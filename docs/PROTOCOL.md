@@ -81,6 +81,9 @@ Nodes:
 | 8 | VEHSTATE | u8 doors open, u8 doors broken, u8 tyres burst, u8 windows gone (bit = index), u8 body health x 250, u8 engine health x 250, u8 flags (see below), u32 preset (0: not known) | a vehicle's owner, when it changes (`veh_state`) |
 | 9, 10, 11 | OUTFIT | u8 format (1 or 2), u8 parts (1 to 3), u8 items in all (at most 64), u8 0 or item byte size (12 for format 2), u32 fold; then items: format 1 — up to 24× (u32 hash, u32 variant); format 2 — up to 15× (hash, variant, u32 MetaPed category) per part | a player, about itself, when what it wears changes (`outfit_sync`); see below |
 | 13 | OUTFIT_REF | u8 format (1), u8 n (1 to 6), u16 0, f32 the capture's float, then n × 12-byte outfit asset references | a shared person's owner, when they change (see "The game's own people") |
+| 14 | LOADOUT | u8 format (1), u8 n (0 to 48), u16 0, then n × u32 item hash (sorted, no repeats) | a player, about itself, when the weapons it carries change (`loadout_sync`; below) |
+| 15 | GADGET | u32 the item in hand, u8 flags (bit 0 flashlight lit), u32 item interaction state (0: none) | a player, about itself, when what it does with a gadget changes (`gadget_sync`; below) |
+| 16 | POINT | u8 1 pointing / 0 not; while pointing f32 x, y, z (where) | a player, about itself, at a start and a stop, and while pointing at most 5 times a second when the spot moves 0.5 m (`point_sync`; below) |
 
 Event data: JUMP none; ENTER_VEHICLE u16 vehicle net, i8 seat; LEAVE_VEHICLE u16 vehicle net;
 SHOOT f32 x, y, z (where the shot went: the copy fires a bullet of 0 damage there, `shot_sync`, and keeps its weapon up at it for a moment, `aim_sync`; damage goes as HIT and HURT, see PvP); MELEE u8 phase (1 fights or changes
@@ -134,6 +137,16 @@ Without bit 6 bits 1 and 2 say nothing and a copy's lights are left alone. A cop
 After all of that (11 bytes, or 19 with paint) one more byte may follow, flags2, sent only when it is not 0 (an
 older reader stops before it): bit 0 the vehicle blew up (IS_ENTITY_DEAD in its driver's game, `veh_wreck`). Its
 copies are blown up too (EXPLODE_VEHICLE; quietly for a copy made of a wreck) and then left as they are.
+
+What a player carries and does with their hands (client/gear.h, client/gearsync.h; each off by default until tested
+in game). LOADOUT is every weapon the player carries, read from its inventory every 2 s and sent when the set
+changes; a copy is given the ones it lacks with the inventory's own add (none put in its hand: that is WEAPON's) and,
+with `body_weapons`, the body attach points are shown so carried weapons sit on its back and hips. GADGET says what
+the player does with the fishing rod, binoculars or flashlight in hand: the copy's flashlight is lit, and its rod's
+item interaction stage set while it runs one. Binoculars at the eyes are not in GADGET: they go as aiming in WEAPON,
+so a copy raises them as it raises a gun. POINT is the player pointing (point_key held on foot): the copy plays the
+game's own pointing gesture, upper body only, its arm turned to the spot. All three are nodes on the player: the
+server keeps and passes them as any node (nothing changed there), and an older client ignores them.
 
 Explosions (0.3.0, `explosion_sync`): EVENT 7 EXPLOSION on the player's own entity, data f32 x, y, z, i32 the game's
 explosion type (-1 not known), u8 flags (bit 0 one of the sender's vehicles was there). A game asks each frame

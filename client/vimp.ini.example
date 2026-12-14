@@ -420,6 +420,23 @@ weapon_give=1
 ; when those functions are what our dump has). 0: only the first way.
 weapon_give_internal=1
 
+; What a player carries and does with their hands (gearsync.h, ported from gecko-vimp). Off until tested in game.
+; loadout_sync=1: every weapon you carry is read from your inventory every 2 s and sent when the set changes; another
+; player's copy here is given the ones it lacks (one every 200 ms, none put in its hand: that stays weapon_give's).
+; Needs weapon_give=1. body_weapons=1 (with it): the places on the body a carried weapon sits are shown on the copy,
+; so a rifle on the back is seen; 0: given, not shown. [gear:]
+loadout_sync=0
+body_weapons=1
+; gadget_sync=1: binoculars at the eyes go as aiming (the copy raises them), a lit flashlight is lit on the copy, and
+; the fishing rod's stage is set on a copy that runs the rod's item interaction. The gadget itself is given by
+; weapon_give. [gear:]
+gadget_sync=0
+; point_sync=1: hold point_key on foot (not in chat, a menu or a vehicle, not aiming) and your character points where
+; the camera looks, with the game's own gesture; the others see their copy of you point there. point_key: none turns
+; it off. [gear:]
+point_sync=0
+point_key=B
+
 ; outfit_sync=1: what you wear is read once a second and sent when it changes; another player's copy here is dressed
 ; in theirs (the game's own outfit commands, checked against the dump first), one copy at a time, read back and dressed
 ; again while items are missing. A copy made as fallback_model (its player's model could not be made here) is not

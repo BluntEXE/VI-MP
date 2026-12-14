@@ -50,6 +50,7 @@
 #include "pads.h"
 #include "vehstate.h"
 #include "arm.h"
+#include "gear.h"
 #include "outfit.h"
 #include "combat.h"
 #include "speclists.h"
@@ -229,6 +230,12 @@ struct Settings {
     // The weapon in a copy's hand (weaponsync.h).
     bool weaponGive = true;                  // weapon_give=0: a copy is only told SET_CURRENT_PED_WEAPON
     bool weaponGiveInternal = true;          // weapon_give_internal=0: no second way of giving (the game's give steps)
+    // What a player carries and does with their hands (gear.h, gearsync.h); off until tested in game.
+    bool loadoutSync = false;                // loadout_sync=1: every weapon we carry is sent; copies carry theirs
+    bool bodyWeapons = true;                 // body_weapons=0 (with loadout_sync): carried weapons not shown on the body
+    bool gadgetSync = false;                 // gadget_sync=1: binoculars raised, a lit flashlight, the rod's stage
+    bool pointSync = false;                  // point_sync=1: point_key held on foot points, and the others see it
+    int pointKey = 'B';                      // point_key: the key held to point (none: off)
     // What a player wears, between games (outfitsync.h).
     bool outfitSync = true;                  // outfit_sync=0: our clothes are not sent, copies not dressed
     int outfitBody = 1;                      // outfit_body: 1 the copy's body first, items with a slot; 2 also fit; 0 all
@@ -379,6 +386,12 @@ bool held(Entity p);
 void hello();
 constexpr uint8_t kNode = 12;  // NODE_CARRY (carry.h)
 }  // namespace carry
+namespace gearsync {  // gearsync.h, after carry.h
+bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
+bool binocularsUp(Ped me, uint64_t weapon);
+void step(Ped me, uint64_t weapon, uint64_t now);
+void hello();
+}  // namespace gearsync
 namespace npcsync {
 bool full();
 float radius();
@@ -841,6 +854,11 @@ void loadSettings() {
     g_cfg.vehSiren = iniString("veh_siren", "0") == "1";
     g_cfg.weaponGive = iniString("weapon_give", "1") != "0";
     g_cfg.weaponGiveInternal = iniString("weapon_give_internal", "1") != "0";
+    g_cfg.loadoutSync = iniString("loadout_sync", "0") == "1";
+    g_cfg.bodyWeapons = iniString("body_weapons", "1") != "0";
+    g_cfg.gadgetSync = iniString("gadget_sync", "0") == "1";
+    g_cfg.pointSync = iniString("point_sync", "0") == "1";
+    g_cfg.pointKey = keyByName(iniString("point_key", "B"));
     g_cfg.outfitSync = iniString("outfit_sync", "1") != "0";
     g_cfg.outfitBody = std::clamp(std::atoi(iniString("outfit_body", "1").c_str()), 0, 2);
     g_cfg.outfitAllow = iniString("outfit_allow", "1") != "0";
@@ -939,6 +957,8 @@ void loadSettings() {
          (int)g_cfg.outfitSync, g_cfg.outfitBody, (int)g_cfg.outfitAllow, g_cfg.outfitMode);
     logf("pvp options: copy_target %d, damage_sync %d, damage_by_me %d, hurt_apply %d, shot_sync %d, death_sync %d, aim_sync %d, shot_task %d",
          (int)g_cfg.copyTarget, (int)g_cfg.damageSync, g_cfg.damageByMe, g_cfg.hurtApply, (int)g_cfg.shotSync, (int)g_cfg.deathSync, (int)g_cfg.aimSync, (int)g_cfg.shotTask);
+    logf("gear options: loadout_sync %d, body_weapons %d, gadget_sync %d, point_sync %d, point_key 0x%02X", (int)g_cfg.loadoutSync,
+         (int)g_cfg.bodyWeapons, (int)g_cfg.gadgetSync, (int)g_cfg.pointSync, g_cfg.pointKey);
 }
 
 // ---- network ------------------------------------------------------------------------------------
@@ -1264,6 +1284,7 @@ RelSend g_relSend;
 RelRecv g_relRecv;
 ClockSync g_clock;
 uint64_t g_sentModel = 0;   // the model our appearance node last said (0: say it again)
+uint64_t g_heldItem = 0;    // what our WEAPON node says we hold (its item hash, 0 none): gearsync.h reads it
 uint16_t g_nodeVersion = 0;
 // A vehicle's CONTROLS node is versioned per vehicle: after a hand-over the new driver's has to be newer than the
 // last driver's, and g_nodeVersion counts only our own.
@@ -2156,6 +2177,7 @@ void onItem(const Item& it, uint64_t now) {
             carry::onNode(it.net, it.data);
             break;
         }
+        if (gearsync::onNode(it.net, it.node, it.data)) break;  // LOADOUT, GADGET, POINT (gear.h)
         if (it.node == anim::NODE_CONTROLS) g_controlsVersion[it.net] = it.version;
         auto f = g_remotes.find(it.net);
         if (f == g_remotes.end()) break;
@@ -2416,6 +2438,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             wsync::reset();
             wsync::hello();                      // KIND_HELLO_WORLD: the server's clock and weather
             carry::hello();
+            gearsync::hello();
             if (!g_clock.have) {
                 g_clock.offset = static_cast<int64_t>(serverMs) - static_cast<int64_t>(now);
                 g_clock.have = true;
@@ -5653,10 +5676,13 @@ void sendStage2(Ped me, uint64_t now) {
 
     // Weapon in hand, aiming.
     uint64_t weapon = wsync::sendable(me, currentWeapon(me));  // its item hash (weapon_give), 0 for none
+    g_heldItem = weapon;
     int player = vh::invoke<int>(0x26A8372BB81C7A4Full);                   // GET_PLAYER_INDEX
-    // IS_PLAYER_FREE_AIMING, held through its drops of a frame or two (aim.h, OwnAim).
+    // IS_PLAYER_FREE_AIMING, held through its drops of a frame or two (aim.h, OwnAim). Binoculars at the eyes count
+    // as aiming too (gadget_sync, gearsync.h), so the copy raises them.
     bool aiming = false;
-    if (weapon) aiming = g_ownAim.step(vh::invoke<BOOL>(0xB41E31626C906982ull, player) != 0, now);
+    if (weapon)
+        aiming = g_ownAim.step(vh::invoke<BOOL>(0xB41E31626C906982ull, player) != 0 || gearsync::binocularsUp(me, weapon), now);
     else g_ownAim.drop();
     uint64_t packedW = (weapon & ~(1ull << 63)) | (aiming ? 1ull << 63 : 0);
     // While aiming, the aim point goes too (21 bytes), 5 times a second: the copy turns to face it.
@@ -6696,6 +6722,7 @@ void observeStep(Ped me, uint64_t now) {
 #include "npcsync.h"
 #include "passenger.h"
 #include "carry.h"
+#include "gearsync.h"
 #include "actionprobe.h"
 #include "phone.h"
 #include "console.h"
@@ -6858,6 +6885,7 @@ void tickBody() {
     clearworld::step(me, now);
     npcsync::step(me, now);
     carry::step(me, now);
+    gearsync::step(me, g_heldItem, now);
     actionprobe::step(me, now);
     gamescripts::step(me, now);
     g_carMe = me;  // spawnWorker makes the car

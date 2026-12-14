@@ -148,6 +148,15 @@ pub const NODE_CARRY: u8 = 12;
 /// On a shared person, from its owner: the outfit assets the game dressed it from (client/outfit.h `Refs`): u8 format
 /// (1), u8 n (1..6), u16 0, f32 the capture's float, then n x 12-byte references. The server passes it on as any node.
 pub const NODE_OUTFIT_REF: u8 = 13;
+/// On a player, from its owner: every weapon it carries (client/gear.h): u8 format (1), u8 n (0..48), u16 0, then n x
+/// u32 item hash. The server passes it on as any node.
+pub const NODE_LOADOUT: u8 = 14;
+/// On a player, from its owner: what it does with a gadget in hand (client/gear.h): u32 the item, u8 flags (bit 0
+/// flashlight lit), u32 item interaction state. The server passes it on as any node.
+pub const NODE_GADGET: u8 = 15;
+/// On a player, from its owner: pointing (client/gear.h): u8 1 / 0, then while pointing f32 x, y, z. The server passes
+/// it on as any node.
+pub const NODE_POINT: u8 = 16;
 
 // Event kinds (things that happen at a moment).
 pub const EVENT_JUMP: u8 = 1;

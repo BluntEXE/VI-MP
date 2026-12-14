@@ -490,8 +490,9 @@ What it builds on (full notices in [THIRD_PARTY.md](THIRD_PARTY.md)):
 - SixM, MIT: the ban list (`server/src/bans.rs`) is adapted from it.
 - Barlow, Barlow Condensed and Mr Dafoe typefaces, SIL Open Font License 1.1 (`assets/fonts`).
 - FiveM (LGPL v2, taken as GPL): the limits on events from clients (`server/src/ratelimit.rs`) are ported from it.
-- vimp (gecko-vimp), GPL-3.0-or-later: the vehicle table guard, one controller per game, how PvP hits are judged
-  and the default resources `playerblips`, `hardcap`, `sessionmanager` and `spawnmanager` are ported from it.
+- vimp (gecko-vimp), GPL-3.0-or-later: the vehicle table guard, one controller per game, how PvP hits are judged,
+  carried weapons on a copy's body, gadget use, pointing, and the default resources `playerblips`, `hardcap`,
+  `sessionmanager` and `spawnmanager` are ported from it.
 - ReVIved-MP, GPL-3.0-or-later: the sync of a car's look and state, weapons and clothes on copies, and the PvP
   rules and shots are ported from it.
 - viper, GPL-3.0-or-later: giving a copy its weapon and clothes is ported from it.

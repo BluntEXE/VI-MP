@@ -180,6 +180,10 @@ target_link_libraries(pads_test PRIVATE xinput)
 add_executable(arm_test arm_test.cpp)
 target_compile_options(arm_test PRIVATE /W4 /EHsc /utf-8)
 
+# gear_test: what a player carries and does with their hands (gear.h: the loadout, gadget use, pointing), no game.
+add_executable(gear_test gear_test.cpp)
+target_compile_options(gear_test PRIVATE /W4 /EHsc /utf-8)
+
 # outfit_test: what a player wears between games and the steps of dressing a copy (outfit.h), no game.
 add_executable(outfit_test outfit_test.cpp)
 target_compile_options(outfit_test PRIVATE /W4 /EHsc /utf-8)
