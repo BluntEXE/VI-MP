@@ -141,8 +141,7 @@ the text).
 ## Camera: the frame the picture is drawn with
 
 For projecting a world position to the screen from the camera's own axes, with no guess about which angle of
-`GET_FINAL_RENDERED_CAM_ROT` is which (the calibration in `client/vimp.cpp`). Whether it also removes the lag
-`tag_lead_ms` compensates is not known until it is tried.
+`GET_FINAL_RENDERED_CAM_ROT` is which (the calibration in `client/vimp.cpp`).
 
 Source: ReVIved-MP, `client/src/game/real.rs` and `docs/findings/a66-player-camera.md`, commit 60ea182 (found
 with memory snapshots on 1.0.2.1 under larp; checked there against a screenshot). Status: *source*.

@@ -283,7 +283,7 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 | `players_key` | `F3` | key | Player list key (the list is on while the server runs `playerlist`). |
 | `debug` / `debug_key` | `0` / `F11` | bool / key | Debug panel & test commands toggle/key. |
 | `prompt_debug` | `0` | `0` \| `1` | Log native prompt diagnostics and label hashes. |
-| `tags` / `tag_range` / `tag_height` / `tag_lead_ms` | `1` / `150` / `1.0` / `33` | bool / **m** / **m** / **ms** | Overhead name tag visibility, range, height offset, and camera lead. |
+| `tags` / `tag_range` / `tag_height` | `1` / `150` / `1.0` | bool / **m** / **m** | Overhead name tag visibility, range, and height offset. |
 | `ui_scale` | `1` | `0.5..3.0` | Built-in UI scale factor. |
 | `notices` | `1` | `0` \| `1` | Top-left connection/drop notices. |
 | `conn_lost_after` / `conn_lost_countdown` / `conn_lost_quit` | `3` / `15` / `0` | **s** / **s** / bool | Disconnect banner timing and auto-exit behavior. |

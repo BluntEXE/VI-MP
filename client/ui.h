@@ -25,7 +25,6 @@ struct UiSettings {
     int listKey = VK_F3;         // players_key=F3
     float tagRange = 150.0f;     // tag_range: no tag past this many metres
     float scale = 1.0f;          // ui_scale: everything bigger or smaller
-    float leadMs = 33.0f;        // tag_lead_ms: the name tags' timing (see "tag timing" below)
     bool nativeTags = false;     // native_tags=1: the name tags are drawn by the game's own interface (gfx.h)
 } s;
 
@@ -33,13 +32,12 @@ void load() {
     s.tagRange = static_cast<float>(std::atof(iniString("tag_range", "150").c_str()));
     s.scale = static_cast<float>(std::atof(iniString("ui_scale", "1").c_str()));
     if (s.scale < 0.5f || s.scale > 3.0f) s.scale = 1.0f;
-    s.leadMs = std::clamp(static_cast<float>(std::atof(iniString("tag_lead_ms", "33").c_str())), -200.0f, 200.0f);
     s.nativeTags = iniString("native_tags", "0") == "1";
     std::string k = iniString("players_key", "F3");
     int fnum = (k.size() > 1 && (k[0] == 'F' || k[0] == 'f')) ? std::atoi(k.c_str() + 1) : 0;
     if (fnum >= 1 && fnum <= 24) s.listKey = VK_F1 + fnum - 1;
-    logf("ui: list key F%d, tag range %.0f m, tag lead %.0f ms, scale %.2f, native tags %d", s.listKey - VK_F1 + 1, s.tagRange,
-         s.leadMs, s.scale, static_cast<int>(s.nativeTags));
+    logf("ui: list key F%d, tag range %.0f m, scale %.2f, native tags %d", s.listKey - VK_F1 + 1, s.tagRange, s.scale,
+         static_cast<int>(s.nativeTags));
 }
 
 // ---- the game window and text width ---------------------------------------------------------------
@@ -108,78 +106,12 @@ float healthOf(const Remote& rm) {
     return std::clamp(static_cast<float>(rm.health) / static_cast<float>(g_maxHealth), 0.0f, 1.0f);
 }
 
-// ---- tag timing ---------------------------------------------------------------------------------------
-// ViceHook's overlay is a window of its own over the game: what we draw reaches the screen on its own path, not
-// with the game's frame, and the camera the game reports is the one of the frame it last rendered. So while the
-// camera turns, a tag can trail its player (or run ahead of it). tag_lead_ms moves the tags in time: positive
-// projects with the camera and the player where they will be that many ms later (for tags that trail), negative
-// where they were (for tags that run ahead), 0 as they are now. The settings menu (F2) changes it while playing.
-//
-// Each frame takes one camera for all the tags. A Track keeps the last half second of something (the camera's
-// place, its angles and field of view; each player's head) and answers where it is at a time: between samples
-// by interpolation, after the last one by its recent speed (over about 50 ms, so one uneven frame does not jerk
-// it), at most 200 ms on.
-double clockMs() {
-    static LARGE_INTEGER f{};
-    if (!f.QuadPart) QueryPerformanceFrequency(&f);
-    LARGE_INTEGER c;
-    QueryPerformanceCounter(&c);
-    return static_cast<double>(c.QuadPart) * 1000.0 / static_cast<double>(f.QuadPart);
-}
-
-struct Track {
-    struct S { double t; float v[3]; };
-    std::deque<S> h;
-    float period = 0;  // angles: kept continuous across the wrap (a turn past 180 degrees does not jump back)
-
-    void push(double t, float x, float y, float z) {
-        S n{t, {x, y, z}};
-        if (period > 0 && !h.empty())
-            for (int k = 0; k < 3; ++k) {
-                float d = n.v[k] - h.back().v[k];
-                n.v[k] -= period * std::round(d / period);
-            }
-        if (!h.empty() && t <= h.back().t) h.pop_back();
-        h.push_back(n);
-        while (h.size() > 2 && t - h.front().t > 500.0) h.pop_front();
-    }
-
-    void at(double t, float out[3]) const {
-        const S& last = h.back();
-        if (h.size() == 1 || t == last.t) { std::memcpy(out, last.v, sizeof last.v); return; }
-        if (t > last.t) {
-            const S* from = &h[h.size() - 2];
-            for (size_t i = h.size() - 1; i-- > 0;) {
-                from = &h[i];
-                if (last.t - h[i].t >= 50.0) break;
-            }
-            double span = last.t - from->t, ahead = std::min(t - last.t, 200.0);
-            for (int k = 0; k < 3; ++k)
-                out[k] = last.v[k] + static_cast<float>((last.v[k] - from->v[k]) / span * ahead);
-            return;
-        }
-        if (t <= h.front().t) { std::memcpy(out, h.front().v, sizeof last.v); return; }
-        for (size_t i = h.size() - 1; i > 0; --i) {
-            const S& a = h[i - 1];
-            const S& b = h[i];
-            if (t < a.t) continue;
-            float u = static_cast<float>((t - a.t) / (b.t - a.t));
-            for (int k = 0; k < 3; ++k) out[k] = a.v[k] + (b.v[k] - a.v[k]) * u;
-            return;
-        }
-        std::memcpy(out, h.front().v, sizeof last.v);
-    }
-};
-
 struct Cam {
     Vector3 pos, rot;
     float fov = 50.f;
 };
 // More tags at places in the world (drops.h: weapons on the ground), drawn with this frame's camera.
 void (*g_extraTags)(Vector3 mePos, const Cam& cam, uint64_t now) = nullptr;
-Track g_camPos, g_camRot, g_camFov;
-std::map<uint16_t, Track> g_heads;
-double g_frameT = 0;
 
 // The reading of the camera's angles the tags use (calibrated, else the one found in Larp 1; as worldToScreen).
 const ProjCand& reading() {
@@ -187,35 +119,11 @@ const ProjCand& reading() {
     return g_proj >= 0 && g_proj < static_cast<int>(g_cands.size()) ? g_cands[g_proj] : found;
 }
 
-// This frame's camera, as the tags will use it: sampled now, then moved by tag_lead_ms.
+// This frame's camera, as the game reports it (the tags' own projection, when the game's does not answer).
 Cam frameCamera() {
-    g_frameT = clockMs();
     Cam c;
     camNow(c.pos, c.rot, c.fov);
-    g_camRot.period = reading().rad ? 6.28318531f : 360.0f;
-    g_camPos.push(g_frameT, c.pos.x, c.pos.y, c.pos.z);
-    g_camRot.push(g_frameT, c.rot.x, c.rot.y, c.rot.z);
-    g_camFov.push(g_frameT, c.fov, 0, 0);
-    if (s.leadMs == 0) return c;
-    float v[3];
-    const double t = g_frameT + s.leadMs;
-    g_camPos.at(t, v);
-    c.pos = vec(v[0], v[1], v[2]);
-    g_camRot.at(t, v);
-    c.rot = vec(v[0], v[1], v[2]);
-    g_camFov.at(t, v);
-    c.fov = std::clamp(v[0], 1.0f, 170.0f);
     return c;
-}
-
-// A player's head this frame, moved by tag_lead_ms like the camera.
-Vector3 headAt(uint16_t id, Vector3 head) {
-    Track& tr = g_heads[id];
-    tr.push(g_frameT, head.x, head.y, head.z);
-    if (s.leadMs == 0) return head;
-    float v[3];
-    tr.at(g_frameT + s.leadMs, v);
-    return vec(v[0], v[1], v[2]);
 }
 
 // ---- name tags --------------------------------------------------------------------------------------
@@ -244,15 +152,12 @@ void tag(uint16_t id, const Remote& rm, Vector3 mePos, const Cam& cam, uint64_t 
     Vector3 pp = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
     float dx = pp.x - mePos.x, dy = pp.y - mePos.y, dz = pp.z - mePos.z;
     float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (dist > s.tagRange) return;
     Vector3 head = pp;
     head.z += g_cfg.tagHeight;
-    const Vector3 headNow = head;
-    head = headAt(id, head);  // every frame, so the track has no holes when the tag comes back
-    if (dist > s.tagRange) return;
     float sx, sy;
-    bool on = projectWith(reading(), head, cam.pos, cam.rot, cam.fov, sx, sy);
-    // Drawn inside this frame's picture (the movie), or with no lead: the game's own projection places it.
-    if (g_nativeNow || s.leadMs == 0) on = nativeScreen(headNow, on, sx, sy);
+    // The game's own projection places it; ours (from the camera) only when the game's does not answer.
+    bool on = nativeScreen(head, projectWith(reading(), head, cam.pos, cam.rot, cam.fov, sx, sy), sx, sy);
     if (!on || sx < -0.1f || sx > 1.1f || sy < -0.1f || sy > 1.1f) return;
 
     kit::TagView v;
@@ -1014,11 +919,6 @@ int draw(Ped me, bool meValid, uint64_t now) {
         order.push_back({dx * dx + dy * dy, id});
     }
     std::sort(order.rbegin(), order.rend());
-    for (auto it = g_heads.begin(); it != g_heads.end();) {
-        bool still = false;
-        for (auto& o : order) still = still || o.second == it->first;
-        it = still ? std::next(it) : g_heads.erase(it);
-    }
     const bool tagsOn = !g_srvUi.part[serverui::kTags] && !g_pauseHud;  // the server's playernames resource (serverui.h)
     g_nativeNow = nativeTagsFrame(s.nativeTags && tagsOn && meValid, now);
     if ((tagsOn || (g_extraTags && !g_pauseHud)) && meValid) {

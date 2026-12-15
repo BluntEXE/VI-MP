@@ -5036,9 +5036,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
 }
 
 // Name tags. The game's GET_SCREEN_COORD_FROM_WORLD_COORD answers in this build (screenproj.h) and is what
-// places the tags when they need no lead (nativeScreen, below). What follows is our own projection from the
-// rendered camera: it stays for the tags that are moved ahead in time (tag_lead_ms, the overlay window draws
-// late) and as the fallback when the native does not answer. Which component of GET_FINAL_RENDERED_CAM_ROT is
+// places the tags (nativeScreen, below). What follows is our own projection from the rendered camera: it stays
+// as the fallback when the native does not answer, and for the weapons on the ground (drops.h). Which component of GET_FINAL_RENDERED_CAM_ROT is
 // the yaw and which the pitch, and in what unit, is not known for this build (the first guess put the tags
 // anywhere), so 24 readings are tried on our own head: the one that keeps it near the middle of the screen in
 // third person wins (calibration; the log says which). Until then, the GTA V reading.

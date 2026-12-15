@@ -157,9 +157,6 @@ prompt_debug=0
 
 ; Interface (client\ui.h). Name tags show up to tag_range metres away, smaller and fainter further off.
 tag_range=150
-; Name tag timing in ms (-200 to 200). Turning the camera, tags that trail their players need more, tags that
-; run ahead less; 0 draws them with the camera as the game reports it. The settings menu changes it live.
-tag_lead_ms=33
 ; native_tags=1 (a test; also in the launcher's settings, under Advanced, and in the F2 menu): the name tags are drawn
 ; by the game's own interface, inside its picture (client\gfx.h, docs\ENGINE-ADDRESSES.md): name and distance, in
 ; the player's colour. Game build 1.0.2.1 only: on any other, or if anything does not match, the usual tags are
