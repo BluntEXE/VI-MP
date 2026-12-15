@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>VI:MP Discord banner</title>
+<link rel="stylesheet" href="vimp.css">
+<style>
+/* Discord server banner: 680x240 (17:6). Keep the logo clear of the edges; Discord crops on small screens. */
+body { width: 680px; height: 240px; overflow: hidden; background: var(--night-1); position: relative; }
+.glow { position: absolute; right: -20px; top: -30px; width: 380px; height: 300px;
+  background: radial-gradient(closest-side, rgba(255,79,139,.16), transparent); }
+/* the banded sun, set low on the right like a sunset over the water */
+.disc { position: absolute; right: 62px; top: 46px; width: 196px; height: 196px; border-radius: 50%; overflow: hidden;
+  background: linear-gradient(180deg, var(--sun) 0 30%, var(--sunset) 30% 52%, var(--flamingo) 52% 74%, #c2378f 74% 100%); }
+.disc::after { content: ""; position: absolute; left: 0; right: 0; top: 40%; bottom: 0;
+  background: repeating-linear-gradient(180deg, transparent 0 11px, var(--night-1) 11px 16px); }
+.water { position: absolute; left: 0; right: 0; top: 190px; bottom: 0; background: var(--night-1); }
+.water::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 1px; background: var(--line); }
+.ref { position: absolute; right: 70px; width: 150px; height: 3px; background: var(--flamingo); opacity: .55; transform: skewX(-24deg); }
+.logo { position: absolute; left: 44px; top: 50px; }
+.vimp { font-size: 112px; }
+.signature { font-family: var(--script); color: var(--flamingo); font-size: 34px; transform: rotate(-5deg);
+  margin: -16px 0 0 128px; text-shadow: 0 0 12px rgba(255,79,139,.5); line-height: 1; }
+.sub { position: absolute; left: 46px; top: 202px; font-family: var(--display); font-weight: 700; font-size: 13px;
+  letter-spacing: .2em; text-transform: uppercase; color: var(--mist); }
+.sub b { color: var(--sand); font-weight: 700; }
+.stripe { position: absolute; left: -10px; right: -10px; bottom: 0; height: 6px; }
+</style></head>
+<body>
+<div class="glow"></div>
+<div class="disc"></div>
+<div class="water">
+  <div class="ref" style="top:12px"></div>
+  <div class="ref" style="top:22px;width:120px;right:92px;opacity:.4"></div>
+  <div class="ref" style="top:32px;width:70px;right:116px;opacity:.25"></div>
+</div>
+<div class="logo">
+  <div class="vimp"><span class="vi sun">VI</span><span class="dp"><i></i><i></i></span><span>MP</span></div>
+  <div class="signature">multiplayer</div>
+</div>
+<div class="sub"><b>Open source</b> · Dedicated servers · Leonida</div>
+<div class="stripe"><i></i><i></i><i></i></div>
+</body></html>
