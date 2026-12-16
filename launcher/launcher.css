@@ -980,3 +980,4 @@ main { grid-template-columns: 1fr clamp(360px, 26vw, 520px); }
 .inst-panel .enter #i-rm { width: 58px; padding: 0; justify-content: center; flex: none; }
 .inst-panel .enter #i-rm svg { width: 18px; height: 18px; }
 .inst-panel .enter #i-rm:hover { background: var(--danger); border-color: var(--danger); color: var(--night-0); }
+.setnav a[hidden] { display: none; }

@@ -559,7 +559,10 @@
   };
   // Settings: its sections on the left, one shown at a time. Every row is drawn (the others hidden), so Save
   // sends all of them whichever section is open. The build, game and console are an installation's (Installations).
+  // Advanced (traces and sync tuning, for tests and bug reports) shows only on the Beta channel; its rows are still
+  // drawn (hidden) on Stable, so Save keeps what they hold.
   const SET_SECS = ['player', 'voice', 'interface', 'launcher', 'advanced'];
+  const betaChannel = () => (($('#s-update_channel') || {}).value || (st.info.settings || {}).update_channel) === 'beta';
   function drawSettings() {
     const v = st.info.settings || {};
     const text = (k, label, hint, browse) => `<div class="row"><label for="s-${k}">${label}</label>
@@ -573,10 +576,11 @@
     const g = v.ingame, rows = (keys) => GAME().filter(([k]) => keys.includes(k)).map((r) => gamePick(g, r)).join('');
     const none = `<div class="hint">${esc(t('set.h.ingame.none'))}</div>`;
     const inGame = g ? `<p class="lead">${esc(t('set.h.ingame.hint'))}</p>` : '';
-    if (!SET_SECS.includes(st.setSec)) st.setSec = 'player';
+    const beta = (v.update_channel || 'stable') === 'beta';
+    if (!SET_SECS.includes(st.setSec) || (st.setSec === 'advanced' && !beta)) st.setSec = 'player';
     const sec = (id, body) => `<div class="sec" data-sec="${id}" ${st.setSec === id ? '' : 'hidden'}><h2>${esc(t(`set.sec.${id}`))}</h2>${body}</div>`;
     $('#settings').innerHTML = `<nav class="setnav"><h1>${esc(t('nav.settings'))}</h1>
-        ${SET_SECS.map((id) => `<a data-setsec="${id}" class="${st.setSec === id ? 'on' : ''}">${esc(t(`set.sec.${id}`))}</a>`).join('')}
+        ${SET_SECS.map((id) => `<a data-setsec="${id}" class="${st.setSec === id ? 'on' : ''}" ${id === 'advanced' && !beta ? 'hidden' : ''}>${esc(t(`set.sec.${id}`))}</a>`).join('')}
         <p>${esc(t('set.sec.where'))}</p></nav>
       <div class="setbody">
       ${sec('player', pick('language', ...lh('language')) + text('name', ...lh('name')) + pick('discord', ...lh('discord')))}
@@ -1794,6 +1798,7 @@
   document.addEventListener('input', (e) => { if (st.view === 'installs') instInput(e.target); });
   document.addEventListener('change', (e) => {
     if (st.view === 'installs' && e.target.tagName === 'SELECT') instInput(e.target);
+    if (e.target.id === 's-update_channel') { const a = document.querySelector('#settings [data-setsec="advanced"]'); if (a) a.hidden = !betaChannel(); }
     if (e.target.id === 's-version') { st.verPick = e.target.value; st.verConfirm = null; drawVersionRow(); return; }
     if (e.target.id === 'a-monitor') st.monitor = e.target.checked;
     if (st.micOn && (e.target.id === 'a-monitor' || e.target.matches('[data-dev]') || e.target.id === 'g-mic_gain')) micTest(true);
