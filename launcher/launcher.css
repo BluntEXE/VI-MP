@@ -1005,3 +1005,6 @@ main { grid-template-columns: 1fr clamp(360px, 26vw, 520px); }
 .plays span { align-items: flex-start; }
 .plays span i { margin-top: 5px; }
 .plays span em { font-style: normal; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+/* The strip over the page drags the window the same way the old title bar did (the rail too, outside its links). */
+.dragbar { -webkit-app-region: drag; } .dragbar .win { -webkit-app-region: no-drag; }
+.rail footer, .rail .plays, .rail .menu { -webkit-app-region: no-drag; }
