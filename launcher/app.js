@@ -689,27 +689,57 @@
       ${list.length ? list.map(row).join('') : `<div class="inst-empty">${esc(t('inst.none'))}</div>`}
       ${s && !s.form.id ? `<div class="inst sel"><b><span>${esc(s.form.name || baseName(s.form.larp) || t('inst.new'))}</span></b><small>${esc(t('inst.new.sub'))}</small></div>` : ''}
       <div class="inst-actions"><div class="btn2" data-instnew>${esc(t('inst.add'))}</div><div class="btn2" data-setup>${esc(t('set.setup.run'))}</div></div>
-      ${found.length ? `<h3>${esc(t('inst.found'))}</h3>${found.map((f, i) => `<div class="inst found" data-instfound="${i}"><b><span>${esc(f.label || f.build || baseName(f.root))}</span></b>
+      ${found.length ? `<h3>${esc(t('inst.found'))}</h3>${found.map((f, i) => `<div class="inst found" data-instfound="${i}"><b><span>${esc(foundName(f))}</span></b>
         <small title="${esc(f.exe)}">${esc(f.root)}</small><div class="btn2 sm use" data-instfound="${i}">${esc(t('inst.found.add'))}</div></div>`).join('')}` : ''}`;
     st.instFoundShown = found;
+  }
+  // A found build: its name ("VIctory Bogdy"), the folder goes on the line below.
+  const foundName = (f) => f.build || String(f.label || '').split(' · ')[0] || baseName(f.root);
+  // "Add" on a found build saves it at once (the defaults), then installsChanged() selects it.
+  function addFound(f) {
+    if (!f || Date.now() - (st.instAddAt || 0) < 1500) return;
+    st.instAddAt = Date.now();
+    st.instAfter = `larp:${f.root}`;
+    send({ cmd: 'install_save', id: '', name: foundName(f), larp: f.root, runtime: '', console: '', game: '', base_save: 'off', use: false });
+  }
+  // The options under "More options" and their defaults: the fold opens by itself when one is changed.
+  const INST_MORE = { runtime: '', console: '', base_save: 'off' };
+  const instMoreSet = (f) => Object.keys(INST_MORE).some((k) => (f[k] || INST_MORE[k]) !== INST_MORE[k]);
+  // A saved installation can be saved again only once something differs from what is stored; a new one always.
+  function instDirty() {
+    const f = st.inst && st.inst.form; if (!f) return false;
+    const x = f.id && installs().find((i) => i.id === f.id); if (!x) return true;
+    return INST_KEYS.some((k) => String(f[k] || (INST_MORE[k] || '')) !== String(x[k] || (INST_MORE[k] || '')));
+  }
+  // New and nothing in use yet: saving also makes it the one Connect plays on.
+  const instSaveUses = () => !(st.inst && st.inst.form.id) && !activeInstall();
+  function drawInstSave() {
+    const b = $('#i-save'); if (!b) return;
+    b.classList.toggle('no', !instDirty());
+    b.querySelector('span').textContent = t(instSaveUses() ? 'inst.save.use' : 'common.save');
   }
   function drawInstPanel() {
     const p = $('#inst-panel'); if (!p || !st.inst) return;
     const f = st.inst.form, a = activeInstall(), using = !!f.id && !!a && a.id === f.id;
-    const sel = (k) => `<select id="i-${k}">${OPTS()[k].map(([v, l]) => `<option value="${esc(v)}" ${(f[k] || (k === 'base_save' ? 'off' : '')) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
-    const hint = (k) => (`set.${k}.hint` in I18N.en ? `<div class="hint">${esc(t(`set.${k}.hint`))}</div>` : '');
+    if (st.inst.more == null) st.inst.more = instMoreSet(f);
+    const sel = (k) => `<select id="i-${k}" title="${esc(t(`set.${k}.hint`))}">${OPTS()[k].map(([v, l]) => `<option value="${esc(v)}" ${(f[k] || (k === 'base_save' ? 'off' : '')) === v ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+    // One short line under the field; the full explanation stays on the label's tooltip.
+    const hint = (k) => `<div class="hint" title="${esc(t(`set.${k}.hint`))}">${esc(t(`inst.${k}.hint`))}</div>`;
+    const lab = (k, text) => `<label for="i-${k}" title="${esc(t(`set.${k}.hint`))}">${esc(text)}<i class="q">?</i></label>`;
     p.innerHTML = `<div class="head"><small>${esc(t(using ? 'inst.head.inuse' : f.id ? 'inst.head' : 'inst.head.new'))}</small>
         <div class="hrow"><h2>${esc(f.name || baseName(f.larp) || t('inst.new'))}</h2>${f.id && !using ? `<div class="btn2 sm" data-instuse="${esc(f.id)}">${esc(t('inst.use'))}</div>` : ''}</div></div>
       <div class="form">
+        <div class="checks" id="i-checks" title="${esc(t('inst.checks'))}">${instChecks()}</div>
         <div class="f"><label for="i-name">${esc(t('inst.name'))}</label><label class="field"><input id="i-name" value="${esc(f.name)}" maxlength="40" placeholder="${esc(baseName(f.larp) || t('inst.name.placeholder'))}" spellcheck="false"></label></div>
-        <div class="f"><label for="i-larp">${esc(t('set.larp'))}</label><div class="line"><label class="field"><input id="i-larp" value="${esc(f.larp)}" spellcheck="false"></label><div class="btn2" data-instbrowse="larp">${esc(t('common.browse'))}</div></div>${hint('larp')}</div>
-        <div class="f two"><div><label for="i-runtime">${esc(t('set.runtime'))}</label>${sel('runtime')}</div><div><label for="i-console">${esc(t('set.console'))}</label>${sel('console')}</div></div>
-        <div class="f"><label for="i-game">${esc(t('set.game'))}</label><div class="line"><label class="field"><input id="i-game" value="${esc(f.game)}" placeholder="${esc(t('inst.game.auto'))}" spellcheck="false"></label><div class="btn2" data-instbrowse="game">${esc(t('common.browse'))}</div></div>${hint('game')}</div>
-        <div class="f"><label for="i-base_save">${esc(t('set.base_save'))}</label>${sel('base_save')}${hint('base_save')}</div>
-        <div class="f"><label>${esc(t('inst.checks'))}</label><div class="checks" id="i-checks">${instChecks()}</div></div>
+        <div class="f">${lab('larp', t('set.larp'))}<div class="line"><label class="field"><input id="i-larp" value="${esc(f.larp)}" title="${esc(f.larp)}" spellcheck="false"></label><div class="btn2" data-instbrowse="larp">${esc(t('common.browse'))}</div></div>${hint('larp')}</div>
+        <div class="f">${lab('game', t('set.game'))}<div class="line"><label class="field"><input id="i-game" value="${esc(f.game)}" title="${esc(f.game)}" placeholder="${esc(t('inst.game.auto'))}" spellcheck="false"></label><div class="btn2" data-instbrowse="game">${esc(t('common.browse'))}</div></div>${hint('game')}</div>
+        <details class="more" id="i-more" ${st.inst.more ? 'open' : ''}><summary>${esc(t('inst.more'))}</summary>
+          <div class="f two"><div>${lab('runtime', t('set.runtime'))}${sel('runtime')}</div><div>${lab('console', t('set.console'))}${sel('console')}</div></div>
+          <div class="f">${lab('base_save', t('set.base_save'))}${sel('base_save')}${hint('base_save')}</div>
+        </details>
       </div>
       <div class="enter">
-        <div class="connect" id="i-save"><span>${esc(t('common.save'))}</span></div>
+        <div class="connect ${instDirty() ? '' : 'no'}" id="i-save"><span>${esc(t(instSaveUses() ? 'inst.save.use' : 'common.save'))}</span></div>
         ${f.id ? `<div class="btn2" id="i-dup" title="${esc(t('inst.dup.title'))}">${esc(t('inst.dup'))}</div>` : ''}
         ${f.id && !using ? `<div class="btn2 rm" id="i-rm" title="${esc(t('common.remove'))}">${TRASH}</div>` : ''}
       </div>`;
@@ -725,13 +755,14 @@
     const s = st.inst; if (!s || !el.id.startsWith('i-')) return;
     const k = el.id.slice(2); if (!INST_KEYS.includes(k)) return;
     s.form[k] = el.value;
+    drawInstSave();
     if (k === 'name') { const h = document.querySelector('#inst-panel .head h2'); if (h) h.textContent = el.value || baseName(s.form.larp) || t('inst.new'); return; }
     clearTimeout(st.instTimer); st.instTimer = setTimeout(instCheck, 300);
   }
   function saveInstall(use) {
     const f = st.inst.form;
     st.instAfter = f.id || `larp:${f.larp}`;
-    send({ cmd: 'install_save', id: f.id || '', name: f.name || '', larp: f.larp || '', runtime: f.runtime || '', console: f.console || '', game: f.game || '', base_save: f.base_save || 'off', use: !!use });
+    send({ cmd: 'install_save', id: f.id || '', name: f.name || '', larp: f.larp || '', runtime: f.runtime || '', console: f.console || '', game: f.game || '', base_save: f.base_save || 'off', use: !!use || instSaveUses() });
   }
   // After a save or a pick: the state lists the installation again, the list and the form follow it.
   function installsChanged() {
@@ -754,7 +785,7 @@
     if (!el) return;
     el.className = `plays${i.game ? '' : ' bad'}`;
     el.title = i.game ? `${t('foot.game.title')}: ${i.game}` : t('foot.nogame.title');
-    el.innerHTML = `<small>${esc(t('inst.playson'))}</small><b>${esc(a ? instName(a) : t('inst.none.short'))}</b><span><i></i>${i.game ? esc(i.game) : esc(t('foot.nogame.title'))}</span>`
+    el.innerHTML = `<small>${esc(t('inst.playson'))}</small><b>${esc(a ? instName(a) : t('inst.none.short'))}</b><span><i></i><em>${i.game ? esc(i.game) : esc(t('foot.nogame.title'))}</em></span>`
       + (i.game ? '' : `<span><a class="upd" id="f-setup">${esc(t('foot.nogame.link'))}</a></span>`);
   }
   const playsOnLine = () => {
@@ -1695,10 +1726,11 @@
     if (st.view === 'installs') {
       const use = tg.closest('[data-instuse]'); if (use) return send({ cmd: 'install_use', id: use.dataset.instuse });
       const fd = tg.closest('[data-instfound]');
-      if (fd) { const f = (st.instFoundShown || [])[Number(fd.dataset.instfound)]; if (f) pickInstall(null, true, { larp: f.root, name: f.build || '' }); return; }
+      if (fd) return addFound((st.instFoundShown || [])[Number(fd.dataset.instfound)]);
       if (tg.closest('[data-instnew]')) return pickInstall(null);
       const br = tg.closest('[data-instbrowse]'); if (br) return send({ cmd: 'browse', what: br.dataset.instbrowse, runtime: st.inst.form.runtime || '' });
-      if (tg.closest('#i-save')) return saveInstall(false);
+      if (tg.closest('#i-save')) return tg.closest('#i-save.no') ? undefined : saveInstall(false);
+      if (tg.closest('#i-more > summary')) { st.inst.more = !$('#i-more').open; return; }
       if (tg.closest('#i-dup')) { const f = st.inst.form; return pickInstall(null, true, { ...f, id: '', name: f.name ? `${f.name} (2)` : '' }); }
       if (tg.closest('#i-rm')) return send({ cmd: 'install_remove', id: st.inst.form.id });
       const row = tg.closest('[data-inst]'); if (row) return pickInstall(row.dataset.inst);
@@ -1922,7 +1954,7 @@
         st.inst.form[p.what] = p.path;
         const i = $(`#i-${p.what}`); if (i) i.value = p.path;
         if (p.what === 'larp') { const h = document.querySelector('#inst-panel .head h2'); if (h && !st.inst.form.name) h.textContent = baseName(p.path); }
-        return instCheck();
+        drawInstSave(); return instCheck();
       }
       if (p.what === 'resources') { const i = $('#h-res'); if (i) { i.value = p.path; st.hf.resources = p.path; } return; }
       const i = $(`#s-${p.what}`); if (i) i.value = p.path;

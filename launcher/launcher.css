@@ -981,3 +981,27 @@ main { grid-template-columns: 1fr clamp(360px, 26vw, 520px); }
 .inst-panel .enter #i-rm svg { width: 18px; height: 18px; }
 .inst-panel .enter #i-rm:hover { background: var(--danger); border-color: var(--danger); color: var(--night-0); }
 .setnav a[hidden] { display: none; }
+
+/* Installations, easier to read: the checks first and compact, one short hint per field (the long one is the
+   tooltip, the "?" by the label), the rarely changed options folded, Save greyed until something changed. */
+.inst-panel .form { gap: 16px; }
+.inst-panel .form > .checks { flex: none; }
+.inst-panel .checks div { grid-template-columns: 12px 70px 1fr; padding: 7px 12px; font-size: 12px; line-height: 1.4; }
+.inst-panel .f .field { height: 36px; font-size: 14px; }
+.inst-panel .f select { height: 36px; line-height: 36px; font-size: 14px; }
+.inst-panel .f > label, .inst-panel .f.two label { display: flex; align-items: center; gap: 6px; }
+.inst-panel .f.two label { font-size: 12px; color: var(--mist); margin-bottom: 6px; }
+.inst-panel label .q { font-style: normal; font-size: 10px; width: 14px; height: 14px; display: inline-grid; place-items: center; border: 1px solid var(--hair); border-radius: 50%; color: var(--mist-2); cursor: help; }
+.inst-panel .f .hint { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; cursor: help; }
+.inst-panel .more { border-top: 1px solid var(--hair); padding-top: 12px; display: flex; flex-direction: column; gap: 14px; }
+.inst-panel .more > summary { cursor: pointer; font-size: 12px; color: var(--mist); list-style: none; user-select: none; }
+.inst-panel .more > summary::before { content: '▸'; display: inline-block; width: 14px; transition: transform .15s; }
+.inst-panel .more[open] > summary::before { transform: rotate(90deg); }
+.inst-panel .more > summary:hover { color: var(--sand); }
+.inst-panel .more[open] > summary { margin-bottom: 14px; }
+.inst-panel #i-save.no, .inst-panel #i-save.no:hover { background: var(--night-3); color: var(--mist-2); cursor: default; }
+
+/* The rail's "Plays on" card: the game line wraps to two lines instead of being cut. */
+.plays span { align-items: flex-start; }
+.plays span i { margin-top: 5px; }
+.plays span em { font-style: normal; min-width: 0; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
