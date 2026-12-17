@@ -5805,7 +5805,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     // walk_order=straight: under a running go-straight order, its blend ratio held every frame (as VI-MP by elaaabozak
     // does): a copy that falls behind a runner speeds up at once, with no new order and no restarted stride. 13-12 logs
     // without it: copies ran at 71-73 % of their player and sprinted at 42-81 %, and were placed 8 m.
-    if (straightNow && rm.psAt && spNow > 0.5f && !aimHolds && !rm.psStopping) {
+    if (rm.psAt && spNow > 0.5f && !aimHolds && !rm.psStopping) {
         PED::SET_PED_MAX_MOVE_BLEND_RATIO(rm.ped, 3.0f);
         TASK::SET_PED_DESIRED_MOVE_BLEND_RATIO(rm.ped, straightMbr);
         ++rm.diagMove.blendN;
@@ -5813,7 +5813,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     }
     // blend_gain: the pace fitted to its player's speed, held every frame (no new order, no restarted stride). Not under
     // a go-straight order, which holds its own (above).
-    if (o.moveBlend > 0 && !aimHolds && !(straightNow && rm.psAt)) {
+    if (o.moveBlend > 0 && !aimHolds && !rm.psAt) {
         PED::SET_PED_MAX_MOVE_BLEND_RATIO(rm.ped, 3.0f);
         TASK::SET_PED_DESIRED_MOVE_BLEND_RATIO(rm.ped, o.moveBlend);
         ++rm.diagMove.blendN;
