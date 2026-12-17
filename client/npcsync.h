@@ -7,8 +7,8 @@
 //   pose (MOVE, npc_rate a second, or the server's vimp_npc_rate) and its death (HEALTH), and GONE when its game removes it or it is left behind.
 // - Everyone else makes a copy (a mission entity, as a player's copy) and drives it with the same follow and gait
 //   code as a player's copy. The server passes it to whoever is in range, as any entity.
-// - Only with a server that answers blob HELLO_NPCS (vimp_npc_sync on, the default in 0.2.8+): an older server, or
-//   npc_sync=0, keeps the people to each game, as before.
+// - Only with a server that answers blob HELLO_NPCS (always, since vimp_npc_sync is ignored): an older server keeps
+//   the people to each game, as before. There is no client setting.
 // What is shared: the people on foot within npc_radius (120 m) of us, the nearest npc_max (24, and no more than the
 // server allows) of them; not players, not our or anyone's copies, not people a script made (mission entities),
 // not people in a vehicle (npc_in_vehicles=1: those in a car the others see too, ours or shared traffic). With players_only=1 the game makes people again
@@ -25,11 +25,16 @@
 // person's entity in the OUTFIT nodes when it changes; one person read every 100 ms at most. The others dress the
 // copy in it as they dress a player's copy, after every player's copy that needs it. The server keeps the nodes as
 // any entity's (nothing changed there). npc_outfit=0: a copy wears the model's own pick, as before.
+// Where two players' areas meet, one game makes the people (npcowner.h): of the players who share people, the one
+// with the lowest id whose keep range reaches a place. Ours there are dropped (GONE) and removed, the game's own new
+// ones too (here and in clearworld.h's sweeps), and that player's copies are shown instead: two games used to show
+// everyone twice (22 people within 150 m became 42 near a second player, 2026-12-16).
 // Not yet: a push without damage happens only where it was done.
 //
 // Included inside vimp.cpp's namespace, after clearworld.h (its pool walk and references).
 // The log: "npcs:" when the server says yes, then every 60 s how many we share and how many copies we show.
 #pragma once
+#include "npcowner.h"
 
 namespace npcsync {
 
@@ -84,6 +89,12 @@ struct State {
     std::map<uint16_t, uint8_t> remoteReact;
     int reactSent = 0, reactApplied = 0, handoversIn = 0, handoversOut = 0, dedupAdopted = 0, inVehSeated = 0;
     int weaponsSent = 0, shotsSent = 0;
+    // Where another game makes the people (npcowner.h).
+    npcowner::Sharers sharers;
+    std::vector<npcowner::Sharer> others;  // sharing players and where they are, every scan
+    std::unordered_set<uint16_t> yieldSaid;
+    float myPos[3] = {};  // where we were at the last scan
+    int yieldedOut = 0, yieldedDeleted = 0, yieldFailed = 0;
 } g;
 
 bool active() { return g.active && g_cfg.npcSync; }
@@ -92,6 +103,31 @@ constexpr uint8_t KIND_NPC_HIT = 28, KIND_NPC_HURT = 29;
 bool shares(uintptr_t p) { return g.byPtr.count(p) != 0; }
 bool full() { return static_cast<int>(g.mine.size()) >= g.max; }
 float radius() { return g_cfg.npcRadius; }
+
+// Who shares people, and where they are: a player who owns a shared person lately (an older game shares none).
+void lookAtSharers(uint64_t now) {
+    for (auto& [id, rm] : g_remotes)
+        if (rm.kind == ENTITY_PED && !rm.left && rm.owner && static_cast<int>(rm.owner) != g_myId) g.sharers.saw(rm.owner, now);
+    g.sharers.forget(now);
+    g.others.clear();
+    for (auto& [id, rm] : g_remotes) {
+        if (rm.kind != ENTITY_PLAYER || id == kMirrorId || rm.stale || rm.samples.empty() || !g.sharers.is(id, now)) continue;
+        npcowner::Sharer s;
+        s.id = id;
+        std::memcpy(s.pos, rm.samples.back().second.pos, sizeof s.pos);
+        g.others.push_back(s);
+        if (static_cast<int>(id) < g_myId && g.yieldSaid.insert(id).second)
+            logf("npcs: player %u shares people too and has the lower id: where its area meets ours, its game makes the "
+                 "people and ours are removed", id);
+    }
+}
+
+// Whether the people at a place are another game's to make (npcowner.h).
+bool yieldsAt(float x, float y, float z) {
+    if (!active()) return false;
+    const float at[3] = {x, y, z};
+    return npcowner::yields(g_myId, g.myPos, at, g.others, radius());
+}
 
 // A node of one of our people, versioned per person and node (see Mine::version).
 void node(Mine& m, uint8_t kind, const std::vector<uint8_t>& data) {
@@ -135,6 +171,9 @@ void hello() {
     g.byPtr.clear();
     g.notOurs.clear();
     g.remoteReact.clear();
+    g.sharers = npcowner::Sharers{};
+    g.others.clear();
+    g.yieldSaid.clear();
     g.active = false;
     g.damage = false;
     g.handover = false;
@@ -325,7 +364,11 @@ bool guardedMission(Entity e, bool& mission, bool& player) {
 void scan(Ped me, uint64_t now) {
     if (population::g.posAt == -1) population::findPos(me);
     if (population::g.posAt < 0) return;
+    lookAtSharers(now);
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    g.myPos[0] = at.x;
+    g.myPos[1] = at.y;
+    g.myPos[2] = at.z;
     float r2 = g_cfg.npcRadius * g_cfg.npcRadius, out2 = (g_cfg.npcRadius + 20) * (g_cfg.npcRadius + 20);
     // Ours that are gone, another entity now, or left behind.
     for (auto it = g.mine.begin(); it != g.mine.end();) {
@@ -334,6 +377,13 @@ void scan(Ped me, uint64_t now) {
         bool same = resolveEntity(&m.ref) == m.ptr && ENTITY::DOES_ENTITY_EXIST(m.ref);
         bool inReach = same && population::entityPos(m.ptr, x, y, z) &&
                     (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z) <= out2;
+        if (inReach && yieldsAt(x, y, z)) {  // another game makes the people here: ours goes, its copy stays
+            Entity ref = m.ref;
+            drop(it++);
+            ++g.yieldedOut;
+            if (!clearworld::guardedDelete(ref, false)) ++g.yieldFailed;
+            continue;
+        }
         bool inCar = same && ridesUnshared(m.ref);
         // A CLAIM the server never answered (past its limit, say): its place is freed.
         bool unanswered = !m.net && now - m.claimedAt > 10000;
@@ -341,7 +391,6 @@ void scan(Ped me, uint64_t now) {
         if (!same || !inReach || inCar || unanswered) drop(it++, same && !inReach && !unanswered);
         else ++it;
     }
-    if (full()) return;
     // Not ours to share: us, the copies we show, people whose pointer is a script's or in a car (for 5 s).
     std::unordered_set<uintptr_t> skip;
     if (uintptr_t p = resolveEntity(&me)) skip.insert(p);
@@ -352,17 +401,26 @@ void scan(Ped me, uint64_t now) {
         if (now >= it->second) it = g.notOurs.erase(it);
         else ++it;
     }
-    std::vector<std::pair<float, uintptr_t>> close;
+    struct Near {
+        float d2;
+        uintptr_t p;
+        float pos[3];
+    };
+    std::vector<Near> close;
     for (uintptr_t p : poolEntries(3, 8192)) {
         if (skip.count(p) || g.byPtr.count(p) || g.notOurs.count(p)) continue;
         float x = 0, y = 0, z = 0;
         if (!population::entityPos(p, x, y, z)) continue;
         float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);
-        if (d2 <= r2) close.push_back({d2, p});
+        if (d2 <= r2) close.push_back({d2, p, {x, y, z}});
     }
-    std::sort(close.begin(), close.end());
-    for (auto& [d2, p] : close) {
-        if (full()) break;
+    std::sort(close.begin(), close.end(), [](const Near& a, const Near& b) { return a.d2 < b.d2; });
+    constexpr int kYieldDeletes = 16;  // the game's own people removed a scan where another game makes them
+    int deletes = 0;
+    for (const Near& n : close) {
+        uintptr_t p = n.p;
+        bool yield = yieldsAt(n.pos[0], n.pos[1], n.pos[2]);
+        if (yield ? deletes >= kYieldDeletes : full()) continue;
         Entity ref;
         if (!clearworld::refOf(p, ref)) continue;
         bool mission = false, player = false;
@@ -370,6 +428,15 @@ void scan(Ped me, uint64_t now) {
             ridesUnshared(ref) ||
             ENTITY::IS_ENTITY_DEAD(ref)) {
             g.notOurs[p] = now + 5000;
+            continue;
+        }
+        if (yield) {  // the game's own person where another game makes the people: its copy is there instead
+            ++deletes;
+            if (clearworld::guardedDelete(ref, false) && !ENTITY::DOES_ENTITY_EXIST(ref)) ++g.yieldedDeleted;
+            else {
+                ++g.yieldFailed;
+                g.notOurs[p] = now + 5000;
+            }
             continue;
         }
         uint16_t local = static_cast<uint16_t>(kLocalBase + g.nextLocal);
@@ -387,6 +454,17 @@ void scan(Ped me, uint64_t now) {
         c.entityKind = ENTITY_PED;
         g_relSend.push(c);
     }
+}
+
+// world_sweep_new (clearworld.h): a person the game just made near us stays while we can still share it, unless
+// another game makes the people there.
+bool keepsNew(uintptr_t p, Ped me) {
+    if (!active() || full() || population::g.posAt < 0) return false;
+    float x = 0, y = 0, z = 0;
+    if (!population::entityPos(p, x, y, z)) return false;
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);
+    return d2 <= radius() * radius() && !yieldsAt(x, y, z);
 }
 
 // Every pass, from tick().
@@ -608,8 +686,12 @@ void step(Ped me, uint64_t now) {
              g.mine.size(), g.claimed, g.dropped, g.deaths, (unsigned long long)((now - g.saidAt) / 1000), g.outfitsSent, g.refsSent,
              g.outfitsFailed, g.reactSent, g.reactApplied, g.handoversIn, g.handoversOut, g.dedupAdopted, g.inVehSeated,
              g.weaponsSent, g.shotsSent, copies, waiting, osync::g_refsApplied, osync::g_refsFailed);
+        if (g.yieldedOut || g.yieldedDeleted || g.yieldFailed)
+            logf("npcs: where a lower id makes the people: %d of ours dropped, %d of the game's own removed, %d not removed "
+                 "(%zu sharing players near)", g.yieldedOut, g.yieldedDeleted, g.yieldFailed, g.others.size());
         g.saidAt = now;
         g.claimed = g.dropped = g.deaths = g.outfitsSent = g.outfitsFailed = g.refsSent = 0;
+        g.yieldedOut = g.yieldedDeleted = g.yieldFailed = 0;
     }
 }
 

@@ -1518,7 +1518,7 @@ bool jackGuard(Ped me, uint64_t now) {
         if (pedOrdersOk(me)) TASK::CLEAR_PED_TASKS(me, FALSE, FALSE);
         noteEnterStop("jack guard: the seat is another player's and the car is full");
         logf("jack guard: seat %d of vehicle %u is #%u's and no seat is free (of %d): we stop getting in", seat, net, who, max + 1);
-        kit::chatLine("seat", "that seat is taken and the car is full", kit::kSun);
+        kit::chatNote("seat", "that seat is taken and the car is full", kit::kSun);
         return true;
     }
     if (g_srvVehicles && net) {

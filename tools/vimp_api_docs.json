@@ -1670,7 +1670,7 @@
         {"name": "reason", "type": "string|nil", "desc": "Failure reason ('unknown weapon', 'refused', 'not allowed') when ok is false."}
       ],
       "summary": "Adds a GTA VI weapon item to the local player's inventory.",
-      "notes": "GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Requires weapon_give=1 in vimp.ini (enabled by default). Remote players see the weapon once drawn.",
+      "notes": "GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn.",
       "example": "local ok, err = GiveWeaponToPed(PlayerPedId(), 'WEAPONSPEC_PISTOL', 120)"
     },
     {

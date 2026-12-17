@@ -83,8 +83,10 @@ The debug panel (F11) has a `voice:` line:
   - every member of the frame's channels, and everyone listening to those channels, the way Mumble handles a voice
     target;
   - the players the frame names;
-  - with the proximity flag, every player within `range` metres. The server caps the range at 100 m and checks it
-    against its own positions.
+  - with the proximity flag, every player within `range` metres in the speaker's routing bucket
+    (`SetPlayerRoutingBucket`): a player in another bucket does not see the speaker, so does not hear them either. The
+    server caps the range at 100 m and checks it against its own positions. Channels and named players reach across
+    buckets (a call, a radio).
 
   The server also caps each player at 75 frames a second. A player a server script has muted reaches no one.
 - **Playback:** each speaker gets a short buffer against network jitter. Playback starts after 60 ms of voice. A lost
@@ -94,6 +96,11 @@ The debug panel (F11) has a `voice:` line:
   - by distance and by side, relative to the camera;
   - a resource's volume override plays a speaker flat at that volume;
   - an audio submix plays as a band-limited radio voice.
+- **Mouth:** while a player's voice arrives, their copy's mouth moves: the client gives the copy the game's facial mood
+  `moodtalking` (`_SET_PLAYER_FACIAL_MOOD`), and `moodnormal` when they stop, then lets the mood go
+  (`_CLEAR_PLAYER_FACIAL_MOOD`) so the game's own faces come back. It changes only when a player starts or stops
+  talking. A model without that mood keeps a still mouth; a fault turns it off and logs it. Nothing on the wire: it
+  follows the voice frames that arrive.
 
 ## Resources (pma-voice)
 

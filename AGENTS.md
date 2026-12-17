@@ -25,6 +25,7 @@ exports). It is a fan project: never add game files, dumped game code or Rocksta
   `vimp_*` convar of the core ([Resource options](#resource-options)).
 - **Old clients and servers keep working:** new wire messages go behind a `HELLO_<feature>` handshake (section 4).
 - **Never guess** a game native, hash or address. Check it.
+- **Sync changes say which situation:** `Sync: F9, V5` in the pull request, only when it touches the sync.
 - **Docs move with the code**, and a new document gets a row in `docs/README.md`.
 - **Report what you really tested.** If you could not run something (the game, Windows), say so in the pull
   request instead of implying it passed.
@@ -83,7 +84,10 @@ Runbooks in `.agents/skills/`: `vimp-build-test`, `vimp-add-sync-feature`, `vimp
    sensible non-zero default: a `vimp_*` convar for the server (documented in `packaging/server.cfg.example`), a
    launcher setting for the client (below). Say in the pull request which numbers can be tuned. Old clients and servers
    are protected by the `HELLO_<feature>` handshake (section 4), not by switches.
-4. Update the docs the change touches, in the same change.
+4. Update the docs the change touches, in the same change. A change that moves a situation of
+   `docs/SYNC-STATUS.md` also changes its row there and says so in the pull request description with a
+   `Sync: F9, V5` line (optional for anything else; `tools/sync_tag.py` labels the pull request and rejects an
+   ID that is not in the list). vimp.app/status shows the pull request on those rows.
 5. Open a pull request into `develop`, without changing any `version`. Fill in the template.
 
 Once a change is merged into `develop`, the VI-MP team builds it, tests it in the game and puts it in a release.

@@ -202,6 +202,19 @@ struct Cursor {
     }
 };
 
+// The game window's own pixels and real pixels can differ: a game that is not per-monitor DPI aware on a monitor
+// scaled 125/150/200% in Windows gets its mouse messages and its client area in logical pixels (the real ones over
+// the scale), while the page (vimp.exe) and the picture are sized in real pixels. A point from one is carried to the
+// other by the two sizes of the client area. Either size unknown (0) or equal: the point as it is.
+inline POINT scalePoint(POINT p, int fromW, int fromH, int toW, int toH) {
+    if (fromW <= 0 || fromH <= 0 || toW <= 0 || toH <= 0 || (fromW == toW && fromH == toH)) return p;
+    const auto one = [](LONG v, int from, int to) {
+        const double r = static_cast<double>(v) * to / from;
+        return static_cast<LONG>(r < 0 ? r - 0.5 : r + 0.5);
+    };
+    return POINT{one(p.x, fromW, toW), one(p.y, fromH, toH)};
+}
+
 // Who moves the page's cursor in relative mode. The game window's WM_INPUT when it gets any; but a game that reads
 // the mouse on a thread of its own (SDL 3, which larp loads, registers raw input to a window of its own) leaves the
 // game's window without it, and the cursor stood still in the middle. Then the steps come from a low-level mouse
@@ -268,6 +281,7 @@ struct FrameView {
     HWND game = nullptr;                 // the game's window
     bool cursor = false;                 // draw the page's cursor (a page holds the cursor, the game hides Windows')
     int cx = 0, cy = 0, cw = 1, ch = 1;  // where, in pixels of the client area (cw x ch)
+    float cursorScale = 1.0f;            // the game's monitor's display scaling (1.5 at 150%): the cursor's size
 };
 void frameView(FrameView& v);
 // The triple buffer's reader slot (take()) now held for picture generation `gen`, so the overlay can carry on

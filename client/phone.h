@@ -180,7 +180,7 @@ bool command(const std::string& line) {
     std::memset(g_nameHeld, 0, sizeof g_nameHeld);
     logf("controls: listening for 15 s (IS_CONTROL_JUST_PRESSED and IS_CONTROL_PRESSED, groups 0-2, actions 0-%d and "
          "%d of V's names)", kActions - 1, kNameCount);
-    kit::chatLine("controls", "15 s: walk a few steps, then open the phone; the numbers go to " + g_logName, kit::kSun);
+    kit::chatNote("controls", "15 s: walk a few steps, then open the phone; the numbers go to " + g_logName, kit::kSun);
     return true;
 }
 
@@ -221,7 +221,7 @@ void saw(const char* how, int group, const char* what) {
     logf("controls: group %d action %s %s", group, what, how);
     char b[96];
     snprintf(b, sizeof b, "group %d action %s %s", group, what, how);
-    kit::chatLine("controls", b, kit::kSun);
+    kit::chatNote("controls", b, kit::kSun);
 }
 
 void probe(Ped me, uint64_t now) {

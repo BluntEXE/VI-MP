@@ -204,7 +204,7 @@ void finish(uint64_t now) {
     if (g.hasRem) snprintf(rem, sizeof rem, "%s %d and %d", g.rem.label, g.rem.taskChanges, g.rem.stateChanges);
     logf("tasks: end after %.0f s: %d sweeps; me %d task changes, %d state changes; %s", since(now), g.sweeps,
          g.me.taskChanges, g.me.stateChanges, rem);
-    if (g.chat) kit::chatLine("tasks", "done (log: tasks)", kit::kSun);
+    if (g.chat) kit::chatNote("tasks", "done (log: tasks)", kit::kSun);
     g.until = 0;
 }
 
@@ -264,7 +264,7 @@ void start(int s, const char* why, bool chat) {
     Ped me = PLAYER::PLAYER_PED_ID();
     if (!me.valid()) {
         logf("tasks: PLAYER_PED_ID invalid: nothing done");
-        if (chat) kit::chatLine("tasks", "no ped of ours yet: nothing done", kit::kSun);
+        if (chat) kit::chatNote("tasks", "no ped of ours yet: nothing done", kit::kSun);
         return;
     }
     if (!chat) logf("tasks: started by %s", why);
@@ -303,7 +303,7 @@ void start(int s, const char* why, bool chat) {
     if (!chat) return;
     char b[96];
     snprintf(b, sizeof b, "%d s: punch, kick, get in and out of a car (log: tasks)", s);
-    kit::chatLine("tasks", b, kit::kSun);
+    kit::chatNote("tasks", b, kit::kSun);
 }
 
 }  // namespace actionprobe

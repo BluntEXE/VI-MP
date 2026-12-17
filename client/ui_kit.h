@@ -838,8 +838,8 @@ inline void notices() {
     }
 }
 
-// The chat, bottom left above the badge: the last lines, each on a faint plate. With `typing`, the entry line.
-// kind: what drew it (chatBox, the new look, tells them apart; chat, the classic one, only by the name).
+// The chat's lines, kept to draw (chatBox, bottom left above the badge) and to scroll back through.
+// kind: what it is (chatBox draws each kind its own way).
 enum ChatKind { CHAT_PLAYER, CHAT_SYSTEM, CHAT_NOTE, CHAT_ME };
 struct ChatLine {
     std::string name, body;  // name "": a system line
@@ -920,7 +920,7 @@ inline float plainMeasure(const std::string& s, float size) {
     return a;
 }
 
-// chat_font_warm (ui.h, once we are in a server): the players' chat face loaded before anyone writes, not in the
+// plainWarm (ui.h, once we are in a server): the players' chat face loaded before anyone writes, not in the
 // frame that draws the first line (the beta.8 test: our pass took 549 ms the frame inuckles's "ç" came). Measures
 // and draws, all but invisible, a line with the accents a chat has, at the chat's size. Returns the ms it took here
 // (the drawing itself is ViceHook's, later in the frame).
@@ -942,40 +942,7 @@ inline float plain(const std::string& s, float x, float y, float size, uint32_t 
     return plainMeasure(s, px);
 }
 
-inline void chat(bool typing, const std::string& entry) {
-    float x = u(24), size = u(21), lineH = u(29), bottom = H - u(24) - u(40) - u(20) - g_bottomLift;
-    float w = u(560);
-    if (typing) {
-        float h = u(38), y = bottom - h;
-        rect(x, y, w, h, kNight0, 0.84f);
-        rect(x, y + h - u(3), w, u(3), kFlamingo, 1);
-        float tx = x + u(12), ty = y + (h - u(3) - size * 1.2f) / 2;
-        tx += text("SAY", tx, ty + u(3), u(16), XBOLD, kFlamingo, 1, 0, false, 100) + u(10);
-        tx += plain(entry, tx, ty + u(1), std::round(size * 0.86f), kSand, 1);
-        if ((g_now / 500) % 2 == 0) rect(tx + u(5), y + u(8), u(2), u(20), kSand, 1);
-        text("ENTER SEND · ESC CLOSE", x + w - u(12), ty + u(4), u(14), SEMI, kMist2, 1, 2, false, 100);
-        bottom = y - u(8);
-    }
-    int shown = 0;
-    float y = bottom - lineH;
-    for (auto it = g_chat.rbegin(); it != g_chat.rend() && shown < 7; ++it, ++shown) {
-        uint64_t age = g_now - it->born;
-        if (!typing && age > kChatMs) break;
-        float a = typing || age < kChatMs - 1000 ? 1.0f : (kChatMs - age) / 1000.0f;
-        bool sys = it->name.empty();
-        float wN = sys ? 0 : measure(it->name, size, XBOLD, 15) + measure(" ", size, SEMI);
-        float bodySize = std::round(size * 0.86f);
-        float wB = sys ? measure(it->body, size, BLACK_IT, 0) : plainMeasure(it->body, bodySize);
-        rect(x, y, u(10) + wN + wB + u(10), lineH - u(2), kNight0, 0.5f * a);
-        float tx = x + u(10), ty = y + (lineH - u(2) - size * 1.2f) / 2;
-        if (!sys) { text(it->name, tx, ty, size, XBOLD, it->colour, a, 0, true, 15); tx += wN; }
-        if (sys) text(it->body, tx, ty, size, BLACK_IT, kMist, a, 0, true, 0);
-        else plain(it->body, tx, ty + u(1), bodySize, kSand, a);
-        y -= lineH;
-    }
-}
-
-// ---- the chat, new look (chat_style=new; chat above is chat_style=classic) -------------------------------------
+// ---- the chat ---------------------------------------------------------------------------------------------------
 // The lines on dark plates with a slanted edge in the sender's colour, long ones in several rows; the entry bar with
 // a SAY / CMD chip, the brand's stripe under it, a cursor that moves, the selection, and the commands that fit what
 // is typed. While typing: more lines, their times, scrolling back (PgUp/PgDn) and one picked to copy (Ctrl+Up/Down).

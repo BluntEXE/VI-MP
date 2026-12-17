@@ -124,7 +124,11 @@ int wmain(int argc, wchar_t** argv) {
                 chatLine("Tomas R.", "on my way, I am in Ocean Beach", kFlamingo);
             }
             notices();
-            chat(true, "give me 2 min");
+            ChatView cv;
+            cv.typing = true;
+            cv.entry = "give me 2 min";
+            cv.cur = cv.selLo = cv.selHi = cv.entry.size();
+            chatBox(cv);
             badge({1, "Leonida Roleplay", "Alex", "", 38});
         } else if (scene == 4) {
             // The settings menu (settings.h) over the badge and the list.

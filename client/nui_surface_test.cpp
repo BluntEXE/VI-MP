@@ -152,6 +152,23 @@ int main() {
         check(isButtonDown(WM_LBUTTONDBLCLK) && isButtonUp(WM_XBUTTONUP) && !isButtonDown(WM_MOUSEWHEEL), "down, up");
     }
     {
+        // Windows' display scaling: a game that is not per-monitor aware at 150% gets 1280x720 of a 1920x1080 area.
+        const POINT a = scalePoint(POINT{640, 360}, 1280, 720, 1920, 1080);
+        check(a.x == 960 && a.y == 540, "150%: the game's pixels to real ones");
+        const POINT b = scalePoint(POINT{1279, 719}, 1280, 720, 1920, 1080);
+        check(b.x == 1919 && b.y == 1079, "150%: the far corner");
+        const POINT c = scalePoint(POINT{1000, 500}, 1536, 864, 1920, 1080);
+        check(c.x == 1250 && c.y == 625, "125%");
+        const POINT d = scalePoint(POINT{1920, 1080}, 3840, 2160, 1920, 1080);
+        check(d.x == 960 && d.y == 540, "200%: real pixels back to the game's");
+        const POINT e = scalePoint(POINT{-3, 7}, 1280, 720, 1920, 1080);
+        check(e.x == -5 && e.y == 11, "outside the area: rounded away from zero");
+        const POINT f = scalePoint(POINT{123, 45}, 1920, 1080, 1920, 1080);
+        check(f.x == 123 && f.y == 45, "100%: unchanged");
+        const POINT g = scalePoint(POINT{123, 45}, 0, 0, 1920, 1080);
+        check(g.x == 123 && g.y == 45, "the game's size not known yet: unchanged");
+    }
+    {
         Cursor c;
         c.size(1920, 1080);
         c.absolute(100, 200);

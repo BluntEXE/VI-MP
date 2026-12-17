@@ -3,8 +3,8 @@
 // nodes are gear.h's (see there for what each does, where it comes from and the nodes' layouts); this is the game side.
 // All three are on by default; each one turns off in vimp.ini (=0) or in the settings.
 //
-// - The loadout is read from our ped's own inventory with weaponsync.h's reads, so it needs weapon_give=1 (the
-//   default) and a build whose functions match the dump; it is given to a copy with the inventory's own add, one
+// - The loadout is read from our ped's own inventory with weaponsync.h's reads, so it needs a build whose functions
+//   match the dump; it is given to a copy with the inventory's own add, one
 //   weapon every 200 ms, none put in its hand (the hand is weaponsync.h's). body_weapons=1 (with loadout_sync) then
 //   shows the body attach points.
 // - Gadgets: binoculars at the eyes go as aiming (vimp.cpp asks binocularsUp() beside IS_PLAYER_FREE_AIMING), so the
@@ -258,7 +258,7 @@ void loadoutOurs(Ped me, uint64_t now, bool connected) {
     bool ok = readCarried(me, w);
     if (!ok && !g_loadoutOffSaid) {
         g_loadoutOffSaid = true;
-        logf("gear: our weapons cannot be read (weapon_give=0, or this build's inventory is not the dump's): no LOADOUT sent");
+        logf("gear: our weapons cannot be read (this build's inventory is not the dump's): no LOADOUT sent");
     }
     if (!g_loadout.read(now, ok ? &w : nullptr)) return;
     pushNode(static_cast<uint16_t>(g_myId), gear::NODE_LOADOUT, gear::writeLoadout(g_loadout.last));

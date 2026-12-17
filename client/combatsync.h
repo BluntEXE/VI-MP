@@ -201,6 +201,50 @@ void blowFelt(Ped me, Entity by, int dmg) {
     }
 }
 
+// The armour on each body part of our ped, and setting a part back. ViceHook's list calls the first VI_GET_PED_VITAL
+// and has the second unnamed; rage.tools' names (_GET_PED_ARMOUR_ON_BODY_PART, _FORCE_SET_PED_ARMOUR_ON_BODY_PART)
+// fit the exe: the getter reads part `part` of the ped's armour records and answers -1.0 when no piece is on it
+// (game+0x4BEA900); the setter, with its last argument false, stores the value (game+0x4BE2490) and does nothing on a
+// part with no piece. Guarded: a fault turns armour off and a hurt goes to health as before.
+constexpr uint64_t kArmourOnPart = 0x8A0D044446E8FB87ull, kSetArmourOnPart = 0xD4074D363491668Full;
+bool g_armourBroken = false;
+bool readArmour(Ped me, float (&parts)[combat::kArmourParts]) {
+    if (g_armourBroken) return false;
+    __try {
+        for (int i = 0; i < combat::kArmourParts; ++i) parts[i] = vh::invoke<float>(kArmourOnPart, me, i);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_armourBroken = true;
+        return false;
+    }
+}
+bool writeArmour(Ped me, const float (&parts)[combat::kArmourParts], const float (&was)[combat::kArmourParts]) {
+    __try {
+        for (int i = 0; i < combat::kArmourParts; ++i)
+            if (parts[i] != was[i]) vh::invoke<void>(kSetArmourOnPart, me, parts[i], i, FALSE);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_armourBroken = true;
+        return false;
+    }
+}
+// What of a HURT our armour takes (combat::absorb); the damage left for our health.
+int armourTakes(Ped me, int dmg, uint16_t from) {
+    float parts[combat::kArmourParts], was[combat::kArmourParts];
+    if (!readArmour(me, parts)) return dmg;
+    std::memcpy(was, parts, sizeof was);
+    int left = combat::absorb(parts, dmg);
+    if (left == dmg) return dmg;
+    if (!writeArmour(me, parts, was)) {
+        logf("combat: armour off: setting it faulted (guarded)");
+        return dmg;
+    }
+    static uint32_t said = 0;
+    if (often(++said))
+        logf("combat: hurt by player %u: our armour took %d of %d (torso now %.0f; %u so far)", from, dmg - left, dmg, parts[1], said);
+    return left;
+}
+
 void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     if (b.size() < 12) return;
     uint16_t from, dmg;
@@ -218,14 +262,15 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     auto f = g_remotes.find(from);
     if (f != g_remotes.end() && f->second.spawned && ENTITY::DOES_ENTITY_EXIST(f->second.ped)) by = f->second.ped;
     int before = ENTITY::GET_ENTITY_HEALTH(me);
-    if (g_cfg.hurtApply) {
+    int left = armourTakes(me, dmg, from);  // the armour first (C16); 0: it took it all
+    if (left > 0 && g_cfg.hurtApply) {
         Hash w = static_cast<Hash>(weapon & 0xFFFFFFFFull);
-        PED::APPLY_DAMAGE_TO_PED(me, dmg, -1, by, TRUE, w ? w : kNoWeapon);
-        g_hurt.given(before, dmg, now);
-    } else {
-        setHealth(me, before - dmg, by);
+        PED::APPLY_DAMAGE_TO_PED(me, left, -1, by, TRUE, w ? w : kNoWeapon);
+        g_hurt.given(before, left, now);
+    } else if (left > 0) {
+        setHealth(me, before - left, by);
     }
-    g_hurtSinceGuard += dmg;
+    g_hurtSinceGuard += std::max(0, left);
     uint32_t w32 = static_cast<uint32_t>(weapon & 0xFFFFFFFFull);
     bool blow = w32 && combat::isMelee(arm::normalize(w32));
     if (blow) blowFelt(me, by, dmg);

@@ -146,11 +146,17 @@ fn config() -> (String, Config, Opts) {
                         _ => log(&format!("server.cfg: vimp_client_logs {d} is not on or off: keeping {}", if c.client_logs { "on" } else { "off" })),
                     }
                 }
-                // The game's own people, traffic and parked cars are not shared for now (two games on the same save
-                // each showed their own and the other's copy: everything twice). These settings do nothing.
-                for gone in ["vimp_npc_sync", "vimp_npc_handover", "vimp_npc_in_vehicles", "vimp_traffic_sync", "vimp_parked_sync", "vimp_traffic_handover"] {
+                // The game's own people, traffic and parked cars are always shared (one game makes them where two
+                // players meet); there is no switch.
+                for always in ["vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
+                    if cfg.var(always).is_some_and(|s| !s.trim().is_empty()) {
+                        log(&format!("server.cfg: {always} is ignored: the game's own people, traffic and parked cars are always shared"));
+                    }
+                }
+                // Handing people and cars over is not available for now. These settings do nothing.
+                for gone in ["vimp_npc_handover", "vimp_npc_in_vehicles", "vimp_traffic_handover"] {
                     if cfg.var(gone).is_some_and(|s| !s.trim().is_empty()) {
-                        log(&format!("server.cfg: {gone} is ignored: the game's own people and traffic are not shared in this version"));
+                        log(&format!("server.cfg: {gone} is ignored: it is not available in this version"));
                     }
                 }
                 if cfg.var("vimp_global_blips").is_some_and(|s| !s.trim().is_empty()) {

@@ -284,8 +284,6 @@ struct Settings {
     bool vehBurnout = true;                  // veh_burnout=0: a copy does not burn out
     bool vehPaint = true;                    // veh_paint=0: custom paint item hashes are not synced (Kerosene)
     // The weapon in a copy's hand (weaponsync.h).
-    bool weaponGive = true;                  // weapon_give=0: a copy is only told SET_CURRENT_PED_WEAPON
-    bool weaponGiveInternal = true;          // weapon_give_internal=0: no second way of giving (the game's give steps)
     // What a player carries and does with their hands (gear.h, gearsync.h); off until tested in game.
     bool bodyWeapons = true;                 // body_weapons=0 (with loadout_sync): carried weapons not shown on the body
     bool lookSync = true;                    // look_sync: a copy turns its head where its player looks (lookat.h)
@@ -329,7 +327,6 @@ struct Settings {
     int hangLogMs = 5000;                    // hang_log_ms: our pass stopped this long is written (0: off)
     bool logUploadPrevious = true;           // log_upload_previous=0: a last session that did not close is not sent
     int logPreviousKb = 256;                 // log_previous_kb: how much of its end is sent (16 to 4096)
-    bool chatFontWarm = true;                // chat_font_warm=0: the chat's font loads at the first line, as before
     // The game's pause (pausekeep.h). pause_keep_running=0: our pass stops with the game, as before.
     bool pauseKeepRunning = true;
     bool pauseWorldRuns = true;              // pause_world_runs=0: the world stays paused under the menu, as before
@@ -343,9 +340,8 @@ struct Settings {
     // world_sweep_new (clearworld.h), with players_only=1 and empty_world=1: every frame, a person the game has just
     // made (a pointer new in its ped pool) is deleted at once, wherever it is, before it is seen walking about.
     // The server's vimp_world_sweep_new sets it for everyone.
-    // npc_sync=1 (npcsync.h), with a server that says HELLO_NPCS: the game's own people near us are shared, and the
-    // others' shown. 0: each game keeps its people, as before.
-    bool npcSync = false;  // off for now, no setting: two games on the same save showed everyone twice
+    // npcsync.h, with a server that says HELLO_NPCS: the game's own people near us are shared, and the others' shown.
+    bool npcSync = true;  // no setting; where two players meet one game makes the people (npcowner.h)
     bool npcDamage = true;                   // npc_damage=0: copies of shared people stay invincible, as before
     bool npcOutfit = true;                   // npc_outfit=0: shared people's clothes are not sent or put on, as before
     bool npcOutfitFallback = true;           // npc_outfit_fallback=0: a person's copy left half undressed stays so, as before
@@ -359,8 +355,6 @@ struct Settings {
     int npcRate = 10;                        // npc_rate: poses a second of each
     int npcShowMax = 64;                     // npc_show_max: the most copies of others' people we show
     float npcDensity = 0.5f;                 // npc_density: with players_only=1 and sharing, this share of the game's usual people
-    bool weaponDropSync = true;              // weapon_drop_sync=0: no weapons dropped or picked up between players
-    bool weaponDropOnDeath = true;           // weapon_drop_on_death=0: dying drops nothing
     int weaponDropKey = 0;                   // weapon_drop_key: lets the weapon in hand go (none by default)
     int weaponPickupKey = 'E';               // weapon_pickup_key: picks up the weapon at our feet (none: off)
     int mapKey = VK_DOWN;                    // map_key: the game's key for its minimap (none: the badge never moves)
@@ -383,10 +377,10 @@ struct Settings {
     std::string theme;                       // theme: a theme's name, none, or empty: the one installed last
     // Phase 1-6 sync plan: every feature is always on (objects, NPCs, traffic, crime, vehicle and player polish), each
     // negotiated with the server in its HELLO_*. Only these tune it.
-    // S13-S15 shared ambient traffic and parked cars: off for now, two games on the same savegame see the same cars
-    // and show shared ones twice. Not read from vimp.ini: the game does not ask for HELLO_TRAFFIC.
-    bool trafficSync = false;
-    bool parkedSync = false;
+    // S13-S15 shared ambient traffic and parked cars, no setting: where two players meet one game makes the cars
+    // (trafficsync.h, npcowner.h), so the same parked car is not shown twice.
+    bool trafficSync = true;
+    bool parkedSync = true;
     int trafficMax = 12;                     // S13: traffic_max
     int parkedMax = 16;                      // S14: parked_max
     float trafficRadius = 150.0f;            // S13: traffic_radius
@@ -420,11 +414,21 @@ uint32_t joaatName(const std::string& s) {
     return h;
 }
 // One key name of phone_key: a letter or digit, F1-F24, UP DOWN LEFT RIGHT; 0 when not one.
+// A key as vimp.ini names it, for every *_key option (the launcher and the F2 menu write these names): a letter or a
+// digit, F1-F24, Enter, UP DOWN LEFT RIGHT, CAPSLOCK, LALT (or ALT), or a Windows key code of two or three digits.
+// 0: none, or not a key (the caller keeps its default where a key must be there).
 int keyByName(std::string k) {
     while (!k.empty() && k.front() == ' ') k.erase(0, 1);
     while (!k.empty() && k.back() == ' ') k.pop_back();
     for (auto& c : k) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     if (k.size() == 1 && std::isalnum(static_cast<unsigned char>(k[0]))) return k[0];
+    if (k == "ENTER" || k == "RETURN") return VK_RETURN;
+    if (k == "CAPSLOCK") return VK_CAPITAL;
+    if (k == "LALT" || k == "ALT") return VK_LMENU;
+    if (k.size() > 1 && k.size() <= 3 && k.find_first_not_of("0123456789") == std::string::npos) {
+        int code = std::atoi(k.c_str());  // voice_key=20 (a code) worked before this function read it
+        return code > 0 && code < 256 ? code : 0;
+    }
     if (k == "UP") return VK_UP;
     if (k == "DOWN") return VK_DOWN;
     if (k == "LEFT") return VK_LEFT;
@@ -432,6 +436,20 @@ int keyByName(std::string k) {
     if (k.size() > 1 && k[0] == 'F' && std::atoi(k.c_str() + 1) >= 1 && std::atoi(k.c_str() + 1) <= 24)
         return VK_F1 + std::atoi(k.c_str() + 1) - 1;
     return 0;
+}
+// The name keyByName reads back: "Enter", "F3", "T", "CAPSLOCK", "LALT", "DOWN"; "none" for 0; else its code.
+std::string keyIniName(int vk) {
+    if (!vk) return "none";
+    if (vk == VK_RETURN) return "Enter";
+    if (vk >= VK_F1 && vk <= VK_F24) return "F" + std::to_string(vk - VK_F1 + 1);
+    if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) return std::string(1, static_cast<char>(vk));
+    if (vk == VK_CAPITAL) return "CAPSLOCK";
+    if (vk == VK_LMENU) return "LALT";
+    if (vk == VK_UP) return "UP";
+    if (vk == VK_DOWN) return "DOWN";
+    if (vk == VK_LEFT) return "LEFT";
+    if (vk == VK_RIGHT) return "RIGHT";
+    return std::to_string(vk);
 }
 namespace phone { bool command(const std::string& line); }
 namespace console { void onResmon(const std::vector<uint8_t>& body); }  // console.h: KIND_RESMON
@@ -444,6 +462,8 @@ void step(Ped me, uint64_t now);
 }
 namespace npcsync {  // below, after clearworld.h
 void hello();
+bool keepsNew(uintptr_t p, Ped me);
+bool yieldsAt(float x, float y, float z);
 bool damage();
 bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 bool onEntity(uint16_t net, uint16_t local);
@@ -474,6 +494,10 @@ namespace lookat {  // lookat.h, after gearsync.h
 bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
 void hello();
 }  // namespace lookat
+namespace grimesync {  // grimesync.h, after lookat.h
+bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
+void hello();
+}  // namespace grimesync
 namespace npcsync {
 bool full();
 float radius();
@@ -481,6 +505,8 @@ void step(Ped me, uint64_t now);
 }
 namespace trafficsync {
 bool active();
+bool yieldsAt(float x, float y, float z);
+void takenByUs(Vehicle v);
 bool drivenActive();
 bool parkedActive();
 bool shares(uintptr_t p);
@@ -561,6 +587,23 @@ std::string iniString(const char* key, const std::string& def) {
     if (got > 0 && got < sizeof buf) return buf;
     GetPrivateProfileStringA("vimp", key, def.c_str(), buf, sizeof buf, (g_dir + "vimp.ini").c_str());
     return buf;
+}
+
+// Text a player typed (the name, the server's password), in UTF-8 as the wire and the game's text want it. The
+// launcher hands it over as VIMP_<KEY>, which the ANSI call above gives in the Windows code page: "Dómasosoy" left
+// as Windows-1252 bytes, the server could not read that HELLO and the player waited on FETCHING SERVER for ever.
+// vimp.ini, which the launcher writes in UTF-8, comes through the ANSI call unchanged. Paths keep iniString: the
+// file calls that open them are the ANSI ones.
+std::string iniText(const char* key, const std::string& def) {
+    std::wstring env = L"VIMP_";
+    for (const char* c = key; *c; ++c) env += static_cast<wchar_t>(*c >= 'a' && *c <= 'z' ? *c - 32 : *c);
+    wchar_t buf[256];
+    DWORD got = GetEnvironmentVariableW(env.c_str(), buf, 256);
+    if (got == 0 || got >= 256) return iniString(key, def);
+    int n = WideCharToMultiByte(CP_UTF8, 0, buf, static_cast<int>(got), nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<size_t>(n > 0 ? n : 0), '\0');
+    if (n > 0) WideCharToMultiByte(CP_UTF8, 0, buf, static_cast<int>(got), s.data(), n, nullptr, nullptr);
+    return s;
 }
 
 // The install's key, said in HELLO: the server makes this player's `license:` identifier of it (FiveM
@@ -785,7 +828,7 @@ void loadSettings() {
     DWORD n = sizeof pc;
     GetComputerNameA(pc, &n);
     g_cfg.server = iniString("server", g_cfg.server);
-    g_cfg.name = iniString("name", pc);
+    g_cfg.name = iniText("name", pc);
     // Each player's own log unless log= says otherwise: two games of one folder no longer share vimp.log.
     {
         std::string who;
@@ -794,7 +837,7 @@ void loadSettings() {
         g_logName = iniString("log", who.empty() ? "vimp.log" : "vimp-" + who + ".log");
     }
     keepPreviousLog();  // before the first line opens the log anew
-    g_cfg.password = iniString("password", "");
+    g_cfg.password = iniText("password", "");
     // model = auto (our own ped's model, the default) or a key; fallback_model = what to show when a model can't be made.
     std::string model = iniString("model", "auto");
     g_cfg.sendRealModel = model == "auto" || model.empty();
@@ -851,15 +894,7 @@ void loadSettings() {
     g_cfg.cs = iniString("cs", "0");
     g_cfg.serverKeys = iniString("server_keys", "1") != "0";
     g_cfg.voice = iniString("voice", "1") != "0";
-    {
-        std::string k = iniString("voice_key", "N");
-        for (auto& c : k) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
-        if (k.size() == 1) g_cfg.voiceKey = static_cast<unsigned char>(k[0]);
-        else if (k.size() >= 2 && k[0] == 'F' && atoi(k.c_str() + 1) >= 1 && atoi(k.c_str() + 1) <= 12) g_cfg.voiceKey = VK_F1 + atoi(k.c_str() + 1) - 1;
-        else if (k == "CAPSLOCK") g_cfg.voiceKey = VK_CAPITAL;
-        else if (k == "LALT" || k == "ALT") g_cfg.voiceKey = VK_LMENU;
-        else if (atoi(k.c_str()) > 0) g_cfg.voiceKey = atoi(k.c_str());
-    }
+    if (int vk = keyByName(iniString("voice_key", "N"))) g_cfg.voiceKey = vk;
     g_cfg.voiceOpen = iniString("voice_mode", "ptt") == "open";
     g_cfg.voiceVolume = static_cast<float>(atof(iniString("voice_volume", "1").c_str()));
     g_cfg.micGain = static_cast<float>(atof(iniString("mic_gain", "1").c_str()));
@@ -947,11 +982,7 @@ void loadSettings() {
     g_cfg.catchupMovingS = std::max(0.0f, std::min(2.0f, static_cast<float>(std::atof(iniString("catchup_moving_s", "0.6").c_str()))));
     g_cfg.catchupMovingEvery = std::max(1, std::min(10, std::atoi(iniString("catchup_moving_every", "4").c_str())));
     g_cfg.retaskSlow = std::max(0.0f, std::min(1.0f, static_cast<float>(std::atof(iniString("retask_slow", "0").c_str()))));
-    {
-        std::string k = iniString("debug_key", "F11");
-        int fnum = (k.size() > 1 && (k[0] == 'F' || k[0] == 'f')) ? std::atoi(k.c_str() + 1) : 0;
-        if (fnum >= 1 && fnum <= 24) g_cfg.debugKey = VK_F1 + fnum - 1;
-    }
+    if (int vk = keyByName(iniString("debug_key", "F11"))) g_cfg.debugKey = vk;
     {
         std::string m = iniString("move", "lead");
         g_cfg.move = m == "set" ? follow::SET : (m == "task" ? follow::TASK : (m == "lead" ? follow::LEAD : follow::BLEND));
@@ -997,7 +1028,6 @@ void loadSettings() {
     g_cfg.connLostQuit = iniString("conn_lost_quit", "0") == "1";
     g_cfg.meleeBlame = iniString("melee_blame", "1") != "0";
     g_cfg.meleeReact = iniString("melee_react", "1") == "0" ? 0 : 1;
-    g_cfg.weaponDropSync = iniString("weapon_drop_sync", "1") != "0";
     g_cfg.carPark = iniString("car_park", "1") != "0";
     g_cfg.carCopiesMax = std::clamp(std::atoi(iniString("car_copies_max", "96").c_str()), 1, 500);
     g_cfg.explosionSync = iniString("explosion_sync", "1") != "0";
@@ -1022,7 +1052,6 @@ void loadSettings() {
     if (g_cfg.hangLogMs > 0 && g_cfg.hangLogMs < 1000) g_cfg.hangLogMs = 1000;
     g_cfg.logUploadPrevious = iniString("log_upload_previous", "1") != "0";
     g_cfg.logPreviousKb = std::max(16, std::min(4096, std::atoi(iniString("log_previous_kb", "256").c_str())));
-    g_cfg.chatFontWarm = iniString("chat_font_warm", "1") != "0";
     g_cfg.pauseKeepRunning = iniString("pause_keep_running", "1") != "0";
     g_cfg.npcDamage = iniString("npc_damage", "1") != "0";
     g_cfg.npcOutfit = iniString("npc_outfit", "1") != "0";
@@ -1040,7 +1069,6 @@ void loadSettings() {
     g_cfg.pauseHideHud = iniString("pause_hide_hud", "1") != "0";
     g_cfg.worldSweep = std::max(0, std::atoi(iniString("world_sweep", "2").c_str()));
     g_cfg.worldSweepRadius = std::max(50.0f, std::min(1000.0f, static_cast<float>(std::atof(iniString("world_sweep_radius", "300").c_str()))));
-    g_cfg.weaponDropOnDeath = iniString("weapon_drop_on_death", "1") != "0";
     g_cfg.weaponDropKey = keyByName(iniString("weapon_drop_key", "none"));
     g_cfg.weaponPickupKey = keyByName(iniString("weapon_pickup_key", "E"));
     g_cfg.passengerKey = keyByName(iniString("passenger_key", "G"));
@@ -1098,8 +1126,6 @@ void loadSettings() {
     g_cfg.vehBurnout = iniString("veh_burnout", "1") != "0";
     g_cfg.vehLights = iniString("veh_lights", "1") != "0";
     g_cfg.vehPaint = iniString("veh_paint", "1") != "0";
-    g_cfg.weaponGive = iniString("weapon_give", "1") != "0";
-    g_cfg.weaponGiveInternal = iniString("weapon_give_internal", "1") != "0";
     g_cfg.bodyWeapons = iniString("body_weapons", "1") != "0";
     g_cfg.lookSync = iniString("look_sync", "1") != "0";
     g_cfg.pointKey = keyByName(iniString("point_key", "B"));
@@ -1232,11 +1258,10 @@ void loadSettings() {
          g_cfg.duckDetect == 1 ? "crouch" : g_cfg.duckDetect == 2 ? "height" : g_cfg.duckDetect == 3 ? "headonly" : g_cfg.duckDetect == 4 ? "input" : "isped", g_cfg.duckHeight,
          g_cfg.duckDropM);
     logf("port options: pending_guard %s, veh_state %d, veh_look %d, veh_parts %d, veh_burnout %d, veh_lights %d, veh_paint %d, car_controls_send %d, "
-         "weapon_give %d, weapon_give_internal %d, outfit_sync %d, outfit_body %d, outfit_allow %d, outfit_mode %d",
+         "outfit_sync %d, outfit_body %d, outfit_allow %d, outfit_mode %d",
          g_cfg.pendingGuard == 2 ? "watch" : g_cfg.pendingGuard ? "1" : "0", (int)g_cfg.vehState, (int)g_cfg.vehLook,
          (int)g_cfg.vehParts, (int)g_cfg.vehBurnout, (int)g_cfg.vehLights, (int)g_cfg.vehPaint,
-         (int)g_cfg.carControlsSend, (int)g_cfg.weaponGive,
-         (int)g_cfg.weaponGiveInternal,
+         (int)g_cfg.carControlsSend,
          (int)g_cfg.outfitSync, g_cfg.outfitBody, (int)g_cfg.outfitAllow, g_cfg.outfitMode);
     logf("pvp options: copy_target %d, damage_sync %d, damage_by_me %d, hurt_apply %d, shot_sync %d, death_sync %d, aim_sync %d, shot_task %d",
          (int)g_cfg.copyTarget, (int)g_cfg.damageSync, g_cfg.damageByMe, g_cfg.hurtApply, (int)g_cfg.shotSync, (int)g_cfg.deathSync, (int)g_cfg.aimSync, (int)g_cfg.shotTask);
@@ -1364,6 +1389,8 @@ struct Remote {
     bool left = false;
     Ped ped;
     bool spawned = false;
+    Ped lipsPed{};             // lipsFrame: the copy its mouth was last set on, and whether it was set talking
+    bool lipsTalking = false;
     uint64_t nextSpawnTry = 0;
     int spawnFails = 0;
     uint64_t lastTask = 0;
@@ -1401,7 +1428,7 @@ struct Remote {
     uint64_t aimWalkAt = 0;
     uint8_t aimWalkClass = 0;  // the movement class of the last walking aim order
     uint64_t weaponTried = 0;  // the weapon last put in the ped's hand
-    arm::State arm;            // weapon_give: what its ped was given and holds (weaponsync.h), for ped armPed
+    arm::State arm;            // weaponsync.h: what its ped was given and holds (weaponsync.h), for ped armPed
     Ped armPed;
     int16_t health = 0;
     bool dead = false, haveHealth = false;
@@ -2355,7 +2382,7 @@ void onSeat(uint16_t net, int8_t seat, uint16_t player, uint8_t result, uint64_t
         logf("seat: player %u took our seat %d of vehicle %u (a jack): we get out", player, seat, net);
         auto it = g_remotes.find(player);
         std::string who = it != g_remotes.end() ? it->second.name : "#" + std::to_string(player);
-        kit::chatLine("seat", (who + " took your seat").c_str(), kit::kSun);
+        kit::chatNote("seat", who + " took your seat", kit::kSun);
         return;
     }
     if (result != 0) {
@@ -2377,7 +2404,7 @@ void onSeat(uint16_t net, int8_t seat, uint16_t player, uint8_t result, uint64_t
                 }
         char b[96];
         snprintf(b, sizeof b, "that seat is %s", why);
-        kit::chatLine("seat", b, kit::kSun);
+        kit::chatNote("seat", b, kit::kSun);
         return;
     }
     VehInfo& vi = g_vehInfo[net];
@@ -2789,6 +2816,7 @@ void onItem(const Item& it, uint64_t now) {
         }
         if (gearsync::onNode(it.net, it.node, it.data)) break;  // LOADOUT, GADGET, POINT (gear.h)
         if (lookat::onNode(it.net, it.node, it.data)) break;    // LOOK (look.h)
+        if (grimesync::onNode(it.net, it.node, it.data)) break; // GRIME (grime.h)
         if (it.node == anim::NODE_CONTROLS) g_controlsVersion[it.net] = it.version;
         auto f = g_remotes.find(it.net);
         if (f == g_remotes.end()) break;
@@ -3082,6 +3110,65 @@ void voiceFrame(Ped me, uint64_t now, bool focused) {
     }
 }
 
+// A remote player's mouth moves while they talk in voice chat: their copy gets the game's facial mood "moodtalking",
+// and "moodnormal" when they stop. Read from the exe (rage.tools names):
+// - _SET_PLAYER_FACIAL_MOOD (ped, mood hash, priority 0..6; game+0x4BDB120) checks the ped's model has that mood in
+//   its facial clip set and does nothing if not (game+0x398F520), and refuses a priority lower than the mood on now.
+//   The priority index maps to 2, 6, 10, 15, 33, 47, 50 (game+0x66E54B8).
+// - The mood hashes are the joaat of their names, and both are in the game's table of facial moods (game+0x6339970),
+//   in the column the setter compares against: moodtalking 0x686AB158, moodnormal 0xD4C40235.
+// - _CLEAR_PLAYER_FACIAL_MOOD (ped; game+0x4BC8770) only lets go of the mood (its owner thread, game+0x4F2EF0): it
+//   does not put the face back, so stopping sets moodnormal first, then lets go, and the game's own moods return.
+// Only on a change (starts or stops talking, or a new copy), never each frame: setting the mood again restarts it.
+constexpr uint64_t kSetFacialMood = 0x59791CA11BEAE9E6ull;    // _SET_PLAYER_FACIAL_MOOD
+constexpr uint64_t kClearFacialMood = 0xCFD4D778F92C407Cull;  // _CLEAR_PLAYER_FACIAL_MOOD
+constexpr int kMoodTalking = 0x686AB158, kMoodNormal = static_cast<int>(0xD4C40235u);
+constexpr int kLipsPriority = 2;  // 10 of 50: above an idle face, below what a mission script would set
+bool g_lipsBroken = false;
+
+bool setLips(Ped p, bool talking) {
+    __try {
+        if (talking) {
+            vh::invoke<void>(kSetFacialMood, p, kMoodTalking, kLipsPriority);
+        } else {
+            vh::invoke<void>(kSetFacialMood, p, kMoodNormal, kLipsPriority);
+            vh::invoke<void>(kClearFacialMood, p);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Once a frame: each remote copy's mouth follows whether its player's voice arrives now.
+void lipsFrame(uint64_t now) {
+    if (g_lipsBroken) return;
+    static int lines = 0;
+    for (auto& [id, r] : g_remotes) {
+        if (!r.spawned) {
+            r.lipsTalking = false;
+            continue;
+        }
+        if (r.ped != r.lipsPed) {  // a new copy starts with the game's own face
+            r.lipsPed = r.ped;
+            r.lipsTalking = false;
+        }
+        bool want = g_voiceOn && g_voice.talking(id, now);
+        if (want == r.lipsTalking) continue;
+        if (!setLips(r.ped, want)) {
+            g_lipsBroken = true;
+            logf("voice: setting a copy's facial mood faulted: mouths of players who talk stay still from now on");
+            return;
+        }
+        r.lipsTalking = want;
+        if (lines < 20) {
+            ++lines;
+            logf("voice: player %u %s: their copy's mouth %s%s", id, want ? "talks" : "stopped", want ? "moves" : "rests",
+                 lines == 20 ? " (last mouth line)" : "");
+        }
+    }
+}
+
 void applySnapshotEntries(const std::vector<wire::QuantEntry>& entries, uint64_t now) {
     // The remotes whose newest pose this snapshot brought (a server may send several poses of one, oldest first).
     uint16_t newer[32];
@@ -3236,6 +3323,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             carry::hello();
             gearsync::hello();
             lookat::hello();
+            grimesync::hello();
             if (!g_clock.have) {
                 g_clock.offset = static_cast<int64_t>(serverMs) - static_cast<int64_t>(now);
                 g_clock.have = true;
@@ -3583,7 +3671,9 @@ uint8_t stateFlags(Ped me) {
     else if (TASK::IS_PED_WALKING(me)) f |= 1;
     if (PED::IS_PED_JUMPING(me)) f |= F_JUMP;
     if (PED::IS_PED_FALLING(me) || PED::IS_PED_RAGDOLL(me)) f |= F_FALL;
-    if (PED::IS_PED_DUCKING(me)) f |= F_DUCK;
+    // duck_detect=isped only. ViceHook's IS_PED_DUCKING (0x4A3A181499F79EF6) is _IS_PED_EFFECT_ACTIVE in rage.tools,
+    // not a crouch: read for every mode, it could only add a crouch the player never made.
+    if (g_cfg.duckDetect == 0 && PED::IS_PED_DUCKING(me)) f |= F_DUCK;
     if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) f |= F_VEHICLE;
     if (PED::IS_PED_SWIMMING(me)) f |= F_SWIM;
     if (PED::IS_PED_CLIMBING(me)) f |= F_CLIMB;
@@ -4639,8 +4729,8 @@ bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
     return true;
 }
 
-// The weapon a remote holds: this build has no GIVE_WEAPON_TO_PED native, so with weapon_give=0 it is only put
-// in hand (works if the ped has it; weaponsync.h gives it first); guarded, as the arguments are a guess.
+// The weapon a remote holds: this build has no GIVE_WEAPON_TO_PED native, so where weaponsync.h cannot give it it is
+// only put in hand (works if the ped has it; weaponsync.h gives it first); guarded, as the arguments are a guess.
 bool guardedSetWeapon(Ped ped, uint64_t weapon) {
     __try {
         vh::invoke<void>(0xAB6883F352096D4Dull, ped, weapon, TRUE, 0, FALSE, FALSE, 0);  // SET_CURRENT_PED_WEAPON
@@ -4833,7 +4923,7 @@ void bb(uint16_t id, const char* what, const float* at = nullptr, float extra = 
 namespace wsync { bool apply(uint16_t id, Remote& rm, uint64_t now); }  // weaponsync.h
 
 void applyWeapon(uint16_t id, Remote& rm) {
-    if (wsync::apply(id, rm, nowMs())) return;  // weapon_give: given, drawn and put away there
+    if (wsync::apply(id, rm, nowMs())) return;  // weaponsync.h: given, drawn and put away there
     if (rm.weapon == rm.weaponTried) return;
     rm.weaponTried = rm.weapon;
     bool ok = guardedSetWeapon(rm.ped, rm.weapon);
@@ -6617,9 +6707,9 @@ void entsStep(Ped me, uint64_t now) {
         if (lines.size() == 1) lines.push_back("no remote players or cars");
         for (auto& l : lines) {
             logf("ents: %s", l.c_str());
-            kit::chatLine("ents", l, kit::kSun);
+            kit::chatNote("ents", l, kit::kSun);
         }
-        kit::chatLine("ents", g_entsShown ? "marks over remote players and cars on (ents again: off)" : "marks off", kit::kSun);
+        kit::chatNote("ents", g_entsShown ? "marks over remote players and cars on (ents again: off)" : "marks off", kit::kSun);
     }
     if (!g_entsShown) return;
     for (auto& [id, rm] : g_remotes) {
@@ -6798,7 +6888,7 @@ void markStep(Ped me) {
     if (g_markAsk.empty()) return;
     Vector3 at = me.valid() ? ENTITY::GET_ENTITY_COORDS(me, FALSE) : vec(0, 0, 0);
     logf("MARK: %s | at %.1f %.1f %.1f | %zu remotes", g_markAsk.c_str(), at.x, at.y, at.z, g_remotes.size());
-    kit::chatLine("mark", "noted in " + g_logName + ": " + g_markAsk, kit::kSun);
+    kit::chatNote("mark", "noted in " + g_logName + ": " + g_markAsk, kit::kSun);
     g_markAsk.clear();
 }
 
@@ -6807,7 +6897,7 @@ void markStep(Ped me) {
 // ---- the chat's commands (chatcmd.h says which and how; here they act, on the script thread) -----------------------
 // /help, /clear, /players, /id, /pos, /time, /kill, /ping, /fps run here. A server command (its info.json lists
 // them) goes to the server, even with the name of one of ours; with a server that lists none (an older one) every
-// other /command goes to it, as before. chat_commands=0: none of ours, every line as before.
+// other /command goes to it, as before.
 namespace chatcmds {
 
 void note(const std::string& tag, const std::string& s, uint32_t c = kit::kAqua) {
@@ -6961,7 +7051,6 @@ bool run(const std::string& w, const std::string& line, const chatcmd::ServerCha
 
 // A line that starts with "/": true when it was dealt with here (run, or held back as unknown).
 bool line(const std::string& l, uint64_t now) {
-    if (!ui::g_chatCommands) return false;
     std::string w = chatcmd::word(l);
     if (w.empty()) return false;
     chatcmd::ServerChat srv = ui::serverChat();
@@ -6979,7 +7068,6 @@ bool line(const std::string& l, uint64_t now) {
     case chatcmd::RUN_HERE: return run(w, l, srv, now);
     case chatcmd::TO_SERVER: return false;
     case chatcmd::UNKNOWN:
-        if (ui::g_chatUnknownSend) return false;
         note("chat", "no command /" + w + " here or on this server: /help lists them", kit::kWarn);
         return true;
     }
@@ -7015,7 +7103,7 @@ void chatQueueStep() {
 // everyone else's copy.
 void runChatLine(const std::string& line) {
     // The test commands (ents, mark, controls, clearworld, tasks, scripts) are the F8 console's since 2026-12-14.
-    if (chatcmds::line(line, nowMs())) return;  // /help, /players and the rest of ours (chat_commands=0: none)
+    if (chatcmds::line(line, nowMs())) return;  // /help, /players and the rest of ours
     sendBlob(8,std::vector<uint8_t>(line.begin(), line.end()));
     logf("chat: sent %zu bytes", line.size());
 }
@@ -7147,6 +7235,7 @@ void sendStage2(Ped me, uint64_t now) {
                 for (auto& [l, mv] : g_myVehicles)
                     if (mv.veh == veh) local = l;
                 if (!local) {
+                    trafficsync::takenByUs(veh);  // one we shared as traffic: that share goes, or it shows twice
                     local = g_nextLocal;
                     g_nextLocal = static_cast<uint16_t>(g_nextLocal % 250 + 1);  // the mirror uses the low 8 bits
                     MyVehicle& mv = g_myVehicles[local];
@@ -7290,7 +7379,7 @@ void sendStage2(Ped me, uint64_t now) {
     }
 
     // Weapon in hand, aiming.
-    uint64_t weapon = wsync::sendable(me, currentWeapon(me));  // its item hash (weapon_give), 0 for none
+    uint64_t weapon = wsync::sendable(me, currentWeapon(me));  // its item hash (weaponsync.h), 0 for none
     g_heldItem = weapon;
     int player = vh::invoke<int>(0x26A8372BB81C7A4Full);                   // GET_PLAYER_INDEX
     // IS_PLAYER_FREE_AIMING, held through its drops of a frame or two (aim.h, OwnAim). Binoculars at the eyes count
@@ -8424,6 +8513,7 @@ uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
 #include "carry.h"
 #include "gearsync.h"
 #include "lookat.h"
+#include "grimesync.h"
 #include "slowmo.h"
 #include "actionprobe.h"
 #include "phone.h"
@@ -8659,6 +8749,7 @@ void tickBody() {
     carry::step(me, now);
     gearsync::step(me, g_heldItem, now);
     lookat::step(me, now);
+    grimesync::step(me, now);
     slowmo::step(me, now);
     inputFrame(me, now);
     actionprobe::step(me, now);
@@ -8670,6 +8761,8 @@ void tickBody() {
     g_step = "voice";
     voiceFrame(me, now, nui::ingame() ? gameInFront() && !nui::keyboardTaken()
                                       : gameInFront() || (nui::focused() && nui::keepingInput() && nui::helperFocused()));
+    g_step = "lips";
+    lipsFrame(now);
     g_step = "personal";
     personalStep(me, now);
 

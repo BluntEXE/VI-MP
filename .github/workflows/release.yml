@@ -12,6 +12,8 @@
 # It also carries the server alone, for people who host without the launcher: VI-MP-server-v<version>-win64.zip
 # (tools/package-release.ps1) and VI-MP-server-v<version>-linux-{x64,arm64}.tar.gz (tools/package-server.sh, built in
 # the linux-server job). None of their names ends with -windows-x64.zip: the launcher's updater takes that one.
+# Jobs: version; then linux-server (x64, arm64), windows-rust and windows-client side by side; windows packs the
+# Windows files once its two are done; publish releases everything once windows and linux-server are done.
 name: Release
 
 on:
@@ -151,14 +153,21 @@ jobs:
             echo "::notice::vimp-server ${{ matrix.arch }} starts on $image"
           done
 
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.tar.gz
+
       - uses: actions/upload-artifact@v4
         with:
           name: VI-MP-server-linux-${{ matrix.arch }}
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  release:
-    needs: [version, linux-server]
+  # The Windows build is three jobs: windows-rust and windows-client side by side (and beside linux-server), then
+  # windows packs their files. windows-rust: vimp.exe, vimp-server and vimp-bot, and every Rust test.
+  windows-rust:
+    needs: version
     if: needs.version.outputs.skip != 'true'
     runs-on: windows-latest
     timeout-minutes: 60
@@ -178,6 +187,39 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Build Rust (vimp.exe, vimp-server, vimp-bot)
+        env:
+          # Static C runtime (no VC++ redistributable), and no build-machine paths in the binaries.
+          RUSTFLAGS: -C target-feature=+crt-static --remap-path-prefix=${{ github.workspace }}=vimp
+        run: |
+          cargo build --release --locked
+          if ($LASTEXITCODE) { throw 'cargo build failed' }
+          cargo test --release --locked -q
+          if ($LASTEXITCODE) { throw 'cargo test failed' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-rust
+          path: |
+            target/release/vimp.exe
+            target/release/vimp-server.exe
+            target/release/vimp-bot.exe
+          if-no-files-found: error
+
+  # vimp.asi, ViceHook and its loader, and the C# API (client and server).
+  windows-client:
+    needs: version
+    if: needs.version.outputs.skip != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
       - name: Cache libopus
         uses: actions/cache@v4
         with:
@@ -187,11 +229,8 @@ jobs:
       - name: Fetch libopus
         run: ./tools/fetch-opus.ps1
 
-      - name: Fetch V8, Node.js and the .NET runtime
-        run: |
-          ./tools/fetch-v8.ps1
-          ./tools/fetch-node.ps1
-          ./tools/fetch-dotnet.ps1
+      - name: Fetch V8
+        run: ./tools/fetch-v8.ps1
 
       - name: Set up the .NET SDK
         uses: actions/setup-dotnet@v4
@@ -213,29 +252,94 @@ jobs:
           if ($LASTEXITCODE) { throw 'ViceHook configure failed' }
           # ViceHookLoader is xinput1_4.dll: it loads ViceHook for a game layer with no mods loader of its own
           # (VIctory forks such as Raptor, an older larp); vimp.exe puts it beside that layer's program.
-          cmake --build "$vh/build" --config Release --target ViceHook ViceHookLoader
+          cmake --build "$vh/build" --config Release --parallel --target ViceHook ViceHookLoader
           if ($LASTEXITCODE) { throw 'ViceHook build failed' }
           "VICEHOOK_DIR=$vh" >> $env:GITHUB_ENV
 
-      - name: Build Rust (vimp.exe, vimp-server, vimp-bot)
-        env:
-          # Static C runtime (no VC++ redistributable), and no build-machine paths in the binaries.
-          RUSTFLAGS: -C target-feature=+crt-static --remap-path-prefix=${{ github.workspace }}=vimp
-        run: |
-          cargo build --release --locked
-          if ($LASTEXITCODE) { throw 'cargo build failed' }
-          cargo test --release --locked -q
-          if ($LASTEXITCODE) { throw 'cargo test failed' }
-
       - name: Build vimp.asi
+        env:
+          # cl.exe compiles a project's files side by side (/MP), and --parallel builds independent projects (lua54,
+          # opus) side by side too.
+          CL: /MP
         run: |
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'vimp.asi configure failed' }
-          cmake --build build/client --config Release --target vimp
+          cmake --build build/client --config Release --parallel --target vimp
           if ($LASTEXITCODE) { throw 'vimp.asi build failed' }
           if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll)) { throw 'the client C# API was not built' }
           dotnet build dotnet/CitizenFX.Core.Server -c Release -nologo -v q -o target/release/cs
           if ($LASTEXITCODE) { throw 'the server C# host build failed' }
+
+      # What the windows job packs from this one: vimp.asi with its v8 and cs folders, the server's C# host, and the
+      # ViceHook files tools/package-release.ps1 reads (the two DLLs, its licence and notice, MinHook's licence).
+      - name: Gather the client files
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'client-out'
+          New-Item -ItemType Directory -Force "$out/client", "$out/server-cs", "$out/vicehook/build/Release" | Out-Null
+          Copy-Item build/client/Release/vimp.asi, build/client/Release/v8, build/client/Release/cs "$out/client" -Recurse
+          Copy-Item target/release/cs/* "$out/server-cs" -Recurse
+          Copy-Item "$env:VICEHOOK_DIR/LICENSE", "$env:VICEHOOK_DIR/NOTICE.md" "$out/vicehook"
+          Copy-Item "$env:VICEHOOK_DIR/build/Release/ViceHook.dll", "$env:VICEHOOK_DIR/build/Release/xinput1_4.dll" "$out/vicehook/build/Release"
+          Get-ChildItem "$env:VICEHOOK_DIR/build/_deps" -Recurse -Filter LICENSE.txt | ForEach-Object {
+            $rel = $_.FullName.Substring("$env:VICEHOOK_DIR".Length).TrimStart('\', '/')
+            $to = Join-Path "$out/vicehook" $rel
+            New-Item -ItemType Directory -Force (Split-Path $to) | Out-Null
+            Copy-Item $_.FullName $to
+          }
+          "CLIENT_OUT=$out" >> $env:GITHUB_ENV
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-client
+          path: ${{ env.CLIENT_OUT }}
+          if-no-files-found: error
+
+  # The zip, the runtimes zip, the Windows server zip and the installer, from the two jobs above.
+  windows:
+    needs: [version, windows-rust, windows-client]
+    if: needs.version.outputs.skip != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Cache libopus
+        uses: actions/cache@v4
+        with:
+          path: third_party/opus
+          key: opus-1.5.2
+
+      - name: Fetch libopus
+        run: ./tools/fetch-opus.ps1
+
+      - name: Fetch Node.js and the .NET runtime
+        run: |
+          ./tools/fetch-node.ps1
+          ./tools/fetch-dotnet.ps1
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-rust
+          path: target/release
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-client
+          path: ${{ runner.temp }}/client-out
+
+      # Each file where tools/package-release.ps1 looks for it.
+      - name: Put the built files in place
+        run: |
+          $in = Join-Path $env:RUNNER_TEMP 'client-out'
+          New-Item -ItemType Directory -Force build/client/Release, target/release/cs | Out-Null
+          Copy-Item "$in/client/*" build/client/Release -Recurse
+          Copy-Item "$in/server-cs/*" target/release/cs -Recurse
+          "VICEHOOK_DIR=$in/vicehook" >> $env:GITHUB_ENV
 
       # Code signing: OFF. VI:MP's programs are not signed yet; that is the main reason SmartScreen says "unknown
       # publisher" (docs/SECURITY.md). To turn it on: pick a provider (an OV/EV certificate, Azure Trusted Signing,
@@ -287,13 +391,49 @@ jobs:
           $lines.Insert(1, "$((Get-FileHash "dist/$setup" -Algorithm SHA256).Hash.ToLower())  $setup")
           [IO.File]::WriteAllLines((Join-Path $out 'SHA256SUMS.txt'), $lines)
 
-      # The Linux server archives from the linux-server job, beside the rest, and their lines in SHA256SUMS.txt.
+      # Provenance of the Windows files; linux-server attests its own archives.
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            dist/*.zip
+            dist/VI-MP-Setup-*.exe
+            dist/VI-MP-*/*.exe
+            dist/VI-MP-*/*.asi
+            dist/VI-MP-*/*.dll
+            dist/VI-MP-*/loader/*.dll
+            dist/VI-MP-*/cs/*.dll
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VI-MP-windows
+          path: |
+            dist/*.zip
+            dist/VI-MP-Setup-*.exe
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  # The release itself, once the Windows and Linux files are all built.
+  publish:
+    needs: [version, linux-server, windows]
+    if: needs.version.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      # For docs/releases/<tag>.md.
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
-          pattern: VI-MP-server-linux-*
+          pattern: VI-MP-*
           path: dist
           merge-multiple: true
 
+      # The Linux server archives' lines at the end of SHA256SUMS.txt (written with Windows line ends, as the windows
+      # job wrote the rest).
       - name: Linux server archives
         run: |
           $ver = '${{ needs.version.outputs.version }}'
@@ -303,20 +443,7 @@ jobs:
             if (-not (Test-Path "dist/$f")) { throw "missing: dist/$f" }
             $lines.Add("$((Get-FileHash "dist/$f" -Algorithm SHA256).Hash.ToLower())  $f")
           }
-          [IO.File]::WriteAllLines((Join-Path (Resolve-Path dist).Path 'SHA256SUMS.txt'), $lines)
-
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
-        with:
-          subject-path: |
-            dist/*.zip
-            dist/*.tar.gz
-            dist/VI-MP-Setup-*.exe
-            dist/VI-MP-*/*.exe
-            dist/VI-MP-*/*.asi
-            dist/VI-MP-*/*.dll
-            dist/VI-MP-*/loader/*.dll
-            dist/VI-MP-*/cs/*.dll
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path dist).Path 'SHA256SUMS.txt'), (($lines -join "`r`n") + "`r`n"))
 
       - uses: actions/upload-artifact@v4
         with:

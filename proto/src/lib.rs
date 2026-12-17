@@ -200,6 +200,9 @@ pub const NODE_POINT: u8 = 23;
 /// On a player, from its owner: where it looks (client/look.h): u8 1 / 0, then while 1 f32 x, y, z. The server passes it
 /// on as any node; an older client ignores it.
 pub const NODE_LOOK: u8 = 24;
+/// On a player, from its owner: wet and bloody clothes (client/grime.h): u8 wet 0..15, u8 flags (bit 0 bloody). The
+/// server passes it on as any node; an older client ignores it.
+pub const NODE_GRIME: u8 = 25;
 
 // Event kinds (things that happen at a moment).
 pub const EVENT_JUMP: u8 = 1;
@@ -501,6 +504,21 @@ pub fn clip_to(s: &str, max: usize) -> &str {
     &s[..end]
 }
 
+/// Text a client sent: UTF-8, or else Windows-1252. Clients up to 0.3.5-beta.1 read the player's name and the server's
+/// password from the launcher with the ANSI Windows call, so "Dómasosoy" arrived as Windows-1252 bytes, which are
+/// not UTF-8: the server dropped that HELLO without an answer and the player waited on "FETCHING SERVER" for ever.
+pub fn utf8_or_ansi(b: &[u8]) -> String {
+    if let Ok(s) = std::str::from_utf8(b) {
+        return s.to_string();
+    }
+    // 0x80..=0x9F are Windows-1252's own; the rest is Latin-1, the same code points as Unicode.
+    const HIGH: [char; 32] = [
+        '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8D}', 'Ž', '\u{8F}', '\u{90}', '‘', '’',
+        '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}', 'ž', 'Ÿ',
+    ];
+    b.iter().map(|&c| if (0x80..0xA0).contains(&c) { HIGH[(c - 0x80) as usize] } else { c as char }).collect()
+}
+
 struct R<'a>(&'a [u8]);
 impl<'a> R<'a> {
     fn take(&mut self, n: usize) -> Option<&'a [u8]> {
@@ -533,6 +551,14 @@ impl<'a> R<'a> {
             return None;
         }
         String::from_utf8(self.take(n)?.to_vec()).ok()
+    }
+    /// A string a client typed (its name): UTF-8, or Windows-1252 from an older client (`utf8_or_ansi`).
+    fn typed(&mut self) -> Option<String> {
+        let n = self.u8()? as usize;
+        if n > MAX_NAME {
+            return None;
+        }
+        Some(clip(&utf8_or_ansi(self.take(n)?)).to_string())
     }
     fn bytes(&mut self) -> Option<Vec<u8>> {
         let n = self.u8()? as usize;
@@ -730,7 +756,7 @@ impl Msg {
         }
         let mut r = R(&b[3..]);
         let m = match b[2] {
-            HELLO => Msg::Hello { version: r.u16()?, name: r.str()? },
+            HELLO => Msg::Hello { version: r.u16()?, name: r.typed()? },
             MOVE => {
                 let (net, seq, t, mut pose) = (r.u16()?, r.u32()?, r.u32()?, r.pose()?);
                 // A vehicle's: its epoch, then its spin (move_with_epoch).
@@ -1120,7 +1146,7 @@ impl Msg {
         let at = at + 1 + *b.get(at)? as usize;
         let n = *b.get(at)? as usize;
         let pw = b.get(at + 1..at + 1 + n)?;
-        Some(String::from_utf8_lossy(pw).into_owned())
+        Some(utf8_or_ansi(pw))
     }
 
     /// A HELLO with the install's key (may be empty) and the server's password.
@@ -2287,6 +2313,29 @@ mod tests {
         assert_eq!(Msg::hello_key(&pw), None);
         assert_eq!(Msg::hello_password(&pw).as_deref(), Some("x"));
         assert_eq!(Msg::decode(&pw), Some(Msg::Hello { version: VERSION, name: "Ana".into() }));
+    }
+
+    #[test]
+    fn a_hello_in_windows_1252_still_decodes() {
+        // What a client up to 0.3.5-beta.1 sent for "Dómasosoy" and the password "contraseña": Windows-1252 bytes.
+        let mut b = Msg::hello_with_password("Dxmasosoy", "", "contrasexa");
+        let at = b.iter().position(|&c| c == b'x').unwrap();
+        b[at] = 0xF3;
+        let at = b.iter().rposition(|&c| c == b'x').unwrap();
+        b[at] = 0xF1;
+        assert_eq!(Msg::decode(&b), Some(Msg::Hello { version: VERSION, name: "Dómasosoy".into() }));
+        assert_eq!(Msg::hello_password(&b).as_deref(), Some("contraseña"));
+        // UTF-8, from a newer client, as it is.
+        let utf8 = Msg::hello_with_password("Dómasosoy", "", "contraseña");
+        assert_eq!(Msg::decode(&utf8), Some(Msg::Hello { version: VERSION, name: "Dómasosoy".into() }));
+        assert_eq!(Msg::hello_password(&utf8).as_deref(), Some("contraseña"));
+        // Windows-1252's own row, and a name that grows past MAX_NAME once decoded is cut to it.
+        assert_eq!(utf8_or_ansi(&[0x80, b' ', 0x99, b' ', 0xE9]), "€ ™ é");
+        let mut long = Msg::Hello { version: VERSION, name: "a".repeat(MAX_NAME) }.encode();
+        let n = long.len();
+        long[n - MAX_NAME..].fill(0x80);
+        let Some(Msg::Hello { name, .. }) = Msg::decode(&long) else { panic!("not decoded") };
+        assert!(name.len() <= MAX_NAME && name.chars().all(|c| c == '€'));
     }
 
     #[test]

@@ -709,7 +709,8 @@ void drawFrame(IDXGISwapChain* sc) {
         l->DrawInstanced(4, 1, 0, 0);
     }
     if (v.cursor && (r.cursorFilled || !cur.empty())) {
-        const Quad q = cursorQuad(v.cx, v.cy, v.cw, v.ch, static_cast<uint32_t>(bd.Width), bd.Height, kCursorSize);
+        const Quad q = cursorQuad(v.cx, v.cy, v.cw, v.ch, static_cast<uint32_t>(bd.Width), bd.Height,
+                                  static_cast<int>(kCursorSize * std::clamp(v.cursorScale, 1.0f, 4.0f) + 0.5f));
         const float k[8] = {q.x0, q.y0, q.x1, q.y1, linear, kLinearWhite, 0, 0};
         table.ptr += r.srvStep;
         l->SetGraphicsRoot32BitConstants(0, 8, k, 0);

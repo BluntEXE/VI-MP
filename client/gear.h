@@ -8,7 +8,7 @@
 // - gadget_sync: what a player does with a gadget in hand. Binoculars at the eyes go as aiming (the WEAPON node's
 //   flag and aim point), so the copy raises them as it raises a gun; a lit flashlight and the fishing rod's item
 //   interaction stage go in a GADGET node, and the copy's flashlight is lit, its rod's stage set while it runs one.
-//   The gadget itself is already given to the copy by weapon_give (with no ammo, as the game's scripts give them).
+//   The gadget itself is already given to the copy by weaponsync.h (with no ammo, as the game's scripts give them).
 // - point_sync: point_key (B) held on foot and the character points where the camera looks, with the game's own
 //   pointing gesture, upper body only (the legs keep walking), the arm turned at the spot; the others see it through
 //   a POINT node.

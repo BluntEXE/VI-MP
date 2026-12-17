@@ -139,7 +139,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
     if (g.on) {
         if (quiet) return false;
         logf("clearworld: already clearing: not started again");
-        kit::chatLine("clearworld", "already clearing", kit::kSun);
+        kit::chatNote("clearworld", "already clearing", kit::kSun);
         return false;
     }
     if (getGameVersion() != 1794606036u) {
@@ -149,13 +149,13 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
             return false;
         }
         logf("clearworld: only build 1.0.2.1 is known (0x2A6520); nothing done");
-        kit::chatLine("clearworld", "only game build 1.0.2.1 is known: nothing done", kit::kSun);
+        kit::chatNote("clearworld", "only game build 1.0.2.1 is known: nothing done", kit::kSun);
         return false;
     }
     if (g_refBroken) {
         if (quiet) return false;
         logf("clearworld: off since the reference check failed: nothing done");
-        kit::chatLine("clearworld", "off: the reference check failed earlier (see the log)", kit::kSun);
+        kit::chatNote("clearworld", "off: the reference check failed earlier (see the log)", kit::kSun);
         return false;
     }
     Job j;
@@ -182,7 +182,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
              reinterpret_cast<void*>(mine), (unsigned long long)back.a, (unsigned long long)back.b, made ? "made" : "failed",
              (unsigned long long)me.a, (unsigned long long)me.b);
         logf("clearworld: done (nothing deleted)");
-        if (!quiet) kit::chatLine("clearworld", "the reference check failed: nothing deleted (see the log)", kit::kSun);
+        if (!quiet) kit::chatNote("clearworld", "the reference check failed: nothing deleted (see the log)", kit::kSun);
         else logf("world sweep: off (the reference check failed)");
         return false;
     }
@@ -238,7 +238,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
                 ++j.skipMission;
                 continue;
             }
-            if (sharingVeh && (d > trafficsync::radius() || !trafficsync::full())) {
+            if (sharingVeh && (d > trafficsync::radius() || !trafficsync::full()) && !trafficsync::yieldsAt(x, y, z)) {
                 ++j.skipShared;
                 continue;
             }
@@ -248,7 +248,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
                     continue;
                 }
                 if (sharing && !PED::IS_PED_IN_ANY_VEHICLE(t.ref, FALSE, FALSE, FALSE) &&
-                    (d > npcsync::radius() || !npcsync::full())) {
+                    (d > npcsync::radius() || !npcsync::full()) && !npcsync::yieldsAt(x, y, z)) {
                     ++j.skipShared;
                     continue;
                 }
@@ -355,7 +355,7 @@ void newPedsStep(Ped me, uint64_t now) {
             uintptr_t p = g_new.waiting[i];
             if (!g_new.seen.count(p)) continue;  // gone already
             ++done;
-            if (keep.count(p) || (npcsync::active() && npcsync::shares(p))) {
+            if (keep.count(p) || (npcsync::active() && (npcsync::shares(p) || npcsync::keepsNew(p, me)))) {
                 ++g_new.kept;
                 continue;
             }
@@ -459,7 +459,7 @@ void step(Ped me, uint64_t now) {
                  "in them", g.list.size(), g.deleted, g.failed, g.gone, g.occupied);
             char b[96];
             snprintf(b, sizeof b, "deleted %d of %zu (%d failed)", g.deleted, g.list.size(), g.failed);
-            kit::chatLine("clearworld", b, kit::kSun);
+            kit::chatNote("clearworld", b, kit::kSun);
         }
         return;
     }
@@ -507,21 +507,21 @@ bool command(const std::string& line) {
     bool peds = arg.empty() || arg == "peds" || arg == "people";
     bool cars = arg.empty() || arg == "cars" || arg == "vehicles";
     if (!peds && !cars) {
-        kit::chatLine("clearworld", "clearworld, clearworld peds or clearworld cars", kit::kSun);
+        kit::chatNote("clearworld", "clearworld, clearworld peds or clearworld cars", kit::kSun);
         return true;
     }
     logf("clearworld: asked in the chat (%s)", line.c_str());
     Ped me = PLAYER::PLAYER_PED_ID();
     if (!me.valid()) {
         logf("clearworld: PLAYER_PED_ID invalid: nothing done");
-        kit::chatLine("clearworld", "no ped of ours yet: nothing done", kit::kSun);
+        kit::chatNote("clearworld", "no ped of ours yet: nothing done", kit::kSun);
         return true;
     }
     if (start(me, peds, cars, "chat")) {
         char b[96];
         snprintf(b, sizeof b, "deleting %zu within %.0f m (log: clearworld)", g.list.size(), kRadius);
-        if (!g.list.empty()) kit::chatLine("clearworld", b, kit::kSun);
-        else kit::chatLine("clearworld", "nothing to delete", kit::kSun);
+        if (!g.list.empty()) kit::chatNote("clearworld", b, kit::kSun);
+        else kit::chatNote("clearworld", "nothing to delete", kit::kSun);
     }
     return true;
 }

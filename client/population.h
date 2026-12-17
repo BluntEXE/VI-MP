@@ -240,7 +240,7 @@ void step(Ped me, uint64_t now) {
         float d = npcsync::active() ? g_cfg.npcDensity : 0.0f;
         PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
         PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
-        vh::invoke<void>(0x1DF591DA54F2AAC0ull, d);  // _SET_AMBIENT_PED_DENSITY_MULTIPLIER_THIS_FRAME
+        vh::invoke<void>(0x1DF591DA54F2AAC0ull, d);  // _SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME (rage.tools)
     }
     // Sharing people or traffic: no population sphere (world_sweep and densities handle unshared entities).
     if ((npcsync::active() || trafficsync::active()) && g_empty.sphere >= 0) {

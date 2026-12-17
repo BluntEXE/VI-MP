@@ -1020,7 +1020,7 @@ fn settings_json(ctx: &Ctx) -> String {
 /// The client's settings the in-game menu (F2) has too, with the client's defaults (chat, the player list, name
 /// tags and blips are not here: the server's resources decide them). The launcher writes them
 /// to larp\mods\vimp.ini, and a running game picks the change up within a second.
-const GAME_SETTINGS: [(&str, &str); 20] = [
+const GAME_SETTINGS: [(&str, &str); 35] = [
     ("debug", "0"),
     ("tag_range", "150"),
     ("ui_scale", "1"),
@@ -1028,6 +1028,22 @@ const GAME_SETTINGS: [(&str, &str); 20] = [
     ("voice_mode", "ptt"),
     ("voice_volume", "1"),
     ("mic_gain", "1"),
+    ("chat_lines", "7"),
+    ("chat_lines_typing", "12"),
+    // The game's keys (client/vimp.cpp keyByName reads them; the F2 menu has the same rows).
+    ("chat_key", "Enter"),
+    ("players_key", "F3"),
+    ("voice_key", "N"),
+    ("menu_key", "F2"),
+    ("console_key", "F8"),
+    ("debug_key", "F11"),
+    ("scoreboard_key", "F4"),
+    ("map_key", "DOWN"),
+    ("big_map_key", "none"),
+    ("weapon_pickup_key", "E"),
+    ("weapon_drop_key", "none"),
+    ("passenger_key", "G"),
+    ("point_key", "B"),
     ("voice_input_device", ""),
     ("voice_output_device", ""),
     // Advanced: the trace channel (docs/TRACE.md), read when the game starts. "" leaves the client's default.
@@ -1084,7 +1100,31 @@ fn check_game_setting(key: &str, value: &str) -> Result<String, String> {
         "jump_turn_pause_ms" => range(0.0, 2000.0),
         "order_budget" => range(0.0, 256.0),
         "jump_vz_air" => range(0.5, 10.0),
+        "chat_lines" if matches!(v.parse::<u32>(), Ok(1..=30)) => Ok(v.to_string()),
+        "chat_lines" => Err(format!("chat_lines: {v} is not a number from 1 to 30")),
+        "chat_lines_typing" if matches!(v.parse::<u32>(), Ok(1..=40)) => Ok(v.to_string()),
+        "chat_lines_typing" => Err(format!("chat_lines_typing: {v} is not a number from 1 to 40")),
+        k if k.ends_with("_key") && GAME_SETTINGS.iter().any(|(g, _)| *g == k) => {
+            // Only these may be none (no key): the others must have one.
+            let none_ok = matches!(k, "scoreboard_key" | "map_key" | "big_map_key" | "weapon_pickup_key" | "weapon_drop_key" | "passenger_key" | "point_key");
+            key_name(v, none_ok).ok_or_else(|| format!("{key}: {v} is not a key (a letter, a digit, F1-F24, Enter, an arrow, CAPSLOCK or LALT)"))
+        }
         _ => Err(format!("unknown setting {key}")),
+    }
+}
+
+/// A key as the client's keyByName reads it (client/vimp.cpp), written the way it is shown: "Enter", "none", "F3",
+/// "T", "DOWN", "CAPSLOCK", "LALT". None if it is not one of the game's settings keys.
+fn key_name(v: &str, none_ok: bool) -> Option<String> {
+    let k = v.trim().to_ascii_uppercase();
+    match k.as_str() {
+        "NONE" if none_ok => Some("none".into()),
+        "ENTER" | "RETURN" => Some("Enter".into()),
+        "UP" | "DOWN" | "LEFT" | "RIGHT" | "CAPSLOCK" | "LALT" => Some(k),
+        "ALT" => Some("LALT".into()),
+        _ if k.len() == 1 && k.chars().all(|c| c.is_ascii_alphanumeric()) => Some(k),
+        _ if k.starts_with('F') && matches!(k[1..].parse::<u32>(), Ok(1..=24)) && !k[1..].starts_with('0') => Some(k),
+        _ => None,
     }
 }
 
@@ -3560,6 +3600,21 @@ mod tests {
         assert!(check_game_setting("jump_vz_air", "50").is_err());
         assert!(check_game_setting("jump_vz_air", "0.1").is_err());
         assert!(GAME_SETTINGS.iter().all(|(k, d)| check_game_setting(k, d).is_ok()));
+        assert_eq!(check_game_setting("chat_lines", "7"), Ok("7".into()));
+        assert!(check_game_setting("chat_lines", "0").is_err());
+        assert!(check_game_setting("chat_lines_typing", "41").is_err());
+        assert_eq!(check_game_setting("chat_key", "enter"), Ok("Enter".into()));
+        assert_eq!(check_game_setting("chat_key", "t"), Ok("T".into()));
+        assert!(check_game_setting("chat_key", "none").is_err(), "the chat must have a key");
+        assert_eq!(check_game_setting("players_key", "f12"), Ok("F12".into()));
+        assert!(check_game_setting("players_key", "F25").is_err());
+        assert!(check_game_setting("players_key", "F0").is_err());
+        assert_eq!(check_game_setting("voice_key", "alt"), Ok("LALT".into()));
+        assert_eq!(check_game_setting("voice_key", "CapsLock"), Ok("CAPSLOCK".into()));
+        assert_eq!(check_game_setting("map_key", "none"), Ok("none".into()));
+        assert_eq!(check_game_setting("map_key", "down"), Ok("DOWN".into()));
+        assert!(check_game_setting("point_key", "Space").is_err());
+        assert!(check_game_setting("phone_key", "T").is_err(), "not a setting the launcher has");
     }
 
     #[test]

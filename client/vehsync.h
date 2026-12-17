@@ -74,8 +74,11 @@ struct Copy {
     Entity seats[4] = {};
     bool seatsRead = false, weIn = false;
     bool wrecked = false;  // blown up here because its driver's blew up (veh_wreck)
-    bool horn = false, engineOn = false, sirenAudio = false, locked = false;
+    bool horn = false, engineOn = false, sirenAudio = false, locked = false;  // horn: the copy's is sounding (ours)
     uint64_t sirenAt = 0;     // when the copy's siren was last set (at most every 1.5 s)
+    uint64_t roofAt = 0;      // when the copy's roof was last moved (at most every 2 s)
+    uint64_t fireAt = 0;      // when we last set the copy on fire (at most every 3 s)
+    bool fireLit = false;     // the copy burns because we lit it (only that fire is put out here)
     bool sirenParts = false;  // the police parts fitted (once: they were fitted every frame before)
     uint8_t indicators = 0;
     uint32_t radio = 0;
@@ -332,7 +335,10 @@ bool askBurnout(Vehicle v, bool& on) {
 
 bool putBurnout(Vehicle v, bool on) {
     __try {
-        vh::invoke<void>(0x59D3075D3CDA5945ull, v, on ? TRUE : FALSE);  // SET_VEHICLE_BURNOUT
+        // SET_VEHICLE_BURNOUT, as rage.tools names it: its handler sets bit 1 of the vehicle's word at +0xFC, next to
+        // the bit 2 IS_VEHICLE_IN_BURNOUT reads. 0x59D3075D3CDA5945, called here before, sets a flag of the entity's
+        // own instead (rage.tools: _SET_VEHICLE_CAN_BE_COMMANDEERED) and never made a burnout.
+        vh::invoke<void>(0x7DC679BC88D6D0F1ull, v, on ? TRUE : FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -384,10 +390,57 @@ bool g_polishBroken = false;
 uint64_t g_polishLogAt = 0;
 uint32_t g_polishApplied = 0, g_polishErrors = 0;
 
+// The horn, the convertible roof and the dirt (D6, D15, D17). ViceHook's list has these natives unnamed; their names
+// are rage.tools' (https://rage.tools, the same Xbox Series 1.0.2.1 build), and each was read in the exe before use:
+// - _IS_PED_PRESSING_HORN (ped): the ped's player pressed control 0xC5 in the last 250 ms (game+0x4BE7370).
+// - _PLAY_VEHICLE_HORN_FOR_DURATION (vehicle, ms): stops the horn, then sounds it for ms, or until stopped for -1
+//   (game+0x4AA58D0: -1 is 1e8 s). _STOP_VEHICLE_HORN (vehicle) is the stop it starts with (game+0x158B360).
+// - GET_CONVERTIBLE_ROOF_STATE (vehicle): 0 up; 2 down (what it answers for a roof with no animation running: flag 4
+//   of +0x1C0, game+0x4EBF770). 1 and 3, while it moves, are GTA V's lowering and raising: not checked, so a moving
+//   roof's state is logged. LOWER_CONVERTIBLE_ROOF and RAISE_CONVERTIBLE_ROOF (vehicle, at once).
+// - GET_VEHICLE_DIRT_LEVEL (vehicle) -> 0..1 (+0xA4 of its drawable); SET_VEHICLE_DIRT_LEVEL (vehicle, 0..1) ignores
+//   anything outside that (game+0x5E8B700).
+constexpr uint64_t kPressingHorn = 0x379EC409C764E2E7ull, kHornFor = 0x73018455AC002583ull, kStopHorn = 0xF11E7CCD193A47CCull;
+constexpr uint64_t kRoofState = 0xB0FD0B996326BA85ull, kLowerRoof = 0x2B04D92D74EB602Dull, kRaiseRoof = 0x7B979FB614C5499Eull;
+constexpr uint64_t kGetDirt = 0x08DEC77710F86AAAull, kSetDirt = 0x116EA2F58A73CB9Full;
+// A burning vehicle (D14). IS_ENTITY_ON_FIRE, START_ENTITY_FIRE and STOP_ENTITY_FIRE are named in ViceHook's list.
+// START_ENTITY_FIRE is RDR2's (entity, intensity, bone index, fire flags): its handler fills the game's fire request
+// with the entity, the bone at +0x18 (the game's own caller puts -1 there: none), the intensity at +0x24 and the flags
+// at +0x34 (game+0x3C231A0). STOP_ENTITY_FIRE (entity, bool, bool) passes both on to the fire's stop (game+0x3C226A0);
+// false, false is the plainest.
+constexpr uint64_t kOnFireNow = 0x31DA83C1E4283C8Eull, kStartFire = 0x5BB297DD3B238BE7ull, kStopFire = 0x3BF3E1677C6F8AE2ull;
+constexpr float kFireIntensity = 1.0f;
+bool roofDown(int state) { return state == 1 || state == 2; }
+// GET_VEHICLE_DIRT_LEVEL reads the vehicle's drawable without checking it is there: guarded on its own, so a vehicle
+// with none costs its dirt and not the rest.
+bool readDirt(Vehicle v, float& dirt) {
+    __try {
+        dirt = vh::invoke<float>(kGetDirt, v);
+        return dirt >= 0.f && dirt <= 1.f;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+int g_roofSeen = -1;  // the last roof state read on our vehicle, logged when it changes
+uint64_t g_hornSaidAt = 0;
+
 // S6/S7/S8 guarded native helpers (hashes verified against ViceHook sdk/inc/natives.h).
 bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
     if (g_polishBroken) return false;
     __try {
+        if (pedInSeat(v, -1) == me && vh::invoke<BOOL>(kPressingHorn, me)) {
+            st.flags2 |= vehstate::kHorn;
+            if (nowMs() - g_hornSaidAt >= 5000) logf("veh polish: ours: horn pressed");
+            g_hornSaidAt = nowMs();
+        }
+        float dirt = 0.f;
+        if (readDirt(v, dirt)) st.dirt = static_cast<uint8_t>(dirt * vehstate::kDirtSteps + 0.5f);
+        int roof = vh::invoke<int>(kRoofState, v);
+        if (roof != g_roofSeen) {
+            if (g_roofSeen >= 0 || roof) logf("veh polish: ours: convertible roof state %d (was %d)", roof, g_roofSeen);
+            g_roofSeen = roof;
+        }
+        st.flags3 = roofDown(roof) ? vehstate::kRoofDown : 0;
+        if (vh::invoke<BOOL>(kOnFireNow, v)) st.flags3 |= vehstate::kOnFire;
+        st.flags2 |= vehstate::kBodyKnown;
         if (vh::invoke<BOOL>(0x2BD8340A7E0612F6ull, v)) st.flags |= vehstate::kSiren;        // IS_VEHICLE_SIREN_ON
         if (vh::invoke<BOOL>(0xC32047AEEAF9E21Bull, v)) st.flags2 |= vehstate::kSirenAudio;  // IS_VEHICLE_SIREN_AUDIO_ON
         if (vh::invoke<float>(0xBC4DDF7E6F240053ull, v) > 0.05f && PED::IS_PED_IN_VEHICLE(me, v, FALSE, FALSE, FALSE))
@@ -440,15 +493,65 @@ void applySirenState(Copy& c, uint16_t net, const vehstate::State& st, uint64_t 
     }
 }
 
+bool stopHorn(Vehicle v) {
+    __try {
+        vh::invoke<void>(kStopHorn, v);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// The copy's roof and dirt, as its driver's (sent only by a client that reads them: kBodyKnown).
+void applyBody(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
+    if (!(st.flags2 & vehstate::kBodyKnown)) return;
+    float want = static_cast<float>(st.dirt) / vehstate::kDirtSteps;
+    float have = 0.f;
+    if (readDirt(c.v, have) && !(have >= want - 0.5f / vehstate::kDirtSteps && have <= want + 0.5f / vehstate::kDirtSteps)) {
+        vh::invoke<void>(kSetDirt, c.v, want);
+        ++g_polishApplied;
+    }
+    // On fire as its driver's: lit here when it is not burning, put out when its driver's is out and the fire is ours.
+    bool burn = (st.flags3 & vehstate::kOnFire) != 0;
+    bool burning = vh::invoke<BOOL>(kOnFireNow, c.v) != FALSE;
+    if (burn && !burning && now - c.fireAt >= 3000) {
+        c.fireAt = now;
+        c.fireLit = true;
+        vh::invoke<void>(kStartFire, c.v, kFireIntensity, -1, 0);
+        ++g_polishApplied;
+        logf("veh polish: copy of vehicle %u: on fire as its driver's", net);
+    } else if (!burn && burning && c.fireLit) {
+        c.fireLit = false;
+        vh::invoke<void>(kStopFire, c.v, FALSE, FALSE);
+        ++g_polishApplied;
+        logf("veh polish: copy of vehicle %u: fire out as its driver's", net);
+    }
+    if (!burn && !burning) c.fireLit = false;
+    bool down = (st.flags3 & vehstate::kRoofDown) != 0;
+    int roof = vh::invoke<int>(kRoofState, c.v);
+    if (down == roofDown(roof) || now - c.roofAt < 2000) return;
+    c.roofAt = now;
+    BOOL atOnce = now - c.since < 5000 ? TRUE : FALSE;  // a copy just made has it as its driver's at once
+    vh::invoke<void>(down ? kLowerRoof : kRaiseRoof, c.v, atOnce);
+    ++g_polishApplied;
+    static int lines = 0;
+    if (lines < 20) {
+        ++lines;
+        logf("veh polish: copy of vehicle %u: roof %s%s (its state was %d)", net, down ? "lowered" : "raised", atOnce ? " at once" : "", roof);
+    }
+}
+
 void applyPolish(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
     if (g_polishBroken || now - c.since < 1500) return;
     __try {
+        // The horn sounds on the copy while its driver presses it. SET_HORN_ENABLED, used before, only allows a horn
+        // and sounds none (and turning it off left the copy with no horn at all).
         bool wantHorn = (st.flags2 & vehstate::kHorn) != 0;
         if (wantHorn != c.horn) {
-            vh::invoke<void>(0xF7A6B2F189297C3Eull, c.v, wantHorn ? TRUE : FALSE);  // SET_HORN_ENABLED
+            if (wantHorn) vh::invoke<void>(kHornFor, c.v, -1);
+            else vh::invoke<void>(kStopHorn, c.v);
             c.horn = wantHorn;
             ++g_polishApplied;
         }
+        applyBody(c, net, st, now);
         uint8_t wantInd = st.flags & (vehstate::kIndicatorLeft | vehstate::kIndicatorRight);
         if (wantInd != c.indicators) {
             vh::invoke<void>(0x1561A233A564614Aull, c.v, (wantInd & vehstate::kIndicatorLeft) ? TRUE : FALSE,
@@ -736,6 +839,14 @@ void copies(Ped me, uint64_t now) {
         if (ENTITY::DOES_ENTITY_EXIST(c.v)) putBurnout(c.v, false);
         c.burnout = false;
         logf("veh state: vehicle %u burnout off (no longer a copy)", net);
+    }
+    // Nor does it keep the horn its last driver was pressing.
+    for (auto& [net, c] : g_copies) {
+        if (!c.horn) continue;
+        auto f = g_remotes.find(net);
+        if (f != g_remotes.end() && f->second.spawned && f->second.ped == c.v) continue;
+        if (ENTITY::DOES_ENTITY_EXIST(c.v)) stopHorn(c.v);
+        c.horn = false;
     }
     watchBoarding(me, now);
     for (auto& [net, c] : g_copies) {

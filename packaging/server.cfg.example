@@ -76,9 +76,10 @@
 #set vimp_server_log_dir "server-logs"
 #set vimp_server_log_total_mb 500
 
-# The game's own people (NPCs), traffic and parked cars are not shared between players for now: two games on the same
-# save each showed their own and the other's copy. vimp_npc_sync, vimp_npc_handover, vimp_npc_in_vehicles,
-# vimp_traffic_sync, vimp_parked_sync and vimp_traffic_handover are ignored.
+# The game's own people (NPCs), traffic and parked cars are always shared: where two players meet, the game of the
+# lower id makes them and the other shows its copies. vimp_npc_sync, vimp_traffic_sync and vimp_parked_sync are
+# ignored, and so are vimp_npc_handover, vimp_npc_in_vehicles and vimp_traffic_handover (handing them over to another
+# player is not available for now).
 # Hits on a shared person's copy go to its owner, whose game hurts it (on by default; off: copies are invincible).
 #set vimp_npc_damage "on"
 # Minutes a vehicle no one drives stays in everyone's game, kept by the server (left parked, or its owner left).

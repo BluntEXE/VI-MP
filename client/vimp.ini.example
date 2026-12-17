@@ -251,13 +251,12 @@ pause_world_runs=1
 ; world, the other players and your car go on, as in GTA Online. Out of a game it pauses as before. Alt-tab still
 ; pauses. 0: the game pauses under the menu, as before. vimp.log: "pause: the game asked to pause ...".
 pause_block=1
-; The game's own people (NPCs) shared with the server (if it says yes: vimp_npc_sync on). npc_sync=1: the nearest
-; npc_max people on foot within npc_radius m of you go to the others, npc_rate poses a second each, and you see
-; theirs (up to npc_show_max copies), so players near each other see the same people. With players_only=1 the game
-; makes people again, npc_density of its usual number (two players together see the people of both), and
-; world_sweep removes the ones near you that are not shared. 0: each game keeps its own people, as before.
-; vimp.log: "npcs:" every 60 s. [npcs:]
-npc_sync=1
+; The game's own people (NPCs) are shared, always, with a server that answers HELLO_NPCS (no setting; an older
+; server keeps each game's people to itself). The nearest npc_max people on foot within npc_radius m of you go to
+; the others, npc_rate poses a second each, and you see theirs (up to npc_show_max copies), so players near each
+; other see the same people: where two players' areas meet, one game makes them (docs/SERVER-API.md). With
+; players_only=1 the game makes people again, npc_density of its usual number, and world_sweep removes the ones
+; near you that are not shared. vimp.log: "npcs:" every 60 s. [npcs:]
 ; npc_damage=1 (with a server whose vimp_npc_damage is on): the copies of others' people can be hurt; what you take
 ; from one goes to its owner's game, which hurts the person, and its health and death come back to everyone.
 ; 0: they stay invincible, as before.
@@ -306,27 +305,21 @@ car_spin_pull=4
 ; car_spin_write=1: also give the copy that spin as its angular velocity (SET_ENTITY_ANGULAR_VELOCITY), as 0.2.9-beta.4
 ; did. Off by default: while it was written on a copy nearby, players could not get out of their own cars.
 car_spin_write=0
+; Every *_key is set in the launcher's Settings (Keys) and in the F2 menu; the names they take: a letter or a digit,
+; F1-F24, Enter, UP DOWN LEFT RIGHT, CAPSLOCK, LALT, and none where a key may be left out.
 ; The key that opens the text chat: Enter (default), a letter, a digit or F1-F24. The chat is there while the server
 ; runs its chat resource: the server decides, there is no switch here.
-; chat_font_warm=1: the font of what players type is loaded as you join a server, not in the frame the first line of
-; chat is drawn (that frame stood still 549 ms in a test). 0: as before. [ui: chat font loaded ahead in N ms]
-chat_font_warm=1
 chat_key=Enter
 ;
-; The chat's look: new (plates with the sender's colour, long lines wrapped, times and scrolling while typing, the
-; commands that fit what you type) or classic (as it was before). The entry line's keys work in both: Left/Right,
-; Home/End, Ctrl for words, Shift selects, Ctrl+A, Ctrl+C/X/V (Windows' clipboard), Up/Down the lines you sent, Tab
-; completes a command. While typing, PgUp/PgDn scroll back, Ctrl+Up/Down pick a line and Ctrl+C copies it.
-chat_style=new
+; The entry line's keys: Left/Right, Home/End, Ctrl for words, Shift selects, Ctrl+A, Ctrl+C/X/V (Windows'
+; clipboard), Up/Down the lines you sent, Tab completes a command. While typing, PgUp/PgDn scroll back, Ctrl+Up/Down
+; pick a line and Ctrl+C copies it.
 ; Lines shown while not typing, and while typing.
 chat_lines=7
 chat_lines_typing=12
-; Our chat commands: /help, /clear, /me, /players, /id, /pos, /time, /kill, /ping,
-; /fps. The server's (/passive, /pvp, /team, admin and resource commands) go to it; /help lists both. 0: none of
-; ours, every line goes to the server as before.
-chat_commands=1
-; 1: a /command that neither we nor the server have goes to the server anyway (as it did before). 0: a note.
-chat_unknown_send=0
+; Our chat commands, always there: /help, /clear, /me, /players, /id, /pos, /time, /kill, /ping, /fps. The server's
+; (/passive, /pvp, /team, admin and resource commands) go to it; /help lists both. A /command that neither we nor the
+; server have stays here with a note.
 
 ; The game's phone. disable_phone=1: control action phone_action is disabled every frame (VI's controls are the
 ; joaat of V's names: INPUT_PHONE, whatever opens it; -1: none), and the game never sees the keys in phone_key
@@ -490,25 +483,20 @@ car_park=1
 ; waits growing to 30 s; no other car stands in its place.
 car_copies_max=96
 
-; weapon_give=1: the weapon another player holds is given to their copy here (into its inventory, 120 rounds, with
-; the game's own function, checked against the dump first), drawn, and put away when they hold none; a weapon this
-; game does not define is logged and left alone. Yours goes out as its item hash. 0: the copy is only told
-; SET_CURRENT_PED_WEAPON, which works only if it already has the weapon. No shots or damage from it. [weapon:]
-weapon_give=1
-; weapon_give_internal=1: when the inventory refuses that weapon, or it never shows up in 5 s, it is given a second way,
-; with the inner steps of the game's own give-weapon function (from elaaabozak's VI-MP and nanoeray's trainer; only
-; when those functions are what our dump has). 0: only the first way.
-weapon_give_internal=1
+; Weapons, always on: the weapon another player holds is given to their copy here (into its inventory, 120 rounds,
+; with the game's own function, checked against the dump first), drawn, and put away when they hold none; when the
+; inventory refuses it, or it never shows up in 5 s, it is given a second way (the inner steps of the game's own
+; give-weapon function). Yours goes out as its item hash. [weapon:]
 
 ; What a player carries and does with their hands (gearsync.h, ported from gecko-vimp). Always on:
 ; every weapon you carry is read from your inventory every 2 s and sent when the set changes; another
-; player's copy here is given the ones it lacks (one every 200 ms, none put in its hand: that stays weapon_give's).
-; Needs weapon_give=1. body_weapons=1 (with it): the places on the body a carried weapon sits are shown on the copy,
+; player's copy here is given the ones it lacks (one every 200 ms, none put in its hand: that stays the weapon
+; sync's). body_weapons=1 (with it): the places on the body a carried weapon sits are shown on the copy,
 ; so a rifle on the back is seen; 0: given, not shown. [gear:]
 body_weapons=1
 ; Gadgets, always on: binoculars at the eyes go as aiming (the copy raises them), a lit flashlight is lit on the copy,
 ; and the fishing rod's stage is set on a copy that runs the rod's item interaction. The gadget itself is given by
-; weapon_give. [gear:]
+; the weapon sync. [gear:]
 ; look_sync=1 (the default): on foot and not aiming, the others see your copy turn its head where your camera looks
 ; (within 100 degrees of where you face). A server turns it off for everyone with vimp_look_sync off. [look:]
 look_sync=1
@@ -558,9 +546,10 @@ melee_blame=1
 ; melee_react=1: a blow another player lands on you is felt: a cry of pain and a small push away from them. 0: only the
 ; health goes.
 melee_react=1
-; weapon_drop_sync=1: weapons dropped by players lie on the ground for everyone (5 minutes) and the first to pick one up
-; gets it (a server with vimp_weapon_drops on, the default). Each shows as a tag where it lies (no 3D weapon); 0: off.
-weapon_drop_sync=1
+; Weapons on the ground, always on (a server with vimp_weapon_drops on, the default): weapons dropped by players lie
+; there for everyone (5 minutes) and the first to pick one up gets it; each shows as a tag where it lies (no 3D
+; weapon). When you die, the weapon you last held (not fists or a melee weapon) is dropped where you fell; the game
+; gives no way to take it out of your own inventory, so you keep it too.
 ; explosion_sync=1: explosions in your game (grenades, rockets, cars blowing up) are shown in the others' games, and
 ; theirs in yours (fire, sound and shake). explosion_damage (0 to 1, 0 by default) is how much another game's
 ; explosion harms here: hits between players already go by the game that had it. 0: neither told nor
@@ -589,9 +578,6 @@ crash_log=1
 ; so with where the game stood, again every 15 s while it lasts, and when it is over. 0: off; otherwise 1000 or more.
 ; [hang: ...]
 hang_log_ms=5000
-; weapon_drop_on_death=1: when you die, the weapon you last held (not fists or a melee weapon) is dropped where you
-; fell. The game gives no way to take it out of your own inventory, so you keep it too. 0: dying drops nothing.
-weapon_drop_on_death=1
 ; weapon_drop_key: a key (a letter or digit, F1-F24) that lets the weapon in your hand go, when the game takes it out
 ; of your inventory (MAKE_PED_DROP_WEAPON; not seen working yet). none: no key.
 weapon_drop_key=none

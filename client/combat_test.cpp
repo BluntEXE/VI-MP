@@ -466,6 +466,18 @@ void hurts() {
     check(h.due(100, true, 5400) == -1, "nothing on the dead");
 }
 
+void armour() {
+    float none[combat::kArmourParts] = {-1, -1, -1, -1, -1, -1};
+    check(combat::absorb(none, 40) == 40, "no armour: the whole hurt reaches health");
+    float vest[combat::kArmourParts] = {-1, 150, -1, -1, -1, -1};
+    check(combat::absorb(vest, 40) == 0 && vest[1] == 110, "a vest takes a hurt it can hold");
+    check(combat::absorb(vest, 130) == 20 && vest[1] == 0, "what the vest cannot hold goes to health");
+    check(combat::absorb(vest, 30) == 30, "a spent vest takes nothing");
+    float two[combat::kArmourParts] = {10, 20, -1, -1, -1, -1};
+    check(combat::absorb(two, 25) == 0 && two[1] == 0 && two[0] == 5, "the torso first, then the head");
+    check(combat::absorb(two, -5) == 0 && two[0] == 5, "nothing taken from nothing");
+}
+
 void hitReacts() {
     combat::HitReact r;
     check(r.update(200, false, 0, 1000) == 0, "the first health seen: nothing");
@@ -494,6 +506,7 @@ int main() {
     byMeFilter();
     meleeFights();
     hurts();
+    armour();
     hitReacts();
     if (fails) {
         printf("%d FAILED\n", fails);

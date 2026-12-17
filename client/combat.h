@@ -383,6 +383,24 @@ struct HitReact {
     }
 };
 
+// Armour (C16). In this game armour is per body part (0 head, 1 torso, 2 and 3 the arms, 4 and 5 the legs; a part
+// with no armour piece on it reads -1), worn as an outfit item. A HURT comes from the shooter's game, where our copy
+// wears no armour, so it is the whole damage: our armour takes it first, the torso then the others, and only what is
+// left reaches our health. `parts` is lowered by what each part took; the result is the damage left.
+constexpr int kArmourParts = 6;
+inline int absorb(float (&parts)[kArmourParts], int dmg) {
+    static constexpr int kOrder[kArmourParts] = {1, 0, 2, 3, 4, 5};
+    float left = static_cast<float>(std::max(0, dmg));
+    for (int i : kOrder) {
+        if (left <= 0.f) break;
+        if (!(parts[i] > 0.f)) continue;  // no piece (-1) or a spent one (0)
+        float take = std::min(parts[i], left);
+        parts[i] -= take;
+        left -= take;
+    }
+    return static_cast<int>(std::ceil(left - 0.001f));
+}
+
 // A HURT taken on our own ped: the damage given with the game's function, and checked a while later; if our health
 // did not go down by at least half of it, it is set (ReVIved's way).
 struct HurtCheck {

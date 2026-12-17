@@ -580,6 +580,35 @@ void phase0AndPolishChecks() {
     check(vb.size() == vehstate::kSize + 5 && vehstate::read(vb, vsBack) && vsBack == vs &&
               (vsBack.flags2 & vehstate::kRadioKnown) && vsBack.radioStation == 42u,
           "S6-S8: vehstate flags2 + radioStation round-trip");
+
+    // D15/D17: dirt and the roof after the radio, or straight after flags2; an older reader stops before them.
+    vehstate::State body, bodyBack;
+    body.flags2 = vehstate::kHorn | vehstate::kRadioKnown | vehstate::kBodyKnown;
+    body.radioStation = 7u;
+    body.dirt = 9;
+    body.flags3 = vehstate::kRoofDown;
+    auto bb = vehstate::data(body);
+    check(bb.size() == vehstate::kSize + 7 && bb[vehstate::kSize + 5] == 9 && bb[vehstate::kSize + 6] == vehstate::kRoofDown &&
+              vehstate::read(bb, bodyBack) && bodyBack == body,
+          "D15/D17: dirt and roof after the radio, both ways");
+    vehstate::State noRadio, noRadioBack;
+    noRadio.flags2 = vehstate::kBodyKnown;
+    noRadio.dirt = 15;
+    auto nb = vehstate::data(noRadio);
+    check(nb.size() == vehstate::kSize + 3 && vehstate::read(nb, noRadioBack) && noRadioBack == noRadio,
+          "D15/D17: dirt and roof without a radio");
+    std::vector<uint8_t> cut(bb.begin(), bb.end() - 2);
+    vehstate::State cutBack;
+    check(vehstate::read(cut, cutBack) && !(cutBack.flags2 & vehstate::kBodyKnown) && cutBack.radioStation == 7u && cutBack.dirt == 0,
+          "D15/D17: a node cut before them reads as not said");
+    vehstate::State dirtier = body;
+    dirtier.dirt = 10;
+    check(vehstate::differs(body, dirtier), "D17: a step of dirt is sent");
+    vehstate::State fire = body, fireBack;
+    fire.flags3 = vehstate::kRoofDown | vehstate::kOnFire;
+    check(vehstate::differs(body, fire) && vehstate::read(vehstate::data(fire), fireBack) && fireBack == fire &&
+              (fireBack.flags3 & vehstate::kOnFire),
+          "D14: a vehicle on fire is sent, both ways");
 }
 
 // vehstate.h alone: the node's bytes, what is worth sending and when only a repair will do.

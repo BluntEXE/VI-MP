@@ -135,6 +135,5 @@ and server); each logs a line a minute with its counters.
 - The clock and weather from the server, the plan's S2 and S3 (`vimp_world`, `world_sync`; world.rs tests and
   `games_are_told_the_servers_clock_and_weather`): a running, real or no clock, one weather or a weighted list that
   cycles in order or at random, a blend between weathers, and every convar live through SetConvar.
-- Not yet: horn, indicators and the siren itself (the plan's S6). This build's native table has no
-  START_VEHICLE_HORN, IS_HORN_ACTIVE, SET_VEHICLE_SIREN or GET_VEHICLE_INDICATOR_LIGHTS, so a copy cannot be made to
-  sound or blink with a known native; that needs reverse engineering first. The engine (SET_VEHICLE_ENGINE_ON) can.
+- The siren (D7) and the horn (D6) were found in the exe later; the horn's natives with rage.tools' names (vehsync.h).
+  Not yet: reading the indicators (no GET_VEHICLE_INDICATOR_LIGHTS in this build's table).

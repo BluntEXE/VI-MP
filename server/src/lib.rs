@@ -171,8 +171,9 @@ pub struct Config {
     /// 10 ms: at most ~100 a second per client, and no wait at all with a few players. 0: each at once.
     pub relay_batch_ms: u64,
     /// Players whose game says HELLO_NPCS share the game's own people near them (ENTITY_PED claims) and see the
-    /// others'. Off, and no server.cfg setting turns it on for now: two games on the same save each showed their own
-    /// people and the other's copies. Off: no answer to HELLO_NPCS, so no one shares any.
+    /// others'. Always on, no server.cfg setting: where two players meet, the client of the lower id makes the people
+    /// and the other removes its own (client/npcowner.h), so nobody sees them twice. An older client never says
+    /// HELLO_NPCS. Off (tests only): no answer to HELLO_NPCS, so no one shares any.
     pub npc_sync: bool,
     /// vimp_npc_max: the most people one player shares at once (1..=MAX_NPC_CLAIMS, default 24); apart from the
     /// MAX_CLAIMS vehicles.
@@ -228,8 +229,9 @@ pub struct Config {
     /// S10 (vimp_npc_handover, off by default): hand over shared NPCs to the nearest capable player when their
     /// owner disconnects or releases them instead of deleting them.
     pub npc_handover: bool,
-    /// S13–S16 (vimp_traffic_sync, vimp_parked_sync, vimp_traffic_handover, all off by default for now: two
-    /// games on the same savegame see the same ambient cars and people, so shared ones show twice).
+    /// S13–S15: shared traffic and parked cars, always on (no server.cfg setting): where two players meet, the client
+    /// of the lower id makes the cars and the other removes its own (client/npcowner.h). S16, handing a car over when
+    /// its owner leaves, stays off for now.
     pub traffic_sync: bool,
     pub parked_sync: bool,
     pub traffic_handover: bool,
@@ -268,7 +270,7 @@ impl Default for Config {
             recv_batch: 64,
             min_client: None,
             server_keys: true,
-            npc_sync: false,
+            npc_sync: true,
             npc_max: DEFAULT_NPC_CLAIMS,
             npc_damage: true,
             vehicle_keep_ms: DEFAULT_VEHICLE_KEEP_MS,
@@ -280,8 +282,8 @@ impl Default for Config {
             max_dgram_bytes: vimp_proto::SNAPSHOT_MAX_BYTES,
             net_budget_kbps: 512,
             npc_handover: false,
-            traffic_sync: false,
-            parked_sync: false,
+            traffic_sync: true,
+            parked_sync: true,
             traffic_handover: false,
             traffic_max: traffic::DEFAULT_TRAFFIC_MAX,
             parked_max: traffic::DEFAULT_PARKED_MAX,
@@ -432,6 +434,9 @@ struct Player {
     prio: entities::PriorityScheduler,
     /// S4: announced `KIND_HELLO_OBJECTS`.
     objects: bool,
+    /// S4: its HELLO_OBJECTS said `OBJECTS_TRUE_BROKEN`: its OBJ_STATE is believed. An older game's is not (it
+    /// reported objects that do not break as broken, and other games broke them).
+    objects_true: bool,
     /// S13-S16: announced `KIND_HELLO_TRAFFIC`.
     traffic: bool,
     /// S17-S21: announced `KIND_HELLO_CRIME`.
@@ -1968,6 +1973,9 @@ impl Core {
         }
         let range = range.clamp(0.0, MAX_VOICE_RANGE);
         let here = self.player_pos(id);
+        // Nearness counts only within the speaker's routing bucket: a player in another one does not see the speaker,
+        // so does not hear them either. A channel or a player the script names reaches across buckets (a call, a radio).
+        let bucket = self.players.get(&id).map_or(entities::DEFAULT_BUCKET, |p| p.bucket);
         let mut to = Vec::new();
         for (&rid, r) in &self.players {
             if rid == id {
@@ -1975,6 +1983,7 @@ impl Core {
             }
             let by_channel = channels.iter().any(|&c| c != 0 && (r.voice_channel == c || r.voice_listens.contains(&c)));
             let near = flags & VF_PROXIMITY != 0
+                && r.bucket == bucket
                 && match (here, self.player_pos(rid)) {
                     (Some(a), Some(b)) => {
                         let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
@@ -2196,6 +2205,7 @@ impl Core {
                 quant_seq: 0,
                 prio: entities::PriorityScheduler::default(),
                 objects: false,
+                objects_true: false,
                 traffic: false,
                 crime: false,
             },
@@ -2477,11 +2487,19 @@ impl Core {
                     },
                     blob::KIND_HELLO_OBJECTS if !p.objects => {
                         p.objects = true;
+                        p.objects_true = body.first().is_some_and(|f| f & blob::OBJECTS_TRUE_BROKEN != 0);
+                        if !p.objects_true {
+                            let who = format!("{} (id {id})", p.name);
+                            self.log.push(format!("objects: {who} runs an older game, which reports objects that are not broken: it is shown broken objects, its own reports are ignored"));
+                        }
                         self.blob_to(id, blob::KIND_HELLO_OBJECTS, &[]);
                         let all: Vec<_> = self.world_objects.all().copied().collect();
                         for rec in all {
                             self.blob_to(id, blob::KIND_OBJ_STATE, &blob::obj_state(rec.model, rec.pos, rec.state, rec.frag_idx, rec.flags));
                         }
+                    }
+                    blob::KIND_OBJ_STATE if p.objects && !p.objects_true => {
+                        self.world_objects.refused += 1;
                     }
                     blob::KIND_OBJ_STATE if p.objects => {
                         if let Some((model, pos, state, frag_idx, flags)) = blob::read_obj_state(&body) {
@@ -3416,6 +3434,13 @@ impl Core {
             let who = self.who(id);
             self.log.push(format!("vehicle {net}: {who} is not within {SEAT_REACH} m of it: it does not take the wheel"));
             return;
+        }
+        // A traffic or parked car a player drives is that player's car from now on: handed to whoever is near when
+        // its driver walks off, and kept when its driver leaves, like any player's car.
+        if self.traffic.kind(net) != traffic::TRAFFIC_PLAYER {
+            self.traffic.set_kind(net, traffic::TRAFFIC_PLAYER);
+            let who = self.who(id);
+            self.log.push(format!("vehicle {net}: {who} drives it: a player's car now, no longer traffic"));
         }
         self.hand_over(net, id, blob::OWNER_DRIVER);
     }
