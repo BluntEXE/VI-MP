@@ -305,7 +305,7 @@ There are 388 that do not depend on GTA V, and VI:MP has 122. The missing ones f
 | ACE, resource metadata, raw state bags, convars with change listeners, registered commands | Done |
 | Players (`GetPlayerIdentifierByType`, `GetPlayerToken`, `DoesPlayerExist`, `GetPlayerPing`, `SetPlayerName`, `TempBanPlayer`, `GetPlayerTimeOnline`) | Possible and clear |
 | Resources (`StartResource`, `StopResource`, `SaveResourceFile`, `ScheduleResourceTick`) | Possible and clear |
-| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | Possible. It needs an HTTP library |
+| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` done (Lua, through `curl`, `docs/SERVER-API.md`). `SetHttpHandler`: possible |
 | Entities on the server (about 110: `GetEntityHealth`, `GetVehiclePedIsIn`, `GetAllVehicles`...) | Depends on what VI:MP syncs. Each fact the server knows gives a function |
 | Buckets and culling (`SetPlayerRoutingBucket`, `SetEntityRoutingBucket`, `SetPlayerCullingRadius`) | Possible and clear: it is filtering on the server |
 | Colshapes | Possible: pure geometry on the server |
@@ -531,7 +531,7 @@ Tested with `cargo test`, the pma-voice server with a bot joining radio 5, and t
 2. `playerConnecting` with deferrals: done (`docs/RESOURCES.md`).
 3. The server's entity registry, network identifiers and routing buckets.
 4. CfxLua with native vectors: done.
-5. Native `oxmysql` and `PerformHttpRequest`.
+5. Native `oxmysql` and `PerformHttpRequest`: done (`PerformHttpRequest` in Lua).
 6. NUI with WebView2: done (`docs/NUI.md`).
 7. Emulated natives in batches: entity creation, blips, text and markers, controls.
 8. JavaScript: done behind switches ([JAVASCRIPT.md](JAVASCRIPT.md)), server in Node (`vimp_js`) and client in V8

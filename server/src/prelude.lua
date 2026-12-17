@@ -1094,6 +1094,53 @@ if IS_SERVER then
 		return ok, why
 	end
 end
+-- FiveM's PerformHttpRequest (server only): the request is made off the tick (httpreq.rs), and
+-- cb(status, body, headers, errorData) runs at a later tick, in a thread of its own. As on FiveM: a status of
+-- 400 or more comes with body nil and the answer's body in errorData; no answer at all is status 0, body nil and
+-- errorData saying why. Returns the request's number. method: 'GET' by default; data: the body (a string);
+-- headers: { ['Content-Type'] = 'application/json', ... }; options.timeout: in ms (1000 to 60000, 30000 by default).
+if IS_SERVER then
+	local httpWaiting, httpNext = {}, 0
+	local function httpAnswer(cb, status, body, headers, err)
+		if not cb then return end
+		CreateThread(function()
+			if status >= 400 then
+				cb(status, nil, headers or {}, body or err)
+			elseif status == 0 then
+				cb(0, nil, headers or {}, err or 'no answer')
+			else
+				cb(status, body, headers or {}, err)
+			end
+		end)
+	end
+	function PerformHttpRequest(url, cb, method, data, headers, options)
+		httpNext = httpNext + 1
+		local id = httpNext
+		local timeout = type(options) == 'table' and tonumber(options.timeout) or nil
+		local ok, why = host.http_request(id, tostring(url or ''), tostring(method or 'GET'), data ~= nil and tostring(data) or '',
+			type(headers) == 'table' and headers or nil, timeout)
+		if not ok then
+			print(('PerformHttpRequest %s: %s'):format(tostring(url), why))
+			httpAnswer(cb, 0, nil, {}, why)
+			return id
+		end
+		httpWaiting[id] = cb or false
+		return id
+	end
+	-- The same, waited for in a thread: status, body, headers, errorData.
+	function PerformHttpRequestAwait(url, method, data, headers, options)
+		local p = promise.new()
+		PerformHttpRequest(url, function(...) p:resolve(table.pack(...)) end, method, data, headers, options)
+		local r = Citizen.Await(p)
+		return table.unpack(r, 1, r.n)
+	end
+	-- The host calls this when an answer came.
+	function __vimp_http_done(id, status, body, headers, err)
+		local cb = httpWaiting[id]
+		httpWaiting[id] = nil
+		if cb then httpAnswer(cb, status, body, headers, err) end
+	end
+end
 function GetResourceState(res) return host.resource_state(res) end
 function GetResourcePath(res) return host.resource_path(res) end
 function GetNumResources() return #host.resources() end

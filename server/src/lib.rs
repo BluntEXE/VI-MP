@@ -18,6 +18,7 @@ pub mod entities;
 pub mod features;
 pub mod drops;
 pub mod http;
+pub mod httpreq;
 pub mod ident;
 pub mod integrity;
 pub mod keys;

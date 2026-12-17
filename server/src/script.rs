@@ -236,6 +236,8 @@ struct Host {
     /// resource -> the time its Lua took (resmon), and when the second being counted began.
     usage: HashMap<String, Usage>,
     usage_since: Option<Instant>,
+    /// PerformHttpRequest: the requests in flight (httpreq.rs).
+    http: crate::httpreq::Jobs,
 }
 
 /// What a resource's Lua took (the F8 console's resmon, the console's `resmon`): every call into it from the server
@@ -505,6 +507,38 @@ impl Runtime {
         t.set("resource_name", lua.create_function(move |_, ()| Ok(r.clone()))?)?;
         t.set("is_server", lua.create_function(|_, ()| Ok(true))?)?;
         self.db_functions(lua, &t, &res)?;
+        // PerformHttpRequest: (true) when the request started, else (false, why). The answer comes to the resource's
+        // __vimp_http_done at a later tick.
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
+            "http_request",
+            lua.create_function(
+                move |lua, (id, url, method, body, headers, timeout): (i64, String, String, mlua::LuaString, Option<mlua::Table>, Option<f64>)| {
+                    let mut pairs = Vec::new();
+                    if let Some(hs) = headers {
+                        for kv in hs.pairs::<Value, Value>() {
+                            let (k, v) = kv?;
+                            let s = |x: Value| lua.coerce_string(x).ok().flatten().map(|s| s.to_string_lossy().to_string());
+                            if let (Some(k), Some(v)) = (s(k), s(v)) {
+                                pairs.push((k, v));
+                            }
+                        }
+                    }
+                    let mut req = crate::httpreq::Request {
+                        url,
+                        method,
+                        body: body.as_bytes().to_vec(),
+                        headers: pairs,
+                        timeout_ms: timeout.filter(|t| t.is_finite() && *t > 0.0).map(|t| t as u64).unwrap_or(0),
+                    };
+                    let started = crate::httpreq::check(&mut req).and_then(|_| h.lock().unwrap().http.start(&r, id, req));
+                    Ok(match started {
+                        Ok(()) => (true, None),
+                        Err(e) => (false, Some(e)),
+                    })
+                },
+            )?,
+        )?;
         t.set("now", lua.create_function(move |_, ()| Ok(start.elapsed().as_millis() as i64))?)?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
@@ -1615,9 +1649,32 @@ impl Runtime {
 
     /// Wakes the threads that are due, in every resource.
     pub fn tick(&mut self) {
+        self.http_answers();
         Self::broadcast(&self.host, &self.vms, "__vimp_tick", |_| Ok(MultiValue::new()));
         self.rt_tick();
         self.roll_usage(Instant::now());
+    }
+
+    /// PerformHttpRequest's answers that came: each to the resource that asked, if it still runs.
+    fn http_answers(&mut self) {
+        let done = self.host.lock().unwrap().http.done();
+        for (res, id, a) in done {
+            let Some(lua) = Self::lua_of(&self.vms, &res) else { continue };
+            let t0 = Instant::now();
+            let r = (|| -> mlua::Result<()> {
+                let f: Function = lua.globals().get("__vimp_http_done")?;
+                let headers = lua.create_table()?;
+                for (k, v) in &a.headers {
+                    headers.set(k.as_str(), v.as_str())?;
+                }
+                let body = lua.create_string(&a.body)?;
+                f.call::<()>((id, a.status, body, headers, a.error.clone()))
+            })();
+            charge(&self.host, &res, t0.elapsed());
+            if let Err(e) = r {
+                self.host.lock().unwrap().out.push(Out::Print(format!("[{res}] error: {e}")));
+            }
+        }
     }
 
     /// Once a second: what each resource took in it becomes its resmon numbers.

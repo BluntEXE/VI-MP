@@ -27,7 +27,8 @@ The same guide is on [vimp.app/host](https://vimp.app/host).
 - **Or Linux**, x86_64 or arm64 with glibc 2.35 or newer (Ubuntu 22.04 and newer, Debian 12 and newer):
   `VI-MP-server-v<version>-linux-x64.tar.gz` (or `-linux-arm64`) from the release, nothing to build
   ([below](#the-server-alone-windows-and-linux)). Building from source (Rust and `g++`) works too, as the
-  [Pterodactyl egg](#pterodactyl-and-linux) does. `curl` must be installed for the Public tab.
+  [Pterodactyl egg](#pterodactyl-and-linux) does. `curl` must be installed for the Public tab and for resources that
+  call web services (`PerformHttpRequest`); Windows has its own.
 - **One port**, 7788 by default, open for **UDP and TCP** (below).
 - Very little machine: the running server uses a few MB of RAM and little CPU. Upload bandwidth grows with the
   number of players near each other; a home connection is fine for a group of friends.
