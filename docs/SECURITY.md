@@ -49,7 +49,9 @@ Every program VI:MP starts is one of these, started with ordinary user rights.
 - **Server list** (the window, `vimp servers`): small UDP "info" requests from a random local port to your saved
   servers, to ports 7700-7999 and 17900-17999 on `127.0.0.1`, and one broadcast on your local network to port 7788.
 - **Playing**: the game (`vimp.asi`) talks UDP to the one server you connect to, voice chat included.
-- **Hosting**: `vimp-server` listens on UDP and TCP (the TCP side answers FiveM-style `info.json`/`players.json`)
+- **Hosting**: `vimp-server` listens on UDP and TCP (the TCP side answers FiveM-style `info.json`/`players.json`, and
+  the pages of resources that call `SetHttpHandler`, which anyone who reaches the port can ask: such a resource checks
+  its callers itself)
   on `127.0.0.1:7788` by default, which only this PC can reach. It listens on `0.0.0.0` (every network) only when you
   choose "Who can join: Network and internet" on the Host server screen, pass `vimp host --lan`, or give an address with
   `--bind` / `endpoint_add_udp` in `server.cfg`. Windows Defender Firewall may then ask whether to allow it.
