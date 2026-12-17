@@ -54,7 +54,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | L8 | Pointing | Untested | | 90 |
 | L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | Scenarios started by a resource are seen; those the game offers are not | 60 |
 | L10 | Phone in the hand, calls, camera | Missing | | 0 |
-| L11 | Talking on voice chat | Built, untested in game | Voice works; the copy of a player who talks gets the game's talking face (`moodtalking`) | 80 |
+| L11 | Talking on voice chat | Untested | Voice works; the copy of a player who talks gets the game's talking face (`moodtalking`) | 80 |
 | L12 | Head and eyes looking at a point | Done | The copy's head follows its player's camera | 90 |
 | L13 | Carrying a body or a person | Untested | | 90 |
 | L14 | Wet, dirty or bloody clothes | Partial | Wet and bloody clothes reach the copy, not yet checked in the game; dirt does not | 50 |
