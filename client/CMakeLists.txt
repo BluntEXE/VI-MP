@@ -263,6 +263,9 @@ target_compile_options(grime_test PRIVATE /W4 /EHsc /utf-8)
 
 # shot_test: a screenshot's parts with no Direct3D (shot.h: size, pixels, shrinking, base64), no game.
 add_executable(shot_test shot_test.cpp)
+add_executable(frame_capture_test frame_capture_test.cpp ${FRAME_CAPTURE_SOURCES})
+target_compile_options(frame_capture_test PRIVATE /W4 /EHsc /utf-8)
+target_link_libraries(frame_capture_test PRIVATE d3d12 dxgi windowscodecs ole32 crypt32)
 target_compile_options(shot_test PRIVATE /W4 /EHsc /utf-8)
 
 # blend_test: blend.h (the error blend of a copy's followed point, the teleport mark), no game.
