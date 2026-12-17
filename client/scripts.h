@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "types.h"
+#include "bodyshape.h"
 #include "resource_draw.h"
 
 namespace scripts {
@@ -31,6 +32,7 @@ struct Env {
         Entity ped;
     };
     std::vector<Remote> (*remotes)() = nullptr;
+    bool (*keysTaken)() = nullptr;
     // CreateVehicle: asks the game for a vehicle (made over a few frames, off the script's pass); a ticket, 0
     // refused. Its result: 0 still being made, 1 made (in `out`), -1 the game would not make it.
     int (*askVehicle)(uint64_t model, float x, float y, float z, float heading) = nullptr;
@@ -64,13 +66,22 @@ struct Env {
     // SetPlayerOutfit: dresses the player's own ped in these items of the game's item database, the way the copies
     // of other players are dressed (outfit_metaped.h). 1 asked of the game, 0 the game refused, -1 this game has
     // no dressing path. What the ped wears after is read and sent to the others as any change of clothes is.
-    int (*setOutfit)(const std::vector<uint32_t>& items) = nullptr;
+    int (*setOutfit)(const std::vector<uint32_t>& items, const std::vector<uint32_t>& variants) = nullptr;  // variants: empty, or one per item
     // Null result means the game accepted the request, otherwise a reason.
     const char* (*setOutfitPiece)(uint32_t hash, uint32_t variant, bool remove) = nullptr;
     const char* (*replaceOutfitItem)(uint32_t hash, uint32_t variant) = nullptr;
     // GetPlayerOutfit: what the player's own ped wears as last read (outfitsync.h, once a second): the item's hash,
     // its variant and its category, each.
     std::vector<std::array<uint32_t, 3>> (*myOutfit)() = nullptr;
+    void (*quit)() = nullptr;
+    // SetPedBodyShape and the others (bodyshape.h, pedbody.h), on any ped: null when done, otherwise a reason. What a
+    // resource holds is put back when it stops (bodyResourceStopped).
+    const char* (*setBodyShape)(Entity ped, const std::vector<bodyshape::Control>& offsets, const std::string& resource) = nullptr;
+    bool (*bodyShape)(Entity ped, std::vector<bodyshape::Control>& offsets) = nullptr;
+    const char* (*bodyControls)(Entity ped, std::vector<bodyshape::Control>& own) = nullptr;
+    const char* (*setBodyScale)(Entity ped, float scale, const std::string& resource) = nullptr;
+    const char* (*resetBody)(Entity ped) = nullptr;
+    void (*bodyResourceStopped)(const std::string& resource) = nullptr;
     // The vimp.exe that shows resource pages (nui.h); empty: none.
     std::string nuiHost;
     // In-game pages: drawn in the game's window (nui_surface.h). On; false only in tests.
@@ -79,6 +90,7 @@ struct Env {
     int nuiCursor = 0;
     // Frame (true) or overlay: how in-game pages are drawn first (nui.h); the frame falls back to the overlay itself.
     bool nuiFrame = true;
+    bool (*devtoolsOff)() = nullptr;
     // A convar the client itself sets (vimp_client_*, what it does on its own, e.g. player blips); "": not one.
     // GetConvar reads it before the server's.
     std::string (*clientConvar)(const std::string& name) = nullptr;
@@ -86,6 +98,8 @@ struct Env {
     bool (*pauseMenu)() = nullptr;
     // PressVimpPhoneButton: the game sees its phone button pressed for a moment (phone.h); false when it cannot.
     bool (*pressPhone)() = nullptr;
+    void (*blockPause)() = nullptr;
+    void (*openFrontend)(bool settings) = nullptr;
     float (*measureResourceText)(const std::string& text, float size) = nullptr;
     // scripts=0 in vimp.ini: onBlob takes nothing.
     bool enabled = true;
@@ -111,6 +125,8 @@ bool csharp();
 void onBlob(uint8_t kind, const std::vector<uint8_t>& body);
 // Every frame: threads due, key mappings.
 void tick();
+// SetGameMouseBlocked(true): the first resource that has it set (empty: none), for mouseblock.h.
+std::string gameMouseBlockedBy();
 void beginDrawFrame();
 const std::vector<resource_draw::Command>& drawCommands();
 // The server dropped us or we joined again: stop every resource (the server sends them again).

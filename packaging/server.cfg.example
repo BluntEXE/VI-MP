@@ -115,6 +115,9 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 #set vimp_stream_max_file_mb 64
 #set vimp_stream_max_total_mb 2048
 # Every player on everyone's map (not only those in range) is Config.Global in resources/playerblips/config.lua.
+# Report player movement faster than this server-side threshold to resources and the server log.
+# Always on, detection only: suspicious poses are still relayed. Default threshold: 150 m/s.
+#set vimp_move_max_speed 150
 # Poses and events go on as they come (the least delay). Poses that come within this many ms go on together, one
 # datagram per player (with 32 players, at most 100 a second per player instead of ~620). 0 to 50; 0: each pose at
 # once. Default: 10.
@@ -268,6 +271,11 @@ ensure admin
 # Everything on that group at once: add_ace group.admin command allow
 # Other forms: add_ace <principal> <object> allow|deny, remove_ace, remove_principal,
 # test_ace, list_aces, list_principals (also in the server console).
+# DevTools on this server's pages (replicated: setr). off: the F8 console's nui_devtools opens them only for who has
+# vimp.nui_devtools, and the page window runs without DevTools. A player's game can always be changed: this stops
+# casual copying of the pages. Default: on. Clients before this version ignore it.
+#setr vimp_nui_devtools off
+#add_ace group.admin vimp.nui_devtools allow
 
 # ---------------------------------------------------------------- Server console (not cfg lines)
 # start/stop/restart/ensure <resource>, refresh, say <text>, kick <id> [reason],

@@ -5,8 +5,9 @@
 //! - Their SQL (`VimpDbQuery`, and the `oxmysql` resource on top of it): FiveM's economy, garage and inventory
 //!   resources are written for MySQL through oxmysql, so the common MySQL forms are turned into SQLite's
 //!   (`translate`): `AUTO_INCREMENT`, `ENGINE=`, `KEY idx (...)` inside CREATE TABLE, `INSERT IGNORE`,
-//!   `ON DUPLICATE KEY UPDATE ... VALUES(x)`, `enum(...)`, `current_timestamp()`, `COMMENT '...'`; and `NOW()`,
-//!   `UNIX_TIMESTAMP()`, `CURDATE()` and `RAND()` are functions here.
+//!   `ON DUPLICATE KEY UPDATE ... VALUES(x)`, `enum(...)`, `current_timestamp()`, `COMMENT '...'` (in CREATE and
+//!   ALTER TABLE), the backslash escapes in strings (`\\`, `\'`, `\n`...); and `NOW()`, `UNIX_TIMESTAMP()`,
+//!   `CURDATE()` and `RAND()` are functions here.
 //!
 //! The queries run on the server's loop, one at a time: SQLite on a local disk answers in microseconds, and
 //! nothing else writes the file (WAL, synchronous NORMAL: a crash of the machine may lose the last moment's writes,
@@ -441,22 +442,21 @@ fn pieces(sql: &str) -> Vec<Piece> {
             }
             let mut q = String::from(c);
             while let Some(d) = it.next() {
-                q.push(d);
                 if d == '\\' && c != '`' {
-                    if let Some(e) = it.next() {
-                        q.push(e);
+                    match it.next() {
+                        Some(e) => unescape(&mut q, e, c),
+                        None => q.push(d),
                     }
                 } else if d == c {
+                    q.push(d);
                     if it.peek() == Some(&c) {
                         q.push(it.next().unwrap());
                     } else {
                         break;
                     }
+                } else {
+                    q.push(d);
                 }
-            }
-            // MySQL's \' inside a string is SQLite's ''.
-            if c == '\'' {
-                q = q.replace("\\'", "''");
             }
             out.push(Piece::Quoted(q));
         } else if (c == '-' && it.peek() == Some(&'-')) || c == '#' {
@@ -486,6 +486,25 @@ fn pieces(sql: &str) -> Vec<Piece> {
         out.push(Piece::Code(code));
     }
     out
+}
+
+fn unescape(q: &mut String, e: char, quote: char) {
+    match e {
+        'n' => q.push('\n'),
+        'r' => q.push('\r'),
+        't' => q.push('\t'),
+        'b' => q.push('\u{8}'),
+        'Z' => q.push('\u{1a}'),
+        '0' | '%' | '_' => {
+            q.push('\\');
+            q.push(e);
+        }
+        _ if e == quote => {
+            q.push(e);
+            q.push(e);
+        }
+        _ => q.push(e),
+    }
 }
 
 fn join(p: &[Piece]) -> String {
@@ -659,8 +678,14 @@ fn statement(p: Vec<Piece>) -> (String, Vec<String>) {
         })
         .collect();
     // COMMENT 'text' (a column's or the table's) goes, with its string.
+    let w = first_words(&join(&p), 2);
+    let w: Vec<&str> = w.iter().map(String::as_str).collect();
+    let schema = matches!(
+        w.as_slice(),
+        ["CREATE", "TABLE" | "TEMP" | "TEMPORARY" | "INDEX" | "UNIQUE" | "FULLTEXT" | "SPATIAL"] | ["ALTER", "TABLE"]
+    );
     let mut i = 0;
-    while i < p.len() {
+    while schema && i < p.len() {
         if let Piece::Code(c) = &p[i] {
             let t = c.trim_end();
             let cut = t.len().checked_sub(7).filter(|&k| t.is_char_boundary(k) && word_at(t, k, "COMMENT"));
@@ -992,6 +1017,33 @@ mod tests {
         assert!(s.contains("'ENGINE=InnoDB; INSERT IGNORE it''s'"), "{s}");
         assert!(s.contains("'x''y'"), "{s}");
         assert_eq!(translate("SELECT 1; SELECT 2;").len(), 2);
+    }
+
+    #[test]
+    fn a_column_named_comment_is_left_alone_outside_create_and_alter_table() {
+        let db = Db::open(None).unwrap();
+        let none = Params::default();
+        db.query("CREATE TABLE reports (id INTEGER PRIMARY KEY, comment TEXT) COMMENT = 'reports'; INSERT INTO reports VALUES (1, 'open')", &none).unwrap();
+        assert_eq!(db.query("UPDATE reports SET comment = 'done' WHERE id = 1", &none).unwrap(), Outcome::Done { affected: 1, insert_id: 0 });
+        let Outcome::Rows(r) = db.query("SELECT comment FROM reports WHERE comment = 'done'", &none).unwrap() else { panic!() };
+        assert_eq!(r[0], vec![("comment".into(), Cell::Text(b"done".to_vec()))]);
+        db.query("ALTER TABLE reports ADD COLUMN note TEXT COMMENT 'why'", &none).unwrap();
+        db.query("CREATE TRIGGER t AFTER INSERT ON reports BEGIN UPDATE reports SET comment = 'new' WHERE id = NEW.id; END", &none).unwrap();
+        db.query("INSERT INTO reports (id) VALUES (2)", &none).unwrap();
+        let Outcome::Rows(r) = db.query("SELECT comment FROM reports WHERE id = 2", &none).unwrap() else { panic!() };
+        assert_eq!(r[0][0].1, Cell::Text(b"new".to_vec()));
+    }
+
+    #[test]
+    fn backslash_escapes_in_strings_are_read_as_mysql_reads_them() {
+        let db = Db::open(None).unwrap();
+        let none = Params::default();
+        db.query(r#"CREATE TABLE paths (id INTEGER PRIMARY KEY, p TEXT); INSERT INTO paths (p) VALUES ('C:\\'); INSERT INTO paths (p) VALUES ('a\\b')"#, &none).unwrap();
+        db.query(r#"INSERT INTO paths (p) VALUES ('it\'s'), ("say \"hi\""), ('x\ty\nz'), ('\%\_\q'), ('\0')"#, &none).unwrap();
+        let Outcome::Rows(r) = db.query("SELECT p FROM paths ORDER BY id", &none).unwrap() else { panic!() };
+        let got: Vec<Cell> = r.into_iter().map(|row| row[0].1.clone()).collect();
+        let want: Vec<&[u8]> = vec![b"C:\\", b"a\\b", b"it's", b"say \"hi\"", b"x\ty\nz", b"\\%\\_q", b"\\0"];
+        assert_eq!(got, want.into_iter().map(|w| Cell::Text(w.to_vec())).collect::<Vec<_>>());
     }
 
     #[test]

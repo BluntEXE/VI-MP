@@ -6,7 +6,7 @@ use std::net::SocketAddr;
 use vimp_proto::client::Client;
 use vimp_proto::sim::{Conditions, SimNet};
 use vimp_proto::{rec, read_appearance, appearance, Msg, Pose, ENTITY_VEHICLE, EVENT_JUMP, NODE_APPEARANCE, NODE_IDENTITY, NODE_OUTFIT, NODE_VEHSTATE};
-use vimp_server::{Config, Core};
+use vimp_server::{Config, Core, ScriptIn};
 
 const SERVER: usize = 0;
 
@@ -145,6 +145,109 @@ fn an_old_client_is_told_to_update() {
         m => panic!("{m:?}"),
     }
     assert!(core.player_names().is_empty());
+}
+
+#[test]
+fn movement_check_uses_accepted_poses_and_server_time() {
+    let mut core = Core::new(Config::default());
+    core.on_datagram(addr(1), &Msg::Hello { version: vimp_proto::VERSION, name: "Ana".into() }.encode(), 0);
+    let id = core.player_ids()[0];
+    core.take_script_in();
+
+    let send = |core: &mut Core, seq, client_time, server_time, x| {
+        core.on_datagram(
+            addr(1),
+            &Msg::Move { net: id, seq, t: client_time, pose: at(x) }.encode(),
+            server_time,
+        );
+    };
+    send(&mut core, 1, 90_000, 100, 0.0);
+    send(&mut core, 2, 1, 600, 1000.0);
+    assert!(!core.take_script_in().iter().any(|e| matches!(e, ScriptIn::MoveSuspicious { .. })));
+
+    send(&mut core, 3, 2, 1100, 1000.0);
+    let events = core.take_script_in();
+    let [ScriptIn::MoveSuspicious { id: event_id, speed, from, to }] = events.as_slice() else {
+        panic!("{events:?}");
+    };
+    assert_eq!(*event_id, id);
+    assert!((*speed - 1000.0).abs() < 0.01, "{speed}");
+    assert_eq!(*from, [0.0, 0.0, 0.0]);
+    assert_eq!(*to, [1000.0, 0.0, 0.0]);
+    assert_eq!(core.player_pos(id), Some([1000.0, 0.0, 0.0]));
+    assert_eq!(core.log.iter().filter(|line| line.starts_with("suspicious movement:")).count(), 1);
+
+    send(&mut core, 4, u32::MAX, 2100, 1001.0);
+    assert!(!core.take_script_in().iter().any(|e| matches!(e, ScriptIn::MoveSuspicious { .. })));
+    assert_eq!(core.log.iter().filter(|line| line.starts_with("suspicious movement:")).count(), 1);
+}
+
+#[test]
+fn movement_check_ignores_stale_and_nonfinite_poses_for_sampling() {
+    let mut core = Core::new(Config::default());
+    core.on_datagram(addr(1), &Msg::Hello { version: vimp_proto::VERSION, name: "Ana".into() }.encode(), 0);
+    let id = core.player_ids()[0];
+    core.take_script_in();
+    let send = |core: &mut Core, seq, now, x| {
+        core.on_datagram(addr(1), &Msg::Move { net: id, seq, t: 0, pose: at(x) }.encode(), now);
+    };
+    send(&mut core, 1, 0, 0.0);
+    send(&mut core, 1, 1000, 10_000.0);
+    send(&mut core, 2, 1100, f32::NAN);
+    assert!(!core.take_script_in().iter().any(|e| matches!(e, ScriptIn::MoveSuspicious { .. })));
+    send(&mut core, 3, 1200, 1200.0);
+    let events = core.take_script_in();
+    assert!(matches!(events.as_slice(), [ScriptIn::MoveSuspicious { speed, from, to, .. }]
+        if (*speed - 1000.0).abs() < 0.01 && *from == [0.0; 3] && *to == [1200.0, 0.0, 0.0]));
+}
+
+#[test]
+fn movement_check_teleport_allowance_resets_the_sample() {
+    let mut core = Core::new(Config::default());
+    core.on_datagram(addr(1), &Msg::Hello { version: vimp_proto::VERSION, name: "Ana".into() }.encode(), 0);
+    let id = core.player_ids()[0];
+    core.take_script_in();
+    core.on_datagram(addr(1), &Msg::Move { net: id, seq: 1, t: 0, pose: at(0.0) }.encode(), 0);
+    assert!(core.allow_player_teleport(id, 1000));
+    assert!(!core.allow_player_teleport(id, 0));
+    assert!(!core.allow_player_teleport(id, vimp_server::MAX_MOVE_GRACE_MS + 1));
+    assert!(!core.allow_player_teleport(id + 100, 1000));
+
+    core.on_datagram(addr(1), &Msg::Move { net: id, seq: 2, t: 1, pose: at(5000.0) }.encode(), 500);
+    core.on_datagram(addr(1), &Msg::Move { net: id, seq: 3, t: 2, pose: at(5000.0) }.encode(), 900);
+    core.on_datagram(addr(1), &Msg::Move { net: id, seq: 4, t: 3, pose: at(5000.0) }.encode(), 1900);
+    assert!(!core.take_script_in().iter().any(|e| matches!(e, ScriptIn::MoveSuspicious { .. })));
+    core.on_datagram(addr(1), &Msg::Move { net: id, seq: 5, t: 4, pose: at(6000.0) }.encode(), 2900);
+    assert!(core.take_script_in().iter().any(|e| matches!(e, ScriptIn::MoveSuspicious { .. })));
+}
+
+#[test]
+fn movement_check_grants_grace_after_a_revive() {
+    let mut core = Core::new(Config::default());
+    core.on_datagram(addr(1), &Msg::Hello { version: vimp_proto::VERSION, name: "Ana".into() }.encode(), 0);
+    let id = core.player_ids()[0];
+    core.take_script_in();
+    core.on_datagram(addr(1), &Msg::Move { net: id, seq: 1, t: 0, pose: at(0.0) }.encode(), 100);
+
+    let health = |seq, hp, dead| Msg::Rel {
+        seq,
+        item: vimp_proto::Item::Node {
+            net: id,
+            node: vimp_proto::NODE_HEALTH,
+            version: seq as u16,
+            data: vimp_proto::health(hp, dead),
+        },
+    }
+    .encode();
+    core.on_datagram(addr(1), &health(1, 0, true), 200);
+    core.on_datagram(addr(1), &health(2, 100, false), 201);
+    core.take_script_in();
+
+    core.on_datagram(addr(1), &Msg::Move { net: id, seq: 2, t: 1, pose: at(10_000.0) }.encode(), 5000);
+    core.on_datagram(addr(1), &Msg::Move { net: id, seq: 3, t: 2, pose: at(10_000.0) }.encode(), 6200);
+    assert!(!core.take_script_in().iter().any(|e| matches!(e, ScriptIn::MoveSuspicious { .. })));
+    core.on_datagram(addr(1), &Msg::Move { net: id, seq: 4, t: 3, pose: at(11_000.0) }.encode(), 7200);
+    assert!(core.take_script_in().iter().any(|e| matches!(e, ScriptIn::MoveSuspicious { .. })));
 }
 
 #[test]
@@ -1143,6 +1246,20 @@ fn a_restarted_resource_reaches_players_in_and_later_with_20_percent_loss() {
     assert!(w.core.client_resource_names().is_empty());
 }
 
+#[test]
+fn a_devtools_question_goes_to_the_scripts() {
+    use vimp_proto::blob;
+    use vimp_server::ScriptIn;
+    let mut w = World::new(Conditions::PERFECT, 37);
+    let a = w.add("Lucía");
+    w.run(1_000, |_| {});
+    w.core.take_script_in();
+    w.cl[a].send_blob(blob::KIND_DEVTOOLS_ASK, &[]);
+    w.run(1_000, |_| {});
+    let ida = w.id(a);
+    assert!(w.core.take_script_in().contains(&ScriptIn::Devtools { from: ida }));
+}
+
 /// With scripts running a chat line waits for their chatMessage: it reaches the players only when the caller
 /// delivers it (no handler cancelled it). /passive is a line like any other unless a resource (pvp) registers it.
 #[test]
@@ -1475,6 +1592,44 @@ mod handover {
         w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
         assert_eq!(w.core.seat_holder(car, -1), Some(idb));
         assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "{:?}", w.core.log);
+    }
+
+    #[test]
+    fn a_passenger_who_says_it_sits_at_the_held_wheel_keeps_its_seat_and_no_one_sees_it_move() {
+        let xs = [0.0, 3.0, 6.0];
+        let (mut w, ids, car) = setup(Conditions::PERFECT, 1, &xs);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        let (ida, idb) = (w.id(a), w.id(b));
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        w.cl[b].request_seat(car, 0, true);
+        w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, 0));
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert_eq!(w.core.seat_holder(car, 0), Some(idb), "{:?}", w.core.log);
+        assert_eq!(w.cl[c].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(car, 0));
+        assert_eq!(w.cl[c].seats.get(&(car, 0)), Some(&idb));
+        w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, -1));
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert!(w.core.log.iter().any(|l| l.contains("held by") && l.contains("ignored")), "{:?}", w.core.log);
+        assert_eq!(w.core.seat_holder(car, -1), Some(ida));
+        assert_eq!(w.core.vehicle_owner(car), Some((ida, 0)));
+        assert_eq!(w.core.seat_holder(car, 0), Some(idb), "B still sits in its seat: {:?}", w.core.log);
+        assert_eq!(w.cl[c].seats.get(&(car, 0)), Some(&idb), "C is not told B's seat is free");
+        assert_eq!(w.cl[c].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(car, 0), "C still sees B in its seat");
+        w.cl[c].request_seat(car, 0, true);
+        w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert!(w.cl[c].refused_seats.contains(&(car, 0, idb, blob::SEAT_TAKEN)), "C's G finds B's seat taken: {:?}", w.cl[c].refused_seats);
+        assert_eq!(w.core.seat_holder(car, 0), Some(idb));
+        let d = w.add("P3");
+        w.cl[d].hello_vehicles();
+        w.run(1500, |w| {
+            tick(w, &ids, &xs, car, 1.0, &[]);
+            w.walk(d, at(9.0));
+        });
+        assert_eq!(w.cl[d].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(car, 0), "a late joiner sees B in its seat");
+        w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(0, 0));
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert_eq!(w.core.seat_holder(car, 0), None);
+        assert_eq!(w.cl[c].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(0, 0));
     }
 
     #[test]
@@ -2405,7 +2560,7 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
     rt.tick();
     for i in w.core.take_script_in() {
         match i {
-            ScriptIn::Connecting { id, name, endpoint, license } => rt.player_connecting(id, &name, &endpoint, license.as_deref()),
+            ScriptIn::Connecting { id, name, endpoint, license, .. } => rt.player_connecting(id, &name, &endpoint, license.as_deref()),
             ScriptIn::ConnectingGone { id } => rt.connecting_gone(id),
             ScriptIn::Joined { id, name, old } => rt.player_joined_from(old, id, &name, "127.0.0.1:1", None),
             ScriptIn::Dropped { id, reason } => rt.player_dropped(id, &reason),

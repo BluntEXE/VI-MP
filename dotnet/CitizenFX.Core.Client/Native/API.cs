@@ -65,6 +65,11 @@ namespace CitizenFX.Core.Native
             Run("GiveWeaponToPed", ped, weaponHash, ammoCount, isHidden, bForceInHand);
         public static object GetPlayerOutfit() => Get<object>("GetPlayerOutfit");
         public static void SetPlayerOutfit(object outfit) => Run("SetPlayerOutfit", outfit);
+        public static bool SetPedBodyShape(int ped, object controls) => Get<bool>("SetPedBodyShape", ped, controls);
+        public static object GetPedBodyShape(int ped) => Get<object>("GetPedBodyShape", ped);
+        public static object GetPedBodyControls(int ped) => Get<object>("GetPedBodyControls", ped);
+        public static bool SetPedBodyScale(int ped, float scale) => Get<bool>("SetPedBodyScale", ped, scale);
+        public static bool ResetPedBody(int ped) => Get<bool>("ResetPedBody", ped);
         public static int GetPlayerModelChangeState() => Get<int>("GetPlayerModelChangeState");
         public static bool GetGroundZFor_3dCoord(float x, float y, float z, ref float groundZ, bool ignoreWater)
         {

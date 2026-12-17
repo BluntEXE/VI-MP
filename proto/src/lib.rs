@@ -1216,6 +1216,32 @@ impl Msg {
         Some(String::from_utf8_lossy(key).into_owned())
     }
 
+    /// A HELLO with a Discord pass after the per-server key (docs/DISCORD.md): the launcher got it from
+    /// resources.vimp.app for this server's address. `server_key` may be empty (a length of 0 is written, so the pass is
+    /// where a server looks for it). Older servers do not read so far.
+    pub fn hello_with_discord(name: &str, key: &str, password: &str, session: u64, version: &str, server_key: &str, pass: &str) -> Vec<u8> {
+        let mut b = Self::hello_with_server_key(name, key, password, session, version, server_key);
+        b.push(pass.len().min(64) as u8);
+        b.extend_from_slice(&pass.as_bytes()[..pass.len().min(64)]);
+        b
+    }
+
+    /// The Discord pass a HELLO may carry after the per-server key: 64 hex digits. Older clients send none.
+    pub fn hello_discord_pass(b: &[u8]) -> Option<String> {
+        Self::hello_session(b)?;
+        let at = 6 + *b.get(5)? as usize;
+        let at = at + 1 + *b.get(at)? as usize;
+        let at = at + 1 + *b.get(at)? as usize + 8;
+        let at = at + 1 + *b.get(at)? as usize;
+        let at = at + 1 + *b.get(at)? as usize;
+        let n = *b.get(at)? as usize;
+        let pass = b.get(at + 1..at + 1 + n)?;
+        if n != 64 || !pass.iter().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+            return None;
+        }
+        Some(String::from_utf8_lossy(pass).into_owned())
+    }
+
     /// The client's version a HELLO carries after the session number, if any (clients before 0.2.9-beta.2 send none).
     pub fn hello_client_version(b: &[u8]) -> Option<String> {
         Self::hello_session(b)?;
@@ -2177,6 +2203,15 @@ mod tests {
         assert_eq!(crate::Msg::hello_server_key(&h).as_deref(), Some(k));
         assert_eq!(crate::Msg::hello_server_key(&crate::Msg::hello_with_version("Ana", "", "", 9, "0.3.1")), None);
         assert_eq!(crate::Msg::hello_server_key(&crate::Msg::hello_with_server_key("Ana", "", "", 9, "0.3.2", "short")), None);
+        // A Discord pass after the per-server key, with one or without.
+        let pass = "0123456789abcdef".repeat(4);
+        let h = crate::Msg::hello_with_discord("Ana", "install0123456789", "pw", 9, "0.3.2", k, &pass);
+        assert_eq!(crate::Msg::hello_server_key(&h).as_deref(), Some(k));
+        assert_eq!(crate::Msg::hello_discord_pass(&h).as_deref(), Some(pass.as_str()));
+        let h = crate::Msg::hello_with_discord("Ana", "install0123456789", "", 9, "0.3.2", "", &pass);
+        assert_eq!((crate::Msg::hello_server_key(&h), crate::Msg::hello_discord_pass(&h).as_deref()), (None, Some(pass.as_str())));
+        assert_eq!(crate::Msg::hello_discord_pass(&crate::Msg::hello_with_server_key("Ana", "", "", 9, "0.3.2", k)), None);
+        assert_eq!(crate::Msg::hello_discord_pass(&crate::Msg::hello_with_discord("Ana", "", "", 9, "0.3.2", k, &pass.to_uppercase())), None);
     }
 
     use super::*;

@@ -166,7 +166,7 @@ The settings most servers touch (all of them, with defaults, are in
 | `setr vimp_sync_hz` | none | Every send rate at once (poses, people, traffic, aim, car controls, motion), each within its range: [the list](SERVER-API.md#sync-rates) |
 | `vimp_min_client_version` | `server` | The oldest game version let in ([below](#7-versions-and-updates)) |
 | `vimp_server_log` | `off` | Keep the console in `server-logs/`, one file per start |
-| `vimp_db` | `vimp.db` | Where resources keep their data (SQLite) |
+| `vimp_db` | `vimp.db` | Where resources keep their data (SQLite; for MariaDB or MySQL see [RESOURCES.md](RESOURCES.md)) |
 | `vimp_db_strict` | `1` | Keeps a resource's SQL inside the database: no other files (`ATTACH`, `VACUUM`), no `load_extension`, no `vimp_kvp`. Resources still share all their tables. `0` only for a resource that needs it |
 | `vimp_server_keys` | `1` | Players with per-server keys keep their license and cannot be impersonated with a key taken elsewhere ([SERVER-KEYS.md](SERVER-KEYS.md)) |
 | `vimp_js` | `0` | `1` runs the resources' server JavaScript, in the Node.js of the `node` folder beside `vimp-server` ([JAVASCRIPT.md](JAVASCRIPT.md)) |
@@ -284,7 +284,9 @@ masterlist: listed (verified)
 masterlist: heartbeat failed: ...
 ```
 
-If it is listed but not verified, the TCP port is closed: check the firewall and the router. A server drops off the
+If it is listed but not verified, the TCP port is closed: check the firewall and the router. On Linux the
+heartbeat needs `curl` installed (`cannot run curl` in the log means it is missing). The heartbeat goes out over
+IPv4, so the address listed is the server's IPv4 one even on a host that also has IPv6. A server drops off the
 list about two minutes after its last heartbeat. The list is also on [vimp.app](https://vimp.app/#servidores).
 
 ## 6. Resources and resources.key

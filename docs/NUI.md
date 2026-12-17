@@ -143,11 +143,24 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    acts focused). While a page has the keyboard without `SetNuiFocusKeepInput`, the game's own keys are blocked
    every frame (as `SetGameKeyboardBlocked`), key mappings and voice PTT wait, and the chat, console and settings
    menu ignore keys; raw mouse input (`WM_INPUT`) is held back from the game while a page has the cursor.
-5. The cursor: while the game shows Windows' cursor, it is the page's. While the game hides it (it
-   steers the camera), VI:MP draws an arrow of its own that the raw mouse moves: in the game's frame with the
-   pages, or in a small layered window in the overlay. A game that reads the mouse on a thread of its own (SDL 3, as
-   larp does) leaves its window without `WM_INPUT`: the steps then come from a low-level mouse hook, set only while
-   VI:MP's own cursor is the page's.
+   A layer can read the raw mouse on a window and a thread of its own, which the game window's hook never sees:
+   VODKA's mouse look registers the mouse with `RIDEV_INPUTSINK` on a message-only window and reads it with
+   `GetRawInputData`, and polls the buttons with `GetAsyncKeyState`. So while a page holds the cursor without
+   `SetNuiFocusKeepInput` (in either mode), or a resource has `SetGameMouseBlocked(true)`, vimp.asi empties what the
+   game reads instead (`client/mouseblock.h`): every import of user32's `GetRawInputData` and `GetRawInputBuffer` in
+   the game's and the layer's modules (not Windows', ViceHook's or ours) points at a filter that takes a mouse
+   report's motion, buttons and wheel out, and the mouse buttons' `GetAsyncKeyState` reads "up" through the same
+   filter as `phone_key` (`client/phone.h`). VI:MP never registers raw input itself (VODKA's thread gives the mouse
+   back to the game window when another component does). `vimp.log` says which modules were pointed at the filter
+   (`mouse: a page with the cursor keeps the raw mouse from vodka.exe ...`), which route the game first read the mouse
+   through (`mouse: the game reads the mouse through GetRawInputData (vodka.exe)`), and, each time the mouse goes back
+   to the game, how long it was kept and what was held back (`mouse: back to the game after 4.2 s (a page holds the
+   cursor); held back: 312 raw report(s) through GetRawInputData, ...`).
+5. The cursor: while the game shows Windows' cursor, it is the page's. While the game hides it (it steers the camera),
+   VI:MP draws an arrow of its own that the raw mouse moves: in the game's frame with the pages, or in a small layered
+   window in the overlay. A game that reads the mouse on a thread of its own (a raw-input window, as VODKA's mouse
+   look does; its SDL 3 only reads pads) leaves its window without `WM_INPUT`: the steps then come from a low-level
+   mouse hook, set only while VI:MP's own cursor is the page's.
 6. Display scaling (Windows at 125%, 150%, 200%...): the page and its picture are sized in real pixels of the
    game's client area. A game that is not per-monitor DPI aware gets its mouse messages and its client area in
    logical pixels (the real ones over the scale), so vimp.asi carries each mouse point from the game window's own
@@ -198,11 +211,12 @@ Where it shows:
   in the window order, under the program in front, and VI:MP's own cursor is hidden while another program is in
   front.
 
-Not tried in a game yet: whether larp lets raw mouse input be held back this way (if the camera still turns under a
-menu, a resource can disable the look controls itself; a game that reads raw input with `GetRawInputBuffer` is not
-held back), whether Windows.Graphics.Capture gives pictures of a window kept off every monitor on every driver
-(the 10 s fallback covers it if not), and how the capture's cost (one GPU-to-CPU copy and compare per change, in
-the helper, and one `UpdateLayeredWindow` of the changed rectangle in the game) feels on a busy HUD, and display
+Not tried in a game yet: whether filtering `GetRawInputData` and the buttons' `GetAsyncKeyState` (point 4) keeps the
+camera still and the clicks out under a page in VODKA and larp (built from VODKA's source, `larp-hle` `mouselook.rs`
+and `gameinput/mnk.rs`; if `vimp.log` says the game read nothing through them while the camera still turned, it reads
+the mouse another way), whether Windows.Graphics.Capture gives pictures of a window kept off every monitor on every
+driver (the 10 s fallback covers it if not), and how the capture's cost (one GPU-to-CPU copy and compare per change,
+in the helper, and one `UpdateLayeredWindow` of the changed rectangle in the game) feels on a busy HUD, and display
 scaling above 100% (point 6 above, built from Windows' rules and not yet seen on such a monitor).
 
 Not checked anywhere, as nobody can run the game here (vimp.asi is not even built without the ViceHook SDK): that

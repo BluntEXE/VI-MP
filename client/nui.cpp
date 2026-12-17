@@ -57,6 +57,8 @@ bool g_ingameWanted = false;  // in-game pages: the helper is asked for it (--su
 bool g_ingame = false;        // and it said it does it (FROM_SURFACE): pages are drawn in the game
 uint64_t g_logWindowStart = 0;
 int g_logWindowCount = 0;
+bool (*g_devtoolsOff)() = nullptr;
+const char* const kDevtoolsVars[] = {"VIMP_NUI_DEVTOOLS", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"};
 
 void log(const std::string& s) {
     if (g_log) g_log(("nui: " + s).c_str());
@@ -115,6 +117,7 @@ void sendFocus(const std::string& res, bool keyboard, bool cursor, bool keep) {
 // Listens on a free local port and starts `vimp.exe nui` pointed at it and at the game's window.
 void start() {
     if (g_proc || g_failed) return;
+    const bool off = g_devtoolsOff && g_devtoolsOff();
     if (g_exe.empty() || GetFileAttributesA(g_exe.c_str()) == INVALID_FILE_ATTRIBUTES) {
         g_failed = true;
         log("no vimp.exe to show resource pages (nui_host in vimp.ini, or VIMP_NUI_HOST); pages stay off");
@@ -141,7 +144,21 @@ void start() {
     STARTUPINFOA si{};
     si.cb = sizeof si;
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessA(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+    std::vector<std::pair<std::string, std::string>> hidden;
+    for (const char* name : kDevtoolsVars) {
+        DWORD size = GetEnvironmentVariableA(name, nullptr, 0);
+        if (!size || !off) continue;
+        std::string value(size, '\0');
+        value.resize(GetEnvironmentVariableA(name, value.data(), size));
+        hidden.emplace_back(name, value);
+        SetEnvironmentVariableA(name, nullptr);
+    }
+    const BOOL made = CreateProcessA(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi);
+    const DWORD error = GetLastError();
+    for (auto& [name, value] : hidden) SetEnvironmentVariableA(name.c_str(), value.c_str());
+    SetLastError(error);
+    if (!hidden.empty()) log("this server turns DevTools off (vimp_nui_devtools off): the page window starts without VIMP_NUI_DEVTOOLS and WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS");
+    if (!made) {
         g_failed = true;
         log("cannot start " + g_exe + " (error " + std::to_string(GetLastError()) + "); pages stay off");
         return;
@@ -215,9 +232,11 @@ std::string sanitizeLog(const std::string& s) {
 
 }  // namespace
 
-void init(const std::string& hostExe, void (*logFn)(const char*), bool ingame, int cursorMode, bool inFrame) {
+void init(const std::string& hostExe, void (*logFn)(const char*), bool ingame, int cursorMode, bool inFrame,
+          bool (*devtoolsOff)()) {
     g_exe = hostExe;
     g_log = logFn;
+    g_devtoolsOff = devtoolsOff;
     g_ingameWanted = ingame;
     nuisurf::setCursorMode(cursorMode);
     nuisurf::setDrawInFrame(inFrame);
@@ -229,6 +248,8 @@ void init(const std::string& hostExe, void (*logFn)(const char*), bool ingame, i
 bool ingame() { return g_ingame; }
 
 bool keyboardTaken() { return g_ingame && !g_focusRes.empty() && g_kb && !keepInputOf(g_focusRes); }
+
+bool cursorTaken() { return !g_failed && !g_focusRes.empty() && g_cursor && !keepInputOf(g_focusRes); }
 
 void page(const std::string& res, const std::string& path, const std::map<std::string, std::string>& files) {
     start();

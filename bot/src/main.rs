@@ -32,6 +32,8 @@ const DEFAULT_MODEL: u64 = 0x32ED_CFD0_1740_03E8;
 const SEND_HZ: u64 = 20;
 
 struct Cfg {
+    /// --discord-pass <64 hex>: said at the end of HELLO, as the launcher gets one (docs/DISCORD.md).
+    discord_pass: Option<String>,
     server: SocketAddr,
     count: usize,
     prefix: String,
@@ -84,7 +86,7 @@ fn usage() -> ! {
          \x20        [--center x,y,z] [--model 0x32EDCFD0174003E8] [--wander] [--seconds N] [--names Ana,Mateo] [--showcase]\n\
          \x20        [--activities [--car-model 0xAB8A9425D879B1C4] [--gun 0x362C337E]]   (walk, jump, sprint, shoot, drive)\n\
          \x20        [--degrees]   (headings in degrees, as before; radians by default, as the game reads them)\n\
-         \x20        [--scripts] [--event name:hex] [--latent name:bytes[:rate]]\n\
+         \x20        [--scripts] [--event name:hex] [--latent name:bytes[:rate]] [--discord-pass <64 hex>]\n\
          \x20        [--drops [--gun 0x362C337E]]   (drop a weapon every 15 s, pick up the others')\n\
          \x20        [--jumptest]   (one bot that jumps in front of you when the jumptest resource says /jumptest)\n\
          \x20        [--synctest [--center x,y,z --heading deg]]   (a row of bots, each walking, running, jumping, aiming,\n\
@@ -99,6 +101,7 @@ fn usage() -> ! {
 
 fn cfg() -> Cfg {
     let mut c = Cfg {
+        discord_pass: None,
         server: format!("127.0.0.1:{DEFAULT_PORT}").parse().unwrap(),
         count: 3,
         prefix: "bot".into(),
@@ -174,6 +177,7 @@ fn cfg() -> Cfg {
             }
             "--count" => c.count = v.parse().unwrap_or_else(|_| usage()),
             "--prefix" => c.prefix = v,
+            "--discord-pass" => c.discord_pass = Some(v),
             "--names" => c.names = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
             "--radius" => c.radius = v.parse().unwrap_or_else(|_| usage()),
             "--heading" => c.heading = v.parse().unwrap_or_else(|_| usage()),
@@ -365,6 +369,7 @@ fn main() {
                     let mut cl = Client::new(&name);
                     // A bot's install key is of its name: the same bot is the same `license:` every run.
                     cl.key = Some(format!("bot{}", name.bytes().map(|b| format!("{b:02x}")).collect::<String>()).chars().chain("0".repeat(16).chars()).take(64).collect());
+                    cl.discord_pass = c.discord_pass.clone();
                     cl
                 },
                 phase,

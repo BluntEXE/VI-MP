@@ -272,7 +272,11 @@ const OPS = {
 		const n = text(name);
 		const g = {};
 		const res = api.makeResource(n, g, text(natives).split('\n'));
-		g.require = createRequire(path.join(text(dir), '__vimp_resource__.js'));
+		const d = text(dir);
+		g.require = createRequire(path.join(d, '__vimp_resource__.js'));
+		g.module = { exports: {} };
+		g.__filename = path.join(d, '__vimp_resource__.js');
+		g.__dirname = d;
 		res.ctx = vm.createContext(g, { name: `resource ${n}` });
 		g.global = vm.runInContext('globalThis', res.ctx);
 		g.globalThis = g.global;
@@ -282,7 +286,11 @@ const OPS = {
 		const res = api.resource(text(name));
 		const t0 = now();
 		try {
-			const opts = { filename: text(full) };
+			const fullPath = text(full);
+			res.g.module = { exports: {} };
+			res.g.__filename = fullPath;
+			res.g.__dirname = path.dirname(fullPath);
+			const opts = { filename: fullPath };
 			if (vm.constants && vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER) {
 				opts.importModuleDynamically = vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER;
 			}

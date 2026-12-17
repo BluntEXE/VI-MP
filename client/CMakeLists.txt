@@ -148,7 +148,7 @@ set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
 add_subdirectory("${OPUS_DIR}" opus EXCLUDE_FROM_ALL)
 
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp native_prompts.cpp voice.cpp ui_fonts.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp native_prompts.cpp voice.cpp ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32)
@@ -280,6 +280,10 @@ target_compile_options(jitter_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(pending_test pending_test.cpp)
 target_compile_options(pending_test PRIVATE /W4 /EHsc /utf-8)
 
+# bodyshape_test: the body shape and size held on peds (bodyshape.h) over a made-up ped, no game.
+add_executable(bodyshape_test bodyshape_test.cpp)
+target_compile_options(bodyshape_test PRIVATE /W4 /EHsc /utf-8)
+
 # logup_test: our log cut into pieces of whole lines and sent within the rate (logup.h), no game.
 add_executable(logup_test logup_test.cpp)
 target_compile_options(logup_test PRIVATE /W4 /EHsc /utf-8)
@@ -307,6 +311,11 @@ target_compile_options(pausecalc_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(nui_surface_test nui_surface_test.cpp)
 target_compile_options(nui_surface_test PRIVATE /W4 /EHsc /utf-8)
 
+# mouseblock_test: the mouse kept from the game under a page (mouseblock.h: a raw report emptied, GetRawInputBuffer's
+# array walked within its bounds, the buttons polled, the log line), no game.
+add_executable(mouseblock_test mouseblock_test.cpp)
+target_compile_options(mouseblock_test PRIVATE /W4 /EHsc /utf-8)
+
 # screenproj_test: when the game's own screen projection is trusted for the name tags (screenproj.h), no game.
 add_executable(screenproj_test screenproj_test.cpp)
 target_compile_options(screenproj_test PRIVATE /W4 /EHsc /utf-8)
@@ -330,6 +339,9 @@ target_compile_options(gear_test PRIVATE /W4 /EHsc /utf-8)
 # outfit_test: what a player wears between games and the steps of dressing a copy (outfit.h), no game.
 add_executable(outfit_test outfit_test.cpp)
 target_compile_options(outfit_test PRIVATE /W4 /EHsc /utf-8)
+
+add_executable(keyheld_test keyheld_test.cpp)
+target_compile_options(keyheld_test PRIVATE /W4 /EHsc /utf-8)
 
 # aim_test: a copy that aims and fires like its player (aim.h: the weapon task's block, when it is given), no game.
 add_executable(aim_test aim_test.cpp)

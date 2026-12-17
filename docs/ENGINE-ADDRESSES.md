@@ -195,6 +195,60 @@ bytes of each function below before any of them is used; a mismatch keeps both p
 | `FOW_VOLUMES_CAP` | `0x0AB5D228` | global (`.data`): capacity of the loaded map-volume table, a power of two | — |
 | `FOW_VOLUMES` | `0x0AB5D230` | global (`.data`): the table, 16-byte entries, the volume id at `+0` (0: empty); each id goes to native `0xD914996C71387FF6(id, 0x36548962)` after `_SET_MINIMAP_FOW_SHOULD_UPDATE` (`0x0815AC2C9CD55EF4`) | — |
 
+## The game's pause menu and settings screen (`client/frontend.h`)
+
+`ActivateFrontendMenu` launches two more UI apps through the same
+`UI_APP_INIT`, `UI_APP_PARAMS_INIT` and `LAUNCH_UI_APP` as the map above, after the same build and first-bytes
+check (`mapreveal::badSite`), inside an SEH guard that turns it off on a fault:
+
+| App | Hash (joaat) | Opened for |
+|---|---|---|
+| `pause_menu` | `0x01C46AD2` | any menu but the two below |
+| `settings_menu` | `0x72417E17` | `FE_MENU_VERSION_LANDING_MENU`, `FE_MENU_VERSION_LANDING_KEYMAPPING_MENU` |
+
+## Body shape and size (`client/pedbody.h`)
+
+For `SetPedBodyShape` and the functions beside it (`docs/CLIENT-API.md`): the values of a ped's body controls
+(numbers of its rig that make a part bigger or smaller) and its size. Nothing in the script natives reads or sets
+them.
+
+Source: [Modmee Character Editor](https://github.com/Modmee/modmee-character-editor) (GPL-3.0-or-later),
+`source/src/plugin.cpp`, commit a6634d8, which runs this on 1.0.2.1 on the story characters and on people of the
+world. The chain to the controls and the setter come from Z-ROX (`bodyshape.rs`): credit **KLVS and Z-ROX**. Status: *checked* against the 1.0.2.1 exe by VI:MP (2026-12-17: the PE timestamp, the three
+functions' first bytes and their call targets, the three globals in `.data`); not seen in a game by VI:MP yet.
+
+| Name | RVA | Signature and notes | First bytes |
+|---|---|---|---|
+| `OBJECT_FROM_REF` | `0x00C51680` | `Entity* (const Entity*)`; the object of a script reference (`resolveEntity`) | `56 48 83 EC 20 E8 46 5C 7E FF 48 85 C0 74 1E 48` |
+| `ENTITY_FROM_ID` | `0x04D9FA40` | `void* (u32 id)`; the component object of an entity's id (the u32 at the entity's `+0x9C`) | `48 83 EC 28 E8 17 00 00 00 48 85 C0 74 09 48 8B` |
+| `SET_FLOAT_PARAM` | `0x04F95310` | `void (store, u32 control, f32 value)` | `41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 58` |
+| `BODY_TYPE_3` | `0x0ABC3B18` | global u8: the part type that holds the rig's object | - |
+| `BODY_TYPE_1` | `0x099A9FE8` | global u8: the part type of that object that holds the stores | - |
+| `BODY_TYPE_2` | `0x0A95DF30` | global u8: which store holds the controls | - |
+
+**An object's part of type t:** six u8 slots at `+0x18 + 6t`, the first one that is not `0x1E` counts; the part is the
+pointer at `+0xA0 + 8 x slot`. **The store:** part `BODY_TYPE_3` of `ENTITY_FROM_ID(id)`, its `+8` an object; that
+object's part `BODY_TYPE_1`, its `+0x18` the stores; their u8 at `+0xC0 + BODY_TYPE_2` is an index (`0xFF`: none) into
+the pointers at `+0x10`. **In the store:** `+0x20` the list, `+0x50` u32 its length, `+0x68` the f32 values. A list
+entry is 12 bytes: u32 id, u32 type (`0x2DEEFADD` for a body control), u16, u16 place among the values.
+
+**The size** is "size - 1" in the spare slot of the second and of the third row of the ped's matrix (`+0x40`, so
+`+0x5C` and `+0x6C`), both the same: 0 for most people, -0.058 for Lucia. The game copies it back from three more
+matrices whenever it moves the ped: `+0x160` and `+0x1E0` of the object at the ped's `+0x28`, and `+0x50` of the one at
+its `+0x38`.
+
+**Check:** the PE timestamp and the first bytes of the three functions, once; one that fails keeps all of it off
+(`unsupported`) with one `body shape:` line in `vimp.log`, and nothing is read or written. On each ped, every frame:
+the reference still gives the same object with the same ped id (`id & 0x3E0000 == 0x60000`); part types and the store's
+index below 22 (what fits between those tables and the next field); pointers aligned and in user space; the list at
+most 50 000 long; the entry written still has its id and type; values finite. A matrix is only written where both
+slots hold the same number within 0.3 and it stands within a metre of the ped's own. Reads and calls are inside an SEH
+guard; a fault in a call turns it off for the session. When the plugin is unloaded the values go back without a call.
+
+**Not known yet:** whether the game also writes these on the copies of other players when it dresses or moves them in
+ways it does not do to the people of its world, and how much a size above about 1.1 bends their knees (the game
+keeps the hips at one height whatever the size).
+
 ## The player's Interface settings (`client/gamehud.h`)
 
 Used by the `vimp_game_*` convars (`docs/RESOURCES.md`, "A server with a HUD of its own"). No script native hides

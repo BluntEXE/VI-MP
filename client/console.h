@@ -267,6 +267,12 @@ void cmdlist() {
     reply("Server's:" + (sc.listed ? (srv.empty() ? std::string(" none") : srv) : std::string(" it does not list them (an older one)")));
 }
 
+void onDevtools(const std::vector<uint8_t>& body) {
+    if (body.empty() || body[0] != 1) warn("nui_devtools: this server turns DevTools off (vimp_nui_devtools off; vimp.nui_devtools allows them)");
+    else if (nui::openDevTools()) reply("opening NUI DevTools window...");
+    else warn("no NUI window running yet (join a server with a resource page first)");
+}
+
 // Sends `line` to the server as a chat line ("/kick 3" is its command).
 void toServer(const std::string& line) {
     if (g_myId < 0) { warn("not in a server"); return; }
@@ -295,7 +301,10 @@ void run(const std::string& raw, uint64_t now) {
         else if (cmd == "clear") { g_conLog.clear(); g_scroll = 0; }
         else if (cmd == "resmon") resmonCommand(w);
         else if (cmd == "nui_devtools") {
-            if (nui::openDevTools()) reply("opening NUI DevTools window...");
+            if (nuiDevtoolsOff() && g_myId >= 0) {
+                sendBlob(KIND_DEVTOOLS_ASK, {});
+                reply("nui_devtools: asking this server (vimp.nui_devtools)...");
+            } else if (nui::openDevTools()) reply("opening NUI DevTools window...");
             else warn("no NUI window running yet (join a server with a resource page first)");
         }
         else if (cmd == "settings") {

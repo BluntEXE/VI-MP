@@ -172,8 +172,9 @@ published by the Free Software Foundation, either version 3 of the License, or (
 comes with no warranty; see [LICENSE](LICENSE) for the full text. Releases published before this change were under
 the MIT license and stay under it.
 
-VI:MP builds on ViceHook, CfxLua, the GTA VI NativeDB, FiveM, SixM, gecko-vimp, ReVIved-MP, viper, Kerosene and
-others; every notice is in [THIRD_PARTY.md](THIRD_PARTY.md). No game files are included. Grand Theft Auto and Rockstar
+VI:MP builds on ViceHook, CfxLua, the GTA VI NativeDB, FiveM, SixM, gecko-vimp, ReVIved-MP, viper, Kerosene, Modmee
+Character Editor, **KLVS and Z-ROX** (the body controls of `SetPedBodyShape`) and others; every notice is in
+[THIRD_PARTY.md](THIRD_PARTY.md). No game files are included. Grand Theft Auto and Rockstar
 Games are trademarks of Take-Two Interactive.
 
 ## Credits

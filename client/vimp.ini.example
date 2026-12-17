@@ -435,9 +435,11 @@ outfit_sync=1
 ; game gives a slot are put in, as the game's own scripts dress a ped. 2: also only the items the game says fit that
 ; body (it knows only items already loaded, so the test is skipped when it would leave nothing). 0: every item put in.
 outfit_body=1
-; Opt-in local outfit writes. The one-piece loader also needs outfit_sync and outfit_body.
-outfit_edit=0
-outfit_piece=0
+; outfit_edit=1: resources may change one piece of your clothes (SetPlayerOutfitItem), as a clothing shop does;
+; outfit_piece=1: also with the one-piece loader (SetPlayerOutfitPiece: needs outfit_sync and outfit_body too), which
+; leaves the rest of what you wear alone. 0: refused. The whole list at once (SetPlayerOutfit) is always allowed.
+outfit_edit=1
+outfit_piece=1
 ; outfit_allow=1: before a copy is dressed, the body each of its items is made for goes on the game's list of allowed
 ; bodies (the game's own add, checked against the dump first). The game fills that list for its two lead characters
 ; only and drops every other such item: without it a copy wore 13 to 17 of its player's 33 items. 0: list left alone.

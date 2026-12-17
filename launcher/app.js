@@ -601,7 +601,8 @@
         ${SET_SECS.map((id) => `<a data-setsec="${id}" class="${st.setSec === id ? 'on' : ''}" ${id === 'advanced' && !beta ? 'hidden' : ''}>${esc(t(`set.sec.${id}`))}</a>`).join('')}
         <p>${esc(t('set.sec.where'))}</p></nav>
       <div class="setbody">
-      ${sec('player', pick('language', ...lh('language')) + text('name', ...lh('name')) + pick('discord', ...lh('discord')))}
+      ${sec('player', pick('language', ...lh('language')) + text('name', ...lh('name')) + pick('discord', ...lh('discord')) + `<div class="row"><label>${esc(t('set.discord_link'))}</label><span class="note">${esc(v.discordLink == null ? t('set.discord_link.none') : v.discordLink ? t('set.discord_link.as', { name: v.discordLink }) : t('set.discord_link.yes'))}</span><div class="btn2" id="s-dlink">${esc(t(v.discordLink == null ? 'set.discord_link.link' : 'set.discord_link.unlink'))}</div>
+        <div class="hint">${esc(t('set.discord_link.hint'))}</div></div>`)}
       ${sec('voice', g ? inGame + rows(['voice', 'voice_mode', 'voice_volume', 'mic_gain']) + audioRows(g) : none)}
       ${sec('interface', g ? inGame + GAME().filter(([k]) => !['debug', 'voice', 'voice_mode', 'voice_volume', 'mic_gain'].includes(k)).map((r) => gamePick(g, r)).join('') : none)}
       ${sec('keys', g ? `<p class="lead">${esc(t('set.h.keys.hint'))}</p>` + KEYS().map((r) => gamePick(g, r)).join('') : none)}
@@ -1701,6 +1702,7 @@
     // The rail's "Plays on" card and Servers' "Change": Installations.
     if (tg.closest('#plays')) return showView('installs');
     const go = tg.closest('[data-view-go]'); if (go) return showView(go.dataset.viewGo);
+    if (tg.closest('#s-dlink')) return send({ cmd: (st.info.settings || {}).discordLink == null ? 'discord_link' : 'discord_unlink' });
     // A server's resources window: ✕ or a click outside it closes it.
     if (!$('#resbox').hidden) { if (tg.closest('[data-resclose]') || !tg.closest('.modal-card')) closeServerResources(); return; }
     // "+N" (or the heading) under a server's resources: all of them.

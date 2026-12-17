@@ -7,15 +7,15 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **167** FiveM-compatible & VI:MP scripting API functions and **19** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **172** FiveM-compatible & VI:MP scripting API functions and **19** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 167 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 172 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 19 | Server & client lifecycle, player, combat, entity, and NUI events |
-| Confirmed GTA VI natives | 1,502 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 6 named by VI:MP |
+| Confirmed GTA VI natives | 1,505 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 9 named by VI:MP |
 | Guide-named GTA VI natives | 552 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
-| Unnamed GTA VI natives | 4,775 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
+| Unnamed GTA VI natives | 4,772 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
 
 ## How GTA VI natives work in VI:MP
 
@@ -23,7 +23,7 @@ VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scri
 2. **128-bit entity handles -> integers:** GTA VI uses 128-bit entity GUIDs internally. `vimp.asi` translates them transparently to small integer handles (`1, 2, ...`, `0` = invalid) just like FiveM.
 3. **Vectors:** CfxLua native `vector3(x, y, z)` is supported everywhere. Where a native expects a `vector3`, you may pass either a `vector3`, a `{x, y, z}` table, or three separate floats (`x, y, z`).
 4. **64-bit model & weapon keys:** Unlike GTA V's 32-bit hashes, GTA VI model keys are 64 bits wide. Pass them as `'0x'` + 16 hex digits (e.g. `'0x32EDCFD0174003E8'`) or as a 64-bit Lua integer. For 32-bit JOAAT hashes, pass a string (auto-hashed), `GetHashKey('...')`, or a backtick literal `` `INPUT_ENTER` ``.
-5. **Pointers & `Citizen.InvokeNative`:** `Citizen.InvokeNative(hash, ...)` only accepts known IDs from `client/natives_fivem.inc` (unknown IDs raise an error). Use `Citizen.PointerValueInt()`, `PointerValueIntInitialized(v)`, `PointerValueFloat()`, `PointerValueFloatInitialized(v)`, or `PointerValueVector()` for output pointer parameters (returned as extra Lua values), and `Citizen.ResultAsString()` for untyped string returns.
+5. **Pointers & `Citizen.InvokeNative`:** `Citizen.InvokeNative(hash, ...)` only accepts known IDs from `client/natives_fivem.inc` (unknown IDs raise an error). Use `Citizen.PointerValueInt()`, `PointerValueIntInitialized(v)`, `PointerValueFloat()`, `PointerValueFloatInitialized(v)`, `PointerValueVector()`, or `PointerValueEntity()` (an entity written through a pointer, given back as a handle) for output pointer parameters (returned as extra Lua values), and `Citizen.ResultAsString()` for untyped string returns.
 6. **Sandbox guarantees:** Plain numbers passed to untyped (`any`) parameters are truncated to 32 bits and rejected (replaced with `0`) if they match committed process memory. Strings are copied into a guarded arena before passing pointers to the game.
 
 ## Type codes & units
@@ -51,6 +51,11 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `SetPlayerModel` | Changes the local player's ped model in freeroam. |
 | `GetPlayerModelChangeState` | VI:MP extension: returns the status of the latest SetPlayerModel() request. |
 | `SetPlayerOutfit` | VI:MP extension: dresses the local player using GTA VI MetaPed item database hashes. |
+| `SetPedBodyShape` | VI:MP extension: holds a ped's body shape on this client, as offsets on its own values. |
+| `GetPedBodyShape` | VI:MP extension: the body offsets held on a ped. |
+| `GetPedBodyControls` | VI:MP extension: the body controls a ped has, with its own values. |
+| `SetPedBodyScale` | VI:MP extension: holds a ped's size on this client. |
+| `ResetPedBody` | VI:MP extension: gives a ped its own body shape and size back. |
 | `GetPlayerOutfit` | VI:MP extension: returns the MetaPed outfit items currently worn by the local player. |
 | `DeleteEntity` | Marks an entity as a mission entity and deletes it cleanly. |
 | `GetEntityModel` | Returns the full 64-bit model key of an entity. |
@@ -67,11 +72,11 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 |---|---:|---:|---:|---:|---:|
 | `PED` | 383 | 262 | 121 | 337 | 720 |
 | `TASK` | 248 | 205 | 43 | 159 | 407 |
-| `VEHICLE` | 210 | 194 | 16 | 234 | 444 |
+| `VEHICLE` | 212 | 196 | 16 | 233 | 445 |
 | `ENTITY` | 167 | 133 | 34 | 141 | 308 |
 | `GRAPHICS` | 87 | 63 | 24 | 70 | 157 |
 | `PLAYER` | 79 | 59 | 20 | 403 | 482 |
-| `MISC` | 76 | 56 | 20 | 104 | 180 |
+| `MISC` | 77 | 57 | 20 | 103 | 180 |
 | `CAM` | 71 | 65 | 6 | 67 | 138 |
 | `WEAPON` | 69 | 43 | 26 | 28 | 97 |
 | `AUDIO` | 64 | 53 | 11 | 161 | 225 |
@@ -118,7 +123,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `DLC` | 1 | 1 | 0 | 0 | 1 |
 | `LOCALIZATION` | 1 | 1 | 0 | 0 | 1 |
 | `UIAPPS` | 1 | 0 | 1 | 0 | 1 |
-| `_UNNAMED` | 0 | 0 | 0 | 2830 | 2830 |
+| `_UNNAMED` | 0 | 0 | 0 | 2829 | 2829 |
 
 ## Confidence levels
 

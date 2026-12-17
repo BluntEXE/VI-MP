@@ -19,6 +19,7 @@ mod audio;
 mod client_digest;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod discord;
+mod gamelink;
 mod hostcfg;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod hub;
@@ -1131,6 +1132,15 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     env.insert("VIMP_SERVER".into(), server.clone());
     // Per-server keys (docs/SERVER-KEYS.md): whether this server already has the install's key.
     env.insert("VIMP_KNOWN_SERVER".into(), if known_server { "1" } else { "0" }.into());
+    // A Discord pass for this server, when this PC is linked (gamelink.rs, docs/DISCORD.md).
+    match gamelink::pass_for(&window::hub_base(), &server) {
+        Some(p) => {
+            env.insert("VIMP_DISCORD_PASS".into(), p);
+        }
+        None => {
+            env.remove("VIMP_DISCORD_PASS");
+        }
+    }
     if let Some(n) = &name {
         env.insert("VIMP_NAME".into(), n.clone());
     }

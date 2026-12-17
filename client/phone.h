@@ -20,7 +20,10 @@
 //   phone button (dpad_up) as if the player pressed the arrow. Scripts cannot do it with SET_CONTROL_VALUE_NEXT_FRAME
 //   and INPUT_PHONE: the game ignored that in the staging test (2026-12-17), while the arrow took the phone out.
 // Every native here is guarded: their arguments come from GTAVI-Native-Database, not from a test.
+#include <intrin.h>
 #include <psapi.h>
+
+#include "mouseblock.h"
 
 namespace keyfilter {
 
@@ -34,6 +37,7 @@ std::vector<HMODULE> g_done;      // modules already pointed at hook
 int g_entries = 0;
 uint64_t g_nextLook = 0;
 int g_looks = 0;
+std::atomic<uint64_t> g_escHideUntil{0};
 
 std::atomic<int> g_pressVk{0};          // a key the game sees held until g_pressUntil (PressVimpPhoneButton)
 std::atomic<uint64_t> g_pressUntil{0};
@@ -43,6 +47,8 @@ SHORT WINAPI hook(int vk) {
     if (vk > 0 && vk == g_pressVk.load(std::memory_order_relaxed) && GetTickCount64() < g_pressUntil.load(std::memory_order_relaxed))
         return static_cast<SHORT>(0x8000);
     SHORT r = g_real(vk);
+    // The mouse's buttons while a page holds the cursor (mouseblock.h): VODKA polls them here as well as by message.
+    if (mouseblock::hideButton(vk, r, _ReturnAddress())) return 0;
     if (r && vk > 0 && vk < 256 && g_any.load(std::memory_order_relaxed) && g_hide[vk].load(std::memory_order_relaxed)) {
         g_kept.fetch_add(1, std::memory_order_relaxed);
         return 0;
@@ -124,7 +130,9 @@ void look() {
         if (!n) continue;
         g_entries += n;
         const wchar_t* name = wcsrchr(path, L'\\');
-        logf("phone: the game no longer sees phone_key (nor console_key): %d import(s) of GetAsyncKeyState in %s", n,
+        logf("keys: the game asks VI:MP first (phone_key, console_key, the mouse's buttons under a page): %d "
+             "import(s) of GetAsyncKeyState in %s",
+             n,
              kit::narrow(name ? name + 1 : path).c_str());
     }
 }
@@ -148,13 +156,16 @@ void step(const std::vector<int>& keys, bool on, uint64_t now) {
             if (k > 0 && k < 256) want[k] = any = true;
     for (int k : g_extra)
         if (k > 0 && k < 256) want[k] = any = true;
+    if (GetTickCount64() < g_escHideUntil.load(std::memory_order_relaxed)) want[VK_ESCAPE] = any = true;
     for (int k = 0; k < 256; ++k) g_hide[k].store(want[k], std::memory_order_relaxed);
     g_any.store(any, std::memory_order_relaxed);
-    if (!any || now < g_nextLook) return;
+    // Looked at even with no key to hide: the mouse's buttons go through hook too (mouseblock.h).
+    if (now < g_nextLook) return;
     g_nextLook = now + (++g_looks < 30 ? 2000 : 30000);
     look();
     if (g_looks == 30 && !g_entries)
-        logf("phone: no module of the game imports GetAsyncKeyState: phone_key cannot keep the key from it");
+        logf("keys: no module of the game imports GetAsyncKeyState: phone_key cannot keep the key from it, nor a "
+             "page the mouse's buttons");
 }
 
 }  // namespace keyfilter
@@ -283,6 +294,14 @@ void probe(Ped me, uint64_t now) {
 
 void step(Ped me, uint64_t now) {
     keyfilter::step(g_phoneKeys, g_phoneOff, now);
+    if (GetTickCount64() < keyfilter::g_escHideUntil.load(std::memory_order_relaxed)) {
+        static const uint32_t kPause = joaat("INPUT_FRONTEND_PAUSE"), kPauseAlt = joaat("INPUT_FRONTEND_PAUSE_ALTERNATE");
+        static bool broken = false;
+        if (!broken && !(guardedDisable(kPause) && guardedDisable(kPauseAlt))) {
+            broken = true;
+            logf("pause: DISABLE_CONTROL_ACTION faulted (guarded): the pad's pause is not kept from the game");
+        }
+    }
     int keysNow = g_phoneOff ? static_cast<int>(g_phoneKeys.size()) : 0;
     if (keysNow != g_lastSaidKey) {
         std::string names;

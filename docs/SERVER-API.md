@@ -112,6 +112,7 @@ export 'openMenu'
 - **Invoke:** `exports.economy:getBalance(source)` or `exports['economy']:getBalance(source)`.
 - **Bridge compatibility:** `exports()` automatically registers `__cfx_export_<resource>_<name>` so bridge resources posing as another framework work unchanged.
 - Exported functions may call `Wait()`, and Lua functions/callbacks can be passed across resource boundaries as function references.
+- An export or a passed function that waits still gives its results to the caller: a caller in a thread waits for them, a JavaScript or C# caller gets a promise or task. As in FiveM, a caller outside a thread (such as the top of a script file) cannot wait and gets the `__cfx_async_retval` table instead.
 
 ### State bags
 
@@ -138,10 +139,10 @@ export 'openMenu'
 | `GetPlayerFromIndex(index)` | `index: integer` (0-based) | `string \| nil` | Player server ID at index. |
 | `DoesPlayerExist(id)` | `id: integer \| string` | `boolean` | True if player is connected. |
 | `GetPlayerName(id)` | `id: integer \| string` | `string \| nil` | Player display name. |
-| `GetPlayerIdentifiers(id)` | `id: integer \| string` | `string[]` | Ordered list: `license:<key>`, `license2:<key>`, `vimp:<name>`, `ip:<addr>`. Works inside `playerConnecting`. |
+| `GetPlayerIdentifiers(id)` | `id: integer \| string` | `string[]` | Ordered list: `license:<key>`, `license2:<key>`, `vimp:<name>`, `discord:<id>` (only a linked player's, checked: [DISCORD.md](DISCORD.md)), `ip:<addr>`. Works inside `playerConnecting`. |
 | `GetPlayerIdentifier(id, index)` | `id`, `index: integer` (0-based) | `string \| nil` | Single identifier (`0` is `license:<key>`). |
 | `GetNumPlayerIdentifiers(id)` | `id` | `integer` | Identifier count. |
-| `GetPlayerIdentifierByType(id, kind)` | `id`, `kind: 'license' \| 'license2' \| 'vimp' \| 'ip'` | `string \| nil` | Preferred way to fetch `license:...`. |
+| `GetPlayerIdentifierByType(id, kind)` | `id`, `kind: 'license' \| 'license2' \| 'vimp' \| 'discord' \| 'ip'` | `string \| nil` | Preferred way to fetch `license:...`. |
 | `GetPlayerEndpoint(id)` / `GetPlayerEP(id)` | `id` | `string \| nil` | Remote UDP address (`ip:port`). |
 | `GetPlayerPed(id)` | `id` | `integer` | On server, equals the player's entity/server ID. |
 | `DoesEntityExist(ent)` | `ent: integer` | `boolean` | True for connected players or tracked vehicles/NPCs. |
@@ -161,6 +162,7 @@ export 'openMenu'
 | `MumbleIsPlayerMuted(id)` | `id` | `boolean` | True if server-muted. |
 | `SetPlayerChatMuted(id, muted)` | `id: integer`, `muted: boolean` | `boolean, error?` | VI:MP: queues a mute of ordinary chat until unmuted or disconnect. Returns false and an error for an invalid or disconnected player or invalid boolean. A queued request may later fail if the player leaves; the server logs that failure. Does not affect voice or custom resource communication. |
 | `VimpModeratePlayerChat(actor, id, muted)` | `actor: integer`, `id: integer`, `muted: boolean` | `boolean, error?` | VI:MP: queues the same operation with admin feedback and logging when it is applied; actor 0 is the console. The bundled admin resource uses this. |
+| `VimpAllowTeleport(playerId, ms)` | `playerId: integer`, `ms: integer` (1–60000) | `boolean, error?` | VI:MP: queues a grace period for movement reports and resets the player's sample. Call before requesting a resource-initiated teleport. A queued request may later fail if the player leaves; the server logs that failure. |
 
 ### Commands, ACE & convars
 
@@ -208,6 +210,18 @@ Which resources run, and what their SQL does, is the server owner's call. A reso
 - **No `vimp_kvp`**: that table holds every resource's KVP. Each resource reads its own through the KVP natives. A trigger on it (TEMP included) is refused; a view or trigger that reaches it fails when it runs. `PRAGMA writable_schema`, which would get around this, is refused too.
 
 A refused query raises an error that names `vimp_db_strict`. `set vimp_db_strict 0` in `server.cfg` allows all of it again, for a resource that needs it.
+
+### HTTP requests (server)
+
+| Function | Arguments | Returns | Notes |
+|---|---|---|---|
+| `PerformHttpRequest(url, cb, method, data, headers, options)` | `url: string` (`http://` or `https://`), `cb: function`, `method?: string` (`'GET'`), `data?: string` (`''`), `headers?: table`, `options?: { followLocation = true }` | — | As on FiveM. `cb(status, body, headers, errorData)` runs later, in a thread of its own (it may `Wait`). |
+| `PerformHttpRequestAwait(url, method, data, headers, options)` | the same, without `cb` | `status, body, headers, errorData` | Inside a thread (`CreateThread`), as on FiveM. |
+
+- An answer from 200 to 399: `status, body, headers` (`errorData` nil). From 400 up: `status`, `body` nil, `headers`, and `errorData` the answer's body (`HTTP <status>` when it has none). No answer (no such host, refused, timed out): `0, nil, {}` and why.
+- A request that cannot go (not `http(s)://`, a method that is not a word, 256 already waiting) calls back at once with `0, nil, {}, 'Failure handling HTTP request'`, as FiveM does.
+- The server never waits for it: the system's `curl` sends it (Windows' own, in System32; on Linux, `curl` must be installed), 8 at a time, 30 s at most, an answer of 16 MiB at most. A header with a line break in it is left out.
+- Any resource may call any address, as on FiveM: which resources run is the server owner's call.
 
 ### Resources & utilities (shared)
 
@@ -386,6 +400,7 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 | `vimp_game_progress` | `setr` | `on` | `on` \| `off` | `off`: GTA's progression notifications and the activities' scoreboard, center messages and timer are hidden (same way). |
 | `vimp_game_controls` | `setr` | `on` | `on` \| `off` | `off`: GTA's on-screen control prompts are hidden: in-game, mini-game, bottom-right and persistent (same way). |
 | `vimp_personal` | `setr` | `1` | `1` \| `0` | Allow or disallow players' personal HUD pages (`resources.vimp.app`). |
+| `vimp_nui_devtools` | `setr` | `on` | `on` \| `off` | `off`: the F8 console's `nui_devtools` opens DevTools on the server's pages only for a player its access lists allow `vimp.nui_devtools` (`add_ace group.admin vimp.nui_devtools allow`), and the page window starts without `VIMP_NUI_DEVTOOLS` and `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` (one already running from an earlier server keeps them until the game restarts). A player's game can always be changed: this stops casual copying of the pages. |
 
 ### Entity synchronization
 
@@ -460,6 +475,7 @@ The `jumptest` resource (`server-data/resources/jumptest`) goes through several 
 | `vimp_recv_batch` | `64` | datagrams (`1..1024`) | Max UDP datagrams drained per server loop pass. |
 | `vimp_net_budget_kbps` | `512` | **kbit/s** (`0` = uncapped) | Per-client outbound bandwidth cap for entity poses (the priority scheduler). |
 | `vimp_max_dgram_bytes` | `1200` | **bytes** (`512..1400`) | Max UDP payload size per datagram. |
+| `vimp_move_max_speed` | `150` | **m/s** (`>0`) | Always-on, detection-only player movement report threshold. Accepted poses are sampled using server time over windows of at least one second; exceeding the threshold logs and emits `playerMoveSuspicious` without changing the relay. |
 | `vimp_flood_move` | `1000` | **MOVE/s** per player (`0` = no limit) | Anti-flood: all the poses one player sends (its own, its vehicle, the people it shares), burst 0.5 s. Excess is dropped; one log line per player every 10 s. A client sends at most 128 a second per entity. |
 | `vimp_flood_move_entity` | `150` | **MOVE/s** per entity (`0` = no limit) | Anti-flood: poses for one entity (burst 0.25 s). |
 | `vimp_flood_node` | `600` | **NODE/s** per player (`0` = no limit) | Anti-flood: node changes one player sends (burst 0.5 s). |

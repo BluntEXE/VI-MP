@@ -47,6 +47,31 @@
         "bool"
       ],
       "how": "Game build 1.0.2.1, read in the exe (2026-12-16, client/vehsync.h putBurnout): its handler sets bit 1 of the vehicle's word at +0xFC, next to the bit 2 that IS_VEHICLE_IN_BURNOUT reads. VI:MP's client uses it for a copy's burnout."
+    },
+    "0x720E1FEEB8C2F549": {
+      "name": "IS_SYSTEM_PAUSED",
+      "namespace": "MISC",
+      "params": [],
+      "how": "Game build 1.0.2.1 (VISE static analysis, MIT): handler 0x3E86BE0 calls 0x3EB0870 and returns a normalized BOOL (movzx eax, al). Checked in game 2026-12-14: returns false/true (0/1) in sync with SYS_PAUSE."
+    },
+    "0x9D3825FF88C2ACF0": {
+      "name": "GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL",
+      "namespace": "VEHICLE",
+      "params": [
+        "entity",
+        "any",
+        "any"
+      ],
+      "how": "Game build 1.0.2.1 (VISE static analysis, MIT; also confirmed in Exanety/vice-menu, MIT): handler 0x4A86FC0 -> impl 0x213C420 resolves CVehicle* and its powertrain component, summing CFuelTank[0..C12+0xC4-1] (stride 0x14 at C12+0xC8: +0x00 cap, +0x04 level) into (outCap, outLevel). Checked in game 2026-12-14 for the vehicle fuel gauge."
+    },
+    "0x27AF2B2CB362AC7B": {
+      "name": "SET_PETROL_LEVEL_FRACTION",
+      "namespace": "VEHICLE",
+      "params": [
+        "entity",
+        "float"
+      ],
+      "how": "Game build 1.0.2.1 (VISE static analysis, MIT; also confirmed in Exanety/vice-menu, MIT): handler 0x4A90D90 -> impl 0x5929C50 resolves CVehicle* and its powertrain component, rejects fraction < 0.0f or > 1.0f, and sets every CFuelTank level to fraction * capacity via 0x4A980. Checked in game 2026-12-14."
     }
   }
 }

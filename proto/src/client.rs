@@ -25,6 +25,8 @@ pub struct Client {
     pub name: String,
     /// The install's key, said in HELLO (the server makes the `license:` identifier of it).
     pub key: Option<String>,
+    /// A Discord pass for this server (docs/DISCORD.md), said at the end of HELLO.
+    pub discord_pass: Option<String>,
     /// This start's session number, said in HELLO and repeated in WELCOME (0: an older client, sends none).
     pub session: u64,
     pub id: Option<u16>,
@@ -125,6 +127,7 @@ impl Client {
             my_nodes: HashMap::new(),
             last_hello: None,
             key: None,
+            discord_pass: None,
             session: new_session(name),
             last_ping: None,
             pings: 0,
@@ -441,7 +444,11 @@ impl Client {
     pub fn tick(&mut self, now: u64) -> Vec<Vec<u8>> {
         if self.id.is_none() {
             if self.refused.is_none() && self.last_hello.is_none_or(|t| now.saturating_sub(t) >= 1000) {
+                let ver = env!("CARGO_PKG_VERSION");
                 self.out.push(match (&self.key, self.session) {
+                    (k, s) if s != 0 && self.discord_pass.is_some() => {
+                        Msg::hello_with_discord(&self.name, k.as_deref().unwrap_or(""), "", s, ver, "", self.discord_pass.as_deref().unwrap_or(""))
+                    }
                     (k, s) if s != 0 => Msg::hello_with_version(&self.name, k.as_deref().unwrap_or(""), "", s, env!("CARGO_PKG_VERSION")),
                     (Some(k), _) => Msg::hello_with_key(&self.name, k),
                     (None, _) => Msg::Hello { version: VERSION, name: self.name.clone() }.encode(),

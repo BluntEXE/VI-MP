@@ -1719,6 +1719,87 @@
       "example": "local ok, err = SetPlayerOutfit({ '0x12345678', '0x9ABCDEF0' })"
     },
     {
+      "name": "SetPedBodyShape",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Any ped on this client: the player's own or another player's copy."},
+        {"name": "controls", "type": "table", "desc": "Offsets on the ped's own values, by control id or name: { ['334633c1'] = 0.4 } or { neck_fat = 0.4, biceps = -0.2 }. Ids are 1 to 8 hex digits or numbers; names are listed in docs/CLIENT-API.md; at most 256 controls."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once held."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false: 'no ped', 'not ready' (try again), 'bad value', 'too many peds' or 'unsupported' (an unknown game build). Also 'bad control id', 'too many controls', 'none of the controls is on this ped'."}
+      ],
+      "summary": "VI:MP extension: holds a ped's body shape on this client, as offsets on its own values.",
+      "notes": "Replaces the whole set held on the ped; {} gives its own body back. Results stay within -0.5 and 1.5. A control the ped lacks is skipped. Held until the ped is gone or the resource stops; a new ped needs it again. Not defined in older clients.",
+      "example": "if SetPedBodyShape then SetPedBodyShape(PlayerPedId(), { ['334633c1'] = 0.4 }) end"
+    },
+    {
+      "name": "GetPedBodyShape",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Any ped on this client: the player's own or another player's copy."}
+      ],
+      "returns": [
+        {"name": "controls", "type": "table|nil", "desc": "{ [id] = offset } on the ped now, or nil when nothing is held."}
+      ],
+      "summary": "VI:MP extension: the body offsets held on a ped.",
+      "notes": "Without controls the ped lacks and those left to the game's animation.",
+      "example": "local shape = GetPedBodyShape(PlayerPedId())"
+    },
+    {
+      "name": "GetPedBodyControls",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Any ped on this client: the player's own or another player's copy."}
+      ],
+      "returns": [
+        {"name": "controls", "type": "table|nil", "desc": "Array of { id = string, value = number, name = string|nil, less = boolean|nil }: the controls of this ped with its own values; name and less for a control that has a name."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when nil: 'no ped', 'not ready' or 'unsupported'."}
+      ],
+      "summary": "VI:MP extension: the body controls a ped has, with its own values.",
+      "notes": "Which controls exist depends on the model.",
+      "example": "for _, c in ipairs(GetPedBodyControls(PlayerPedId()) or {}) do print(c.id, c.value) end"
+    },
+    {
+      "name": "SetPedBodyScale",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Any ped on this client: the player's own or another player's copy."},
+        {"name": "scale", "type": "number", "desc": "Times the ped's own size; 1.0 = its own."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once held."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false: 'no ped', 'not ready' (try again), 'bad value', 'too many peds' or 'unsupported' (an unknown game build)."}
+      ],
+      "summary": "VI:MP extension: holds a ped's size on this client.",
+      "notes": "The result stays between 0.942 and 1.15 of a full-sized body. Held until the ped is gone or the resource stops. Not defined in older clients.",
+      "example": "SetPedBodyScale(PlayerPedId(), 1.04)"
+    },
+    {
+      "name": "ResetPedBody",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Any ped on this client: the player's own or another player's copy."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the shape and the size are back."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not: 'no ped' or 'unsupported'."}
+      ],
+      "summary": "VI:MP extension: gives a ped its own body shape and size back.",
+      "notes": "Whichever resource set them.",
+      "example": "ResetPedBody(PlayerPedId())"
+    },
+    {
       "name": "GetPlayerOutfit",
       "category": "Game Helpers",
       "side": "client",

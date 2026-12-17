@@ -241,7 +241,8 @@ copy it while the server is stopped (or keep `vimp.db-wal` with it).
 own keys. Every write is kept at once (`FlushResourceKvp` does nothing).
 
 **SQL through oxmysql.** FiveM's economy, garage and inventory resources (ESX, QBCore, ox) use MySQL through
-oxmysql. VI:MP has no MySQL: its `oxmysql` resource answers the same calls from SQLite, so they run unchanged:
+oxmysql. VI:MP has no MySQL of its own: its `oxmysql` resource answers the same calls from SQLite, so they run
+unchanged (for a MariaDB or MySQL server, see below):
 
 ```lua
 -- fxmanifest.lua: server_scripts { '@oxmysql/lib/MySQL.lua', 'server.lua' }
@@ -259,8 +260,10 @@ MySQL.update('UPDATE users SET money = ? WHERE id = ?', { money + 50, id }, func
   DATE, DATETIME and TIMESTAMP as milliseconds since 1970 (UTC), `{ affectedRows, insertId }` for the rest.
 - MySQL's common forms are turned into SQLite's: `AUTO_INCREMENT`, `ENGINE=`, `CHARSET`, `COLLATE`, `KEY` and
   `INDEX` lines inside CREATE TABLE (made indexes of their own), `UNIQUE KEY`, `INSERT IGNORE`,
-  `ON DUPLICATE KEY UPDATE ... VALUES(x)`, `enum(...)`, `UNSIGNED`, `COMMENT '...'`, `current_timestamp()`,
-  `ON UPDATE CURRENT_TIMESTAMP` (dropped), and the functions `NOW()`, `CURDATE()`, `UNIX_TIMESTAMP()`, `RAND()`.
+  `ON DUPLICATE KEY UPDATE ... VALUES(x)`, `enum(...)`, `UNSIGNED`, `COMMENT '...'` (in CREATE and ALTER TABLE),
+  `current_timestamp()`, `ON UPDATE CURRENT_TIMESTAMP` (dropped), the backslash escapes in strings as MySQL reads
+  them (`'C:\\'` is `C:\`, `\'`, `\n`, `\t`; `\%` and `\_` keep their backslash, and so does `\0`, since SQLite's SQL
+  cannot hold a NUL), and the functions `NOW()`, `CURDATE()`, `UNIX_TIMESTAMP()`, `RAND()`.
   What SQLite does not understand otherwise fails with SQLite's message: MySQL-only functions, stored procedures,
   `ALTER TABLE ... MODIFY`, `SHOW TABLES`.
 - A query answers at once (the file is local and SQLite answers in microseconds); a callback still runs after the
@@ -269,6 +272,28 @@ MySQL.update('UPDATE users SET money = ? WHERE id = ?', { money + 50, id }, func
 VI:MP's own names, without oxmysql: `VimpDbQuery(sql, params)` (rows, then the column names; or
 `{ affectedRows, insertId }`; an error raises) and `VimpDbTransaction({ { sql, params }, ... })` (true, or false and
 why).
+
+**MariaDB or MySQL.** To keep what resources save through oxmysql in a database server instead, run FiveM's own
+oxmysql in place of VI:MP's:
+
+1. Replace the folder `resources/oxmysql` with a [release of oxmysql](https://github.com/overextended/oxmysql/releases)
+   (the release zip, which has `dist/build.js`, not the source code).
+2. In `server.cfg`, before the resources that use it:
+
+   ```
+   set vimp_js 1
+   set mysql_connection_string "mysql://user:password@127.0.0.1:3306/database"
+   ensure oxmysql
+   ```
+
+3. oxmysql is JavaScript, so it needs Node.js: [JAVASCRIPT.md](JAVASCRIPT.md) says where it comes from.
+
+- `set`, never `setr`: `setr` sends the value to every player. Keep `server.cfg` private, as it holds the password.
+- `[oxmysql] Database server connection established!` in the console says it works. The line
+  `database: vimp.db (SQLite; ...)` still shows: server KVP, `VimpDbQuery` and `VimpDbTransaction` stay in SQLite.
+- SQL reaches the database as written, so triggers, stored procedures and `FOR UPDATE` work. Nothing is copied over
+  from `vimp.db`.
+- Tried with oxmysql 2.15.0 (including `MySQL.startTransaction`) and 2.6.0 on MariaDB 11.8.
 
 **Files.** `SaveResourceFile(resource, 'data/x.json', text, length)` writes inside that resource's folder only (no
 `..`, no full paths), making the folders on the way. With `vimp_autoreload 1` a resource that saves into its own
@@ -363,6 +388,23 @@ play on that server. Not set, or `on`: the player's own choice. Their own option
 the game's settings are not where 1.0.2.1 keeps them, nothing is changed and `vimp.log` says why in one `gamehud:`
 line (`docs/ENGINE-ADDRESSES.md`). Clients older than this ignore the convars.
 
+### A server with a pause menu of its own
+
+On FiveM a resource draws its own pause menu by calling `DisableControlAction(0, 200, true)` every frame, so Escape
+does not open the game's, and opens the game's screens from its buttons with `ActivateFrontendMenu`. On VI:MP it
+works the same way, with nothing to turn on:
+
+- `DisableControlAction(0, 200, true)` (or `199`) keeps Escape, and the pad's pause, from the game for that frame.
+  While the game's own pause menu is up, Escape still reaches it, so it can be closed.
+- `ActivateFrontendMenu(GetHashKey('FE_MENU_VERSION_LANDING_KEYMAPPING_MENU'), false, -1)` (or
+  `FE_MENU_VERSION_LANDING_MENU`) opens GTA's settings screen, and any other menu, such as
+  `FE_MENU_VERSION_MP_PAUSE`, GTA's pause menu. They are launched the way `big_map_key` launches the map
+  (`docs/ENGINE-ADDRESSES.md`), on game build 1.0.2.1 only; elsewhere nothing opens and `vimp.log` says why in one
+  `pause:` line.
+
+A resource that never calls them changes nothing: Escape opens the game's pause menu, as before. Clients older than
+this ignore both calls.
+
 ## Server events from the players' games
 
 The server tells its resources what the players' games say about them. `source` is the player (for an entity, its
@@ -378,6 +420,9 @@ but should not pay out or punish on them alone.
 | `entityCreated` | entity, owner, kind | a player claims a vehicle or a shared person (FiveM gives only the entity) |
 | `playerDied` | player, killer (0: nobody credited), weapon hash (0: a vehicle) | a player's health says they died |
 | `playerRevived` | player | alive again after that |
+| `playerMoveSuspicious` | player, speed (m/s), from (vector3), to (vector3) | An accepted player pose exceeds `vimp_move_max_speed` (150 m/s by default), measured over at least one second of server time. Detection only: the pose is still relayed; no kick or correction is applied. |
+
+Movement reporting is always on. `vimp_move_max_speed` tunes its threshold; it defaults to 150 m/s. The first pose and five seconds after a revive are grace periods. Resources that teleport a player can call `VimpAllowTeleport(playerId, ms)` for a one-to-60000 ms grace period; see [Server API](SERVER-API.md). The detector only reports anomalies: it does not kick players, correct poses, or reject relays.
 
 Clients get `SetPlayerOutfit(items)` and `GetPlayerOutfit()` for the player's own clothes ([NUI.md](NUI.md)).
 

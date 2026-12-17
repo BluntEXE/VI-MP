@@ -102,10 +102,11 @@ for them, as untrusted.
   entity, vector3 or *any*, and *any* may be a value, a string or a pointer: the table cannot say which. So for
   *any*, a pointer is only one the client made itself: a string (copied into a buffer of its own first, with spare
   room) or `Citizen.PointerValueInt()`, `PointerValueIntInitialized(v)`, `PointerValueFloat()`,
-  `PointerValueFloatInitialized(v)` or `PointerValueVector()`, whose values after the call come back as extra
-  results, as in FiveM. A plain integer is a value, cut to its low 32 bits, as the game's script values are. A
-  string result (`Citizen.ResultAsString()` on an *any* result) is read only from committed, readable memory, at
-  most 4 KB.
+  `PointerValueFloatInitialized(v)`, `PointerValueVector()` or `PointerValueEntity()`, whose values after the call
+  come back as extra results, as in FiveM. `PointerValueEntity()` is VI:MP's own: an entity written through a
+  pointer is a 16-byte reference in GTA VI, and comes back as a handle (`PointerValueInt()` would give 4 bytes
+  of it). A plain integer is a value, cut to its low 32 bits, as the game's script values are. A string result
+  (`Citizen.ResultAsString()` on an *any* result) is read only from committed, readable memory, at most 4 KB.
 
   **Limits.** Cutting integers to 32 bits keeps a script from naming addresses above 4 GB (where the game's image is
   loaded), but an address below 4 GB can still be passed to a native that takes a pointer typed
@@ -183,7 +184,8 @@ work as soon as those natives exist.
 ## 3. Exports
 
 **Exists.** `exports('name', fn)`, `exports.resource:name(...)`, `exports['resource']:name(...)`, functions as
-arguments between resources, and exports that wait (`Wait` inside).
+arguments between resources, and exports and passed functions that wait (`Wait` inside), whose results reach a
+caller in a thread (FiveM's `__cfx_async_retval`).
 
 - FiveM implements exports as events: asking for `exports.a:b` triggers `__cfx_export_a_b` with a function that
   receives the export. "Bridge" resources (the ones that pose as `es_extended` or `qb-core`) listen to that event
@@ -305,7 +307,7 @@ There are 388 that do not depend on GTA V, and VI:MP has 122. The missing ones f
 | ACE, resource metadata, raw state bags, convars with change listeners, registered commands | Done |
 | Players (`GetPlayerIdentifierByType`, `GetPlayerToken`, `DoesPlayerExist`, `GetPlayerPing`, `SetPlayerName`, `TempBanPlayer`, `GetPlayerTimeOnline`) | Possible and clear |
 | Resources (`StartResource`, `StopResource`, `SaveResourceFile`, `ScheduleResourceTick`) | Possible and clear |
-| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | Possible. It needs an HTTP library |
+| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` and `PerformHttpRequestAwait`: done (the system's `curl`, off the server's loop). `SetHttpHandler`: possible |
 | Entities on the server (about 110: `GetEntityHealth`, `GetVehiclePedIsIn`, `GetAllVehicles`...) | Depends on what VI:MP syncs. Each fact the server knows gives a function |
 | Buckets and culling (`SetPlayerRoutingBucket`, `SetEntityRoutingBucket`, `SetPlayerCullingRadius`) | Possible and clear: it is filtering on the server |
 | Colshapes | Possible: pure geometry on the server |
@@ -501,8 +503,8 @@ serve server lists and bots. Real txAdmin is evaluated once JavaScript and NUI e
 - **Identifiers.** `license:`, `license2:`, `steam:`, `discord:`, `fivem:`, `xbl:` and `live:` are certified by the
   Cfx.re platform. VI:MP does not have them. ESX and QBCore store everything by `license:`. **Done:** `vimp.asi` makes a key
   per install and the server gives `license:<hash of the key>` (see "What is implemented"). It does not stop
-  someone from making another identity, but it is stable and makes the frameworks work. A verified identity
-  (Discord or an account of our own) would be a separate service.
+  someone from making another identity, but it is stable and makes the frameworks work. `discord:` is done and
+  checked by resources.vimp.app for players who link their account ([DISCORD.md](DISCORD.md)).
 - The server licence key, the public server list, `cfx.re/join`, Tebex and the commerce functions.
 - Game builds (`sv_enforceGameBuild`) and GTA V's DLCs.
 

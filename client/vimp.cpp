@@ -56,6 +56,7 @@
 #include "scripts.h"
 #include "mapper.h"
 #include "nui.h"
+#include "mouseblock.h"
 #include "personal.h"
 #include "voice.h"
 #include "pending.h"
@@ -64,6 +65,7 @@
 #include "arm.h"
 #include "gear.h"
 #include "outfit.h"
+#include "bodyshape.h"
 #include "combat.h"
 #include "speclists.h"
 #include "aim.h"
@@ -419,6 +421,11 @@ std::string keyIniName(int vk) {
 }
 namespace phone { bool command(const std::string& line); }
 namespace console { void onResmon(const std::vector<uint8_t>& body); }  // console.h: KIND_RESMON
+namespace console {
+constexpr uint8_t KIND_DEVTOOLS_ASK = 58, KIND_DEVTOOLS = 59;
+void onDevtools(const std::vector<uint8_t>& body);
+}
+bool nuiDevtoolsOff() { return serverui::says(scripts::serverConvar("vimp_nui_devtools")) == 0; }
 bool gameInFront();
 namespace drops {  // drops.h
 void hello();
@@ -724,6 +731,30 @@ bool csharpFor(const std::string& list, const std::string& server) {
         at = comma + 1;
     }
     return false;
+}
+
+// The Discord pass for g_cfg.server (docs/DISCORD.md): the launcher sets VIMP_DISCORD_PASS to "<server>|<64 hex>" when
+// this PC is linked to Discord; resources.vimp.app made it for that server's address only, so another server gets
+// none. Empty: none.
+const std::string& discordPass() {
+    static std::string forServer, pass;
+    static bool made = false;
+    if (made && forServer == g_cfg.server) return pass;
+    made = true;
+    forServer = g_cfg.server;
+    pass.clear();
+    char buf[512] = {};
+    DWORD got = GetEnvironmentVariableA("VIMP_DISCORD_PASS", buf, sizeof buf);
+    if (got == 0 || got >= sizeof buf) return pass;
+    std::string v(buf, got);
+    size_t bar = v.rfind('|');
+    if (bar == std::string::npos || serverkeys::normalize(v.substr(0, bar)) != serverkeys::normalize(g_cfg.server)) return pass;
+    std::string p = v.substr(bar + 1);
+    bool hex = p.size() == 64;
+    for (char c : p) hex = hex && ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'));
+    if (hex) pass = p;
+    logf("discord: %s", hex ? "this PC is linked: HELLO carries the pass for this server" : "the launcher's pass is not right: none sent");
+    return pass;
 }
 
 // What HELLO says about keys for g_cfg.server, worked out once per server.
@@ -1067,8 +1098,8 @@ void loadSettings() {
     g_cfg.bodyWeapons = iniString("body_weapons", "1") != "0";
     g_cfg.lookSync = iniString("look_sync", "1") != "0";
     g_cfg.pointKey = keyByName(iniString("point_key", "B"));
-    g_cfg.outfitPiece = iniString("outfit_piece", "0") == "1";
-    g_cfg.outfitEdit = iniString("outfit_edit", "0") == "1";
+    g_cfg.outfitPiece = iniString("outfit_piece", "1") != "0";
+    g_cfg.outfitEdit = iniString("outfit_edit", "1") != "0";
     g_cfg.outfitSync = iniString("outfit_sync", "1") != "0";
     g_cfg.outfitBody = std::clamp(std::atoi(iniString("outfit_body", "1").c_str()), 0, 2);
     g_cfg.outfitAllow = iniString("outfit_allow", "1") != "0";
@@ -2753,6 +2784,7 @@ void onItem(const Item& it, uint64_t now) {
             }
             else if (it.blobKind == 37) console::onResmon(body);  // KIND_RESMON
             else if (it.blobKind == 57) streamChanged(body);      // KIND_STREAM_CHANGED
+            else if (it.blobKind == console::KIND_DEVTOOLS) console::onDevtools(body);
             else if (vehicleBlob(it.blobKind, body, now)) {
             }
             else if (csync::onBlob(it.blobKind, body, now)) {
@@ -3662,6 +3694,12 @@ bool guardedConfigFlag(Ped p, int i, bool& out) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+bool guardedGettingIntoVehicle(Ped p, bool& out) {
+    __try {
+        out = PED::IS_PED_GETTING_INTO_A_VEHICLE(p) != 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 
 // crouch_probe (on by default): the ped config flags (0..511, a part each frame) that change while on foot go to the
 // log with the head's drop, so one crouch in a game shows whether the game keeps a flag for it ("crouch probe:").
@@ -3695,11 +3733,17 @@ void crouchProbe(Ped me, bool onFoot, float drop, uint64_t now) {
 uint8_t duckWatch(Ped me, uint8_t f, uint64_t now) {
     static crouch::Head head;
     static crouch::Toggle toggle;
-    static bool headBroken = false, heightBroken = false, headSaid = false;
+    static bool headBroken = false, heightBroken = false, headSaid = false, enterBroken = false;
     static int lastDuck = -1, lines = 0;
     static float lastDrop = -1;
     static uint64_t lastLine = 0;
     bool onFoot = !(f & (F_VEHICLE | F_JUMP | F_FALL | F_CLIMB | F_SWIM));
+    bool gettingIn = false;
+    if (onFoot && !enterBroken && !guardedGettingIntoVehicle(me, gettingIn)) {
+        enterBroken = true;
+        logf("crouch: IS_PED_GETTING_INTO_A_VEHICLE failed (guarded): getting in counts as on foot");
+    }
+    if (gettingIn) onFoot = false;
     float off = 0;
     // The head bone is looked for once, standing still on foot (its highest bone is the head then).
     if (g_headBone == -2 && onFoot && (f & GAIT_MASK) == 0 && !g_duckOnByInput) findHeadBone(me);
@@ -3724,7 +3768,7 @@ uint8_t duckWatch(Ped me, uint8_t f, uint64_t now) {
         g_duckTaps = 0;
         bool by = false;
         for (int i = 0; i < (taps ? taps : 1); ++i)
-            by = toggle.step(i < taps, onFoot, g_sprintHeld, g_mySpeed, now, haveHead && head.have, headDuck);
+            by = toggle.step(i < taps, onFoot, g_sprintHeld, g_mySpeed, now, haveHead && head.have && (head.upright || headDuck), headDuck);
         g_duckOnByInput = by;
         if (onFoot && g_cfg.duckDetect == 4 && by) f |= F_DUCK;
         static int droppedSaid = 0;
@@ -5044,6 +5088,7 @@ void pushEvent(uint8_t event, const std::vector<uint8_t>& data, uint64_t now);
 namespace {
 
 #include "pendingguard.h"
+#include "pedbody.h"
 #include "boom.h"
 #include "worldsync.h"
 #include "vehsync.h"
@@ -5781,10 +5826,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         }
         rm.standTurnAt = now;
     }
-    // walk_order=straight: under a running go-straight order, its blend ratio held every frame (as VI-MP by elaaabozak
+    // Under a running go-straight order, its blend ratio held every frame (as VI-MP by elaaabozak
     // does): a copy that falls behind a runner speeds up at once, with no new order and no restarted stride. 13-12 logs
     // without it: copies ran at 71-73 % of their player and sprinted at 42-81 %, and were placed 8 m.
-    if (straightNow && rm.psAt && spNow > 0.5f && !aimHolds && !rm.psStopping) {
+    if (rm.psAt && spNow > 0.5f && !aimHolds && !rm.psStopping) {
         PED::SET_PED_MAX_MOVE_BLEND_RATIO(rm.ped, 3.0f);
         TASK::SET_PED_DESIRED_MOVE_BLEND_RATIO(rm.ped, straightMbr);
         ++rm.diagMove.blendN;
@@ -5792,7 +5837,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     }
     // blend_gain: the pace fitted to its player's speed, held every frame (no new order, no restarted stride). Not under
     // a go-straight order, which holds its own (above).
-    if (o.moveBlend > 0 && !aimHolds && !(straightNow && rm.psAt)) {
+    if (o.moveBlend > 0 && !aimHolds && !rm.psAt) {
         PED::SET_PED_MAX_MOVE_BLEND_RATIO(rm.ped, 3.0f);
         TASK::SET_PED_DESIRED_MOVE_BLEND_RATIO(rm.ped, o.moveBlend);
         ++rm.diagMove.blendN;
@@ -8472,6 +8517,7 @@ void observeStep(Ped me, uint64_t now) {
 #include "population.h"
 #include "clearworld.h"
 #include "mapreveal.h"
+#include "frontend.h"
 #include "pausekeep.h"
 
 gamehud::Hold g_gameHud;
@@ -8971,10 +9017,13 @@ void tickBody() {
     freeroam::step(me, now);
     gameHudStep();
     phone::step(me, now);
+    g_step = "mouse";
+    mouseblock::step(nui::cursorTaken(), scripts::gameMouseBlockedBy(), now);  // the mouse under a page
     playerModelKeep(me, now);
     population::step(me, now);
     clearworld::step(me, now);
     mapreveal::step(me, now);
+    frontend::step();
     npcsync::step(me, now);
     carry::step(me, now);
     gearsync::step(me, g_heldItem, now);
@@ -8987,6 +9036,7 @@ void tickBody() {
     g_carMe = me;  // spawnWorker makes the car
     g_step = "scripts";
     scripts::tick();
+    pedbody::g_peds.step(now);
     native_prompts::tick();
     g_step = "voice";
     voiceFrame(me, now, nui::ingame() ? gameInFront() && !nui::keyboardTaken()
@@ -9066,9 +9116,16 @@ void tickBody() {
         }
         // Then, with server_keys on (the default), this server's own key (docs/SERVER-KEYS.md); an older server reads nothing past
         // the version.
-        if (!keys.serverKey.empty()) {
+        // Then the Discord pass the launcher got for this server (docs/DISCORD.md), after the server key (an empty one
+        // when there is none, so the pass is where a server looks for it). An older server reads nothing so far.
+        const std::string& pass = discordPass();
+        if (!keys.serverKey.empty() || !pass.empty()) {
             w.put<uint8_t>(static_cast<uint8_t>(keys.serverKey.size()));
             for (char c : keys.serverKey) w.put<uint8_t>(static_cast<uint8_t>(c));
+        }
+        if (!pass.empty()) {
+            w.put<uint8_t>(static_cast<uint8_t>(pass.size()));
+            for (char c : pass) w.put<uint8_t>(static_cast<uint8_t>(c));
         }
         sendMsg(w);
         g_lastHello = now;
@@ -9400,6 +9457,7 @@ void scriptMain() {
         else
             logf("pads: %s", pads::install(choice, reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr))).c_str());
     }
+    mouseblock::init([](const char* line) { logf("%s", line); });
     {
         scripts::Env env;
         env.sendBlob = [](uint8_t kind, const std::vector<uint8_t>& body) { sendBlob(kind, body); };
@@ -9441,22 +9499,37 @@ void scriptMain() {
         };
         // SetPlayerOutfit: our own ped, dressed with the function that dresses the copies (outfit_metaped.h). What we
         // wear after is read within a second and sent to the others (osync::readMine), as any change of clothes.
-        env.setOutfit = [](const std::vector<uint32_t>& items) {
+        // The bodies those items are made for go on the game's list first, as for a copy (osync::allow): the game leaves
+        // out every item whose body is not on it, and it lists only those of its two lead characters by itself.
+        env.setOutfit = [](const std::vector<uint32_t>& items, const std::vector<uint32_t>& variants) {
             Ped me = PLAYER::PLAYER_PED_ID();
             if (!me.valid() || !ometa::ready()) return -1;
             outfit::List l;
-            for (uint32_t h : items) {
+            for (size_t i = 0; i < items.size(); ++i) {
                 outfit::Item it;
-                it.hash = h;
+                it.hash = items[i];
+                if (i < variants.size()) it.variant = variants[i];
                 l.push_back(it);
             }
+            osync::allow("us", l, GetTickCount64());
             const char* why = "";
-            const bool ok = ometa::dressPed(me, l, &why);
-            logf("outfit: a resource dressed us in %zu items: %s", l.size(), ok ? "asked" : why);
+            const bool ok = ometa::dressPed(me, l, &why, !variants.empty());
+            logf("outfit: a resource dressed us in %zu items%s: %s", l.size(), variants.empty() ? "" : ", each in its style", ok ? "asked" : why);
             return ok ? 1 : 0;
         };
+        env.setBodyShape = [](Entity ped, const std::vector<bodyshape::Control>& offsets, const std::string& resource) {
+            return pedbody::g_peds.setShape(ped.a, ped.b, offsets, resource, nowMs());
+        };
+        env.bodyShape = [](Entity ped, std::vector<bodyshape::Control>& offsets) { return pedbody::g_peds.shape(ped.a, ped.b, offsets); };
+        env.bodyControls = [](Entity ped, std::vector<bodyshape::Control>& own) { return pedbody::g_peds.controls(ped.a, ped.b, own); };
+        env.setBodyScale = [](Entity ped, float scale, const std::string& resource) {
+            return pedbody::g_peds.setScale(ped.a, ped.b, scale, resource);
+        };
+        env.resetBody = [](Entity ped) { return pedbody::g_peds.reset(ped.a, ped.b); };
+        env.bodyResourceStopped = [](const std::string& resource) { pedbody::g_peds.resourceStopped(resource); };
         env.setOutfitPiece = [](uint32_t hash, uint32_t variant, bool remove) -> const char* {
             if (!g_cfg.outfitEdit || !g_cfg.outfitPiece) return "disabled";
+            if (!remove) osync::allow("us", {{hash, variant, 0}}, GetTickCount64());  // as SetPlayerOutfit
             return osync::changeLocalPiece(PLAYER::PLAYER_PED_ID(), hash, variant, remove);
         };
         env.replaceOutfitItem = [](uint32_t hash, uint32_t variant) -> const char* {
@@ -9487,6 +9560,10 @@ void scriptMain() {
             for (const outfit::Item& it : osync::mine()) v.push_back({it.hash, it.variant, it.cat});
             return v;
         };
+        env.quit = []() {
+            logf("scripts: quit (ExecuteCommand): the game closes");
+            TerminateProcess(GetCurrentProcess(), 0);
+        };
         // Resource pages (nui.h): the vimp.exe that started the game says where it is (VIMP_NUI_HOST).
         env.nuiHost = iniString("nui_host", "");
         // In-game pages, always on (no vimp.ini switch): drawn into the game's own frame (a Present hook, nui_frame.h),
@@ -9495,8 +9572,16 @@ void scriptMain() {
         env.nuiIngame = true;
         env.nuiCursor = 0;
         env.nuiFrame = true;
+        env.devtoolsOff = nuiDevtoolsOff;
         env.pauseMenu = []() { return pausekeep::menuUp(); };
         env.pressPhone = []() { return keyfilter::press(VK_UP, keyfilter::kPressMs); };
+        env.blockPause = []() {
+            if (pausekeep::menuUp()) return;
+            keyfilter::g_escHideUntil.store(GetTickCount64() + 150, std::memory_order_relaxed);
+        };
+        env.openFrontend = [](bool settings) {
+            frontend::open(settings);
+        };
         env.measureResourceText = [](const std::string& text, float size) {
             return kit::plainMeasure(text, kit::u(size)) / kit::U;
         };
@@ -9505,6 +9590,7 @@ void scriptMain() {
             (void)name;  // none now (vimp_client_player_blips went with the playerblips script)
             return std::string();
         };
+        env.keysTaken = []() { return ui::g_typing || ui::g_chatClosingKey != 0 || ui::g_menuOpen || ui::g_consoleOpen; };
         env.enabled = g_cfg.scripts;
         env.js = g_cfg.js;
         env.jsDir = runtimeDir("v8");
@@ -9573,8 +9659,10 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         scriptUnregister(module);
         if (g_sock != INVALID_SOCKET) closesocket(g_sock);
         if (!reserved) gameHudRestore();
+        if (!reserved) pedbody::leave();  // the peds' own body values go back
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)
+        if (!reserved) mouseblock::restore();  // and GetRawInputData's and GetRawInputBuffer's
         if (!reserved) nui::shutdown();  // and the page window goes (ViceHook's reload: else two of each page)
         if (g_log) fclose(g_log);
         if (!g_sessionMark.empty()) DeleteFileA(g_sessionMark.c_str());  // closed cleanly (keepPreviousLog)

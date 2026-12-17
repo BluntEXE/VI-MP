@@ -43,7 +43,10 @@ right after the server starts:
   password itself is never sent.
 
 Nothing else is sent: no Windows user name, no file paths, no e-mail. The masterlist sees the IP address the
-request comes from, as any server you connect to does.
+request comes from, as any server you connect to does, and that is the address it lists and checks. So the
+heartbeat goes out over IPv4 (`curl -4`): on a host that also has IPv6 it would otherwise leave from the IPv6
+address, which a server listening on `0.0.0.0` does not answer, and the server would never be verified. Only when
+the host has no IPv4 route at all is the heartbeat sent again without that restriction.
 
 The masterlist answers `{"ok":true,"verified":true|false,"ttl":120}`. `verified` tells whether the masterlist
 could reach the server back on that port; `ttl` is how many seconds the entry stays listed without another
@@ -60,5 +63,5 @@ masterlist: heartbeat failed: Failed to connect to masterlist.vimp.app port 443
 masterlist: listed (verified)
 ```
 
-The heartbeat runs Windows' own `curl.exe` on a thread of its own, so a slow or unreachable masterlist never
+The heartbeat runs `curl` (Windows' own `curl.exe`; on Linux the one in `PATH`, which must be installed) on a thread of its own, so a slow or unreachable masterlist never
 delays the game's tick.

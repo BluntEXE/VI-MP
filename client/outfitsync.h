@@ -697,8 +697,8 @@ bool addBody(uint64_t key) {
 }
 
 // outfit_allow: the body key of each item of `l` not looked up before goes on the game's list, under the outfit
-// pool's lock. Logged per player when it looked at new items.
-void allow(uint16_t id, const Remote& rm, const outfit::List& l, uint64_t now) {
+// pool's lock. Logged per player when it looked at new items. who: whose items, for the log ("player 3 (name)").
+void allow(const std::string& who, const outfit::List& l, uint64_t now) {
     if (!g_allow) return;
     std::vector<outfit::Item> fresh;
     for (const outfit::Item& it : l)
@@ -724,9 +724,13 @@ void allow(uint16_t id, const Remote& rm, const outfit::List& l, uint64_t now) {
     lockCall(kLockLeave.rva);
     g_bodiesAdded += added;
     if (added || failed || g_rate.ok(now, "outfit:"))
-        logf("outfit: player %u (%s): %zu new items, %d carry a body: %d bodies added to the game's list%s (%u in it, %d added "
-             "so far)", id, rm.name.c_str(), fresh.size(), carry, added, failed ? (", " + std::to_string(failed) + " adds failed").c_str() : "",
+        logf("outfit: %s: %zu new items, %d carry a body: %d bodies added to the game's list%s (%u in it, %d added "
+             "so far)", who.c_str(), fresh.size(), carry, added, failed ? (", " + std::to_string(failed) + " adds failed").c_str() : "",
              n, g_bodiesAdded);
+}
+
+void allow(uint16_t id, const Remote& rm, const outfit::List& l, uint64_t now) {
+    if (g_allow) allow("player " + std::to_string(id) + " (" + rm.name + ")", l, now);
 }
 
 // The items of `l` to put into the copy's outfit. Without the body step, all; with it, those that have a slot and, at
