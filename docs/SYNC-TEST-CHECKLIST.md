@@ -2,6 +2,15 @@
 
 Every feature in Phases 0–6 is **on by default**, with no switch: it is tested in game on `develop` and verified via its 60-second `vimp.log` counter line. If it fails, it is fixed or removed. Each `HELLO_*` capability is negotiated with the player's game, so older games are served as before. The convars left below only tune a feature (a radius, a limit, a rate).
 
+## Quick look: everything a player does, side by side
+
+`ensure synctest` on the server, `vimp-bot --synctest --server <ip>:7788`, then `/synctest` in game (on foot).
+You are taken to a runway of the airport and eleven bots line up in front of you, one lane each, over and over:
+walk, run, sprint, standing jumps, running jumps, crouch, aiming at you, shooting, melee, a car driving and backing
+up, and one getting in and out of its car (`server-data/resources/synctest/README.md`). Look for copies that slide,
+lag, snap, float, skip an animation or stand in the wrong pose. It starts by itself 15 s after a player joins with
+the bots there (`Config.autoStartAfter`), for unattended runs.
+
 ## Chat moderation
 
 With two players, the `admin` and `chat` resources, and ACE rights for a moderator, verify `/mute` blocks the

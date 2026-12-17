@@ -147,6 +147,17 @@ int main() {
         float at2[3] = {10, 3.8f, 0};  // ~21 degrees
         check(retaskDue(was, at2, from, 120, kRunAimTurn, kRunMinMs) && !retaskDue(was, at2, from, 80, kRunAimTurn, kRunMinMs), "aim run: 20 degrees after 100 ms");
     }
+    {
+        OwnWeapon w;
+        check(w.step(7, 1000) == 0 && w.step(7, 1199) == 0 && w.step(7, 1200) == 7, "own weapon: a new weapon goes after 200 ms");
+        uint64_t t = 2000;
+        bool kept = true;
+        for (int i = 0; i < 201; ++i, t += 16) kept = kept && w.step(i % 2 ? 0 : 7, t) == 7;
+        check(kept && w.flips > 90, "own weapon: a flip to nothing every frame is never sent");
+        check(w.step(0, t) == 7 && w.step(0, t + 199) == 7 && w.step(0, t + 200) == 0, "own weapon: put away for 200 ms, it is sent");
+        check(w.step(9, t + 300) == 0 && w.step(0, t + 320) == 0 && w.step(9, t + 340) == 0 && w.step(9, t + 539) == 0 && w.step(9, t + 540) == 9,
+              "own weapon: a switch counts from the last time the game said it");
+    }
     printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

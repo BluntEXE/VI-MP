@@ -15,7 +15,7 @@ cargo run --release -p vimp-netbench -- --profile all --players 16 --secs 60
   --tick HZ                                 the server's tick (vimp_tick_hz)
   --pose-hz HZ                              poses a second each client sends (setr vimp_pose_hz, 10..128)
   --fps LO-HI                               the games' frame rates (default 45-90)
-  --relay instant|tick                      vimp_relay
+  --relay instant|tick                      how poses go on: as they come (the server's only way), or the old tick relay
   --csv                                     CSV instead of a Markdown table
   --phase0                                  what the server and a current game run (docs/NETBENCH-PHASE0.md); without it the simulated clients are old ones
   --npcs N --traffic N --parked N           shared people, driven cars and parked cars in all, dealt out to the players

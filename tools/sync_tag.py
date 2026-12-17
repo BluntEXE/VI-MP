@@ -10,6 +10,8 @@ vimp.app/status (VI-MP/web, tools/build-status.py) reads the same three sources,
 
 Run by .github/workflows/sync-tag.yml with PR_NUMBER, REPO and GH_TOKEN set. `python3 tools/sync_tag.py --list FILE
 PR_JSON` checks a pull request offline (PR_JSON: the GitHub API's pull request, plus a "files" list).
+`python3 tools/sync_tag.py --check` checks that every row of the list reads as vimp.app/status reads it (five cells, a
+known state, a whole %): one row that does not stops the deploy of the whole of vimp.app. The tests run it.
 """
 import json
 import os
@@ -38,6 +40,22 @@ def areas(md):
         if m and cur:
             found[m.group(1)] = cur
     return found
+
+
+STATES = ("Done", "Untested", "Partial", "Off", "Missing")  # VI-MP/web tools/build-status.py, STATES
+
+
+def bad_rows(md):
+    """The rows build-status.py refuses: not five cells, a state it does not know, or a % that is not a whole number
+    from 0 to 100."""
+    bad = []
+    for line in md.replace("\r\n", "\n").split("\n"):
+        if not re.match(rf"\| ({ID}) \|", line):
+            continue
+        c = [x.strip() for x in line.strip().strip("|").split("|")]
+        if len(c) != 5 or c[2] not in STATES or not c[4].isdigit() or int(c[4]) > 100:
+            bad.append(line)
+    return bad
 
 
 def label_of(area):
@@ -73,6 +91,13 @@ def analyse(md, pr):
 
 
 def main():
+    if sys.argv[1:2] == ["--check"]:
+        with open(LIST, encoding="utf-8") as f:
+            bad = bad_rows(f.read())
+        for line in bad:
+            print(f"::error file=docs/SYNC-STATUS.md::A row vimp.app/status cannot read (state one of {', '.join(STATES)}; "
+                  f"% a whole number): {line}")
+        return 1 if bad else 0
     if sys.argv[1:2] == ["--list"]:
         with open(sys.argv[2], encoding="utf-8") as f:
             md = f.read()

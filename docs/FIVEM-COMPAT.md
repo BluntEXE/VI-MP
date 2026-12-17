@@ -215,7 +215,9 @@ are no aliases with GTA V's or RedM's names (no `PromptSetText`, no `CreateVarSt
 documents about GTA VI's natives works in VI:MP as written, and nobody takes a GTA V native for one that behaves
 the same. Natives the NativeDB leaves unnamed are `N_0x<hash>`, as in FiveM; when VI:MP works one out from the
 game's code, it gets its name in `tools/natives_vimp_names.json` (with how it was found) and
-`tools/gen_fivem_natives.py` puts it in the table. What is not a native stays FiveM's: events, exports, state bags,
+`tools/gen_fivem_natives.py` puts it in the table. A name the NativeDB has wrong is corrected in the same file
+(`corrections`, with the evidence): `SetVehicleBurnout` was a native that never makes a burnout, and
+`GetEntityVelocity` was listed as `ViGetEntityBonePositionPacked`. What is not a native stays FiveM's: events, exports, state bags,
 `fxmanifest.lua`. That is the framework, not a conversion.
 
 When the engine needs more than the natives to make something work, `vimp.asi` does it underneath, and the script
@@ -265,8 +267,8 @@ VI:MP) and 104 do not exist under that name. The full list is in FIVEM-NATIVES.m
 - Maths: `GetDistanceBetweenCoords`, and `GetEntityVelocity` if there is another way to read it.
 - The "disabled" variants of the controls (`IsDisabledControlPressed`): the game has the normal ones.
 - Creation: GTA VI creates asynchronously (`VI_CREATE_PED_ASYNC`, `VI_CREATE_VEHICLE_ASYNC`,
-  `VI_CREATE_OBJECT_ASYNC`). `CreatePed`, `CreateVehicle` and `CreateObject` can be offered with FiveM's signature
-  by waiting inside the script's thread. The arguments of the vehicle one are not decoded yet.
+  `VI_CREATE_OBJECT_ASYNC`). `CreateVehicle` and `CreateObject` are offered with FiveM's signature by waiting inside
+  the script's thread (docs/CLIENT-API.md); `CreatePed` is not yet. `map` files and `stream/` folders: docs/MAPS.md.
 
 **Needs research, one by one.**
 
@@ -378,7 +380,9 @@ rewriting and HTTP Range requests (`206`). `SendNUIMessage` (table), `SendNuiMes
 `SetNuiFocusKeepInput` (`WS_EX_NOACTIVATE` for cursor-only focus; key mappings and voice PTT active when keeping
 input), `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`,
 `GetParentResourceName()`, and `invokeNative('openUrl', url)` work. Missing: DUI and `SendLoadingScreenMessage`.
-With no page, callbacks that look like "ready" are still called once.
+With no page, callbacks that look like "ready" are still called once. In place of the `screenshot-basic` resource,
+`TakeVimpScreenshot(options, cb)` gives a JPEG data URI of the game's frame without the pages on it
+(`docs/CLIENT-API.md`); its options are `width` and `quality`, as `screenshot-basic`'s `quality`.
 
 **How it is in FiveM.** A Chromium (CEF) inside the game draws the pages of every resource over the picture.
 `ui_page` declares the page, `SendNUIMessage` sends it a message, the page answers with

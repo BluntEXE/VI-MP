@@ -87,12 +87,14 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `NetworkIsSessionStarted()` | — | `boolean` | Always `true` once client scripts start. |
 | `IsPlayerDead(playerIdx)` | `playerIdx: integer` | `boolean` | Checks local player death (`IsEntityDead(GetPlayerPed(p))` for remote peds). |
 | `IsPauseMenuActive()` | — | `boolean` | **VI:MP wrapper:** detects Escape pause menu (GTA VI has no native for this). |
+| `PressVimpPhoneButton()` | — | `boolean` | **VI:MP extension:** the game sees its phone button (the arrow up) pressed for 150 ms, so the player takes out the game's own phone (or puts it away: it toggles, as the button does). `false` when the client cannot (no module of the game reads the keyboard through VI:MP's filter). `SET_CONTROL_VALUE_NEXT_FRAME` with `INPUT_PHONE` does not do it. Check `IsPedRunningMobilePhoneTask` before and after. |
 
 ### VI:MP game helpers (GTA VI wrappers & extensions)
 
 | Function | Arguments & units | Returns | Notes |
 |---|---|---|---|
 | `CreateVehicle(model, x, y, z [, heading])` | `model: int\|string` (**64-bit model key**), coords (**meters**, or `vector3`), `heading` (**degrees**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread** — yields until GTA VI finishes async vehicle creation. |
+| `CreateObject(model, x, y, z [, isNetwork, netMissionEntity, dynamic])`, `CreateObjectNoOffset` | `model: int\|string` (**64-bit model key**, or a name such as `'prop_bench_01a'`), coords (**meters**, or `vector3`), `dynamic` (default `false`: frozen) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game (`isNetwork` is ignored). `GetModelKey(name)` gives a name's key. Map files: docs/MAPS.md. |
 | `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. |
 | `SetPlayerModel(player, model)` | `player`, `model` (**64-bit hex key** `'0x...'` or int) | `started: boolean` | **On foot only.** Spawns target ped and transfers control over several frames. Poll with `GetPlayerModelChangeState()`. |
 | `GetPlayerModelChangeState()` | — | `integer` | **VI:MP extension:** `0` idle, `1` in progress, `2` done, `-1` failed (check `vimp.log`). |
@@ -106,6 +108,7 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetLoadedVehicleModels()` | — | `{ { key, nameHash, count }, ... }` | Every vehicle model in the game's vehicle pool now, once each: 64-bit `key`, name joaat `nameHash`, `count` vehicles using it. Read-only. |
 | `GetGroundZFor_3dCoord(x, y, z)` / `GetGroundZFor3dCoord` | `x, y, z` (**meters**, or `vector3`; `z` default `1000.0`) | `found: bool, groundZ: number` (**meters**) | Probes ground elevation below `(x, y, z)`. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: entity`, `last?: boolean` | `entity` (`0` if none) | Current vehicle or local player's last vehicle. |
+| `TakeVimpScreenshot([options,] cb)` | `options.width` (most **pixels** wide, default `1280`, never wider than the game), `options.quality` (JPEG, `0..1`, default `0.92`); `cb(data, err)` | `integer` (the request's number) | **VI:MP extension:** a picture of the game's frame **without the resource pages on it** (a phone's camera app). `data` is `"data:image/jpeg;base64,..."`; on failure it is `nil` and `err` says why. Works only while the pages are drawn in the game's frame (not in the overlay window fallback), and not when the game outputs HDR10. The copy is made at the next frame and encoded on a thread of its own; `cb` runs a few frames later, or with an error after 5 s. A picture is a few hundred KB: send it to the server with `TriggerLatentServerEvent`. |
 
 ### Resource drawing
 
@@ -325,7 +328,7 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 | `tags` / `tag_range` / `tag_height` | `1` / `150` / `1.0` | bool / **m** / **m** | Overhead name tag visibility, range, and height offset. |
 | `ui_scale` | `1` | `0.5..3.0` | Built-in and resource drawing UI scale factor. |
 | `notices` | `1` | `0` \| `1` | Top-left connection/drop notices. |
-| `conn_lost_after` / `conn_lost_countdown` / `conn_lost_quit` | `3` / `15` / `0` | **s** / **s** / bool | Disconnect banner timing and auto-exit behavior. |
+| `conn_lost_after` / `conn_lost_countdown` | `3` / `15` | **s** / **s** | Disconnect banner timing (at 0 the client disconnects and stays in the game). |
 
 ### Voice chat
 
@@ -342,7 +345,6 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 | Key | Default | Units / values | Description |
 |---|---|---|---|
 | `delay_ms` / `delay_max_ms` / `adaptive_delay` | `70` / `400` / `1` | **ms** / **ms** / bool | Remote player interpolation buffer bounds. |
-| `interp` | `hermite` | `hermite` \| `linear` | Curve vs linear position interpolation. |
 | `teleport_m` | `8` | **meters** | Distance threshold to snap a lagging remote ped. |
 | `players_only` / `empty_world` | `1` / `1` | bool | Suppress local single-player ambient peds/traffic/generators. |
 | `world_sweep` / `world_sweep_radius` | `2` / `300` | **s** / **meters** | Periodic cleanup of stray local entities when `players_only=1`. |

@@ -297,7 +297,11 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
     return false;
 }
 
-void forget(uint16_t id) { g_tracks.erase(id); }
+std::map<uint16_t, burst::Spread> g_bursts;
+void forget(uint16_t id) {
+    g_tracks.erase(id);
+    g_bursts.erase(id);
+}
 
 // ---- C5: a copy feels its player's hits ---------------------------------------------------------------------------
 // Its player's health dropping (not by us) plays on the copy what melee_react plays on our own ped: PLAY_PAIN, and a
@@ -475,7 +479,10 @@ void copyHitGuard(Ped me, uint64_t now) {
 }
 
 // Once a frame.
+void burstStep(uint64_t now);
+
 void step(Ped me, uint64_t now) {
+    burstStep(now);
     copyHitGuard(me, now);
     // A HURT the game's damage did not take: set.
     if (me.valid()) {
@@ -651,7 +658,7 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
     float copy[3] = {c.x, c.y, c.z}, hand[3], h = 0;
     combat::gunHand(copy, at, hand, h);
-    // aim_sync: the copy keeps its weapon up at the shot; with shot_task=1 an aiming copy fires its own weapon.
+    // aim_sync: the copy keeps its weapon up at the shot; a standing copy fires its own weapon (aimsync::shot).
     bool wasAiming = rm.aimState.on && rm.aimPed == rm.ped;
     Hash w = static_cast<Hash>(rm.weapon & 0xFFFFFFFFull);
     if (inCar) {
@@ -685,6 +692,48 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     if (often(++g_shots.played))
         logf("shot: player %u (%s) fires at %.1f %.1f %.1f, weapon 0x%08X, from %s %.1f %.1f %.1f (%u shown so far)", id, rm.name.c_str(),
              at[0], at[1], at[2], w ? w : kDefaultGun, fromMuzzle ? "the muzzle" : "the gun hand", hand[0], hand[1], hand[2], g_shots.played);
+}
+
+// C3 (burst.h): the shots a SHOOT stands for besides its own, fired as bullets of 0 damage from the copy's muzzle (or
+// its gun hand), as shotPlay does, evenly over the time its player took for them. One extra shot a frame at most.
+uint32_t g_burstShots = 0;  // g_bursts is defined above forget()
+
+void burstStart(uint16_t id, Remote& rm, int count, uint32_t gapMs, const float at[3], uint64_t now) {
+    if (id == kMirrorId || rm.kind != ENTITY_PLAYER || !g_cfg.shotSync) return;
+    g_bursts[id].start(count, gapMs, at, now);
+}
+
+void burstShot(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
+    bool inCar = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) != 0;
+    Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+    float copy[3] = {c.x, c.y, c.z}, hand[3], h = 0;
+    combat::gunHand(copy, at, hand, h);
+    Entity gun{};
+    aimsync::muzzle(rm.ped, copy, at, hand, gun);
+    Entity ignore = inCar ? vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE) : gun;  // GET_VEHICLE_PED_IS_USING
+    Hash w = static_cast<Hash>(rm.weapon & 0xFFFFFFFFull);
+    MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY(vec(hand[0], hand[1], hand[2]), vec(at[0], at[1], at[2]), 0, TRUE,
+                                                          w ? w : kDefaultGun, Entity{}, TRUE, -1.0f, FALSE, ignore, Entity{});
+    Track& t = track(id, rm.ped);
+    t.lastShot = now;
+    std::memcpy(t.shotAt, at, sizeof t.shotAt);
+    if (often(++g_burstShots))
+        logf("shot: player %u (%s): one more shot of its burst at %.1f %.1f %.1f (%u such shots so far)", id, rm.name.c_str(), at[0],
+             at[1], at[2], g_burstShots);
+}
+
+void burstStep(uint64_t now) {
+    for (auto it = g_bursts.begin(); it != g_bursts.end();) {
+        auto r = g_remotes.find(it->first);
+        if (r == g_remotes.end() || !r->second.spawned || !ENTITY::DOES_ENTITY_EXIST(r->second.ped) ||
+            ENTITY::IS_ENTITY_DEAD(r->second.ped)) {
+            it = g_bursts.erase(it);
+            continue;
+        }
+        if (it->second.due(now)) burstShot(it->first, r->second, it->second.at, now);
+        if (it->second.left <= 0) it = g_bursts.erase(it);
+        else ++it;
+    }
 }
 
 // ---- D4: a dead player's copy stays down --------------------------------------------------------------------------

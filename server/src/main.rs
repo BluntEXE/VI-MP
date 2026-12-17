@@ -37,7 +37,7 @@ fn usage() -> ! {
          --name: what the server list shows. --spawn: where freeroam players start.
          --password: players must give it to join (the server list shows the server as locked).
          --cfg: a FiveM-style server.cfg (ensure/start, set/setr/sets, exec, sv_hostname, sv_maxclients,
-         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_world, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js, vimp_js_node, vimp_csharp, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
+         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_world, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js, vimp_js_node, vimp_csharp, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
          --resources, else vimp_resources, else the resources folder next to it. Flags win over the cfg.
          Public list: off by default; set sv_master 1 in the cfg to send a heartbeat to the masterlist
          (sv_masterUrl changes where to).
@@ -119,12 +119,10 @@ fn config() -> (String, Config, Opts) {
                         None => log(&format!("server.cfg: vimp_pvp {r} is not off, opt-in, on or teams: keeping {}", c.pvp.name())),
                     }
                 }
-                if let Some(r) = cfg.var("vimp_relay").filter(|s| !s.trim().is_empty()) {
-                    match r.trim().to_ascii_lowercase().as_str() {
-                        "instant" => c.relay_instant = true,
-                        "tick" => c.relay_instant = false,
-                        _ => log(&format!("server.cfg: vimp_relay {r} is not instant or tick: keeping {}", if c.relay_instant { "instant" } else { "tick" })),
-                    }
+                // Poses and events always go on as they come; relaying them with the tick (vimp_relay tick, as before
+                // 0.2.7) was the old way and its setting is gone.
+                if cfg.var("vimp_relay").is_some_and(|s| !s.trim().is_empty()) {
+                    log("server.cfg: vimp_relay is ignored: poses and events always go on as they come");
                 }
                 if let Some(b) = cfg.var("vimp_relay_batch_ms").filter(|s| !s.trim().is_empty()) {
                     match b.trim().parse::<u64>() {
@@ -191,6 +189,17 @@ fn config() -> (String, Config, Opts) {
                     match v.trim().parse::<usize>() {
                         Ok(n) if (1..=vimp_server::MAX_NPC_CLAIMS).contains(&n) => c.npc_max = n,
                         _ => log(&format!("server.cfg: vimp_npc_max {v} is not 1 to {}: keeping {}", vimp_server::MAX_NPC_CLAIMS, c.npc_max)),
+                    }
+                }
+                for (key, slot) in [
+                    ("vimp_stream_max_file_mb", &mut c.stream_limits.max_file),
+                    ("vimp_stream_max_total_mb", &mut c.stream_limits.max_total),
+                ] {
+                    if let Some(v) = cfg.var(key).filter(|s| !s.trim().is_empty()) {
+                        match v.trim().parse::<u64>() {
+                            Ok(mb) if (1..=65536).contains(&mb) => *slot = mb << 20,
+                            _ => log(&format!("server.cfg: {key} {v} is not a size in MB: keeping {}", *slot >> 20)),
+                        }
                     }
                 }
                 for (key, slot) in [
@@ -1161,6 +1170,7 @@ fn main() {
                 banner: banner.clone(),
                 chat_commands: core.chat_commands(),
                 files: core.file_index(),
+                stream: core.stream_index(),
                 password: core.password(),
             });
         }

@@ -81,6 +81,7 @@ struct Copy {
     bool fireLit = false;     // the copy burns because we lit it (only that fire is put out here)
     bool sirenParts = false;  // the police parts fitted (once: they were fitted every frame before)
     uint8_t indicators = 0;
+    uint64_t indicatorsAt = 0;  // when the copy's indicators were last set
     uint32_t radio = 0;
 };
 std::map<uint16_t, Copy> g_copies;
@@ -539,6 +540,7 @@ void applyBody(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
     }
 }
 
+constexpr uint64_t kSetIndicator = 0x1561A233A564614Aull;  // SET_VEHICLE_INDICATOR_LIGHTS (vehicle, left side, on)
 void applyPolish(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
     if (g_polishBroken || now - c.since < 1500) return;
     __try {
@@ -552,12 +554,26 @@ void applyPolish(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now)
             ++g_polishApplied;
         }
         applyBody(c, net, st, now);
+        // SET_VEHICLE_INDICATOR_LIGHTS (vehicle, side, on) sets one side at a time: side TRUE the left, FALSE the right
+        // (its handler, game+0x4A938A0 -> game+0x4A9D340, picks one of two light ids by the first bool and sets it to
+        // the second; GTA V's order). It was called with (left, right), which lit the left one for the hazards and
+        // never put it out. Both sides are set, and set again every 3 s while one is on (the game may cancel them).
         uint8_t wantInd = st.flags & (vehstate::kIndicatorLeft | vehstate::kIndicatorRight);
-        if (wantInd != c.indicators) {
-            vh::invoke<void>(0x1561A233A564614Aull, c.v, (wantInd & vehstate::kIndicatorLeft) ? TRUE : FALSE,
-                             (wantInd & vehstate::kIndicatorRight) ? TRUE : FALSE);  // SET_VEHICLE_INDICATOR_LIGHTS
+        if (wantInd != c.indicators || (wantInd && now - c.indicatorsAt >= 3000)) {
+            vh::invoke<void>(kSetIndicator, c.v, TRUE, (wantInd & vehstate::kIndicatorLeft) ? TRUE : FALSE);
+            vh::invoke<void>(kSetIndicator, c.v, FALSE, (wantInd & vehstate::kIndicatorRight) ? TRUE : FALSE);
+            if (wantInd != c.indicators) {
+                static int lines = 0;
+                if (lines < 40) {
+                    ++lines;
+                    logf("veh polish: copy of vehicle %u: indicators %s", net,
+                         wantInd == (vehstate::kIndicatorLeft | vehstate::kIndicatorRight) ? "both (hazards)"
+                         : wantInd == vehstate::kIndicatorLeft ? "left" : wantInd ? "right" : "off");
+                }
+                ++g_polishApplied;
+            }
             c.indicators = wantInd;
-            ++g_polishApplied;
+            c.indicatorsAt = now;
         }
         bool wantEngine = (st.flags2 & vehstate::kEngineOn) != 0;
         if (wantEngine != c.engineOn) {

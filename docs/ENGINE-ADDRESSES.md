@@ -26,6 +26,9 @@ and `client/pendingguard.h`, which carry their own notes today.)
 
 ## Scaleform: a movie of our own in the game's UI
 
+Not used by the client any more: the name tags drawn this way (`native_tags`, a test that stayed off) were removed
+with their code (`client/gfx.h`). The addresses stay here for whoever tries it again; git history has the code.
+
 Shows an AS3 SWF/GFX that VI:MP carries as one more movie of the game's interface: the game advances and draws it
 every frame inside its own picture (so it is in screenshots, recordings and under the game's post effects that
 apply to the HUD). We only call into its ActionScript when something changes.

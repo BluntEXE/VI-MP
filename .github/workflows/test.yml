@@ -39,6 +39,10 @@ jobs:
       - name: cargo test
         run: cargo test --release --locked -p vimp-proto -p vimp-server -p vimp-bot
 
+      # docs/SYNC-STATUS.md is vimp.app/status: a row it cannot read stops the deploy of the whole site.
+      - name: The sync status list reads
+        run: python3 tools/sync_tag.py --check
+
       # The release's Linux server archive (tools/package-server.sh), packed and started for a few seconds with its own
       # start.sh and server.cfg. The C# host is a stand-in here: the release builds the real one.
       - name: The Linux server archive starts

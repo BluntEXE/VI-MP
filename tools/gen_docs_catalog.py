@@ -3,7 +3,7 @@
 
 Sources (no binary RVAs or game code are ever emitted):
   - ViceHook's data/natives-<build>.json (ScriptHook VI NativeDB, CC BY 4.0)
-  - tools/natives_vimp_names.json (names discovered by VI:MP)
+  - tools/natives_vimp_names.json (names discovered or corrected by VI:MP, applied by tools/natives_vimp.py)
   - client/natives_fivem.inc (cross-check against what vimp.asi actually exposes)
   - tools/vimp_api_docs.json (curated CFX / VI:MP server+client+shared API, events & key native notes)
   - server/src/prelude.lua & prelude_compat.lua (completeness check against all Lua globals)
@@ -24,6 +24,8 @@ import json
 import pathlib
 import re
 import sys
+
+import natives_vimp
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -102,19 +104,7 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
     build_info = raw_db.get("build", {})
     db_natives = dict(raw_db["natives"])
 
-    vimp_names = json.loads((ROOT / "tools" / "natives_vimp_names.json").read_text(encoding="utf-8"))
-    for nid, info in vimp_names["natives"].items():
-        unnamed = f"_0x{int(nid, 16):016X}"
-        old_key = next((k for k in db_natives if k.upper() == unnamed.upper()), None)
-        if old_key is None:
-            sys.exit(f"natives_vimp_names.json: {nid} not found as unnamed native in {src_path.name}")
-        entry = dict(db_natives.pop(old_key))
-        entry["params"] = info.get("params", entry.get("params", []))
-        if "namespace" in info:
-            entry["namespace"] = info["namespace"]
-        entry["confidence"] = "vimp"
-        entry["vimp_how"] = info.get("how", "")
-        db_natives[info["name"]] = entry
+    natives_vimp.apply(db_natives, src_path.name)
 
     api_docs = json.loads((ROOT / "tools" / "vimp_api_docs.json").read_text(encoding="utf-8"))
     prelude_globals = load_prelude_globals()

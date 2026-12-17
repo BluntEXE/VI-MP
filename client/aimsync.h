@@ -1,8 +1,10 @@
 // A copy that aims and fires like its player (aim.h decides): while its player aims, or for a moment after a shot,
 // the copy raises its weapon at that point with the game's weapon task (standing) or the walk-while-aiming task
 // (walking, in place of the walk order, toward the same goal). Its bullets leave the muzzle of the weapon in its hand.
-// vimp.ini: aim_sync=1 (default; 0: the copy is only turned to the aim, as before), shot_task=0 (1: an aiming copy
-// fires its own weapon with the weapon task instead of our bullet). Included by vimp.cpp inside its namespace, after
+// vimp.ini: aim_sync=1 (default; 0: the copy is only turned to the aim, as before). A standing copy fires its own
+// weapon with the weapon task (the game's firing animation, muzzle flash and recoil) instead of our bullet; while it
+// does, our ped cannot be damaged by the copies' group here (animsync.h's melee guard), since its player's game
+// reports the real hits. Included by vimp.cpp inside its namespace, after
 // outfitsync.h; log lines start "aim:".
 //
 // Ported from gecko-vimp (https://github.com/Geckomacabre/vimp, commit c4a47fe), crates/vimp-asi/src/game.rs
@@ -44,9 +46,9 @@ bool on() {
     }
     g_on = 1;
     logf("aim: on (aim_sync=1): an aiming copy raises its weapon at its player's aim (weapon task %s, walk-while-aiming "
-         "task %s); bullets leave the weapon's muzzle: %s; shot_task %d",
+         "task %s); bullets leave the weapon's muzzle: %s; a standing copy fires its own weapon",
          g_haveWeaponTask ? "found" : "NOT in this game", g_haveWalkAim ? "found" : "NOT in this game",
-         g_haveMuzzle ? "yes" : "no (natives not in this game: from the gun hand)", (int)g_cfg.shotTask);
+         g_haveMuzzle ? "yes" : "no (natives not in this game: from the gun hand)");
     return true;
 }
 
@@ -139,13 +141,22 @@ bool muzzle(Ped ped, const float copy[3], const float to[3], float from[3], Enti
     return true;
 }
 
-// A shot of the copy's player: the copy keeps its weapon up at it for a moment. true: an aiming copy fired its own
-// weapon with the weapon task (shot_task=1), so no bullet of ours is needed.
+// A shot of the copy's player: the copy keeps its weapon up at it for a moment. true: a standing copy fired its own
+// weapon with the weapon task (the game's animation and muzzle flash), so no bullet of ours is needed. Its bullet is
+// the game's: our ped is kept from being damaged by the copies' group until a moment after it (the melee guard), and
+// if that guard cannot be set the copy does not fire (our harmless bullet is shown instead).
+constexpr uint64_t kShotGuardMs = 700;  // the guard lasts this long after the fire task ends
 bool shot(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     if (!on()) return false;
     for (int i = 0; i < 3; ++i) rm.shotAt[i] = at[i];
     rm.shotAtWhen = now;
-    if (!g_cfg.shotTask || !rm.aimState.on || rm.aimState.walking || rm.aimPed != rm.ped) return false;
+    // Standing, with a weapon in hand: a walking copy would lose its walk order (it gets our bullet).
+    bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
+    if (!standing || rm.aimPed != rm.ped || arm::normalize(rm.weapon) == 0 || g_meleeGuard.broken) return false;
+    uint64_t until = now + aim::kFireMs + kShotGuardMs;
+    if (g_meleeGuard.until < until) g_meleeGuard.until = until;
+    meleeGuard(PLAYER::PLAYER_PED_ID(), now);
+    if (!g_meleeGuard.on) return false;
     if (!weaponTask(rm.ped, aim::kModeFire, at, aim::kFireMs, aim::kSingleShot)) return false;
     rm.aimState.fired = now;
     if (often(++g_n.fired)) logf("aim: player %u (%s): its copy fires its own weapon with the weapon task (%u so far)", id, rm.name.c_str(), g_n.fired);

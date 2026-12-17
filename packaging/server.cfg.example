@@ -110,12 +110,14 @@
 set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # Metres within which players see each other. 50 to 1000. Default: 300.
 #set vimp_range 300
+# Streamed game files (a resource's stream/ folder, docs/MAPS.md): the largest file and the largest total a
+# server may publish, in MB. Defaults: 64 and 2048.
+#set vimp_stream_max_file_mb 64
+#set vimp_stream_max_total_mb 2048
 # Every player on everyone's map (not only those in range) is Config.Global in resources/playerblips/config.lua.
-# How poses and events go on: instant (as they come, the least delay) or tick (with the next snapshot, up to
-# 50 ms later at 20 Hz; as before 0.2.7). Default: instant.
-#set vimp_relay "instant"
-# With instant: poses that come within this many ms go on together, one datagram per player (with 32 players, at
-# most 100 a second per player instead of ~620). 0 to 50; 0: each pose at once. Default: 10.
+# Poses and events go on as they come (the least delay). Poses that come within this many ms go on together, one
+# datagram per player (with 32 players, at most 100 a second per player instead of ~620). 0 to 50; 0: each pose at
+# once. Default: 10.
 #set vimp_relay_batch_ms 10
 # Snapshots a second the server sends. 10 to 60 (30 before 0.2.9). Default: 20. (Clients send 30 a second, 60 with another player near.)
 #set vimp_tick_hz 20
@@ -123,10 +125,8 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # set it to 30 so they match.
 #setr vimp_pose_hz 30
 # How the players' copies follow them, for the players of this server (replicated: setr), in place of their vimp.ini
-# (walk_order, catchup_mode, ahead_cap; see client/vimp.ini.example). Default: straight, snap, 1. Unset: each
-# player's vimp.ini. Clients before this version ignore them.
-#setr vimp_walk_order "straight"
-#setr vimp_catchup_mode "snap"
+# (ahead_cap; see client/vimp.ini.example). Default: 1. Unset: each player's vimp.ini. Clients before this version
+# ignore it.
 #setr vimp_ahead_cap 1
 # VI:MP's own interface, for the players of this server (replicated: setr), whatever their vimp.ini says. For a
 # server with an interface of its own (a chat page, its own name tags, a HUD). off: that part is not drawn.

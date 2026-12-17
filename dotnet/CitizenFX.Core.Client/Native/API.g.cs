@@ -102,6 +102,7 @@ namespace CitizenFX.Core.Native
         public static bool BlipSetStyle(int p0, InputArgument p1) => Get<bool>("BlipSetStyle", p0, p1);
         public static void BlockPickupFromPlayerCollection(int p0, bool p1) => Run("BlockPickupFromPlayerCollection", p0, p1);
         public static void BlockPickupObjectLight(int p0, bool p1) => Run("BlockPickupObjectLight", p0, p1);
+        public static void BreakAllObjectFragmentBones(int p0) => Run("BreakAllObjectFragmentBones", p0);
         public static void BreakEntityGlass(int p0, Vector3 p1, float p2, Vector3 p3, float p4, int p5, bool p6) => Run("BreakEntityGlass", p0, p1, p2, p3, p4, p5, p6);
         public static void BreakEntityGlass(int p0, float p1X, float p1Y, float p1Z, float p2, float p3X, float p3Y, float p3Z, float p4, int p5, bool p6) => BreakEntityGlass(p0, new Vector3(p1X, p1Y, p1Z), p2, new Vector3(p3X, p3Y, p3Z), p4, p5, p6);
         public static void BringVehicleToHalt(int p0, float p1, int p2, bool p3, bool p4) => Run("BringVehicleToHalt", p0, p1, p2, p3, p4);
@@ -433,6 +434,7 @@ namespace CitizenFX.Core.Native
         public static float GetEntitySubmergedLevel(int p0) => Get<float>("GetEntitySubmergedLevel", p0);
         public static uint GetEntityType(int p0) => Get<uint>("GetEntityType", p0);
         public static float GetEntityUprightValue(int p0) => Get<float>("GetEntityUprightValue", p0);
+        public static Vector3 GetEntityVelocity(int p0, int p1) => Get<Vector3>("GetEntityVelocity", p0, p1);
         public static void GetEntityWorldPositionOfDimensions(Vector3 p0, InputArgument p1, InputArgument p2) => Run("GetEntityWorldPositionOfDimensions", p0, p1, p2);
         public static void GetEntityWorldPositionOfDimensions(float p0X, float p0Y, float p0Z, InputArgument p1, InputArgument p2) => GetEntityWorldPositionOfDimensions(new Vector3(p0X, p0Y, p0Z), p1, p2);
         public static Vector3 GetFinalRenderedCamCoord() => Get<Vector3>("GetFinalRenderedCamCoord");
@@ -494,6 +496,7 @@ namespace CitizenFX.Core.Native
         public static int GetJackTarget(int p0) => Get<int>("GetJackTarget", p0);
         public static uint GetKeyForEntityInRoom(int p0) => Get<uint>("GetKeyForEntityInRoom", p0);
         public static int GetLandingGearState(int p0) => Get<int>("GetLandingGearState", p0);
+        public static int GetLastDrivenVehicle() => Get<int>("GetLastDrivenVehicle");
         public static int GetLastPedInVehicleSeat(int p0, int p1) => Get<int>("GetLastPedInVehicleSeat", p0, p1);
         public static uint GetLastPlayedSpeechForPed(int p0) => Get<uint>("GetLastPlayedSpeechForPed", p0);
         public static bool GetLinePlaneIntersection(Vector3 p0, Vector3 p1, Vector3 p2, Vector3 p3, InputArgument p4) => Get<bool>("GetLinePlaneIntersection", p0, p1, p2, p3, p4);
@@ -2926,6 +2929,7 @@ namespace CitizenFX.Core.Native
         public static void N_0x59c0a44cfa888289(bool p0) => Run("N_0x59c0a44cfa888289", p0);
         public static bool N_0x59c5fd2519e6add4(int p0, int p1) => Get<bool>("N_0x59c5fd2519e6add4", p0, p1);
         public static bool N_0x59d18972bbe09530(int p0, InputArgument p1) => Get<bool>("N_0x59d18972bbe09530", p0, p1);
+        public static void N_0x59d3075d3cda5945(int p0, bool p1) => Run("N_0x59d3075d3cda5945", p0, p1);
         public static bool N_0x59e344ef18b41429(int p0) => Get<bool>("N_0x59e344ef18b41429", p0);
         public static bool N_0x59ffcc19b9968a8c(InputArgument p0, InputArgument p1) => Get<bool>("N_0x59ffcc19b9968a8c", p0, p1);
         public static uint N_0x5a1d052797b8f304(int p0, Vector3 p1, float p2) => Get<uint>("N_0x5a1d052797b8f304", p0, p1, p2);
@@ -3585,7 +3589,6 @@ namespace CitizenFX.Core.Native
         public static void N_0x7d90d2b4e5f7b682(int p0, bool p1) => Run("N_0x7d90d2b4e5f7b682", p0, p1);
         public static bool N_0x7da0b9a687078d28(int p0) => Get<bool>("N_0x7da0b9a687078d28", p0);
         public static void N_0x7da10fe89c13a666(int p0, int p1, int p2, int p3) => Run("N_0x7da10fe89c13a666", p0, p1, p2, p3);
-        public static void N_0x7dc679bc88d6d0f1(int p0, bool p1) => Run("N_0x7dc679bc88d6d0f1", p0, p1);
         public static void N_0x7dd4b79896e5e480(InputArgument p0, InputArgument p1) => Run("N_0x7dd4b79896e5e480", p0, p1);
         public static bool N_0x7de5578a4424564e(int p0, int p1, bool p2) => Get<bool>("N_0x7de5578a4424564e", p0, p1, p2);
         public static void N_0x7dfc3475d2052d4e(int p0, int p1, int p2) => Run("N_0x7dfc3475d2052d4e", p0, p1, p2);
@@ -6187,7 +6190,6 @@ namespace CitizenFX.Core.Native
         public static bool NetworkTryAccessTunableBoolHash(InputArgument p0, InputArgument p1, bool p2) => Get<bool>("NetworkTryAccessTunableBoolHash", p0, p1, p2);
         public static int NetworkTryAccessTunableIntHash(InputArgument p0, InputArgument p1, int p2) => Get<int>("NetworkTryAccessTunableIntHash", p0, p1, p2);
         public static void NetworkUnregisterNetworkedEntity(int p0) => Run("NetworkUnregisterNetworkedEntity", p0);
-        public static void NetworkUseLogarithmicBlendingThisFrame(int p0) => Run("NetworkUseLogarithmicBlendingThisFrame", p0);
         public static bool NewLoadSceneStart(Vector3 p0, Vector3 p1, float p2, int p3) => Get<bool>("NewLoadSceneStart", p0, p1, p2, p3);
         public static bool NewLoadSceneStart(float p0X, float p0Y, float p0Z, float p1X, float p1Y, float p1Z, float p2, int p3) => NewLoadSceneStart(new Vector3(p0X, p0Y, p0Z), new Vector3(p1X, p1Y, p1Z), p2, p3);
         public static bool NewLoadSceneStartSphere(Vector3 p0, float p1, int p2) => Get<bool>("NewLoadSceneStartSphere", p0, p1, p2);
@@ -6575,6 +6577,7 @@ namespace CitizenFX.Core.Native
         public static void SetObjectTargettableFocus(int p0, bool p1, bool p2) => Run("SetObjectTargettableFocus", p0, p1, p2);
         public static void SetObjectTintIndex(int p0, int p1) => Run("SetObjectTintIndex", p0, p1);
         public static void SetParkedVehicleDensityMultiplierThisFrame(float p0) => Run("SetParkedVehicleDensityMultiplierThisFrame", p0);
+        public static void SetParticleFxBulletImpactScale(float p0) => Run("SetParticleFxBulletImpactScale", p0);
         public static void SetParticleFxLoopedAlpha(int p0, float p1) => Run("SetParticleFxLoopedAlpha", p0, p1);
         public static void SetParticleFxLoopedColour(int p0, float p1, float p2, float p3, bool p4) => Run("SetParticleFxLoopedColour", p0, p1, p2, p3, p4);
         public static void SetParticleFxLoopedEvolution(int p0, int p1, float p2, bool p3) => Run("SetParticleFxLoopedEvolution", p0, p1, p2, p3);
@@ -6737,7 +6740,6 @@ namespace CitizenFX.Core.Native
         public static void SetShowInfoCard(int p0, bool p1) => Run("SetShowInfoCard", p0, p1);
         public static void SetSirenBypassMpDriverCheck(int p0, bool p1) => Run("SetSirenBypassMpDriverCheck", p0, p1);
         public static void SetSirenWithNoDriver(int p0, bool p1) => Run("SetSirenWithNoDriver", p0, p1);
-        public static void SetSkidmarkRangeScale(float p0) => Run("SetSkidmarkRangeScale", p0);
         public static void SetSpecialAbilityType(int p0, int p1, int p2) => Run("SetSpecialAbilityType", p0, p1, p2);
         public static void SetSpecialFlightModeRatio(int p0, float p1) => Run("SetSpecialFlightModeRatio", p0, p1);
         public static void SetStagedPedFlag(int p0) => Run("SetStagedPedFlag", p0);
@@ -7216,14 +7218,12 @@ namespace CitizenFX.Core.Native
         public static void ViFillPlayerSpecialAbilityPart(int p0, int p1, int p2) => Run("ViFillPlayerSpecialAbilityPart", p0, p1, p2);
         public static Vector3 ViGetAreaCoords(int p0) => Get<Vector3>("ViGetAreaCoords", p0);
         public static int ViGetClockEpochSeconds() => Get<int>("ViGetClockEpochSeconds");
-        public static Vector3 ViGetEntityBonePositionPacked(int p0, int p1) => Get<Vector3>("ViGetEntityBonePositionPacked", p0, p1);
         public static float ViGetPedVital(int p0, int p1) => Get<float>("ViGetPedVital", p0, p1);
         public static float ViGetPedVitalMax(int p0, int p1) => Get<float>("ViGetPedVitalMax", p0, p1);
         public static int ViGetPerscharCharacterHash(int p0) => Get<int>("ViGetPerscharCharacterHash", p0);
         public static int ViGetPersistentCharacter(InputArgument p0) => Get<int>("ViGetPersistentCharacter", p0);
         public static int ViGetPlayerCharacterHash(int p0) => Get<int>("ViGetPlayerCharacterHash", p0);
         public static float ViGetPlayerSpecialAbilityAmount(int p0, int p1) => Get<float>("ViGetPlayerSpecialAbilityAmount", p0, p1);
-        public static int ViGetPlayersLastVehicleB() => Get<int>("ViGetPlayersLastVehicleB");
         public static int ViGetScriptAreaByName(int p0) => Get<int>("ViGetScriptAreaByName", p0);
         public static int ViGetScriptArrayByName(InputArgument p0) => Get<int>("ViGetScriptArrayByName", p0);
         public static int ViGetScriptArrayElementByName(InputArgument p0, int p1) => Get<int>("ViGetScriptArrayElementByName", p0, p1);

@@ -7,12 +7,14 @@
 //! `--wander` makes them walk a figure eight and stop now and then, so
 //! walking, stopping and turning are all seen. `--activities` makes them do
 //! what players do, in turn: walk and jump, sprint, shoot, drive their own
-//! car (activities.rs).
+//! car (activities.rs). `--synctest` lines up one bot per thing a player does, each on its own lane in front of
+//! a player, for the `synctest` resource (synctest.rs).
 
 mod activities;
 mod jumptest;
 
 mod scenario;
+mod synctest;
 
 use vimp_proto::blob;
 use std::net::{SocketAddr, ToSocketAddrs, UdpSocket};
@@ -70,6 +72,10 @@ struct Cfg {
     /// --jumptest: one bot ("jumpbot") that jumps standing, walking and running in front of a player each time the
     /// `jumptest` resource sends it `jumptest:go` (jumptest.rs).
     jumptest: bool,
+    /// --synctest: one bot per lane (synctest.rs LANES), named sync-walk, sync-run..., that start when the `synctest`
+    /// resource sends `synctest:go` (or at once in front of --center, facing --heading degrees).
+    synctest: bool,
+    heading: f32,
 }
 
 fn usage() -> ! {
@@ -81,6 +87,9 @@ fn usage() -> ! {
          \x20        [--scripts] [--event name:hex] [--latent name:bytes[:rate]]\n\
          \x20        [--drops [--gun 0x362C337E]]   (drop a weapon every 15 s, pick up the others')\n\
          \x20        [--jumptest]   (one bot that jumps in front of you when the jumptest resource says /jumptest)\n\
+         \x20        [--synctest [--center x,y,z --heading deg]]   (a row of bots, each walking, running, jumping, aiming,\n\
+         \x20                       shooting, fighting, drawing a rifle, driving, steering or sounding a siren on its own\n\
+         \x20                       lane; the synctest resource says /synctest)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
 \n                  [--replay vimp-rec-<name>.csv [--offset 1.5,0]]   (one bot that plays a recording, in a loop)\n\
          \x20        --scenario car --for <player> [--name botcar] [--path line|circle|park] [--speed 5] [--drive 30] [--car-model 0x..] [--wait 300]"
@@ -114,6 +123,8 @@ fn cfg() -> Cfg {
         latents: Vec::new(),
         drops: false,
         jumptest: false,
+        synctest: false,
+        heading: 0.0,
     };
     let mut a = std::env::args().skip(1);
     while let Some(k) = a.next() {
@@ -141,6 +152,13 @@ fn cfg() -> Cfg {
             }
             continue;
         }
+        if k == "--synctest" {
+            c.synctest = true;
+            c.count = synctest::LANES.len();
+            c.prefix = synctest::PREFIX.into();
+            c.names = synctest::LANES.iter().map(|k| synctest::bot_name(*k)).collect();
+            continue;
+        }
         if k == "--drops" {
             c.drops = true;
             continue;
@@ -158,6 +176,7 @@ fn cfg() -> Cfg {
             "--prefix" => c.prefix = v,
             "--names" => c.names = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
             "--radius" => c.radius = v.parse().unwrap_or_else(|_| usage()),
+            "--heading" => c.heading = v.parse().unwrap_or_else(|_| usage()),
             "--speed" => c.speed = v.parse().unwrap_or_else(|_| usage()),
             "--replay" => {
                 c.replay = Some(v);
@@ -259,6 +278,8 @@ struct Bot {
     drop_turn: u64,
     /// --jumptest: its round of jumps.
     jt: jumptest::JumpTest,
+    /// --synctest: its lane.
+    lane: synctest::Lane,
 }
 
 /// The gait flags a client sends (bits 0-1: 1 walk, 2 run, 3 sprint).
@@ -358,6 +379,7 @@ fn main() {
                 asked: Default::default(),
                 drop_turn: u64::MAX,
                 jt: jumptest::JumpTest::new(),
+                lane: synctest::Lane::new(i, c.car_model),
             }
         })
         .collect();
@@ -377,6 +399,11 @@ fn main() {
         let now = ms();
         if c.seconds.is_some_and(|s| now / 1000 >= s) {
             for b in bots.iter_mut() {
+                // --synctest: its car goes with it (else the server keeps it, and the next run's bots add theirs).
+                b.lane.release_car(&mut b.cl);
+                for d in b.cl.tick(now) {
+                    let _ = b.sock.send_to(&d, c.server);
+                }
                 let _ = b.sock.send_to(&b.cl.bye(), c.server);
             }
             println!("done: bye sent");
@@ -440,6 +467,13 @@ fn main() {
                 if c.drops {
                     b.cl.send_blob(blob::KIND_HELLO_DROPS, &[]);
                 }
+                if c.synctest && !c.scripts {
+                    // `synctest:go` and `synctest:stop` come as script events.
+                    b.cl.send_blob(blob::KIND_HELLO_SCRIPTS, &[]);
+                    if bi == 0 {
+                        println!("waiting for /synctest (ensure synctest on the server)");
+                    }
+                }
                 if c.jumptest && !c.scripts {
                     // Script events both ways: `jumptest:go` comes, `jumptest:jump` goes.
                     b.cl.send_blob(blob::KIND_HELLO_SCRIPTS, &[]);
@@ -485,6 +519,17 @@ fn main() {
                             b.jt.go(now);
                         } else {
                             println!("{}: jumptest:go, but no player to jump in front of yet", b.cl.name);
+                        }
+                    }
+                    blob::KIND_EVENT if c.synctest && blob::read_event(&body).is_some_and(|(n, _)| n.starts_with("synctest:")) => {
+                        let (n, a) = blob::read_event(&body).unwrap_or_default();
+                        if n == "synctest:go" {
+                            match synctest::field_from(&jumptest::numbers(&a)) {
+                                Some(f) => b.lane.go(&mut b.cl, id, f, now),
+                                None => println!("{}: synctest:go without a place", b.cl.name),
+                            }
+                        } else if n == "synctest:stop" {
+                            b.lane.stop(&mut b.cl, id, now);
                         }
                     }
                     blob::KIND_EVENT => {
@@ -603,7 +648,20 @@ fn main() {
             let name_of = |cl: &Client, net: u16| {
                 cl.remotes.get(&net).and_then(|r| r.nodes.get(&NODE_IDENTITY)).map(|n| String::from_utf8_lossy(&n.1).into_owned())
             };
-            if c.jumptest {
+            if c.synctest {
+                if b.lane.kind == synctest::Kind::Melee && b.lane.partner == 0 {
+                    let want = synctest::bot_name(synctest::Kind::Shoot);
+                    if let Some(&n) = b.cl.remotes.keys().find(|&&n| name_of(&b.cl, n).as_deref() == Some(want.as_str())) {
+                        b.lane.partner = n;
+                        println!("{}: fights {want} (#{n})", b.cl.name);
+                    }
+                }
+                if let (Some(ctr), false) = (c.center, b.lane.placed()) {
+                    let f = synctest::Field::new(ctr, c.heading.to_radians(), synctest::LENGTH_M, synctest::GAP_M);
+                    b.lane.go(&mut b.cl, id, f, now);
+                }
+                b.lane.step(&mut b.cl, id, now);
+            } else if c.jumptest {
                 if !b.jt.placed() {
                     let human = b.cl.remotes.iter().find(|(&n, r)| {
                         !r.timeline.is_empty() && name_of(&b.cl, n).is_some_and(|s| !s.starts_with(&c.prefix) && !c.names.contains(&s))

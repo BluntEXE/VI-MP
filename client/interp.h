@@ -1,4 +1,4 @@
-// Where a remote is drawn between two of its poses (interp=hermite, the default): a cubic Hermite curve through
+// Where a remote is drawn between two of its poses (always, since the interp=linear choice went): a cubic Hermite curve through
 // both positions with the sender's own velocities as its tangents, timed by the sender's clock (the shared-clock
 // time each pose was taken at, as poseAt already uses). A walk or a drive that turns between two poses follows the
 // turn instead of cutting the corner on a straight line, and the speed changes smoothly at each pose instead of
@@ -7,10 +7,10 @@
 // A velocity that does not fit the way the poses went (a sender's spike, a pose from before a teleport) would bend
 // the curve away from both poses, so each tangent is checked against the straight way between them first and the
 // straight way is used where it is off (`tangent`); a span too long to trust (lost poses, a pause) or a jump too far
-// (a teleport) is drawn straight (`hermiteOk`). interp=linear draws every span straight, as before 0.2.7.
+// (a teleport) is drawn straight (`hermiteOk`).
 //
 // No code taken from another project: the Hermite basis is the textbook one. (elaaabozak's VI-MP, plugin/vimp_sync.cpp,
-// `Sample`, draws the same kind of buffer on a straight line, as interp=linear does.)
+// `Sample`, draws the same kind of buffer on a straight line, as VI:MP did before 0.2.7.)
 #pragma once
 #include <cmath>
 

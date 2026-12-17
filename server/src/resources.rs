@@ -54,6 +54,10 @@ impl Manifest {
     pub fn files(&self) -> Vec<String> {
         self.all(&["file", "files"])
     }
+    /// `map 'maps/plaza.rmp'`: placement files the client loads as the resource starts (client/mapper.h).
+    pub fn maps(&self) -> Vec<String> {
+        self.all(&["map", "maps"])
+    }
     pub fn dependencies(&self) -> Vec<String> {
         self.all(&["dependency", "dependencies"])
     }
@@ -318,11 +322,12 @@ impl Resource {
         expand(&self.dir, &p)
     }
 
-    /// What goes to each client: its scripts, then `files` (and the `ui_page`), each once.
+    /// What goes to each client: its scripts, then `files` (and the `ui_page` and `map` files), each once.
     pub fn client_files(&self) -> Vec<String> {
         let mut v = self.client_scripts();
         let mut extra = self.manifest.files();
         extra.extend(self.manifest.first("ui_page"));
+        extra.extend(self.manifest.maps());
         for f in expand(&self.dir, &extra) {
             if !v.contains(&f) {
                 v.push(f);
@@ -330,6 +335,11 @@ impl Resource {
         }
         v.retain(|f| !f.starts_with('@'));
         v
+    }
+
+    /// The `map` files, expanded (globs) and in order.
+    pub fn map_files(&self) -> Vec<String> {
+        expand(&self.dir, &self.manifest.maps()).into_iter().filter(|f| !f.starts_with('@')).collect()
     }
 
     /// The convars this manifest declares with defaults (`convar_category`), as (name, default).
@@ -512,11 +522,7 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     "vimp_motion_hz",
     "vimp_delay_ms",
     "vimp_delay_max_ms",
-    "vimp_catchup_rate",
     "vimp_trim_max_m",
-    "vimp_blend_as",
-    "vimp_catchup_mode",
-    "vimp_walk_order",
     "vimp_ahead_cap",
     // How a remote player's jump is played (0-25, jump_mode's ways): the jumptest resource's A/B
     "vimp_jump_style",

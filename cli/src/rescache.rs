@@ -129,7 +129,7 @@ pub fn parse_list(body: &str) -> Option<Vec<Listed>> {
 }
 
 /// An HTTP GET: the status and, for a 200, the body (at most `max` bytes).
-fn get(a: &SocketAddr, path: &str, password: Option<&str>, max: u64) -> Result<(u16, Vec<u8>), String> {
+pub(crate) fn get(a: &SocketAddr, path: &str, password: Option<&str>, max: u64) -> Result<(u16, Vec<u8>), String> {
     // A password on more than one line would end the headers: it cannot be right anyway.
     let pw = match password.filter(|p| !p.is_empty()) {
         Some(p) if p.contains(['\r', '\n']) => return Ok((401, Vec::new())),

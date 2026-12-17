@@ -1,11 +1,52 @@
 {
-  "_about": "Names VI:MP gives to GTA VI natives the NativeDB leaves unnamed (_0x...). tools/gen_fivem_natives.py uses them instead of N_0x<hash>. Only add one when the game's code shows what it does; say how in 'how'.",
+  "_about": "Names VI:MP gives to GTA VI natives. 'natives': natives the NativeDB leaves unnamed (_0x...), used instead of N_0x<hash>. 'corrections': natives the NativeDB names wrongly, with their right name, or null to leave them unnamed; 'was' is the NativeDB's name. tools/natives_vimp.py applies both for tools/gen_fivem_natives.py and tools/gen_docs_catalog.py. Only add one when the game's code, or the hash rule below, shows what it is; say how in 'how'. Hash rule: a GTA VI id is the GTA V or RDR2 id with its two 32-bit halves swapped and every bit inverted (1,802 of the NativeDB's names agree with it).",
+  "corrections": {
+    "0x59D3075D3CDA5945": {
+      "was": "SET_VEHICLE_BURNOUT",
+      "name": null,
+      "how": "Game build 1.0.2.1, read in the exe (2026-12-16, client/vehsync.h putBurnout): its handler sets a flag on the entity's own data and never makes a burnout. SET_VEHICLE_BURNOUT is 0x7DC679BC88D6D0F1 (below). The game's scripts call this one twice."
+    },
+    "0x27306B56B7FA2D4E": {
+      "was": "VI_GET_ENTITY_BONE_POSITION_PACKED",
+      "name": "GET_ENTITY_VELOCITY",
+      "how": "Hash rule: this id is the GTA V and RDR2 id 0x4805D2B1D8CF94A9 of GET_ENTITY_VELOCITY (alloc8or's gta5 and rdr3 NativeDB) with its 32-bit halves swapped and its bits inverted. gta6.gg's list (data 20261129) names it the same."
+    },
+    "0x4696A1E656B0C1F5": {
+      "was": "VI_GET_PLAYERS_LAST_VEHICLE_B",
+      "name": "GET_LAST_DRIVEN_VEHICLE",
+      "how": "Hash rule: this id is the RDR2 id 0xA94F3E0AB9695E19 of GET_LAST_DRIVEN_VEHICLE (alloc8or's rdr3 NativeDB) with its 32-bit halves swapped and its bits inverted. gta6.gg's list (data 20261129) names it the same."
+    },
+    "0xBE5AA4907B9D41DC": {
+      "was": "NETWORK_USE_LOGARITHMIC_BLENDING_THIS_FRAME",
+      "name": "BREAK_ALL_OBJECT_FRAGMENT_BONES",
+      "namespace": "OBJECT",
+      "how": "Hash rule: this id is the RDR2 id 0x8462BE2341A55B6F of BREAK_ALL_OBJECT_FRAGMENT_BONES (alloc8or's rdr3 NativeDB) with its 32-bit halves swapped and its bits inverted. gta6.gg's list (data 20261129) names it the same. client/objsync.h already calls it as that."
+    },
+    "0xF0738B2F5AC37282": {
+      "was": "SET_SKIDMARK_RANGE_SCALE",
+      "name": "SET_PARTICLE_FX_BULLET_IMPACT_SCALE",
+      "namespace": "GRAPHICS",
+      "how": "Hash rule: this id is the RDR2 id 0xA53C8D7D0F8C74D0 of SET_PARTICLE_FX_BULLET_IMPACT_SCALE (alloc8or's rdr3 NativeDB) with its 32-bit halves swapped and its bits inverted. gta6.gg's list (data 20261129) names it the same."
+    }
+  },
   "natives": {
     "0x62CFE87AB90C8339": {
       "name": "UI_PROMPT_SET_TEXT",
       "namespace": "HUD",
-      "params": ["int", "uint"],
+      "params": [
+        "int",
+        "uint"
+      ],
       "how": "Game build 1.0.2.1, disassembled 2026-12-10: its handler (0x508ec0) takes (prompt, label hash), resolves the prompt id like the other UI_PROMPT_* handlers and looks the hash up in the game's text table (0x22db6c0 -> 0x1816dd0), storing the text object at prompt+0xB50. Checked in game the same day: a prompt given a game label's hash shows that label."
+    },
+    "0x7DC679BC88D6D0F1": {
+      "name": "SET_VEHICLE_BURNOUT",
+      "namespace": "VEHICLE",
+      "params": [
+        "entity",
+        "bool"
+      ],
+      "how": "Game build 1.0.2.1, read in the exe (2026-12-16, client/vehsync.h putBurnout): its handler sets bit 1 of the vehicle's word at +0xFC, next to the bit 2 that IS_VEHICLE_IN_BURNOUT reads. VI:MP's client uses it for a copy's burnout."
     }
   }
 }

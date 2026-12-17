@@ -28,7 +28,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | F4 | Stairs, slopes, rough ground | Partial | The height is taken as it arrives | 50 |
 | F5 | Crouching, stealth | Done | Seen in the game | 100 |
 | F6 | Lying down, crawling (if the game has it) | Missing | | 0 |
-| F7 | Jumping (standing, running) | Partial | A running jump is right; a standing jump still moves forward | 80 |
+| F7 | Jumping (standing, running) | Partial | A running jump is right; a standing jump is now aimed at the spot its player took off from (it moved 1.6-3 m forward), not yet checked in the game | 80 |
 | F8 | Vaulting a fence, climbing a wall, a ladder | Done | Walls and fences seen in the game; ladders not yet checked | 80 |
 | F9 | Falling, landing, rolling | Untested | The copy falls on its own with its player's speed and lands with the game's animation | 65 |
 | F10 | Ragdoll (run over, explosion, tripping) | Partial | The copy falls and gets up with its player; only short ragdolls checked | 70 |
@@ -48,13 +48,13 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | L2 | Clothes, changing clothes | Done | | 90 |
 | L3 | Hats, glasses, masks, props in the hand, hair | Partial | Hats and glasses travel with the outfit; props in the hand do not | 40 |
 | L4 | Tattoos, hair colour, face, body shape | Missing | | 0 |
-| L5 | Weapon in the hand, switching weapons | Done | | 100 |
+| L5 | Weapon in the hand, switching weapons | Done | A new weapon is sent once it has lasted 200 ms, so a passenger's game flipping it every frame is not seen | 100 |
 | L6 | Weapons carried on the body | Untested | | 90 |
 | L7 | Flashlight on, fishing rod, binoculars | Untested | | 90 |
 | L8 | Pointing | Untested | | 90 |
 | L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | Scenarios started by a resource are seen; those the game offers are not | 60 |
 | L10 | Phone in the hand, calls, camera | Missing | | 0 |
-| L11 | Talking on voice chat | Built, untested in game | Voice works; the copy of a player who talks gets the game's talking face (`moodtalking`) | 80 |
+| L11 | Talking on voice chat | Untested | Voice works; the copy of a player who talks gets the game's talking face (`moodtalking`) | 80 |
 | L12 | Head and eyes looking at a point | Done | The copy's head follows its player's camera | 90 |
 | L13 | Carrying a body or a person | Untested | | 90 |
 | L14 | Wet, dirty or bloody clothes | Partial | Wet and bloody clothes reach the copy, not yet checked in the game; dirt does not | 50 |
@@ -64,15 +64,15 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | C1 | Aiming (weapon up, where to) | Done | Sent 5 times a second: a fast sweep lags behind | 80 |
-| C2 | Firing (every shot) | Done | | 100 |
-| C3 | Automatic fire | Partial | Capped at 20 shots a second | 60 |
+| C2 | Firing (every shot) | Done | A standing copy fires its own weapon (firing animation and muzzle flash); not yet checked in the game | 90 |
+| C3 | Automatic fire | Partial | A SHOOT goes out at most 8 times a second and now says how many shots it stands for; the copy fires the rest as bullets from its muzzle, at its player's rate. Not yet checked in the game | 60 |
 | C4 | A shot hits a player | Done | | 100 |
 | C5 | Hit reactions (flinch, stagger, fall) | Untested | The copy flinches and steps back from the hit | 75 |
 | C6 | Headshots, death | Done | | 100 |
 | C7 | Melee: punch, kick, knife, takedown | Partial | The phases travel, not yet lined up between the two | 40 |
 | C8 | Reloading | Untested | | 90 |
-| C9 | Throwing a grenade, molotov or sticky bomb | Partial | The explosion is seen; the throw is not | 30 |
-| C10 | Rockets, RPGs, missiles | Partial | As C9 | 30 |
+| C9 | Throwing a grenade, molotov or sticky bomb | Partial | The explosion is seen; the thrown object now flies on its curve and rests where it lands, not yet checked in the game; the copy does not play the throw | 30 |
+| C10 | Rockets, RPGs, missiles | Partial | As C9: the rocket flies from where it was fired, not yet checked in the game | 30 |
 | C11 | Drive-by (shooting from a car) | Done | The copy leans out armed; its shots leave its muzzle | 90 |
 | C12 | Shooting a vehicle (tyres, windows, engine, tank) | Partial | Only what the owner sees | 30 |
 | C13 | Shooting or hitting a shared NPC | Done | | 100 |

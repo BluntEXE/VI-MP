@@ -42,6 +42,8 @@ struct Watch {
 
 /// The name of the file that says a resource's `ui_page` to the client (client/nui.cpp).
 pub const UI_PAGE_FILE: &str = "__vimp_ui_page";
+/// The name of the file that lists a resource's `map` files to the client, one path a line (client/mapper.h).
+pub const MAPS_FILE: &str = "__vimp_maps";
 
 pub fn is_net_dll(path: &str) -> bool {
     path.len() > 8 && path[path.len() - 8..].eq_ignore_ascii_case(".net.dll")
@@ -62,8 +64,13 @@ pub fn client_resource(r: &Resource, log: &mut Vec<String>) -> ClientResource {
     if let Some(page) = r.manifest.first("ui_page") {
         files.push((r.name.clone(), UI_PAGE_FILE.to_string(), page.into_bytes().into()));
     }
+    // Its `map` files go as files; this one says which they are. An older client keeps it as a file nobody reads.
+    let maps = r.map_files();
+    if !maps.is_empty() {
+        files.push((r.name.clone(), MAPS_FILE.to_string(), maps.join("\n").into_bytes().into()));
+    }
     let scripts = r.client_scripts().into_iter().filter(|s| s.ends_with(".lua") || s.ends_with(".js") || is_net_dll(s)).collect();
-    ClientResource { name: r.name.clone(), files, scripts, cached: Vec::new() }
+    ClientResource { name: r.name.clone(), files, scripts, dir: r.dir.clone(), cached: Vec::new() }
 }
 
 /// Every resource folder under `root` (a folder with a manifest), by name; `[category]` folders

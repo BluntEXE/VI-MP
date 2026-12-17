@@ -20,8 +20,8 @@ constexpr size_t kSize = 11, kSizePaint = 19;
 // parts: [doors fully open, doors broken off, tyres burst, windows gone, body health x 250, engine health x 250];
 // bit = door, wheel or window index.
 enum : int { kDoorsOpen = 0, kDoorsBroken = 1, kTyres = 2, kWindows = 3, kBody = 4, kEngine = 5, kParts = 6 };
-// flags. The two lights bits mean something only with kLightsKnown (the sender could read them); the siren and the
-// indicators are reserved: neither sent nor applied yet.
+// flags. The two lights bits mean something only with kLightsKnown (the sender could read them). The indicators are
+// applied to a copy but not sent yet (the game has no known reader of them).
 constexpr uint8_t kBurnout = 1, kLights = 2, kHighBeams = 4, kSiren = 8, kIndicatorLeft = 16, kIndicatorRight = 32,
                   kLightsKnown = 64, kPaintKnown = 128;
 // flags2: one more byte after everything above (11 or 19 bytes), sent only when not 0; an older reader stops before

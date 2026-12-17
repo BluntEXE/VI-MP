@@ -150,8 +150,6 @@
   "game.trace_legacy_log.hint": "Désactivé : avec la trace active, seul le fichier de trace est écrit.",
   "game.trace_csv": "Anciens fichiers CSV",
   "game.trace_csv.hint": "Écrit aussi les CSV que lisent les anciens outils de test.",
-  "game.native_tags": "Noms natifs (test)",
-  "game.native_tags.hint": "Noms dessinés par l'interface du jeu, dans son image. Jeu 1.0.2.1 uniquement ; sinon les noms habituels.",
   "game.stand_heading_deg": "Seuil de rotation à l'arrêt",
   "game.stand_heading_deg.hint": "Une copie à l'arrêt n'est tournée que si elle s'écarte de plus de ces degrés, pas pour chaque petite différence.",
   "game.jump_turn_pause_ms": "Pause de rotation après un saut",

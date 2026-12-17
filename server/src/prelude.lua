@@ -640,8 +640,33 @@ if not IS_SERVER then
 	-- serverMuted, monitor), or nil while voice does not run (no resource uses it, or the player turned it off).
 	function GetVimpVoiceState() return host.voice_state and host.voice_state() or nil end
 
+	-- VI:MP extension: a picture of the game's frame, without the resource pages on it (a phone's camera). `options`:
+	-- `width` (most pixels wide, 1280 by default, never wider than the game) and `quality` (JPEG, 0..1, 0.92).
+	-- `cb(data, err)`: data is "data:image/jpeg;base64,...", or nil and err says why (the pages are not drawn in the
+	-- game's frame, HDR10, no frame in 5 s...). Returns the request's number.
+	local shots = {}
+	function TakeVimpScreenshot(options, cb)
+		if type(options) == 'function' then options, cb = nil, options end
+		options = type(options) == 'table' and options or {}
+		if not host.screenshot then
+			if cb then spawn(cb, nil, nil, 'this VI:MP cannot take pictures') end
+			return 0
+		end
+		local id = host.screenshot(tonumber(options.width) or 1280, tonumber(options.quality) or 0.92)
+		shots[id] = cb or false
+		return id
+	end
+	function __vimp_shot(id, data, err)
+		local cb = shots[id]
+		shots[id] = nil
+		if cb then spawn(cb, nil, data, err) end
+	end
+
 	-- GTA VI has no IS_PAUSE_MENU_ACTIVE: the client tells it from the game asking to pause (Escape's menu).
 	function IsPauseMenuActive() return host.pause_menu and host.pause_menu() or false end
+	-- VI:MP extension: the game sees its phone button (the arrow up) pressed for a moment, so the player takes out
+	-- the game's own phone as if they had pressed it. It toggles, as the button does. False when it cannot.
+	function PressVimpPhoneButton() return host.press_phone and host.press_phone() or false end
 	function MumbleSetVolumeOverrideByServerId(id, v) voice.overrides[id] = v; changed() end
 	MumbleSetVolumeOverride = function(p, v) MumbleSetVolumeOverrideByServerId(GetPlayerServerId(p), v) end
 	-- Any effect a script puts on a speaker plays as a radio (band-limited) voice.
@@ -795,6 +820,36 @@ if not IS_SERVER then
 			Wait(0)
 		end
 	end
+	-- A prop, frozen where it is asked unless `dynamic` (FiveM's 7th argument of CreateObject is doorFlag and is
+	-- ignored). The model is the game's 64-bit key, or the model's name ('prop_bench_01a'), turned into its key here.
+	-- Waits as CreateVehicle does; 0 if the game would not make it. Props are local to this game: isNetwork is ignored.
+	function GetModelKey(name) return host.model_key(tostring(name)) end
+	local function propKey(model)
+		if type(model) == 'string' and not model:match('^%-?%d+$') and not model:match('^0[xX]%x+$') then
+			return host.model_key(model)
+		end
+		if type(model) == 'string' and model:match('^%d+$') then
+			-- A key as map tools write it: unsigned decimal, past what a Lua integer literal holds. Wraps to the same 64 bits.
+			local n = 0
+			for d in model:gmatch('%d') do n = n * 10 + math.tointeger(d) end
+			return n
+		end
+		return math.tointeger(tonumber(model)) or 0
+	end
+	function CreateObjectNoOffset(model, x, y, z, isNetwork, netMissionEntity, dynamic)
+		if type(x) == 'table' or type(x) == 'vector3' then
+			x, y, z, isNetwork, netMissionEntity, dynamic = x.x, x.y, x.z, y, z, isNetwork
+		end
+		if not host.spawn_object then return 0 end
+		local ticket = host.spawn_object(propKey(model), x + 0.0, y + 0.0, z + 0.0, dynamic and true or false)
+		if not ticket then return 0 end
+		while true do
+			local r = host.object_result(ticket)
+			if r ~= nil then return r or 0 end
+			Wait(0)
+		end
+	end
+	CreateObject = CreateObjectNoOffset
 	-- GTA VI keeps weapons as inventory items: `weapon` is the item's hash (joaat of its WEAPONSPEC_* name, or
 	-- that name), not a GTA V weapon hash. Only the player's own ped can be given one; the others see it once
 	-- it is in the hand, as any weapon. Returns true, or false and why ("unknown weapon", "refused", "not allowed").

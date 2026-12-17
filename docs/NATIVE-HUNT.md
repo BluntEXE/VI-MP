@@ -57,7 +57,10 @@ Before you name a native, check it a second way:
 - **Or call it from the console** with the arguments the game used, and watch what happens.
 
 Then add the name to `tools/natives_vimp_names.json` and say in `how` how it was found. `tools/gen_docs_catalog.py`
-and `tools/gen_fivem_natives.py` use that name instead of `N_0x<hash>`. Never use a native in `client/` on a guess
+and `tools/gen_fivem_natives.py` use that name instead of `N_0x<hash>`. A native the NativeDB names wrongly goes
+under `corrections` instead, with its right name (or `null` to leave it unnamed) and the evidence in `how`. One piece
+of evidence is the hash rule: a GTA VI id is the GTA V or RDR2 id with its 32-bit halves swapped and every bit
+inverted, so a match in alloc8or's GTA V or RDR2 NativeDB names it. Never use a native in `client/` on a guess
 (AGENTS.md).
 
 ## Notes

@@ -185,8 +185,6 @@
   "game.trace_legacy_log.hint": "Off: with the trace on, only the trace file is written.",
   "game.trace_csv": "Old CSV files",
   "game.trace_csv.hint": "Also writes the CSV files the older test tools read.",
-  "game.native_tags": "Native name tags (test)",
-  "game.native_tags.hint": "Names drawn by the game's own interface, inside its picture. Game 1.0.2.1 only; otherwise the usual tags.",
   "game.car_copies_max": "Car copies at most",
   "game.car_copies_max.hint": "The most cars of other players made in your game at once; the farthest stay uncreated. The nearest are always made first.",
   "game.stand_heading_deg": "Standing copy turn threshold",

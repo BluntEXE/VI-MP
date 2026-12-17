@@ -35,6 +35,13 @@ struct Env {
     // refused. Its result: 0 still being made, 1 made (in `out`), -1 the game would not make it.
     int (*askVehicle)(uint64_t model, float x, float y, float z, float heading) = nullptr;
     int (*vehicleResult)(int ticket, Entity* out) = nullptr;
+    // CreateObject: the same for a prop (made frozen where it is asked; `dynamic` false keeps it frozen).
+    int (*askObject)(uint64_t model, float x, float y, float z, bool dynamic) = nullptr;
+    int (*objectResult)(int ticket, Entity* out) = nullptr;
+    // A resource's map file (its `map` entries in fxmanifest.lua, client/mapper.h): its props are placed by distance
+    // until the resource stops. False, with `why`, when the file holds nothing to place.
+    bool (*mapLoad)(const std::string& res, const std::string& path, const std::string& text, std::string* why) = nullptr;
+    void (*mapUnload)(const std::string& res) = nullptr;
     // GetEntityModelNameHash: the joaat of the name of an entity's model (the game keeps it beside the 64-bit key,
     // model info +0x68), e.g. joaat("dinghy"); 0 if the entity does not resolve. Read-only, every read guarded.
     uint32_t (*modelNameHash)(Entity e) = nullptr;
@@ -77,6 +84,8 @@ struct Env {
     std::string (*clientConvar)(const std::string& name) = nullptr;
     // IsPauseMenuActive: the game's pause menu is up (pausekeep.h sees the game ask to pause); null: never.
     bool (*pauseMenu)() = nullptr;
+    // PressVimpPhoneButton: the game sees its phone button pressed for a moment (phone.h); false when it cannot.
+    bool (*pressPhone)() = nullptr;
     float (*measureResourceText)(const std::string& text, float size) = nullptr;
     // scripts=0 in vimp.ini: onBlob takes nothing.
     bool enabled = true;

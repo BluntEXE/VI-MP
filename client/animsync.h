@@ -527,7 +527,7 @@ void jumpWay15(uint16_t id, Remote& rm) {
 // climb_sync; stance_sync=1 all three).
 // The state they act on is the one the copy's timeline has reached (motion_timeline, motionStep): the copy goes down,
 // ducks or climbs where its player did, not where it is drawn when the node comes.
-// duck_moving=motion: the crouched motion states (the joaat of V's names) and which pair crouches a copy in this build:
+// The crouched motion states (the joaat of V's names) and which pair crouches a copy in this build:
 // 0 MotionState_Crouch_*, 1 MotionState_Stealth_*, 2 neither (TASK_DUCK while still). Learned once a session.
 constexpr uint32_t kCrouchIdle = 0x43FB099Eu, kCrouchWalk = 0x08C31A98u, kStealthIdle = 0x422D7A25u, kStealthWalk = 0x042AB6A2u;
 int g_crouchWay = 0;
@@ -759,9 +759,9 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             bb(id, "get-up");
             vh::invoke<void>(0x1E908484004ADF5Cull, rm.ped, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
             TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
-            PED::SET_PED_CAN_RAGDOLL(rm.ped, g_cfg.ragdoll ? TRUE : FALSE);
+            PED::SET_PED_CAN_RAGDOLL(rm.ped, FALSE);
         }
-        clearTo(0, "gets up (knocked out ended, ragdoll back as ragdoll= says)");
+        clearTo(0, "gets up (knocked out ended, ragdoll off again)");
         return false;
     }
     // Falling (after 0.3.4): its player falls (off a roof, a ledge, a long drop). Until now a fall over 1 s
@@ -950,13 +950,13 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         return true;
     }
     rm.prevMotion = m;
-    // duck_moving=motion (default): a crouched player's copy is given the game's crouched motion state
+    // A crouched player's copy is given the game's crouched motion state
     // (FORCE_PED_MOTION_STATE, the hashes of V's names, as MotionState_Walk already answers for the jump): crouched idle
     // still, crouched walk moving, so it crouches standing and walking and keeps its walk orders (no TASK_DUCK, no
     // slide). Given again when it starts or stops moving and every 1.5 s; the normal idle or walk once it stands up.
     // Which states crouch a copy in this build is told by its head, 700 ms after the first: MotionState_Crouch_* first,
     // then MotionState_Stealth_*; if neither lowers it, TASK_DUCK while still, as before ("duck:" in the log).
-    if (g_cfg.duckSync && g_cfg.duckMoving == 2 && g_crouchWay < 2) {
+    if (g_cfg.duckSync && g_crouchWay < 2) {
         if (rm.stance == 2) {  // the old way had it (a stance before the check gave up on it)
             clearTo(0, "stands up (crouched motion from here)");
         }
@@ -1000,9 +1000,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         return false;
     }
     // Ducking while still: TASK_DUCK 2.6 s, renewed every 2 s; cleared when it stands up or moves.
-    // duck_moving=slide: crouched and moving too, the copy stays ducked and is slid along its pose (this build names no
-    // native for a crouched walk). Default: only while still, as before.
-    bool duckStill = ducking && m <= anim::M_WALK && (speed < 0.3f || (g_cfg.duckMoving == 1 && speed < 3.0f));
+    // Only while still (when the crouched motion states did not lower the copy).
+    bool duckStill = ducking && m <= anim::M_WALK && speed < 0.3f;
     if (rm.stance == 2) {
         if (!duckStill) {
             if (pedOrdersOk(rm.ped)) {
@@ -1026,10 +1025,6 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                     logf("duck: player %u (%s): TASK_DUCK %s its copy's head (%.2f m over it before, %.2f after)", id,
                          rm.name.c_str(), rm.duckHeadBefore - after >= 0.2f ? "lowered" : "did NOT lower", rm.duckHeadBefore, after);
             }
-        }
-        if (g_cfg.duckMoving == 1 && speed >= 0.3f) {
-            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
-            ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
         }
         return true;
     }
@@ -1190,7 +1185,8 @@ void meleeGuard(Ped me, uint64_t now) {
         g.who = me;
         if (g.lines < 20) {
             ++g.lines;
-            logf("melee: guard %s", want ? "on: a copy fights us with the game's AI; its blows cannot hurt us here" : "off: civilians can hurt us again");
+            logf("melee: guard %s", want ? "on: a copy fights us or fires its own weapon; its blows and bullets cannot hurt us here"
+                                        : "off: civilians can hurt us again");
         }
     }
     if (!g.on) return;
@@ -1274,8 +1270,10 @@ bool meleeRemote(uint16_t id, Remote& rm, uint64_t now) {
 // ---- 6. a remote car's steering and pedals ----------------------------------------------------
 // The game keeps a vehicle's controls in a store, looked up by the vehicle's id (u32 at its +0x9C). With the
 // script lock held: the vehicle object from its reference, its store, and a float per control key (a joaat << 32).
-// Ours are read and sent (car_controls_send=1). On the copies of the others': car_controls=1 writes them all,
-// car_controls=bias writes only SET_VEHICLE_STEER_BIAS, 0 nothing.
+// Ours are read and sent; the others' are written into their cars' copies, so a copy's wheels turn as its driver's
+// do and its pedals and gearbox go the way its velocity does (until 0.3.5 they were not written by default: a copy
+// kept its wheels turned wherever its physics left them and fought its velocity backing up). Always on; off for the
+// session only if a function does not match the dump or a call fails.
 const GameFn kCarFns[] = {
     {0x4B40, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x8B, 0x69, 0x1C, 0x48}, "script lock"},
     {0x4D9DAB0, {0x48, 0x8B, 0x01, 0xFF, 0x49, 0x10, 0x75, 0x2A, 0x49, 0xB8, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF}, "script unlock"},
@@ -1367,8 +1365,7 @@ void carControlsBroken(const char* what) {
 }
 
 // Ours, as the driver of a car with a network id: read 10 times a second, sent when they change and once a second
-// besides (NODE_CONTROLS; a copy takes them for 2 s). Whatever car_controls says: that is about the others' copies
-// here, and theirs may want ours.
+// besides (NODE_CONTROLS; a copy takes them for 2 s).
 void carControlsOurs(Ped me, uint64_t now) {
     static uint64_t lastSent = 0, lastLog = 0;
     static std::vector<uint8_t> sent;
@@ -1376,11 +1373,7 @@ void carControlsOurs(Ped me, uint64_t now) {
     static int said = 0, slow = 0;
     if (!said) {
         said = 1;
-        const char* copies = g_cfg.carControls == 1 ? "1" : g_cfg.carControls == 2 ? "bias" : "0";
-        if (!g_cfg.carControlsSend)
-            logf("car controls: sending off: car_controls_send=0 (copies: car_controls=%s)", copies);
-        else if (carFnsReady())
-            logf("car controls: on (sending ours; copies: car_controls=%s)", copies);
+        if (carFnsReady()) logf("car controls: on (sending ours, writing the others' into their copies)");
     }
     static double next = 0;
     // 10 a second, or the server's vimp_controls_hz.
@@ -1426,17 +1419,9 @@ void carControlsOurs(Ped me, uint64_t now) {
 
 // A remote car's copy, every frame: its driver's controls while they are fresh (2 s).
 void carControlsRemote(uint16_t id, Remote& rm, uint64_t now) {
-    if (!g_cfg.carControls || !rm.controlsAt || now - rm.controlsAt > 2000 || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
+    if (!rm.controlsAt || now - rm.controlsAt > 2000 || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
     static uint64_t lastLog = 0;
     bool log = now - lastLog >= 1000;
-    if (g_cfg.carControls == 2) {
-        vh::invoke<void>(0x1611B03C7B2551EEull, rm.ped, rm.controls.steer);  // SET_VEHICLE_STEER_BIAS
-        if (log) {
-            lastLog = now;
-            logf("car controls: vehicle %u steer bias %.2f (SET_VEHICLE_STEER_BIAS)", id, rm.controls.steer);
-        }
-        return;
-    }
     if (!carFnsReady()) return;
     if (!scriptLock()) return carControlsBroken("the script lock");
     uint64_t store = carStore(rm.ped);

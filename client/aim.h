@@ -219,4 +219,31 @@ struct OwnAim {
     void drop() { out = raw = false; }
 };
 
+// Our own weapon as it is sent. As a passenger the game's current weapon can flip between the gun and nothing every
+// frame (seen 2026-12-17 in a car flown at 90 m/s: the server logged ~20 changes a second for 2 minutes): sent as it
+// is, every flip is a reliable node, a script event and a server log line, and the copies draw and holster. A new
+// value is sent once the game has said it for kWeaponSettleMs in a row; a value that comes back before is a flip.
+constexpr uint64_t kWeaponSettleMs = 200;
+struct OwnWeapon {
+    uint64_t out = 0;       // what is sent
+    uint64_t cand = 0;      // what the game says now, waiting to settle
+    uint64_t since = 0;     // when the game first said cand
+    uint32_t flips = 0;     // values that did not last kWeaponSettleMs
+
+    uint64_t step(uint64_t raw, uint64_t now) {
+        if (raw == out) {
+            if (cand != out) ++flips;
+            cand = out;
+            return out;
+        }
+        if (raw != cand) {
+            if (cand != out) ++flips;
+            cand = raw;
+            since = now;
+        }
+        if (now - since >= kWeaponSettleMs) out = cand;
+        return out;
+    }
+};
+
 }  // namespace aim

@@ -37,6 +37,8 @@ pub struct Info {
     pub chat_commands: Vec<String>,
     /// The client files (Core::file_index), for `/vimp/files.json` and `/vimp/file/<sha256>`.
     pub files: Arc<FileIndex>,
+    /// The streamed files (Core::stream_index), for `/vimp/stream.json` and `/vimp/stream/<sha256>`.
+    pub stream: Arc<crate::stream::StreamIndex>,
     /// sv_password: the client files are given only to a request that says it (`X-VIMP-Password`).
     pub password: Option<String>,
     /// `load_server_icon`: the picture at `/icon.png`, and info.json's "iconVersion".
@@ -196,6 +198,8 @@ impl Info {
                 Some(format!("[{}]", p.join(",")))
             }
             "/vimp/files.json" => Some(self.files.list.clone()),
+            // 404 while nothing is streamed: the launcher then starts the game with no streamed files.
+            "/vimp/stream.json" if self.stream.revision.is_some() => Some(self.stream.list.clone()),
             "/dynamic.json" => Some(format!(
                 "{{\"clients\":{},\"gametype\":{},\"hostname\":{},\"iv\":\"0\",\"mapname\":{},\"sv_maxclients\":{}}}",
                 self.players.len(),
@@ -360,6 +364,10 @@ fn answer(p: Pending, info_now: &mut Option<Info>, info: &impl Fn() -> Info) {
             let file = sha256::from_hex(hex).and_then(|h| info_now.get_or_insert_with(info).files.by_hash.get(&h).cloned());
             return send_file(s, file, "application/octet-stream");
         }
+        if let Some(hex) = bare.strip_prefix("/vimp/stream/") {
+            let file = sha256::from_hex(hex).and_then(|h| info_now.get_or_insert_with(info).stream.by_hash.get(&h).cloned());
+            return send_disk_file(s, file);
+        }
         // Its pictures are as public as info.json: a list shows a locked server's too.
         if bare == "/icon.png" || bare == "/banner.png" {
             let i = info_now.get_or_insert_with(info);
@@ -415,6 +423,48 @@ fn send_file(mut s: TcpStream, file: Option<Arc<Vec<u8>>>, kind: &'static str) {
     }
 }
 
+/// Sends one streamed file, read from disk on the sending thread (they can be large), as `send_file` does; 404 if
+/// there is no such file or it changed on disk since it was listed.
+fn send_disk_file(mut s: TcpStream, file: Option<(std::path::PathBuf, u64)>) {
+    let _ = s.set_nonblocking(false);
+    let _ = s.set_write_timeout(Some(Duration::from_millis(30)));
+    let not_found = |mut s: TcpStream| {
+        let body = "{\"error\":\"not found\"}";
+        let _ = s.write_all(
+            format!(
+                "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        );
+    };
+    let Some((path, size)) = file else { return not_found(s) };
+    if SENDING.fetch_add(1, Ordering::SeqCst) >= MAX_SENDING {
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+        let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("http-stream".into()).spawn(move || {
+        match std::fs::read(&path) {
+            Ok(bytes) if bytes.len() as u64 == size => {
+                let _ = s.set_write_timeout(Some(FILE_WRITE_WAIT));
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                if s.write_all(head.as_bytes()).is_ok() {
+                    let _ = s.write_all(&bytes);
+                }
+            }
+            _ => not_found(s),
+        }
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+    });
+    if spawned.is_err() {
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -454,6 +504,7 @@ mod tests {
             files: vec![("hud".into(), "c.lua".into(), b"print(1)".to_vec().into())],
             scripts: vec!["c.lua".into()],
             cached: vec![(sha256::sha256(b"print(1)"), Arc::new(b"print(1)".to_vec()))],
+            ..Default::default()
         };
         let files = Arc::new(FileIndex::of(&[cr]));
         let hex = sha256::hex(&sha256::sha256(b"print(1)"));

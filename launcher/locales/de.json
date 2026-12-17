@@ -150,8 +150,6 @@
   "game.trace_legacy_log.hint": "Aus: Mit aktivem Trace wird nur die Trace-Datei geschrieben.",
   "game.trace_csv": "Alte CSV-Dateien",
   "game.trace_csv.hint": "Schreibt auch die CSV-Dateien, die die älteren Testwerkzeuge lesen.",
-  "game.native_tags": "Native Namensschilder (Test)",
-  "game.native_tags.hint": "Namen, die die Oberfläche des Spiels selbst im Bild zeichnet. Nur Spiel 1.0.2.1; sonst die üblichen Schilder.",
   "game.stand_heading_deg": "Drehschwelle stehender Kopien",
   "game.stand_heading_deg.hint": "Eine stehende Kopie wird erst gedreht, wenn sie um mehr als diese Grad abweicht, nicht bei jeder Kleinigkeit.",
   "game.jump_turn_pause_ms": "Drehpause nach einem Sprung",

@@ -13,7 +13,7 @@ VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scri
 |---|---:|---|
 | CFX / VI:MP scripting API | 167 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 19 | Server & client lifecycle, player, combat, entity, and NUI events |
-| Confirmed GTA VI natives | 1,502 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 1 named by VI:MP |
+| Confirmed GTA VI natives | 1,502 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 6 named by VI:MP |
 | Guide-named GTA VI natives | 552 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
 | Unnamed GTA VI natives | 4,775 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
 
@@ -76,11 +76,11 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `WEAPON` | 69 | 43 | 26 | 28 | 97 |
 | `AUDIO` | 64 | 53 | 11 | 161 | 225 |
 | `HUD` | 56 | 19 | 37 | 11 | 67 |
-| `OBJECT` | 43 | 35 | 8 | 60 | 103 |
+| `OBJECT` | 44 | 36 | 8 | 60 | 104 |
 | `PATHFIND` | 43 | 28 | 15 | 27 | 70 |
 | `STREAMING` | 43 | 40 | 3 | 33 | 76 |
 | `ITEMDATABASE` | 40 | 4 | 36 | 17 | 57 |
-| `NETWORK` | 39 | 36 | 3 | 41 | 80 |
+| `NETWORK` | 38 | 35 | 3 | 41 | 79 |
 | `SCRIPT` | 28 | 26 | 2 | 11 | 39 |
 | `INTERIOR` | 21 | 20 | 1 | 5 | 26 |
 | `INVENTORY` | 21 | 3 | 18 | 5 | 26 |

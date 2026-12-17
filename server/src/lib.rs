@@ -29,6 +29,7 @@ pub mod ratelimit;
 pub mod spatial;
 pub mod resources;
 pub mod script;
+pub mod stream;
 pub mod sync;
 pub mod traffic;
 pub mod world;
@@ -162,8 +163,9 @@ pub struct Config {
     pub server_log_dir: String,
     /// vimp_server_log_total_mb: no more is written once the folder holds this much (default 500).
     pub server_log_total_mb: u64,
-    /// vimp_relay instant (default): a pose goes on to the players who see its entity as it comes, and a reliable item
-    /// (an event, a node) as soon as it is queued, not at the next tick (up to 50 ms later at 20 Hz). tick: as before.
+    /// Always true on a real server (the vimp_relay convar is gone): a pose goes on to the players who see its entity
+    /// as it comes, and a reliable item (an event, a node) as soon as it is queued, not at the next tick (up to 50 ms
+    /// later at 20 Hz). false, the old tick relay, is kept only for the tests and netbench to compare against.
     pub relay_instant: bool,
     /// vimp_relay_batch_ms: with relay_instant, a player is sent poses at most once in this many ms: a pose goes at
     /// once if the last went that long ago, else with the others at the end of the wait, one datagram (up to
@@ -187,6 +189,8 @@ pub struct Config {
     /// vimp_world (on by default): the server's clock and weather go to every game that takes them
     /// (KIND_HELLO_WORLD), so all show the same time and sky. Off: each game keeps its own, as before.
     pub world: bool,
+    /// vimp_stream_max_file_mb / vimp_stream_max_total_mb.
+    pub stream_limits: stream::Limits,
     /// server.cfg's world convars (`world::CONVARS`: vimp_time, vimp_weather, ...), in order, applied at the start.
     pub world_settings: Vec<(String, String)>,
     /// vimp_recv_batch: datagrams read in one pass of the server's loop, those already waiting after the first
@@ -275,6 +279,7 @@ impl Default for Config {
             npc_damage: true,
             vehicle_keep_ms: DEFAULT_VEHICLE_KEEP_MS,
             world: true,
+            stream_limits: stream::Limits::default(),
             world_settings: Vec::new(),
             flood: ratelimit::FloodConfig::default(),
             bulk_kbps: 8192,
@@ -374,6 +379,10 @@ struct Player {
     roster: bool,
     /// It supports global map blips (HELLO_GLOBAL_BLIPS): it is sent periodic GLOBAL_BLIPS snapshots when enabled.
     global_blips: bool,
+    /// It takes changed streamed files while it plays (HELLO_STREAM_LIVE): it is sent STREAM_CHANGED.
+    stream_live: bool,
+    /// Its HELLO_STREAM was checked once: later ones (after a live change) are only logged, never put it out.
+    stream_checked: bool,
     /// When its last chat lines arrived (for the rate limit).
     said: VecDeque<u64>,
     /// Voice: the channel this player is in (0: none), the ones they listen to, and the rate limit
@@ -503,6 +512,8 @@ pub struct ClientResource {
     pub name: String,
     pub files: Vec<ClientFile>,
     pub scripts: Vec<String>,
+    /// The resource's folder, for its `stream/` (stream.rs). Empty: none.
+    pub dir: std::path::PathBuf,
     /// What each file is in the cache, in the order of `files`: the SHA-256 the clients get (KIND_FILE_REF) and the
     /// bytes HTTP gives for it, sealed under the server's key (`seal`) when it has one. Left empty, the Core works
     /// them out when it takes the resource (`prepare`).
@@ -713,6 +724,9 @@ pub struct Core {
     /// The client side of the started resources, in start order: their files, then they start.
     client_resources: Vec<ClientResource>,
     files: Arc<FileIndex>,
+    /// The streamed files of the started resources (stream.rs), for HTTP and HELLO_STREAM.
+    stream: Arc<stream::StreamIndex>,
+    stream_hashes: stream::HashCache,
     /// The key the client files are sealed with for the cache and HTTP (`set_file_key`); None: they go plain.
     file_key: Option<[u8; 32]>,
     script_in: Vec<ScriptIn>,
@@ -849,6 +863,8 @@ impl Core {
             log: Vec::new(),
             client_resources: Vec::new(),
             files: Arc::new(FileIndex::default()),
+            stream: Arc::new(stream::StreamIndex::default()),
+            stream_hashes: stream::HashCache::default(),
             file_key: None,
             script_in: Vec::new(),
             now: 0,
@@ -1277,6 +1293,7 @@ impl Core {
         res.iter_mut().for_each(|c| c.prepare(self.file_key.as_ref()));
         self.client_resources = res;
         self.files = Arc::new(FileIndex::of(&self.client_resources));
+        self.reindex_stream();
         let ids: Vec<u16> = self.players.iter().filter(|(_, p)| p.scripts).map(|(&id, _)| id).collect();
         for id in ids {
             self.send_resources(id);
@@ -1304,6 +1321,7 @@ impl Core {
             None => self.client_resources.push(cr),
         }
         self.files = Arc::new(FileIndex::of(&self.client_resources));
+        self.reindex_stream();
     }
 
     /// A resource stopped: players that run scripts get its STOP, and players who join later do
@@ -1312,6 +1330,7 @@ impl Core {
         let Some(i) = self.client_resources.iter().position(|c| c.name == name) else { return false };
         self.client_resources.remove(i);
         self.files = Arc::new(FileIndex::of(&self.client_resources));
+        self.reindex_stream();
         self.send_blob(-1, blob::KIND_STOP, &blob::stop(name));
         true
     }
@@ -1330,6 +1349,53 @@ impl Core {
     /// sv_password, for HTTP (`http::Info::password`): the client files need it too.
     pub fn password(&self) -> Option<String> {
         self.cfg.password.clone().filter(|p| !p.is_empty())
+    }
+
+    /// The streamed files again (the `stream/` folders of the started resources), after the started resources changed. Players already in keep what
+    /// they loaded: a changed list reaches them when they join again.
+    fn reindex_stream(&mut self) {
+        let res: Vec<(String, std::path::PathBuf)> = self
+            .client_resources
+            .iter()
+            .filter(|c| !c.dir.as_os_str().is_empty())
+            .map(|c| (c.name.clone(), c.dir.clone()))
+            .collect();
+        let mut log = Vec::new();
+        let next = stream::StreamIndex::build(&res, self.cfg.stream_limits, &mut self.stream_hashes, &mut log);
+        for l in log {
+            self.log.push(l);
+        }
+        if next.revision != self.stream.revision {
+            if next.revision.is_some() {
+                self.log.push(format!(
+                    "stream: {} files ({:.1} MB) from the started resources; players join with them from the launcher",
+                    next.files.len(),
+                    next.bytes() as f64 / 1048576.0
+                ));
+            }
+            // Players already in: those that take changes live (HELLO_STREAM_LIVE) are told the new revision and
+            // download it while they play; the others get it when they join again.
+            let live: Vec<u16> = self.players.iter().filter(|(_, p)| p.stream_live).map(|(id, _)| *id).collect();
+            let others = self.players.len() - live.len();
+            let body: Vec<u8> = next.revision.map(|r| r.to_vec()).unwrap_or_default();
+            self.stream = Arc::new(next);
+            for id in &live {
+                self.blob_to(*id, blob::KIND_STREAM_CHANGED, &body);
+            }
+            if !live.is_empty() {
+                self.log.push(format!("stream: the streamed files changed; {} player(s) take them now", live.len()));
+            }
+            if others > 0 {
+                self.log.push(format!("stream: the streamed files changed; {others} player(s) get them when they join again"));
+            }
+            return;
+        }
+        self.stream = Arc::new(next);
+    }
+
+    /// The streamed files, for HTTP (`http::Info::stream`).
+    pub fn stream_index(&self) -> Arc<stream::StreamIndex> {
+        self.stream.clone()
     }
 
     /// The client files by their hash, for HTTP (`http::Info::files`).
@@ -2174,6 +2240,8 @@ impl Core {
                 chat: false,
                 roster: false,
                 global_blips: false,
+                stream_live: false,
+                stream_checked: false,
                 said: VecDeque::new(),
                 voice_channel: 0,
                 voice_listens: HashSet::new(),
@@ -2428,6 +2496,31 @@ impl Core {
                         p.roster = true;
                         let body = self.roster();
                         self.blob_to(id, blob::KIND_PLAYERS, &body);
+                    }
+                    blob::KIND_HELLO_STREAM_LIVE => p.stream_live = true,
+                    blob::KIND_HELLO_STREAM if p.stream_checked => {
+                        // After a live change (STREAM_CHANGED): the game says what it took. It stays either way: a
+                        // file it could not take now is its own to take when it joins again.
+                        let name = p.name.clone();
+                        let ok = stream::check_hello(&self.stream, &body).is_none();
+                        self.log.push(format!(
+                            "stream: {name} (id {id}) took the changed streamed files{}",
+                            if ok { "" } else { " (not this revision: it gets the rest when it joins again)" }
+                        ));
+                    }
+                    blob::KIND_HELLO_STREAM => {
+                        p.stream_checked = true;
+                        let name = p.name.clone();
+                        match stream::check_hello(&self.stream, &body) {
+                            Some(text) => {
+                                self.log.push(format!("stream: {name} (id {id}) has other streamed files: put out"));
+                                self.put_out(id, "streamed files out of date", &text, "streamed files out of date");
+                            }
+                            None if self.stream.revision.is_some() => {
+                                self.log.push(format!("stream: {name} (id {id}) has this server's streamed files"));
+                            }
+                            None => {}
+                        }
                     }
                     blob::KIND_HELLO_GLOBAL_BLIPS if !p.global_blips => {
                         p.global_blips = true;

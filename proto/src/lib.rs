@@ -22,6 +22,7 @@ pub mod rec;
 pub mod seal;
 pub mod sha256;
 pub mod sim;
+pub mod streamfile;
 mod timeline;
 pub use timeline::Timeline;
 
@@ -1586,7 +1587,8 @@ pub fn read_wanted(d: &[u8]) -> Option<(u8, u32, [f32; 3], u8)> {
     Some((stars, score, [x, y, z], d[17]))
 }
 
-/// S30: EVENT_PROJECTILE data: `u32 weapon_hash`, `f32 x, y, z`, `f32 vx, vy, vz`.
+/// S30: EVENT_PROJECTILE data: `u32 weapon_hash`, `f32 x, y, z`, `f32 vx, vy, vz`. Newer clients add `u64 model` and
+/// `f32 fall` after them (docs/PROTOCOL.md); the server reads and checks the first 28 bytes and passes all of it on.
 pub fn projectile(weapon_hash: u32, pos: [f32; 3], vel: [f32; 3]) -> Vec<u8> {
     let mut v = Vec::with_capacity(28);
     v.extend_from_slice(&weapon_hash.to_le_bytes());
@@ -2398,6 +2400,10 @@ mod tests {
         assert_eq!(read_health(&health(-5, true)), Some((-5, true)));
         assert_eq!(read_shot(&shot([1.5, -2.0, 3.25])), Some([1.5, -2.0, 3.25]));
         assert_eq!(read_shot(&[0, 1]), None);
+        // C3: a newer client adds u8 count after the 12 bytes; the server still reads the target.
+        let mut counted = shot([1.5, -2.0, 3.25]);
+        counted.push(3);
+        assert_eq!(read_shot(&counted), Some([1.5, -2.0, 3.25]));
     }
 
     #[test]
@@ -2816,5 +2822,16 @@ mod tests {
         }
         assert!((dec[0].pose.heading - p0.heading).abs() <= 0.02);
         assert_eq!(dec[0].pose.flags, p0.flags);
+    }
+
+    #[test]
+    fn projectile_with_model_and_fall_is_read() {
+        // C9, C10: a newer client adds u64 model and f32 fall after the 28 bytes; the server still reads it.
+        let mut d = projectile(0x1234_5678, [1.0, 2.0, 3.0], [4.0, 5.0, 6.0]);
+        assert_eq!(d.len(), 28);
+        d.extend_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
+        d.extend_from_slice(&(-9.8f32).to_le_bytes());
+        assert_eq!(read_projectile(&d), Some((0x1234_5678, [1.0, 2.0, 3.0], [4.0, 5.0, 6.0])));
+        assert_eq!(read_projectile(&d[..27]), None);
     }
 }

@@ -251,14 +251,6 @@ void debugRows(std::vector<Opt>& o) {
                         [] { if (g_cfg.playersOnly) population::emptyWorld(); }));
     o.push_back(dtoggle("empty_world", P, "Empty world", "No people, traffic or parked cars over the whole map (with players_only=1).",
                         &g_cfg.emptyWorld, [] { if (g_cfg.playersOnly) population::emptyWorld(); }));
-    {
-        Opt m{"interp", P, "Interpolation", "Hermite: copies move on a curve between poses. Linear: straight lines.",
-              {{"hermite", "Hermite"}, {"linear", "Linear"}}, false, false};
-        m.get = [] { return std::string(g_cfg.interpHermite ? "hermite" : "linear"); };
-        m.set = [](const std::string& v) { g_cfg.interpHermite = v != "linear"; };
-        m.page = 1;
-        o.push_back(m);
-    }
     o.push_back(dtoggle("world_sync", P, "Server's clock and weather", "The time and weather the server says, the same for everyone.",
                         &g_cfg.worldSync, [] { if (g_cfg.worldSync) wsync::hello(); }));
     o.push_back(dtoggle("explosion_sync", P, "Explosions", "Explosions in your game are shown in the others' games, and theirs in yours.",
@@ -281,7 +273,6 @@ void debugRows(std::vector<Opt>& o) {
     o.push_back(dtoggle("shot_sync", C, "Shot sync", "Other players' shots fire a harmless bullet from their copy.", &g_cfg.shotSync));
     o.push_back(dtoggle("shot_vehicle", C, "Drive-by shots", "Shots from a car are shown too.", &g_cfg.shotVehicle));
     o.push_back(dtoggle("aim_sync", C, "Aim sync", "A copy raises its weapon while its player aims.", &g_cfg.aimSync));
-    o.push_back(dtoggle("shot_task", C, "Shot task", "An aiming copy fires with the weapon task (animation, flash).", &g_cfg.shotTask));
     o.push_back(dtoggle("death_sync", C, "Death sync", "A player's death kills their copy here.", &g_cfg.deathSync));
 
     const char* W = "Weapons";
@@ -323,7 +314,6 @@ void debugRows(std::vector<Opt>& o) {
         c.page = 1;
         o.push_back(c);
     }
-    o.push_back(dtoggle("conn_lost_quit", N, "Close the game", "When the countdown ends, the game closes.", &g_cfg.connLostQuit));
 
     const char* L = "Logs";
     o.push_back(restartRow("prompt_debug", L, "Prompt log", "In vimp.log, why each resource prompt is drawn or not.", "0",
@@ -339,9 +329,6 @@ std::vector<Opt>& opts() {
                        &g_cfg.debug, [](bool on) { if (on) g_debugShown = true; }));
     o.push_back(number("tag_range", "Interface", "Name tag distance", "Players further away get no tag.", &ui::s.tagRange,
                        numbers({50, 100, 150, 250, 500}, metresLabel)));
-    o.push_back(toggle("native_tags", "Interface", "Native name tags (test)",
-                       "Names drawn by the game's own interface, inside its picture. Game build 1.0.2.1 only; else as before.",
-                       &ui::s.nativeTags));
     o.push_back(toggle("disable_phone", "Interface", "Game phone off",
                        "On: the game's phone does not open (INPUT_PHONE disabled, and the T key kept from the game).",
                        &g_phoneOff));

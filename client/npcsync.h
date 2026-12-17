@@ -7,8 +7,8 @@
 //   pose (MOVE, npc_rate a second, or the server's vimp_npc_rate) and its death (HEALTH), and GONE when its game removes it or it is left behind.
 // - Everyone else makes a copy (a mission entity, as a player's copy) and drives it with the same follow and gait
 //   code as a player's copy. The server passes it to whoever is in range, as any entity.
-// - Only with a server that answers blob HELLO_NPCS (vimp_npc_sync on, the default in 0.2.8+): an older server, or
-//   npc_sync=0, keeps the people to each game, as before.
+// - Only with a server that answers blob HELLO_NPCS (always, since vimp_npc_sync is ignored): an older server keeps
+//   the people to each game, as before. There is no client setting.
 // What is shared: the people on foot within npc_radius (120 m) of us, the nearest npc_max (24, and no more than the
 // server allows) of them; not players, not our or anyone's copies, not people a script made (mission entities),
 // not people in a vehicle (npc_in_vehicles=1: those in a car the others see too, ours or shared traffic). With players_only=1 the game makes people again

@@ -43,6 +43,7 @@ Copy-Need "$root\target\release\vimp-server.exe" $dir
 Copy-Need "$root\packaging\server.cfg.example" $dir
 Copy-Need "$root\target\release\vimp-bot.exe" $dir
 Copy-Need "$root\build\client\Release\vimp.asi" $dir
+Copy-Need "$root\build\client\Release\vimp_stream.dll" $dir
 Copy-Need "$ViceHook\build\Release\ViceHook.dll" $dir
 # ViceHook's loader, in its own folder: an xinput1_4.dll beside vimp.exe would be loaded by anything started from
 # there. vimp.exe copies it beside the program of a layer that loads no mods by itself (docs/RUNTIMES.md).
@@ -114,7 +115,7 @@ foreach ($resource in $resources) {
 
 # Fingerprints for the client files the launcher copies into a game (cli/src/client_digest.rs).
 $digestLines = @('# VI:MP: SHA-256 of client files beside vimp.exe. Checked before Connect; do not edit.')
-foreach ($rel in @('vimp.asi', 'ViceHook.dll')) {
+foreach ($rel in @('vimp.asi', 'ViceHook.dll', 'vimp_stream.dll')) {
   $digestLines += "$((Get-FileHash (Join-Path $dir $rel) -Algorithm SHA256).Hash.ToLower())`t$rel"
 }
 $digestLines += "$((Get-FileHash (Join-Path $dir 'loader\xinput1_4.dll') -Algorithm SHA256).Hash.ToLower())`tloader/xinput1_4.dll"

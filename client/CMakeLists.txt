@@ -148,15 +148,25 @@ set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
 add_subdirectory("${OPUS_DIR}" opus EXCLUDE_FROM_ALL)
 
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp native_prompts.cpp voice.cpp ui_fonts.rc gfx_movies.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp native_prompts.cpp voice.cpp ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
-target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore)
+target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32)
 target_compile_options(vimp PRIVATE /W4 /EHsc /utf-8)
 target_compile_definitions(vimp PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
 set_target_properties(vimp PROPERTIES SUFFIX ".asi")
 vimp_use_js(vimp)
 vimp_use_cs(vimp)
+
+# vimp_stream.dll: the server's streamed files (stream/ folders of resources), for the game layer's mods folder, which
+# loads it before the game reads its first file (vimp_stream.cpp). VISE's vise-vfs Layer 2, MIT: third_party/vise_vfs.
+set(VISE_VFS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vise_vfs")
+add_library(vimp_stream SHARED vimp_stream.cpp "${VISE_VFS_DIR}/stream_hook.cpp" "${VISE_VFS_DIR}/hook_memory.cpp"
+            "${VISE_VFS_DIR}/thread_suspend.cpp")
+target_include_directories(vimp_stream PRIVATE "${VISE_VFS_DIR}" "${VISE_VFS_DIR}/include")
+target_compile_definitions(vimp_stream PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
+target_compile_features(vimp_stream PRIVATE cxx_std_20)
+target_compile_options(vimp_stream PRIVATE /W4 /permissive- /EHsc /utf-8)
 
 # wire_test: the C++ protocol (wire.h) against a real vimp-server, no game (see wire_test.cpp).
 add_executable(wire_test wire_test.cpp)
@@ -181,6 +191,10 @@ target_compile_options(netlost_test PRIVATE /W4 /EHsc /utf-8)
 # filecache_test: filecache.h (the resource cache on disk: SHA-256, the layout, only a right file read back), no game.
 add_executable(filecache_test filecache_test.cpp)
 target_compile_options(filecache_test PRIVATE /W4 /EHsc /utf-8)
+
+# mapper_test: mapper.h (map files of resources: .rmp and IMZ, props made and removed by distance), no game.
+add_executable(mapper_test mapper_test.cpp)
+target_compile_options(mapper_test PRIVATE /W4 /EHsc /utf-8)
 
 # serverkeys_test: serverkeys.h (per-server keys: HMAC-SHA256, the key for a server, what HELLO says), no game.
 add_executable(serverkeys_test serverkeys_test.cpp)
@@ -226,9 +240,17 @@ target_compile_options(taskgate_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(crouch_test crouch_test.cpp)
 target_compile_options(crouch_test PRIVATE /W4 /EHsc /utf-8)
 
+# throwsync_test: a thrown or fired projectile seen flying (throwsync.h), no game.
+add_executable(throwsync_test throwsync_test.cpp)
+target_compile_options(throwsync_test PRIVATE /W4 /EHsc /utf-8)
+
 # npcowner_test: whose game makes the people where two players meet (npcowner.h), no game.
 add_executable(npcowner_test npcowner_test.cpp)
 target_compile_options(npcowner_test PRIVATE /W4 /EHsc /utf-8)
+
+# burst_test: automatic fire at its real rate (burst.h), no game.
+add_executable(burst_test burst_test.cpp)
+target_compile_options(burst_test PRIVATE /W4 /EHsc /utf-8)
 
 # look_test: where a player looks, for its copy's head (look.h), no game.
 add_executable(look_test look_test.cpp)
@@ -237,6 +259,10 @@ target_compile_options(look_test PRIVATE /W4 /EHsc /utf-8)
 # grime_test: wet and bloody clothes (grime.h), no game.
 add_executable(grime_test grime_test.cpp)
 target_compile_options(grime_test PRIVATE /W4 /EHsc /utf-8)
+
+# shot_test: a screenshot's parts with no Direct3D (shot.h: size, pixels, shrinking, base64), no game.
+add_executable(shot_test shot_test.cpp)
+target_compile_options(shot_test PRIVATE /W4 /EHsc /utf-8)
 
 # blend_test: blend.h (the error blend of a copy's followed point, the teleport mark), no game.
 add_executable(blend_test blend_test.cpp)
@@ -274,10 +300,6 @@ target_compile_options(crashwatch_test PRIVATE /W4 /EHsc /utf-8)
 # pausecalc_test: the game's pause told from its clock (pausecalc.h), no game.
 add_executable(pausecalc_test pausecalc_test.cpp)
 target_compile_options(pausecalc_test PRIVATE /W4 /EHsc /utf-8)
-
-# gfx_test: the game addresses' checks and the layouts of gfx.h (a movie of ours in the game's interface), no game.
-add_executable(gfx_test gfx_test.cpp)
-target_compile_options(gfx_test PRIVATE /W4 /EHsc /utf-8)
 
 # nui_surface_test: in-game pages (nui_surface.h: the picture's triple buffer, the input ring, which messages a page
 # with the focus takes, its cursor; nui_frame.h: the changed rectangle's upload, premultiplied blending, the quads,
@@ -336,7 +358,7 @@ target_compile_options(ui_preview PRIVATE /W4 /EHsc /utf-8)
 add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp native_prompts.cpp voice.cpp)
 target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_VERSION_STR="${VIMP_VERSION}")
 target_include_directories(scripts_test PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
-target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm shcore)
+target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm shcore windowscodecs ole32)
 target_compile_options(scripts_test PRIVATE /W4 /EHsc /utf-8)
 vimp_use_js(scripts_test)
 vimp_use_cs(scripts_test)

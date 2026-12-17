@@ -4,7 +4,7 @@
 // Why a hook of our own: neither ViceHook nor the game has a way to draw a picture inside the game's frame. ViceHook's
 // drawRect / drawText / drawImage are its own layered Direct2D window over the game (its src/overlay.cpp says so: "GTA
 // VI's scripts have no drawing natives"), GTA VI's natives have no DRAW_SPRITE and no runtime texture dictionary
-// (client/natives_fivem.inc), and the Scaleform path of gfx.h shows a movie, not a picture that changes. So
+// (client/natives_fivem.inc), and the game's Scaleform movies (docs/ENGINE-ADDRESSES.md) show a movie, not a picture that changes. So
 // nui_frame.cpp does what FiveM's and ReShade's overlays do: it hooks IDXGISwapChain::Present (and Present1, the
 // ResizeBuffers pair, SetColorSpace1) and ID3D12CommandQueue::ExecuteCommandLists by their vtable slots, and at each
 // Present of the game's swap chain it records one small command list on the game's own Direct3D 12 queue: upload the
@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <vector>
 
 #include "nui_surface.h"
 
@@ -240,5 +241,18 @@ bool failed(std::string& why);
 void disable(uint32_t& gen, uint32_t& front);
 // vimp.asi is being unloaded (DllMain): the vtables are put back, nothing is released.
 void stop();
+
+// ---- screenshots (shot.h) ------------------------------------------------------------------------------------
+// A picture of the game's frame without the pages on it, `maxWidth` wide at most, as a JPEG data URI. Asked from any
+// thread; the copy is made at a later Present (only while the pages are drawn in the game's frame) and the JPEG on a
+// thread of its own. The number names the answer takeShots gives.
+uint32_t requestShot(uint32_t maxWidth, float quality);
+struct ShotResult {
+    uint32_t id = 0;
+    std::string data;   // "data:image/jpeg;base64,..." (empty on an error)
+    std::string error;  // why there is no picture
+};
+// The answers since the last call (requests that waited too long are answered here with an error).
+std::vector<ShotResult> takeShots();
 
 }  // namespace nuiframe

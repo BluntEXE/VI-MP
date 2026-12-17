@@ -204,6 +204,18 @@ pub const KIND_HELLO_CS: u8 = 51;
 /// Client to server, after WELCOME (empty): I can show server-wide player map blips. The server answers only when
 /// `vimp_global_blips` is on; only then does it send `GLOBAL_BLIPS` datagrams.
 pub const KIND_HELLO_GLOBAL_BLIPS: u8 = 52;
+/// Client to server, after WELCOME: the revision of the streamed files the game started with (32 bytes, the
+/// `revision` of the server's `/vimp/stream.json`), or empty when it started with none. A server streaming files
+/// puts out a game with another revision; an older server ignores it.
+pub const KIND_HELLO_STREAM: u8 = 55;
+/// Client to server, after WELCOME: "I take changed streamed files while I play" (empty). Only then does the server
+/// send it KIND_STREAM_CHANGED; a client that never says it gets the new files when it joins again, as before.
+pub const KIND_HELLO_STREAM_LIVE: u8 = 56;
+/// Server to client (one that said KIND_HELLO_STREAM_LIVE): the streamed files changed while it plays (a resource
+/// with a stream/ folder started or stopped). The new revision (32 bytes), or empty when nothing is streamed now.
+/// The client downloads the list and the new files, gives the game what it can take now, and says KIND_HELLO_STREAM
+/// again with the revision it took; the server logs it and never puts it out for it.
+pub const KIND_STREAM_CHANGED: u8 = 57;
 
 /// Client to server, after WELCOME: "I can say which program files my game has loaded". The server answers the same
 /// (empty); only then does the client send KIND_INTEGRITY, at once and again whenever the list changes. A server

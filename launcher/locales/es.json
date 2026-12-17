@@ -150,8 +150,6 @@
   "game.trace_legacy_log.hint": "Desactivado: con el trace activo, solo se escribe el archivo de trace.",
   "game.trace_csv": "Archivos CSV antiguos",
   "game.trace_csv.hint": "También escribe los CSV que leen las herramientas de prueba antiguas.",
-  "game.native_tags": "Nombres nativos (prueba)",
-  "game.native_tags.hint": "Nombres dibujados por la propia interfaz del juego, dentro de su imagen. Solo juego 1.0.2.1; si no, los nombres de siempre.",
   "game.car_copies_max": "Máximo de copias de coches",
   "game.car_copies_max.hint": "Lo más que se crean a la vez de coches de otros jugadores en tu juego; los más lejanos se quedan sin crear. Los más cercanos se crean siempre primero.",
   "game.stand_heading_deg": "Giro de la copia parada",

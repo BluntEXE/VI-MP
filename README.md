@@ -193,5 +193,10 @@ VI:MP is made by its community. Thanks to everyone who has sent code, tests and 
 - [@SirKingg](https://github.com/SirKingg): chat moderation, ACE permission fixes, safe UTF-8 in the SQL layer.
 - [@BIGxMIGS](https://github.com/BIGxMIGS): `SetPlayerOutfitItem`, changing one piece of the player's clothes.
 - [@T0YY](https://github.com/T0YY): a fix to how the game's outfit functions are called.
+- [@Konosaiko](https://github.com/Konosaiko): `GetEntityModelNameHash` and `GetLoadedVehicleModels` for scripts.
+- [@kanalia7355](https://github.com/kanalia7355): the measured ping in `GetPlayerPing` and `players.json`.
+- [@wesjj](https://github.com/wesjj): triggers in `VimpDbQuery` (a `;` inside `BEGIN ... END`).
+- [@OussyAb](https://github.com/OussyAb): the launcher reading AmericasLauncher and `options.ini` settings for
+  LarpCity.
 
 Want to be on this list? See [CONTRIBUTING.md](CONTRIBUTING.md).

@@ -783,14 +783,13 @@ struct LostView {
     int left = 0;            // whole seconds to go
     float frac = 1.0f;       // the time left, 1 to 0 (the bar)
     bool dropped = false;    // the countdown ran out: disconnected
-    bool quitting = false;   // conn_lost_quit=1: the game closes at 0
 };
 
 inline void lostBox(const LostView& v) {
     const std::string title = v.dropped ? "DISCONNECTED" : "CONNECTION LOST";
     const std::string line = v.dropped
         ? v.server + " stopped answering. Join again from the launcher."
-        : "No answer from " + v.server + ". " + (v.quitting ? "The game closes" : "Disconnecting") + " in " +
+        : "No answer from " + v.server + ". " + std::string("Disconnecting") + " in " +
               std::to_string(v.left) + " s unless it comes back.";
     const float tSize = u(30), lSize = u(21), pad = u(26), edge = u(8);
     const float wide = std::max(measure(title, tSize, XBOLD, 40), measure(line, lSize, SEMI, 15)) + 2 * pad + edge;

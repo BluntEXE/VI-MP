@@ -1,8 +1,8 @@
 // Phase 5 (S22-S31): Player & vehicle polish — reload, drive-by, bikes/boats/aircraft, vehicle deformation,
 // held props/hair/tattoos, injured walk, thrown projectiles, and parachutes.
 // Every feature is behind its own vimp.ini flag and guarded with SEH. On by default (a server turns each off with its
-// vimp_* convar): reload_sync, driveby_sync, injured_walk_sync, parachute_sync. Off: projectile_sync (only counted: a
-// thrown grenade's blast is already seen through EXPLOSION) and the vehicle ones, which are someone else's.
+// vimp_* convar): reload_sync, driveby_sync, injured_walk_sync, parachute_sync. Off: the vehicle ones, which are
+// someone else's. Thrown and fired projectiles (C9, C10) are always on: throwsync.h says how.
 // The copy's side of a parachute is a stance (animsync.h stanceRemote); drive-by is played from seatPed (vimp.cpp).
 // Included by vimp.cpp inside its anonymous namespace.
 // Log: "polish:" every 60 s with per-feature counters.
@@ -24,7 +24,10 @@ constexpr uint64_t kGetParachuteState = 0x833686498630267Dull;      // GET_PED_P
 constexpr uint64_t kIsParachuteFreeFall = 0xF0E3EDFF82317425ull;    // IS_PED_IN_PARACHUTE_FREE_FALL
 constexpr uint64_t kTaskParachute = 0x68117E542D0E3AC3ull;          // TASK_PARACHUTE
 constexpr uint64_t kForceOpenParachute = 0xF4B8DDDEE91BD17Full;     // FORCE_PED_TO_OPEN_PARACHUTE
-constexpr uint64_t kIsProjectileInArea = 0x020376BEFA4FF9E1ull;     // IS_PROJECTILE_IN_AREA
+constexpr uint64_t kProjectileLaunchedBy = 0x45C31B9F8782A497ull;   // _GET_PROJECTILE_LAUNCHED_BY_PED (rage.tools; game+0x4A857D0)
+// _REMOVE_ALL_PROJECTILES_OWNED_BY_PED (rage.tools): its handler (game+0x3E8EF00) goes through the projectiles and
+// removes those whose owner is the ped (game+0x2568410, owner test game+0x7B28D0).
+constexpr uint64_t kRemoveProjectilesOwnedBy = 0x3D5E3D9C92683648ull;
 constexpr uint64_t kSkyDive = 0x1AC94F5F9FE8C930ull;                // TASK_SKY_DIVE (corroborated)
 constexpr uint64_t kTaskDriveBy = 0xD88C5E8ED0750F17ull;            // TASK_DRIVE_BY (corroborated)
 // The one native this build's table names for an injured walk: a third party's name, not checked in game ("guide").
@@ -36,7 +39,6 @@ struct State {
     bool wasDriveby = false;
     int lastChuteState = -1;
     bool wasInjured = false;
-    uint64_t lastProjAt = 0;
     uint64_t stepAt = 0, sumAt = 0;
     std::map<uint16_t, bool> remoteInjured;
     struct Driveby {
@@ -56,11 +58,32 @@ struct State {
     uint32_t injuredRx = 0, drivebyRx = 0;
 } g;
 
+// ---- C9, C10: thrown and fired projectiles (throwsync.h) ------------------------------------------------------------
+struct Thrown {
+    uint16_t net = 0;
+    throwsync::Flight f;
+    int ticket = 0;     // its stand-in asked for (askStandIn); 0 once it came
+    Object obj{};
+    bool done = false;  // ended: removed as soon as its stand-in is there
+};
+std::vector<Thrown> g_thrown;
+throwsync::Measure g_measure;
+Entity g_measured{}, g_lastLaunched{};
+bool g_launchBroken = false, g_noModelSaid = false;
+uint32_t g_thrownShown = 0, g_thrownOld = 0, g_thrownBusy = 0, g_thrownRefused = 0, g_copyLaunches = 0;
+bool g_copyGuardBroken = false;
+
+inline bool sameEntity(const Entity& a, const Entity& b) { return a.a == b.a && a.b == b.b; }
+
 inline bool isChuting() { return g.lastChuteState > 0; }
 inline bool chuteOpen() { return g.lastChuteState == 2; }
 inline bool isInjured() { return g.wasInjured; }
 
+void endThrown(bool all, uint16_t net = 0);
+
 inline void reset() {
+    endThrown(true);
+    g_measure.on = false;
     g.wasReloading = g.wasDriveby = g.wasInjured = false;
     g.lastChuteState = -1;
     g.remoteInjured.clear();
@@ -71,6 +94,7 @@ inline void reset() {
 }
 
 inline void forget(uint16_t net) {
+    endThrown(false, net);
     g.remoteInjured.erase(net);
     g.remoteDriveby.erase(net);
     g.remoteAircraft.erase(net);
@@ -87,8 +111,25 @@ inline void onEvent(uint16_t net, uint8_t ev, const std::vector<uint8_t>& d) {
                 vh::invoke<void>(kTaskReloadWeapon, it->second.ped, TRUE);
             } __except (EXCEPTION_EXECUTE_HANDLER) { ++g.errors; }
         }
-    } else if (ev == EVENT_PROJECTILE && d.size() >= 28) {
+    } else if (ev == EVENT_PROJECTILE && d.size() >= throwsync::kOldSize) {
         ++g.projRx;
+        throwsync::Launch l;
+        if (!throwsync::decode(d, l)) {
+            ++g_thrownOld;  // an older game's message: any projectile near it, its own position, no speed
+            return;
+        }
+        int live = 0;
+        for (auto& t : g_thrown) live += t.done ? 0 : 1;
+        Thrown t;
+        t.net = net;
+        t.f.l = l;
+        t.f.start = nowMs();
+        if (live < throwsync::kMaxFlights) t.ticket = askStandIn(l.model, l.pos);
+        if (!t.ticket) {
+            ++g_thrownBusy;
+            return;
+        }
+        g_thrown.push_back(t);
     }
 }
 
@@ -214,8 +255,167 @@ inline bool guardedReloading(Ped me, bool& out) {
 inline bool guardedDriveby(Ped me, bool& out) {
     __try { out = vh::invoke<BOOL>(kIsPedDoingDriveby, me) != 0; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-inline bool guardedProjArea(Vector3 lo, Vector3 hi, bool& out) {
-    __try { out = vh::invoke<BOOL>(kIsProjectileInArea, lo, hi, TRUE) != 0; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+inline bool guardedLaunched(Ped me, Entity& out) {
+    __try { out = vh::invoke<Entity>(kProjectileLaunchedBy, me); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+inline bool guardedRemoveOwned(Ped p) {
+    __try { vh::invoke<void>(kRemoveProjectilesOwnedBy, p); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// A copy (of a player or of a shared person) never keeps a projectile of its own: a copy firing its weapon for its
+// player's shot (aimsync.h) with a grenade or a launcher in hand would throw a real one here, which would go off
+// besides the blast its player's game tells. Removed in the frame after it leaves; the stand-in shows it instead.
+inline void copiesKeepNoProjectiles() {
+    if (g_copyGuardBroken) return;
+    for (auto& [net, rm] : g_remotes) {
+        if (!rm.spawned || (rm.kind != ENTITY_PLAYER && rm.kind != ENTITY_PED) || !rm.ped.valid()) continue;
+        Entity e{};
+        if (!guardedLaunched(rm.ped, e)) {
+            g_copyGuardBroken = true;
+            logf("throw: _GET_PROJECTILE_LAUNCHED_BY_PED faulted on a copy: copies' projectiles are not looked for this session");
+            return;
+        }
+        if (!e.valid()) continue;
+        uint64_t model = modelKeyOf(e);
+        if (!guardedRemoveOwned(rm.ped)) {
+            g_copyGuardBroken = true;
+            logf("throw: _REMOVE_ALL_PROJECTILES_OWNED_BY_PED faulted: copies' projectiles are left this session");
+            return;
+        }
+        ++g_copyLaunches;
+        if (g_copyLaunches <= 8 || (g_copyLaunches & (g_copyLaunches - 1)) == 0)
+            logf("throw: %s %u's copy launched a projectile of its own (model 0x%016llX): removed, it would go off here (%u so far)",
+                 rm.kind == ENTITY_PLAYER ? "player" : "person", net, (unsigned long long)model, g_copyLaunches);
+    }
+}
+
+// Ends the stand-ins (all, or one player's): removed now, or as soon as one still being made comes.
+void endThrown(bool all, uint16_t net) {
+    for (auto it = g_thrown.begin(); it != g_thrown.end();) {
+        if (!all && it->net != net) {
+            ++it;
+            continue;
+        }
+        it->done = true;
+        if (it->ticket) {
+            ++it;
+            continue;
+        }
+        deleteProp(it->obj);
+        it = g_thrown.erase(it);
+    }
+}
+
+// An explosion shown here (EVENT_EXPLOSION, boom.h): the stand-ins near it are ended (the blast is the real one).
+inline void onBoom(const std::vector<uint8_t>& d) {
+    if (d.size() < 12) return;
+    float p[3];
+    std::memcpy(p, d.data(), 12);
+    if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return;
+    uint64_t now = nowMs();
+    for (auto& t : g_thrown)
+        if (!t.done && t.f.nearBoom(p, now)) t.done = true;
+}
+
+// Ours: a projectile we launched is read now and kMeasureMs later, then sent (throwsync.h). Every frame: the game
+// finds it only in the frame after its launch.
+inline void throwSend(Ped me, uint64_t now) {
+    if (g_launchBroken) return;
+    if (g_measure.due(now)) {
+        Vector3 v{};
+        bool alive = ENTITY::DOES_ENTITY_EXIST(g_measured) && guardedSpeedVec(g_measured, v);
+        throwsync::Launch l = g_measure.finish(alive, v.z, now);
+        pushEvent(EVENT_PROJECTILE, throwsync::encode(l), g_measure.at);
+        ++g.projTx;
+        if (g.projTx <= 8 || (g.projTx & (g.projTx - 1)) == 0)
+            logf("throw: ours sent: weapon 0x%08X, model 0x%016llX, from %.1f %.1f %.1f at %.1f %.1f %.1f m/s, fall %.1f m/s2%s (%u so far)",
+                 l.weapon, (unsigned long long)l.model, l.pos[0], l.pos[1], l.pos[2], l.vel[0], l.vel[1], l.vel[2], l.az,
+                 alive ? "" : " (gone in 150 ms)", g.projTx);
+        g_measured = Entity{};
+    }
+    if (g_measure.on) return;
+    Entity e{};
+    if (!guardedLaunched(me, e)) {
+        g_launchBroken = true;
+        logf("throw: _GET_PROJECTILE_LAUNCHED_BY_PED faulted: our throws are not sent this session");
+        return;
+    }
+    if (!e.valid() || sameEntity(e, g_lastLaunched) || !ENTITY::DOES_ENTITY_EXIST(e)) return;
+    g_lastLaunched = e;
+    throwsync::Launch l;
+    l.weapon = static_cast<uint32_t>(currentWeapon(me));
+    Vector3 p = ENTITY::GET_ENTITY_COORDS(e, FALSE);
+    Vector3 v{};
+    if (!guardedSpeedVec(e, v)) return;
+    l.pos[0] = p.x;
+    l.pos[1] = p.y;
+    l.pos[2] = p.z;
+    l.vel[0] = v.x;
+    l.vel[1] = v.y;
+    l.vel[2] = v.z;
+    l.model = modelKeyOf(e);
+    if (!l.model) {
+        if (!g_noModelSaid) logf("throw: a projectile of ours with no model read: not sent");
+        g_noModelSaid = true;
+        return;
+    }
+    g_measure.start(l, now);
+    g_measured = e;
+}
+
+// Theirs: each stand-in, once made, put on its curve every frame, rested on the ground, and removed when it ends.
+inline void throwStep(uint64_t now) {
+    for (auto it = g_thrown.begin(); it != g_thrown.end();) {
+        Thrown& t = *it;
+        if (t.ticket) {
+            Entity o{};
+            int st = scriptPropResult(t.ticket, &o);
+            if (st == 0) {
+                if (t.f.expired(now)) t.done = true;
+                ++it;
+                continue;
+            }
+            t.ticket = 0;
+            if (st < 0) {
+                if (++g_thrownRefused <= 4)
+                    logf("throw: player %u's projectile model 0x%016llX could not be made here: not shown", t.net,
+                         (unsigned long long)t.f.l.model);
+                it = g_thrown.erase(it);
+                continue;
+            }
+            t.obj = o;
+            if (!t.done) {
+                ++g_thrownShown;
+                if (g_thrownShown <= 8 || (g_thrownShown & (g_thrownShown - 1)) == 0)
+                    logf("throw: player %u's projectile shown: weapon 0x%08X, model 0x%016llX, %.1f m/s, fall %.1f m/s2 (%u so far)", t.net,
+                         t.f.l.weapon, (unsigned long long)t.f.l.model,
+                         std::sqrt(t.f.l.vel[0] * t.f.l.vel[0] + t.f.l.vel[1] * t.f.l.vel[1] + t.f.l.vel[2] * t.f.l.vel[2]), t.f.l.az,
+                         g_thrownShown);
+            }
+        }
+        if (t.done || t.f.expired(now) || !t.obj.valid() || !ENTITY::DOES_ENTITY_EXIST(t.obj)) {
+            deleteProp(t.obj);
+            it = g_thrown.erase(it);
+            continue;
+        }
+        float p[3], v[3];
+        t.f.where(now, p);
+        if (!t.f.resting) {
+            float gz = 0;
+            bool known = guardedGroundZ(p[0], p[1], p[2] + 1.0f, gz);
+            t.f.land(now, known, gz);
+            t.f.where(now, p);
+        }
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(t.obj, vec(p[0], p[1], p[2]), FALSE, FALSE, FALSE, -1.0f);
+        if (!t.f.resting) {
+            t.f.velocity(now, v);
+            float pitch = 0, heading = 0;
+            throwsync::facing(v, pitch, heading);
+            ENTITY::SET_ENTITY_ROTATION(t.obj, vec(pitch, 0.0f, heading), 2, TRUE);
+        }
+        ++it;
+    }
 }
 inline bool guardedChute(Ped me, int& st, bool& ff) {
     __try {
@@ -230,11 +430,14 @@ inline void step(Ped me, uint64_t now) {
     if (now - g.sumAt >= 60000) {
         if (g.sumAt && (g.reloadsTx || g.reloadsRx || g.drivebyCount || g.drivebyRx || g.chuteTx || g.chuteRx || g.projTx || g.projRx ||
                         g.injuredRx || g.errors))
-            logf("polish: reload %u/%u, driveby %u/%u, chute %u/%u, proj %u/%u, injured %u/%u, air %u, dmg %u, props %u, err %u",
-                 g.reloadsTx, g.reloadsRx, g.drivebyCount, g.drivebyRx, g.chuteTx, g.chuteRx, g.projTx, g.projRx,
+            logf("polish: reload %u/%u, driveby %u/%u, chute %u/%u, proj %u/%u (shown %u, older %u, not shown %u, copies' own removed %u), injured %u/%u, air %u, dmg %u, props %u, err %u",
+                 g.reloadsTx, g.reloadsRx, g.drivebyCount, g.drivebyRx, g.chuteTx, g.chuteRx, g.projTx, g.projRx, g_thrownShown, g_thrownOld, g_thrownBusy + g_thrownRefused, g_copyLaunches,
                  g.injuredCount, g.injuredRx, g.aircraftRx, g.damageRx, g.propsRx, g.errors);
         g.sumAt = now;
     }
+    throwSend(me, now);
+    throwStep(now);
+    copiesKeepNoProjectiles();
     if (now - g.stepAt < 100) return;
     g.stepAt = now;
     uint16_t myNet = static_cast<uint16_t>(g_myId);
@@ -271,29 +474,7 @@ inline void step(Ped me, uint64_t now) {
     if (inj && !g.wasInjured) ++g.injuredCount;
     g.wasInjured = inj;
 
-    // S30: Nearby thrown projectile detection (rate-limited to 1/s).
-    if (now - g.lastProjAt >= 1000) {
-        Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
-        Vector3 lo{at.x - 4.0f, at.y - 4.0f, at.z - 2.0f};
-        Vector3 hi{at.x + 4.0f, at.y + 4.0f, at.z + 4.0f};
-        bool found = false;
-        if (!guardedProjArea(lo, hi, found)) ++g.errors;
-        if (found) {
-            g.lastProjAt = now;
-            Item it;
-            it.kind = ITEM_EVENT;
-            it.net = myNet;
-            it.t = sharedNow(now);
-            it.event = EVENT_PROJECTILE;
-            it.data.assign(28, 0);
-            uint32_t wh = static_cast<uint32_t>(currentWeapon(me));
-            float pos[3] = {at.x, at.y, at.z};
-            std::memcpy(it.data.data(), &wh, 4);
-            std::memcpy(it.data.data() + 4, pos, 12);
-            g_relSend.push(it);
-            ++g.projTx;
-        }
-    }
+    // S30's old projectile message (any projectile near us, our own position, no speed) is gone: throwSend sends ours.
 
     // S31: Parachute state detection.
     int st = -1;

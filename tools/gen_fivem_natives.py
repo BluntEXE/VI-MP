@@ -3,14 +3,16 @@
 
 The data is ViceHook's data/natives-<build>.json: the GTA VI NativeDB from ScriptHook VI
 (github.com/modpapi/scripthook-vi), CC BY 4.0. Natives it leaves unnamed (_0x...) that we worked out
-ourselves get their name from tools/natives_vimp_names.json (each with how it was found); the rest stay
-N_0x<hash>, as FiveM calls them.
+ourselves get their name from tools/natives_vimp_names.json (each with how it was found), which also
+corrects the names the NativeDB has wrong; the rest stay N_0x<hash>, as FiveM calls them.
 
     python tools/gen_fivem_natives.py C:/vicehook
 """
 import json
 import pathlib
 import sys
+
+import natives_vimp
 
 CODES = {"int": "i", "uint": "h", "float": "f", "bool": "b", "any": "a", "entity": "e", "vector3": "v"}
 
@@ -23,15 +25,7 @@ def main():
     vh = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "C:/vicehook")
     src = sorted((vh / "data").glob("natives-*.json"))[-1]
     db = json.loads(src.read_text(encoding="utf-8"))
-    ours = json.loads(pathlib.Path(__file__).with_name("natives_vimp_names.json").read_text(encoding="utf-8"))
-    for nid, v in ours["natives"].items():
-        unnamed = f"_0x{int(nid, 16):016X}"
-        old = next((k for k in db["natives"] if k.upper() == unnamed.upper()), None)
-        if old is None:
-            sys.exit(f"natives_vimp_names.json: {nid} is not an unnamed native in {src.name}")
-        entry = db["natives"].pop(old)
-        entry["params"] = v.get("params", entry["params"])
-        db["natives"][v["name"]] = entry
+    natives_vimp.apply(db["natives"], src.name)
     rows = []
     # Names with a leading _ are guesses (as in FiveM's NativeDB); FiveM still exposes them without
     # the _, so they are too, unless a confirmed name says the same.

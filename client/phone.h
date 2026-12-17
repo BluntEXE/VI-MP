@@ -16,6 +16,9 @@
 //   IS_CONTROL_PRESSED, groups 0-2, actions 0-511, and the joaat of some of V's control names) goes to the log and the
 //   chat. VI's table has no IS_DISABLED_CONTROL_* natives. If none shows while our ped moved, the log says so.
 // - The log says when our ped starts and stops the phone task, with the game's scripts at that moment.
+// - PressVimpPhoneButton (a script): the same hook answers "down" for UP for kPressMs, so the layer gives the game its
+//   phone button (dpad_up) as if the player pressed the arrow. Scripts cannot do it with SET_CONTROL_VALUE_NEXT_FRAME
+//   and INPUT_PHONE: the game ignored that in the staging test (2026-12-17), while the arrow took the phone out.
 // Every native here is guarded: their arguments come from GTAVI-Native-Database, not from a test.
 #include <psapi.h>
 
@@ -32,7 +35,13 @@ int g_entries = 0;
 uint64_t g_nextLook = 0;
 int g_looks = 0;
 
+std::atomic<int> g_pressVk{0};          // a key the game sees held until g_pressUntil (PressVimpPhoneButton)
+std::atomic<uint64_t> g_pressUntil{0};
+constexpr uint64_t kPressMs = 150;      // several frames, so a layer that reads the key once a frame sees it
+
 SHORT WINAPI hook(int vk) {
+    if (vk > 0 && vk == g_pressVk.load(std::memory_order_relaxed) && GetTickCount64() < g_pressUntil.load(std::memory_order_relaxed))
+        return static_cast<SHORT>(0x8000);
     SHORT r = g_real(vk);
     if (r && vk > 0 && vk < 256 && g_any.load(std::memory_order_relaxed) && g_hide[vk].load(std::memory_order_relaxed)) {
         g_kept.fetch_add(1, std::memory_order_relaxed);
@@ -118,6 +127,16 @@ void look() {
         logf("phone: the game no longer sees phone_key (nor console_key): %d import(s) of GetAsyncKeyState in %s", n,
              kit::narrow(name ? name + 1 : path).c_str());
     }
+}
+
+// The game sees `vk` held for `ms` (through the modules pointed at hook). False when no module of the game reads
+// the keyboard through it.
+bool press(int vk, uint64_t ms) {
+    if (!g_entries) look();
+    if (!g_entries) return false;
+    g_pressVk.store(vk, std::memory_order_relaxed);
+    g_pressUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
+    return true;
 }
 
 // Every 2 s for the first minute (a layer may load more modules), then every 30 s.

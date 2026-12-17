@@ -29,6 +29,7 @@ mod masterlist;
 mod modguard;
 mod news;
 mod rescache;
+mod streamcache;
 mod runtime;
 mod update;
 #[cfg(windows)]
@@ -190,6 +191,12 @@ impl Ctx {
         self.find("asi", &[d.join("vimp.asi"), d.join("mods").join("vimp.asi"), d.join(r"..\..\build\client\Release\vimp.asi")])
     }
 
+    /// vimp_stream.dll (a server's streamed files, client/vimp_stream.cpp): beside vimp.exe, or the repo's build.
+    fn stream_dll(&self) -> Option<PathBuf> {
+        let d = exe_dir();
+        self.find("stream_dll", &[d.join("vimp_stream.dll"), d.join(r"..\..\build\client\Release\vimp_stream.dll")])
+    }
+
     fn vicehook(&self) -> Option<PathBuf> {
         let d = exe_dir();
         self.find(
@@ -308,9 +315,16 @@ fn client_targets(ctx: &Ctx, rt: &Runtime) -> Vec<(&'static str, Option<PathBuf>
         client_files(ctx).into_iter().map(|(name, src)| (name, src, rt.mods.join(name))).collect();
     if rt.loader {
         v.push((LOADER, ctx.loader(), loader_path(rt)));
+    } else if let Some(src) = ctx.stream_dll() {
+        // A layer whose mods folder loads DLLs as the game starts (larp and its forks): servers' streamed files.
+        // Only when there is one to copy: a build without it plays as before, without streamed files.
+        v.push((STREAM_DLL, Some(src), rt.mods.join(STREAM_DLL)));
     }
     v
 }
+
+/// The DLL that gives the game a server's streamed files (client/vimp_stream.cpp), in the layer's mods.
+const STREAM_DLL: &str = "vimp_stream.dll";
 
 /// What the client in the layer's mods looks like, without changing anything: one word per file for people
 /// (`ready`, `missing`, `other version`, `not from this release`, `installed`), and whether Connect can fix.
@@ -440,7 +454,7 @@ fn client_wants(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec<modguar
         .into_iter()
         .map(|(name, _, dst)| {
             let existing_is_ours = match name {
-                "vimp.asi" => true,
+                "vimp.asi" | STREAM_DLL => true,
                 LOADER => is_our_loader(&dst),
                 _ => old_install,
             };
@@ -603,7 +617,7 @@ fn cmd_remove(ctx: &Ctx, a: &mut Args) -> ExitCode {
         }
         Err(e) => return fail(e),
     };
-    let mut files: Vec<PathBuf> = ["ViceHook.dll", "vimp.asi", "vimp.ini"].iter().map(|f| rt.mods.join(f)).collect();
+    let mut files: Vec<PathBuf> = ["ViceHook.dll", "vimp.asi", "vimp.ini", STREAM_DLL].iter().map(|f| rt.mods.join(f)).collect();
     files.retain(|f| !restored.contains(f));
     // The loader only if it is ours (another mod may have put an xinput1_4.dll there).
     if is_our_loader(&loader_path(&rt)) {
@@ -673,6 +687,39 @@ fn cmd_status(ctx: &Ctx, a: &mut Args) -> ExitCode {
 }
 
 // ---- servers ------------------------------------------------------------------------------------
+
+/// `vimp stream-fetch`: the server's streamed files changed while the game runs (KIND_STREAM_CHANGED). Downloads
+/// the new list into the stream cache as `vimp play` does, keeping the folders the game reads from, and says on
+/// stdout, one line: `ready<TAB>folder<TAB>revision`, `none`, or `error<TAB>why`. The server and its password are
+/// the game's own (VIMP_SERVER, VIMP_PASSWORD: the game started this and passes its environment on).
+fn cmd_stream_fetch() -> ExitCode {
+    let server = std::env::var("VIMP_SERVER").unwrap_or_default();
+    let password = std::env::var("VIMP_PASSWORD").ok().filter(|p| !p.is_empty());
+    let Some(addr) = resolve(&server) else {
+        println!("error\tcannot resolve the server ({server})");
+        return ExitCode::from(1);
+    };
+    match streamcache::fetch_live(&addr, &server, password.as_deref(), &streamcache::base()) {
+        Ok(d) => match (d.unreachable, d.ready) {
+            (Some(why), _) => {
+                println!("error\tthe server did not answer ({why})");
+                ExitCode::from(1)
+            }
+            (None, Some((dir, rev))) => {
+                println!("ready\t{}\t{}", dir.display(), vimp_proto::sha256::hex(&rev));
+                ExitCode::SUCCESS
+            }
+            (None, None) => {
+                println!("none");
+                ExitCode::SUCCESS
+            }
+        },
+        Err(e) => {
+            println!("error\t{e}");
+            ExitCode::from(1)
+        }
+    }
+}
 
 fn resolve(addr: &str) -> Option<SocketAddr> {
     let a = if addr.contains(':') { addr.to_string() } else { format!("{addr}:{DEFAULT_PORT}") };
@@ -936,8 +983,9 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
             None => return fail(format!("--vimp {kv}: key=value")),
         }
     }
-    if let Some(p) = a.opt("--password") {
-        vimp.push(("VIMP_PASSWORD".into(), p));
+    let password = a.opt("--password");
+    if let Some(p) = &password {
+        vimp.push(("VIMP_PASSWORD".into(), p.clone()));
     }
     let known_server = a.flag("--known-server");
     // The game's own -skipToIIS, always: VI:MP players go straight to the multiplayer, never through the logos and
@@ -1096,6 +1144,33 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     // The resources the launcher downloaded (rescache): the game takes them from here and asks the server only for
     // the ones it does not find.
     env.insert("VIMP_CACHE_DIR".into(), rescache::dir().display().to_string());
+    // The server's streamed files (its resources' stream/ folders): the game takes new models only as it starts, so
+    // they are downloaded now (streamcache.rs).
+    if !dry {
+        if let Some(addr) = resolve(&server) {
+            let can_stream = !rt.loader && ctx.stream_dll().is_some();
+            let mut shown = String::new();
+            let r = streamcache::fetch(&addr, &server, password.as_deref(), &streamcache::base(), can_stream, |done, total, file| {
+                if !file.is_empty() && file != shown {
+                    shown = file.to_string();
+                    println!("  streamed files: {file} ({:.1} of {:.1} MB)", done as f64 / 1048576.0, total as f64 / 1048576.0);
+                }
+            });
+            match r {
+                Ok(d) => {
+                    if let Some(why) = &d.unreachable {
+                        println!("  streamed files: none, the server did not answer ({why})");
+                    }
+                    if let Some((dir, rev)) = d.ready {
+                        println!("  streamed files: {} ready ({} downloaded now)", d.files, d.fetched);
+                        env.insert("VIMP_STREAM_DIR".into(), dir.display().to_string());
+                        env.insert("VIMP_STREAM_REV".into(), vimp_proto::sha256::hex(&rev));
+                    }
+                }
+                Err(e) => return fail(format!("streamed files: {e}")),
+            }
+        }
+    }
     for (k, v) in vimp {
         env.insert(k, v);
     }
@@ -1969,6 +2044,8 @@ fn main() -> ExitCode {
         "play" | "connect" => cmd_play(&ctx, &mut a),
         // Started by `vimp play` to take the client out after the game; not for people.
         "mods-guard" => cmd_mods_guard(&mut a),
+        // Started by vimp.asi when the server's streamed files change while the game runs; not for people.
+        "stream-fetch" => cmd_stream_fetch(),
         "host" => cmd_host(&mut a),
         "bots" => run_beside("vimp-bot.exe", &a.0.clone()),
         "config" => cmd_config(&mut ctx, &mut a),

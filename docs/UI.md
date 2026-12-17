@@ -10,9 +10,6 @@ UI, and images, so `ui_kit.h` draws each string in Barlow Condensed into a textu
   red), and below it the state and the distance. States: `down` (name and edge in red), `shooting`, `aiming` and
   `armed` (orange edge), `driving` and `passenger`. Tags shrink with distance, fade past 60 % of `tag_range`, and
   are not drawn beyond it.
-  With `native_tags=1` (a test, off by default; Advanced in the launcher) the game's own interface draws them
-  inside its picture instead: the name and the distance in the player's colour (`client/gfx.h`,
-  `docs/ENGINE-ADDRESSES.md`). On another game build, or if the movie does not load, the tags above are drawn.
 - **Connection badge**, bottom left: the VI:MP logo, a dot that is green (connected), pulsing amber (connecting) or
   red (no answer or refused), the server, your name, and the ping in colour.
 - **Player list**, top right: yourself first, then every player in the server, up to 12 rows. The players in your
