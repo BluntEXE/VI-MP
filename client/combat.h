@@ -251,6 +251,7 @@ struct HealthTrack {
     bool dying = false;     // dead here while its player lives, since deadSince
     uint64_t deadSince = 0;
     bool ownerWasDead = false;  // its player was seen dead: the next life is a respawn
+    uint64_t oursAt = 0;    // the last drop here that was ours (the game played its own reaction to it here)
 
     // One frame: damage we did (see Blame) noted and put back; its player's health (`ownerHealth`, 0 unknown) and
     // death (`ownerDead`) followed.
@@ -284,6 +285,7 @@ struct HealthTrack {
                 }
             }
             if ((weapon || rammed) && cfg.report) {
+                oursAt = now;
                 uint32_t d = static_cast<uint32_t>(std::max(1, expected - here));
                 owed += d;
                 if (rammed) owedByCar += d;
@@ -356,6 +358,48 @@ struct HealthTrack {
         return out;
     }
 };
+
+// C5: a copy feels its player's hits. Its player's health (NODE_HEALTH) dropping by kReactMinDrop or more
+// is played on the copy as a cry and a small push (combatsync.h), as melee_react plays a blow on our own ped. Not a
+// drop we did here (the game already reacted to our bullet or blow on the copy), not twice within kReactGapMs (fire,
+// drowning, a burst), and not its death (death_sync plays that).
+constexpr int kReactMinDrop = 5;
+constexpr uint64_t kReactGapMs = 1200;
+constexpr uint64_t kReactOursMs = 2000;  // a drop of ours here comes back in its player's health within this
+struct HitReact {
+    int last = 0;      // its player's health last seen alive (0: not known)
+    uint64_t at = 0;   // the last reaction
+    // ownerHealth: 0 not known; oursAt: HealthTrack::oursAt. Returns the drop to react to, or 0.
+    int update(int ownerHealth, bool ownerDead, uint64_t oursAt, uint64_t now) {
+        int prev = last;
+        last = ownerHealth > 0 && !ownerDead ? ownerHealth : 0;
+        if (!prev || !last) return 0;
+        int drop = prev - last;
+        if (drop < kReactMinDrop) return 0;
+        if (oursAt && now - oursAt < kReactOursMs) return 0;
+        if (at && now - at < kReactGapMs) return 0;
+        at = now;
+        return drop;
+    }
+};
+
+// Armour (C16). In this game armour is per body part (0 head, 1 torso, 2 and 3 the arms, 4 and 5 the legs; a part
+// with no armour piece on it reads -1), worn as an outfit item. A HURT comes from the shooter's game, where our copy
+// wears no armour, so it is the whole damage: our armour takes it first, the torso then the others, and only what is
+// left reaches our health. `parts` is lowered by what each part took; the result is the damage left.
+constexpr int kArmourParts = 6;
+inline int absorb(float (&parts)[kArmourParts], int dmg) {
+    static constexpr int kOrder[kArmourParts] = {1, 0, 2, 3, 4, 5};
+    float left = static_cast<float>(std::max(0, dmg));
+    for (int i : kOrder) {
+        if (left <= 0.f) break;
+        if (!(parts[i] > 0.f)) continue;  // no piece (-1) or a spent one (0)
+        float take = std::min(parts[i], left);
+        parts[i] -= take;
+        left -= take;
+    }
+    return static_cast<int>(std::ceil(left - 0.001f));
+}
 
 // A HURT taken on our own ped: the damage given with the game's function, and checked a while later; if our health
 // did not go down by at least half of it, it is set (ReVIved's way).

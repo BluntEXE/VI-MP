@@ -37,6 +37,11 @@ needs Windows, and anything that changes what players see needs a run in the gam
 - Only for C# (`-DVIMP_CSHARP=ON`, as the release builds it): the .NET 10 SDK. `tools\build.cmd` then builds the
   server's C# host into `target\release\cs`, and a client built with C# gets its API in a `cs` folder
   ([CSHARP.md](CSHARP.md)).
+- The Linux server archive of a release (`VI-MP-server-v<version>-linux-<arch>.tar.gz`), on Linux:
+  `cargo build --release --locked -p vimp-server`, the C# host with
+  `dotnet build dotnet/CitizenFX.Core.Server -c Release -o build/cs`, then
+  `bash tools/package-server.sh <version> x64 target/release/vimp-server build/cs dist`. The release workflow does
+  that on Ubuntu 22.04, so the binary needs glibc 2.35 or newer.
 - For a release: Node.js and the .NET runtime, with `tools\fetch-node.ps1` and `tools\fetch-dotnet.ps1`. They and
   V8 go into the release's runtimes zip (`VI-MP-runtimes-v<version>-x64.zip`), apart from the main zip, so updates
   stay small; whoever turns JavaScript or C# on extracts it once into the VI:MP folder.

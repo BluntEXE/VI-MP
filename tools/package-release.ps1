@@ -10,6 +10,9 @@
 # <Out>\VI-MP-runtimes-v<Version>-x64.zip, so every update does not download them: only someone who turns JS or C#
 # on takes it, once, and extracts it into the VI:MP folder (the updater adds and replaces files, it never removes
 # them). Its name must not end with -windows-x64.zip: the updater takes the first asset that does.
+# The server alone (vimp-server.exe, start.bat, an example server listening on 7788, the C# host, licences) goes into
+# <Out>\VI-MP-server-v<Version>-win64.zip, for people who host without the launcher; tools/package-server.sh makes
+# the Linux ones in the release workflow. It must not end with -windows-x64.zip either.
 param(
   [Parameter(Mandatory)][string]$Version,
   [Parameter(Mandatory)][string]$ViceHook,
@@ -96,7 +99,10 @@ foreach ($f in $copied) { Write-Crlf $f.FullName "$dir\licenses\$($f.Name)" }
 $cfg = [IO.File]::ReadAllText("$root\server-data\server.cfg") -replace "`r`n", "`n"
 $cfg = $cfg -replace '(?m)^# Example: .*$', '# Example: vimp-server --cfg server\server.cfg --bind 0.0.0.0:7788'
 [IO.File]::WriteAllText("$dir\server\server.cfg", ($cfg -replace "`n", "`r`n"), (New-Object Text.UTF8Encoding $false))
-foreach ($resource in 'hello', 'sessionmanager', 'spawnmanager', 'basic-gamemode', 'hardcap', 'chat', 'playerlist', 'playernames', 'playerblips', 'voice', 'pvp', 'admin', 'oxmysql', 'mysql-async', 'vimp-speedometer') {
+# The resources an example server ships (packaging\server-resources.txt, shared with tools/package-server.sh).
+$resources = @(Get-Content "$root\packaging\server-resources.txt" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
+if (-not $resources) { throw "no resources in $root\packaging\server-resources.txt" }
+foreach ($resource in $resources) {
   $from = "$root\server-data\resources\$resource"
   Get-ChildItem $from -Recurse -File | ForEach-Object {
     $rel = $_.FullName.Substring($from.Length + 1)
@@ -121,6 +127,29 @@ try { tar.exe -a -c -f "$name.zip" $name; if ($LASTEXITCODE) { throw "tar failed
 Push-Location $rt
 try { tar.exe -a -c -f $rtZip *; if ($LASTEXITCODE) { throw "tar failed (runtimes)" } } finally { Pop-Location }
 
+# The server alone. Its server.cfg says the port (endpoint lines), so start.bat needs no --bind.
+$srvName = "VI-MP-server-v$Version-win64"
+$srv = Join-Path $Out $srvName
+$srvZip = "$srv.zip"
+foreach ($old in $srv, $srvZip) { if (Test-Path $old) { Remove-Item -Recurse -Force $old } }
+New-Item -ItemType Directory -Force $srv, "$srv\cs" | Out-Null
+Copy-Item "$dir\vimp-server.exe", "$dir\server.cfg.example", "$dir\LICENSE", "$dir\THIRD_PARTY.md" $srv
+# Only the licences of code in the server (third_party\licenses); ViceHook's, opus' and the fonts' are the client's.
+New-Item -ItemType Directory -Force "$srv\licenses" | Out-Null
+foreach ($f in $copied) { Write-Crlf $f.FullName "$srv\licenses\$($f.Name)" }
+Copy-Item "$root\target\release\cs\CitizenFX.Core.Server.*" "$srv\cs"
+Copy-Item "$dir\server" "$srv\server" -Recurse
+$srvCfg = [IO.File]::ReadAllText("$srv\server\server.cfg") -replace "`r`n", "`n"
+$srvCfg = $srvCfg -replace '(?m)^# Example: .*$', ("# Started by start.bat: vimp-server --cfg server\server.cfg`n" +
+  "# The port players join on, UDP and TCP: open it. Change both lines for another one.`n" +
+  "endpoint_add_udp `"0.0.0.0:7788`"`nendpoint_add_tcp `"0.0.0.0:7788`"")
+if ($srvCfg -notmatch '(?m)^endpoint_add_udp') { throw "server-data\server.cfg has no '# Example:' line" }
+[IO.File]::WriteAllText("$srv\server\server.cfg", ($srvCfg -replace "`n", "`r`n"), (New-Object Text.UTF8Encoding $false))
+Write-Crlf "$root\packaging\start-server.cmd" "$srv\start.bat"
+Write-Crlf "$root\packaging\README-SERVER.txt" "$srv\README-SERVER.txt" @{ '@VERSION@' = $Version; '@PLATFORM@' = 'Windows x64' }
+Push-Location $Out
+try { tar.exe -a -c -f "$srvName.zip" $srvName; if ($LASTEXITCODE) { throw "tar failed (server)" } } finally { Pop-Location }
+
 # Checksums
 $lines = @()
 $lines += "$((Get-FileHash $zip -Algorithm SHA256).Hash.ToLower())  $name.zip"
@@ -140,8 +169,11 @@ Get-ChildItem $rt -Recurse -File | Sort-Object { $_.FullName.Substring($rt.Lengt
   $rel = $_.FullName.Substring($rt.Length + 1).Replace('\', '/')
   $lines += "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $rel"
 }
+$lines += ''
+$lines += "$((Get-FileHash $srvZip -Algorithm SHA256).Hash.ToLower())  $srvName.zip"
 $sums = Join-Path $Out 'SHA256SUMS.txt'
 [IO.File]::WriteAllLines($sums, $lines)
 $lines | ForEach-Object { Write-Host $_ }
 Write-Host "Release zip: $zip"
 Write-Host "Runtimes zip: $rtZip"
+Write-Host "Server zip: $srvZip"

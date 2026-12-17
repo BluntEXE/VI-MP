@@ -44,7 +44,7 @@ vimp_js_node`).
 | Convar | Default | What it does |
 |---|---|---|
 | `vimp_js` | `0` | `1` runs the resources' server JavaScript in Node.js. Read when each resource starts |
-| `vimp_js_node` | `node\node.exe` beside `vimp-server`, else `node` on the PATH | Another Node.js program (18 or newer) |
+| `vimp_js_node` | `node\node.exe` beside `vimp-server` (on Linux `node/bin/node`, Node.js's own tarball extracted as `node`, or `node/node`), else `node` on the PATH | Another Node.js program (18 or newer) |
 
 ### What a server script has
 

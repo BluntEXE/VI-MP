@@ -120,8 +120,8 @@ struct Settings {
     // quarter of a second late without a jump, yet never leaves one far off for long (6 m and 3 until 0.3.3).
     float carSnap = 15.0f;
     float carPull = 2.0f;
-    int carLeadMs = 80;                      // car_lead_ms: a remote car aims this far past the shown time (0: as before)
-    int carLeadPastMs = 60;                  // car_lead_past_ms: but at most this far past its newest pose
+    // vimp_car_predict_ms (server): a remote car is drawn in the present, at most this far past its newest pose (carTime)
+    int carPredictMs = 300;
     bool carAirPose = true;                  // car_air=pose: off its wheels over 0.5 s, or a boat: height as the pose's
     float carSnapLift = 0.3f;                // car_snap_lift: a car put back at once, standing, is put this far above its pose
     float carSnapLiftMoving = 0.05f;         // car_snap_lift_moving: and moving (over 2 m/s); 0.3 as before lifted it off its wheels
@@ -161,7 +161,7 @@ struct Settings {
     int carSpin = 1;                         // car_spin: 0 off, 1 world, 2 local (the axes of the angular velocity)
     float carSpinPull = 4.0f;                // car_spin_pull: how hard a copy is turned toward its pose's angles (1/s)
     bool carSpinWrite = false;               // car_spin_write=1: also SET_ENTITY_ANGULAR_VELOCITY on the copy (0.2.9-beta.4)
-    int jumpMode = 24;                       // jump_mode=24 (23, standing: the game's own jump task first), test, or 0..24
+    int jumpMode = 23;                       // jump_mode=23 (TASK_JUMP; standing: from the walk motion state), test, or 0..25
     bool placeClear = false;                 // place_clear=1: clear the walk order before placing from far
     bool aimFace = true;                     // aim_face=0: the copy does not turn to the aim point
     int taskCheck = 0;                       // task_check: 1 log the walk order's status, 2 also redo it when gone
@@ -248,7 +248,7 @@ struct Settings {
     float jumpVzAir = 1.2f;                  // jump_vz_air: rising faster than this IN THE AIR is also a jump (anim.h)
     float jumpVz = 2.5f;                     // jump_vz: rising faster than this on foot is a jump (0: IS_PED_JUMPING only)
     int jumpHoldMs = 800;                    // jump_hold_ms: jump_mode=15 leaves the jump alone this long
-    bool downSync = false, duckSync = false, climbSync = false;  // stance_sync=1 (all) or down_sync, duck_sync, climb_sync
+    bool duckSync = false, climbSync = false;  // duck_sync, climb_sync (going down and falling are always on, animsync.h)
     int duckDetect = 4;                      // duck_detect: how we tell we crouch: 4 input (default: the crouch button, checked by the head; crouch.h), 3 head, 0 ducking (IS_PED_DUCKING), 1 crouch, 2 height
     float duckDropM = 0.28f;                 // duck_drop_m: duck_detect=head, crouched with the head this far below standing
     bool bodyPointsAll = true;               // body_points_all: every attach point is shown on a copy (0: the 7 the scripts show)
@@ -284,8 +284,6 @@ struct Settings {
     bool vehBurnout = true;                  // veh_burnout=0: a copy does not burn out
     bool vehPaint = true;                    // veh_paint=0: custom paint item hashes are not synced (Kerosene)
     // The weapon in a copy's hand (weaponsync.h).
-    bool weaponGive = true;                  // weapon_give=0: a copy is only told SET_CURRENT_PED_WEAPON
-    bool weaponGiveInternal = true;          // weapon_give_internal=0: no second way of giving (the game's give steps)
     // What a player carries and does with their hands (gear.h, gearsync.h); off until tested in game.
     bool bodyWeapons = true;                 // body_weapons=0 (with loadout_sync): carried weapons not shown on the body
     bool lookSync = true;                    // look_sync: a copy turns its head where its player looks (lookat.h)
@@ -329,7 +327,6 @@ struct Settings {
     int hangLogMs = 5000;                    // hang_log_ms: our pass stopped this long is written (0: off)
     bool logUploadPrevious = true;           // log_upload_previous=0: a last session that did not close is not sent
     int logPreviousKb = 256;                 // log_previous_kb: how much of its end is sent (16 to 4096)
-    bool chatFontWarm = true;                // chat_font_warm=0: the chat's font loads at the first line, as before
     // The game's pause (pausekeep.h). pause_keep_running=0: our pass stops with the game, as before.
     bool pauseKeepRunning = true;
     bool pauseWorldRuns = true;              // pause_world_runs=0: the world stays paused under the menu, as before
@@ -345,7 +342,7 @@ struct Settings {
     // The server's vimp_world_sweep_new sets it for everyone.
     // npc_sync=1 (npcsync.h), with a server that says HELLO_NPCS: the game's own people near us are shared, and the
     // others' shown. 0: each game keeps its people, as before.
-    bool npcSync = false;  // off for now, no setting: two games on the same save showed everyone twice
+    bool npcSync = true;  // no setting; where two players meet one game makes the people (npcowner.h)
     bool npcDamage = true;                   // npc_damage=0: copies of shared people stay invincible, as before
     bool npcOutfit = true;                   // npc_outfit=0: shared people's clothes are not sent or put on, as before
     bool npcOutfitFallback = true;           // npc_outfit_fallback=0: a person's copy left half undressed stays so, as before
@@ -359,8 +356,6 @@ struct Settings {
     int npcRate = 10;                        // npc_rate: poses a second of each
     int npcShowMax = 64;                     // npc_show_max: the most copies of others' people we show
     float npcDensity = 0.5f;                 // npc_density: with players_only=1 and sharing, this share of the game's usual people
-    bool weaponDropSync = true;              // weapon_drop_sync=0: no weapons dropped or picked up between players
-    bool weaponDropOnDeath = true;           // weapon_drop_on_death=0: dying drops nothing
     int weaponDropKey = 0;                   // weapon_drop_key: lets the weapon in hand go (none by default)
     int weaponPickupKey = 'E';               // weapon_pickup_key: picks up the weapon at our feet (none: off)
     int mapKey = VK_DOWN;                    // map_key: the game's key for its minimap (none: the badge never moves)
@@ -383,10 +378,10 @@ struct Settings {
     std::string theme;                       // theme: a theme's name, none, or empty: the one installed last
     // Phase 1-6 sync plan: every feature is always on (objects, NPCs, traffic, crime, vehicle and player polish), each
     // negotiated with the server in its HELLO_*. Only these tune it.
-    // S13-S15 shared ambient traffic and parked cars: off for now, two games on the same savegame see the same cars
-    // and show shared ones twice. Not read from vimp.ini: the game does not ask for HELLO_TRAFFIC.
-    bool trafficSync = false;
-    bool parkedSync = false;
+    // S13-S15 shared ambient traffic and parked cars, no setting: where two players meet one game makes the cars
+    // (trafficsync.h, npcowner.h), so the same parked car is not shown twice.
+    bool trafficSync = true;
+    bool parkedSync = true;
     int trafficMax = 12;                     // S13: traffic_max
     int parkedMax = 16;                      // S14: parked_max
     float trafficRadius = 150.0f;            // S13: traffic_radius
@@ -420,11 +415,21 @@ uint32_t joaatName(const std::string& s) {
     return h;
 }
 // One key name of phone_key: a letter or digit, F1-F24, UP DOWN LEFT RIGHT; 0 when not one.
+// A key as vimp.ini names it, for every *_key option (the launcher and the F2 menu write these names): a letter or a
+// digit, F1-F24, Enter, UP DOWN LEFT RIGHT, CAPSLOCK, LALT (or ALT), or a Windows key code of two or three digits.
+// 0: none, or not a key (the caller keeps its default where a key must be there).
 int keyByName(std::string k) {
     while (!k.empty() && k.front() == ' ') k.erase(0, 1);
     while (!k.empty() && k.back() == ' ') k.pop_back();
     for (auto& c : k) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     if (k.size() == 1 && std::isalnum(static_cast<unsigned char>(k[0]))) return k[0];
+    if (k == "ENTER" || k == "RETURN") return VK_RETURN;
+    if (k == "CAPSLOCK") return VK_CAPITAL;
+    if (k == "LALT" || k == "ALT") return VK_LMENU;
+    if (k.size() > 1 && k.size() <= 3 && k.find_first_not_of("0123456789") == std::string::npos) {
+        int code = std::atoi(k.c_str());  // voice_key=20 (a code) worked before this function read it
+        return code > 0 && code < 256 ? code : 0;
+    }
     if (k == "UP") return VK_UP;
     if (k == "DOWN") return VK_DOWN;
     if (k == "LEFT") return VK_LEFT;
@@ -432,6 +437,20 @@ int keyByName(std::string k) {
     if (k.size() > 1 && k[0] == 'F' && std::atoi(k.c_str() + 1) >= 1 && std::atoi(k.c_str() + 1) <= 24)
         return VK_F1 + std::atoi(k.c_str() + 1) - 1;
     return 0;
+}
+// The name keyByName reads back: "Enter", "F3", "T", "CAPSLOCK", "LALT", "DOWN"; "none" for 0; else its code.
+std::string keyIniName(int vk) {
+    if (!vk) return "none";
+    if (vk == VK_RETURN) return "Enter";
+    if (vk >= VK_F1 && vk <= VK_F24) return "F" + std::to_string(vk - VK_F1 + 1);
+    if ((vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z')) return std::string(1, static_cast<char>(vk));
+    if (vk == VK_CAPITAL) return "CAPSLOCK";
+    if (vk == VK_LMENU) return "LALT";
+    if (vk == VK_UP) return "UP";
+    if (vk == VK_DOWN) return "DOWN";
+    if (vk == VK_LEFT) return "LEFT";
+    if (vk == VK_RIGHT) return "RIGHT";
+    return std::to_string(vk);
 }
 namespace phone { bool command(const std::string& line); }
 namespace console { void onResmon(const std::vector<uint8_t>& body); }  // console.h: KIND_RESMON
@@ -444,6 +463,8 @@ void step(Ped me, uint64_t now);
 }
 namespace npcsync {  // below, after clearworld.h
 void hello();
+bool keepsNew(uintptr_t p, Ped me);
+bool yieldsAt(float x, float y, float z);
 bool damage();
 bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 bool onEntity(uint16_t net, uint16_t local);
@@ -474,6 +495,10 @@ namespace lookat {  // lookat.h, after gearsync.h
 bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
 void hello();
 }  // namespace lookat
+namespace grimesync {  // grimesync.h, after lookat.h
+bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
+void hello();
+}  // namespace grimesync
 namespace npcsync {
 bool full();
 float radius();
@@ -481,6 +506,8 @@ void step(Ped me, uint64_t now);
 }
 namespace trafficsync {
 bool active();
+bool yieldsAt(float x, float y, float z);
+void takenByUs(Vehicle v);
 bool drivenActive();
 bool parkedActive();
 bool shares(uintptr_t p);
@@ -561,6 +588,23 @@ std::string iniString(const char* key, const std::string& def) {
     if (got > 0 && got < sizeof buf) return buf;
     GetPrivateProfileStringA("vimp", key, def.c_str(), buf, sizeof buf, (g_dir + "vimp.ini").c_str());
     return buf;
+}
+
+// Text a player typed (the name, the server's password), in UTF-8 as the wire and the game's text want it. The
+// launcher hands it over as VIMP_<KEY>, which the ANSI call above gives in the Windows code page: "Dómasosoy" left
+// as Windows-1252 bytes, the server could not read that HELLO and the player waited on FETCHING SERVER for ever.
+// vimp.ini, which the launcher writes in UTF-8, comes through the ANSI call unchanged. Paths keep iniString: the
+// file calls that open them are the ANSI ones.
+std::string iniText(const char* key, const std::string& def) {
+    std::wstring env = L"VIMP_";
+    for (const char* c = key; *c; ++c) env += static_cast<wchar_t>(*c >= 'a' && *c <= 'z' ? *c - 32 : *c);
+    wchar_t buf[256];
+    DWORD got = GetEnvironmentVariableW(env.c_str(), buf, 256);
+    if (got == 0 || got >= 256) return iniString(key, def);
+    int n = WideCharToMultiByte(CP_UTF8, 0, buf, static_cast<int>(got), nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<size_t>(n > 0 ? n : 0), '\0');
+    if (n > 0) WideCharToMultiByte(CP_UTF8, 0, buf, static_cast<int>(got), s.data(), n, nullptr, nullptr);
+    return s;
 }
 
 // The install's key, said in HELLO: the server makes this player's `license:` identifier of it (FiveM
@@ -785,7 +829,7 @@ void loadSettings() {
     DWORD n = sizeof pc;
     GetComputerNameA(pc, &n);
     g_cfg.server = iniString("server", g_cfg.server);
-    g_cfg.name = iniString("name", pc);
+    g_cfg.name = iniText("name", pc);
     // Each player's own log unless log= says otherwise: two games of one folder no longer share vimp.log.
     {
         std::string who;
@@ -794,7 +838,7 @@ void loadSettings() {
         g_logName = iniString("log", who.empty() ? "vimp.log" : "vimp-" + who + ".log");
     }
     keepPreviousLog();  // before the first line opens the log anew
-    g_cfg.password = iniString("password", "");
+    g_cfg.password = iniText("password", "");
     // model = auto (our own ped's model, the default) or a key; fallback_model = what to show when a model can't be made.
     std::string model = iniString("model", "auto");
     g_cfg.sendRealModel = model == "auto" || model.empty();
@@ -808,8 +852,8 @@ void loadSettings() {
     std::sscanf(iniString("mirror_vehicle_offset", "5,0").c_str(), "%f,%f", &g_cfg.mirrorVehOffset[0],
                 &g_cfg.mirrorVehOffset[1]);
     g_cfg.record = iniString("record", "0") == "1";
-    std::string jm = iniString("jump_mode", "24");
-    g_cfg.jumpMode = jm == "test" ? -1 : (jm == "off" ? -2 : std::atoi(jm.c_str()) % 25);  // 0-24, see kJumpWayCount
+    std::string jm = iniString("jump_mode", "23");
+    g_cfg.jumpMode = jm == "test" ? -1 : (jm == "off" ? -2 : std::atoi(jm.c_str()) % 26);  // 0-25, see kJumpWayCount
     g_cfg.debug = iniString("debug", "0") == "1";
     {
         // car_rot: how a remote car's copy is turned. rad (default): SET_ENTITY_ROTATION gets the pose's pitch, roll
@@ -851,15 +895,7 @@ void loadSettings() {
     g_cfg.cs = iniString("cs", "0");
     g_cfg.serverKeys = iniString("server_keys", "1") != "0";
     g_cfg.voice = iniString("voice", "1") != "0";
-    {
-        std::string k = iniString("voice_key", "N");
-        for (auto& c : k) c = static_cast<char>(toupper(static_cast<unsigned char>(c)));
-        if (k.size() == 1) g_cfg.voiceKey = static_cast<unsigned char>(k[0]);
-        else if (k.size() >= 2 && k[0] == 'F' && atoi(k.c_str() + 1) >= 1 && atoi(k.c_str() + 1) <= 12) g_cfg.voiceKey = VK_F1 + atoi(k.c_str() + 1) - 1;
-        else if (k == "CAPSLOCK") g_cfg.voiceKey = VK_CAPITAL;
-        else if (k == "LALT" || k == "ALT") g_cfg.voiceKey = VK_LMENU;
-        else if (atoi(k.c_str()) > 0) g_cfg.voiceKey = atoi(k.c_str());
-    }
+    if (int vk = keyByName(iniString("voice_key", "N"))) g_cfg.voiceKey = vk;
     g_cfg.voiceOpen = iniString("voice_mode", "ptt") == "open";
     g_cfg.voiceVolume = static_cast<float>(atof(iniString("voice_volume", "1").c_str()));
     g_cfg.micGain = static_cast<float>(atof(iniString("mic_gain", "1").c_str()));
@@ -878,9 +914,7 @@ void loadSettings() {
     g_cfg.ragdoll = iniString("ragdoll", "0") == "1";
     g_cfg.carClear = static_cast<float>(std::atof(iniString("car_clear", "4").c_str()));
     g_cfg.clearWorldEvery = std::atoi(iniString("clear_world_every", "0").c_str());
-    g_cfg.carLeadMs = std::clamp(std::atoi(iniString("car_lead_ms", "80").c_str()), 0, 250);
     g_cfg.carAirPose = iniString("car_air", "pose") != "gravity";
-    g_cfg.carLeadPastMs = std::clamp(std::atoi(iniString("car_lead_past_ms", "60").c_str()), 0, 250);
     g_cfg.carSnapLift = std::clamp(static_cast<float>(std::atof(iniString("car_snap_lift", "0.3").c_str())), 0.0f, 1.0f);
     g_cfg.carSnapLiftMoving = std::clamp(static_cast<float>(std::atof(iniString("car_snap_lift_moving", "0.05").c_str())), 0.0f, 1.0f);
     g_cfg.placeOffset = iniString("place_offset", "0") == "1";
@@ -949,11 +983,7 @@ void loadSettings() {
     g_cfg.catchupMovingS = std::max(0.0f, std::min(2.0f, static_cast<float>(std::atof(iniString("catchup_moving_s", "0.6").c_str()))));
     g_cfg.catchupMovingEvery = std::max(1, std::min(10, std::atoi(iniString("catchup_moving_every", "4").c_str())));
     g_cfg.retaskSlow = std::max(0.0f, std::min(1.0f, static_cast<float>(std::atof(iniString("retask_slow", "0").c_str()))));
-    {
-        std::string k = iniString("debug_key", "F11");
-        int fnum = (k.size() > 1 && (k[0] == 'F' || k[0] == 'f')) ? std::atoi(k.c_str() + 1) : 0;
-        if (fnum >= 1 && fnum <= 24) g_cfg.debugKey = VK_F1 + fnum - 1;
-    }
+    if (int vk = keyByName(iniString("debug_key", "F11"))) g_cfg.debugKey = vk;
     {
         std::string m = iniString("move", "lead");
         g_cfg.move = m == "set" ? follow::SET : (m == "task" ? follow::TASK : (m == "lead" ? follow::LEAD : follow::BLEND));
@@ -970,9 +1000,6 @@ void loadSettings() {
     g_cfg.jumpHoldMs = std::max(100, std::atoi(iniString("jump_hold_ms", "800").c_str()));
     {
         bool all = iniString("stance_sync", "0") == "1";
-        // On by default after 0.3.3-beta.10: logs of 12-15/16 had 546 ragdolls of other players, and their copies
-        // stood through every one. down_sync=0 or vimp_down_sync off: as before.
-        g_cfg.downSync = iniString("down_sync", "1") != "0";
         g_cfg.duckSync = iniString("duck_sync", "1") == "1";
         {
             // "0" was what vimp.ini.example wrote before 0.3.3-beta.11 (off then meant only no slide): it now means the
@@ -1002,7 +1029,6 @@ void loadSettings() {
     g_cfg.connLostQuit = iniString("conn_lost_quit", "0") == "1";
     g_cfg.meleeBlame = iniString("melee_blame", "1") != "0";
     g_cfg.meleeReact = iniString("melee_react", "1") == "0" ? 0 : 1;
-    g_cfg.weaponDropSync = iniString("weapon_drop_sync", "1") != "0";
     g_cfg.carPark = iniString("car_park", "1") != "0";
     g_cfg.carCopiesMax = std::clamp(std::atoi(iniString("car_copies_max", "96").c_str()), 1, 500);
     g_cfg.explosionSync = iniString("explosion_sync", "1") != "0";
@@ -1027,7 +1053,6 @@ void loadSettings() {
     if (g_cfg.hangLogMs > 0 && g_cfg.hangLogMs < 1000) g_cfg.hangLogMs = 1000;
     g_cfg.logUploadPrevious = iniString("log_upload_previous", "1") != "0";
     g_cfg.logPreviousKb = std::max(16, std::min(4096, std::atoi(iniString("log_previous_kb", "256").c_str())));
-    g_cfg.chatFontWarm = iniString("chat_font_warm", "1") != "0";
     g_cfg.pauseKeepRunning = iniString("pause_keep_running", "1") != "0";
     g_cfg.npcDamage = iniString("npc_damage", "1") != "0";
     g_cfg.npcOutfit = iniString("npc_outfit", "1") != "0";
@@ -1045,7 +1070,6 @@ void loadSettings() {
     g_cfg.pauseHideHud = iniString("pause_hide_hud", "1") != "0";
     g_cfg.worldSweep = std::max(0, std::atoi(iniString("world_sweep", "2").c_str()));
     g_cfg.worldSweepRadius = std::max(50.0f, std::min(1000.0f, static_cast<float>(std::atof(iniString("world_sweep_radius", "300").c_str()))));
-    g_cfg.weaponDropOnDeath = iniString("weapon_drop_on_death", "1") != "0";
     g_cfg.weaponDropKey = keyByName(iniString("weapon_drop_key", "none"));
     g_cfg.weaponPickupKey = keyByName(iniString("weapon_pickup_key", "E"));
     g_cfg.passengerKey = keyByName(iniString("passenger_key", "G"));
@@ -1103,8 +1127,6 @@ void loadSettings() {
     g_cfg.vehBurnout = iniString("veh_burnout", "1") != "0";
     g_cfg.vehLights = iniString("veh_lights", "1") != "0";
     g_cfg.vehPaint = iniString("veh_paint", "1") != "0";
-    g_cfg.weaponGive = iniString("weapon_give", "1") != "0";
-    g_cfg.weaponGiveInternal = iniString("weapon_give_internal", "1") != "0";
     g_cfg.bodyWeapons = iniString("body_weapons", "1") != "0";
     g_cfg.lookSync = iniString("look_sync", "1") != "0";
     g_cfg.pointKey = keyByName(iniString("point_key", "B"));
@@ -1228,20 +1250,19 @@ void loadSettings() {
     logf("placing: place_offset %d, car_snap_lift %.2f, car_snap_lift_moving %.2f", (int)g_cfg.placeOffset, g_cfg.carSnapLift,
          g_cfg.carSnapLiftMoving);
     logf("anim options: ped_guard %d, enter_anim %d, enter_keep %d, leave_flags %d, jump_mode %d, jump_vz %.1f, jump_hold_ms %d, "
-         "down_sync %d, duck_sync %d, climb_sync %d, melee_sync %d, car_controls %s, jack_guard %d",
+         "duck_sync %d, climb_sync %d, melee_sync %d, car_controls %s, jack_guard %d",
          (int)g_cfg.pedGuard, (int)g_cfg.enterAnim, (int)g_cfg.enterKeep, g_cfg.leaveFlags, g_cfg.jumpMode, g_cfg.jumpVz, g_cfg.jumpHoldMs,
-         (int)g_cfg.downSync, (int)g_cfg.duckSync, (int)g_cfg.climbSync, (int)g_cfg.meleeSync,
+         (int)g_cfg.duckSync, (int)g_cfg.climbSync, (int)g_cfg.meleeSync,
          g_cfg.carControls == 1 ? "1" : g_cfg.carControls == 2 ? "bias" : "0", (int)g_cfg.jackGuard);
     logf("jack options: jack_sync %d, jacked_leave %d", (int)g_cfg.jackSync, g_cfg.jackedLeave);
     logf("duck options: duck_detect %s, duck_height %.2f, duck_drop_m %.2f",
          g_cfg.duckDetect == 1 ? "crouch" : g_cfg.duckDetect == 2 ? "height" : g_cfg.duckDetect == 3 ? "headonly" : g_cfg.duckDetect == 4 ? "input" : "isped", g_cfg.duckHeight,
          g_cfg.duckDropM);
     logf("port options: pending_guard %s, veh_state %d, veh_look %d, veh_parts %d, veh_burnout %d, veh_lights %d, veh_paint %d, car_controls_send %d, "
-         "weapon_give %d, weapon_give_internal %d, outfit_sync %d, outfit_body %d, outfit_allow %d, outfit_mode %d",
+         "outfit_sync %d, outfit_body %d, outfit_allow %d, outfit_mode %d",
          g_cfg.pendingGuard == 2 ? "watch" : g_cfg.pendingGuard ? "1" : "0", (int)g_cfg.vehState, (int)g_cfg.vehLook,
          (int)g_cfg.vehParts, (int)g_cfg.vehBurnout, (int)g_cfg.vehLights, (int)g_cfg.vehPaint,
-         (int)g_cfg.carControlsSend, (int)g_cfg.weaponGive,
-         (int)g_cfg.weaponGiveInternal,
+         (int)g_cfg.carControlsSend,
          (int)g_cfg.outfitSync, g_cfg.outfitBody, (int)g_cfg.outfitAllow, g_cfg.outfitMode);
     logf("pvp options: copy_target %d, damage_sync %d, damage_by_me %d, hurt_apply %d, shot_sync %d, death_sync %d, aim_sync %d, shot_task %d",
          (int)g_cfg.copyTarget, (int)g_cfg.damageSync, g_cfg.damageByMe, g_cfg.hurtApply, (int)g_cfg.shotSync, (int)g_cfg.deathSync, (int)g_cfg.aimSync, (int)g_cfg.shotTask);
@@ -1369,6 +1390,8 @@ struct Remote {
     bool left = false;
     Ped ped;
     bool spawned = false;
+    Ped lipsPed{};             // lipsFrame: the copy its mouth was last set on, and whether it was set talking
+    bool lipsTalking = false;
     uint64_t nextSpawnTry = 0;
     int spawnFails = 0;
     uint64_t lastTask = 0;
@@ -1379,6 +1402,8 @@ struct Remote {
     uint64_t lastJump = 0;
     int jumpVariant = -1;      // the way of jumping tried last (jump test), -1: none pending
     float jumpZ = 0;           // the ped's height when told to jump
+    float jumpX = 0, jumpY = 0;  // and where it stood
+    float jumpTravel = 0;      // the farthest it got from there sideways during the jump (a jump up: ~0; the walking jump: ~0.5 m)
     bool jumpSeen = false;
     bool jumpAnim = false;
     uint64_t spawnedModel = 0;
@@ -1387,9 +1412,12 @@ struct Remote {
     int8_t seat = 0;
     uint64_t lastSeatTry = 0, leaving = 0;
     bool hiddenNoCar = false;  // in a vehicle we have no copy of: hidden, not walking in the air (seatPed)
-    // down_sync: since when its player is in a ragdoll, whether the copy went down (-1 not checked), and when it got up
+    // Going down: since when its player is in a ragdoll, whether the copy went down (-1 not checked), and when it got up
     // (while down: when it was last put at its pose)
     uint64_t ragdollSince = 0, upAt = 0;
+    // Falling (stance 8): -1 not checked yet, 1 the copy falls itself, 0 it is not in the air; when it was last placed
+    int8_t fallTook = -1;
+    uint64_t fallPlacedAt = 0;
     int8_t downTook = -1;
     uint64_t weapon = 0;
     bool aiming = false;
@@ -1401,7 +1429,7 @@ struct Remote {
     uint64_t aimWalkAt = 0;
     uint8_t aimWalkClass = 0;  // the movement class of the last walking aim order
     uint64_t weaponTried = 0;  // the weapon last put in the ped's hand
-    arm::State arm;            // weapon_give: what its ped was given and holds (weaponsync.h), for ped armPed
+    arm::State arm;            // weaponsync.h: what its ped was given and holds (weaponsync.h), for ped armPed
     Ped armPed;
     int16_t health = 0;
     bool dead = false, haveHealth = false;
@@ -1421,6 +1449,7 @@ struct Remote {
     bool jumpPlacedNow = false;  // jump way 23: placed at its take-off spot in the jump's frame
     uint64_t jumpForceAt = 0;  // jump way 23: when the walk motion state is forced (after a placing)
     bool jumpGame = false;     // jump way 24: a standing copy is given the game's own jump task (mode 3), not TASK_JUMP
+    bool jumpStill = false;    // jump way 25: a standing copy is told to stand (move blend ratio 0) right after TASK_JUMP
     bool jumpLanded = false;  // jump way 23: its standing jump landed and it was stopped there
     uint64_t jumpLandedAt = 0;
     uint64_t jumpAnimAt = 0;          // jump way 23 standing: when its jump animation was first seen
@@ -1439,7 +1468,9 @@ struct Remote {
         double errSum = 0, errMax = 0, aglSum = 0, aglMax = 0, poseAglSum = 0, speedSum = 0;
         int spinN = 0, spun = 0;              // frames its pose had a spin, and its angular velocity was written
         double yawSent = 0, yawShown = 0;     // how far its pose's spin turned it, and how far its copy turned (rad)
+        double aheadSum = 0, behindSum = 0;   // ms its shown time was past its newest pose, and behind the present
     } car;
+    uint32_t carBlendsSeen = 0;           // blend.blends at the last "car N: drawn" line
     // What the debug tools say about it (ents, the F11 panel, the marks over remote cars), logged when it changes.
     std::string state = "announced";
     uint64_t stateSince = 0, lastData = 0;
@@ -1498,12 +1529,17 @@ struct Remote {
     anim::BoardState board;            // getting in and out with the animation
     bool guardBlocked = false;         // ped guard: it cannot take orders now
     int guardBlocks = 0;
-    uint8_t stance = 0;                // 0 none, 1 down (knocked out), 2 ducking, 3 climbing, 4 parachute, 5 scenario, 6 ladder
+    uint8_t stance = 0;                // 0 none, 1 down (knocked out), 2 ducking, 3 climbing, 4 parachute, 5 scenario, 6 ladder, 7 diving
+    uint32_t diveState = 0;            // stance 7: the diving motion state last given
+    uint64_t diveAt = 0, diveCheckAt = 0;
     int8_t ladderTook = -1;            // ladder_sync: -1 not checked yet, 1 the copy is on the ladder itself, 0 it is not (followed)
     uint8_t chute = 0;                 // stance 4: 1 free fall, 2 chute open
     uint32_t scenario = 0;             // stance 5: the scenario it plays
     uint64_t stanceAt = 0, fallSince = 0, duckRenew = 0;
     int8_t climbTook = -1;  // climb_follow=anim: -1 not checked yet, 1 the copy plays the climb, 0 it does not (followed)
+    // Cover is stance 9.
+    int8_t coverTook = -1;             // stance 9: -1 not checked yet, 1 the copy is in cover (task 413), 0 it is not
+    uint64_t coverPutAt = 0;           // stance 9: when the copy was last put into cover
     float duckHeadBefore = 0;  // the copy's head over it just before TASK_DUCK (0: not measured)
     uint64_t duckCheckAt = 0;  // when to see whether TASK_DUCK lowered it (0: done)
     // duck_moving=motion: the crouched motion state given to the copy (0 none, else its hash), when, and the head check
@@ -1823,14 +1859,13 @@ struct ServerSyncIni {
     int delayMaxMs = -1, maxDgramBytes = -1, npcOutfitRef = -1, outfitRef = -1;
     float trafficRadius = -1.0f;
     int playersOnly = -1, emptyWorld = -1;
-    int errorBlendMs = -1, pedRunOnMs = -1;
+    int errorBlendMs = -1, pedRunOnMs = -1, carPredictMs = -1;
     int ladderSync = -1;
     int lookSync = -1;
     int syncScoreboard = -1;
     int meleeGuarded = -1;
     int jumpStyle = -1;
     float walkCatchup = -1.0f;
-    int downSync = -1;
     float standTurnDps = -1.0f;
     int stopAhead = -1;
     float stopSlide = -1.0f;
@@ -1949,7 +1984,7 @@ void applyServerSync(uint64_t now) {
     serverSwitch("vimp_ahead_cap", "1", "0", g_cfg.aheadCap, g_iniAheadCap);
     // vimp_jump_style <0-24>: how a remote player's jump is played (jump_mode's ways, kJumpWays), for A/B from the
     // server (the jumptest resource goes through them; 0-20); empty: vimp.ini's jump_mode.
-    serverInt("vimp_jump_style", 0, 24, g_cfg.jumpMode, g_srvIni.jumpStyle);
+    serverInt("vimp_jump_style", 0, 25, g_cfg.jumpMode, g_srvIni.jumpStyle);
     serverFloat("vimp_walk_catchup", 1.0f, 3.0f, g_cfg.walkCatchup, g_srvIni.walkCatchup);
     serverFloat("vimp_stand_turn_dps", 30.0f, 3600.0f, g_cfg.standTurnDps, g_srvIni.standTurnDps);
     serverBool("vimp_stop_ahead", g_cfg.stopAhead, g_srvIni.stopAhead);
@@ -1972,11 +2007,11 @@ void applyServerSync(uint64_t now) {
     serverInt("vimp_player_outfit_ref", 0, 2, g_cfg.outfitRef, g_srvIni.outfitRef);
     serverInt("vimp_error_blend_ms", 0, 1000, g_cfg.errorBlendMs, g_srvIni.errorBlendMs);
     serverInt("vimp_ped_run_on_ms", 0, 250, g_cfg.pedRunOnMs, g_srvIni.pedRunOnMs);
+    serverInt("vimp_car_predict_ms", 0, 500, g_cfg.carPredictMs, g_srvIni.carPredictMs);
     serverFloat("vimp_traffic_radius", 40.0f, 300.0f, g_cfg.trafficRadius, g_srvIni.trafficRadius);
     serverBool("vimp_melee_guarded", g_cfg.meleeGuarded, g_srvIni.meleeGuarded);
     // On by default after 0.3.3-beta.6: a server can turn each off for everyone, without a release.
     serverBool("vimp_look_sync", g_cfg.lookSync, g_srvIni.lookSync);
-    serverBool("vimp_down_sync", g_cfg.downSync, g_srvIni.downSync);
     serverBool("vimp_ladder_sync", g_cfg.ladderSync, g_srvIni.ladderSync);
     serverBool("vimp_sync_scoreboard", g_cfg.syncScoreboard, g_srvIni.syncScoreboard);
 }
@@ -2024,7 +2059,7 @@ bool applyNode(Remote& rm, uint8_t node, const std::vector<uint8_t>& d) {
             bool special = m.motion >= anim::M_JUMP || (rm.haveMotion && rm.motion.motion >= anim::M_JUMP);
             if (!rm.haveMotion || m.bits != rm.motion.bits || m.enterNet != rm.motion.enterNet || (special && m.motion != rm.motion.motion))
                 logf("%s: motion %s%s%s%s", rm.name.c_str(), anim::motionName(m.motion), (m.bits & anim::MB_DUCK) ? " ducking" : "",
-                     (m.bits & anim::MB_LADDER) ? " on a ladder" : "",
+                     (m.bits & anim::MB_LADDER) ? " on a ladder" : (m.bits & anim::MB_UNDER) ? " under water" : "",
                      (m.bits & anim::MB_ENTERING) ? (" getting into vehicle " + std::to_string(m.enterNet) + " seat " +
                                                      std::to_string(m.enterSeat)).c_str() : "");
             uint64_t came = nowMs();
@@ -2348,7 +2383,7 @@ void onSeat(uint16_t net, int8_t seat, uint16_t player, uint8_t result, uint64_t
         logf("seat: player %u took our seat %d of vehicle %u (a jack): we get out", player, seat, net);
         auto it = g_remotes.find(player);
         std::string who = it != g_remotes.end() ? it->second.name : "#" + std::to_string(player);
-        kit::chatLine("seat", (who + " took your seat").c_str(), kit::kSun);
+        kit::chatNote("seat", who + " took your seat", kit::kSun);
         return;
     }
     if (result != 0) {
@@ -2370,7 +2405,7 @@ void onSeat(uint16_t net, int8_t seat, uint16_t player, uint8_t result, uint64_t
                 }
         char b[96];
         snprintf(b, sizeof b, "that seat is %s", why);
-        kit::chatLine("seat", b, kit::kSun);
+        kit::chatNote("seat", b, kit::kSun);
         return;
     }
     VehInfo& vi = g_vehInfo[net];
@@ -2782,6 +2817,7 @@ void onItem(const Item& it, uint64_t now) {
         }
         if (gearsync::onNode(it.net, it.node, it.data)) break;  // LOADOUT, GADGET, POINT (gear.h)
         if (lookat::onNode(it.net, it.node, it.data)) break;    // LOOK (look.h)
+        if (grimesync::onNode(it.net, it.node, it.data)) break; // GRIME (grime.h)
         if (it.node == anim::NODE_CONTROLS) g_controlsVersion[it.net] = it.version;
         auto f = g_remotes.find(it.net);
         if (f == g_remotes.end()) break;
@@ -3075,6 +3111,65 @@ void voiceFrame(Ped me, uint64_t now, bool focused) {
     }
 }
 
+// A remote player's mouth moves while they talk in voice chat: their copy gets the game's facial mood "moodtalking",
+// and "moodnormal" when they stop. Read from the exe (rage.tools names):
+// - _SET_PLAYER_FACIAL_MOOD (ped, mood hash, priority 0..6; game+0x4BDB120) checks the ped's model has that mood in
+//   its facial clip set and does nothing if not (game+0x398F520), and refuses a priority lower than the mood on now.
+//   The priority index maps to 2, 6, 10, 15, 33, 47, 50 (game+0x66E54B8).
+// - The mood hashes are the joaat of their names, and both are in the game's table of facial moods (game+0x6339970),
+//   in the column the setter compares against: moodtalking 0x686AB158, moodnormal 0xD4C40235.
+// - _CLEAR_PLAYER_FACIAL_MOOD (ped; game+0x4BC8770) only lets go of the mood (its owner thread, game+0x4F2EF0): it
+//   does not put the face back, so stopping sets moodnormal first, then lets go, and the game's own moods return.
+// Only on a change (starts or stops talking, or a new copy), never each frame: setting the mood again restarts it.
+constexpr uint64_t kSetFacialMood = 0x59791CA11BEAE9E6ull;    // _SET_PLAYER_FACIAL_MOOD
+constexpr uint64_t kClearFacialMood = 0xCFD4D778F92C407Cull;  // _CLEAR_PLAYER_FACIAL_MOOD
+constexpr int kMoodTalking = 0x686AB158, kMoodNormal = static_cast<int>(0xD4C40235u);
+constexpr int kLipsPriority = 2;  // 10 of 50: above an idle face, below what a mission script would set
+bool g_lipsBroken = false;
+
+bool setLips(Ped p, bool talking) {
+    __try {
+        if (talking) {
+            vh::invoke<void>(kSetFacialMood, p, kMoodTalking, kLipsPriority);
+        } else {
+            vh::invoke<void>(kSetFacialMood, p, kMoodNormal, kLipsPriority);
+            vh::invoke<void>(kClearFacialMood, p);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Once a frame: each remote copy's mouth follows whether its player's voice arrives now.
+void lipsFrame(uint64_t now) {
+    if (g_lipsBroken) return;
+    static int lines = 0;
+    for (auto& [id, r] : g_remotes) {
+        if (!r.spawned) {
+            r.lipsTalking = false;
+            continue;
+        }
+        if (r.ped != r.lipsPed) {  // a new copy starts with the game's own face
+            r.lipsPed = r.ped;
+            r.lipsTalking = false;
+        }
+        bool want = g_voiceOn && g_voice.talking(id, now);
+        if (want == r.lipsTalking) continue;
+        if (!setLips(r.ped, want)) {
+            g_lipsBroken = true;
+            logf("voice: setting a copy's facial mood faulted: mouths of players who talk stay still from now on");
+            return;
+        }
+        r.lipsTalking = want;
+        if (lines < 20) {
+            ++lines;
+            logf("voice: player %u %s: their copy's mouth %s%s", id, want ? "talks" : "stopped", want ? "moves" : "rests",
+                 lines == 20 ? " (last mouth line)" : "");
+        }
+    }
+}
+
 void applySnapshotEntries(const std::vector<wire::QuantEntry>& entries, uint64_t now) {
     // The remotes whose newest pose this snapshot brought (a server may send several poses of one, oldest first).
     uint16_t newer[32];
@@ -3229,6 +3324,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             carry::hello();
             gearsync::hello();
             lookat::hello();
+            grimesync::hello();
             if (!g_clock.have) {
                 g_clock.offset = static_cast<int64_t>(serverMs) - static_cast<int64_t>(now);
                 g_clock.have = true;
@@ -3477,15 +3573,25 @@ bool poseAt(const Remote& rm, uint32_t t, Pose& out) {
     const auto& last = rm.samples.back();
     if (tdiff(t, last.first) >= 0) {
         int32_t ms = tdiff(t, last.first);
-        // ped_run_on_ms: a person stops sooner than a car (it slid on past where its player stopped).
-        int32_t cap = rm.kind == ENTITY_VEHICLE ? 250 : g_cfg.pedRunOnMs;
-        float dt = static_cast<float>(ms > cap ? cap : ms) / 1000.0f;
         out = last.second;
+        if (rm.kind == ENTITY_VEHICLE) {
+            // A car (drawn in the present, carTime): carried on with its velocity turning at its spin up to
+            // car_predict_ms past its newest pose, then braking to a stop (interp::carryOn). Its heading turns on with it
+            // (car_spin); its pitch and roll, which rock on its springs, are held. interp_test, the recorded drive: a
+            // heading guessed one pose ahead was 0.054 rad off held, 0.011 run on.
+            float rate = g_cfg.carSpin && last.second.hasSpin ? last.second.spin[2] : 0.0f;
+            if (!std::isfinite(rate) || std::fabs(rate) > interp::kMaxTurnRate) rate = 0.0f;
+            float dt = static_cast<float>(ms) / 1000.0f, h = static_cast<float>(g_cfg.carPredictMs) / 1000.0f;
+            interp::carryOn(last.second.pos, last.second.vel, rate, dt, h, out.pos, out.vel);
+            float turned = rate * std::min(dt, h);
+            if (std::fabs(turned) > interp::kMaxTurn) turned = turned > 0.0f ? interp::kMaxTurn : -interp::kMaxTurn;
+            out.heading += turned;
+            return true;
+        }
+        // ped_run_on_ms: a person stops sooner than a car (it slid on past where its player stopped).
+        int32_t cap = g_cfg.pedRunOnMs;
+        float dt = static_cast<float>(ms > cap ? cap : ms) / 1000.0f;
         for (int k = 0; k < 3; ++k) out.pos[k] += last.second.vel[k] * dt;
-        // car_spin: a car past its newest pose (car_lead_ms) turns on at its spin, as its velocity carries it on. Its
-        // pitch and roll, which rock on its springs, are held. interp_test, the recorded drive: a heading guessed one
-        // pose ahead was 0.054 rad off held, 0.011 run on.
-        if (g_cfg.carSpin && last.second.hasSpin) out.heading = interp::runOn(out.heading, last.second.spin[2], dt);
         return true;
     }
     if (tdiff(t, rm.samples.front().first) <= 0) {
@@ -3566,7 +3672,9 @@ uint8_t stateFlags(Ped me) {
     else if (TASK::IS_PED_WALKING(me)) f |= 1;
     if (PED::IS_PED_JUMPING(me)) f |= F_JUMP;
     if (PED::IS_PED_FALLING(me) || PED::IS_PED_RAGDOLL(me)) f |= F_FALL;
-    if (PED::IS_PED_DUCKING(me)) f |= F_DUCK;
+    // duck_detect=isped only. ViceHook's IS_PED_DUCKING (0x4A3A181499F79EF6) is _IS_PED_EFFECT_ACTIVE in rage.tools,
+    // not a crouch: read for every mode, it could only add a crouch the player never made.
+    if (g_cfg.duckDetect == 0 && PED::IS_PED_DUCKING(me)) f |= F_DUCK;
     if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) f |= F_VEHICLE;
     if (PED::IS_PED_SWIMMING(me)) f |= F_SWIM;
     if (PED::IS_PED_CLIMBING(me)) f |= F_CLIMB;
@@ -4228,6 +4336,7 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     }
     rm.carPlaced = false;  // put at its pose at once on the first frame (driveVehicle)
     rm.carPrevT = 0;
+    blend::reset(rm.blend);
     rm.carBoat = -1;
     rm.carAirSince = 0;
     rm.spawnFails = 0;
@@ -4243,14 +4352,20 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
 
 // A remote vehicle: placed on its timeline every frame (position, pitch, roll, heading), with its
 // velocity so it moves between placings.
-// car_lead_ms: a car is steered by its velocity and its physics smooths its way, so it needs no pose on both sides of
-// its moment: it aims car_lead_ms past the time the others are shown at, never more than car_lead_past_ms past its
-// newest pose (a car carried on by its velocity). At 30 m/s each 10 ms is 30 cm nearer where its driver is.
+// A car is drawn in the present, as GTA V's network blender does: where its driver is now on the shared clock, not
+// delay_ms behind as people on foot are. Races side by side, a car passing a player and two cars touching happen
+// where they do for its driver. A car is steered by its velocity and its physics smooths its way, so it needs no pose
+// on both sides of its moment: past its newest pose it is carried on, turning at its spin (poseAt, interp::carryOn),
+// at most car_predict_ms (vimp_car_predict_ms, 300; a line slower than that has its cars drawn that far past their
+// newest pose); once even the time the others are shown at passes that (its driver went quiet) it brakes to a stop. A
+// new pose that moves the point it follows is eased in (error_blend_ms, driveVehicle). At 30 m/s each 10 ms is 30 cm.
+// Until 0.3.4 it aimed 80 ms past the time the others are shown at, at most 60 ms past its newest pose
+// (car_lead_ms, car_lead_past_ms). The mirror keeps its own delay.
 uint32_t carTime(const Remote& rm, uint64_t now) {
     uint32_t rt = renderTime(rm, now);
-    if (g_cfg.carLeadMs <= 0 || rm.localClock || rm.samples.empty()) return rt;
-    uint32_t t = rt + static_cast<uint32_t>(g_cfg.carLeadMs);
-    uint32_t cap = rm.samples.back().first + static_cast<uint32_t>(g_cfg.carLeadPastMs);
+    if (rm.localClock || rm.samples.empty()) return rt;
+    uint32_t t = sharedNow(now);
+    uint32_t cap = rm.samples.back().first + static_cast<uint32_t>(g_cfg.carPredictMs);
     if (tdiff(t, cap) > 0) t = cap;
     return tdiff(t, rt) > 0 ? t : rt;
 }
@@ -4303,7 +4418,18 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
         return;
     }
     Pose p;
-    if (!poseAt(rm, carTime(rm, now), p)) return;
+    uint32_t shownAt = carTime(rm, now);
+    if (!poseAt(rm, shownAt, p)) return;
+    // error_blend_ms: a new pose that moves the point it follows (it was drawn ahead of its newest pose, and that guess
+    // was off) is eased in over error_blend_ms, not followed at once: the pull below would throw the car at it, a lurch
+    // each time a pose came. A step past car_snap is not eased: the car is put there, as before (blend.h).
+    if (g_cfg.errorBlendMs > 0 && !rm.localClock) {
+        float eased[3];
+        blend::step(rm.blend, p.pos, p.vel, now, static_cast<uint32_t>(g_cfg.errorBlendMs), g_cfg.carSnap, eased);
+        std::memcpy(p.pos, eased, sizeof eased);
+    }
+    rm.car.aheadSum += tdiff(shownAt, rm.samples.back().first);
+    rm.car.behindSum += tdiff(sharedNow(now), shownAt);
     Vector3 cur = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
     float dx = p.pos[0] - cur.x, dy = p.pos[1] - cur.y, dz = p.pos[2] - cur.z;
     float err = std::sqrt(dx * dx + dy * dy + dz * dz), errH = std::sqrt(dx * dx + dy * dy);
@@ -4512,6 +4638,15 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
             logf("car %u: spin: its copy turned %.3f rad, its pose's spin %.3f rad; angular velocity written %d%% (car_spin=%s, car_spin_write %d)",
                  id, cs.yawShown, cs.yawSent, cs.spun * 100 / cs.n, g_cfg.carSpin == 0 ? "off" : g_cfg.carSpin == 2 ? "local" : "world",
                  (int)g_cfg.carSpinWrite);
+        // Drawn in the present (carTime): how far past its newest pose and behind the present it was drawn, and the
+        // steps eased in (error_blend_ms) this second.
+        if (!rm.localClock)
+            logf("car %u: drawn %.0f ms past its newest pose, %.0f ms behind the present (car_predict_ms %d); %u steps "
+                 "eased in, largest %.1f m (error_blend_ms %d)",
+                 id, cs.aheadSum / cs.n, cs.behindSum / cs.n, g_cfg.carPredictMs, rm.blend.blends - rm.carBlendsSeen,
+                 rm.blend.largest, g_cfg.errorBlendMs);
+        rm.carBlendsSeen = rm.blend.blends;
+        rm.blend.largest = 0.0f;
         rm.carAirN = 0;
         cs = {};
         rm.carSince = now;
@@ -4595,8 +4730,8 @@ bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
     return true;
 }
 
-// The weapon a remote holds: this build has no GIVE_WEAPON_TO_PED native, so with weapon_give=0 it is only put
-// in hand (works if the ped has it; weaponsync.h gives it first); guarded, as the arguments are a guess.
+// The weapon a remote holds: this build has no GIVE_WEAPON_TO_PED native, so where weaponsync.h cannot give it it is
+// only put in hand (works if the ped has it; weaponsync.h gives it first); guarded, as the arguments are a guess.
 bool guardedSetWeapon(Ped ped, uint64_t weapon) {
     __try {
         vh::invoke<void>(0xAB6883F352096D4Dull, ped, weapon, TRUE, 0, FALSE, FALSE, 0);  // SET_CURRENT_PED_WEAPON
@@ -4789,7 +4924,7 @@ void bb(uint16_t id, const char* what, const float* at = nullptr, float extra = 
 namespace wsync { bool apply(uint16_t id, Remote& rm, uint64_t now); }  // weaponsync.h
 
 void applyWeapon(uint16_t id, Remote& rm) {
-    if (wsync::apply(id, rm, nowMs())) return;  // weapon_give: given, drawn and put away there
+    if (wsync::apply(id, rm, nowMs())) return;  // weaponsync.h: given, drawn and put away there
     if (rm.weapon == rm.weaponTried) return;
     rm.weaponTried = rm.weapon;
     bool ok = guardedSetWeapon(rm.ped, rm.weapon);
@@ -4887,7 +5022,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
 // The jump test: ways of making a ped jump, tried in turn (this build's TASK_JUMP has no documented
 // arguments; in GTA V it was ped, usePlayerLaunchForce, doSuperJump, useFullSuperJumpForce).
 // Ways 0-3 (TASK_JUMP) did nothing in the first test (0 of 6); 4 and 5 are tried now.
-constexpr int kJumpWayCount = 25;
+constexpr int kJumpWayCount = 26;
 const char* kJumpWays[kJumpWayCount] = {"TASK_JUMP(ped,0)", "TASK_JUMP(ped,1)", "clear tasks + TASK_JUMP(ped,0)",
                                         "clear tasks + TASK_JUMP(ped,1,0,0)", "push up (SET_ENTITY_VELOCITY z 5.5)",
                                         "follow the sender's height (coords each frame)", "TASK_CLIMB(ped,0)",
@@ -4902,7 +5037,8 @@ const char* kJumpWays[kJumpWayCount] = {"TASK_JUMP(ped,0)", "TASK_JUMP(ped,1)", 
                                         "sixm: a standing copy holds no task; standing, put at the take-off pose, then TASK_JUMP; height after 200 ms",
                                         "21, a standing copy's tasks cleared when it stops (no TASK_STAND_STILL)",
                                         "18; standing: FORCE_PED_MOTION_STATE walk, TASK_JUMP the next frame",
-                                        "23; standing: the game's own jump task (0xD55E176AFBCE32A7) first, 23's walk + TASK_JUMP if none in 120 ms"};
+                                        "23; standing: the game's own jump task (0xD55E176AFBCE32A7) first, 23's walk + TASK_JUMP if none in 120 ms",
+                                        "23; standing: SET_PED_DESIRED_MOVE_BLEND_RATIO 0 right after TASK_JUMP"};
 struct JumpStats { int tried = 0, jumped = 0, anim = 0; } g_jumps[kJumpWayCount];
 uint32_t g_jumpTurn = 0;
 int g_jumpRetries = 0;  // jump way 23's retries (the jump test line)
@@ -5232,17 +5368,19 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         }
         if (cur.z - rm.jumpZ > 0.3f) rm.jumpSeen = true;
         rm.jumpRise = std::max(rm.jumpRise, cur.z - rm.jumpZ);
+        rm.jumpTravel = std::max(rm.jumpTravel, std::hypot(cur.x - rm.jumpX, cur.y - rm.jumpY));
         if (now - rm.lastJump > 1000) {
             JumpStats& js = g_jumps[rm.jumpVariant];
             ++js.tried;
             if (rm.jumpSeen) ++js.jumped;
             if (rm.jumpAnim) ++js.anim;
-            logf("jump test: player %u (%s) %s at %.1f m/s: way %d (%s) %s, rose %.2f m, retries %d | so far:%s", id, rm.name.c_str(),
+            logf("jump test: player %u (%s) %s at %.1f m/s: way %d (%s) %s, rose %.2f m, moved %.2f m, retries %d | so far:%s", id,
+                 rm.name.c_str(),
                  rm.jumpSpeed < 0.5f ? "standing" : (rm.jumpSpeed < 2.5f ? "walking" : "running"), rm.jumpSpeed,
                  rm.jumpVariant, kJumpWays[rm.jumpVariant],
                  rm.jumpAnim ? (rm.jumpSeen ? "JUMPED with the jump animation" : "jump animation, no height")
                              : (rm.jumpSeen ? "rose (no jump animation)" : "did not jump"),
-                 rm.jumpRise, rm.jumpRetries, jumpSummary().c_str());
+                 rm.jumpRise, rm.jumpTravel, rm.jumpRetries, jumpSummary().c_str());
             if (rm.jumpWay == 16 || rm.jumpWay >= 18)
                 logf("jump: player %u (%s) way %d %s", id, rm.name.c_str(), rm.jumpWay,
                      rm.jumpFollowing ? "followed the height (no jump animation in time)" : "played TASK_JUMP");
@@ -5296,8 +5434,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         int way = g_cfg.jumpMode >= 0 ? g_cfg.jumpMode : kTry[g_jumpTurn++ % 6];
         // 24 is 23 with another first order for a standing copy (below); the jump test line names 24.
         int variant = way;
-        if (way == 24) way = 23;
+        if (way == 24 || way == 25) way = 23;
         rm.jumpGame = variant == 24 && speed < 0.5f;
+        rm.jumpStill = variant == 25 && speed < 0.5f;
         bb(id, "jump", p.pos, static_cast<float>(way));
         if (way >= 15 && way <= 23) {
             // 17: a copy standing still holds TASK_STAND_STILL(-1); TASK_JUMP on it did nothing 2 of 3 times (15).
@@ -5360,6 +5499,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         rm.jumpVariant = variant;
         rm.jumpWay = way;
         rm.jumpZ = cur.z;
+        rm.jumpX = cur.x;
+        rm.jumpY = cur.y;
+        rm.jumpTravel = 0;
         rm.jumpRise = 0;
         rm.jumpPrevAt = 0;
         rm.jumpAnimAt = 0;
@@ -5384,8 +5526,14 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     } else if (rm.delayedJumpAt && now >= rm.delayedJumpAt) {
         rm.delayedJumpAt = 0;
         bb(id, "jump-order", p.pos, static_cast<float>(rm.jumpWay));
-        if (rm.jumpWay == 23) jumpWay15(id, rm);
-        else if (rm.jumpWay == 10 || rm.jumpWay == 14) TASK::TASK_JUMP(rm.ped, TRUE);
+        if (rm.jumpWay == 23) {
+            jumpWay15(id, rm);
+            // 25: the walk motion state gets the jump started (TASK_JUMP on a standing ped starts only task 439, never
+            // the jump, 437), but it plays the walking jump, forward. A player's own standing jump is task 437 alone
+            // (the task probe, 12-16 test of 0.3.3-beta.13: +437, no 439). Told to stand right after the order, the
+            // copy may take the standing one. Not tested in game: "moved" in the jump test line tells.
+            if (rm.jumpStill) TASK::SET_PED_DESIRED_MOVE_BLEND_RATIO(rm.ped, 0.0f);
+        } else if (rm.jumpWay == 10 || rm.jumpWay == 14) TASK::TASK_JUMP(rm.ped, TRUE);
         else if (rm.jumpWay == 11) vh::invoke<void>(0xFB1F984EF51BF79Eull, rm.ped, TRUE, FALSE, FALSE);
         else {
             Vector3 to = vec(p.pos[0] + p.vel[0], p.pos[1] + p.vel[1], p.pos[2]);
@@ -6560,9 +6708,9 @@ void entsStep(Ped me, uint64_t now) {
         if (lines.size() == 1) lines.push_back("no remote players or cars");
         for (auto& l : lines) {
             logf("ents: %s", l.c_str());
-            kit::chatLine("ents", l, kit::kSun);
+            kit::chatNote("ents", l, kit::kSun);
         }
-        kit::chatLine("ents", g_entsShown ? "marks over remote players and cars on (ents again: off)" : "marks off", kit::kSun);
+        kit::chatNote("ents", g_entsShown ? "marks over remote players and cars on (ents again: off)" : "marks off", kit::kSun);
     }
     if (!g_entsShown) return;
     for (auto& [id, rm] : g_remotes) {
@@ -6741,7 +6889,7 @@ void markStep(Ped me) {
     if (g_markAsk.empty()) return;
     Vector3 at = me.valid() ? ENTITY::GET_ENTITY_COORDS(me, FALSE) : vec(0, 0, 0);
     logf("MARK: %s | at %.1f %.1f %.1f | %zu remotes", g_markAsk.c_str(), at.x, at.y, at.z, g_remotes.size());
-    kit::chatLine("mark", "noted in " + g_logName + ": " + g_markAsk, kit::kSun);
+    kit::chatNote("mark", "noted in " + g_logName + ": " + g_markAsk, kit::kSun);
     g_markAsk.clear();
 }
 
@@ -6750,7 +6898,7 @@ void markStep(Ped me) {
 // ---- the chat's commands (chatcmd.h says which and how; here they act, on the script thread) -----------------------
 // /help, /clear, /players, /id, /pos, /time, /kill, /ping, /fps run here. A server command (its info.json lists
 // them) goes to the server, even with the name of one of ours; with a server that lists none (an older one) every
-// other /command goes to it, as before. chat_commands=0: none of ours, every line as before.
+// other /command goes to it, as before.
 namespace chatcmds {
 
 void note(const std::string& tag, const std::string& s, uint32_t c = kit::kAqua) {
@@ -6904,7 +7052,6 @@ bool run(const std::string& w, const std::string& line, const chatcmd::ServerCha
 
 // A line that starts with "/": true when it was dealt with here (run, or held back as unknown).
 bool line(const std::string& l, uint64_t now) {
-    if (!ui::g_chatCommands) return false;
     std::string w = chatcmd::word(l);
     if (w.empty()) return false;
     chatcmd::ServerChat srv = ui::serverChat();
@@ -6922,7 +7069,6 @@ bool line(const std::string& l, uint64_t now) {
     case chatcmd::RUN_HERE: return run(w, l, srv, now);
     case chatcmd::TO_SERVER: return false;
     case chatcmd::UNKNOWN:
-        if (ui::g_chatUnknownSend) return false;
         note("chat", "no command /" + w + " here or on this server: /help lists them", kit::kWarn);
         return true;
     }
@@ -6958,7 +7104,7 @@ void chatQueueStep() {
 // everyone else's copy.
 void runChatLine(const std::string& line) {
     // The test commands (ents, mark, controls, clearworld, tasks, scripts) are the F8 console's since 2026-12-14.
-    if (chatcmds::line(line, nowMs())) return;  // /help, /players and the rest of ours (chat_commands=0: none)
+    if (chatcmds::line(line, nowMs())) return;  // /help, /players and the rest of ours
     sendBlob(8,std::vector<uint8_t>(line.begin(), line.end()));
     logf("chat: sent %zu bytes", line.size());
 }
@@ -7090,6 +7236,7 @@ void sendStage2(Ped me, uint64_t now) {
                 for (auto& [l, mv] : g_myVehicles)
                     if (mv.veh == veh) local = l;
                 if (!local) {
+                    trafficsync::takenByUs(veh);  // one we shared as traffic: that share goes, or it shows twice
                     local = g_nextLocal;
                     g_nextLocal = static_cast<uint16_t>(g_nextLocal % 250 + 1);  // the mirror uses the low 8 bits
                     MyVehicle& mv = g_myVehicles[local];
@@ -7233,7 +7380,7 @@ void sendStage2(Ped me, uint64_t now) {
     }
 
     // Weapon in hand, aiming.
-    uint64_t weapon = wsync::sendable(me, currentWeapon(me));  // its item hash (weapon_give), 0 for none
+    uint64_t weapon = wsync::sendable(me, currentWeapon(me));  // its item hash (weaponsync.h), 0 for none
     g_heldItem = weapon;
     int player = vh::invoke<int>(0x26A8372BB81C7A4Full);                   // GET_PLAYER_INDEX
     // IS_PLAYER_FREE_AIMING, held through its drops of a frame or two (aim.h, OwnAim). Binoculars at the eyes count
@@ -8367,6 +8514,7 @@ uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
 #include "carry.h"
 #include "gearsync.h"
 #include "lookat.h"
+#include "grimesync.h"
 #include "slowmo.h"
 #include "actionprobe.h"
 #include "phone.h"
@@ -8509,8 +8657,11 @@ void personalStep(Ped me, uint64_t now) {
 void tickBody();
 // A pass of ours over 500 ms: the game stood still for it (a copy being made waits up to 300 ticks).
 // Every frame: the crouch button's taps (IS_CONTROL_JUST_PRESSED, INPUT_DUCK) and the sprint button, for duckWatch.
-// The first crouch tap and the first climb of the session also start the task probe for 20 s ("tasks:" in the log,
-// actionprobe.h; task_probe=0: not), so a game shows which of the game's tasks a crouch and a climb are.
+// The first crouch tap, the first climb and the first cover press (or start of the cover task) of the session also
+// start the task probe for 20 s ("tasks:" in the log, actionprobe.h; task_probe=0: not), so a game shows which of the
+// game's tasks a crouch, a climb and cover are.
+// The cover button: INPUT_COVER, the joaat of V's name as the others here; whether this build answers to it is not known
+// yet: "cover:" lines say when it was read and whether the cover task (413) ran 600 ms later.
 bool guardedJustPressed(Hash action, bool& out) {
     __try {
         out = PAD::IS_CONTROL_JUST_PRESSED(0, action) != 0;
@@ -8519,7 +8670,10 @@ bool guardedJustPressed(Hash action, bool& out) {
 }
 void inputFrame(Ped me, uint64_t now) {
     static const Hash kDuck = static_cast<Hash>(joaatName("INPUT_DUCK")), kSprint = static_cast<Hash>(joaatName("INPUT_SPRINT"));
-    static bool broken = false, probedDuck = false, probedClimb = false;
+    static const Hash kCover = static_cast<Hash>(joaatName("INPUT_COVER"));
+    static bool broken = false, probedDuck = false, probedClimb = false, probedCover = false;
+    static uint64_t coverPressAt = 0;
+    static int coverLines = 0;
     if (broken || !ENTITY::DOES_ENTITY_EXIST(me)) return;
     bool tap = false, sprint = false;
     if (!guardedJustPressed(kDuck, tap) || !guardedControl(kSprint, sprint)) {
@@ -8530,7 +8684,23 @@ void inputFrame(Ped me, uint64_t now) {
     g_sprintHeld = sprint;
     g_mySpeed = ENTITY::GET_ENTITY_SPEED(me);
     if (tap) ++g_duckTaps;
+    bool coverTap = false;
+    guardedJustPressed(kCover, coverTap);
+    if (coverTap && coverLines < 20) coverPressAt = now;
+    if (coverPressAt && now - coverPressAt >= 600) {
+        coverPressAt = 0;
+        bool in = false;
+        bool ok = guardedInCover(me, in);
+        ++coverLines;
+        logf("cover: the cover button (INPUT_COVER) was pressed; 600 ms on, our cover task (413) %s%s", !ok ? "could not be read" : in ? "runs" : "does not run",
+             coverLines == 20 ? " (last such line)" : "");
+    }
     if (!g_cfg.taskProbe || actionprobe::g.until) return;
+    if ((coverTap || g_ourCover) && !probedCover) {
+        probedCover = true;
+        actionprobe::start(20, coverTap ? "the first cover press" : "the cover task starting", false);
+        return;
+    }
     if (tap && !probedDuck) {
         probedDuck = true;
         actionprobe::start(20, "the first crouch tap", false);
@@ -8580,6 +8750,7 @@ void tickBody() {
     carry::step(me, now);
     gearsync::step(me, g_heldItem, now);
     lookat::step(me, now);
+    grimesync::step(me, now);
     slowmo::step(me, now);
     inputFrame(me, now);
     actionprobe::step(me, now);
@@ -8591,6 +8762,8 @@ void tickBody() {
     g_step = "voice";
     voiceFrame(me, now, nui::ingame() ? gameInFront() && !nui::keyboardTaken()
                                       : gameInFront() || (nui::focused() && nui::keepingInput() && nui::helperFocused()));
+    g_step = "lips";
+    lipsFrame(now);
     g_step = "personal";
     personalStep(me, now);
 

@@ -16,4 +16,4 @@ description: >-
 3. Refresh `Cargo.lock` (`cargo check --workspace`) and run `cargo test --release --workspace`.
 4. Write English release notes at `docs/releases/v<version>.md`.
 5. Verify `cli/src/update.rs` trusted repos and `packaging/installer.iss` `AppId` were not modified.
-6. Commit (`chore(release): bump version to <version>`) and push; `.github/workflows/release.yml` builds the zip, installer, and `SHA256SUMS.txt` automatically.
+6. Commit (`chore(release): bump version to <version>`) and push; `.github/workflows/release.yml` builds the zip, installer, the server-only archives (`VI-MP-server-v<version>-win64.zip`, `-linux-x64.tar.gz`, `-linux-arm64.tar.gz`) and `SHA256SUMS.txt` automatically.

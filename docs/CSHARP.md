@@ -49,7 +49,7 @@ When the first C# resource starts, the console says `[cs] .NET 10.0.16 runs the 
 | Convar | Default | What it does |
 |---|---|---|
 | `vimp_csharp` | `0` | `1` runs the resources' server C# in .NET. Read when each resource starts |
-| `vimp_dotnet` | `dotnet\dotnet.exe` beside `vimp-server`, else `dotnet` on the PATH | Another .NET program |
+| `vimp_dotnet` | `dotnet\dotnet.exe` beside `vimp-server` (on Linux `dotnet/dotnet`, the .NET runtime's own archive extracted as `dotnet`), else `dotnet` on the PATH | Another .NET program |
 | `vimp_csharp_host` | `cs\CitizenFX.Core.Server.dll` beside `vimp-server` | Where the C# host is |
 
 ### Writing a resource

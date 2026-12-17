@@ -544,5 +544,6 @@
   "set.sec.interface": "Interfaz",
   "set.sec.launcher": "Launcher",
   "set.sec.advanced": "Avanzado",
-  "set.sec.where": "El build, el juego y el perfil de consola son de cada instalación: ve a Instalaciones."
+  "set.sec.where": "El build, el juego y el perfil de consola son de cada instalación: ve a Instalaciones.",
+  "set.sec.keys": "Teclas"
 }

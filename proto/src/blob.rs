@@ -341,6 +341,11 @@ pub const OBJ_BROKEN: u8 = 1 << 0;
 pub const OBJ_LOOTED: u8 = 1 << 1;
 pub const OBJ_FRAG: u8 = 1 << 2;
 
+/// `HELLO_OBJECTS` from a client, its optional `u8 flags`: it reports an object as broken only when the game says it
+/// is (HAS_OBJECT_BEEN_BROKEN). A client without it (before this) read GET_OBJECT_FRAGMENT_DAMAGE_HEALTH, which is 0
+/// for every object that does not break, and reported those as broken: the server ignores its OBJ_STATE.
+pub const OBJECTS_TRUE_BROKEN: u8 = 1 << 0;
+
 /// Encodes `KIND_OBJ_STATE`: `u32 model`, `f32 x, y, z`, `u8 state`, `u8 frag_idx`, `u16 flags`.
 pub fn obj_state(model: u32, pos: [f32; 3], state: u8, frag_idx: u8, flags: u16) -> Vec<u8> {
     let mut v = Vec::with_capacity(20);

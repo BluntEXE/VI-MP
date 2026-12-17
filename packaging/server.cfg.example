@@ -76,9 +76,10 @@
 #set vimp_server_log_dir "server-logs"
 #set vimp_server_log_total_mb 500
 
-# The game's own people (NPCs), traffic and parked cars are not shared between players for now: two games on the same
-# save each showed their own and the other's copy. vimp_npc_sync, vimp_npc_handover, vimp_npc_in_vehicles,
-# vimp_traffic_sync, vimp_parked_sync and vimp_traffic_handover are ignored.
+# The game's own people (NPCs), traffic and parked cars are always shared: where two players meet, the game of the
+# lower id makes them and the other shows its copies. vimp_npc_sync, vimp_traffic_sync and vimp_parked_sync are
+# ignored, and so are vimp_npc_handover, vimp_npc_in_vehicles and vimp_traffic_handover (handing them over to another
+# player is not available for now).
 # Hits on a shared person's copy go to its owner, whose game hurts it (on by default; off: copies are invincible).
 #set vimp_npc_damage "on"
 # Minutes a vehicle no one drives stays in everyone's game, kept by the server (left parked, or its owner left).
@@ -177,6 +178,11 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 #set vimp_net_budget_kbps 512
 #set vimp_max_dgram_bytes 1200
 #set vimp_delay_max_ms 700
+# Remote cars are drawn where their driver is now, carried past their newest pose by at most vimp_car_predict_ms
+# (0..500; a line slower than that shows its cars that far ahead of their newest pose). A correction a new pose makes
+# is eased in over vimp_error_blend_ms (0..1000), for cars and people.
+#set vimp_car_predict_ms 300
+#set vimp_error_blend_ms 200
 #
 # Phases 1 to 5 — always on, each negotiated with the player's game: broken world objects, ped activities, vehicle
 # horn, indicators, engine, siren, radio and locks, NPC reactions and dedup, police, wanted level, armed NPCs,

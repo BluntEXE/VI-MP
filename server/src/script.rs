@@ -383,9 +383,21 @@ fn exe_dir() -> PathBuf {
     std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.to_path_buf())).unwrap_or_default()
 }
 
-fn bundled(dir: &Path, shipped: &[&str]) -> Option<PathBuf> {
-    let p = shipped.iter().fold(dir.to_path_buf(), |p, part| p.join(part));
-    p.is_file().then_some(p)
+/// Node.js shipped beside vimp-server: `node\node.exe` on Windows (the runtimes zip); on Linux `node/bin/node`, the
+/// layout of Node.js's own tarball extracted as `node`, or `node/node`.
+#[cfg(windows)]
+const SHIPPED_NODE: &[&[&str]] = &[&["node", "node.exe"]];
+#[cfg(not(windows))]
+const SHIPPED_NODE: &[&[&str]] = &[&["node", "bin", "node"], &["node", "node"]];
+/// The .NET runtime shipped beside vimp-server: its own archive's layout, extracted as `dotnet`.
+#[cfg(windows)]
+const SHIPPED_DOTNET: &[&[&str]] = &[&["dotnet", "dotnet.exe"]];
+#[cfg(not(windows))]
+const SHIPPED_DOTNET: &[&[&str]] = &[&["dotnet", "dotnet"]];
+
+/// The first of `shipped` (each a path under `dir`, folder by folder) that is a file.
+fn bundled(dir: &Path, shipped: &[&[&str]]) -> Option<PathBuf> {
+    shipped.iter().map(|parts| parts.iter().fold(dir.to_path_buf(), |p, part| p.join(part))).find(|p| p.is_file())
 }
 
 impl Runtime {
@@ -946,7 +958,7 @@ impl Runtime {
         exe_dir().join("cs").join("CitizenFX.Core.Server.dll")
     }
 
-    fn program(&self, convar: &str, shipped: &[&str], fallback: &str) -> String {
+    fn program(&self, convar: &str, shipped: &[&[&str]], fallback: &str) -> String {
         if let Some(p) = self.convar(convar).filter(|s| !s.trim().is_empty()) {
             return p.trim().to_string();
         }
@@ -958,11 +970,11 @@ impl Runtime {
         if !bridge.running() {
             match lang {
                 Lang::Js => {
-                    let version = bridge.start(&self.program("vimp_js_node", &["node", "node.exe"], "node"))?;
+                    let version = bridge.start(&self.program("vimp_js_node", SHIPPED_NODE, "node"))?;
                     self.print(format!("[js] Node.js {version} runs the resources' server JavaScript (vimp_js)"));
                 }
                 Lang::Cs => {
-                    let version = bridge.start_dotnet(&self.program("vimp_dotnet", &["dotnet", "dotnet.exe"], "dotnet"), &self.csharp_host())?;
+                    let version = bridge.start_dotnet(&self.program("vimp_dotnet", SHIPPED_DOTNET, "dotnet"), &self.csharp_host())?;
                     self.print(format!("[cs] .NET {version} runs the resources' server C# (vimp_csharp)"));
                 }
             }
@@ -2708,11 +2720,16 @@ mod tests {
     fn shipped_programs_come_first() {
         let dir = std::env::temp_dir().join(format!("vimp-bundled-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(bundled(&dir, &["node", "node.exe"]), None);
-        std::fs::create_dir_all(dir.join("node")).unwrap();
+        assert_eq!(bundled(&dir, &[&["node", "node.exe"]]), None);
+        std::fs::create_dir_all(dir.join("node").join("bin")).unwrap();
         std::fs::write(dir.join("node").join("node.exe"), b"").unwrap();
-        assert_eq!(bundled(&dir, &["node", "node.exe"]), Some(dir.join("node").join("node.exe")));
-        assert_eq!(bundled(&dir, &["node"]), None);
+        assert_eq!(bundled(&dir, &[&["node", "node.exe"]]), Some(dir.join("node").join("node.exe")));
+        assert_eq!(bundled(&dir, &[&["node"]]), None);
+        // The first one there wins, in order.
+        std::fs::write(dir.join("node").join("bin").join("node"), b"").unwrap();
+        let both: &[&[&str]] = &[&["node", "bin", "node"], &["node", "node.exe"]];
+        assert_eq!(bundled(&dir, both), Some(dir.join("node").join("bin").join("node")));
+        assert_eq!(bundled(&dir, &[&["node", "missing"], &["node", "node.exe"]]), Some(dir.join("node").join("node.exe")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

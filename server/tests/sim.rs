@@ -1318,6 +1318,32 @@ fn a_speaker_learns_who_hears_them() {
     assert_eq!(muted, vec![vimp_proto::VA_MUTED]);
 }
 
+/// Proximity voice stays in the speaker's routing bucket: a player near them in another bucket does not see them and does
+/// not hear them; a player the script names is heard across buckets.
+#[test]
+fn proximity_voice_stays_in_the_routing_bucket() {
+    let mut w = World::new(Conditions::PERFECT, 61);
+    let a = w.add("Ana");
+    let b = w.add("Bea");
+    w.run(1_000, |w| {
+        w.walk(a, at(0.0));
+        w.walk(b, at(5.0));
+    });
+    let (ida, idb) = (w.id(a), w.id(b));
+    let heard = |w: &mut World, seq: u16, players: Vec<u16>| -> bool {
+        let frame = Msg::Voice { seq, flags: vimp_proto::VF_PROXIMITY, range: 15.0, channels: vec![], players, data: vec![0xFC; 20] };
+        let now = w.now;
+        w.core.on_datagram(addr(a + 1), &frame.encode(), now);
+        w.core.take_out().iter().any(|(to, bytes)| *to == addr(b + 1) && matches!(Msg::decode(bytes), Some(Msg::VoiceFrom { from, .. }) if from == ida))
+    };
+    assert!(heard(&mut w, 1, vec![]), "5 m away, the same bucket: heard");
+    assert!(w.core.set_player_routing_bucket(idb, 3));
+    assert!(!heard(&mut w, 2, vec![]), "another bucket: not heard");
+    assert!(heard(&mut w, 3, vec![idb]), "named by the script: heard across buckets");
+    assert!(w.core.set_player_routing_bucket(idb, 0));
+    assert!(heard(&mut w, 4, vec![]), "back in the same bucket: heard");
+}
+
 // ---- vehicles handed over by the server, and seats it checks (blob::KIND_OWNER, KIND_SEAT) ---------------
 
 mod handover {
@@ -1360,6 +1386,25 @@ mod handover {
                 w.cl[i].send_vehicle_move(car, at(if i == ids[0] { 1.0 } else { car_x }), l);
             }
         }
+    }
+
+    #[test]
+    fn a_parked_car_a_player_drives_is_no_longer_traffic() {
+        // A's game shares a parked car (NODE_TRAFFIC kind 2). B takes the wheel: from then on it is B's car, handed
+        // over and kept like any player's car, and A is not counted as sharing cars because of it.
+        let xs = [0.0, 5.0];
+        let (mut w, ids, car) = setup(Conditions::PERFECT, 7, &xs);
+        let (a, b) = (ids[0], ids[1]);
+        let (ida, idb) = (w.id(a), w.id(b));
+        w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(0, 0));
+        w.cl[a].set_node(car, vimp_proto::NODE_TRAFFIC, vimp_proto::traffic_meta(2, 0));
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert!(w.core.traffic.is_parked(car), "shared as parked");
+        w.cl[b].request_seat(car, -1, true);
+        w.run(2000, |w| tick(w, &ids, &xs, car, 20.0, &[]));
+        assert_eq!(w.core.vehicle_owner(car), Some((idb, 1)), "{:?}", w.core.log);
+        assert_eq!(w.core.traffic.kind(car), vimp_server::traffic::TRAFFIC_PLAYER, "a player's car now");
+        assert!(w.core.log.iter().any(|l| l.contains("a player's car now, no longer traffic")));
     }
 
     #[test]
@@ -3187,9 +3232,10 @@ fn utc_dates_and_file_safe_names() {
 
 /// People shared (HELLO_NPCS): a client that says so is answered with the most it may share, may claim that many
 /// ENTITY_PED entities (apart from its vehicles), and the others see them; one that did not say so claims none.
-/// `npc_sync` off (as the server ships for now): no answer, no people.
+/// `npc_sync` is on as the server ships; off (tests only): no answer, no people.
 #[test]
 fn people_are_shared_after_hello_npcs_within_their_own_limit() {
+    assert!(Config::default().npc_sync, "the game's own people are shared by default");
     use vimp_proto::{blob, Item, ENTITY_PED};
     fn items(core: &mut Core, to: SocketAddr) -> Vec<Item> {
         core.take_out()
@@ -3790,14 +3836,15 @@ fn a_big_download_is_paced_and_does_not_hold_back_nodes() {
     assert!(worst_lag <= 3, "Ana's node was {worst_lag} versions old at worst while Bea downloaded");
 }
 
-/// S4: broken and looted world objects are relayed and persisted for late joiners.
+/// S4: broken and looted world objects are relayed and persisted for late joiners. An older game (HELLO_OBJECTS with no
+/// OBJECTS_TRUE_BROKEN) is shown them, but its own reports are ignored: it reported objects that do not break.
 #[test]
 fn broken_world_objects_persist_for_late_joiners() {
     use vimp_proto::blob;
     let mut w = World::new(Conditions::PERFECT, 41);
     let a = w.add("Ana");
     w.run(400, |w| w.walk(a, at(10.0)));
-    w.cl[a].send_blob(blob::KIND_HELLO_OBJECTS, &[]);
+    w.cl[a].send_blob(blob::KIND_HELLO_OBJECTS, &[blob::OBJECTS_TRUE_BROKEN]);
     w.run(300, |w| w.walk(a, at(10.0)));
     w.cl[a].send_blob(blob::KIND_OBJ_STATE, &blob::obj_state(0xCAFE_0001, [12.0, 0.0, 0.0], blob::OBJ_BROKEN, 0, 0));
     w.run(300, |w| w.walk(a, at(10.0)));
@@ -3822,6 +3869,17 @@ fn broken_world_objects_persist_for_late_joiners() {
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].0, 0xCAFE_0001);
     assert_eq!(got[0].2, blob::OBJ_BROKEN);
+    // Bea's game is older: what it says is broken is not kept, nor sent to Ana.
+    let refused = w.core.world_objects.refused;
+    w.cl[b].send_blob(blob::KIND_OBJ_STATE, &blob::obj_state(0xCAFE_0002, [16.0, 0.0, 0.0], blob::OBJ_BROKEN, 0, 0));
+    w.run(400, |w| {
+        w.walk(a, at(10.0));
+        w.walk(b, at(15.0));
+    });
+    assert_eq!(w.core.world_objects.len(), 1);
+    assert_eq!(w.core.world_objects.refused, refused + 1);
+    assert!(!w.cl[a].blobs.iter().any(|(k, d)| *k == blob::KIND_OBJ_STATE && blob::read_obj_state(d).is_some_and(|o| o.0 == 0xCAFE_0002)));
+    assert!(w.core.log.iter().any(|l| l.contains("runs an older game, which reports objects that are not broken")));
 }
 
 /// S10: shared NPCs survive owner release / disconnect via KIND_OWNER handover.
@@ -4242,13 +4300,13 @@ fn a_game_that_never_reports_is_put_out_but_not_on_the_server_s_own_machine() {
     assert!(not_taken(&r).is_some_and(|s| s.contains("cannot be read")), "{:?}", r.core.log);
 }
 
-/// As the server ships: the game's own people, traffic and parked cars are not shared, and no HELLO for them is
-/// answered (two games on the same save showed everything twice). Players' own vehicles are still handed over.
+/// As the server ships: the game's own people, traffic and parked cars are shared (HELLO_NPCS and HELLO_TRAFFIC are
+/// answered; one game makes them where two players meet). Handing them over stays off.
 #[test]
-fn ambient_people_and_traffic_are_not_shared_by_default() {
+fn ambient_people_and_traffic_are_shared_by_default() {
     use vimp_proto::{blob, Item};
     let cfg = Config::default();
-    assert!(!cfg.npc_sync && !cfg.npc_handover && !cfg.traffic_sync && !cfg.parked_sync && !cfg.traffic_handover);
+    assert!(cfg.npc_sync && !cfg.npc_handover && cfg.traffic_sync && cfg.parked_sync && !cfg.traffic_handover);
     let mut core = Core::new(cfg);
     core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 1), 0);
     let _ = core.take_out();
@@ -4269,5 +4327,6 @@ fn ambient_people_and_traffic_are_not_shared_by_default() {
         })
         .collect();
     assert!(answered.contains(&blob::KIND_HELLO_VEHICLES), "players' vehicles are still shared");
-    assert!(!answered.contains(&blob::KIND_HELLO_NPCS) && !answered.contains(&blob::KIND_HELLO_TRAFFIC), "nothing of the game's own is");
+    assert!(answered.contains(&blob::KIND_HELLO_NPCS), "the game's own people are shared (one game makes them where two players meet)");
+    assert!(answered.contains(&blob::KIND_HELLO_TRAFFIC), "and the game's own traffic and parked cars");
 }

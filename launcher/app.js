@@ -535,6 +535,25 @@
     ['voice_mode', [['ptt', t('opt.voice.ptt')], ['open', t('opt.voice.open')]]],
     ['voice_volume', PCT([0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2])],
     ['mic_gain', PCT([0.5, 0.75, 1, 1.5, 2, 3])],
+    ['chat_lines', [3, 5, 7, 10, 15].map((v) => [String(v), String(v)])],
+    ['chat_lines_typing', [8, 12, 16, 20, 30].map((v) => [String(v), String(v)])],
+  ];
+  // The game's keys, as vimp.ini names them (client/vimp.cpp keyByName); a key set by hand stays a choice (gamePick).
+  const KEY = (names) => names.map((n) => [n, n === 'none' ? t('opt.none') : `key.${n}` in I18N.en ? t(`key.${n}`) : n]);
+  const KEYS = () => [
+    ['chat_key', KEY(['Enter', 'T', 'Y', 'U'])],
+    ['players_key', KEY(['F3', 'F1', 'F12', 'P'])],
+    ['voice_key', KEY(['N', 'CAPSLOCK', 'LALT', 'B', 'Z'])],
+    ['menu_key', KEY(['F2', 'F1', 'F12'])],
+    ['console_key', KEY(['F8', 'F1', 'F12'])],
+    ['debug_key', KEY(['F11', 'F12', 'F1'])],
+    ['scoreboard_key', KEY(['F4', 'F1', 'F12', 'none'])],
+    ['map_key', KEY(['DOWN', 'UP', 'LEFT', 'RIGHT', 'none'])],
+    ['big_map_key', KEY(['none', 'M'])],
+    ['weapon_pickup_key', KEY(['E', 'F', 'G', 'Q', 'none'])],
+    ['weapon_drop_key', KEY(['none', 'X', 'Z', 'Q', 'G'])],
+    ['passenger_key', KEY(['G', 'F', 'E', 'none'])],
+    ['point_key', KEY(['B', 'X', 'Z', 'none'])],
   ];
   // Advanced: the trace channel (docs/TRACE.md). '' is the client's default; read when the game starts.
   const ADVANCED = () => [
@@ -561,7 +580,7 @@
   // sends all of them whichever section is open. The build, game and console are an installation's (Installations).
   // Advanced (traces and sync tuning, for tests and bug reports) shows only on the Beta channel; its rows are still
   // drawn (hidden) on Stable, so Save keeps what they hold.
-  const SET_SECS = ['player', 'voice', 'interface', 'launcher', 'advanced'];
+  const SET_SECS = ['player', 'voice', 'interface', 'keys', 'launcher', 'advanced'];
   const betaChannel = () => (($('#s-update_channel') || {}).value || (st.info.settings || {}).update_channel) === 'beta';
   function drawSettings() {
     const v = st.info.settings || {};
@@ -585,7 +604,8 @@
       <div class="setbody">
       ${sec('player', pick('language', ...lh('language')) + text('name', ...lh('name')) + pick('discord', ...lh('discord')))}
       ${sec('voice', g ? inGame + rows(['voice', 'voice_mode', 'voice_volume', 'mic_gain']) + audioRows(g) : none)}
-      ${sec('interface', g ? inGame + rows(['tag_range', 'ui_scale']) : none)}
+      ${sec('interface', g ? inGame + GAME().filter(([k]) => !['debug', 'voice', 'voice_mode', 'voice_volume', 'mic_gain'].includes(k)).map((r) => gamePick(g, r)).join('') : none)}
+      ${sec('keys', g ? `<p class="lead">${esc(t('set.h.keys.hint'))}</p>` + KEYS().map((r) => gamePick(g, r)).join('') : none)}
       ${sec('launcher', pick('auto_update', ...lh('auto_update')) + pick('update_channel', ...lh('update_channel')) + pick('news', ...lh('news'))
         + `<div class="row"><label>${esc(t('set.version'))}</label><span class="note" id="upd-note">${esc(updNote())}</span><div class="btn2" id="upd-check2">${esc(t('set.version.check'))}</div></div>
       <div id="ver-row">${versionRow()}</div>`)}
@@ -2099,7 +2119,7 @@
         { id: '1', name: 'VODKA', larp: 'C:\\Vodka\\vodka-win64', runtime: '', console: '', game: 'C:\\filemanager\\GTA6\\game_scarlett_master.exe', base_save: 'off' },
         { id: '2', name: 'larp 1.3', larp: 'C:\\Games\\larp-runtime', runtime: 'larp', console: 's', game: '', base_save: 'on' }] };
     }
-    window.vimp.state({ profile: 'Alex', setup: st.sampleSetup, settings: { language: st.sampleLang ?? I18N.pref, name: 'Alex', installs: st.sampleInst.list.map((x) => ({ ...x })), install: st.sampleInst.install, update_channel: (st.update || {}).channel || 'stable', ingame: { debug: '0', tag_range: '150', ui_scale: '1', voice: '1', voice_mode: 'ptt', voice_volume: '1', mic_gain: '1', voice_input_device: 'mic-2', voice_output_device: '', trace: '', trace_level: 'info', trace_snapshot_hz: '', trace_legacy_log: '1', trace_csv: '', native_tags: '0', car_copies_max: '96', stand_heading_deg: '6', jump_turn_pause_ms: '300', order_budget: '16', jump_vz_air: '1.2'} },
+    window.vimp.state({ profile: 'Alex', setup: st.sampleSetup, settings: { language: st.sampleLang ?? I18N.pref, name: 'Alex', installs: st.sampleInst.list.map((x) => ({ ...x })), install: st.sampleInst.install, update_channel: (st.update || {}).channel || 'stable', ingame: { debug: '0', tag_range: '150', ui_scale: '1', voice: '1', voice_mode: 'ptt', voice_volume: '1', mic_gain: '1', voice_input_device: 'mic-2', voice_output_device: '', trace: '', trace_level: 'info', trace_snapshot_hz: '', trace_legacy_log: '1', trace_csv: '', native_tags: '0', car_copies_max: '96', stand_heading_deg: '6', jump_turn_pause_ms: '300', order_budget: '16', jump_vz_air: '1.2', chat_lines: '7', chat_lines_typing: '12', chat_key: 'Enter', players_key: 'F3', voice_key: 'N', menu_key: 'F2', console_key: 'F8', debug_key: 'F11', scoreboard_key: 'F4', map_key: 'DOWN', big_map_key: 'none', weapon_pickup_key: 'E', weapon_drop_key: 'none', passenger_key: 'G', point_key: 'K'} },
       // ?client=missing (or other, changed, absent): the footer's word for the client.
       ...((c) => (c ? { game: 'vodka · vodka-release', client: `vimp.asi ${c === 'missing' ? 'missing, installs on Connect' : c}`, vicehook: c === 'missing' ? 'missing, installs on Connect' : 'ready', clientParts: [{ name: 'ViceHook', state: c === 'missing' ? 'missing' : 'ready' }, { name: 'vimp.asi', state: c }] }
         : { game: 'larp 1.3.0 · GTA VI 1.0.2.1', client: 'vimp.asi ready', vicehook: 'ready', clientParts: [{ name: 'ViceHook', state: 'ready' }, { name: 'vimp.asi', state: 'ready' }] }))(new URLSearchParams(location.search).get('client')),

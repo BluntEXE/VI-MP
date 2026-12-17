@@ -501,6 +501,8 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     // A late pose's step eased out over this, and how long a person is carried past its newest pose (client/blend.h)
     "vimp_error_blend_ms",
     "vimp_ped_run_on_ms",
+    // How far past its newest pose a remote car is drawn, to show it in the present (client vimp.cpp carTime)
+    "vimp_car_predict_ms",
     // How many times a second each kind of sync data goes (client/syncrates.h)
     "vimp_sync_hz",
     "vimp_npc_rate",
@@ -516,7 +518,7 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     "vimp_catchup_mode",
     "vimp_walk_order",
     "vimp_ahead_cap",
-    // How a remote player's jump is played (0-24, jump_mode's ways): the jumptest resource's A/B
+    // How a remote player's jump is played (0-25, jump_mode's ways): the jumptest resource's A/B
     "vimp_jump_style",
     "players_only",
     "empty_world",
@@ -530,7 +532,6 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     // Phase 5 (player & vehicle polish)
     "vimp_melee_guarded",
     "vimp_look_sync",
-    "vimp_down_sync",
     "vimp_ladder_sync",
     // Phase 6 (diagnostics)
     "vimp_sync_scoreboard",

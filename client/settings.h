@@ -180,15 +180,67 @@ std::string secondsLabel(float v) { return v == 0 ? "Never" : std::to_string(sta
 
 // Weapon keys: the letter, or none.
 Opt keyRow(const char* key, const char* group, const char* label, const char* hint, int* vk) {
-    Opt o{key, group, label, hint, {{"none", "None"}, {"E", "E"}, {"F", "F"}, {"G", "G"}, {"Q", "Q"}, {"X", "X"}, {"Z", "Z"}}, false, false};
-    o.get = [vk] {
-        if (!*vk) return std::string("none");
-        if ((*vk >= '0' && *vk <= '9') || (*vk >= 'A' && *vk <= 'Z')) return std::string(1, static_cast<char>(*vk));
-        return keyName(*vk);
-    };
+    Opt o{key, group, label, hint, {{"none", "None"}, {"B", "B"}, {"E", "E"}, {"F", "F"}, {"G", "G"}, {"Q", "Q"}, {"X", "X"}, {"Z", "Z"}}, false, false};
+    o.get = [vk] { return keyIniName(*vk); };
     o.set = [vk](const std::string& v) { *vk = keyByName(v); };
     o.page = 1;
     return o;
+}
+
+extern int g_menuKey;  // below
+
+// A key's label in the menu: "Caps Lock" for CAPSLOCK and the like; letters and F keys as they are.
+std::string keyLabel(const std::string& n) {
+    if (n == "none") return "None";
+    if (n == "CAPSLOCK") return "Caps Lock";
+    if (n == "LALT") return "Left Alt";
+    if (n == "UP" || n == "DOWN" || n == "LEFT" || n == "RIGHT") return std::string(1, n[0]) + chatcmd::lower(n.substr(1)) + " arrow";
+    return n;
+}
+
+// A key on the settings page (group Keys), applied at once: `names` are its choices as vimp.ini writes them; one the
+// player set by hand stays a choice. `none` among them lets it be turned off; else a key that is not one is ignored.
+Opt keyOpt(const char* key, const char* label, const char* hint, int* vk, std::vector<std::string> names) {
+    std::vector<Choice> ch;
+    bool noneOk = false;
+    for (const std::string& n : names) {
+        ch.push_back({n, keyLabel(n)});
+        noneOk = noneOk || n == "none";
+    }
+    Opt o{key, "Keys", label, hint, ch, false, false};
+    o.get = [vk] { return keyIniName(*vk); };
+    o.set = [vk, noneOk](const std::string& v) {
+        int k = keyByName(v);
+        if (k || noneOk) *vk = k;
+    };
+    o.refresh = [ch](Opt& self) {
+        self.choices = ch;
+        std::string cur = self.get();
+        bool have = false;
+        for (auto& c : ch) have = have || c.value == cur;
+        if (!have) self.choices.insert(self.choices.begin(), {cur, keyLabel(cur)});
+    };
+    o.refresh(o);
+    return o;
+}
+
+// The game's keys, on the settings page. console_key and big_map_key are read when the game starts.
+void keyRows(std::vector<Opt>& o) {
+    o.push_back(keyOpt("chat_key", "Open the chat", "Enter, or a letter if you prefer.", &ui::g_chatKey, {"Enter", "T", "Y", "U"}));
+    o.push_back(keyOpt("players_key", "Player list", "Shows and hides the list of players.", &ui::s.listKey, {"F3", "F1", "F12", "P"}));
+    o.push_back(keyOpt("voice_key", "Push to talk", "Held to talk, when Talk is push to talk.", &g_cfg.voiceKey, {"N", "CAPSLOCK", "LALT", "B", "Z"}));
+    o.push_back(keyOpt("menu_key", "This menu", "Opens and closes these settings.", &g_menuKey, {"F2", "F1", "F12"}));
+    o.push_back(keyOpt("debug_key", "Debug panel", "Shows and hides the debug panel, when it is on.", &g_cfg.debugKey, {"F11", "F12", "F1"}));
+    o.push_back(keyOpt("scoreboard_key", "Scoreboard", "Held to show the scoreboard.", &g_cfg.scoreboardKey, {"F4", "F1", "F12", "none"}));
+    o.push_back(keyOpt("map_key", "Minimap", "Brings the game's minimap up for a few seconds.", &g_cfg.mapKey, {"DOWN", "UP", "LEFT", "RIGHT", "none"}));
+    Opt c = restartRow("console_key", "Keys", "Console", "Opens the F8 console. Takes effect when the game starts again.", "F8",
+                       {{"F8", "F8"}, {"F1", "F1"}, {"F12", "F12"}});
+    c.page = 0;
+    o.push_back(c);
+    Opt m = restartRow("big_map_key", "Keys", "Big map", "Opens the game's map (game 1.0.2.1). Takes effect when the game starts again.", "none",
+                       {{"none", "None"}, {"M", "M"}});
+    m.page = 0;
+    o.push_back(m);
 }
 
 // The debug and tests page. Each row's key is read by vimp.cpp once at start into g_cfg, and used where it counts:
@@ -233,12 +285,6 @@ void debugRows(std::vector<Opt>& o) {
     o.push_back(dtoggle("death_sync", C, "Death sync", "A player's death kills their copy here.", &g_cfg.deathSync));
 
     const char* W = "Weapons";
-    o.push_back(dtoggle("weapon_give", W, "Weapon give", "The weapon another player holds is given to their copy.", &g_cfg.weaponGive));
-    o.push_back(dtoggle("weapon_give_internal", W, "Weapon give, second way",
-                        "When the inventory refuses a weapon, it is given another way.", &g_cfg.weaponGiveInternal));
-    o.push_back(dtoggle("weapon_drop_sync", W, "Weapon drops", "Dropped weapons lie on the ground for everyone.", &g_cfg.weaponDropSync,
-                        [] { if (g_cfg.weaponDropSync) drops::hello(); else drops::reset(); }));
-    o.push_back(dtoggle("weapon_drop_on_death", W, "Drop on death", "When you die, the weapon you held is dropped.", &g_cfg.weaponDropOnDeath));
     o.push_back(keyRow("weapon_drop_key", W, "Drop key", "Lets the weapon in hand go.", &g_cfg.weaponDropKey));
     o.push_back(keyRow("weapon_pickup_key", W, "Pick up key", "Picks up a weapon on the ground near you.", &g_cfg.weaponPickupKey));
     o.push_back(dtoggle("body_weapons", W, "Weapons on the body", "Carried weapons show on the copy's back and hips.", &g_cfg.bodyWeapons));
@@ -296,13 +342,6 @@ std::vector<Opt>& opts() {
     o.push_back(toggle("native_tags", "Interface", "Native name tags (test)",
                        "Names drawn by the game's own interface, inside its picture. Game build 1.0.2.1 only; else as before.",
                        &ui::s.nativeTags));
-    {
-        Opt c{"chat_style", "Interface", "Chat look", "New: plates, wrapped lines, times and commands. Classic: as before.",
-              {{"new", "New"}, {"classic", "Classic"}}, false, false};
-        c.get = [] { return std::string(ui::g_chatNew ? "new" : "classic"); };
-        c.set = [](const std::string& v) { ui::g_chatNew = v != "classic"; };
-        o.push_back(c);
-    }
     o.push_back(toggle("disable_phone", "Interface", "Game phone off",
                        "On: the game's phone does not open (INPUT_PHONE disabled, and the T key kept from the game).",
                        &g_phoneOff));
@@ -330,7 +369,20 @@ std::vector<Opt>& opts() {
                        numbers({0, 0.25f, 0.5f, 0.75f, 1, 1.25f, 1.5f, 2}, percent)));
     o.push_back(number("mic_gain", "Voice", "Microphone gain", "How loud you are to the others.", &g_cfg.micGain,
                        numbers({0.5f, 0.75f, 1, 1.5f, 2, 3}, percent)));
+    {
+        Opt l = modes("chat_lines", "Interface", "Chat lines", "Lines of chat shown while you are not typing.", &ui::g_chatLines,
+                      {{"3", "3"}, {"5", "5"}, {"7", "7"}, {"10", "10"}, {"15", "15"}});
+        l.set = [](const std::string& v) { ui::g_chatLines = std::clamp(std::atoi(v.c_str()), 1, 30); };
+        l.page = 0;
+        o.push_back(l);
+        Opt t = modes("chat_lines_typing", "Interface", "Chat lines while typing", "Lines of chat shown while you type.",
+                      &ui::g_chatLinesTyping, {{"8", "8"}, {"12", "12"}, {"16", "16"}, {"20", "20"}, {"30", "30"}});
+        t.set = [](const std::string& v) { ui::g_chatLinesTyping = std::clamp(std::atoi(v.c_str()), 1, 40); };
+        t.page = 0;
+        o.push_back(t);
+    }
     voiceRows(o);
+    keyRows(o);
     debugRows(o);
     return o;
 }
@@ -575,10 +627,7 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
 }
 
 void load() {
-    std::string k = iniString("menu_key", "F2");
-    int fnum = (k.size() > 1 && (k[0] == 'F' || k[0] == 'f')) ? std::atoi(k.c_str() + 1) : 0;
-    if (fnum >= 1 && fnum <= 24) g_menuKey = VK_F1 + fnum - 1;
-    else if (k.size() == 1 && std::isalnum(static_cast<unsigned char>(k[0]))) g_menuKey = std::toupper(static_cast<unsigned char>(k[0]));
+    if (int vk = keyByName(iniString("menu_key", "F2"))) g_menuKey = vk;
     readAll();
     keyboardHandlerRegister(onKey);
     logf("settings: menu on %s, %zu rows, watching %s", keyName(g_menuKey).c_str(), opts().size(), iniPath().c_str());

@@ -340,6 +340,28 @@ void airRead(Ped me, bool& inAir, bool& ragdoll) {
     }
 }
 
+// Cover. This build has no "in cover" native: IS_PED_GOING_INTO_COVER and IS_PED_AIMING_FROM_COVER are
+// stubs that always answer 0 (game+0x4BD06E0, game+0x4BCFC10). TASK_PUT_PED_DIRECTLY_INTO_COVER, TASK_ENTER_COVER and
+// _TASK_PUT_PED_DIRECTLY_INTO_COVER_FROM_COORDS all build task type 0x19D = 413 (ctor game+0x3AD6610, the type at +0xD0
+// as the jump task's 439, which GET_IS_TASK_ACTIVE reads). Whether a player's own cover runs that task too is not known
+// yet: "cover:" lines and the task probe on the first cover press say so.
+constexpr int kCoverTask = 0x19D;
+bool g_ourCover = false;  // our ped's cover task runs (sent as motion 9)
+bool guardedInCover(Ped p, bool& out) {
+    __try {
+        out = TASK::GET_IS_TASK_ACTIVE(p, kCoverTask) != 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// Into cover where it stands: no time limit, peeking and firing allowed, no blend, its facing the game's own (from
+// the cover it finds), no cover point, no entry animation. The two last arguments, new in this build, are left FALSE.
+bool guardedCoverTask(Ped p, const float at[3]) {
+    __try {
+        TASK::TASK_PUT_PED_DIRECTLY_INTO_COVER(p, vec(at[0], at[1], at[2]), -1, TRUE, 0.0f, FALSE, FALSE, 0, FALSE, FALSE, FALSE);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 // Every pose (20 Hz): the jump (its edge is the EVENT_JUMP), the motion node when it changes (at most 10 a second).
 // Returns the pose flags with the jump flag as the detector says.
 // Ladders: whether a ped is on one (the ped's own flag, read from the exe: game+0x50E1AC0 tests bit 0x20 at +0xE40,
@@ -358,6 +380,18 @@ bool guardedLadderTask(Ped p, const float at[3]) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Under water: IS_PED_SWIMMING_UNDER_WATER is the ped's submerged level being 1.0 (read from the exe: game+0x2144910
+// compares the level at +0x44 with 1.0), so wholly under, not wading or swimming at the surface.
+bool guardedUnderWater(Ped p, bool& out) {
+    __try {
+        out = PED::IS_PED_SWIMMING_UNDER_WATER(p) != 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// The diving motion states, the joaat of V's names. The game's motion code compares them beside MotionState_Crouch_*
+// and MotionState_Walk (game+0x9C4330, +0x9C4AA0), which FORCE_PED_MOTION_STATE already gives copies.
+constexpr uint32_t kDiveIdle = 0x4848CDEDu, kDiveSwim = 0x916E828Cu, kTreadWater = 0xD1BF11C7u;
+
 uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     g_jump.vz = g_cfg.jumpVz;
     bool inVeh = (flags & F_VEHICLE) != 0;
@@ -369,6 +403,18 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     if (jumped)
         logf("jump: ours starts (%s, rising %.1f m/s)", native ? "IS_PED_JUMPING" : "rising fast", vz);
     flags = static_cast<uint8_t>(g_jump.held ? flags | F_JUMP : flags & ~F_JUMP);
+    {
+        // Our own falls in the log (seldom seen in tests so far: whether IS_PED_FALLING tells them here).
+        static uint64_t fellAt = 0;
+        bool falling = PED::IS_PED_FALLING(me);
+        if (falling && !fellAt) {
+            fellAt = now;
+            logf("motion: ours falls (IS_PED_FALLING)");
+        } else if (!falling && fellAt) {
+            logf("motion: ours lands after %.1f s falling", static_cast<float>(now - fellAt) / 1000.0f);
+            fellAt = 0;
+        }
+    }
     anim::MotionIn s;
     s.dead = ENTITY::IS_ENTITY_DEAD(me);
     s.inVehicle = inVeh;
@@ -378,6 +424,19 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     s.jumping = g_jump.held;
     s.falling = PED::IS_PED_FALLING(me);
     s.gait = flags & GAIT_MASK;
+    if (!inVeh) {
+        static bool broken = false;
+        bool in = false;
+        if (!broken && !guardedInCover(me, in)) {
+            broken = true;
+            logf("cover: GET_IS_TASK_ACTIVE(413) failed (guarded): cover not sent");
+        }
+        if (in != g_ourCover) logf("motion: ours %s", in ? "in cover (task 413)" : "out of cover");
+        g_ourCover = in;
+        s.cover = in;
+    } else {
+        g_ourCover = false;
+    }
     anim::MotionNode m;
     m.motion = anim::motionOf(s);
     if (polishsync::isChuting()) {
@@ -396,6 +455,17 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
         static bool was = false;
         if (on != was) logf("motion: ours %s", on ? "on a ladder" : "off the ladder");
         was = on;
+    }
+    {
+        static bool broken = false, was = false;
+        bool under = false;
+        if (!inVeh && (flags & F_SWIM) && !broken && !guardedUnderWater(me, under)) {
+            broken = true;
+            logf("dive: IS_PED_SWIMMING_UNDER_WATER failed (guarded): dives not sent");
+        }
+        if (under) m.bits |= anim::MB_UNDER;
+        if (under != was) logf("motion: ours %s", under ? "under water" : "out from under water");
+        was = under;
     }
     if (polishsync::isInjured()) m.bits |= anim::MB_INJURED;
     if (!inVeh) {
@@ -453,7 +523,7 @@ void jumpWay15(uint16_t id, Remote& rm) {
 }
 
 // ---- 4. stances: down (ragdoll, a long fall), ducking, climbing --------------------------------
-// true while a stance plays (no walk order, no placing). Each one is off by default (down_sync, duck_sync,
+// true while a stance plays (no walk order, no placing). Going down is always on; the others are off by default (duck_sync,
 // climb_sync; stance_sync=1 all three).
 // The state they act on is the one the copy's timeline has reached (motion_timeline, motionStep): the copy goes down,
 // ducks or climbs where its player did, not where it is drawn when the node comes.
@@ -462,6 +532,15 @@ void jumpWay15(uint16_t id, Remote& rm) {
 constexpr uint32_t kCrouchIdle = 0x43FB099Eu, kCrouchWalk = 0x08C31A98u, kStealthIdle = 0x422D7A25u, kStealthWalk = 0x042AB6A2u;
 int g_crouchWay = 0;
 bool g_crouchChecked = false;
+
+// Whether a copy is in the air or falling itself: IS_ENTITY_IN_AIR, and IS_PED_FALLING (the ped's own flag, read from
+// the exe: game+0x2144E40 tests bit 0x40 at +0xE5B).
+bool guardedAirborne(Ped p, bool& out) {
+    __try {
+        out = ENTITY::IS_ENTITY_IN_AIR(p) || PED::IS_PED_FALLING(p);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 
 bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (!rm.haveMotionShown || id == kMirrorId) return false;
@@ -473,14 +552,15 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     } else {
         rm.fallSince = 0;
     }
-    // down_sync: a ragdoll of 250 ms or more (a stumble is shorter; of 47 timed in 12-15/16 logs, 2 were), or a fall
-    // over 1 s.
+    // Down: a ragdoll of 250 ms or more (a stumble is shorter; of 47 timed in 12-15/16 logs, 2 were).
     if (m == anim::M_RAGDOLL) {
         if (!rm.ragdollSince) rm.ragdollSince = now;
     } else {
         rm.ragdollSince = 0;
     }
-    bool downNow = (rm.ragdollSince && now - rm.ragdollSince >= 250) || (rm.fallSince && now - rm.fallSince > 1000);
+    // After 0.3.4 a fall alone no longer puts the copy down (it falls and lands itself, below; before, a fall over 1 s
+    // knocked it out); its player's ragdoll still does.
+    bool downNow = rm.ragdollSince && now - rm.ragdollSince >= 250;
     auto clearTo = [&](uint8_t st, const char* why) {
         logf("stance: player %u (%s) %s", id, rm.name.c_str(), why);
         rm.stance = st;
@@ -595,6 +675,64 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         clearTo(6, "gets on a ladder: placed there, TASK_CLIMB_LADDER");
         return true;
     }
+    // Diving (after 0.3.4): its player is wholly under water (MB_UNDER with the swim motion). Left to its
+    // swim orders the copy stays at the surface. Instead its tasks are cleared and it is given the game's diving motion
+    // state (FORCE_PED_MOTION_STATE: MotionState_Diving_Swim moving, _Idle still), again when it starts or stops moving
+    // and every 1.5 s, and it is put at its pose, depth and all, every frame with its player's velocity. 700 ms on, the
+    // log says whether the copy is under water itself. Back at the surface: MotionState_Swimming_TreadWater and its
+    // swim orders again. "dive:" lines.
+    bool diving = m == anim::M_SWIM && (rm.motionShown.bits & anim::MB_UNDER) != 0;
+    if (rm.stance == 7) {
+        if (diving) {
+            bool moving = speed >= 0.3f || std::fabs(p.vel[2]) >= 0.3f;
+            uint32_t st = moving ? kDiveSwim : kDiveIdle;
+            if ((st != rm.diveState || now - rm.diveAt >= 1500) && pedOrdersOk(rm.ped)) {
+                vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, st, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+                rm.diveState = st;
+                rm.diveAt = now;
+            }
+            if (rm.diveCheckAt && now >= rm.diveCheckAt) {
+                rm.diveCheckAt = 0;
+                bool under = false;
+                bool read = guardedUnderWater(rm.ped, under);
+                float z = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE).z;
+                static int lines = 0;
+                if (lines < 30) {
+                    ++lines;
+                    logf("dive: player %u (%s): its copy %s (copy at z %.2f, its pose %.2f)%s", id, rm.name.c_str(),
+                         !read ? "could not be read (guarded)" : under ? "is under water, diving" : "is NOT under water 700 ms on",
+                         z, p.pos[2], lines == 30 ? " (last dive line)" : "");
+                }
+            }
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+            ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
+            return true;
+        }
+        bool swimming = m == anim::M_SWIM;
+        if (swimming && pedOrdersOk(rm.ped)) {
+            bb(id, "dive-end");
+            vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, kTreadWater, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+        }
+        rm.diveState = 0;
+        rm.diveCheckAt = 0;
+        clearTo(0, swimming ? "surfaces: MotionState_Swimming_TreadWater" : "out of the water");
+        return false;
+    }
+    if (diving && rm.stance == 0) {
+        if (!pedOrdersOk(rm.ped)) return false;
+        bb(id, "dive");
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+        ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+        TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
+        bool moving = speed >= 0.3f || std::fabs(p.vel[2]) >= 0.3f;
+        rm.diveState = moving ? kDiveSwim : kDiveIdle;
+        vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, rm.diveState, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+        rm.diveAt = now;
+        rm.diveCheckAt = now + 700;
+        clearTo(7, moving ? "dives: MotionState_Diving_Swim" : "dives: MotionState_Diving_Idle");
+        return true;
+    }
     // Down.
     if (rm.stance == 1) {
         // Down: 400 ms on, whether the copy went down (the log); while down, put at its pose when 2.5 m off (its player
@@ -626,6 +764,61 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         clearTo(0, "gets up (knocked out ended, ragdoll back as ragdoll= says)");
         return false;
     }
+    // Falling (after 0.3.4): its player falls (off a roof, a ledge, a long drop). Until now a fall over 1 s
+    // knocked the copy out (TASK_KNOCKED_OUT), so it lay down even when its player landed on its feet or rolled. Now the
+    // copy falls by itself: if it is not in the air already, it is put at its pose with its player's speed, and then it
+    // gets no walk orders and is not placed (the game's own fall and landing play), unless it drifts 3 m off its pose
+    // (put there again, at most twice a second). Its player lands: placed only when more than 1.5 m off, so the
+    // landing it plays is not cut. A ragdoll of its player still puts it down. "fall:" lines.
+    bool fallingNow = m == anim::M_FALL;
+    if (rm.stance == 8) {
+        uint64_t held = now - rm.stanceAt;
+        Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        float off = std::sqrt((c.x - p.pos[0]) * (c.x - p.pos[0]) + (c.y - p.pos[1]) * (c.y - p.pos[1]) + (c.z - p.pos[2]) * (c.z - p.pos[2]));
+        if (fallingNow && held < 15000) {
+            if (rm.fallTook < 0 && held >= 250) {
+                bool air = false;
+                bool read = guardedAirborne(rm.ped, air);
+                rm.fallTook = air ? 1 : 0;
+                static int lines = 0;
+                if (lines < 30) {
+                    ++lines;
+                    logf("fall: player %u (%s): its copy %s 250 ms on (%.1f m off its pose)%s", id, rm.name.c_str(),
+                         !read ? "could not be read (guarded)" : air ? "falls itself" : "is NOT in the air", off,
+                         lines == 30 ? " (last fall line)" : "");
+                }
+            }
+            if (off > 3.0f && now - rm.fallPlacedAt >= 500 && pedOrdersOk(rm.ped)) {
+                rm.fallPlacedAt = now;
+                ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+                ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+                ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
+            }
+            return true;
+        }
+        if (off > 1.5f && pedOrdersOk(rm.ped))
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+        char why[96];
+        std::snprintf(why, sizeof why, "lands (%.1f s falling), %.1f m off its pose%s", static_cast<float>(held) / 1000.0f, off,
+                      off > 1.5f ? ": placed" : "");
+        clearTo(0, why);
+        return false;
+    }
+    if (fallingNow && rm.stance == 0) {
+        if (!pedOrdersOk(rm.ped)) return false;
+        bb(id, "fall");
+        bool air = false;
+        guardedAirborne(rm.ped, air);
+        if (!air) {
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+            ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
+        }
+        rm.fallTook = -1;
+        rm.fallPlacedAt = now;
+        clearTo(8, air ? "falls (in the air already): left to fall and land" : "falls: put at its pose with its player's speed");
+        return true;
+    }
     // Got up 1.5 s ago and still in a ragdoll (the get-up did not take): stood up at once.
     if (rm.stance == 0 && rm.upAt && !downNow && now - rm.upAt >= 1500) {
         if (now - rm.upAt < 5000 && PED::IS_PED_RAGDOLL(rm.ped) && pedOrdersOk(rm.ped)) {
@@ -634,12 +827,65 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         }
         rm.upAt = 0;
     }
-    if (g_cfg.downSync && downNow && rm.stance == 0) {
+    if (downNow && rm.stance == 0) {
         if (!pedOrdersOk(rm.ped)) return false;
         bb(id, "knocked-out");
         PED::SET_PED_CAN_RAGDOLL(rm.ped, TRUE);
         TASK::TASK_KNOCKED_OUT(rm.ped, -1, TRUE);
         clearTo(1, m == anim::M_RAGDOLL ? "goes down (ragdoll): TASK_KNOCKED_OUT" : "goes down (falling over 1 s): TASK_KNOCKED_OUT");
+        return true;
+    }
+    // Cover (motion 9, stance 9): its player's cover task runs. The copy is put where its player took cover, facing
+    // the same way, and given TASK_PUT_PED_DIRECTLY_INTO_COVER (the same task, 413), which finds the cover there. 400
+    // ms on, "cover:" says whether it took. While its player stays in cover: no walk order; put into cover again where
+    // its player is when 1.5 m off (it moved along the cover), at most once a second. Out of cover: its tasks cleared.
+    bool inCover = m == anim::M_COVER;
+    if (rm.stance == 9) {
+        uint64_t held = now - rm.stanceAt;
+        if (rm.coverTook < 0 && held >= 400) {
+            bool in = false;
+            guardedInCover(rm.ped, in);
+            rm.coverTook = in ? 1 : 0;
+            static int lines = 0;
+            if (lines < 40) {
+                ++lines;
+                logf("cover: player %u (%s): the copy %s%s", id, rm.name.c_str(),
+                     in ? "is in cover (TASK_PUT_PED_DIRECTLY_INTO_COVER took)" : "is not in cover 400 ms after TASK_PUT_PED_DIRECTLY_INTO_COVER",
+                     lines == 40 ? " (last such line)" : "");
+            }
+        }
+        if (inCover && held < 300000) {
+            Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+            if (std::hypot(c.x - p.pos[0], c.y - p.pos[1]) > 1.5f && now - rm.coverPutAt >= 1000 && pedOrdersOk(rm.ped)) {
+                rm.coverPutAt = now;
+                ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+                ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+                guardedCoverTask(rm.ped, p.pos);
+            }
+            return true;
+        }
+        if (pedOrdersOk(rm.ped)) {
+            bb(id, "cover-end");
+            TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
+        }
+        clearTo(0, "leaves cover");
+        return false;
+    }
+    if (inCover && rm.stance == 0) {
+        if (!pedOrdersOk(rm.ped)) return false;
+        bb(id, "cover");
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+        ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+        TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
+        if (!guardedCoverTask(rm.ped, p.pos)) {
+            static bool said = false;
+            if (!said) logf("cover: TASK_PUT_PED_DIRECTLY_INTO_COVER failed (guarded): copies are not put into cover");
+            said = true;
+            return false;
+        }
+        rm.coverTook = -1;
+        rm.coverPutAt = now;
+        clearTo(9, "takes cover: placed there, TASK_PUT_PED_DIRECTLY_INTO_COVER");
         return true;
     }
     // Climbing (a wall climbed or jumped over): TASK_CLIMB on its start, facing the way its player went.
@@ -1272,7 +1518,7 @@ bool jackGuard(Ped me, uint64_t now) {
         if (pedOrdersOk(me)) TASK::CLEAR_PED_TASKS(me, FALSE, FALSE);
         noteEnterStop("jack guard: the seat is another player's and the car is full");
         logf("jack guard: seat %d of vehicle %u is #%u's and no seat is free (of %d): we stop getting in", seat, net, who, max + 1);
-        kit::chatLine("seat", "that seat is taken and the car is full", kit::kSun);
+        kit::chatNote("seat", "that seat is taken and the car is full", kit::kSun);
         return true;
     }
     if (g_srvVehicles && net) {

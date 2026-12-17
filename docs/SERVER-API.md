@@ -150,7 +150,7 @@ export 'openMenu'
 | `GetAllPeds()` | — | `integer[]` | Server IDs of all connected player peds. |
 | `NetworkDoesNetworkIdExist(netId)` | `netId: integer` | `boolean` | True if tracked by the server entity registry. |
 | `NetworkGetEntityFromNetworkId(netId)` / `NetworkGetNetworkIdFromEntity(ent)` | `id: integer` | `integer` | Identity mapping on server. |
-| `SetPlayerRoutingBucket(id, bucket)` | `id`, `bucket: integer` (default `0`) | — | Isolates player into dimension `bucket`. |
+| `SetPlayerRoutingBucket(id, bucket)` | `id`, `bucket: integer` (default `0`) | — | Isolates player into dimension `bucket`. Proximity voice stays in it too; voice channels and targeted players do not (`docs/VOICE.md`). |
 | `GetPlayerRoutingBucket(id)` | `id` | `integer` | Current routing bucket. |
 | `SetEntityRoutingBucket(netId, bucket)` | `netId: integer`, `bucket: integer` | — | Isolates synced entity into `bucket`. |
 | `GetEntityRoutingBucket(netId)` | `netId: integer` | `integer` | Entity's current routing bucket. |
@@ -387,10 +387,13 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 
 ### Entity synchronization
 
-The game's own people, traffic and parked cars are not shared between players for now: two games on the same save
-each showed their own and the other's copy. `vimp_npc_sync`, `vimp_npc_handover`, `vimp_npc_in_vehicles`,
-`vimp_traffic_sync`, `vimp_parked_sync` and `vimp_traffic_handover` are ignored (the server logs a line if one is
-set). Players, their vehicles and what scripts create are shared as before.
+The game's own people on foot are shared between players, always: where two players' areas meet, the game of the
+player with the lower id makes the people and the other game removes its own and shows those copies, so nobody sees
+them twice (`docs/PROTOCOL.md`, "The game's own people"). Traffic and parked cars follow the same rule, with
+`traffic_radius` (150 m) + 25 m as each game's keep range: the same parked car is not shown twice on the same spot.
+`vimp_npc_sync`, `vimp_traffic_sync` and `vimp_parked_sync` are ignored. Handing people or cars over to another player
+is not available for now: `vimp_npc_handover`, `vimp_npc_in_vehicles` and `vimp_traffic_handover` are ignored (the
+server logs a line if one is set). Players, their vehicles and what scripts create are shared as before.
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
@@ -422,6 +425,7 @@ A kind's own convar wins over `vimp_sync_hz`.
 | `vimp_controls_hz` | `10` | `1..60` | The steering, throttle and brake of the car the player drives |
 | `vimp_motion_hz` | `10` | `1..60` | At most this many changes of motion (jump, climb, getting in) |
 | `vimp_error_blend_ms` | `200` | `0..1000` | A late pose's step eased out over this (0: followed at once); not part of `vimp_sync_hz` |
+| `vimp_car_predict_ms` | `300` | `0..500` | A remote car is drawn in the present: carried past its newest pose by at most this (80 ms past the shown time before); not part of `vimp_sync_hz` |
 | `vimp_ped_run_on_ms` | `150` | `0..250` | How long a person's copy keeps moving past its newest pose (250 before); not part of `vimp_sync_hz` |
 
 Distance rates (after 0.3.3-beta.3; always on, no convar, vehicles too since 0.3.3): a player is sent
@@ -429,7 +433,7 @@ every pose of what is within 50 m of it, and fewer of what is farther: 20 a seco
 it, but every pose of what it aims at (within 12 m of its aim point). So a game sends 30 a second and
 only the players near it get them all. Once a minute the console says how many poses were held back (`rates:`).
 
-`vimp_jump_style <0..24>` (replicated, for tests): how each player's game plays the others' jumps, one of the
+`vimp_jump_style <0..25>` (replicated, for tests): how each player's game plays the others' jumps, one of the
 client's jump ways (`jump test:` lines in `vimp.log` name them; 19 and 20 also change how a standing copy is held). Empty (the default) leaves each player's own setting.
 The `jumptest` resource (`server-data/resources/jumptest`) goes through several and measures each.
 

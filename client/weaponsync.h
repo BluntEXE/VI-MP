@@ -2,9 +2,9 @@
 // the game's own function, drawn once it is there, and put away when the player holds none (arm.h decides).
 // Our own weapon goes out as its item hash: what GET_CURRENT_PED_WEAPON says, mapped back to the item when it is
 // not one (the weapon's info hash, as the HUD reads it).
-// vimp.ini: weapon_give=1 (default); 0: the copy is only told SET_CURRENT_PED_WEAPON, as before. Included by
-// vimp.cpp inside its namespace, after vehsync.h; log lines start "weapon:".
-// weapon_give_internal=1 (default): a second way of giving, as a backup (`giveInternal`): when the inventory refuses
+// Always on (no setting); a build whose functions are not the dump's only tells the copy SET_CURRENT_PED_WEAPON. Included
+// by vimp.cpp inside its namespace, after vehsync.h; log lines start "weapon:".
+// Always on too: a second way of giving, as a backup (`giveInternal`): when the inventory refuses
 // the weapon with rounds, with -1 and with 0, or it never shows up in 5 s, the two inner steps of the game's own
 // give-weapon script function are called (parse the request, give it) under the inventory's lock.
 //
@@ -87,7 +87,7 @@ constexpr uint64_t kHidePedWeapons = 0x21C39C1303337791ull;
 int g_on = -1;  // -1 not checked, 0 off, 1 on
 uintptr_t g_base = 0;
 bool g_hide = false;
-int g_internal = -1;  // the second way of giving: -1 not checked, 0 off (weapon_give_internal=0 or not this build), 1 on
+int g_internal = -1;  // the second way of giving: -1 not checked, 0 off (not this build), 1 on
 int g_internalGiven = 0, g_internalFailed = 0;
 int g_given = 0, g_drawn = 0, g_away = 0, g_unknown = 0, g_gaveUp = 0, g_redrawn = 0, g_retried = 0, g_lostHand = 0, g_lostItem = 0;
 
@@ -114,10 +114,6 @@ struct RateLog {
 bool on() {
     if (g_on >= 0) return g_on == 1;
     g_on = 0;
-    if (!g_cfg.weaponGive) {
-        logf("weapon: off: weapon_give=0 (a copy is only told SET_CURRENT_PED_WEAPON)");
-        return false;
-    }
     g_base = reinterpret_cast<uintptr_t>(getGameBase());
     if (!g_base) {
         logf("weapon: off: no game image");
@@ -142,14 +138,10 @@ bool on() {
     return true;
 }
 
-// The second way of giving: on with weapon_give_internal=1 and the four functions as the dump has them.
+// The second way of giving: on when the four functions are as the dump has them.
 bool internalOn() {
     if (g_internal >= 0) return g_internal == 1;
     g_internal = 0;
-    if (!g_cfg.weaponGiveInternal) {
-        logf("weapon: the second way of giving is off (weapon_give_internal=0)");
-        return false;
-    }
     if (!g_base) return false;
     for (const GameFn* f : {&kGiveLockEnter, &kGiveLockLeave, &kGiveParse, &kGiveCall})
         if (!headMatches(g_base, *f)) {
@@ -158,7 +150,7 @@ bool internalOn() {
             return false;
         }
     g_internal = 1;
-    logf("weapon: the second way of giving is on (weapon_give_internal=1; its 4 functions match the dump): used when the "
+    logf("weapon: the second way of giving is on (its 4 functions match the dump): used when the "
          "inventory refuses a weapon or it does not show up");
     return true;
 }
@@ -442,7 +434,7 @@ void putAway(Ped p) {
     }
 }
 
-// A copy, each frame its ped can take orders (drive(), after the ped guard). false: weapon_give is off.
+// A copy, each frame its ped can take orders (drive(), after the ped guard). false: this build's functions are not the dump's.
 bool apply(uint16_t id, Remote& rm, uint64_t now) {
     if (!on()) return false;
     if (rm.armPed != rm.ped) {  // a new ped: it holds nothing yet

@@ -100,7 +100,7 @@ sends `{cmd:'install_save', id, name, larp, runtime, console, game, base_save, u
 the host), `{cmd:'install_use', id}` and `{cmd:'install_remove', id}` (refused for the one in use); each checks with
 `setup_check` (its `seq` from 1e6, apart from the quick setup's) and lists the builds found with `setup_scan`.
 
-Settings has five sections (Player, Voice and audio, Interface, Launcher, Advanced) and edits the `[vimp]` keys
+Settings has six sections (Player, Voice and audio, Interface, Keys, Launcher, and Advanced, shown on the Beta channel only) and edits the `[vimp]` keys
 `language`, `name`, `discord`, `auto_update`, `update_channel` and `news`, and the in-game keys of the installation in
 use's vimp.ini. Graphics, controls and intro movies are not there: the game takes them
 from the layer's own settings (larp's F10 menu, settings.ini). Older launchers' `resolution`, `upscaler`, `quality`,

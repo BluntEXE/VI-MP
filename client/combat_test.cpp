@@ -466,6 +466,33 @@ void hurts() {
     check(h.due(100, true, 5400) == -1, "nothing on the dead");
 }
 
+void armour() {
+    float none[combat::kArmourParts] = {-1, -1, -1, -1, -1, -1};
+    check(combat::absorb(none, 40) == 40, "no armour: the whole hurt reaches health");
+    float vest[combat::kArmourParts] = {-1, 150, -1, -1, -1, -1};
+    check(combat::absorb(vest, 40) == 0 && vest[1] == 110, "a vest takes a hurt it can hold");
+    check(combat::absorb(vest, 130) == 20 && vest[1] == 0, "what the vest cannot hold goes to health");
+    check(combat::absorb(vest, 30) == 30, "a spent vest takes nothing");
+    float two[combat::kArmourParts] = {10, 20, -1, -1, -1, -1};
+    check(combat::absorb(two, 25) == 0 && two[1] == 0 && two[0] == 5, "the torso first, then the head");
+    check(combat::absorb(two, -5) == 0 && two[0] == 5, "nothing taken from nothing");
+}
+
+void hitReacts() {
+    combat::HitReact r;
+    check(r.update(200, false, 0, 1000) == 0, "the first health seen: nothing");
+    check(r.update(180, false, 0, 1100) == 20, "a drop of 20 is felt");
+    check(r.update(178, false, 0, 3000) == 0, "a drop of 2: nothing");
+    check(r.update(150, false, 0, 3500) == 28, "a drop after the gap is felt (from the last seen health)");
+    check(r.update(130, false, 0, 4000) == 0, "within the gap: nothing");
+    check(r.update(100, false, 4500, 5000) == 0, "a drop of ours here: nothing");
+    check(r.update(70, false, 4500, 6600) == 30, "ours long ago: felt");
+    check(r.update(0, true, 0, 9000) == 0, "its death: nothing");
+    check(r.update(200, false, 0, 12000) == 0, "alive again: the first health seen");
+    check(r.update(260, false, 0, 13000) == 0, "health going up: nothing");
+    check(r.update(0, false, 0, 14000) == 0 && r.update(200, false, 0, 15000) == 0, "health not known: starts over");
+}
+
 }  // namespace
 
 int main() {
@@ -479,6 +506,8 @@ int main() {
     byMeFilter();
     meleeFights();
     hurts();
+    armour();
+    hitReacts();
     if (fails) {
         printf("%d FAILED\n", fails);
         return 1;

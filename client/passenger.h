@@ -210,7 +210,10 @@ void setExclusive(Vehicle v, Ped copy, uint64_t now) {
 void clearExclusive() {
     if (!g_exclusiveCar.valid()) return;
     __try {
-        if (ENTITY::DOES_ENTITY_EXIST(g_exclusiveCar)) vh::invoke<void>(0xD7D7C7A6864E6652ull, g_exclusiveCar);  // CLEAR_VEHICLE_EXCLUSIVE_DRIVERS
+        // No exclusive driver: SET_VEHICLE_EXCLUSIVE_DRIVER with no ped (its handler passes a null ped on). The native
+        // called here before, 0xD7D7C7A6864E6652, is CLEAR_VEHICLE_PETROLTANK_FIRE_CULPRIT (rage.tools) and left the
+        // copy the car's only driver.
+        if (ENTITY::DOES_ENTITY_EXIST(g_exclusiveCar)) vh::invoke<void>(0xC46B9C49394640EDull, g_exclusiveCar, Ped{}, 0);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
     g_exclusiveCar = Vehicle{};
@@ -491,7 +494,7 @@ bool enterNearest(Ped me, uint64_t now, const EnterOpts& o) {
     if (population::g.posAt == -1) population::findPos(me);
     if (population::g.posAt < 0) {
         logf("passenger: cannot tell where the cars are (an entity's position was not found)");
-        kit::chatLine("seat", "cannot find the cars near you in this game build", kit::kSun);
+        kit::chatNote("seat", "cannot find the cars near you in this game build", kit::kSun);
         return false;
     }
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
@@ -541,7 +544,7 @@ bool enterNearest(Ped me, uint64_t now, const EnterOpts& o) {
         return true;
     }
     logf("passenger: no car with a free passenger seat within %.0f m%s", kReachM, sawCar ? " (the near ones are full)" : "");
-    kit::chatLine("seat", sawCar ? (why.empty() ? "no free passenger seat" : "no free seat: " + why).c_str() : "no car near", kit::kSun);
+    kit::chatNote("seat", sawCar ? (why.empty() ? "no free passenger seat" : "no free seat: " + why).c_str() : "no car near", kit::kSun);
     return false;
 }
 

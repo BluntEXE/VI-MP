@@ -63,7 +63,8 @@ pushing a tag `v<version>` by hand) runs `.github/workflows/release.yml` on GitH
 (`vimp.exe`, `vimp-server.exe`, `vimp-bot.exe`, `vimp.asi`, and ViceHook from `ACDevkit/vicehook` at a
 pinned commit with `third_party/vicehook-patches` applied), runs the Rust tests, packs the zip with
 `tools/package-release.ps1`, makes the tag `v<version>` on that commit and publishes the release with
-the zip attached. A tag with a `-` suffix
+the zip attached. A job of its own builds `vimp-server` on Linux (x64 and arm64, on Ubuntu 22.04) and packs it with
+`tools/package-server.sh`; the release carries those archives too ([below](#what-a-release-needs)). A tag with a `-` suffix
 becomes a pre-release; one without becomes a normal release marked latest. The tag must match
 `version` in `cli/Cargo.toml`. Release notes come from `docs/releases/<tag>.md` if that file exists
 (write it before tagging), otherwise GitHub writes them from the commits; the SHA-256 list is added
@@ -78,6 +79,11 @@ The same zip can be built by hand: `tools\build.cmd <ViceHook folder>`, then
   `VI-MP-v0.2.3-windows-x64/`), and `SHA256SUMS.txt` beside it (the workflow uploads both).
 - The installer `VI-MP-Setup-v<version>-windows-x64.exe` (docs/INSTALLER.md) is for new players
   (vimp.app/download hands it out). The updater never takes it: it does not end in `.zip`.
+- The server alone, for people who host without the launcher ([HOSTING.md](HOSTING.md#1-start-a-server)):
+  `VI-MP-server-v<version>-win64.zip`, `VI-MP-server-v<version>-linux-x64.tar.gz` and
+  `VI-MP-server-v<version>-linux-arm64.tar.gz`, each with its line in `SHA256SUMS.txt`. No updater takes them: the
+  Windows one does not end in `-windows-x64.zip`, which is the asset the updater looks for first (and the release
+  always has it, so its fallback to any `.zip` is never used). Keep it that way when naming a new asset.
 - Before installing, `vimp.exe` checks the zip's SHA-256 (worked out in `cli/src/update.rs`, no other program)
   against GitHub's digest of the asset and the zip's line in `SHA256SUMS.txt`. Both must agree when both are
   there; a release with neither is refused, and so is a file that does not match (it is deleted).

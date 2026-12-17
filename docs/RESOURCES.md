@@ -55,8 +55,8 @@ client_scripts { 'client.lua', 'client.js', 'MyResource.Client.net.dll' }
 Chat, the player list, the name tags and the player blips are drawn by the client itself (native, so they look
 like the game), but each is **on only while the server runs its resource**. `ensure chat` and every player has
 chat; leave it out (or `stop chat` while the server runs) and nobody has it. No setting on a player's side
-brings one back: `vimp.ini` only keeps the keys (`chat_key`, `players_key`, `voice_key`), the voice devices and volumes,
-and `ui_scale`.
+brings one back: the player's settings are only the keys (`chat_key`, `players_key`, `voice_key`...), the chat's line
+counts, the voice devices and volumes, and `ui_scale`.
 
 | Resource | While it runs, every player has | It also does (Lua, yours to change) |
 |---|---|---|

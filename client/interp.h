@@ -69,7 +69,7 @@ inline bool hermite(const float p0[3], const float v0[3], const float p1[3], con
 
 // ---- angles (a vehicle's pitch, roll and heading, radians) with its spin (their rates, rad/s, Pose::spin) ----
 // Between two poses an angle was drawn on a straight line: a car through a bend turned at a steady rate from one pose
-// to the next and changed rate with a jerk at each, and past its newest pose (car_lead_ms) it held its heading while
+// to the next and changed rate with a jerk at each, and past its newest pose (carryOn) it held its heading while
 // its velocity carried it on: it slid out of the bend, then snapped round when the next pose came. With the sender's
 // spin the angle follows the same Hermite curve as the position, and runs on at its rate past the newest pose.
 
@@ -105,6 +105,60 @@ inline float hermiteAngle(float a0, float r0, float a1, float r1, float spanS, f
 inline float runOn(float heading, float rate, float dtS) {
     if (!std::isfinite(rate) || !(dtS > 0.0f)) return heading;
     return heading + std::remainder(rate * dtS, kTwoPi);
+}
+
+// ---- a car past its newest pose (drawn in the present: vimp.cpp carTime) ----
+// A remote car is drawn where its driver is now, not where it was: past its newest pose by up to car_predict_ms (the
+// pose's age), carried on by its velocity. Carried straight, a car in a bend leaves it outward (at 30 m/s and 0.5 rad/s,
+// 0.3 m in 200 ms, 1.1 m in 400): its velocity is turned at its heading rate as it goes (a steady turn, an arc). Past
+// that horizon its driver has gone quiet (poses lost, a pause): it brakes to a stop in kCarBrakeS instead of running on
+// at speed. No code taken from another project: the steady-turn arc is the textbook one.
+constexpr float kMaxTurnRate = 3.0f;  // rad/s: a sent heading rate past this is not trusted (a spin-out, a reset)
+constexpr float kMaxTurn = 1.5f;      // rad: the most a car is turned past its newest pose
+constexpr float kCarBrakeS = 0.5f;    // s: past the horizon, from its speed to a stop
+
+// The point and velocity `dtS` seconds on from (pos, vel), its velocity turning at `rate` rad/s about up
+// (counter-clockwise, as heading). A rate that is not a number or past kMaxTurnRate: straight.
+inline void turnOn(const float pos[3], const float vel[3], float rate, float dtS, float outPos[3], float outVel[3]) {
+    float t = dtS > 0.0f ? dtS : 0.0f;
+    if (!std::isfinite(rate) || std::fabs(rate) > kMaxTurnRate) rate = 0.0f;
+    if (std::fabs(rate * t) > kMaxTurn) rate = (rate > 0.0f ? kMaxTurn : -kMaxTurn) / t;
+    float a = rate * t;
+    float s, c1;  // the integrals of cos and sin of the turn over t: sin(a)/rate and (1 - cos(a))/rate
+    if (std::fabs(a) < 1e-4f) {
+        s = t;
+        c1 = 0.5f * rate * t * t;
+    } else {
+        s = std::sin(a) / rate;
+        c1 = (1.0f - std::cos(a)) / rate;
+    }
+    float vx = vel[0], vy = vel[1];
+    outPos[0] = pos[0] + vx * s - vy * c1;
+    outPos[1] = pos[1] + vx * c1 + vy * s;
+    outPos[2] = pos[2] + vel[2] * t;
+    float ca = std::cos(a), sa = std::sin(a);
+    outVel[0] = vx * ca - vy * sa;
+    outVel[1] = vx * sa + vy * ca;
+    outVel[2] = vel[2];
+}
+
+// A car `dtS` seconds past its newest pose: turning on (turnOn) up to `horizonS`, then braking to a stop in kCarBrakeS
+// on the way it was going. Returns how far into its braking it is (0: not braking, 1: stopped).
+inline float carryOn(const float pos[3], const float vel[3], float rate, float dtS, float horizonS, float outPos[3],
+                     float outVel[3]) {
+    float h = horizonS > 0.0f ? horizonS : 0.0f;
+    float t = dtS > 0.0f ? dtS : 0.0f;
+    turnOn(pos, vel, rate, t < h ? t : h, outPos, outVel);
+    if (t <= h) return 0.0f;
+    float b = t - h;
+    if (b > kCarBrakeS) b = kCarBrakeS;
+    float along = b - b * b / (2.0f * kCarBrakeS);  // the distance a steady stop covers in b, per m/s
+    float k = 1.0f - b / kCarBrakeS;
+    for (int i = 0; i < 3; ++i) {
+        outPos[i] += outVel[i] * along;
+        outVel[i] *= k;
+    }
+    return b / kCarBrakeS;
 }
 
 // The angular velocity (rad/s) to give a copy so it turns at pitch, roll and heading rates `rates`, plus `pull` times

@@ -39,11 +39,56 @@ jobs:
       - name: cargo test
         run: cargo test --release --locked -p vimp-proto -p vimp-server -p vimp-bot
 
+      # The release's Linux server archive (tools/package-server.sh), packed and started for a few seconds with its own
+      # start.sh and server.cfg. The C# host is a stand-in here: the release builds the real one.
+      - name: The Linux server archive starts
+        run: |
+          cargo build --release --locked -p vimp-server
+          mkdir -p "$RUNNER_TEMP/cs" && touch "$RUNNER_TEMP/cs/CitizenFX.Core.Server.dll"
+          bash tools/package-server.sh 0.0.0-test x64 target/release/vimp-server "$RUNNER_TEMP/cs" "$RUNNER_TEMP/dist"
+          tar xzf "$RUNNER_TEMP/dist/VI-MP-server-v0.0.0-test-linux-x64.tar.gz" -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP/VI-MP-server-v0.0.0-test-linux-x64"
+          timeout 8 ./start.sh < /dev/null > out.txt 2>&1 || true
+          cat out.txt
+          grep -q 'VI:MP server' out.txt && grep -q 'started admin' out.txt
+
       # client/integrity.h is plain C++ above its Windows part: where each layer's files are placed in the report.
       - name: The client's report of the game's files
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/integrity_test" client/integrity_test.cpp
           "$RUNNER_TEMP/integrity_test"
+
+  # The release also builds the server for arm64 (release.yml, linux-server): built and tested here too, so a change
+  # that only breaks there (x86-only code, as GLM's SSE2 was in 0.3.5-beta.1) shows up before a release.
+  linux-arm64:
+    name: server (Linux arm64)
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Rust toolchain
+        run: |
+          if ! command -v rustup > /dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: tests-linux-arm64-${{ hashFiles('Cargo.lock') }}
+
+      - name: cargo test
+        run: cargo test --release --locked -p vimp-proto -p vimp-server
 
   launcher:
     name: launcher (Windows)

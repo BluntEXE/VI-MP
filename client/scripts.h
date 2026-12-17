@@ -47,7 +47,7 @@ struct Env {
     };
     std::vector<LoadedModel> (*loadedVehicleModels)() = nullptr;
     // GiveWeaponToPed: puts a weapon item with `ammo` rounds into the inventory of the player's own ped. 1 asked of
-    // the game, 0 the game refused, -1 no such weapon in this game, -2 not our ped or weapon_give is off.
+    // the game, 0 the game refused, -1 no such weapon in this game, -2 not our ped, or this build's inventory is not the dump's.
     int (*giveWeapon)(Entity ped, uint32_t item, uint32_t ammo) = nullptr;
     // SetPlayerModel: the player's own body becomes that model (made over a few frames, off the script's pass).
     // 1 asked, 0 one is already being made. playerModelState: 0 none asked yet, 1 being made, 2 done, -1 the last

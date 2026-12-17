@@ -22,6 +22,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shellscalingapi.h>  // GetDpiForMonitor
 
 #include "nui_surface.h"
 
@@ -54,7 +55,11 @@ struct Pending {
     uint32_t w = 0, h = 0;
     uint32_t gen = 0;
 } g_pending;
-Cursor g_cur;
+Cursor g_cur;  // in real pixels of the game's client area (what the page and the picture are sized in)
+struct Logical {
+    int w = 0, h = 0;  // the game's client area in its own pixels (its mouse messages'); 0: not known yet
+} g_logical;
+float g_monitorScale = 1.0f;  // the display scaling of the monitor the game is on
 StepSource g_steps;
 struct Reader {
     uint32_t gen = 0, front = 2;
@@ -66,6 +71,24 @@ struct Locked {
     Locked() { AcquireSRWLockExclusive(&g_lock); }
     ~Locked() { ReleaseSRWLockExclusive(&g_lock); }
 };
+
+// The calling thread's DPI awareness for a while (window coordinates are given and taken in it).
+struct DpiScope {
+    DPI_AWARENESS_CONTEXT old = nullptr;
+    explicit DpiScope(DPI_AWARENESS_CONTEXT ctx) { old = ctx ? SetThreadDpiAwarenessContext(ctx) : nullptr; }
+    ~DpiScope() {
+        if (old) SetThreadDpiAwarenessContext(old);
+    }
+    DpiScope(const DpiScope&) = delete;
+    DpiScope& operator=(const DpiScope&) = delete;
+};
+
+// The display scaling of the monitor `w` is on (1 at 100%, 1.5 at 150%), whatever the game says of its DPI.
+float monitorScale(HWND w) {
+    UINT x = 96, y = 96;
+    if (GetDpiForMonitor(MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST), MDT_EFFECTIVE_DPI, &x, &y) != S_OK || x < 48) return 1.0f;
+    return static_cast<float>(x) / 96.0f;
+}
 
 void say(const std::string& s) {
     Locked l;
@@ -217,7 +240,8 @@ void onMessage(MSG& m) {
     {
         Locked l;
         if (m.message == WM_MOUSEMOVE || !g_relative.load(std::memory_order_relaxed)) {
-            const POINT p = clientPoint(m, game);
+            // The message's pixels are the game window's own: carried to real ones (Windows' display scaling).
+            const POINT p = scalePoint(clientPoint(m, game), g_logical.w, g_logical.h, g_cur.w, g_cur.h);
             g_cur.absolute(p.x, p.y);
         }
         e.x = g_cur.x;
@@ -476,6 +500,10 @@ void writeMark(const std::wstring& path) {
 }
 
 DWORD WINAPI surfaceMain(void*) {
+    // Real pixels on this thread, whatever the game says of its DPI: the game's client area and its place on the
+    // screen are asked for in them (Windows scales them for a game that is not per-monitor aware), the overlay's
+    // windows are made per-monitor aware and placed in them, as the page and its picture are sized in them.
+    SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     HINSTANCE inst = selfModule();
     WNDCLASSEXW wc{sizeof wc};
     wc.lpfnWndProc = wndProc;
@@ -571,8 +599,18 @@ DWORD WINAPI surfaceMain(void*) {
         POINT pos{0, 0};
         if (gameThere) {
             ClientToScreen(game, &pos);
+            // The same area in the game window's own pixels, those of its mouse messages.
+            RECT lr{};
+            bool haveLogical = false;
+            {
+                DpiScope own(GetWindowDpiAwarenessContext(game));
+                haveLogical = GetClientRect(game, &lr) != 0;
+            }
             Locked l;
             g_cur.size(cr.right - cr.left, cr.bottom - cr.top);
+            g_logical.w = haveLogical ? lr.right - lr.left : 0;
+            g_logical.h = haveLogical ? lr.bottom - lr.top : 0;
+            g_monitorScale = monitorScale(game);
         }
         // The page's cursor: Windows' own when the game shows it, else ours, moved by the raw mouse.
         const bool cursorFocus = g_cursorFocus.load(std::memory_order_relaxed);
@@ -787,6 +825,7 @@ void frameView(FrameView& v) {
     v.cy = g_cur.y;
     v.cw = g_cur.w;
     v.ch = g_cur.h;
+    v.cursorScale = g_monitorScale;
 }
 
 void noteFront(uint32_t gen, uint32_t front) {
@@ -802,8 +841,10 @@ void setShown(bool any) { g_shown.store(any, std::memory_order_relaxed); }
 bool cursorPos(int& x, int& y) {
     if (!g_thread) return false;
     Locked l;
-    x = g_cur.x;
-    y = g_cur.y;
+    // In the game window's own pixels, as the window mode (GetCursorPos + ScreenToClient) gives them.
+    const POINT p = scalePoint(POINT{g_cur.x, g_cur.y}, g_cur.w, g_cur.h, g_logical.w, g_logical.h);
+    x = p.x;
+    y = p.y;
     return true;
 }
 
@@ -821,6 +862,7 @@ bool placeCursor(float fx, float fy) {
         p = POINT{g_cur.x, g_cur.y};
     }
     if (!g_relative.load(std::memory_order_relaxed) && game) {
+        DpiScope real(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);  // p is in real pixels, like g_cur
         ClientToScreen(game, &p);
         SetCursorPos(p.x, p.y);
     }

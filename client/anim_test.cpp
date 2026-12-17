@@ -53,6 +53,17 @@ static void motionTests() {
     MotionNode openBack;
     CHECK(readMotion(motionData(open), openBack) && openBack == open && (openBack.bits & MB_CHUTE_OPEN) && (openBack.bits & MB_INJURED));
     CHECK(open != chute && !(chuteBack.bits & MB_CHUTE_OPEN));
+    // Under water: its own bit with the swim, apart from the ladder's and the duck's, and a swim without it stays one.
+    MotionNode dive;
+    dive.motion = M_SWIM;
+    dive.bits = MB_UNDER;
+    MotionNode diveBack;
+    CHECK(readMotion(motionData(dive), diveBack) && diveBack == dive && (diveBack.bits & MB_UNDER));
+    CHECK(!(diveBack.bits & (MB_LADDER | MB_DUCK)) && MB_UNDER != MB_LADDER && MB_UNDER != MB_CHUTE_OPEN);
+    MotionNode surface;
+    surface.motion = M_SWIM;
+    MotionNode surfaceBack;
+    CHECK(readMotion(motionData(surface), surfaceBack) && !(surfaceBack.bits & MB_UNDER) && surfaceBack != dive);
 }
 
 static void jumpTests() {

@@ -22,8 +22,12 @@ The same guide is on [vimp.app/host](https://vimp.app/host).
 - **Windows 10 or 11, 64-bit**, with the VI:MP release (the installer or the zip from
   [GitHub Releases](https://github.com/VI-MP/VI-MP/releases)): it has `vimp-server.exe`. The server does **not**
   need the game: a PC or VPS without GTA VI can host. To play on the same PC you host on, you need the game as usual.
-- **Or Linux**, building `vimp-server` from source (Rust and `g++`), as the [Pterodactyl egg](#pterodactyl-and-linux)
-  does. `curl` must be installed for the Public tab.
+  To host without the launcher, take only the server: `VI-MP-server-v<version>-win64.zip` from the same release
+  ([below](#the-server-alone-windows-and-linux)).
+- **Or Linux**, x86_64 or arm64 with glibc 2.35 or newer (Ubuntu 22.04 and newer, Debian 12 and newer):
+  `VI-MP-server-v<version>-linux-x64.tar.gz` (or `-linux-arm64`) from the release, nothing to build
+  ([below](#the-server-alone-windows-and-linux)). Building from source (Rust and `g++`) works too, as the
+  [Pterodactyl egg](#pterodactyl-and-linux) does. `curl` must be installed for the Public tab.
 - **One port**, 7788 by default, open for **UDP and TCP** (below).
 - Very little machine: the running server uses a few MB of RAM and little CPU. Upload bandwidth grows with the
   number of players near each other; a home connection is fine for a group of friends.
@@ -48,7 +52,7 @@ The zip has a ready example in `server\` (a `server.cfg` with the default resour
 vimp-server --cfg server\server.cfg --bind 0.0.0.0:7788
 ```
 
-or `vimp host --cfg <file>` to run the launcher's file without the window. Flags win over the cfg:
+or `vimp host --cfg <file>` to run the launcher's file without the window (or take [the server alone](#the-server-alone-windows-and-linux)). Flags win over the cfg:
 
 ```text
   vimp-server [--bind 127.0.0.1:7788] [--max 32] [--range 300] [--hz 20] [--name VI:MP]
@@ -58,6 +62,31 @@ or `vimp host --cfg <file>` to run the launcher's file without the window. Flags
 Without `--bind` (or `endpoint_add_udp` in the cfg) it listens on this PC only. The console prints
 `VI:MP server "<name>" ... on 0.0.0.0:7788` once it runs, and takes commands (below). To keep it running after you
 log off, run it as a service or a scheduled task, or under a panel such as Pterodactyl.
+
+### The server alone (Windows and Linux)
+
+Each release also has the server without the launcher or the game's files, for a VPS or a PC that only hosts:
+
+| File | For |
+|---|---|
+| `VI-MP-server-v<version>-win64.zip` | Windows 10 or 11, 64-bit |
+| `VI-MP-server-v<version>-linux-x64.tar.gz` | Linux on x86_64 (glibc 2.35 or newer: Ubuntu 22.04+, Debian 12+) |
+| `VI-MP-server-v<version>-linux-arm64.tar.gz` | Linux on arm64 (the same distributions; ARM VPS such as Oracle's or Hetzner's) |
+
+Each has `vimp-server`, a start script, an example server (`server/server.cfg` and the default resources) that
+listens on port 7788 for everyone, `server.cfg.example`, the C# host and `README-SERVER.txt`. On Linux:
+
+```
+curl -LO https://github.com/VI-MP/VI-MP/releases/download/v<version>/VI-MP-server-v<version>-linux-x64.tar.gz
+tar xzf VI-MP-server-v<version>-linux-x64.tar.gz
+cd VI-MP-server-v<version>-linux-x64
+./start.sh
+```
+
+On Windows, unzip it and double-click `start.bat`. The port is in `server/server.cfg` (`endpoint_add_udp` and
+`endpoint_add_tcp`); edit the rest of that file as [below](#3-servercfg). `README-SERVER.txt` shows how to keep it
+running as a systemd service. Check a download against the release's `SHA256SUMS.txt`
+([SECURITY.md](SECURITY.md)).
 
 ## 2. Let players in: ports, firewall, router
 
@@ -132,6 +161,7 @@ The settings most servers touch (all of them, with defaults, are in
 | `vimp_tick_hz` | `20` | Snapshots a second (10 to 128) |
 | `setr vimp_pose_hz` | `20` | Only for clients before 0.3.3: poses a second they send. Newer clients always send 30 |
 | `setr vimp_error_blend_ms` | `200` | A late pose's step is eased out over this many ms instead of being followed at once; `0` follows it at once, as before ([sync rates](SERVER-API.md#sync-rates)) |
+| `setr vimp_car_predict_ms` | `300` | A remote car is drawn where its driver is now, carried past its newest pose by at most this many ms (`0` to `500`) |
 | `setr vimp_ped_run_on_ms` | `150` | How long a person's copy keeps moving past its newest pose (`0` to `250`; `250` as before) |
 | `setr vimp_sync_hz` | none | Every send rate at once (poses, people, traffic, aim, car controls, motion), each within its range: [the list](SERVER-API.md#sync-rates) |
 | `vimp_min_client_version` | `server` | The oldest game version let in ([below](#7-versions-and-updates)) |
@@ -309,7 +339,8 @@ server; run a beta one only if your players use the Beta channel (Settings > Upd
 
 **Updating the server.** The launcher updates itself (and the `vimp-server.exe` beside it) but never replaces your
 `server.cfg`, resources or anything else in the `server` folder. A dedicated server you run from a terminal: stop
-it, put the new release's files in place, start it. Under Pterodactyl the egg updates by itself.
+it, put the new release's files in place, start it (with [the server alone](#the-server-alone-windows-and-linux): unpack
+the new one, copy your `server` folder into it, start the new one). Under Pterodactyl the egg updates by itself.
 
 **Oldest game version let in.** `vimp_min_client_version` decides which players' games may join:
 
@@ -329,7 +360,8 @@ follows a branch, the stable releases or the betas, plus a node updater that res
 first) when there is something new. One allocation is enough: the game uses its UDP port and the TCP port of the
 same number. Give it 1 GB of RAM and 2 GB of disk for the build.
 
-To build it by hand on Linux: install Rust and `g++`, then
+The simplest way on Linux is [the server alone](#the-server-alone-windows-and-linux), from the release page. To build it
+by hand instead: install Rust and `g++`, then
 
 ```
 git clone --recurse-submodules https://github.com/VI-MP/VI-MP.git
