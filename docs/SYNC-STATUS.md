@@ -28,7 +28,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | F4 | Stairs, slopes, rough ground | Partial | The height is taken as it arrives | 50 |
 | F5 | Crouching, stealth | Done | Seen in the game. Since 0.3.5-beta.6 a truck's cab or a punch no longer leaves the copy crouched, and running crouched stays crouched (#252, #263) | 100 |
 | F6 | Lying down, crawling (if the game has it) | Missing | | 0 |
-| F7 | Jumping (standing, running) | Partial | A running jump is right; a standing jump is now aimed at the spot its player took off from (it moved 1.6-3 m forward), not yet checked in the game | 80 |
+| F7 | Jumping (standing, running) | Partial | A running jump is right; a standing jump is now aimed at the spot its player took off from (it moved 1.6-3 m forward), not yet checked in the game. Getting out of a car or up from a ragdoll is no longer sent as a jump the copy then played (seen in the game with the mirror; #331) | 80 |
 | F8 | Vaulting a fence, climbing a wall, a ladder | Done | Walls and fences seen in the game; ladders not yet checked | 80 |
 | F9 | Falling, landing, rolling | Untested | The copy falls on its own with its player's speed and lands with the game's animation; when it has to be put back at its pose (falling 3 m off, landing 1.5 m off) it is drawn in its new pose in the same frame (#317) | 65 |
 | F10 | Ragdoll (run over, explosion, tripping) | Partial | The copy falls and gets up with its player; only short ragdolls checked. It now goes down where its player does and is thrown with its player's speed (#318), not yet checked in the game | 70 |
@@ -65,7 +65,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 |---|---|---|---|---|
 | C1 | Aiming (weapon up, where to) | Done | Sent 10 times a second (`vimp_aim_hz`, 5 before #320) and drawn 80 ms ahead along the sweep; a fast sweep is no longer seen in 200 ms steps, not yet checked in the game | 80 |
 | C2 | Firing (every shot) | Done | A standing copy fires its own weapon (firing animation and muzzle flash), and its ammo no longer runs out in a long fight (#324); not yet checked in the game | 90 |
-| C3 | Automatic fire | Partial | A SHOOT goes out at most 8 times a second and now says how many shots it stands for; the copy fires the rest as bullets from its muzzle, at its player's rate, each where its player aims at that moment (#321). Not yet checked in the game | 60 |
+| C3 | Automatic fire | Partial | A SHOOT goes out at most 8 times a second and now says how many shots it stands for; the copy fires the rest as bullets from its muzzle, at its player's rate, each where its player aims at that moment (#321). Not yet checked in the game | 65 |
 | C4 | A shot hits a player | Done | | 100 |
 | C5 | Hit reactions (flinch, stagger, fall) | Untested | The copy flinches and steps back from the hit | 75 |
 | C6 | Headshots, death | Done | | 100 |
@@ -90,7 +90,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | V1 | Walking to a car and getting in (driver, passenger) | Done | | 100 |
 | V2 | Two players race for the same seat | Done | The server ignores a claim on a seat someone else holds (#244) | 100 |
 | V3 | Pulling a driver out (jacking) | Done | Since 0.3.5-beta.7 the owner can get back into a jacked car once the thief gets out (#274) | 100 |
-| V4 | Getting out, jumping out of a moving car | Partial | Getting out works. A copy whose car still goes faster than 4 m/s jumps out (#316), not yet checked in the game | 70 |
+| V4 | Getting out, jumping out of a moving car | Partial | Getting out works. A copy whose car still goes faster than 4 m/s jumps out (#316): seen in the game with the mirror at 11.8 m/s, but the copy took 4.3 s to be out, and it then jumped once (fixed, #331). The copy now starts getting out when its player presses the leave key, not once its player is out (about 1 s earlier, #332), not yet checked in the game | 70 |
 | V5 | Driving: straights, bends, drifts, handbrake, burnouts | Untested | The car is drawn in the present, predicted along its bend, with corrections eased in. Since 0.3.5-beta.7 the copy also gets its driver's steering, throttle, brake and handbrake, so its front wheels turn as theirs (#270) | 80 |
 | V6 | Passing another player fast | Untested | Simulated: from 3.5 m behind to 0.04 m at 120 ms of lag | 75 |
 | V7 | Passengers in a player's car | Done | | 100 |
@@ -100,7 +100,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | V11 | The owner leaves the server while driving | Done | | 100 |
 | V12 | Two players in a car, the driver with lag | Partial | To be checked | 50 |
 | V13 | Towing, hooking and unhooking a trailer | Missing | | 0 |
-| V14 | Pushing a stopped car by hand or with another car | Missing | | 0 |
+| V14 | Pushing a stopped car by hand or with another car | Untested | A car no one drives goes to the player whose ped or car pushes it (blob PUSH, after a 3 s hold between hand-overs; #337), so it moves in their game and the others see it pushed. Not yet checked in the game | 65 |
 
 ## Vehicle state and damage
 
@@ -197,7 +197,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | W8 | Pickups (money, health, ammo, weapons on the map) | Partial | Only dropped weapons | 40 |
 | W9 | Time of day and weather | Done | Set by the server | 100 |
 | W10 | Blood, bullet holes, tyre marks | Partial | Bullet impacts only | 40 |
-| W11 | A player's sounds (whistle, shout, alarm) | Partial | | 20 |
+| W11 | A player's sounds (whistle, shout, alarm) | Partial | First step: a player's game logs each line its ped says (its speech context, #327), to learn from real play which ones to send | 20 |
 | W12 | Shops, ATMs, robbed tills | Untested | | 75 |
 | W13 | Entities made by scripts (props, cars, people from resources) | Partial | Cars and people. The props of a resource's map file are placed by every game, from the same file (#176); a prop made with `CreateObject` stays in its own game | 60 |
 

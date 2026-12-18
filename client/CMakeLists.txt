@@ -191,6 +191,10 @@ target_compile_definitions(wire_test PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
 add_executable(follow_test follow_test.cpp)
 target_compile_options(follow_test PRIVATE /W4 /EHsc /utf-8)
 
+# pushask_test: pushask.h (when pushing a vehicle no one drives asks the server for it), no game.
+add_executable(pushask_test pushask_test.cpp)
+target_compile_options(pushask_test PRIVATE /W4 /EHsc /utf-8)
+
 # interp_test: interp.h (the curve a copy is drawn on between poses) against a recorded walk, no game.
 add_executable(interp_test interp_test.cpp)
 target_compile_options(interp_test PRIVATE /W4 /EHsc /utf-8)
@@ -301,6 +305,10 @@ target_compile_options(jitter_test PRIVATE /W4 /EHsc /utf-8)
 # pending_test: the game's pending vehicle table and reference pool as pending.h reads them, no game.
 add_executable(pending_test pending_test.cpp)
 target_compile_options(pending_test PRIVATE /W4 /EHsc /utf-8)
+
+# player_spawn_test: occurrence, late results and model streaming budget, no game.
+add_executable(player_spawn_test player_spawn_test.cpp)
+target_compile_options(player_spawn_test PRIVATE /W4 /EHsc /utf-8)
 
 # bodyshape_test: the body shape and size held on peds (bodyshape.h) over a made-up ped, no game.
 add_executable(bodyshape_test bodyshape_test.cpp)

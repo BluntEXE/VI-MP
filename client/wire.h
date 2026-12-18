@@ -27,8 +27,9 @@ enum : uint8_t {
 };
 enum : uint8_t {
     NET_BATCH = 1 << 0, NET_QUANT = 1 << 1, NET_DELTA = 1 << 2, NET_TOKEN = 1 << 3,
+    NET_PLAYER_BASELINE = 1 << 4,
 };
-enum : uint8_t { ITEM_ENTITY = 1, ITEM_GONE = 2, ITEM_NODE = 3, ITEM_EVENT = 4, ITEM_CLAIM = 5, ITEM_BLOB = 6 };
+enum : uint8_t { ITEM_ENTITY = 1, ITEM_GONE = 2, ITEM_NODE = 3, ITEM_EVENT = 4, ITEM_CLAIM = 5, ITEM_BLOB = 6, ITEM_PLAYER_BASELINE = 7 };
 enum : uint8_t { ENTITY_PLAYER = 1, ENTITY_VEHICLE = 2, ENTITY_PED = 3 };
 enum : uint8_t { NODE_IDENTITY = 1, NODE_APPEARANCE = 2, NODE_WEAPON = 3, NODE_VEHICLE = 4, NODE_HEALTH = 5 };
 enum : uint8_t { EVENT_JUMP = 1, EVENT_ENTER_VEHICLE = 2, EVENT_LEAVE_VEHICLE = 3, EVENT_SHOOT = 4 };
@@ -66,17 +67,6 @@ inline bool unwrapToken(const uint8_t* b, size_t n, uint32_t& token, std::vector
 // `a - b` for shared-clock times (wrapping u32 milliseconds).
 int32_t tdiff(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b); }
 
-// What a reliable message carries (proto/src/lib.rs, Item). Only the fields of its kind are used.
-struct Item {
-    uint8_t kind = 0;
-    uint16_t net = 0, owner = 0, local = 0;
-    uint8_t entityKind = 0, node = 0, event = 0;
-    uint8_t blobKind = 0, more = 0;  // ITEM_BLOB: a piece of a blob (proto/src/blob.rs)
-    uint16_t version = 0;
-    uint32_t t = 0;
-    std::vector<uint8_t> data;
-};
-
 struct Pose {
     float pos[3] = {0, 0, 0};
     float heading = 0;
@@ -88,6 +78,18 @@ struct Pose {
     // ped, or from an older client.
     bool hasSpin = false;
     float spin[3] = {0, 0, 0};
+};
+
+// What a reliable message carries (proto/src/lib.rs, Item). Only the fields of its kind are used.
+struct Item {
+    uint8_t kind = 0;
+    uint16_t net = 0, owner = 0, local = 0;
+    uint8_t entityKind = 0, node = 0, event = 0;
+    uint8_t blobKind = 0, more = 0;  // ITEM_BLOB: a piece of a blob (proto/src/blob.rs)
+    uint16_t version = 0;
+    uint32_t t = 0;
+    std::vector<uint8_t> data;
+    Pose baseline;
 };
 
 struct Writer {
@@ -126,6 +128,7 @@ struct Writer {
         put(it.kind);
         switch (it.kind) {
         case ITEM_ENTITY: put(it.net); put(it.owner); put(it.entityKind); put(it.local); break;
+        case ITEM_PLAYER_BASELINE: put(it.net); put(it.t); pose(it.baseline); break;
         case ITEM_GONE: put(it.net); break;
         case ITEM_NODE: put(it.net); put(it.node); put(it.version); bytes(it.data); break;
         case ITEM_EVENT: put(it.net); put(it.t); put(it.event); bytes(it.data); break;
@@ -186,6 +189,7 @@ struct Reader {
         it.kind = get<uint8_t>();
         switch (it.kind) {
         case ITEM_ENTITY: it.net = get<uint16_t>(); it.owner = get<uint16_t>(); it.entityKind = get<uint8_t>(); it.local = get<uint16_t>(); break;
+        case ITEM_PLAYER_BASELINE: it.net = get<uint16_t>(); it.t = get<uint32_t>(); it.baseline = pose(); break;
         case ITEM_GONE: it.net = get<uint16_t>(); break;
         case ITEM_NODE: it.net = get<uint16_t>(); it.node = get<uint8_t>(); it.version = get<uint16_t>(); it.data = bytes(); break;
         case ITEM_EVENT: it.net = get<uint16_t>(); it.t = get<uint32_t>(); it.event = get<uint8_t>(); it.data = bytes(); break;
@@ -201,6 +205,7 @@ inline size_t itemWireSize(const Item& it) {
     switch (it.kind) {
     case ITEM_ENTITY: return 1 + 2 + 2 + 1 + 2;
     case ITEM_GONE: return 1 + 2;
+    case ITEM_PLAYER_BASELINE: return 1 + 2 + 4 + 37;
     case ITEM_NODE: return 1 + 2 + 1 + 2 + 1 + std::min(it.data.size(), kMaxData);
     case ITEM_EVENT: return 1 + 2 + 4 + 1 + 1 + std::min(it.data.size(), kMaxData);
     case ITEM_CLAIM: return 1 + 2 + 1;

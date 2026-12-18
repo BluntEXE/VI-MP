@@ -374,6 +374,8 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_weather_cycle` | `30` | **minutes** | Interval between weather changes in a list. |
 | `vimp_weather_random` | `on` | `on` \| `off` | Weighted random vs sequential cycle order. |
 | `vimp_weather_blend` | `30` | **seconds** (`0` = instant) | Weather transition blend duration on clients. |
+| `vimp_big_map_key` | *(none)* | key name (`M`) | Opens and closes the game's full map on every client (game 1.0.2.1 only); a player's own `big_map_key` in `vimp.ini` wins. |
+| `vimp_map_reveal` | *(not set: each player's `map_reveal`)* | `on` \| `off` | Lifts (`on`) or keeps (`off`) the fog over the whole map on every client (game 1.0.2.1 only); once set, it overrides the player's `map_reveal`. |
 
 For a fixed `vimp_time`, one game day lasts `vimp_time_scale * 24 / 1000` real minutes:
 `2000` gives 48 minutes (the default), `4000` gives 96, and `6000` gives 144. To choose another

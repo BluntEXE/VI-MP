@@ -118,6 +118,11 @@ pub const AREA_JOIN: f32 = 60.0;
 pub const AREA_LEAVE: f32 = 100.0;
 pub const AREA_DWELL_MS: u64 = 5_000;
 pub const AREA_EVERY_MS: u64 = 1_000;
+/// A player who pushes a vehicle no one drives (blob::KIND_PUSH) is given it when within PUSH_REACH metres of its last
+/// pose, and it last changed hands at least PUSH_HOLD_MS ago: two players pushing the same car do not pass it back and
+/// forth on every touch.
+pub const PUSH_REACH: f32 = 12.0;
+pub const PUSH_HOLD_MS: u64 = 3_000;
 /// What a client may write to its own state bag (KIND_STATE): the key, the packed value, and how often (a token
 /// bucket: STATE_RATE a second, STATE_BURST at once). Each write is rebroadcast to every client.
 pub const STATE_MAX_KEY: usize = 128;
@@ -689,6 +694,8 @@ struct Entity {
     epoch: u16,
     /// Handed over then, and no pose yet from the new owner (HANDOVER_MS).
     handed_at: Option<u64>,
+    /// Its last hand-over (PUSH_HOLD_MS).
+    last_hand_at: Option<u64>,
     /// Players it was handed to who sent no pose of it: passed over until someone reports it.
     skipped: Vec<u16>,
     /// Who sits where: seat (-1 the driver) -> (player, since when, said by its VEHICLE node rather than only
@@ -718,6 +725,7 @@ impl Entity {
             nodes,
             epoch: 0,
             handed_at: None,
+            last_hand_at: None,
             skipped: Vec::new(),
             seats: BTreeMap::new(),
             jacked: BTreeMap::new(),
@@ -735,6 +743,7 @@ fn owner_reason(r: u8) -> &'static str {
         blob::OWNER_SILENT => "the last one sent no pose of it",
         blob::OWNER_PARKED => "its owner left it parked",
         blob::OWNER_AREA => "another player is near it and its owner is far",
+        blob::OWNER_PUSHED => "a player pushes it",
         _ => "as it is",
     }
 }
@@ -1316,7 +1325,7 @@ impl Core {
     }
 
     fn server_net_caps(&self) -> u8 {
-        blob::NET_BATCH | blob::NET_QUANT | blob::NET_TOKEN
+        blob::NET_BATCH | blob::NET_QUANT | blob::NET_TOKEN | blob::NET_PLAYER_BASELINE
     }
 
     /// The datagrams to send, for the caller to take.
@@ -2611,7 +2620,7 @@ impl Core {
                     }
                     blob::KIND_HELLO_VEHICLES if !p.vehicles => {
                         p.vehicles = true;
-                        self.blob_to(id, blob::KIND_HELLO_VEHICLES, &[blob::VEHICLES_PARK]);
+                        self.blob_to(id, blob::KIND_HELLO_VEHICLES, &[blob::VEHICLES_PARK | blob::VEHICLES_PUSH]);
                         // What it sees now, as it is (it learns of the others as they come into range).
                         let seen: Vec<u16> = self.players[&id].sees.iter().copied().collect();
                         for net in seen {
@@ -2621,6 +2630,11 @@ impl Core {
                     blob::KIND_PARK if p.vehicles => {
                         if let Some(net) = blob::read_park(&body) {
                             self.on_park(id, net);
+                        }
+                    }
+                    blob::KIND_PUSH if p.vehicles => {
+                        if let Some(net) = blob::read_push(&body) {
+                            self.on_push(id, net);
                         }
                     }
                     blob::KIND_HELLO_WORLD if !p.world && self.cfg.world => {
@@ -2859,7 +2873,7 @@ impl Core {
                     _ => {}
                 }
             }
-            Item::Entity { .. } => {}
+            Item::Entity { .. } | Item::PlayerBaseline { .. } => {}
         }
     }
 
@@ -3473,6 +3487,7 @@ impl Core {
         e.epoch = e.epoch.wrapping_add(1);
         e.seq_known = false;
         e.handed_at = (to != 0).then_some(now);
+        e.last_hand_at = Some(now);
         e.kept_since = (to == 0).then_some(now);
         let epoch = e.epoch;
         if let Some(p) = self.players.get_mut(&to) {
@@ -3660,6 +3675,34 @@ impl Core {
             Some(to) => self.hand_over(net, to, blob::OWNER_NEAREST),
             None => self.hand_over(net, 0, blob::OWNER_PARKED),
         }
+    }
+
+    /// `id` pushes vehicle `net` (KIND_PUSH): it is theirs when no one drives it, it is someone else's (or the
+    /// server's), they are within PUSH_REACH of it in its bucket, it did not change hands in the last PUSH_HOLD_MS and
+    /// is not waiting for a new owner's first pose, and (shared traffic or parked cars) they share traffic. Else
+    /// nothing: the pusher's game keeps pushing a copy, as before.
+    fn on_push(&mut self, id: u16, net: u16) {
+        let now = self.now;
+        let Some(e) = self.entities.get(&net) else { return };
+        if e.kind != ENTITY_VEHICLE || e.owner == id || e.seats.contains_key(&-1) || e.handed_at.is_some() {
+            return;
+        }
+        if e.last_hand_at.is_some_and(|t| now.saturating_sub(t) < PUSH_HOLD_MS) || e.skipped.contains(&id) {
+            return;
+        }
+        let Some((_, pose)) = e.pose else { return };
+        let bucket = e.bucket;
+        let traffic = self.traffic.kind(net) != traffic::TRAFFIC_PLAYER;
+        let Some(p) = self.players.get(&id) else { return };
+        if p.bucket != bucket || (traffic && !p.traffic) {
+            return;
+        }
+        let Some(at) = self.player_pos(id) else { return };
+        let d2 = (at[0] - pose.pos[0]).powi(2) + (at[1] - pose.pos[1]).powi(2) + (at[2] - pose.pos[2]).powi(2);
+        if d2 > PUSH_REACH * PUSH_REACH {
+            return;
+        }
+        self.hand_over(net, id, blob::OWNER_PUSHED);
     }
 
     /// A player asks for (or leaves) a seat: refused if the vehicle is unknown, the player is beyond
@@ -4006,7 +4049,12 @@ impl Core {
                     }
                     self.script_in.push(ScriptIn::EntitySeen { for_player: id, net });
                     // Coming into range: the entity and everything known of it, in that order.
-                    p.tx.push(Item::Entity { net, owner: e.owner, kind: e.kind, local: 0 });
+                    if e.kind == ENTITY_PLAYER && p.net_caps & blob::NET_PLAYER_BASELINE != 0 {
+                        // Actual player MOVEs have no spin; do not include the vehicle-only tail in the baseline.
+                        p.tx.push(Item::PlayerBaseline { net, t, pose: vimp_proto::Pose { spin: None, ..pose } });
+                    } else {
+                        p.tx.push(Item::Entity { net, owner: e.owner, kind: e.kind, local: 0 });
+                    }
                     for (&node, (version, data)) in &e.nodes {
                         p.tx.push(Item::Node { net, node, version: *version, data: data.clone() });
                     }

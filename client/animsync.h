@@ -179,6 +179,7 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     // A MOTION node older than 3 s says nothing about getting in now (its sender may have gone quiet).
     bool fresh = rm.haveMotion && now - rm.motionAt < 3000;
     in.entering = fresh && (rm.motion.bits & anim::MB_ENTERING) && rm.motion.enterNet;
+    in.leaving = fresh && (rm.motion.bits & anim::MB_LEAVING) && rm.vehNet;
     in.enterNet = rm.motion.enterNet;
     in.enterSeat = rm.motion.enterSeat;
     uint16_t target = rm.board.phase == anim::P_BOARDING ? rm.board.veh : in.entering ? in.enterNet : rm.vehNet;
@@ -187,7 +188,7 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     in.dist = in.vehExists ? distTo(rm.ped, v) : 1e9f;
     in.inAny = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE);
     in.inTarget = in.vehExists && PED::IS_PED_IN_VEHICLE(rm.ped, v, FALSE, FALSE, FALSE);
-    if (rm.board.phase == anim::P_NONE && !in.entering && !(in.inAny && !rm.vehNet)) {  // the usual case
+    if (rm.board.phase == anim::P_NONE && !in.entering && !(in.inAny && (!rm.vehNet || in.leaving))) {  // the usual case
         if (!rm.vehNet) rm.board.refused = 0;
         if (!in.inAny) rm.board.leaveGaveUp = false;
         return false;
@@ -402,9 +403,15 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     g_jump.vzAir = g_cfg.jumpVzAir;
     bool inAir = false, ragdoll = false;
     if (g_jump.needsAirCheck(vz) && !inVeh && me.valid()) airRead(me, inAir, ragdoll);  // jump_vz_air: only in the air
+    // Ragdolling (and getting up from it) moves the ped up at once: not a jump until settleMs after (anim.h).
+    const bool ragNow = PED::IS_PED_RAGDOLL(me) != 0;
+    if (ragNow) g_jump.unsettle(now);
+    const int settledBefore = g_jump.settledOut;
     jumped = g_jump.step(now, native, vz, !inVeh, (flags & F_CLIMB) != 0, inAir, ragdoll);
     if (jumped)
         logf("jump: ours starts (%s, rising %.1f m/s)", native ? "IS_PED_JUMPING" : "rising fast", vz);
+    else if (g_jump.settledOut != settledBefore && g_jump.settledOut <= 50)
+        logf("jump: ours rises %.1f m/s just out of a vehicle, a ragdoll or a teleport: no jump (%d so far)", vz, g_jump.settledOut);
     flags = static_cast<uint8_t>(g_jump.held ? flags | F_JUMP : flags & ~F_JUMP);
     {
         // Our own falls in the log (seldom seen in tests so far: whether IS_PED_FALLING tells them here).
@@ -421,7 +428,7 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     anim::MotionIn s;
     s.dead = ENTITY::IS_ENTITY_DEAD(me);
     s.inVehicle = inVeh;
-    s.ragdoll = PED::IS_PED_RAGDOLL(me);
+    s.ragdoll = ragNow;
     s.climbing = (flags & F_CLIMB) != 0;
     s.swimming = (flags & F_SWIM) != 0;
     s.jumping = g_jump.held;
@@ -471,6 +478,18 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
         was = under;
     }
     if (polishsync::isInjured()) m.bits |= anim::MB_INJURED;
+    {
+        // Getting out, told when the leave key goes down, not when we are out (anim.h LeaveSignal).
+        static anim::LeaveSignal leave;
+        // F only: E is the horn in a car in GTA V, and a honk must not get the copies out.
+        const bool key = (GetAsyncKeyState('F') & 0x8000) != 0;
+        const bool forGame = gameInFront() && !ui::g_typing && !ui::g_menuOpen && !ui::g_consoleOpen && !nui::focused();
+        const bool was = leave.since != 0;
+        if (leave.step(now, inVeh, key, forGame)) m.bits |= anim::MB_LEAVING;
+        if ((leave.since != 0) != was)
+            logf("motion: %s", leave.since ? "getting out (the leave key while seated)" : inVeh ? "still seated 3 s after the "
+                 "leave key: not getting out" : "out");
+    }
     if (!inVeh) {
         uint16_t net = 0;
         int8_t seat = 0;

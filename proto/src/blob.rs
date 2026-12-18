@@ -139,6 +139,8 @@ pub const NET_BATCH: u8 = 1 << 0;
 pub const NET_QUANT: u8 = 1 << 1;
 pub const NET_DELTA: u8 = 1 << 2;
 pub const NET_TOKEN: u8 = 1 << 3;
+/// Atomic reliable player introduction and initial pose.
+pub const NET_PLAYER_BASELINE: u8 = 1 << 4;
 
 /// Encodes a `KIND_HELLO_NET` body: `u8 flags`, plus optional `u32 token` when `token != 0`.
 pub fn hello_net(flags: u8, token: u32) -> Vec<u8> {
@@ -392,6 +394,8 @@ pub fn read_obj_state(b: &[u8]) -> Option<(u32, [f32; 3], u8, u8, u16)> {
 /// The flags byte a server puts in its KIND_HELLO_VEHICLES answer (an older one sends it empty, an older client
 /// does not read it). Bit 0: it takes KIND_PARK.
 pub const VEHICLES_PARK: u8 = 1;
+/// Bit 1 (after 0.3.5-beta.7): it takes KIND_PUSH.
+pub const VEHICLES_PUSH: u8 = 2;
 
 /// Client to server (body: nothing): "what do your resources use?" (the F8 console's `resmon`). The server answers with
 /// one KIND_RESMON. Only a player the access lists allow `command.resmon` gets the numbers; the others get
@@ -409,6 +413,11 @@ pub const RESMON_NO_SCRIPTS: u8 = 2;
 
 pub const KIND_DEVTOOLS_ASK: u8 = 58;
 pub const KIND_DEVTOOLS: u8 = 59;
+/// Client to server, only to a server whose KIND_HELLO_VEHICLES answer has VEHICLES_PUSH (body: u16 the vehicle's net
+/// id): our ped or our car touches this vehicle, no one drives it, and it is someone else's (or the server's). The
+/// server hands it to us (OWNER_PUSHED) when it may, so our game moves it and the others see it pushed. An older
+/// server never says VEHICLES_PUSH, so it is never sent one.
+pub const KIND_PUSH: u8 = 60;
 
 /// One resource in a KIND_RESMON.
 #[derive(Debug, Clone, PartialEq)]
@@ -530,6 +539,8 @@ pub const OWNER_SILENT: u8 = 4;
 pub const OWNER_PARKED: u8 = 5;
 /// A player stayed near it while its owner was far (or the server held it), owner proximity.
 pub const OWNER_AREA: u8 = 6;
+/// A player pushed it (KIND_PUSH) while no one drove it: their game moves it now.
+pub const OWNER_PUSHED: u8 = 7;
 
 /// KIND_SEAT results: the seat's state (to everyone who sees the vehicle), or a refusal (to the asker).
 pub const SEAT_OK: u8 = 0;
@@ -740,6 +751,15 @@ pub fn park(net: u16) -> Vec<u8> {
 
 pub fn read_park(b: &[u8]) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(0..2)?.try_into().ok()?))
+}
+
+/// KIND_PUSH: u16 the vehicle's net id.
+pub fn push(net: u16) -> Vec<u8> {
+    net.to_le_bytes().to_vec()
+}
+
+pub fn read_push(b: &[u8]) -> Option<u16> {
+    read_park(b)
 }
 
 /// KIND_WORLD: u8 hour (0..23), u8 minute, u8 second, u8 flags (bit 0: the clock stands still; bit 1: no clock,
