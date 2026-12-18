@@ -23,6 +23,16 @@ class ProtocolTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'invalid helper frame size'):
                 run.receive(reader, time.monotonic() + 2)
 
+    def test_input_head_is_an_aligned_u32_and_wraps(self):
+        import ctypes
+
+        words = (ctypes.c_uint32 * 2)(0, 7)
+        address = ctypes.addressof(words)
+        run.publish_input_head(address, 0x100000002)
+        self.assertEqual(list(words), [2, 7])
+        with self.assertRaisesRegex(ValueError, 'unaligned'):
+            run.publish_input_head(address + 1, 4)
+
     def test_synthetic_input_events_match_ring_abi(self):
         events = [struct.unpack('<BBHIii', item) for item in run.input_events(170, 27)]
         self.assertEqual(events, [(4, 0, 0, 0, 170, 27), (5, 0, 256, 0, 170, 27),

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise the Windows NUI helper's actual game IPC, with no game installation."""
 import argparse
+import platform
 import contextlib
 import ctypes
 from ctypes import wintypes
@@ -229,7 +230,19 @@ def input_events(x, y):
             for k, mods, a in ((4, 0, 0), (5, 1 << 8, 0), (6, 0, 0), (3, 0, ord('ñ')))]
 
 
+def publish_input_head(address, head):
+    # The private harness is the only writer. Use a naturally aligned
+    # 32-bit store, after all event bytes, on Windows x64 where stores
+    # are ordered. InterlockedExchange is an intrinsic, not an export
+    # of kernel32.dll on the Windows x64 Actions runner.
+    if address % ctypes.alignment(ctypes.c_uint32):
+        raise ValueError('unaligned synthetic input head')
+    ctypes.c_uint32.from_address(address).value = head & 0xffffffff
+
+
 def synthetic_input(fields, x, y):
+    if platform.machine().upper() not in ('AMD64', 'X86_64') or ctypes.sizeof(ctypes.c_void_p) != 8:
+        raise ValueError('synthetic input ring publication requires Windows x64')
     if len(fields) != 6:
         raise ValueError('wrong input descriptor')
     _, width, height, _, name, event_name = fields
@@ -240,8 +253,6 @@ def synthetic_input(fields, x, y):
     mapping.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
     mapping.OpenEventW.restype = wintypes.HANDLE
     mapping.SetEvent.argtypes = [wintypes.HANDLE]
-    mapping.InterlockedExchange.argtypes = [ctypes.c_void_p, wintypes.LONG]
-    mapping.InterlockedExchange.restype = wintypes.LONG
     event = mapping.OpenEventW(2, False, event_name)
     if not event:
         raise ctypes.WinError(ctypes.get_last_error())
@@ -258,7 +269,7 @@ def synthetic_input(fields, x, y):
             for index, payload in enumerate(events):
                 offset = 256 + ((head + index) & (capacity - 1)) * 16
                 ctypes.memmove(base + offset, payload, len(payload))
-            mapping.InterlockedExchange(base + 64, ctypes.c_int32(head + len(events)).value)
+            publish_input_head(base + 64, head + len(events))
             if not mapping.SetEvent(event):
                 raise ctypes.WinError(ctypes.get_last_error())
     finally:
