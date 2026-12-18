@@ -66,6 +66,7 @@ typedef struct VimpCefApiV1 {
     int (*input)(VimpCefHost*, const VimpCefInputV1*);
     int (*devtools)(VimpCefHost*);
     int (*close)(VimpCefHost*);  // consumes on success; on failure keep handle for retry
+    int (*game)(VimpCefHost*, uint32_t pid);  // whose window the pages are drawn in: DevTools picks elements there
 } VimpCefApiV1;
 
 #ifdef __cplusplus

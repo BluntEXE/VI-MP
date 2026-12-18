@@ -1458,7 +1458,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                         let snapshot = last_devtools_snapshot.map_or(true, |t| t.elapsed() >= Duration::from_secs(2));
                         let opened = match &webview {
                             Browser::WebView2(view) => open_devtools(view, &writer, snapshot, surface_on.get(), pages.len(), personal_pages.len()),
-                            Browser::Cef(host) => host.devtools(),
+                            Browser::Cef(host) => host.game(game_pid) && host.devtools(),
                         };
                         if opened && snapshot {
                             last_devtools_snapshot = Some(std::time::Instant::now());
