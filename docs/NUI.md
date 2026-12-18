@@ -70,6 +70,7 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 14 devtools | to the window | (none; opens WebView2 DevTools from the F8 console command `nui_devtools`) |
 | 15 surface | to the game | in-game mode only: picture section, width, height, frame event, input section, input event |
 | 16 surface off | to the window | in-game mode only: vimp.asi cannot show the pictures; back to the window over the game (none) |
+| 17 game view | to the game | first [live preview](#live-game-view-in-a-resource-page) request, open the shared section for this helper's process ID (none) |
 
 ### Links out of a page
 
@@ -98,6 +99,53 @@ Limits, for now:
   foreground window at a time; `RegisterKeyMapping` and voice PTT keep working, while full raw movement requires
   cursor-only focus (`SetNuiFocus(false, true)`).
 - A page that holds the focus also covers the game's own cursor; the mouse is the page's until it lets go.
+
+## Live game view in a resource page
+
+In the resource's HTML, give the canvas a box with a definite size. CSS can fill a portrait display with the
+centre of the landscape picture while preserving its proportions.
+
+```html
+<canvas id="camera" style="width: 270px; height: 480px; object-fit: cover"></canvas>
+<script>
+const preview = Vimp.createGameView(document.querySelector('#camera'), {
+    fps: 30,
+    onError(error) { console.error(error.message); }
+});
+// Also call preview.destroy() when hiding the phone.
+window.addEventListener('pagehide', () => preview.destroy());
+</script>
+```
+
+- `Vimp.createGameView(canvas, options)` owns the canvas's WebGL 2 context and draws each new picture. Use a
+  dedicated canvas. Its drawing buffer follows the picture size.
+- `preview.setZoom(factor)` returns the applied factor (1–5). The shader zooms around the centre on the next
+  draw. This changes the canvas pixels without moving the game camera.
+- Call `preview.captureStream(fps)` after the first frame to get a video-only `MediaStream` for WebRTC. The
+  optional rate defaults to the view's target and cannot exceed it. The stream includes shader zoom and the
+  **whole canvas**, including edges hidden by CSS. A receiver may decode a smaller frame. Stop the tracks
+  and close your peer connection when finished. Destroying the view stops its original video tracks.
+- `Vimp.createGameTexture(gl, options)` supplies a `WebGLTexture` in an existing WebGL 1 or 2 context for custom
+  drawing. Sample `view.texture` in your shader. The top left is `(0, 0)`, the format is RGBA8 and the texture
+  uses linear filtering and clamp-to-edge wrapping without mipmaps.
+- Both return a handle immediately. Its `width` and `height` start at zero. Optional `onFrame(view)` runs after
+  each upload or draw. The `fps` target defaults to 30 and is limited to 1–30. Actual delivery depends on the
+  game, the GPU and WebView2. Starting a view can throw. Later failures, including five seconds without a frame,
+  stop the view and call `onError(error)` if supplied. A synchronous exception in `onFrame` does the same.
+- Keep one view or texture active per resource iframe. Call `view.destroy()` to stop requests and delete the
+  texture. It is safe to call again. Hiding a canvas with CSS alone leaves the view running.
+
+The source is the player's current game frame, including any game HUD already drawn. VI:MP reads the Direct3D 12
+back buffer asynchronously before drawing resource pages. The view fits within 1280 × 720 and preserves aspect
+ratio. For larger supported SDR buffers, a Direct3D pass filters the image before readback. A worker can also
+filter on the CPU when GPU scaling is unavailable. The helper copies the latest frame from local shared memory
+to a read-only WebView2 buffer for the requesting iframe to upload to WebGL. A slow page skips missed pictures.
+The helper tags each new session so a late capture from a previous view cannot supply its first frame.
+When a second capture is due while the worker is reading, the GPU can use a spare readback buffer of up to
+3.52 MiB. The client releases idle readback buffers and scaling textures after three seconds of inactivity
+while the game keeps presenting. There is still a GPU readback and upload. The game view requires the normal
+`https://cfx-nui-<resource>` page and in-frame rendering. HDR10, overlay and window fallback modes, and personal
+pages do not support it.
 
 ## In-game mode (always on)
 

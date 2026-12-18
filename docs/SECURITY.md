@@ -192,6 +192,13 @@ Pages run in WebView2 (`cli/src/nui.rs`), which also checks resource names and p
 servers you trust, as with any game that runs server-provided scripts. Server-side resources are code the server's
 owner chose to run, with the server's rights.
 
+A server resource's active `ui_page` can request a [live game view](NUI.md#live-game-view-in-a-resource-page)
+without a prompt. It sees the player's current game frame, including the game's HUD, before VI:MP adds resource
+pages. This does not capture the desktop, microphone or webcam. The NUI helper checks the requesting frame's
+WebView2 source against the registered resource page and returns read-only pixels to that frame. Personal pages
+have no game view. The built-in transport stays on this PC. As with screenshots, a resource could itself record
+or forward what it receives. CSS cropping does not restrict which pixels a resource can read or transmit.
+
 The microphone is opened only for voice chat (`voice=0` in `vimp.ini` turns it off) and by the Settings screen's
 level meter.
 
