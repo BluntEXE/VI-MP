@@ -75,6 +75,15 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/integrity_test" client/integrity_test.cpp
           "$RUNNER_TEMP/integrity_test"
 
+      # client/third_party/modsdk: the layout builder of the pause menu's VI:MP entry (pausemenu.h), plain C++.
+      - name: The pause menu's layout builder
+        run: |
+          M=client/third_party/modsdk
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/rbf_test" $M/rbf_test.cpp $M/rbf.cpp
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/pause_menu_test" $M/pause_menu_test.cpp $M/pause_menu.cpp $M/rbf.cpp
+          "$RUNNER_TEMP/rbf_test"
+          "$RUNNER_TEMP/pause_menu_test"
+
   # The release also builds the server for arm64 (release.yml, linux-server): built and tested here too, so a change
   # that only breaks there (x86-only code, as GLM's SSE2 was in 0.3.5-beta.1) shows up before a release.
   linux-arm64:

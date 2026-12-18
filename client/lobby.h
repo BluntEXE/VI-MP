@@ -194,6 +194,8 @@ std::string status(uint64_t now) {
     return g_error;
 }
 
+void join(const serverlist::Server& s);
+
 // Enter on a server row: once arms it, twice (within 5 s) starts the game on it (vimp.exe checks first).
 void press(const serverlist::Server& s, uint64_t now) {
     const std::string name = serverlist::title(s);
@@ -211,7 +213,21 @@ void press(const serverlist::Server& s, uint64_t now) {
         g_armedAt = now;
         return;
     }
+    join(s);
+}
+
+// Starts the game on the server (once vimp.exe says it can); this one then closes. The game's pause menu
+// (pausemenu_rows.h) comes here on one select: choosing a server there is already a step of its own.
+void join(const serverlist::Server& s) {
     g_armed.clear();
+    if (!lobby::g_on && s.addr == g_cfg.server) {
+        ui::notice("Servers", "You are on this server", kit::kAqua);
+        return;
+    }
+    if (s.locked) {
+        ui::notice("Servers", serverlist::title(s) + " has a password: join it from the VI:MP window", kit::kWarn);
+        return;
+    }
     if (g_starting || g_quitAt) return;
     std::wstring host = hostExe();
     if (host.empty()) {
