@@ -124,3 +124,65 @@ jobs:
 
       - name: cargo test
         run: cargo test --release --locked -p vimp -p vimp-proto
+
+  player-client:
+    name: player sync client (Windows, no game)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Check for native client changes
+        id: scope
+        run: |
+          $files = @(git diff --name-only HEAD^1 HEAD -- client/ proto/ third_party/vicehook-patches/ .github/workflows/test.yml)
+          if ($LASTEXITCODE) { throw 'Cannot compare the pull request to its base' }
+          $changed = if ($files.Count) { 'true' } else { 'false' }
+          "changed=$changed" >> $env:GITHUB_OUTPUT
+
+      - name: Fetch libopus
+        if: steps.scope.outputs.changed == 'true'
+        run: ./tools/fetch-opus.ps1
+
+      - name: Build the pinned ViceHook SDK
+        if: steps.scope.outputs.changed == 'true'
+        env:
+          VICEHOOK_REPO: https://github.com/ACDevkit/vicehook
+          VICEHOOK_COMMIT: a204bbbc2bf056a11dd3f5813e0d8736288297d9
+        run: |
+          $vh = Join-Path $env:RUNNER_TEMP 'vicehook'
+          git -c init.defaultBranch=main init -q $vh
+          git -C $vh config core.autocrlf false
+          git -C $vh fetch -q --depth 1 $env:VICEHOOK_REPO $env:VICEHOOK_COMMIT
+          if ($LASTEXITCODE) { throw 'ViceHook fetch failed' }
+          git -C $vh checkout -q FETCH_HEAD
+          if ($LASTEXITCODE) { throw 'ViceHook checkout failed' }
+          Get-ChildItem third_party/vicehook-patches/*.patch | Sort-Object Name | ForEach-Object {
+            git -C $vh apply --whitespace=nowarn $_.FullName
+            if ($LASTEXITCODE) { throw "ViceHook patch $($_.Name) failed" }
+          }
+          cmake -S $vh -B "$vh/build" -A x64
+          if ($LASTEXITCODE) { throw 'ViceHook configure failed' }
+          cmake --build "$vh/build" --config Release --parallel --target ViceHook
+          if ($LASTEXITCODE) { throw 'ViceHook build failed' }
+          "VICEHOOK_DIR=$vh" >> $env:GITHUB_ENV
+
+      - name: Compile the client and run portable sync tests
+        if: steps.scope.outputs.changed == 'true'
+        env:
+          CL: /MP
+        run: |
+          cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR"
+          if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
+          $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test')
+          cmake --build build/client --config Release --parallel --target vimp @tests
+          if ($LASTEXITCODE) { throw 'VI:MP build failed' }
+          foreach ($test in $tests) {
+            & "build/client/Release/${test}.exe"
+            if ($LASTEXITCODE) { throw "$test failed" }
+          }
