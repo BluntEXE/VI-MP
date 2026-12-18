@@ -142,6 +142,8 @@ pub const ITEM_EVENT: u8 = 4;
 pub const ITEM_CLAIM: u8 = 5;
 /// A piece of a blob (resources and script events): see `blob`.
 pub const ITEM_BLOB: u8 = 6;
+/// Server-to-client only, negotiated via `NET_PLAYER_BASELINE`.
+pub const ITEM_PLAYER_BASELINE: u8 = 7;
 
 // Entity kinds.
 pub const ENTITY_PLAYER: u8 = 1;
@@ -245,6 +247,9 @@ pub const MB_ENTERING: u8 = 2;
 pub const MB_INJURED: u8 = 4;
 /// MOTION bit, with MOTION_PARACHUTE: the chute is open (without it, free fall).
 pub const MB_CHUTE_OPEN: u8 = 8;
+/// MOTION bit (after 0.3.5-beta.7), with MOTION_VEHICLE: the player pressed the leave key while seated, so the
+/// copies start getting out with it (client/anim.h LeaveSignal); off once it is out, or 5 s later if it stayed.
+pub const MB_LEAVING: u8 = 64;
 
 // Pose flags: bits 0-1 the gait (0 still, 1 walk, 2 run, 3 sprint), then states.
 pub const GAIT_MASK: u8 = 3;
@@ -348,6 +353,8 @@ pub enum Item {
     /// An entity exists (server to client). `local` is the owner's own number for it (from its
     /// CLAIM), sent only to the owner; 0 otherwise.
     Entity { net: u16, owner: u16, kind: u8, local: u16 },
+    /// Atomic player introduction and first usable pose. The player owns its own net id.
+    PlayerBaseline { net: u16, t: u32, pose: Pose },
     /// An entity is gone, or out of your range.
     Gone { net: u16 },
     /// A state node. The server keeps the newest `version` of each (net, node).
@@ -454,6 +461,12 @@ impl W {
                 self.u16(*owner);
                 self.u8(*kind);
                 self.u16(*local);
+            }
+            Item::PlayerBaseline { net, t, pose } => {
+                self.u8(ITEM_PLAYER_BASELINE);
+                self.u16(*net);
+                self.u32(*t);
+                self.pose(pose);
             }
             Item::Gone { net } => {
                 self.u8(ITEM_GONE);
@@ -595,6 +608,7 @@ impl<'a> R<'a> {
     fn item(&mut self) -> Option<Item> {
         Some(match self.u8()? {
             ITEM_ENTITY => Item::Entity { net: self.u16()?, owner: self.u16()?, kind: self.u8()?, local: self.u16()? },
+            ITEM_PLAYER_BASELINE => Item::PlayerBaseline { net: self.u16()?, t: self.u32()?, pose: self.pose()? },
             ITEM_GONE => Item::Gone { net: self.u16()? },
             ITEM_NODE => Item::Node { net: self.u16()?, node: self.u8()?, version: self.u16()?, data: self.bytes()? },
             ITEM_EVENT => Item::Event { net: self.u16()?, t: self.u32()?, event: self.u8()?, data: self.bytes()? },
@@ -1654,6 +1668,7 @@ impl Item {
         match self {
             Item::Entity { .. } => 1 + 2 + 2 + 1 + 2,
             Item::Gone { .. } => 1 + 2,
+            Item::PlayerBaseline { .. } => 1 + 2 + 4 + Pose::SIZE,
             Item::Node { data, .. } => 1 + 2 + 1 + 2 + 1 + data.len().min(MAX_DATA),
             Item::Event { data, .. } => 1 + 2 + 4 + 1 + 1 + data.len().min(MAX_DATA),
             Item::Claim { .. } => 1 + 2 + 1,
@@ -1807,7 +1822,7 @@ impl RelSend {
                 self.unsent_node.insert(key, ticket);
                 self.queue(item)
             }
-            Item::Entity { net, .. } | Item::Gone { net } => {
+            Item::Entity { net, .. } | Item::PlayerBaseline { net, .. } | Item::Gone { net } => {
                 self.unsent_barrier.insert(*net, self.next_ticket);
                 self.queue(item)
             }

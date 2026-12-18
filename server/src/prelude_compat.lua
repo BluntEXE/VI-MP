@@ -15,13 +15,13 @@ function Citizen.SetTimeout(ms, fn)
 	nextTimer = nextTimer + 1
 	local id = nextTimer
 	timers[id] = true
-	CreateThreadNow(function()
+	__vimp_spawn_for(fn, function()
 		Wait(ms)
 		if timers[id] then
 			timers[id] = nil
 			fn()
 		end
-	end)
+	end, nil)
 	return id
 end
 function Citizen.ClearTimeout(id) timers[id] = nil end
@@ -339,9 +339,14 @@ function DuplicateFunctionReference(ref) return ref end
 function DeleteFunctionReference() end
 function GetInstanceId() return 1 end
 function GetGameBuildNumber() return 0 end
-function ProfilerIsRecording() return false end
-function ProfilerEnterScope() end
-function ProfilerExitScope() end
+-- The profiler (docs/CONSOLE.md): a scope of the script's own in the recording. One left open ends with its thread's turn.
+function ProfilerIsRecording() return host.prof_on ~= nil and host.prof_on() end
+function ProfilerEnterScope(name)
+	if host.prof_on and host.prof_on() then host.prof_enter(tostring(name), true) end
+end
+function ProfilerExitScope()
+	if host.prof_exit then host.prof_exit() end
+end
 
 -- GetGameName() says 'fivem' so that scripts that check it run as they are; this tells VI:MP apart.
 function IsVimp() return true end

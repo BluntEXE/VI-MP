@@ -11,8 +11,8 @@ fn lists_legacy_and_optional_lanes() {
     let output = bot().arg("--list-lanes").output().unwrap();
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(stdout.lines().count(), 28);
-    for name in ["walk", "shoot", "turn", "reload", "teleport", "ambulance", "doors", "dirt", "tyrewindow"] {
+    assert_eq!(stdout.lines().count(), 29);
+    for name in ["walk", "shoot", "turn", "reload", "teleport", "ambulance", "doors", "dirt", "tyrewindow", "park"] {
         assert!(stdout.lines().any(|line| line == name));
     }
 }

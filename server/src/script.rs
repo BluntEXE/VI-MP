@@ -20,6 +20,7 @@ use crate::deferral::{Connect, Deferrals};
 use crate::entities::{self, EntityView};
 use crate::bridge::Bridge;
 use crate::luaval;
+use crate::profiler::{self, Profiler};
 use crate::resources::{Manifest, Resource, Val};
 
 const PRELUDE: &str = include_str!("prelude.lua");
@@ -242,6 +243,7 @@ struct Host {
     /// resource -> the time its Lua took (resmon), and when the second being counted began.
     usage: HashMap<String, Usage>,
     usage_since: Option<Instant>,
+    prof: Arc<Profiler>,
     /// Connections whose Discord pass is being redeemed: playerConnecting waits for it (docs/DISCORD.md).
     discord_wait: HashMap<u16, DiscordWait>,
     /// The Discord id each connection proved, by its temporary id, until it joins.
@@ -286,6 +288,27 @@ struct Usage {
     last_peak_ms: f32,
 }
 
+/// A call into `res`, until `done`: its resmon numbers and, while the profiler records, its slice there.
+struct Timed {
+    since: Instant,
+    prof: Arc<Profiler>,
+    depth: usize,
+}
+
+fn timed(host: &Arc<Mutex<Host>>, res: &str, why: impl FnOnce() -> String) -> Timed {
+    let prof = host.lock().unwrap().prof.clone();
+    let depth = if prof.on() { prof.enter(res, &why()) } else { profiler::OFF };
+    Timed { since: Instant::now(), prof, depth }
+}
+
+impl Timed {
+    fn done(self, host: &Arc<Mutex<Host>>, res: &str) {
+        let took = self.since.elapsed();
+        self.prof.leave(self.depth);
+        charge(host, res, took);
+    }
+}
+
 /// Charges `took` to `res`.
 fn charge(host: &Arc<Mutex<Host>>, res: &str, took: Duration) {
     let mut h = host.lock().unwrap();
@@ -295,6 +318,14 @@ fn charge(host: &Arc<Mutex<Host>>, res: &str, took: Duration) {
     let Some(u) = h.usage.get_mut(res) else { return };
     u.busy += took;
     u.peak = u.peak.max(took);
+}
+
+/// A line of the JavaScript or C# host's answer to a tick: the resource, the microseconds it took since the last one,
+/// and, if it had a turn in this one, when that began and how long it was (both told since the profiler).
+fn rt_usage(line: &str) -> (&str, [Option<u64>; 3]) {
+    let mut f = line.split('\t');
+    let res = f.next().unwrap_or("");
+    (res, std::array::from_fn(|_| f.next().and_then(|n| n.parse().ok())))
 }
 
 pub struct Runtime {
@@ -470,15 +501,15 @@ impl Runtime {
         vms.lock().unwrap().iter().map(|v| (v.name.clone(), v.lua.clone())).collect()
     }
 
-    /// Calls global `f` with `args` in every resource; errors go to the console.
-    fn broadcast(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, f: &str, args: impl Fn(&Lua) -> mlua::Result<MultiValue>) {
+    /// Calls global `f` with `args` in every resource (`why`: what the profiler calls it); errors go to the console.
+    fn broadcast(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, f: &str, why: impl Fn() -> String, args: impl Fn(&Lua) -> mlua::Result<MultiValue>) {
         for (name, lua) in Self::all_luas(vms) {
-            let t0 = Instant::now();
+            let t = timed(host, &name, &why);
             let r = (|| -> mlua::Result<()> {
                 let func: Function = lua.globals().get(f)?;
                 func.call::<()>(args(&lua)?)
             })();
-            charge(host, &name, t0.elapsed());
+            t.done(host, &name);
             if let Err(e) = r {
                 host.lock().unwrap().out.push(Out::Print(format!("[{name}] error: {e}")));
             }
@@ -493,7 +524,7 @@ impl Runtime {
     }
 
     fn dispatch_inner(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, name: &str, args: &[u8], src: Option<u16>, net: bool, invoker: Option<&str>) {
-        Self::broadcast(host, vms, "__vimp_dispatch", |lua| {
+        Self::broadcast(host, vms, "__vimp_dispatch", || format!("event [{name}]"), |lua| {
             Ok(MultiValue::from_iter([
                 Value::String(lua.create_string(name)?),
                 Value::String(lua.create_string(args)?),
@@ -521,7 +552,7 @@ impl Runtime {
                 h.out.push(Out::State { bag: bag.to_string(), key: key.to_string(), value: value.clone() });
             }
         }
-        Self::broadcast(host, vms, "__vimp_statechange", |lua| {
+        Self::broadcast(host, vms, "__vimp_statechange", || format!("state [{bag} {key}]"), |lua| {
             Ok(MultiValue::from_iter([
                 Value::String(lua.create_string(bag)?),
                 Value::String(lua.create_string(key)?),
@@ -599,24 +630,45 @@ impl Runtime {
                 Ok(())
             })?,
         )?;
-        let (v, r) = (vms.clone(), res.clone());
+        let (p, r) = (host.lock().unwrap().prof.clone(), res.clone());
+        let q = p.clone();
+        t.set("prof_on", lua.create_function(move |_, ()| Ok(q.on()))?)?;
+        let q = p.clone();
+        t.set(
+            "prof_enter",
+            lua.create_function(move |_, (name, own): (mlua::LuaString, bool)| {
+                let depth = q.scope(&r, &String::from_utf8_lossy(&name.as_bytes()), own);
+                Ok((depth != profiler::OFF).then_some(depth as i64))
+            })?,
+        )?;
+        let q = p.clone();
+        t.set("prof_leave", lua.create_function(move |_, depth: i64| Ok(q.leave(usize::try_from(depth).unwrap_or(profiler::OFF))))?)?;
+        let q = p.clone();
+        t.set("prof_exit", lua.create_function(move |_, ()| Ok(q.exit_scope()))?)?;
+        let (p, v, r) = (p.clone(), vms.clone(), res.clone());
         t.set(
             "call_export",
             lua.create_function(move |lua, (target, fname, args): (String, String, mlua::LuaString)| {
                 let other = Self::lua_of(&v, &target).ok_or_else(|| lerr(format!("no such resource {target}")))?;
                 let f: Function = other.globals().get("__vimp_export")?;
-                let packed: mlua::LuaString = f.call((fname, other.create_string(&*args.as_bytes())?, r.clone()))?;
+                let depth = if p.on() { p.enter(&target, &format!("export [{fname}] from {r}")) } else { profiler::OFF };
+                let packed = f.call::<mlua::LuaString>((fname, other.create_string(&*args.as_bytes())?, r.clone()));
+                p.leave(depth);
+                let packed = packed?;
                 lua.create_string(&*packed.as_bytes())
             })?,
         )?;
-        let v = vms.clone();
+        let (p, v, r) = (host.lock().unwrap().prof.clone(), vms.clone(), res.clone());
         t.set(
             "call_ref",
             lua.create_function(move |lua, (reference, args): (String, mlua::LuaString)| {
                 let (target, id) = reference.rsplit_once(':').ok_or_else(|| lerr("bad function reference"))?;
                 let other = Self::lua_of(&v, target).ok_or_else(|| lerr(format!("no such resource {target}")))?;
                 let f: Function = other.globals().get("__vimp_callref")?;
-                let packed: mlua::LuaString = f.call((id.to_string(), other.create_string(&*args.as_bytes())?))?;
+                let depth = if p.on() { p.enter(target, &format!("function from {r}")) } else { profiler::OFF };
+                let packed = f.call::<mlua::LuaString>((id.to_string(), other.create_string(&*args.as_bytes())?));
+                p.leave(depth);
+                let packed = packed?;
                 lua.create_string(&*packed.as_bytes())
             })?,
         )?;
@@ -738,7 +790,7 @@ impl Runtime {
                     }
                 }
                 // AddConvarChangeListener, in every resource.
-                Self::broadcast(&h, &vc, "__vimp_convar", |lua| Ok(MultiValue::from_iter([Value::String(lua.create_string(&name)?)])));
+                Self::broadcast(&h, &vc, "__vimp_convar", || format!("convar [{name}]"), |lua| Ok(MultiValue::from_iter([Value::String(lua.create_string(&name)?)])));
                 Ok(())
             })?,
         )?;
@@ -1091,17 +1143,31 @@ impl Runtime {
             if !bridge.running() {
                 continue;
             }
+            // Every resource's turn in one call: the host tells when each had it.
+            let prof = self.profiler();
+            let depth = prof.enter(lang.name(), "every resource's tick");
             if let Ok(b) = Self::rt_call(&self.host, &self.vms, bridge, &[b"tick"]) {
-                for line in String::from_utf8_lossy(&b).lines() {
-                    if let Some((res, us)) = line.split_once('\t') {
-                        if let Ok(us) = us.parse::<u64>() {
-                            charge(&self.host, res, Duration::from_micros(us));
-                        }
+                let text = String::from_utf8_lossy(&b);
+                let mut turns = Vec::new();
+                for line in text.lines() {
+                    let (res, n) = rt_usage(line);
+                    if let Some(us) = n[0] {
+                        charge(&self.host, res, Duration::from_micros(us));
+                    }
+                    if let (Some(at), Some(took)) = (n[1], n[2]) {
+                        turns.push((res, at, took));
                     }
                 }
+                turns.sort_by_key(|t| t.1);
+                prof.turns(depth, "tick", &turns);
             }
+            prof.leave(depth);
         }
         self.rt_lines();
+    }
+
+    pub fn profiler(&self) -> Arc<Profiler> {
+        self.host.lock().unwrap().prof.clone()
     }
 
     pub fn pump(&mut self) -> bool {
@@ -1292,10 +1358,12 @@ impl Runtime {
             };
             if let Some(lang) = lang {
                 let full = path.to_string_lossy().to_string();
-                let t0 = Instant::now();
+                let t = timed(&self.host, &r.name, || format!("load [{f}]"));
                 let loaded = Self::rt_call(&self.host, &self.vms, self.bridge(lang), &[b"load", r.name.as_bytes(), f.as_bytes(), full.as_bytes(), &src]);
                 if lang == Lang::Cs {
-                    charge(&self.host, &r.name, t0.elapsed());
+                    t.done(&self.host, &r.name);
+                } else {
+                    t.prof.leave(t.depth); // Node tells what it took with the next tick
                 }
                 if let Err(e) = loaded {
                     self.print(format!("[{}] {f}: {e}", r.name));
@@ -1303,7 +1371,7 @@ impl Runtime {
                 continue;
             }
             // A script runs as a thread, so its top level may Wait (FiveM allows it).
-            let t0 = Instant::now();
+            let t = timed(&self.host, &r.name, || format!("load [{f}]"));
             let run = (|| -> mlua::Result<()> {
                 // Through the prelude: FiveM's `hash` literals become numbers first.
                 let loader: Function = lua.globals().get("__vimp_load")?;
@@ -1313,7 +1381,7 @@ impl Runtime {
                 let ct: Function = lua.globals().get("CreateThreadNow")?;
                 ct.call::<()>(chunk)
             })();
-            charge(&self.host, &r.name, t0.elapsed());
+            t.done(&self.host, &r.name);
             if let Err(e) = run {
                 self.print(format!("[{}] {f}: {e}", r.name));
             }
@@ -1476,12 +1544,12 @@ impl Runtime {
         }
         let Some((res, _)) = owner else { return true };
         if let Some(lua) = Self::lua_of(vms, &res) {
-            let t0 = Instant::now();
+            let t = timed(host, &res, || format!("command [{cmd}]"));
             let r = (|| -> mlua::Result<()> {
                 let f: Function = lua.globals().get("__vimp_command")?;
                 f.call::<()>((cmd.clone(), src as i64, line.to_string()))
             })();
-            charge(host, &res, t0.elapsed());
+            t.done(host, &res);
             if let Err(e) = r {
                 host.lock().unwrap().out.push(Out::Print(format!("[{res}] error: {e}")));
             }
@@ -1552,7 +1620,7 @@ impl Runtime {
             h.connecting.insert(id, Connecting { info, deferrals: Deferrals::default(), ran: false });
             h.cancel.push(false);
         }
-        Self::broadcast(&self.host, &self.vms, "__vimp_connecting", |lua| {
+        Self::broadcast(&self.host, &self.vms, "__vimp_connecting", || "event [playerConnecting]".into(), |lua| {
             Ok(MultiValue::from_iter([Value::String(lua.create_string(name)?), Value::Integer(id.into())]))
         });
         let mut h = self.host.lock().unwrap();
@@ -1782,8 +1850,11 @@ impl Runtime {
         self.host.lock().unwrap().convars.iter().filter(|(_, v)| v.1).map(|(k, v)| (k.clone(), v.0.clone())).collect()
     }
 
-    /// Wakes the threads that are due, in every resource.
+    /// Wakes the threads that are due, in every resource. The profiler's frames begin here.
     pub fn tick(&mut self) {
+        if let Some(done) = self.profiler().frame() {
+            self.print(done);
+        }
         self.http_answers();
         let late: Vec<u16> = {
             let h = self.host.lock().unwrap();
@@ -1792,7 +1863,7 @@ impl Runtime {
         for id in late {
             self.discord_settled(id, None, "resources.vimp.app did not answer in time");
         }
-        Self::broadcast(&self.host, &self.vms, "__vimp_tick", |_| Ok(MultiValue::new()));
+        Self::broadcast(&self.host, &self.vms, "__vimp_tick", || "tick".into(), |_| Ok(MultiValue::new()));
         self.rt_tick();
         self.roll_usage(Instant::now());
     }
@@ -1811,7 +1882,7 @@ impl Runtime {
                 continue;
             }
             let Some(lua) = Self::lua_of(&self.vms, &d.res) else { continue };
-            let t0 = Instant::now();
+            let t = timed(&self.host, &d.res, || "HTTP answer".into());
             let r = (|| -> mlua::Result<()> {
                 let f: Function = lua.globals().get("__vimp_http")?;
                 let headers = lua.create_table()?;
@@ -1828,7 +1899,7 @@ impl Runtime {
                 };
                 f.call::<()>((d.token, d.response.status as i64, body, headers, error))
             })();
-            charge(&self.host, &d.res, t0.elapsed());
+            t.done(&self.host, &d.res);
             if let Err(e) = r {
                 self.host.lock().unwrap().out.push(Out::Print(format!("[{}] error: {e}", d.res)));
             }
@@ -2451,6 +2522,52 @@ mod tests {
         rt.set_player_ping(7, 42);
         rt.command("ping", 0);
         assert!(prints(&mut rt).iter().any(|l| l.contains("ping 42 0")));
+    }
+
+    #[test]
+    fn the_profiler_records_what_the_scripts_run() {
+        let root = tmp("profiler");
+        let manifest = ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        let bank = res(&root, "bank", &[manifest, ("s.lua", "exports('pay', function(n)\n  return n + 1\nend)")]);
+        let shop = res(
+            &root,
+            "shop",
+            &[manifest, (
+                "s.lua",
+                "CreateThread(function()\n  while true do\n    ProfilerEnterScope('stock')\n    Wait(0)\n    ProfilerExitScope()\n  end\nend)\n\
+                 AddEventHandler('buy', function()\n  ProfilerEnterScope('price')\n  exports.bank:pay(1)\n  ProfilerExitScope()\n  \
+                 print(ProfilerIsRecording())\nend)\nSetTimeout(0, function() TriggerEvent('buy') end)",
+            )],
+        );
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&bank).unwrap();
+        let words = ["profiler", "record", "2"];
+        rt.profiler().command(&words, &root, &[]);
+        rt.tick();
+        rt.start(&shop).unwrap(); // inside the first frame: its scripts' loading too
+        rt.tick();
+        rt.tick();
+        assert!(!rt.profiler().on());
+        let said = prints(&mut rt);
+        assert!(said.iter().any(|l| l == "[shop] true"), "{said:?}");
+        assert!(said.iter().any(|l| l.starts_with("profiler: stopped after 2 frames")), "{said:?}");
+        let j = rt.profiler().json();
+        for name in [
+            "load [s.lua] (shop)",
+            "event [onResourceStart] (bank)",
+            "tick (shop)",
+            "shop/s.lua:1",      // the thread
+            "stock",             // left open when it waits: it ends there
+            "shop/s.lua:14",     // SetTimeout's function, not our wrapper
+            "event [buy] (shop)",
+            "shop/s.lua:8",      // the handler
+            "price",
+            "export [pay] from shop (bank)",
+            "bank/s.lua:1",
+        ] {
+            assert!(j.contains(&format!("{{\"name\":\"{name}\"")), "no {name} in {j}");
+        }
+        assert!(!j.contains("vimp/"), "our own wrappers are not named: {j}");
     }
 
     #[test]

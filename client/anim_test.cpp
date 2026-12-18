@@ -1,6 +1,7 @@
 // anim_test: the pure decisions of anim.h (motion, the jump detector, boarding, seats, the new wire data), no game.
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <deque>
 #include <string>
 
@@ -101,6 +102,24 @@ static void jumpTests() {
     CHECK(a.step(1300, false, 1.8f, true, false, true, false) && a.bySpeed == 1);
     JumpDetector off;  // default: off, as before
     CHECK(!off.step(1000, false, 1.8f, true, false, true, false));
+    // Out of a car: the first frames on foot rise fast (10.8 m/s in a game), which is no jump for settleMs.
+    JumpDetector car;
+    CHECK(!car.step(1000, false, 0.f, false, false));   // seated
+    CHECK(!car.step(1030, false, 10.8f, true, false));  // out: the ped moved up from the seat
+    CHECK(!car.held && car.settledOut == 1 && car.bySpeed == 0);
+    CHECK(car.step(1500, true, 0.f, true, false));      // IS_PED_JUMPING still counts at once
+    CHECK(!car.step(1900, false, 0.f, true, false) && !car.held);
+    CHECK(car.step(2300, false, 3.2f, true, false) && car.bySpeed == 1);  // 1300 ms after the seat: a jump again
+    // Getting up from a ragdoll (15.5 m/s in a game): the caller unsettles while IS_PED_RAGDOLL says so.
+    JumpDetector rag;
+    rag.unsettle(5000);
+    CHECK(!rag.step(5000, false, 0.f, true, false));
+    rag.unsettle(5400);
+    CHECK(!rag.step(5900, false, 15.5f, true, false) && rag.settledOut == 1);
+    CHECK(rag.step(6400, false, 3.2f, true, false));  // 1000 ms after the last ragdoll frame
+    // Never in a vehicle nor ragdolling: settled from the start, as before.
+    JumpDetector fresh;
+    CHECK(fresh.settled(0) && fresh.step(10, false, 3.2f, true, false));
 }
 
 static BoardIn entering(uint16_t net, int8_t seat, float dist) {
@@ -203,6 +222,34 @@ static void boardTests() {
         stuck.inAny = false;
         boardStep(k, t, stuck, 6000);
         CHECK(!t.leaveGaveUp);
+    }
+    {  // MB_LEAVING: the copy starts getting out while its player still sits there, and is not seated back meanwhile.
+        BoardState s;
+        BoardIn in;
+        in.inAny = true;
+        in.seatedNet = 9;
+        CHECK(boardStep(k, s, in, 1000).act == A_NONE && s.phase == P_NONE);  // seated, no bit: nothing
+        in.leaving = true;
+        BoardOut o = boardStep(k, s, in, 1100);
+        CHECK(o.act == A_LEAVE && o.hold && s.phase == P_LEAVING && std::strcmp(o.why, "getting out") == 0);
+        in.inAny = false;                       // the copy is out before its player's VEHICLE node says so
+        CHECK(boardStep(k, s, in, 1800).hold);
+        CHECK(boardStep(k, s, in, 2600).hold && s.phase == P_LEAVING);  // past settleMs, still held: seatedNet is 9
+        in.seatedNet = 0;
+        in.leaving = false;
+        CHECK(boardStep(k, s, in, 2700).act == A_DONE);
+    }
+    {  // MB_LEAVING dropped while its player still sits (it did not get out): back in, the usual seating.
+        BoardState s;
+        BoardIn in;
+        in.inAny = true;
+        in.seatedNet = 9;
+        in.leaving = true;
+        CHECK(boardStep(k, s, in, 1000).act == A_LEAVE);
+        in.inAny = false;
+        in.leaving = false;
+        BoardOut o = boardStep(k, s, in, 1500);
+        CHECK(o.act == A_DONE && s.phase == P_NONE && std::strcmp(o.why, "got back in") == 0);
     }
     {  // enter_anim=0: nothing.
         BoardState s;
@@ -318,6 +365,31 @@ void leaveFlagTests() {
     CHECK(leaveFlags(25.0f, 0) == 4160);
 }
 
+// MB_LEAVING goes on when the leave key goes down while we sit, for the game, and off once out or after holdMs.
+void leaveSignalTests() {
+    LeaveSignal l;
+    CHECK(!l.step(1000, true, false, true));
+    CHECK(l.step(1100, true, true, true));    // the key goes down while seated
+    CHECK(l.step(1500, true, false, true));   // let go: still getting out
+    CHECK(!l.step(2200, false, false, true));  // out: off
+    LeaveSignal held;  // the key held from getting in: no edge while seated, no leave
+    CHECK(!held.step(1000, false, true, true));
+    CHECK(!held.step(1100, true, true, true));
+    LeaveSignal chat;  // typed in the chat (the keyboard is not the game's): no leave
+    CHECK(!chat.step(1000, true, false, false));
+    CHECK(!chat.step(1100, true, true, false));
+    CHECK(!chat.step(1200, true, true, true));  // still down, no new edge
+    LeaveSignal stay;  // pressed, but it never got out: off after holdMs
+    CHECK(stay.step(1000, true, true, true));
+    CHECK(stay.step(5999, true, false, true));
+    CHECK(!stay.step(6000, true, false, true));
+    CHECK(stay.step(6100, true, true, true));  // pressed again: on again
+    LeaveSignal blocked;  // the door against a tree: out 3.5 s after the key (in the game, 2026-12-18), on all along
+    CHECK(blocked.step(1000, true, true, true));
+    CHECK(blocked.step(4499, true, false, true));
+    CHECK(!blocked.step(4500, false, false, true));
+}
+
 // A copy going down starts at its player's pose when it is off, and with its player's speed when that is fast.
 void downTests() {
     DownStart d = downStart(0.3f, 0.5f);
@@ -333,6 +405,7 @@ void downTests() {
 int main() {
     downTests();
     leaveFlagTests();
+    leaveSignalTests();
     timelineTests();
     motionTests();
     jumpTests();

@@ -8,6 +8,9 @@
 // Prints what the scripts log. Exit code 0 when resources started and no script error happened.
 // VIMP_TEST_REMOTE=1: there is also another player, whose copy is made again after 4 s and who leaves after 8 s,
 // and the blips the scripts add and remove on it are counted.
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -373,10 +376,75 @@ int errorTest() {
     return g_errors ? 1 : 0;
 }
 
+// The F8 console's `profiler` on real resources: what it records, and the file it saves (in a folder of the test's).
+int profilerTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+    };
+    scripts::init(env, ".");
+    const auto dir = std::filesystem::temp_directory_path() / ("vimp-prof-" + std::to_string(GetCurrentProcessId()));
+    SetEnvironmentVariableW(L"LOCALAPPDATA", dir.c_str());
+    auto say = [](std::vector<std::string> words) {
+        for (const auto& l : scripts::profiler(words)) {
+            std::printf("%s\n", l.c_str());
+            g_shownLines.push_back(l);
+        }
+    };
+    say({"profiler", "record", "5"});
+    expectLines(g_shownLines, "no resources running", 1);
+    startTestResource("bank", "exports('pay', function(n)\n return n + 1 end)");
+    say({"profiler", "save", "early"});
+    expectLines(g_shownLines, "nothing recorded yet", 1);
+    say({"profiler", "record", "3"});
+    say({"profiler", "record", "3"});
+    expectLines(g_shownLines, "A recording is already taking place", 1);
+    scripts::tick();
+    startTestResource("shop", R"lua(CreateThread(function()
+            while true do ProfilerEnterScope('stock') Wait(0) ProfilerExitScope() end
+        end)
+        AddEventHandler('buy', function()
+            ProfilerEnterScope('price') exports.bank:pay(1) ProfilerExitScope()
+            print('recording: ' .. tostring(ProfilerIsRecording()))
+        end)
+        SetTimeout(0, function() TriggerEvent('buy') end)
+    )lua");
+    say({"profiler", "save", "half"});
+    expectLines(g_shownLines, "it is still recording", 1);
+    for (int i = 0; i < 4; ++i) {
+        scripts::tick();
+        Sleep(2);
+    }
+    expectLines(g_shownLines, "recording: true", 1);
+    for (const auto& l : scripts::profilerSaid()) g_shownLines.push_back(l);
+    expectLines(g_shownLines, "Stopped the recording after 3 frames", 1);
+    say({"profiler", "status"});
+    expectLines(g_shownLines, "Recording: No", 1);
+    say({"profiler", "save", "shop"});
+    expectLines(g_shownLines, "Saved: ", 1);
+    std::ifstream f(dir / "ViMP" / "profiles" / "shop.json", std::ios::binary);
+    const std::string j((std::istreambuf_iterator<char>(f)), {});
+    f.close();
+    for (const char* name : {"load [client.lua] (shop)", "tick (shop)", "tick (bank)", "shop/client.lua:1", "stock", "shop/client.lua:8",
+                             "event [buy] (shop)", "shop/client.lua:4", "price", "export [pay] from shop (bank)", "bank/client.lua:1", "frame 3"})
+        if (j.find(std::string("{\"name\":\"") + name + "\"") == std::string::npos) {
+            std::printf("FAIL: no %s in the recording\n", name);
+            ++g_errors;
+        }
+    if (j.find("vimp/") != std::string::npos) std::printf("FAIL: our own wrappers are named\n"), ++g_errors;
+    if (g_errors) std::printf("%s\n", j.c_str());
+    scripts::reset();
+    std::filesystem::remove_all(dir);
+    std::printf(g_errors ? "profiler test failed: %d\n" : "profiler test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
     if (argc > 1 && std::strcmp(argv[1], "--pause-test") == 0) return pauseTest();

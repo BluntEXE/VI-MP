@@ -42,6 +42,9 @@ namespace CitizenFX.Core.Native
         public static void DisableControlAction(int padIndex, int control, bool disable) => Run("DisableControlAction", padIndex, control, disable);
         public static uint GetEntityModel(int entity) => Get<uint>("GetEntityModel", entity);
         public static int GetGameTimer() => Get<int>("GetGameTimer");
+        public static void ProfilerEnterScope(string scopeName) => Run("ProfilerEnterScope", scopeName);
+        public static void ProfilerExitScope() => Run("ProfilerExitScope");
+        public static bool ProfilerIsRecording() => Get<bool>("ProfilerIsRecording");
         public static uint GetHashKey(string hash) => Get<uint>("GetHashKey", hash);
         public static int GetPlayerPed(int playerId) => Get<int>("GetPlayerPed", playerId);
         public static bool IsPlayerDead(int player) => Get<bool>("IsPlayerDead", player);

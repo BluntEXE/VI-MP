@@ -19,7 +19,8 @@
 //!   rifle     stands at the near end with its back to the player and an assault rifle on its back: draws it, aims
 //!             down its lane, fires a burst, lowers it and puts it on its back again
 //!   car       sits in its car and drives it to the far end, stops, and backs it up to the near end
-//!   carride   walks to its car, gets in, drives to the far end, backs up, gets out and walks off, again and again
+//!   carride   walks to its car, gets in, drives to the far end, backs up, gets out and walks off, again and again;
+//!             it says it is getting out (MB_LEAVING) LEAVING_MS before it is out, as a player's game does
 //!   steer     sits in its parked car (handbrake on) and turns the wheel all the way left, then all the way right
 //!   hazards   sits in its parked car, engine on: the left indicator, then the right one, then both (hazard lights)
 //!   ambulance sits in a parked ambulance with its lights on: the siren lights alone, then with the siren sound, the
@@ -39,6 +40,9 @@
 //!   detach   detaches one door, then repairs it (not deformation or bumpers)
 //!   tyrewindow bursts one tyre, removes one window, then repairs both
 //!   dirt     goes from clean to very dirty and then clean again
+//!   park     drives to the far end and parks there, nose up a little as on a slight slope (PARK_TILT), gets out
+//!            and walks off for PARK_AWAY_MS while its car stands with no one in it, then gets back in and parks
+//!            at the near end the same way: how a parked car of someone else rests in your game
 //!
 //! `synctest:go` [player, x, y, z, heading (degrees), length, gap] places the lanes in front of a player standing at
 //! x, y, z facing that way and starts them over; `synctest:stop` stops every bot where it is. All of it is what a
@@ -51,7 +55,7 @@ use vimp_proto::client::Client;
 use vimp_proto::{
     appearance, controls, health, melee, motion, shot, vehicle, weapon, Pose, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE,
     EVENT_JUMP, EVENT_LEAVE_VEHICLE, EVENT_MELEE, EVENT_RELOAD, EVENT_SHOOT, EVENT_TELEPORT, F_DUCK, F_JUMP, F_VEHICLE,
-    MB_DUCK, MB_ENTERING, MB_INJURED, MOTION_IDLE, MOTION_JUMP, MOTION_RUN, MOTION_SPRINT, MOTION_VEHICLE, MOTION_WALK,
+    MB_DUCK, MB_ENTERING, MB_INJURED, MB_LEAVING, MOTION_IDLE, MOTION_JUMP, MOTION_RUN, MOTION_SPRINT, MOTION_VEHICLE, MOTION_WALK,
     NODE_APPEARANCE, NODE_CONTROLS, NODE_HEALTH,
     NODE_LOADOUT, NODE_MOTION, NODE_VEHICLE, NODE_VEHSTATE, NODE_WEAPON,
 };
@@ -86,6 +90,7 @@ pub enum Kind {
     Detach,
     TyreWindow,
     Dirt,
+    Park,
 }
 
 /// Left to right, as the player sees them.
@@ -107,9 +112,9 @@ pub const LANES: [Kind; 15] = [
     Kind::Ambulance,
 ];
 
-const OPTIONAL_LANES: [Kind; 13] = [
+const OPTIONAL_LANES: [Kind; 14] = [
     Kind::Reload, Kind::Teleport, Kind::Turn, Kind::Gait, Kind::StopTurn, Kind::Injured, Kind::Engine,
-    Kind::Doors, Kind::Lights, Kind::VehHealth, Kind::Detach, Kind::TyreWindow, Kind::Dirt,
+    Kind::Doors, Kind::Lights, Kind::VehHealth, Kind::Detach, Kind::TyreWindow, Kind::Dirt, Kind::Park,
 ];
 
 /// Canonical left-to-right order; optional foot lanes go before all vehicle lanes.
@@ -167,10 +172,11 @@ impl Kind {
             Kind::Detach => "detach",
             Kind::TyreWindow => "tyrewindow",
             Kind::Dirt => "dirt",
+            Kind::Park => "park",
         }
     }
     pub fn has_car(self) -> bool {
-        matches!(self, Kind::Car | Kind::CarRide) || self.parked()
+        matches!(self, Kind::Car | Kind::CarRide | Kind::Park) || self.parked()
     }
     /// Its car stays where it is (the wheel and the lights are what to watch).
     fn parked(self) -> bool {
@@ -264,6 +270,14 @@ const CAR_BELOW_PED: f32 = 0.2;
 const GET_IN_MS: u64 = 3_000;
 const SETTLE_MS: u64 = 1_500;
 const GET_OUT_MS: u64 = 1_500;
+/// carride, park: still seated this long with MB_LEAVING on before it is out (a player's game sends the bit when the
+/// leave key goes down: out 1.3-1.4 s later in the game on 2026-12-18).
+const LEAVING_MS: u64 = 1_300;
+/// park: how long its car stands with no one in it, and the car's pitch and roll while it stands (radians: the
+/// Montagne parked on a sandy slope sent 0.064 and -0.011 in the game on 2026-12-18), so a copy on flat ground has a
+/// pose that does not match its ground, as on a slope.
+const PARK_AWAY_MS: u64 = 20_000;
+const PARK_TILT: [f32; 2] = [0.064, -0.011];
 /// carride: where it waits between rides, this far to the left of its car's door.
 const RIDE_AWAY_M: f32 = 4.0;
 /// The bots' number for their car (CLAIM's `local`).
@@ -661,6 +675,8 @@ enum Step {
     /// In the seat, engine on, until `until`; then it drives to `to` (metres along).
     Sit { until: u64, to: f32 },
     Drive { to: f32 },
+    /// carride, park: still seated with MB_LEAVING on until `until`, then out.
+    Leaving { until: u64 },
     GetOut { until: u64 },
     /// steer, ambulance: in the seat of its parked car, turning the wheel or sounding the siren.
     Parked,
@@ -849,6 +865,11 @@ impl Lane {
         let mut p = self.at(f, self.car.along);
         p[2] -= CAR_BELOW_PED;
         p
+    }
+
+    /// Its car's pitch and roll: park's, standing, tilted as on a slight slope; otherwise flat.
+    fn car_rot(&self) -> [f32; 2] {
+        if self.kind == Kind::Park && self.car.speed == 0.0 { PARK_TILT } else { [0.0; 2] }
     }
 
     fn set_motion(&mut self, cl: &mut Client, id: u16, state: u8, bits: u8, car: u16) {
@@ -1138,7 +1159,9 @@ impl Lane {
                         self.since = now + SETTLE_MS;
                         self.step = Step::Parked;
                     } else {
-                        self.step = Step::Sit { until: now + SETTLE_MS, to: f.length };
+                        // park drives to the other end from where it stands; the others always to the far end.
+                        let to = if k == Kind::Park && self.car.along > 0.0 { 0.0 } else { f.length };
+                        self.step = Step::Sit { until: now + SETTLE_MS, to };
                     }
                     self.say("in the car");
                 }
@@ -1158,21 +1181,36 @@ impl Lane {
                 let (t, b, there) = self.drive(to, dt);
                 controls_now = Some((0.0, t, b, 0.0));
                 if there {
-                    if to > 0.0 {
+                    if k == Kind::Park || (k == Kind::CarRide && to <= 0.0) {
+                        self.step = Step::Leaving { until: now + LEAVING_MS };
+                        self.say("leave key (MB_LEAVING)");
+                    } else if to > 0.0 {
                         self.step = Step::Sit { until: now + PAUSE_MS, to: 0.0 };
-                    } else if k == Kind::CarRide {
-                        self.leave_car(cl, id, now);
-                        self.step = Step::GetOut { until: now + GET_OUT_MS };
-                        self.say("getting out");
                     } else {
                         self.step = Step::Sit { until: now + PAUSE_MS, to: f.length };
                     }
                 }
             }
+            Step::Leaving { until } => {
+                flags = F_VEHICLE;
+                (mstate, mbits, mcar) = (MOTION_VEHICLE, MB_LEAVING, car);
+                controls_now = Some((0.0, 0.0, 0.0, 1.0));
+                if now >= until {
+                    self.leave_car(cl, id, now);
+                    // Out: this send is on foot already.
+                    (flags, mstate, mbits, mcar, controls_now) = (0, MOTION_IDLE, 0, 0, None);
+                    self.step = Step::GetOut { until: now + GET_OUT_MS };
+                    self.say("getting out");
+                }
+            }
             Step::GetOut { until } => {
                 self.heading = lane_h;
                 if now >= until {
-                    self.step = Step::Away { until: now + 2 * PAUSE_MS };
+                    let away = if k == Kind::Park { PARK_AWAY_MS } else { 2 * PAUSE_MS };
+                    self.step = Step::Away { until: now + away };
+                    if k == Kind::Park {
+                        self.say("parked: its car stands with no one in it");
+                    }
                 }
             }
             Step::Parked => {
@@ -1254,7 +1292,7 @@ impl Lane {
                 }
             }
             let v = [f.fwd[0] * self.car.speed, f.fwd[1] * self.car.speed, 0.0];
-            let pose = Pose { pos: self.car_pos(), heading: lane_h, vel: v, flags: 0, rot: [0.0; 2], spin: None };
+            let pose = Pose { pos: self.car_pos(), heading: lane_h, vel: v, flags: 0, rot: self.car_rot(), spin: None };
             cl.send_vehicle_move(net, pose, now);
         }
     }
@@ -1531,6 +1569,76 @@ mod tests {
             }
             assert!(top >= k.speed() - 0.01, "{k:?} only reached {top:.2} m/s");
         }
+    }
+
+    /// carride says it is getting out (MB_LEAVING, still seated) LEAVING_MS before it is out, and only then.
+    #[test]
+    fn carride_says_it_is_leaving_before_it_is_out() {
+        let f = field();
+        let mut cl = Client::new("t");
+        let mut l = Lane::new(LANES.iter().position(|k| *k == Kind::CarRide).unwrap(), 1);
+        l.car.net = Some(7);
+        l.go(&mut cl, 1, f, 0);
+        let (mut leaving_since, mut outs) = (None, 0);
+        let mut seated = false;
+        for s in 1..=4_000u64 {
+            let now = s * 50;
+            l.step(&mut cl, 1, now);
+            let leaving = l.motion_sent.1 & MB_LEAVING != 0;
+            if leaving {
+                assert!(l.car.seated, "step {s}: MB_LEAVING while not seated");
+                assert_eq!(l.motion_sent.0, MOTION_VEHICLE);
+                leaving_since.get_or_insert(now);
+            }
+            if seated && !l.car.seated {
+                let since = leaving_since.take().expect("out without MB_LEAVING first");
+                let held = now - since;
+                // Within a send (50 ms) of LEAVING_MS: the step starts on one send and the bit goes on the next.
+                assert!((LEAVING_MS - 50..=LEAVING_MS + 50).contains(&held), "MB_LEAVING {held} ms before out");
+                assert!(l.car.along < 0.01, "got out at {:.1} m, not the near end", l.car.along);
+                outs += 1;
+            }
+            seated = l.car.seated;
+        }
+        assert!(outs >= 2, "only {outs} times out");
+    }
+
+    /// park: parks at one end, gets out and leaves its car standing (tilted) PARK_AWAY_MS, then drives it to the other
+    /// end and parks there; moving, the car is flat.
+    #[test]
+    fn park_leaves_its_car_standing_tilted_then_takes_it_back() {
+        let f = field();
+        let mut cl = Client::new("t");
+        let mut l = Lane::selected(Kind::Park, 0, 1, 0, 1);
+        l.car.net = Some(7);
+        l.go(&mut cl, 1, f, 0);
+        let (mut parks, mut empty_from, mut longest_empty) = (Vec::new(), None, 0u64);
+        let mut seated = false;
+        for s in 1..=8_000u64 {
+            let now = s * 50;
+            l.step(&mut cl, 1, now);
+            if l.car.speed != 0.0 {
+                assert_eq!(l.car_rot(), [0.0; 2], "step {s}: tilted while moving");
+            } else {
+                assert_eq!(l.car_rot(), PARK_TILT);
+            }
+            if seated && !l.car.seated {
+                parks.push(l.car.along);
+                empty_from = Some(now);
+            }
+            if !seated && l.car.seated {
+                if let Some(t) = empty_from.take() {
+                    longest_empty = longest_empty.max(now - t);
+                }
+            }
+            if !l.car.seated && empty_from.is_some() {
+                assert_eq!(l.car.speed, 0.0, "step {s}: its empty car moves");
+            }
+            seated = l.car.seated;
+        }
+        assert!(parks.len() >= 3, "parked only {} times", parks.len());
+        assert!((parks[0] - f.length).abs() < 0.01 && parks[1].abs() < 0.01, "parked at {parks:?}");
+        assert!(longest_empty >= PARK_AWAY_MS, "its car stood empty only {longest_empty} ms");
     }
 
     /// The cars go to the far end and come back backing up (facing the same way all along).

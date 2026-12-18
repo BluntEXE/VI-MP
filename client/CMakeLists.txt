@@ -87,6 +87,7 @@ endfunction()
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/prelude.lua" prelude_lua kPreludeLua)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/prelude_compat.lua" prelude_compat_lua kPreludeCompatLua)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/prelude_runtimes.lua" prelude_runtimes_lua kPreludeRuntimesLua)
+embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/profiler.html" profiler_html kProfilerHtml)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/js_api.js" js_api_js kJsApi)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/js_client.js" js_client_js kJsClient)
 
@@ -179,6 +180,10 @@ target_compile_definitions(wire_test PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
 # follow_test: replays a recording through follow.h (how a remote ped follows its poses), no game.
 add_executable(follow_test follow_test.cpp)
 target_compile_options(follow_test PRIVATE /W4 /EHsc /utf-8)
+
+# pushask_test: pushask.h (when pushing a vehicle no one drives asks the server for it), no game.
+add_executable(pushask_test pushask_test.cpp)
+target_compile_options(pushask_test PRIVATE /W4 /EHsc /utf-8)
 
 # interp_test: interp.h (the curve a copy is drawn on between poses) against a recorded walk, no game.
 add_executable(interp_test interp_test.cpp)
@@ -280,6 +285,10 @@ target_compile_options(jitter_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(pending_test pending_test.cpp)
 target_compile_options(pending_test PRIVATE /W4 /EHsc /utf-8)
 
+# player_spawn_test: occurrence, late results and model streaming budget, no game.
+add_executable(player_spawn_test player_spawn_test.cpp)
+target_compile_options(player_spawn_test PRIVATE /W4 /EHsc /utf-8)
+
 # bodyshape_test: the body shape and size held on peds (bodyshape.h) over a made-up ped, no game.
 add_executable(bodyshape_test bodyshape_test.cpp)
 target_compile_options(bodyshape_test PRIVATE /W4 /EHsc /utf-8)
@@ -358,6 +367,10 @@ target_compile_options(chatedit_test PRIVATE /W4 /EHsc /utf-8)
 # concore_test: the F8 console without the game (concore.h: its lines, words, Tab, resmon's answer and text).
 add_executable(concore_test concore_test.cpp)
 target_compile_options(concore_test PRIVATE /W4 /EHsc /utf-8)
+
+# profiler_test: the F8 console's profiler without the game (profiler.h: the recording, its file, its commands' words).
+add_executable(profiler_test profiler_test.cpp)
+target_compile_options(profiler_test PRIVATE /W4 /EHsc /utf-8)
 
 add_executable(scripterror_test scripterror_test.cpp)
 target_compile_options(scripterror_test PRIVATE /W4 /EHsc /utf-8)

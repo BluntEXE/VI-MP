@@ -721,9 +721,13 @@ function vimpJs(env) {
 		}
 	}
 
-	function takeUsage() {
+	// turns: resource -> when its turn in this tick began and how long it was, for the server's profiler.
+	function takeUsage(turns) {
 		const lines = [];
-		for (const [n, us] of usage) lines.push(`${n}\t${Math.round(us)}`);
+		for (const [n, us] of usage) {
+			const turn = turns?.get(n);
+			lines.push(`${n}\t${Math.round(us)}` + (turn ? `\t${Math.round(turn[0])}\t${Math.round(turn[1])}` : ''));
+		}
 		usage.clear();
 		return lines.join('\n');
 	}

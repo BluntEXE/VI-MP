@@ -118,6 +118,7 @@ inline const std::vector<Spec>& specs() {
         {"help", "[command]", "the commands and how to use them", BUILTIN},
         {"clear", "", "empties the console", BUILTIN},
         {"resmon", "[0 | 1]", "what each resource takes: this game's, and the server's for its admins", BUILTIN},
+        {"profiler", "record <frames> | view | help", "records what each resource's scripts run here, frame by frame", BUILTIN},
         {"nui_devtools", "", "opens Chromium DevTools for active resource pages (NUI)", BUILTIN},
         {"console_log", "[0 | 1 | toggle]", "shows or hides the client log feed in F8; does not change vimp.log", BUILTIN},
         {"open_log", "", "opens the local client log in the Windows text editor", BUILTIN},
