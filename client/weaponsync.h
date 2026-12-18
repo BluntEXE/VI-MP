@@ -434,12 +434,34 @@ void putAway(Ped p) {
     }
 }
 
+// A copy's ammo never runs out. It is given kAmmo (120) rounds and fires one of its own for each of its player's SHOOTs
+// (the weapon task), so a long fight emptied it and the copy stood with an empty gun. Its clip still empties and is
+// reloaded (polishsync.h empties it when its player reloads): only the reserve is endless.
+// _SET_PED_INVENTORY_INFINITE_AMMO(ped, TRUE) (0xB97496400434A90C, rage.tools, iter1-medium; checked here): its handler
+// (game+0x4A90BD0) reads the ped and a bool and calls game+0x4AA0880, which finds the ped's inventory (game+0x4DD470, as
+// SET_PED_INFINITE_AMMO_CLIP's does) and calls game+0x1DB4130 on its ammo store (+0x190): that writes a guarded bool
+// at +0x2BC (its key at +0x2BD). SET_PED_INFINITE_AMMO_CLIP (corroborated) sets the flag beside it, +0x2BE bit 0;
+// SET_PED_INFINITE_AMMO (0x293DE5FCF74F740B) reaches the same game+0x1DB4130 for one kind of weapon.
+bool guardedEndlessAmmo(Ped p) {
+    __try {
+        vh::invoke<void>(0xB97496400434A90Cull, p, TRUE);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 // A copy, each frame its ped can take orders (drive(), after the ped guard). false: this build's functions are not the dump's.
 bool apply(uint16_t id, Remote& rm, uint64_t now) {
     if (!on()) return false;
     if (rm.armPed != rm.ped) {  // a new ped: it holds nothing yet
         rm.armPed = rm.ped;
         rm.arm = arm::State{};
+        bool ok = guardedEndlessAmmo(rm.ped);
+        static int lines = 0;
+        if (lines < 10)
+            logf("weapon: player %u (%s): its copy's ammo %s%s", id, rm.name.c_str(), ok ? "made endless" : "NOT made endless (faulted)",
+                 ++lines == 10 ? " (last such line)" : "");
     }
     // In a vehicle: armed once out of it, unless it aims from its seat (driveby_sync): TASK_DRIVE_BY on a copy with
     // nothing in hand did nothing (12-16 test: a passenger shot at us, its copy never leaned out), so then the weapon

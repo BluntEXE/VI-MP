@@ -109,7 +109,7 @@ void sendFocus(const std::string& res, bool keyboard, bool cursor, bool keep) {
     // Only allow taking foreground when activation is actually requested (keyboard, or cursor without keepInput).
     // In-game mode the page window never takes it: the game's own input goes to the page (nui_surface.cpp).
     if (!g_ingame && (keyboard || (cursor && !keep)) && g_procId) AllowSetForegroundWindow(g_procId);
-    nuisurf::setFocus(nuisurf::Focus{keyboard, cursor, keep});
+    nuisurf::setFocus(nuisurf::Focus{keyboard, cursor, keep}, res);
     std::string kb = keyboard ? "1" : "0", cu = cursor ? "1" : "0", ki = keep ? "1" : "0";
     frame(TO_FOCUS, {&res, &kb, &cu, &ki});
 }
@@ -422,7 +422,7 @@ void poll(const std::function<void(const std::string&, const std::string&, const
                     nuisurf::open(section.c_str(), static_cast<uint32_t>(ww), static_cast<uint32_t>(hh), frameEv.c_str(),
                                   input.c_str(), inputEv.c_str());
                     shownChanged();
-                    if (!g_focusRes.empty()) nuisurf::setFocus(nuisurf::Focus{g_kb, g_cursor, keepInputOf(g_focusRes)});
+                    if (!g_focusRes.empty()) nuisurf::setFocus(nuisurf::Focus{g_kb, g_cursor, keepInputOf(g_focusRes)}, g_focusRes);
                 }
             }
         } else if (kind == FROM_HELLO) {

@@ -439,7 +439,7 @@ void noteMe(Ped me, uint64_t now) {
 }
 
 // copy_hit_guard: what a copy's own blows or car take from us here is given back. Their player's game reports its
-// real hits (HIT, then the server's HURT); melee_sync's TASK_COMBAT_PED and a copy's car also hit our ped here, which
+// real hits (HIT, then the server's HURT); a fighting copy's TASK_COMBAT_PED and a copy's car also hit our ped here, which
 // took it twice.
 void copyHitGuard(Ped me, uint64_t now) {
     static int lastHp = -1;
@@ -695,7 +695,8 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
 }
 
 // C3 (burst.h): the shots a SHOOT stands for besides its own, fired as bullets of 0 damage from the copy's muzzle (or
-// its gun hand), as shotPlay does, evenly over the time its player took for them. One extra shot a frame at most.
+// its gun hand), as shotPlay does, evenly over the time its player took for them, each where its player aims then
+// (burst::shotTarget). One extra shot a frame at most.
 uint32_t g_burstShots = 0;  // g_bursts is defined above forget()
 
 void burstStart(uint16_t id, Remote& rm, int count, uint32_t gapMs, const float at[3], uint64_t now) {
@@ -703,7 +704,13 @@ void burstStart(uint16_t id, Remote& rm, int count, uint32_t gapMs, const float 
     g_bursts[id].start(count, gapMs, at, now);
 }
 
-void burstShot(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
+void burstShot(uint16_t id, Remote& rm, const float shootAt[3], uint64_t now) {
+    // Where its player aims now, as the copy's aim and facing have it (aim_extrap_ms ahead), else the SHOOT's point.
+    aim::Input ain;
+    aim::inputFrom(arm::normalize(rm.weapon) != 0, rm.aiming, rm.aimAt, rm.aimAtWhen, rm.shotAt, rm.shotAtWhen, ain);
+    float live[3] = {}, at[3];
+    const bool haveLive = rm.aiming && aim::resolvedAt(ain, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs, live);
+    burst::shotTarget(shootAt, haveLive, live, at);
     bool inCar = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) != 0;
     Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
     float copy[3] = {c.x, c.y, c.z}, hand[3], h = 0;
@@ -718,8 +725,8 @@ void burstShot(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     t.lastShot = now;
     std::memcpy(t.shotAt, at, sizeof t.shotAt);
     if (often(++g_burstShots))
-        logf("shot: player %u (%s): one more shot of its burst at %.1f %.1f %.1f (%u such shots so far)", id, rm.name.c_str(), at[0],
-             at[1], at[2], g_burstShots);
+        logf("shot: player %u (%s): one more shot of its burst at %.1f %.1f %.1f (%s; %u such shots so far)", id, rm.name.c_str(),
+             at[0], at[1], at[2], haveLive ? "where it aims now" : "the SHOOT's point", g_burstShots);
 }
 
 void burstStep(uint64_t now) {

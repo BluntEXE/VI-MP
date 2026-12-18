@@ -30,7 +30,7 @@ constexpr uint64_t kFireHoldMs = 400;          // no aim order this long after a
 constexpr float kRetaskTurn = 0.05f;           // the aim order is given again when the aim turns this much (~3 deg)
 constexpr uint64_t kRetaskEveryMs = 3000;      // ... or after this long
 constexpr uint64_t kRetaskMinMs = 300;         // ... and never sooner than this
-constexpr uint64_t kAimFreshMs = 1000;         // an aim point older than this no longer counts (5 a second come)
+constexpr uint64_t kAimFreshMs = 1000;         // an aim point older than this no longer counts (10 a second come)
 constexpr uint64_t kAimLingerMs = 600;         // the weapon stays up this long after its player stops aiming: the
                                                // sender's "aiming" flickers (7 ups and downs in 2 s, 2026-12-11)
 constexpr uint64_t kShotAimMs = 800;           // a copy keeps its weapon up this long after a shot
@@ -140,7 +140,8 @@ inline void inputFrom(bool armed, bool aiming, const float aimAt[3], uint64_t ai
 }
 
 // Where the copy should point: wants(), then a short extrapolation along the aim path while its player still aims
-// (the weapon node comes 5 times a second; between nodes the crosshair keeps moving).
+// (the weapon node comes 10 times a second, vimp_aim_hz; between nodes the crosshair keeps moving, and 80 ms ahead
+// covers most of the 100 ms between two).
 inline bool resolvedAt(const Input& in, const float prevAt[3], uint64_t prevWhen, uint64_t now, int extrapMs, float at[3]) {
     if (!wants(in, now, at)) return false;
     if (extrapMs <= 0 || !in.aiming || !prevWhen || prevWhen >= in.aimAtWhen) return true;
@@ -154,6 +155,16 @@ inline bool resolvedAt(const Input& in, const float prevAt[3], uint64_t prevWhen
     if (!fromAim) return true;
     for (int i = 0; i < 3; ++i) at[i] += (in.aimAt[i] - prevAt[i]) * t;
     return std::isfinite(at[0]) && std::isfinite(at[1]) && std::isfinite(at[2]);
+}
+
+// A copy's reload (EVENT_RELOAD: TASK_RELOAD_WEAPON, which gives the ped task 163 in place of its aim task: game+0x44C7F90
+// calls game+0x44DF610, the task giver game+0x1A5F680 with 0xA3). An aim order given again (its aim turned 3 degrees,
+// or "the gun task is off": the reload is not the gun task) ended it at once. So a standing copy's aim orders wait while
+// it reloads: kReloadCheckMs in any case, then while the game says it reloads (IS_PED_RELOADING), kReloadHoldMs at most.
+// A walking copy is not held: its walk orders would stop.
+constexpr uint64_t kReloadCheckMs = 400, kReloadHoldMs = 2500;
+inline bool reloadHolds(uint64_t sinceMs, bool standing, bool reloading) {
+    return standing && sinceMs < kReloadHoldMs && (sinceMs < kReloadCheckMs || reloading);
 }
 
 struct State {

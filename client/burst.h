@@ -11,6 +11,7 @@
 // damage from its muzzle (combatsync.h's way), evenly over the time its player took for them: the gap since that
 // player's previous SHOOT, at most kGapMaxMs, kept between kEveryMinMs and kEveryMaxMs a shot.
 #pragma once
+#include <cmath>
 #include <cstdint>
 
 namespace burst {
@@ -66,5 +67,13 @@ struct Spread {
         return true;
     }
 };
+
+// Where one extra shot goes: its player's aim as the copy has it now (aim.h resolvedAt: the newest aim point, 10 a
+// second, drawn ahead along the sweep) while it has one, so a spray follows its player's sweep; else the SHOOT's point,
+// which all the extra shots went to before (a sweep while firing was a line of shots at one spot).
+inline void shotTarget(const float shootAt[3], bool haveLive, const float live[3], float out[3]) {
+    const bool ok = haveLive && std::isfinite(live[0]) && std::isfinite(live[1]) && std::isfinite(live[2]);
+    for (int i = 0; i < 3; ++i) out[i] = ok ? live[i] : shootAt[i];
+}
 
 }  // namespace burst

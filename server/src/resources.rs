@@ -2,12 +2,15 @@
 //! `__resource.lua`) that lists its client, server and shared scripts and its files, started from
 //! `server.cfg` with `ensure`/`start`, with convars set there by `set`/`setr`/`sets`.
 //!
-//! This reads the manifest without running Lua: it understands the forms manifests use
-//! (`key 'value'`, `key "value"`, `key { 'a', 'b' }`, nested tables, comments, globs). The Lua
-//! runtime runs the scripts; it does not need to run the manifest.
+//! The manifest runs as Lua (`run_manifest`). One with an error in it is read as text instead
+//! (`parse_manifest`), which understands the forms manifests use (`key 'value'`, `key "value"`,
+//! `key { 'a', 'b' }`, nested tables, comments, globs).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use mlua::{Lua, LuaOptions, StdLib, Value};
 
 /// One value of a manifest directive.
 #[derive(Debug, Clone, PartialEq)]
@@ -30,6 +33,15 @@ impl Val {
 #[derive(Debug, Default, Clone)]
 pub struct Manifest {
     pub directives: Vec<(String, Val)>,
+    pub extras: Vec<Extra>,
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct Extra {
+    pub key: String,
+    pub val: Val,
+    pub json: String,
 }
 
 impl Manifest {
@@ -226,6 +238,80 @@ pub fn parse_manifest(src: &str) -> Manifest {
     m
 }
 
+const MAX_INSTRUCTIONS: u32 = 10_000_000;
+/// A manifest is a few lists of names: 64 MB keeps `string.rep` from eating the server's memory.
+const MAX_MEMORY: usize = 64 * 1024 * 1024;
+
+const MANIFEST_GLOBALS: &str = r#"
+local add, extra = ...
+dofile, load, loadfile = nil, nil, nil
+setmetatable(_G, { __index = function(_, key)
+	return function(value)
+		local wrong = add(key, value)
+		if wrong then error(wrong, 2) end
+		return function(more)
+			wrong = extra(key, value, more)
+			if wrong then error(wrong, 2) end
+		end
+	end
+end })
+"#;
+
+fn manifest_value(lua: &Lua, v: &Value, depth: u32) -> Result<Val, String> {
+    match v {
+        Value::Table(_) if depth > 16 => Err("tables nested too deep".into()),
+        Value::Table(t) => {
+            let items = t.sequence_values().collect::<mlua::Result<Vec<Value>>>().map_err(|e| reason(&e))?;
+            items.iter().map(|x| manifest_value(lua, x, depth + 1)).collect::<Result<_, _>>().map(Val::List)
+        }
+        Value::Boolean(b) => Ok(Val::Str(b.to_string())),
+        _ => match lua.coerce_string(v.clone()) {
+            Ok(Some(s)) => Ok(Val::Str(s.to_string_lossy())),
+            _ => Err(format!("text or a table expected, got {}", v.type_name())),
+        },
+    }
+}
+
+fn reason(e: &mlua::Error) -> String {
+    match e {
+        mlua::Error::CallbackError { cause, .. } => reason(cause),
+        mlua::Error::SyntaxError { message, .. } | mlua::Error::RuntimeError(message) => message.lines().next().unwrap_or_default().to_string(),
+        e => e.to_string(),
+    }
+}
+
+pub fn run_manifest(file: &str, src: &[u8]) -> Result<Manifest, String> {
+    let m = Arc::new(Mutex::new(Manifest::default()));
+    let run = || -> mlua::Result<()> {
+        let lua = Lua::new_with(StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8 | StdLib::COROUTINE, LuaOptions::default())?;
+        lua.set_memory_limit(MAX_MEMORY)?;
+        crate::luaval::install(&lua)?;
+        let to = m.clone();
+        let add = lua.create_function(move |lua, (key, value): (String, Value)| {
+            let v = manifest_value(lua, &value, 0);
+            Ok(v.map(|v| to.lock().unwrap().directives.push((key.clone(), v))).err().map(|e| format!("{key}: {e}")))
+        })?;
+        let to = m.clone();
+        let extra = lua.create_function(move |lua, (key, value, more): (String, Value, Value)| {
+            let mut json = String::new();
+            let v = manifest_value(lua, &more, 0)
+                .and_then(|v| crate::luaval::json_encode(lua, &more, &mut json, 0).map(|_| v).map_err(|e| reason(&e)));
+            let one = if value.is_table() { key.strip_suffix('s').unwrap_or(&key) } else { &key };
+            let entry = v.map(|val| Extra { key: format!("{one}_extra"), val, json });
+            Ok(entry.map(|e| to.lock().unwrap().extras.push(e)).err().map(|e| format!("{key}: {e}")))
+        })?;
+        lua.load(MANIFEST_GLOBALS).call::<()>((add, extra))?;
+        let name = file.to_string();
+        lua.set_global_hook(mlua::HookTriggers::new().every_nth_instruction(MAX_INSTRUCTIONS), move |_, at| {
+            Err(mlua::Error::runtime(format!("{name}:{}: the manifest runs for too long", at.current_line().unwrap_or(0))))
+        })?;
+        lua.load(src.strip_prefix(b"\xef\xbb\xbf").unwrap_or(src)).set_name(format!("@{file}")).set_mode(mlua::chunk::ChunkMode::Text).exec()
+    };
+    run().map_err(|e| reason(&e))?;
+    let m = std::mem::take(&mut *m.lock().unwrap());
+    Ok(m)
+}
+
 /// Does `path` (with `/`) match `pat`? `*` is any run within one folder, `?` one character,
 /// `**` any number of folders.
 pub fn glob_match(pat: &str, path: &str) -> bool {
@@ -302,10 +388,16 @@ pub struct Resource {
 
 impl Resource {
     pub fn load(name: &str, dir: &Path) -> Result<Resource, String> {
-        let mf = ["fxmanifest.lua", "__resource.lua"].iter().map(|f| dir.join(f)).find(|p| p.is_file());
-        let Some(mf) = mf else { return Err(format!("{name}: no fxmanifest.lua in {}", dir.display())) };
-        let src = std::fs::read_to_string(&mf).map_err(|e| format!("{name}: {e}"))?;
-        Ok(Resource { name: name.to_string(), dir: dir.to_path_buf(), manifest: parse_manifest(&src) })
+        let file = ["fxmanifest.lua", "__resource.lua"].into_iter().find(|f| dir.join(f).is_file());
+        let Some(file) = file else { return Err(format!("{name}: no fxmanifest.lua in {}", dir.display())) };
+        let src = std::fs::read(dir.join(file)).map_err(|e| format!("{name}: {e}"))?;
+        let manifest = run_manifest(file, &src).unwrap_or_else(|e| Manifest { problem: Some(e), ..parse_manifest(&String::from_utf8_lossy(&src)) });
+        Ok(Resource { name: name.to_string(), dir: dir.to_path_buf(), manifest })
+    }
+
+    pub fn manifest_problem(&self) -> Option<String> {
+        let e = self.manifest.problem.as_ref()?;
+        Some(format!("resource {}: its manifest has an error and was read as plain text: {e}", self.name))
     }
 
     /// The scripts the server runs: shared first, then server (FiveM's order).
@@ -345,10 +437,9 @@ impl Resource {
     /// The convars this manifest declares with defaults (`convar_category`), as (name, default).
     pub fn declared_convars(&self) -> Vec<(String, String)> {
         let mut out = Vec::new();
-        for (k, v) in &self.manifest.directives {
-            if k != "convar_category" {
-                continue;
-            }
+        let directives = self.manifest.directives.iter().filter(|(k, _)| k == "convar_category").map(|(_, v)| v);
+        let extras = self.manifest.extras.iter().filter(|e| e.key == "convar_category_extra").map(|e| &e.val);
+        for v in directives.chain(extras) {
             // convar_category 'Name' { "desc", { { "label", "$name", "CV_TYPE", "default" }, ... } }
             fn rows(v: &Val, out: &mut Vec<(String, String)>) {
                 if let Val::List(items) = v {
@@ -539,6 +630,9 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     "vimp_melee_guarded",
     "vimp_look_sync",
     "vimp_ladder_sync",
+    // The game's full map for everyone: the key that opens it, and the fog lifted (client/mapreveal.h)
+    "vimp_big_map_key",
+    "vimp_map_reveal",
     // Phase 6 (diagnostics)
     "vimp_sync_scoreboard",
 ];
@@ -570,6 +664,7 @@ pub fn load(cfg: &ServerCfg, root: &Path) -> Loaded {
         };
         match Resource::load(name, &dir) {
             Ok(r) => {
+                l.log.extend(r.manifest_problem());
                 stack.push(name.to_string());
                 for d in r.manifest.dependencies() {
                     // `/onesync`, `/server:1234`: server features, not resources.
@@ -663,6 +758,131 @@ convar_category 'PMA-Voice' {
         );
     }
 
+    fn run(src: &str) -> Manifest {
+        run_manifest("fxmanifest.lua", src.as_bytes()).unwrap()
+    }
+
+    fn wrong(src: &str) -> String {
+        run_manifest("fxmanifest.lua", src.as_bytes()).unwrap_err()
+    }
+
+    #[test]
+    fn a_manifest_gives_the_same_as_lua_and_as_text() {
+        let as_resource = |m| Resource { name: "x".into(), dir: PathBuf::new(), manifest: m };
+        let (lua, text) = (run(PMA_LIKE), parse_manifest(PMA_LIKE));
+        assert_eq!(lua.client_scripts(), text.client_scripts());
+        assert_eq!(lua.server_scripts(), text.server_scripts());
+        assert_eq!(lua.shared_scripts(), text.shared_scripts());
+        assert_eq!(lua.files(), text.files());
+        assert_eq!(lua.dependencies(), text.dependencies());
+        assert_eq!(lua.first("ui_page"), text.first("ui_page"));
+        assert_eq!(lua.first("description"), text.first("description"));
+        assert_eq!(lua.all(&["provides"]), text.all(&["provides"]));
+        assert_eq!(as_resource(lua).declared_convars(), as_resource(text).declared_convars());
+    }
+
+    #[test]
+    fn a_manifest_may_use_variables_loops_and_conditions() {
+        let m = run(r#"
+            local debugging = false
+            local parts = { 'doors', 'garage' }
+            fx_version 'cerulean'
+            version(('%d.%d'):format(2, 1))
+            description('Made of ' .. #parts .. ' parts')
+            for _, p in ipairs(parts) do
+                client_script('client/' .. p .. '.lua')
+            end
+            if debugging then
+                client_script 'client/debug.lua'
+            else
+                server_script 'server/main.lua'
+            end
+            local list = { 'a.json' }
+            table.insert(list, 'b.json')
+            files(list)
+            server_port(3000)
+            lua54(true)
+        "#);
+        assert_eq!(m.client_scripts(), vec!["client/doors.lua", "client/garage.lua"]);
+        assert_eq!(m.server_scripts(), vec!["server/main.lua"]);
+        assert_eq!(m.files(), vec!["a.json", "b.json"]);
+        assert_eq!(m.first("version").as_deref(), Some("2.1"));
+        assert_eq!(m.first("description").as_deref(), Some("Made of 2 parts"));
+        assert_eq!(m.first("server_port").as_deref(), Some("3000"));
+        assert_eq!(m.first("lua54").as_deref(), Some("true"));
+    }
+
+    #[test]
+    fn a_second_value_is_kept_as_json() {
+        let m = run("data_file 'AUDIO_WAVEPACK' 'audio/doors'
+resource_type 'map' { gameTypes = { ['basic-gamemode'] = true } }
+pages { 'a', 'b' } { 1, 2 }
+");
+        let extras: Vec<(&str, &str)> = m.extras.iter().map(|e| (e.key.as_str(), e.json.as_str())).collect();
+        assert_eq!(
+            extras,
+            vec![
+                ("data_file_extra", r#""audio/doors""#),
+                ("resource_type_extra", r#"{"gameTypes":{"basic-gamemode":true}}"#),
+                ("page_extra", "[1,2]")
+            ]
+        );
+        assert_eq!(m.all(&["data_file", "resource_type"]), vec!["AUDIO_WAVEPACK", "map"]);
+    }
+
+    #[test]
+    fn a_manifest_error_names_its_line() {
+        assert!(wrong("fx_version 'cerulean'
+client_scripts {
+    'a.lua'
+    'b.lua'
+}
+").starts_with("fxmanifest.lua:4: "));
+        assert_eq!(wrong("fx_version 'cerulean'
+client_script(nil)
+"), "fxmanifest.lua:2: client_script: text or a table expected, got nil");
+        assert_eq!(wrong("dependencies { es_extended }"), "fxmanifest.lua:1: dependencies: text or a table expected, got function");
+        assert_eq!(wrong("local t = {}
+t[1] = t
+files(t)"), "fxmanifest.lua:3: files: tables nested too deep");
+        assert_eq!(wrong("error('no')"), "fxmanifest.lua:1: no");
+        assert_eq!(wrong("fx_version 'cerulean'
+while true do end"), "fxmanifest.lua:2: the manifest runs for too long");
+        assert!(wrong("local s = string.rep('x', 1 << 30)").contains("not enough memory"));
+    }
+
+    #[test]
+    fn a_manifest_cannot_reach_files_or_the_system() {
+        for lib in ["io", "os", "package", "debug"] {
+            assert!(wrong(&format!("local x = {lib}.x")).contains("attempt to index a function value"), "{lib}");
+        }
+        for f in ["load", "loadfile", "dofile", "require"] {
+            let m = run(&format!("{f} 'x.lua'"));
+            assert_eq!(m.directives, vec![(f.to_string(), Val::Str("x.lua".into()))]);
+        }
+    }
+
+    #[test]
+    fn a_manifest_with_an_error_is_read_as_text_and_says_so() {
+        let root = std::env::temp_dir().join(format!("vimp-manifest-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let load = |src: &[u8]| {
+            std::fs::write(root.join("fxmanifest.lua"), src).unwrap();
+            Resource::load("pvp", &root).unwrap()
+        };
+        let r = load(b"fx_version 'cerulean'\nclient_scripts { 'a.lua' 'b.lua' }\nserver_script 'server.lua'\n");
+        assert_eq!(r.manifest.client_scripts(), vec!["a.lua", "b.lua"]);
+        assert_eq!(r.manifest.server_scripts(), vec!["server.lua"]);
+        let problem = r.manifest_problem().unwrap();
+        assert!(problem.starts_with("resource pvp: ") && problem.contains("fxmanifest.lua:2: "), "{problem}");
+        let r = load(b"\xef\xbb\xbffx_version 'cerulean'\nauthor 'Ren\xe9'\nserver_script 'server.lua'\n");
+        assert_eq!(r.manifest_problem(), None);
+        assert_eq!(r.manifest.first("author").as_deref(), Some("Ren\u{fffd}"));
+        assert_eq!(r.manifest.server_scripts(), vec!["server.lua"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn globs() {
         assert!(glob_match("client/*.lua", "client/main.lua"));
@@ -722,7 +942,7 @@ convar_category 'PMA-Voice' {
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
             root.join("server.cfg"),
-            "set vimp_traffic_radius 120\nset VIMP_SYNC_SCOREBOARD 1\nset vimp_delay_max_ms 700\nset sv_hostname \"Private\"\n",
+            "set vimp_traffic_radius 120\nset VIMP_SYNC_SCOREBOARD 1\nset vimp_delay_max_ms 700\nset vimp_big_map_key M\nset vimp_map_reveal 1\nset sv_hostname \"Private\"\n",
         )
         .unwrap();
         let cfg = ServerCfg::load(&root.join("server.cfg")).unwrap();
@@ -730,6 +950,8 @@ convar_category 'PMA-Voice' {
         assert_eq!(l.convars.get("vimp_traffic_radius"), Some(&("120".to_string(), true)));
         assert_eq!(l.convars.get("vimp_sync_scoreboard"), Some(&("1".to_string(), true)));
         assert_eq!(l.convars.get("vimp_delay_max_ms"), Some(&("700".to_string(), true)));
+        assert_eq!(l.convars.get("vimp_big_map_key"), Some(&("M".to_string(), true)));
+        assert_eq!(l.convars.get("vimp_map_reveal"), Some(&("1".to_string(), true)));
         assert_eq!(l.convars.get("sv_hostname"), Some(&("Private".to_string(), false)));
         let _ = std::fs::remove_dir_all(&root);
     }

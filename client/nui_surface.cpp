@@ -27,6 +27,7 @@
 #include "nui_surface.h"
 
 #include "gamewindow.h"
+#include "mouseblock.h"
 #include "nui_frame.h"
 
 #include <climits>
@@ -55,12 +56,18 @@ struct Pending {
     uint32_t w = 0, h = 0;
     uint32_t gen = 0;
 } g_pending;
+CursorMode g_mode;
+PageCursor g_pageCursor;
+WindowMotion g_windowMotion;
+bool g_resuming = false;
+std::atomic<bool> g_useWindowMotion{false};
 Cursor g_cur;  // in real pixels of the game's client area (what the page and the picture are sized in)
 struct Logical {
     int w = 0, h = 0;  // the game's client area in its own pixels (its mouse messages'); 0: not known yet
 } g_logical;
 float g_monitorScale = 1.0f;  // the display scaling of the monitor the game is on
 StepSource g_steps;
+// Aggregate diagnostics only. No positions, buttons or keys are logged.
 struct Reader {
     uint32_t gen = 0, front = 2;
 } g_reader;  // the triple buffer's reader slot (noteFront), handed from the frame drawing to the overlay
@@ -162,7 +169,7 @@ void onRawInput(MSG& m, const Focus& f) {
     if (GetRawInputData(reinterpret_cast<HRAWINPUT>(m.lParam), RID_HEADER, &hdr, &size, sizeof(RAWINPUTHEADER)) == static_cast<UINT>(-1))
         return;
     const bool mouse = hdr.dwType == RIM_TYPEMOUSE;
-    if (mouse && f.cursor && g_relative.load(std::memory_order_relaxed)) {
+    if (mouse && f.cursor && GetForegroundWindow() == g_game.load(std::memory_order_relaxed)) {
         RAWINPUT ri{};
         size = sizeof ri;
         if (GetRawInputData(reinterpret_cast<HRAWINPUT>(m.lParam), RID_INPUT, &ri, &size, sizeof(RAWINPUTHEADER)) != static_cast<UINT>(-1) &&
@@ -171,6 +178,7 @@ void onRawInput(MSG& m, const Focus& f) {
             bool moved;
             {
                 Locked l;
+                g_mode.raw(g_cur, GetTickCount64(), ri.data.mouse.lLastX, ri.data.mouse.lLastY);
                 moved = g_cur.step(ri.data.mouse.lLastX, ri.data.mouse.lLastY);
                 if (moved) g_steps.raw(GetTickCount64());
                 e.x = g_cur.x;
@@ -183,7 +191,8 @@ void onRawInput(MSG& m, const Focus& f) {
             }
         }
     }
-    if (takeRaw(mouse, f)) {
+    const bool consume = consumeRaw(mouse, f, mouse && mouseblock::filteringMouse());
+    if (consume) {
         DefWindowProcW(m.hwnd, WM_INPUT, m.wParam, m.lParam);  // the cleanup the window would have asked for
         m.message = WM_NULL;
     }
@@ -234,21 +243,37 @@ void onMessage(MSG& m) {
     const bool heldUp = up && g_heldButton[button];
     if (!f.cursor && !heldUp) return;
     HWND game = g_game.load(std::memory_order_relaxed);
-    if (!game) return;
+    if (!game || (!heldUp && GetForegroundWindow() != game)) return;
     Event e;
     e.mods = modsNow();
+    // A click can precede the surface thread's next visibility sample.
+    CURSORINFO ci{sizeof ci};
+    const bool visibleClick = f.cursor && m.message != WM_MOUSEMOVE && GetForegroundWindow() == game &&
+        GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor;
+    bool windowMoved = false;
     {
         Locked l;
+        if (visibleClick && g_cursorMode.load(std::memory_order_relaxed) == 0) {
+            const POINT p = scalePoint(clientPoint(m, game), g_logical.w, g_logical.h, g_cur.w, g_cur.h);
+            g_mode.observePointer(g_cur, p.x, p.y);
+            if (!g_mode.update(g_cur, 0, true, false)) {
+                g_relative.store(false, std::memory_order_relaxed);
+                g_drawCursor.store(false, std::memory_order_relaxed);
+            }
+        }
         if (m.message == WM_MOUSEMOVE || !g_relative.load(std::memory_order_relaxed)) {
             // The message's pixels are the game window's own: carried to real ones (Windows' display scaling).
             const POINT p = scalePoint(clientPoint(m, game), g_logical.w, g_logical.h, g_cur.w, g_cur.h);
             g_cur.absolute(p.x, p.y);
+            if (m.message == WM_MOUSEMOVE)
+                windowMoved = g_windowMotion.move(g_cur, p.x, p.y,
+                    g_useWindowMotion.load(std::memory_order_relaxed) && g_steps.hookCounts(GetTickCount64()));
         }
         e.x = g_cur.x;
         e.y = g_cur.y;
     }
     if (m.message == WM_MOUSEMOVE) {
-        if (g_relative.load(std::memory_order_relaxed)) {
+        if (!windowMoved && g_relative.load(std::memory_order_relaxed)) {
             if (f.cursor) m.message = WM_NULL;
             return;  // the raw steps move it
         }
@@ -297,6 +322,7 @@ LRESULT CALLBACK mouseHook(int code, WPARAM wp, LPARAM lp) {
             {
                 Locked l;
                 if (g_steps.hookCounts(GetTickCount64())) moved = g_cur.step(to.x - from.x, to.y - from.y);
+                if (moved) g_mode.usedFallback = true;
                 e.x = g_cur.x;
                 e.y = g_cur.y;
             }
@@ -315,19 +341,30 @@ LRESULT CALLBACK mouseHook(int code, WPARAM wp, LPARAM lp) {
 
 // The hook is there only while our cursor is the page's: every mouse move of the PC waits for it.
 void setMouseHook(bool on) {
+    static uint64_t retryAt = 0;
+    if (!on) {
+        g_useWindowMotion.store(false, std::memory_order_relaxed);
+        retryAt = 0;
+    }
     if (on == (g_mouseHook != nullptr)) return;
+    if (on && GetTickCount64() < retryAt) return;
     if (!on) {
         UnhookWindowsHookEx(g_mouseHook);
         g_mouseHook = nullptr;
         return;
     }
-    static bool failedSaid = false;
     // The exe's module, not ours: Windows would hold a reference to ours (see hookGame). A low-level hook is called
     // on the thread that set it, so the module is never loaded anywhere.
     g_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, mouseHook, GetModuleHandleW(nullptr), 0);
-    if (!g_mouseHook && !failedSaid) {
-        failedSaid = true;
-        say("in-game pages: no mouse hook (error " + std::to_string(GetLastError()) + "): the page's cursor moves only where the game's window gets raw mouse");
+    const DWORD error = g_mouseHook ? 0 : GetLastError();
+    const bool failedBefore = g_useWindowMotion.exchange(!g_mouseHook);
+    if (!g_mouseHook) {
+        retryAt = GetTickCount64() + 2000;
+        if (!failedBefore)
+            say("in-game pages: no mouse hook (error " + std::to_string(error) +
+                "), using window movement. USER objects=" + std::to_string(GetGuiResources(GetCurrentProcess(), GR_USEROBJECTS)));
+    } else if (failedBefore) {
+        say("in-game pages: mouse hook recovered");
     }
 }
 
@@ -558,7 +595,7 @@ DWORD WINAPI surfaceMain(void*) {
     bool visible = false, curVisible = false;
     POINT lastPos{INT_MIN, INT_MIN}, lastCur{INT_MIN, INT_MIN};
     uint64_t nextLook = 0, nextStack = 0, nextMode = 0;
-    bool wasCursor = false;
+    bool wasCursor = false, wasActive = false;
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
 
     while (!g_stop.load(std::memory_order_acquire) && !g_failed.load(std::memory_order_acquire)) {
@@ -614,25 +651,41 @@ DWORD WINAPI surfaceMain(void*) {
         }
         // The page's cursor: Windows' own when the game shows it, else ours, moved by the raw mouse.
         const bool cursorFocus = g_cursorFocus.load(std::memory_order_relaxed);
-        if (want && cursorFocus && (!wasCursor || now >= nextMode)) {
-            nextMode = now + 250;
+        const bool active = want && cursorFocus && GetForegroundWindow() == game;
+        if (!active && wasActive) {
+            Locked l;
+            g_windowMotion = {};
+            g_mode.background();
+            g_steps = {};
+        }
+        if (active && (!wasActive || now >= nextMode)) {
+            nextMode = now + 16;
             CURSORINFO ci{sizeof ci};
             const bool osShown = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor;
-            const int mode = g_cursorMode.load(std::memory_order_relaxed);
-            const bool rel = mode == 2 || (mode == 0 && !osShown);
-            if (rel != g_relative.load(std::memory_order_relaxed) || !wasCursor) {
-                {
-                    Locked l;
-                    if (rel && !g_relative.load(std::memory_order_relaxed)) g_cur.center();
-                    g_cur.relative = rel;
-                    g_relative.store(rel, std::memory_order_relaxed);
-                }
-                say(rel ? "in-game pages: the game hides the mouse: the page's cursor follows the raw mouse"
-                        : "in-game pages: the page follows Windows' cursor");  // takes the lock itself
+            POINT pt = ci.ptScreenPos;
+            const bool havePoint = osShown && ScreenToClient(game, &pt);
+            bool rel, pinned, fallback;
+            const bool previous = g_relative.load(std::memory_order_relaxed);
+            {
+                Locked l;
+                if (havePoint) g_mode.observePointer(g_cur, pt.x, pt.y);
+                rel = g_mode.update(g_cur, g_cursorMode.load(std::memory_order_relaxed), osShown, !wasCursor && !g_resuming);
+                if (!rel && havePoint && (previous || !wasActive)) g_cur.absolute(pt.x, pt.y);
+                g_resuming = false;
+                pinned = g_mode.pinned;
+                fallback = g_mode.usedFallback;
+                g_relative.store(rel, std::memory_order_relaxed);
+            }
+            if (rel != previous || !wasActive) {
+                if (rel && fallback) say("in-game pages: resumed page cursor with mouse fallback");
+                else if (rel && pinned) say("in-game pages: cursor pinned at centre, using raw mouse");
+                else say(rel ? "in-game pages: the game hides the mouse: the page's cursor follows the raw mouse"
+                             : "in-game pages: the page follows Windows' cursor");
             }
         }
-        if (want) wasCursor = cursorFocus;
-        const bool ours = want && cursorFocus && g_relative.load(std::memory_order_relaxed);
+        wasCursor = cursorFocus;
+        wasActive = active;
+        const bool ours = active && g_relative.load(std::memory_order_relaxed);
         g_drawCursor.store(ours, std::memory_order_relaxed);
         setMouseHook(ours);
 
@@ -796,12 +849,19 @@ void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, c
     }
 }
 
-void setFocus(const Focus& f) {
+void setFocus(const Focus& f, const std::string& page) {
     g_kb.store(f.kb, std::memory_order_relaxed);
     g_keep.store(f.keep, std::memory_order_relaxed);
-    if (f.cursor && !g_cursorFocus.load(std::memory_order_relaxed)) {
-        Locked l;
-        if (g_relative.load(std::memory_order_relaxed)) g_cur.center();
+    Locked l;
+    const bool held = g_cursorFocus.load(std::memory_order_relaxed);
+    if (held && !f.cursor) g_pageCursor.release(g_cur, g_mode);
+    if (f.cursor && (!held || page != g_pageCursor.owner)) {
+        g_resuming = g_pageCursor.acquire(page, g_cur, g_mode);
+        if (!g_resuming && g_relative.load(std::memory_order_relaxed)) g_cur.center();
+    }
+    if (!f.cursor || !held) {
+        g_windowMotion = {};
+        g_steps = {};
     }
     g_cursorFocus.store(f.cursor, std::memory_order_relaxed);
 }

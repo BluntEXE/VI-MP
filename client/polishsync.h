@@ -19,6 +19,7 @@ constexpr uint8_t EVENT_PROJECTILE = 9;
 // Verified ViceHook native hashes (sdk/inc/natives.h).
 constexpr uint64_t kIsPedReloading = 0x739BA6AEDB4EFF39ull;         // IS_PED_RELOADING
 constexpr uint64_t kTaskReloadWeapon = 0xA94632D29D2D6E90ull;       // TASK_RELOAD_WEAPON
+constexpr uint64_t kSetAmmoInClip = 0x29A34B68232D56CBull;          // SET_AMMO_IN_CLIP(ped, weapon, rounds): BOOL
 constexpr uint64_t kIsPedDoingDriveby = 0xE4070D404D3F7933ull;      // IS_PED_DOING_DRIVEBY
 constexpr uint64_t kGetParachuteState = 0x833686498630267Dull;      // GET_PED_PARACHUTE_STATE
 constexpr uint64_t kIsParachuteFreeFall = 0xF0E3EDFF82317425ull;    // IS_PED_IN_PARACHUTE_FREE_FALL
@@ -102,14 +103,31 @@ inline void forget(uint16_t net) {
     g.remoteProps.erase(net);
 }
 
+// A copy's reload. Its clip is emptied first: the copy fires a single shot for each SHOOT (the rest are harmless
+// bullets, burst.h), so its clip is seldom as low as its player's, and the game's reload has little or nothing to
+// reload. SET_AMMO_IN_CLIP (rage.tools, corroborated): its handler (game+0x4A8E1C0) reads the ped, a 64-bit weapon
+// hash and the rounds, and calls game+0x4AA3F60, which finds that weapon among the ped's items (game+0x10FF7B0) and
+// returns false when it has none; its rounds stay in its reserve (arm.h kAmmo). Then TASK_RELOAD_WEAPON, as before.
+// false: faulted. `emptied`: what SET_AMMO_IN_CLIP said (false with no weapon in hand).
+inline bool guardedReload(Ped copy, uint32_t weapon, bool& emptied) {
+    __try {
+        emptied = weapon && vh::invoke<BOOL>(kSetAmmoInClip, copy, static_cast<uint64_t>(weapon), 0) != 0;
+        vh::invoke<void>(kTaskReloadWeapon, copy, TRUE);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 inline void onEvent(uint16_t net, uint8_t ev, const std::vector<uint8_t>& d) {
     if (ev == EVENT_RELOAD) {
         ++g.reloadsRx;
         auto it = g_remotes.find(net);
         if (it != g_remotes.end() && it->second.spawned && ENTITY::DOES_ENTITY_EXIST(it->second.ped)) {
-            __try {
-                vh::invoke<void>(kTaskReloadWeapon, it->second.ped, TRUE);
-            } __except (EXCEPTION_EXECUTE_HANDLER) { ++g.errors; }
+            bool emptied = false;
+            if (!guardedReload(it->second.ped, arm::normalize(it->second.weapon), emptied)) ++g.errors;
+            static int lines = 0;
+            if (lines < 20)
+                logf("reload: player %u (%s): its copy's clip %s, TASK_RELOAD_WEAPON given%s", net, it->second.name.c_str(),
+                     emptied ? "emptied" : "NOT emptied (no such weapon on it)", ++lines == 20 ? " (last reload line)" : "");
         }
     } else if (ev == EVENT_PROJECTILE && d.size() >= throwsync::kOldSize) {
         ++g.projRx;

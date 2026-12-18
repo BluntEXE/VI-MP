@@ -142,7 +142,9 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    (`Input.dispatchKeyEvent` / `Input.dispatchMouseEvent`, with `Emulation.setFocusEmulationEnabled` so the page
    acts focused). While a page has the keyboard without `SetNuiFocusKeepInput`, the game's own keys are blocked
    every frame (as `SetGameKeyboardBlocked`), key mappings and voice PTT wait, and the chat, console and settings
-   menu ignore keys; raw mouse input (`WM_INPUT`) is held back from the game while a page has the cursor.
+   menu ignore keys. When the raw mouse reader is filtered, the game window still receives `WM_INPUT`
+   for normal message cleanup. The filter blocks mouse motion and clicks at the reader. Without that
+   filter, the window hook continues to consume mouse input when the page owns it exclusively.
    A layer can read the raw mouse on a window and a thread of its own, which the game window's hook never sees:
    VODKA's mouse look registers the mouse with `RIDEV_INPUTSINK` on a message-only window and reads it with
    `GetRawInputData`, and polls the buttons with `GetAsyncKeyState`. So while a page holds the cursor without
@@ -160,7 +162,12 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    VI:MP draws an arrow of its own that the raw mouse moves: in the game's frame with the pages, or in a small layered
    window in the overlay. A game that reads the mouse on a thread of its own (a raw-input window, as VODKA's mouse
    look does; its SDL 3 only reads pads) leaves its window without `WM_INPUT`: the steps then come from a low-level
-   mouse hook, set only while VI:MP's own cursor is the page's.
+   mouse hook, set only while VI:MP's own cursor is the page's. If the hook fails, the client logs the
+   Windows error and process USER object count, retries after two seconds and uses window motion where
+   available. Error 1158 means the process exhausted its Window Manager handle allowance.
+   In automatic mode a moving Windows pointer takes over again after Alt+Tab. If the game holds it
+   at the centre during sustained raw movement, the page uses relative motion instead. Reopening
+   the same resource restores its last relative cursor position within the current window bounds.
 6. Display scaling (Windows at 125%, 150%, 200%...): the page and its picture are sized in real pixels of the
    game's client area. A game that is not per-monitor DPI aware gets its mouse messages and its client area in
    logical pixels (the real ones over the scale), so vimp.asi carries each mouse point from the game window's own

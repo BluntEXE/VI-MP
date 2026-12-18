@@ -1086,10 +1086,10 @@ fn motion_controls_and_melee_reach_the_others() {
         w.run(1000, |w| w.walk(a, at(0.0)));
         w.cl[a].set_node(ida, NODE_MOTION, motion(MOTION_RUN, MB_ENTERING, 42, -1));
         let l = w.local(a);
-        w.cl[a].event(ida, EVENT_MELEE, melee(1, idb, 7, [1.0, 2.0, 3.0]), l);
+        w.cl[a].event(ida, EVENT_MELEE, melee(1, idb, 7, [1.0, 2.0, 3.0], 0x6762_E804), l);
         w.run(2000, |w| w.walk(a, at(0.0)));
         let l = w.local(a);
-        w.cl[a].event(ida, EVENT_MELEE, melee(0, idb, 7, [1.0, 2.0, 3.0]), l);
+        w.cl[a].event(ida, EVENT_MELEE, melee(0, idb, 7, [1.0, 2.0, 3.0], 0), l);
         w.cl[a].set_node(ida, NODE_MOTION, motion(MOTION_VEHICLE, 0, 0, 0));
         w.run(3000, |w| w.walk(a, at(0.0)));
         let r = &w.cl[b].remotes[&ida];
@@ -1097,6 +1097,9 @@ fn motion_controls_and_melee_reach_the_others() {
         let fights: Vec<u8> =
             w.cl[b].events.iter().filter(|e| e.0 == ida && e.2 == EVENT_MELEE).filter_map(|e| read_melee(&e.3)).map(|m| m.0).collect();
         assert_eq!(fights, vec![1, 0], "seed {seed}: both melee events, once, in order");
+        let moves: Vec<u32> =
+            w.cl[b].events.iter().filter(|e| e.0 == ida && e.2 == EVENT_MELEE).filter_map(|e| read_melee(&e.3)).map(|m| m.4).collect();
+        assert_eq!(moves, vec![0x6762_E804, 0], "seed {seed}: the move travels at the end of MELEE");
         // A car of A's with its controls.
         w.cl[a].claim(1, ENTITY_VEHICLE);
         w.run(3000, |w| w.walk(a, at(0.0)));
@@ -2889,8 +2892,7 @@ mod pvp {
             "#,
         )
         .unwrap();
-        let m = std::fs::read_to_string(dir.join("fxmanifest.lua")).unwrap();
-        let res = Resource { name: "guard".into(), dir: dir.clone(), manifest: vimp_server::resources::parse_manifest(&m) };
+        let res = Resource::load("guard", &dir).unwrap();
         let mut rt = Runtime::new(Default::default());
         rt.start(&res).unwrap();
         let (mut w, a, b) = two(Config::default(), 0.20, 7);

@@ -19,7 +19,7 @@ from [FIVEM-NATIVES.md](FIVEM-NATIVES.md), which `tools/compat_report.py` genera
 | Game natives | 1501 by name | Partial forever: GTA VI shares only 26 % of GTA V's names |
 | FiveM's own functions | 122 of 388 | Those that do not depend on the game are possible. Entity ones depend on sync |
 | State bags | Player, global, entity | Fully possible |
-| Resources | `fxmanifest`, `server.cfg`, hot `restart`/`ensure`/`start`/`stop`/`refresh` | Possible. Missing: manifest as real Lua, cached download |
+| Resources | `fxmanifest` (run as Lua), `server.cfg`, hot `restart`/`ensure`/`start`/`stop`/`refresh` | Possible. Missing: cached download |
 | NUI | WebView2 window over the game: `ui_page`, messages, callbacks, focus | Done for menus and HUDs. No DUI, no exclusive fullscreen |
 | Voice | Functions that only keep state | Possible with our own voice. It will not be real Mumble |
 | Entities and OneSync | Players synced by hand | Partial. There is no game netcode: each thing is synced separately |
@@ -338,7 +338,8 @@ There are 388 that do not depend on GTA V, and VI:MP has 122. The missing ones f
 
 ## 6. Resources
 
-**Exists.** `fxmanifest.lua` and `__resource.lua`, globs, `dependency`, `server.cfg` with `ensure`, `start`,
+**Exists.** `fxmanifest.lua` and `__resource.lua`, run as Lua (`docs/RESOURCES.md`, "The manifest"), globs,
+`dependency`, `server.cfg` with `ensure`, `start`,
 `stop`, `exec`, `set`, `setr`, `sets`, `[category]` folders, sending client scripts, `LoadResourceFile`,
 `GetResourceState`, `GetResourcePath`, `GetResourceMetadata`, `GetNumResourceMetadata`; on the server, KVP kept on
 disk, `SaveResourceFile` and SQL through oxmysql's calls on SQLite (`docs/RESOURCES.md`, "Saving data"). While the server runs:
@@ -349,7 +350,6 @@ the console commands `restart`, `ensure`, `start`, `stop` and `refresh` (also th
 
 | Missing | Note |
 |---|---|
-| Manifest executed as Lua | It is read as text today. FiveM runs it, so a manifest with `if`, loops or variables is not understood. The fix is to run it in an isolated Lua where any global name is a directive |
 | `StartResource`, `StopResource`, `onResourceStarting`, `onResourceListRefresh` | The console commands exist; these are the script side of them |
 | `provide` | A resource alias |
 | `dependency` constraints (`/server:5000`, `/onesync`, `/gameBuild:...`) | Accept them and answer yes where it makes sense |
@@ -529,7 +529,7 @@ Tested with `cargo test`, the pma-voice server with a bot joining radio 5, and t
 
 ## Proposed order
 
-1. Manifest as real Lua, `@resource/file` (hot stop of resources: done).
+1. `@resource/file` on the client (manifest as real Lua and hot stop of resources: done).
 2. `playerConnecting` with deferrals: done (`docs/RESOURCES.md`).
 3. The server's entity registry, network identifiers and routing buckets.
 4. CfxLua with native vectors: done.

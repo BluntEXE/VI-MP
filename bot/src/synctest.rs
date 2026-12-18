@@ -545,7 +545,7 @@ impl Lane {
     pub fn stop(&mut self, cl: &mut Client, id: u16, now: u64) {
         if self.melee_on {
             self.melee_on = false;
-            cl.event(id, EVENT_MELEE, melee(0, 0, 0, self.pos()), now);
+            cl.event(id, EVENT_MELEE, melee(0, 0, 0, self.pos(), 0), now);
         }
         self.car.speed = 0.0;
         self.step = Step::Idle;
@@ -750,7 +750,7 @@ impl Lane {
                         self.melee_at = now + if self.melee_on { MELEE_ON_MS } else { MELEE_OFF_MS };
                         let p = self.pos();
                         let ahead = [p[0] - f.fwd[0], p[1] - f.fwd[1], p[2]];
-                        cl.event(id, EVENT_MELEE, melee(self.melee_on as u8, self.partner, 0, ahead), now);
+                        cl.event(id, EVENT_MELEE, melee(self.melee_on as u8, self.partner, 0, ahead, 0), now);
                     }
                 }
                 _ => {}

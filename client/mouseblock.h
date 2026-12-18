@@ -153,6 +153,8 @@ inline std::string reason(bool pageHasCursor, const std::string& blockedBy) {
 }
 
 // ---- mouseblock.cpp: the hooks ---------------------------------------------------------------------------------
+// True only while the game's raw mouse reader is filtered.
+bool filteringMouse();
 // The log (vimp.cpp's), once at start.
 void init(void (*log)(const char*));
 // Every frame, on the game's thread: whether the mouse is the page's now (`pageHasCursor`: a page holds the cursor

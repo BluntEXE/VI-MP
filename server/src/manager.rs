@@ -209,6 +209,7 @@ impl Manager {
                 return false;
             }
         };
+        log.extend(r.manifest_problem());
         stack.push(name.to_string());
         for d in r.manifest.dependencies() {
             // `/onesync`, `/server:1234`: server features, not resources.
@@ -454,6 +455,11 @@ mod tests {
         write(&root, "broken/s.lua", "this is not lua");
         assert!(m.run(&mut rt, &mut core, "start", Some("broken")).iter().any(|l| l.starts_with("started broken")));
         assert!(prints(&mut rt).iter().any(|s| s.starts_with("[broken] s.lua:")));
+        write(&root, "broken/fxmanifest.lua", "fx_version 'cerulean'\nversion 1.0.2\nserver_script 's.lua'\n");
+        write(&root, "broken/s.lua", "print('still here')");
+        let log = m.run(&mut rt, &mut core, "restart", Some("broken"));
+        assert!(log.iter().any(|l| l.contains("read as plain text: fxmanifest.lua:2: ")), "{log:#?}");
+        assert!(prints(&mut rt).iter().any(|s| s == "[broken] still here"));
         let _ = std::fs::remove_dir_all(&root);
     }
 

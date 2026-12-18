@@ -270,13 +270,13 @@ jobs:
           dotnet build dotnet/CitizenFX.Core.Server -c Release -nologo -v q -o target/release/cs
           if ($LASTEXITCODE) { throw 'the server C# host build failed' }
 
-      # What the windows job packs from this one: vimp.asi with its v8 and cs folders, the server's C# host, and the
-      # ViceHook files tools/package-release.ps1 reads (the two DLLs, its licence and notice, MinHook's licence).
+      # What the windows job packs from this one: vimp.asi and vimp_stream.dll with the v8 and cs folders, the server's
+      # C# host, and the ViceHook files tools/package-release.ps1 reads (the two DLLs, its licence and notice, MinHook's licence).
       - name: Gather the client files
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'client-out'
           New-Item -ItemType Directory -Force "$out/client", "$out/server-cs", "$out/vicehook/build/Release" | Out-Null
-          Copy-Item build/client/Release/vimp.asi, build/client/Release/v8, build/client/Release/cs "$out/client" -Recurse
+          Copy-Item build/client/Release/vimp.asi, build/client/Release/vimp_stream.dll, build/client/Release/v8, build/client/Release/cs "$out/client" -Recurse
           Copy-Item target/release/cs/* "$out/server-cs" -Recurse
           Copy-Item "$env:VICEHOOK_DIR/LICENSE", "$env:VICEHOOK_DIR/NOTICE.md" "$out/vicehook"
           Copy-Item "$env:VICEHOOK_DIR/build/Release/ViceHook.dll", "$env:VICEHOOK_DIR/build/Release/xinput1_4.dll" "$out/vicehook/build/Release"

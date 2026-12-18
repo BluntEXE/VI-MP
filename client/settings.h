@@ -261,7 +261,6 @@ void debugRows(std::vector<Opt>& o) {
     o.push_back(modes("damage_by_me", C, "Damage by me", "Which drops of a copy's health are ours.",
                       &g_cfg.damageByMe, {{"0", "0: as before"}, {"1", "1: record or shot"}, {"2", "2: record only"}}));
     o.push_back(dtoggle("damage_sync", C, "Damage sync", "Health a copy loses to us goes to its player.", &g_cfg.damageSync));
-    o.push_back(dtoggle("melee_sync", C, "Melee sync", "Another player's punches played with the game's fighting.", &g_cfg.meleeSync));
     o.push_back(dtoggle("melee_blame", C, "Melee blame", "A copy in reach that loses health while you fight: your blow.", &g_cfg.meleeBlame));
     o.push_back(modes("melee_react", C, "Melee react", "A blow taken is felt: a cry and a small push.", &g_cfg.meleeReact,
                       {{"1", "On"}, {"0", "Off"}}));

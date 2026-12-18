@@ -212,6 +212,7 @@ fn metadata(m: &Manifest, key: &str) -> Vec<String> {
             out.extend(v.strings());
         }
     }
+    out.extend(m.extras.iter().filter(|e| e.key == key).map(|e| e.json.clone()));
     out
 }
 
@@ -1998,7 +1999,6 @@ fn move_suspicious_args(id: u16, speed: f64, from: [f32; 3], to: [f32; 3]) -> Ve
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resources::parse_manifest;
 
     fn res(root: &std::path::Path, name: &str, files: &[(&str, &str)]) -> Resource {
         let dir = root.join(name);
@@ -2007,8 +2007,23 @@ mod tests {
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             std::fs::write(f, s).unwrap();
         }
-        let m = std::fs::read_to_string(dir.join("fxmanifest.lua")).unwrap();
-        Resource { name: name.into(), dir, manifest: parse_manifest(&m) }
+        Resource::load(name, &dir).unwrap()
+    }
+
+    #[test]
+    fn scripts_read_the_metadata_of_a_lua_manifest() {
+        let root = tmp("luameta");
+        let manifest = "local gm = 'basic-gamemode'\nresource_type 'map' { gameTypes = { [gm] = true } }\nfor i = 1, 2 do map_part('p' .. i) end\nserver_script 's.lua'\n";
+        let script = r#"
+            local extra = json.decode(GetResourceMetadata('town', 'resource_type_extra', 0))
+            print(GetNumResourceMetadata('town', 'resource_type'), GetResourceMetadata('town', 'resource_type', 0), extra.gameTypes['basic-gamemode'])
+            print(GetNumResourceMetadata('town', 'map_part'), GetResourceMetadata('town', 'map_part', 1), GetResourceMetadata('town', 'map_part_extra', 0))
+        "#;
+        let r = res(&root, "town", &[("fxmanifest.lua", manifest), ("s.lua", script)]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&r).unwrap();
+        assert_eq!(prints(&mut rt), vec!["[town] 1 map true", "[town] 2 p2 nil"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

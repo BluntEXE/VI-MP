@@ -195,6 +195,8 @@
   "game.order_budget.hint": "At most this many walk and stand orders a frame across all copies; the rest wait for the next frame.",
   "game.jump_vz_air": "Standing jump detection",
   "game.jump_vz_air.hint": "Our jump is also told by rising over this speed while in the air, so a jump from standing reaches the others.",
+  "game.duck_drop_m": "Crouch check",
+  "game.duck_drop_m.hint": "The crouch button tells the others you crouch; your head dropping this far below standing confirms it. Lower it if a crouch is sometimes not seen.",
   "opt.auto.dev": "Auto (on in developer mode)",
   "opt.auto.debug": "Auto (2 per second with the debug panel)",
   "opt.auto.vista": "Auto (on with the top camera test)",

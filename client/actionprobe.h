@@ -8,7 +8,7 @@
 //   tasks: +0.400 s me +215 +238 -33 -46
 //   tasks: +0.400 s remote #2 +215 -33
 //   tasks: +1.100 s me state: melee 0->1, weapon 0xA2719263->0x00000000
-//   tasks: IS_PED_RUNNING_MELEE_TASK failed; not read again
+//   tasks: _IS_PED_RUNNING_BEHAVIOUR failed; not read again
 //   tasks: end after 30 s: 74 sweeps; me 41 task changes, 12 state changes; remote #2 18 and 3
 //
 // The full sweep (GET_IS_TASK_ACTIVE 0-599) is spread over 4 frames, 150 indices a frame for each ped, and starts
@@ -84,10 +84,17 @@ bool guardedMeleeTarget(Entity p, bool& out) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Names as rage.tools gives them, where ViceHook's differ (each handler read in the exe, 2026-12-18):
+// - 0x72CA8A3B6BECD283 (ViceHook: IS_PED_RUNNING_MELEE_TASK) is _IS_PED_RUNNING_BEHAVIOUR: bit 0 of byte +0x5A1 of
+//   the ped's behaviour component, not only melee.
+// - 0x4A3A181499F79EF6 (ViceHook: IS_PED_DUCKING) is _IS_PED_EFFECT_ACTIVE: any value above 0 in a float array of
+//   the ped (+0x240), not a crouch (crouch.h).
+// - 0x294D59B6750719B8 (ViceHook: GET_PED_CROUCH_MOVEMENT) is not read here: rage.tools names it
+//   _GET_PED_CURRENT_FORMATION_INDEX, it takes the ped as its second argument and says nothing about an action.
 struct Flag { const char* name; const char* native; uint64_t hash; int args; };  // args 2: (ped, 0)
 const Flag kFlags[] = {
     {"melee", "IS_PED_IN_MELEE_COMBAT", 0xE152AEA6B1DF64D3ull, 1},
-    {"melee_task", "IS_PED_RUNNING_MELEE_TASK", 0x72CA8A3B6BECD283ull, 1},
+    {"behaviour", "_IS_PED_RUNNING_BEHAVIOUR", 0x72CA8A3B6BECD283ull, 1},
     {"ragdoll", "IS_PED_RAGDOLL", 0xA7E3A4AAB81B1688ull, 1},
     {"stunned", "IS_PED_BEING_STUNNED", 0x4BEC7117B045331Cull, 2},
     {"jumping", "IS_PED_JUMPING", 0xFF5F4068312543A6ull, 1},
@@ -96,8 +103,7 @@ const Flag kFlags[] = {
     {"shooting", "IS_PED_SHOOTING", 0x32F80E5ECB9E97D7ull, 1},
     {"reloading", "IS_PED_RELOADING", 0x739BA6AEDB4EFF39ull, 1},
     {"getting_in", "IS_PED_GETTING_INTO_A_VEHICLE", 0xA8DDB87144F9D4D4ull, 1},
-    {"ducking", "IS_PED_DUCKING", 0x4A3A181499F79EF6ull, 1},
-    {"crouch_move", "GET_PED_CROUCH_MOVEMENT", 0x294D59B6750719B8ull, 2},
+    {"ped_effect", "_IS_PED_EFFECT_ACTIVE", 0x4A3A181499F79EF6ull, 1},
     {"action_mode", "IS_PED_USING_ACTION_MODE", 0x2F7A08BAFF18CB97ull, 1},
 };
 constexpr int kFlagCount = sizeof kFlags / sizeof kFlags[0];

@@ -66,6 +66,16 @@ int main() {
         for (int k = 0; k < 3; ++k) fired += s.due(1200) ? 1 : 0;  // a slow frame: one a frame
         check(fired == 3, "a slow frame catches up one a frame");
     }
+    {
+        float shoot[3] = {10, 0, 1}, live[3] = {0, 10, 1}, out[3];
+        shotTarget(shoot, true, live, out);
+        check(out[0] == 0 && out[1] == 10, "an extra shot goes where its player aims now");
+        shotTarget(shoot, false, live, out);
+        check(out[0] == 10 && out[1] == 0, "no aim now: the SHOOT's point");
+        float bad[3] = {NAN, 0, 0};
+        shotTarget(shoot, true, bad, out);
+        check(out[0] == 10, "a bad aim point: the SHOOT's point");
+    }
     std::printf("burst_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

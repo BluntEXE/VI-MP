@@ -28,7 +28,7 @@ constexpr int kGunTask = 0x152;                                    // the gun ta
 int g_on = -1;  // -1 not checked, 0 off, 1 on
 bool often(uint32_t n) { return n <= 8 || (n & (n - 1)) == 0; }
 bool g_haveWeaponTask = false, g_haveWalkAim = false, g_haveMuzzle = false;
-struct Counts { uint32_t stand = 0, walk = 0, ended = 0, fired = 0, failed = 0, muzzleBone = 0, muzzleAhead = 0, muzzleNone = 0, checks = 0, misses = 0; } g_n;
+struct Counts { uint32_t stand = 0, walk = 0, ended = 0, fired = 0, failed = 0, muzzleBone = 0, muzzleAhead = 0, muzzleNone = 0, checks = 0, misses = 0, reloads = 0; } g_n;
 
 bool on() {
     if (g_on >= 0) return g_on == 1;
@@ -92,6 +92,14 @@ int gunTaskActive(Ped ped) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
+}
+
+// Whether a copy reloads: IS_PED_RELOADING (0x739BA6AEDB4EFF39, as polishsync.h reads ours). false: faulted.
+bool guardedReloading(Ped ped, bool& out) {
+    __try {
+        out = vh::invoke<BOOL>(0x739BA6AEDB4EFF39ull, ped) != 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // 0: no weapon object; 1: `out` is its muzzle bone; 2: `out` is its origin (no muzzle bone). `obj` is the object.
@@ -171,6 +179,23 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
     if (rm.aimPed != rm.ped) {  // a new ped: it has no order yet
         rm.aimPed = rm.ped;
         rm.aimState = aim::State{};
+    }
+    // Its player reloads (vimp.cpp plays EVENT_RELOAD): a standing copy's aim orders wait for its reload (aim.h).
+    if (rm.reloadAt) {
+        const uint64_t since = now - rm.reloadAt;
+        const bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
+        bool reloading = false;
+        if (since >= aim::kReloadCheckMs) {
+            guardedReloading(rm.ped, reloading);
+            if (rm.reloadTook < 0) {
+                rm.reloadTook = reloading ? 1 : 0;
+                if (often(++g_n.reloads))
+                    logf("aim: player %u (%s) reloads: its copy %s 400 ms on (%s; %u so far)", id, rm.name.c_str(),
+                         reloading ? "reloads" : "does NOT reload", standing ? "standing, aim orders held" : "walking", g_n.reloads);
+            }
+        }
+        if (aim::reloadHolds(since, standing, reloading)) return rm.aimState.on;
+        rm.reloadAt = 0;
     }
     aim::Input in;
     aim::inputFrom(arm::normalize(rm.weapon) != 0, rm.aiming, rm.aimAt, rm.aimAtWhen, rm.shotAt, rm.shotAtWhen, in);

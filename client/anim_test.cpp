@@ -269,6 +269,13 @@ static void wireTests() {
     CHECK(d.size() == 23);
     Melee rm;
     CHECK(readMelee(d, rm) && rm.phase == 1 && rm.target == 3 && rm.weapon == me.weapon && rm.pos[0] == 1.5f && rm.pos[2] == -2.f);
+    CHECK(rm.action == 0);
+    me.action = 0x6762E804u;
+    d = meleeData(me);
+    CHECK(d.size() == 27);
+    CHECK(readMelee(d, rm) && rm.action == 0x6762E804u && rm.weapon == me.weapon && rm.pos[2] == -2.f);
+    d.resize(23);  // what an older reader looks at
+    CHECK(readMelee(d, rm) && rm.action == 0 && rm.target == 3);
     CHECK(readMelee({0, 0, 0}, rm) && rm.phase == 0 && rm.target == 0);
     CHECK(!readMelee({1}, rm));
 }
@@ -302,7 +309,30 @@ static void timelineTests() {
     CHECK(motionTime(t, true, 777, 999) == 555);
 }
 
+// A copy told to get out of a car that still goes fast jumps out; slower, the usual flags (leave_flags).
+void leaveFlagTests() {
+    CHECK(leaveFlags(0.0f, 1) == 1);
+    CHECK(leaveFlags(3.9f, 1) == 1);
+    CHECK(leaveFlags(4.0f, 0) == 0);  // at the limit: still the usual way
+    CHECK(leaveFlags(4.1f, 1) == kLeaveBailFlags);
+    CHECK(leaveFlags(25.0f, 0) == 4160);
+}
+
+// A copy going down starts at its player's pose when it is off, and with its player's speed when that is fast.
+void downTests() {
+    DownStart d = downStart(0.3f, 0.5f);
+    CHECK(!d.place && !d.thrown);  // a stumble on the spot: as before
+    d = downStart(1.5f, 0.5f);
+    CHECK(d.place && !d.thrown);
+    d = downStart(0.2f, 9.0f);  // run over: thrown with its player's speed
+    CHECK(!d.place && d.thrown);
+    d = downStart(kDownPlaceM, kDownThrowMps);  // at the limits: neither
+    CHECK(!d.place && !d.thrown);
+}
+
 int main() {
+    downTests();
+    leaveFlagTests();
     timelineTests();
     motionTests();
     jumpTests();

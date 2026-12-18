@@ -277,9 +277,12 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
                  cur.valid() ? guardWhy : "no vehicle");
             return false;
         }
-        bb(id, "leave-vehicle", nullptr, static_cast<float>(g_cfg.leaveFlags));
-        TASK::TASK_LEAVE_VEHICLE(rm.ped, cur, g_cfg.leaveFlags, Entity{}, 0, 0);
-        logf("leave anim: player %u (%s) TASK_LEAVE_VEHICLE flags %d", id, rm.name.c_str(), g_cfg.leaveFlags);
+        // Its car still moving fast (its player jumped out, or the car rolls on): it jumps out too.
+        const float carSpeed = ENTITY::GET_ENTITY_SPEED(cur);
+        const int flags = anim::leaveFlags(carSpeed, g_cfg.leaveFlags);
+        bb(id, "leave-vehicle", nullptr, static_cast<float>(flags));
+        TASK::TASK_LEAVE_VEHICLE(rm.ped, cur, flags, Entity{}, 0, 0);
+        logf("leave anim: player %u (%s) TASK_LEAVE_VEHICLE flags %d (car at %.1f m/s)", id, rm.name.c_str(), flags, carSpeed);
         return true;
     }
     case anim::A_LEAVE_FAIL:
@@ -532,6 +535,12 @@ void jumpWay15(uint16_t id, Remote& rm) {
 constexpr uint32_t kCrouchIdle = 0x43FB099Eu, kCrouchWalk = 0x08C31A98u, kStealthIdle = 0x422D7A25u, kStealthWalk = 0x042AB6A2u;
 int g_crouchWay = 0;
 bool g_crouchChecked = false;
+
+// A copy just put somewhere at once: its AI and animation brought up to date in this frame, so it is not drawn a frame at
+// the new spot in the pose it had where it was. FORCE_PED_AI_AND_ANIMATION_UPDATE(ped, FALSE, FALSE) (rage.tools,
+// corroborated): its handler (game+0x4BC9FF0) calls game+0x4BEC7B0, which only queues the ped for this frame's AI update
+// and flags its animation for one (game+0x123D500); no task is cleared, the ped is not moved.
+void forcePedUpdate(Ped p) { vh::invoke<void>(0xEDB7D5E5DDF7BC7Full, p, FALSE, FALSE); }
 
 // Whether a copy is in the air or falling itself: IS_ENTITY_IN_AIR, and IS_PED_FALLING (the ped's own flag, read from
 // the exe: game+0x2144E40 tests bit 0x40 at +0xE5B).
@@ -793,11 +802,14 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
                 ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
                 ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
+                forcePedUpdate(rm.ped);
             }
             return true;
         }
-        if (off > 1.5f && pedOrdersOk(rm.ped))
+        if (off > 1.5f && pedOrdersOk(rm.ped)) {
             ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            forcePedUpdate(rm.ped);  // lands where its player did, already in its landing pose
+        }
         char why[96];
         std::snprintf(why, sizeof why, "lands (%.1f s falling), %.1f m off its pose%s", static_cast<float>(held) / 1000.0f, off,
                       off > 1.5f ? ": placed" : "");
@@ -813,6 +825,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
             ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
             ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
+            forcePedUpdate(rm.ped);
         }
         rm.fallTook = -1;
         rm.fallPlacedAt = now;
@@ -830,9 +843,25 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (downNow && rm.stance == 0) {
         if (!pedOrdersOk(rm.ped)) return false;
         bb(id, "knocked-out");
+        // Where and how fast its player goes down: the copy starts there, with that speed (anim::downStart).
+        Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        const float off = std::sqrt((c.x - p.pos[0]) * (c.x - p.pos[0]) + (c.y - p.pos[1]) * (c.y - p.pos[1]) +
+                                    (c.z - p.pos[2]) * (c.z - p.pos[2]));
+        const float speed3 = std::sqrt(speed * speed + p.vel[2] * p.vel[2]);
+        const anim::DownStart ds = anim::downStart(off, speed3);
+        if (ds.place) {
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+            forcePedUpdate(rm.ped);
+        }
         PED::SET_PED_CAN_RAGDOLL(rm.ped, TRUE);
         TASK::TASK_KNOCKED_OUT(rm.ped, -1, TRUE);
-        clearTo(1, m == anim::M_RAGDOLL ? "goes down (ragdoll): TASK_KNOCKED_OUT" : "goes down (falling over 1 s): TASK_KNOCKED_OUT");
+        if (ds.thrown) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
+        char why[128];
+        std::snprintf(why, sizeof why, "%s: TASK_KNOCKED_OUT (%.1f m off%s, %.1f m/s%s)",
+                      m == anim::M_RAGDOLL ? "goes down (ragdoll)" : "goes down (falling over 1 s)", off,
+                      ds.place ? ": placed" : "", speed3, ds.thrown ? ": thrown with it" : "");
+        clearTo(1, why);
         return true;
     }
     // Cover (motion 9, stance 9): its player's cover task runs. The copy is put where its player took cover, facing
@@ -1047,7 +1076,132 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
 // the target's net id (0: no one we know), our weapon and where we are. Checked 10 times a second.
 // While a fight lasts, it is said again every 4 s: a receiver ends a fight it heard nothing of for 8 s, and a hold of
 // 9 s was ended there before its real end came (12-12, 11:34).
-struct OurMelee { bool on = false; uint16_t target = 0; uint64_t last = 0; bool broken = false; int sent = 0; uint64_t saidAt = 0; } g_melee;
+struct OurMelee {
+    bool on = false;
+    uint16_t target = 0;
+    uint64_t last = 0;
+    bool broken = false;
+    int sent = 0;
+    uint64_t saidAt = 0;
+    uint32_t move = 0;  // the move (melee action hash) last seen on our ped, 0 between moves
+    int moves = 0;      // moves sent, for the log
+} g_melee;
+
+// The move a ped is playing in a melee fight: the game's melee action hash, as IS_PED_PERFORMING_MELEE_ACTION
+// compares it. Read the way that native's handler does (0x4BD1300 -> 0x4BE73C0): the ped's id (+0x9C), its tasks
+// part (kPedParts[0]), the task of type 0x8B in it (a jump stub to the task finder), the action at the task's +0x128
+// and its hash, a u32 at the action's +0x10. Checked in the game on 17-12 (a test plugin, not VI:MP): 102 different
+// hashes read during fights, all of them in the game's table of 4,362 actions, and the native said yes to each one.
+// 0 between moves. Off for the session (no move is sent) if a function does not match the dump or a read fails.
+const GameFn kMeleeTaskFn = {
+    0x52F0240, {0xBA, 0x8B, 0x00, 0x00, 0x00, 0xE9, 0xF6, 0xE7, 0xC4, 0xFF, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC, 0xCC}, "melee task finder"};
+int g_meleeMoves = -1;  // -1 not checked, 0 off, 1 on
+
+bool guardedMeleeMove(uintptr_t base, uint32_t id, uint32_t& move) {
+    __try {
+        move = 0;
+        uint64_t tasks = reinterpret_cast<uint64_t (*)(uint32_t)>(base + kPedParts[0].rva)(id);
+        if (!tasks) return true;
+        uint64_t mgr = *reinterpret_cast<const uint64_t*>(tasks + 0x650);
+        if (!mgr) return true;
+        uint64_t task = reinterpret_cast<uint64_t (*)(uint64_t)>(base + kMeleeTaskFn.rva)(mgr);
+        if (!task) return true;
+        uint64_t action = *reinterpret_cast<const uint64_t*>(task + 0x128);
+        if (action) move = *reinterpret_cast<const uint32_t*>(action + 0x10);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+uint32_t meleeMove(Ped p) {
+    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    if (g_meleeMoves < 0) {
+        g_meleeMoves = 0;
+        if (!base) { logf("melee: moves: off (no game image)"); return 0; }
+        for (const GameFn* f : {&kPedParts[0], &kMeleeTaskFn})
+            if (!headMatches(base, *f)) {
+                logf("melee: moves: off: the %s at +0x%X is not what the dump has (%s); our moves are not sent", f->what, f->rva,
+                     headText(base, f->rva).c_str());
+                return 0;
+            }
+        g_meleeMoves = 1;
+        logf("melee: moves: on (the 2 functions match the dump): each move we start in a fight is sent");
+    }
+    if (g_meleeMoves != 1) return 0;
+    uint32_t id = pedId(p), move = 0;
+    if ((id & 0x3E0000) != 0x60000) return 0;
+    if (!guardedMeleeMove(base, id, move)) {
+        g_meleeMoves = 0;
+        logf("melee: moves: reading our move failed (guarded): off for this session");
+        return 0;
+    }
+    return move;
+}
+
+// A copy told to play a move: _SET_PED_MELEE_ACTION (0xC8E38BF83B750BDF; true when the game has that hash, which in
+// a fight is almost always), then, a little later, IS_PED_PERFORMING_MELEE_ACTION says whether it really plays it.
+// In the 17-12 test only 2 of 14 moves played this way (perhaps a move must fit what the ped does at that moment;
+// not checked): the lines below gather which ones do. A copy that does not play it goes on as before.
+constexpr uint64_t kSetPedMeleeAction = 0xC8E38BF83B750BDFull, kIsPedPerformingMeleeAction = 0x0667F0282335E6E2ull;
+constexpr uint64_t kMoveCheckMs = 150;
+struct MoveStats { int tried = 0, refused = 0, played = 0, notPlayed = 0, lines = 0; bool broken = false; } g_moveStats;
+
+bool guardedSetMove(Ped p, uint32_t move, bool& took) {
+    __try {
+        took = vh::invoke<BOOL>(kSetPedMeleeAction, p, static_cast<Hash>(move)) != 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool guardedPlaysMove(Ped p, uint32_t move, bool& plays) {
+    __try {
+        plays = vh::invoke<BOOL>(kIsPedPerformingMeleeAction, p, 0, static_cast<Hash>(move)) != 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void moveLine(uint16_t id, const Remote& rm, uint32_t move, const char* what) {
+    MoveStats& s = g_moveStats;
+    if (s.lines >= 300) return;
+    ++s.lines;
+    logf("melee: player %u (%s) move 0x%08X: %s (%d tried: %d played, %d taken but not played, %d refused)", id, rm.name.c_str(),
+         move, what, s.tried, s.played, s.notPlayed, s.refused);
+}
+
+void meleeMoveRemote(uint16_t id, Remote& rm, uint32_t move, uint64_t now) {
+    if (g_moveStats.broken || !move || !rm.spawned || !ENTITY::DOES_ENTITY_EXIST(rm.ped) || !pedOrdersOk(rm.ped)) return;
+    bool took = false;
+    if (!guardedSetMove(rm.ped, move, took)) {
+        g_moveStats.broken = true;
+        logf("melee: _SET_PED_MELEE_ACTION failed (guarded): the others' moves are not played for this session");
+        return;
+    }
+    ++g_moveStats.tried;
+    if (!took) {
+        ++g_moveStats.refused;
+        rm.moveCheck = 0;
+        moveLine(id, rm, move, "refused (its copy is not fighting here)");
+        return;
+    }
+    rm.moveCheck = move;
+    rm.moveCheckAt = now + kMoveCheckMs;
+}
+
+// Every frame for each remote: whether the move given a moment ago plays.
+void meleeMoveCheck(uint16_t id, Remote& rm, uint64_t now) {
+    if (!rm.moveCheck || now < rm.moveCheckAt) return;
+    uint32_t move = rm.moveCheck;
+    rm.moveCheck = 0;
+    bool plays = false;
+    if (!ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
+    if (!guardedPlaysMove(rm.ped, move, plays)) {
+        g_moveStats.broken = true;
+        logf("melee: IS_PED_PERFORMING_MELEE_ACTION failed (guarded): the others' moves are not played for this session");
+        return;
+    }
+    ++(plays ? g_moveStats.played : g_moveStats.notPlayed);
+    moveLine(id, rm, move, plays ? "its copy plays it" : "taken, but its copy does not play it");
+}
 
 bool guardedMelee(Ped me, bool& in, Entity& target) {
     __try {
@@ -1085,12 +1239,17 @@ void meleeOurs(Ped me, uint64_t now) {
         return;
     }
     uint16_t target = in ? netOfPed(t) : 0;
-    bool again = in && g_melee.on && target == g_melee.target && now - g_melee.saidAt >= 4000;
+    // A new move of ours in the fight (the hash changes from what we saw last; 0 between moves) goes out at once.
+    uint32_t move = in ? meleeMove(me) : 0;
+    bool newMove = move && move != g_melee.move;
+    g_melee.move = move;
+    bool again = in && g_melee.on && target == g_melee.target && (now - g_melee.saidAt >= 4000 || newMove);
     if (!again && in == g_melee.on && (!in || target == g_melee.target)) return;
     g_melee.saidAt = now;
     anim::Melee m;
     m.phase = in ? 1 : 0;
     m.target = target;
+    m.action = newMove ? move : 0;
     m.weapon = currentWeapon(me);
     Vector3 c = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     m.pos[0] = c.x;
@@ -1098,7 +1257,8 @@ void meleeOurs(Ped me, uint64_t now) {
     m.pos[2] = c.z;
     pushEvent(anim::EVENT_MELEE, anim::meleeData(m), now);
     ++g_melee.sent;
-    if (again) return;  // the same fight, said again: no log line
+    if (m.action && ++g_melee.moves <= 100) logf("melee: ours move 0x%08X (%d sent)", m.action, g_melee.moves);
+    if (again) return;  // the same fight, said again (or a new move): no other line
     logf("melee: ours %s, target %s (entity %s), weapon 0x%llX", in ? (g_melee.on ? "changes target" : "starts") : "ends",
          target ? ("#" + std::to_string(target)).c_str() : "none", t.valid() ? "known" : "none", (unsigned long long)m.weapon);
     g_melee.on = in;
@@ -1109,19 +1269,21 @@ void meleeOurs(Ped me, uint64_t now) {
 void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t now) {
     anim::Melee m;
     if (!anim::readMelee(d, m)) return;
-    if (rm.meleeOn && m.phase && m.target == rm.melee.target) {  // the same fight, said again (every 4 s): still on
+    if (rm.meleeOn && m.phase && m.target == rm.melee.target) {  // the same fight, said again (every 4 s) or a move
         rm.meleeAt = now;
+        meleeMoveRemote(id, rm, m.action, now);
         return;
     }
     rm.meleeFacedSaid = false;
-    logf("melee: player %u (%s) %s, target %s, weapon 0x%llX%s", id, rm.name.c_str(), m.phase ? "fights" : "stops fighting",
+    logf("melee: player %u (%s) %s, target %s, weapon 0x%llX", id, rm.name.c_str(), m.phase ? "fights" : "stops fighting",
          m.target ? ("#" + std::to_string(m.target) + (m.target == g_myId ? " (us)" : "")).c_str() : "none",
-         (unsigned long long)m.weapon, g_cfg.meleeSync ? "" : " (melee_sync=0: not played)");
+         (unsigned long long)m.weapon);
     bool was = rm.meleeOn;
     rm.melee = m;
     rm.meleeOn = m.phase != 0;
     rm.meleeAt = now;
-    if (was && !rm.meleeOn && g_cfg.meleeSync && rm.meleeTasked) {
+    if (rm.meleeOn) meleeMoveRemote(id, rm, m.action, now);
+    if (was && !rm.meleeOn && rm.meleeTasked) {
         if (pedOrdersOk(rm.ped)) {
             bb(id, "melee-end");
             TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
@@ -1211,9 +1373,10 @@ void meleeGuard(Ped me, uint64_t now) {
 }
 
 // While a remote fights a player we know: TASK_COMBAT_PED at that player, renewed every 2 s at most; no walk order
-// meanwhile. Off by default (melee_sync=1): it is the game's own fighting, which may hurt for real.
+// meanwhile. It is the game's own fighting, which may hurt for real (see melee_at_us and the guard above).
 bool meleeRemote(uint16_t id, Remote& rm, uint64_t now) {
-    if (!g_cfg.meleeSync || !rm.meleeOn || !rm.melee.target) return false;
+    meleeMoveCheck(id, rm, now);
+    if (!rm.meleeOn || !rm.melee.target) return false;
     if (now - rm.meleeAt > 8000) {  // no news for 8 s: its end was lost (or it left)
         rm.meleeOn = false;
         if (rm.meleeTasked && pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);

@@ -158,6 +158,15 @@ int main() {
         check(w.step(9, t + 300) == 0 && w.step(0, t + 320) == 0 && w.step(9, t + 340) == 0 && w.step(9, t + 539) == 0 && w.step(9, t + 540) == 9,
               "own weapon: a switch counts from the last time the game said it");
     }
+    // A standing copy's aim orders wait for its reload; a walking one's never.
+    {
+        check(reloadHolds(0, true, false), "reload: held at first");
+        check(reloadHolds(399, true, false), "reload: held until the check");
+        check(!reloadHolds(400, true, false), "reload: not reloading at the check: no longer held");
+        check(reloadHolds(1500, true, true), "reload: held while it reloads");
+        check(!reloadHolds(kReloadHoldMs, true, true), "reload: never past the cap");
+        check(!reloadHolds(0, false, true), "reload: a walking copy is not held");
+    }
     printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);
     return fails ? 1 : 0;
 }

@@ -304,15 +304,11 @@ jump_hold_ms=800
 ; player gets up (put at its pose when 2.5 m off), and a fall lets the copy fall and land by itself. duck_sync
 ; (ducking) and climb_sync (TASK_CLIMB when it climbs) are on by default; =0 turns one off. [stance:] [fall:]
 stance_sync=0
-; duck_detect: how your game tells the others you crouch. input (default): the crouch button turns it on and off,
-; checked by the head's height when the head bone can be read. headonly: the head's height alone. isped: IS_PED_DUCKING
-; (never answers in this build). "ducking" and "head", old values here, now mean input. height: lower than duck_height
-; metres above the ground. [crouch:]
-duck_detect=input
-duck_height=0.70
-; melee_sync=1 (default since 0.2.7-beta.5): a remote player punching a player is played with the game's own fighting
-; (TASK_COMBAT_PED, real AI). Your punches are always sent. 0: not played (as before). [melee:]
-melee_sync=1
+; Your game tells the others you crouch from the crouch button, which turns it on and off. When the head bone can be
+; read, the head confirms it: a crouch whose head stayed up is dropped. duck_drop_m: how far below standing (metres)
+; the head must drop to count as crouched, 0.10-0.80 (the launcher's Settings, Advanced). duck_detect and duck_height
+; are no longer read. [crouch:]
+duck_drop_m=0.28
 ; melee_at_us=0: a player fighting you is shown facing you, without the game's fighting AI on their copy (that AI
 ; grabbed a player and killed him for real, 12-12); their real blows reach you from their game. A fight between two
 ; other players is still played. 1: the AI fights you too, as before 0.2.7-beta.8. [melee: ... faces us]
@@ -351,10 +347,11 @@ passenger_key=G
 map_key=DOWN
 ; big_map_key: opens and closes the game's full map, also in freeroam with no save, where the pause menu has no
 ; map tab. none (the default, until it is tried in a game): off; M or another key: on. Game 1.0.2.1 only. [map:]
+; A server gives everyone a key with vimp_big_map_key; a key set here stays yours.
 big_map_key=none
 ; map_reveal=1: the fog over the map is lifted everywhere, a little each frame, 2 s after the screen is up and again
 ; every 5 minutes. 0 (the default, until it is tried in a game): the map stays as the game uncovers it. Game
-; 1.0.2.1 only. [map:]
+; 1.0.2.1 only. A server sets it for everyone with vimp_map_reveal. [map:]
 map_reveal=0
 map_show_s=8
 map_lift=200

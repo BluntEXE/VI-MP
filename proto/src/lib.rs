@@ -1516,21 +1516,28 @@ pub fn read_controls(d: &[u8]) -> Option<[f32; 4]> {
     Some([b[0] as i8 as f32 / 127.0, b[1] as f32 / 255.0, b[2] as f32 / 255.0, b[3] as f32 / 255.0])
 }
 
-/// MELEE event data: phase (1 fights, 0 stops), the target's net id (0: no one), weapon, where the fighter is.
-pub fn melee(phase: u8, target: u16, weapon: u64, at: [f32; 3]) -> Vec<u8> {
+/// MELEE event data: phase (1 fights, 0 stops), the target's net id (0: no one), weapon, where the fighter is, and
+/// the move it starts (the game's 32-bit melee action hash; 0: none, and then it is not written, for older readers'
+/// sake nothing changes: they read the first 23 bytes).
+pub fn melee(phase: u8, target: u16, weapon: u64, at: [f32; 3], action: u32) -> Vec<u8> {
     let mut v = vec![phase];
     v.extend_from_slice(&target.to_le_bytes());
     v.extend_from_slice(&weapon.to_le_bytes());
     v.extend(at.iter().flat_map(|f| f.to_le_bytes()));
+    if action != 0 {
+        v.extend_from_slice(&action.to_le_bytes());
+    }
     v
 }
 
-pub fn read_melee(d: &[u8]) -> Option<(u8, u16, u64, [f32; 3])> {
+/// (phase, target, weapon, where, action); action 0 when the sender did not say one.
+pub fn read_melee(d: &[u8]) -> Option<(u8, u16, u64, [f32; 3], u32)> {
     let phase = *d.first()?;
     let target = u16::from_le_bytes(d.get(1..3)?.try_into().ok()?);
     let weapon = d.get(3..11).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
     let f = |i: usize| d.get(11 + i * 4..15 + i * 4).map_or(0.0, |b| f32::from_le_bytes(b.try_into().unwrap()));
-    Some((phase, target, weapon, [f(0), f(1), f(2)]))
+    let action = d.get(23..27).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
+    Some((phase, target, weapon, [f(0), f(1), f(2)], action))
 }
 
 /// S5: NODE_ACTIVITY data: `u8 kind` (0 none, 1 scenario, 2 phone, 3 converse), `u32 scenario_hash`, `u16 target_net`, `u8 flags`.
@@ -2757,10 +2764,15 @@ mod tests {
         let r = read_controls(&c).unwrap();
         assert!((r[0] + 1.0).abs() < 0.01 && (r[1] - 0.5).abs() < 0.01 && r[2] == 1.0 && r[3] == 0.0);
         assert_eq!(controls(3.0, 2.0, -1.0, 0.0)[0], 127);
-        let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0]);
+        let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0);
         assert_eq!(e.len(), 23);
-        assert_eq!(read_melee(&e), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0])));
-        assert_eq!(read_melee(&[0, 0, 0]), Some((0, 0, 0, [0.0; 3])));
+        assert_eq!(e.len(), 23, "no move: the old 23 bytes");
+        assert_eq!(read_melee(&e), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0)));
+        let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0x6762_E804);
+        assert_eq!(e.len(), 27);
+        assert_eq!(read_melee(&e), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0x6762_E804)));
+        assert_eq!(read_melee(&e[..23]), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0)));
+        assert_eq!(read_melee(&[0, 0, 0]), Some((0, 0, 0, [0.0; 3], 0)));
         assert_eq!(read_melee(&[1]), None);
     }
 

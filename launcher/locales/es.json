@@ -160,6 +160,8 @@
   "game.order_budget.hint": "Como máximo estas órdenes de caminar y parar por fotograma entre todas las copias; las demás esperan al siguiente.",
   "game.jump_vz_air": "Detección del salto parado",
   "game.jump_vz_air.hint": "Nuestro salto también se detecta al subir sobre esta velocidad en el aire, para que un salto desde parado llegue a los demás.",
+  "game.duck_drop_m": "Comprobación al agacharse",
+  "game.duck_drop_m.hint": "El botón de agacharse avisa a los demás de que te agachas; que tu cabeza baje esta distancia desde de pie lo confirma. Bájalo si a veces no se ve que te agachas.",
   "opt.auto.dev": "Auto (activo en modo desarrollador)",
   "opt.auto.debug": "Auto (2 por segundo con el panel de depuración)",
   "opt.auto.vista": "Auto (activo con la prueba de cámara cenital)",

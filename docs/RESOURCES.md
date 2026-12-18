@@ -50,6 +50,29 @@ client_scripts { 'client.lua', 'client.js', 'MyResource.Client.net.dll' }
   [CSHARP.md](CSHARP.md) (`CitizenFX.Core`, building a `.net.dll`, what is supported). Running them on a server:
   [HOSTING.md](HOSTING.md#javascript-and-c-resources).
 
+## The manifest
+
+The server runs `fxmanifest.lua` as Lua, in a state of its own, so a manifest may use variables, loops and conditions:
+
+```lua
+fx_version 'cerulean'
+
+local parts = { 'doors', 'garage' }
+for _, part in ipairs(parts) do
+    client_script('client/' .. part .. '.lua')
+end
+```
+
+- Any name that is not Lua's own is a directive. It takes text, a number, `true`/`false` or a list of them. A list
+  under a name that ends in `s` gives one entry each of the name without it (`client_scripts` -> `client_script`).
+- A second value is kept as JSON under `<name>_extra`: after `resource_type 'map' { gameTypes = { freeroam = true } }`,
+  `GetResourceMetadata(res, 'resource_type_extra', 0)` is `{"gameTypes":{"freeroam":true}}`.
+- It has `table`, `string`, `math`, `utf8`, `coroutine` and `json`: no files, no system, none of the server's functions,
+  and it is stopped if it runs for too long.
+- **A manifest with an error** (a missing comma, an apostrophe inside `'...'`) is read as plain text instead, as
+  older servers read all of them, and the console says the line to correct: `resource shop: its manifest has an error and was
+  read as plain text: fxmanifest.lua:5: ...`. Plain text does not know variables, loops or conditions.
+
 ## The server decides: chat, player list, name tags, blips
 
 Chat, the player list, the name tags and the player blips are drawn by the client itself (native, so they look
@@ -209,7 +232,7 @@ The command runs once the script that asked has returned, so a resource may rest
 
 | Part | Status |
 |---|---|
-| `fxmanifest.lua`, globs, dependencies, `convar_category` | done (`server/src/resources.rs`) |
+| `fxmanifest.lua` run as Lua, globs, dependencies, `convar_category` | done (`server/src/resources.rs`) |
 | Server scripts: one Lua state per resource | done (`server/src/script.rs`, `prelude.lua`) |
 | Events: AddEventHandler, RegisterNetEvent, TriggerEvent, TriggerClientEvent(Internal), `source`, GetInvokingResource | done |
 | Threads: CreateThread, Wait, SetTimeout, promise, Citizen.Await | done |
