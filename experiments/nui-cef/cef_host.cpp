@@ -398,14 +398,14 @@ public:
         if (runtime_->open.empty()) runtime_->finish();
     }
     bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, int,
-                       const CefString& target, const CefString&, WindowOpenDisposition, bool gesture,
+                       const CefString& target, const CefString&, CefLifeSpanHandler::WindowOpenDisposition, bool gesture,
                        const CefPopupFeatures&, CefWindowInfo&, CefRefPtr<CefClient>&,
                        CefBrowserSettings&, CefRefPtr<CefDictionaryValue>&, bool*) override {
         ForwardExternal(frame, target, gesture);
         return true;  // CEF never opens its own resource web popup.
     }
     bool OnOpenURLFromTab(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
-                          const CefString& target, WindowOpenDisposition, bool gesture) override {
+                          const CefString& target, CefRequestHandler::WindowOpenDisposition, bool gesture) override {
         return ForwardExternal(frame, target, gesture);
     }
     bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame,
