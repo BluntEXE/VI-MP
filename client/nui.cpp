@@ -433,6 +433,7 @@ void reply(uint32_t id, const std::string& text) {
 }
 
 void poll(const std::function<void(const std::string&, const std::string&, const std::string&, uint32_t)>& call) {
+    if (!g_proc) nuisurf::takeLog(g_log);  // its thread runs before any page does
     if (!g_proc || g_failed) return;
     if (g_sock == INVALID_SOCKET) {
         DWORD code = 0;

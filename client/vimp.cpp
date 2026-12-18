@@ -56,6 +56,7 @@
 #include "scripts.h"
 #include "mapper.h"
 #include "nui.h"
+#include "nui_surface.h"
 #include "mouseblock.h"
 #include "personal.h"
 #include "voice.h"
@@ -9605,6 +9606,7 @@ void scriptMain() {
         env.csDir = runtimeDir("cs");
         env.dotnetDir = runtimeDir("dotnet");
         scripts::init(env, g_dir);
+        nuisurf::start();  // the interface goes into the game's frame from now on, with or without pages
     }
     // Voice starts when a resource uses it (voiceFollowResources).
     crashwatch::start(g_cfg.crashLog, g_cfg.hangLogMs);
@@ -9660,6 +9662,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
                 sendto(g_sock, bye, sizeof bye, 0, reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
             }
         }
+        nuisurf::ending();
         scriptUnregister(module);
         if (g_sock != INVALID_SOCKET) closesocket(g_sock);
         if (!reserved) gameHudRestore();
