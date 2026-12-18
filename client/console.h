@@ -429,6 +429,7 @@ void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
         return;
     }
     if (!g_enabled) return;
+    if (key <= VK_XBUTTON2 && key != VK_CANCEL && static_cast<int>(key) != g_key) return;  // a mouse button is no typing: it would close the open menu
     if (!g_open) {
         if (static_cast<int>(key) == g_key && !wasDown && !ui::g_typing && !ui::g_menuOpen && !g_closingKey) {
             std::lock_guard<std::mutex> lk(g_mu);
