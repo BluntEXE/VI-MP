@@ -2696,7 +2696,11 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:transpa
 iframe.focus{pointer-events:auto;z-index:1000000}
 iframe.personal{z-index:0;pointer-events:none}iframe.personal.hide{visibility:hidden}
 </style></head><body><script>
-const frames={},calls={};let next=1,order=0,focusState={res:'',kb:false,cursor:false};
+const frames={},calls=new Map();let next=1,order=0,focusState={res:'',kb:false,cursor:false};
+// A Lua handler may never invoke its reply callback. Keep the normal '{}' fallback, not an HTTP error.
+const callLimitPerFrame=128,totalCallLimit=2048,callTimeoutMs=30000;
+const clearCall=id=>{const c=calls.get(id);if(!c)return null;
+ calls.delete(id);c.frame.pending.delete(id);clearTimeout(c.timer);return c};
 const deliver=(fr,d)=>{try{fr.el.contentWindow.postMessage(d,fr.origin)}catch(e){}};
 const applyFrameFocus=fr=>{const on=fr.res===focusState.res&&(focusState.kb||focusState.cursor);
  fr.el.classList.toggle('focus',on&&focusState.cursor);fr.el.style.zIndex=on?'1000000':String(fr.z);
@@ -2704,30 +2708,33 @@ const applyFrameFocus=fr=>{const on=fr.res===focusState.res&&(focusState.kb||foc
 const markReady=fr=>{if(fr.ready)return;fr.ready=true;for(const m of fr.q)deliver(fr,m);fr.q.length=0;applyFrameFocus(fr)};
 window.__vimpPage=(res,url,origin)=>{__vimpDrop(res);const el=document.createElement('iframe');
  el.setAttribute('allowtransparency','true');el.setAttribute('allow','clipboard-read; clipboard-write; autoplay');
- const fr={res,el,origin:origin||new URL(url,location.href).origin,ready:false,q:[],z:++order};
+ const fr={res,el,origin:origin||new URL(url,location.href).origin,ready:false,q:[],pending:new Set(),z:++order};
  frames[res]=fr;el.style.zIndex=String(fr.z);
  el.onload=()=>markReady(fr);
  el.src=url;document.body.appendChild(el)};
-window.__vimpDrop=res=>{const fr=frames[res];if(fr){fr.el.remove();delete frames[res]}
- for(const id in calls){if(calls[id].res===res)delete calls[id]}
+window.__vimpDrop=res=>{const fr=frames[res];if(fr){
+ for(const id of fr.pending.keys())clearCall(id);fr.el.remove();delete frames[res]}
  if(focusState.res===res)focusState={res:'',kb:false,cursor:false}};
 window.__vimpMsg=(res,data)=>{const fr=frames[res];if(!fr)return;
  if(fr.ready)deliver(fr,data);else{if(fr.q.length>=256)fr.q.shift();fr.q.push(data)}};
 window.__vimpFocus=(res,kb,cursor)=>{focusState={res:kb||cursor?res:'',kb:!!kb,cursor:!!cursor};
  for(const k in frames){if(frames[k])applyFrameFocus(frames[k])}};
-window.__vimpReply=(id,text)=>{const c=calls[id];delete calls[id];if(!c)return;
- const fr=frames[c.res];if(!fr)return;
- deliver(fr,{__vimpReply:1,id:c.localId,text:text==null||text===''?'{}':String(text)})};
+window.__vimpReply=(id,text)=>{const c=clearCall(Number(id));if(!c||frames[c.frame.res]!==c.frame)return;
+ deliver(c.frame,{__vimpReply:1,id:c.localId,text:text==null||text===''?'{}':String(text)})};
 window.addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')return;
  let owner=null;for(const k in frames){const f=frames[k];if(f&&f.el.contentWindow===e.source&&e.origin===f.origin){owner=f;break}}
  if(!owner)return;
  if(d.__vimpFrameReady===1){markReady(owner);
- }else if(d.__vimpCall===1){const localId=Number(d.id);if(!Number.isFinite(localId))return;
-  const ipcId=next++;calls[ipcId]={res:owner.res,localId};
+ }else if(d.__vimpCall===1){const localId=Number(d.id);if(!Number.isSafeInteger(localId)||localId<1)return;
+  if(owner.pending.size>=callLimitPerFrame||calls.size>=totalCallLimit){
+   deliver(owner,{__vimpReply:1,id:localId,text:'{}'});return}
+  const ipcId=next++,timer=setTimeout(()=>__vimpReply(ipcId,'{}'),callTimeoutMs);
+  calls.set(ipcId,{frame:owner,localId,timer});owner.pending.add(ipcId);
   const target=typeof d.res==='string'&&d.res?d.res:owner.res;
   const name=typeof d.name==='string'?d.name:'';
   const body=d.body==null?'{}':String(d.body);
-  window.ipc.postMessage(JSON.stringify({t:'call',id:ipcId,res:target,name,body}));
+  try{window.ipc.postMessage(JSON.stringify({t:'call',id:ipcId,res:target,name,body}))}
+  catch(e){__vimpReply(ipcId,'{}')}
  }else if(d.__vimpOpenUrl===1&&typeof d.url==='string'){
   window.ipc.postMessage(JSON.stringify({t:'open_url',url:d.url}));
  }else if(d.__vimpLog===1&&typeof d.msg==='string'){
@@ -2761,17 +2768,23 @@ window.ipc.postMessage(JSON.stringify({t:'root_ready'}));
 /// `invokeNative('openUrl', url)`, `nui://` URL rewriting (DOM, CSS, `new Audio`), early `DOMContentLoaded`
 /// readiness signal, JS error forwarding, and `fetch`/`XMLHttpRequest` callback interception over `postMessage`
 /// to `ROOT` (`http://nui.localhost`).
-const SHIM: &str = r#"(function(){var R=__RES__,RL=R.toLowerCase(),P=window.parent,RO='http://nui.localhost',pend={},seq=1;
+const SHIM: &str = r#"(function(){var R=__RES__,RL=R.toLowerCase(),P=window.parent,RO='http://nui.localhost',pend=new Map(),seq=1;
+var localCallLimit=128,localCallTimeoutMs=35000;
+function finish(id,text){var p=pend.get(id);if(!p)return;
+ pend.delete(id);clearTimeout(p.timer);p.ok(text)}
 window.GetParentResourceName=function(){return R};
 window.invokeNative=function(t,a){if(t==='openUrl'&&typeof a==='string')P.postMessage({__vimpOpenUrl:1,url:a},RO)};
 window.addEventListener('message',function(e){
  if(e.origin==='null'||e.origin==='http://personal.localhost'){e.stopImmediatePropagation();return}
  if(e.source===P&&e.origin===RO&&e.data&&e.data.__vimpReply===1){
-  var fn=pend[e.data.id];delete pend[e.data.id];if(fn)fn(e.data.text);e.stopImmediatePropagation();return}},true);
+  finish(e.data.id,e.data.text);e.stopImmediatePropagation();return}},true);
 function sigReady(){setTimeout(function(){try{P.postMessage({__vimpFrameReady:1},RO)}catch(e){}},0)}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',sigReady,{once:true});else sigReady();
-function post(res,name,body){return new Promise(function(ok){var id=seq++;pend[id]=ok;
- P.postMessage({__vimpCall:1,id:id,res:res,name:name,body:body==null?'{}':String(body)},RO)})}
+function post(res,name,body){return new Promise(function(ok){if(pend.size>=localCallLimit){ok('{}');return}
+ var id=seq++,timer=setTimeout(function(){finish(id,'{}')},localCallTimeoutMs);pend.set(id,{ok:ok,timer:timer});
+ try{P.postMessage({__vimpCall:1,id:id,res:res,name:name,body:body==null?'{}':String(body)},RO)}
+ catch(e){finish(id,'{}')}})}
+window.addEventListener('pagehide',function(){for(var id of pend.keys())finish(id,'{}')});
 var logN=0,logT=Date.now();
 function sendLog(m,stack){try{var now=Date.now();if(now-logT>2000){logT=now;logN=0}if(++logN>10)return;
  var o={__vimpLog:1,msg:String(m).slice(0,512)};if(stack!==undefined)o.stack=String(stack).slice(0,2048);P.postMessage(o,RO)}catch(e){}}

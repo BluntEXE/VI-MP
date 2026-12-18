@@ -252,6 +252,70 @@ def test(browser, root, shim, trace_path=None):
     context.close()
 
 
+
+def test_pending_callbacks(browser, root, shim):
+    # Narrow production limits and clock durations only in this synthetic browser fixture.
+    # Both live code paths are the actual extracted NUI scripts.
+    root = root.replace("callLimitPerFrame=128", "callLimitPerFrame=4")
+    root = root.replace("callTimeoutMs=30000", "callTimeoutMs=1200")
+    shim = shim.replace("localCallLimit=128", "localCallLimit=6")
+    shim = shim.replace("localCallTimeoutMs=35000", "localCallTimeoutMs=2500")
+    context = browser.new_context(service_workers="block")
+    context.add_init_script(BOOTSTRAP)
+
+    def routes(route):
+        url = route.request.url
+        if url == ROOT_URL:
+            route.fulfill(content_type="text/html", body=root)
+        elif url in {resource_url("alpha"), resource_url("beta")}:
+            name = "alpha" if url == resource_url("alpha") else "beta"
+            route.fulfill(content_type="text/html",
+                          body="<script>" + shim.replace("__RES__", json.dumps(name)) + "</script>" + FIXTURE)
+        else:
+            route.fulfill(status=404)
+
+    context.route("**/*", routes)
+    page = context.new_page()
+    page.goto(ROOT_URL)
+    page.wait_for_function("outbox.some(m=>m.t==='root_ready')")
+    for name in ["alpha", "beta"]:
+        url = resource_url(name)
+        page.evaluate("([res,url])=>window.deliver({t:'page',res,url,origin:new URL(url).origin})", [name, url])
+    alpha, beta = [page.frame_locator(f'iframe[src="{resource_url(name)}"]').locator("html")
+                   for name in ["alpha", "beta"]]
+    alpha.wait_for(state="attached")
+    beta.wait_for(state="attached")
+    alpha.evaluate("""() => {
+       window.settled=[];
+       window.stuck=Array.from({length:7}, (_,i)=>fetch('https://alpha/abandoned-'+i,{method:'POST'})
+         .then(r=>r.json()).then(x=>{settled.push(i);return x}));
+    }""")
+    page.wait_for_function("outbox.filter(m=>m.name?.startsWith('abandoned-')).length >= 4")
+    assert alpha.evaluate("() => settled.length") == 3, "overflow settles the excess immediately"
+    beta.evaluate("""() => {
+       window.independent=xhr('https://cfx-nui-beta/other', 'arraybuffer');
+    }""")
+    page.wait_for_function("outbox.some(m=>m.name==='other')")
+    accepted = page.evaluate("outbox.filter(m=>m.name?.startsWith('abandoned-'))")
+    assert len(accepted) == 4, "only the four allowed alpha calls reach the native host"
+    beta_id = page.evaluate("outbox.find(m=>m.name==='other').id")
+    page.evaluate("id=>window.deliver({t:'reply',id,text:'{\"ok\":true}'})", beta_id)
+    assert beta.evaluate("() => independent") == {"status": 200, "body": '{"ok":true}'}
+    assert alpha.evaluate("() => Promise.all(stuck)") == [{}] * 7
+    for call in accepted:
+        page.evaluate("id=>window.deliver({t:'reply',id,text:'{\"ignored\":true}'})", call["id"])
+    alpha.evaluate("""() => {
+       window.after=fetch('https://alpha/recovered',{method:'POST'}).then(r=>r.json());
+    }""")
+    page.wait_for_function("outbox.some(m=>m.name==='recovered')")
+    recovered_id = page.evaluate("outbox.find(m=>m.name==='recovered').id")
+    page.evaluate("id=>window.deliver({t:'reply',id,text:'{\"ok\":true}'})", recovered_id)
+    assert alpha.evaluate("() => after") == {"ok": True}
+    assert alpha.evaluate("() => inbox") == [], "late callbacks must not leak to resource message listeners"
+    context.close()
+    print("PASS: callback caps, isolated resources, deadline settlement and late/not-reused replies")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--chromium", help="Path to existing Chromium/Chrome; defaults to Playwright Chromium")
@@ -263,6 +327,7 @@ def main():
         try:
             print(f"Testing Chromium {browser.version}")
             test(browser, rust_string(src, "ROOT"), rust_string(src, "SHIM"), args.trace)
+            test_pending_callbacks(browser, rust_string(src, "ROOT"), rust_string(src, "SHIM"))
         finally:
             browser.close()
 

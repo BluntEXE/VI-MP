@@ -577,7 +577,7 @@ void logf(const char* fmt, ...) {
     va_start(a, fmt);
     vsnprintf(line, sizeof line, fmt, a);
     va_end(a);
-    g_conLog.push(line);
+    g_conLog.pushClientLog(line);
     logToFile(line);
 }
 
@@ -9019,7 +9019,9 @@ void tickBody() {
     gameHudStep();
     phone::step(me, now);
     g_step = "mouse";
-    mouseblock::step(nui::cursorTaken(), scripts::gameMouseBlockedBy(), now);  // the mouse under a page
+    const bool consoleMouse = console::ownsMouse();
+    const std::string mouseBlockedBy = consoleMouse ? "F8 console" : scripts::gameMouseBlockedBy();
+    mouseblock::step(nui::cursorTaken(), mouseBlockedBy, now);
     playerModelKeep(me, now);
     population::step(me, now);
     clearworld::step(me, now);

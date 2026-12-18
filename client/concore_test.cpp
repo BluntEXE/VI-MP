@@ -1,5 +1,6 @@
 // concore_test: concore.h (the F8 console's lines, words, on/off values, Tab and resmon's text), no game.
 #include "concore.h"
+#include "contoolbar.h"
 
 #include <cstdio>
 #include <thread>
@@ -36,6 +37,34 @@ int main() {
         a.join();
         b.join();
         check(log.size() == 40000 && log.last() == 40000, "several threads at once");
+    }
+    {
+        Log log(5);
+        log.push("> say ready", TYPED);
+        log.pushClientLog("net: cannot send");
+        log.pushClientLog("nui: callback failed");
+        log.push("command denied", WARN);
+        log.push("command error", ERR);
+        log.push("ready", REPLY);
+        auto shown = log.tail(10);
+        check(shown.size() == 4 && shown[0].level == TYPED && shown[1].level == WARN
+            && shown[2].level == ERR && shown[3].level == REPLY,
+            "raw vimp.log is opt-in regardless of severity; command outcomes stay visible");
+        check(log.tail(10, 0, true)[0].text == "net: cannot send"
+            && log.tail(10, 0, true)[1].text == "nui: callback failed",
+            "client log opt-in exposes raw engine and NUI lines");
+        for (int i = 0; i < 20; ++i) log.pushClientLog("net: sent 20 packets");
+        check(log.size() == 4 && log.tail(1, 1)[0].text == "command error",
+            "client log spam cannot evict commands and replies");
+        check(log.size(true) == 5 && log.tail(1, 0, true)[0].text == "net: sent 20 packets",
+            "opt-in feed retains client diagnostics");
+        log.clear();
+        check(log.size() == 0 && log.size(true) == 0, "clear clears both histories");
+        check(find("console_log"), "client log command can complete");
+        contoolbar::State menu;
+        menu.select(1);
+        menu.nextRow(-1);
+        check(std::string(menu.activate()) == "console_log toggle", "Debug menu toggles the client log");
     }
     auto w = words("  set   tag_range  80 ");
     check(w.size() == 3 && w[0] == "set" && w[2] == "80", "words");
@@ -76,6 +105,45 @@ int main() {
     }
     check(memText(312) == "312 KiB" && memText(1536) == "1.5 MiB", "memory");
     check(msText(0) == "0 ms" && msText(0.004f) == "<0.01 ms" && msText(1.234f) == "1.23 ms", "times");
+    {
+        using contoolbar::State;
+        using contoolbar::Layout;
+        const Layout l(10, 10, 300, 20, 80, 180);
+        check(l.header(3).x == 235 && l.entry(3, 0).x == 130, "toolbar clamps tabs and dropdown at narrow width");
+        State toolbar;
+        toolbar.nextMenu(1);
+        check(toolbar.menu == 0 && !toolbar.activate() && toolbar.confirming && toolbar.row == 0,
+              "Quit first opens confirmation with Cancel selected");
+        check(!toolbar.activate() && toolbar.menu == -1, "Enter on the default Cancel never quits");
+        toolbar.nextMenu(1);
+        toolbar.activate();
+        toolbar.nextRow(1);
+        const char* exit = toolbar.activate();
+        check(exit && std::string(exit) == "quit" && toolbar.menu == -1, "Quit requires confirmed second action");
+        toolbar.nextMenu(-1);
+        check(toolbar.menu == 3, "left wraps to Overlays");
+        toolbar.nextMenu(1);
+        toolbar.nextMenu(1);
+        const char* inspect = toolbar.activate();
+        check(inspect && std::string(inspect) == "nui_devtools" && find(inspect),
+              "debug toolbar reuses typed DevTools command");
+        toolbar.reset();
+        toolbar.pointer(l, 90, 20, true, true);
+        toolbar.pointer(l, 90, 20, false, true);
+        check(toolbar.menu == -1, "mouse held before opening cannot activate");
+        toolbar.pointer(l, 90, 20, true, true);
+        toolbar.pointer(l, 90, 20, false, true);
+        check(toolbar.menu == 1 && toolbar.hit(l, 90, 32) == contoolbar::menuCount, "mouse opens Debug menu");
+        toolbar.pointer(l, 90, 32, true, true);
+        toolbar.pointer(l, 90, 32, true, false);
+        check(!toolbar.pointer(l, 90, 32, false, true) && toolbar.menu == 1, "foreground loss cancels pending click");
+        toolbar.pointer(l, 90, 32, true, true);
+        check(!toolbar.pointer(l, 90, 55, false, true) && toolbar.menu == 1, "drag to another action does not execute");
+        toolbar.pointer(l, 90, 32, true, true);
+        const char* clicked = toolbar.pointer(l, 90, 32, false, true);
+        check(clicked && std::string(clicked) == "nui_devtools", "same-entry click uses existing DevTools command");
+        check(find("open_log") && find("resmon"), "toolbar log and resource monitor are typed commands");
+    }
     std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

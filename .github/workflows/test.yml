@@ -75,6 +75,11 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/integrity_test" client/integrity_test.cpp
           "$RUNNER_TEMP/integrity_test"
 
+      - name: F8 console and toolbar
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -pedantic -pthread client/concore_test.cpp -o "$RUNNER_TEMP/f8-test"
+          "$RUNNER_TEMP/f8-test"
+
       - name: NUI preview pixels and trace report
         run: |
           g++ -std=c++17 -Wall -Wextra -Wconversion -Wsign-conversion -Werror -pedantic -O2 \
