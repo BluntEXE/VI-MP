@@ -564,7 +564,19 @@ void streamChanged(const std::vector<uint8_t>& body);
 void logToFile(const char* line) {
     trace::onLogLine(line);
     if (trace::skipsLegacyLog()) return;
-    if (!g_log) g_log = _fsopen((g_dir + g_logName).c_str(), "w", _SH_DENYNO);
+    if (!g_log) {
+        // ViceHook's reload leaves the first vimp.asi in memory, writing still: the log is emptied once per game
+        // (VIMP_LOG_PID says it was, for this process) and every copy appends, or each wrote over the other's lines.
+        const std::string path = g_dir + g_logName;
+        char pid[16] = {}, mine[16];
+        snprintf(mine, sizeof mine, "%lu", GetCurrentProcessId());
+        GetEnvironmentVariableA("VIMP_LOG_PID", pid, sizeof pid);
+        if (std::strcmp(pid, mine) != 0) {
+            if (FILE* f = _fsopen(path.c_str(), "w", _SH_DENYNO)) fclose(f);
+            SetEnvironmentVariableA("VIMP_LOG_PID", mine);
+        }
+        g_log = _fsopen(path.c_str(), "a", _SH_DENYNO);
+    }
     if (g_log) {
         SYSTEMTIME t;
         GetLocalTime(&t);
