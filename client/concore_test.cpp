@@ -182,7 +182,15 @@ int main() {
         p.sent(13000, true);
         CHECK(p.loss(13100) == 10);            // still on its way: not lost yet
         CHECK(!p.answered(13000, 13080));      // an extra one is not the clock's
+        CHECK(p.rtt == 40 && p.jitter == 0);   // the best of the last five
+        for (uint64_t t = 13010; t < 13050; t += 10) {
+            p.sent(t, true);
+            p.answered(t, t + 80);
+        }
         CHECK(p.rtt == 80 && p.jitter == 5);
+        p.sent(13070, true);
+        p.answered(13070, 13060);              // sent after the frame began: no time at all, never negative
+        CHECK(p.rtt == 0);
         CHECK(p.answered(4000, 13100));        // late after all: no longer lost
         CHECK(p.loss(13200) == 0);
         CHECK(p.answered(4000, 13200));        // a repeated answer changes nothing

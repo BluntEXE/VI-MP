@@ -40,8 +40,9 @@ inline float ceiling(float peak, float least) {
     return 10 * p;
 }
 
-// Pings sent and answered: the round trip now, how much it varies, and the share that got no answer. A ping lost on the
-// way there and one whose answer was lost look the same here, so this is the loss of the round trip.
+// Pings sent and answered: the round trip now, how much it varies, and the share that got no answer. An answer waits for
+// the game's next frame before it is read, so the round trip is the best of the last answers (as the status bar's).
+// A ping lost on the way there and one whose answer was lost look the same here, so this is the loss of the round trip.
 struct Pings {
     static constexpr uint64_t kWindowMs = 20000;  // the loss is of the pings of this long
     static constexpr uint64_t kWaitMs = 2000;     // one not answered by then is lost (counted back if it still comes)
@@ -50,11 +51,13 @@ struct Pings {
         bool extra, answered;
     };
     std::deque<Ping> pings;
+    std::deque<int> last;  // the last answers' round trips
     int rtt = -1;
     float jitter = -1;
 
     void reset() {
         pings.clear();
+        last.clear();
         rtt = -1;
         jitter = -1;
     }
@@ -68,7 +71,9 @@ struct Pings {
         for (Ping& p : pings) {
             if (p.sent != t || p.answered) continue;
             p.answered = true;
-            const int r = static_cast<int>(now - t);
+            last.push_back(now > t ? static_cast<int>(now - t) : 0);  // `now` is the frame's start: a ping can be newer
+            if (last.size() > 5) last.pop_front();
+            const int r = *std::min_element(last.begin(), last.end());
             if (rtt >= 0) {
                 const float d = static_cast<float>(std::abs(r - rtt));
                 jitter = jitter < 0 ? d : jitter + (d - jitter) / 8;

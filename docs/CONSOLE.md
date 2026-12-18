@@ -78,6 +78,7 @@ and is off again the next time the game starts.
 
 Where the numbers come from:
 
+- **Ping** is the best of the last answers, as an answer waits for the game's next frame before it is read.
 - **Packet loss** is of the round trip: the share of the pings of the last 20 seconds that got no answer within 2
   seconds. While the strip or `netgraph` is on, the client pings five times a second instead of once. It shows `-`
   for the first seconds and while you are not in a server.
