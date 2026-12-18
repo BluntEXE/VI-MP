@@ -24,9 +24,9 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 |---|---|---|---|---|
 | F1 | Standing still, turning on the spot | Done | | 100 |
 | F2 | Walking, jogging, running, sprinting and the changes between them | Done | | 100 |
-| F3 | Sudden stops, 180° turns, strafing | Done | The copy stops within about 5 cm of its player and turns without snapping | 95 |
+| F3 | Sudden stops, 180° turns, strafing | Done | The copy stops within about 5 cm of its player and turns without snapping. The bounded target now also stops after a gap in poses; packet-loss behavior needs a game check | 95 |
 | F4 | Stairs, slopes, rough ground | Partial | The height is taken as it arrives | 50 |
-| F5 | Crouching, stealth | Done | Seen in the game. Since 0.3.5-beta.6 a truck's cab or a punch no longer leaves the copy crouched, and running crouched stays crouched (#252, #263) | 100 |
+| F5 | Crouching, stealth | Done | Seen in the game. Since 0.3.5-beta.6 a truck's cab or a punch no longer leaves the copy crouched, and running crouched stays crouched (#252, #263). The observer now checks crouch fallbacks separately for each spawned body; verify on a model swap | 100 |
 | F6 | Lying down, crawling (if the game has it) | Missing | | 0 |
 | F7 | Jumping (standing, running) | Partial | A running jump is right; a standing jump is now aimed at the spot its player took off from (it moved 1.6-3 m forward), not yet checked in the game. Getting out of a car or up from a ragdoll is no longer sent as a jump the copy then played (seen in the game with the mirror) | 80 |
 | F8 | Vaulting a fence, climbing a wall, a ladder | Done | Walls and fences seen in the game; ladders not yet checked | 80 |

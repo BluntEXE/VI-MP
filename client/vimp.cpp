@@ -1503,6 +1503,11 @@ struct Remote {
     uint64_t duckCheckAt = 0;  // when to see whether TASK_DUCK lowered it (0: done)
     // The crouched motion state given to the copy (0 none, else its hash), when, and the head check
     uint32_t crouchState = 0;
+    int crouchBone = -2;
+    int crouchWay = 0;
+    bool crouchChecked = false;
+    crouch::Verify crouchVerify;
+    uint64_t crouchCheckUntil = 0;
     uint64_t crouchAt = 0, crouchCheckAt = 0;
     float crouchHeadBefore = 0;
     uint8_t prevMotion = 0;
@@ -3501,7 +3506,7 @@ void motionStep(Remote& rm, uint64_t now) {
 }
 
 // The pose at timeline time `t`: between the samples around it (on a Hermite curve, interp.h), or
-// the last one carried forward by its velocity (at most 250 ms). proto/src/timeline.rs does the same.
+// the last one carried forward to a bounded point. See the generic replay model in proto/src/timeline.rs.
 bool poseAt(const Remote& rm, uint32_t t, Pose& out) {
     if (rm.samples.empty()) return false;
     const auto& last = rm.samples.back();
@@ -3522,10 +3527,16 @@ bool poseAt(const Remote& rm, uint32_t t, Pose& out) {
             out.heading += turned;
             return true;
         }
-        // ped_run_on_ms: a person stops sooner than a car (it slid on past where its player stopped).
-        int32_t cap = g_cfg.pedRunOnMs;
-        float dt = static_cast<float>(ms > cap ? cap : ms) / 1000.0f;
-        for (int k = 0; k < 3; ++k) out.pos[k] += last.second.vel[k] * dt;
+        // NPC and other timelines keep their existing prediction. The player
+        // follower must receive the derivative of its bounded target.
+        const int32_t cap = g_cfg.pedRunOnMs;
+        if (rm.kind == ENTITY_PLAYER && ms > 0) {
+            interp::pedCarry(last.second.pos, last.second.vel, ms / 1000.0f, cap / 1000.0f, out.pos, out.vel);
+            if (ms >= cap) out.flags &= static_cast<uint8_t>(~3u);  // no stale locomotion gait
+        } else {
+            const float dt = static_cast<float>(ms > cap ? cap : ms) / 1000.0f;
+            for (int k = 0; k < 3; ++k) out.pos[k] += last.second.vel[k] * dt;
+        }
         return true;
     }
     if (tdiff(t, rm.samples.front().first) <= 0) {
@@ -3570,7 +3581,9 @@ bool poseAt(const Remote& rm, uint32_t t, Pose& out) {
                 for (int k = 0; k < 3 && spun; ++k) out.spin[k] = a.second.spin[k] + (b.second.spin[k] - a.second.spin[k]) * f;
             }
             out.hasSpin = spun;
-            out.flags = f < 0.5f ? a.second.flags : b.second.flags;
+            out.flags = rm.kind == ENTITY_PLAYER
+                ? interp::playerFlags(a.second.flags, b.second.flags, f, t, b.first)
+                : (f < 0.5f ? a.second.flags : b.second.flags);
             return true;
         }
     }
@@ -3654,8 +3667,7 @@ bool guardedBoneIndex(Ped p, int how, int nameHash, int& out) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-int g_headBone = -2;  // -2 not looked for yet, -1 none found
-bool findHeadBone(Ped p) {
+bool findHeadBone(Ped p, int& bone, bool allowScan) {
     static const char* kHow[] = {"GET_PED_BONE_INDEX 31086", "GET_PED_BONE_INDEX 21030", "bone name joaat SKEL_Head",
                                  "bone name joaat skel_head"};
     for (int how = 0; how < 4; ++how) {
@@ -3663,11 +3675,12 @@ bool findHeadBone(Ped p) {
         float off = 0;
         int name = static_cast<int>(joaatName(how == 2 ? "SKEL_Head" : "skel_head"));
         if (guardedBoneIndex(p, how, name, b) && b >= 0 && guardedBoneOffset(p, b, off) && off > 0.4f && off < 1.0f) {
-            g_headBone = b;
+            bone = b;
             logf("crouch: head bone %d (%s), %.2f m over the ped standing", b, kHow[how], off);
             return true;
         }
     }
+    if (!allowScan) { bone = -1; return false; }
     int best = -1, found = 0;
     float bestOff = 0;
     for (int b = 0; b < 200; ++b) {
@@ -3676,14 +3689,13 @@ bool findHeadBone(Ped p) {
         ++found;
         if (off > 0.4f && off < 1.0f && off > bestOff) { best = b; bestOff = off; }
     }
-    g_headBone = best;
+    bone = best;
     if (best >= 0) logf("crouch: head bone %d (highest of %d bone indices read), %.2f m over the ped standing", best, found, bestOff);
     else logf("crouch: no head bone (%d bone indices read, none 0.4-1.0 m over the ped): the crouch button alone tells it", found);
     return best >= 0;
 }
-bool guardedHeadOffset(Ped p, float& out) {
-    if (g_headBone < 0) return false;
-    return guardedBoneOffset(p, g_headBone, out);
+bool guardedHeadOffset(Ped p, int bone, float& out) {
+    return bone >= 0 && guardedBoneOffset(p, bone, out);
 }
 bool guardedConfigFlag(Ped p, int i, bool& out) {
     __try {
@@ -3731,7 +3743,21 @@ void crouchProbe(Ped me, bool onFoot, float drop, uint64_t now) {
 uint8_t duckWatch(Ped me, uint8_t f, uint64_t now) {
     static crouch::Head head;
     static crouch::Toggle toggle;
-    static bool headBroken = false, headSaid = false, enterBroken = false;
+    static int headBone = -2;
+    static Ped headPed{};
+    static uint64_t headModel = 0;
+    static bool headSaid = false, enterBroken = false;
+    const uint64_t model = modelOf(me);
+    if (me != headPed || model != headModel) {
+        if (headPed.valid()) g_duckTaps = 0;
+        headPed = me;
+        headModel = model;
+        headBone = -2;
+        head.reset();
+        toggle = {};
+        headSaid = false;
+        g_duckOnByInput = false;
+    }
     static int lastDuck = -1, lines = 0;
     static float lastDrop = -1;
     static uint64_t lastLine = 0;
@@ -3744,9 +3770,9 @@ uint8_t duckWatch(Ped me, uint8_t f, uint64_t now) {
     if (gettingIn) onFoot = false;
     float off = 0;
     // The head bone is looked for once, standing still on foot (its highest bone is the head then).
-    if (g_headBone == -2 && onFoot && (f & GAIT_MASK) == 0 && !g_duckOnByInput) findHeadBone(me);
-    bool haveHead = !headBroken && guardedHeadOffset(me, off);
-    if (!haveHead && !headSaid && g_headBone != -2) {
+    if (headBone == -2 && onFoot && (f & GAIT_MASK) == 0 && !g_duckOnByInput) findHeadBone(me, headBone, true);
+    bool haveHead = guardedHeadOffset(me, headBone, off);
+    if (!haveHead && !headSaid && headBone != -2) {
         headSaid = true;
         logf("crouch: no head to read: the crouch button alone tells it");
     }
@@ -3966,6 +3992,20 @@ void dropBlip(Remote& rm) {
     rm.blipPed = Ped{};
 }
 
+void resetCrouchBody(Remote& rm) {
+    // These observations belong to the materialized body's skeleton, not the
+    // player ID. In particular a fallback must not survive a model swap.
+    rm.crouchBone = -2;
+    rm.crouchWay = 0;
+    rm.crouchChecked = false;
+    rm.crouchVerify = {};
+    rm.crouchState = 0;
+    rm.crouchAt = rm.crouchCheckAt = rm.crouchCheckUntil = 0;
+    rm.crouchHeadBefore = rm.duckHeadBefore = 0;
+    rm.duckCheckAt = rm.duckRenew = 0;
+    if (rm.stance == 2) rm.stance = 0;
+}
+
 void deletePed(Remote& rm) {
     dropBlip(rm);
     if (!rm.spawned) return;
@@ -3984,6 +4024,7 @@ void deletePed(Remote& rm) {
     }
     rm.spawned = false;
     rm.ped = Ped{};
+    resetCrouchBody(rm);
 }
 
 // ---- stage 2: vehicles, weapons, health (remote side) ---------------------------------------
@@ -5169,6 +5210,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         logf("player %u (%s): the game removed our ped; creating it again", id, rm.name.c_str());
         rm.spawned = false;
         rm.ped = Ped{};
+        resetCrouchBody(rm);
         rm.nextSpawnTry = now + 1000;
         return;
     }
