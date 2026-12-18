@@ -307,6 +307,10 @@ void run(const std::string& raw, uint64_t now) {
             } else if (nui::openDevTools()) reply("opening NUI DevTools window...");
             else warn("no NUI window running yet (join a server with a resource page first)");
         }
+        else if (cmd == "nui_profile") {
+            if (nuiDevtoolsOff()) warn("nui_profile: this server turns NUI diagnostics off");
+            else if (!nui::toggleProfile()) warn("no NUI window running yet (join a server with a resource page first)");
+        }
         else if (cmd == "settings") {
             for (const Setting& st : settingsList()) reply(std::string(st.name) + " = " + valueText(st) + "  (" + st.what + ")");
         } else if (cmd == "cmdlist") cmdlist();

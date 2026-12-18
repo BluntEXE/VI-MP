@@ -254,3 +254,11 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 | `SetPlayerOutfit(items)`, `GetPlayerOutfit()` | What the player's own ped wears, as items of the game's item database (clothes, hair, beards). `SetPlayerOutfit({0x..., ...})` puts the whole list on (at most 64 item hashes; the rest comes off) and returns true, or false and why. `GetPlayerOutfit()` returns `{ { hash, variant, category }, ... }` as last read. The others see the change as any change of clothes. Compile-checked, not yet tried in a game. |
 
 Natives GTA VI does not have, so resources must do without: `SetPedArmour` (no armour), ammo by weapon, `NetworkOverrideClockTime` (keep the clock on the server and set it in each game).
+
+## Inspect and profile resource pages
+
+See the [NUI profiling guide and CEF evaluation](NUI-CEF.md) for a private test resource and
+the Windows workflow for recording a DevTools Performance trace. The
+standalone CEF preview does not run GTA. A separate sandboxed candidate integrates CEF with the
+existing resource bridge and game compositor; the stable build remains WebView2 until Windows
+acceptance passes.

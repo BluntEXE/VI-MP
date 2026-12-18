@@ -22,7 +22,8 @@ typed.
 | `help [command]` | the commands and how to use them |
 | `clear` | empties the console |
 | `resmon [0 \| 1]` | shows or hides what each resource takes (see below) |
-| `nui_devtools` | opens WebView2 DevTools for active resource pages (NUI). On a server with `setr vimp_nui_devtools off`, only for a player its access lists allow `vimp.nui_devtools` |
+| `nui_devtools` | opens the active Chromium backend's DevTools for resource pages (NUI). On a server with `setr vimp_nui_devtools off`, only for a player its access lists allow `vimp.nui_devtools` |
+| `nui_profile` | starts or stops a 15-second native NUI timing trace, saved locally to `%LOCALAPPDATA%\ViMP\nui-traces`; unavailable when the server disables NUI diagnostics |
 | `settings` | the settings you can change here, with their values |
 | `cmdlist` | every command: the console's, the chat's, the client resources' and the server's |
 | `say <text>` | a chat line; `say /kick 3` is a server command |
