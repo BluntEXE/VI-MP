@@ -102,6 +102,38 @@ Limits, for now:
 
 ## Live game view in a resource page
 
+The [game-view example](../examples/game-view/) shows a live phone preview. Copy that folder into the server's
+`resources`, add `ensure game-view` to `server.cfg` and start the server. Join with `vimp.asi` and `vimp.exe` from
+the same build. Type `/gameview` in chat or `gameview` in F8 to open the preview. Turn the camera and check that
+the picture moves, the frame rate updates and the phone never appears inside itself. Run the command again to close
+it. The demo leaves the game controls alone. Preview and loopback stay on the local PC.
+
+| Chat command | Expected result |
+|---|---|
+| `/viewzoom 2` | Centre the preview at 2× digital zoom. Use `/viewzoom 1` to reset. |
+| `/viewrtc` | Show the decoded video from two local WebRTC peers. Pan the camera and check the decoded frame rate. |
+| `/viewshare` | Make your stream available to any player on this server until you stop it. |
+| `/viewshare 7` | Restrict this stream to player 7. The invitation expires after 30 seconds by default. |
+| `/viewwatch 3` | Watch player 3's stream. The previous `/viewaccept 3` command also works. |
+| `/viewstop` | Stop publishing, leave a stream or close the local preview. |
+
+Use the players' server IDs. The example supports one viewer at a time. A viewer chooses a stream without
+another approval from the publisher. When the viewer leaves a public stream, the next viewer can join.
+Leaving a restricted stream ends it. The publisher sees a waiting screen between viewers. Only the publisher
+captures frames. The digital zoom survives a change from preview to sharing. CSS cropping stays local.
+
+**Relay setup for two players.** The example uses existing server events for signalling and requires a TURN
+relay for media. For a private test, set `GAME_VIEW_TURN_URL` (such as `turn:relay.example.org:3478`),
+`GAME_VIEW_TURN_USERNAME` and `GAME_VIEW_TURN_CREDENTIAL` in the server process environment before startup.
+Use temporary test credentials. For public use, have a server-side provider cache short-lived credentials for
+each player. Read the cache synchronously in `Config.GetTurn(player)` in `config.lua` so the handler never
+yields during a viewer change. Return a table with a list of TURN `urls`, a `username` and a
+`credential`. Never embed secrets in the shared script. The server sends these fields to the corresponding
+client. The example refuses remote streaming when the relay is missing or fails. See [Security](SECURITY.md).
+
+The invitation cooldown and lifetime default to 10 and 30 seconds in `config.lua`. A disconnected peer
+has five seconds to recover. A failed connection closes immediately.
+
 In the resource's HTML, give the canvas a box with a definite size. CSS can fill a portrait display with the
 centre of the landscape picture while preserving its proportions.
 
