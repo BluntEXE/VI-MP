@@ -24,8 +24,10 @@ constexpr uint32_t kBuild = 1794606036u;  // game_scarlett_master.exe 1.0.2.1
 // docs/ENGINE-ADDRESSES.md, "Pause menu".
 constexpr uintptr_t kReadDocument = 0x9DF920;  // void (ctx, out, const u8* data, i32 size, const char* ext, x)
 constexpr uintptr_t kUiEvent = 0x1B96760;      // u8 (manager, u32 channel, const u32* payload)
-constexpr uint8_t kReadDocumentBytes[] = {VIMP_PAUSEMENU_READ_BYTES};
-constexpr uint8_t kUiEventBytes[] = {VIMP_PAUSEMENU_EVENT_BYTES};
+constexpr uint8_t kReadDocumentBytes[] = {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x38, 0x01, 0x00, 0x00,
+                                          0x41, 0x81, 0x38, 0x50, 0x53, 0x49, 0x4E};
+constexpr uint8_t kUiEventBytes[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+                                     0x48, 0x81, 0xEC, 0x78, 0x01, 0x00, 0x00};
 
 using ReadDocumentFn = void(__fastcall*)(void* context, void* out, const uint8_t* data, int size, const char* ext,
                                          void* x);

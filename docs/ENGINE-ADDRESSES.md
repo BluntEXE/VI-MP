@@ -221,8 +221,8 @@ Source: [modsdk](https://git.gtahub.st/jack/mod-sdk) (MIT), `game/gta6/mods_menu
 
 | Name | RVA | Signature and notes | First bytes |
 |---|---|---|---|
-| `READ_MEMORY_DOCUMENT` | `0x009DF920` | `void (ctx, out, const u8* data, i32 size, const char* ext, x)`; reads a document the game holds in memory, the pause menu's layout among them | VIMP_PAUSEMENU_READ_DOC |
-| `POST_UI_EVENT` | `0x01B96760` | `u8 (manager, u32 channel, const u32* payload)`; posts an interface script event, `payload = {kind, direction or index, event hash}`; channel `PAUSE_MENU` = `0x01C46AD2`; kind `0xB841988C` a select, `0xBB5C7348` a left/right step. Returning 1 keeps it from the game | VIMP_PAUSEMENU_EVENT_DOC |
+| `READ_MEMORY_DOCUMENT` | `0x009DF920` | `void (ctx, out, const u8* data, i32 size, const char* ext, x)`; reads a document the game holds in memory, the pause menu's layout among them | `41 56 56 57 53 48 81 EC 38 01 00 00 41 81 38 50 53 49 4E` |
+| `POST_UI_EVENT` | `0x01B96760` | `u8 (manager, u32 channel, const u32* payload)`; posts an interface script event, `payload = {kind, direction or index, event hash}`; channel `PAUSE_MENU` = `0x01C46AD2`; kind `0xB841988C` a select, `0xBB5C7348` a left/right step. Returning 1 keeps it from the game | `41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 78 01 00 00` |
 
 Event names are hashed with the game's one-at-a-time hash over the lowercased name (`pause_menu::name_hash`); our
 entries send `VIMP_<page>_<entry>`.
