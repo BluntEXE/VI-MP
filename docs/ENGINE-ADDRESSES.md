@@ -214,7 +214,9 @@ document (`pause_menu/screens/root/pause_menu_main`, RBF0) each time it opens; w
 built in (`client/third_party/modsdk/pause_menu.cpp`), and take the events of our entries. Two inline hooks
 (MinHook), after the build check and the first bytes below; either check failing, or `modsdk.dll` in the game (its
 loader hooks the same two for its own Mods entry), leaves both unhooked with one `pause menu:` line in `vimp.log`.
-Removed again when `vimp.asi` unloads while the game goes on.
+Removed again when `vimp.asi` unloads while the game goes on. The hooks call through a small table the game shares
+(a named mapping of the process): ViceHook's reload once the world is up can leave the first `vimp.asi` in memory with
+its hooks, and the next copy then puts its own functions in that table instead of hooking again.
 
 Source: [modsdk](https://git.gtahub.st/jack/mod-sdk) (MIT), `game/gta6/mods_menu_hooks.cpp` and
 `core/pause_menu.cpp`, commit f969a7de; modsdk ships this path on 1.0.2.1. Status: *source*.

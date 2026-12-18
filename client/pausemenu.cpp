@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdarg>
 #include <cstdio>
+#include <cwchar>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -38,6 +39,60 @@ UiEventFn g_uiEvent = nullptr;
 LogFn g_log = nullptr;
 Hooks g_hooks;
 std::atomic<bool> g_on{false};
+bool g_hooked = false;  // this copy made the two hooks
+
+// ---- the hub: one per game, whatever copy of vimp.asi hooked -------------------------------------------------------
+// ViceHook reloads its plugins once the world is up, and the copy it unloads may stay in memory (seen 2026-12-18: two
+// vimp.asi in the game, the first never let go). Its hooks then stay too. So the hooks only call through a small
+// table the whole game shares, found by a named mapping of this process, and the newest copy puts its own two
+// functions there: the menu is always the live copy's. Only raw bytes cross it (each copy has its own heap).
+using BuildFn = bool (*)(const uint8_t* data, int size, const uint8_t** out, int* outSize);
+using DecodeFn = bool (*)(uint32_t channel, const uint32_t* payload);
+
+constexpr uint32_t kHubMagic = 0x4D504D56u;  // "VMPM"
+constexpr uint32_t kHubVersion = 1;
+
+struct Hub {
+    uint32_t magic, version;
+    BuildFn volatile build;    // the live copy's, or null: the game's own menu
+    DecodeFn volatile decode;
+    HMODULE owner;              // the copy whose functions those are
+};
+
+Hub* g_hub = nullptr;
+HANDLE g_hubMap = nullptr;
+
+// The game's hub: found (made = false) or made now. Null when it cannot be had.
+Hub* findHub(bool& made) {
+    made = false;
+    wchar_t name[64];
+    swprintf(name, 64, L"Local\\vimp-pausemenu-%lu", GetCurrentProcessId());
+    HANDLE m = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(void*), name);
+    if (!m) return nullptr;
+    const bool existed = GetLastError() == ERROR_ALREADY_EXISTS;
+    auto** slot = static_cast<Hub**>(MapViewOfFile(m, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(void*)));
+    if (!slot) {
+        CloseHandle(m);
+        return nullptr;
+    }
+    g_hubMap = m;  // kept open: the name lives while one copy holds it
+    if (existed && *slot) return *slot;
+    // Never freed: a copy that stays in memory may still read it.
+    auto* hub = static_cast<Hub*>(VirtualAlloc(nullptr, sizeof(Hub), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+    if (!hub) return nullptr;
+    hub->magic = kHubMagic;
+    hub->version = kHubVersion;
+    *slot = hub;
+    made = true;
+    return hub;
+}
+
+HMODULE selfModule() {
+    HMODULE m = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&selfModule), &m);
+    return m;
+}
 
 std::mutex g_lock;
 std::vector<pm::Page> g_pages;  // the ones the game shows (the last built)
@@ -101,33 +156,46 @@ bool buildMenu(const uint8_t* data, int size, const uint8_t*& outData, int& outS
     }
 }
 
+// This copy's side of the hub.
+bool ourBuild(const uint8_t* data, int size, const uint8_t** out, int* outSize) {
+    if (modsdkHere()) return false;
+    return buildMenu(data, size, *out, *outSize);
+}
+
+bool ourDecode(uint32_t channel, const uint32_t* payload) {
+    pm::Event event;
+    {
+        std::lock_guard<std::mutex> hold(g_lock);
+        event = pm::decode(channel, payload, g_pages);
+    }
+    if (event.kind == pm::Event::Kind::None) return false;
+    int n = ++g_events;
+    if (n <= 5 || n % 50 == 0)
+        say("pause menu: %s on page %zu, entry %zu (%d so far)", event.kind == pm::Event::Kind::Select ? "select" : "step",
+            event.page, event.entry, n);
+    try {
+        if (g_hooks.event) g_hooks.event(event);
+    } catch (...) {
+    }
+    return true;
+}
+
+// The hooks: in whichever copy made them, calling the live copy through the hub.
 void __fastcall readDocument(void* context, void* out, const uint8_t* data, int size, const char* ext, void* x) {
-    if (isPauseMenu(data, size) && !modsdkHere()) {
+    if (isPauseMenu(data, size)) {
+        BuildFn build = g_hub ? g_hub->build : nullptr;
         const uint8_t* built = nullptr;
         int builtSize = 0;
-        if (buildMenu(data, size, built, builtSize)) return g_readDocument(context, out, built, builtSize, ext, x);
+        if (build && build(data, size, &built, &builtSize) && built)
+            return g_readDocument(context, out, built, builtSize, ext, x);
     }
     g_readDocument(context, out, data, size, ext, x);
 }
 
 uint8_t __fastcall uiEvent(void* manager, uint32_t channel, const uint32_t* payload) {
     if (payload != nullptr && channel == pm::kChannel) {
-        pm::Event event;
-        {
-            std::lock_guard<std::mutex> hold(g_lock);
-            event = pm::decode(channel, payload, g_pages);
-        }
-        if (event.kind != pm::Event::Kind::None) {
-            int n = ++g_events;
-            if (n <= 5 || n % 50 == 0)
-                say("pause menu: %s on page %zu, entry %zu (%d so far)",
-                    event.kind == pm::Event::Kind::Select ? "select" : "step", event.page, event.entry, n);
-            try {
-                if (g_hooks.event) g_hooks.event(event);
-            } catch (...) {
-            }
-            return 1;  // ours: the game never sees it
-        }
+        DecodeFn decode = g_hub ? g_hub->decode : nullptr;
+        if (decode && decode(channel, payload)) return 1;  // ours: the game never sees it
     }
     return g_uiEvent(manager, channel, payload);
 }
@@ -172,6 +240,23 @@ bool start(uintptr_t gameBase, uint32_t build, LogFn log, Hooks hooks) {
         return false;
     }
     g_hooks = std::move(hooks);
+    bool made = false;
+    Hub* hub = findHub(made);
+    if (!hub || hub->magic != kHubMagic || hub->version != kHubVersion) {
+        say("pause menu: off: %s", hub ? "an older vimp.asi in this game holds the pause menu" : "no shared table");
+        return false;
+    }
+    if (!made && hub->owner) {
+        // A copy before us hooked and stays in memory (ViceHook's reload): its hooks now call us.
+        hub->owner = selfModule();
+        hub->decode = ourDecode;
+        hub->build = ourBuild;
+        g_hub = hub;
+        g_on = true;
+        say("pause menu: on: taken over from the vimp.asi loaded before (still in memory after ViceHook's reload)");
+        return true;
+    }
+    g_hub = hub;
     MH_STATUS s = MH_Initialize();
     if (s != MH_OK && s != MH_ERROR_ALREADY_INITIALIZED) {
         say("pause menu: off: %s", MH_StatusToString(s));
@@ -188,6 +273,10 @@ bool start(uintptr_t gameBase, uint32_t build, LogFn log, Hooks hooks) {
         MH_RemoveHook(base + kUiEvent);
         return false;
     }
+    hub->owner = selfModule();
+    hub->decode = ourDecode;
+    hub->build = ourBuild;
+    g_hooked = true;
     g_on = true;
     say("pause menu: on: Escape shows a VI:MP entry after Settings");
     return true;
@@ -197,8 +286,19 @@ bool on() { return g_on; }
 
 void stop() {
     if (!g_on.exchange(false)) return;
-    MH_DisableHook(MH_ALL_HOOKS);
-    MH_Uninitialize();
+    // Our functions out of the hub first: the game's own menu from now on (until a next copy takes it).
+    if (g_hub && g_hub->owner == selfModule()) {
+        g_hub->build = nullptr;
+        g_hub->decode = nullptr;
+        g_hub->owner = nullptr;
+    }
+    // Unloading for real: hooks we made go with our code (a copy that took over then has none; it says so on the
+    // next reload, where it hooks again).
+    if (g_hooked) {
+        MH_DisableHook(MH_ALL_HOOKS);
+        MH_Uninitialize();
+        g_hooked = false;
+    }
 }
 
 }  // namespace pausemenu
