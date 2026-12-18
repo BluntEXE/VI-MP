@@ -13,8 +13,10 @@ inline constexpr Item debug[] = {{"NUI DevTools", "nui_devtools"}, {"Debug overl
 inline constexpr Item tools[] = {{"Resource monitor", "resmon"}, {"Open client log", "open_log"},
                                  {"NUI performance trace", "nui_profile"},
                                  {"Clear console", "clear"}, {"List commands", "cmdlist"}};
-inline constexpr Item overlays[] = {{"FPS counter", "fps"}, {"Network latency", "ping"}};
-inline constexpr Menu menus[] = {{"Quit", quit, 1}, {"Debug", debug, 4}, {"Tools", tools, 5}, {"Overlays", overlays, 2}};
+inline constexpr Item overlays[] = {{"FPS counter", "fps"}, {"Performance strip", "cl_drawperf"},
+                                    {"Performance graphs", "perfgraph"}, {"Network graphs", "netgraph"},
+                                    {"Network latency", "ping"}};
+inline constexpr Menu menus[] = {{"Quit", quit, 1}, {"Debug", debug, 4}, {"Tools", tools, 5}, {"Overlays", overlays, 5}};
 inline constexpr int menuCount = static_cast<int>(sizeof(menus) / sizeof(menus[0]));
 
 struct Bounds {

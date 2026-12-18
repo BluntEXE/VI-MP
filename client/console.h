@@ -90,6 +90,9 @@ std::vector<Setting>& settingsList() {
         {"debug", "the F11 panel, the marks over remote players and the test commands", &g_cfg.debug},
         {"prompt_debug", "the game prompts' state and labels in vimp.log", &g_cfg.promptDebug},
         {"fps", "a frames-a-second counter", &ui::g_fpsShown},
+        {"cl_drawperf", "a strip with FPS, ping, packet loss, CPU, GPU, its temperature and memory", &perf::g_strip},
+        {"perfgraph", "graphs of the last minute: FPS, CPU, GPU, its temperature and memory", &perf::g_graph},
+        {"netgraph", "graphs of the last minute: ping, jitter, packet loss, data in and out", &perf::g_net},
         {"tag_range", "no name tag past this many metres", nullptr, &ui::s.tagRange, 10, 2000},
         {"ui_scale", "everything of VI:MP bigger or smaller", nullptr, &ui::s.scale, 0.5f, 3},
     };
@@ -590,7 +593,8 @@ void drawToolbar(const contoolbar::Layout& layout) {
         const std::string cmd = item.command ? item.command : "";
         const bool checked = (cmd == "console_log toggle" && g_showClientLog) ||
                              (cmd == "debug" && g_cfg.debug) || (cmd == "prompt_debug" && g_cfg.promptDebug) ||
-                             (cmd == "fps" && ui::g_fpsShown) || (cmd == "resmon" && g_resmon);
+                             (cmd == "fps" && ui::g_fpsShown) || (cmd == "cl_drawperf" && perf::g_strip) ||
+                             (cmd == "perfgraph" && perf::g_graph) || (cmd == "netgraph" && perf::g_net) || (cmd == "resmon" && g_resmon);
         button(layout.entry(g_toolbar.menu, i), std::string(checked ? "[x] " : "") + item.label,
                i == g_toolbar.row, hot == contoolbar::menuCount + i);
     }
@@ -683,6 +687,7 @@ void frame(uint64_t now) {
     static bool loaded = false;
     if (!loaded) { load(); loaded = true; }
     drawResmon(now);
+    perf::frame(now, g_open ? kit::u(16) + std::round(kit::H * 0.44f) : 0.0f);
     if (g_open) {
         {
             std::vector<std::string> names = allNames();  // on this thread: the resources' commands live here

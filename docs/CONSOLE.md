@@ -23,7 +23,7 @@ before it closes the console. Typing another key returns to the command prompt.
 | **Quit** | **Quit game…** opens a confirmation with **Cancel** selected by default. |
 | **Debug** | Open NUI DevTools, toggle the debug overlay or prompt logging, or show the client log. |
 | **Tools** | Toggle the resource monitor, open the local log in the Windows text editor, record a native NUI performance trace, clear the console or list commands. |
-| **Overlays** | Toggle the FPS counter or check network latency. |
+| **Overlays** | Toggle the FPS counter, the performance strip, the performance graphs or the network graphs, or check network latency. |
 
 Menu actions use the same local dispatcher as typed commands. A server that restricts NUI DevTools or server-side
 resource metrics still enforces those permissions. The toolbar does not add a remote debugger, a new launch
@@ -53,7 +53,7 @@ typed.
 | `say <text>` | a chat line; `say /kick 3` is a server command |
 | `quit` | closes the game |
 
-**Settings.** `debug`, `prompt_debug`, `fps`, `tag_range`, `ui_scale`. The name
+**Settings.** `debug`, `prompt_debug`, `fps`, `cl_drawperf`, `perfgraph`, `netgraph`, `tag_range`, `ui_scale`. The name
 alone says the value, and turns an on/off one over (`debug` turns debug mode on or off). With a value it sets it:
 `tag_range 80`. A change lasts until the game closes; vimp.ini keeps the value for the next time.
 
@@ -64,6 +64,28 @@ went.
 **The rest.** The chat's own commands (`players`, `id`, `pos`, `tp`, `time`, `kill`, `ping`) work here without the
 slash. So do the commands the server's client scripts register (`RegisterCommand`). Anything else goes to the server
 as `/<line>`, as if typed in the chat.
+
+## Performance and network overlays
+
+As FiveM's. Each is off until you turn it on from F8 (its name, or the Overlays menu), stays with the console closed,
+and is off again the next time the game starts.
+
+- `cl_drawperf`: a strip in the top left corner with FPS, ping, packet loss, CPU, GPU, GPU temperature and video
+  memory. It hides while the console is open over it.
+- `perfgraph`: the last minute of FPS, CPU, GPU, GPU temperature and video memory.
+- `netgraph`: the last minute of ping, jitter, packet loss, and what comes in and goes out (KB and packets a second,
+  voice included).
+
+Where the numbers come from:
+
+- **Packet loss** is of the round trip: the share of the pings of the last 20 seconds that got no answer within 2
+  seconds. While the strip or `netgraph` is on, the client pings five times a second instead of once. It shows `-`
+  for the first seconds and while you are not in a server.
+- **CPU and GPU** are Windows' own counters, as in the Task Manager: the whole processor, and the busiest engine of
+  the graphics card the game draws on, for all programs. Video memory is also what all programs use on that card.
+- **GPU temperature** is what the display driver tells Windows. A `-` means that the driver does not give it.
+
+They are read twice a second on a thread of their own, only while an overlay is on.
 
 ## resmon
 
