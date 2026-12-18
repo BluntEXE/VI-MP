@@ -1971,10 +1971,16 @@ bool applyNode(Remote& rm, uint8_t node, const std::vector<uint8_t>& d) {
         return true;
     }
     if (node == NODE_WEAPON && d.size() >= 8) {
-        std::memcpy(&rm.weapon, d.data(), 8);
-        rm.aiming = d.size() > 8 && (d[8] & 1);
-        if (d.size() >= 21) {
-            if (rm.aimAtWhen) {
+        uint64_t weapon;
+        std::memcpy(&weapon, d.data(), 8);
+        const bool aiming = d.size() > 8 && (d[8] & 1);
+        const bool continuing = rm.aiming && aiming && rm.weapon == weapon;
+        if (!continuing) rm.aimPrevWhen = 0;
+        if (rm.weapon != weapon) rm.aimAtWhen = 0;
+        rm.weapon = weapon;
+        rm.aiming = aiming;
+        if (aiming && d.size() >= 21) {
+            if (continuing && rm.aimAtWhen) {
                 std::memcpy(rm.aimPrev, rm.aimAt, 12);
                 rm.aimPrevWhen = rm.aimAtWhen;
             }
@@ -5691,7 +5697,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         aim::Input ain;
         aim::inputFrom(arm::normalize(rm.weapon) != 0, rm.aiming, rm.aimAt, rm.aimAtWhen, rm.shotAt, rm.shotAtWhen, ain);
         float faceAt[3];
-        if (aim::resolvedAt(ain, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs, faceAt)) {
+        if (aim::resolvedAt(ain, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs, g_rates.everyMs(syncrates::kAim), p.pos, faceAt)) {
             Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
             float want = std::atan2(-(faceAt[0] - c.x), faceAt[1] - c.y);
             float speedNow = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]);
@@ -7539,10 +7545,13 @@ void sendStage2(Ped me, uint64_t now) {
             logf("autotest: weapon now 0x%016llX", (unsigned long long)weapon);
         }
         if (aiming) ++g_mtotal.aimFrames;
+        const bool continuing = mirror->aiming && aiming && mirror->weapon == weapon;
+        if (!continuing) mirror->aimPrevWhen = 0;
+        if (mirror->weapon != weapon) mirror->aimAtWhen = 0;
         mirror->weapon = weapon;
         mirror->aiming = aiming;
         if (aiming) {
-            if (mirror->aimAtWhen) {
+            if (continuing && mirror->aimAtWhen) {
                 std::memcpy(mirror->aimPrev, mirror->aimAt, 12);
                 mirror->aimPrevWhen = mirror->aimAtWhen;
             }

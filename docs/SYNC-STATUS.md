@@ -63,7 +63,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| C1 | Aiming (weapon up, where to) | Done | Sent 10 times a second (`vimp_aim_hz`, 5 before #320) and drawn 80 ms ahead along the sweep; a fast sweep is no longer seen in 200 ms steps, not yet checked in the game | 80 |
+| C1 | Aiming (weapon up, where to) | Done | Sent 10 times a second (`vimp_aim_hz`, 5 before #320) and drawn 80 ms ahead along the sweep; receipt bursts and large angle changes no longer inflate aim prediction in test replays; verify fast sweeps in the game | 80 |
 | C2 | Firing (every shot) | Done | A standing copy fires its own weapon (firing animation and muzzle flash), and its ammo no longer runs out in a long fight (#324); not yet checked in the game | 90 |
 | C3 | Automatic fire | Partial | A SHOOT goes out at most 8 times a second and now says how many shots it stands for; the copy fires the rest as bullets from its muzzle, at its player's rate, each where its player aims at that moment (#321). Not yet checked in the game | 60 |
 | C4 | A shot hits a player | Done | | 100 |

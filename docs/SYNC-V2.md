@@ -155,7 +155,8 @@ the native-task diagnostics. Headless bots exercise delivery and state, not send
   Walk and strafe without firing; compare raised pose, turn tracking and task churn, and verify neither fires.
   Repeat standing, moving and at stop. The argument pair is not a production change or a new player setting.
 - For aim timing, compare clean and burst-delivered aim sequences (slow sweep and an abrupt reversal).
-  Log capture, arrival, render and visible task application separately. Evaluate an optional negotiated aim
+  Log capture, arrival, render and visible task application separately. Receipt-based extrapolation now floors the
+  sample spacing at the configured aim cadence and rejects more than the current aim retask angle. Evaluate an optional negotiated aim
   sample time on the existing shared-clock timeline before changing the extrapolator; preserve the current
   receipt-based fallback for clients that do not negotiate the capability. Do not order weapon changes by
   untrusted sample time; those still belong to the versioned reliable state.
