@@ -217,7 +217,8 @@ void press(const serverlist::Server& s, uint64_t now) {
 }
 
 // Starts the game on the server (once vimp.exe says it can); this one then closes. The game's pause menu
-// (pausemenu_rows.h) comes here on one select: choosing a server there is already a step of its own.
+// (pausemenu_rows.h) comes here on one select, from a thread of its own (no script runs under that menu offline):
+// it leaves out the rows that would only give a notice (this server, a password).
 void join(const serverlist::Server& s) {
     g_armed.clear();
     if (!lobby::g_on && s.addr == g_cfg.server) {
@@ -255,6 +256,13 @@ void join(const serverlist::Server& s) {
         if (why.empty()) {
             logf("lobby: %s picked: vimp.exe starts the game again on it, this one closes", addr.c_str());
             g_quitAt = GetTickCount64() + 1500;
+            // Closed from here too: under the game's pause menu offline no script runs, so step() would wait for it
+            // to close.
+            Sleep(1600);
+            if (g_quitAt) {
+                logf("lobby: the game closes for the server picked");
+                TerminateProcess(GetCurrentProcess(), 0);
+            }
         } else {
             logf("lobby: cannot start the game on %s: %s", addr.c_str(), why.c_str());
             std::lock_guard<std::mutex> lk(g_failMu);

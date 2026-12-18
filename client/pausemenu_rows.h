@@ -3,13 +3,13 @@
 // Escape > VI:MP has two pages, in the game's own style:
 // - Servers: "Refresh the list", then the servers as the F2 menu lists them (lobby.h): the name, and the players and
 //   ping on the right of it. Selecting one starts the game on it (lobby::join: vimp.exe checks first, then this game
-//   closes and opens again on that server). The list is the one read last; it is read again when it is a minute old,
+//   closes and opens again on that server), at once, even under the menu. The list is the one read last; it is read again when it is a minute old,
 //   and the menu shows it the next time it opens.
 // - Settings: the everyday rows of the F2 menu (page 0 of settings.h), each a choice stepped with left and right.
-//   A step is saved to vimp.ini as from F2.
+//   A step is saved to vimp.ini as from F2, once the script thread runs again (offline: when the menu closes).
 // The game rebuilds the pause menu each time it opens, so both show what is true then.
 //
-// The game's interface thread posts the events: they are queued here and done in frame(), on the script thread.
+// The game's interface thread posts the events (event() below).
 // Included by vimp.cpp inside its anonymous namespace, after settings.h (it uses lobby::, settings::, logf).
 #pragma once
 
@@ -79,8 +79,37 @@ std::vector<pm::Page> pages() {
     return {servers, prefs};
 }
 
-// On the game's interface thread.
+// On the game's interface thread. Offline no script runs while the pause menu is up, so the servers' rows act at
+// once, from a thread of their own (they only start vimp.exe); the settings' steps wait for the script thread
+// (frame(), when the menu closes offline, at once in a game), as F2's do: their set() may touch the game.
 void event(const pm::Event& e) {
+    if (e.page == kServersPage) {
+        if (e.kind != pm::Event::Kind::Select) return;
+        serverlist::Server pick;
+        {
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (e.entry > g_built.servers.size()) return;
+            if (e.entry > 0) pick = g_built.servers[e.entry - 1];
+        }
+        if (e.entry == 0) {
+            logf("pause menu: Refresh the list");
+            lobby::refresh();
+            return;
+        }
+        if (pick.locked || (!lobby::g_on && pick.addr == g_cfg.server)) {
+            logf("pause menu: %s not joined from here (%s)", pick.addr.c_str(), pick.locked ? "password" : "you are on it");
+            return;
+        }
+        // The game sends a select for each press: one pick at a time.
+        static std::atomic<uint64_t> lastPick{0};
+        const uint64_t t = GetTickCount64();
+        uint64_t was = lastPick.load();
+        if (lobby::g_starting || lobby::g_quitAt || (was && t - was < 3000) || !lastPick.compare_exchange_strong(was, t))
+            return;
+        logf("pause menu: %s picked", pick.addr.c_str());
+        std::thread([pick] { lobby::join(pick); }).detach();
+        return;
+    }
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_queue.size() < 64) g_queue.push_back(e);
 }
@@ -96,18 +125,12 @@ void frame(uint64_t now) {
         b = g_built;
     }
     for (const pm::Event& e : todo) {
-        if (e.page == kServersPage && e.kind == pm::Event::Kind::Select) {
-            if (e.entry == 0) {
-                logf("pause menu: Refresh the list");
-                lobby::refresh();
-            } else if (e.entry - 1 < b.servers.size()) {
-                logf("pause menu: %s picked", b.servers[e.entry - 1].addr.c_str());
-                lobby::join(b.servers[e.entry - 1]);
-            }
-        } else if (e.page == kSettingsPage && e.entry < b.opts.size()) {
+        if (e.page == kSettingsPage && e.entry < b.opts.size()) {
             settings::Opt& o = settings::opts()[static_cast<size_t>(b.opts[e.entry])];
-            if (o.button ? e.kind == pm::Event::Kind::Select : e.kind == pm::Event::Kind::Adjust)
+            if (o.button ? e.kind == pm::Event::Kind::Select : e.kind == pm::Event::Kind::Adjust) {
+                logf("pause menu: %s stepped %+d", o.key, o.button ? 1 : e.direction);
                 settings::stepOpt(o, o.button ? 1 : e.direction);
+            }
         }
     }
     (void)now;
