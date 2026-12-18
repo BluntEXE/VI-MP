@@ -152,7 +152,8 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    game reads instead (`client/mouseblock.h`): every import of user32's `GetRawInputData` and `GetRawInputBuffer` in
    the game's and the layer's modules (not Windows', ViceHook's or ours) points at a filter that takes a mouse
    report's motion, buttons and wheel out, and the mouse buttons' `GetAsyncKeyState` reads "up" through the same
-   filter as `phone_key` (`client/phone.h`). VI:MP never registers raw input itself (VODKA's thread gives the mouse
+   filter as `phone_key` (`client/phone.h`). ViceHook can reload its plugins, and the old vimp.asi may stay loaded with
+   those imports still pointing at it: the new copy takes them over (`client/importhook.h`). VI:MP never registers raw input itself (VODKA's thread gives the mouse
    back to the game window when another component does). `vimp.log` says which modules were pointed at the filter
    (`mouse: a page with the cursor keeps the raw mouse from vodka.exe ...`), which route the game first read the mouse
    through (`mouse: the game reads the mouse through GetRawInputData (vodka.exe)`), and, each time the mouse goes back

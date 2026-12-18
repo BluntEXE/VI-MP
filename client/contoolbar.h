@@ -32,6 +32,37 @@ struct Layout {
     }
 };
 
+// Where the toolbar's pointer is, in pixels of the game's client area. Windows' cursor while the game shows it. A game
+// that steers the camera hides it and may hold it in place: then the raw motion kept from the game moves ours, or, when
+// none comes that way, the steps Windows' cursor makes.
+struct Pointer {
+    float x = 0, y = 0;
+    int osX = 0, osY = 0;
+    bool placed = false, raw = false;
+    void reset() { placed = raw = false; }
+    void step(int ox, int oy, bool visible, int dx, int dy, float w, float h) {
+        const bool osMoved = placed && (ox != osX || oy != osY), rawMoved = dx || dy;
+        if (!placed || (visible && (osMoved || !rawMoved))) {
+            x = static_cast<float>(ox);
+            y = static_cast<float>(oy);
+        } else if (rawMoved) {
+            raw = true;
+            x += dx;
+            y += dy;
+        } else if (!raw && osMoved) {
+            x += ox - osX;
+            y += oy - osY;
+        }
+        if (!visible) {  // ours cannot leave the game; Windows' can
+            x = std::clamp(x, 0.0f, std::max(0.0f, w - 1));
+            y = std::clamp(y, 0.0f, std::max(0.0f, h - 1));
+        }
+        osX = ox;
+        osY = oy;
+        placed = true;
+    }
+};
+
 struct State {
     int menu = -1;
     int row = 0;

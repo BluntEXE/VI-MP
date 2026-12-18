@@ -51,7 +51,18 @@ void enqueueToolbar(const char* command) {
     g_scroll = 0;
 }
 
-bool leftDown() { return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0; }
+contoolbar::Pointer g_pointer;    // protected by g_mu, like the toolbar
+
+// The left button as Windows has it. user32's GetAsyncKeyState answers "up" for every key while the console is open:
+// blockGameInput(VH_BLOCK_KEYBOARD) hooks the function itself, for us too. win32u's is what user32's calls.
+bool leftDown() {
+    using KeyFn = SHORT(WINAPI*)(int);
+    static const KeyFn direct = [] {
+        HMODULE m = GetModuleHandleW(L"win32u.dll");
+        return m ? reinterpret_cast<KeyFn>(GetProcAddress(m, "NtUserGetAsyncKeyState")) : nullptr;
+    }();
+    return ((direct ? direct(VK_LBUTTON) : GetAsyncKeyState(VK_LBUTTON)) & 0x8000) != 0;
+}
 
 bool ownsMouse() {
     if (!gameInFront() || nui::cursorTaken()) { g_mouseDrain = false; return false; }
@@ -422,6 +433,7 @@ void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
             ui::g_consoleOpen = true;
             g_tabNext = -1;
             g_toolbar.reset();
+            g_pointer.reset();
             g_dead = 0;
             g_lastEdit = nowMs();
             blockGameInput(VH_BLOCK_KEYBOARD);
@@ -550,8 +562,17 @@ void drawToolbar(const contoolbar::Layout& layout) {
     RECT r{};
     bool at = gameInFront() && !nui::cursorTaken() && window && GetCursorPos(&pt) &&
               ScreenToClient(window, &pt) && GetClientRect(window, &r) && r.right > 0 && r.bottom > 0;
-    const float mx = at ? static_cast<float>(pt.x) * W / r.right : -1;
-    const float my = at ? static_cast<float>(pt.y) * H / r.bottom : -1;
+    int dx = 0, dy = 0;
+    mouseblock::takeMotion(dx, dy);
+    if (at) {
+        CURSORINFO ci{sizeof ci};
+        const bool visible = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor;
+        g_pointer.step(pt.x, pt.y, visible, dx, dy, static_cast<float>(r.right), static_cast<float>(r.bottom));
+    } else {
+        g_pointer.reset();
+    }
+    const float mx = at ? g_pointer.x * W / r.right : -1;
+    const float my = at ? g_pointer.y * H / r.bottom : -1;
     at = at && mx >= 0 && my >= 0 && mx < W && my < H;
     enqueueToolbar(g_toolbar.pointer(layout, mx, my, leftDown(), at));
     const int hot = at ? g_toolbar.hit(layout, mx, my) : -1;

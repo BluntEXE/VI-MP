@@ -143,6 +143,21 @@ int main() {
         const char* clicked = toolbar.pointer(l, 90, 32, false, true);
         check(clicked && std::string(clicked) == "nui_devtools", "same-entry click uses existing DevTools command");
         check(find("open_log") && find("resmon"), "toolbar log and resource monitor are typed commands");
+        contoolbar::Pointer p;
+        p.step(400, 300, true, 50, 50, 800, 600);
+        check(p.x == 400 && p.y == 300, "the pointer opens where Windows' cursor is, without motion from before");
+        p.step(410, 290, true, 9, -9, 800, 600);
+        check(p.x == 410 && p.y == 290, "a cursor the game shows is followed, not the raw motion");
+        p.step(410, 290, false, -30, 15, 800, 600);
+        check(p.x == 380 && p.y == 305, "raw motion moves it while the game hides and holds the cursor");
+        p.step(400, 300, false, 0, 0, 800, 600);
+        check(p.x == 380 && p.y == 305, "a warp back to the centre does not move it");
+        p.step(400, 300, false, -5000, -5000, 800, 600);
+        check(p.x == 0 && p.y == 0, "it stays in the game's window");
+        p.reset();
+        p.step(400, 300, false, 0, 0, 800, 600);
+        p.step(390, 310, false, 0, 0, 800, 600);
+        check(p.x == 390 && p.y == 310, "with no raw motion a hidden cursor's own steps move it");
     }
     std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
     return g_fail ? 1 : 0;

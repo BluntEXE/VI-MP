@@ -316,6 +316,18 @@ target_compile_options(nui_surface_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(mouseblock_test mouseblock_test.cpp)
 target_compile_options(mouseblock_test PRIVATE /W4 /EHsc /utf-8)
 
+# importhook_test: an import taken by an older vimp.asi that never unloaded is taken over (importhook.h), and the left
+# button read past user32 as the F8 console does. The older copy is a small DLL of that name.
+add_library(importhook_old SHARED importhook_old.cpp)
+set_target_properties(importhook_old PROPERTIES OUTPUT_NAME vimp SUFFIX .asi
+                      RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/importhook_old/$<CONFIG>"
+                      ARCHIVE_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/importhook_old/$<CONFIG>")
+add_executable(importhook_test importhook_test.cpp)
+target_compile_definitions(importhook_test PRIVATE OLD_CLIENT="$<TARGET_FILE:importhook_old>")
+target_compile_options(importhook_test PRIVATE /W4 /EHsc /utf-8)
+target_link_libraries(importhook_test PRIVATE user32)
+add_dependencies(importhook_test importhook_old)
+
 # screenproj_test: when the game's own screen projection is trusted for the name tags (screenproj.h), no game.
 add_executable(screenproj_test screenproj_test.cpp)
 target_compile_options(screenproj_test PRIVATE /W4 /EHsc /utf-8)
