@@ -15,7 +15,7 @@
 //! download never holds the game's tick.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{IpAddr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -79,6 +79,7 @@ pub const MAX_BODY: usize = 4 * 1024 * 1024;
 pub const HANDLER_WAIT: Duration = Duration::from_secs(60);
 const BODY_WAIT: Duration = Duration::from_secs(30);
 const MAX_WAITING: usize = 64;
+const MAX_PER_ADDRESS: usize = 8;
 
 /// A picture a server shows of itself in the lists: a PNG that passed its check.
 #[derive(Debug, Clone, PartialEq)]
@@ -251,8 +252,8 @@ impl Info {
 const REQUEST_WAIT: Duration = Duration::from_secs(2);
 /// The most of a request that is read: the request line and the headers.
 const MAX_REQUEST: usize = 16 * 1024;
-/// Connections waiting for their request at once; past it the oldest is dropped (a flood of idle
-/// connections can cost answers, never the game's tick or memory).
+/// Connections waiting for their request at once; past it the oldest of the address that has the most is dropped
+/// (a flood of idle connections can cost answers, never the game's tick or memory).
 const MAX_PENDING: usize = 32;
 /// New connections taken per poll.
 const ACCEPT_PER_POLL: usize = 4;
@@ -267,11 +268,13 @@ struct Pending {
     s: TcpStream,
     buf: Vec<u8>,
     at: Instant,
-    from: Option<SocketAddr>,
+    from: SocketAddr,
     head: Option<usize>,
+    length: usize,
     body: usize,
     big: bool,
     chunked: bool,
+    expects: bool,
 }
 
 /// What a connection has sent so far.
@@ -323,11 +326,16 @@ impl Pending {
         let text = String::from_utf8_lossy(&self.buf[..end]).into_owned();
         self.chunked = header(&text, "transfer-encoding").is_some_and(|v| v.to_ascii_lowercase().contains("chunked"));
         match header(&text, "content-length").map(|v| v.parse::<usize>()) {
-            Some(Ok(n)) if n <= MAX_BODY => self.body = n,
+            Some(Ok(n)) if n <= MAX_BODY => self.length = n,
             Some(_) => self.big = true,
             None => {}
         }
-        if self.body > 0 && !self.complete() && header(&text, "expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue")) {
+        self.expects = header(&text, "expect").is_some_and(|v| v.eq_ignore_ascii_case("100-continue"));
+    }
+
+    fn want_body(&mut self) {
+        self.body = self.length;
+        if self.expects && !self.complete() {
             let _ = self.s.write_all(b"HTTP/1.1 100 Continue\r\n\r\n");
         }
     }
@@ -396,6 +404,7 @@ fn plain(mut s: TcpStream, status: u16) {
 
 struct Waiting {
     s: TcpStream,
+    ip: IpAddr,
     token: u64,
     at: Instant,
     head: Option<(u16, Vec<(String, String)>)>,
@@ -568,27 +577,52 @@ impl Http {
         });
     }
 
-    fn take(&mut self, p: Pending, now: Instant, info_now: &mut Option<Info>, info: &impl Fn() -> Info) {
-        let (method, path) = request_line(&p.buf);
+    fn busiest(&self) -> usize {
+        let count = |ip: IpAddr| self.pending.iter().filter(|p| p.from.ip() == ip).count();
+        (0..self.pending.len()).rev().max_by_key(|&i| count(self.pending[i].from.ip())).unwrap_or(0)
+    }
+
+    fn refuse(&self, p: &Pending) -> Option<u16> {
+        if p.head.is_none() {
+            return Some(if p.buf.len() >= MAX_REQUEST { 431 } else { 408 });
+        }
+        if p.chunked {
+            return Some(411);
+        }
+        if p.big {
+            return Some(413);
+        }
+        let ip = p.from.ip();
+        let sending = self.pending.iter().filter(|q| q.body > 0 && q.from.ip() == ip).count();
+        if sending + self.waiting.iter().filter(|w| w.ip == ip).count() >= MAX_PER_ADDRESS {
+            return Some(429);
+        }
+        (self.waiting.len() >= MAX_WAITING).then_some(503)
+    }
+
+    fn take(&mut self, i: usize, now: Instant, info_now: &mut Option<Info>, info: &impl Fn() -> Info) {
+        let p = &self.pending[i];
+        let (method, path) = request_line(&p.buf[..p.head.unwrap_or(p.buf.len())]);
         if let Some((resource, rest)) = route(&path) {
             if info_now.get_or_insert_with(info).handlers.iter().any(|h| *h == resource) {
+                if p.body == 0 {
+                    if let Some(status) = self.refuse(p) {
+                        return plain(self.pending.remove(i).s, status);
+                    }
+                    if p.length > 0 {
+                        return self.pending[i].want_body();
+                    }
+                }
+                let p = self.pending.remove(i);
                 return self.hand_over(p, now, method, resource, rest);
             }
         }
-        answer(p, info_now, info);
+        answer(self.pending.remove(i), info_now, info);
     }
 
     fn hand_over(&mut self, p: Pending, now: Instant, method: String, resource: String, path: String) {
-        let Pending { s, buf, from, head, body, big, chunked, .. } = p;
-        let Some(head) = head else {
-            return plain(s, if buf.len() >= MAX_REQUEST { 431 } else { 408 });
-        };
-        if chunked {
-            return plain(s, 411);
-        }
-        if big {
-            return plain(s, 413);
-        }
+        let Pending { s, buf, from, head, body, .. } = p;
+        let head = head.unwrap_or(0);
         if buf.len() < head + body {
             return plain(s, 408);
         }
@@ -613,14 +647,14 @@ impl Http {
             path,
             headers,
             body: buf[head..head + body].to_vec(),
-            address: from.map(|a| a.to_string()).unwrap_or_default(),
+            address: from.to_string(),
         });
-        self.waiting.push(Waiting { s, token, at: now, head: None, sent_head: false, out: Vec::new(), sent: 0, ended: false, no_body });
+        self.waiting.push(Waiting { s, ip: from.ip(), token, at: now, head: None, sent_head: false, out: Vec::new(), sent: 0, ended: false, no_body });
     }
 
     /// Takes the new connections and answers those whose request has all come, without ever waiting on one:
-    /// a request still on its way is read again on the next polls, for REQUEST_WAIT at most. `info` is
-    /// asked once per poll at most, and only when there is something to answer.
+    /// a request still on its way is read again on the next polls, for REQUEST_WAIT at most (BODY_WAIT for the body
+    /// a resource takes). `info` is asked once per poll at most, and only when there is something to answer.
     pub fn poll(&mut self, info: impl Fn() -> Info) {
         self.poll_at(Instant::now(), info);
     }
@@ -633,28 +667,22 @@ impl Http {
                 continue;
             }
             if self.pending.len() >= MAX_PENDING {
-                self.pending.remove(0);
+                self.pending.remove(self.busiest());
             }
-            self.pending.push(Pending { s, buf: Vec::new(), at: now, from: Some(from), head: None, body: 0, big: false, chunked: false });
+            self.pending.push(Pending { s, buf: Vec::new(), at: now, from, head: None, length: 0, body: 0, big: false, chunked: false, expects: false });
         }
         if !self.pending.is_empty() {
             let mut info_now: Option<Info> = None;
             let mut i = 0;
             while i < self.pending.len() {
                 let p = &mut self.pending[i];
-                let late = now.duration_since(p.at) >= if p.head.is_some() { BODY_WAIT } else { REQUEST_WAIT };
+                let late = now.duration_since(p.at) >= if p.body > 0 { BODY_WAIT } else { REQUEST_WAIT };
                 match p.read() {
                     Request::Partial if !late => i += 1,
                     // Out of time: answer what has come if the request line is there, else give up on it.
-                    Request::Partial if has_line(&p.buf) => {
-                        let p = self.pending.remove(i);
-                        self.take(p, now, &mut info_now, &info)
-                    }
+                    Request::Partial if has_line(&p.buf) => self.take(i, now, &mut info_now, &info),
                     Request::Partial | Request::Gone => drop(self.pending.remove(i)),
-                    Request::Done => {
-                        let p = self.pending.remove(i);
-                        self.take(p, now, &mut info_now, &info)
-                    }
+                    Request::Done => self.take(i, now, &mut info_now, &info),
                 }
             }
         }
@@ -1195,6 +1223,121 @@ mod tests {
         let mut out = String::new();
         let _ = slow.read_to_string(&mut out);
         assert!(out.starts_with("HTTP/1.1 504 Gateway Timeout"), "{out}");
+    }
+
+    fn shop() -> Info {
+        Info { handlers: vec!["shop".into()], ..Default::default() }
+    }
+
+    fn said(mut s: TcpStream) -> String {
+        s.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        let mut out = Vec::new();
+        let _ = s.read_to_end(&mut out);
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn poll_until(h: &mut Http, now: Instant, done: impl Fn(&Http) -> bool) {
+        for _ in 0..400 {
+            h.poll_at(now, shop);
+            if done(h) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("{} pending, {} waiting", h.pending.len(), h.waiting.len());
+    }
+
+    #[test]
+    fn only_a_resource_that_takes_it_waits_for_a_body() {
+        let mut h = Http::bind("127.0.0.1:0").unwrap();
+        let addr = h.listener.local_addr().unwrap();
+        let t0 = Instant::now();
+        let ask = |path: &str| {
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.write_all(format!("POST {path} HTTP/1.1\r\nExpect: 100-continue\r\nContent-Length: 1000\r\n\r\n").as_bytes()).unwrap();
+            s
+        };
+        let nobody: Vec<TcpStream> = ["/other/x", "/info.json", "/vimp/files.json"].map(ask).into();
+        let taken = ask("/shop/x");
+        poll_until(&mut h, t0, |h| h.pending.len() == 1 && h.pending[0].body == 1000);
+        for s in nobody {
+            let out = said(s);
+            assert!(out.starts_with("HTTP/1.1 404 Not Found\r\n"), "{out}");
+        }
+        h.poll_at(t0 + BODY_WAIT - Duration::from_millis(1), shop);
+        assert_eq!(h.pending.len(), 1);
+        h.poll_at(t0 + BODY_WAIT, shop);
+        assert!(h.pending.is_empty() && h.take_incoming().is_empty());
+        let out = said(taken);
+        assert!(out.starts_with("HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 408 Request Timeout\r\n"), "{out}");
+    }
+
+    #[test]
+    fn one_address_cannot_take_every_place() {
+        let mut h = Http::bind("127.0.0.1:0").unwrap();
+        let addr = h.listener.local_addr().unwrap();
+        let t0 = Instant::now();
+        let ask = |req: &str| {
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.write_all(req.as_bytes()).unwrap();
+            s
+        };
+        let get = "GET /shop/slow HTTP/1.1\r\n\r\n";
+        let post = "POST /shop/slow HTTP/1.1\r\nContent-Length: 9\r\n\r\n";
+        let mut held: Vec<TcpStream> = (0..MAX_PER_ADDRESS - 2).map(|_| ask(get)).collect();
+        held.extend((0..2).map(|_| ask(post)));
+        let sending = |h: &Http| h.pending.iter().filter(|p| p.body > 0).count();
+        poll_until(&mut h, t0, |h| h.waiting.len() == MAX_PER_ADDRESS - 2 && sending(h) == 2);
+
+        for req in [get, post] {
+            let s = ask(req);
+            std::thread::sleep(Duration::from_millis(20));
+            poll_until(&mut h, t0, |h| h.pending.len() == 2);
+            let out = said(s);
+            assert!(out.starts_with("HTTP/1.1 429 Too Many Requests\r\n"), "{out}");
+        }
+        let s = ask("GET /info.json HTTP/1.1\r\n\r\n");
+        std::thread::sleep(Duration::from_millis(20));
+        poll_until(&mut h, t0, |h| h.pending.len() == 2);
+        assert!(said(s).starts_with("HTTP/1.1 200 OK\r\n"));
+
+        let other: SocketAddr = "203.0.113.7:4000".parse().unwrap();
+        for w in &mut h.waiting {
+            w.ip = other.ip();
+        }
+        held.push(ask(get));
+        poll_until(&mut h, t0, |h| h.waiting.len() == MAX_PER_ADDRESS - 1);
+        for w in &mut h.waiting {
+            w.ip = addr.ip();
+        }
+
+        let token = h.take_incoming()[0].token;
+        h.reply(vec![Reply::End { token, data: b"ok".to_vec() }]);
+        held[6].write_all(b"123456789").unwrap();
+        held[7].write_all(b"123456789").unwrap();
+        poll_until(&mut h, t0, |h| h.pending.is_empty() && h.waiting.len() == MAX_PER_ADDRESS);
+    }
+
+    #[test]
+    fn a_crowd_of_idle_connections_pushes_out_its_own() {
+        let mut h = Http::bind("127.0.0.1:0").unwrap();
+        let addr = h.listener.local_addr().unwrap();
+        let t0 = Instant::now();
+        let _idle: Vec<TcpStream> = (0..MAX_PENDING).map(|_| TcpStream::connect(addr).unwrap()).collect();
+        wait_pending(&mut h, t0, MAX_PENDING);
+        let other: SocketAddr = "203.0.113.7:4000".parse().unwrap();
+        h.pending[0].from = other;
+        assert_eq!(h.busiest(), 1);
+        let second = h.pending[2].from;
+        let _more = TcpStream::connect(addr).unwrap();
+        for _ in 0..200 {
+            h.poll_at(t0, || panic!("nothing to answer"));
+            if h.pending[1].from == second {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!((h.pending.len(), h.pending[0].from, h.pending[1].from), (MAX_PENDING, other, second));
     }
 
     /// Polls until `n` connections are pending (they reach accept() a moment after connect()).

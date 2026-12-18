@@ -1228,6 +1228,20 @@ if IS_SERVER then
 		for _, fn in ipairs(open.fns) do unref(fn) end
 		return open
 	end
+	local errorsFrom, errors = nil, 0
+	local function httpRun(token, res, fn, ...)
+		local ok, err = xpcall(fn, debug.traceback, ...)
+		if ok then return end
+		local now = host.now()
+		if not errorsFrom or now - errorsFrom >= 60000 then errorsFrom, errors = now, 0 end
+		errors = errors + 1
+		if errors <= 10 then host.error(tostring(err)) end
+		if errors == 10 then host.error('SetHttpHandler: 10 errors within a minute, the next ones are not shown until it is over') end
+		if httpOpen[token] then
+			res.writeHead(500)
+			res.send()
+		end
+	end
 	function SetHttpHandler(handler)
 		if handler ~= nil and not callable(handler) then error('SetHttpHandler: a function is needed', 2) end
 		httpHandler = handler
@@ -1238,15 +1252,15 @@ if IS_SERVER then
 		if not handler then return false end
 		local open = {}
 		httpOpen[token] = open
+		local res = {}
 		local req = { address = address, method = method, path = path, headers = setmetatable(headers, headerCase) }
 		function req.setDataHandler(cb)
 			if not callable(cb) then return end
-			CreateThread(function() cb(body) end)
+			CreateThread(function() httpRun(token, res, cb, body) end)
 		end
 		function req.setCancelHandler(cb)
 			if callable(cb) then open.cancel = cb end
 		end
-		local res = {}
 		function res.writeHead(code, hdrs)
 			if not httpOpen[token] then return end
 			local n = tonumber(code)
@@ -1261,21 +1275,12 @@ if IS_SERVER then
 			host.http_reply(token, 'end', 0, nil, data ~= nil and tostring(data) or nil)
 		end
 		open.fns = { req.setDataHandler, req.setCancelHandler, res.writeHead, res.write, res.send }
-		spawn(function()
-			local ok, err = xpcall(handler, debug.traceback, req, res)
-			if not ok then
-				host.error(tostring(err))
-				if httpOpen[token] then
-					res.writeHead(500)
-					res.send()
-				end
-			end
-		end, nil)
+		spawn(function() httpRun(token, res, handler, req, res) end, nil)
 		return true
 	end
 	function __vimp_http_cancel(token)
 		local open = httpClose(token)
-		if open and open.cancel then spawn(function() open.cancel() end, nil) end
+		if open and open.cancel then spawn(function() httpRun(token, nil, open.cancel) end, nil) end
 	end
 end
 function GetResourceState(res) return host.resource_state(res) end

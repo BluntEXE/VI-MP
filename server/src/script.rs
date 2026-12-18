@@ -2254,6 +2254,8 @@ mod tests {
                     res.send('b')
                 elseif req.path == '/boom' then
                     error('boom')
+                elseif req.path == '/late-boom' then
+                    req.setDataHandler(function(body) error('late boom ' .. body) end)
                 elseif req.path == '/hang' then
                     req.setCancelHandler(function() print('canceled', req.path) end)
                 end
@@ -2287,6 +2289,23 @@ mod tests {
             http::Reply::End { token: 5, data: vec![] }
         ]);
         assert!(prints(&mut rt).iter().any(|l| l.contains("boom")));
+
+        assert!(rt.http_request(web_request(8, "web", "POST", "/late-boom", &[], "x")));
+        let got = replies_until(&mut rt, |g| g.len() >= 2);
+        assert_eq!(got, vec![
+            http::Reply::Head { token: 8, status: 500, headers: vec![] },
+            http::Reply::End { token: 8, data: vec![] }
+        ]);
+        assert!(prints(&mut rt).iter().any(|l| l.contains("late boom x")));
+
+        for token in 100..130 {
+            assert!(rt.http_request(web_request(token, "web", "GET", "/boom", &[], "")));
+            assert_eq!(rt.take_http_replies().len(), 2);
+        }
+        let said = prints(&mut rt);
+        assert_eq!(said.len(), 9, "{said:#?}");
+        assert!(said[..8].iter().all(|l| l.contains("boom")), "{said:#?}");
+        assert_eq!(said[8], "[web] error: SetHttpHandler: 10 errors within a minute, the next ones are not shown until it is over");
 
         assert!(rt.http_request(web_request(6, "web", "GET", "/hang", &[], "")));
         assert!(rt.take_http_replies().is_empty());
