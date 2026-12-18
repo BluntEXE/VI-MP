@@ -2,6 +2,7 @@
 #include "cef_host.h"
 #include "bgra.h"
 #include "inspect_pointer.h"
+#include <cstdio>
 
 #include <windows.h>
 
@@ -357,6 +358,8 @@ void Input(const std::shared_ptr<Runtime>& r, const VimpCefInputV1& event);
 void FollowPointer(const std::shared_ptr<Runtime>& r) {
     if (!r->devtools_open || !r->browser || r->close_when_ready) {
         r->following = false;
+        if (r->browser && !r->close_when_ready)
+            if (const auto frame = r->browser->GetMainFrame()) frame->ExecuteJavaScript("__vimpInspect(-1,-1)", "", 0);
         return;
     }
     ui_later([r] { FollowPointer(r); }, 16);
@@ -392,9 +395,17 @@ void FollowPointer(const std::shared_ptr<Runtime>& r) {
         event.b = 1;
         Input(r, event);
     };
-    if (out.move) send(VIMP_CEF_MOUSE_MOVE, 0);
-    if (out.down) send(VIMP_CEF_MOUSE_DOWN, VIMP_CEF_LEFT);
-    if (out.up) send(VIMP_CEF_MOUSE_UP, 0);
+    // The page at that point must take the mouse: without the game's focus none does (__vimpInspect in cli/src/nui.rs).
+    if ((out.move || out.leave) && r->width > 0 && r->height > 0) {
+        char call[96];
+        std::snprintf(call, sizeof call, "__vimpInspect(%.5f,%.5f)", out.leave ? -1.0 : double(event.x) / r->width,
+                      out.leave ? -1.0 : double(event.y) / r->height);
+        if (const auto frame = r->browser->GetMainFrame()) frame->ExecuteJavaScript(call, "", 0);
+    }
+    // Shift: the picker also takes elements with `pointer-events: none`, as most of a HUD is.
+    if (out.move) send(VIMP_CEF_MOUSE_MOVE, VIMP_CEF_SHIFT);
+    if (out.down) send(VIMP_CEF_MOUSE_DOWN, VIMP_CEF_LEFT | VIMP_CEF_SHIFT);
+    if (out.up) send(VIMP_CEF_MOUSE_UP, VIMP_CEF_SHIFT);
     if (out.leave) send(VIMP_CEF_MOUSE_LEAVE, 0);
 }
 

@@ -2694,6 +2694,7 @@ const ROOT: &str = r#"<!doctype html><html><head><meta charset="utf-8"><link rel
 html,body{margin:0;width:100%;height:100%;overflow:hidden;background:transparent}
 iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:transparent;pointer-events:none;z-index:1}
 iframe.focus{pointer-events:auto;z-index:1000000}
+iframe.inspect{pointer-events:auto}
 iframe.personal{z-index:0;pointer-events:none}iframe.personal.hide{visibility:hidden}
 </style></head><body><script>
 const frames={},calls=new Map();let next=1,order=0,focusState={res:'',kb:false,cursor:false};
@@ -2719,12 +2720,24 @@ window.__vimpMsg=(res,data)=>{const fr=frames[res];if(!fr)return;
  if(fr.ready)deliver(fr,data);else{if(fr.q.length>=256)fr.q.shift();fr.q.push(data)}};
 window.__vimpFocus=(res,kb,cursor)=>{focusState={res:kb||cursor?res:'',kb:!!kb,cursor:!!cursor};
  for(const k in frames){if(frames[k])applyFrameFocus(frames[k])}};
+// DevTools' element picker over the game (CEF, inspect_pointer.h): the page under the mouse takes it although it has no
+// focus. Pages lie over each other, all as big as the window, so each says how small its smallest visible element at
+// that point is, and the smallest wins. x and y: 0 to 1; negative when it ends.
+let pick=null,pickRound=0,pickTime=0,pickBest=null;
+const setPick=fr=>{if(pick===fr)return;if(pick)pick.el.classList.remove('inspect');pick=fr;if(fr)fr.el.classList.add('inspect')};
+window.__vimpInspect=(x,y)=>{if(x<0||focusState.cursor){pickRound++;pickBest=null;setPick(null);return}
+ const now=performance.now();if(now-pickTime<50)return;pickTime=now;
+ if(pickRound)setPick(pickBest&&frames[pickBest.fr.res]===pickBest.fr?pickBest.fr:null);
+ pickBest=null;pickRound++;for(const k in frames){if(frames[k].ready)deliver(frames[k],{__vimpAt:pickRound,x,y})}};
 window.__vimpReply=(id,text)=>{const c=clearCall(Number(id));if(!c||frames[c.frame.res]!==c.frame)return;
  deliver(c.frame,{__vimpReply:1,id:c.localId,text:text==null||text===''?'{}':String(text)})};
 window.addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')return;
  let owner=null;for(const k in frames){const f=frames[k];if(f&&f.el.contentWindow===e.source&&e.origin===f.origin){owner=f;break}}
  if(!owner)return;
  if(d.__vimpFrameReady===1){markReady(owner);
+ }else if(typeof d.__vimpArea==='number'){
+  if(d.n===pickRound&&(!pickBest||d.__vimpArea<pickBest.area||(d.__vimpArea===pickBest.area&&owner.z>pickBest.fr.z)))
+   pickBest={fr:owner,area:d.__vimpArea};
  }else if(d.__vimpCall===1){const localId=Number(d.id);if(!Number.isSafeInteger(localId)||localId<1)return;
   if(owner.pending.size>=callLimitPerFrame||calls.size>=totalCallLimit){
    deliver(owner,{__vimpReply:1,id:localId,text:'{}'});return}
@@ -2777,7 +2790,15 @@ window.invokeNative=function(t,a){if(t==='openUrl'&&typeof a==='string')P.postMe
 window.addEventListener('message',function(e){
  if(e.origin==='null'||e.origin==='http://personal.localhost'){e.stopImmediatePropagation();return}
  if(e.source===P&&e.origin===RO&&e.data&&e.data.__vimpReply===1){
-  finish(e.data.id,e.data.text);e.stopImmediatePropagation();return}},true);
+  finish(e.data.id,e.data.text);e.stopImmediatePropagation();return}
+ if(e.source===P&&e.origin===RO&&e.data&&e.data.__vimpAt){e.stopImmediatePropagation();
+  var a=areaAt(e.data.x*innerWidth,e.data.y*innerHeight);if(a)P.postMessage({__vimpArea:a,n:e.data.__vimpAt},RO)}},true);
+// The area of the smallest visible element at a point, 0 for none (DevTools' element picker, ROOT's __vimpInspect).
+function areaAt(x,y){var best=0,all=document.body?document.body.getElementsByTagName('*'):[];
+ for(var i=0;i<all.length&&i<5000;i++){var r=all[i].getBoundingClientRect(),a=r.width*r.height;
+  if(a>0&&x>=r.left&&x<r.right&&y>=r.top&&y<r.bottom&&(!best||a<best)&&
+   all[i].checkVisibility({opacityProperty:true,visibilityProperty:true}))best=a}
+ return best}
 function sigReady(){setTimeout(function(){try{P.postMessage({__vimpFrameReady:1},RO)}catch(e){}},0)}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',sigReady,{once:true});else sigReady();
 function post(res,name,body){return new Promise(function(ok){if(pend.size>=localCallLimit){ok('{}');return}

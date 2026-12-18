@@ -264,7 +264,8 @@ Natives GTA VI does not have, so resources must do without: `SetPedArmour` (no a
 
 With the CEF backend, DevTools' "Select an element to inspect it" works over the game: while DevTools is open and the
 game is not the program in front, the pages follow the mouse over the game's window, and a click there picks the
-element (and reaches the page). Once the game is in front, the mouse is the game's again
+element (and reaches the page). Where pages lie over each other, the one with the smallest visible element under the
+mouse is picked from. Once the game is in front, the mouse is the game's again
 (`experiments/nui-cef/inspect_pointer.h`).
 
 See the [NUI profiling guide and CEF evaluation](NUI-CEF.md) for a private test resource and
