@@ -287,8 +287,11 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
 // (in a game on 2026-12-18 the key came 0.7-1.4 s before we were out). E, which larp's controls.ini also gives to
 // getting in, is left out: in GTA V it is the horn in a car, and a honk must not get the copies out. The bit stays on
 // until we are out, or `holdMs` if we are still sitting then (the leave did not happen): the copies then sit back down.
+// 5 s, measured in the game on 2026-12-18 (Montagne, standing still): out 1.4 s after the key with room by the door,
+// 3.5 s with the driver's door against a palm tree. With 3 s the copies got out, sat back down at 3 s and got out
+// again half a second later.
 struct LeaveSignal {
-    uint32_t holdMs = 3000;
+    uint32_t holdMs = 5000;
     uint64_t since = 0;  // when the key went down (0: not leaving)
     bool keyWas = false;
     bool step(uint64_t now, bool seated, bool keyDown, bool keyForGame) {

@@ -300,6 +300,9 @@ void run(const std::string& raw, uint64_t now) {
         if (cmd == "help") help(w);
         else if (cmd == "clear") { g_conLog.clear(); g_scroll = 0; }
         else if (cmd == "resmon") resmonCommand(w);
+        else if (cmd == "profiler") {
+            for (const std::string& l : scripts::profiler(w)) reply(l);
+        }
         else if (cmd == "nui_devtools") {
             if (nuiDevtoolsOff() && g_myId >= 0) {
                 sendBlob(KIND_DEVTOOLS_ASK, {});
@@ -447,6 +450,7 @@ void step(uint64_t now) {
     }
     for (const std::string& l : q) run(l, now);
     resmonStep(now);
+    for (const std::string& l : scripts::profilerSaid()) reply(l);
 }
 
 // ---- every frame, after settings::frame ------------------------------------------------------------------------

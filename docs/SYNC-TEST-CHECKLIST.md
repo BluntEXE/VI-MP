@@ -16,6 +16,12 @@ observer and run `/synctest`. Exactly one `sync-shoot` bot joins and runs the sa
 `--list-lanes` for names, and leave `--lanes` off for the original fifteen lanes. To run the melee lane,
 include its partner (`--lanes melee,shoot`). `--count` and `--names` do not apply in sync test mode.
 
+`tools/synctest_report.py <vimp.log>` turns the log of a game that watched the bots into one row per lane: how far
+each copy was from its pose, how far behind it was drawn, jumps played, getting out, shots shown, and how still each
+parked car stood (`--since`/`--until` pick a time window, `--lanes` some lanes, `--csv` writes the table). Run it
+before and after a change to compare. A server with `vimp_client_logs on` keeps every player's log, so the runs of
+other players are read the same way. Its last column only says where to look.
+
 | ID | Lane | What the observer must verify |
 | --- | --- | --- |
 | F1 | `turn` | The copy changes heading in place without translating or changing gait. |
@@ -32,6 +38,8 @@ include its partner (`--lanes melee,shoot`). `--count` and `--names` do not appl
 | D11 (door only) | `detach` | On a compatible model, door slot 0 detaches and is restored by repair. Dents and bumpers are not covered. |
 | D12 | `tyrewindow` | On a compatible model, tyre slot 0 bursts, window slot 0 disappears, and both return on repair. |
 | D17 | `dirt` | Dirt goes from 0 to 7 to 15 to 0 (of 15), without a model or paint change. |
+| V4 | `carride` | Back at the near end, the copy starts getting out about 1.3 s before its bot is out (`MB_LEAVING`), not once it is out, and does not sit back down. |
+| V10 | `park` | Its car, parked tilted as on a slight slope (pitch 0.064, roll -0.011 rad) with no one in it for 20 s, stands still on flat ground: no rocking, no creeping off and pulled back. In `vimp.log`, its `car N: off its pose` lines stay under 0.3 m and `rotation written` near 0 %. |
 
 For parts tests, use a known four-door fixture with the expected hood, trunk, tyre and glass slots
 (`--car-model` takes its existing VI:MP model key). A missing model part is inconclusive, not a failure.

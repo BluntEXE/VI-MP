@@ -381,9 +381,13 @@ void leaveSignalTests() {
     CHECK(!chat.step(1200, true, true, true));  // still down, no new edge
     LeaveSignal stay;  // pressed, but it never got out: off after holdMs
     CHECK(stay.step(1000, true, true, true));
-    CHECK(stay.step(3999, true, false, true));
-    CHECK(!stay.step(4000, true, false, true));
-    CHECK(stay.step(4100, true, true, true));  // pressed again: on again
+    CHECK(stay.step(5999, true, false, true));
+    CHECK(!stay.step(6000, true, false, true));
+    CHECK(stay.step(6100, true, true, true));  // pressed again: on again
+    LeaveSignal blocked;  // the door against a tree: out 3.5 s after the key (in the game, 2026-12-18), on all along
+    CHECK(blocked.step(1000, true, true, true));
+    CHECK(blocked.step(4499, true, false, true));
+    CHECK(!blocked.step(4500, false, false, true));
 }
 
 // A copy going down starts at its player's pose when it is off, and with its player's speed when that is fast.

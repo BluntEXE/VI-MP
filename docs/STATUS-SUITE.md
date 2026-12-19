@@ -122,3 +122,40 @@ after seating to exercise every panel.
 
 The [native evidence audit](../tools/status-suite/NATIVE-EVIDENCE.md) distinguishes GTA VI
 catalog entries, typed VI:MP calls and unverified candidates. The current inventory is pinned in status-inventory.json and status-matrix.json.
+
+## C2 optional per-action diagnostic
+
+Use this only on the private loopback fixture. Before starting the **server, bot and observer game processes**, set the same
+process-local environment variable for each, e.g. in PowerShell: `$env:VIMP_SYNCTEST_ACTION_RUN = 'C2-base-001'`.
+Use that exact, fresh ID with `synctest_suite start`. The launcher must inherit the variable if it starts the game; restart
+the processes for a new ID. For UTF-8 logs use PowerShell 7 or set the encoding explicitly when capturing the output.
+After the run, stop the private processes and clear the variable from the shell (`Remove-Item Env:VIMP_SYNCTEST_ACTION_RUN`).
+
+The action diagnostics are off by default. They print at most 512 records per process plus one overflow marker, and add
+no wire protocol traffic. Use exactly one `shoot` bot on foot and one in-range observer. At least one actual trace record
+from each process is needed to assess the chain. Keep the original client, server and bot logs, and local game video/audio.
+After `pack_run.py`:
+
+```text
+python3 tools/status-suite/check_actions.py --matrix tools/status-suite/status-matrix.json --run evidence/C2-base-001/run.json
+```
+
+The report associates bot enqueue, server relay queue or rejection, observer receipt and an observer playback result by the
+wire actor and existing event clock. It is for the **sparse single-pistol C2 lane only**; the timestamp is not a general
+action ID. Repeated keys, missing lines and contradictory order are not successes. Relay does not prove receipt; `submit`
+means the playback path counted a submission, not that the native produced a visible animation, muzzle flash or sound.
+An absent, disabled or unsupported path, missing replica, expiry or queue eviction is reported separately where witnessed.
+A skipped bot clock slot is not an emitted action. The correlator does not modify the bundle or add a scored verdict.
+
+Run/mark messages go through the real chat route to the observer only; confirm they are visible before using them as video
+alignment points. The ordinary paired presence check and manual audio/video review still apply. Mark any cue you cannot
+see/hear as inconclusive. This diagnostic neither compares clocks between hosts nor produces a latency percentile.
+
+### Follow-up coverage priorities
+
+1. Use a second real client to validate **source** detection for aim, weapon switches, reload and firing. Repeat while
+   standing still and moving, including releases. Compare bot and real-input runs separately.
+2. Test movement phases and out-of-scope/re-entry with visible recipient markers. Add a late observer for persistent
+   state (appearance, equipment, stance) versus transient actions, and distinguish a temporary network gap from a leave.
+3. Compare paired seeds with netbench before changing rates. Report the eligible denominator, drops, duplicates, and the
+   latency percentiles for delivered samples separately; a 10–15 s capture is a calibration, not a meaningful p95 sample.

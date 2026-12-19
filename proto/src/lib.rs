@@ -15,6 +15,7 @@
 //! - **The shared clock**: the server's milliseconds. PING/PONG let each client estimate it
 //!   ([`ClockSync`]), so every pose and event carries the moment it happened on one timeline.
 
+pub mod action_trace;
 pub mod blob;
 pub mod client;
 pub mod latent;
@@ -247,6 +248,9 @@ pub const MB_ENTERING: u8 = 2;
 pub const MB_INJURED: u8 = 4;
 /// MOTION bit, with MOTION_PARACHUTE: the chute is open (without it, free fall).
 pub const MB_CHUTE_OPEN: u8 = 8;
+/// MOTION bit (after 0.3.5-beta.7), with MOTION_VEHICLE: the player pressed the leave key while seated, so the
+/// copies start getting out with it (client/anim.h LeaveSignal); off once it is out, or 5 s later if it stayed.
+pub const MB_LEAVING: u8 = 64;
 
 // Pose flags: bits 0-1 the gait (0 still, 1 walk, 2 run, 3 sprint), then states.
 pub const GAIT_MASK: u8 = 3;
@@ -1455,6 +1459,13 @@ pub fn read_health(d: &[u8]) -> Option<(i16, bool)> {
 /// SHOOT event data: where the shot went (x, y, z). Nothing is hit: it is shown, not simulated.
 pub fn shot(target: [f32; 3]) -> Vec<u8> {
     target.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// The existing grouped form of SHOOT; legacy receivers use the first 12 bytes as one shot.
+pub fn shot_group(target: [f32; 3], count: u8) -> Vec<u8> {
+    let mut data = shot(target);
+    data.push(count.clamp(1, 30));
+    data
 }
 
 pub fn read_shot(d: &[u8]) -> Option<[f32; 3]> {

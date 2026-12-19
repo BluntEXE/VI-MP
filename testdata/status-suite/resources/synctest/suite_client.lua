@@ -15,8 +15,6 @@ RegisterNetEvent(event .. 'begin', function(id, names, duration)
     local run = { id = id, names = names, started = GetGameTimer(), seq = 0, lastIds = {}, knownPlayers = {} }
     current = run
     evidence(run, 'begin', { actor_count = #names, duration_seconds = duration })
-    -- Visible cue during a local game capture. Does not send another network event.
-    TriggerEvent('chat:addMessage', { args = { 'synctest', 'RUN ' .. id } })
     SetTimeout((duration + 5) * 1000, function()
         if current ~= run then return end
         evidence(run, 'end', { reason = 'end_not_received', last_seq = run.seq })
@@ -73,7 +71,6 @@ RegisterNetEvent(event .. 'world_target', function(id, index, phase, hour, minut
     run.world = { index = index, phase = phase, hour = hour, minute = minute,
         weatherHash = expected and (expected & 0xffffffff) }
     evidence(run, 'world_target', { phase = phase, hour = hour, minute = minute, weather = weather, status_id = 'W9' })
-    TriggerEvent('chat:addMessage', { args = { 'synctest', id .. ' / W9 ' .. phase } })
 end)
 
 RegisterNetEvent(event .. 'world_sample', function(id, index, seq)
@@ -100,7 +97,6 @@ RegisterNetEvent(event .. 'mark', function(id, label)
     local run = current
     if not run or run.id ~= id then return end
     evidence(run, 'mark', { label = label })
-    TriggerEvent('chat:addMessage', { args = { 'synctest', id .. ' / ' .. label } })
 end)
 
 RegisterNetEvent(event .. 'end', function(id, reason)

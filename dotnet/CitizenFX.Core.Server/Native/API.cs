@@ -114,6 +114,9 @@ namespace CitizenFX.Core.Native
         public static void RemoveStateBagChangeHandler(int cookie) => Run("RemoveStateBagChangeHandler", cookie);
 
         public static int GetGameTimer() => Get<int>("GetGameTimer");
+        public static void ProfilerEnterScope(string scopeName) => Run("ProfilerEnterScope", scopeName);
+        public static void ProfilerExitScope() => Run("ProfilerExitScope");
+        public static bool ProfilerIsRecording() => Get<bool>("ProfilerIsRecording");
         public static uint GetHashKey(string model) => Get<uint>("GetHashKey", model);
         public static string GetGameName() => Get<string>("GetGameName");
         public static int GetGameBuildNumber() => Get<int>("GetGameBuildNumber");

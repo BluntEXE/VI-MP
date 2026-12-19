@@ -276,6 +276,7 @@ Commands typed in the `vimp-server` window run with `source = 0` and full permis
 | `restart <resource>` | resource name | Hot-reloads files and `fxmanifest.lua` from disk without disconnecting players. |
 | `ensure <resource>` | resource name | Starts if stopped, restarts if running. |
 | `refresh` | — | Re-scans `resources/` for newly added folders. |
+| `profiler` | `record <frames>` \| `record start` \| `record stop` \| `view` \| `save <name>` | Records what each resource's scripts run, tick by tick ([profiler](CONSOLE.md#profiler)). |
 | `resmon` | — | Prints CPU time (**ms/s**, peak **ms**) and Lua memory (**KB/MB**) per resource. |
 | `say <text>` | chat message | Broadcasts a `(server)` chat line to all players. |
 | `kick <id> [reason]` | player ID | Disconnects player. Also usable from chat with ACE `command.kick`. |

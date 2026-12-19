@@ -22,6 +22,7 @@ typed.
 | `help [command]` | the commands and how to use them |
 | `clear` | empties the console |
 | `resmon [0 \| 1]` | shows or hides what each resource takes (see below) |
+| `profiler record <frames>` | records what each resource's scripts run, frame by frame; `profiler view` opens it (see below) |
 | `nui_devtools` | opens WebView2 DevTools for active resource pages (NUI). On a server with `setr vimp_nui_devtools off`, only for a player its access lists allow `vimp.nui_devtools` |
 | `settings` | the settings you can change here, with their values |
 | `cmdlist` | every command: the console's, the chat's, the client resources' and the server's |
@@ -53,3 +54,36 @@ as `/<line>`, as if typed in the chat.
 A call from one resource into another (an export, an event) counts for both: the caller waited for it.
 
 The server's own console has `resmon` too.
+
+## profiler
+
+`resmon` says which resource is slow; `profiler` says what in it. It records every call into a resource's scripts with
+FiveM's commands, in the game (F8) and in the server's own console, where a frame is a server tick:
+
+| Command | What it does |
+|---|---|
+| `profiler record <frames>` | records so many frames and stops by itself. 200 to 500 is a good start |
+| `profiler record start`, `profiler record stop` | records until you stop it |
+| `profiler resource <name> [frames]` | records only what that resource runs |
+| `profiler status` | whether it records, and how much it holds |
+| `profiler view [name]` | shows the recording, or a saved one, as a page: in the game it opens in your browser, the server writes the file and says where |
+| `profiler save <name>` (or `saveJSON`) | keeps it as `<name>.json` |
+
+Files go to `%LOCALAPPDATA%\ViMP\profiles` in the game and to `profiles` beside `server.cfg` on the server. The page
+works without a network: the script time of each frame, the calls of the frame you pick, and the resources, threads
+and handlers that took the most. The `.json` is Chrome's trace format, which <https://ui.perfetto.dev> and
+`chrome://tracing` open too.
+
+What a recording shows:
+
+- **Calls**, with the resource in brackets: `tick (chat)`, `event [chat:addMessage] (chat)`, `command [car] (admin)`,
+  `NUI callback [close] (menu)`, `export [pay] from shop (bank)`, `load [client.lua] (shop)`.
+- **Threads and handlers** inside them, by where their function was written: `shop/client.lua:12`.
+- **Scopes of your own**, in Lua, JavaScript or C#: `ProfilerEnterScope('find the nearest shop')` before the work and
+  `ProfilerExitScope()` after it. A scope still open when its thread waits ends there. `ProfilerIsRecording()` tells
+  whether one is being recorded.
+
+A resource that calls another one waits for it, so both have that time. It does not show each Lua function: use scopes
+to look closer. JavaScript and C# show as the call into them, not their own functions. On the server, what a JavaScript
+resource does in its own timers (`setTimeout`) is not in it; `resmon` counts that. A recording ends by itself at 300,000
+calls. It holds resource, file, event and command names, never what was sent.

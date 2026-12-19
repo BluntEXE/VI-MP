@@ -87,6 +87,7 @@ endfunction()
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/prelude.lua" prelude_lua kPreludeLua)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/prelude_compat.lua" prelude_compat_lua kPreludeCompatLua)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/prelude_runtimes.lua" prelude_runtimes_lua kPreludeRuntimesLua)
+embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/profiler.html" profiler_html kProfilerHtml)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/js_api.js" js_api_js kJsApi)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/js_client.js" js_client_js kJsClient)
 
@@ -388,6 +389,10 @@ target_compile_options(chatedit_test PRIVATE /W4 /EHsc /utf-8)
 # concore_test: the F8 console without the game (concore.h: its lines, words, Tab, resmon's answer and text).
 add_executable(concore_test concore_test.cpp)
 target_compile_options(concore_test PRIVATE /W4 /EHsc /utf-8)
+
+# profiler_test: the F8 console's profiler without the game (profiler.h: the recording, its file, its commands' words).
+add_executable(profiler_test profiler_test.cpp)
+target_compile_options(profiler_test PRIVATE /W4 /EHsc /utf-8)
 
 add_executable(scripterror_test scripterror_test.cpp)
 target_compile_options(scripterror_test PRIVATE /W4 /EHsc /utf-8)

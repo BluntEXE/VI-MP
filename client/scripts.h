@@ -141,6 +141,10 @@ struct Usage {
     uint32_t memKb;
 };
 std::vector<Usage> usage();
+// The F8 console's `profiler ...` (profiler.h), its words as typed: what to print. profilerSaid: what it has to say
+// since (the recording reached its last frame).
+std::vector<std::string> profiler(const std::vector<std::string>& words);
+std::vector<std::string> profilerSaid();
 // A command a client resource registered (RegisterCommand), run as typed in the F8 console: false if none has it.
 bool command(const std::string& line);
 // The commands the client resources registered (lower case).

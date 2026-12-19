@@ -485,9 +485,12 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
         const bool key = (GetAsyncKeyState('F') & 0x8000) != 0;
         const bool forGame = gameInFront() && !ui::g_typing && !ui::g_menuOpen && !ui::g_consoleOpen && !nui::focused();
         const bool was = leave.since != 0;
+        if (key && !leave.keyWas && inVeh && !forGame)
+            logf("motion: F down while seated, not for the game (front %d, chat %d, menu %d, console %d, page %d): not getting out",
+                 gameInFront(), ui::g_typing, ui::g_menuOpen, ui::g_consoleOpen, nui::focused());
         if (leave.step(now, inVeh, key, forGame)) m.bits |= anim::MB_LEAVING;
         if ((leave.since != 0) != was)
-            logf("motion: %s", leave.since ? "getting out (the leave key while seated)" : inVeh ? "still seated 3 s after the "
+            logf("motion: %s", leave.since ? "getting out (the leave key while seated)" : inVeh ? "still seated 5 s after the "
                  "leave key: not getting out" : "out");
     }
     if (!inVeh) {

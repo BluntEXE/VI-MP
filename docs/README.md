@@ -55,6 +55,7 @@ Rules first: [../CONTRIBUTING.md](../CONTRIBUTING.md) for people, [../AGENTS.md]
 | [SYNC-V2.md](SYNC-V2.md) | The design of the sync: why VI:MP copies players through natives |
 | [SYNC-TEST-CHECKLIST.md](SYNC-TEST-CHECKLIST.md) | What to check in the game for each sync feature, and its switch |
 | [STATUS-SUITE.md](STATUS-SUITE.md) | Bot lane selection, evidence captures, and coverage by public sync ID |
+| [RELOAD-SYNC-VALIDATION.md](RELOAD-SYNC-VALIDATION.md) | Reload and held item identity, expected skips, and two-client test steps |
 | [SYNC-STATUS.md](SYNC-STATUS.md) | How far the sync has got, situation by situation; published as vimp.app/status |
 | [ENGINE-ADDRESSES.md](ENGINE-ADDRESSES.md) | Every fixed game address the client depends on, and how each is checked |
 | [NATIVE-HUNT.md](NATIVE-HUNT.md) | Finding what an unnamed native does: ViceHook's tracer and `tools/native_hunt.py` |

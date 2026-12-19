@@ -8,12 +8,13 @@
 // Log: "polish:" every 60 s with per-feature counters.
 #pragma once
 
+// reloadsync.h is included at file scope by vimp.cpp.
+
 namespace polishsync {
 
 constexpr uint8_t NODE_AIRCRAFT = 18;
 constexpr uint8_t NODE_VEH_DAMAGE = 19;
 constexpr uint8_t NODE_PED_PROPS = 20;
-constexpr uint8_t EVENT_RELOAD = 8;
 constexpr uint8_t EVENT_PROJECTILE = 9;
 
 // Verified ViceHook native hashes (sdk/inc/natives.h).
@@ -37,6 +38,7 @@ constexpr uint64_t kLocoInjured = 0xA7167B7E74C34F7Eull;            // _FAKE_SET
 
 struct State {
     bool wasReloading = false;
+    Ped reloadSource{};
     bool wasDriveby = false;
     int lastChuteState = -1;
     bool wasInjured = false;
@@ -86,6 +88,7 @@ inline void reset() {
     endThrown(true);
     g_measure.on = false;
     g.wasReloading = g.wasDriveby = g.wasInjured = false;
+    g.reloadSource = Ped{};
     g.lastChuteState = -1;
     g.remoteInjured.clear();
     g.remoteDriveby.clear();
@@ -109,27 +112,43 @@ inline void forget(uint16_t net) {
 // hash and the rounds, and calls game+0x4AA3F60, which finds that weapon among the ped's items (game+0x10FF7B0) and
 // returns false when it has none; its rounds stay in its reserve (arm.h kAmmo). Then TASK_RELOAD_WEAPON, as before.
 // false: faulted. `emptied`: what SET_AMMO_IN_CLIP said (false with no weapon in hand).
-inline bool guardedReload(Ped copy, uint32_t weapon, bool& emptied) {
+inline bool guardedReload(Ped copy, uint32_t weapon) {
     __try {
-        emptied = weapon && vh::invoke<BOOL>(kSetAmmoInClip, copy, static_cast<uint64_t>(weapon), 0) != 0;
+        if (!vh::invoke<BOOL>(kSetAmmoInClip, copy, static_cast<uint64_t>(weapon), 0)) return false;
         vh::invoke<void>(kTaskReloadWeapon, copy, TRUE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Never use the process-wide source mapping cache to prove a specific copy's held item.
+inline uint32_t canonicalReloadWeapon(Ped ped, uint32_t raw) {
+    const uint32_t hash = arm::normalize(raw);
+    if (!hash || !wsync::on()) return 0;
+    if (wsync::weaponExists(hash)) return hash;
+    return wsync::itemOfInfo(wsync::inventoryOf(pedId(ped)), hash);
+}
+
+inline bool playReload(uint16_t net, Remote& rm, const std::vector<uint8_t>& data, int late) {
+    ++g.reloadsRx;
+    const uint32_t raw = reloadsync::decode(data.data(), data.size());
+    const bool ready = rm.spawned && !rm.stale && !rm.left && !rm.dead && rm.ped.valid()
+        && ENTITY::DOES_ENTITY_EXIST(rm.ped) && !ENTITY::IS_ENTITY_DEAD(rm.ped);
+    uint32_t sample = 0, wanted = 0, held = 0;
+    if (raw && ready && late >= 0 && late <= reloadsync::kMaxLatenessMs && readCurrentWeapon(rm.ped, sample)) {
+        wanted = canonicalReloadWeapon(rm.ped, raw);
+        held = canonicalReloadWeapon(rm.ped, sample);
+    }
+    const bool matches = reloadsync::mayPlay(late, ready, wanted, held);
+    const bool applied = matches && guardedReload(rm.ped, held);
+    if (matches && !applied) ++g.errors;
+    if (g.reloadsRx <= 16 || !(g.reloadsRx & (g.reloadsRx - 1)))
+        logf("reload: player %u: native=%s event=0x%08X held=0x%08X late=%dms", net,
+             applied ? "submitted" : matches ? "unavailable" : "skipped", raw, held, late);
+    return applied;
+}
+
 inline void onEvent(uint16_t net, uint8_t ev, const std::vector<uint8_t>& d) {
-    if (ev == EVENT_RELOAD) {
-        ++g.reloadsRx;
-        auto it = g_remotes.find(net);
-        if (it != g_remotes.end() && it->second.spawned && ENTITY::DOES_ENTITY_EXIST(it->second.ped)) {
-            bool emptied = false;
-            if (!guardedReload(it->second.ped, arm::normalize(it->second.weapon), emptied)) ++g.errors;
-            static int lines = 0;
-            if (lines < 20)
-                logf("reload: player %u (%s): its copy's clip %s, TASK_RELOAD_WEAPON given%s", net, it->second.name.c_str(),
-                     emptied ? "emptied" : "NOT emptied (no such weapon on it)", ++lines == 20 ? " (last reload line)" : "");
-        }
-    } else if (ev == EVENT_PROJECTILE && d.size() >= throwsync::kOldSize) {
+    if (ev == EVENT_PROJECTILE && d.size() >= throwsync::kOldSize) {
         ++g.projRx;
         throwsync::Launch l;
         if (!throwsync::decode(d, l)) {
@@ -460,22 +479,34 @@ inline void step(Ped me, uint64_t now) {
     g.stepAt = now;
     uint16_t myNet = static_cast<uint16_t>(g_myId);
 
-    // S22: Reload detection.
-    bool rel = false;
-    if (!guardedReloading(me, rel)) ++g.errors;
-    if (rel && !g.wasReloading) {
-        Item it;
-        it.kind = ITEM_EVENT;
-        it.net = myNet;
-        it.t = sharedNow(now);
-        it.event = EVENT_RELOAD;
-        uint64_t w = currentWeapon(me);
-        it.data.resize(8);
-        std::memcpy(it.data.data(), &w, 8);
-        g_relSend.push(it);
-        ++g.reloadsTx;
+    // S22: a valid rising edge names the weapon that actually began reloading.
+    if (g.reloadSource != me || ENTITY::IS_ENTITY_DEAD(me)) {
+        g.reloadSource = me;
+        g.wasReloading = false;
     }
-    g.wasReloading = rel;
+    bool rel = false;
+    if (!ENTITY::IS_ENTITY_DEAD(me)) {
+        if (!guardedReloading(me, rel)) {
+            ++g.errors; // unknown preserves the edge state, so it won't fabricate a second reload
+        } else {
+            if (rel && !g.wasReloading) {
+                uint32_t raw = 0;
+                const uint64_t w = readCurrentWeapon(me, raw) ? canonicalReloadWeapon(me, raw) : 0;
+                if (arm::normalize(w)) {
+                    Item it;
+                    it.kind = ITEM_EVENT;
+                    it.net = myNet;
+                    it.t = sharedNow(now);
+                    it.event = EVENT_RELOAD;
+                    it.data.resize(8);
+                    std::memcpy(it.data.data(), &w, 8);
+                    g_relSend.push(it);
+                    ++g.reloadsTx;
+                }
+            }
+            g.wasReloading = rel;
+        }
+    }
 
     // S23: Drive-by detection.
     bool db = false;

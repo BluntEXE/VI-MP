@@ -307,7 +307,13 @@ const OPS = {
 	},
 	ref: ([name, id, src, payload]) => api.callRef(text(name), text(id), text(src), payload),
 	tick: () => {
-		for (const res of api.resources.values()) api.tickResource(res);
-		return api.takeUsage();
+		const began = now(), turns = new Map();
+		for (const res of api.resources.values()) {
+			if (res.stopped || res.ticks.size === 0) continue;
+			const at = now();
+			api.tickResource(res);
+			turns.set(res.name, [at - began, now() - at]);
+		}
+		return api.takeUsage(turns);
 	},
 };

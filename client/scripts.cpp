@@ -9,6 +9,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shellapi.h>
 
 #include "nui.h"
 #include "nui_frame.h"
@@ -29,9 +30,13 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
+#include <thread>
+#include <utility>
 
 #include <math.h>
 extern "C" {
@@ -45,6 +50,8 @@ extern "C" {
 #include "prelude_lua.h"  // kPreludeLua: server/src/prelude.lua, made by CMake
 #include "prelude_compat_lua.h"  // kPreludeCompatLua: server/src/prelude_compat.lua
 #include "prelude_runtimes_lua.h"
+#include "profiler.h"
+#include "profiler_html.h"  // kProfilerHtml: server/src/profiler.html
 #include "latent.h"
 #include "bodynames.h"
 #include "mapper.h"
@@ -102,6 +109,26 @@ int64_t qpcHz() {
 }
 uint64_t g_usageSince = 0;
 int g_usageFrames = 0;
+
+// The F8 console's profiler (profiler.h): all of it on the script thread.
+prof::Recorder g_prof;
+std::vector<std::string> g_profSaid;  // what the console has still to show
+uint64_t profNow() {
+    const int64_t t = qpcNow(), hz = qpcHz();
+    return static_cast<uint64_t>(t / hz * 1'000'000 + t % hz * 1'000'000 / hz);
+}
+// A call into a resource's scripts while it records: "event [chat:addMessage]". Ends with the block it is in.
+struct ProfCall {
+    size_t depth = prof::kOff;
+    ProfCall(const std::string& res, const char* kind, const std::string& what = {}) {
+        if (g_prof.on()) depth = g_prof.enter(res, what.empty() ? kind : std::string(kind) + " [" + what + "]", profNow());
+    }
+    ~ProfCall() {
+        if (depth != prof::kOff) g_prof.leave(depth, profNow());
+    }
+    ProfCall(const ProfCall&) = delete;
+    ProfCall& operator=(const ProfCall&) = delete;
+};
 
 // Charges a call into vm's Lua that began at t0. A call from one resource into another (an export, TriggerEvent)
 // counts for both: the caller waited for it.
@@ -1137,9 +1164,11 @@ void reportError(const std::string& res, const std::string& e, const char* runti
     showError(res, runtime, e, "script error: " + g_lastError);
 }
 
-// Calls global `fn` of `vm` with the arguments `push` puts on the stack; errors are reported.
+// Calls global `fn` of `vm` with the arguments `push` puts on the stack; errors are reported. `kind` and `what`: the
+// profiler's name for it.
 template <typename F>
-bool callIn(Vm* vm, const char* fn, F push, int nres = 0) {
+bool callIn(Vm* vm, const char* kind, const std::string& what, const char* fn, F push, int nres = 0) {
+    const ProfCall prof(vm->name, kind, what);
     lua_State* L = vm->L;
     lua_getglobal(L, fn);
     if (!lua_isfunction(L, -1)) {
@@ -1165,7 +1194,7 @@ void dispatch(const std::string& name, const std::string& payload, int src, bool
     std::vector<Vm*> vms;
     for (auto& v : g_vms) vms.push_back(v.get());
     for (Vm* vm : vms) {
-        callIn(vm, "__vimp_dispatch", [&](lua_State* L) {
+        callIn(vm, "event", name, "__vimp_dispatch", [&](lua_State* L) {
             lua_pushlstring(L, name.data(), name.size());
             lua_pushlstring(L, payload.data(), payload.size());
             if (src) lua_pushinteger(L, src); else lua_pushnil(L);
@@ -1191,7 +1220,7 @@ void stateChanged(const std::string& bag, const std::string& key, const std::str
     std::vector<Vm*> vms;
     for (auto& v : g_vms) vms.push_back(v.get());
     for (Vm* vm : vms) {
-        callIn(vm, "__vimp_statechange", [&](lua_State* L) {
+        callIn(vm, "state", key, "__vimp_statechange", [&](lua_State* L) {
             lua_pushlstring(L, bag.data(), bag.size());
             lua_pushlstring(L, key.data(), key.size());
             lua_pushlstring(L, value.data(), value.size());
@@ -1218,7 +1247,7 @@ void runCommand(const std::string& line) {
         return;
     }
     if (Vm* vm = findVm(f->second)) {
-        callIn(vm, "__vimp_command", [&](lua_State* L) {
+        callIn(vm, "command", cmd, "__vimp_command", [&](lua_State* L) {
             lua_pushstring(L, cmd.c_str());
             lua_pushinteger(L, 0);
             lua_pushstring(L, l.c_str());
@@ -1298,6 +1327,31 @@ void kvpSave(Vm* vm) {
 int h_resource_name(lua_State* L) { lua_pushstring(L, vmOf(L)->name.c_str()); return 1; }
 int h_is_server(lua_State* L) { lua_pushboolean(L, 0); return 1; }
 int h_now(lua_State* L) { lua_pushinteger(L, static_cast<lua_Integer>(GetTickCount64() - g_start)); return 1; }
+int h_prof_on(lua_State* L) { lua_pushboolean(L, g_prof.on()); return 1; }
+int h_prof_enter(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    const bool own = lua_toboolean(L, 2) != 0;
+    const size_t depth = g_prof.scope(vmOf(L)->name, name, own, profNow());
+    if (depth == prof::kOff) lua_pushnil(L);
+    else lua_pushinteger(L, static_cast<lua_Integer>(depth));
+    return 1;
+}
+int h_prof_leave(lua_State* L) {
+    const lua_Integer depth = luaL_checkinteger(L, 1);
+    if (depth >= 0) g_prof.leave(static_cast<size_t>(depth), profNow());
+    return 0;
+}
+// Where a function was written: its source ("@res/client.lua") and line, 0 for a whole file.
+int h_fn_where(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TFUNCTION);
+    lua_Debug d;
+    lua_pushvalue(L, 1);
+    lua_getinfo(L, ">S", &d);
+    lua_pushstring(L, d.source);
+    lua_pushinteger(L, std::max(0, d.linedefined));
+    return 2;
+}
+int h_prof_exit(lua_State*) { g_prof.exitScope(profNow()); return 0; }
 int h_print(lua_State* L) { logLine("[" + vmOf(L)->name + "] " + luaL_checkstring(L, 1)); return 0; }
 int h_error(lua_State* L) { reportError(vmOf(L)->name, luaL_checkstring(L, 1)); return 0; }
 
@@ -1428,7 +1482,11 @@ int callOther(lua_State* L, const char* fn, const std::string& target, const std
     lua_pushlstring(O, a.data(), a.size());
     lua_pushlstring(O, payload.data(), payload.size());
     lua_pushlstring(O, c.data(), c.size());
-    if (lua_pcall(O, 3, 1, 0) != LUA_OK) {
+    size_t depth = prof::kOff;  // no ProfCall: luaL_error below leaves without destructors
+    if (g_prof.on()) depth = g_prof.enter(target, (c.empty() ? "function from " : "export [" + a + "] from ") + vmOf(L)->name, profNow());
+    const int called = lua_pcall(O, 3, 1, 0);
+    if (depth != prof::kOff) g_prof.leave(depth, profNow());
+    if (called != LUA_OK) {
         std::string e = lua_tostring(O, -1) ? lua_tostring(O, -1) : "?";
         lua_pop(O, 1);
         return luaL_error(L, "%s", e.c_str());
@@ -2296,6 +2354,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"set_player_model", h_set_player_model}, {"player_model_state", h_player_model_state}, {"rt_ref", h_rt_ref},
+        {"prof_on", h_prof_on}, {"prof_enter", h_prof_enter}, {"prof_leave", h_prof_leave}, {"prof_exit", h_prof_exit},
+        {"fn_where", h_fn_where},
     };
     lua_newtable(L);
     for (auto& f : fns) {
@@ -2406,6 +2466,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         if (isJsFile(path)) {
             if (!raw->js) continue;
             const int64_t t0 = qpcNow();
+            const ProfCall prof(name, "load", path);
             const std::string e = js::run(name, path, f->second);
             charge(raw, t0);
             if (!e.empty()) reportError(name, e, "js");
@@ -2414,6 +2475,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         if (isCsFile(path)) {
             if (!raw->cs) continue;
             const int64_t t0 = qpcNow();
+            const ProfCall prof(name, "load", path);
             const std::string e = cs::load(name, path, f->second);
             charge(raw, t0);
             if (!e.empty()) reportError(name, path + ": " + e, "cs");
@@ -2434,7 +2496,9 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         lua_getglobal(L, "CreateThreadNow");
         lua_insert(L, -2);
         const int64_t t0 = qpcNow();
+        const size_t depth = g_prof.on() ? g_prof.enter(name, "load [" + path + "]", profNow()) : prof::kOff;
         const int ran = lua_pcall(L, 1, 0, 0);
+        if (depth != prof::kOff) g_prof.leave(depth, profNow());
         charge(raw, t0);
         if (ran != LUA_OK) {
             reportError(name, lua_tostring(L, -1) ? lua_tostring(L, -1) : "?");
@@ -2733,6 +2797,9 @@ void rollUsage(uint64_t now) {
 
 void tick() {
     g_tellingError = false;
+    if (g_prof.on() && g_prof.frame(profNow()))
+        g_profSaid.push_back("Stopped the recording after " + std::to_string(g_prof.frames()) + " frames" +
+                             (g_prof.full() ? " (it is full)" : "") + ": profiler view, or profiler save <name>");
     auto pageVm = [](const std::string& res) -> Vm* {
         if (Vm* vm = findVm(res)) return vm;
         for (auto& v : g_vms)
@@ -2742,7 +2809,7 @@ void tick() {
     nui::poll([&](const std::string& res, const std::string& name, const std::string& body, uint32_t id) {
         Vm* vm = pageVm(res);
         if (!vm) return nui::reply(id, "");
-        callIn(vm, "__vimp_nui_call", [&](lua_State* L) {
+        callIn(vm, "NUI callback", name, "__vimp_nui_call", [&](lua_State* L) {
             lua_pushstring(L, name.c_str());
             lua_pushlstring(L, body.data(), body.size());
             lua_pushinteger(L, id);
@@ -2762,7 +2829,7 @@ void tick() {
         const std::string res = it->second;
         g_shots.erase(it);
         if (Vm* vm = findVm(res))
-            callIn(vm, "__vimp_shot", [&](lua_State* L) {
+            callIn(vm, "screenshot", "", "__vimp_shot", [&](lua_State* L) {
                 lua_pushinteger(L, a.id);
                 if (a.data.empty()) lua_pushnil(L);
                 else lua_pushlstring(L, a.data.data(), a.data.size());
@@ -2786,7 +2853,7 @@ void tick() {
         g_keys[i].down = down;
         if (k.raw) {
             if (Vm* vm = findVm(k.res))
-                callIn(vm, "__vimp_rawkey", [&](lua_State* L) {
+                callIn(vm, "key", k.cmd, "__vimp_rawkey", [&](lua_State* L) {
                     lua_pushstring(L, k.cmd.c_str());
                     lua_pushboolean(L, down);
                     return 2;
@@ -2799,7 +2866,7 @@ void tick() {
     }
     std::vector<Vm*> vms;
     for (auto& v : g_vms) vms.push_back(v.get());
-    for (Vm* vm : vms) callIn(vm, "__vimp_tick", [](lua_State*) { return 0; });
+    for (Vm* vm : vms) callIn(vm, "tick", "", "__vimp_tick", [](lua_State*) { return 0; });
     std::vector<std::string> rtRes;
     for (auto& v : g_vms)
         if (v->js || v->cs) rtRes.push_back(v->name);
@@ -2807,12 +2874,18 @@ void tick() {
         Vm* vm = findVm(name);
         if (vm && vm->js) {
             const int64_t t0 = qpcNow();
-            js::tick(name);
+            {
+                const ProfCall prof(name, "tick, JavaScript");
+                js::tick(name);
+            }
             if ((vm = findVm(name)) != nullptr) charge(vm, t0);
         }
         if (vm && vm->cs) {
             const int64_t t0 = qpcNow();
-            cs::tick(name);
+            {
+                const ProfCall prof(name, "tick, C#");
+                cs::tick(name);
+            }
             if ((vm = findVm(name)) != nullptr) charge(vm, t0);
         }
     }
@@ -2875,6 +2948,66 @@ std::vector<Usage> usage() {
         out.push_back({v->name, v->lastMsPerFrame, v->lastPeakMs, static_cast<uint32_t>(std::max(0, kb))});
     }
     return out;
+}
+
+std::vector<std::string> profilerSaid() { return std::exchange(g_profSaid, {}); }
+
+std::vector<std::string> profiler(const std::vector<std::string>& words) {
+    namespace fs = std::filesystem;
+    const prof::Ask a = prof::parse(words);
+    auto folder = [] {
+        wchar_t buf[MAX_PATH];
+        const DWORD got = GetEnvironmentVariableW(L"LOCALAPPDATA", buf, MAX_PATH);
+        return got > 0 && got < MAX_PATH ? fs::path(std::wstring(buf, got)) / L"ViMP" / L"profiles" : fs::path();
+    };
+    auto write = [](const fs::path& p, const std::string& text) {
+        std::error_code ec;
+        fs::create_directories(p.parent_path(), ec);
+        std::ofstream f(p, std::ios::binary | std::ios::trunc);
+        f.write(text.data(), static_cast<std::streamsize>(text.size()));
+        f.close();
+        return f.good();
+    };
+    switch (a.what) {
+    case prof::Ask::HELP: return prof::help();
+    case prof::Ask::BAD: return {a.bad};
+    case prof::Ask::STATUS: {
+        std::string rec = "Recording: No";
+        if (g_prof.on()) rec = "Recording: Yes" + (g_prof.framesLeft() ? " (" + std::to_string(g_prof.framesLeft()) + " frames left)" : std::string());
+        return {rec, "Buffer: " + std::to_string(g_prof.calls()) + " events over " + std::to_string(g_prof.frames()) + " frames"};
+    }
+    case prof::Ask::START:
+        if (g_prof.on()) return {"A recording is already taking place"};
+        if (!a.resource.empty() && !findVm(a.resource)) return {"no resource " + a.resource + " runs here"};
+        if (g_vms.empty()) return {"no resources running: join a server first"};
+        g_prof.start(a.frames, a.resource, profNow());
+        return {a.frames ? "Started recording " + std::to_string(a.frames) + " frames" : "Started recording: profiler record stop ends it"};
+    case prof::Ask::STOP:
+        if (!g_prof.on()) return {"No active recording"};
+        g_prof.stop(profNow());
+        return {"Stopped the recording: profiler view, or profiler save <name>"};
+    case prof::Ask::SAVE:
+    case prof::Ask::VIEW: break;
+    }
+    const bool view = a.what == prof::Ask::VIEW, saved = view && !a.file.empty();
+    if (!saved && g_prof.on()) return {"it is still recording: profiler record stop first"};
+    if (!saved && g_prof.empty()) return {"nothing recorded yet: profiler record <frames>"};
+    const fs::path dir = folder();
+    if (dir.empty()) return {"profiler: LOCALAPPDATA is not set"};
+    if (!view) return {write(dir / a.file, g_prof.json("client")) ? "Saved: %LOCALAPPDATA%\\ViMP\\profiles\\" + a.file : "profiler save: the file cannot be written"};
+    std::string json;
+    if (saved) {
+        std::ifstream f(dir / a.file, std::ios::binary);
+        if (!f) return {"profiler view: no " + a.file + " in %LOCALAPPDATA%\\ViMP\\profiles"};
+        json.assign(std::istreambuf_iterator<char>(f), {});
+    } else {
+        json = g_prof.json("client");
+    }
+    const fs::path page = dir / "view.html";
+    if (!write(page, prof::page(kProfilerHtml, std::move(json)))) return {"profiler view: the page cannot be written"};
+    // Off this thread: starting a browser takes a moment, and the game waits for this one.
+    std::thread([page] { ShellExecuteW(nullptr, L"open", page.c_str(), nullptr, nullptr, SW_SHOWNORMAL); }).detach();
+    return {"Opening the recording in your browser (%LOCALAPPDATA%\\ViMP\\profiles\\view.html)"};
 }
 
 bool command(const std::string& line) {

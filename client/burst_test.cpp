@@ -16,18 +16,25 @@ int main() {
     using namespace burst;
     {
         Count c;
-        check(c.take() == 1, "a SHOOT stands for its own shot at least");
-        c.fired();
-        c.fired();
-        c.fired();
-        check(c.take() == 3 && c.pending == 0, "three fired since the last SHOOT: 3");
-        c.fired();
-        check(!c.flushDue(true, 500), "still shooting: no flush");
-        check(!c.flushDue(false, 50), "stopped, but under 120 ms since the last SHOOT: wait");
-        check(c.flushDue(false, 120), "stopped, 120 ms on: the last shots go");
-        check(c.take() == 1 && !c.flushDue(false, 500), "flushed once");
-        for (int i = 0; i < 400; ++i) c.fired();
-        check(c.take() == 255, "kept to a byte");
+        check(c.take() == 0 && !c.ready(500), "no pulse: no invented shot");
+        check(c.sample(true) && c.ready(120) && c.take() == 1, "first rising edge is a shot");
+        for (int i = 0; i < 500; ++i) c.sample(true);
+        check(!c.ready(500) && c.take() == 0, "held flag cannot fabricate extra fire");
+        c.sample(false);
+        c.sample(true);
+        c.sample(false);
+        c.sample(true);
+        check(!c.ready(119) && c.ready(120), "new edges wait for the transport interval");
+        check(c.take() == 2 && c.pending == 0, "two distinct edges grouped, even while shooting");
+        c.sample(false);
+        c.sample(true);
+        c.sample(false);
+        check(c.ready(120) && c.take() == 1 && !c.ready(500), "trailing shot flushes once");
+        for (int i = 0; i < 400; ++i) {
+            c.sample(false);
+            c.sample(true);
+        }
+        check(c.take() == kMaxCount, "sender matches receiver's count cap");
     }
     {
         // An automatic weapon at ~12 a second: a SHOOT every 120 ms that stands for 3 shots (0.3.5-beta.2: 144 for 43).
@@ -65,6 +72,29 @@ int main() {
         int fired = 0;
         for (int k = 0; k < 3; ++k) fired += s.due(1200) ? 1 : 0;  // a slow frame: one a frame
         check(fired == 3, "a slow frame catches up one a frame");
+    }
+    {
+        Pending p;
+        float a[3] = {1, 2, 3}, b[3] = {4, 5, 6};
+        check(p.push(3, 120, a, 1000) == 0 && p.push(3, 120, b, 1000) == 0, "two groups in one input pump");
+        check(p.size() == 4, "neither group overwrites the other's two pending slots");
+        check(!p.step(1039).fire, "no early fire");
+        auto first = p.step(1040);
+        auto second = p.step(1041);
+        check(first.fire && first.at[0] == 1 && second.fire && second.at[0] == 4, "two earliest slots keep their own positions");
+        check(p.step(1080).fire && p.step(1081).fire && p.size() == 0, "all four extras play once");
+        check(!p.step(1400).fire, "no trailing duplicate");
+    }
+    {
+        Pending p;
+        float at[3] = {};
+        p.push(3, 120, at, 1000);
+        const auto late = p.step(1221);
+        check(late.expired == 1 && late.fire && p.size() == 0, "skip expired, but still fire in-budget");
+        for (std::size_t i = 0; i < kQueuedGroups; ++i) p.push(2, 120, at, 2000);
+        check(p.push(3, 120, at, 2000) == 2 && p.size() == kQueuedGroups, "queue bound reports the overflow");
+        const auto expired = p.step(2400);
+        check(expired.expired == kQueuedGroups && !expired.fire && p.size() == 0, "a stall explicitly expires all old slots");
     }
     {
         float shoot[3] = {10, 0, 1}, live[3] = {0, 10, 1}, out[3];

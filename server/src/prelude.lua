@@ -84,11 +84,39 @@ end
 local threads = {}
 local current = nil
 
+-- The profiler (docs/CONSOLE.md): while it records, each run of a thread or a handler is a scope named after where its
+-- function was written ("chat/client.lua:12"). Our own wrappers have no name: what they run is told apart by `of`.
+local labels = setmetatable({}, { __mode = 'k' })
+local function label(fn)
+	local l = labels[fn]
+	if l == nil then
+		-- The game's scripts have no debug.getinfo (client/script_sandbox.cpp): its host says it.
+		local from, line
+		if type(fn) ~= 'function' then from = nil
+		elseif host.fn_where then from, line = host.fn_where(fn)
+		else
+			local i = debug.getinfo(fn, 'S')
+			from, line = i.source, i.linedefined
+		end
+		from = from and from:match('^@(.+)$')
+		l = from and from:sub(1, 5) ~= 'vimp/' and (line > 0 and ('%s:%d'):format(from, line) or from)
+		labels[fn] = l
+	end
+	return l
+end
+local function prof_begin(fn)
+	if fn == nil or not (host.prof_on and host.prof_on()) then return nil end
+	local l = label(fn)
+	return l and host.prof_enter(l, false)
+end
+
 local function step(t, ...)
 	local prev = current
 	current = t
 	source = t.src
+	local scope = prof_begin(t.of)
 	local ok, res = coroutine.resume(t.co, ...)
+	if scope then host.prof_leave(scope) end
 	current = prev
 	source = prev and prev.src or nil
 	if not ok then
@@ -101,12 +129,15 @@ local function step(t, ...)
 	end
 end
 
-local function spawn(fn, src, ...)
-	step({ co = coroutine.create(fn), src = src, wake = 0 }, ...)
+-- `of`: the script's function that fn runs, when fn is a wrapper of ours.
+local function spawn_for(of, fn, src, ...)
+	step({ co = coroutine.create(fn), of = of, src = src, wake = 0 }, ...)
 end
+local function spawn(fn, src, ...) spawn_for(fn, fn, src, ...) end
+__vimp_spawn_for = spawn_for -- for the second layer (prelude_compat.lua)
 
 Citizen = {}
-function Citizen.CreateThread(fn) threads[#threads + 1] = { co = coroutine.create(fn), src = nil, wake = 0 } end
+function Citizen.CreateThread(fn) threads[#threads + 1] = { co = coroutine.create(fn), of = fn, src = nil, wake = 0 } end
 function Citizen.CreateThreadNow(fn) spawn(fn, nil) end
 function Citizen.Wait(ms)
 	if not current or coroutine.running() ~= current.co then
@@ -115,7 +146,7 @@ function Citizen.Wait(ms)
 	coroutine.yield(ms or 0)
 end
 function Citizen.SetTimeout(ms, fn)
-	spawn(function()
+	spawn_for(fn, function()
 		Citizen.Wait(ms)
 		fn()
 	end, nil)
@@ -184,7 +215,7 @@ local function run_remote(fn, args)
 	local function deliver()
 		if result[1] then callback({ table.unpack(result, 2, result.n) }) else callback(nil, result[2]) end
 	end
-	local t = { src = source, wake = 0, co = coroutine.create(function()
+	local t = { src = source, wake = 0, of = fn, co = coroutine.create(function()
 		local function trace(e) return debug.traceback(tostring(e), 2) end
 		result = table.pack(xpcall(fn, trace, table.unpack(args, 1, args.n)))
 		if waited then
@@ -195,7 +226,9 @@ local function run_remote(fn, args)
 	end) }
 	local prev = current
 	current = t
+	local scope = prof_begin(fn)
 	local ok, ms = coroutine.resume(t.co)
+	if scope then host.prof_leave(scope) end
 	current = prev
 	if not ok then error(debug.traceback(t.co, tostring(ms)), 0) end
 	if result then
@@ -271,7 +304,7 @@ function __vimp_dispatch(name, payload, src, fromNet, invoker)
 	local prevInv = invoking
 	invoking = invoker
 	for _, h in ipairs({ table.unpack(list) }) do
-		spawn(function() h.fn(table.unpack(args, 1, args.n)) end, src)
+		spawn_for(h.fn, function() h.fn(table.unpack(args, 1, args.n)) end, src)
 	end
 	invoking = prevInv
 end
@@ -322,7 +355,7 @@ if IS_SERVER then
 			handover = function() end,
 		}
 		for _, h in ipairs({ table.unpack(list) }) do
-			spawn(function() h.fn(playerName, setKickReason, deferrals) end, id)
+			spawn_for(h.fn, function() h.fn(playerName, setKickReason, deferrals) end, id)
 		end
 	end
 end
@@ -417,7 +450,7 @@ function __vimp_command(name, src, raw)
 	local args = {}
 	for w in raw:gmatch('%S+') do args[#args + 1] = w end
 	table.remove(args, 1)
-	spawn(function() fn(src, args, raw) end, src)
+	spawn_for(fn, function() fn(src, args, raw) end, src)
 end
 function ExecuteCommand(line) host.execute(line) end
 
@@ -483,7 +516,7 @@ function __vimp_statechange(bagName, key, payload, replicated)
 	local value = msgpack.unpack(payload)
 	for _, h in pairs(stateHandlers) do
 		if (h.key == nil or h.key == '' or h.key == key) and (h.filter == nil or h.filter == '' or h.filter == bagName) then
-			spawn(function() h.fn(bagName, key, value, 0, replicated) end, nil)
+			spawn_for(h.fn, function() h.fn(bagName, key, value, 0, replicated) end, nil)
 		end
 	end
 end
@@ -817,7 +850,7 @@ if not IS_SERVER then
 			data = ok and v or body
 		end
 		local function invoke(fn)
-			spawn(function()
+			spawn_for(fn, function()
 				local ok, err = xpcall(function() fn(data, answer) end, function(e)
 					if debug and debug.traceback then return debug.traceback(tostring(e), 2) end
 					return tostring(e)

@@ -147,11 +147,14 @@ void tame(uint16_t id, Remote& rm) {
 }
 
 // ---- the server ---------------------------------------------------------------------------------------------------
+void resetBursts();
+
 // After WELCOME: say we report hits and take hurts.
 void hello() {
     g_srv = false;
     g_rule = PVP_OFF;
     g_tracks.clear();
+    resetBursts();
     g_hurt = combat::HurtCheck{};
     if (!g_said) {
         g_said = true;
@@ -297,10 +300,32 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
     return false;
 }
 
-std::map<uint16_t, burst::Spread> g_bursts;
+struct PendingBurst { Ped ped{}; burst::Pending shots; };
+std::map<uint16_t, PendingBurst> g_bursts;
+struct BurstCounts { uint32_t submitted = 0, expired = 0, overflow = 0, invalidated = 0; } g_burstCounts;
+
+void burstDrops(uint16_t id, unsigned dropped, uint32_t& total, const char* reason) {
+    if (!dropped) return;
+    const uint32_t before = total;
+    total += dropped;
+    // Report early examples and each power-of-two boundary, even when multiple slots drop together.
+    if (before < 8 || (total ^ before) > before)
+        logf("burst: player %u: %u extra shots skipped (%s; %u total)", id, dropped, reason, total);
+}
+
+void resetBursts() {
+    for (const auto& item : g_bursts)
+        burstDrops(item.first, item.second.shots.size(), g_burstCounts.invalidated, "session reset");
+    g_bursts.clear();
+}
+
 void forget(uint16_t id) {
     g_tracks.erase(id);
-    g_bursts.erase(id);
+    auto it = g_bursts.find(id);
+    if (it != g_bursts.end()) {
+        burstDrops(id, it->second.shots.size(), g_burstCounts.invalidated, "copy removed");
+        g_bursts.erase(it);
+    }
 }
 
 // ---- C5: a copy feels its player's hits ---------------------------------------------------------------------------
@@ -697,11 +722,15 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
 // C3 (burst.h): the shots a SHOOT stands for besides its own, fired as bullets of 0 damage from the copy's muzzle (or
 // its gun hand), as shotPlay does, evenly over the time its player took for them, each where its player aims then
 // (burst::shotTarget). One extra shot a frame at most.
-uint32_t g_burstShots = 0;  // g_bursts is defined above forget()
-
 void burstStart(uint16_t id, Remote& rm, int count, uint32_t gapMs, const float at[3], uint64_t now) {
     if (id == kMirrorId || rm.kind != ENTITY_PLAYER || !g_cfg.shotSync) return;
-    g_bursts[id].start(count, gapMs, at, now);
+    auto& pending = g_bursts[id];
+    if (pending.ped != rm.ped) {
+        burstDrops(id, pending.shots.size(), g_burstCounts.invalidated, "copy replaced");
+        pending = PendingBurst{};
+        pending.ped = rm.ped;
+    }
+    burstDrops(id, pending.shots.push(count, gapMs, at, now), g_burstCounts.overflow, "queue full");
 }
 
 void burstShot(uint16_t id, Remote& rm, const float shootAt[3], uint64_t now) {
@@ -724,21 +753,31 @@ void burstShot(uint16_t id, Remote& rm, const float shootAt[3], uint64_t now) {
     Track& t = track(id, rm.ped);
     t.lastShot = now;
     std::memcpy(t.shotAt, at, sizeof t.shotAt);
-    if (often(++g_burstShots))
+    if (often(++g_burstCounts.submitted))
         logf("shot: player %u (%s): one more shot of its burst at %.1f %.1f %.1f (%s; %u such shots so far)", id, rm.name.c_str(),
-             at[0], at[1], at[2], haveLive ? "where it aims now" : "the SHOOT's point", g_burstShots);
+             at[0], at[1], at[2], haveLive ? "where it aims now" : "the SHOOT's point", g_burstCounts.submitted);
 }
 
 void burstStep(uint64_t now) {
     for (auto it = g_bursts.begin(); it != g_bursts.end();) {
         auto r = g_remotes.find(it->first);
-        if (r == g_remotes.end() || !r->second.spawned || !ENTITY::DOES_ENTITY_EXIST(r->second.ped) ||
-            ENTITY::IS_ENTITY_DEAD(r->second.ped)) {
+        const bool live = g_cfg.shotSync && r != g_remotes.end() && r->second.spawned &&
+                          r->second.ped == it->second.ped && ENTITY::DOES_ENTITY_EXIST(r->second.ped) &&
+                          !ENTITY::IS_ENTITY_DEAD(r->second.ped);
+        if (!live) {
+            burstDrops(it->first, it->second.shots.size(), g_burstCounts.invalidated, "copy or sync no longer active");
             it = g_bursts.erase(it);
             continue;
         }
-        if (it->second.due(now)) burstShot(it->first, r->second, it->second.at, now);
-        if (it->second.left <= 0) it = g_bursts.erase(it);
+        const auto next = it->second.shots.step(now);
+        burstDrops(it->first, next.expired, g_burstCounts.expired, "playback deadline");
+        if (next.fire) {
+            if (!g_cfg.shotVehicle && PED::IS_PED_IN_ANY_VEHICLE(r->second.ped, FALSE, FALSE, FALSE))
+                burstDrops(it->first, 1, g_burstCounts.invalidated, "vehicle shots disabled");
+            else
+                burstShot(it->first, r->second, next.at, now);
+        }
+        if (!it->second.shots.size()) it = g_bursts.erase(it);
         else ++it;
     }
 }

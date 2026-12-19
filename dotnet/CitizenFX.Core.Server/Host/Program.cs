@@ -198,6 +198,7 @@ namespace Vimp.Host
         private static byte[] Tick()
         {
             var sb = new StringBuilder();
+            long began = Stopwatch.GetTimestamp();
             foreach (string name in Order.ToArray())
             {
                 if (!Guests.TryGetValue(name, out Guest g)) continue;
@@ -211,7 +212,9 @@ namespace Vimp.Host
                     Console.Error.WriteLine($"{name}: tick: {Message(e)}");
                 }
                 long us = (Stopwatch.GetTimestamp() - t0) * 1_000_000 / Stopwatch.Frequency;
-                sb.Append(name).Append('\t').Append(us).Append('\n');
+                long at = (t0 - began) * 1_000_000 / Stopwatch.Frequency;
+                // Then when its turn in this tick began and how long it was, for the server's profiler: all of it here.
+                sb.Append(name).Append('\t').Append(us).Append('\t').Append(at).Append('\t').Append(us).Append('\n');
             }
             return Utf8(sb.ToString());
         }
