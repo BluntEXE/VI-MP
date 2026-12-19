@@ -51,7 +51,18 @@ void enqueueToolbar(const char* command) {
     g_scroll = 0;
 }
 
-bool leftDown() { return (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0; }
+contoolbar::Pointer g_pointer;    // protected by g_mu, like the toolbar
+
+// The left button as Windows has it. user32's GetAsyncKeyState answers "up" for every key while the console is open:
+// blockGameInput(VH_BLOCK_KEYBOARD) hooks the function itself, for us too. win32u's is what user32's calls.
+bool leftDown() {
+    using KeyFn = SHORT(WINAPI*)(int);
+    static const KeyFn direct = [] {
+        HMODULE m = GetModuleHandleW(L"win32u.dll");
+        return m ? reinterpret_cast<KeyFn>(GetProcAddress(m, "NtUserGetAsyncKeyState")) : nullptr;
+    }();
+    return ((direct ? direct(VK_LBUTTON) : GetAsyncKeyState(VK_LBUTTON)) & 0x8000) != 0;
+}
 
 bool ownsMouse() {
     if (!gameInFront() || nui::cursorTaken()) { g_mouseDrain = false; return false; }
@@ -79,6 +90,9 @@ std::vector<Setting>& settingsList() {
         {"debug", "the F11 panel, the marks over remote players and the test commands", &g_cfg.debug},
         {"prompt_debug", "the game prompts' state and labels in vimp.log", &g_cfg.promptDebug},
         {"fps", "a frames-a-second counter", &ui::g_fpsShown},
+        {"cl_drawperf", "a strip with FPS, ping, packet loss, CPU, GPU, its temperature and memory", &perf::g_strip},
+        {"perfgraph", "graphs of the last minute: FPS, CPU, GPU, its temperature and memory", &perf::g_graph},
+        {"netgraph", "graphs of the last minute: ping, jitter, packet loss, data in and out", &perf::g_net},
         {"tag_range", "no name tag past this many metres", nullptr, &ui::s.tagRange, 10, 2000},
         {"ui_scale", "everything of VI:MP bigger or smaller", nullptr, &ui::s.scale, 0.5f, 3},
     };
@@ -418,6 +432,7 @@ void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
         return;
     }
     if (!g_enabled) return;
+    if (key <= VK_XBUTTON2 && key != VK_CANCEL && static_cast<int>(key) != g_key) return;  // a mouse button is no typing: it would close the open menu
     if (!g_open) {
         if (static_cast<int>(key) == g_key && !wasDown && !ui::g_typing && !ui::g_menuOpen && !g_closingKey) {
             std::lock_guard<std::mutex> lk(g_mu);
@@ -425,6 +440,7 @@ void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
             ui::g_consoleOpen = true;
             g_tabNext = -1;
             g_toolbar.reset();
+            g_pointer.reset();
             g_dead = 0;
             g_lastEdit = nowMs();
             blockGameInput(VH_BLOCK_KEYBOARD);
@@ -554,8 +570,17 @@ void drawToolbar(const contoolbar::Layout& layout) {
     RECT r{};
     bool at = gameInFront() && !nui::cursorTaken() && window && GetCursorPos(&pt) &&
               ScreenToClient(window, &pt) && GetClientRect(window, &r) && r.right > 0 && r.bottom > 0;
-    const float mx = at ? static_cast<float>(pt.x) * W / r.right : -1;
-    const float my = at ? static_cast<float>(pt.y) * H / r.bottom : -1;
+    int dx = 0, dy = 0;
+    mouseblock::takeMotion(dx, dy);
+    if (at) {
+        CURSORINFO ci{sizeof ci};
+        const bool visible = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor;
+        g_pointer.step(pt.x, pt.y, visible, dx, dy, static_cast<float>(r.right), static_cast<float>(r.bottom));
+    } else {
+        g_pointer.reset();
+    }
+    const float mx = at ? g_pointer.x * W / r.right : -1;
+    const float my = at ? g_pointer.y * H / r.bottom : -1;
     at = at && mx >= 0 && my >= 0 && mx < W && my < H;
     enqueueToolbar(g_toolbar.pointer(layout, mx, my, leftDown(), at));
     const int hot = at ? g_toolbar.hit(layout, mx, my) : -1;
@@ -573,7 +598,8 @@ void drawToolbar(const contoolbar::Layout& layout) {
         const std::string cmd = item.command ? item.command : "";
         const bool checked = (cmd == "console_log toggle" && g_showClientLog) ||
                              (cmd == "debug" && g_cfg.debug) || (cmd == "prompt_debug" && g_cfg.promptDebug) ||
-                             (cmd == "fps" && ui::g_fpsShown) || (cmd == "resmon" && g_resmon);
+                             (cmd == "fps" && ui::g_fpsShown) || (cmd == "cl_drawperf" && perf::g_strip) ||
+                             (cmd == "perfgraph" && perf::g_graph) || (cmd == "netgraph" && perf::g_net) || (cmd == "resmon" && g_resmon);
         button(layout.entry(g_toolbar.menu, i), std::string(checked ? "[x] " : "") + item.label,
                i == g_toolbar.row, hot == contoolbar::menuCount + i);
     }
@@ -666,6 +692,7 @@ void frame(uint64_t now) {
     static bool loaded = false;
     if (!loaded) { load(); loaded = true; }
     drawResmon(now);
+    perf::frame(now, g_open ? kit::u(16) + std::round(kit::H * 0.44f) : 0.0f);
     if (g_open) {
         {
             std::vector<std::string> names = allNames();  // on this thread: the resources' commands live here

@@ -1,6 +1,8 @@
 // CEF browser/renderer adapter for the Rust NUI helper. CEF setup/shutdown owner is bootstrap.
 #include "cef_host.h"
 #include "bgra.h"
+#include "inspect_pointer.h"
+#include <cstdio>
 
 #include <windows.h>
 
@@ -94,6 +96,9 @@ private:
 };
 bool ui(std::function<void()> f) {
     return CefPostTask(TID_UI, new FunctionTask(std::move(f)));
+}
+bool ui_later(std::function<void()> f, int64_t ms) {
+    return CefPostDelayedTask(TID_UI, new FunctionTask(std::move(f)), ms);
 }
 
 // Renderer native binding. Neither untrusted iframes nor their navigation targets see this.
@@ -196,6 +201,10 @@ struct Runtime {
     bool finished = false;
     // UI thread only, except immutable options.
     CefRefPtr<CefBrowser> browser;
+    bool devtools_open = false, following = false;
+    uint32_t game_pid = 0;
+    InspectPointer pointer;
+    int pointer_x = 0, pointer_y = 0;
     int width, height;
     float scale;
     bool close_when_ready = false, created = false, hidden = false, focused = false;
@@ -343,16 +352,83 @@ private:
     IMPLEMENT_REFCOUNTING(Resource);
 };
 
+void Input(const std::shared_ptr<Runtime>& r, const VimpCefInputV1& event);
+
+// While DevTools is open: Windows' cursor over the game's window, given to the pages (inspect_pointer.h).
+void FollowPointer(const std::shared_ptr<Runtime>& r) {
+    if (!r->devtools_open || !r->browser || r->close_when_ready) {
+        r->following = false;
+        if (r->browser && !r->close_when_ready)
+            if (const auto frame = r->browser->GetMainFrame()) frame->ExecuteJavaScript("__vimpInspect(-1,-1)", "", 0);
+        return;
+    }
+    ui_later([r] { FollowPointer(r); }, 16);
+    const auto old_dpi = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    const auto of_game = [&](HWND window) {
+        DWORD pid = 0;
+        if (window) GetWindowThreadProcessId(window, &pid);
+        return pid && pid == r->game_pid;
+    };
+    POINT at{};
+    RECT client{};
+    InspectPointer::In in;
+    if (GetCursorPos(&at)) {
+        const HWND window = GetAncestor(WindowFromPoint(at), GA_ROOT);
+        in.over = of_game(window) && ScreenToClient(window, &at) && GetClientRect(window, &client) && PtInRect(&client, at);
+    }
+    in.front = of_game(GetForegroundWindow());
+    const SHORT left = GetAsyncKeyState(GetSystemMetrics(SM_SWAPBUTTON) ? VK_RBUTTON : VK_LBUTTON);
+    in.left = (left & 0x8001) != 0;  // down now, or pressed and let go since the last look
+    SetThreadDpiAwarenessContext(old_dpi);
+
+    const auto out = r->pointer.step(in);
+    VimpCefInputV1 event{};
+    if (in.over) {
+        r->pointer_x = static_cast<int>(static_cast<int64_t>(at.x) * r->width / client.right);
+        r->pointer_y = static_cast<int>(static_cast<int64_t>(at.y) * r->height / client.bottom);
+    }
+    event.x = r->pointer_x;
+    event.y = r->pointer_y;
+    const auto send = [&](int kind, uint32_t modifiers) {
+        event.kind = kind;
+        event.modifiers = modifiers;
+        event.b = 1;
+        Input(r, event);
+    };
+    // The page at that point must take the mouse: without the game's focus none does (__vimpInspect in cli/src/nui.rs).
+    if ((out.move || out.leave) && r->width > 0 && r->height > 0) {
+        char call[96];
+        std::snprintf(call, sizeof call, "__vimpInspect(%.5f,%.5f)", out.leave ? -1.0 : double(event.x) / r->width,
+                      out.leave ? -1.0 : double(event.y) / r->height);
+        if (const auto frame = r->browser->GetMainFrame()) frame->ExecuteJavaScript(call, "", 0);
+    }
+    // Shift: the picker also takes elements with `pointer-events: none`, as most of a HUD is.
+    if (out.move) send(VIMP_CEF_MOUSE_MOVE, VIMP_CEF_SHIFT);
+    if (out.down) send(VIMP_CEF_MOUSE_DOWN, VIMP_CEF_LEFT | VIMP_CEF_SHIFT);
+    if (out.up) send(VIMP_CEF_MOUSE_UP, VIMP_CEF_SHIFT);
+    if (out.leave) send(VIMP_CEF_MOUSE_LEAVE, 0);
+}
+
 class DevToolsClient final : public CefClient, public CefLifeSpanHandler {
 public:
     explicit DevToolsClient(std::shared_ptr<Runtime> r) : runtime_(std::move(r)) {}
     CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
     void OnAfterCreated(CefRefPtr<CefBrowser> browser) override {
         runtime_->open.insert(browser->GetIdentifier());
-        if (runtime_->close_when_ready) browser->GetHost()->CloseBrowser(true);
+        if (runtime_->close_when_ready) {
+            browser->GetHost()->CloseBrowser(true);
+            return;
+        }
+        runtime_->devtools_open = true;
+        if (!runtime_->following) {
+            runtime_->following = true;
+            runtime_->pointer = {};
+            FollowPointer(runtime_);
+        }
     }
     void OnBeforeClose(CefRefPtr<CefBrowser> browser) override {
         runtime_->open.erase(browser->GetIdentifier());
+        runtime_->devtools_open = false;
         if (runtime_->open.empty() && !runtime_->browser) runtime_->finish();
     }
 private:
@@ -652,6 +728,9 @@ int devtools(VimpCefHost* h) {
         host->ShowDevTools(info, new DevToolsClient(r), CefBrowserSettings{}, CefPoint{});
     });
 }
+int game(VimpCefHost* h, uint32_t pid) {
+    return h && ui([r = h->runtime, pid] { r->game_pid = pid; });
+}
 int close(VimpCefHost* h) {
     if (!h || CefCurrentlyOn(TID_UI)) return 0;
     auto r = h->runtime;
@@ -677,7 +756,7 @@ int close(VimpCefHost* h) {
 CefRefPtr<CefApp> VimpCefApp() { return new App(); }
 const VimpCefApiV1* VimpCefApi() {
     static const VimpCefApiV1 api{VIMP_CEF_ABI_V1, sizeof(VimpCefApiV1),
-                                 create, post_json, resize, hidden, focus, input, devtools, close};
+                                 create, post_json, resize, hidden, focus, input, devtools, close, game};
     return &api;
 }
 

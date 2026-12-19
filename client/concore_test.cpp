@@ -1,6 +1,7 @@
 // concore_test: concore.h (the F8 console's lines, words, on/off values, Tab and resmon's text), no game.
 #include "concore.h"
 #include "contoolbar.h"
+#include "perfstats.h"
 
 #include <cstdio>
 #include <thread>
@@ -10,6 +11,8 @@ static void check(bool ok, const char* what) {
     std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
     if (!ok) ++g_fail;
 }
+
+#define CHECK(x) check((x), #x)
 
 int main() {
     using namespace concore;
@@ -143,6 +146,57 @@ int main() {
         const char* clicked = toolbar.pointer(l, 90, 32, false, true);
         check(clicked && std::string(clicked) == "nui_devtools", "same-entry click uses existing DevTools command");
         check(find("open_log") && find("resmon"), "toolbar log and resource monitor are typed commands");
+        contoolbar::Pointer p;
+        p.step(400, 300, true, 50, 50, 800, 600);
+        check(p.x == 400 && p.y == 300, "the pointer opens where Windows' cursor is, without motion from before");
+        p.step(410, 290, true, 9, -9, 800, 600);
+        check(p.x == 410 && p.y == 290, "a cursor the game shows is followed, not the raw motion");
+        p.step(410, 290, false, -30, 15, 800, 600);
+        check(p.x == 380 && p.y == 305, "raw motion moves it while the game hides and holds the cursor");
+        p.step(400, 300, false, 0, 0, 800, 600);
+        check(p.x == 380 && p.y == 305, "a warp back to the centre does not move it");
+        p.step(400, 300, false, -5000, -5000, 800, 600);
+        check(p.x == 0 && p.y == 0, "it stays in the game's window");
+        p.reset();
+        p.step(400, 300, false, 0, 0, 800, 600);
+        p.step(390, 310, false, 0, 0, 800, 600);
+        check(p.x == 390 && p.y == 310, "with no raw motion a hidden cursor's own steps move it");
+    }
+    {
+        // The performance overlays' numbers (perfstats.h).
+        using namespace perfstats;
+        CHECK(ceiling(58, 50) == 100 && ceiling(12, 50) == 50 && ceiling(130, 50) == 200 && ceiling(-1, 10) == 10);
+        CHECK(say(-1, "%.0f%%") == "-" && say(61.4f, "%.0f%%") == "61%");
+        Series s;
+        for (int i = 0; i < 200; ++i) s.push(static_cast<float>(i));
+        CHECK(s.v.size() == kReadings && s.last() == 199 && s.peak() == 199);
+
+        Pings p;
+        CHECK(p.loss(1000) == -1);
+        for (uint64_t t = 1000; t < 11000; t += 1000) {  // one a second, one of ten lost
+            p.sent(t, false);
+            if (t != 4000) CHECK(p.answered(t, t + 40));
+        }
+        CHECK(p.rtt == 40 && p.jitter == 0);
+        CHECK(p.loss(13000) == 10);
+        p.sent(13000, true);
+        CHECK(p.loss(13100) == 10);            // still on its way: not lost yet
+        CHECK(!p.answered(13000, 13080));      // an extra one is not the clock's
+        CHECK(p.rtt == 40 && p.jitter == 0);   // the best of the last five
+        for (uint64_t t = 13010; t < 13050; t += 10) {
+            p.sent(t, true);
+            p.answered(t, t + 80);
+        }
+        CHECK(p.rtt == 80 && p.jitter == 5);
+        p.sent(13070, true);
+        p.answered(13070, 13060);              // sent after the frame began: no time at all, never negative
+        CHECK(p.rtt == 0);
+        CHECK(p.answered(4000, 13100));        // late after all: no longer lost
+        CHECK(p.loss(13200) == 0);
+        CHECK(p.answered(4000, 13200));        // a repeated answer changes nothing
+        CHECK(p.loss(60000) == -1);            // nothing sent lately: not known
+        p.reset();
+        CHECK(p.rtt == -1 && p.pings.empty());
     }
     std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);
     return g_fail ? 1 : 0;

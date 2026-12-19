@@ -62,6 +62,7 @@ type PostJson = unsafe extern "C" fn(*mut Opaque, *const c_char, usize) -> c_int
 type Resize = unsafe extern "C" fn(*mut Opaque, c_int, c_int, f32) -> c_int;
 type Flag = unsafe extern "C" fn(*mut Opaque, c_int) -> c_int;
 type SendInput = unsafe extern "C" fn(*mut Opaque, *const Input) -> c_int;
+type Number = unsafe extern "C" fn(*mut Opaque, u32) -> c_int;
 type Command = unsafe extern "C" fn(*mut Opaque) -> c_int;
 
 #[repr(C)]
@@ -76,6 +77,7 @@ pub(crate) struct ApiV1 {
     input: Option<SendInput>,
     devtools: Option<Command>,
     close: Option<Command>,
+    game: Option<Number>,
 }
 
 /// Checked, non-null API copied from the bootstrap's function table.
@@ -89,6 +91,7 @@ pub(crate) struct Api {
     input: SendInput,
     devtools: Command,
     close: Command,
+    game: Number,
     _thread: PhantomData<Rc<()>>,
 }
 
@@ -115,6 +118,7 @@ impl Api {
             input: v1.input.ok_or("CEF API missing input")?,
             devtools: v1.devtools.ok_or("CEF API missing devtools")?,
             close: v1.close.ok_or("CEF API missing close")?,
+            game: v1.game.ok_or("CEF API missing game")?,
             _thread: PhantomData,
         })
     }
@@ -250,6 +254,11 @@ impl Host {
 
     pub(crate) fn devtools(&self) -> bool {
         self.raw.is_some_and(|p| unsafe { (self.api.devtools)(p.as_ptr()) > 0 })
+    }
+
+    /// The game's process: DevTools' element picker works over its window.
+    pub(crate) fn game(&self, pid: u32) -> bool {
+        self.raw.is_some_and(|p| unsafe { (self.api.game)(p.as_ptr(), pid) > 0 })
     }
 
     /// Retains the context on error: active CEF callbacks may still be using it.
