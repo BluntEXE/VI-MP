@@ -26,6 +26,10 @@ struct Env {
     // My server id (-1 before WELCOME).
     int (*myServerId)() = nullptr;
     std::string (*myName)() = nullptr;
+    // Numeric address of the active game's remote peer (empty until WELCOME or after disconnect).
+    std::string (*serverEndpoint)() = nullptr;
+    // The loaded game's PE build stamp, or 0 if unknown.
+    uint32_t (*gameBuild)() = nullptr;
     // The other players as the client knows them: server id, name and ped (none: not in range).
     struct Remote {
         int id;

@@ -281,11 +281,19 @@ fn reason(e: &mlua::Error) -> String {
 }
 
 pub fn run_manifest(file: &str, src: &[u8]) -> Result<Manifest, String> {
+    eval_manifest(file, src, false)
+}
+
+fn eval_manifest(file: &str, src: &[u8], quiet: bool) -> Result<Manifest, String> {
     let m = Arc::new(Mutex::new(Manifest::default()));
     let run = || -> mlua::Result<()> {
         let lua = Lua::new_with(StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::UTF8 | StdLib::COROUTINE, LuaOptions::default())?;
         lua.set_memory_limit(MAX_MEMORY)?;
         crate::luaval::install(&lua)?;
+        // A diagnostic command owns stdout/stderr; a manifest may normally print arbitrary text.
+        if quiet {
+            lua.load("print = function(...) end; warn = print").exec()?;
+        }
         let to = m.clone();
         let add = lua.create_function(move |lua, (key, value): (String, Value)| {
             let v = manifest_value(lua, &value, 0);
@@ -388,10 +396,14 @@ pub struct Resource {
 
 impl Resource {
     pub fn load(name: &str, dir: &Path) -> Result<Resource, String> {
+        Self::read(name, dir, false)
+    }
+
+    fn read(name: &str, dir: &Path, quiet: bool) -> Result<Resource, String> {
         let file = ["fxmanifest.lua", "__resource.lua"].into_iter().find(|f| dir.join(f).is_file());
         let Some(file) = file else { return Err(format!("{name}: no fxmanifest.lua in {}", dir.display())) };
         let src = std::fs::read(dir.join(file)).map_err(|e| format!("{name}: {e}"))?;
-        let manifest = run_manifest(file, &src).unwrap_or_else(|e| Manifest { problem: Some(e), ..parse_manifest(&String::from_utf8_lossy(&src)) });
+        let manifest = eval_manifest(file, &src, quiet).unwrap_or_else(|e| Manifest { problem: Some(e), ..parse_manifest(&String::from_utf8_lossy(&src)) });
         Ok(Resource { name: name.to_string(), dir: dir.to_path_buf(), manifest })
     }
 
@@ -645,6 +657,16 @@ pub fn is_client_sync_convar(name: &str) -> bool {
 /// Reads `server.cfg` and every resource it starts from `root`. Problems go to `log`;
 /// a resource that cannot be read is left out, not the whole server.
 pub fn load(cfg: &ServerCfg, root: &Path) -> Loaded {
+    resolve(cfg, root, false, &mut |_, _| {})
+}
+
+/// Read manifest metadata without starting resource scripts. The callback is suitable for reports;
+/// never print the returned raw logs or convars (Lua/cfg diagnostics can contain private values).
+pub fn inspect(cfg: &ServerCfg, root: &Path, issue: &mut dyn FnMut(&str, &'static str)) -> Loaded {
+    resolve(cfg, root, true, issue)
+}
+
+fn resolve(cfg: &ServerCfg, root: &Path, quiet: bool, issue: &mut dyn FnMut(&str, &'static str)) -> Loaded {
     let mut l = Loaded::default();
     for (k, v) in &cfg.convars {
         if is_client_sync_convar(k) {
@@ -654,16 +676,22 @@ pub fn load(cfg: &ServerCfg, root: &Path) -> Loaded {
         }
     }
     let mut stack: Vec<String> = Vec::new();
-    fn add(name: &str, root: &Path, l: &mut Loaded, stack: &mut Vec<String>) {
-        if l.resources.iter().any(|r| r.name == name) || stack.iter().any(|s| s == name) {
+    fn add(name: &str, root: &Path, l: &mut Loaded, stack: &mut Vec<String>, quiet: bool, issue: &mut dyn FnMut(&str, &'static str)) {
+        if stack.iter().any(|s| s == name) {
+            issue(name, "dependency_cycle");
+            return;
+        }
+        if l.resources.iter().any(|r| r.name == name) {
             return;
         }
         let Some(dir) = find_resource(root, name) else {
+            issue(name, "resource_not_found");
             l.log.push(format!("resource {name}: not found in {}", root.display()));
             return;
         };
-        match Resource::load(name, &dir) {
+        match Resource::read(name, &dir, quiet) {
             Ok(r) => {
+                if r.manifest.problem.is_some() { issue(name, "invalid_manifest"); }
                 l.log.extend(r.manifest_problem());
                 stack.push(name.to_string());
                 for d in r.manifest.dependencies() {
@@ -671,7 +699,7 @@ pub fn load(cfg: &ServerCfg, root: &Path) -> Loaded {
                     if d.starts_with('/') {
                         continue;
                     }
-                    add(&d, root, l, stack);
+                    add(&d, root, l, stack, quiet, issue);
                 }
                 stack.pop();
                 for (k, def) in r.declared_convars() {
@@ -679,6 +707,7 @@ pub fn load(cfg: &ServerCfg, root: &Path) -> Loaded {
                 }
                 for f in r.server_files().iter().chain(r.client_files().iter()) {
                     if !f.starts_with('@') && !r.dir.join(f).is_file() {
+                        issue(name, "missing_declared_file");
                         l.log.push(format!("resource {name}: missing file {f}"));
                     }
                 }
@@ -689,11 +718,11 @@ pub fn load(cfg: &ServerCfg, root: &Path) -> Loaded {
                 ));
                 l.resources.push(r);
             }
-            Err(e) => l.log.push(format!("resource {e}")),
+            Err(e) => { issue(name, "unreadable_manifest"); l.log.push(format!("resource {e}")); }
         }
     }
     for name in &cfg.start {
-        add(name, root, &mut l, &mut stack);
+        add(name, root, &mut l, &mut stack, quiet, issue);
     }
     l
 }

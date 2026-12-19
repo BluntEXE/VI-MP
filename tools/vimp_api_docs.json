@@ -2746,6 +2746,18 @@
       "example": "AddEventHandler('weaponDropGone', function(dropId) print('expired:', dropId) end)"
     },
     {
+      "name": "onResourceStarting",
+      "side": "server",
+      "source": "nil",
+      "cancelable": true,
+      "params": [
+        {"name": "resourceName", "type": "string", "desc": "Name of the resource about to start."}
+      ],
+      "summary": "Fired in running server resources before the candidate executes scripts or announces files to clients.",
+      "notes": "Call CancelEvent() synchronously to keep the candidate stopped. Start the supervising resource before its targets.",
+      "example": "AddEventHandler('onResourceStarting', function(name) if name == 'maintenance_only' then CancelEvent() end end)"
+    },
+    {
       "name": "onResourceStart",
       "side": "shared",
       "source": "nil",

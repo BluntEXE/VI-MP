@@ -81,7 +81,8 @@ namespace CitizenFX.Core.Native
             return r.Count > 0 && (bool)Conv.To(r[0], typeof(bool));
         }
 
-        public static int GetGameBuildNumber() => Get<int>("GetGameBuildNumber");
+        public static int GetGameBuildNumber() => unchecked((int)Get<uint>("GetGameBuildNumber"));
+        public static string GetCurrentServerEndpoint() => Get<string>("GetCurrentServerEndpoint");
         public static string GetGameName() => Get<string>("GetGameName");
         public static bool IsDuplicityVersion() => false;
         public static bool IsPauseMenuActive() => Get<bool>("IsPauseMenuActive");

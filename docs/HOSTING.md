@@ -63,6 +63,31 @@ Without `--bind` (or `endpoint_add_udp` in the cfg) it listens on this PC only. 
 `VI:MP server "<name>" ... on 0.0.0.0:7788` once it runs, and takes commands (below). To keep it running after you
 log off, run it as a service or a scheduled task, or under a panel such as Pterodactyl.
 
+### Check a deployment without starting it
+
+Before the first start (or with the instance stopped), run the same binary from the same working
+directory with the same flags as normal, adding `check` first:
+
+```sh
+./vimp-server check --cfg server/server.cfg
+./vimp-server check --json --cfg server/server.cfg
+```
+
+The JSON form writes **one object** to stdout. Exit **0** means the local checks passed, **1** means
+a deployment check failed, and **2** means CLI usage was invalid (usage on stderr, no JSON). As in
+startup, a cfg is only read with `--cfg`; `exec` includes and CLI overrides are respected. With no
+cfg, `config.status` is `defaults` and no resources are resolved. `resolved_resources` lists manifest
+metadata in dependency order, not running scripts. Missing dependencies, invalid manifests, cycles and
+missing declared literal files are problems; wildcard expansion follows normal startup.
+`config.notices` counts normal config diagnostics (including fallbacks); it is not an error count.
+Values from convars, passwords, script/manifest messages and raw config diagnostics are not printed.
+
+`udp.status` and `tcp.status` are independent. Both must be `bindable` to pass; `address_in_use`
+can simply mean the server is already running. For the deployment port, do not use port 0: it asks
+the OS for arbitrary ephemeral ports. The probes are dropped immediately; check does not open the
+database, create keys/logs, run resource scripts or publish the server. A pass does **not** reserve
+a port, exercise game clients, validate firewall/NAT or establish public reachability.
+
 ### The server alone (Windows and Linux)
 
 Each release also has the server without the launcher or the game's files, for a VPS or a PC that only hosts:

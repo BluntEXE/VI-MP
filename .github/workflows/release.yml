@@ -12,8 +12,9 @@
 # It also carries the server alone, for people who host without the launcher: VI-MP-server-v<version>-win64.zip
 # (tools/package-release.ps1) and VI-MP-server-v<version>-linux-{x64,arm64}.tar.gz (tools/package-server.sh, built in
 # the linux-server job). None of their names ends with -windows-x64.zip: the launcher's updater takes that one.
-# Jobs: version; then linux-server (x64, arm64), windows-rust and windows-client side by side; windows packs the
-# Windows files once its two are done; publish releases everything once windows and linux-server are done.
+# Jobs: version; then linux-server (x64, arm64), windows-rust, windows-rust-test and windows-client side by side;
+# windows packs the Windows files once windows-rust and windows-client are done; publish releases everything once
+# windows, windows-rust-test and linux-server are done. The Rust tests run beside the packing instead of before it.
 name: Release
 
 on:
@@ -164,8 +165,8 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
-  # The Windows build is three jobs: windows-rust and windows-client side by side (and beside linux-server), then
-  # windows packs their files. windows-rust: vimp.exe, vimp-server and vimp-bot, and every Rust test.
+  # The Windows build is three jobs: windows-rust and windows-client side by side (and beside linux-server and
+  # windows-rust-test), then windows packs their files. windows-rust: vimp.exe, vimp-server and vimp-bot.
   windows-rust:
     needs: version
     if: needs.version.outputs.skip != 'true'
@@ -185,7 +186,12 @@ jobs:
           rustup default stable
           rustc --version
 
+      # One cache for windows-rust and windows-rust-test (same flags, so the same built dependencies). Only the test
+      # job saves it: it builds everything the build job does, and the test-only dependencies too.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-rust
+          save-if: false
 
       - name: Build Rust (vimp.exe, vimp-server, vimp-bot)
         env:
@@ -194,8 +200,6 @@ jobs:
         run: |
           cargo build --release --locked
           if ($LASTEXITCODE) { throw 'cargo build failed' }
-          cargo test --release --locked -q
-          if ($LASTEXITCODE) { throw 'cargo test failed' }
 
       - uses: actions/upload-artifact@v4
         with:
@@ -205,6 +209,38 @@ jobs:
             target/release/vimp-server.exe
             target/release/vimp-bot.exe
           if-no-files-found: error
+
+  # Every Rust test on Windows, with the release's flags. Nothing is published unless it passes (publish needs it),
+  # but the packing does not wait for it.
+  windows-rust-test:
+    needs: version
+    if: needs.version.outputs.skip != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          rustc --version
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-rust
+
+      - name: cargo test
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static --remap-path-prefix=${{ github.workspace }}=vimp
+        run: |
+          cargo test --release --locked -q
+          if ($LASTEXITCODE) { throw 'cargo test failed' }
 
   # vimp.asi, ViceHook and its loader, and the C# API (client and server).
   windows-client:
@@ -237,9 +273,28 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
+      # The built SDK and loader are the same until the pinned commit or a patch changes. Kept: what vimp.asi and the
+      # packing read (sdk/inc, build/Release, the licences). Saved only by runs on develop and main, the release's own.
+      - name: Cache ViceHook
+        id: vicehook-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/vicehook/sdk
+            ${{ runner.temp }}/vicehook/build/Release
+            ${{ runner.temp }}/vicehook/build/_deps/**/LICENSE.txt
+            ${{ runner.temp }}/vicehook/LICENSE
+            ${{ runner.temp }}/vicehook/NOTICE.md
+          key: vicehook-release-${{ env.VICEHOOK_COMMIT }}-${{ hashFiles('third_party/vicehook-patches/*.patch') }}
+
       - name: Build ViceHook and its loader (with VI:MP's overlay patch)
         run: |
           $vh = Join-Path $env:RUNNER_TEMP 'vicehook'
+          "VICEHOOK_DIR=$vh" >> $env:GITHUB_ENV
+          if ('${{ steps.vicehook-cache.outputs.cache-hit }}' -eq 'true') {
+            Write-Host 'ViceHook restored from the cache'
+            exit 0
+          }
           git -c init.defaultBranch=main init -q $vh
           git -C $vh config core.autocrlf false
           git -C $vh fetch -q --depth 1 $env:VICEHOOK_REPO $env:VICEHOOK_COMMIT
@@ -254,7 +309,6 @@ jobs:
           # (VIctory forks such as Raptor, an older larp); vimp.exe puts it beside that layer's program.
           cmake --build "$vh/build" --config Release --parallel --target ViceHook ViceHookLoader
           if ($LASTEXITCODE) { throw 'ViceHook build failed' }
-          "VICEHOOK_DIR=$vh" >> $env:GITHUB_ENV
 
       - name: Build vimp.asi
         env:
@@ -415,7 +469,7 @@ jobs:
 
   # The release itself, once the Windows and Linux files are all built.
   publish:
-    needs: [version, linux-server, windows]
+    needs: [version, linux-server, windows, windows-rust-test]
     if: needs.version.outputs.skip != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15

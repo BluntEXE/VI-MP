@@ -273,6 +273,10 @@ What this stops, and what it does not:
   commands and admin rights by ACE, the limits on a client's events and state writes, the flood limits on
   movement and nodes, the distance checks on seats, damage caps and the PvP rule, and the checks a resource makes
   in its own server events (never give money or items because a client event said so).
+- **What a script reads about a player or a vehicle is what a game said.** The server checks who may speak for an
+  entity, seats and kills, but `GetEntitySpeed`, `GetEntityHealth`, `GetVehicleEngineHealth`,
+  `GetVehicleDoorLockStatus` and the like repeat the game that drives it, and a modified client can lie. They are fine
+  to show or to refuse something; do not ban, pay or unlock on them alone.
 
 ## What VI:MP never does
 

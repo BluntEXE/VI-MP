@@ -20,7 +20,6 @@ constexpr uint8_t EVENT_PROJECTILE = 9;
 // Verified ViceHook native hashes (sdk/inc/natives.h).
 constexpr uint64_t kIsPedReloading = 0x739BA6AEDB4EFF39ull;         // IS_PED_RELOADING
 constexpr uint64_t kTaskReloadWeapon = 0xA94632D29D2D6E90ull;       // TASK_RELOAD_WEAPON
-constexpr uint64_t kSetAmmoInClip = 0x29A34B68232D56CBull;          // SET_AMMO_IN_CLIP(ped, weapon, rounds): BOOL
 constexpr uint64_t kIsPedDoingDriveby = 0xE4070D404D3F7933ull;      // IS_PED_DOING_DRIVEBY
 constexpr uint64_t kGetParachuteState = 0x833686498630267Dull;      // GET_PED_PARACHUTE_STATE
 constexpr uint64_t kIsParachuteFreeFall = 0xF0E3EDFF82317425ull;    // IS_PED_IN_PARACHUTE_FREE_FALL
@@ -106,15 +105,13 @@ inline void forget(uint16_t net) {
     g.remoteProps.erase(net);
 }
 
-// A copy's reload. Its clip is emptied first: the copy fires a single shot for each SHOOT (the rest are harmless
-// bullets, burst.h), so its clip is seldom as low as its player's, and the game's reload has little or nothing to
-// reload. SET_AMMO_IN_CLIP (rage.tools, corroborated): its handler (game+0x4A8E1C0) reads the ped, a 64-bit weapon
-// hash and the rounds, and calls game+0x4AA3F60, which finds that weapon among the ped's items (game+0x10FF7B0) and
-// returns false when it has none; its rounds stay in its reserve (arm.h kAmmo). Then TASK_RELOAD_WEAPON, as before.
-// false: faulted. `emptied`: what SET_AMMO_IN_CLIP said (false with no weapon in hand).
+// A copy's reload: TASK_RELOAD_WEAPON only. 0.3.5-beta.8 emptied the copy's clip first with SET_AMMO_IN_CLIP
+// (#323), but that native takes no weapon hash in GTA VI: its handler faulted while holding a lock of the game's, and
+// the game froze. If the copy still has rounds in its clip the game may play no reload; that is the price.
+// `weapon` is the held weapon reloadsync matched; false: faulted.
 inline bool guardedReload(Ped copy, uint32_t weapon) {
+    if (!weapon) return false;
     __try {
-        if (!vh::invoke<BOOL>(kSetAmmoInClip, copy, static_cast<uint64_t>(weapon), 0)) return false;
         vh::invoke<void>(kTaskReloadWeapon, copy, TRUE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }

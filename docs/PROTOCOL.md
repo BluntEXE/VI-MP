@@ -127,7 +127,9 @@ VEHSTATE (client/vehsync.h) is a vehicle's look and state, from whoever drives i
 the server keeps the newest one for whoever starts to see the vehicle, as any node. The preset is the game's hash of
 a vehicle's variant, paint and fitted parts; a car handed over keeps the one it came with. Its versions count per
 vehicle: the next one sent is the last one seen plus 1, so a new owner's is newer than the old one's. Longer data
-is read as far as it is known. A 0.2.x client ignores the node and a 0.2.x server passes it on.
+is read as far as it is known. A 0.2.x client ignores the node and a 0.2.x server passes it on. The server also reads
+it for its scripts (`read_vehstate`, proto/src/lib.rs): a vehicle without the node is whole and shut, its lights
+count as known only with bit 6 of the flags, and its locks only with bit 4 or bit 6 of flags2.
 The owner reads the car it is in, and its own cars within 30 m, four times a second, and sends when something
 changes (health only by 8 or more), and again every 15 s while the car is not whole. A copy applies only what
 differs from what it last applied; a broken part that is whole again is the game's own repair; its doors are left
@@ -251,7 +253,7 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | Kind | Name | Body | Direction |
 |---|---|---|---|
 | 1 | HELLO_SCRIPTS | (none) | client: I run scripts. Until then the server sends this client no BLOB, so an older vimp.asi never gets an item it cannot read |
-| 2 | EVENT | string name, msgpack arguments | both ways: TriggerServerEvent / TriggerClientEvent |
+| 2 | EVENT | string name, msgpack arguments | both ways: TriggerServerEvent / TriggerClientEvent, except for the reserved chat request below |
 | 3 | FILE | string resource, string path, bytes | server: a client file of a started resource |
 | 4 | START | string resource, then its client scripts in run order (strings) | server: every file of it was sent; start it. A START of a resource that already runs replaces it |
 | 5 | STOP | resource name, the whole body (no length) | server: stop it and forget its files. A restart is STOP, the new FILEs, START |
@@ -420,8 +422,11 @@ A server's owner can keep its players' logs to find what went wrong in their gam
 - The client's log holds no password or key. Old files are not removed by the server.
 - The last session first: at every start a client keeps its last log as `vimp-<name>-anterior.log`. When that
   session did not close cleanly (its `vimp-<name>-sesion.txt` was still there: a crash, a hang ended by hand) and
-  `log_upload_previous=1` (the default), the end of that log (`log_previous_kb`, 256) goes first, between two
-  `-----` lines, once a game. Nothing new on the wire: it is part of the same LOG stream. With `crash_log=1` and
+  `log_upload_previous=1` (the default), a joined server that requests logs may receive the end of a saved log
+  only if the old session joined the same configured server address and the saved file matches its local marker.
+  Unattributed, offline, legacy or other-server logs stay local: no previous log lines are copied into the
+  current log. An eligible excerpt (`log_previous_kb`, 256) goes first, between two `-----` lines, once a game.
+  The origin marker stays local. Nothing new on the wire: the excerpt is part of the same LOG stream. With `crash_log=1` and
   `hang_log_ms` (`client/crashwatch.h`) that log ends with the `crash:` or `hang:` lines that say what happened.
 - The server's own console: `vimp_server_log on` (off by default) writes it to
   `<vimp_server_log_dir>/<UTC date>_<UTC time>.log` (default `server-logs`), one file per start, the lines before
@@ -451,7 +456,17 @@ only once the resources have let the player in, so that they can keep a queue.
 A player kicked or banned (`kick`, `ban`, DropPlayer, TempBanPlayer) is sent REFUSE and dropped; for 30 s its
 PINGs, and a HELLO of the same session, are answered with that REFUSE again, in case the first was lost. A banned
 client's HELLO is answered with REFUSE. A client refused sends no more HELLOs. The short reason fits what an
-older client reads (32 bytes); the whole one follows it. A chat line that starts with `/kick`, `/ban`, `/unban`,
+older client reads (32 bytes); the whole one follows it.
+
+A client that sees `vimpChat.commandFallback: true` in `/info.json` can ask about an unknown slash
+command with a reliable EVENT named `__vimp_internal:chatFallback`. For this reserved name only, the
+body after the string name is the UTF-8 command line (leading slash included, at most 600 bytes), not
+msgpack. The request is subject to the normal chat limit and mute, cannot be sent as LATENT, and is
+never dispatched as a resource net event or broadcast as chat. A running resource must listen for
+`__cfx_internal:commandFallback` before the server advertises support. If no handler consumes the
+request, only the originating player gets an ordinary CHAT reply. Existing CHAT packets are unchanged.
+
+A chat line that starts with `/kick`, `/ban`, `/unban`,
 `/banlist`, `/license_links`, `/license_link`, `/license_unlink` or the name of a command a server script registered (`RegisterCommand`) is a command, not chat: it is
 not shown to anyone, and needs ACE `command.<name>` unless the command is not restricted.
 

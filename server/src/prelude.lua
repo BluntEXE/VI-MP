@@ -274,18 +274,24 @@ end
 -- ---- events --------------------------------------------------------------------------------------
 local handlers, netSafe, nextKey = {}, {}, 0
 local invoking = nil
+local FALLBACK_EVENT = '__cfx_internal:commandFallback'
 
 function AddEventHandler(name, fn)
 	nextKey = nextKey + 1
 	handlers[name] = handlers[name] or {}
 	handlers[name][#handlers[name] + 1] = { key = nextKey, fn = fn }
+	if IS_SERVER and name == FALLBACK_EVENT then host.command_fallback_registered(true) end
 	return { key = nextKey, name = name }
 end
 function RemoveEventHandler(h)
 	local list = h and handlers[h.name]
 	if not list then return end
 	for i, e in ipairs(list) do
-		if e.key == h.key then table.remove(list, i) return end
+		if e.key == h.key then
+			table.remove(list, i)
+			if IS_SERVER and h.name == FALLBACK_EVENT and #list == 0 then host.command_fallback_registered(false) end
+			return
+		end
 	end
 end
 function RegisterNetEvent(name, fn)

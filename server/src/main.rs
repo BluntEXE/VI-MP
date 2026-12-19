@@ -5,6 +5,8 @@
 //!
 //! Std only, one thread, no game: runs on the host's PC or on a VPS.
 
+mod preflight;
+
 use std::collections::HashSet;
 use std::net::UdpSocket;
 use std::time::{Duration, Instant};
@@ -12,10 +14,10 @@ use std::time::{Duration, Instant};
 use vimp_proto::{DEFAULT_PORT, MAX_RANGE, MAX_TICK_HZ, MIN_RANGE, MIN_TICK_HZ, VERSION};
 use vimp_server::resources::{self, ServerCfg};
 use vimp_proto::blob;
-use vimp_server::manager::{self, Manager};
+use vimp_server::manager::Manager;
 use vimp_server::script::{Out, Runtime};
 use vimp_server::bans::Bans;
-use vimp_server::{admin, entities, features, ClientResource, Config, Core, ScriptIn};
+use vimp_server::{admin, entities, features, Config, Core, ScriptIn};
 
 /// The resources' server side: the Lua runtime, and what starts and stops resources in it.
 struct Scripts {
@@ -29,7 +31,8 @@ const TEMP_BAN_MINUTES: u64 = 10;
 
 fn usage() -> ! {
     eprintln!(
-        "vimp-server [--bind 127.0.0.1:{DEFAULT_PORT}] [--max 32] [--range 300] [--hz 20] [--name VI:MP] [--spawn x,y,z[,heading]]
+        "vimp-server check [--json] [same server flags]: check local configuration, resources and UDP/TCP, then exit.
+         vimp-server [--bind 127.0.0.1:{DEFAULT_PORT}] [--max 32] [--range 300] [--hz 20] [--name VI:MP] [--spawn x,y,z[,heading]]
                      [--password P] [--cfg server.cfg] [--resources dir]
          --range: metres within which players see each other ({MIN_RANGE} to {MAX_RANGE}; cfg: vimp_range).
          --hz: snapshots a second ({MIN_TICK_HZ} to {MAX_TICK_HZ}; cfg: vimp_tick_hz). Clients send 30 poses a second (fixed since 0.3.3; older clients follow setr vimp_pose_hz).
@@ -50,6 +53,7 @@ fn usage() -> ! {
 }
 
 struct Opts {
+    json: bool,
     cfg_path: Option<String>,
     cfg: Option<ServerCfg>,
     resources: Option<String>,
@@ -65,7 +69,7 @@ fn parse_spawn(s: &str) -> Option<[f32; 4]> {
     Some([n[0], n[1], n[2], n.get(3).copied().unwrap_or(0.0)])
 }
 
-fn movement_config(c: &mut Config, max_speed: Option<&str>) {
+fn movement_config(c: &mut Config, max_speed: Option<&str>, log: &dyn Fn(&str)) {
     if let Some(v) = max_speed.filter(|s| !s.trim().is_empty()) {
         match v.trim().parse::<f32>() {
             Ok(n) if n.is_finite() && n > 0.0 => c.move_max_speed = n,
@@ -74,17 +78,17 @@ fn movement_config(c: &mut Config, max_speed: Option<&str>) {
     }
 }
 
-fn config() -> (String, Config, Opts) {
-    let mut o = Opts { cfg_path: None, cfg: None, resources: None, master: None };
+fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) -> (String, Config, Opts) {
+    let mut o = Opts { json: false, cfg_path: None, cfg: None, resources: None, master: None };
     let mut bind: Option<String> = None;
     let mut c = Config::default();
     c.min_client = Some(env!("CARGO_PKG_VERSION").to_string());  // vimp_min_client_version server (see below)
     let (mut name, mut max, mut spawn, mut password) = (None, None, None, None);
     let (mut range, mut hz): (Option<f32>, Option<u16>) = (None, None);
-    let mut a = std::env::args().skip(1);
     while let Some(k) = a.next() {
         let mut v = || a.next().unwrap_or_else(|| usage());
         match k.as_str() {
+            "--json" if check => o.json = true,
             "--bind" => bind = Some(v()),
             "--cfg" => o.cfg_path = Some(v()),
             "--resources" => o.resources = Some(v()),
@@ -189,7 +193,7 @@ fn config() -> (String, Config, Opts) {
                         _ => log(&format!("server.cfg: vimp_world {d} is not on or off: keeping {}", if c.world { "on" } else { "off" })),
                     }
                 }
-                movement_config(&mut c, cfg.var("vimp_move_max_speed"));
+                movement_config(&mut c, cfg.var("vimp_move_max_speed"), log);
                 for name in vimp_server::world::CONVARS {
                     if let Some(v) = cfg.var(name).filter(|s| !s.trim().is_empty()) {
                         c.world_settings.push((name.to_string(), v.trim().to_string()));
@@ -400,6 +404,12 @@ fn config() -> (String, Config, Opts) {
     (bind.unwrap_or_else(|| format!("127.0.0.1:{DEFAULT_PORT}")), c, o)
 }
 
+fn resource_root(o: &Opts, cfg_path: &std::path::Path) -> std::path::PathBuf {
+    o.resources.as_ref().map(std::path::PathBuf::from).unwrap_or_else(|| {
+        cfg_path.parent().unwrap_or(std::path::Path::new(".")).join("resources")
+    })
+}
+
 /// Reads the resources server.cfg starts, and starts their server scripts; the client side goes to
 /// `core`. None: no --cfg.
 fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>) -> Option<Scripts> {
@@ -411,30 +421,11 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>)
         log(&format!("server.cfg: ignored: {l}"));
     }
     *public = cfg.info.iter().filter_map(|k| cfg.convars.get(k).map(|v| (k.clone(), v.0.clone()))).collect();
-    let root = match &o.resources {
-        Some(r) => std::path::PathBuf::from(r),
-        None => cfg_path.parent().unwrap_or(std::path::Path::new(".")).join("resources"),
-    };
+    let root = resource_root(o, cfg_path);
     let mut loaded = resources::load(cfg, &root);
     for l in &loaded.log {
         log(l);
     }
-    let mut client: Vec<ClientResource> = Vec::new();
-    let mut problems = Vec::new();
-    for r in &loaded.resources {
-        client.push(manager::client_resource(r, &mut problems));
-    }
-    for l in &problems {
-        log(l);
-    }
-    let bytes: usize = client.iter().flat_map(|c| c.files.iter()).map(|f| f.2.len()).sum();
-    log(&format!(
-        "{} resource(s), {} convar(s); client files: {:.1} KB",
-        loaded.resources.len(),
-        loaded.convars.len(),
-        bytes as f64 / 1024.0
-    ));
-    core.set_client_resources(client);
     // rateLimiter_<name>_rate and _burst of server.cfg (FiveM's convars).
     for (name, value) in &loaded.convars {
         core.limits.set_convar(name, &value.0);
@@ -481,23 +472,32 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>)
         rt.set_db_strict(false);
         log("database: vimp_db_strict off: a resource's SQL may ATTACH other files, VACUUM, load extensions and read every resource's KVP (vimp_kvp)");
     }
-    let mut started = Vec::new();
-    let mut s = Scripts { rt, mgr: Manager::new(root.clone(), Vec::new()) };
+    let mut s = Scripts { rt, mgr: Manager::new(root, Vec::new()) };
     for l in cfg.ignored.iter().filter(|l| is_ace(l)) {
         s.rt.command(l, 0);
     }
     handle_out(&mut s, core);
     for r in loaded.resources {
-        match s.rt.start(&r) {
-            Ok(()) => {
-                log(&format!("started {}", r.name));
-                started.push(r);
-            }
+        let name = r.name.clone();
+        match s.mgr.start_configured(&mut s.rt, r) {
+            Ok(()) => log(&format!("started {name}")),
             Err(e) => log(&format!("cannot start {e}")),
         }
         handle_out(&mut s, core);
     }
-    s.mgr = Manager::new(root, started);
+    let mut problems = Vec::new();
+    let client = s.mgr.client_resources(&mut problems);
+    for l in &problems {
+        log(l);
+    }
+    let bytes: usize = client.iter().flat_map(|c| c.files.iter()).map(|f| f.2.len()).sum();
+    log(&format!(
+        "{} resource(s), {} convar(s); client files: {:.1} KB",
+        client.len(),
+        loaded.convars.len(),
+        bytes as f64 / 1024.0
+    ));
+    core.set_client_resources(client);
     sync_features(&mut s, core, true);
     Some(s)
 }
@@ -664,6 +664,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 ScriptIn::ScriptsReady { id } => core.send_resources(id),
                 // With no scripts there are no access lists: no player may.
                 ScriptIn::Command { from, .. } => core.tell(from, "Access denied: this server has no admins."),
+                ScriptIn::CommandFallback { from, .. } if !dropped.contains(&from) => core.tell(from, "Unknown command."),
                 ScriptIn::Resmon { from } => core.send_blob(from as i32, blob::KIND_RESMON, &blob::resmon(blob::RESMON_NO_SCRIPTS, &[])),
                 ScriptIn::Devtools { from } => core.send_blob(from as i32, blob::KIND_DEVTOOLS, &[0]),
                 ScriptIn::WeaponDamage { from, target, damage, weapon } => core.deliver_hurt(from, target, damage, weapon),
@@ -724,6 +725,15 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                     core.deliver_hurt(from, target, damage, weapon);
                 }
             }
+            ScriptIn::CommandFallback { from, line } => {
+                if !dropped.contains(&from) && !core.reject_muted_chat(from) {
+                    // A stale command list can route a known command here. Use the live, ACE-checked registry first.
+                    let cmd = line.trim_start_matches('/').trim_start();
+                    if !rt.command(cmd, from) && !rt.command_fallback(from, cmd) {
+                        core.tell(from, "Unknown command.");
+                    }
+                }
+            }
             ScriptIn::Chat { from, name, line } => {
                 if !dropped.contains(&from) && !core.reject_muted_chat(from) && !rt.chat_message_event(from, &name, &line) {
                     core.deliver_chat(from, &name, &line);
@@ -738,7 +748,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::EntityRemoved { net } => rt.entity_removed(net),
             ScriptIn::EntitySeen { for_player, net } => {
                 for (key, value) in rt.replicated_bag(&format!("entity:{net}")) {
-                    core.send_blob(for_player as i32, blob::KIND_STATE, &blob::state(&format!("entity:{net}"), &key, &value));
+                    core.send_entity_state_snapshot(for_player, net, &key, &value);
                 }
             }
             ScriptIn::Life { id, dead, killer, weapon } => rt.player_life(id, dead, killer, weapon),
@@ -968,7 +978,15 @@ fn resource_key_line(path: &std::path::Path, r: &Result<([u8; 32], bool), String
 }
 
 fn main() {
-    let (bind, cfg, opts) = config();
+    let mut args = std::env::args().skip(1).peekable();
+    if args.peek().is_some_and(|a| a == "check") {
+        args.next();
+        // Normal diagnostics can quote arbitrary cfg values. Never mix them with a check report.
+        let notices = std::cell::Cell::new(0usize);
+        let (bind, cfg, opts) = config(args, true, &|_| notices.set(notices.get() + 1));
+        std::process::exit(preflight::run(&bind, &cfg, &opts, notices.get()));
+    }
+    let (bind, cfg, opts) = config(args, false, &log);
     let sock = UdpSocket::bind(&bind).unwrap_or_else(|e| {
         eprintln!("cannot bind {bind}: {e}");
         std::process::exit(1)
@@ -1192,6 +1210,7 @@ fn main() {
                 icon: icon.clone(),
                 banner: banner.clone(),
                 chat_commands: core.chat_commands(),
+                chat_fallback: core.features().chat && rt.as_ref().is_some_and(|s| s.rt.has_command_fallback()),
                 files: core.file_index(),
                 stream: core.stream_index(),
                 password: core.password(),
@@ -1327,6 +1346,92 @@ fn main() {
 }
 
 #[cfg(test)]
+mod resource_lifecycle_tests {
+    use super::*;
+    use std::{fs, path::Path};
+
+    fn resource(root: &Path, name: &str, extra: &str, script: &str) {
+        let dir = root.join("resources").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("fxmanifest.lua"), format!("fx_version 'cerulean'\nserver_script 's.lua'\nclient_script 'c.lua'\n{extra}")).unwrap();
+        fs::write(dir.join("s.lua"), script).unwrap();
+        fs::write(dir.join("c.lua"), "-- client file").unwrap();
+    }
+
+    #[test]
+    fn resource_starting_veto_covers_cfg_console_dependencies_and_restart() {
+        let root = std::env::temp_dir().join(format!("vimp-starting-veto-{}", std::process::id()));
+        resource(&root, "guard", "", r#"
+            local attempts = 0
+            RegisterCommand('policy', function(_, args) SetConvar('deny', args[1]) end, false)
+            AddEventHandler('nested', function() end)
+            AddEventHandler('onResourceStarting', function(name)
+                if name ~= 'target' then return end
+                attempts = attempts + 1
+                SetConvar('attempts', tostring(attempts))
+                if GetConvar('deny', 'yes') == 'yes' then
+                    CancelEvent()
+                    TriggerEvent('nested') -- its uncanceled result does not undo the outer veto
+                end
+            end)
+            RegisterCommand('probe', function()
+                SetConvar('exported', tostring(pcall(function() return exports.target:ready() end)))
+            end, false)
+            AddEventHandler('onResourceStart', function(name)
+                if name == 'target' then SetConvar('post', tostring(attempts)) end
+            end)
+        "#);
+        resource(&root, "target", "", r#"
+            SetConvar('ran', 'yes')
+            RegisterCommand('targetcmd', function() end, false)
+            exports('ready', function() return true end)
+        "#);
+        resource(&root, "child", "dependency 'target'", "SetConvar('child_ran', 'yes')");
+        resource(&root, "other", "", "SetConvar('other_ran', 'yes')");
+        let file = root.join("server.cfg");
+        fs::write(&file, "set vimp_db off\nensure guard\nensure child\nensure other\n").unwrap();
+        let opts = Opts { cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, master: None };
+        let mut core = Core::new(Config::default());
+        let mut s = load_resources(&opts, &mut core, &mut Vec::new()).unwrap();
+        assert_eq!(s.mgr.started(), ["guard", "other"]);
+        assert_eq!(core.client_resource_names(), ["guard", "other"]);
+        assert_eq!(s.rt.convar("other_ran").as_deref(), Some("yes"));
+        assert_eq!(s.rt.convar("attempts").as_deref(), Some("1"));
+        for name in ["ran", "child_ran", "post"] {
+            assert_eq!(s.rt.convar(name), None, "{name}");
+        }
+        assert!(!s.rt.command("targetcmd", 0));
+        assert!(s.rt.command("probe", 0));
+        assert_eq!(s.rt.convar("exported").as_deref(), Some("false"));
+
+        // An independent, later console command can try again. The veto is per event.
+        assert!(s.rt.command("policy no", 0));
+        assert!(s.rt.command("ensure child", 0));
+        handle_out(&mut s, &mut core);
+        assert!(s.rt.command("targetcmd", 0));
+        assert!(s.rt.command("probe", 0));
+        assert_eq!(s.rt.convar("exported").as_deref(), Some("true"));
+        assert_eq!(s.rt.convar("post").as_deref(), Some("2"));
+        assert_eq!(s.rt.convar("child_ran").as_deref(), Some("yes"));
+        assert_eq!(core.client_resource_names(), ["guard", "other", "target", "child"]);
+
+        // Restart stops the previous versions. A veto leaves both stopped and is not
+        // retried while restoring the dependent; an unrelated resource remains available.
+        assert!(s.rt.command("policy yes", 0));
+        assert!(s.rt.command("restart target", 0));
+        handle_out(&mut s, &mut core);
+        assert_eq!(s.rt.convar("attempts").as_deref(), Some("3"));
+        assert_eq!(s.rt.convar("post").as_deref(), Some("2"));
+        assert_eq!(s.mgr.started(), ["guard", "other"]);
+        assert_eq!(core.client_resource_names(), ["guard", "other"]);
+        assert!(!s.rt.command("targetcmd", 0));
+        assert!(s.rt.command("probe", 0));
+        assert_eq!(s.rt.convar("exported").as_deref(), Some("false"));
+        fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
 mod chat_moderation_tests {
     use super::*;
     use vimp_proto::{Item, Msg};
@@ -1375,6 +1480,95 @@ mod chat_moderation_tests {
         handle_out(&mut scripts, &mut core);
         assert!(!core.reject_muted_chat(1));
 
+        std::fs::remove_file(script).unwrap();
+        std::fs::remove_file(manifest).unwrap();
+        std::fs::remove_dir(root).unwrap();
+    }
+
+    #[test]
+    fn unknown_player_commands_fall_back_without_bypassing_chat_or_ace() {
+        let root = std::env::temp_dir().join(format!("vimp-command-fallback-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest = root.join("fxmanifest.lua");
+        let script = root.join("server.lua");
+        std::fs::write(&manifest, "fx_version 'cerulean'\nserver_script 'server.lua'\n").unwrap();
+        std::fs::write(&script, r#"
+            local fallback = RegisterNetEvent('__cfx_internal:commandFallback', function(command)
+                SetConvar('test_command_seen', tostring(source) .. ':' .. command)
+                if command == 'unknown "two words" á' then CancelEvent() end
+            end)
+            AddEventHandler('chatMessage', function(_, _, line) SetConvar('test_chat_seen', line) end)
+            RegisterCommand('restricted', function() SetConvar('test_restricted_ran', 'yes') end, true)
+            RegisterCommand('known', function() SetConvar('test_known_ran', tostring(source)) end, false)
+            RegisterCommand('unlisten', function() RemoveEventHandler(fallback) end, true)
+        "#).unwrap();
+        let spy = Resource::load("spy", &root).unwrap();
+        let mut rt = Runtime::new(Default::default());
+        rt.start(&spy).unwrap();
+        let mut scripts = Scripts { rt, mgr: Manager::new(root.clone(), vec![spy]) };
+        let mut core = Core::new(Config::default());
+        core.script_chat = true;
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        let observer = "127.0.0.1:10002".parse().unwrap();
+        for (peer, name) in [(addr, "Ana"), (observer, "Bo")] {
+            core.on_datagram(peer, &Msg::Hello { version: VERSION, name: name.into() }.encode(), 0);
+        }
+        handle_in(Some(&mut scripts), &mut core);
+        let rel = |seq, kind, data| Msg::Rel { seq, item: Item::Blob { kind, more: false, data } }.encode();
+        for peer in [addr, observer] {
+            core.on_datagram(peer, &rel(1, blob::KIND_HELLO_CHAT, vec![]), 1);
+        }
+        assert!(scripts.rt.has_command_fallback());
+        // Even with RegisterNetEvent in a resource, a client event cannot raise the internal event directly.
+        let forged = blob::event("__cfx_internal:commandFallback", b"\x91\xa4fake");
+        core.on_datagram(addr, &rel(2, blob::KIND_EVENT, forged), 1);
+        handle_in(Some(&mut scripts), &mut core);
+        assert_eq!(scripts.rt.convar("test_command_seen"), None);
+        let fallback = |seq, line: &str| rel(seq, blob::KIND_EVENT, blob::event(blob::CHAT_FALLBACK_REQUEST, line.as_bytes()));
+        let quoted = r#"/unknown "two words" á"#;
+        core.on_datagram(addr, &fallback(3, quoted), 10);
+        handle_in(Some(&mut scripts), &mut core);
+        let consumed = scripts.rt.convar("test_command_seen");
+        assert_eq!(consumed.as_deref(), Some(r#"1:unknown "two words" á"#));
+        assert_eq!(scripts.rt.convar("test_chat_seen"), None);
+
+        // No cached commands yet: routing still handles known commands, including an ACE-denied one.
+        core.on_datagram(addr, &fallback(4, "/restricted"), 1000);
+        core.on_datagram(addr, &fallback(5, "/known"), 2000);
+        handle_in(Some(&mut scripts), &mut core);
+        assert_eq!(scripts.rt.convar("test_restricted_ran"), None);
+        assert_eq!(scripts.rt.convar("test_known_ran").as_deref(), Some("1"));
+        assert_eq!(scripts.rt.convar("test_command_seen"), consumed);
+
+        core.on_datagram(addr, &fallback(6, "/private words"), 3000);
+        handle_in(Some(&mut scripts), &mut core);
+        assert_eq!(scripts.rt.convar("test_command_seen").as_deref(), Some("1:private words"));
+        assert_eq!(scripts.rt.convar("test_chat_seen"), None);
+        core.step(3050);
+        let replies: Vec<_> = core.take_out().into_iter().filter_map(|(to, packet)| {
+            let Some(Msg::Rel { item: Item::Blob { kind: blob::KIND_CHAT, data, .. }, .. }) = Msg::decode(&packet) else { return None; };
+            blob::read_chat(&data).filter(|(_, _, line)| line == "Unknown command.").map(|_| to)
+        }).collect();
+        assert_eq!(replies, vec![addr]);
+
+        // Ordinary chat has exactly its previous behavior.
+        core.on_datagram(addr, &rel(7, blob::KIND_CHAT, b"/legacy".to_vec()), 4000);
+        handle_in(Some(&mut scripts), &mut core);
+        assert_eq!(scripts.rt.convar("test_command_seen").as_deref(), Some("1:private words"));
+        assert_eq!(scripts.rt.convar("test_chat_seen").as_deref(), Some("/legacy"));
+
+        assert!(core.set_chat_muted(1, true));
+        core.on_datagram(addr, &fallback(8, "/muted"), 5000);
+        handle_in(Some(&mut scripts), &mut core);
+        assert_eq!(scripts.rt.convar("test_command_seen").as_deref(), Some("1:private words"));
+        assert!(core.set_chat_muted(1, false));
+        assert!(scripts.rt.command("unlisten", 0));
+        assert!(!scripts.rt.has_command_fallback());
+        // A stale client may still send a private fallback briefly; it must not go to public chat.
+        core.on_datagram(addr, &fallback(9, "/stale"), 6000);
+        handle_in(Some(&mut scripts), &mut core);
+        assert_eq!(scripts.rt.convar("test_command_seen").as_deref(), Some("1:private words"));
+        assert_eq!(scripts.rt.convar("test_chat_seen").as_deref(), Some("/legacy"));
         std::fs::remove_file(script).unwrap();
         std::fs::remove_file(manifest).unwrap();
         std::fs::remove_dir(root).unwrap();
@@ -1613,13 +1807,13 @@ mod resource_key_tests {
             let mut c = Config::default();
             assert_eq!(c.move_max_speed, 150.0);
 
-            movement_config(&mut c, Some("175.5"));
+            movement_config(&mut c, Some("175.5"), &crate::log);
             assert_eq!(c.move_max_speed, 175.5);
 
-            movement_config(&mut c, Some("NaN"));
+            movement_config(&mut c, Some("NaN"), &crate::log);
             assert_eq!(c.move_max_speed, 175.5);
 
-            movement_config(&mut c, Some("0"));
+            movement_config(&mut c, Some("0"), &crate::log);
             assert_eq!(c.move_max_speed, 175.5);
         }
     }

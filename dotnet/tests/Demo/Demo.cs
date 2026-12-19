@@ -36,6 +36,11 @@ namespace CsDemo
                 int ped = API.GetPlayerPed("7"), car = API.GetVehiclePedIsIn(ped, false);
                 Debug.WriteLine($"cs ped {API.GetEntityType(ped)} {API.IsPedAPlayer(ped)} {API.GetEntityHealth(ped)} {API.GetEntityHeading(ped)} {API.GetSelectedPedWeapon(ped):X8} car {car} {API.GetVehiclePedIsIn(ped, true)}");
                 Debug.WriteLine($"cs car {API.GetEntityType(car)} {API.GetPedInVehicleSeat(car, -1)} {API.GetPedInVehicleSeat(car, 0)} {API.NetworkGetEntityOwner(car)} {API.GetEntityModel(car):X8} {Function.Call<ulong>(Hash.GET_ENTITY_MODEL, car):X16}");
+                bool lights = false, high = true;
+                bool read = API.GetVehicleLightsState(car, ref lights, ref high);
+                Vector3 turn = API.GetEntityRotation(car), go = API.GetEntityVelocity(car);
+                Debug.WriteLine($"cs state {API.GetVehicleEngineHealth(car)} {API.GetVehicleBodyHealth(car)} {API.GetVehicleDoorStatus(car, 1)} {API.GetVehicleDoorLockStatus(car)} {API.IsVehicleTyreBurst(car, 4, false)} {API.IsVehicleSirenOn(car)} lights {read} {lights} {high}");
+                Debug.WriteLine($"cs moves {turn.X} {turn.Y} {turn.Z} {go.X} {go.Y} {go.Z} {API.GetEntitySpeed(car)} {API.IsPedInAnyVehicle(ped)} {API.IsPedRagdoll(8)} {API.GetPedSourceOfDeath(8)} {API.GetPedCauseOfDeath(8):X8} {Function.Call<bool>(Hash.IS_VEHICLE_SIREN_ON, car)} {Function.Call<float>(Hash.GET_ENTITY_SPEED, car)}");
             }), false);
             Debug.Write("in ");
             Debug.Write("parts");

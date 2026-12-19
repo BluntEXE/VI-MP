@@ -1,11 +1,19 @@
 # The tests of a pull request: the crates that build on Linux, the client's report of the game's files (plain C++),
 # and the launcher's own tests on Windows (how it finds each game layer: larp, VODKA, VIctory...).
 # It publishes nothing and reads no secret. A release still runs every test itself (release.yml).
+# It also runs on a push to develop: only those runs save the caches (Rust's built dependencies, the ViceHook SDK),
+# because a pull request can read the caches of its base branch but not those of another pull request. A pull request
+# only reads them, so dozens of pull requests do not push each other's caches out of the repository's 10 GB.
 name: Tests
 
 on:
   pull_request:
     branches: [develop, main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+  push:
+    branches: [develop]
     paths-ignore:
       - 'docs/**'
       - '**.md'
@@ -27,13 +35,11 @@ jobs:
         with:
           submodules: true
 
-      - uses: actions/cache@v4
+      # Falls back to the newest cache of this job when Cargo.lock changed (every version bump changes it).
+      - uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: tests-linux-${{ hashFiles('Cargo.lock') }}
+          shared-key: tests-linux
+          save-if: ${{ github.event_name == 'push' }}
 
       # The server's tests read the example server in server-data/ (the submodule above).
       - name: cargo test
@@ -84,6 +90,11 @@ jobs:
           "$RUNNER_TEMP/rbf_test"
           "$RUNNER_TEMP/pause_menu_test"
 
+      - name: Server endpoint formatting (offline)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/server_endpoint_test" client/server_endpoint_test.cpp
+          "$RUNNER_TEMP/server_endpoint_test"
+
       - name: The player's reliable first pose and lane timing
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/player_baseline_test" client/player_baseline_test.cpp
@@ -110,13 +121,11 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
 
-      - uses: actions/cache@v4
+      # Falls back to the newest cache of this job when Cargo.lock changed (every version bump changes it).
+      - uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: tests-linux-arm64-${{ hashFiles('Cargo.lock') }}
+          shared-key: tests-linux-arm64
+          save-if: ${{ github.event_name == 'push' }}
 
       - name: cargo test
         run: cargo test --release --locked -p vimp-proto -p vimp-server
@@ -128,13 +137,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/cache@v4
+      # Falls back to the newest cache of this job when Cargo.lock changed (every version bump changes it).
+      - uses: Swatinem/rust-cache@v2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: tests-windows-${{ hashFiles('Cargo.lock') }}
+          shared-key: tests-windows
+          save-if: ${{ github.event_name == 'push' }}
+
+      - name: ViceHook patch reuse (offline)
+        run: ./tools/test-vicehook-patches.ps1
 
       - name: cargo test
         run: cargo test --release --locked -p vimp -p vimp-proto
@@ -143,6 +153,9 @@ jobs:
     name: player sync client (Windows, no game)
     runs-on: windows-latest
     timeout-minutes: 40
+    env:
+      VICEHOOK_REPO: https://github.com/ACDevkit/vicehook
+      VICEHOOK_COMMIT: a204bbbc2bf056a11dd3f5813e0d8736288297d9
     defaults:
       run:
         shell: pwsh
@@ -163,13 +176,27 @@ jobs:
         if: steps.scope.outputs.changed == 'true'
         run: ./tools/fetch-opus.ps1
 
+      # The built SDK is the same until the pinned commit or a patch changes: what the client needs from it (sdk/inc
+      # and build/Release) is kept in the cache, saved by the runs on develop.
+      - name: Restore the ViceHook SDK
+        id: vicehook-cache
+        if: steps.scope.outputs.changed == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ runner.temp }}/vicehook/sdk
+            ${{ runner.temp }}/vicehook/build/Release
+          key: vicehook-tests-${{ env.VICEHOOK_COMMIT }}-${{ hashFiles('third_party/vicehook-patches/*.patch') }}
+
       - name: Build the pinned ViceHook SDK
         if: steps.scope.outputs.changed == 'true'
-        env:
-          VICEHOOK_REPO: https://github.com/ACDevkit/vicehook
-          VICEHOOK_COMMIT: a204bbbc2bf056a11dd3f5813e0d8736288297d9
         run: |
           $vh = Join-Path $env:RUNNER_TEMP 'vicehook'
+          "VICEHOOK_DIR=$vh" >> $env:GITHUB_ENV
+          if ('${{ steps.vicehook-cache.outputs.cache-hit }}' -eq 'true') {
+            Write-Host 'ViceHook SDK restored from the cache'
+            exit 0
+          }
           git -c init.defaultBranch=main init -q $vh
           git -C $vh config core.autocrlf false
           git -C $vh fetch -q --depth 1 $env:VICEHOOK_REPO $env:VICEHOOK_COMMIT
@@ -184,7 +211,15 @@ jobs:
           if ($LASTEXITCODE) { throw 'ViceHook configure failed' }
           cmake --build "$vh/build" --config Release --parallel --target ViceHook
           if ($LASTEXITCODE) { throw 'ViceHook build failed' }
-          "VICEHOOK_DIR=$vh" >> $env:GITHUB_ENV
+
+      - name: Save the ViceHook SDK
+        if: steps.scope.outputs.changed == 'true' && github.event_name == 'push' && steps.vicehook-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ runner.temp }}/vicehook/sdk
+            ${{ runner.temp }}/vicehook/build/Release
+          key: ${{ steps.vicehook-cache.outputs.cache-primary-key }}
 
       - name: Compile the client and run portable sync tests
         if: steps.scope.outputs.changed == 'true'
@@ -194,9 +229,11 @@ jobs:
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR"
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
           $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test', 'profiler_test', 'syscursor_test')
-          cmake --build build/client --config Release --parallel --target vimp @tests
+          cmake --build build/client --config Release --parallel --target vimp scripts_test @tests
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
           foreach ($test in $tests) {
             & "build/client/Release/${test}.exe"
             if ($LASTEXITCODE) { throw "$test failed" }
           }
+          & "build/client/Release/scripts_test.exe" --session-test
+          if ($LASTEXITCODE) { throw "Client session API test failed" }

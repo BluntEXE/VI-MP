@@ -21,13 +21,14 @@
 //!   car       sits in its car and drives it to the far end, stops, and backs it up to the near end
 //!   carride   walks to its car, gets in, drives to the far end, backs up, gets out and walks off, again and again;
 //!             it says it is getting out (MB_LEAVING) LEAVING_MS before it is out, as a player's game does
-//!   steer     sits in its parked car (handbrake on) and turns the wheel all the way left, then all the way right
+//!   steer     sits in its parked car (handbrake on) and steers as a player does with A and D: a tap left, held
+//!             left, a tap right, held right, then quick left-right, the wheel easing in and out
 //!   hazards   sits in its parked car, engine on: the left indicator, then the right one, then both (hazard lights)
 //!   ambulance sits in a parked ambulance with its lights on: the siren lights alone, then with the siren sound, the
 //!             horn, the hazard lights and a flash of the high beams, again and again
 //!
 //! Optional lanes (require explicit `--lanes`):
-//!   reload   holds a pistol and repeats the existing reload event
+//!   reload   aims a pistol down its lane, fires a few rounds, lowers it and reloads, again and again
 //!   teleport alternates between the endpoints with the existing teleport event
 //!   turn     rotates in place, holding each direction for one second
 //!   gait     transitions between walk, run, sprint and idle
@@ -258,6 +259,14 @@ fn shot_slot(elapsed: u64) -> Option<u64> {
     (index < 3 && within % BURST_GAP_MS < 100)
         .then_some(elapsed / BURST_PERIOD_MS * 3 + index)
 }
+/// reload: one round (ms from its start): aims, fires RELOAD_SHOTS rounds RELOAD_SHOT_GAP_MS apart from
+/// RELOAD_FIRST_SHOT, lowers the pistol at RELOAD_LOWER_AT and reloads at RELOAD_AT.
+const RELOAD_ROUND_MS: u64 = 5_000;
+const RELOAD_FIRST_SHOT: u64 = 600;
+const RELOAD_SHOTS: u64 = 4;
+const RELOAD_SHOT_GAP_MS: u64 = 300;
+const RELOAD_LOWER_AT: u64 = 2_000;
+const RELOAD_AT: u64 = 2_300;
 const MELEE_ON_MS: u64 = 4_000;
 const MELEE_OFF_MS: u64 = 3_000;
 /// Cars: forward top speed, backing up, and how hard they speed up and brake (m/s, m/s2).
@@ -291,7 +300,7 @@ const RIFLE_ROUND_MS: u64 = 10_000;
 const RIFLE_DRAW_AT: u64 = 3_000;
 const RIFLE_AIM_AT: u64 = 4_500;
 const RIFLE_FIRE_AT: u64 = 5_200;
-const RIFLE_GROUPS: u64 = 2;
+const RIFLE_GROUPS: u64 = 6;
 const RIFLE_GROUP_COUNT: u8 = 3;
 const RIFLE_GROUP_GAP_MS: u64 = 130;
 const RIFLE_LOWER_AT: u64 = 7_000;
@@ -319,24 +328,48 @@ fn loadout(items: &[u32]) -> Vec<u8> {
     v
 }
 
-/// steer: one round of the wheel (ms): straight, all the way left, all the way right, straight again. The wheel turns
-/// over about half a second, as a player's does with the keys.
-const STEER_ROUND_MS: u64 = 8_000;
+/// steer: one round of the wheel (ms), as a player steers with the keys: a short tap of A, A held, a short tap of D,
+/// D held, then A and D in quick turns. A key held turns the wheel toward its end at STEER_IN a second, let go it comes
+/// back to straight at STEER_OUT a second (a wheel that jumped between left, straight and right was seen moving in
+/// steps: synctest 19-12, "it should be smoother, as with A and D").
+const STEER_ROUND_MS: u64 = 11_000;
+const STEER_KEYS: [(u64, u64, f32); 7] = [
+    (1_000, 1_250, -1.0),
+    (2_000, 3_500, -1.0),
+    (4_500, 4_750, 1.0),
+    (5_500, 7_000, 1.0),
+    (8_000, 8_500, -1.0),
+    (8_500, 9_000, 1.0),
+    (9_000, 9_500, -1.0),
+];
+const STEER_IN: f32 = 2.5;
+const STEER_OUT: f32 = 3.0;
+
+/// The key held `t` ms into a round (-1 A, 1 D, 0 none).
+fn steer_key(t: u64) -> f32 {
+    STEER_KEYS.iter().find(|k| (k.0..k.1).contains(&t)).map_or(0.0, |k| k.2)
+}
 
 /// The steering `t` ms into a round (-1 full left .. 1 full right), in steps of 100 ms (a player's game sends the
 /// controls at most 10 times a second).
 fn steer_at(t: u64) -> f32 {
     let t = (t % STEER_ROUND_MS) / 100 * 100;
-    let ramp = |t: u64, from: u64, to: u64, a: f32, b: f32| a + (b - a) * (t - from) as f32 / (to - from) as f32;
-    match t {
-        0..1_000 => 0.0,
-        1_000..1_600 => ramp(t, 1_000, 1_600, 0.0, -1.0),
-        1_600..3_500 => -1.0,
-        3_500..4_700 => ramp(t, 3_500, 4_700, -1.0, 1.0),
-        4_700..6_500 => 1.0,
-        6_500..7_100 => ramp(t, 6_500, 7_100, 1.0, 0.0),
-        _ => 0.0,
+    let mut wheel = 0.0f32;
+    let mut at = 0;
+    while at < t {
+        let key = steer_key(at);
+        let dt = 0.01;
+        wheel = if key != 0.0 {
+            let rate = if wheel * key < 0.0 { STEER_OUT.max(STEER_IN) } else { STEER_IN };
+            (wheel + key * rate * dt).clamp(-1.0, 1.0)
+        } else if wheel > 0.0 {
+            (wheel - STEER_OUT * dt).max(0.0)
+        } else {
+            (wheel + STEER_OUT * dt).min(0.0)
+        };
+        at += 10;
     }
+    wheel
 }
 
 /// ambulance: the model key of `ambulance` (the low 64 bits of MurmurHash3 x64_128 of the name, as every model key;
@@ -415,7 +448,8 @@ fn vehicle_stimulus_at(kind: Kind, elapsed: u64, running: bool) -> VehicleStimul
             0 => "body and engine full",
             1 => { v.parts[4] = 125; "body 125/250" }
             2 => { v.parts[4] = 125; v.parts[5] = 50; "body 125/250, engine 50/250" }
-            _ => { v.parts[4] = 125; v.parts[5] = 20; "body 125/250, engine 20/250" }
+            // Nearly dead: a copy at 20 of 250 showed nothing (synctest 19-12); this low its engine smokes.
+            _ => { v.parts[4] = 125; v.parts[5] = 5; "body 125/250, engine 5/250" }
         },
         Kind::Detach => match phase % 3 {
             0 => "door restored",
@@ -532,6 +566,41 @@ struct FootSample {
     injured: bool,
 }
 
+/// One stretch of a scripted leg: how long, the speed it heads for, and the gait it says while it goes.
+type Stretch = (u64, f32, (u8, u8));
+
+/// How far a scripted leg has gone `t` ms in, how fast it goes and what gait it says: its speed heads for each
+/// stretch's at FOOT_ACCEL and FOOT_BRAKE, as a player's does (a player cannot go from a sprint to a standstill at once;
+/// the scripted lanes did, and their copies ran on 3-4 m past the stop and were placed back: synctest 19-12, gait and
+/// stopturn lanes). While it slows down to a stop it keeps the gait it had; under 0.5 m/s it stands.
+fn leg_at(stretches: &[Stretch], t: u64) -> (f32, f32, (u8, u8)) {
+    let (mut dist, mut v, mut gait, mut at) = (0.0f32, 0.0f32, (0u8, MOTION_IDLE), 0u64);
+    const DT: u64 = 10;
+    for &(len, target, g) in stretches {
+        let end = at + len;
+        while at < end && at < t {
+            let dt = (DT.min(end - at).min(t - at)) as f32 / 1000.0;
+            let was = v;
+            v = if target > v { (v + FOOT_ACCEL * dt).min(target) } else { (v - FOOT_BRAKE * dt).max(target) };
+            dist += (was + v) * 0.5 * dt;
+            at += DT.min(end - at).min(t - at);
+        }
+        if target > 0.0 {
+            gait = g;
+        } else if v < 0.5 {
+            gait = (0, MOTION_IDLE);
+        }
+        if at >= t {
+            break;
+        }
+    }
+    (dist, v, gait)
+}
+
+fn leg_length(stretches: &[Stretch]) -> f32 {
+    leg_at(stretches, stretches.iter().map(|s| s.0).sum()).0
+}
+
 fn foot_script(kind: Kind, elapsed: u64, length: f32, gap: f32) -> FootSample {
     let mut s = FootSample {
         along: 0.0, side: 0.0, forward_speed: 0.0, side_speed: 0.0,
@@ -546,43 +615,62 @@ fn foot_script(kind: Kind, elapsed: u64, length: f32, gap: f32) -> FootSample {
     };
     match kind {
         Kind::Gait => {
-            // Idle at each end, with a walk/run/sprint on every leg. Scale the route for a short field.
-            let t = elapsed % 8_000;
-            let local = t % 4_000;
-            let scale = (length / (WALK_SPEED + RUN_SPEED + SPRINT_SPEED)).min(1.0);
-            match local {
-                0..1_000 => leg(&mut s, local, 0.0, WALK_SPEED * scale, walk),
-                1_000..2_000 => leg(&mut s, local - 1_000, WALK_SPEED * scale, RUN_SPEED * scale, run),
-                2_000..3_000 => leg(
-                    &mut s, local - 2_000, (WALK_SPEED + RUN_SPEED) * scale, SPRINT_SPEED * scale, (3, MOTION_SPRINT),
-                ),
-                _ => s.along = (WALK_SPEED + RUN_SPEED + SPRINT_SPEED) * scale,
-            }
-            if t >= 4_000 {
-                s.along = (WALK_SPEED + RUN_SPEED + SPRINT_SPEED) * scale - s.along;
-                s.forward_speed = -s.forward_speed;
+            // Walk, run and sprint on every leg, then a stop and a rest, as a player does it; then back. Scaled down
+            // for a short field.
+            const GAIT_LEG: [Stretch; 5] = [
+                (1_500, WALK_SPEED, (1, MOTION_WALK)),
+                (1_500, RUN_SPEED, (2, MOTION_RUN)),
+                (1_500, SPRINT_SPEED, (3, MOTION_SPRINT)),
+                (1_500, 0.0, (0, MOTION_IDLE)),
+                (1_000, 0.0, (0, MOTION_IDLE)),
+            ];
+            const LEG_MS: u64 = 7_000;
+            let full = leg_length(&GAIT_LEG);
+            let scale = (length / full).min(1.0);
+            let t = elapsed % (2 * LEG_MS);
+            let (d, v, g) = leg_at(&GAIT_LEG, t % LEG_MS);
+            (s.flags, s.motion) = g;
+            if t < LEG_MS {
+                s.along = d * scale;
+                s.forward_speed = v * scale;
+            } else {
+                s.along = (full - d) * scale;
+                s.forward_speed = -v * scale;
                 s.yaw_back = true;
             }
         }
         Kind::StopTurn => {
-            let t = elapsed % 9_000;
-            let v = RUN_SPEED.min(length / 1.5);
-            let dist = v * 1.5;
+            // Runs, stops (braking as a player does), turns round on the spot, runs back and stops, then steps to the
+            // side and back (a strafe), and rests.
+            let t = elapsed % 10_000;
+            let v = RUN_SPEED.min(length / 2.0);
+            let run_leg: [Stretch; 2] = [(1_500, v, run), (1_000, 0.0, run)];
+            let dist = leg_length(&run_leg);
             let side = (gap * 0.3).min(WALK_SPEED);
+            let strafe: [Stretch; 2] = [(800, side, walk), (700, 0.0, walk)];
+            let side_len = leg_length(&strafe);
             match t {
-                0..1_500 => leg(&mut s, t, 0.0, v, run),
-                1_500..2_500 => s.along = dist,
-                2_500..3_500 => { s.along = dist; s.yaw_back = true; }
-                3_500..5_000 => { leg(&mut s, t - 3_500, dist, -v, run); s.yaw_back = true; }
-                5_000..6_000 => {
-                    s.side = (t - 5_000) as f32 / 1_000.0 * side;
-                    s.side_speed = side;
-                    (s.flags, s.motion) = walk;
+                0..2_500 => {
+                    let (d, sp, g) = leg_at(&run_leg, t);
+                    (s.along, s.forward_speed) = (d, sp);
+                    (s.flags, s.motion) = g;
                 }
-                6_000..7_000 => {
-                    s.side = (7_000 - t) as f32 / 1_000.0 * side;
-                    s.side_speed = -side;
-                    (s.flags, s.motion) = walk;
+                2_500..3_500 => { s.along = dist; s.yaw_back = t >= 3_000; }
+                3_500..6_000 => {
+                    let (d, sp, g) = leg_at(&run_leg, t - 3_500);
+                    (s.along, s.forward_speed) = (dist - d, -sp);
+                    (s.flags, s.motion) = g;
+                    s.yaw_back = true;
+                }
+                6_000..7_500 => {
+                    let (d, sp, g) = leg_at(&strafe, t - 6_000);
+                    (s.side, s.side_speed) = (d, sp);
+                    (s.flags, s.motion) = g;
+                }
+                7_500..9_000 => {
+                    let (d, sp, g) = leg_at(&strafe, t - 7_500);
+                    (s.side, s.side_speed) = (side_len - d, -sp);
+                    (s.flags, s.motion) = g;
                 }
                 _ => (),
             }
@@ -717,6 +805,8 @@ pub struct Lane {
     /// melee: the net id of the one it fights (sync-shoot), set by main.rs once it sees it; 0 until then.
     pub partner: u16,
     weapon_sent: (u64, bool),
+    /// reload: the last shot fired before a reload (round x RELOAD_SHOTS + its number).
+    reload_shot: Option<u64>,
     /// The last parked vehicle test phase sent, for the stimulus log.
     vehstate_sent: Option<VehicleStimulus>,
     weapon_at: u64,
@@ -754,6 +844,7 @@ impl Lane {
             since: 0,
             partner: 0,
             weapon_sent: (u64::MAX, false),
+            reload_shot: None,
             vehstate_sent: None,
             weapon_at: 0,
             motion_sent: (255, 0, 0),
@@ -800,6 +891,7 @@ impl Lane {
         self.jump_at = 0;
         self.shots = 0;
         self.last_round = None;
+        self.reload_shot = None;
         self.vehstate_sent = None;
         self.melee_on = false;
         self.since = now + 1_000;
@@ -1064,11 +1156,29 @@ impl Lane {
                 }
                 Kind::Reload => {
                     armed = true;
-                    // Wait for the initial equipment node, then repeat every four seconds. Do not
-                    // replay missed rounds in a burst after an idle/stalled sender.
+                    // A round: aims down its lane and fires RELOAD_SHOTS rounds, lowers the pistol, then reloads. A copy
+                    // fires a round of its own for each shot, so its clip is no longer full and the game has a reload to
+                    // play (with a full clip TASK_RELOAD_WEAPON played nothing: synctest 19-12, "it does nothing").
+                    // Missed slots are skipped, not replayed in a burst.
                     let elapsed = now.saturating_sub(self.since);
-                    let round = elapsed / 4_000;
-                    if elapsed % 4_000 >= 1_000 && self.last_round != Some(round) {
+                    let round = elapsed / RELOAD_ROUND_MS;
+                    let t = elapsed % RELOAD_ROUND_MS;
+                    if t < RELOAD_LOWER_AT {
+                        let target = self.at(f, f.length);
+                        aim_at = Some([target[0], target[1], target[2] + 0.3]);
+                    }
+                    if t >= RELOAD_FIRST_SHOT && t < RELOAD_LOWER_AT {
+                        let slot = (t - RELOAD_FIRST_SHOT) / RELOAD_SHOT_GAP_MS;
+                        let slot = round * RELOAD_SHOTS + slot;
+                        if (t - RELOAD_FIRST_SHOT) / RELOAD_SHOT_GAP_MS < RELOAD_SHOTS && self.reload_shot != Some(slot) {
+                            self.reload_shot = Some(slot);
+                            if let Some(at) = aim_at {
+                                cl.event(id, EVENT_SHOOT, shot(at), now);
+                                self.say(&format!("stimulus: shot {slot} before the reload"));
+                            }
+                        }
+                    }
+                    if t >= RELOAD_AT && self.last_round != Some(round) {
                         self.last_round = Some(round);
                         cl.event(id, EVENT_RELOAD, PISTOL.to_le_bytes().to_vec(), now);
                         self.say("stimulus: reload");
@@ -1392,7 +1502,14 @@ mod tests {
             l.step(&mut cl, 1, 1_100);
         }
         assert_eq!(reload.last_round, None);
-        reload.step(&mut cl, 1, 2_100);
+        // Aims and fires before it reloads, then lowers the pistol and reloads.
+        reload.step(&mut cl, 1, 1_100 + RELOAD_FIRST_SHOT);
+        assert_eq!(reload.reload_shot, Some(0));
+        assert_eq!(reload.weapon_sent, (PISTOL, true));
+        reload.step(&mut cl, 1, 1_100 + RELOAD_FIRST_SHOT + (RELOAD_SHOTS - 1) * RELOAD_SHOT_GAP_MS);
+        assert_eq!(reload.reload_shot, Some(RELOAD_SHOTS - 1));
+        assert_eq!(reload.last_round, None);
+        reload.step(&mut cl, 1, 1_100 + RELOAD_AT);
         assert_eq!(reload.last_round, Some(0));
         assert_eq!(reload.weapon_sent, (PISTOL, false));
         let origin = teleport.pos();
@@ -1407,26 +1524,39 @@ mod tests {
     }
 
     #[test]
-    fn gait_steps_and_abrupt_stop_are_continuous_in_position() {
+    fn gait_steps_and_stops_brake_as_a_player_does() {
         let sample = |kind, t| foot_script(kind, t, LENGTH_M, GAP_M);
-        assert_eq!(sample(Kind::Gait, 0).motion, MOTION_WALK);
-        assert_eq!(sample(Kind::Gait, 1_000).motion, MOTION_RUN);
-        assert_eq!(sample(Kind::Gait, 2_000).motion, MOTION_SPRINT);
-        assert_eq!(sample(Kind::Gait, 3_000).motion, MOTION_IDLE);
-        let before = sample(Kind::StopTurn, 1_499);
-        let stopped = sample(Kind::StopTurn, 1_500);
-        assert!(before.forward_speed > 1.0);
-        assert_eq!(stopped.forward_speed, 0.0);
-        assert!((stopped.along - before.along).abs() < 0.01);
-        assert!(!stopped.yaw_back && sample(Kind::StopTurn, 2_500).yaw_back);
-        assert!(sample(Kind::StopTurn, 5_500).side_speed > 0.0);
-        assert!(sample(Kind::StopTurn, 6_500).side_speed < 0.0);
+        assert_eq!(sample(Kind::Gait, 500).motion, MOTION_WALK);
+        assert_eq!(sample(Kind::Gait, 2_000).motion, MOTION_RUN);
+        assert_eq!(sample(Kind::Gait, 3_500).motion, MOTION_SPRINT);
+        // Braking from the sprint: still a sprint, slowing down, then standing.
+        let braking = sample(Kind::Gait, 4_700);
+        assert_eq!(braking.motion, MOTION_SPRINT);
+        assert!(braking.forward_speed > 0.5 && braking.forward_speed < SPRINT_SPEED);
+        assert_eq!(sample(Kind::Gait, 6_500).motion, MOTION_IDLE);
+        assert_eq!(sample(Kind::Gait, 6_500).forward_speed, 0.0);
+        // Back the same way, from where it stopped, to where it started.
+        assert!(sample(Kind::Gait, 7_500).yaw_back && sample(Kind::Gait, 7_500).forward_speed < 0.0);
+        assert!(sample(Kind::Gait, 13_900).along.abs() < 0.01);
+        assert!(sample(Kind::Gait, 6_900).along <= LENGTH_M);
+        // stopturn: no stop at once.
+        assert!(sample(Kind::StopTurn, 1_600).forward_speed > 1.0);
+        assert_eq!(sample(Kind::StopTurn, 2_499).forward_speed, 0.0);
+        assert!(!sample(Kind::StopTurn, 2_600).yaw_back && sample(Kind::StopTurn, 3_000).yaw_back);
+        assert!(sample(Kind::StopTurn, 6_500).side_speed > 0.0);
+        assert!(sample(Kind::StopTurn, 8_000).side_speed < 0.0);
+        assert!(sample(Kind::StopTurn, 9_500).side.abs() < 0.01 && sample(Kind::StopTurn, 9_500).along.abs() < 0.01);
         for kind in [Kind::Gait, Kind::StopTurn, Kind::Injured] {
             let mut previous = sample(kind, 0);
-            for t in (50..=18_000).step_by(50) {
+            for t in (50..=28_000).step_by(50) {
                 let next = sample(kind, t);
-                assert!((next.along - previous.along).abs() <= SPRINT_SPEED * 0.05 + 0.01);
-                assert!((next.side - previous.side).abs() <= WALK_SPEED * 0.05 + 0.01);
+                assert!((next.along - previous.along).abs() <= SPRINT_SPEED * 0.05 + 0.01, "{kind:?} at {t}");
+                assert!((next.side - previous.side).abs() <= WALK_SPEED * 0.05 + 0.01, "{kind:?} at {t}");
+                if kind != Kind::Injured {
+                    // Its speed changes no faster than a player's.
+                    let dv = (next.forward_speed - previous.forward_speed).abs() + (next.side_speed - previous.side_speed).abs();
+                    assert!(dv <= FOOT_BRAKE * 0.05 + 0.01, "{kind:?} at {t}: {dv}");
+                }
                 previous = next;
             }
         }
@@ -1463,7 +1593,7 @@ mod tests {
         assert_eq!(where_byte(Kind::Lights, 0, 6), VS_LIGHTS_KNOWN);
         assert_eq!(where_byte(Kind::Lights, 1, 6), VS_LIGHTS_KNOWN | VS_LIGHTS);
         assert_eq!(where_byte(Kind::Lights, 2, 6), VS_LIGHTS_KNOWN | VS_LIGHTS | VS_HIGH_BEAMS);
-        assert_eq!(&at(Kind::VehHealth, 3)[4..6], &[125, 20]);
+        assert_eq!(&at(Kind::VehHealth, 3)[4..6], &[125, 5]);
         assert_eq!(&at(Kind::VehHealth, 4)[4..6], &[250, 250]);
         assert_eq!(where_byte(Kind::Detach, 1, 1), 1);
         assert_eq!(where_byte(Kind::Detach, 3, 1), 0);
@@ -1744,7 +1874,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(counts, [3, 3, 3]);  // complete first round; second round missed group zero
+        assert_eq!(counts, [3, 3, 3, 3]);  // two groups sent in each round; missed groups are not replayed
     }
 
     /// The wheel goes all the way left, then all the way right, and back to straight, a step at a time.
@@ -1758,8 +1888,11 @@ mod tests {
         assert!(first_left < first_right, "left first");
         assert_eq!(*v.last().unwrap(), 0.0);
         for w in v.windows(2) {
-            assert!((w[1] - w[0]).abs() <= 0.2, "the wheel jumped {} -> {}", w[0], w[1]);
+            assert!((w[1] - w[0]).abs() <= STEER_OUT * 0.1 + 1e-4, "the wheel jumped {} -> {}", w[0], w[1]);
         }
+        // A tap turns the wheel part of the way only.
+        let tap = steer_at(1_300);
+        assert!(tap < -0.3 && tap > -0.9, "{tap}");
     }
 
     /// The hazards car shows the left indicator, the right one and both, with a pause between.

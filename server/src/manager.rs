@@ -6,7 +6,7 @@
 //! its server scripts run in a new Lua state, and every player that runs scripts gets a STOP, then
 //! the new files and a START. Players who join later get the new version.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -149,6 +149,26 @@ impl Manager {
         self.started.iter().map(|r| r.name.clone()).collect()
     }
 
+    /// Config resources have already been read in dependency order. Only publish files for
+    /// resources that actually started and were not stopped by a later startup handler.
+    pub fn start_configured(&mut self, rt: &mut Runtime, r: Resource) -> Result<(), String> {
+        if self.is_started(&r.name) {
+            return Ok(());
+        }
+        for dep in r.manifest.dependencies().into_iter().filter(|d| !d.starts_with('/')) {
+            if !self.is_started(&dep) {
+                return Err(format!("{}: its dependency {dep} did not start", r.name));
+            }
+        }
+        rt.start(&r)?;
+        self.started.push(r);
+        Ok(())
+    }
+
+    pub fn client_resources(&self, problems: &mut Vec<String>) -> Vec<ClientResource> {
+        self.started.iter().map(|r| client_resource(r, problems)).collect()
+    }
+
     /// The optional parts the started resources turn on: by a resource's name or its manifest's `provide`.
     pub fn features(&self) -> crate::features::Features {
         let provided: Vec<String> = self.started.iter().flat_map(|r| r.manifest.all(&["provide", "provides"])).collect();
@@ -163,7 +183,7 @@ impl Manager {
             ("refresh", _) => self.refresh(&mut log),
             ("start", Some(n)) if self.is_started(n) => log.push(format!("{n} is already started")),
             ("start", Some(n)) => {
-                self.start(rt, core, n, &mut Vec::new(), &mut log);
+                self.start(rt, core, n, &mut Vec::new(), &mut HashSet::new(), &mut log);
             }
             ("stop", Some(n)) => {
                 if self.stop(rt, core, n, &mut log).is_empty() {
@@ -173,7 +193,7 @@ impl Manager {
             ("restart", Some(n)) if !self.is_started(n) => log.push(format!("{n} is not started: use start or ensure")),
             ("restart" | "ensure", Some(n)) if self.is_started(n) => self.restart(rt, core, n, &mut log),
             ("ensure", Some(n)) => {
-                self.start(rt, core, n, &mut Vec::new(), &mut log);
+                self.start(rt, core, n, &mut Vec::new(), &mut HashSet::new(), &mut log);
             }
             _ => log.push(format!("usage: {verb} <resource>")),
         }
@@ -190,9 +210,12 @@ impl Manager {
     }
 
     /// Starts `name` and, first, the dependencies that are not started. True if it runs.
-    fn start(&mut self, rt: &mut Runtime, core: &mut Core, name: &str, stack: &mut Vec<String>, log: &mut Vec<String>) -> bool {
+    fn start(&mut self, rt: &mut Runtime, core: &mut Core, name: &str, stack: &mut Vec<String>, failed: &mut HashSet<String>, log: &mut Vec<String>) -> bool {
         if self.is_started(name) {
             return true;
+        }
+        if failed.contains(name) {
+            return false;
         }
         if stack.iter().any(|s| s == name) {
             log.push(format!("resource {name}: circular dependency ({} -> {name})", stack.join(" -> ")));
@@ -216,22 +239,20 @@ impl Manager {
             if d.starts_with('/') {
                 continue;
             }
-            if !self.start(rt, core, &d, stack, log) {
+            if !self.start(rt, core, &d, stack, failed, log) {
                 log.push(format!("cannot start {name}: its dependency {d} did not start"));
                 stack.pop();
                 return false;
             }
         }
         stack.pop();
-        for (k, def) in r.declared_convars() {
-            rt.default_convar(&k, &def);
-        }
         for f in r.server_files().iter().chain(r.client_files().iter()) {
             if !f.starts_with('@') && !r.dir.join(f).is_file() {
                 log.push(format!("resource {name}: missing file {f}"));
             }
         }
         if let Err(e) = rt.start(&r) {
+            failed.insert(name.to_string());
             log.push(format!("cannot start {e}"));
             return false;
         }
@@ -273,8 +294,10 @@ impl Manager {
     /// again the dependents that stopped with it.
     fn restart(&mut self, rt: &mut Runtime, core: &mut Core, name: &str, log: &mut Vec<String>) {
         let stopped = self.stop(rt, core, name, log);
+        // A dependent must not retry a vetoed start in this same restart operation.
+        let mut failed = HashSet::new();
         for n in stopped.iter().rev() {
-            self.start(rt, core, n, &mut Vec::new(), log);
+            self.start(rt, core, n, &mut Vec::new(), &mut failed, log);
         }
     }
 

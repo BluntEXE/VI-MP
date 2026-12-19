@@ -1533,7 +1533,11 @@ impl Host {
         let mut last = Instant::now() - Duration::from_secs(1);
         let mut shown = String::new();
         let r = rescache::fetch(&a, password, &dir, |done, total, file| {
-            if !file.is_empty() && file != shown {
+            // An empty file marks the end of the pass, not that every file was available.
+            if file.is_empty() {
+                return;
+            }
+            if file != shown {
                 shown = file.to_string();
                 log.push(format!("Downloading {file}"));
                 if log.len() > 40 {
@@ -1541,30 +1545,41 @@ impl Host {
                 }
             }
             // At most ten updates a second: a page eval per file of a big server would be too many.
-            if last.elapsed() < Duration::from_millis(100) && !file.is_empty() {
+            if last.elapsed() < Duration::from_millis(100) {
                 return;
             }
             last = Instant::now();
             let part = if total == 0 { 1.0 } else { done as f64 / total as f64 };
-            let sub = if file.is_empty() {
-                "Resources ready".to_string()
-            } else {
-                format!("{file} · {:.1} of {:.1} MB", done as f64 / 1048576.0, total as f64 / 1048576.0)
-            };
+            let sub = format!("{file} · {:.1} of {:.1} MB", done as f64 / 1048576.0, total as f64 / 1048576.0);
             self.join_progress("Downloading resources", &sub, 0.10 + 0.74 * part, log);
         });
-        match r {
-            Ok(d) if d.unsupported => log.push("The server sends its resources in game (an older server)".into()),
-            Ok(d) if d.fetched == 0 => log.push(format!("Resources up to date ({} files in the cache)", d.files)),
-            Ok(d) => log.push(format!(
-                "Downloaded {} of {} files ({:.1} MB); the rest were in the cache",
-                d.fetched,
-                d.files,
-                d.bytes as f64 / 1048576.0
-            )),
-            Err(e) => log.push(format!("Resources: {e}; the game downloads them instead")),
-        }
-        self.join_progress("Resources ready", "Starting the game…", 0.84, log);
+        let step = match r {
+            Ok(d) if d.unsupported => {
+                log.push("The server sends its resources in game (an older server)".into());
+                "Resources will load in game"
+            }
+            Ok(d) if d.changed > 0 => {
+                log.push(format!(
+                    "Downloaded {} files ({:.1} MB); the server's resources changed during download. The game will request the current files.",
+                    d.fetched,
+                    d.bytes as f64 / 1048576.0
+                ));
+                "Resources changed"
+            }
+            Ok(d) if d.fetched == 0 => {
+                log.push(format!("Resources up to date ({} files in the cache)", d.files));
+                "Resources ready"
+            }
+            Ok(d) => {
+                log.push(format!("Downloaded {} resource files ({:.1} MB)", d.fetched, d.bytes as f64 / 1048576.0));
+                "Resources ready"
+            }
+            Err(e) => {
+                log.push(format!("Resources: {e}; the game downloads them instead"));
+                "Resources will load in game"
+            }
+        };
+        self.join_progress(step, "Starting the game…", 0.84, log);
     }
 
     fn join_progress(&self, step: &str, sub: &str, progress: f64, log: &[String]) {
@@ -1971,7 +1986,7 @@ impl Host {
                 }
                 let me = self.clone();
                 std::thread::spawn(move || {
-                    match crate::gamelink::link(&hub_base()) {
+                    match crate::gamelink::link(&hub_base(), open_url) {
                         Ok(name) if name.is_empty() => me.notice("ok", "Linked to Discord."),
                         Ok(name) => me.notice("ok", &format!("Linked to Discord as {name}.")),
                         Err(e) => me.notice("bad", &e),

@@ -160,18 +160,21 @@ C# only to games that said `HELLO_CS`. A native call costs about 2 µs. Tested w
 one, or to all with -1), `TriggerServerEvent`, network event protection, `source`, `GetInvokingResource`,
 `CancelEvent`, `WasEventCanceled`, latent events (`TriggerLatentClientEvent`, `TriggerLatentServerEvent`: in
 pieces at a rate, `docs/PROTOCOL.md`), the limits on events from clients (`netEvent`, `netEventFlood`,
-`netEventSize`, with their convars), and the events `playerJoining`, `playerDropped`, `onResourceStart` and
+`netEventSize`, with their convars), and the events `playerJoining`, `playerDropped`, cancelable server `onResourceStarting`, `onResourceStart` and
 `onServerResourceStart`. VI:MP adds `onClientScriptError`, the uncaught errors of client scripts and pages
 ([CLIENT-API.md](CLIENT-API.md#script-errors)).
+
+For unknown player chat commands, `__cfx_internal:commandFallback` is server-origin only and can consume the
+line (see [Resources](RESOURCES.md#unknown-slash-commands)).
 
 **Possible and clear.**
 
 | Missing | Note |
 |---|---|
 | `presentCard` in `playerConnecting` | VI:MP shows a card's text and never calls its callback. Drawing Adaptive Cards depends on the launcher UI |
-| `onResourceStarting`, `onResourceListRefresh` | `onResourceStop`, `onServerResourceStop`, `onClientResourceStart` and `onClientResourceStop` run |
+| `onResourceListRefresh` | `onResourceStop`, `onServerResourceStop`, `onClientResourceStart` and `onClientResourceStop` run |
 | `playerEnteredScope`, `playerLeftScope` | The server already filters by distance (300 m): it only has to emit the event |
-| `rconCommand`, `__cfx_internal:commandFallback` | The second is what the `chat` resource uses for unknown commands |
+| `rconCommand` | Legacy remote-console event; VI:MP does not run an RCON service |
 
 **Depends on sync.** `entityCreating`, `entityRemoved`, `onPlayerBucketChange` and `onEntityBucketChange` need
 the server's entity registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person,
@@ -312,11 +315,20 @@ There are 388 that do not depend on GTA V, and VI:MP has 122. The missing ones f
 | Entities on the server (about 110: `GetEntityHealth`, `GetVehiclePedIsIn`, `GetAllVehicles`...) | Depends on what VI:MP syncs. Each fact the server knows gives a function |
 | Buckets and culling (`SetPlayerRoutingBucket`, `SetEntityRoutingBucket`, `SetPlayerCullingRadius`) | Possible and clear: it is filtering on the server |
 | Colshapes | Possible: pure geometry on the server |
-| Raw keys (`IsRawKeyDown`...), `GetCurrentServerEndpoint`, `IsNuiFocused` | Possible and clear in `vimp.asi` |
+| Raw keys (`IsRawKeyDown`...) | Possible in `vimp.asi` |
+| Client session (`GetCurrentServerEndpoint`, `GetGameBuildNumber`) | Implemented |
 | NUI and DUI | Section 7 |
 | Mumble | Section 8 |
 | Timecycles, runtime textures, fonts, handling, doors (the `gta5` ones) | Research. They touch game memory |
 | Commerce (`DoesPlayerOwnSku`...), Discord, `GetPlayerGuid` | Do not apply. They can stay as functions that answer "no" |
+
+`GetCurrentServerEndpoint()` is client-only. It returns the connected game server's numeric UDP address and
+port (`127.0.0.1:7788` or `[::1]:7788`), or `nil` if the session is not active. It does not do DNS lookups
+or return the player's local address. The value can be a private address; avoid forwarding it to telemetry.
+
+Client `GetGameBuildNumber()` returns the loaded GTA VI executable's unsigned PE build stamp (e.g.
+`1794606036` for the 1.0.2.1 build), not a GTA V build number or a semantic version. Unknown builds
+without a stamp return `0`; the server still returns `0` because it does not load the game executable.
 
 ## 5. State bags
 
@@ -351,7 +363,7 @@ the console commands `restart`, `ensure`, `start`, `stop` and `refresh` (also th
 
 | Missing | Note |
 |---|---|
-| `StartResource`, `StopResource`, `onResourceStarting`, `onResourceListRefresh` | The console commands exist; these are the script side of them |
+| `StartResource`, `StopResource`, `onResourceListRefresh` | The console commands exist; these are the script side of them |
 | `provide` | A resource alias |
 | `dependency` constraints (`/server:5000`, `/onesync`, `/gameBuild:...`) | Accept them and answer yes where it makes sense |
 | `server_only`, `lua54`, `game`, `fx_version`, `this_is_a_map` | Accept without complaining. `game 'gta5'` must not prevent loading |
@@ -451,7 +463,11 @@ the server and a distance filter. Cars are in progress.
   owner functions, `GetAllPeds`, `GetAllVehicles`, `GetEntityCoords`/`Heading`/`Model`/`Type` on the server,
   `DoesEntityExist`, `DeleteEntity`, and the `entityCreated` and `entityRemoved` events.
   Done, with `GetEntityHealth`, `GetSelectedPedWeapon`, `GetVehiclePedIsIn` and `GetPedInVehicleSeat`, all but
-  `DeleteEntity`.
+  `DeleteEntity`. So are the reads of what the sync already shares: rotation, velocity and speed, ragdoll, cause and
+  source of death, and a vehicle's engine and body health, doors, locks, tyres, siren and lights. Not offered, because
+  no game sends them: armour, maximum health, number plate, livery, and colours as FiveM numbers them.
+  `GetIsVehicleEngineRunning` neither: `kEngineOn` only says that the owner sits in a vehicle whose engine is not
+  wrecked.
 - Routing buckets: separate worlds on the same server. One number per player and per entity, and one more filter
   where distance is filtered today.
 - Creating entities from the server (server-side `CreateVehicle`, `CreatePed`, `CreateObject`): the server asks a

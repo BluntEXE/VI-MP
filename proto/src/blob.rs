@@ -11,6 +11,8 @@ use crate::{Item, MAX_DATA};
 pub const KIND_HELLO_SCRIPTS: u8 = 1;
 /// A script event, both ways: string name, then the arguments (msgpack, as FiveM packs them).
 pub const KIND_EVENT: u8 = 2;
+/// Built-in chat request carried by KIND_EVENT, not delivered as a script event. Advertised by vimpChat.
+pub const CHAT_FALLBACK_REQUEST: &str = "__vimp_internal:chatFallback";
 /// Server to client: a file of a resource. string resource, string path, then the bytes.
 pub const KIND_FILE: u8 = 3;
 /// Server to client: start a resource whose files were sent: string resource, then its client scripts

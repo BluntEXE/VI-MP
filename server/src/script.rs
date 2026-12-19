@@ -5,12 +5,12 @@
 //! The runtime knows nothing of sockets: main.rs feeds it what players did (`ScriptIn`) and the
 //! players' names and positions, and takes what scripts asked for (`Out`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mlua::{Function, Lua, MultiValue, Value};
+use mlua::{FromLua, Function, Lua, MultiValue, Value};
 
 use crate::ace::{self, Acl};
 use crate::db::{self, Db};
@@ -24,6 +24,7 @@ use crate::profiler::{self, Profiler};
 use crate::resources::{Manifest, Resource, Val};
 
 const PRELUDE: &str = include_str!("prelude.lua");
+const COMMAND_FALLBACK: &str = "__cfx_internal:commandFallback";
 /// The second layer of the FiveM API (ACE, raw state bags, exports as events, metadata...).
 const PRELUDE_COMPAT: &str = include_str!("prelude_compat.lua");
 const PRELUDE_RUNTIMES: &str = include_str!("prelude_runtimes.lua");
@@ -231,6 +232,7 @@ struct Host {
     states: HashMap<String, HashMap<String, (Vec<u8>, bool)>>,
     /// command -> (resource, restricted)
     commands: HashMap<String, (String, bool)>,
+    command_fallback_handlers: HashSet<String>,
     /// The access entries RegisterCommand added: (resource, principal, object), taken away when
     /// the resource stops. Entries that were there before (server.cfg's) are not listed.
     command_aces: Vec<(String, String, String)>,
@@ -417,6 +419,18 @@ fn lua_error_text(e: &mlua::Error) -> String {
     match s.find("\nstack traceback:") {
         Some(i) => s[..i].to_string(),
         None => s,
+    }
+}
+
+struct Net(u16);
+
+impl FromLua for Net {
+    fn from_lua(value: Value, _: &Lua) -> mlua::Result<Net> {
+        Ok(Net(match value {
+            Value::Integer(n) => u16::try_from(n).unwrap_or(0),
+            Value::Number(n) if n.fract() == 0.0 && (0.0..=f64::from(u16::MAX)).contains(&n) => n as u16,
+            _ => 0,
+        }))
     }
 }
 
@@ -674,6 +688,19 @@ impl Runtime {
         )?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
+            "command_fallback_registered",
+            lua.create_function(move |_, present: bool| {
+                let mut h = h.lock().unwrap();
+                if present {
+                    h.command_fallback_handlers.insert(r.clone());
+                } else {
+                    h.command_fallback_handlers.remove(&r);
+                }
+                Ok(())
+            })?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
             "register_command",
             lua.create_function(move |_, (name, restricted): (String, bool)| {
                 let mut h = h.lock().unwrap();
@@ -820,7 +847,7 @@ impl Runtime {
         let h = host.clone();
         t.set(
             "player_pos",
-            lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().players.get(&id).and_then(|p| p.pos).map(|p| p.to_vec())))?,
+            lua.create_function(move |_, Net(id): Net| Ok(h.lock().unwrap().players.get(&id).and_then(|p| p.pos).map(|p| p.to_vec())))?,
         )?;
         let h = host.clone();
         t.set(
@@ -958,17 +985,17 @@ impl Runtime {
         let h = host.clone();
         t.set(
             "entity_exists",
-            lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).is_some()))?,
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).is_some()))?,
         )?;
         let h = host.clone();
         t.set(
             "entity_pos",
-            lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).and_then(|e| e.pos).map(|p| p.to_vec())))?,
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).and_then(|e| e.pos).map(|p| p.to_vec())))?,
         )?;
         let h = host.clone();
         t.set(
             "entity_bucket",
-            lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).map(|e| e.bucket).unwrap_or(entities::DEFAULT_BUCKET)))?,
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.bucket).unwrap_or(entities::DEFAULT_BUCKET)))?,
         )?;
         let h = host.clone();
         t.set(
@@ -1001,31 +1028,74 @@ impl Runtime {
         let h = host.clone();
         t.set(
             "entity_kind",
-            lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).map(|e| e.kind as i64).unwrap_or(0)))?,
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.kind as i64).unwrap_or(0)))?,
         )?;
         let h = host.clone();
-        t.set("entity_owner", lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).map(|e| e.owner)))?)?;
+        t.set("entity_owner", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.owner)))?)?;
         let h = host.clone();
-        t.set("entity_heading", lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).map(|e| e.heading)))?)?;
+        t.set("entity_heading", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.heading)))?)?;
         let h = host.clone();
-        t.set("entity_model", lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).map(|e| e.model as i64)))?)?;
+        t.set("entity_model", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.model as i64)))?)?;
         let h = host.clone();
-        t.set("entity_health", lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).map(|e| e.health)))?)?;
+        t.set("entity_health", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.health)))?)?;
         let h = host.clone();
         t.set(
             "entity_weapon",
-            lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).and_then(|e| e.weapon).map(|w| w as i32)))?,
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).and_then(|e| e.weapon).map(|w| w as i32)))?,
         )?;
         let h = host.clone();
         t.set(
             "entity_vehicle",
-            lua.create_function(move |_, (net, last): (u16, bool)| {
+            lua.create_function(move |_, (Net(net), last): (Net, bool)| {
                 let h = h.lock().unwrap();
                 Ok(if last { h.entities.last_vehicle(net) } else { h.entities.get(net).and_then(|e| e.vehicle).map(|v| v.0) })
             })?,
         )?;
         let h = host.clone();
-        t.set("ped_in_seat", lua.create_function(move |_, (net, seat): (u16, i8)| Ok(h.lock().unwrap().entities.ped_in_seat(net, seat)))?)?;
+        t.set("ped_in_seat", lua.create_function(move |_, (Net(net), seat): (Net, i8)| Ok(h.lock().unwrap().entities.ped_in_seat(net, seat)))?)?;
+        let h = host.clone();
+        t.set(
+            "entity_rotation",
+            lua.create_function(move |_, Net(net): Net| {
+                Ok(h.lock().unwrap().entities.get(net).map_or((0.0, 0.0, 0.0), |e| (e.tilt[0], e.tilt[1], e.heading)))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "entity_velocity",
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map_or((0.0, 0.0, 0.0), |e| e.velocity.into())))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "entity_speed",
+            lua.create_function(move |_, Net(net): Net| {
+                Ok(h.lock().unwrap().entities.get(net).map_or(0.0, |e| e.velocity.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>().sqrt()))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set("ped_ragdoll", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).is_some_and(|e| e.ragdoll)))?)?;
+        let h = host.clone();
+        t.set(
+            "ped_death",
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).and_then(|e| e.death).map_or((0, 0), |(k, w)| (k, w as i32))))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "vehicle_damage",
+            lua.create_function(move |_, Net(net): Net| {
+                let state = h.lock().unwrap().entities.get(net).and_then(|e| e.state);
+                let share = |v: u8| f64::from(v) / f64::from(vimp_proto::VehState::WHOLE);
+                Ok(state.map_or((0.0, 0.0, 0, 0), |s| (share(s.engine), share(s.body), s.doors_open, s.tyres_burst)))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "vehicle_switches",
+            lua.create_function(move |_, Net(net): Net| {
+                let state = h.lock().unwrap().entities.get(net).and_then(|e| e.state);
+                Ok(state.map(|s| (s.siren, s.locked, s.lights.map(|l| l.0), s.lights.map(|l| l.1))).unwrap_or_default())
+            })?,
+        )?;
         let h = host.clone();
         t.set(
             "entity_nets",
@@ -1286,6 +1356,15 @@ impl Runtime {
 
     /// Starts a resource: a new Lua state, the prelude, then its server scripts in order.
     pub fn start(&mut self, r: &Resource) -> Result<(), String> {
+        // The candidate must not even have a VM when already running resources vote.
+        let args = luaval_args(&r.name);
+        Self::dispatch(&self.host, &self.vms, "onResourceStarting", &args, None, false, None);
+        if self.host.lock().unwrap().was_canceled {
+            return Err(format!("{}: canceled by onResourceStarting", r.name));
+        }
+        for (k, def) in r.declared_convars() {
+            self.default_convar(&k, &def);
+        }
         // FiveM gives scripts `debug` (tracebacks); mlua leaves it out of the safe set.
         let lua = unsafe { Lua::unsafe_new_with(mlua::StdLib::ALL_SAFE | mlua::StdLib::DEBUG, mlua::LuaOptions::default()) };
         // Known before its prelude runs: the second layer reads the manifest.
@@ -1387,7 +1466,6 @@ impl Runtime {
             }
         }
         let name = r.name.clone();
-        let args = luaval_args(&name);
         Self::dispatch(&self.host, &self.vms, "onResourceStart", &args, None, false, Some(&name));
         Self::dispatch(&self.host, &self.vms, "onServerResourceStart", &args, None, false, Some(&name));
         Ok(())
@@ -1427,6 +1505,7 @@ impl Runtime {
             let mut h = self.host.lock().unwrap();
             h.usage.remove(name);
             h.commands.retain(|_, (r, _)| r != name);
+            h.command_fallback_handlers.remove(name);
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut h.command_aces).into_iter().partition(|(r, _, _)| r == name);
             h.command_aces = rest;
             for (_, p, o) in mine {
@@ -1698,6 +1777,10 @@ impl Runtime {
 
     /// TriggerServerEvent from a player: only handlers of RegisterNetEvent'd names run.
     pub fn net_event(&mut self, from: u16, name: &str, args: &[u8]) {
+        // This internal event must come from command routing, even if a resource calls RegisterNetEvent for it.
+        if name == COMMAND_FALLBACK {
+            return;
+        }
         Self::dispatch(&self.host, &self.vms, name, args, Some(from), true, None);
     }
 
@@ -1707,6 +1790,20 @@ impl Runtime {
     pub fn weapon_damage_event(&mut self, from: u16, target: u16, damage: u16, weapon: u64) -> bool {
         let args = weapon_damage_args(from, target, damage, weapon);
         Self::dispatch(&self.host, &self.vms, "weaponDamageEvent", &args, Some(from), false, None);
+        self.host.lock().unwrap().was_canceled
+    }
+
+    pub fn has_command_fallback(&self) -> bool {
+        !self.host.lock().unwrap().command_fallback_handlers.is_empty()
+    }
+
+    /// An unknown slash command from accepted player chat. True if a handler consumed it.
+    pub fn command_fallback(&mut self, from: u16, command: &str) -> bool {
+        if !self.has_command_fallback() {
+            return false;
+        }
+        let args = luaval_args(command);
+        Self::dispatch(&self.host, &self.vms, COMMAND_FALLBACK, &args, Some(from), false, None);
         self.host.lock().unwrap().was_canceled
     }
 
@@ -1793,6 +1890,7 @@ impl Runtime {
     /// playerDied (the player, the player the kill is credited to or 0, then the weapon's hash, 0 for a vehicle) and playerRevived (the player), as
     /// the player's game says it. `source` is the player.
     pub fn player_life(&mut self, id: u16, dead: bool, killer: Option<u16>, weapon: u64) {
+        self.host.lock().unwrap().entities.life(id, dead.then_some((killer.unwrap_or(0), weapon)));
         let args = if dead {
             // [id, killer, weapon]: the weapon's hash, 0 when a vehicle did it.
             let mut a = luaval_two_u16(id, killer.unwrap_or(0));
@@ -3566,11 +3664,29 @@ mod tests {
             health: 0,
             weapon: None,
             vehicle: None,
+            state: (kind == 2).then_some(vimp_proto::VehState::UNSAID),
+            ..EntityView::default()
+        };
+        let state = vimp_proto::VehState {
+            doors_open: 0b10,
+            tyres_burst: 0b1_0000,
+            body: 125,
+            engine: 25,
+            lights: Some((true, false)),
+            siren: true,
+            locked: Some(true),
         };
         vec![
             EntityView { heading: -1.5, model: 0x12, health: 175, weapon: Some(0xC0B1_2764), vehicle: Some((20, -1)), ..row(7, 1, 7) },
-            EntityView { weapon: Some(0), ..row(8, 1, 8) },
-            EntityView { heading: 0.25, model: 0xC0B1_2764_9D0E_3347, ..row(20, 2, 7) },
+            EntityView { weapon: Some(0), ragdoll: true, death: Some((7, 0xC0B1_2764)), ..row(8, 1, 8) },
+            EntityView {
+                heading: 0.25,
+                model: 0xC0B1_2764_9D0E_3347,
+                tilt: [0.5, -0.125],
+                velocity: [3.0, 4.0, 0.0],
+                state: Some(state),
+                ..row(20, 2, 7)
+            },
             row(21, 2, 0),
             EntityView { vehicle: Some((20, 0)), ..row(30, 3, 7) },
         ]
@@ -3599,6 +3715,37 @@ mod tests {
                         print('owner', NetworkGetEntityOwner(car), NetworkGetEntityOwner(21), NetworkGetEntityOwner(ped), NetworkGetEntityOwner(99))
                         print('nothing', GetEntityHeading(99), GetEntityHealth(99), GetEntityModel(99), GetSelectedPedWeapon(99), GetPedInVehicleSeat(99, -1), GetVehiclePedIsIn(0, false), GetVehiclePedIsIn(nil))
                     end)
+                    AddEventHandler('read2', function()
+                        print('moves', GetEntityRotation(20), GetEntityRotation(7), GetEntityVelocity(20), GetEntitySpeed(20), GetEntitySpeed(21))
+                        print('ped2', IsPedInAnyVehicle(7), IsPedInAnyVehicle(8, false), IsPedInAnyVehicle(30), IsPedInAnyVehicle(20), IsPedRagdoll(8), IsPedRagdoll(7))
+                        print('death', GetPedSourceOfDeath(8), ('%08X'):format(GetPedCauseOfDeath(8) & 0xFFFFFFFF), GetPedSourceOfDeath(7), GetPedCauseOfDeath(7))
+                        print('damage', GetVehicleEngineHealth(20), GetVehicleBodyHealth(20), GetVehicleEngineHealth(21), GetVehicleBodyHealth(21), GetVehicleEngineHealth(7))
+                        print('doors', GetVehicleDoorStatus(20, 0), GetVehicleDoorStatus(20, 1), GetVehicleDoorStatus(20, '1'), GetVehicleDoorStatus(20, 64), GetVehicleDoorStatus(20, -1), GetVehicleDoorStatus(20, 1.5), GetVehicleDoorStatus(20))
+                        print('tyres', IsVehicleTyreBurst(20, 4, false), IsVehicleTyreBurst(20, 1, false), IsVehicleTyreBurst(20, 4), IsVehicleTyreBurst(21, 4, false))
+                        print('locks', GetVehicleDoorLockStatus(20), GetVehicleDoorLockStatus(21), GetVehicleDoorLockStatus(7))
+                        print('siren', IsVehicleSirenOn(20), IsVehicleSirenOn(21), IsVehicleSirenOn(99))
+                        print('lights', GetVehicleLightsState(20))
+                        print('dark', GetVehicleLightsState(21))
+                        print('gone', GetEntityRotation(99), GetEntityVelocity(nil), GetEntitySpeed(99), GetVehicleEngineHealth(99), GetVehicleBodyHealth(), GetVehicleDoorStatus(99, 0), IsPedRagdoll(99), GetPedSourceOfDeath(99), GetPedCauseOfDeath(99), IsPedInAnyVehicle(0))
+                    end)
+                    AddEventHandler('read3', function()
+                        local failed = {}
+                        for _, id in ipairs({ 70000, -1, 1.5, 1e300, -1 / 0, 0 / 0, 'abc', {}, math.mininteger }) do
+                            for _, f in ipairs({ 'DoesEntityExist', 'NetworkDoesNetworkIdExist', 'GetEntityCoords', 'GetEntityRoutingBucket', 'GetEntityType', 'IsPedAPlayer',
+                                'GetEntityHeading', 'GetEntityModel', 'GetEntityHealth', 'GetSelectedPedWeapon', 'GetVehiclePedIsIn', 'GetPedInVehicleSeat', 'NetworkGetEntityOwner',
+                                'GetEntityRotation', 'GetEntityVelocity', 'GetEntitySpeed', 'IsPedInAnyVehicle', 'IsPedRagdoll', 'GetPedSourceOfDeath', 'GetPedCauseOfDeath',
+                                'GetVehicleEngineHealth', 'GetVehicleBodyHealth', 'GetVehicleDoorStatus', 'IsVehicleTyreBurst', 'GetVehicleDoorLockStatus', 'IsVehicleSirenOn', 'GetVehicleLightsState' }) do
+                                local ok, value = pcall(_G[f], id, id)
+                                if not ok or value == true then failed[#failed + 1] = f .. ' ' .. tostring(id) .. ' ' .. tostring(value) end
+                            end
+                        end
+                        print('made up', #failed > 0 and table.concat(failed, '; '))
+                        print('liar', GetEntitySpeed(22) < math.huge, GetVehicleDoorStatus(22, 6), IsVehicleTyreBurst(22, 7))
+                    end)
+                    AddEventHandler('playerDied', function(id, killer)
+                        print('dies', id, GetPedSourceOfDeath(id) == killer, GetEntityHealth(id), GetPedCauseOfDeath(id) == GetHashKey('WEAPON_PISTOL'))
+                    end)
+                    AddEventHandler('playerRevived', function(id) print('revived', id, GetPedSourceOfDeath(id), GetPedCauseOfDeath(id)) end)
                     AddEventHandler('left', function() print('left', GetVehiclePedIsIn(7, false), GetVehiclePedIsIn(7, true), GetPedInVehicleSeat(20, -1)) end)
                     "#,
                 ),
@@ -3608,6 +3755,14 @@ mod tests {
         rt.start(&a).unwrap();
         rt.sync_entities(parked_and_driven());
         fire(&rt, "read");
+        fire(&rt, "read2");
+        let liar = vimp_proto::VehState { doors_open: 0xFF, tyres_burst: 0xFF, ..vimp_proto::VehState::UNSAID };
+        let mut rows = parked_and_driven();
+        rows.push(EntityView { net: 22, velocity: [f32::MAX; 3], state: Some(liar), ..rows[3] });
+        rt.sync_entities(rows);
+        fire(&rt, "read3");
+        rt.player_life(7, true, Some(8), u64::from(joaat("WEAPON_PISTOL")));
+        rt.player_life(7, false, None, 0);
         let mut rows = parked_and_driven();
         rows[0].vehicle = None;
         rt.sync_entities(rows);
@@ -3623,6 +3778,21 @@ mod tests {
             "owner\t7\t-1\t7\t0",
             "nothing\t0.0\t0\t0\t0\t0\t0\t0",
             "left\t0\t20\t0",
+            "made up\tfalse",
+            "liar\ttrue\t0\tfalse",
+            "moves\tvec3(0.500000,\t-0.125000,\t0.250000)\tvec3(0.000000,\t0.000000,\t-1.500000)\tvec3(3.000000,\t4.000000,\t0.000000)\t5.0\t0.0",
+            "ped2\ttrue\tfalse\ttrue\tfalse\ttrue\tfalse",
+            "death\t7\tC0B12764\t0\t0",
+            "damage\t0.1\t0.5\t1.0\t1.0\t0.0",
+            "doors\t0\t7\t7\t0\t0\t0\t0",
+            "tyres\ttrue\tfalse\ttrue\tfalse",
+            "locks\t2\t0\t0",
+            "siren\ttrue\tfalse\tfalse",
+            "lights\ttrue\t1\t0",
+            "dark\tfalse\t0\t0",
+            "gone\tvec3(0.000000,\t0.000000,\t0.000000)\tvec3(0.000000,\t0.000000,\t0.000000)\t0.0\t0.0\t0.0\t0\tfalse\t0\t0\tfalse",
+            "dies\t7\ttrue\t0\ttrue",
+            "revived\t7\t0\t0",
         ] {
             assert!(p.iter().any(|s| s.replace(' ', "\t").contains(&want.replace(' ', "\t"))), "{want}: {p:#?}");
         }
@@ -3647,6 +3817,7 @@ mod tests {
                     on('read', () => {
                         const car = GetVehiclePedIsIn(GetPlayerPed('7'), false);
                         const model = BigInt.asUintN(64, BigInt(GetEntityModel(car))).toString(16);
+                        console.log(`js2 ${GetVehicleLightsState(car).join('/')} ${GetEntityRotation(car).join('/')} ${GetEntitySpeed(car)} ${GetVehicleEngineHealth(car)} ${GetVehicleDoorStatus(car, 1)} ${IsVehicleSirenOn(car)} ${GetPedSourceOfDeath(8)}`);
                         console.log(`js ${car} ${GetPedInVehicleSeat(car, -1)} ${GetEntityType(car)} ${NetworkGetEntityOwner(car)} ${GetEntityHealth(7)} ${GetEntityHeading(7)} ${model}`);
                     });
                     console.log('js ready');
@@ -3664,6 +3835,7 @@ mod tests {
         fire(&rt, "read");
         run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("js 20")));
         assert!(seen.iter().any(|s| s == "[j] js 20 7 2 7 175 -1.5 c0b127649d0e3347"), "{seen:#?}");
+        assert!(seen.iter().any(|s| s == "[j] js2 true/1/0 0.5/-0.125/0.25 5 0.1 7 true 7"), "{seen:#?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -3810,6 +3982,8 @@ mod tests {
         assert!(has("[csdemo] state hello"), "{seen:#?}");
         assert!(has("[csdemo] cs ped 1 True 175 -1.5 C0B12764 car 20 0"), "{seen:#?}");
         assert!(has("[csdemo] cs car 2 7 30 7 9D0E3347 C0B127649D0E3347"), "{seen:#?}");
+        assert!(has("[csdemo] cs state 0.1 0.5 7 2 True True lights True True False"), "{seen:#?}");
+        assert!(has("[csdemo] cs moves 0.5 -0.125 0.25 3 4 0 5 True True 7 C0B12764 True 5"), "{seen:#?}");
         assert!(has("[csdemo] in parts"), "{seen:#?}");
         assert!(has("[csdemo] cs got ping hi 21"), "{seen:#?}");
         assert!(has("[csdemo] lua got pong hi 42"), "{seen:#?}");

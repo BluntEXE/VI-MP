@@ -13,6 +13,8 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 
+#include "server_endpoint.h"
+
 #include <cctype>
 #include <cmath>
 #include <cstdarg>
@@ -76,6 +78,7 @@
 #include "speclists.h"
 #include "aim.h"
 #include "reloadsync.h"
+#include <io.h>
 #include "logup.h"
 #include "integrity.h"
 #include "crashlog.h"
@@ -524,6 +527,7 @@ void forget(uint16_t id);
 }
 
 FILE* g_log = nullptr;
+bool g_logJoined = false;     // this log cannot be attributed to a server before WELCOME
 const char* g_step = "";   // what tick() is doing now, for the "pause:", "hang:" and "crash:" lines
 // vimp.log, or VIMP_LOG / log= (several games of one folder each keep their own, e.g. vimp-Larp 2.log).
 std::string g_logName = "vimp.log";
@@ -563,21 +567,15 @@ std::vector<uint8_t> streamRevision() {
 // KIND_STREAM_CHANGED: the server's streamed files changed while we play (streamTick takes them).
 void streamChanged(const std::vector<uint8_t>& body);
 
+void writeLogOriginMarker(FILE* log);
+
 void logToFile(const char* line) {
     trace::onLogLine(line);
     if (trace::skipsLegacyLog()) return;
     if (!g_log) {
-        // ViceHook's reload leaves the first vimp.asi in memory, writing still: the log is emptied once per game
-        // (VIMP_LOG_PID says it was, for this process) and every copy appends, or each wrote over the other's lines.
-        const std::string path = g_dir + g_logName;
-        char pid[16] = {}, mine[16];
-        snprintf(mine, sizeof mine, "%lu", GetCurrentProcessId());
-        GetEnvironmentVariableA("VIMP_LOG_PID", pid, sizeof pid);
-        if (std::strcmp(pid, mine) != 0) {
-            if (FILE* f = _fsopen(path.c_str(), "w", _SH_DENYNO)) fclose(f);
-            SetEnvironmentVariableA("VIMP_LOG_PID", mine);
-        }
-        g_log = _fsopen(path.c_str(), "a", _SH_DENYNO);
+        // Read access lets the writer query its file attributes. Only this stream may write.
+        g_log = _fsopen((g_dir + g_logName).c_str(), "w+", _SH_DENYWR);
+        if (g_log) writeLogOriginMarker(g_log);
     }
     if (g_log) {
         SYSTEMTIME t;
@@ -841,52 +839,70 @@ const serverkeys::Choice& helloKeys() {
     return choice;
 }
 
-// The last session's log, kept before this one's is opened anew ("w"): vimp-<name>.log becomes
-// vimp-<name>-anterior.log (and its -cajanegra.log the same). A file vimp-<name>-sesion.txt says a session is
-// running; it goes when the game closes cleanly (DllMain). Found at the start, the last session did not close
-// cleanly (a crash, a hang ended by hand, the power): logsend sends the end of its log first to a server that keeps
-// its players' logs (log_upload_previous).
+// Keep the preceding log locally after rotation. Its marker is separate from the log: the
+// endpoint scope is never written into the upload stream, and legacy markers carry no origin.
 std::string g_prevLog;         // the kept log's name, beside ours ("" when there was none)
-bool g_prevUnclean = false;    // the last session did not close cleanly
+bool g_prevUnclean = false;    // the last session left a marker
 std::string g_sessionMark;     // vimp-<name>-sesion.txt, full path
+std::string g_prevLogOrigin;
+std::string g_crashLogScope;
+bool g_ownLogMarker = false;
 
 std::string logBase(const std::string& name) {
     size_t dot = name.rfind('.');
     return dot == std::string::npos ? name : name.substr(0, dot);
 }
 
-void keepPreviousLog() {
-    static bool done = false;  // once a game: the log in use is never moved
-    if (done) return;
-    done = true;
-    std::string base = logBase(g_logName);
-    g_sessionMark = g_dir + base + "-sesion.txt";
-    g_prevUnclean = GetFileAttributesA(g_sessionMark.c_str()) != INVALID_FILE_ATTRIBUTES;
-    std::string from = g_dir + g_logName, to = g_dir + base + "-anterior.log";
-    if (GetFileAttributesA(from.c_str()) != INVALID_FILE_ATTRIBUTES && MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING))
-        g_prevLog = base + "-anterior.log";
-    std::string box = g_dir + base + "-cajanegra.log";
-    if (GetFileAttributesA(box.c_str()) != INVALID_FILE_ATTRIBUTES)
-        MoveFileExA(box.c_str(), (g_dir + base + "-cajanegra-anterior.log").c_str(), MOVEFILE_REPLACE_EXISTING);
-    if (FILE* f = _fsopen(g_sessionMark.c_str(), "w", _SH_DENYNO)) {
-        SYSTEMTIME t;
-        GetLocalTime(&t);
-        std::fprintf(f, "VI:MP is running since %04d-%02d-%02d %02d:%02d:%02d (pid %lu). Deleted when the game closes cleanly.\n",
-                     t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, GetCurrentProcessId());
+crashlog::LogIdentity logIdentity(FILE* log) {
+    const intptr_t raw = _get_osfhandle(_fileno(log));
+    if (raw == -1) return {};
+    const auto handle = reinterpret_cast<HANDLE>(raw);
+    FILE_ID_INFO id{};
+    FILE_BASIC_INFO basic{};
+    // Use the full 128-bit file ID (ReFS doesn't guarantee the older 64-bit index is unique).
+    if (!GetFileInformationByHandleEx(handle, FileIdInfo, &id, sizeof id) ||
+        !GetFileInformationByHandleEx(handle, FileBasicInfo, &basic, sizeof basic) ||
+        basic.CreationTime.QuadPart <= 0) return {};
+    crashlog::LogIdentity result;
+    result.volume = id.VolumeSerialNumber;
+    std::memcpy(result.index.data(), id.FileId.Identifier, result.index.size());
+    result.created = static_cast<uint64_t>(basic.CreationTime.QuadPart);
+    return result;
+}
+
+void writeLogOriginMarker(FILE* log) {
+    if (g_sessionMark.empty()) return;
+    if (FILE* f = _fsopen(g_sessionMark.c_str(), "wb", _SH_DENYWR)) {
+        g_ownLogMarker = true;
+        auto line = g_logJoined ? crashlog::originLine(g_crashLogScope, logIdentity(log)) : std::string();
+        if (line.empty()) line = "VI:MP is running (no log origin available).\n";
+        std::fwrite(line.data(), 1, line.size(), f);
         std::fclose(f);
     }
 }
 
-// The whole of a file, or "" (the kept log, read once).
-std::string readWhole(const std::string& path) {
-    std::string out;
-    if (FILE* f = _fsopen(path.c_str(), "rb", _SH_DENYNO)) {
-        char buf[65536];
-        size_t n;
-        while ((n = std::fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
-        std::fclose(f);
+void keepPreviousLog() {
+    static bool done = false;  // once a game: the log in use is never moved
+    if (done) return;
+    done = true;
+    const std::string base = logBase(g_logName);
+    g_sessionMark = g_dir + base + "-sesion.txt";
+    const auto endpoint = serverkeys::normalize(g_cfg.server);
+    if (!endpoint.empty()) g_crashLogScope = filecache::hex(filecache::sha256("vimp-crash-origin-v1:" + endpoint));
+    g_prevUnclean = GetFileAttributesA(g_sessionMark.c_str()) != INVALID_FILE_ATTRIBUTES;
+    if (g_prevUnclean) {
+        if (FILE* f = _fsopen(g_sessionMark.c_str(), "rb", _SH_DENYNO)) {
+            char line[192];
+            if (std::fgets(line, static_cast<int>(sizeof line), f)) g_prevLogOrigin = line;
+            std::fclose(f);
+        }
     }
-    return out;
+    const std::string from = g_dir + g_logName, to = g_dir + base + "-anterior.log";
+    if (GetFileAttributesA(from.c_str()) != INVALID_FILE_ATTRIBUTES && MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING))
+        g_prevLog = base + "-anterior.log";
+    const std::string box = g_dir + base + "-cajanegra.log";
+    if (GetFileAttributesA(box.c_str()) != INVALID_FILE_ATTRIBUTES)
+        MoveFileExA(box.c_str(), (g_dir + base + "-cajanegra-anterior.log").c_str(), MOVEFILE_REPLACE_EXISTING);
 }
 
 void loadSettings() {
@@ -1372,7 +1388,7 @@ struct Remote {
     bool standPending = false;
     int turnLogs = 0;  // stop_ahead: its player stood while the copy still went to the spot
     int psGiven = 0, psKept = 0, psDead = 0;
-    int psWhy[6] = {};    // why a go-straight order was given again: none before / 3 s / turned / near its end / off its line / dead
+    int psWhy[7] = {};    // why a go-straight order was given again: none before / 3 s / turned / near its end / off its line / dead / faster gait
     int psReset[3] = {};  // why the order was forgotten: its player stopped / placed / stand
     uint64_t farLogAt = 0;  // placings from far: when the last log line went, and how many since
     int farPlaced = 0;
@@ -1395,6 +1411,7 @@ struct Remote {
     bool left = false;
     Ped ped;
     bool spawned = false;
+    uint8_t npcReaction = 0;  // latest NPC_REACT for this continuous scope, even before the copy exists
     Ped lipsPed{};             // lipsFrame: the copy its mouth was last set on, and whether it was set talking
     bool lipsTalking = false;
     uint64_t nextSpawnTry = 0;
@@ -2766,12 +2783,15 @@ void onItem(const Item& it, uint64_t now) {
         break;
     }
     case ITEM_GONE: {
+        // On re-entry the server sends occupied seats only; an old occupant may have left while out of scope.
+        g_vehInfo.erase(it.net);
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
         auto f = g_remotes.find(it.net);
         if (f != g_remotes.end() && !f->second.left) {
             f->second.left = true;
+            f->second.npcReaction = 0;  // GONE and ENTITY can arrive before the sweep erases the old copy
             if (f->second.kind == ENTITY_PLAYER) {
                 csync::forget(it.net);
                 osync::forgetCopy(it.net, now);
@@ -3306,6 +3326,8 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
         g_connecting.clear();
         if (g_myId != id) {
             g_myId = id;
+            g_logJoined = true;
+            if (g_log) writeLogOriginMarker(g_log);
             g_srvGlobalBlips = false;
             g_globalBlipPositions.reset();
             g_globalBlipsSent = g_globalBlipsReceived = g_globalBlipsApplied = g_globalBlipsErrors = 0;
@@ -3557,6 +3579,14 @@ bool keepStraight(Remote& rm, const float cur[3], float tx, float ty, float mbr,
         bool turned = cosA < std::cos(g_cfg.straightTurnDeg * 0.01745329252f), nearEnd = along < gait::renewWhenLeft(gait::horizon(sp, g_cfg.runHorizon), g_cfg.runHorizon);
         renew = turned || nearEnd || lateral > 1.5f;
         why = turned ? 2 : (nearEnd ? 3 : 4);
+    }
+    // An order given at a walk while its player sets off (the first one goes at the first poses, 0.7 m/s) is not
+    // sped up by the blend ratio held every frame: the copy walked on at 0.6-1.7 m/s for 2 s while its player ran
+    // 4 m/s, fell 4.5 m behind and was placed (synctest 19-12, run and sprint lanes, at the start of every leg). A new
+    // order once the pace it needs is half a gait over the order's.
+    if (!renew && rm.psMbr >= 0.0f && mbr - rm.psMbr > 0.5f) {
+        renew = true;
+        why = 6;
     }
     if (!renew && mbr > 0.2f && now - rm.psAt > 600 && ENTITY::GET_ENTITY_SPEED(rm.ped) < 0.3f) {
         renew = true;
@@ -4617,7 +4647,15 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
     Vector3 rRot{};
     const float rotScale = 1.0f;  // SET_ENTITY_ROTATION takes radians in this build
     rRot = vh::invoke<Vector3>(0x3CD34B701F635079ull, rm.ped, 2);  // GET_ENTITY_ROTATION
-    if (!snap) {
+    // At rest on its wheels (it stood still last frame and stands now): its pitch and roll are our ground's, only its
+    // heading is its driver's car's. A parked car's pose tilted as on its driver's slope (the park lane: 0.064 / -0.011
+    // rad) was written every frame against its springs on our flatter ground: it rocked and crept forward, never
+    // still (synctest 19-12, park lane).
+    const bool resting = !snap && rm.carStill && grounded && wheels && poseSpeed < 0.3f;
+    if (resting) {
+        float d = std::fmod(std::fabs(ENTITY::GET_ENTITY_HEADING(rm.ped) - p.heading), 6.2831853f);
+        rotOff = std::min(d, 6.2831853f - d) > 2.0f / 57.29578f;
+    } else if (!snap) {
         float lim = 2.0f / 57.29578f * rotScale, full = 6.2831853f / 57.29578f * rotScale;
         auto off = [&](float a, float b) {
             float d = std::fmod(std::fabs(a - b), full);
@@ -4639,7 +4677,9 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
     };
     if (rotOff) {
         bool localTilted = std::fabs(rRot.x) >= 0.04f || std::fabs(rRot.y) >= 0.04f;
-        if (grounded && !snap && !pitchRollLarge && !rampTilt && !localTilted) {
+        if (resting) {
+            vh::invoke<void>(0x0121BBE16337CEB2ull, rm.ped, vec(rRot.x, rRot.y, p.heading * rotScale), 2, TRUE);  // SET_ENTITY_ROTATION
+        } else if (grounded && !snap && !pitchRollLarge && !rampTilt && !localTilted) {
             setHeadingRad(p.heading);
         } else {
             // Preserve local suspension tilt on bumps when pose is flat; apply pose ramp/stunt pitch & roll otherwise.
@@ -5037,6 +5077,7 @@ void applyWeapon(uint16_t id, Remote& rm) {
 namespace csync { void tame(uint16_t id, Remote& rm); }  // combatsync.h
 
 namespace npcsync {  // npcsync.h
+void applyReact(Remote& rm);
 bool mayMake(const Remote& rm);
 bool holdDead(Remote& rm);
 }
@@ -5058,6 +5099,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
             ENTITY::SET_ENTITY_INVINCIBLE(adopted, TRUE);
             PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(adopted, TRUE);
             csync::tame(id, rm);
+            npcsync::applyReact(rm);
             setState(id, rm, "adopted", now);
             return true;
         }
@@ -5140,6 +5182,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
         logf("player %u: accepted spawn (scope=%llu appearance=%llu life=%llu)", id,
              (unsigned long long)got.playerStamp.occurrence, (unsigned long long)got.playerStamp.appearance,
              (unsigned long long)got.playerStamp.life);
+    if (rm.kind == ENTITY_PED) npcsync::applyReact(rm);
     setState(id, rm, "made", after);
     return true;
 }
@@ -5762,7 +5805,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             rm.jumpPrevZ = cur.z;
             rm.jumpPrevAt = now;
             if (now - rm.jumpAnimAt >= 300) {
-                float vz = std::max(p.vel[2], std::clamp(ownVz, -8.0f, 8.0f));
+                // Its own up speed, but never more than its player's: set back every frame, its own speed cancelled the
+                // fall and the copy rose 1.3-1.9 m where its player rose 0.55 (synctest 19-12, jump lane: "it jumps much
+                // higher"). Its own when lower: its player's every frame lifted it only 0.1 m (0.3.3-beta.11).
+                float vz = std::min(p.vel[2], std::clamp(ownVz, -8.0f, 8.0f));
                 vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(0.0f, 0.0f, vz));  // SET_ENTITY_VELOCITY
             }
         }
@@ -5902,12 +5948,17 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     float spNow = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]);
     float catchCap = 1.4f * spNow + 1.0f;
     if (spNow < 2.4f) catchCap = std::fmin(catchCap, g_cfg.walkCatchup * spNow);  // walk_catchup: a walk stays a walk
-    float straightMbr = gait::pace(mbrForSpeed(std::fmin(spNow + 0.6f * std::fmax(o.behind, 0.0f), catchCap)),
+    // ...and less while it is ahead (down to 0.6 v): a copy past its pose kept its player's pace, and a runner that had
+    // caught up ran on 2-4 m ahead at 5.5-6 m/s against 4, so it was 4-8 m past the end of the lane when its player
+    // stopped, and was placed back 8 m (synctest 19-12, run, sprint and runjump lanes).
+    float paceFor = o.behind >= 0.0f ? spNow + 0.6f * o.behind : std::fmax(spNow + 0.6f * o.behind, 0.6f * spNow);
+    float straightMbr = gait::pace(mbrForSpeed(std::fmin(paceFor, catchCap)),
                                    g_cfg.inputGait ? static_cast<uint8_t>(p.flags & GAIT_MASK) : 0);
     // aim_sync: an aiming copy keeps its weapon up; its walk and stand orders become aim orders.
-    // The blend ratio it gets has no lag in it.
-    float aimBaseMbr = gait::pace(mbrForSpeed(spNow), g_cfg.inputGait ? static_cast<uint8_t>(p.flags & GAIT_MASK) : 0);
-    bool aimHolds = aimsync::frame(id, rm, o, curA, p.pos, now, p.vel, aimBaseMbr);
+    // The blend ratio held while it walks aiming is the one with the gap in it (straightMbr: more while behind, less while
+    // ahead). With its player's speed alone the copy walked aiming at 1.0-1.1 m/s against 1.4, fell 5 m behind in a
+    // 25 m walk and was placed (synctest 19-12, aim lane, 30 placings). The orders themselves keep their class's blend.
+    bool aimHolds = aimsync::frame(id, rm, o, curA, p.pos, now, p.vel, straightMbr);
     // stop_ahead: its player's newest pose has stopped (drawn ~0.1 s later here): one go-straight order to that spot,
     // which the copy slows down for, and no other walk order until it stands or its player moves again.
     bool stopping = false;
@@ -5918,7 +5969,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         // Also when the drawn pose stops in the same frame as the newest (a short delay): the copy under a go-straight
         // order still moving (else the go-to took it to the spot and it ran 1.5 m past and walked back, jumptest 16-12).
         bool stillGoing = rm.psAt && ENTITY::GET_ENTITY_SPEED(rm.ped) > 1.0f;
-        if (lastSp < 0.3f && (spNow > 0.5f || rm.psStopping || stillGoing) && d < 4.0f) {
+        // Up to the placing distance (was 4 m): a copy that ran past the spot is told to go back to it at once, where
+        // before it ran on under its go-straight order to the far end of it, 8 m past, and was placed (synctest 19-12).
+        if (lastSp < 0.3f && (spNow > 0.5f || rm.psStopping || stillGoing) && d < g_cfg.teleportM) {
             if (!rm.psStopping) {
                 rm.psStopping = true;
                 rm.psStopAt = now;
@@ -6361,29 +6414,36 @@ logup::Sender g_up;
 FILE* g_read = nullptr;  // our own log, read from where it was sent up to
 // The end of the last session's log when it did not close cleanly (keepPreviousLog), sent before ours once: fed
 // ahead of our log, so the file's place is the sender's readTo less what was fed of it (g_fedAhead).
-std::string g_prevExcerpt;
 uint64_t g_fedAhead = 0;
-bool g_prevSent = false;
+bool g_prevChecked = false;
 
-// At the start: what the kept log of the last session says, and its end ready to send.
-void previous() {
-    if (g_prevLog.empty()) {
-        if (g_prevUnclean) logf("log: the last session did not close cleanly, and its log was not found");
-        return;
-    }
-    std::string text = readWhole(g_dir + g_prevLog);
-    std::string last = crashlog::lastLine(text);
-    if (last.size() > 300) last = last.substr(0, 300) + "...";
-    logf("log: the last session's log is kept as %s (%zu KB); it %s; its last line: %s", g_prevLog.c_str(), text.size() / 1024,
-         g_prevUnclean ? "did NOT close cleanly (a crash, a hang, or the game killed)" : "closed cleanly", last.c_str());
-    if (!g_prevUnclean || !g_cfg.logUploadPrevious) return;
-    std::string cut = crashlog::previousExcerpt(text, static_cast<size_t>(g_cfg.logPreviousKb) * 1024);
-    if (cut.empty()) return;
+// Prepare only a bounded tail of a previous crash from this server, on its request after joining.
+// Check the opened handle, not a name that might now name another file.
+std::string previous() {
+    if (g_prevLog.empty() ||
+        !crashlog::mayOpenPrevious(g_myId >= 0, g_prevUnclean, g_cfg.logUpload, g_cfg.logUploadPrevious,
+                                  g_prevLogOrigin, g_crashLogScope))
+        return {};
+    FILE* f = _fsopen((g_dir + g_prevLog).c_str(), "rb", _SH_DENYWR);
+    if (!f) return {};
+    const size_t cap = static_cast<size_t>(g_cfg.logPreviousKb) * 1024;
+    auto cut = crashlog::readAttributedTail(g_prevLogOrigin, g_crashLogScope, logIdentity(f), cap, [&](size_t limit) {
+        if (_fseeki64(f, 0, SEEK_END) != 0) return std::string();
+        const int64_t size = _ftelli64(f);
+        // Read one byte before the limit too, so previousExcerpt can tell whether the first line is cut.
+        const int64_t bytes = std::min(size, static_cast<int64_t>(limit) + 1);
+        if (bytes <= 0 || _fseeki64(f, size - bytes, SEEK_SET) != 0) return std::string();
+        std::string text(static_cast<size_t>(bytes), '\0');
+        if (std::fread(text.data(), 1, text.size(), f) != text.size()) return std::string();
+        return text;
+    });
+    std::fclose(f);
+    if (cut.empty()) return {};
     char head[256], tail[160];
     snprintf(head, sizeof head, "----- the last session of this game (%s), which did not close cleanly: its last %zu KB -----\r\n",
              g_prevLog.c_str(), cut.size() / 1024);
     snprintf(tail, sizeof tail, "----- end of the last session; this session's log from here -----\r\n");
-    g_prevExcerpt = head + cut + tail;
+    return head + cut + tail;
 }
 
 void hello() {
@@ -6399,7 +6459,7 @@ void reset() {
 
 bool onBlob(uint8_t kind, uint64_t now) {
     if (kind != logup::KIND_HELLO_LOGS) return false;
-    if (!g_cfg.logUpload || g_up.asked) return true;
+    if (g_myId < 0 || !g_cfg.logUpload || g_up.asked) return true;
     reset();
     g_read = _fsopen((g_dir + g_logName).c_str(), "rb", _SH_DENYNO);
     if (!g_read) {
@@ -6408,12 +6468,15 @@ bool onBlob(uint8_t kind, uint64_t now) {
     }
     g_up.start(now);
     g_fedAhead = 0;
-    if (!g_prevSent && !g_prevExcerpt.empty()) {  // the last session's end first, once a game
-        g_up.feed(g_prevExcerpt.data(), g_prevExcerpt.size());
-        g_fedAhead = g_prevExcerpt.size();
-        g_prevSent = true;
-        logf("log: the end of the last session's log (%zu KB, it did not close cleanly) goes first (log_upload_previous=0: not)",
-             g_prevExcerpt.size() / 1024);
+    if (!g_prevChecked) {  // check the previous archive only once per game, when log upload is first requested
+        g_prevChecked = true;
+        const auto excerpt = previous();
+        if (!excerpt.empty()) {
+            g_up.feed(excerpt.data(), excerpt.size());
+            g_fedAhead = excerpt.size();
+            logf("log: the end of the last session's log from this server (%zu KB) goes first (log_upload_previous=0: not)",
+                 excerpt.size() / 1024);
+        }
     }
     logf("log: this server keeps its players' logs: %s is sent to it from its first line (log_upload=0: not)",
          g_logName.c_str());
@@ -7048,11 +7111,11 @@ std::string moveText(const Remote& rm) {
     // rp-sync-v2: straight = go-straight orders given / kept running / given again because the last one stopped moving
     // the copy (since the start); snaps = placings because a gap lasted.
     std::snprintf(b, sizeof b, " | moving: %.2f m behind, %.2f m beside, placed %d, caught up %d frames, trimmed %d, rate %.2f, orders %d (%d held back, %d as it went slow), pace %.2f"
-                  " | straight %d given %d kept %d dead, snaps %d | renew first/3s/turn/near/off/dead %d/%d/%d/%d/%d/%d, forgot stop/place/stand %d/%d/%d",
+                  " | straight %d given %d kept %d dead, snaps %d | renew first/3s/turn/near/off/dead/gait %d/%d/%d/%d/%d/%d/%d, forgot stop/place/stand %d/%d/%d",
                   m.behindSum / m.n, m.besideSum / m.n, m.places, m.caught, m.trimmed, m.rateN ? m.rateSum / m.rateN : 0.0, m.orders, m.held, m.slowOrders,
                   m.blendN ? m.blendSum / m.blendN : 0.0,
                   rm.psGiven, rm.psKept, rm.psDead, rm.follow.snaps, rm.psWhy[0], rm.psWhy[1], rm.psWhy[2], rm.psWhy[3], rm.psWhy[4],
-                  rm.psWhy[5], rm.psReset[0], rm.psReset[1], rm.psReset[2]);
+                  rm.psWhy[5], rm.psWhy[6], rm.psReset[0], rm.psReset[1], rm.psReset[2]);
     return b;
 }
 
@@ -7375,6 +7438,9 @@ bool line(const std::string& l, uint64_t now) {
     switch (r) {
     case chatcmd::RUN_HERE: return run(w, l, srv, now);
     case chatcmd::TO_SERVER: return false;
+    case chatcmd::TO_FALLBACK:
+        sendBlob(2, chatcmd::fallbackRequest(l)); // KIND_EVENT, never ordinary chat.
+        return true;
     case chatcmd::UNKNOWN:
         note("chat", "no command /" + w + " here or on this server: /help lists them", kit::kWarn);
         return true;
@@ -9769,6 +9835,11 @@ void scriptMain() {
         env.logFile = [](const char* line) { logToFile(std::string(line).substr(0, 1023).c_str()); };
         env.myServerId = []() { return g_myId; };
         env.myName = []() { return g_cfg.name; };
+        env.serverEndpoint = []() -> std::string {
+            if (g_myId < 0 || g_sock == INVALID_SOCKET) return {};
+            return server_endpoint::numeric(g_server, g_serverLen);
+        };
+        env.gameBuild = []() -> uint32_t { return getGameVersion(); };
         env.remotes = []() {
             std::vector<scripts::Env::Remote> v;
             for (auto& [net, rm] : g_remotes)
@@ -9908,7 +9979,12 @@ void scriptMain() {
     }
     // Voice starts when a resource uses it (voiceFollowResources).
     crashwatch::start(g_cfg.crashLog, g_cfg.hangLogMs);
-    logsend::previous();
+    if (!g_prevLog.empty()) {
+        logf("log: the last session's log is kept locally as %s; it %s", g_prevLog.c_str(),
+             g_prevUnclean ? "did not close cleanly" : "closed cleanly");
+    } else if (g_prevUnclean) {
+        logf("log: the last session did not close cleanly, and its log was not found");
+    }
     logf("VI:MP client up (ViceHook 0x%06X, game build stamp %u)", getHookVersion(), getGameVersion());
     if (getGameVersion() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
     native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); },
@@ -9982,8 +10058,9 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) pausemenu::stop();  // the pause menu's two functions back (ViceHook's reload)
         if (!reserved) nui::shutdown();  // and the page window goes (ViceHook's reload: else two of each page)
         if (!reserved) syscursor::restore();  // after the pages: the cursor's functions at user32
+        // Delete only this writer's marker, while it still owns the log file.
+        if (g_ownLogMarker) DeleteFileA(g_sessionMark.c_str());
         if (g_log) fclose(g_log);
-        if (!g_sessionMark.empty()) DeleteFileA(g_sessionMark.c_str());  // closed cleanly (keepPreviousLog)
     }
     return TRUE;
 }

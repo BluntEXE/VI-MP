@@ -53,6 +53,28 @@ namespace CitizenFX.Core.Native
         public static int GetVehiclePedIsIn(int ped, bool lastVehicle) => Get<int>("GetVehiclePedIsIn", ped, lastVehicle);
         public static int GetPedInVehicleSeat(int vehicle, int seatIndex) => Get<int>("GetPedInVehicleSeat", vehicle, seatIndex);
         public static int NetworkGetEntityOwner(int entity) => Get<int>("NetworkGetEntityOwner", entity);
+        public static Vector3 GetEntityRotation(int entity) => Get<Vector3>("GetEntityRotation", entity);
+        public static Vector3 GetEntityVelocity(int entity) => Get<Vector3>("GetEntityVelocity", entity);
+        public static float GetEntitySpeed(int entity) => Get<float>("GetEntitySpeed", entity);
+        public static bool IsPedInAnyVehicle(int ped) => Get<bool>("IsPedInAnyVehicle", ped);
+        public static bool IsPedRagdoll(int ped) => Get<bool>("IsPedRagdoll", ped);
+        public static uint GetPedCauseOfDeath(int ped) => Get<uint>("GetPedCauseOfDeath", ped);
+        public static int GetPedSourceOfDeath(int ped) => Get<int>("GetPedSourceOfDeath", ped);
+        public static float GetVehicleEngineHealth(int vehicle) => Get<float>("GetVehicleEngineHealth", vehicle);
+        public static float GetVehicleBodyHealth(int vehicle) => Get<float>("GetVehicleBodyHealth", vehicle);
+        public static int GetVehicleDoorStatus(int vehicle, int doorIndex) => Get<int>("GetVehicleDoorStatus", vehicle, doorIndex);
+        public static int GetVehicleDoorLockStatus(int vehicle) => Get<int>("GetVehicleDoorLockStatus", vehicle);
+        public static bool IsVehicleTyreBurst(int vehicle, int wheelID, bool completely) => Get<bool>("IsVehicleTyreBurst", vehicle, wheelID, completely);
+        public static bool IsVehicleSirenOn(int vehicle) => Get<bool>("IsVehicleSirenOn", vehicle);
+
+        public static bool GetVehicleLightsState(int vehicle, ref bool lightsOn, ref bool highbeamsOn)
+        {
+            List<object> r = Resource.Current.Call("GetVehicleLightsState", vehicle);
+            lightsOn = r.Count > 1 && (bool)Conv.To(r[1], typeof(bool));
+            highbeamsOn = r.Count > 2 && (bool)Conv.To(r[2], typeof(bool));
+            return r.Count > 0 && (bool)Conv.To(r[0], typeof(bool));
+        }
+
         public static int GetEntityRoutingBucket(int entity) => Get<int>("GetEntityRoutingBucket", entity);
         public static void SetEntityRoutingBucket(int entity, int bucket) => Run("SetEntityRoutingBucket", entity, bucket);
         public static int NetworkGetEntityFromNetworkId(int netId) => Get<int>("NetworkGetEntityFromNetworkId", netId);

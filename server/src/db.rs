@@ -424,11 +424,11 @@ fn utc_text(date_only: bool) -> String {
 
 // ---- MySQL to SQLite ---------------------------------------------------------------------------------------------
 
-/// A piece of a statement: code, or a quoted string / identifier left as it is.
+/// A piece of a statement: code, or a quoted string / identifier that code rewrites must not touch.
 #[derive(Debug, Clone)]
 enum Piece {
     Code(String),
-    Quoted(String),
+    Quoted { sql: String, quote: char },
 }
 
 fn pieces(sql: &str) -> Vec<Piece> {
@@ -441,9 +441,15 @@ fn pieces(sql: &str) -> Vec<Piece> {
                 out.push(Piece::Code(std::mem::take(&mut code)));
             }
             let mut q = String::from(c);
+            let mut escaped_nul = false;
+            let mut closed = false;
             while let Some(d) = it.next() {
                 if d == '\\' && c != '`' {
                     match it.next() {
+                        Some('0') => {
+                            escaped_nul = true;
+                            q.push('\0');
+                        }
                         Some(e) => unescape(&mut q, e, c),
                         None => q.push(d),
                     }
@@ -452,13 +458,19 @@ fn pieces(sql: &str) -> Vec<Piece> {
                     if it.peek() == Some(&c) {
                         q.push(it.next().unwrap());
                     } else {
+                        closed = true;
                         break;
                     }
                 } else {
                     q.push(d);
                 }
             }
-            out.push(Piece::Quoted(q));
+            let sql = if escaped_nul && closed {
+                nul_text_expression(&q[1..q.len() - 1], c)
+            } else {
+                q
+            };
+            out.push(Piece::Quoted { sql, quote: c });
         } else if (c == '-' && it.peek() == Some(&'-')) || c == '#' {
             // A comment to the end of the line goes (MySQL's `#` too), with any `;` in it.
             for d in it.by_ref() {
@@ -495,7 +507,7 @@ fn unescape(q: &mut String, e: char, quote: char) {
         't' => q.push('\t'),
         'b' => q.push('\u{8}'),
         'Z' => q.push('\u{1a}'),
-        '0' | '%' | '_' => {
+        '%' | '_' => {
             q.push('\\');
             q.push(e);
         }
@@ -507,8 +519,27 @@ fn unescape(q: &mut String, e: char, quote: char) {
     }
 }
 
+// SQLite SQL source cannot contain NUL. Keep it as a text value by joining quoted spans with char(0).
+// For double-quoted MySQL strings, translate their doubled double-quotes to literal double-quotes
+// and escape any single quotes for SQLite. Parenthesize to retain expression precedence and DEFAULT syntax.
+fn nul_text_expression(body: &str, quote: char) -> String {
+    let mut sql = String::from("('");
+    for (n, span) in body.split('\0').enumerate() {
+        if n != 0 {
+            sql.push_str("' || char(0) || '");
+        }
+        if quote == '\'' {
+            sql.push_str(span);
+        } else {
+            sql.push_str(&span.replace("\"\"", "\"").replace('\'', "''"));
+        }
+    }
+    sql.push_str("')");
+    sql
+}
+
 fn join(p: &[Piece]) -> String {
-    p.iter().map(|x| match x { Piece::Code(s) | Piece::Quoted(s) => s.as_str() }).collect()
+    p.iter().map(|x| match x { Piece::Code(s) | Piece::Quoted { sql: s, .. } => s.as_str() }).collect()
 }
 
 /// Whether `parts` (a statement so far, split at its `;`) is a CREATE TRIGGER whose BEGIN ... END is still open:
@@ -694,13 +725,11 @@ fn statement(p: Vec<Piece>) -> (String, Vec<String>) {
                 let t2 = t.trim_end_matches('=').trim_end();
                 t2.len().checked_sub(7).filter(|&k| t2.is_char_boundary(k) && word_at(t2, k, "COMMENT"))
             });
-            if let (Some(k), Some(Piece::Quoted(q))) = (cut, p.get(i + 1)) {
-                if q.starts_with('\'') {
-                    let keep = c[..k].to_string();
-                    p[i] = Piece::Code(keep);
-                    p.remove(i + 1);
-                    continue;
-                }
+            if let (Some(k), Some(Piece::Quoted { quote: '\'', .. })) = (cut, p.get(i + 1)) {
+                let keep = c[..k].to_string();
+                p[i] = Piece::Code(keep);
+                p.remove(i + 1);
+                continue;
             }
         }
         i += 1;
@@ -1042,8 +1071,30 @@ mod tests {
         db.query(r#"INSERT INTO paths (p) VALUES ('it\'s'), ("say \"hi\""), ('x\ty\nz'), ('\%\_\q'), ('\0')"#, &none).unwrap();
         let Outcome::Rows(r) = db.query("SELECT p FROM paths ORDER BY id", &none).unwrap() else { panic!() };
         let got: Vec<Cell> = r.into_iter().map(|row| row[0].1.clone()).collect();
-        let want: Vec<&[u8]> = vec![b"C:\\", b"a\\b", b"it's", b"say \"hi\"", b"x\ty\nz", b"\\%\\_q", b"\\0"];
+        let want: Vec<&[u8]> = vec![b"C:\\", b"a\\b", b"it's", b"say \"hi\"", b"x\ty\nz", b"\\%\\_q", b"\0"];
         assert_eq!(got, want.into_iter().map(|w| Cell::Text(w.to_vec())).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn mysql_nul_escape_is_stored_as_text_and_not_confused_with_a_backslash() {
+        let db = Db::open(None).unwrap();
+        let none = Params::default();
+        db.query(
+            r#"CREATE TABLE t (id INTEGER PRIMARY KEY, value TEXT DEFAULT 'Chômeur\0''é') COMMENT 'ignored\0';
+               INSERT INTO t (id) VALUES (1);
+               INSERT INTO t (value) VALUES ('a\0\0b'), ("p'\0""quoted"""), ('keep\\0');"#,
+            &none,
+        )
+        .unwrap();
+        let Outcome::Rows(rows) = db.query("SELECT value, typeof(value) FROM t ORDER BY id", &none).unwrap() else { panic!() };
+        let expected: &[&[u8]] = &["Chômeur\0'é".as_bytes(), b"a\0\0b", b"p'\0\"quoted\"", b"keep\\0"];
+        assert_eq!(rows.len(), expected.len());
+        for (row, expected) in rows.iter().zip(expected) {
+            assert_eq!(row[0].1, Cell::Text(expected.to_vec()));
+            assert_eq!(row[1].1, Cell::Text(b"text".to_vec()));
+        }
+        let Outcome::Rows(rows) = db.query(r#"SELECT id FROM t WHERE value = 'a\0\0b'"#, &none).unwrap() else { panic!() };
+        assert_eq!(rows, vec![vec![("id".into(), Cell::Int(2))]]);
     }
 
     #[test]

@@ -1508,6 +1508,53 @@ pub fn motion(state: u8, bits: u8, enter_net: u16, enter_seat: i8) -> Vec<u8> {
     v
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VehState {
+    pub doors_open: u8,
+    pub tyres_burst: u8,
+    pub body: u8,
+    pub engine: u8,
+    pub lights: Option<(bool, bool)>,
+    pub siren: bool,
+    pub locked: Option<bool>,
+}
+
+impl VehState {
+    pub const WHOLE: u8 = 250;
+    pub const UNSAID: VehState = VehState {
+        doors_open: 0,
+        tyres_burst: 0,
+        body: VehState::WHOLE,
+        engine: VehState::WHOLE,
+        lights: None,
+        siren: false,
+        locked: None,
+    };
+}
+
+pub fn read_vehstate(d: &[u8]) -> Option<VehState> {
+    const LIGHTS: u8 = 1 << 1;
+    const HIGH_BEAMS: u8 = 1 << 2;
+    const SIREN: u8 = 1 << 3;
+    const LIGHTS_KNOWN: u8 = 1 << 6;
+    const PAINT_KNOWN: u8 = 1 << 7;
+    const DOORS_LOCKED: u8 = 1 << 4;
+    const BODY_KNOWN: u8 = 1 << 6;
+    let h: &[u8; 11] = d.get(..11)?.try_into().ok()?;
+    let flags = h[6];
+    let flags2 = d.get(if flags & PAINT_KNOWN != 0 { 19 } else { 11 }).copied().unwrap_or(0);
+    let locked = flags2 & DOORS_LOCKED != 0;
+    Some(VehState {
+        doors_open: h[0],
+        tyres_burst: h[2],
+        body: h[4].min(VehState::WHOLE),
+        engine: h[5].min(VehState::WHOLE),
+        lights: (flags & LIGHTS_KNOWN != 0).then_some((flags & LIGHTS != 0, flags & HIGH_BEAMS != 0)),
+        siren: flags & SIREN != 0,
+        locked: (locked || flags2 & BODY_KNOWN != 0).then_some(locked),
+    })
+}
+
 pub fn read_motion(d: &[u8]) -> Option<(u8, u8, u16, i8)> {
     let (state, bits) = (*d.first()?, *d.get(1)?);
     let net = d.get(2..4).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
@@ -1592,6 +1639,8 @@ pub fn npc_react(reaction: u8, actor_net: u16, t: u32) -> Vec<u8> {
     v.extend_from_slice(&t.to_le_bytes());
     v
 }
+
+pub const REACT_KNOCKDOWN: u8 = 2;
 
 pub fn read_npc_react(d: &[u8]) -> Option<(u8, u16, u32)> {
     if d.len() < 7 {
@@ -2892,6 +2941,27 @@ mod tests {
         }
         assert!((dec[0].pose.heading - p0.heading).abs() <= 0.02);
         assert_eq!(dec[0].pose.flags, p0.flags);
+    }
+
+    #[test]
+    fn vehstate_reads_what_the_game_said_of_a_vehicle() {
+        let mut d = vec![0b100, 0, 0b10, 0, 200, 25, 0b0100_1010, 0, 0, 0, 0];
+        let v = read_vehstate(&d).unwrap();
+        assert_eq!((v.doors_open, v.tyres_burst, v.body, v.engine), (0b100, 0b10, 200, 25));
+        assert_eq!((v.lights, v.siren, v.locked), (Some((true, false)), true, None));
+        assert_eq!(read_vehstate(&d[..10]), None);
+        d.extend_from_slice(&[1 << 6, 0, 0]);
+        assert_eq!(read_vehstate(&d).unwrap().locked, Some(false));
+        d[11] |= 1 << 4;
+        assert_eq!(read_vehstate(&d).unwrap().locked, Some(true));
+        d.truncate(11);
+        d.push(1 << 4);
+        assert_eq!(read_vehstate(&d).unwrap().locked, Some(true));
+        let mut painted = vec![0, 0, 0, 0, 255, 250, 1 << 7];
+        painted.extend_from_slice(&[0xFF; 12]);
+        assert_eq!(read_vehstate(&painted), Some(VehState::UNSAID));
+        painted.push(1 << 4);
+        assert_eq!(read_vehstate(&painted).unwrap().locked, Some(true));
     }
 
     #[test]

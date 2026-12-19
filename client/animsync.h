@@ -1015,7 +1015,23 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         bool moving = speed >= 0.3f;
         uint32_t st = 0;
         if (want) st = g_crouchWay == 0 ? (moving ? kCrouchWalk : kCrouchIdle) : (moving ? kStealthWalk : kStealthIdle);
-        if (st != rm.crouchState || (st && now - rm.crouchAt >= 1500)) {
+        // The renewal every 1.5 s only for a copy the game stood up: given again on a copy still crouched, the state
+        // starts its crouched walk over, and its legs were seen jumping back to the start of the stride every ~1.5 s
+        // (synctest 19-12, crouch lane: a "crouch-motion" every 1.5 s through a 25 s crouched walk). Its head tells:
+        // still within 0.2 m of where the crouch put it, it is left alone. With no head bone, renewed every 6 s.
+        bool renew = st && st == rm.crouchState && now - rm.crouchAt >= 1500;
+        if (renew && g_crouchChecked) {
+            float head = 0;
+            if (rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, head)) {
+                if (rm.crouchHeadBefore - head >= 0.2f) {
+                    renew = false;
+                    rm.crouchAt = now;
+                }
+            } else if (now - rm.crouchAt < 6000) {
+                renew = false;
+            }
+        }
+        if (st != rm.crouchState || renew) {
             if (!pedOrdersOk(rm.ped)) return false;
             if (st && !rm.crouchState) {
                 rm.crouchHeadBefore = 0;
@@ -1445,6 +1461,9 @@ bool meleeRemote(uint16_t id, Remote& rm, uint64_t now) {
     if (!pedOrdersOk(rm.ped)) return false;
     bb(id, "combat", nullptr, static_cast<float>(rm.melee.target));
     if (rm.melee.target == g_myId && !g_cfg.meleeAtUs) PED::SET_PED_RELATIONSHIP_GROUP_HASH(rm.ped, static_cast<Hash>(kCivGroup));
+    // A player fighting with fists: its copy's fists in hand before the fighting AI starts (and at each renewal). Left
+    // to itself the AI drew a pistol the copy had and shot its target (synctest 19-12, melee lane against shoot).
+    if (arm::normalize(rm.melee.weapon) == 0 && arm::normalize(rm.weapon) == 0) guardedSetWeapon(rm.ped, arm::kUnarmed);
     TASK::TASK_COMBAT_PED(rm.ped, target, 0, 0, 0, 0);
     logf("melee: player %u (%s) TASK_COMBAT_PED at #%u%s (%s)", id, rm.name.c_str(), rm.melee.target,
          rm.melee.target == g_myId ? " (us)" : "", rm.meleeTasked ? "renewed" : "first");

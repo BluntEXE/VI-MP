@@ -25,12 +25,12 @@ other players are read the same way. Its last column only says where to look.
 | ID | Lane | What the observer must verify |
 | --- | --- | --- |
 | F1 | `turn` | The copy changes heading in place without translating or changing gait. |
-| F2 | `gait` | The copy walks, runs, sprints and stops in order without sliding past the endpoints. |
-| F3 | `stopturn` | It stops at the same point, turns 180° in place, runs back and strafes without snapping. |
+| F2 | `gait` | The copy walks, runs, sprints and brakes to a stop in order (the bot speeds up and brakes as a player does) without sliding past the endpoints. |
+| F3 | `stopturn` | It brakes to a stop at the same point, turns 180° in place, runs back and stops, then steps to the side and back (the strafe), without snapping. |
 | F14 | `injured` | Limp appears on the injured leg and is cleared on the healthy leg. |
 | F15 | `teleport` | The copy alternates between the ends of the lane, with no intermediate path drawn. |
 | C2 | `shoot` | Each scheduled shot in the clip produces one remote firing animation, flash and audible shot. |
-| C8 | `reload` | A reload is visible without a shot or weapon change. |
+| C8 | `reload` | It aims down its lane and fires a few rounds, lowers the pistol and reloads: the reload is visible (a copy with a full clip plays none, so the bot fires first). |
 | D2 | `doors` | On a compatible model, each of the six slots opens and closes on its own. Observe a full 48 s loop after seating. |
 | D4 | `lights` | The parked copy cycles off → low beams → high beams → off (use a dark test site). |
 | D8 | `engine` | The parked copy matches the engine state through on, off and on again. |
