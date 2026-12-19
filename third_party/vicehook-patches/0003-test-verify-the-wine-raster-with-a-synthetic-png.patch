@@ -1,0 +1,121 @@
+From ad741d6d56e558d31f5e6509d6386076990308e8 Mon Sep 17 00:00:00 2001
+From: VI-MP <VI-MP@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 12:06:05 -0300
+Subject: [PATCH] test(overlay): exercise Wine CPU rasterization with synthetic
+ pixels
+
+---
+ tests/overlaytest.cpp | 92 ++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 90 insertions(+), 2 deletions(-)
+
+diff --git a/tests/overlaytest.cpp b/tests/overlaytest.cpp
+index 3ba4a51..089b6a0 100644
+--- a/tests/overlaytest.cpp
++++ b/tests/overlaytest.cpp
+@@ -18,8 +18,96 @@ const std::wstring& vhDir() {
+     return d;
+ }
+
++namespace {
++
++bool writeRasterPng(IWICImagingFactory* wic, const wchar_t* path, UINT w, UINT h, uint32_t* pixels) {
++    IWICBitmap* bitmap = nullptr;
++    IWICStream* stream = nullptr;
++    IWICBitmapEncoder* encoder = nullptr;
++    IWICBitmapFrameEncode* frame = nullptr;
++    const bool ok = SUCCEEDED(wic->CreateBitmapFromMemory(w, h, GUID_WICPixelFormat32bppPBGRA, w * 4, w * h * 4,
++                                                         reinterpret_cast<BYTE*>(pixels), &bitmap)) &&
++        SUCCEEDED(wic->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromFilename(path, GENERIC_WRITE)) &&
++        SUCCEEDED(wic->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder)) &&
++        SUCCEEDED(encoder->Initialize(stream, WICBitmapEncoderNoCache)) &&
++        SUCCEEDED(encoder->CreateNewFrame(&frame, nullptr)) && SUCCEEDED(frame->Initialize(nullptr)) &&
++        SUCCEEDED(frame->WriteSource(bitmap, nullptr)) && SUCCEEDED(frame->Commit()) && SUCCEEDED(encoder->Commit());
++    if (frame) frame->Release();
++    if (encoder) encoder->Release();
++    if (stream) stream->Release();
++    if (bitmap) bitmap->Release();
++    return ok;
++}
++
++// Force the exact CPU painter, without detecting Wine, opening windows, or reading installed game assets.
++int rasterSmoke(const wchar_t* exportPath) {
++    if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 2;
++    IWICImagingFactory* wic = nullptr;
++    if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wic)))) {
++        fprintf(stderr, "no WIC available for the synthetic raster test\n");
++        CoUninitialize();
++        return 2;
++    }
++    wchar_t dir[MAX_PATH] = {}, file[MAX_PATH] = {};
++    const DWORD len = GetTempPathW(MAX_PATH, dir);
++    uint32_t synthetic[] = {0xff0000ffu, 0x80008000u, 0x00000000u, 0xffff0000u};
++    if (!len || len >= MAX_PATH || !GetTempFileNameW(dir, L"vht", 0, file) ||
++        !writeRasterPng(wic, file, 2, 2, synthetic)) {
++        if (file[0]) DeleteFileW(file);
++        wic->Release();
++        CoUninitialize();
++        fprintf(stderr, "could not write the synthetic PNG fixture\n");
++        return 2;
++    }
++    const int textureId = static_cast<int>(g_textures.size());
++    g_textures.push_back({file});
++
++    constexpr int w = 128, h = 64;
++    std::vector<uint32_t> pixels(w * h);
++    overlayBeginFrame();
++    drawRect(0, 0, 0.125f, 0.25f, 0xff000080u);
++    drawRect(0.0625f, 0, 0.125f, 0.25f, 0x0000ff80u);
++    drawImage(textureId, 0.25f, 0, 0.125f, 0.25f, 0.5f);
++    drawText("F2 / F3: Cafe", 0.125f, 0.5f, 0.25f, 0xffffffc0u, 0);
++    TextMask mask;
++    paintRaster(pixels.data(), wic, mask, g_building, w, h, RECT{0, 0, w, h});
++    const auto pixel = [&](int x, int y) { return pixels[static_cast<size_t>(y) * w + x]; };
++    bool ok = pixel(2, 2) == 0x80800000u && pixel(10, 2) == 0xc0400080u &&
++              pixel(34, 2) == 0x80000080u && pixel(42, 2) == 0x40004000u &&
++              pixel(34, 10) == 0 && pixel(42, 10) == 0x80800000u && pixel(80, 4) == 0;
++    int glyphPixels = 0;
++    for (int y = h / 2; y < h; ++y) {
++        for (int x = 0; x < w; ++x) {
++            const uint32_t p = pixel(x, y);
++            if (!p) continue;
++            ++glyphPixels;
++            const unsigned alpha = p >> 24;
++            ok &= alpha > 0 && alpha <= 192 && (p & 0xffu) == alpha && ((p >> 8) & 0xffu) == alpha &&
++                  ((p >> 16) & 0xffu) == alpha;
++        }
++    }
++    ok &= glyphPixels > 0;
++
++    const auto full = pixels;
++    paintRaster(pixels.data(), wic, mask, {}, w, h, RECT{34, 2, 39, 7});
++    ok &= pixel(34, 2) == 0 && pixel(33, 2) == full[2 * w + 33] && pixel(40, 2) == full[2 * w + 40];
++    paintRaster(pixels.data(), wic, mask, g_building, w, h, RECT{34, 2, 39, 7});
++    ok &= pixels == full;  // the clipped repaint samples the same PNG texels as a full-frame repaint
++    if (exportPath) ok &= writeRasterPng(wic, exportPath, w, h, pixels.data());
++    DeleteFileW(file);
++    wic->Release();
++    CoUninitialize();
++    printf("%s: Wine CPU raster, synthetic PNG, %d glyph pixels and a matching dirty repaint\n",
++           ok ? "PASS" : "FAIL", glyphPixels);
++    return ok ? 0 : 1;
++}
++
++}  // namespace
++
+ int wmain(int argc, wchar_t** argv) {
+-    if (argc < 3) { fprintf(stderr, "usage: overlaytest <image> <out.png>\n"); return 2; }
++    if (argc > 1 && wcscmp(argv[1], L"--wine-raster-smoke") == 0)
++        return rasterSmoke(argc > 2 ? argv[2] : nullptr);
++    if (argc < 3) { fprintf(stderr, "usage: overlaytest <image> <out.png> | --wine-raster-smoke [out.png]\n"); return 2; }
+     const int w = 1280, h = 720;
+     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+     ID2D1Factory* d2d = nullptr;
+@@ -55,7 +143,7 @@ int wmain(int argc, wchar_t** argv) {
+     overlayToasts();
+
+     rt->BeginDraw();
+-    paint(rt, dw, wic, g_building, w, h);
++    paint(rt, dw, wic, g_building, w, h, 0, 0);
+     HRESULT hr = rt->EndDraw();
+
+     IWICStream* stream = nullptr;

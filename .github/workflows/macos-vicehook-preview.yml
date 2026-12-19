@@ -1,0 +1,74 @@
+name: macOS Wine overlay support preview (Win64)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - ci/macos27-vicehook-test
+
+permissions:
+  contents: read
+
+jobs:
+  vicehook:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      VICEHOOK_REPO: https://github.com/ACDevkit/vicehook
+      VICEHOOK_COMMIT: a204bbbc2bf056a11dd3f5813e0d8736288297d9
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build patched ViceHook and run the offline raster smoke
+        run: |
+          $required = @(
+            'third_party/vicehook-patches/0002-fix-wine-overlay-when-direct2d-dc-target-is-unavailable.patch',
+            'third_party/vicehook-patches/0003-test-verify-the-wine-raster-with-a-synthetic-png.patch'
+          )
+          foreach ($patch in $required) {
+            if (!(Test-Path -LiteralPath $patch)) { throw "This preview needs $patch" }
+          }
+          $vh = Join-Path $env:RUNNER_TEMP 'vicehook'
+          git -c init.defaultBranch=main init -q $vh
+          if ($LASTEXITCODE) { throw 'ViceHook checkout setup failed' }
+          git -C $vh config core.autocrlf false
+          if ($LASTEXITCODE) { throw 'ViceHook checkout setup failed' }
+          git -C $vh fetch -q --depth 1 $env:VICEHOOK_REPO $env:VICEHOOK_COMMIT
+          if ($LASTEXITCODE) { throw 'Pinned ViceHook source fetch failed' }
+          git -C $vh checkout -q FETCH_HEAD
+          if ($LASTEXITCODE -or (git -C $vh rev-parse HEAD) -ne $env:VICEHOOK_COMMIT) { throw 'ViceHook checkout does not match its pin' }
+          $patchHashes = @()
+          Get-ChildItem third_party/vicehook-patches/*.patch | Sort-Object Name | ForEach-Object {
+            git -C $vh apply --whitespace=nowarn $_.FullName
+            if ($LASTEXITCODE) { throw "ViceHook patch $($_.Name) failed" }
+            $patchHashes += "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() )  $($_.Name)"
+          }
+          cmake -S $vh -B "$vh/build" -A x64
+          if ($LASTEXITCODE) { throw 'ViceHook configure failed' }
+          cmake --build "$vh/build" --config Release --parallel --target ViceHook overlaytest
+          if ($LASTEXITCODE) { throw 'ViceHook/overlaytest build failed' }
+          Push-Location $env:RUNNER_TEMP
+          try {
+            & "$vh/build/Release/overlaytest.exe" --wine-raster-smoke
+            if ($LASTEXITCODE) { throw 'ViceHook raster smoke failed' }
+          } finally {
+            Pop-Location
+          }
+          $stage = Join-Path $env:RUNNER_TEMP 'vimp-vicehook-preview'
+          New-Item -ItemType Directory $stage | Out-Null
+          $dll = Join-Path $stage 'ViceHook.dll'
+          Copy-Item "$vh/build/Release/ViceHook.dll" $dll
+          $sha = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          [IO.File]::WriteAllText((Join-Path $stage 'SHA256SUMS.txt'), "$sha  ViceHook.dll`n", [Text.Encoding]::ASCII)
+          $metadata = @("vimp_commit=$env:GITHUB_SHA", "vicehook_commit=$env:VICEHOOK_COMMIT", "architecture=Windows x64", "raster_smoke=passed") + $patchHashes
+          $metadata | Set-Content -Path (Join-Path $stage 'build-info.txt') -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: VI-MP-ViceHook-Win64-raster-preview
+          path: ${{ runner.temp }}/vimp-vicehook-preview/
+          if-no-files-found: error
+          retention-days: 7

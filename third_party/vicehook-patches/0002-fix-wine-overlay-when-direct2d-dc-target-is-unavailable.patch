@@ -1,0 +1,425 @@
+From 665c70d450bd795cb6b56cae29ccfcc2692c8d6a Mon Sep 17 00:00:00 2001
+From: VI-MP <VI-MP@users.noreply.github.com>
+Date: Sat, 19 Dec 2026 12:04:21 -0300
+Subject: [PATCH] fix(overlay): draw Wine HUD when the Direct2D DC target is
+ unavailable
+
+---
+ src/overlay.cpp      | 254 +++++++++++++++++++++++++++++++++++++++----
+ src/overlay_raster.h |  60 ++++++++++
+ 2 files changed, 295 insertions(+), 19 deletions(-)
+ create mode 100644 src/overlay_raster.h
+
+diff --git a/src/overlay.cpp b/src/overlay.cpp
+index 7fc08b9..88f51fb 100644
+--- a/src/overlay.cpp
++++ b/src/overlay.cpp
+@@ -35,11 +35,13 @@
+ #include <cstdio>
+ #include <cwchar>
+ #include <map>
++#include <memory>
+ #include <mutex>
+ #include <string>
+ #include <vector>
+
+ #include "core.h"
++#include "overlay_raster.h"
+ #include "../sdk/inc/main.h"
+
+ #pragma comment(lib, "d2d1.lib")
+@@ -68,10 +70,16 @@ bool g_dirty;
+ HANDLE g_wake;
+
+ // Textures: paths from createTexture (any thread), decoded on the overlay thread.
++struct RasterPicture {
++    int w = 0, h = 0;
++    std::vector<uint32_t> pixels;
++};
+ struct Texture {
+     std::wstring path;
+     ID2D1Bitmap* bitmap = nullptr;
+     bool failed = false;
++    std::shared_ptr<const RasterPicture> raster;
++    bool rasterFailed = false;
+ };
+ std::mutex g_texLock;
+ std::vector<Texture> g_textures;
+@@ -335,9 +343,14 @@ RECT boundsOf(const Item& it, int w, int h) {
+         } else {
+             b = static_cast<float>(h);
+             std::lock_guard<std::mutex> lock(g_texLock);
+-            if (it.align >= 0 && it.align < static_cast<int>(g_textures.size()) && g_textures[it.align].bitmap) {
+-                D2D1_SIZE_F sz = g_textures[it.align].bitmap->GetSize();
+-                if (sz.width > 0) b = t + it.w * w * sz.height / sz.width;
++            if (it.align >= 0 && it.align < static_cast<int>(g_textures.size())) {
++                const auto& tex = g_textures[it.align];
++                if (tex.bitmap) {
++                    D2D1_SIZE_F sz = tex.bitmap->GetSize();
++                    if (sz.width > 0) b = t + it.w * w * sz.height / sz.width;
++                } else if (tex.raster && tex.raster->w > 0) {
++                    b = t + it.w * w * tex.raster->h / tex.raster->w;
++                }
+             }
+         }
+     } else {
+@@ -417,6 +430,171 @@ void paint(ID2D1RenderTarget* rt, IDWriteFactory* dw, IWICImagingFactory* wic, c
+     brush->Release();
+ }
+
++// Wine can supply a D2D factory without implementing ID2D1DCRenderTarget. Reuse the same draw
++// list and click-through window, but composite GDI glyph coverage and WIC pixels directly into the DIB.
++bool isWine() {
++    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
++    return ntdll && GetProcAddress(ntdll, "wine_get_version");
++}
++
++std::shared_ptr<const RasterPicture> rasterTexture(IWICImagingFactory* wic, int id) {
++    if (!wic) return {};
++    std::wstring path;
++    {
++        std::lock_guard<std::mutex> lock(g_texLock);
++        if (id < 0 || id >= static_cast<int>(g_textures.size())) return {};
++        const auto& tex = g_textures[id];
++        if (tex.raster || tex.rasterFailed) return tex.raster;
++        path = tex.path;
++    }
++    IWICBitmapDecoder* dec = nullptr;
++    IWICBitmapFrameDecode* frame = nullptr;
++    IWICFormatConverter* conv = nullptr;
++    std::shared_ptr<RasterPicture> out;
++    UINT width = 0, height = 0;
++    if (SUCCEEDED(wic->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
++                                                WICDecodeMetadataCacheOnDemand, &dec)) &&
++        SUCCEEDED(dec->GetFrame(0, &frame)) && SUCCEEDED(frame->GetSize(&width, &height)) &&
++        width && height && width <= 4096 && height <= 4096 &&
++        SUCCEEDED(wic->CreateFormatConverter(&conv)) &&
++        SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0,
++                                   WICBitmapPaletteTypeMedianCut))) {
++        out = std::make_shared<RasterPicture>();
++        out->w = static_cast<int>(width);
++        out->h = static_cast<int>(height);
++        const UINT bytes = width * height * 4;
++        out->pixels.resize(width * height);
++        if (FAILED(conv->CopyPixels(nullptr, width * 4, bytes, reinterpret_cast<BYTE*>(out->pixels.data()))))
++            out.reset();
++    }
++    if (conv) conv->Release();
++    if (frame) frame->Release();
++    if (dec) dec->Release();
++    if (!out) vhLog("overlay: Wine fallback could not decode texture %d", id);
++    std::lock_guard<std::mutex> lock(g_texLock);
++    auto& tex = g_textures[id];
++    tex.raster = out;
++    tex.rasterFailed = !out;
++    return out;
++}
++
++// Reuse the monochrome glyph mask and font objects; never draw raw GDI text into the output's alpha bytes.
++struct TextMask {
++    HDC dc = nullptr;  // created only when the fallback first draws text
++    HBITMAP dib = nullptr;
++    uint32_t* pixels = nullptr;
++    int w = 0, h = 0;
++    std::map<int, HFONT> fonts;
++
++    bool fit(int width, int height) {
++        if (pixels && width <= w && height <= h) return true;
++        width = std::max(width, w);
++        height = std::max(height, h);
++        BITMAPINFO bi{};
++        bi.bmiHeader = {sizeof(BITMAPINFOHEADER), width, -height, 1, 32, BI_RGB};
++        void* bits = nullptr;
++        HBITMAP next = CreateDIBSection(dc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
++        if (!next) return false;
++        const HGDIOBJ previous = SelectObject(dc, next);
++        if (!previous || previous == HGDI_ERROR) {
++            DeleteObject(next);
++            return false;
++        }
++        if (dib) DeleteObject(dib);
++        dib = next;
++        pixels = static_cast<uint32_t*>(bits);
++        w = width;
++        h = height;
++        return true;
++    }
++
++    HFONT font(int px) {
++        const auto found = fonts.find(px);
++        if (found != fonts.end()) return found->second;
++        if (fonts.size() >= 96) {
++            for (const auto& entry : fonts) DeleteObject(entry.second);
++            fonts.clear();
++        }
++        HFONT made = CreateFontW(-px, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
++                                 OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
++                                 DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
++        if (made) fonts[px] = made;
++        return made;
++    }
++
++    void draw(uint32_t* dst, int stride, overlay_raster::Box clip, const Item& item, int x, int y, int px) {
++        using namespace overlay_raster;
++        if (item.str.empty()) return;
++        if (!dc && !(dc = CreateCompatibleDC(nullptr))) return;
++        const HFONT ink = font(px);
++        if (!ink) return;
++        const HGDIOBJ old = SelectObject(dc, ink);
++        if (!old || old == HGDI_ERROR) return;
++        const int n = static_cast<int>(std::min<size_t>(item.str.size(), 4096));
++        SIZE extent{};
++        if (GetTextExtentPoint32W(dc, item.str.c_str(), n, &extent)) {
++            const int left = item.align == 1 ? x - extent.cx / 2 : item.align == 2 ? x - extent.cx : x;
++            const Box area = intersect(clip, {left - 2, y, left + extent.cx + 2, y + extent.cy + 2});
++            if (!area.empty() && fit(area.r - area.l, area.b - area.t)) {
++                GdiFlush();
++                for (int yy = 0; yy < area.b - area.t; ++yy)
++                    std::fill_n(pixels + static_cast<size_t>(yy) * w, area.r - area.l, 0u);
++                SetTextColor(dc, RGB(255, 255, 255));
++                SetBkMode(dc, TRANSPARENT);
++                if (TextOutW(dc, left - area.l, y - area.t, item.str.c_str(), n)) {
++                    GdiFlush();
++                    for (int yy = area.t; yy < area.b; ++yy) {
++                        const auto* mask = pixels + static_cast<size_t>(yy - area.t) * w;
++                        auto* dstRow = dst + static_cast<size_t>(yy) * stride;
++                        for (int xx = area.l; xx < area.r; ++xx) {
++                            const unsigned coverage = mask[xx - area.l] & 0xffu;
++                            if (coverage) dstRow[xx] = over(rgbaToPbgra(item.rgba, coverage), dstRow[xx]);
++                        }
++                    }
++                }
++            }
++        }
++        SelectObject(dc, old);
++    }
++};
++
++void paintRaster(uint32_t* dst, IWICImagingFactory* wic, TextMask& mask, const std::vector<Item>& items,
++                 int w, int h, RECT part) {
++    using namespace overlay_raster;
++    const Box clip{static_cast<int>(part.left), static_cast<int>(part.top),
++                   static_cast<int>(part.right), static_cast<int>(part.bottom)};
++    if (!dst || clip.empty()) return;
++    for (int y = clip.t; y < clip.b; ++y)
++        std::fill_n(dst + static_cast<size_t>(y) * w + clip.l, clip.r - clip.l, 0u);
++
++    const auto coordinate = [](float f) { return static_cast<int>(std::floor(std::clamp(f, -32768.f, 32768.f))); };
++    for (const auto& item : items) {
++        if (!std::isfinite(item.x) || !std::isfinite(item.y) || !std::isfinite(item.w) || !std::isfinite(item.h)) continue;
++        const float x = std::clamp(item.x, -4.f, 4.f) * w;
++        const float y = std::clamp(item.y, -4.f, 4.f) * h;
++        const float width = std::clamp(item.w, -4.f, 4.f) * w;
++        const float boxHeight = std::clamp(item.h, -4.f, 4.f) * h;
++        const int l = coordinate(x), t = coordinate(y);
++        if (item.kind == TEXT_) {
++            const int px = static_cast<int>(std::clamp(item.h * h, 6.f, 256.f) + 0.5f);
++            mask.draw(dst, w, clip, item, l, t, px);
++        } else if (item.kind == IMAGE_) {
++            const auto image = rasterTexture(wic, item.align);
++            if (!image) continue;
++            const float height = item.h > 0 ? boxHeight : width * image->h / image->w;
++            const Box to{l, t, coordinate(x + width), coordinate(y + height)};
++            blit(dst, w, to, clip, image->pixels.data(), image->w, image->h, item.rgba & 0xffu);
++        } else {
++            const uint32_t color = rgbaToPbgra(item.rgba);
++            const Box area = intersect(clip, {l, t, coordinate(x + width), coordinate(y + boxHeight)});
++            for (int yy = area.t; yy < area.b; ++yy) {
++                auto* row = dst + static_cast<size_t>(yy) * w;
++                for (int xx = area.l; xx < area.r; ++xx) row[xx] = over(color, row[xx]);
++            }
++        }
++    }
++}
++
+ DWORD WINAPI overlayThread(void*) {
+     const bool perMonitor = setPerMonitorDpi();
+     WNDCLASSW wc{};
+@@ -427,10 +605,13 @@ DWORD WINAPI overlayThread(void*) {
+
+     ID2D1Factory* d2d = nullptr;
+     IDWriteFactory* dw = nullptr;
+-    if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d)) ||
+-        FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
+-                                   reinterpret_cast<IUnknown**>(&dw)))) {
++    const bool wine = isWine();
++    const bool haveD2d = SUCCEEDED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &d2d)) &&
++        SUCCEEDED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory),
++                                      reinterpret_cast<IUnknown**>(&dw)));
++    if (!haveD2d && !wine) {
+         vhLog("overlay: Direct2D unavailable, drawing is off");
++        if (d2d) d2d->Release();
+         return 0;
+     }
+     IWICImagingFactory* wic = nullptr;
+@@ -444,19 +625,31 @@ DWORD WINAPI overlayThread(void*) {
+                                               D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED),
+                                               96.f, 96.f);
+     ID2D1DCRenderTarget* rt = nullptr;
+-    if (FAILED(d2d->CreateDCRenderTarget(&props, &rt))) {
++    if (haveD2d && FAILED(d2d->CreateDCRenderTarget(&props, &rt))) {
+         props.type = D2D1_RENDER_TARGET_TYPE_DEFAULT;
++        if (rt) rt->Release();
+         rt = nullptr;
++        if (FAILED(d2d->CreateDCRenderTarget(&props, &rt))) {
++            if (rt) rt->Release();
++            rt = nullptr;
++        }
+     }
+-    if (!rt && FAILED(d2d->CreateDCRenderTarget(&props, &rt))) {
++    if (!rt && !wine) {
+         vhLog("overlay: no Direct2D DC target, drawing is off");
+         return 0;
+     }
+-    rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
++    if (rt) rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
++    else vhLog("overlay: Wine fallback: Direct2D DC target unavailable, using GDI/WIC raster");
++    TextMask mask;
+
+     HWND overlay = nullptr, target = nullptr;
+     HDC mem = CreateCompatibleDC(nullptr);
+     HBITMAP dib = nullptr;
++    uint32_t* dibPixels = nullptr;
++    if (!mem) {
++        vhLog("overlay: could not make a memory DC, drawing is off");
++        return 0;
++    }
+     int dibW = 0, dibH = 0;
+     bool shown = false, front = false;
+     std::vector<Item> items, onScreen;  // the list to show, and the one the picture holds now
+@@ -539,17 +732,19 @@ DWORD WINAPI overlayThread(void*) {
+             continue;
+         }
+         if (w != dibW || h != dibH) {
+-            if (dib) DeleteObject(dib);
+             BITMAPINFO bi{};
+             bi.bmiHeader = {sizeof(BITMAPINFOHEADER), w, -h, 1, 32, BI_RGB};
+             void* bits = nullptr;
+-            dib = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
+-            if (!dib) {
++            HBITMAP next = CreateDIBSection(mem, &bi, DIB_RGB_COLORS, &bits, nullptr, 0);
++            const HGDIOBJ previous = next ? SelectObject(mem, next) : nullptr;
++            if (!previous || previous == HGDI_ERROR) {
+                 vhLog("overlay: could not make a %dx%d picture (error %lu)", w, h, static_cast<unsigned long>(GetLastError()));
+-                dibW = dibH = 0;
++                if (next) DeleteObject(next);
+                 continue;
+             }
+-            SelectObject(mem, dib);
++            if (dib) DeleteObject(dib);  // only after selecting the new bitmap into the DC
++            dib = next;
++            dibPixels = static_cast<uint32_t*>(bits);
+             dibW = w;
+             dibH = h;
+         }
+@@ -557,10 +752,27 @@ DWORD WINAPI overlayThread(void*) {
+         bool full = moved || !shown || !dirty;
+         RECT part = full ? RECT{0, 0, w, h} : changedPart(onScreen, items, w, h, &full);
+         if (full) part = RECT{0, 0, w, h};
+-        rt->BindDC(mem, &part);
+-        rt->BeginDraw();
+-        paint(rt, dw, wic, items, w, h, part.left, part.top);
+-        rt->EndDraw();
++        if (rt) {
++            const HRESULT bind = rt->BindDC(mem, &part);
++            HRESULT end = bind;
++            if (!wine || SUCCEEDED(bind)) {
++                rt->BeginDraw();
++                paint(rt, dw, wic, items, w, h, part.left, part.top);
++                end = rt->EndDraw();
++            }
++            if (wine && FAILED(end)) {
++                vhLog("overlay: Wine fallback: Direct2D draw failed (0x%08lX), using GDI/WIC raster",
++                      static_cast<unsigned long>(end));
++                rt->Release();
++                rt = nullptr;
++                full = true;
++                part = RECT{0, 0, w, h};
++            }
++        }
++        if (!rt) {
++            GdiFlush();
++            paintRaster(dibPixels, wic, mask, items, w, h, part);
++        }
+         onScreen = items;
+
+         POINT src{0, 0};
+@@ -575,7 +787,11 @@ DWORD WINAPI overlayThread(void*) {
+         info.pblend = &blend;
+         info.dwFlags = ULW_ALPHA;
+         info.prcDirty = full ? nullptr : &part;
+-        if (!UpdateLayeredWindowIndirect(overlay, &info)) {
++        // The CPU fallback uses the more widely implemented whole-window call under Wine.
++        BOOL updated = rt ? UpdateLayeredWindowIndirect(overlay, &info) : FALSE;
++        if (!updated && wine)
++            updated = UpdateLayeredWindow(overlay, nullptr, &org, &size, mem, &src, 0, &blend, ULW_ALPHA);
++        if (!updated) {
+             vhLog("overlay: UpdateLayeredWindow failed (error %lu), making the window again", static_cast<unsigned long>(GetLastError()));
+             failures++;
+             DestroyWindow(overlay);
+diff --git a/src/overlay_raster.h b/src/overlay_raster.h
+new file mode 100644
+index 0000000..e3b8121
+--- /dev/null
++++ b/src/overlay_raster.h
+@@ -0,0 +1,60 @@
++// Premultiplied BGRA math for the Wine overlay's 32-bit top-down DIB.
++#pragma once
++#include <algorithm>
++#include <cstdint>
++
++namespace overlay_raster {
++
++inline constexpr unsigned timesAlpha(unsigned channel, unsigned alpha) {
++    return (channel * alpha + 127u) / 255u;
++}
++
++inline constexpr uint32_t rgbaToPbgra(uint32_t rgba, unsigned coverage = 255) {
++    const unsigned a = timesAlpha(rgba & 0xffu, coverage);
++    return (a << 24) | (timesAlpha(rgba >> 24, a) << 16)
++         | (timesAlpha((rgba >> 16) & 0xffu, a) << 8) | timesAlpha((rgba >> 8) & 0xffu, a);
++}
++
++inline constexpr uint32_t scale(uint32_t pbgra, unsigned opacity) {
++    uint32_t out = 0;
++    for (unsigned shift = 0; shift <= 24; shift += 8)
++        out |= timesAlpha((pbgra >> shift) & 0xffu, opacity) << shift;
++    return out;
++}
++
++inline constexpr uint32_t over(uint32_t source, uint32_t dst) {
++    const unsigned alpha = source >> 24;
++    if (!alpha) return dst;
++    if (alpha == 255) return source;
++    uint32_t out = 0;
++    for (unsigned shift = 0; shift <= 24; shift += 8) {
++        const auto c = ((source >> shift) & 0xffu) + timesAlpha((dst >> shift) & 0xffu, 255 - alpha);
++        out |= std::min(c, 255u) << shift;
++    }
++    return out;
++}
++
++struct Box {
++    int l, t, r, b;
++    bool empty() const { return l >= r || t >= b; }
++};
++
++inline Box intersect(Box a, Box b) {
++    return {std::max(a.l, b.l), std::max(a.t, b.t), std::min(a.r, b.r), std::min(a.b, b.b)};
++}
++
++// The destination is in screen coordinates; source sampling must not shift when dirty pixels clip it.
++inline void blit(uint32_t* dst, int stride, Box to, Box clip, const uint32_t* src, int sw, int sh, unsigned opacity) {
++    if (!src || !dst || sw <= 0 || sh <= 0 || to.empty() || !opacity) return;
++    const Box area = intersect(to, clip);
++    for (int y = area.t; y < area.b; ++y) {
++        const auto* row = src + static_cast<int64_t>(y - to.t) * sh / (to.b - to.t) * sw;
++        for (int x = area.l; x < area.r; ++x) {
++            auto& pixel = dst[static_cast<int64_t>(y) * stride + x];
++            const auto sample = row[static_cast<int64_t>(x - to.l) * sw / (to.r - to.l)];
++            pixel = over(opacity == 255 ? sample : scale(sample, opacity), pixel);
++        }
++    }
++}
++
++}  // namespace overlay_raster
