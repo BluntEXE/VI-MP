@@ -11,9 +11,16 @@ function gatherInput() {
   inputWitness = null;
   void call('input-ack', {token, clicks, text: entry.value});
 }
+entry.addEventListener('mousemove', () => {
+  if (!inputWitness || inputWitness.hovered) return;
+  inputWitness.hovered = true;
+  void call('input-hover', {token: inputWitness.token});
+});
 entry.addEventListener('click', () => {
-  if (inputWitness) inputWitness.clicks++;
-  gatherInput();
+  if (!inputWitness) return;
+  const {token} = inputWitness;
+  const clicks = ++inputWitness.clicks;
+  void call('input-click', {token, clicks, focused: document.hasFocus() && document.activeElement === entry});
 });
 entry.addEventListener('input', gatherInput);
 const marker = 'VI:MP synthetic asset';
@@ -40,7 +47,7 @@ window.addEventListener('message', async ({data}) => {
     if (response.status !== 200 || text !== marker ||
         partial.status !== 206 || bytes !== 'VI:MP') throw new Error('asset response differed');
     if (phase === 'input') {
-      inputWitness = {token, clicks: 0};
+      inputWitness = {token, clicks: 0, hovered: false};
       entry.value = '';
       const rect = entry.getBoundingClientRect();
       await call('input-ready', {

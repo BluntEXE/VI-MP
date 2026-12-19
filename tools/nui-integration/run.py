@@ -5,13 +5,14 @@ import platform
 import contextlib
 import ctypes
 from ctypes import wintypes
+import itertools
 import json
 import os
 from pathlib import Path
 import queue
 import runpy
-import select
 import secrets
+import select
 import socket
 import struct
 import subprocess
@@ -124,10 +125,15 @@ class Protocol:
             elif kind == FROM_CALL:
                 raise ValueError(f'unexpected callback while waiting for profile: {fields[:2]}')
 
-    def expect(self, wanted, callback=None, resource=RESOURCE):
+    def expect(self, wanted, callback=None, resource=RESOURCE, repeat=None):
+        """Wait for a frame, calling `repeat` now and every 100 ms until one arrives."""
         deadline = time.monotonic() + self.timeout
         while True:
             try:
+                while repeat and time.monotonic() < deadline:
+                    repeat()
+                    if select.select([self.sock], [], [], .1)[0]:
+                        break
                 kind, fields = self.frame(deadline)
             except (TimeoutError, EOFError) as exc:
                 raise RuntimeError(f'waiting for frame {wanted}/{callback}: {exc}') from exc
@@ -197,11 +203,7 @@ def exercise(protocol, test_input=False, profile=False):
             raise ValueError('wrong synthetic input target')
         protocol.reply(request_id, {'ok': True})
         descriptor = protocol.surfaces[-1] if protocol.surfaces else protocol.expect(FROM_SURFACE)
-        synthetic_input(descriptor, x, y)
-        ack, request_id = protocol.expect(FROM_CALL, 'input-ack')
-        if ack != {'token': token, 'clicks': 1, 'text': 'ñ'}:
-            raise ValueError(f'wrong click/character witness: {ack}')
-        protocol.reply(request_id, {'ok': True})
+        exercise_input(protocol, descriptor, token, x, y)
         protocol.send(TO_FOCUS, RESOURCE, '0', '0', '0')
     return profile_started
 
@@ -225,10 +227,34 @@ def finish_trace(protocol, profile_started, profile_dir, backend, needs_surface,
     return check_trace(paths[0], backend, require)
 
 
-def input_events(x, y):
-    # Move, left down, left up, and one WM_CHAR-shaped UTF-16 code unit.
-    return [struct.pack('<BBHIii', k, 0, mods, a, x, y)
-            for k, mods, a in ((4, 0, 0), (5, 1 << 8, 0), (6, 0, 0), (3, 0, ord('ñ')))]
+# (kind, modifiers, value): a mouse move, left down and up, and one WM_CHAR-shaped UTF-16 code unit.
+MOVE, CLICK, TEXT = ((4, 0, 0),), ((5, 1 << 8, 0), (6, 0, 0)), ((3, 0, ord('ñ')),)
+
+
+def input_events(events, x, y):
+    return [struct.pack('<BBHIii', k, 0, mods, a, x, y) for k, mods, a in events]
+
+
+def exercise_input(protocol, descriptor, token, x, y):
+    """Move, click and type as a person would: each step once the page has seen the one before.
+
+    Chromium routes the mouse to a page's process by the last picture it drew, and keys by the focus the click moves
+    there. Both arrive a little later, so a burst of the three can lose the click or the character on a slow machine.
+    """
+    places = itertools.cycle((x, x + 1))  # the same place twice is no move
+    expect_input(protocol, 'input-hover', {'token': token},
+                 lambda: synthetic_input(descriptor, MOVE, next(places), y))
+    synthetic_input(descriptor, CLICK, x, y)
+    expect_input(protocol, 'input-click', {'token': token, 'clicks': 1, 'focused': True})
+    synthetic_input(descriptor, TEXT, x, y)
+    expect_input(protocol, 'input-ack', {'token': token, 'clicks': 1, 'text': 'ñ'})
+
+
+def expect_input(protocol, name, wanted, repeat=None):
+    got, request_id = protocol.expect(FROM_CALL, name, repeat=repeat)
+    if got != wanted:
+        raise ValueError(f'wrong {name} witness: {got}')
+    protocol.reply(request_id, {'ok': True})
 
 
 def publish_input_head(address, head):
@@ -241,7 +267,7 @@ def publish_input_head(address, head):
     ctypes.c_uint32.from_address(address).value = head & 0xffffffff
 
 
-def synthetic_input(fields, x, y):
+def synthetic_input(fields, events, x, y):
     if platform.machine().upper() not in ('AMD64', 'X86_64') or ctypes.sizeof(ctypes.c_void_p) != 8:
         raise ValueError('synthetic input ring publication requires Windows x64')
     if len(fields) != 6:
@@ -264,7 +290,7 @@ def synthetic_input(fields, x, y):
                 raise ValueError('wrong shared input ring header')
             head = struct.unpack('<I', ctypes.string_at(base + 64, 4))[0]
             tail = struct.unpack('<I', ctypes.string_at(base + 128, 4))[0]
-            events = input_events(x, y)
+            events = input_events(events, x, y)
             if (head - tail) % (1 << 32) > capacity - len(events):
                 raise ValueError('synthetic input ring is full')
             for index, payload in enumerate(events):

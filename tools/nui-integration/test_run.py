@@ -34,9 +34,22 @@ class ProtocolTests(unittest.TestCase):
             run.publish_input_head(address + 1, 4)
 
     def test_synthetic_input_events_match_ring_abi(self):
-        events = [struct.unpack('<BBHIii', item) for item in run.input_events(170, 27)]
+        events = [struct.unpack('<BBHIii', item) for item in run.input_events(run.MOVE + run.CLICK + run.TEXT, 170, 27)]
         self.assertEqual(events, [(4, 0, 0, 0, 170, 27), (5, 0, 256, 0, 170, 27),
                                   (6, 0, 0, 0, 170, 27), (3, 0, 0, 241, 170, 27)])
+
+    def test_expect_repeats_until_a_frame_arrives(self):
+        game, browser = socket.socketpair()
+        repeated = []
+
+        def repeat():
+            repeated.append(1)
+            if len(repeated) == 3:
+                browser.sendall(run.pack(run.FROM_CALL, run.RESOURCE, 'input-hover', '{"token":"t"}', '7'))
+
+        with game, browser:
+            got = run.Protocol(game, timeout=3).expect(run.FROM_CALL, 'input-hover', repeat=repeat)
+        self.assertEqual((got, len(repeated)), (({'token': 't'}, '7'), 3))
 
     def test_surface_names_of_both_backends(self):
         rest = ['640', '480', 'frame', 'input', 'event']
