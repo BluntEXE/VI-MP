@@ -510,7 +510,7 @@
   "opt.discord.private": "Privado",
   "opt.discord.off": "Apagado",
   "host.partner.label": "Partner oficial de hosting",
-  "host.partner.desc": "Hosting experimental para pruebas privadas de VI:MP.",
-  "host.partner.cta": "Ver planes de SentroHost",
-  "host.partner.cta.title": "Abrir los planes de SentroHost en el navegador"
+  "host.partner.desc": "Aloja tu servidor privado de VI:MP con SentroHost",
+  "host.partner.cta": "Visitar SentroHost",
+  "host.partner.cta.title": "Visitar SentroHost en tu navegador"
 }
