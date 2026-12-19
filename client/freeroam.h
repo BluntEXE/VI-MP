@@ -11,8 +11,10 @@
 //   to a second before it was ended, and in that time it took the player's tasks away: getting into a car was
 //   cancelled 5 times in 6. Now they are looked for every frame (freeroam_kill_ms=0; 1000 is the old way).
 // - freeroam_peds / freeroam_cars (0..1): how many people and cars the game puts around (default: as is).
-// - The story's mission icons go from the map and the minimap (freeroam_blips=0 leaves them). No running script
+// - The story's mission icons go from the map and the minimap. No running script
 //   keeps them: with every story script ended they are still there.
+// - The story's missions and the side jobs go from the pause map too: its Story list, their icons, and the purple
+//   icons of the side characters (Shirley's errands). See hideMissions().
 #pragma once
 
 namespace freeroam {
@@ -44,10 +46,11 @@ struct State {
     bool released = false;             // done once: the story starts its script again every second or so
     bool cams = false;                 // a story script was ended: its cameras off (every time; a save's script comes back with its opening shot)
     // the story's map icons
-    bool blips = true;                 // freeroam_blips=0: leave them
     uint64_t blipNext = 0;
     int blipPass = 0, blipHidden = 0;
     bool blipFault = false;
+    int missionPass = 0, missionOff = 0;
+    bool missionFault = false;
     std::vector<Vector3> storyAt;      // where the story's mission blips are: a script that starts next to one is a mission's
     int missions = 0;
 } g;
@@ -75,7 +78,6 @@ void load() {
     auto cars = floats(iniString("freeroam_cars", ""));
     if (!peds.empty()) g.peds = peds[0];
     if (!cars.empty()) g.cars = cars[0];
-    g.blips = iniString("freeroam_blips", "1") != "0";
     // Always ended: F024C932, the prologue (a new game starts it; the story starts it again whenever it ends), and
     // 02FF4AE9, the story's script of a game past the prologue (a save, VI:MP's base save). freeroam_kill adds to
     // them (a vimp.ini written by an older version names only the prologue).
@@ -137,7 +139,7 @@ void scanScripts(Ped me, uint64_t now) {
     }
     // A mission's own script starts when the player comes near its blip, story script or not: one that starts within
     // kMissionRange of a mission blip joins the scripts to end. 71BD9CF7 starts everywhere, all the time; 5B5EEFFE is ours.
-    if (g.blips && !g.storyAt.empty() && !g.threads.empty()) {
+    if (!g.storyAt.empty() && !g.threads.empty()) {
         Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
         bool close = false;
         for (auto& b : g.storyAt) close = close || std::hypot(b.x - at.x, b.y - at.y) < kMissionRange;
@@ -244,12 +246,93 @@ constexpr Hash kStyleTimed = 0x50A12A3A;    // name not known: the story's grey 
 constexpr Hash kModifierMission = 0x847B687A;  // joaat "blip_modifier_mission": on other styles the story uses
 constexpr Hash kModifierHidden = 0xB946AEF0;   // joaat "blip_modifier_hidden"
 
+// Where the missions are (game 1.0.2.1). The game has one table with everything the map can show or start: shops,
+// races, collectibles, missions (3569 entries), by the hash of their name. It is a hash map of groups of 16: 16
+// control bytes (the top bit set: free), then 16 entries of 0xD0 bytes. Each entry is in a category, categories have
+// a parent, and bit 0 of its flags says it is on. With it off, the entry leaves the pause map's lists and the game
+// takes its blip away; a shop that a job pointed at gets its own icon back or goes on as it was.
+// BD255B9F is the category of the story's missions (with the heist's and the optional ones in categories under it),
+// 86E92294 the one of the side characters' jobs.
+constexpr uintptr_t kPlacesSize = 0x09E25070, kPlacesGroups = 0x09E25078;
+constexpr uintptr_t kPlacesSizeSite = 0x02F04FE9, kPlacesGroupsSite = 0x02F04FF6;  // the game's own lookup reading both
+constexpr uint8_t kPlacesSizeSiteBytes[] = {0x8B, 0x15, 0x81, 0x00, 0xF2, 0x06};
+constexpr uint8_t kPlacesGroupsSiteBytes[] = {0x48, 0x8B, 0x05, 0x7B, 0x00, 0xF2, 0x06};
+constexpr uint32_t kPlaceGroupSize = 0xD10, kPlaceSize = 0xD0, kPlaceCategory = 0x10, kPlaceFlags = 0x18;
+constexpr uint32_t kCategoryParent = 8;
+constexpr Hash kCategoryMissions = 0xBD255B9F, kCategorySideJobs = 0x86E92294;
+
+int guardedPlacesKnown() {
+    __try {
+        const uint8_t* base = reinterpret_cast<const uint8_t*>(getGameBase());
+        return std::memcmp(base + kPlacesSizeSite, kPlacesSizeSiteBytes, sizeof kPlacesSizeSiteBytes) == 0 &&
+                       std::memcmp(base + kPlacesGroupsSite, kPlacesGroupsSiteBytes, sizeof kPlacesGroupsSiteBytes) == 0
+                   ? 1 : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+// Turns off the missions and side jobs that are on; how many, -1 on a fault or a table that does not look right.
+int guardedMissionsOff() {
+    int off = 0;
+    __try {
+        uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+        uint32_t size = *reinterpret_cast<uint32_t*>(base + kPlacesSize);
+        uintptr_t groups = *reinterpret_cast<uintptr_t*>(base + kPlacesGroups);
+        if (!size || !groups) return 0;  // before the game fills it
+        if (size > 65536 || (size & (size - 1))) return -1;
+        for (uint32_t i = 0; i < size; ++i) {
+            uintptr_t group = groups + static_cast<uintptr_t>(i) * kPlaceGroupSize;
+            for (uint32_t k = 0; k < 16; ++k) {
+                if (*reinterpret_cast<uint8_t*>(group + k) & 0x80) continue;
+                uintptr_t place = group + 16 + k * kPlaceSize;
+                volatile long* flags = reinterpret_cast<volatile long*>(place + kPlaceFlags);
+                if (!(*flags & 1)) continue;
+                uintptr_t category = *reinterpret_cast<uintptr_t*>(place + kPlaceCategory);
+                for (int depth = 0; category && depth < 12; ++depth) {
+                    uint32_t name = *reinterpret_cast<uint32_t*>(category);
+                    if (name == kCategoryMissions || name == kCategorySideJobs) {
+                        _InterlockedAnd(flags, ~1L);
+                        ++off;
+                        break;
+                    }
+                    category = *reinterpret_cast<uintptr_t*>(category + kCategoryParent);
+                }
+            }
+        }
+        return off;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
+// Every 2 s with the icons: the game turns some on later (a save's, when the one before them is done).
+void hideMissions() {
+    if (g.missionFault) return;
+    if (!g.missionPass++ && !guardedPlacesKnown()) {
+        g.missionFault = true;
+        logf("freeroam: missions: this build of the game keeps them elsewhere: they stay in the pause map's lists");
+        return;
+    }
+    int off = guardedMissionsOff();
+    if (off < 0) {
+        g.missionFault = true;
+        logf("freeroam: missions: the game's table could not be read: they stay in the pause map's lists from now on");
+    } else if (off) {
+        g.missionOff += off;
+        logf("freeroam: missions: %d of the story's and side jobs off the map and its lists (%d so far)", off, g.missionOff);
+    }
+}
+
 // 1: the pool is where this build has it. 0: another build, nothing is read.
 int guardedBlipPoolKnown() {
     __try {
         const uint8_t* site = reinterpret_cast<const uint8_t*>(reinterpret_cast<uintptr_t>(getGameBase()) + kBlipPoolSite);
         return std::memcmp(site, kBlipPoolSiteBytes, sizeof kBlipPoolSiteBytes) == 0 ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
+// Kept once seen: hideMissions() takes the blip away, and the mission's script must still be known by its place.
+void addStoryAt(const Vector3& at) {
+    for (auto& b : g.storyAt)
+        if (std::hypot(b.x - at.x, b.y - at.y) < 1.0f) return;
+    if (g.storyAt.size() < 64) g.storyAt.push_back(at);
 }
 
 // Hides the story's blips that are not hidden yet; how many it changed, -1 on a fault or a pool that does not look right.
@@ -261,10 +344,16 @@ int guardedHideStoryBlips() {
         uintptr_t storage = *reinterpret_cast<uintptr_t*>(pool);
         uint32_t size = *reinterpret_cast<uint32_t*>(pool + 8), capacity = *reinterpret_cast<uint32_t*>(pool + 12);
         if (!storage || size != kBlipSize || capacity == 0 || capacity > 65536) return -1;
+        // The game commits the pool's memory as it fills: past that, reading a slot faults.
+        MEMORY_BASIC_INFORMATION mem{};
+        if (!VirtualQuery(reinterpret_cast<const void*>(storage), &mem, sizeof mem) || mem.State != MEM_COMMIT) return -1;
+        uintptr_t committed = (reinterpret_cast<uintptr_t>(mem.BaseAddress) + mem.RegionSize - storage) / size;
+        if (committed < capacity) capacity = static_cast<uint32_t>(committed);
         for (uint32_t i = 0; i < capacity; ++i) {
             uintptr_t b = storage + static_cast<uintptr_t>(i) * size;
             uint32_t id = *reinterpret_cast<uint32_t*>(b + kBlipId);
-            if (!id || *reinterpret_cast<uint8_t*>(b + kBlipRemoving)) continue;
+            // A blip's id has its own slot in it.
+            if (!id || (id >> 8) != i || *reinterpret_cast<uint8_t*>(b + kBlipRemoving)) continue;
             uint32_t type = *reinterpret_cast<uint32_t*>(b + kBlipType);
             uint32_t styles = *reinterpret_cast<uint32_t*>(b + kBlipStyleCount);
             const uint32_t* style = *reinterpret_cast<const uint32_t**>(b + kBlipStyles);
@@ -273,7 +362,7 @@ int guardedHideStoryBlips() {
                 marked = marked || style[k] == kModifierMission;
                 already = already || style[k] == kModifierHidden;
             }
-            if (type == kStyleMission && g.storyAt.size() < 64) g.storyAt.push_back(vh::invoke<Vector3>(0x684259FCDFE3CE68ull, static_cast<int>(id)));  // GET_BLIP_COORDS
+            if (type == kStyleMission) addStoryAt(vh::invoke<Vector3>(0x684259FCDFE3CE68ull, static_cast<int>(id)));  // GET_BLIP_COORDS
             if ((story || marked) && !already)
                 if (vh::invoke<BOOL>(0x40E921D099D2C9B5ull, static_cast<int>(id), kModifierHidden)) ++hidden;  // BLIP_ADD_MODIFIER
         }
@@ -281,15 +370,13 @@ int guardedHideStoryBlips() {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
-void hideStoryBlips(uint64_t now) {
-    if (!g.blips || g.blipFault || now < g.blipNext) return;
-    g.blipNext = now + 2000;
+void hideStoryBlips() {
+    if (g.blipFault) return;
     if (!g.blipPass++ && !guardedBlipPoolKnown()) {
         g.blipFault = true;
         logf("freeroam: map icons: this build of the game keeps its blips elsewhere: the story's are left on the map");
         return;
     }
-    g.storyAt.clear();
     int hidden = guardedHideStoryBlips();
     if (hidden < 0) {
         g.blipFault = true;
@@ -298,7 +385,7 @@ void hideStoryBlips(uint64_t now) {
     }
     if (hidden) {
         g.blipHidden += hidden;
-        logf("freeroam: map icons: %d of the story's hidden (%d so far; freeroam_blips=0 leaves them)", hidden, g.blipHidden);
+        logf("freeroam: map icons: %d of the story's hidden (%d so far)", hidden, g.blipHidden);
     }
 }
 
@@ -354,7 +441,11 @@ void step(Ped me, uint64_t now) {
         CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
     }
     if (!g.placed && (g.haveLocalSpawn || g.serverSpawn)) place(me, now);
-    hideStoryBlips(now);
+    if (now >= g.blipNext) {
+        g.blipNext = now + 2000;
+        hideStoryBlips();  // first: it notes where the missions are before hideMissions() takes their blips
+        hideMissions();
+    }
 }
 
 // For the log of a cancelled enter (vimp.cpp enterWatch): what the story's script did around then.

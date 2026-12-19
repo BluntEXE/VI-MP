@@ -53,7 +53,7 @@
 
 use vimp_proto::client::Client;
 use vimp_proto::{
-    appearance, controls, health, melee, motion, shot, vehicle, weapon, Pose, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE,
+    appearance, controls, health, melee, motion, shot, shot_group, vehicle, weapon, Pose, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE,
     EVENT_JUMP, EVENT_LEAVE_VEHICLE, EVENT_MELEE, EVENT_RELOAD, EVENT_SHOOT, EVENT_TELEPORT, F_DUCK, F_JUMP, F_VEHICLE,
     MB_DUCK, MB_ENTERING, MB_INJURED, MB_LEAVING, MOTION_IDLE, MOTION_JUMP, MOTION_RUN, MOTION_SPRINT, MOTION_VEHICLE, MOTION_WALK,
     NODE_APPEARANCE, NODE_CONTROLS, NODE_HEALTH,
@@ -291,19 +291,20 @@ const RIFLE_ROUND_MS: u64 = 10_000;
 const RIFLE_DRAW_AT: u64 = 3_000;
 const RIFLE_AIM_AT: u64 = 4_500;
 const RIFLE_FIRE_AT: u64 = 5_200;
-const RIFLE_SHOTS: u64 = 6;
-const RIFLE_SHOT_GAP_MS: u64 = 130;
+const RIFLE_GROUPS: u64 = 2;
+const RIFLE_GROUP_COUNT: u8 = 3;
+const RIFLE_GROUP_GAP_MS: u64 = 130;
 const RIFLE_LOWER_AT: u64 = 7_000;
 const RIFLE_HOLSTER_AT: u64 = 8_000;
 
 /// What the rifle bot holds `t` ms into a round: the weapon in hand (0: on its back) and whether it aims, and how
-/// many shots of the round are due by then.
+/// many groups of the round are due by then.
 fn rifle_at(t: u64) -> (u64, bool, u64) {
     let t = t % RIFLE_ROUND_MS;
     let held = if (RIFLE_DRAW_AT..RIFLE_HOLSTER_AT).contains(&t) { ASSAULT_RIFLE } else { 0 };
     let aiming = (RIFLE_AIM_AT..RIFLE_LOWER_AT).contains(&t);
-    let shots = if t < RIFLE_FIRE_AT { 0 } else { ((t - RIFLE_FIRE_AT) / RIFLE_SHOT_GAP_MS + 1).min(RIFLE_SHOTS) };
-    (held, aiming, shots)
+    let groups = if t < RIFLE_FIRE_AT { 0 } else { ((t - RIFLE_FIRE_AT) / RIFLE_GROUP_GAP_MS + 1).min(RIFLE_GROUPS) };
+    (held, aiming, groups)
 }
 
 /// LOADOUT node: every weapon it carries (u8 format 1, u8 n, u16 0, n x u32 item hash, sorted).
@@ -1028,8 +1029,14 @@ impl Lane {
                     if now >= self.since {
                         if let Some(slot) = shot_slot(now - self.since).filter(|slot| Some(*slot) != self.last_round) {
                             self.last_round = Some(slot);
-                            cl.event(id, EVENT_SHOOT, shot(target), now);
-                            self.say(&format!("stimulus: shot {slot}"));
+                            // server_now is the exact timestamp Client::event stamps on this C2 shot.
+                            if let Some(t) = cl.server_now(now).filter(|_| cl.id.is_some()) {
+                                cl.event(id, EVENT_SHOOT, shot(target), now);
+                                if let Some(line) = vimp_proto::action_trace::record("emit", id, t, 0) {
+                                    println!("{line}");
+                                }
+                                self.say(&format!("stimulus: shot {slot}"));
+                            }
                         }
                     }
                 }
@@ -1041,14 +1048,18 @@ impl Lane {
                         let target = self.at(f, f.length);
                         aim_at = Some([target[0], target[1], target[2] + 0.3]);
                     }
-                    let round = now.saturating_sub(self.since) / RIFLE_ROUND_MS;
-                    let want = round * RIFLE_SHOTS + due;
-                    if (self.shots as u64) < round * RIFLE_SHOTS {
-                        self.shots = (round * RIFLE_SHOTS) as u32;
-                    }
-                    if let (Some(at), true) = (aim_at, (self.shots as u64) < want) {
-                        cl.event(id, EVENT_SHOOT, shot(at), now);
-                        self.shots += 1;
+                    // Exercise the grouped wire path. Skip a missed slot rather than replaying it as a burst.
+                    let elapsed = now.saturating_sub(self.since);
+                    let phase = elapsed % RIFLE_ROUND_MS;
+                    let round = elapsed / RIFLE_ROUND_MS;
+                    if let Some(at) = aim_at.filter(|_| due > 0 && phase < RIFLE_FIRE_AT + RIFLE_GROUPS * RIFLE_GROUP_GAP_MS) {
+                        let slot = round * RIFLE_GROUPS + (due - 1);
+                        if self.last_round != Some(slot) {
+                            self.last_round = Some(slot);
+                            cl.event(id, EVENT_SHOOT, shot_group(at, RIFLE_GROUP_COUNT), now);
+                            self.shots += u32::from(RIFLE_GROUP_COUNT);
+                            self.say(&format!("stimulus: rifle group {slot} count {RIFLE_GROUP_COUNT}"));
+                        }
                     }
                 }
                 Kind::Reload => {
@@ -1686,9 +1697,9 @@ mod tests {
         assert_eq!(rifle_at(RIFLE_DRAW_AT), (ASSAULT_RIFLE, false, 0));
         assert_eq!(rifle_at(RIFLE_AIM_AT), (ASSAULT_RIFLE, true, 0));
         assert_eq!(rifle_at(RIFLE_FIRE_AT), (ASSAULT_RIFLE, true, 1));
-        assert_eq!(rifle_at(RIFLE_LOWER_AT - 1), (ASSAULT_RIFLE, true, RIFLE_SHOTS));
-        assert_eq!(rifle_at(RIFLE_LOWER_AT), (ASSAULT_RIFLE, false, RIFLE_SHOTS));
-        assert_eq!(rifle_at(RIFLE_HOLSTER_AT), (0, false, RIFLE_SHOTS));
+        assert_eq!(rifle_at(RIFLE_LOWER_AT - 1), (ASSAULT_RIFLE, true, RIFLE_GROUPS));
+        assert_eq!(rifle_at(RIFLE_LOWER_AT), (ASSAULT_RIFLE, false, RIFLE_GROUPS));
+        assert_eq!(rifle_at(RIFLE_HOLSTER_AT), (0, false, RIFLE_GROUPS));
         assert_eq!(rifle_at(RIFLE_ROUND_MS + RIFLE_DRAW_AT), (ASSAULT_RIFLE, false, 0));
         // The item hash is joaat("WEAPONSPEC_AUTORIFLE_ASSAULT_DEFAULT").
         assert_eq!(loadout(&[ASSAULT_RIFLE as u32]), vec![1, 1, 0, 0, 0x6D, 0xE6, 0xD5, 0x5D]);
@@ -1701,7 +1712,39 @@ mod tests {
         for s in 1..=(3 * RIFLE_ROUND_MS + 1_000) / 50 {
             l.step(&mut cl, 1, s * 50);
         }
-        assert_eq!(l.shots as u64, 3 * RIFLE_SHOTS);
+        assert_eq!(l.shots as u64, 3 * RIFLE_GROUPS * u64::from(RIFLE_GROUP_COUNT));
+        let target = [1.0, 2.0, 3.0];
+        let payload = shot_group(target, RIFLE_GROUP_COUNT);
+        assert_eq!(payload.len(), 13);
+        assert_eq!(vimp_proto::read_shot(&payload), Some(target));
+        assert_eq!(payload[12], 3);
+    }
+
+    #[test]
+    fn rifle_transmits_counted_groups_and_does_not_replay_missed_slots() {
+        use vimp_proto::{Item, Msg};
+
+        let mut cl = Client::new("rifle-test");
+        cl.on_datagram(&Msg::Welcome { id: 1, tick_hz: 20, server_ms: 500 }.encode(), 0);
+        let mut lane = Lane::selected(Kind::Rifle, 0, 1, 0, 1);
+        lane.go(&mut cl, 1, field(), 0);
+        let mut counts = Vec::new();
+        for elapsed in [0, 3_000, 4_500, 5_200, 5_250, 5_350, 5_400, 7_000, 10_000, 15_350, 15_700] {
+            // go() schedules its own lead-in; use relative test phases.
+            let now = lane.since + elapsed;
+            lane.step(&mut cl, 1, now);
+            for dgram in cl.tick(now) {
+                if let Some(Msg::Rel { seq, item }) = Msg::decode(&dgram) {
+                    if let Item::Event { net: 1, event: EVENT_SHOOT, data, .. } = item {
+                        assert_eq!(data.len(), 13);
+                        assert!(vimp_proto::read_shot(&data).unwrap().iter().all(|p| p.is_finite()));
+                        counts.push(data[12]);
+                    }
+                    cl.on_datagram(&Msg::Ack { upto: seq, mask: u32::MAX }.encode(), now);
+                }
+            }
+        }
+        assert_eq!(counts, [3, 3, 3]);  // complete first round; second round missed group zero
     }
 
     /// The wheel goes all the way left, then all the way right, and back to straight, a step at a time.

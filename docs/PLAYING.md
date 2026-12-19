@@ -71,7 +71,8 @@ a data folder of its own (`<larp>\vimp\<name>\data`, or `%LOCALAPPDATA%\ViMP\<la
 Darner and a layer built from its source), cleared of saves before each start, so your story save is never
 touched. Settings > "Start from" > Base save (or `--base-save`) starts from VI:MP's base save instead (`base-save`
 beside `vimp.exe`, past the prologue: the map opens, but the story's texts and objectives come with it); `--save`
-starts from your own save.
+starts from your own save. In freeroam the story's missions and the side characters' jobs are off the map, the
+minimap and the pause map's Story list; shops, races, robberies and the other activities stay.
 The world has only players by default; `players_only=0` in `vimp.ini` brings back the game's own people and
 traffic.
 

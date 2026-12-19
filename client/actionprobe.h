@@ -65,7 +65,7 @@ bool guardedWeapon(Entity p, uint32_t& out) {
     __try {
         // This build's GET_CURRENT_PED_WEAPON takes (ped, out, int, BOOL), as currentWeapon() in vimp.cpp calls it.
         alignas(16) uint64_t h[4] = {0, 0, 0, 0};
-        vh::invoke<int>(0x465FE2ABC5781BB4ull, p, reinterpret_cast<Any>(h), 0, TRUE);
+        if (!vh::invoke<BOOL>(0x465FE2ABC5781BB4ull, p, reinterpret_cast<Any>(h), 0, TRUE)) return false;
         out = static_cast<uint32_t>(h[0]);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -147,7 +147,7 @@ void readState(Who& w, Ped p, uint64_t now) {
             char b[16];
             snprintf(b, sizeof b, "0x%08X", h);
             f.emplace_back("weapon", b);
-        } else failed(kOffWeapon, "GET_CURRENT_PED_WEAPON");
+        } else f.emplace_back("weapon", "unreadable");
     }
     if (!g.off[kOffTarget]) {
         bool t = false;

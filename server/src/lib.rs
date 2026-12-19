@@ -2476,6 +2476,13 @@ impl Core {
                         let taken = self.shot_passes(id, &data);
                         let seers: Vec<u16> =
                             if taken { self.seers_of(net) } else { Vec::new() };
+                        if self.players.get(&id).is_some_and(|p| p.name == "sync-shoot") {
+                            let stage = if !taken { "reject" } else if seers.is_empty() { "no_observer" } else { "relay" };
+                            // Relay means queued for the currently scoped peers, not delivered on a socket.
+                            if let Some(line) = vimp_proto::action_trace::record(stage, id, t, seers.len() as u16) {
+                                self.log.push(line);
+                            }
+                        }
                         self.sync.shot(id, taken, seers.into_iter());
                         if !taken {
                             return;

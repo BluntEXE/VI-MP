@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "aim.h"
+#include "reloadsync.h"
 
 namespace {
 
@@ -157,6 +158,44 @@ int main() {
         check(w.step(0, t) == 7 && w.step(0, t + 199) == 7 && w.step(0, t + 200) == 0, "own weapon: put away for 200 ms, it is sent");
         check(w.step(9, t + 300) == 0 && w.step(0, t + 320) == 0 && w.step(9, t + 340) == 0 && w.step(9, t + 539) == 0 && w.step(9, t + 540) == 9,
               "own weapon: a switch counts from the last time the game said it");
+    }
+    {
+        OwnWeapon w;
+        w.step(7, 1000);
+        w.step(7, 1200);
+        w.step(0, 1300);
+        w.unknown();
+        check(w.step(0, 1510) == 7 && w.step(0, 1709) == 7 && w.step(0, 1710) == 0,
+              "weapon: unreadable breaks the pending holster, not the last confirmed weapon");
+        uint8_t packet[] = {0x7e, 0x33, 0x2c, 0x36, 0, 0, 0, 0};
+        const auto hash = reloadsync::decode(packet, 8);
+        check(hash == 0x362c337e && reloadsync::decode(packet, 7) == 0 && reloadsync::decode(nullptr, 0) == 0,
+              "reload: only the 8-byte LE hash is accepted; no implicit weapon");
+        packet[7] = 1;
+        check(reloadsync::decode(packet, 8) == 0, "reload: invalid wide hash is not silently truncated");
+        const uint8_t hands[] = {0x4f, 0x78, 0x95, 0x55, 0, 0, 0, 0};
+        check(reloadsync::decode(hands, 8) == 0, "reload: hands are not a weapon");
+        check(reloadsync::mayPlay(500, true, hash, hash) && !reloadsync::mayPlay(501, true, hash, hash)
+              && !reloadsync::mayPlay(-1, true, hash, hash), "reload: bounded playout window");
+        check(!reloadsync::mayPlay(0, false, hash, hash) && !reloadsync::mayPlay(0, true, hash, hash + 1)
+              && !reloadsync::mayPlay(0, true, hash, 0) && !reloadsync::mayPlay(0, true, 0, 0),
+              "reload: not ready, swapped, unknown, or empty must not touch any weapon");
+    }
+    {
+        const uint64_t last = 7 | kWeaponAimBit;
+        const auto release = weaponUpdate(false, true, 9, false, false, last);
+        check(release.send && release.packed == 7, "weapon: aim release preserves the last sent item when unreadable");
+        check(!weaponUpdate(false, true, 9, false, false, release.packed).send,
+              "weapon: an unreadable STOP is sent once and never changes the held item");
+        check(!weaponUpdate(false, true, 9, true, true, last).send &&
+              !weaponUpdate(false, true, 9, true, true, release.packed).send,
+              "weapon: unreadable cannot start or refresh aim");
+        const auto ageOut = weaponUpdate(false, false, 9, true, true, last);
+        check(ageOut.send && ageOut.packed == 7, "weapon: prolonged unreadable aim ages out without changing item");
+        check(!weaponUpdate(false, false, 0, false, false, kNoSentWeapon).send,
+              "weapon: a new ped or session has no confirmed item to release");
+        const auto reacquire = weaponUpdate(true, true, 9, true, false, release.packed);
+        check(reacquire.send && reacquire.packed == (9 | kWeaponAimBit), "weapon: a confirmed item may aim again");
     }
     // A standing copy's aim orders wait for its reload; a walking one's never.
     {

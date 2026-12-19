@@ -235,11 +235,35 @@ struct OwnAim {
 // is, every flip is a reliable node, a script event and a server log line, and the copies draw and holster. A new
 // value is sent once the game has said it for kWeaponSettleMs in a row; a value that comes back before is a flip.
 constexpr uint64_t kWeaponSettleMs = 200;
+constexpr uint64_t kWeaponAimGraceMs = 500;
+constexpr uint64_t kWeaponAimBit = uint64_t{1} << 63;
+constexpr uint64_t kNoSentWeapon = ~uint64_t{0};
+
+struct WeaponUpdate {
+    bool send;
+    uint64_t packed;
+};
+
+// Unknown/pending must never update the held item or start/refresh aim. A STOP
+// can use the last published item, either on explicit release or once it ages out.
+constexpr WeaponUpdate weaponUpdate(bool confirmed, bool recent, uint64_t held, bool aiming,
+                                    bool aimDue, uint64_t lastSent) {
+    if (confirmed) {
+        const uint64_t packed = (held & ~kWeaponAimBit) | (aiming ? kWeaponAimBit : 0);
+        return {packed != lastSent || (aiming && aimDue), packed};
+    }
+    if (lastSent != kNoSentWeapon && (lastSent & kWeaponAimBit) && (!aiming || !recent))
+        return {true, lastSent & ~kWeaponAimBit};
+    return {false, lastSent};
+}
 struct OwnWeapon {
     uint64_t out = 0;       // what is sent
     uint64_t cand = 0;      // what the game says now, waiting to settle
     uint64_t since = 0;     // when the game first said cand
     uint32_t flips = 0;     // values that did not last kWeaponSettleMs
+
+    // A failed sample interrupts settling; an unreadable hand is not an empty hand.
+    void unknown() { cand = out; }
 
     uint64_t step(uint64_t raw, uint64_t now) {
         if (raw == out) {

@@ -181,6 +181,7 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
         rm.aimState = aim::State{};
     }
     // Its player reloads (vimp.cpp plays EVENT_RELOAD): a standing copy's aim orders wait for its reload (aim.h).
+    if (rm.reloadPed != rm.ped || rm.dead) rm.reloadAt = 0;
     if (rm.reloadAt) {
         const uint64_t since = now - rm.reloadAt;
         const bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;

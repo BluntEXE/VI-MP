@@ -15,6 +15,7 @@
 //! - **The shared clock**: the server's milliseconds. PING/PONG let each client estimate it
 //!   ([`ClockSync`]), so every pose and event carries the moment it happened on one timeline.
 
+pub mod action_trace;
 pub mod blob;
 pub mod client;
 pub mod latent;
@@ -1458,6 +1459,13 @@ pub fn read_health(d: &[u8]) -> Option<(i16, bool)> {
 /// SHOOT event data: where the shot went (x, y, z). Nothing is hit: it is shown, not simulated.
 pub fn shot(target: [f32; 3]) -> Vec<u8> {
     target.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// The existing grouped form of SHOOT; legacy receivers use the first 12 bytes as one shot.
+pub fn shot_group(target: [f32; 3], count: u8) -> Vec<u8> {
+    let mut data = shot(target);
+    data.push(count.clamp(1, 30));
+    data
 }
 
 pub fn read_shot(d: &[u8]) -> Option<[f32; 3]> {

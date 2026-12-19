@@ -132,6 +132,7 @@ local function beginWorld(args)
     evidence(run, 'begin', { observer = observer, actor_count = 0, mode = run.mode,
         duration_seconds = run.seconds, status_id = 'W9' })
     TriggerClientEvent(event .. 'begin', observer, id, {}, run.seconds)
+    TriggerClientEvent('chat:addMessage', observer, { args = { 'synctest', 'RUN ' .. id } })
     out('run ' .. id .. ' started; 2 s for recording lead-in')
 end
 
@@ -146,6 +147,7 @@ local function tickWorld(run, elapsed)
             expected_weather_hash = GetHashKey(nextPhase.weather) & 0xffffffff })
         TriggerClientEvent(event .. 'world_target', run.observer, run.id, run.worldPhase,
             nextPhase.name, nextPhase.hour, nextPhase.minute, nextPhase.weather)
+        TriggerClientEvent('chat:addMessage', run.observer, { args = { 'synctest', run.id .. ' / W9 ' .. nextPhase.name } })
     end
     if run.playing then
         run.seq = run.seq + 1
@@ -209,6 +211,7 @@ local function start(mode, args)
     current, used[id] = run, true
     evidence(run, 'begin', { observer = observer, actor_count = #names, duration_seconds = seconds, mode = mode })
     TriggerClientEvent(event .. 'begin', observer, id, names, seconds)
+    TriggerClientEvent('chat:addMessage', observer, { args = { 'synctest', 'RUN ' .. id } })
     out('run ' .. id .. ' started; ' .. (mode == 'arm' and 'awaiting actors' or '2 s for recording lead-in'))
 end
 
@@ -222,6 +225,7 @@ RegisterCommand('synctest_suite', function(src, args)
         if not current then return out('no active run') end
         evidence(current, 'mark', { label = args[2] })
         TriggerClientEvent(event .. 'mark', current.observer, current.id, args[2])
+        TriggerClientEvent('chat:addMessage', current.observer, { args = { 'synctest', current.id .. ' / ' .. args[2] } })
         return
     end
     out('usage: synctest_suite start|arm <run-id> <observer-id> <lanes> <seconds> | world <run-id> <observer-id> | mark <label> | stop')
