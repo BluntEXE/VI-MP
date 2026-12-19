@@ -20,6 +20,8 @@
 
 #include "main.h"
 #include "native_prompts.h"
+#include "blip_legend.h"
+#include "blip_scale.h"
 #include "scripts.h"
 #include "voice.h"
 #include "wire.h"
@@ -36,6 +38,7 @@ int g_nativeCalls = 0;
 uint64_t g_pushed[16];
 int g_pushedN = 0;
 int g_blipsAdded = 0, g_blipsRemoved = 0;
+int g_failedRemoval = 0;
 uint64_t g_lastRemoved = 0;
 }  // namespace
 
@@ -59,10 +62,11 @@ VH_API uint64_t* nativeCall() {
         memcpy(g_cells, v, sizeof v);
     } else if (g_nativeId == 0xD1F0E9882BD42914ull) {  // DOES_ENTITY_EXIST
         g_cells[0] = 1;
-    } else if (g_nativeId == 0x2591839EDC08B3D0ull) {  // BLIP_ADD_FOR_ENTITY: a blip handle
+    } else if (g_nativeId == 0x2591839EDC08B3D0ull || g_nativeId == 0x09692FFDAAB262ACull) {
         g_cells[0] = 100 + static_cast<uint64_t>(++g_blipsAdded);
-    } else if (g_nativeId == 0xB8555AB50D3C3625ull && g_pushedN == 1) {  // REMOVE_BLIP(&blip): read and clear it
+    } else if ((g_nativeId == 0xB8555AB50D3C3625ull || g_nativeId == 0xC1E34A625065B4E0ull) && g_pushedN) {
         uint64_t* at = reinterpret_cast<uint64_t*>(g_pushed[0]);
+        if (!at || *at == static_cast<uint64_t>(g_failedRemoval)) return g_cells;
         g_lastRemoved = *at;
         *at = 0;
         ++g_blipsRemoved;
@@ -193,6 +197,149 @@ int languageTest() {
     SetEnvironmentVariableA("VIMP_LAUNCHER_LANGUAGE", "invalid/value");
     startTestResource("invalid", "assert(GetPlayerLanguage() == nil)");
     return g_errors ? 1 : 0;
+}
+
+bool blipFilterTest() {
+    using namespace blip_legend::detail;
+    uint32_t values[4] = {0x50E51B78};
+    Keys keys{4, 1, values};
+    blip_legend::Membership m;
+    if (filter(keys, true, m) || !m.tagged || filter(keys, true, m)
+        || keys.count != 2 || values[1] != kPersonalKey) return false;
+    values[keys.count++] = 123;
+    if (filter(keys, false, m) || m.tagged || filter(keys, false, m)
+        || keys.count != 2 || values[0] != 0x50E51B78 || values[1] != 123) return false;
+    // A pre-existing key belongs to the game. Neither toggle can remove it.
+    values[keys.count++] = kPersonalKey;
+    if (filter(keys, true, m) || m.tagged || filter(keys, false, m) || keys.count != 3) return false;
+    keys.count = keys.capacity + 1;
+    return filter(keys, true, m) != nullptr;
+}
+
+int blipNameTest() {
+    if (!blipFilterTest()) return 1;
+    const float limits[4] = {64, 1, 128, 1};
+    float icon[2] = {};
+    for (float scale : {1.5f, 1.5f, 1.0f}) {
+        if (!blip_scale::compute(96, 64, limits, scale, icon)
+            || std::abs(icon[0] - scale * 2 / 3) > 0.00001f || icon[1] != scale) return 1;
+    }
+    if (blip_scale::compute(0, 0, limits, 1, icon) || blip_scale::valid(0) || blip_scale::valid(4.01f)) return 1;
+    static bool completed = false;
+    static bool recycled = false;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "blip name checks passed")) completed = true;
+        if (std::strstr(line, "blip ownership checks passed")) recycled = true;
+    };
+    scripts::init(env, ".");
+    // No loaded game. Valid arguments reach the build guard, malformed ones never reach game code.
+    g_failedRemoval = 103;
+    startTestResource("blip_names", R"lua(
+        local pin = BlipAddForCoords(123, 1, 2, 3)
+        assert(pin == 101)
+        local function mapError(expected, ok, reason)
+            assert(ok == false and reason == expected, tostring(reason))
+        end
+        mapError("invalid_icon", CreateMapCategory("shops", "Shops", {}))
+        mapError("invalid_icon", SetMapCategoryIcon("shops", nil))
+        mapError("invalid_icon", SetMapCategoryIcon("shops", 0x100000000))
+        mapError("invalid_highlight", SetMapCategoryHighlighted("shops", 1))
+        mapError("map_unavailable", SetMapCategoryHighlighted("shops", true))
+        mapError("map_unavailable", SetMapCategoryIcon("shops", 0xEF408E04))
+        assert(SetMapCategoryIconColor and SetMapCategoryHighlightColor)
+        for _, setColor in ipairs({SetMapCategoryIconColor, SetMapCategoryHighlightColor}) do
+            mapError("invalid_color", setColor("shops"))
+            for _, value in ipairs({-1, 0x1000000, 0xFFFFFFFF, 0.5, "123", false}) do
+                mapError("invalid_color", setColor("shops", value))
+            end
+            mapError("map_unavailable", setColor("shops", 0))
+            mapError("map_unavailable", setColor("shops", 0xFFFFFF))
+            mapError("map_unavailable", setColor("shops", nil))
+        end
+        mapError("invalid_visibility", SetMapCategoryVisible("story", 1))
+        mapError("invalid_parent", SetBlipMapGroup(pin, false))
+        mapError("not_owned", SetBlipMapGroup(102, "shops"))
+        mapError("map_unavailable", CreateMapCategory("shops", "Shops"))
+        mapError("map_unavailable", CreateMapGroup("shops", "food", "Food"))
+        mapError("map_unavailable", AddMapHeading("shops", "Food"))
+        mapError("map_unavailable", SetBlipMapGroup(pin, nil))
+        mapError("map_unavailable", RemoveMapCategory("shops"))
+        mapError("invalid_handle", SetBlipDescription(0, "Opening hours"))
+        mapError("not_owned", SetBlipDescription(102, "Opening hours"))
+        mapError("invalid_text", SetBlipDescription(pin, false))
+        mapError("invalid_text", SetBlipDescription(pin, "~n~"))
+        mapError("invalid_icon", SetBlipDescription(pin, "Open", "other"))
+        mapError("unsupported", SetBlipDescription(pin, "Open", "cash"))
+        mapError("unsupported", SetBlipDescription(pin, ""))
+        local function fails(id, text, expected)
+            local ok, why = SetBlipCustomName(id, text)
+            assert(ok == false and why == expected, tostring(why))
+        end
+        for _,id in ipairs({0, -1, 1.5, 0x100000001, false, "42"}) do
+            fails(id, "Bank", "invalid_handle")
+        end
+        for _,text in ipairs({false, 42, {}, "", "  ", "~red~", '"', "a\0b", "\n",
+                              "\xC0\x80", "\xED\xA0\x80", "\u{2028}", "\u{2029}", string.rep("Ä", 33)}) do
+            fails(pin, text, "invalid_text")
+        end
+        fails(pin, "Café", "unsupported")
+        fails(pin, string.rep("Ä", 32), "unsupported")
+        local function rejects(fn, id, value, reason)
+            local ok, why = fn(id, value)
+            assert(ok == false and why == reason, tostring(why))
+        end
+        for _,id in ipairs({0, -1, 1.5, 0x100000001, false, "42"}) do
+            rejects(SetBlipIconScale, id, 1, "invalid_handle")
+            rejects(SetBlipInLegend, id, true, "invalid_handle")
+        end
+        for _,scale in ipairs({false, 0/0, math.huge, -1, 0, 0.09, 4.1, "2"}) do
+            rejects(SetBlipIconScale, pin, scale, "invalid_scale")
+        end
+        for _,value in ipairs({1, 0, "true", {}}) do
+            rejects(SetBlipInLegend, pin, value, "invalid_visibility")
+        end
+        rejects(SetBlipInLegend, pin, nil, "invalid_visibility")
+        rejects(SetBlipInLegend, pin, true, "unsupported")
+        rejects(SetBlipInLegend, pin, false, "unsupported")
+        rejects(SetBlipIconScale, pin, 0.1, "unsupported")
+        rejects(SetBlipIconScale, pin, 4, "unsupported")
+        RemoveBlip(Citizen.PointerValueIntInitialized(pin))
+        fails(pin, "Bank", "not_owned")
+        rejects(SetBlipInLegend, pin, true, "not_owned")
+        rejects(SetBlipIconScale, pin, 1, "not_owned")
+        local second = Citizen.InvokeNative(0x09692FFDAAB262AC, 123, 1, 2, 3)
+        assert(second == 102)
+        rejects(SetBlipInLegend, second, true, "unsupported")
+        Citizen.InvokeNative(0xC1E34A625065B4E0, Citizen.PointerValueIntInitialized(second), nil)
+        rejects(SetBlipInLegend, second, true, "not_owned")
+        local retained = BlipAddForCoords(123, 1, 2, 3)
+        RemoveBlip(Citizen.PointerValueIntInitialized(retained))
+        rejects(SetBlipIconScale, retained, 1, "unsupported")
+        AddEventHandler("test:recycled", function()
+            rejects(SetBlipInLegend, retained, true, "not_owned")
+            print("blip ownership checks passed")
+        end)
+        print("blip name checks passed")
+    )lua");
+    g_failedRemoval = 0;
+    g_blipsAdded = 2;  // simulate reuse of the exact same handle
+    startTestResource("other_resource", R"lua(
+        local ok, why = SetBlipIconScale(103, 1)
+        assert(not ok and why == "not_owned")
+        ok, why = SetBlipCustomName(103, "Bank")
+        assert(not ok and why == "not_owned")
+        ok, why = SetBlipInLegend(103, true)
+        assert(not ok and why == "not_owned")
+        assert(BlipAddForCoords(123, 1, 2, 3) == 103)
+        ok, why = SetBlipInLegend(103, true)
+        assert(not ok and why == "unsupported")
+        TriggerEvent("test:recycled")
+    )lua");
+    scripts::reset();
+    return completed && recycled && !g_errors ? 0 : 1;
 }
 
 int sessionTest() {
@@ -497,6 +644,7 @@ int profilerTest() {
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--session-test") == 0) return sessionTest();
+    if (argc > 1 && std::strcmp(argv[1], "--blip-name-test") == 0) return blipNameTest();
     if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
     if (argc > 1 && std::strcmp(argv[1], "--language-test") == 0) return languageTest();
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();

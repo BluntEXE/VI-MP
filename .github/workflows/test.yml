@@ -219,7 +219,7 @@ jobs:
         run: |
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR"
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test', 'profiler_test', 'syscursor_test')
+          $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test', 'map_catalog_test', 'profiler_test', 'syscursor_test')
           cmake --build build/client --config Release --parallel --target vimp scripts_test @tests
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
           foreach ($test in $tests) {
@@ -230,3 +230,5 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "build/client/Release/scripts_test.exe" --session-test
           if ($LASTEXITCODE) { throw "Client session API test failed" }
+          & "build/client/Release/scripts_test.exe" --blip-name-test
+          if ($LASTEXITCODE) { throw "Client blip name API test failed" }
