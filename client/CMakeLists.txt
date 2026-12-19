@@ -160,7 +160,7 @@ target_compile_options(minhook PRIVATE /W0)
 set(MODSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/modsdk")
 set(MODSDK_MENU "${MODSDK_DIR}/rbf.cpp" "${MODSDK_DIR}/pause_menu.cpp")
 
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp native_prompts.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp syscursor.cpp native_prompts.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32 minhook)
@@ -347,6 +347,11 @@ target_compile_options(nui_surface_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(mouseblock_test mouseblock_test.cpp)
 target_compile_options(mouseblock_test PRIVATE /W4 /EHsc /utf-8)
 
+# syscursor_test: Windows' cursor for a page while the game hides and pins it (syscursor.h: what the game asks of it
+# meanwhile is kept and given back). The test plays user32: the PC's own cursor does not move. No game.
+add_executable(syscursor_test syscursor_test.cpp)
+target_compile_options(syscursor_test PRIVATE /W4 /EHsc /utf-8)
+
 # screenproj_test: when the game's own screen projection is trusted for the name tags (screenproj.h), no game.
 add_executable(screenproj_test screenproj_test.cpp)
 target_compile_options(screenproj_test PRIVATE /W4 /EHsc /utf-8)
@@ -405,7 +410,7 @@ target_compile_options(chatcmd_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(ui_preview ui_preview.cpp ui_fonts.rc)
 target_compile_options(ui_preview PRIVATE /W4 /EHsc /utf-8)
 # scripts_test: the client scripts (scripts.cpp) against a real vimp-server, natives stubbed, no game.
-add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp native_prompts.cpp voice.cpp)
+add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp syscursor.cpp native_prompts.cpp voice.cpp)
 target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_VERSION_STR="${VIMP_VERSION}")
 target_include_directories(scripts_test PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm shcore windowscodecs ole32)

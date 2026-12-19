@@ -271,8 +271,9 @@ struct PageCursor {
     std::string owner;
     bool saved = false, fallback = false;
     int x = 0, y = 0;
-    void release(const Cursor& c, const CursorMode& mode) {
-        saved = !owner.empty() && c.relative;
+    // `handed`: Windows' cursor was the page's because the game hides it (syscursor.h): its place is kept as well.
+    void release(const Cursor& c, const CursorMode& mode, bool handed = false) {
+        saved = !owner.empty() && (c.relative || handed);
         x = c.x;
         y = c.y;
         fallback = mode.usedFallback;

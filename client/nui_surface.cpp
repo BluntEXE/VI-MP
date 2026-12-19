@@ -16,8 +16,9 @@
 // gets WM_CHAR with the keyboard layout's dead keys and IME), and the game's window does not get them; while a page
 // has the cursor, mouse messages do the same. The hook can be removed at any time (unlike a window subclass).
 //
-// While the game hides Windows' cursor, the page's cursor moves by raw mouse steps (WM_INPUT) or, where the game's
-// window gets none, by a low-level mouse hook on our own thread (nui_surface.h: StepSource), set only for that time.
+// A page with the cursor gets Windows' own, also in a game that hides and pins it (syscursor.h). Where it stays hidden all
+// the same, an arrow of ours is drawn, moved by raw mouse steps (WM_INPUT) or, where the game's window gets none, by a
+// low-level mouse hook on our own thread (nui_surface.h: StepSource), set only for that time.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -29,6 +30,7 @@
 #include "gamewindow.h"
 #include "mouseblock.h"
 #include "nui_frame.h"
+#include "syscursor.h"
 
 #include <climits>
 #include <string>
@@ -291,8 +293,33 @@ void onMessage(MSG& m) {
     if (f.cursor) m.message = WM_NULL;
 }
 
+// Whether Windows' cursor is to be the page's now.
+bool wantSystemCursor(HWND game) {
+    return !g_stop.load(std::memory_order_relaxed) && !g_failed.load(std::memory_order_relaxed) && game &&
+           g_cursorFocus.load(std::memory_order_relaxed) && g_want.load(std::memory_order_relaxed) &&
+           g_cursorMode.load(std::memory_order_relaxed) == 0 && GetForegroundWindow() == game;
+}
+
+// On the game window's thread, the only one that can show or hide its cursor.
+void syncSystemCursor(const MSG& m) {
+    HWND game = g_game.load(std::memory_order_relaxed);
+    const bool want = wantSystemCursor(game);
+    if (want != syscursor::held()) {
+        int x, y;
+        {
+            Locked l;
+            x = g_cur.x;
+            y = g_cur.y;
+        }
+        syscursor::sync(want, game, x, y);
+    } else if (want && m.message == WM_MOUSEMOVE) {
+        syscursor::refresh();
+    }
+}
+
 LRESULT CALLBACK getMessageHook(int code, WPARAM wp, LPARAM lp) {
     g_inHook.fetch_add(1, std::memory_order_acq_rel);
+    if (code == HC_ACTION && wp == PM_REMOVE) syncSystemCursor(*reinterpret_cast<const MSG*>(lp));
     if (code == HC_ACTION && wp == PM_REMOVE && !g_stop.load(std::memory_order_relaxed))
         onMessage(*reinterpret_cast<MSG*>(lp));
     const LRESULT r = CallNextHookEx(nullptr, code, wp, lp);
@@ -377,6 +404,12 @@ HMODULE selfModule() {
 
 void unhook() {
     if (!g_hook) return;
+    // The game's cursor back first, on its own thread. One that takes no messages now gets it from syscursor::restore().
+    if (syscursor::held()) {
+        g_want.store(false, std::memory_order_relaxed);
+        PostThreadMessageW(g_hookThread, WM_NULL, 0, 0);
+        for (int i = 0; i < 100 && syscursor::held(); ++i) Sleep(1);
+    }
     UnhookWindowsHookEx(g_hook);
     g_hook = nullptr;
     g_hookThread = 0;
@@ -404,6 +437,7 @@ void hookGame(HWND game) {
 const wchar_t* const kClass = L"VimpNuiSurface";
 const wchar_t* const kCursorClass = L"VimpNuiCursor";
 constexpr int kCursorSize = 32;
+constexpr uint64_t kHandOverMs = 150;
 
 LRESULT CALLBACK wndProc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     if (msg == WM_NCHITTEST) return HTTRANSPARENT;
@@ -596,6 +630,8 @@ DWORD WINAPI surfaceMain(void*) {
     POINT lastPos{INT_MIN, INT_MIN}, lastCur{INT_MIN, INT_MIN};
     uint64_t nextLook = 0, nextStack = 0, nextMode = 0;
     bool wasCursor = false, wasActive = false;
+    uint64_t cursorSince = 0, nextWake = 0;  // the page may have the cursor since then; the next message to the game
+    int unseen = 0;                          // looks in a row that found Windows' cursor hidden
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
 
     while (!g_stop.load(std::memory_order_acquire) && !g_failed.load(std::memory_order_acquire)) {
@@ -651,7 +687,18 @@ DWORD WINAPI surfaceMain(void*) {
         }
         // The page's cursor: Windows' own when the game shows it, else ours, moved by the raw mouse.
         const bool cursorFocus = g_cursorFocus.load(std::memory_order_relaxed);
-        const bool active = want && cursorFocus && GetForegroundWindow() == game;
+        const bool front = want && cursorFocus && GetForegroundWindow() == game;
+        if (!front) cursorSince = 0;
+        else if (!cursorSince) cursorSince = now;
+        // The game's thread hands Windows' cursor over at its next message: one is sent for that. Until it does, and for
+        // no longer than kHandOverMs, no arrow of ours shows up in between.
+        if (game && wantSystemCursor(game) != syscursor::held() && now >= nextWake) {
+            nextWake = now + 100;
+            PostMessageW(game, WM_NULL, 0, 0);
+        }
+        const bool handingOver = front && g_cursorMode.load(std::memory_order_relaxed) == 0 && !syscursor::held() &&
+                                 now - cursorSince < kHandOverMs;
+        const bool active = front && !handingOver;
         if (!active && wasActive) {
             Locked l;
             g_windowMotion = {};
@@ -661,9 +708,11 @@ DWORD WINAPI surfaceMain(void*) {
         if (active && (!wasActive || now >= nextMode)) {
             nextMode = now + 16;
             CURSORINFO ci{sizeof ci};
-            const bool osShown = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor;
+            const bool seen = GetCursorInfo(&ci) && (ci.flags & CURSOR_SHOWING) && ci.hCursor;
+            unseen = seen ? 0 : unseen + 1;
+            const bool osShown = seen || (syscursor::held() && unseen < 4);  // the game may hide it for a moment
             POINT pt = ci.ptScreenPos;
-            const bool havePoint = osShown && ScreenToClient(game, &pt);
+            const bool havePoint = seen && ScreenToClient(game, &pt);
             bool rel, pinned, fallback;
             const bool previous = g_relative.load(std::memory_order_relaxed);
             {
@@ -683,7 +732,7 @@ DWORD WINAPI surfaceMain(void*) {
                              : "in-game pages: the page follows Windows' cursor");
             }
         }
-        wasCursor = cursorFocus;
+        if (!handingOver) wasCursor = cursorFocus;
         wasActive = active;
         const bool ours = active && g_relative.load(std::memory_order_relaxed);
         g_drawCursor.store(ours, std::memory_order_relaxed);
@@ -852,12 +901,18 @@ void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, c
 void setFocus(const Focus& f, const std::string& page) {
     g_kb.store(f.kb, std::memory_order_relaxed);
     g_keep.store(f.keep, std::memory_order_relaxed);
+    // The game's thread takes or gives Windows' cursor at its next message (after the lock below is let go).
+    struct Wake {
+        ~Wake() {
+            if (HWND game = g_game.load(std::memory_order_relaxed)) PostMessageW(game, WM_NULL, 0, 0);
+        }
+    } wake;
     Locked l;
     const bool held = g_cursorFocus.load(std::memory_order_relaxed);
-    if (held && !f.cursor) g_pageCursor.release(g_cur, g_mode);
+    if (held && !f.cursor) g_pageCursor.release(g_cur, g_mode, syscursor::held());
     if (f.cursor && (!held || page != g_pageCursor.owner)) {
         g_resuming = g_pageCursor.acquire(page, g_cur, g_mode);
-        if (!g_resuming && g_relative.load(std::memory_order_relaxed)) g_cur.center();
+        if (!g_resuming && !syscursor::held()) g_cur.center();  // where a hidden cursor starts
     }
     if (!f.cursor || !held) {
         g_windowMotion = {};
