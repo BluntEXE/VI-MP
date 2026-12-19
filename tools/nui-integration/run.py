@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import queue
 import runpy
+import select
 import secrets
 import socket
 import struct
@@ -351,42 +352,52 @@ def shared_section(kernel, name, access, size=0):
         kernel.CloseHandle(handle)
 
 
-def paint_witness(protocol):
-    kernel = win_kernel()
-    fields = protocol.surfaces[-1] if protocol.surfaces else protocol.expect(FROM_SURFACE)
+def surface_size(fields):
+    """The picture's size, from an announcement of either backend (nui_surface.rs, nui.rs)."""
     if len(fields) != 6:
         raise ValueError('wrong surface descriptor')
-    section, width, height, *_ = fields
-    width, height = int(width), int(height)
-    if not section.startswith('Local\\vimp-nui-surface-') or not (32 <= width <= 4096 and 32 <= height <= 4096):
-        raise ValueError('unexpected surface name or size')
-    handle = kernel.OpenFileMappingW(4, False, section)  # FILE_MAP_READ, never create or modify mapping.
-    if not handle:
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
-        base = kernel.MapViewOfFile(handle, 4, 0, 0, HEADER_SIZE + 3 * width * height * 4)
-        if not base:
-            raise ctypes.WinError(ctypes.get_last_error())
-        deadline = time.monotonic() + protocol.timeout
+    section, width, height = fields[0], int(fields[1]), int(fields[2])
+    if not section.startswith(('Local\\vimp-nui-surface-', 'Local\\vimp-nui-cef-surface-')) or \
+            not (32 <= width <= 4096 and 32 <= height <= 4096):
+        raise ValueError(f'unexpected surface name or size: {section} {width}x{height}')
+    return width, height
+
+
+def stable_swatch(base, width, height):
+    data = ctypes.string_at(base, 32)
+    magic, version, w, h, stride, middle, published, _ = struct.unpack('<8I', data)
+    if (magic, version, w, h, stride) != (0x49554E56, 1, width, height, width * 4):
+        raise ValueError('wrong shared surface header')
+    slot = middle & 3
+    if not (published and middle & 4 and slot < 3):
+        return None
+    # As a non-consuming test reader, only accept a stable publication on both sides of the read.
+    bgra = ctypes.string_at(base + HEADER_SIZE + slot * width * height * 4 + 16 * stride + 16 * 4, 4)
+    confirm = ctypes.string_at(base + 20, 12)
+    if data[20:32] == confirm and all(abs(a - b) <= 3 for a, b in zip(bgra, (163, 91, 49, 255))):
+        return list(bgra)
+    return None
+
+
+def paint_witness(protocol):
+    kernel = win_kernel()
+    deadline = time.monotonic() + protocol.timeout
+    if not protocol.surfaces:
+        protocol.expect(FROM_SURFACE)
+    while time.monotonic() < deadline:
+        # A new size is a new section: the first one (1280x720) is left as soon as the window's size is known.
+        seen = protocol.surfaces[-1]
+        width, height = surface_size(seen)
         try:
-            while time.monotonic() < deadline:
-                data = ctypes.string_at(base, 32)
-                magic, version, w, h, stride, middle, published, _ = struct.unpack('<8I', data)
-                if (magic, version, w, h, stride) != (0x49554E56, 1, width, height, width * 4):
-                    raise ValueError('wrong shared surface header')
-                slot = middle & 3
-                if published and middle & 4 and slot < 3:
-                    # As a non-consuming test reader, only accept a stable publication on both sides of the read.
-                    pixel = base + HEADER_SIZE + slot * width * height * 4 + 16 * stride + 16 * 4
-                    bgra = ctypes.string_at(pixel, 4)
-                    confirm = ctypes.string_at(base + 20, 12)
-                    if data[20:32] == confirm and all(abs(a - b) <= 3 for a, b in zip(bgra, (163, 91, 49, 255))):
-                        return [width, height, list(bgra)]
-                time.sleep(.02)
-        finally:
-            kernel.UnmapViewOfFile(base)
-    finally:
-        kernel.CloseHandle(handle)
+            with shared_section(kernel, seen[0], 4, HEADER_SIZE + 3 * width * height * 4) as base:  # FILE_MAP_READ
+                while time.monotonic() < deadline and protocol.surfaces[-1] is seen:
+                    bgra = stable_swatch(base, width, height)
+                    if bgra:
+                        return [width, height, bgra]
+                    if select.select([protocol.sock], [], [], .02)[0]:
+                        protocol.frame(deadline)
+        except FileNotFoundError:  # already replaced: its announcement is on the way
+            protocol.frame(deadline)
     raise RuntimeError('no stable paint containing the synthetic swatch')
 
 
@@ -472,7 +483,7 @@ def run(args):
     host = args.host.resolve(strict=True)
     if not host.is_file() or host.suffix.lower() != '.exe':
         raise ValueError('--host must name a local Windows executable')
-    with tempfile.TemporaryDirectory(prefix='vimp-nui-ipc-') as directory, test_window(args.timeout) as hwnd:
+    with tempfile.TemporaryDirectory(prefix='vimp-nui-ipc-', ignore_cleanup_errors=True) as directory, test_window(args.timeout) as hwnd:
         with socket.socket() as listener, tempfile.TemporaryFile() as output, Job() as job:
             listener.bind((LOCAL, 0))
             listener.listen(1)

@@ -38,6 +38,14 @@ class ProtocolTests(unittest.TestCase):
         self.assertEqual(events, [(4, 0, 0, 0, 170, 27), (5, 0, 256, 0, 170, 27),
                                   (6, 0, 0, 0, 170, 27), (3, 0, 0, 241, 170, 27)])
 
+    def test_surface_names_of_both_backends(self):
+        rest = ['640', '480', 'frame', 'input', 'event']
+        for name in ('Local\\vimp-nui-surface-7-1', 'Local\\vimp-nui-cef-surface-7-2'):
+            self.assertEqual(run.surface_size([name] + rest), (640, 480))
+        for bad in (['Local\\other-7-1'] + rest, ['Local\\vimp-nui-cef-surface-7-2', '8'] + rest[1:], rest):
+            with self.assertRaises(ValueError):
+                run.surface_size(bad)
+
     def test_native_profile_requires_backend_and_events(self):
         class ProfileProtocol:
             def __init__(self):
