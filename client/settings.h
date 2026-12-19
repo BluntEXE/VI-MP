@@ -7,6 +7,9 @@
 // The voice rows pick the microphone and the speakers (Windows' list, read again each time the menu opens),
 // show the microphone's level live, let you hear yourself and play a test chime: no server needed.
 //
+// A Servers page (lobby.h) lists the saved and public servers: Enter twice on one restarts the game on it. Offline,
+// the menu opens there by itself once the world is up.
+//
 // A second page (Tab, Page Up/Down, or the pad's shoulder buttons) holds the test and debug switches: the sync,
 // combat, weapon, vehicle, outfit and connection keys of vimp.ini that take effect while playing. A few that only
 // count when the game starts are there too, marked "restart": changing one only writes vimp.ini.
@@ -528,9 +531,18 @@ void watch(uint64_t now) {
 
 // ---- the menu -------------------------------------------------------------------------------------------
 bool g_open = false;
-int g_page = 0;           // 0 settings, 1 debug and tests
-int g_sels[2] = {0, 0};   // the chosen row of each page, an index into rows(page)
-const char* kPageTitle[2] = {"SETTINGS", "DEBUG · TESTS"};
+// Pages: 0 settings, 1 debug and tests (the rows of opts()), 2 servers (lobby.h). Tab goes servers, settings, debug.
+constexpr int kServers = 2;
+int g_page = 0;
+int g_sels[3] = {0, 0, 0};  // the chosen row of each page: an index into rows(page), or into serverRows()
+const char* kPageTitle[3] = {"SETTINGS", "DEBUG · TESTS", "SERVERS"};
+int nextPage(int p) { return p == kServers ? 0 : p == 0 ? 1 : kServers; }
+
+// The Servers page: Refresh, then the servers in the order lobby.h keeps them.
+std::vector<serverlist::Server> serverRows() {
+    std::lock_guard<std::mutex> lk(lobby::g_mu);
+    return lobby::g_list;
+}
 
 // The rows of a page, as indexes into opts().
 std::vector<int> rows(int page) {
@@ -554,6 +566,17 @@ void close(DWORD key) {
 }
 
 void change(int dir) {
+    if (g_page == kServers) {
+        if (dir < 0) return;
+        int sel = g_sels[kServers];
+        if (sel == 0) {
+            lobby::refresh();
+            return;
+        }
+        std::vector<serverlist::Server> list = serverRows();
+        if (sel - 1 < static_cast<int>(list.size())) lobby::press(list[static_cast<size_t>(sel - 1)], g_now);
+        return;
+    }
     std::vector<int> r = rows(g_page);
     if (r.empty()) return;
     Opt& o = opts()[r[std::clamp(g_sels[g_page], 0, static_cast<int>(r.size()) - 1)]];
@@ -580,6 +603,17 @@ void change(int dir) {
     g_statusAt = g_now;
 }
 
+void openMenu(int page) {
+    g_open = true;
+    ui::g_menuOpen = true;
+    g_status.clear();
+    g_page = page;
+    for (auto& o : opts())
+        if (o.refresh) o.refresh(o);
+    // The server list is read again when it is a minute old.
+    if (page == kServers && (!lobby::g_readAt || GetTickCount64() - lobby::g_readAt > 60000)) lobby::refresh();
+}
+
 void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
     // In-game pages: a page holding the keyboard gets the keys, not us (the page window in front
     // used to keep them from the game's window).
@@ -590,21 +624,17 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
     }
     if (g_closingKey) return;
     if (!g_open) {
-        if (static_cast<int>(key) == g_menuKey && !wasDown && !ui::g_typing && !ui::g_consoleOpen) {
-            g_open = true;
-            ui::g_menuOpen = true;
-            g_status.clear();
-            for (auto& o : opts())
-                if (o.refresh) o.refresh(o);
-        }
+        // Offline (lobby.h) it opens on the servers; in a server, on the settings as before.
+        if (static_cast<int>(key) == g_menuKey && !wasDown && !ui::g_typing && !ui::g_consoleOpen) openMenu(lobby::g_on ? kServers : 0);
         return;
     }
-    int n = static_cast<int>(rows(g_page).size());
+    int n = g_page == kServers ? static_cast<int>(serverRows().size()) + 1 : static_cast<int>(rows(g_page).size());
     int& sel = g_sels[g_page];
     if ((static_cast<int>(key) == g_menuKey && !wasDown) || key == VK_ESCAPE || key == VK_GAMEPAD_B) close(key);
     else if (key == VK_TAB || key == VK_NEXT || key == VK_PRIOR || key == VK_GAMEPAD_LEFT_SHOULDER || key == VK_GAMEPAD_RIGHT_SHOULDER) {
-        g_page = 1 - g_page;
+        g_page = nextPage(g_page);
         g_status.clear();
+        if (g_page == kServers && (!lobby::g_readAt || GetTickCount64() - lobby::g_readAt > 60000)) lobby::refresh();
     } else if (n == 0) return;
     else if (key == VK_UP || key == VK_GAMEPAD_DPAD_UP) sel = (sel + n - 1) % n;
     else if (key == VK_DOWN || key == VK_GAMEPAD_DPAD_DOWN) sel = (sel + 1) % n;
@@ -630,6 +660,10 @@ void frame(uint64_t now) {
             o.due = false;
             o.apply();
         }
+    if (lobby::g_wantMenu) {
+        lobby::g_wantMenu = false;
+        if (!g_open && !ui::g_typing && !ui::g_consoleOpen) openMenu(kServers);
+    }
     if (!g_open) {
         if (g_closingKey || g_holdFrames > 0) {
             blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
@@ -643,8 +677,29 @@ void frame(uint64_t now) {
     kit::MenuView v;
     v.keyName = keyName(g_menuKey);
     v.title = kPageTitle[g_page];
-    v.pages = std::string("TAB ") + kPageTitle[1 - g_page];
+    v.pages = std::string("TAB ") + kPageTitle[nextPage(g_page)];
     v.sel = g_sels[g_page];
+    if (g_page == kServers) {
+        std::vector<serverlist::Server> list = serverRows();
+        v.sel = g_sels[kServers] = std::clamp(g_sels[kServers], 0, static_cast<int>(list.size()));
+        v.status = lobby::status(now);
+        kit::MenuRow refresh;
+        refresh.label = lobby::g_on ? "Offline: pick a server to play on" : "Playing on " + g_cfg.server;
+        refresh.value = "Refresh";
+        refresh.button = true;
+        refresh.hint = "Enter twice on a server: the game restarts on it";
+        v.rows.push_back(refresh);
+        for (const auto& s : list) {
+            kit::MenuRow r;
+            r.group = s.group == "saved" ? "SAVED" : "PUBLIC";
+            r.label = serverlist::title(s);
+            r.value = s.official ? "official · " + serverlist::value(s) : serverlist::value(s);
+            r.hint = s.addr;
+            v.rows.push_back(r);
+        }
+        kit::menu(v);
+        return;
+    }
     if (!g_status.empty() && now - g_statusAt < 2500) v.status = g_status;
     for (int at : rows(g_page)) {
         Opt& o = opts()[at];

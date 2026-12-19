@@ -40,6 +40,15 @@ public class ClientDemo : BaseScript
             Debug.WriteLine($"command csping {string.Join(" ", args)}")), false);
         ExecuteCommand("csping a b");
 
+        EventHandlers["onClientScriptError"] += new Action<dynamic>(e =>
+        {
+            Debug.WriteLine($"cs heard an error: {e.resource} {e.runtime} {e.message} line {e.line}");
+            if (((string)e.message).Contains("hidden")) CancelEvent();
+        });
+        EventHandlers["csclient:broken"] += new Action<string>(text => throw new InvalidOperationException(text));
+        TriggerEvent("csclient:broken", "shown");
+        TriggerEvent("csclient:broken", "hidden");
+
         Tick += OnTick;
         _ = Later();
     }

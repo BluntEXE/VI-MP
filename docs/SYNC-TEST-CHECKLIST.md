@@ -5,11 +5,53 @@ Every feature in Phases 0–6 is **on by default**, with no switch: it is tested
 ## Quick look: everything a player does, side by side
 
 `ensure synctest` on the server, `vimp-bot --synctest --server <ip>:7788`, then `/synctest` in game (on foot).
-You are taken to a runway of the airport and eleven bots line up in front of you, one lane each, over and over:
-walk, run, sprint, standing jumps, running jumps, crouch, aiming at you, shooting, melee, a car driving and backing
-up, and one getting in and out of its car (`server-data/resources/synctest/README.md`). Look for copies that slide,
-lag, snap, float, skip an animation or stand in the wrong pose. It starts by itself 15 s after a player joins with
-the bots there (`Config.autoStartAfter`), for unattended runs.
+You are taken to a runway of the airport and fifteen bots line up in front of you, one lane each
+(`server-data/resources/synctest/README.md`). Look for copies that slide, lag, snap, float, skip an animation or
+stand in the wrong pose. It starts by itself 15 s after a player joins with the bots there
+(`Config.autoStartAfter`), for unattended runs.
+
+For an isolated test, use `vimp-bot --synctest --lanes shoot --server 127.0.0.1:7788`. Use the real game as
+observer and run `/synctest`. Exactly one `sync-shoot` bot joins and runs the same timed sequence on every start.
+`--lanes reload,teleport,turn` selects several lanes; the layout is independent of argument order. Use
+`--list-lanes` for names, and leave `--lanes` off for the original fifteen lanes. To run the melee lane,
+include its partner (`--lanes melee,shoot`). `--count` and `--names` do not apply in sync test mode.
+
+`tools/synctest_report.py <vimp.log>` turns the log of a game that watched the bots into one row per lane: how far
+each copy was from its pose, how far behind it was drawn, jumps played, getting out, shots shown, and how still each
+parked car stood (`--since`/`--until` pick a time window, `--lanes` some lanes, `--csv` writes the table). Run it
+before and after a change to compare. A server with `vimp_client_logs on` keeps every player's log, so the runs of
+other players are read the same way. Its last column only says where to look.
+
+| ID | Lane | What the observer must verify |
+| --- | --- | --- |
+| F1 | `turn` | The copy changes heading in place without translating or changing gait. |
+| F2 | `gait` | The copy walks, runs, sprints and brakes to a stop in order (the bot speeds up and brakes as a player does) without sliding past the endpoints. |
+| F3 | `stopturn` | It brakes to a stop at the same point, turns 180° in place, runs back and stops, then steps to the side and back (the strafe), without snapping. |
+| F14 | `injured` | Limp appears on the injured leg and is cleared on the healthy leg. |
+| F15 | `teleport` | The copy alternates between the ends of the lane, with no intermediate path drawn. |
+| C2 | `shoot` | Each scheduled shot in the clip produces one remote firing animation, flash and audible shot. |
+| C8 | `reload` | It aims down its lane and fires a few rounds, lowers the pistol and reloads: the reload is visible (a copy with a full clip plays none, so the bot fires first). |
+| D2 | `doors` | On a compatible model, each of the six slots opens and closes on its own. Observe a full 48 s loop after seating. |
+| D4 | `lights` | The parked copy cycles off → low beams → high beams → off (use a dark test site). |
+| D8 | `engine` | The parked copy matches the engine state through on, off and on again. |
+| D10 (health/repair only) | `vehhealth` | The copy takes body and engine health separately and returns to full. Smoke/fire is a separate check. |
+| D11 (door only) | `detach` | On a compatible model, door slot 0 detaches and is restored by repair. Dents and bumpers are not covered. |
+| D12 | `tyrewindow` | On a compatible model, tyre slot 0 bursts, window slot 0 disappears, and both return on repair. |
+| D17 | `dirt` | Dirt goes from 0 to 7 to 15 to 0 (of 15), without a model or paint change. |
+| V4 | `carride` | Back at the near end, the copy starts getting out about 1.3 s before its bot is out (`MB_LEAVING`), not once it is out, and does not sit back down. |
+| V10 | `park` | Its car, parked tilted as on a slight slope (pitch 0.064, roll -0.011 rad) with no one in it for 20 s, stands still on flat ground: no rocking, no creeping off and pulled back. In `vimp.log`, its `car N: off its pose` lines stay under 0.3 m and `rotation written` near 0 %. |
+
+For parts tests, use a known four-door fixture with the expected hood, trunk, tyre and glass slots
+(`--car-model` takes its existing VI:MP model key). A missing model part is inconclusive, not a failure.
+Do not score vehicle damage graphics from health alone; do not score convertible roofs on a fixture without one.
+The bots send the documented `VEHSTATE` node, verified against `client/vehstate.h` and its guarded
+receiver in `client/vehsync.h`. The [door-open](https://gta6.gg/natives/0x5B98DBEDAAF31C6D/) and
+[dirt-level](https://gta6.gg/natives/0x116EA2F58A73CB9F/) catalog entries are corroboration, not
+proof of fixture support or of the effect working in the game.
+
+These bots emit replication stimuli, not a game-level verdict. Record the observer clip with game audio and the
+same-run client and server logs before marking an in-game result. A stimulus missing from the sender log makes
+that interval inconclusive, not a pass.
 
 ## Chat moderation
 

@@ -4,7 +4,8 @@
 //! - `vimp install` / `remove` / `status`: the client (ViceHook.dll, vimp.asi, vimp.ini) in the game layer's mods
 //!   folder. The layer is larp (or a fork of it), VIctory (Raptor...) or Darner, found in the folder config `larp`
 //!   names, or a custom command (runtime.rs).
-//! - `vimp play [server]`: installs (only for as long as the game runs: modguard.rs), then starts the layer with the server,
+//! - `vimp play [server]`: installs (for good, or only while the game runs when another mod is in the way:
+//!   modguard.rs), then starts the layer with the server,
 //!   name and mode (freeroam by default) for the client. Graphics and controls stay the layer's own (its menu and
 //!   settings.ini; a launcher's LARP_* variables are kept); intro movies are always skipped (-skipToIIS); `vimp` adds
 //!   only the multiplayer part.
@@ -56,19 +57,21 @@ vimp: VI:MP for larp, its forks, VIctory and Darner (GTA VI multiplayer)
   vimp                                   the window: servers on this PC, the network and saved ones
   vimp vimp://connect/<host[:port]>      the window, on that server (how a vimp:// link opens VI:MP)
   vimp servers [--json] [--timeout ms]   saved servers, with name, players and ping
+  vimp servers [--public] --tsv          the same (and the public list) as the in-game list (F2) reads it
   vimp servers add <name> <host[:port]>
   vimp servers remove <name>
   vimp info <host[:port]> [--json]       ask one server
   vimp install [--larp DIR]              copy ViceHook.dll, vimp.asi (and vimp.ini once) into the layer's mods,
-                                         until `vimp remove` or the end of the next game `vimp play` starts
+                                         where they stay until `vimp remove`: the game opened from the layer's
+                                         own launcher loads VI:MP offline, and F2 picks a server
   vimp remove  [--larp DIR]              take them out (and put back what `vimp play` set aside)
   vimp status  [--larp DIR] [--json]     is VI:MP installed there, and up to date?
   (--larp DIR: the game layer's folder or program: larp, a larp fork, VIctory or Darner; --runtime
    auto|larp|victory|darner|custom picks one: `vimp config runtime ...`; custom also needs runtime_command,
    with {game} for the game exe, and runtime_mods)
-  vimp play [server] [options]           install, then start the game connected; when it closes, the client
-                                         comes out of the layer's mods again (a game opened without VI:MP
-                                         then runs without it)
+  vimp play [server] [options]           install, then start the game connected. The client stays in the
+                                         layer's mods after (offline until F2 picks a server), unless another
+                                         mod's files had to be set aside for it: then it comes out again
   vimp host [--lan] [--port 7788] [--name N] [--spawn x,y,z[,h]] [--max 32] [--password P] [--cfg FILE]
                                          run vimp-server here (--cfg: a server.cfg, e.g. the window's Host server one)
   vimp bots [vimp-bot options]           run vimp-bot here (test players)
@@ -91,6 +94,7 @@ play options:
   --runtime F          auto (default), larp, victory, darner or custom
   --name NAME          your name over your head (default: config name, else this PC's name)
   --password P         the server's password, for a locked server
+  --after-pid N        wait for that process (the game that asked for this start) to close first
   --known-server       this PC played on the server before per-server keys (the launcher knows): a game with
                        server_keys=1 says its install's key there too, to keep its license (docs/SERVER-KEYS.md)
   --freeroam | --story freeroam (default): the client turns the story off and starts you where the
@@ -436,6 +440,21 @@ fn install(ctx: &Ctx, rt: &Runtime, strict: bool) -> Result<Vec<String>, String>
         .collect())
 }
 
+/// Writes where this vimp.exe is into the layer's vimp.ini (`nui_host`): a game opened from the layer's own launcher,
+/// not through `vimp play`, finds it there to list servers (F2) and to show resource pages.
+fn note_host(rt: &Runtime) {
+    let Ok(me) = std::env::current_exe() else { return };
+    let path = rt.mods.join("vimp.ini");
+    let mut ini = Ini::load(&path);
+    let me = me.display().to_string();
+    if ini.get("vimp", "nui_host").as_deref() != Some(me.as_str()) {
+        ini.set("vimp", "nui_host", &me);
+        if let Err(e) = ini.save(&path) {
+            println!("  cannot write nui_host to {}: {e}", path.display());
+        }
+    }
+}
+
 // ---- the client only while VI:MP plays (modguard.rs) ----------------------------------------------
 
 /// The manifest of what `vimp play` put in a layer's mods: beside config.ini.
@@ -464,6 +483,33 @@ fn client_wants(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec<modguar
         // Another multiplayer client in the same mods (AmericasM's americasm.asi): aside until the game ends.
         .chain(modguard::aside_wants(&rt.mods))
         .collect()
+}
+
+/// Waits (60 s at most) for the game that asked for this start to close, then for the guard of a game started the old
+/// way to take its files out (20 s at most), so the new game neither runs beside it nor loses the files it is given.
+fn wait_for_exit(pid: u32) {
+    let s = modguard::Session::of(pid);
+    let start = Instant::now();
+    if modguard::alive(&s) {
+        println!("  waiting for the game that asked for this (pid {pid}) to close");
+    }
+    while modguard::alive(&s) && start.elapsed() < Duration::from_secs(60) {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    // Its exit is seen before Windows has let go of its files.
+    std::thread::sleep(Duration::from_secs(2));
+    let start = Instant::now();
+    while game_running() && start.elapsed() < Duration::from_secs(20) {
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Whether the client stays in the layer's mods after the game (install once): a game opened later from the layer's
+/// own launcher then loads VI:MP too, offline until the player picks a server (F2). Not when something of someone
+/// else's would have to be set aside for it (another mod's ViceHook.dll, another multiplayer client), nor while a
+/// game started the old way still holds the files: then the guard takes them out after the game, as before.
+fn stays_installed(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> bool {
+    !guard.in_use(&modguard::alive) && client_wants(ctx, rt, guard).iter().all(|w| w.existing_is_ours || !w.dst.exists())
 }
 
 /// Takes out what a VI:MP game that is gone left in (vimp.exe closed early, crashed, the PC restarted...).
@@ -593,8 +639,10 @@ fn cmd_install(ctx: &Ctx, a: &mut Args) -> ExitCode {
     a.done();
     match install(ctx, &rt, false) {
         Ok(notes) => {
+            note_host(&rt);
             println!("VI:MP in {} ({})", rt.mods.display(), rt.label());
             notes.iter().for_each(|n| println!("  {n}"));
+            println!("  it stays there: start the game from {}'s own launcher and press F2 to pick a server", rt.label());
             ExitCode::SUCCESS
         }
         Err(e) => fail(e),
@@ -837,8 +885,13 @@ fn cmd_servers(ctx: &mut Ctx, a: &mut Args) -> ExitCode {
         _ => {}
     }
     let json = a.flag("--json");
+    let tsv = a.flag("--tsv");
+    let public = a.flag("--public");
     let timeout = Duration::from_millis(a.opt("--timeout").and_then(|t| t.parse().ok()).unwrap_or(1200));
     a.done();
+    if tsv {
+        return servers_for_game(ctx, public, timeout);
+    }
     let list = saved_servers(ctx);
     let addrs: Vec<Option<SocketAddr>> = list.iter().map(|(_, v)| resolve(v)).collect();
     let got = ask(&addrs.iter().flatten().copied().collect::<Vec<_>>(), timeout);
@@ -858,6 +911,45 @@ fn cmd_servers(ctx: &mut Ctx, a: &mut Args) -> ExitCode {
         println!("[{}]", rows.join(","));
     } else {
         rows.iter().for_each(|r| println!("{r}"));
+    }
+    ExitCode::SUCCESS
+}
+
+/// `vimp servers [--public] --tsv`: what the in-game server list (F2 > Servers, client/lobby.h) shows, one server per
+/// line, fields split by tabs: group (`saved` or `public`), label, address, online (1/0), name, players, max players,
+/// ping in ms, same protocol (1/0), password (1/0), official (1/0). Tabs and line breaks in names become spaces.
+fn servers_for_game(ctx: &Ctx, public: bool, timeout: Duration) -> ExitCode {
+    let mut rows: Vec<(&str, String, String, bool, bool)> =
+        ctx.cfg.pairs("servers").into_iter().map(|(label, addr)| ("saved", label, addr, false, false)).collect();
+    if public {
+        match masterlist::fetch(&masterlist::url(ctx.get("masterlist"))) {
+            Ok(list) => {
+                for l in list {
+                    if !rows.iter().any(|r| r.2.eq_ignore_ascii_case(&l.addr)) {
+                        rows.push(("public", l.name.clone(), l.addr.clone(), l.locked, l.official));
+                    }
+                }
+            }
+            Err(e) => eprintln!("vimp: the public list: {e}"),
+        }
+    }
+    let addrs: Vec<Option<SocketAddr>> = rows.iter().map(|r| resolve(&r.2)).collect();
+    let got = ask(&addrs.iter().flatten().copied().collect::<Vec<_>>(), timeout);
+    let clean = |t: &str| t.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string();
+    for ((group, label, addr, locked, official), sa) in rows.iter().zip(&addrs) {
+        let r = sa.and_then(|s| got.get(&s));
+        let (online, name, players, max, ping, same) = match r {
+            Some((i, rtt)) => (1, clean(&i.name), i.players, i.max, *rtt, i.version == VERSION),
+            None => (0, String::new(), 0, 0, 0, false),
+        };
+        println!(
+            "{group}\t{}\t{}\t{online}\t{name}\t{players}\t{max}\t{ping}\t{}\t{}\t{}",
+            clean(label),
+            clean(addr),
+            same as u8,
+            *locked as u8,
+            *official as u8
+        );
     }
     ExitCode::SUCCESS
 }
@@ -901,9 +993,23 @@ fn server_address(ctx: &Ctx, given: Option<String>) -> String {
 
 /// The game exe: --game, the config's, the one the layer knows (larp's game-dir.txt, Raptor's game-path.txt).
 fn game_exe(ctx: &Ctx, rt: &Runtime, given: Option<String>) -> Result<PathBuf, String> {
-    if let Some(g) = given.or_else(|| ctx.get("game")) {
+    if let Some(g) = given {
         let p = PathBuf::from(g);
         return if p.is_file() { Ok(p) } else { Err(format!("{} not found", p.display())) };
+    }
+    // The config's, unless it is gone (the game moved): then the one the layer knows, as if none were set.
+    if let Some(g) = ctx.get("game") {
+        let p = PathBuf::from(&g);
+        if p.is_file() {
+            return Ok(p);
+        }
+        match rt.known_game().or_else(|| std::env::var_os("VIMP_GAME").map(PathBuf::from).filter(|p| p.is_file())) {
+            Some(found) => {
+                println!("  the game set in config ({g}) is not there any more: {} instead", found.display());
+                return Ok(found);
+            }
+            None => return Err(format!("{} not found", p.display())),
+        }
     }
     if let Some(p) = rt.known_game() {
         Ok(p)
@@ -984,6 +1090,8 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
             None => return fail(format!("--vimp {kv}: key=value")),
         }
     }
+    // `--after-pid N`: the game that asked for this start (F2 > Servers, client/lobby.h) closes itself first.
+    let after_pid = a.opt("--after-pid").and_then(|p| p.parse::<u32>().ok());
     let password = a.opt("--password");
     if let Some(p) = &password {
         vimp.push(("VIMP_PASSWORD".into(), p.clone()));
@@ -1059,6 +1167,10 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     for (k, v) in set {
         env.insert(k, v);
     }
+    // Before anything the closing game may still hold: its data folder, copied just below, and the client in mods.
+    if let Some(pid) = after_pid.filter(|_| !dry) {
+        wait_for_exit(pid);
+    }
     if fresh {
         let data_var = rt.var("DATA_DIR");
         let from = data_var.as_ref().and_then(|v| env.get(v).cloned().or_else(|| inherited(v))).unwrap_or_default();
@@ -1129,11 +1241,14 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
             }
         }
     }
+    // The window resolves Automatic. A direct CLI launch only knows an explicit config choice.
+    let language = locales::launch_language(std::env::var("VIMP_WINDOW_LANGUAGE").ok(), ctx.get("language"));
+    env.insert("VIMP_LAUNCHER_LANGUAGE".into(), language);
     env.insert("VIMP_SERVER".into(), server.clone());
     // Per-server keys (docs/SERVER-KEYS.md): whether this server already has the install's key.
     env.insert("VIMP_KNOWN_SERVER".into(), if known_server { "1" } else { "0" }.into());
     // A Discord pass for this server, when this PC is linked (gamelink.rs, docs/DISCORD.md).
-    match gamelink::pass_for(&window::hub_base(), &server) {
+    match gamelink::pass_for(&hub::base(ctx.get("resources_hub")), &server) {
         Some(p) => {
             env.insert("VIMP_DISCORD_PASS".into(), p);
         }
@@ -1208,11 +1323,13 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         println!("{} {args} > {}", quote(&larp_exe.display().to_string()), quote(&log.display().to_string()));
         return ExitCode::SUCCESS;
     }
-    // The client goes in for this game only: listed (and what another mod had under its names set aside)
-    // before it is copied, taken out by the guard once the game closes, or below if it does not start.
+    // The client stays in the mods (install once, stays_installed), or, when something of someone else's is in the
+    // way, goes in for this game only: listed (and what another mod had under its names set aside) before it is
+    // copied, taken out by the guard once the game closes, or below if it does not start.
     let guard = mods_guard();
     let me = modguard::Session::this_process();
-    let owned = !no_install;
+    let kept = !no_install && stays_installed(ctx, &rt, &guard);
+    let owned = !no_install && !kept;
     let give_back = |why: &str| {
         if owned {
             #[cfg(windows)]
@@ -1240,6 +1357,14 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         }
     } else {
         mods_cleanup().iter().for_each(|l| println!("  left by an earlier game: {l}"));
+        if kept {
+            match install(ctx, &rt, true) {
+                Ok(notes) => notes.iter().for_each(|n| println!("  {n}")),
+                Err(e) => return fail(e),
+            }
+            note_host(&rt);
+            println!("  the client stays in {}: the game started from its own launcher loads it too (F2 for servers)", rt.mods.display());
+        }
     }
     if let Some(sa) = resolve(&server) {
         match ask(&[sa], Duration::from_millis(800)).get(&sa) {

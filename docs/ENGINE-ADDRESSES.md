@@ -196,6 +196,31 @@ bytes of each function below before any of them is used; a mismatch keeps both p
 | `FOW_VOLUMES_CAP` | `0x0AB5D228` | global (`.data`): capacity of the loaded map-volume table, a power of two | — |
 | `FOW_VOLUMES` | `0x0AB5D230` | global (`.data`): the table, 16-byte entries, the volume id at `+0` (0: empty); each id goes to native `0xD914996C71387FF6(id, 0x36548962)` after `_SET_MINIMAP_FOW_SHOULD_UPDATE` (`0x0815AC2C9CD55EF4`) | — |
 
+## The story's missions and their icons (`client/freeroam.h`)
+
+In freeroam the story's missions and the side characters' jobs are turned off, and the story's blips hidden.
+
+Source: the blip pool and the blip's layout are VIper's (`viper-layout`, `game.rs`, GPL-3.0-or-later). The table of
+places was found by VI:MP in the running game: the lookup was reached from the natives that read it, and its layout
+confirmed by turning entries off. Status: *seen* (2026-12-18, 1.0.2.1 under VODKA, a 100 % save: 237 entries off,
+the Story list left with "Explora Leónida" only, 12 blips hidden).
+
+| Name | RVA | What |
+|---|---|---|
+| blip pool | `0x07BC6828` | Global pointer: storage, `+8` blip size (336), `+12` capacity (3300). Only the part in use is committed memory. |
+| blip pool read | `0x00C1C166` | `48 8B 0D BB A6 FA 06`, a read of the pool. Checked, never called. |
+| places, groups in the table | `0x09E25070` | u32, a power of two (512 seen). |
+| places, groups | `0x09E25078` | Pointer. A group is `0xD10` bytes: 16 control bytes (top bit set: free), then 16 entries of `0xD0`. |
+| places lookup | `0x02F04FE0` | Finds an entry by its name's hash. Its reads of the two globals are checked, `0x02F04FE9` `8B 15 81 00 F2 06` and `0x02F04FF6` `48 8B 05 7B 00 F2 06`; never called. |
+
+**Entry:** `+0` name hash, `+0x10` category, `+0x18` flags; bit 0 is on. **Category:** `+0` name hash, `+8` parent.
+`BD255B9F` holds the story's missions, `86E92294` the side characters' jobs. A blip's `+200` is its entry's hash.
+
+**Check:** the signatures above; a sane size and capacity; reads under `__try`, and the blip storage only as far as
+it is committed. A failed check leaves the missions (or the icons) where they are, with one line in `vimp.log`.
+
+**Not known yet:** whether the game keeps a turned off entry in a save it writes while in freeroam.
+
 ## The game's pause menu and settings screen (`client/frontend.h`)
 
 `ActivateFrontendMenu` launches two more UI apps through the same

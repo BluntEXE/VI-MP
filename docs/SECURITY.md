@@ -15,8 +15,10 @@ Everything below is checked against the source; file references are to this repo
 |---|---|---|---|
 | `vimp.exe` (the window) | you | yes (WebView2) | server list, settings, hosting, updates (`cli/src/window.rs`) |
 | `vimp.exe play` | the window, or you in a terminal | no (from the window) | puts the client into the game layer's `mods` folder and starts the layer (`cli/src/main.rs`) |
-| `vimp.exe mods-guard` | `vimp play` | no | waits until the game closes, then takes the client back out of `mods` and puts back any file it replaced; then exits. `vimp play` prints its pid and log path; it writes `mods-guard.log` beside `config.ini` (`cli/src/modguard.rs`) |
+| `vimp.exe mods-guard` | `vimp play`, only when another mod's file had to be set aside | no | waits until the game closes, then takes the client back out of `mods` and puts back any file it replaced; then exits. `vimp play` prints its pid and log path; it writes `mods-guard.log` beside `config.ini` (`cli/src/modguard.rs`) |
 | the game layer (`larp.exe`, `vodka.exe`, `victory.exe`...) | `vimp play` | its own | the program that runs the game; VI:MP starts it the way its own launcher would (`cli/src/runtime.rs`) |
+| `vimp.exe servers --public --tsv` | `vimp.asi`, inside the game (F2 > Servers) | no | reads the public list and asks each server for players and ping, prints them and exits (`cli/src/main.rs`, `client/lobby.h`) |
+| `vimp.exe play <server> --after-pid <game>` | `vimp.asi`, when you pick a server in F2 | no | waits for that game to close, then starts it again on the server, as Connect does |
 | `vimp.exe nui` | `vimp.asi`, inside the game | a transparent page over the game | shows a server resource's HTML page (WebView2), talking to the game over a local-only socket (`cli/src/nui.rs`, `client/nui.cpp`) |
 | `vimp-server.exe` | the window's Host server screen, `vimp host`, or you | no (from the window) | the server you host; it stops when the window closes; output in `server.log` (`cli/src/window.rs`) |
 | `curl.exe`, `tar.exe` (Windows' own, from System32) | the updater | no | download a release over HTTPS and unzip it; they run for seconds (`cli/src/update.rs`) |
@@ -31,13 +33,18 @@ Every program VI:MP starts is one of these, started with ordinary user rights.
 - **`%LOCALAPPDATA%\ViMP\`**: `webview\` and `nui\` (WebView2's own data for the window and the resource pages), and
   for VIctory-family layers a `<family>\...\data` folder, made once from the layer's, because VIctory refuses data
   inside its own folder.
-- **The game layer's folder**, only while a game started by VI:MP runs: `ViceHook.dll` and `vimp.asi` in its
-  `mods` folder (a file already there under the same name is kept as `<name>.vimp-saved` and put back afterwards, and so is
-  another multiplayer's client there, AmericasM's `americasm.asi`),
-  `vimp.ini` there once (your in-game settings; never replaced), and for a layer with no mods loader of its own,
+- **The game layer's folder**: `ViceHook.dll` and `vimp.asi` in its `mods` folder. They stay there after the game
+  (install once), so the layer opened from its own launcher loads VI:MP too: offline, it opens no connection and
+  changes nothing in the game until you pick a server in F2 (`client/lobby.h`). `vimp remove` takes them out. When
+  another mod's file is in the way (a `ViceHook.dll` that is not VI:MP's, another multiplayer's client such as
+  AmericasM's `americasm.asi`), they are there only while a game started by VI:MP runs: the file already there is
+  kept as `<name>.vimp-saved` and put back afterwards,
+  `vimp.ini` there once (your in-game settings; never replaced; `nui_host` in it says where `vimp.exe` is), and for a layer with no mods loader of its own,
   ViceHook's loader as `xinput1_4.dll` beside the layer's program. A foreign `xinput1_4.dll` is never overwritten:
   VI:MP refuses to start instead. `vimp-play-<name>.log` (the layer's output) goes in the layer's folder;
-  `vimp.log` (the client's) in `mods`.
+  `vimp.log` (the client's) in `mods`. Client resource key-value data stays in the client data folder, in a
+  separate file for each configured server address and resource. Old unscoped files are left on disk but not
+  imported automatically because they do not identify which server wrote them.
 - **`%TEMP%\vimp-update\`**: an update's download, deleted after installing or when the check fails.
 - **The folder `vimp.exe` is in**: an update replaces the release files there (the running ones are renamed to
   `<name>.old` and deleted at the next start). `config.ini`, `vimp.ini` and files already in `server\` are never
@@ -268,6 +275,10 @@ What this stops, and what it does not:
   commands and admin rights by ACE, the limits on a client's events and state writes, the flood limits on
   movement and nodes, the distance checks on seats, damage caps and the PvP rule, and the checks a resource makes
   in its own server events (never give money or items because a client event said so).
+- **What a script reads about a player or a vehicle is what a game said.** The server checks who may speak for an
+  entity, seats and kills, but `GetEntitySpeed`, `GetEntityHealth`, `GetVehicleEngineHealth`,
+  `GetVehicleDoorLockStatus` and the like repeat the game that drives it, and a modified client can lie. They are fine
+  to show or to refuse something; do not ban, pay or unlock on them alone.
 
 ## What VI:MP never does
 

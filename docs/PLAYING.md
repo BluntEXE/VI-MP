@@ -43,8 +43,15 @@ VI:MP is not code-signed yet, so Windows SmartScreen may say "Windows protected 
    with players and ping), or type `IP:port` in "Direct connect". If it is locked, type its password.
 4. Press Connect (or Enter, or double click): you land in freeroam.
 
-The client is in the game only while that game runs. When it closes, VI:MP takes `ViceHook.dll` and `vimp.asi` out
-again, so the layer opened on its own starts without VI:MP. Your in-game settings (`vimp.ini`) stay.
+The client stays in the layer's `mods` after that (install once). Next time you can open the game the way you
+always do (VODKA's launcher, AmericasLauncher, larp): VI:MP loads offline, says "Offline · F2 servers" bottom left,
+and changes nothing in your game. Once the world is up the F2 menu opens on its Servers page by itself: your saved
+servers and the public ones, with players and ping. Press Enter twice on one and the game restarts on that server,
+in freeroam, as Connect does (your story save is not played on). What `vimp.exe` said while restarting is in
+`vimp-switch.log` beside `vimp.asi`. Esc closes the menu and you keep playing your story.
+A server with a password is joined from the VI:MP window. `vimp remove` (or uninstalling VI:MP) takes the client out.
+If another mod's `ViceHook.dll` or another multiplayer's client is in `mods`, VI:MP is there only while its own game
+runs, as before, and puts theirs back after.
 
 ## In the game
 
@@ -53,7 +60,7 @@ again, so the layer opened on its own starts without VI:MP. Your in-game setting
 | `Enter` | Text chat (Enter sends, Esc closes). `/help` lists the chat commands: yours and the server's |
 | `N` | Hold to talk (or "Open microphone" in F2) |
 | `G` | Get in a car as a passenger |
-| `F2` | Settings menu: interface, chat, voice. Changes are saved at once |
+| `F2` | The VI:MP menu: Servers (Enter twice restarts the game on one), Settings (interface, chat, voice; saved at once), Debug. Tab switches pages |
 | `F3` | Show or hide the player list |
 | `F8` | The console ([CONSOLE.md](CONSOLE.md)) |
 | `F11` | Debug panel, once "Debug panel" is on in F2 |
@@ -71,7 +78,8 @@ a data folder of its own (`<larp>\vimp\<name>\data`, or `%LOCALAPPDATA%\ViMP\<la
 Darner and a layer built from its source), cleared of saves before each start, so your story save is never
 touched. Settings > "Start from" > Base save (or `--base-save`) starts from VI:MP's base save instead (`base-save`
 beside `vimp.exe`, past the prologue: the map opens, but the story's texts and objectives come with it); `--save`
-starts from your own save.
+starts from your own save. In freeroam the story's missions and the side characters' jobs are off the map, the
+minimap and the pause map's Story list; shops, races, robberies and the other activities stay.
 The world has only players by default; `players_only=0` in `vimp.ini` brings back the game's own people and
 traffic.
 
@@ -115,9 +123,11 @@ vimp play 203.0.113.10:7788 --password P
 
 `vimp play` copies the client into `<larp>\mods` when it changed, then starts larp with the
 server, your name and freeroam. Graphics and controls are larp's own (its F10 menu and settings.ini): VI:MP does
-not set them. Intro movies are always skipped (the game's own `-skipToIIS`). The client is there only while that game runs: when it closes, a small
-`vimp mods-guard` takes `ViceHook.dll` and `vimp.asi` out again (and puts back another mod's `ViceHook.dll` it set
-aside, and another multiplayer's client such as AmericasM's `americasm.asi`, which cannot share a game with VI:MP), so larp or VODKA opened on their own start without VI:MP. `vimp.ini`, your in-game settings, stays.
+not set them. Intro movies are always skipped (the game's own `-skipToIIS`). The client stays in `mods`
+after (larp or VODKA opened on their own load it offline: F2 lists the servers). Only when another mod's
+`ViceHook.dll` or another multiplayer's client (AmericasM's `americasm.asi`, which cannot share a game with VI:MP) is
+there, a small `vimp mods-guard` takes VI:MP out again when the game closes and puts theirs back. `vimp.ini`, your
+in-game settings, stays. `vimp play --after-pid N` first waits for that process to close (what F2 > Servers uses).
 Freeroam ends the prologue and puts you at the server's spawn point. `--save` starts freeroam from your save,
 `--story` plays your save as it is. A launcher can call it with `--wait` and its own `LARP_*` variables, which are
 kept. If larp has no `game-dir.txt`, tell it where the game is: `vimp config game <game_scarlett_master.exe>`.

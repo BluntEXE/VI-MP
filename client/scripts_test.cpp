@@ -8,6 +8,9 @@
 // Prints what the scripts log. Exit code 0 when resources started and no script error happened.
 // VIMP_TEST_REMOTE=1: there is also another player, whose copy is made again after 4 s and who leaves after 8 s,
 // and the blips the scripts add and remove on it are counted.
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -176,6 +179,58 @@ void startTestResource(const std::string& name, const std::string& code) {
     scripts::onBlob(4, start);
 }
 
+int languageTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    scripts::init(env, ".");
+    SetEnvironmentVariableA("VIMP_LAUNCHER_LANGUAGE", nullptr);
+    startTestResource("automatic", "assert(GetPlayerLanguage() == nil)");
+    SetEnvironmentVariableA("VIMP_LAUNCHER_LANGUAGE", "pt-BR");
+    startTestResource("explicit", "assert(GetPlayerLanguage() == 'pt-BR')");
+    SetEnvironmentVariableA("VIMP_LAUNCHER_LANGUAGE", "invalid/value");
+    startTestResource("invalid", "assert(GetPlayerLanguage() == nil)");
+    return g_errors ? 1 : 0;
+}
+
+int sessionTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    scripts::init(env, ".");
+    startTestResource("session_no_provider", R"lua(
+        assert(GetCurrentServerEndpoint() == nil)
+        assert(GetGameBuildNumber() == 0)
+    )lua");
+    scripts::reset();
+
+    static std::string peer;
+    env.serverEndpoint = []() { return peer; };
+    env.gameBuild = []() -> uint32_t { return 1794606036u; };
+    scripts::init(env, ".");
+    startTestResource("session_test", R"lua(
+        assert(GetCurrentServerEndpoint() == nil)
+        assert(GetGameBuildNumber() == 1794606036)
+        RegisterCommand('checkpeer', function(_, args)
+            assert(GetCurrentServerEndpoint() == args[1])
+            assert(GetGameBuildNumber() == 1794606036)
+        end, false)
+    )lua");
+    peer = "127.0.0.1:7788";
+    if (!scripts::command("checkpeer 127.0.0.1:7788")) ++g_errors;
+    peer.clear();
+    if (!scripts::command("checkpeer")) ++g_errors;
+    peer = "[::1]:7790";
+    if (!scripts::command("checkpeer [::1]:7790")) ++g_errors;
+    scripts::reset();
+    std::printf(g_errors ? "session API test failed: %d\n" : "session API test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int g_quits = 0;
 
 int quitTest() {
@@ -301,13 +356,153 @@ int pauseTest() {
     return g_errors ? 1 : 0;
 }
 
+std::vector<std::string> g_shownLines, g_fileLines;
+
+int countLines(const std::vector<std::string>& lines, const char* text) {
+    int n = 0;
+    for (const auto& l : lines) n += l.find(text) != std::string::npos;
+    return n;
+}
+
+void expectLines(const std::vector<std::string>& lines, const char* text, int n) {
+    const int got = countLines(lines, text);
+    if (got == n) return;
+    std::printf("expected %d of \"%s\", got %d\n", n, text, got);
+    ++g_errors;
+}
+
+int errorTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+    };
+    env.logFile = [](const char* line) { g_fileLines.push_back(line); };
+    scripts::init(env, ".");
+    startTestResource("quiet", "error('before anyone listens')");
+    expectLines(g_shownLines, "script error: [quiet] quiet/client.lua:1: before anyone listens", 1);
+    startTestResource("listener", R"lua(
+        AddEventHandler('onClientScriptError', function(e)
+            print(('heard %s|%s|%s|%s|%s|%d|%s'):format(e.resource, e.runtime, e.message, e.file, e.line, e.count, GetInvokingResource()))
+            assert(e.stack:find(e.message, 1, true))
+            if e.message:find('hide') then CancelEvent() end
+            if e.message:find('trap') then error('inside the handler') end
+        end)
+        AddEventHandler('plain', function() end)
+        TriggerEvent('plain')
+        assert(not WasEventCanceled())
+        AddEventHandler('stopme', function() TriggerEvent('plain') CancelEvent() end)
+        TriggerEvent('stopme')
+        assert(WasEventCanceled())
+    )lua");
+    startTestResource("broken", R"lua(
+        AddEventHandler('broken:show', function() error('show me') end)
+        AddEventHandler('broken:hide', function() error('hide me') end)
+        AddEventHandler('broken:trap', function() error('a trap') end)
+        AddEventHandler('broken:table', function() local t = nil; print(t.x) end)
+        AddEventHandler('broken:bare', function() error('no place', 0) end)
+        CreateThread(function() while true do Wait(0) error('in a thread') end end)
+    )lua");
+    startTestResource("syntax", "local = 4");
+    startTestResource("trigger", R"lua(
+        for i = 1, 50 do TriggerEvent('broken:show') TriggerEvent('broken:hide') end
+        TriggerEvent('broken:trap')
+        TriggerEvent('broken:table')
+        TriggerEvent('broken:bare')
+    )lua");
+    for (int i = 0; i < 5; ++i) scripts::tick();
+    expectLines(g_shownLines, "heard broken|lua|show me|broken/client.lua|2|1|broken", 1);
+    expectLines(g_shownLines, "script error: [broken] broken/client.lua:2: show me", 50);
+    expectLines(g_shownLines, "heard broken|lua|hide me|broken/client.lua|3|1|broken", 1);
+    expectLines(g_shownLines, "script error: [broken] broken/client.lua:3: hide me", 0);
+    expectLines(g_fileLines, "script error: [broken] broken/client.lua:3: hide me", 50);
+    expectLines(g_shownLines, "heard broken|lua|a trap|broken/client.lua|4|1|broken", 1);
+    expectLines(g_shownLines, "inside the handler", 1);
+    expectLines(g_shownLines, "heard listener", 0);
+    expectLines(g_shownLines, "a nil value (local 't')|broken/client.lua|5|1|broken", 1);
+    expectLines(g_shownLines, "heard broken|lua|no place|broken/client.lua|6|1|broken", 1);
+    expectLines(g_shownLines, "heard broken|lua|in a thread|broken/client.lua|7|1|broken", 1);
+    expectLines(g_shownLines, "heard syntax|lua|<name> expected near '='|syntax/client.lua|1|1|syntax", 1);
+    scripts::reset();
+    std::printf(g_errors ? "error test failed: %d\n" : "error test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
+// The F8 console's `profiler` on real resources: what it records, and the file it saves (in a folder of the test's).
+int profilerTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+    };
+    scripts::init(env, ".");
+    const auto dir = std::filesystem::temp_directory_path() / ("vimp-prof-" + std::to_string(GetCurrentProcessId()));
+    SetEnvironmentVariableW(L"LOCALAPPDATA", dir.c_str());
+    auto say = [](std::vector<std::string> words) {
+        for (const auto& l : scripts::profiler(words)) {
+            std::printf("%s\n", l.c_str());
+            g_shownLines.push_back(l);
+        }
+    };
+    say({"profiler", "record", "5"});
+    expectLines(g_shownLines, "no resources running", 1);
+    startTestResource("bank", "exports('pay', function(n)\n return n + 1 end)");
+    say({"profiler", "save", "early"});
+    expectLines(g_shownLines, "nothing recorded yet", 1);
+    say({"profiler", "record", "3"});
+    say({"profiler", "record", "3"});
+    expectLines(g_shownLines, "A recording is already taking place", 1);
+    scripts::tick();
+    startTestResource("shop", R"lua(CreateThread(function()
+            while true do ProfilerEnterScope('stock') Wait(0) ProfilerExitScope() end
+        end)
+        AddEventHandler('buy', function()
+            ProfilerEnterScope('price') exports.bank:pay(1) ProfilerExitScope()
+            print('recording: ' .. tostring(ProfilerIsRecording()))
+        end)
+        SetTimeout(0, function() TriggerEvent('buy') end)
+    )lua");
+    say({"profiler", "save", "half"});
+    expectLines(g_shownLines, "it is still recording", 1);
+    for (int i = 0; i < 4; ++i) {
+        scripts::tick();
+        Sleep(2);
+    }
+    expectLines(g_shownLines, "recording: true", 1);
+    for (const auto& l : scripts::profilerSaid()) g_shownLines.push_back(l);
+    expectLines(g_shownLines, "Stopped the recording after 3 frames", 1);
+    say({"profiler", "status"});
+    expectLines(g_shownLines, "Recording: No", 1);
+    say({"profiler", "save", "shop"});
+    expectLines(g_shownLines, "Saved: ", 1);
+    std::ifstream f(dir / "ViMP" / "profiles" / "shop.json", std::ios::binary);
+    const std::string j((std::istreambuf_iterator<char>(f)), {});
+    f.close();
+    for (const char* name : {"load [client.lua] (shop)", "tick (shop)", "tick (bank)", "shop/client.lua:1", "stock", "shop/client.lua:8",
+                             "event [buy] (shop)", "shop/client.lua:4", "price", "export [pay] from shop (bank)", "bank/client.lua:1", "frame 3"})
+        if (j.find(std::string("{\"name\":\"") + name + "\"") == std::string::npos) {
+            std::printf("FAIL: no %s in the recording\n", name);
+            ++g_errors;
+        }
+    if (j.find("vimp/") != std::string::npos) std::printf("FAIL: our own wrappers are named\n"), ++g_errors;
+    if (g_errors) std::printf("%s\n", j.c_str());
+    scripts::reset();
+    std::filesystem::remove_all(dir);
+    std::printf(g_errors ? "profiler test failed: %d\n" : "profiler test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc > 1 && std::strcmp(argv[1], "--session-test") == 0) return sessionTest();
+    if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
+    if (argc > 1 && std::strcmp(argv[1], "--language-test") == 0) return languageTest();
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
     if (argc > 1 && std::strcmp(argv[1], "--pause-test") == 0) return pauseTest();
+    if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;
@@ -372,6 +567,8 @@ int main(int argc, char** argv) {
             env.dotnetDir = got > 0 && got < MAX_PATH ? full : root;
         }
     }
+    if (const char* host = getenv("VIMP_TEST_NUI")) env.nuiHost = host;
+    env.serverAddress = addr;
     scripts::init(env, tmp);
 
     uint64_t start = GetTickCount64(), lastHello = 0, lastPing = 0;

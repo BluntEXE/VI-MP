@@ -101,13 +101,13 @@ color:#eee;display:grid;place-items:center;height:100vh;margin:0\"><div><h1>VI:M
 and go back to the launcher.</p></div>";
 
 /// Links this PC: opens the browser and waits (LINK_WAIT at most) for it to come back. The Discord name.
-pub fn link(hub: &str) -> Result<String, String> {
+pub fn link(hub: &str, open_in_browser: impl FnOnce(&str) -> bool) -> Result<String, String> {
     let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| format!("could not listen on this PC ({e})"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let st = state();
     let url = format!("{hub}/auth/game?port={port}&state={st}");
-    if !crate::window::open_url(&url) {
+    if !open_in_browser(&url) {
         return Err(format!("could not open {url}"));
     }
     let until = Instant::now() + LINK_WAIT;

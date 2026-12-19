@@ -105,6 +105,12 @@
 #set vimp_weather_cycle 30
 #set vimp_weather_random "on"
 #set vimp_weather_blend 30
+# The game's full map for every player (game 1.0.2.1 only). vimp_big_map_key: the key that opens and closes it,
+#   also in freeroam with no save, where the pause menu has no map tab (a key a player set in vimp.ini stays theirs).
+#   vimp_map_reveal: on lifts the fog over the whole map, off keeps it for everyone; not set, each player's own
+#   map_reveal in vimp.ini decides. Not tried in a game yet.
+#set vimp_big_map_key "M"
+#set vimp_map_reveal "on"
 # Where freeroam players start: x,y,z or x,y,z,heading. Without it, where the game puts them (a new game: its
 # prologue's place). A beach in Vice City:
 set vimp_spawn "-2283.9,-5936.5,2.9,0"

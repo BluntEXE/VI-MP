@@ -129,7 +129,7 @@ to do without one.
 
 `playerblips`, `hardcap`, `sessionmanager` and `spawnmanager` are adapted from vimp (gecko-vimp), GPL-3.0-or-later
 (`THIRD_PARTY.md`). Its other resources are not included: `chat` and `playernames` are part of VI:MP itself;
-`mapmanager` needs resource metadata on the client and `onResourceStarting`, which VI:MP does not have yet, and
+`mapmanager` still needs resource metadata on the client, and
 `basic-gamemode` needs `mapmanager`; `races` is driven by client commands, which cannot be typed in VI:MP's chat
 yet, and draws with natives VI:MP has no names for; `rconlog` logs chat lines through an event VI:MP's server does
 not raise.
@@ -203,7 +203,14 @@ Edit a script and restart its resource from the server window; the server keeps 
 | `ensure <resource>` | Starts it if it is stopped, restarts it if it runs |
 | `start <resource>` | Starts it, and first its dependencies that are not running |
 | `stop <resource>` | Stops it, and first the started resources that depend on it |
-| `refresh` | Scans `resources\` again and lists new resources (start reads the folder anyway, so this is only needed to see what is there) |
+| `refresh` | Scans `resources\` again, updates the server script catalog, and fires `onResourceListRefresh` |
+
+Each explicit refresh fires the server-side `onResourceListRefresh()` event once, with no arguments, after the
+catalog has been updated. Refresh does not start or stop resources. Server scripts can enumerate installed resources
+(including stopped ones) with `GetNumResources` and `GetResourceByFindIndex`; a running resource remains listed even
+if its manifest is removed. A resource that chooses to start something from the handler can use
+`ExecuteCommand('start name')` with its existing ACE permission; the command is processed after the handler, not
+reentrantly.
 
 Stopping a resource runs `onResourceStop` and `onServerResourceStop` in every resource (the stopping one too), then
 closes its Lua state: its event handlers, threads, timers and exports go with it, and so do its commands
@@ -212,6 +219,19 @@ server. Every player that runs scripts gets STOP (the client runs `onClientResou
 closes the resource's Lua state, removes its commands and key mappings) and, on a restart, the new files and START.
 Players who join later get the new version. A restart also restarts the resources that depend on the restarted
 one, after it.
+
+**Vetoing a start.** Start the supervising resource first. Its synchronous server handler can
+reject a candidate by name, both during `server.cfg` startup and when using the console:
+
+```lua
+AddEventHandler('onResourceStarting', function(name)
+    if name == 'maintenance_only' then CancelEvent() end
+end)
+```
+
+Call `CancelEvent()` before returning or yielding. A vetoed resource never runs its scripts, registers
+commands/exports, or supplies client files. Its dependents cannot start. On a restart, the old versions
+have already stopped; they are not rolled back. A subsequent `ensure` can try again.
 
 **Autoreload.** With `set vimp_autoreload 1` in `server.cfg` (off by default), the server looks at the files of
 every started resource a few times a second and restarts a resource once its files changed and then stayed unchanged
@@ -240,7 +260,7 @@ The command runs once the script that asked has returned, so a resource may rest
 | Convars, commands, msgpack, json, vector2/3/4, GetHashKey | done |
 | State bags: Player(id).state, GlobalState, Entity(id).state, AddStateBagChangeHandler | done; replicated to clients |
 | Players: GetPlayers, GetPlayerName, GetPlayerPed, GetEntityCoords, DropPlayer, `vimp:<name>` identifiers | done |
-| Events playerJoining, playerDropped, onResourceStart, onResourceStop | done |
+| Events playerJoining, playerDropped, onResourceStarting, onResourceStart, onResourceStop | done |
 | `playerConnecting` with deferrals | done (`server/src/deferral.rs`, below) |
 | Latent events: TriggerLatentClientEvent(Internal), TriggerLatentServerEvent(Internal) | done (`proto/src/latent.rs`, `client/latent.h`) |
 | `restart`, `ensure`, `start`, `stop`, `refresh` while the server runs; `vimp_autoreload` | done (`server/src/manager.rs`) |
@@ -322,6 +342,19 @@ oxmysql in place of VI:MP's:
 `..`, no full paths), making the folders on the way. With `vimp_autoreload 1` a resource that saves into its own
 folder restarts itself: save into another resource's folder, or use KVP.
 
+## Server browser labels
+
+Call `SetGameType('Racing')` or `SetMapName('Vice City')` from a server resource to publish these
+two labels while the server is running. These calls override `sets gametype` and `sets mapname` in
+`/info.json` and `/dynamic.json`. The launcher uses the game type to display its Mode; the map name is
+available to panels that read server metadata. Neither call loads a map, changes gameplay, or
+replicates a client convar. A private `SetConvar` does not publish or change a browser label.
+Other convars stay private unless configured with `sets`.
+
+The labels remain after a resource stops, until changed or the process restarts. An empty value
+clears a label. Labels have leading/trailing whitespace and control characters removed and are
+limited to 128 bytes, without cutting a UTF-8 character.
+
 ## The chat
 
 VI:MP's chat is part of VI:MP, not a resource. What a server script says to it with FiveM's
@@ -332,6 +365,16 @@ characters. A client script's own `TriggerEvent('chat:addMessage', ...)` shows n
 A line typed with a slash runs the command of that name that a **server** script registered
 (`RegisterCommand`); it needs ACE `command.<name>` when the command is restricted. Commands registered by client
 scripts do not run from the chat yet (key mappings and `ExecuteCommand` do run them).
+
+### Unknown slash commands
+
+When a running resource has a handler for `__cfx_internal:commandFallback`, the server advertises
+`vimpChat.commandFallback` in `/info.json`. A compatible client sends an unknown slash command from in-game
+chat privately. The handler receives the command without its leading slash, with the player as `source`.
+Call `CancelEvent()` synchronously to consume it; otherwise only the sender sees “Unknown command.”
+The line is never broadcast or sent to `chatMessage`. The normal chat mute and rate limits still apply.
+Known commands still run through their ACE checks. Console commands, `ExecuteCommand` and ordinary chat
+do not raise it; clients cannot send this internal handler name directly as a net event.
 
 ### chatMessage
 
@@ -472,9 +515,11 @@ end)
   A resource that stops while it defers a player refuses that player.
 - The player sees `update`'s text above the connection badge, and the reason when refused. A client of VI:MP 0.2
   keeps showing "Connecting..." and reads only the first 32 bytes of a reason.
-- `presentCard`: VI:MP draws no Adaptive Cards. It shows the text of the card's TextBlocks as an update, says so
-  once in the console, and never calls the callback: a resource that waits for an answer to a card keeps the
-  player waiting until the time runs out.
+- `presentCard`: VI:MP draws no Adaptive Cards. It shows a non-blank
+  [`fallbackText`](https://learn.microsoft.com/en-us/adaptive-cards/schema-explorer/adaptive-card) as plain text,
+  or the card's TextBlocks when no fallback was supplied. It logs this limitation once and never calls the
+  callback: a resource that waits for a card submission keeps the player waiting until the deferral times out.
+  Use fallback text to explain how to proceed; it may not depend on submitting the card.
 - `handover` does nothing (there is no loading screen that would read it).
 - `set vimp_deferral_timeout 300` in `server.cfg` gives a long queue more time (seconds; 120 by default).
 

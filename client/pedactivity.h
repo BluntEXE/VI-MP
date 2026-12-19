@@ -1,8 +1,9 @@
 // S5: Pedestrian activity sync (scenarios, phone use, conversations) via NODE_ACTIVITY (14).
 // ped_activity_sync (on by default; 0 in vimp.ini or vimp_ped_activity_sync off turns it off).
-// Ours: while our ped is in a scenario a resource started on it (scripts::lastScenarioAsk: this build has no native
-// that names the scenario a ped is in), its hash goes in the node; a scenario the game started itself (a bench it
-// offered) goes as kind 1 with hash 0, which a receiver leaves alone. Theirs: the copy plays it as a stance
+// Ours: while our ped is in a scenario a resource started on it (scripts::lastScenarioAsk), its hash goes in the node.
+// A scenario the game started itself (a bench, a wall to lean on that it offered) goes with the type the game reads
+// from our ped's scenario task (gameScenario below), once the game confirms our ped uses it; else as kind 1 with
+// hash 0, which a receiver leaves alone. Theirs: the copy plays it as a stance
 // (animsync.h stanceRemote, stance 5), held while its player stays in it.
 // Included by vimp.cpp inside its anonymous namespace.
 // Log: "activity:" every 60 s with sent/applied/errors counters.
@@ -14,6 +15,14 @@ constexpr uint8_t NODE_ACTIVITY = 14;
 constexpr uint8_t ACT_NONE = 0, ACT_SCENARIO = 1, ACT_PHONE = 2, ACT_CONVERSE = 3;
 constexpr uint64_t kIsUsingAnyScenario = 0x7F07AEBCA854B5CFull;      // IS_PED_USING_ANY_SCENARIO
 constexpr uint64_t kTaskStartScenarioHash = 0xEDD6EAB0ADB4ABC9ull;   // TASK_START_SCENARIO_IN_PLACE_HASH
+// The type of the scenario a ped is in. _GET_SCENARIO_POINT_TYPE_PED_IS_USING(ped) (rage.tools, exe-ghidra-medium;
+// checked here): its handler (game+0x445F1E0) calls game+0x4483250, which takes the ped's scenario task
+// (game+0x4E23BB0), its type index (game+0x4FEB630), and returns the hash at +8 of that type in the scenario type
+// registry, or kNoScenarioType. IS_PED_USING_SCENARIO_HASH (corroborated; game+0x445FCB0, game+0x4482C90) turns a hash
+// into an index in the same registry and compares it with the same task's: so each reading is confirmed with it.
+constexpr uint64_t kScenarioTypePedIsUsing = 0xAA78625DD2FA8E44ull;
+constexpr uint64_t kIsUsingScenarioHash = 0xA837DD93CB2953EEull;    // IS_PED_USING_SCENARIO_HASH(ped, hash)
+constexpr uint32_t kNoScenarioType = 0x6C8555B7u;                   // what the reading gives with no type
 
 struct Rec {
     uint8_t kind = 0;
@@ -82,6 +91,16 @@ inline bool isUsingScenario(Ped ped, bool& usingIt) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// The scenario the game started on our ped (none asked by a resource): its type, when the game confirms our ped uses
+// that very type; 0 otherwise (unknown, or a fault: the old way, hash 0).
+inline uint32_t gameScenario(Ped me) {
+    __try {
+        uint32_t h = static_cast<uint32_t>(vh::invoke<int>(kScenarioTypePedIsUsing, me));
+        if (!h || h == kNoScenarioType) return 0;
+        return vh::invoke<BOOL>(kIsUsingScenarioHash, me, h) != 0 ? h : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+
 inline bool startScenario(Ped ped, uint32_t hash) {
     __try {
         if (hash) {
@@ -140,14 +159,17 @@ inline void step(Ped me, uint64_t now) {
     Rec mine;
     if (usingScen) {
         mine.kind = ACT_SCENARIO;
-        mine.scenario = g.askedHash;
+        mine.scenario = g.askedHash ? g.askedHash : gameScenario(me);
     }
     uint16_t myNet = static_cast<uint16_t>(g_myId);
     if (g.sent[myNet] != mine) {
         g.sent[myNet] = mine;
         pushNode(myNet, NODE_ACTIVITY, encode(mine));
         ++g.txCount;
-        if (mine.scenario) logf("activity: ours: scenario 0x%08X", mine.scenario);
+        if (mine.scenario)
+            logf("activity: ours: scenario 0x%08X (%s)", mine.scenario, g.askedHash ? "a resource asked it" : "the game started it");
+        else if (usingScen)
+            logf("activity: ours: a scenario the game started, its type not confirmed: sent as hash 0");
     }
 }
 

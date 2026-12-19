@@ -273,6 +273,8 @@ What the server's has ([above](#what-a-script-has)), and the game's side of it:
   (`Request`, `IsLoaded`).
 - **Console**: `Debug.WriteLine` writes to the client's log and F8 console as `[resource] ...`; `Console.WriteLine`
   as `[cs] ...`.
+- **Errors** in a handler, tick, command or task are logged and trigger `onClientScriptError`
+  ([CLIENT-API.md](CLIENT-API.md#script-errors)), with the file and line when the `.pdb` is there.
 
 ### How it works
 
@@ -313,6 +315,7 @@ scripts_test 127.0.0.1:7797 6
 
 Its C# and Lua halves call each other: events both ways, net events from the server, exports both ways, natives by
 name, by hash and through `Game`, a state bag, KVP, commands (code and `[Command]`), `[EventHandler]`, `Tick`,
-`Delay`, `World.CreateVehicle`. `VIMP_TEST_DOTNET` runs it on the .NET of `tools\fetch-dotnet.ps1`, as a release
+`Delay`, `World.CreateVehicle`, and two errors thrown on purpose, of which `onClientScriptError` hides one.
+`VIMP_TEST_DOTNET` runs it on the .NET of `tools\fetch-dotnet.ps1`, as a release
 does; without it, on the .NET installed on the machine. It ends with `script errors: 0` and exit code 0. Without `VIMP_TEST_CS`, the same
 client gets only the resource's Lua. `VIMP_TEST_JS=1` too runs JavaScript and C# side by side.

@@ -27,9 +27,9 @@ Client scripts are downloaded from whichever server a player joins, so `vimp.asi
 - **Allowed standard libraries:** base, `coroutine`, `table`, `string`, `math`, `utf8`; `os` (`clock`, `date`, `time`, `difftime` only); `debug` (`traceback` only).
 - **Blocked:** `io`, `package`, `require`, `dofile`, `loadfile`, `string.dump`, FFI, and binary Lua bytecode chunks (`load` enforces text mode `'t'`).
 - **Path & name guards:** resource names must be 1–64 chars of `A-Z a-z 0-9 _ -` (no Windows device names); resource file paths must be relative `/`-separated with no `..`, `\`, or `:`.
-- **Client KVP isolation:** `SetResourceKvp*` writes strictly inside the client data folder as `vimp-kvp-<resource>.txt`.
+- **Client KVP isolation:** `SetResourceKvp*` writes strictly inside the client data folder, separately for each server address and resource.
 - **Opt-out switch:** setting `scripts=0` in `vimp.ini` disables downloading and running all server scripts.
-- **Native call safety:** `Citizen.InvokeNative` only allows native IDs present in `client/natives_fivem.inc`; untyped (`any`) numeric arguments are truncated to 32 bits and rejected if they address committed process memory; strings are copied into a guarded 4 MB arena.
+- **Native call safety:** `Citizen.InvokeNative` only allows native IDs present in `client/natives_fivem.inc`; untyped (`any`) numeric arguments are truncated to 32 bits and rejected if they address committed process memory; strings are copied into a guarded 4 MB arena. A few natives whose parameters in the table are wrong and hang the game are refused with a Lua error, by name and through `InvokeNative` alike: `SetAmmoInClip` (`client/scripts.cpp`, `kRefusedNatives`).
 
 All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `SetTimeout`, `ClearTimeout`, `promise.new`, `Citizen.Await`, `AddEventHandler`, `RemoveEventHandler`, `RegisterNetEvent`, `TriggerEvent`, `exports`, `GlobalState`, `Player`, `Entity`, `AddStateBagChangeHandler`, `GetConvar*`, `AddConvarChangeListener`, `RegisterCommand`, `ExecuteCommand`, `LoadResourceFile`, `GetCurrentResourceName`, `IsDuplicityVersion`, `IsVimp`, `GetGameName`, `GetGameTimer`, `GetHashKey`/`joaat`, `vector2/3/4`/`quat`, `msgpack`, `json`) are also available on the client.
 
@@ -42,8 +42,8 @@ All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `Se
 ```lua
 local ped = PlayerPedId()
 local pos = GetEntityCoords(ped, true, false) -- vector3 in meters
-local heading = GetEntityHeading(ped)         -- degrees (0..360)
-print(('pos=(%.2f, %.2f, %.2f) h=%.1f'):format(pos.x, pos.y, pos.z, heading))
+local heading = GetEntityHeading(ped)         -- radians, math.deg(heading) % 360 for degrees
+print(('pos=(%.2f, %.2f, %.2f) h=%.2f'):format(pos.x, pos.y, pos.z, heading))
 ```
 
 - **Exact GTA VI signatures:** Named natives are exposed in FiveM PascalCase (`GET_ENTITY_COORDS` → `GetEntityCoords`), unnamed natives as `N_0x<16-hex-id>(...)`. GTA VI argument counts and semantics are kept as-is (no fake GTA V aliases).
@@ -83,6 +83,7 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetPlayerServerId(playerIdx)` | `playerIdx: integer` (`-1` or `PlayerId()` for self) | `integer` | Server ID of that player, or `0`. |
 | `GetPlayerFromServerId(serverId)` | `serverId: integer` | `integer` | Client player index, or `-1` if unknown/out of scope. |
 | `GetPlayerPed(playerIdx)` | `playerIdx: integer` | `entity` | Ped handle (`0` if remote player is out of scope). |
+| `GetPlayerLanguage()` | — | `string \| nil` | Local launcher language at launch, including the language resolved by Automatic (e.g. `es` or `pt-BR`). A CLI launch without an explicit setting or an older launcher returns `nil`. Independent of the game's `GetCurrentLanguage()`. Older clients lack this function, so check it before calling. No remote lookup or network message. |
 | `GetPlayerName(playerIdx)` | `playerIdx: integer` | `string \| nil` | Display name. |
 | `NetworkIsPlayerActive(playerIdx)` / `NetworkIsPlayerConnected` | `playerIdx: integer` | `boolean` | True if local player or active remote player. |
 | `NetworkIsSessionStarted()` | — | `boolean` | Always `true` once client scripts start. |
@@ -182,7 +183,7 @@ end)
 
 ### Client KVP storage
 
-`SetResourceKvp(k, v)` (`SetResourceKvpNoSync`), `SetResourceKvpInt(k, v)`, `SetResourceKvpFloat(k, v)`, `GetResourceKvpString(k)`, `GetResourceKvpInt(k)`, `GetResourceKvpFloat(k)`, `DeleteResourceKvp(k)`. Stored locally per resource in `vimp-kvp-<resource>.txt`.
+`SetResourceKvp(k, v)` (`SetResourceKvpNoSync`), `SetResourceKvpInt(k, v)`, `SetResourceKvpFloat(k, v)`, `GetResourceKvpString(k)`, `GetResourceKvpInt(k)`, `GetResourceKvpFloat(k)`, `DeleteResourceKvp(k)`. Stored locally per configured server address (including port) and resource as `vimp-kvp-v2-<scope>.txt`. Address case and surrounding whitespace are normalized; alternate hostnames are separate. Previous `vimp-kvp-<resource>.txt` files are left in place but no longer read: they do not identify which server owns their data. A resource starts with empty local storage unless it has already written to that server-specific scope.
 
 ---
 
@@ -237,7 +238,7 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 
 - `GetParentResourceName()` → current resource name string.
 - `window.invokeNative('openUrl', url)` / `window.open(url)` → opens `https:`, `http:`, or `discord:` links in Windows (rate-limited to 1/s, max 2048 chars).
-- Runtime JS errors are forwarded (rate-limited) to `vimp.log` and the F8 console.
+- Runtime JS errors are forwarded (rate-limited) to `vimp.log` and the F8 console. The uncaught ones also trigger [`onClientScriptError`](#script-errors).
 - Type `nui_devtools` in the **F8 console** to inspect your live NUI DOM, network callbacks, and console in WebView2 DevTools.
 
 ---
@@ -259,7 +260,8 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 | `MumbleIsPlayerTalking(idx)` / `NetworkIsPlayerTalking(idx)` | `idx: integer` | True while transmitting or voice arrived in the last **250 ms**. |
 | `MumbleSetVolumeOverrideByServerId(id, vol)` / `MumbleSetVolumeOverride(idx, vol)` | `vol: number` (`0.0..1.0`, `-1` resets) | Flat volume playback (no 3D falloff). |
 | `CreateAudioSubmix(name)` & `MumbleSetSubmixForServerId(id, submix)` | `submix: integer` (`-1` clears) | Applies band-limited radio voice filter to speaker. |
-| `MumbleSetActive(active)` / `NetworkSetVoiceActive(active)` | `active: boolean` | Enables/mutes outgoing microphone. |
+| `MumbleSetActive(active)` / `NetworkSetVoiceActive(active)` | `active: boolean` | Allows/mutes outgoing voice at the next voice resource tick. |
+| `MumbleIsActive()` | — | Returns the current script-controlled voice gate (default `true`). It does not report the player's voice setting, microphone state, or connection. |
 | `SetControlNormal(0, 249, 1.0)` | control `249` (`INPUT_PUSH_TO_TALK`) | Triggers push-to-talk for the current frame (used by pma-voice radio). |
 
 ---
@@ -293,6 +295,45 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 | `mumbleConnected` | `('vimp', false)` | 500 ms after each client resource starts. |
 | `__cfx_nui:<name>` | `(data: table, cb: function)` | When a resource's NUI page POSTs to a callback registered via `RegisterNuiCallbackType(name)`. |
 | `chat:addMessage` | `(msg: string \| table)` | Triggered from server via `TriggerClientEvent('chat:addMessage', target, msg)` to display a line in built-in chat. |
+| `onClientScriptError` | `(error: table)` | A client script or a NUI page of any resource failed and nothing caught it. See [Script errors](#script-errors). |
+
+`CancelEvent()` inside a handler cancels the event, and `WasEventCanceled()` after a `TriggerEvent` says whether a handler did.
+
+### Script errors
+
+`onClientScriptError` runs in every resource that listens to it, for the uncaught errors of all resources: Lua, JavaScript and C# scripts (files that do not load, event handlers, threads, ticks, timers, unhandled promise rejections) and the NUI pages. It is local: the server cannot trigger it unless a script registers it as a net event, and nothing is sent anywhere unless a script does it.
+
+| Field | Type | What it holds |
+|---|---|---|
+| `resource` | string | The resource that failed. |
+| `runtime` | string | `lua`, `js`, `cs`, or `nui` for a page. |
+| `message` | string | The first line of the error (at most 1,024 bytes). |
+| `file`, `line` | string, integer | Where it happened, e.g. `shop/client/main.lua` and `42`. Both are missing when the error does not say. A C# script needs its `.pdb`, and gives the path it was built from. Lua shortens the start of a path longer than 59 characters to `...`. |
+| `stack` | string | The whole text with its stack trace (at most 4,096 bytes). |
+| `count` | integer | How many times the same error happened since the last time the event said so (`1` the first time). |
+
+- `CancelEvent()` keeps the error out of the F8 console. It is still written to `vimp.log`.
+- The same error triggers the event at most once every 10 seconds, and all errors together at most 10 times every 2 seconds, so one that happens every frame stays cheap. The errors in between are written to the log as usual, or hidden too if the last one was canceled.
+- An error inside a handler of this event is logged and does not trigger it again.
+- A listener only hears what fails after it started: `ensure` the resource that listens before the others.
+- `console.error` in a page is not an uncaught error: it goes to the log only.
+
+To gather the errors of all players on the server:
+
+```lua
+-- client.lua
+AddEventHandler('onClientScriptError', function(e)
+    TriggerServerEvent('errors:report', e)
+    CancelEvent()
+end)
+
+-- server.lua: a player's game can send anything, so check it and keep it short
+RegisterNetEvent('errors:report', function(e)
+    if type(e) ~= 'table' then return end
+    local function text(v) return tostring(v):sub(1, 300):gsub('%c', ' ') end
+    print(('%s: [%s] %s (%s:%s) x%s'):format(GetPlayerName(source), text(e.resource), text(e.message), text(e.file), text(e.line), text(e.count)))
+end)
+```
 
 ---
 
@@ -306,6 +347,7 @@ Press **F8** (configurable via `console_key` in `vimp.ini`) to open the live log
 |---|---|---|
 | `help [command]` | optional command | Lists all console commands or shows detailed usage for one. |
 | `clear` | — | Clears the console log view. |
+| `profiler` | `record <frames>` \| `record start` \| `record stop` \| `view` \| `save <name>` | Records what each client resource's scripts run, frame by frame ([profiler](CONSOLE.md#profiler)). |
 | `resmon [0 \| 1]` | optional toggle | Toggles the live resource profiler overlay (**ms/frame**, peak **ms**, memory for client resources; **ms/s** & memory for server resources if you hold ACE `command.resmon`). |
 | `nui_devtools` | — | Opens WebView2 DevTools for active NUI pages. |
 | `settings` | — | Lists all live-tunable client settings and their current values. |

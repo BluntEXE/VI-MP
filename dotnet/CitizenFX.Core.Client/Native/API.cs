@@ -42,6 +42,9 @@ namespace CitizenFX.Core.Native
         public static void DisableControlAction(int padIndex, int control, bool disable) => Run("DisableControlAction", padIndex, control, disable);
         public static uint GetEntityModel(int entity) => Get<uint>("GetEntityModel", entity);
         public static int GetGameTimer() => Get<int>("GetGameTimer");
+        public static void ProfilerEnterScope(string scopeName) => Run("ProfilerEnterScope", scopeName);
+        public static void ProfilerExitScope() => Run("ProfilerExitScope");
+        public static bool ProfilerIsRecording() => Get<bool>("ProfilerIsRecording");
         public static uint GetHashKey(string hash) => Get<uint>("GetHashKey", hash);
         public static int GetPlayerPed(int playerId) => Get<int>("GetPlayerPed", playerId);
         public static bool IsPlayerDead(int player) => Get<bool>("IsPlayerDead", player);
@@ -78,7 +81,8 @@ namespace CitizenFX.Core.Native
             return r.Count > 0 && (bool)Conv.To(r[0], typeof(bool));
         }
 
-        public static int GetGameBuildNumber() => Get<int>("GetGameBuildNumber");
+        public static int GetGameBuildNumber() => unchecked((int)Get<uint>("GetGameBuildNumber"));
+        public static string GetCurrentServerEndpoint() => Get<string>("GetCurrentServerEndpoint");
         public static string GetGameName() => Get<string>("GetGameName");
         public static bool IsDuplicityVersion() => false;
         public static bool IsPauseMenuActive() => Get<bool>("IsPauseMenuActive");
@@ -94,6 +98,8 @@ namespace CitizenFX.Core.Native
         public static void TriggerLatentServerEventInternal(string eventName, string eventPayload, int payloadLength, int bps) =>
             Run("TriggerLatentServerEventInternal", eventName, eventPayload, payloadLength, bps);
         public static string GetInvokingResource() => Get<string>("GetInvokingResource");
+        public static void CancelEvent() => Run("CancelEvent");
+        public static bool WasEventCanceled() => Get<bool>("WasEventCanceled");
 
         public static string GetConvar(string varName, string default_) => Get<string>("GetConvar", varName, default_);
         public static int GetConvarInt(string varName, int default_) => Get<int>("GetConvarInt", varName, default_);
@@ -137,6 +143,7 @@ namespace CitizenFX.Core.Native
         public static void SetCursorLocation(float x, float y) => Run("SetCursorLocation", x, y);
 
         public static bool MumbleIsConnected() => Get<bool>("MumbleIsConnected");
+        public static bool MumbleIsActive() => Get<bool>("MumbleIsActive");
         public static void MumbleSetActive(bool state) => Run("MumbleSetActive", state);
         public static bool MumbleIsPlayerTalking(int player) => Get<bool>("MumbleIsPlayerTalking", player);
         public static void MumbleSetVoiceChannel(int channel) => Run("MumbleSetVoiceChannel", channel);

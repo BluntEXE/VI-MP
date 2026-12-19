@@ -5,12 +5,12 @@
 //! The runtime knows nothing of sockets: main.rs feeds it what players did (`ScriptIn`) and the
 //! players' names and positions, and takes what scripts asked for (`Out`).
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use mlua::{Function, Lua, MultiValue, Value};
+use mlua::{FromLua, Function, Lua, MultiValue, Value};
 
 use crate::ace::{self, Acl};
 use crate::db::{self, Db};
@@ -20,12 +20,29 @@ use crate::deferral::{Connect, Deferrals};
 use crate::entities::{self, EntityView};
 use crate::bridge::Bridge;
 use crate::luaval;
+use crate::profiler::{self, Profiler};
 use crate::resources::{Manifest, Resource, Val};
 
 const PRELUDE: &str = include_str!("prelude.lua");
+const COMMAND_FALLBACK: &str = "__cfx_internal:commandFallback";
 /// The second layer of the FiveM API (ACE, raw state bags, exports as events, metadata...).
 const PRELUDE_COMPAT: &str = include_str!("prelude_compat.lua");
 const PRELUDE_RUNTIMES: &str = include_str!("prelude_runtimes.lua");
+
+// Only the two explicit browser-label natives may put a runtime value in these public slots.
+const BROWSER_LABELS: [(&str, &str); 2] = [("set_game_type", "gametype"), ("set_map_name", "mapname")];
+const BROWSER_LABEL_MAX_BYTES: usize = 128;
+
+fn browser_label(text: &str) -> String {
+    let mut label = String::new();
+    for ch in text.trim().chars().filter(|c| !c.is_control()) {
+        if label.len() + ch.len_utf8() > BROWSER_LABEL_MAX_BYTES {
+            break;
+        }
+        label.push(ch);
+    }
+    label
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Lang {
@@ -170,7 +187,7 @@ impl Host {
                 }
                 if !self.card_warned {
                     self.card_warned = true;
-                    self.out.push(Out::Print(format!("[{resource}] presentCard: VI:MP shows no cards, only their text, and never calls the callback")));
+                    self.out.push(Out::Print(format!("[{resource}] presentCard: VI:MP only displays fallback text, with no card actions or callback")));
                 }
                 if text.is_empty() {
                     return;
@@ -220,7 +237,11 @@ fn metadata(m: &Manifest, key: &str) -> Vec<String> {
 struct Host {
     /// name -> (value, replicated)
     convars: HashMap<String, (String, bool)>,
+    /// Public overrides set explicitly by SetGameType and SetMapName, not by private SetConvar.
+    browser_labels: [Option<String>; BROWSER_LABELS.len()],
     players: BTreeMap<u16, PlayerInfo>,
+    /// Discovered resource folders, including those without a running VM.
+    resource_catalog: BTreeMap<String, PathBuf>,
     /// Players still connecting, by their temporary id: GetPlayerName and the identifiers answer
     /// for them, GetPlayers does not list them.
     connecting: HashMap<u16, Connecting>,
@@ -230,6 +251,7 @@ struct Host {
     states: HashMap<String, HashMap<String, (Vec<u8>, bool)>>,
     /// command -> (resource, restricted)
     commands: HashMap<String, (String, bool)>,
+    command_fallback_handlers: HashSet<String>,
     /// The access entries RegisterCommand added: (resource, principal, object), taken away when
     /// the resource stops. Entries that were there before (server.cfg's) are not listed.
     command_aces: Vec<(String, String, String)>,
@@ -242,6 +264,7 @@ struct Host {
     /// resource -> the time its Lua took (resmon), and when the second being counted began.
     usage: HashMap<String, Usage>,
     usage_since: Option<Instant>,
+    prof: Arc<Profiler>,
     /// Connections whose Discord pass is being redeemed: playerConnecting waits for it (docs/DISCORD.md).
     discord_wait: HashMap<u16, DiscordWait>,
     /// The Discord id each connection proved, by its temporary id, until it joins.
@@ -286,6 +309,27 @@ struct Usage {
     last_peak_ms: f32,
 }
 
+/// A call into `res`, until `done`: its resmon numbers and, while the profiler records, its slice there.
+struct Timed {
+    since: Instant,
+    prof: Arc<Profiler>,
+    depth: usize,
+}
+
+fn timed(host: &Arc<Mutex<Host>>, res: &str, why: impl FnOnce() -> String) -> Timed {
+    let prof = host.lock().unwrap().prof.clone();
+    let depth = if prof.on() { prof.enter(res, &why()) } else { profiler::OFF };
+    Timed { since: Instant::now(), prof, depth }
+}
+
+impl Timed {
+    fn done(self, host: &Arc<Mutex<Host>>, res: &str) {
+        let took = self.since.elapsed();
+        self.prof.leave(self.depth);
+        charge(host, res, took);
+    }
+}
+
 /// Charges `took` to `res`.
 fn charge(host: &Arc<Mutex<Host>>, res: &str, took: Duration) {
     let mut h = host.lock().unwrap();
@@ -295,6 +339,14 @@ fn charge(host: &Arc<Mutex<Host>>, res: &str, took: Duration) {
     let Some(u) = h.usage.get_mut(res) else { return };
     u.busy += took;
     u.peak = u.peak.max(took);
+}
+
+/// A line of the JavaScript or C# host's answer to a tick: the resource, the microseconds it took since the last one,
+/// and, if it had a turn in this one, when that began and how long it was (both told since the profiler).
+fn rt_usage(line: &str) -> (&str, [Option<u64>; 3]) {
+    let mut f = line.split('\t');
+    let res = f.next().unwrap_or("");
+    (res, std::array::from_fn(|_| f.next().and_then(|n| n.parse().ok())))
 }
 
 pub struct Runtime {
@@ -389,6 +441,18 @@ fn lua_error_text(e: &mlua::Error) -> String {
     }
 }
 
+struct Net(u16);
+
+impl FromLua for Net {
+    fn from_lua(value: Value, _: &Lua) -> mlua::Result<Net> {
+        Ok(Net(match value {
+            Value::Integer(n) => u16::try_from(n).unwrap_or(0),
+            Value::Number(n) if n.fract() == 0.0 && (0.0..=f64::from(u16::MAX)).contains(&n) => n as u16,
+            _ => 0,
+        }))
+    }
+}
+
 /// GTA's string hash (joaat), lowercased first as the game does.
 pub fn joaat(s: &str) -> u32 {
     let mut h: u32 = 0;
@@ -470,15 +534,15 @@ impl Runtime {
         vms.lock().unwrap().iter().map(|v| (v.name.clone(), v.lua.clone())).collect()
     }
 
-    /// Calls global `f` with `args` in every resource; errors go to the console.
-    fn broadcast(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, f: &str, args: impl Fn(&Lua) -> mlua::Result<MultiValue>) {
+    /// Calls global `f` with `args` in every resource (`why`: what the profiler calls it); errors go to the console.
+    fn broadcast(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, f: &str, why: impl Fn() -> String, args: impl Fn(&Lua) -> mlua::Result<MultiValue>) {
         for (name, lua) in Self::all_luas(vms) {
-            let t0 = Instant::now();
+            let t = timed(host, &name, &why);
             let r = (|| -> mlua::Result<()> {
                 let func: Function = lua.globals().get(f)?;
                 func.call::<()>(args(&lua)?)
             })();
-            charge(host, &name, t0.elapsed());
+            t.done(host, &name);
             if let Err(e) = r {
                 host.lock().unwrap().out.push(Out::Print(format!("[{name}] error: {e}")));
             }
@@ -493,7 +557,7 @@ impl Runtime {
     }
 
     fn dispatch_inner(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, name: &str, args: &[u8], src: Option<u16>, net: bool, invoker: Option<&str>) {
-        Self::broadcast(host, vms, "__vimp_dispatch", |lua| {
+        Self::broadcast(host, vms, "__vimp_dispatch", || format!("event [{name}]"), |lua| {
             Ok(MultiValue::from_iter([
                 Value::String(lua.create_string(name)?),
                 Value::String(lua.create_string(args)?),
@@ -521,13 +585,20 @@ impl Runtime {
                 h.out.push(Out::State { bag: bag.to_string(), key: key.to_string(), value: value.clone() });
             }
         }
-        Self::broadcast(host, vms, "__vimp_statechange", |lua| {
+        Self::broadcast(host, vms, "__vimp_statechange", || format!("state [{bag} {key}]"), |lua| {
             Ok(MultiValue::from_iter([
                 Value::String(lua.create_string(bag)?),
                 Value::String(lua.create_string(key)?),
                 Value::String(lua.create_string(&value)?),
                 Value::Boolean(replicated),
             ]))
+        });
+    }
+
+    /// Notify AddConvarChangeListener in every resource, after releasing the host lock.
+    fn convar_changed(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, name: &str) {
+        Self::broadcast(host, vms, "__vimp_convar", || format!("convar [{name}]"), |lua| {
+            Ok(MultiValue::from_iter([Value::String(lua.create_string(name)?)]))
         });
     }
 
@@ -599,25 +670,59 @@ impl Runtime {
                 Ok(())
             })?,
         )?;
-        let (v, r) = (vms.clone(), res.clone());
+        let (p, r) = (host.lock().unwrap().prof.clone(), res.clone());
+        let q = p.clone();
+        t.set("prof_on", lua.create_function(move |_, ()| Ok(q.on()))?)?;
+        let q = p.clone();
+        t.set(
+            "prof_enter",
+            lua.create_function(move |_, (name, own): (mlua::LuaString, bool)| {
+                let depth = q.scope(&r, &String::from_utf8_lossy(&name.as_bytes()), own);
+                Ok((depth != profiler::OFF).then_some(depth as i64))
+            })?,
+        )?;
+        let q = p.clone();
+        t.set("prof_leave", lua.create_function(move |_, depth: i64| Ok(q.leave(usize::try_from(depth).unwrap_or(profiler::OFF))))?)?;
+        let q = p.clone();
+        t.set("prof_exit", lua.create_function(move |_, ()| Ok(q.exit_scope()))?)?;
+        let (p, v, r) = (p.clone(), vms.clone(), res.clone());
         t.set(
             "call_export",
             lua.create_function(move |lua, (target, fname, args): (String, String, mlua::LuaString)| {
                 let other = Self::lua_of(&v, &target).ok_or_else(|| lerr(format!("no such resource {target}")))?;
                 let f: Function = other.globals().get("__vimp_export")?;
-                let packed: mlua::LuaString = f.call((fname, other.create_string(&*args.as_bytes())?, r.clone()))?;
+                let depth = if p.on() { p.enter(&target, &format!("export [{fname}] from {r}")) } else { profiler::OFF };
+                let packed = f.call::<mlua::LuaString>((fname, other.create_string(&*args.as_bytes())?, r.clone()));
+                p.leave(depth);
+                let packed = packed?;
                 lua.create_string(&*packed.as_bytes())
             })?,
         )?;
-        let v = vms.clone();
+        let (p, v, r) = (host.lock().unwrap().prof.clone(), vms.clone(), res.clone());
         t.set(
             "call_ref",
             lua.create_function(move |lua, (reference, args): (String, mlua::LuaString)| {
                 let (target, id) = reference.rsplit_once(':').ok_or_else(|| lerr("bad function reference"))?;
                 let other = Self::lua_of(&v, target).ok_or_else(|| lerr(format!("no such resource {target}")))?;
                 let f: Function = other.globals().get("__vimp_callref")?;
-                let packed: mlua::LuaString = f.call((id.to_string(), other.create_string(&*args.as_bytes())?))?;
+                let depth = if p.on() { p.enter(target, &format!("function from {r}")) } else { profiler::OFF };
+                let packed = f.call::<mlua::LuaString>((id.to_string(), other.create_string(&*args.as_bytes())?));
+                p.leave(depth);
+                let packed = packed?;
                 lua.create_string(&*packed.as_bytes())
+            })?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
+            "command_fallback_registered",
+            lua.create_function(move |_, present: bool| {
+                let mut h = h.lock().unwrap();
+                if present {
+                    h.command_fallback_handlers.insert(r.clone());
+                } else {
+                    h.command_fallback_handlers.remove(&r);
+                }
+                Ok(())
             })?,
         )?;
         let (h, r) = (host.clone(), res.clone());
@@ -717,6 +822,23 @@ impl Runtime {
             "get_convar",
             lua.create_function(move |_, name: String| Ok(h.lock().unwrap().convars.get(&name).map(|c| c.0.clone())))?,
         )?;
+        for (slot, (native, name)) in BROWSER_LABELS.into_iter().enumerate() {
+            let (h, v) = (host.clone(), vms.clone());
+            t.set(native, lua.create_function(move |_, label: String| {
+                let label = browser_label(&label);
+                let changed = {
+                    let mut h = h.lock().unwrap();
+                    let changed = h.convars.get(name).is_none_or(|(previous, _)| *previous != label);
+                    h.convars.insert(name.into(), (label.clone(), false));
+                    h.browser_labels[slot] = Some(label);
+                    changed
+                };
+                if changed {
+                    Self::convar_changed(&h, &v, name);
+                }
+                Ok(())
+            })?)?;
+        }
         let (h, vc) = (host.clone(), vms.clone());
         t.set(
             "set_convar",
@@ -737,8 +859,7 @@ impl Runtime {
                         h.out.push(Out::Convar { name: key, value });
                     }
                 }
-                // AddConvarChangeListener, in every resource.
-                Self::broadcast(&h, &vc, "__vimp_convar", |lua| Ok(MultiValue::from_iter([Value::String(lua.create_string(&name)?)])));
+                Self::convar_changed(&h, &vc, &name);
                 Ok(())
             })?,
         )?;
@@ -768,7 +889,7 @@ impl Runtime {
         let h = host.clone();
         t.set(
             "player_pos",
-            lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().players.get(&id).and_then(|p| p.pos).map(|p| p.to_vec())))?,
+            lua.create_function(move |_, Net(id): Net| Ok(h.lock().unwrap().players.get(&id).and_then(|p| p.pos).map(|p| p.to_vec())))?,
         )?;
         let h = host.clone();
         t.set(
@@ -885,38 +1006,45 @@ impl Runtime {
                 Ok(std::fs::read(dir.join(path)).ok().map(|b| lua.create_string(&b)).transpose()?)
             })?,
         )?;
-        let v = vms.clone();
+        let (h, v) = (host.clone(), vms.clone());
         t.set(
             "resource_state",
             lua.create_function(move |_, r: String| {
-                Ok(if v.lock().unwrap().iter().any(|x| x.name == r) { "started" } else { "missing" })
+                let started = v.lock().unwrap().iter().any(|x| x.name == r);
+                Ok(if started { "started" } else if h.lock().unwrap().resource_catalog.contains_key(&r) { "stopped" } else { "missing" })
             })?,
         )?;
-        let v = vms.clone();
+        let (h, v) = (host.clone(), vms.clone());
         t.set(
             "resource_path",
             lua.create_function(move |_, r: String| {
-                Ok(v.lock().unwrap().iter().find(|x| x.name == r).map(|x| x.dir.to_string_lossy().to_string()))
+                let running = v.lock().unwrap().iter().find(|x| x.name == r).map(|x| x.dir.clone());
+                let path = running.or_else(|| h.lock().unwrap().resource_catalog.get(&r).cloned());
+                Ok(path.map(|p| p.to_string_lossy().into_owned()))
             })?,
         )?;
-        let v = vms.clone();
-        t.set("resources", lua.create_function(move |_, ()| Ok(v.lock().unwrap().iter().map(|x| x.name.clone()).collect::<Vec<_>>()))?)?;
+        let (h, v) = (host.clone(), vms.clone());
+        t.set("resources", lua.create_function(move |_, ()| {
+            let mut names: BTreeSet<String> = v.lock().unwrap().iter().map(|x| x.name.clone()).collect();
+            names.extend(h.lock().unwrap().resource_catalog.keys().cloned());
+            Ok(names.into_iter().collect::<Vec<_>>())
+        })?)?;
         t.set("joaat", lua.create_function(|_, s: String| Ok(joaat(&s) as i32 as i64))?)?;
         t.set("my_server_id", lua.create_function(|_, ()| Ok(0))?)?;
         let h = host.clone();
         t.set(
             "entity_exists",
-            lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).is_some()))?,
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).is_some()))?,
         )?;
         let h = host.clone();
         t.set(
             "entity_pos",
-            lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).and_then(|e| e.pos).map(|p| p.to_vec())))?,
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).and_then(|e| e.pos).map(|p| p.to_vec())))?,
         )?;
         let h = host.clone();
         t.set(
             "entity_bucket",
-            lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).map(|e| e.bucket).unwrap_or(entities::DEFAULT_BUCKET)))?,
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.bucket).unwrap_or(entities::DEFAULT_BUCKET)))?,
         )?;
         let h = host.clone();
         t.set(
@@ -949,12 +1077,78 @@ impl Runtime {
         let h = host.clone();
         t.set(
             "entity_kind",
-            lua.create_function(move |_, net: u16| Ok(h.lock().unwrap().entities.get(net).map(|e| e.kind as i64).unwrap_or(0)))?,
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.kind as i64).unwrap_or(0)))?,
+        )?;
+        let h = host.clone();
+        t.set("entity_owner", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.owner)))?)?;
+        let h = host.clone();
+        t.set("entity_heading", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.heading)))?)?;
+        let h = host.clone();
+        t.set("entity_model", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.model as i64)))?)?;
+        let h = host.clone();
+        t.set("entity_health", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map(|e| e.health)))?)?;
+        let h = host.clone();
+        t.set(
+            "entity_weapon",
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).and_then(|e| e.weapon).map(|w| w as i32)))?,
         )?;
         let h = host.clone();
         t.set(
-            "entity_nets",
-            lua.create_function(move |_, ()| Ok(h.lock().unwrap().entities.nets().collect::<Vec<u16>>()))?,
+            "entity_vehicle",
+            lua.create_function(move |_, (Net(net), last): (Net, bool)| {
+                let h = h.lock().unwrap();
+                Ok(if last { h.entities.last_vehicle(net) } else { h.entities.get(net).and_then(|e| e.vehicle).map(|v| v.0) })
+            })?,
+        )?;
+        let h = host.clone();
+        t.set("ped_in_seat", lua.create_function(move |_, (Net(net), seat): (Net, i8)| Ok(h.lock().unwrap().entities.ped_in_seat(net, seat)))?)?;
+        let h = host.clone();
+        t.set(
+            "entity_rotation",
+            lua.create_function(move |_, Net(net): Net| {
+                Ok(h.lock().unwrap().entities.get(net).map_or((0.0, 0.0, 0.0), |e| (e.tilt[0], e.tilt[1], e.heading)))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "entity_velocity",
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).map_or((0.0, 0.0, 0.0), |e| e.velocity.into())))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "entity_speed",
+            lua.create_function(move |_, Net(net): Net| {
+                Ok(h.lock().unwrap().entities.get(net).map_or(0.0, |e| e.velocity.iter().map(|&v| f64::from(v).powi(2)).sum::<f64>().sqrt()))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set("ped_ragdoll", lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).is_some_and(|e| e.ragdoll)))?)?;
+        let h = host.clone();
+        t.set(
+            "ped_death",
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).and_then(|e| e.death).map_or((0, 0), |(k, w)| (k, w as i32))))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "vehicle_damage",
+            lua.create_function(move |_, Net(net): Net| {
+                let state = h.lock().unwrap().entities.get(net).and_then(|e| e.state);
+                let share = |v: u8| f64::from(v) / f64::from(vimp_proto::VehState::WHOLE);
+                Ok(state.map_or((0.0, 0.0, 0, 0), |s| (share(s.engine), share(s.body), s.doors_open, s.tyres_burst)))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "vehicle_switches",
+            lua.create_function(move |_, Net(net): Net| {
+                let state = h.lock().unwrap().entities.get(net).and_then(|e| e.state);
+                Ok(state.map(|s| (s.siren, s.locked, s.lights.map(|l| l.0), s.lights.map(|l| l.1))).unwrap_or_default())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "game_pool",
+            lua.create_function(move |_, name: String| Ok(h.lock().unwrap().entities.game_pool(&name)))?,
         )?;
         let (h, v, j, c) = (host.clone(), vms.clone(), self.js.clone(), self.cs.clone());
         t.set(
@@ -1068,17 +1262,52 @@ impl Runtime {
             if !bridge.running() {
                 continue;
             }
-            if let Ok(b) = Self::rt_call(&self.host, &self.vms, bridge, &[b"tick"]) {
-                for line in String::from_utf8_lossy(&b).lines() {
-                    if let Some((res, us)) = line.split_once('\t') {
-                        if let Ok(us) = us.parse::<u64>() {
-                            charge(&self.host, res, Duration::from_micros(us));
+            // Every resource's turn in one call: the host tells when each had it.
+            let prof = self.profiler();
+            let depth = prof.enter(lang.name(), "every resource's tick");
+            let js_detail = matches!(lang, Lang::Js) && depth != profiler::OFF;
+            let filter;
+            let request: &[&[u8]] = if js_detail {
+                filter = prof.recording_filter();
+                &[b"tick", b"setTick", filter.as_bytes()]
+            } else {
+                &[b"tick"]
+            };
+            if let Ok(b) = Self::rt_call(&self.host, &self.vms, bridge, request) {
+                let text = String::from_utf8_lossy(&b);
+                let mut turns = Vec::new();
+                let mut callbacks = BTreeMap::<&str, Vec<profiler::TickCallback>>::new();
+                for line in text.lines() {
+                    if let Some(detail) = line.strip_prefix('\t') {
+                        if js_detail {
+                            // Additional rows from the in-process adapter; offsets are relative to the turn.
+                            let mut fields = detail.split('\t');
+                            let Some(res) = fields.next().filter(|s| !s.is_empty()) else { continue };
+                            let [Some(id), Some(at), Some(took)] = std::array::from_fn(|_| fields.next().and_then(|n| n.parse::<u64>().ok())) else { continue };
+                            if id != 0 {
+                                callbacks.entry(res).or_default().push(profiler::TickCallback { id, at, took });
+                            }
                         }
+                        continue;
+                    }
+                    let (res, n) = rt_usage(line);
+                    if let Some(us) = n[0] {
+                        charge(&self.host, res, Duration::from_micros(us));
+                    }
+                    if let (Some(at), Some(took)) = (n[1], n[2]) {
+                        turns.push((res, at, took));
                     }
                 }
+                turns.sort_by_key(|t| t.1);
+                prof.turns(depth, "tick", &turns, &callbacks);
             }
+            prof.leave(depth);
         }
         self.rt_lines();
+    }
+
+    pub fn profiler(&self) -> Arc<Profiler> {
+        self.host.lock().unwrap().prof.clone()
     }
 
     pub fn pump(&mut self) -> bool {
@@ -1197,6 +1426,15 @@ impl Runtime {
 
     /// Starts a resource: a new Lua state, the prelude, then its server scripts in order.
     pub fn start(&mut self, r: &Resource) -> Result<(), String> {
+        // The candidate must not even have a VM when already running resources vote.
+        let args = luaval_args(&r.name);
+        Self::dispatch(&self.host, &self.vms, "onResourceStarting", &args, None, false, None);
+        if self.host.lock().unwrap().was_canceled {
+            return Err(format!("{}: canceled by onResourceStarting", r.name));
+        }
+        for (k, def) in r.declared_convars() {
+            self.default_convar(&k, &def);
+        }
         // FiveM gives scripts `debug` (tracebacks); mlua leaves it out of the safe set.
         let lua = unsafe { Lua::unsafe_new_with(mlua::StdLib::ALL_SAFE | mlua::StdLib::DEBUG, mlua::LuaOptions::default()) };
         // Known before its prelude runs: the second layer reads the manifest.
@@ -1269,10 +1507,12 @@ impl Runtime {
             };
             if let Some(lang) = lang {
                 let full = path.to_string_lossy().to_string();
-                let t0 = Instant::now();
+                let t = timed(&self.host, &r.name, || format!("load [{f}]"));
                 let loaded = Self::rt_call(&self.host, &self.vms, self.bridge(lang), &[b"load", r.name.as_bytes(), f.as_bytes(), full.as_bytes(), &src]);
                 if lang == Lang::Cs {
-                    charge(&self.host, &r.name, t0.elapsed());
+                    t.done(&self.host, &r.name);
+                } else {
+                    t.prof.leave(t.depth); // Node tells what it took with the next tick
                 }
                 if let Err(e) = loaded {
                     self.print(format!("[{}] {f}: {e}", r.name));
@@ -1280,7 +1520,7 @@ impl Runtime {
                 continue;
             }
             // A script runs as a thread, so its top level may Wait (FiveM allows it).
-            let t0 = Instant::now();
+            let t = timed(&self.host, &r.name, || format!("load [{f}]"));
             let run = (|| -> mlua::Result<()> {
                 // Through the prelude: FiveM's `hash` literals become numbers first.
                 let loader: Function = lua.globals().get("__vimp_load")?;
@@ -1290,13 +1530,12 @@ impl Runtime {
                 let ct: Function = lua.globals().get("CreateThreadNow")?;
                 ct.call::<()>(chunk)
             })();
-            charge(&self.host, &r.name, t0.elapsed());
+            t.done(&self.host, &r.name);
             if let Err(e) = run {
                 self.print(format!("[{}] {f}: {e}", r.name));
             }
         }
         let name = r.name.clone();
-        let args = luaval_args(&name);
         Self::dispatch(&self.host, &self.vms, "onResourceStart", &args, None, false, Some(&name));
         Self::dispatch(&self.host, &self.vms, "onServerResourceStart", &args, None, false, Some(&name));
         Ok(())
@@ -1304,6 +1543,18 @@ impl Runtime {
 
     fn print(&self, s: String) {
         self.host.lock().unwrap().out.push(Out::Print(s));
+    }
+
+    pub(crate) fn resource_discovered(&mut self, name: &str, dir: &Path) {
+        self.host.lock().unwrap().resource_catalog.insert(name.to_string(), dir.to_path_buf());
+    }
+
+    pub(crate) fn set_resource_catalog(&mut self, catalog: BTreeMap<String, PathBuf>) {
+        self.host.lock().unwrap().resource_catalog = catalog;
+    }
+
+    pub(crate) fn resource_list_refreshed(&mut self) {
+        Self::dispatch(&self.host, &self.vms, "onResourceListRefresh", &[0x90], None, false, None);
     }
 
     pub fn is_started(&self, name: &str) -> bool {
@@ -1336,6 +1587,7 @@ impl Runtime {
             let mut h = self.host.lock().unwrap();
             h.usage.remove(name);
             h.commands.retain(|_, (r, _)| r != name);
+            h.command_fallback_handlers.remove(name);
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut h.command_aces).into_iter().partition(|(r, _, _)| r == name);
             h.command_aces = rest;
             for (_, p, o) in mine {
@@ -1364,6 +1616,21 @@ impl Runtime {
     /// A convar's value.
     pub fn convar(&self, name: &str) -> Option<String> {
         self.host.lock().unwrap().convars.get(name).map(|c| c.0.clone())
+    }
+
+    /// Only `sets` from server.cfg and the two public label natives appear in /info.json and /dynamic.json.
+    pub fn browser_vars(&self, configured: &[(String, String)]) -> Vec<(String, String)> {
+        let mut vars = configured.to_vec();
+        let h = self.host.lock().unwrap();
+        for ((_, name), label) in BROWSER_LABELS.into_iter().zip(&h.browser_labels) {
+            let Some(label) = label else { continue };
+            if let Some((_, value)) = vars.iter_mut().find(|(k, _)| k == name) {
+                value.clone_from(label);
+            } else {
+                vars.push((name.into(), label.clone()));
+            }
+        }
+        vars
     }
 
     /// A convar a manifest declares (convar_category), if nothing set it yet.
@@ -1453,12 +1720,12 @@ impl Runtime {
         }
         let Some((res, _)) = owner else { return true };
         if let Some(lua) = Self::lua_of(vms, &res) {
-            let t0 = Instant::now();
+            let t = timed(host, &res, || format!("command [{cmd}]"));
             let r = (|| -> mlua::Result<()> {
                 let f: Function = lua.globals().get("__vimp_command")?;
                 f.call::<()>((cmd.clone(), src as i64, line.to_string()))
             })();
-            charge(host, &res, t0.elapsed());
+            t.done(host, &res);
             if let Err(e) = r {
                 host.lock().unwrap().out.push(Out::Print(format!("[{res}] error: {e}")));
             }
@@ -1529,7 +1796,7 @@ impl Runtime {
             h.connecting.insert(id, Connecting { info, deferrals: Deferrals::default(), ran: false });
             h.cancel.push(false);
         }
-        Self::broadcast(&self.host, &self.vms, "__vimp_connecting", |lua| {
+        Self::broadcast(&self.host, &self.vms, "__vimp_connecting", || "event [playerConnecting]".into(), |lua| {
             Ok(MultiValue::from_iter([Value::String(lua.create_string(name)?), Value::Integer(id.into())]))
         });
         let mut h = self.host.lock().unwrap();
@@ -1607,6 +1874,10 @@ impl Runtime {
 
     /// TriggerServerEvent from a player: only handlers of RegisterNetEvent'd names run.
     pub fn net_event(&mut self, from: u16, name: &str, args: &[u8]) {
+        // This internal event must come from command routing, even if a resource calls RegisterNetEvent for it.
+        if name == COMMAND_FALLBACK {
+            return;
+        }
         Self::dispatch(&self.host, &self.vms, name, args, Some(from), true, None);
     }
 
@@ -1616,6 +1887,20 @@ impl Runtime {
     pub fn weapon_damage_event(&mut self, from: u16, target: u16, damage: u16, weapon: u64) -> bool {
         let args = weapon_damage_args(from, target, damage, weapon);
         Self::dispatch(&self.host, &self.vms, "weaponDamageEvent", &args, Some(from), false, None);
+        self.host.lock().unwrap().was_canceled
+    }
+
+    pub fn has_command_fallback(&self) -> bool {
+        !self.host.lock().unwrap().command_fallback_handlers.is_empty()
+    }
+
+    /// An unknown slash command from accepted player chat. True if a handler consumed it.
+    pub fn command_fallback(&mut self, from: u16, command: &str) -> bool {
+        if !self.has_command_fallback() {
+            return false;
+        }
+        let args = luaval_args(command);
+        Self::dispatch(&self.host, &self.vms, COMMAND_FALLBACK, &args, Some(from), false, None);
         self.host.lock().unwrap().was_canceled
     }
 
@@ -1702,6 +1987,7 @@ impl Runtime {
     /// playerDied (the player, the player the kill is credited to or 0, then the weapon's hash, 0 for a vehicle) and playerRevived (the player), as
     /// the player's game says it. `source` is the player.
     pub fn player_life(&mut self, id: u16, dead: bool, killer: Option<u16>, weapon: u64) {
+        self.host.lock().unwrap().entities.life(id, dead.then_some((killer.unwrap_or(0), weapon)));
         let args = if dead {
             // [id, killer, weapon]: the weapon's hash, 0 when a vehicle did it.
             let mut a = luaval_two_u16(id, killer.unwrap_or(0));
@@ -1759,8 +2045,11 @@ impl Runtime {
         self.host.lock().unwrap().convars.iter().filter(|(_, v)| v.1).map(|(k, v)| (k.clone(), v.0.clone())).collect()
     }
 
-    /// Wakes the threads that are due, in every resource.
+    /// Wakes the threads that are due, in every resource. The profiler's frames begin here.
     pub fn tick(&mut self) {
+        if let Some(done) = self.profiler().frame() {
+            self.print(done);
+        }
         self.http_answers();
         let late: Vec<u16> = {
             let h = self.host.lock().unwrap();
@@ -1769,7 +2058,7 @@ impl Runtime {
         for id in late {
             self.discord_settled(id, None, "resources.vimp.app did not answer in time");
         }
-        Self::broadcast(&self.host, &self.vms, "__vimp_tick", |_| Ok(MultiValue::new()));
+        Self::broadcast(&self.host, &self.vms, "__vimp_tick", || "tick".into(), |_| Ok(MultiValue::new()));
         self.rt_tick();
         self.roll_usage(Instant::now());
     }
@@ -1788,7 +2077,7 @@ impl Runtime {
                 continue;
             }
             let Some(lua) = Self::lua_of(&self.vms, &d.res) else { continue };
-            let t0 = Instant::now();
+            let t = timed(&self.host, &d.res, || "HTTP answer".into());
             let r = (|| -> mlua::Result<()> {
                 let f: Function = lua.globals().get("__vimp_http")?;
                 let headers = lua.create_table()?;
@@ -1805,7 +2094,7 @@ impl Runtime {
                 };
                 f.call::<()>((d.token, d.response.status as i64, body, headers, error))
             })();
-            charge(&self.host, &d.res, t0.elapsed());
+            t.done(&self.host, &d.res);
             if let Err(e) = r {
                 self.host.lock().unwrap().out.push(Out::Print(format!("[{}] error: {e}", d.res)));
             }
@@ -2008,6 +2297,78 @@ mod tests {
             std::fs::write(f, s).unwrap();
         }
         Resource::load(name, &dir).unwrap()
+    }
+
+    #[test]
+    fn browser_label_natives_update_the_public_fields_without_exporting_convars() {
+        let root = tmp("browser-labels");
+        let r = res(&root, "labels", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                assert(GetConvar('gametype', '') == 'private-before')
+                AddConvarChangeListener('gametype', function(k)
+                    SetConvar('test_observed', GetConvar(k, ''))
+                end)
+                SetGameType('  Racing  ')
+                SetMapName('Bahía "' .. string.char(10) .. 'Norte"')
+                assert(GetConvar('gametype', '') == 'Racing')
+                assert(GetConvar('mapname', '') == 'Bahía "Norte"')
+                RegisterCommand('update-labels', function()
+                    SetGameType('')
+                    SetMapName(string.rep('ő', 80))
+                    SetConvar('gametype', 'private-after')
+                end, false)
+            "#),
+        ]);
+        let convars = HashMap::from([
+            ("gametype".into(), ("private-before".into(), false)),
+            ("mapname".into(), ("private-map".into(), false)),
+            ("login_token".into(), ("private-secret".into(), false)),
+        ]);
+        let public = [("tags".into(), "events".into()), ("gametype".into(), "Cfg Mode".into())];
+        let mut rt = Runtime::new(convars);
+        assert_eq!(rt.browser_vars(&public), public);
+        rt.start(&r).unwrap();
+        rt.tick();
+        assert_eq!(rt.convar("test_observed").as_deref(), Some("Racing"));
+        let vars = rt.browser_vars(&public);
+        assert_eq!(vars, [("tags".into(), "events".into()), ("gametype".into(), "Racing".into()), ("mapname".into(), r#"Bahía "Norte""#.into())]);
+        assert!(rt.replicated_convars().is_empty());
+        let http = crate::http::Info { vars, ..Default::default() };
+        let info = http.respond("/info.json").unwrap();
+        let dynamic = http.respond("/dynamic.json").unwrap();
+        for json in [&info, &dynamic] {
+            assert!(json.contains(r#""gametype":"Racing""#), "{json}");
+            assert!(json.contains(r#""mapname":"Bahía \"Norte\"""#), "{json}");
+            assert!(!json.contains("private-"));
+            assert_eq!(json.matches(r#""gametype":"#).count(), 1);
+        }
+        assert!(rt.command("update-labels", 0));
+        let vars = rt.browser_vars(&public);
+        assert_eq!(vars[1].1, "", "an explicit empty label clears the browser label");
+        assert_eq!(vars[2].1, "ő".repeat(64), "the byte cap does not split a UTF-8 character");
+        assert_eq!(rt.convar("gametype").as_deref(), Some("private-after"));
+        assert!(rt.stop("labels"));
+        assert_eq!(rt.browser_vars(&public), vars, "the labels describe the server, not the resource lifetime");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn browser_label_natives_are_available_to_javascript() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("browser-labels-js");
+        let r = res(&root, "labels", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"),
+            ("s.js", "SetGameType('Races'); SetMapName('Beach'); console.log('browser labels ready');"),
+        ]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&r).unwrap();
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |logs, _| logs.iter().any(|l| l.contains("browser labels ready")));
+        assert_eq!(rt.browser_vars(&[]), [("gametype".into(), "Races".into()), ("mapname".into(), "Beach".into())]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -2428,6 +2789,52 @@ mod tests {
         rt.set_player_ping(7, 42);
         rt.command("ping", 0);
         assert!(prints(&mut rt).iter().any(|l| l.contains("ping 42 0")));
+    }
+
+    #[test]
+    fn the_profiler_records_what_the_scripts_run() {
+        let root = tmp("profiler");
+        let manifest = ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        let bank = res(&root, "bank", &[manifest, ("s.lua", "exports('pay', function(n)\n  return n + 1\nend)")]);
+        let shop = res(
+            &root,
+            "shop",
+            &[manifest, (
+                "s.lua",
+                "CreateThread(function()\n  while true do\n    ProfilerEnterScope('stock')\n    Wait(0)\n    ProfilerExitScope()\n  end\nend)\n\
+                 AddEventHandler('buy', function()\n  ProfilerEnterScope('price')\n  exports.bank:pay(1)\n  ProfilerExitScope()\n  \
+                 print(ProfilerIsRecording())\nend)\nSetTimeout(0, function() TriggerEvent('buy') end)",
+            )],
+        );
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&bank).unwrap();
+        let words = ["profiler", "record", "2"];
+        rt.profiler().command(&words, &root, &[]);
+        rt.tick();
+        rt.start(&shop).unwrap(); // inside the first frame: its scripts' loading too
+        rt.tick();
+        rt.tick();
+        assert!(!rt.profiler().on());
+        let said = prints(&mut rt);
+        assert!(said.iter().any(|l| l == "[shop] true"), "{said:?}");
+        assert!(said.iter().any(|l| l.starts_with("profiler: stopped after 2 frames")), "{said:?}");
+        let j = rt.profiler().json();
+        for name in [
+            "load [s.lua] (shop)",
+            "event [onResourceStart] (bank)",
+            "tick (shop)",
+            "shop/s.lua:1",      // the thread
+            "stock",             // left open when it waits: it ends there
+            "shop/s.lua:14",     // SetTimeout's function, not our wrapper
+            "event [buy] (shop)",
+            "shop/s.lua:8",      // the handler
+            "price",
+            "export [pay] from shop (bank)",
+            "bank/s.lua:1",
+        ] {
+            assert!(j.contains(&format!("{{\"name\":\"{name}\"")), "no {name} in {j}");
+        }
+        assert!(!j.contains("vimp/"), "our own wrappers are not named: {j}");
     }
 
     #[test]
@@ -3250,6 +3657,43 @@ mod tests {
     }
 
     #[test]
+    fn javascript_profiler_records_individual_set_tick_calls_only_while_enabled() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("js-profile-ticks");
+        let noisy = res(
+            &root, "noise", &[
+                ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'tick.js'"),
+                ("tick.js", "for(let i=0; i<1030; i++) setTick(()=>{});"),
+            ],
+        );
+        let target = res(
+            &root, "target", &[
+                ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'tick.js'"),
+                ("tick.js", "setTick(function notInTheTrace() {}); setTick(() => new Promise(() => {}));"),
+            ],
+        );
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&noisy).unwrap();
+        rt.start(&target).unwrap();
+        let prof = rt.profiler();
+        assert_eq!(prof.command(&["profiler", "resource", "target", "2"], &root, &["target".into()]), ["Started recording 2 frames"]);
+        rt.tick();
+        rt.tick();
+        rt.tick(); // closes the second frame and must not record this one
+        assert!(!prof.on());
+        let trace = prof.json();
+        assert_eq!(trace.matches(r#""name":"setTick #1""#).count(), 2, "{trace}");
+        assert_eq!(trace.matches(r#""name":"setTick #2""#).count(), 1, "a pending tick callback is not called again");
+        assert!(!trace.contains("notInTheTrace") && !trace.contains("noise"), "{trace}");
+        assert!(!trace.contains("setTick #1024"), "{trace}");
+        rt.tick();
+        assert_eq!(prof.json(), trace, "ticks run normally while the recording is stopped");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn javascript_resources_share_events_exports_and_commands_with_lua() {
         if !node_here() {
             return;
@@ -3414,6 +3858,227 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    fn parked_and_driven() -> Vec<EntityView> {
+        let row = |net: u16, kind: u8, owner: u16| EntityView {
+            net,
+            kind,
+            owner,
+            bucket: 0,
+            pos: Some([1.0, 2.0, 3.0]),
+            heading: 0.0,
+            model: 0,
+            health: 0,
+            weapon: None,
+            vehicle: None,
+            state: (kind == 2).then_some(vimp_proto::VehState::UNSAID),
+            ..EntityView::default()
+        };
+        let state = vimp_proto::VehState {
+            doors_open: 0b10,
+            tyres_burst: 0b1_0000,
+            body: 125,
+            engine: 25,
+            lights: Some((true, false)),
+            siren: true,
+            locked: Some(true),
+        };
+        vec![
+            EntityView { heading: -1.5, model: 0x12, health: 175, weapon: Some(0xC0B1_2764), vehicle: Some((20, -1)), ..row(7, 1, 7) },
+            EntityView { weapon: Some(0), ragdoll: true, death: Some((7, 0xC0B1_2764)), ..row(8, 1, 8) },
+            EntityView {
+                heading: 0.25,
+                model: 0xC0B1_2764_9D0E_3347,
+                tilt: [0.5, -0.125],
+                velocity: [3.0, 4.0, 0.0],
+                state: Some(state),
+                ..row(20, 2, 7)
+            },
+            row(21, 2, 0),
+            EntityView { vehicle: Some((20, 0)), ..row(30, 3, 7) },
+        ]
+    }
+
+    #[test]
+    fn lua_resource_enumerates_live_server_game_pools() {
+        let root = tmp("pools");
+        let resource = res(&root, "pools", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'pools.lua'\n"),
+            ("pools.lua", r#"
+                AddEventHandler('read', function()
+                    local peds = GetAllPeds()
+                    assert(table.concat(peds, ',') == table.concat(GetGamePool('CPed'), ','))
+                    local cars = GetAllVehicles()
+                    assert(table.concat(cars, ',') == table.concat(GetGamePool('CVehicle'), ','))
+                    for _, pool in ipairs({'CObject', 'CNetObject', 'CPickup', 'cped', 'other'}) do
+                        assert(#GetGamePool(pool) == 0)
+                    end
+                    local snapshot = table.concat(peds, ',') .. '|' .. table.concat(cars, ',')
+                    if #peds > 0 then peds[1] = -1; assert(GetAllPeds()[1] ~= -1) end
+                    print('pool:' .. snapshot)
+                end)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        fire(&rt, "read");
+        rt.sync_entities(parked_and_driven());
+        fire(&rt, "read");
+        rt.sync_entities(parked_and_driven().into_iter().filter(|e| e.net == 8 || e.net == 21).collect());
+        fire(&rt, "read");
+        let rows: Vec<_> = prints(&mut rt).into_iter().filter(|s| s.starts_with("[pools] pool:")).collect();
+        assert_eq!(rows, ["[pools] pool:|", "[pools] pool:7,8,30|20,21", "[pools] pool:8|21"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lua_reads_players_and_vehicles_on_the_server() {
+        let root = tmp("ents");
+        let a = res(
+            &root,
+            "a",
+            &[
+                ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'a.lua'\n"),
+                (
+                    "a.lua",
+                    r#"
+                    AddEventHandler('read', function()
+                        local ped = GetPlayerPed('7')
+                        local car = GetVehiclePedIsIn(ped, false)
+                        print('types', GetEntityType(ped), GetEntityType(car), GetEntityType(30), GetEntityType(99), IsPedAPlayer(ped), IsPedAPlayer(30), IsPedAPlayer(car))
+                        print('ped', GetEntityHeading(ped), GetEntityHealth(ped), GetEntityModel(ped), ('%08X'):format(GetSelectedPedWeapon(ped) & 0xFFFFFFFF))
+                        print('hands', GetSelectedPedWeapon(8) == GetHashKey('WEAPON_UNARMED'), GetSelectedPedWeapon(30), GetSelectedPedWeapon(car))
+                        print('car', car, GetEntityHeading(car), ('%016X'):format(GetEntityModel(car)))
+                        print('seats', GetPedInVehicleSeat(car, -1), GetPedInVehicleSeat(car, 0), GetPedInVehicleSeat(car, 1), GetPedInVehicleSeat(car), GetPedInVehicleSeat(car, 4000), GetPedInVehicleSeat(ped, -1))
+                        print('in', GetVehiclePedIsIn(8), GetVehiclePedIsIn(30), GetVehiclePedIsIn(car, false), GetVehiclePedIsIn(ped, true))
+                        print('owner', NetworkGetEntityOwner(car), NetworkGetEntityOwner(21), NetworkGetEntityOwner(ped), NetworkGetEntityOwner(99))
+                        print('nothing', GetEntityHeading(99), GetEntityHealth(99), GetEntityModel(99), GetSelectedPedWeapon(99), GetPedInVehicleSeat(99, -1), GetVehiclePedIsIn(0, false), GetVehiclePedIsIn(nil))
+                    end)
+                    AddEventHandler('read2', function()
+                        print('moves', GetEntityRotation(20), GetEntityRotation(7), GetEntityVelocity(20), GetEntitySpeed(20), GetEntitySpeed(21))
+                        print('ped2', IsPedInAnyVehicle(7), IsPedInAnyVehicle(8, false), IsPedInAnyVehicle(30), IsPedInAnyVehicle(20), IsPedRagdoll(8), IsPedRagdoll(7))
+                        print('death', GetPedSourceOfDeath(8), ('%08X'):format(GetPedCauseOfDeath(8) & 0xFFFFFFFF), GetPedSourceOfDeath(7), GetPedCauseOfDeath(7))
+                        print('damage', GetVehicleEngineHealth(20), GetVehicleBodyHealth(20), GetVehicleEngineHealth(21), GetVehicleBodyHealth(21), GetVehicleEngineHealth(7))
+                        print('doors', GetVehicleDoorStatus(20, 0), GetVehicleDoorStatus(20, 1), GetVehicleDoorStatus(20, '1'), GetVehicleDoorStatus(20, 64), GetVehicleDoorStatus(20, -1), GetVehicleDoorStatus(20, 1.5), GetVehicleDoorStatus(20))
+                        print('tyres', IsVehicleTyreBurst(20, 4, false), IsVehicleTyreBurst(20, 1, false), IsVehicleTyreBurst(20, 4), IsVehicleTyreBurst(21, 4, false))
+                        print('locks', GetVehicleDoorLockStatus(20), GetVehicleDoorLockStatus(21), GetVehicleDoorLockStatus(7))
+                        print('siren', IsVehicleSirenOn(20), IsVehicleSirenOn(21), IsVehicleSirenOn(99))
+                        print('lights', GetVehicleLightsState(20))
+                        print('dark', GetVehicleLightsState(21))
+                        print('gone', GetEntityRotation(99), GetEntityVelocity(nil), GetEntitySpeed(99), GetVehicleEngineHealth(99), GetVehicleBodyHealth(), GetVehicleDoorStatus(99, 0), IsPedRagdoll(99), GetPedSourceOfDeath(99), GetPedCauseOfDeath(99), IsPedInAnyVehicle(0))
+                    end)
+                    AddEventHandler('read3', function()
+                        local failed = {}
+                        for _, id in ipairs({ 70000, -1, 1.5, 1e300, -1 / 0, 0 / 0, 'abc', {}, math.mininteger }) do
+                            for _, f in ipairs({ 'DoesEntityExist', 'NetworkDoesNetworkIdExist', 'GetEntityCoords', 'GetEntityRoutingBucket', 'GetEntityType', 'IsPedAPlayer',
+                                'GetEntityHeading', 'GetEntityModel', 'GetEntityHealth', 'GetSelectedPedWeapon', 'GetVehiclePedIsIn', 'GetPedInVehicleSeat', 'NetworkGetEntityOwner',
+                                'GetEntityRotation', 'GetEntityVelocity', 'GetEntitySpeed', 'IsPedInAnyVehicle', 'IsPedRagdoll', 'GetPedSourceOfDeath', 'GetPedCauseOfDeath',
+                                'GetVehicleEngineHealth', 'GetVehicleBodyHealth', 'GetVehicleDoorStatus', 'IsVehicleTyreBurst', 'GetVehicleDoorLockStatus', 'IsVehicleSirenOn', 'GetVehicleLightsState' }) do
+                                local ok, value = pcall(_G[f], id, id)
+                                if not ok or value == true then failed[#failed + 1] = f .. ' ' .. tostring(id) .. ' ' .. tostring(value) end
+                            end
+                        end
+                        print('made up', #failed > 0 and table.concat(failed, '; '))
+                        print('liar', GetEntitySpeed(22) < math.huge, GetVehicleDoorStatus(22, 6), IsVehicleTyreBurst(22, 7))
+                    end)
+                    AddEventHandler('playerDied', function(id, killer)
+                        print('dies', id, GetPedSourceOfDeath(id) == killer, GetEntityHealth(id), GetPedCauseOfDeath(id) == GetHashKey('WEAPON_PISTOL'))
+                    end)
+                    AddEventHandler('playerRevived', function(id) print('revived', id, GetPedSourceOfDeath(id), GetPedCauseOfDeath(id)) end)
+                    AddEventHandler('left', function() print('left', GetVehiclePedIsIn(7, false), GetVehiclePedIsIn(7, true), GetPedInVehicleSeat(20, -1)) end)
+                    "#,
+                ),
+            ],
+        );
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&a).unwrap();
+        rt.sync_entities(parked_and_driven());
+        fire(&rt, "read");
+        fire(&rt, "read2");
+        let liar = vimp_proto::VehState { doors_open: 0xFF, tyres_burst: 0xFF, ..vimp_proto::VehState::UNSAID };
+        let mut rows = parked_and_driven();
+        rows.push(EntityView { net: 22, velocity: [f32::MAX; 3], state: Some(liar), ..rows[3] });
+        rt.sync_entities(rows);
+        fire(&rt, "read3");
+        rt.player_life(7, true, Some(8), u64::from(joaat("WEAPON_PISTOL")));
+        rt.player_life(7, false, None, 0);
+        let mut rows = parked_and_driven();
+        rows[0].vehicle = None;
+        rt.sync_entities(rows);
+        fire(&rt, "left");
+        let p = prints(&mut rt);
+        for want in [
+            "types\t1\t2\t1\t0\ttrue\tfalse\tfalse",
+            "ped\t-1.5\t175\t18\tC0B12764",
+            "hands\ttrue\t0\t0",
+            "car\t20\t0.25\tC0B127649D0E3347",
+            "seats\t7\t30\t0\t7\t0\t0",
+            "in\t0\t20\t0\t0",
+            "owner\t7\t-1\t7\t0",
+            "nothing\t0.0\t0\t0\t0\t0\t0\t0",
+            "left\t0\t20\t0",
+            "made up\tfalse",
+            "liar\ttrue\t0\tfalse",
+            "moves\tvec3(0.500000,\t-0.125000,\t0.250000)\tvec3(0.000000,\t0.000000,\t-1.500000)\tvec3(3.000000,\t4.000000,\t0.000000)\t5.0\t0.0",
+            "ped2\ttrue\tfalse\ttrue\tfalse\ttrue\tfalse",
+            "death\t7\tC0B12764\t0\t0",
+            "damage\t0.1\t0.5\t1.0\t1.0\t0.0",
+            "doors\t0\t7\t7\t0\t0\t0\t0",
+            "tyres\ttrue\tfalse\ttrue\tfalse",
+            "locks\t2\t0\t0",
+            "siren\ttrue\tfalse\tfalse",
+            "lights\ttrue\t1\t0",
+            "dark\tfalse\t0\t0",
+            "gone\tvec3(0.000000,\t0.000000,\t0.000000)\tvec3(0.000000,\t0.000000,\t0.000000)\t0.0\t0.0\t0.0\t0\tfalse\t0\t0\tfalse",
+            "dies\t7\ttrue\t0\ttrue",
+            "revived\t7\t0\t0",
+        ] {
+            assert!(p.iter().any(|s| s.replace(' ', "\t").contains(&want.replace(' ', "\t"))), "{want}: {p:#?}");
+        }
+        assert!(!p.iter().any(|s| s.contains("error")), "{p:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn javascript_reads_players_and_vehicles_on_the_server() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("jsents");
+        let j = res(
+            &root,
+            "j",
+            &[
+                ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'server.js'\n"),
+                (
+                    "server.js",
+                    r#"
+                    on('read', () => {
+                        const car = GetVehiclePedIsIn(GetPlayerPed('7'), false);
+                        const model = BigInt.asUintN(64, BigInt(GetEntityModel(car))).toString(16);
+                        console.log(`js2 ${GetVehicleLightsState(car).join('/')} ${GetEntityRotation(car).join('/')} ${GetEntitySpeed(car)} ${GetVehicleEngineHealth(car)} ${GetVehicleDoorStatus(car, 1)} ${IsVehicleSirenOn(car)} ${GetPedSourceOfDeath(8)}`);
+                        console.log(`pools ${GetGamePool('CPed').join(',')}|${GetAllVehicles().join(',')}`);
+                        console.log(`js ${car} ${GetPedInVehicleSeat(car, -1)} ${GetEntityType(car)} ${NetworkGetEntityOwner(car)} ${GetEntityHealth(7)} ${GetEntityHeading(7)} ${model}`);
+                    });
+                    console.log('js ready');
+                    "#,
+                ),
+            ],
+        );
+        let mut conv = HashMap::new();
+        conv.insert("vimp_js".to_string(), ("1".to_string(), false));
+        let mut rt = Runtime::new(conv);
+        rt.start(&j).unwrap();
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("js ready")));
+        rt.sync_entities(parked_and_driven());
+        fire(&rt, "read");
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("js 20")));
+        assert!(seen.iter().any(|s| s == "[j] js 20 7 2 7 175 -1.5 c0b127649d0e3347"), "{seen:#?}");
+        assert!(seen.iter().any(|s| s == "[j] js2 true/1/0 0.5/-0.125/0.25 5 0.1 7 true 7"), "{seen:#?}");
+        assert!(seen.iter().any(|s| s == "[j] pools 7,8,30|20,21"), "{seen:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     #[test]
     fn javascript_says_why_it_does_not_run_without_node() {
         let root = tmp("jsnonode");
@@ -3541,6 +4206,8 @@ mod tests {
         rt.start(&r).unwrap();
         rt.player_joined(7, "Ana", "127.0.0.1:1", None);
         fire(&rt, "csdemo:go");
+        rt.sync_entities(parked_and_driven());
+        assert!(rt.command("csents", 0));
         rt.net_event(7, "csdemo:net", &packed("return msgpack.pack_args('hello')"));
         assert!(rt.command("cscmd a b", 0));
         assert!(rt.command("cscmd2 c d", 0));
@@ -3553,6 +4220,10 @@ mod tests {
         assert!(has("[csdemo] cs started in csdemo"), "{seen:#?}");
         assert!(has("[csdemo] kvp csv"), "{seen:#?}");
         assert!(has("[csdemo] state hello"), "{seen:#?}");
+        assert!(has("[csdemo] cs ped 1 True 175 -1.5 C0B12764 car 20 0"), "{seen:#?}");
+        assert!(has("[csdemo] cs car 2 7 30 7 9D0E3347 C0B127649D0E3347"), "{seen:#?}");
+        assert!(has("[csdemo] cs state 0.1 0.5 7 2 True True lights True True False"), "{seen:#?}");
+        assert!(has("[csdemo] cs moves 0.5 -0.125 0.25 3 4 0 5 True True 7 C0B12764 True 5"), "{seen:#?}");
         assert!(has("[csdemo] in parts"), "{seen:#?}");
         assert!(has("[csdemo] cs got ping hi 21"), "{seen:#?}");
         assert!(has("[csdemo] lua got pong hi 42"), "{seen:#?}");

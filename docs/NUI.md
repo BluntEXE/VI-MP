@@ -66,7 +66,7 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 6 reply | to the window | call id, text |
 | 10 call | to the game | resource, callback name, body, call id |
 | 11 hello | to the game | (none) |
-| 13 log | to the game | resource, message (JS errors, rate-limited, max 512 chars) |
+| 13 log | to the game | resource, message (JS errors and `console.error`, rate-limited, max 512 chars), and for an uncaught error its stack (max 2,048 chars, may be empty), which makes it an `onClientScriptError` ([CLIENT-API.md](CLIENT-API.md#script-errors)) |
 | 14 devtools | to the window | (none; opens WebView2 DevTools from the F8 console command `nui_devtools`) |
 | 15 surface | to the game | in-game mode only: picture section, width, height, frame event, input section, input event |
 | 16 surface off | to the window | in-game mode only: vimp.asi cannot show the pictures; back to the window over the game (none) |
@@ -158,7 +158,14 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    through (`mouse: the game reads the mouse through GetRawInputData (vodka.exe)`), and, each time the mouse goes back
    to the game, how long it was kept and what was held back (`mouse: back to the game after 4.2 s (a page holds the
    cursor); held back: 312 raw report(s) through GetRawInputData, ...`).
-5. The cursor: while the game shows Windows' cursor, it is the page's. While the game hides it (it steers the camera),
+5. The cursor is Windows' own: the player's arrow, at its size, moved by Windows whatever the game's frame rate. A game
+   that steers the camera hides it and clips it to the middle of the window; while a page holds the cursor (with or
+   without `SetNuiFocusKeepInput`) vimp.asi lifts that and shows the arrow (`client/syscursor.h`), and keeps what the
+   game asks of it meanwhile through `SetCursor`, `ShowCursor`, `SetCursorPos` and `ClipCursor` (the imports of the
+   game's and the layer's modules, as for the raw mouse above) until the page lets go. The camera reads raw input, so it
+   is not affected. In a window the cursor can leave the game; in a game that fills its monitor it stays on it.
+   vimp.log says which module it was taken from (`cursor: a page with the cursor gets Windows' own from vodka.exe ...`).
+   Where Windows' cursor stays hidden all the same (a game that hides it another way),
    VI:MP draws an arrow of its own that the raw mouse moves: in the game's frame with the pages, or in a small layered
    window in the overlay. A game that reads the mouse on a thread of its own (a raw-input window, as VODKA's mouse
    look does; its SDL 3 only reads pads) leaves its window without `WM_INPUT`: the steps then come from a low-level
@@ -167,7 +174,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    available. Error 1158 means the process exhausted its Window Manager handle allowance.
    In automatic mode a moving Windows pointer takes over again after Alt+Tab. If the game holds it
    at the centre during sustained raw movement, the page uses relative motion instead. Reopening
-   the same resource restores its last relative cursor position within the current window bounds.
+   the same resource restores its last cursor position within the current window bounds.
 6. Display scaling (Windows at 125%, 150%, 200%...): the page and its picture are sized in real pixels of the
    game's client area. A game that is not per-monitor DPI aware gets its mouse messages and its client area in
    logical pixels (the real ones over the scale), so vimp.asi carries each mouse point from the game window's own

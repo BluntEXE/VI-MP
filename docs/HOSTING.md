@@ -63,6 +63,31 @@ Without `--bind` (or `endpoint_add_udp` in the cfg) it listens on this PC only. 
 `VI:MP server "<name>" ... on 0.0.0.0:7788` once it runs, and takes commands (below). To keep it running after you
 log off, run it as a service or a scheduled task, or under a panel such as Pterodactyl.
 
+### Check a deployment without starting it
+
+Before the first start (or with the instance stopped), run the same binary from the same working
+directory with the same flags as normal, adding `check` first:
+
+```sh
+./vimp-server check --cfg server/server.cfg
+./vimp-server check --json --cfg server/server.cfg
+```
+
+The JSON form writes **one object** to stdout. Exit **0** means the local checks passed, **1** means
+a deployment check failed, and **2** means CLI usage was invalid (usage on stderr, no JSON). As in
+startup, a cfg is only read with `--cfg`; `exec` includes and CLI overrides are respected. With no
+cfg, `config.status` is `defaults` and no resources are resolved. `resolved_resources` lists manifest
+metadata in dependency order, not running scripts. Missing dependencies, invalid manifests, cycles and
+missing declared literal files are problems; wildcard expansion follows normal startup.
+`config.notices` counts normal config diagnostics (including fallbacks); it is not an error count.
+Values from convars, passwords, script/manifest messages and raw config diagnostics are not printed.
+
+`udp.status` and `tcp.status` are independent. Both must be `bindable` to pass; `address_in_use`
+can simply mean the server is already running. For the deployment port, do not use port 0: it asks
+the OS for arbitrary ephemeral ports. The probes are dropped immediately; check does not open the
+database, create keys/logs, run resource scripts or publish the server. A pass does **not** reserve
+a port, exercise game clients, validate firewall/NAT or establish public reachability.
+
 ### The server alone (Windows and Linux)
 
 Each release also has the server without the launcher or the game's files, for a VPS or a PC that only hosts:
@@ -154,9 +179,12 @@ The settings most servers touch (all of them, with defaults, are in
 | `sets region` | none | Where the server is, as a two-letter country code: `sets region "UK"` (`UK` and `GB` are the same; `EU` works too). The launcher shows its flag before the name. Without it, the country of `sets locale "en-GB"` is used |
 | `sets tags` | none | Shown next to the name in the list. `roleplay` (or `rp`), `racing` or `freeroam` among them sets the mode the launcher shows and filters by |
 | `sets gametype` | none | The mode the launcher shows, when it is not one of those three: shown as written (for example `Survival`). A server that says neither is listed as freeroam |
+| `sets mapname` | none | Map name for server panels. Server resources can update this and the mode with [browser label natives](RESOURCES.md#server-browser-labels) |
 | `vimp_pvp` | `on` | `on`, `opt-in` (`/pvp`), `teams` (`/team N`) or `off` |
 | `vimp_world_mode` | `empty` | `empty`: players only; `local`: each game keeps its own people and traffic |
 | `vimp_spawn` | the game's start | Where players start: `x,y,z[,heading]` |
+| `vimp_big_map_key` | none | The key that opens the game's full map for every player, also in freeroam with no save (`M`). Game 1.0.2.1 only; a key a player set in `vimp.ini` stays theirs |
+| `vimp_map_reveal` | not set: each player's own `map_reveal` | `on` lifts the fog over the whole map for every player; `off` keeps it for every player, even one who lifted it in `vimp.ini`. Game 1.0.2.1 only |
 | `vimp_range` | `300` | Metres within which players see each other (50 to 1000) |
 | `vimp_tick_hz` | `20` | Snapshots a second (10 to 128) |
 | `setr vimp_pose_hz` | `20` | Only for clients before 0.3.3: poses a second they send. Newer clients always send 30 |
@@ -201,7 +229,8 @@ adds `/players`, `/tp`, `/bring` and `/announce`; each needs `command.<name>`, s
 
 **What resources take.** `resmon` in the server's console lists each resource with the milliseconds its Lua took in
 the last second and its memory. Admins see the same in the game: F8, then `resmon` (it needs `command.resmon`, which
-`command allow` above covers).
+`command allow` above covers). To see what makes one slow, type `profiler record 200` in the server's console and then
+`profiler view`: it writes a page with the calls of each tick ([profiler](CONSOLE.md#profiler)).
 
 **Kick and ban.** In the console, or in the chat with a slash for players who have the ACE:
 `kick <id> [reason]`, `ban <id|identifier> [minutes] [reason]` (no minutes or 0: for good),

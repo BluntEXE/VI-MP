@@ -160,7 +160,8 @@ FiveM's client JS API.
 - Errors:
   - a script error gives the file and line (`jsdemo/client.js:2: SyntaxError: ...`) or the stack;
   - an error in a handler, tick or timer goes to the log, and the rest go on;
-  - an unhandled promise rejection is logged.
+  - an unhandled promise rejection is logged with its resource;
+  - all of them trigger `onClientScriptError` ([CLIENT-API.md](CLIENT-API.md#script-errors)).
 - A run of JS longer than 10 seconds, such as an endless loop, is stopped, and the game goes on. V8's heap is
   limited to 1 GB.
 
@@ -201,5 +202,6 @@ FiveM's client JS API.
   ```
 
   The `jsdemo` resource's JS and Lua halves call each other. They cover events with the server both ways, exports,
-  natives, `setTick`, timers, `async` code, a state bag and a command. `scripts_test` ends with 0 when no script
-  error happened.
+  natives, `setTick`, timers, `async` code, a state bag, a command and three errors thrown on purpose, of which
+  `onClientScriptError` hides one. `scripts_test` ends with 0 when every script loaded and the Lua half
+  had no error.

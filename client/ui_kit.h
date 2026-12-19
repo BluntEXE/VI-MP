@@ -714,7 +714,8 @@ inline void joinScreen(const JoinScreenView& v) {
 
 // The connection badge, bottom left: the wordmark on a light block, then the server.
 struct BadgeView {
-    int link = 1;                // 0 joining, 1 connected, 2 no answer, 3 refused, 4 left (the server stopped answering)
+    int link = 1;                // 0 joining, 1 connected, 2 no answer, 3 refused, 4 left (the server stopped answering),
+                                 // 5 offline (lobby.h: no server picked; `reason` is the key that opens the list)
     std::string server, name, reason;
     int ping = 0;
     std::string ver;             // "v0.2.7": this client's, plus the server's when it differs
@@ -729,14 +730,15 @@ inline void badge(const BadgeView& v) {
     float h = u(40), x = u(24), y = H - u(24) - h - g_bottomLift, size = u(19);
     float lw = logoWidth(u(26));
     float logoBox = u(11) + lw + u(10) + lean(h);
-    uint32_t c = v.link == 1 ? kOk : (v.link == 0 ? kWarn : kDanger);
-    float pulse = v.link == 1 ? 1.0f : 0.5f + 0.5f * std::fabs(std::sin(static_cast<float>(g_now % 1600) / 1600.f * 3.14159f));
+    uint32_t c = v.link == 1 ? kOk : (v.link == 0 ? kWarn : (v.link == 5 ? kMist : kDanger));
+    float pulse = v.link == 1 || v.link == 5 ? 1.0f : 0.5f + 0.5f * std::fabs(std::sin(static_cast<float>(g_now % 1600) / 1600.f * 3.14159f));
     std::string main, extra, ping;
     switch (v.link) {
         case 0: main = "Connecting to " + v.server; break;
         case 2: main = "No answer from " + v.server; break;
         case 3: main = "Refused: " + v.reason; break;
         case 4: main = "Disconnected from " + v.server; break;
+        case 5: main = "Offline · " + v.reason + " servers"; extra = v.name; break;
         default: main = v.server; extra = v.name; ping = std::to_string(v.ping) + " ms";
     }
     // What the server says while it decides (link 0), and a refusal too long for the badge, go above it.

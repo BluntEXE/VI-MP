@@ -73,6 +73,14 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 | 4 | EVENT | u16 net, u32 t, u8 event, data | something that happened at `t`: 1 jump, 2 enter vehicle, 3 leave vehicle, 4 shoot, 5 melee |
 | 5 | CLAIM | u16 local, u8 kind | client: give me a network id for an entity of mine |
 | 6 | BLOB | u8 kind, u8 more, data | a piece of a blob (below); `more` 1: further pieces follow |
+| 7 | PLAYER_BASELINE | u16 net, u32 t, pose (37 bytes, no spin) | server: a player entered your scope, introduced with a usable pose in the same reliable item. The owner equals net. |
+
+`KIND_HELLO_NET` bit 4 (`NET_PLAYER_BASELINE`) opts in to PLAYER_BASELINE for subsequent player introductions.
+Otherwise the server still sends the original ENTITY. Cars and NPCs always use ENTITY as before. The baseline
+precedes persistent NODE state and live actions on the same reliable channel; it does not imply that a game model
+is loaded or replay previous actions. Normal snapshots still carry continuous movement. The receiver ignores
+poses strictly older than its initial sample (wrapping comparison); this is not an on-wire scope epoch.
+No version bump or transport change is required.
 
 Nodes:
 
@@ -119,7 +127,9 @@ VEHSTATE (client/vehsync.h) is a vehicle's look and state, from whoever drives i
 the server keeps the newest one for whoever starts to see the vehicle, as any node. The preset is the game's hash of
 a vehicle's variant, paint and fitted parts; a car handed over keeps the one it came with. Its versions count per
 vehicle: the next one sent is the last one seen plus 1, so a new owner's is newer than the old one's. Longer data
-is read as far as it is known. A 0.2.x client ignores the node and a 0.2.x server passes it on.
+is read as far as it is known. A 0.2.x client ignores the node and a 0.2.x server passes it on. The server also reads
+it for its scripts (`read_vehstate`, proto/src/lib.rs): a vehicle without the node is whole and shut, its lights
+count as known only with bit 6 of the flags, and its locks only with bit 4 or bit 6 of flags2.
 The owner reads the car it is in, and its own cars within 30 m, four times a second, and sends when something
 changes (health only by 8 or more), and again every 15 s while the car is not whole. A copy applies only what
 differs from what it last applied; a broken part that is whole again is the game's own repair; its doors are left
@@ -197,7 +207,7 @@ blob, takes part; an older client or server ignores the blob and everything stay
   handed none.
 - Each hand-over raises the vehicle's epoch and is told with blob OWNER (11): u16 vehicle, u16 owner (0:
   the server), u16 epoch, u8 reason (1 new driver, 2 nearest after the driver got out, 3 owner left,
-  4 the last owner sent no pose, 5 its owner left it parked, 6 a player stayed near it while its owner was far (owner proximity; a client that does not know a reason only logs it); 0 the state as it is, when the vehicle comes into range). A client that
+  4 the last owner sent no pose, 5 its owner left it parked, 6 a player stayed near it while its owner was far (owner proximity; a client that does not know a reason only logs it), 7 a player pushed it (PUSH, below); 0 the state as it is, when the vehicle comes into range). A client that
   takes part puts the epoch after the pose of its vehicle MOVEs (u16; an older server does not read it),
   then the vehicle's spin (6 bytes, above; a server that does not know it does not read past the epoch),
   and the server drops a MOVE with another epoch. A new owner that sends no pose of it within 2 s loses
@@ -226,6 +236,15 @@ blob, takes part; an older client or server ignores the blob and everything stay
   no OWNER within 5 s and the client sends GONE as before. A vehicle the server keeps goes after
   `vimp_vehicle_keep` minutes (30 by default; 0 until the server stops; before 0.3.0: 5 minutes), and the server
   keeps 256 at most (past that the one kept longest goes).
+- Pushing (after 0.3.5-beta.7, V14): the copy of someone else's car is drawn where its owner's game has it, so it does
+  not give way when we push it. To a server whose HELLO_VEHICLES answer has bit 1, a client sends PUSH (60) when its
+  ped on foot, or the car it drives, touches (`IS_ENTITY_TOUCHING_ENTITY`) the copy of a vehicle that is not its own and
+  that no one drives, within 10 m, at most once a second for each vehicle. The server hands it over (reason 7) when no
+  one sits at its wheel, the pusher is within 12 m of its last pose and in its routing bucket (and shares traffic, for
+  shared traffic and parked cars), it is not waiting for a new owner's first pose, and it last changed hands 3 s ago or
+  more (two players pushing the same car do not pass it back and forth on every touch). Else the PUSH is ignored. Our
+  copy becomes our car, simulated by our game, so it moves as we push it. An older server never sets bit 1 and is sent
+  no PUSH; an older client never sends one, and pushes the copy as before.
 
 Blobs (`proto/src/blob.rs`) carry what does not fit in one item: resource files and script events.
 The lane is in order, so the receiver appends pieces until one has `more` 0. Strings inside a blob are a
@@ -234,13 +253,13 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | Kind | Name | Body | Direction |
 |---|---|---|---|
 | 1 | HELLO_SCRIPTS | (none) | client: I run scripts. Until then the server sends this client no BLOB, so an older vimp.asi never gets an item it cannot read |
-| 2 | EVENT | string name, msgpack arguments | both ways: TriggerServerEvent / TriggerClientEvent |
+| 2 | EVENT | string name, msgpack arguments | both ways: TriggerServerEvent / TriggerClientEvent, except for the reserved chat request below |
 | 3 | FILE | string resource, string path, bytes | server: a client file of a started resource |
 | 4 | START | string resource, then its client scripts in run order (strings) | server: every file of it was sent; start it. A START of a resource that already runs replaces it |
 | 5 | STOP | resource name, the whole body (no length) | server: stop it and forget its files. A restart is STOP, the new FILEs, START |
 | 8 | CHAT | client: the line (UTF-8). Server: u16 sender's player id (0: the server), string name, string line | both ways: text chat (below) |
 | 9 | HELLO_CHAT | (none) | client: I show chat. Until then the server sends this client no CHAT |
-| 10 | HELLO_VEHICLES | client: (none). Server: (none), or (0.3.0) u8 flags, bit 0 it takes PARK | both ways: I take part in vehicles handed over (below) |
+| 10 | HELLO_VEHICLES | client: (none). Server: (none), or (0.3.0) u8 flags, bit 0 it takes PARK, bit 1 (after 0.3.5-beta.7) it takes PUSH | both ways: I take part in vehicles handed over (below) |
 | 11 | OWNER | u16 vehicle, u16 owner, u16 epoch, u8 reason | server |
 | 12 | SEAT_REQUEST | u16 vehicle, i8 seat, u8 take (0 leave, 1 take, 2 jack) | client |
 | 13 | SEAT | u16 vehicle, i8 seat, u16 player, u8 result | server |
@@ -279,6 +298,7 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 57 | STREAM_CHANGED | 32-byte revision, or empty (nothing is streamed now) | server, to a client that said HELLO_STREAM_LIVE, when a resource with a `stream/` folder starts or stops. The client downloads the new list and files (`vimp stream-fetch`), gives the game the files of new names, tells the player in the chat which changed files need a new join, and says HELLO_STREAM again with the revision it took. From its second HELLO_STREAM on, the server only logs it: a game already in is never put out for its streamed files. |
 | 58 | DEVTOOLS_ASK | empty | client, from the F8 console's `nui_devtools` on a server with `vimp_nui_devtools` off: may I open DevTools on your pages? Only a server that sets `vimp_nui_devtools` is asked, and an older server ignores it. |
 | 59 | DEVTOOLS | u8: 1 the access lists allow `vimp.nui_devtools`, 0 not (or no scripts) | server, the answer to DEVTOOLS_ASK. |
+| 60 | PUSH | u16 vehicle | client, to a server whose HELLO_VEHICLES answer has bit 1: I push this vehicle no one drives; give it to me (above) |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -402,8 +422,11 @@ A server's owner can keep its players' logs to find what went wrong in their gam
 - The client's log holds no password or key. Old files are not removed by the server.
 - The last session first: at every start a client keeps its last log as `vimp-<name>-anterior.log`. When that
   session did not close cleanly (its `vimp-<name>-sesion.txt` was still there: a crash, a hang ended by hand) and
-  `log_upload_previous=1` (the default), the end of that log (`log_previous_kb`, 256) goes first, between two
-  `-----` lines, once a game. Nothing new on the wire: it is part of the same LOG stream. With `crash_log=1` and
+  `log_upload_previous=1` (the default), a joined server that requests logs may receive the end of a saved log
+  only if the old session joined the same configured server address and the saved file matches its local marker.
+  Unattributed, offline, legacy or other-server logs stay local: no previous log lines are copied into the
+  current log. An eligible excerpt (`log_previous_kb`, 256) goes first, between two `-----` lines, once a game.
+  The origin marker stays local. Nothing new on the wire: the excerpt is part of the same LOG stream. With `crash_log=1` and
   `hang_log_ms` (`client/crashwatch.h`) that log ends with the `crash:` or `hang:` lines that say what happened.
 - The server's own console: `vimp_server_log on` (off by default) writes it to
   `<vimp_server_log_dir>/<UTC date>_<UTC time>.log` (default `server-logs`), one file per start, the lines before
@@ -433,7 +456,17 @@ only once the resources have let the player in, so that they can keep a queue.
 A player kicked or banned (`kick`, `ban`, DropPlayer, TempBanPlayer) is sent REFUSE and dropped; for 30 s its
 PINGs, and a HELLO of the same session, are answered with that REFUSE again, in case the first was lost. A banned
 client's HELLO is answered with REFUSE. A client refused sends no more HELLOs. The short reason fits what an
-older client reads (32 bytes); the whole one follows it. A chat line that starts with `/kick`, `/ban`, `/unban`,
+older client reads (32 bytes); the whole one follows it.
+
+A client that sees `vimpChat.commandFallback: true` in `/info.json` can ask about an unknown slash
+command with a reliable EVENT named `__vimp_internal:chatFallback`. For this reserved name only, the
+body after the string name is the UTF-8 command line (leading slash included, at most 600 bytes), not
+msgpack. The request is subject to the normal chat limit and mute, cannot be sent as LATENT, and is
+never dispatched as a resource net event or broadcast as chat. A running resource must listen for
+`__cfx_internal:commandFallback` before the server advertises support. If no handler consumes the
+request, only the originating player gets an ordinary CHAT reply. Existing CHAT packets are unchanged.
+
+A chat line that starts with `/kick`, `/ban`, `/unban`,
 `/banlist`, `/license_links`, `/license_link`, `/license_unlink` or the name of a command a server script registered (`RegisterCommand`) is a command, not chat: it is
 not shown to anyone, and needs ACE `command.<name>` unless the command is not restricted.
 
@@ -594,7 +627,7 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
 
 | Kind | Name | Body | Direction |
 |---|---|---|---|
-| 41 | `HELLO_NET` | `u8 flags` (`NET_BATCH`, `NET_QUANT`, `NET_DELTA` (reserved: never answered), `NET_TOKEN`), optional `u32 token` (server -> client) | both ways |
+| 41 | `HELLO_NET` | `u8 flags` (`NET_BATCH`, `NET_QUANT`, `NET_DELTA` (reserved: never answered), `NET_TOKEN`, `NET_PLAYER_BASELINE`), optional `u32 token` (server -> client) | both ways |
 | 42 | `HELLO_OBJECTS` | client: optional `u8 flags` (`OBJECTS_TRUE_BROKEN` = 1: it reports an object as broken only when `HAS_OBJECT_BEEN_BROKEN` says so); server: empty | both ways (S4). A client that sends no flags (before this) read `GET_OBJECT_FRAGMENT_DAMAGE_HEALTH`, which is 0 for every object that does not break, and reported those as broken: the server sends it the broken objects as before but ignores its `OBJ_STATE` |
 | 43 | `OBJ_STATE` | `u32 model`, `f32 x, y, z`, `u8 state` (`OBJ_BROKEN`, `OBJ_LOOTED`, `OBJ_FRAG`), `u8 frag_idx`, `u16 flags` | both ways (S4) |
 | 44 | `NPC_RELEASE` | `u16 net` | client -> server (`vimp_npc_handover`, S10) |
@@ -612,7 +645,7 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
 
 | Node | Name | Data | Feature |
 |---|---|---|---|
-| 14 | `ACTIVITY` | `u8 kind` (0 none, 1 scenario, 2 phone, 3 converse), `u32 scenario_hash`, `u16 target_net`, `u8 flags` | S5. A player sends kind 1 while its ped is in a scenario, with the hash of the one a resource asked for (`TaskStartScenarioInPlaceHash`, `TaskStartScenarioAtPosition`), else 0; a receiver plays a non-zero hash on the copy while it lasts and leaves 0 alone |
+| 14 | `ACTIVITY` | `u8 kind` (0 none, 1 scenario, 2 phone, 3 converse), `u32 scenario_hash`, `u16 target_net`, `u8 flags` | S5. A player sends kind 1 while its ped is in a scenario, with the hash of the one a resource asked for (`TaskStartScenarioInPlaceHash`, `TaskStartScenarioAtPosition`), else, since #326, the type of one the game started (a bench, a wall to lean on) when its game confirms it, else 0; a receiver plays a non-zero hash on the copy while it lasts and leaves 0 alone |
 | 15 | `NPC_REACT` | `u8 reaction` (0..5 flinch/knockdown/hands_up/flee/cower), `u16 actor_net`, `u32 t` | S9 |
 | 16 | `TRAFFIC` | `u8 kind` (0 player, 1 driven, 2 parked), `u16 driver_npc_net` | S13–S16 (`traffic_sync`, `parked_sync`) |
 | 17 | `WANTED` | `u8 stars`, `u32 score`, `f32 x, y, z`, `u8 flags` | S17 |
@@ -635,7 +668,15 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
 - `MOTION` adds, after 0.3.4, bit 5 (`MB_UNDER`), with state 6 (swimming): the player is wholly under water
   (`IS_PED_SWIMMING_UNDER_WATER`). A receiver that knows it gives the copy the game's diving motion state and puts it
   at its player's depth; one that does not plays the swim alone, at the surface.
-- `EVENT_RELOAD` (8): `u64 weapon_hash` (S22).
+- `MOTION` adds, after 0.3.5-beta.7, bit 6 (`MB_LEAVING`), with state 10 (in a vehicle): the player pressed the
+  leave key (F) while seated, with the keyboard the game's (not the chat, a menu, the console or a page). It stays
+  on until the player is out, or 3 s if they are still seated then. A receiver that knows it starts the copy getting out
+  at once (`TASK_LEAVE_VEHICLE`), held out until the VEHICLE node says its player is out too, and seats it back the usual
+  way if the bit goes off while its player still sits; one that does not waits for the VEHICLE node, as before.
+- `EVENT_RELOAD` (8): `u64 weapon_hash` (S22). New senders use the canonical weapon item hash.
+  An observer may map an older weapon-info hash through the copy's inventory. Unknown/empty payloads,
+  missing copies, a different held item, or events more than 500 ms behind the observer's playout time
+  do not apply a reload. The wire shape is unchanged.
 - `EVENT_PROJECTILE` (9): `u32 weapon_hash`, `f32 x, y, z`, `f32 vx, vy, vz` (S30), then, after 0.3.5-beta.2,
   `u64 model` and `f32 fall` (m/s2, 0 or less). A player's game sends it for each projectile it launches (a thrown
   grenade, molotov or sticky bomb, a rocket), found with `_GET_PROJECTILE_LAUNCHED_BY_PED`: where it left, its speed,

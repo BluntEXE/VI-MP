@@ -15,6 +15,7 @@ pub const DEFAULT_BUCKET: i32 = 0;
 #[derive(Debug, Default)]
 pub struct PriorityScheduler {
     acc: HashMap<u16, f32>,
+    last_saturated: u16,
 }
 
 impl PriorityScheduler {
@@ -26,6 +27,7 @@ impl PriorityScheduler {
         entry_bytes: usize,
         budget_bytes: usize,
     ) -> Vec<u16> {
+        const CEILING: f32 = 10.0;
         let mut scored: Vec<(f32, u16)> = Vec::with_capacity(candidates.len());
         for &(net, kind, dist_sq, speed, parked) in candidates {
             let base: f32 = if parked {
@@ -56,7 +58,7 @@ impl PriorityScheduler {
             };
             let delta: f32 = (base * dist_f * speed_f).max(0.05);
             let e = self.acc.entry(net).or_insert(1.0);
-            *e = (*e + delta).min(10.0);
+            *e = (*e + delta).min(CEILING);
             if *e >= 1.0 {
                 scored.push((*e, net));
             }
@@ -66,14 +68,26 @@ impl PriorityScheduler {
             let live: std::collections::HashSet<u16> = candidates.iter().map(|c| c.0).collect();
             self.acc.retain(|k, _| live.contains(k));
         }
-        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        // At the ceiling an old unsent pose ties a recently served, fast one. Rotate only
+        // these ties; ID ordering everywhere else and the existing byte cap stay unchanged.
+        let first = self.last_saturated.wrapping_add(1);
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| {
+            if a.0 == CEILING {
+                a.1.wrapping_sub(first).cmp(&b.1.wrapping_sub(first))
+            } else {
+                a.1.cmp(&b.1)
+            }
+        }));
         let max_entries = if budget_bytes == 0 {
             usize::MAX
         } else {
             (budget_bytes / entry_bytes.max(1)).max(1)
         };
         let mut chosen = Vec::with_capacity(scored.len().min(max_entries));
-        for (_, net) in scored.into_iter().take(max_entries) {
+        for (score, net) in scored.into_iter().take(max_entries) {
+            if score == CEILING {
+                self.last_saturated = net;
+            }
             if let Some(a) = self.acc.get_mut(&net) {
                 *a = 0.0;
             }
@@ -88,13 +102,23 @@ impl PriorityScheduler {
 }
 
 /// Snapshot of one networked entity for server Lua (`GetEntityCoords`, routing buckets...).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct EntityView {
     pub net: u16,
     pub kind: u8,
     pub owner: u16,
     pub bucket: i32,
     pub pos: Option<[f32; 3]>,
+    pub heading: f32,
+    pub model: u64,
+    pub health: i16,
+    pub weapon: Option<u32>,
+    pub vehicle: Option<(u16, i8)>,
+    pub tilt: [f32; 2],
+    pub velocity: [f32; 3],
+    pub ragdoll: bool,
+    pub death: Option<(u16, u64)>,
+    pub state: Option<vimp_proto::VehState>,
 }
 
 /// Distance rates (always on, vehicles too): the least time between two poses of one entity that go
@@ -142,22 +166,64 @@ pub fn world_mode_convars(mode: &str) -> (&'static str, &'static str) {
 }
 
 #[derive(Debug, Default)]
-pub struct ScriptEntities(BTreeMap<u16, EntityView>);
+pub struct ScriptEntities {
+    rows: BTreeMap<u16, EntityView>,
+    seats: BTreeMap<(u16, i8), u16>,
+    last_vehicle: BTreeMap<u16, u16>,
+}
 
 impl ScriptEntities {
     pub fn replace(&mut self, rows: impl IntoIterator<Item = EntityView>) {
-        self.0.clear();
+        let before = std::mem::take(&mut self.seats);
+        self.rows.clear();
         for r in rows {
-            self.0.insert(r.net, r);
+            if let Some(seat) = r.vehicle {
+                let held = self.seats.entry(seat).or_insert(r.net);
+                if r.kind == vimp_proto::ENTITY_PLAYER {
+                    *held = r.net;
+                }
+            }
+            self.rows.insert(r.net, r);
         }
+        for ((vehicle, _), ped) in before {
+            if self.rows.get(&ped).is_some_and(|r| r.vehicle.map(|v| v.0) != Some(vehicle)) {
+                self.last_vehicle.insert(ped, vehicle);
+            }
+        }
+        let rows = &self.rows;
+        self.last_vehicle.retain(|ped, vehicle| rows.contains_key(ped) && rows.contains_key(vehicle));
     }
 
     pub fn get(&self, net: u16) -> Option<&EntityView> {
-        self.0.get(&net)
+        self.rows.get(&net)
     }
 
-    pub fn nets(&self) -> impl Iterator<Item = u16> + '_ {
-        self.0.keys().copied()
+    pub fn life(&mut self, net: u16, death: Option<(u16, u64)>) {
+        if let Some(r) = self.rows.get_mut(&net) {
+            r.death = death;
+            if death.is_some() {
+                r.health = 0;
+            }
+        }
+    }
+
+    /// Script handles in the current server snapshot, not players from the connection registry.
+    /// The server has no script handles for ambient objects or pickups.
+    pub fn game_pool(&self, name: &str) -> Vec<u16> {
+        let include: fn(u8) -> bool = match name {
+            "CPed" => |kind| matches!(kind, ENTITY_PLAYER | ENTITY_PED),
+            "CVehicle" => |kind| kind == ENTITY_VEHICLE,
+            _ => return Vec::new(),
+        };
+        self.rows.values().filter(|row| include(row.kind)).map(|row| row.net).collect()
+    }
+
+    pub fn ped_in_seat(&self, vehicle: u16, seat: i8) -> Option<u16> {
+        self.seats.get(&(vehicle, seat)).copied()
+    }
+
+    pub fn last_vehicle(&self, ped: u16) -> Option<u16> {
+        self.last_vehicle.get(&ped).copied()
     }
 }
 
@@ -166,12 +232,60 @@ mod tests {
     use super::*;
 
     #[test]
+    fn saturated_pose_budget_reaches_every_id() {
+        let mut scheduler = PriorityScheduler::default();
+        // Two distant ID blocks exercise the wrap. One near, moving player's pose fits per tick.
+        let candidates: Vec<_> = (1..=16).chain((u16::MAX - 15)..=u16::MAX)
+            .map(|id| (id, ENTITY_PLAYER, 1.0, 10.0, false)).collect();
+        let mut last = BTreeMap::new();
+        for tick in 1..=160 {
+            let chosen = scheduler.pick(&candidates, 43, 50);
+            assert_eq!(chosen.len(), 1);
+            last.insert(chosen[0], tick);
+        }
+        assert_eq!(last.len(), candidates.len());
+        assert!(last.values().all(|&tick| 160 - tick < candidates.len()));
+    }
+
+    #[test]
     fn rate_bands() {
         assert_eq!(rate_interval_ms(10.0 * 10.0), 0);
         assert_eq!(rate_interval_ms(50.0 * 50.0), 0);
         assert_eq!(rate_interval_ms(100.0 * 100.0), 50);
         assert_eq!(rate_interval_ms(250.0 * 250.0), 100);
         assert_eq!(rate_interval_ms(320.0 * 320.0), 200);
+    }
+
+    #[test]
+    fn script_entities_know_who_sits_where() {
+        let row = |net: u16, kind: u8, vehicle: Option<(u16, i8)>| EntityView {
+            net,
+            kind,
+            owner: net,
+            bucket: 0,
+            pos: None,
+            heading: 0.0,
+            model: 0,
+            health: 100,
+            weapon: None,
+            vehicle,
+            ..EntityView::default()
+        };
+        let (car, other) = (row(20, 2, None), row(21, 2, None));
+        let mut e = ScriptEntities::default();
+        e.replace([row(1, 1, Some((20, -1))), row(2, 1, Some((20, 0))), car, other]);
+        assert_eq!((e.ped_in_seat(20, -1), e.ped_in_seat(20, 0), e.ped_in_seat(20, 1), e.ped_in_seat(21, -1)), (Some(1), Some(2), None, None));
+        assert_eq!(e.last_vehicle(1), None);
+        e.replace([row(1, 1, Some((21, -1))), row(2, 1, Some((20, -1))), car, other]);
+        assert_eq!((e.last_vehicle(1), e.last_vehicle(2)), (Some(20), None));
+        e.replace([row(1, 1, None), row(2, 1, None), car, other]);
+        e.replace([row(1, 1, None), row(2, 1, None), car, other]);
+        assert_eq!((e.last_vehicle(1), e.last_vehicle(2)), (Some(21), Some(20)));
+        assert_eq!(e.ped_in_seat(20, -1), None);
+        e.replace([row(1, 1, None), car]);
+        assert_eq!((e.last_vehicle(1), e.last_vehicle(2)), (None, None));
+        e.replace([row(1, 1, Some((20, -1))), row(0, 3, Some((20, -1))), row(30, 3, Some((20, -1))), row(31, 3, Some((20, 1))), car]);
+        assert_eq!((e.ped_in_seat(20, -1), e.ped_in_seat(20, 1)), (Some(1), Some(31)));
     }
 
     /// Poses every `gap` ms thinned to one every `every`: how many go in 3 s.

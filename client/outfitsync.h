@@ -576,6 +576,13 @@ void cancel(uint16_t id, Copy& c, const char* why, uint64_t now) {
     if (g_rate.ok(now, "outfit:")) logf("outfit: player %u: dressing stopped (%s)", id, why);
 }
 
+void forgetCopy(uint16_t net, uint64_t now) {
+    auto it = g_copies.find(net);
+    if (it == g_copies.end()) return;
+    cancel(net, it->second, "its player left", now);
+    g_copies.erase(it);
+}
+
 void forgetAll() {
     for (auto& [id, c] : g_copies) releaseJob(c);
     g_copies.clear();

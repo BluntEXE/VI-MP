@@ -17,14 +17,21 @@ namespace scripts {
 
 // What the script host needs from vimp.cpp.
 struct Env {
+    // The locally configured endpoint, not a name or address supplied by scripts or server replies.
+    std::string serverAddress;
     // A blob to the server (proto/src/blob.rs kinds), reliably and in order.
     void (*sendBlob)(uint8_t kind, const std::vector<uint8_t>& body) = nullptr;
     // Reliable items sent to the server and not acked yet (latent events wait while there are many).
     size_t (*pending)() = nullptr;
     void (*log)(const char* line) = nullptr;
+    void (*logFile)(const char* line) = nullptr;
     // My server id (-1 before WELCOME).
     int (*myServerId)() = nullptr;
     std::string (*myName)() = nullptr;
+    // Numeric address of the active game's remote peer (empty until WELCOME or after disconnect).
+    std::string (*serverEndpoint)() = nullptr;
+    // The loaded game's PE build stamp, or 0 if unknown.
+    uint32_t (*gameBuild)() = nullptr;
     // The other players as the client knows them: server id, name and ped (none: not in range).
     struct Remote {
         int id;
@@ -140,6 +147,10 @@ struct Usage {
     uint32_t memKb;
 };
 std::vector<Usage> usage();
+// The F8 console's `profiler ...` (profiler.h), its words as typed: what to print. profilerSaid: what it has to say
+// since (the recording reached its last frame).
+std::vector<std::string> profiler(const std::vector<std::string>& words);
+std::vector<std::string> profilerSaid();
 // A command a client resource registered (RegisterCommand), run as typed in the F8 console: false if none has it.
 bool command(const std::string& line);
 // The commands the client resources registered (lower case).

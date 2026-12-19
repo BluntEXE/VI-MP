@@ -84,11 +84,39 @@ end
 local threads = {}
 local current = nil
 
+-- The profiler (docs/CONSOLE.md): while it records, each run of a thread or a handler is a scope named after where its
+-- function was written ("chat/client.lua:12"). Our own wrappers have no name: what they run is told apart by `of`.
+local labels = setmetatable({}, { __mode = 'k' })
+local function label(fn)
+	local l = labels[fn]
+	if l == nil then
+		-- The game's scripts have no debug.getinfo (client/script_sandbox.cpp): its host says it.
+		local from, line
+		if type(fn) ~= 'function' then from = nil
+		elseif host.fn_where then from, line = host.fn_where(fn)
+		else
+			local i = debug.getinfo(fn, 'S')
+			from, line = i.source, i.linedefined
+		end
+		from = from and from:match('^@(.+)$')
+		l = from and from:sub(1, 5) ~= 'vimp/' and (line > 0 and ('%s:%d'):format(from, line) or from)
+		labels[fn] = l
+	end
+	return l
+end
+local function prof_begin(fn)
+	if fn == nil or not (host.prof_on and host.prof_on()) then return nil end
+	local l = label(fn)
+	return l and host.prof_enter(l, false)
+end
+
 local function step(t, ...)
 	local prev = current
 	current = t
 	source = t.src
+	local scope = prof_begin(t.of)
 	local ok, res = coroutine.resume(t.co, ...)
+	if scope then host.prof_leave(scope) end
 	current = prev
 	source = prev and prev.src or nil
 	if not ok then
@@ -101,12 +129,15 @@ local function step(t, ...)
 	end
 end
 
-local function spawn(fn, src, ...)
-	step({ co = coroutine.create(fn), src = src, wake = 0 }, ...)
+-- `of`: the script's function that fn runs, when fn is a wrapper of ours.
+local function spawn_for(of, fn, src, ...)
+	step({ co = coroutine.create(fn), of = of, src = src, wake = 0 }, ...)
 end
+local function spawn(fn, src, ...) spawn_for(fn, fn, src, ...) end
+__vimp_spawn_for = spawn_for -- for the second layer (prelude_compat.lua)
 
 Citizen = {}
-function Citizen.CreateThread(fn) threads[#threads + 1] = { co = coroutine.create(fn), src = nil, wake = 0 } end
+function Citizen.CreateThread(fn) threads[#threads + 1] = { co = coroutine.create(fn), of = fn, src = nil, wake = 0 } end
 function Citizen.CreateThreadNow(fn) spawn(fn, nil) end
 function Citizen.Wait(ms)
 	if not current or coroutine.running() ~= current.co then
@@ -115,7 +146,7 @@ function Citizen.Wait(ms)
 	coroutine.yield(ms or 0)
 end
 function Citizen.SetTimeout(ms, fn)
-	spawn(function()
+	spawn_for(fn, function()
 		Citizen.Wait(ms)
 		fn()
 	end, nil)
@@ -184,7 +215,7 @@ local function run_remote(fn, args)
 	local function deliver()
 		if result[1] then callback({ table.unpack(result, 2, result.n) }) else callback(nil, result[2]) end
 	end
-	local t = { src = source, wake = 0, co = coroutine.create(function()
+	local t = { src = source, wake = 0, of = fn, co = coroutine.create(function()
 		local function trace(e) return debug.traceback(tostring(e), 2) end
 		result = table.pack(xpcall(fn, trace, table.unpack(args, 1, args.n)))
 		if waited then
@@ -195,7 +226,9 @@ local function run_remote(fn, args)
 	end) }
 	local prev = current
 	current = t
+	local scope = prof_begin(fn)
 	local ok, ms = coroutine.resume(t.co)
+	if scope then host.prof_leave(scope) end
 	current = prev
 	if not ok then error(debug.traceback(t.co, tostring(ms)), 0) end
 	if result then
@@ -241,18 +274,24 @@ end
 -- ---- events --------------------------------------------------------------------------------------
 local handlers, netSafe, nextKey = {}, {}, 0
 local invoking = nil
+local FALLBACK_EVENT = '__cfx_internal:commandFallback'
 
 function AddEventHandler(name, fn)
 	nextKey = nextKey + 1
 	handlers[name] = handlers[name] or {}
 	handlers[name][#handlers[name] + 1] = { key = nextKey, fn = fn }
+	if IS_SERVER and name == FALLBACK_EVENT then host.command_fallback_registered(true) end
 	return { key = nextKey, name = name }
 end
 function RemoveEventHandler(h)
 	local list = h and handlers[h.name]
 	if not list then return end
 	for i, e in ipairs(list) do
-		if e.key == h.key then table.remove(list, i) return end
+		if e.key == h.key then
+			table.remove(list, i)
+			if IS_SERVER and h.name == FALLBACK_EVENT and #list == 0 then host.command_fallback_registered(false) end
+			return
+		end
 	end
 end
 function RegisterNetEvent(name, fn)
@@ -271,7 +310,7 @@ function __vimp_dispatch(name, payload, src, fromNet, invoker)
 	local prevInv = invoking
 	invoking = invoker
 	for _, h in ipairs({ table.unpack(list) }) do
-		spawn(function() h.fn(table.unpack(args, 1, args.n)) end, src)
+		spawn_for(h.fn, function() h.fn(table.unpack(args, 1, args.n)) end, src)
 	end
 	invoking = prevInv
 end
@@ -309,7 +348,13 @@ if IS_SERVER then
 					local ok, v = pcall(json.decode, card)
 					card = ok and v or nil
 				end
-				say('card', table.concat(cardText(card, {}, 0), ' '))
+				-- Adaptive Cards define this text for hosts that can't render the card's version.
+				-- Use it literally on the legacy connection screen. No card action is processed.
+				local fallback = type(card) == 'table' and card.fallbackText or nil
+				if type(fallback) ~= 'string' or not fallback:find('%S') then
+					fallback = table.concat(cardText(card, {}, 0), ' ')
+				end
+				say('card', fallback)
 			end,
 			done = function(reason)
 				if reason == nil then
@@ -322,7 +367,7 @@ if IS_SERVER then
 			handover = function() end,
 		}
 		for _, h in ipairs({ table.unpack(list) }) do
-			spawn(function() h.fn(playerName, setKickReason, deferrals) end, id)
+			spawn_for(h.fn, function() h.fn(playerName, setKickReason, deferrals) end, id)
 		end
 	end
 end
@@ -417,7 +462,7 @@ function __vimp_command(name, src, raw)
 	local args = {}
 	for w in raw:gmatch('%S+') do args[#args + 1] = w end
 	table.remove(args, 1)
-	spawn(function() fn(src, args, raw) end, src)
+	spawn_for(fn, function() fn(src, args, raw) end, src)
 end
 function ExecuteCommand(line) host.execute(line) end
 
@@ -438,6 +483,8 @@ if IS_SERVER then
 	-- VI:MP's own: a command on behalf of a player in the game, as if they had typed it in the chat (with their
 	-- access rights). For a resource that carries the chat itself. True if a command of that name ran.
 	function ExecutePlayerCommand(id, line) return host.execute_as(tonumber(id) or 0, tostring(line or '')) end
+	function SetGameType(name) host.set_game_type(name) end
+	function SetMapName(name) host.set_map_name(name) end
 	function SetConvar(name, v) host.set_convar(name, tostring(v), false) end
 	function SetConvarReplicated(name, v) host.set_convar(name, tostring(v), true) end
 	SetConvarServerInfo = SetConvarReplicated
@@ -483,7 +530,7 @@ function __vimp_statechange(bagName, key, payload, replicated)
 	local value = msgpack.unpack(payload)
 	for _, h in pairs(stateHandlers) do
 		if (h.key == nil or h.key == '' or h.key == key) and (h.filter == nil or h.filter == '' or h.filter == bagName) then
-			spawn(function() h.fn(bagName, key, value, 0, replicated) end, nil)
+			spawn_for(h.fn, function() h.fn(bagName, key, value, 0, replicated) end, nil)
 		end
 	end
 end
@@ -607,6 +654,7 @@ if not IS_SERVER then
 		if p >= REMOTE then return host.player_ped(p - REMOTE) or 0 end
 		return 0
 	end
+	function GetPlayerLanguage() return host.launcher_language() or nil end
 	function GetPlayerName(p)
 		if isMe(p) then return host.player_name(me()) end
 		if p >= REMOTE then return host.player_name(p - REMOTE) end
@@ -656,6 +704,7 @@ if not IS_SERVER then
 		end
 	end)
 	function MumbleIsConnected() return true end
+	function MumbleIsActive() return host.voice_active() end
 	function MumbleSetServerAddress() end
 	function MumbleSetVoiceTarget(t) voice.target = t; changed() end
 	function MumbleClearVoiceTarget(t) voice.targets[t] = nil; changed() end
@@ -817,7 +866,7 @@ if not IS_SERVER then
 			data = ok and v or body
 		end
 		local function invoke(fn)
-			spawn(function()
+			spawn_for(fn, function()
 				local ok, err = xpcall(function() fn(data, answer) end, function(e)
 					if debug and debug.traceback then return debug.traceback(tostring(e), 2) end
 					return tostring(e)

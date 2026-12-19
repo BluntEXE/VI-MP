@@ -303,7 +303,9 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
             uint8_t bit = static_cast<uint8_t>(1 << i);
             bool broken = (want[vehstate::kDoorsBroken] & bit) != 0;
             if (broken && !(have[vehstate::kDoorsBroken] & bit)) {
-                vh::invoke<void>(0x5E39287F699930DFull, v, i, TRUE);  // SET_VEHICLE_DOOR_BROKEN
+                // Its last argument FALSE: the door falls off onto the ground. TRUE deleted it, and the door was seen
+                // vanishing from the copy instead of falling (synctest 19-12, detach lane).
+                vh::invoke<void>(0x5E39287F699930DFull, v, i, FALSE);  // SET_VEHICLE_DOOR_BROKEN
                 ++calls;
             } else if (!broken && ((want[vehstate::kDoorsOpen] ^ have[vehstate::kDoorsOpen]) & bit)) {
                 if (want[vehstate::kDoorsOpen] & bit) vh::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN

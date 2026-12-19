@@ -57,8 +57,9 @@ struct Weather {
 #[derive(Debug, Clone)]
 pub struct Clock {
     pub mode: TimeMode,
-    /// Fixed: minutes of the day at the server's clock 0, and the real ms a game minute lasts (0: stands still).
+    /// Fixed: minutes of the day at the last time/rate change, when that happened, and the real ms a game minute lasts (0: stands still).
     start_minutes: f64,
+    start_ms: u64,
     ms_per_minute: u16,
     /// Real: minutes added to UTC, and the unix time (ms) at the server's clock 0.
     utc_offset_min: i32,
@@ -82,6 +83,7 @@ impl Default for Clock {
         let mut c = Clock {
             mode: TimeMode::Fixed,
             start_minutes: 12.0 * 60.0,
+            start_ms: 0,
             ms_per_minute: DEFAULT_MS_PER_MINUTE,
             utc_offset_min: 0,
             unix_ms_at_zero: 0,
@@ -120,17 +122,20 @@ impl Clock {
     /// Sets the time of day it is at `now` (the server's clock, ms); a real or no clock becomes a running one.
     pub fn set_time(&mut self, now: u64, hour: u8, minute: u8) {
         self.mode = TimeMode::Fixed;
-        let elapsed = self.elapsed_minutes(now);
-        self.start_minutes = (f64::from(hour) * 60.0 + f64::from(minute) - elapsed).rem_euclid(24.0 * 60.0);
+        self.start_ms = now;
+        self.start_minutes = f64::from(hour) * 60.0 + f64::from(minute);
     }
 
     /// The pace from `now` on, keeping the time of day it is.
     pub fn set_scale(&mut self, now: u64, ms_per_minute: u16) {
-        let current = if self.mode == TimeMode::Fixed { self.time(now) } else { None };
-        self.ms_per_minute = ms_per_minute;
-        if let Some((h, m, _)) = current {
-            self.set_time(now, h, m);
+        if self.ms_per_minute == ms_per_minute {
+            return;
         }
+        if self.mode == TimeMode::Fixed {
+            self.start_minutes = self.fixed_minutes(now);
+            self.start_ms = now;
+        }
+        self.ms_per_minute = ms_per_minute;
     }
 
     pub fn describe_scale(&self, ms_per_minute: u16) -> String {
@@ -316,8 +321,9 @@ impl Clock {
         }
     }
 
-    fn elapsed_minutes(&self, now: u64) -> f64 {
-        if self.ms_per_minute == 0 { 0.0 } else { now as f64 / f64::from(self.ms_per_minute) }
+    fn fixed_minutes(&self, now: u64) -> f64 {
+        let elapsed = if self.ms_per_minute == 0 { 0.0 } else { now.saturating_sub(self.start_ms) as f64 / f64::from(self.ms_per_minute) };
+        (self.start_minutes + elapsed).rem_euclid(24.0 * 60.0)
     }
 
     /// Hour, minute and second of the day at `now`; None with no clock.
@@ -328,7 +334,7 @@ impl Clock {
                 let ms = self.unix_ms_at_zero as i64 + now as i64 + i64::from(self.utc_offset_min) * 60_000;
                 ms.rem_euclid(86_400_000) as f64 / 60_000.0
             }
-            TimeMode::Fixed => (self.start_minutes + self.elapsed_minutes(now)).rem_euclid(24.0 * 60.0),
+            TimeMode::Fixed => self.fixed_minutes(now),
         };
         let whole = m.floor();
         Some(((whole / 60.0) as u8 % 24, (whole % 60.0) as u8, ((m - whole) * 60.0) as u8 % 60))
@@ -429,10 +435,10 @@ mod tests {
         let mut c = Clock::default();
         c.set_time(0, 23, 59);
         c.convar(1_000, "vimp_time_scale", "0").unwrap();
-        assert_eq!(c.time(10_000), Some((23, 59, 0)));
+        assert_eq!(c.time(10_000), Some((23, 59, 30)));
         assert!(c.message(10_000).frozen);
         c.convar(10_000, "vimp_time_scale", "4000").unwrap();
-        assert_eq!(c.time(14_000), Some((0, 0, 0)));
+        assert_eq!(c.time(14_000), Some((0, 0, 30)));
         assert!(!c.message(14_000).frozen);
         assert!(c.convar(14_000, "vimp_time_scale", "65536").is_err());
         assert!(c.convar(14_000, "vimp_time_scale", "-1").is_err());

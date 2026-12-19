@@ -1,7 +1,11 @@
 ; VI:MP client settings. Copy to vimp.ini beside vimp.asi (in Larp\mods\).
 [vimp]
-; The vimp-server to join (host:port).
+; The vimp-server to join (host:port), when the game is started by `vimp play` (the launcher's Connect). A game opened
+; from the layer's own launcher is offline until a server is picked in F2 > Servers (client/lobby.h).
 server=127.0.0.1:7788
+; Where vimp.exe is: written by `vimp install` and `vimp play`, so a game opened from the layer's own launcher can list
+; servers (F2) and show resource pages. Not a setting.
+;nui_host=
 ; Your name over your head in the others' games. Default: this PC's name.
 name=
 ; server_keys=1 (default): every server gets a key of its own, made from a secret that never leaves this PC
@@ -145,9 +149,6 @@ freeroam_spawn=
 ; freeroam_kill=hash,hash: more script threads to end (hex, as vimp.log lists them). The story's own are always
 ; ended: F024C932, the prologue a new game starts, and 02FF4AE9, the story's script of a game past it (a save).
 freeroam_kill=
-; freeroam_blips=1: the story's mission icons are hidden on the map and the minimap, and a mission's script that
-; starts when you walk up to where one was is ended. 0: icons and missions left as the save has them.
-freeroam_blips=1
 ; freeroam_kill_ms: how often those are looked for. 0: every frame, so the story's script never gets to run
 ; (it took the player's tasks away: getting into a car was cancelled); 1000: once a second, as before 0.2.7.
 freeroam_kill_ms=0

@@ -77,6 +77,7 @@ struct Cfg {
     /// --synctest: one bot per lane (synctest.rs LANES), named sync-walk, sync-run..., that start when the `synctest`
     /// resource sends `synctest:go` (or at once in front of --center, facing --heading degrees).
     synctest: bool,
+    lanes: Vec<synctest::Kind>,
     heading: f32,
 }
 
@@ -89,9 +90,9 @@ fn usage() -> ! {
          \x20        [--scripts] [--event name:hex] [--latent name:bytes[:rate]] [--discord-pass <64 hex>]\n\
          \x20        [--drops [--gun 0x362C337E]]   (drop a weapon every 15 s, pick up the others')\n\
          \x20        [--jumptest]   (one bot that jumps in front of you when the jumptest resource says /jumptest)\n\
-         \x20        [--synctest [--center x,y,z --heading deg]]   (a row of bots, each walking, running, jumping, aiming,\n\
+         \x20        [--synctest [--lanes shoot,reload] [--center x,y,z --heading deg]]   (a row of bots, each walking, running, jumping, aiming,\n\
          \x20                       shooting, fighting, drawing a rifle, driving, steering or sounding a siren on its own\n\
-         \x20                       lane; the synctest resource says /synctest)\n\
+         \x20                       lane; the synctest resource says /synctest; --list-lanes lists names)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
 \n                  [--replay vimp-rec-<name>.csv [--offset 1.5,0]]   (one bot that plays a recording, in a loop)\n\
          \x20        --scenario car --for <player> [--name botcar] [--path line|circle|park] [--speed 5] [--drive 30] [--car-model 0x..] [--wait 300]"
@@ -100,6 +101,10 @@ fn usage() -> ! {
 }
 
 fn cfg() -> Cfg {
+    parse_cfg(std::env::args().skip(1))
+}
+
+fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
     let mut c = Cfg {
         discord_pass: None,
         server: format!("127.0.0.1:{DEFAULT_PORT}").parse().unwrap(),
@@ -127,9 +132,12 @@ fn cfg() -> Cfg {
         drops: false,
         jumptest: false,
         synctest: false,
+        lanes: Vec::new(),
         heading: 0.0,
     };
-    let mut a = std::env::args().skip(1);
+    let mut count_given = false;
+    let mut names_given = false;
+    let mut lanes_given = false;
     while let Some(k) = a.next() {
         if k == "--showcase" {
             c.showcase = true;
@@ -157,9 +165,6 @@ fn cfg() -> Cfg {
         }
         if k == "--synctest" {
             c.synctest = true;
-            c.count = synctest::LANES.len();
-            c.prefix = synctest::PREFIX.into();
-            c.names = synctest::LANES.iter().map(|k| synctest::bot_name(*k)).collect();
             continue;
         }
         if k == "--drops" {
@@ -175,10 +180,27 @@ fn cfg() -> Cfg {
             "--server" => {
                 c.server = v.to_socket_addrs().ok().and_then(|mut i| i.next()).unwrap_or_else(|| usage())
             }
-            "--count" => c.count = v.parse().unwrap_or_else(|_| usage()),
+            "--count" => {
+                count_given = true;
+                c.count = v.parse().unwrap_or_else(|_| usage());
+            }
             "--prefix" => c.prefix = v,
             "--discord-pass" => c.discord_pass = Some(v),
-            "--names" => c.names = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect(),
+            "--names" => {
+                names_given = true;
+                c.names = v.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+            }
+            "--lanes" => {
+                if lanes_given {
+                    eprintln!("pass --lanes once, as a comma-separated list");
+                    usage();
+                }
+                lanes_given = true;
+                c.lanes = synctest::select_lanes(&v).unwrap_or_else(|e| {
+                    eprintln!("{e}; use --list-lanes to see the names");
+                    usage()
+                });
+            }
             "--radius" => c.radius = v.parse().unwrap_or_else(|_| usage()),
             "--heading" => c.heading = v.parse().unwrap_or_else(|_| usage()),
             "--speed" => c.speed = v.parse().unwrap_or_else(|_| usage()),
@@ -235,6 +257,21 @@ fn cfg() -> Cfg {
             }
             _ => usage(),
         }
+    }
+    if lanes_given && !c.synctest {
+        eprintln!("--lanes requires --synctest");
+        usage();
+    }
+    if c.synctest {
+        if count_given || names_given || c.jumptest || c.ghost.is_some() || c.replay.is_some() {
+            eprintln!("--synctest supplies the count and names; use --lanes to select scenarios");
+            usage();
+        }
+        if !lanes_given {
+            c.lanes = synctest::LANES.to_vec();
+        }
+        c.count = c.lanes.len();
+        c.names = c.lanes.iter().copied().map(synctest::bot_name).collect();
     }
     c
 }
@@ -337,6 +374,12 @@ fn scenario_args() -> Option<scenario::Scenario> {
 }
 
 fn main() {
+    if std::env::args().skip(1).eq(["--list-lanes"].into_iter().map(str::to_owned)) {
+        for lane in synctest::available_lanes() {
+            println!("{}", lane.name());
+        }
+        return;
+    }
     if let Some(s) = scenario_args() {
         std::process::exit(scenario::run(s));
     }
@@ -357,6 +400,7 @@ fn main() {
         println!("replay: {} rows, {:.1} s, model 0x{:016X}", rows.len(), rows.last().unwrap().0 as f32 / 1000.0, c.model);
         rows
     });
+    let foot_lanes = c.lanes.iter().filter(|lane| !lane.has_car()).count();
     let mut bots: Vec<Bot> = (0..c.count)
         .map(|i| {
             let sock = UdpSocket::bind("0.0.0.0:0").expect("socket");
@@ -384,7 +428,10 @@ fn main() {
                 asked: Default::default(),
                 drop_turn: u64::MAX,
                 jt: jumptest::JumpTest::new(),
-                lane: synctest::Lane::new(i, c.car_model),
+                lane: match c.lanes.get(i) {
+                    Some(&lane) => synctest::Lane::selected(lane, i, c.count, foot_lanes, c.car_model),
+                    None => synctest::Lane::new(i, c.car_model),
+                },
             }
         })
         .collect();

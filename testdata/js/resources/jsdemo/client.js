@@ -35,6 +35,20 @@ const beat = setInterval(() => {
 	console.log('async code goes on after a wait');
 })();
 
+on('onClientScriptError', (e) => {
+	console.log('js heard an error:', e.resource, e.runtime, e.message, `${e.file}:${e.line}`);
+	if (e.message.includes('hidden')) CancelEvent();
+});
+setTimeout(() => {
+	throw new Error('shown');
+}, 600);
+setTimeout(async () => {
+	throw new Error('hidden');
+}, 700);
+setTimeout(() => {
+	Promise.reject(new Error('dropped'));
+}, 800);
+
 LocalPlayer.state.set('mood', 'happy', false);
 console.log('state bag:', LocalPlayer.state.mood);
 

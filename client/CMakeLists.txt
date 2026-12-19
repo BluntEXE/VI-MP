@@ -87,6 +87,7 @@ endfunction()
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/prelude.lua" prelude_lua kPreludeLua)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/prelude_compat.lua" prelude_compat_lua kPreludeCompatLua)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/prelude_runtimes.lua" prelude_runtimes_lua kPreludeRuntimesLua)
+embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/profiler.html" profiler_html kProfilerHtml)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/js_api.js" js_api_js kJsApi)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/js_client.js" js_client_js kJsClient)
 
@@ -148,7 +149,7 @@ set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
 add_subdirectory("${OPUS_DIR}" opus EXCLUDE_FROM_ALL)
 
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp native_prompts.cpp voice.cpp ui_fonts.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp syscursor.cpp native_prompts.cpp voice.cpp ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32)
@@ -179,6 +180,10 @@ target_compile_definitions(wire_test PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
 # follow_test: replays a recording through follow.h (how a remote ped follows its poses), no game.
 add_executable(follow_test follow_test.cpp)
 target_compile_options(follow_test PRIVATE /W4 /EHsc /utf-8)
+
+# pushask_test: pushask.h (when pushing a vehicle no one drives asks the server for it), no game.
+add_executable(pushask_test pushask_test.cpp)
+target_compile_options(pushask_test PRIVATE /W4 /EHsc /utf-8)
 
 # interp_test: interp.h (the curve a copy is drawn on between poses) against a recorded walk, no game.
 add_executable(interp_test interp_test.cpp)
@@ -215,6 +220,10 @@ target_compile_options(globalblips_test PRIVATE /W4 /EHsc /utf-8)
 # personal_test: personal.h (the player's own pages and themes: the folder, the colours, the feed), no game.
 add_executable(personal_test personal_test.cpp)
 target_compile_options(personal_test PRIVATE /W4 /EHsc /utf-8)
+
+# serverlist_test: serverlist.h (the in-game server list as text), no game.
+add_executable(serverlist_test serverlist_test.cpp)
+target_compile_options(serverlist_test PRIVATE /W4 /EHsc /utf-8)
 
 # serverui_test: serverui.h (the parts of the built-in interface a server turns off), no game.
 add_executable(serverui_test serverui_test.cpp)
@@ -280,6 +289,10 @@ target_compile_options(jitter_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(pending_test pending_test.cpp)
 target_compile_options(pending_test PRIVATE /W4 /EHsc /utf-8)
 
+# player_spawn_test: occurrence, late results and model streaming budget, no game.
+add_executable(player_spawn_test player_spawn_test.cpp)
+target_compile_options(player_spawn_test PRIVATE /W4 /EHsc /utf-8)
+
 # bodyshape_test: the body shape and size held on peds (bodyshape.h) over a made-up ped, no game.
 add_executable(bodyshape_test bodyshape_test.cpp)
 target_compile_options(bodyshape_test PRIVATE /W4 /EHsc /utf-8)
@@ -315,6 +328,11 @@ target_compile_options(nui_surface_test PRIVATE /W4 /EHsc /utf-8)
 # array walked within its bounds, the buttons polled, the log line), no game.
 add_executable(mouseblock_test mouseblock_test.cpp)
 target_compile_options(mouseblock_test PRIVATE /W4 /EHsc /utf-8)
+
+# syscursor_test: Windows' cursor for a page while the game hides and pins it (syscursor.h: what the game asks of it
+# meanwhile is kept and given back). The test plays user32: the PC's own cursor does not move. No game.
+add_executable(syscursor_test syscursor_test.cpp)
+target_compile_options(syscursor_test PRIVATE /W4 /EHsc /utf-8)
 
 # screenproj_test: when the game's own screen projection is trusted for the name tags (screenproj.h), no game.
 add_executable(screenproj_test screenproj_test.cpp)
@@ -359,6 +377,13 @@ target_compile_options(chatedit_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(concore_test concore_test.cpp)
 target_compile_options(concore_test PRIVATE /W4 /EHsc /utf-8)
 
+# profiler_test: the F8 console's profiler without the game (profiler.h: the recording, its file, its commands' words).
+add_executable(profiler_test profiler_test.cpp)
+target_compile_options(profiler_test PRIVATE /W4 /EHsc /utf-8)
+
+add_executable(scripterror_test scripterror_test.cpp)
+target_compile_options(scripterror_test PRIVATE /W4 /EHsc /utf-8)
+
 # chatcmd_test: the chat's commands (chatcmd.h: words, coordinates, times, players, the server's list, Tab), no game.
 add_executable(chatcmd_test chatcmd_test.cpp)
 target_compile_options(chatcmd_test PRIVATE /W4 /EHsc /utf-8)
@@ -367,7 +392,7 @@ target_compile_options(chatcmd_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(ui_preview ui_preview.cpp ui_fonts.rc)
 target_compile_options(ui_preview PRIVATE /W4 /EHsc /utf-8)
 # scripts_test: the client scripts (scripts.cpp) against a real vimp-server, natives stubbed, no game.
-add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp native_prompts.cpp voice.cpp)
+add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp syscursor.cpp native_prompts.cpp voice.cpp)
 target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_VERSION_STR="${VIMP_VERSION}")
 target_include_directories(scripts_test PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm shcore windowscodecs ole32)
@@ -386,3 +411,7 @@ target_compile_definitions(voice_test PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}"
 add_executable(script_guard_test script_guard_test.cpp script_sandbox.cpp)
 target_link_libraries(script_guard_test PRIVATE lua54)
 target_compile_options(script_guard_test PRIVATE /W4 /EHsc /utf-8)
+
+# The server/resource namespace of client key-value files; no game, socket, or Lua required.
+add_executable(kvp_namespace_test kvp_namespace_test.cpp)
+target_compile_options(kvp_namespace_test PRIVATE /W4 /EHsc /utf-8)

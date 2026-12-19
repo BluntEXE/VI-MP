@@ -1567,6 +1567,89 @@ mod handover {
     }
 
     #[test]
+    fn scripts_read_seats_the_server_believes() {
+        let xs = [0.0, 3.0, 400.0];
+        let (mut w, ids, car) = setup(Conditions::PERFECT, 1, &xs);
+        let (a, b, c) = (ids[0], ids[1], ids[2]);
+        let (ida, idb, idc) = (w.id(a), w.id(b), w.id(c));
+        w.cl[a].set_node(ida, vimp_proto::NODE_HEALTH, vimp_proto::health(160, false));
+        w.cl[a].set_node(ida, vimp_proto::NODE_WEAPON, vimp_proto::weapon(0xA271_9263, false));
+        w.cl[a].set_node(car, vimp_proto::NODE_APPEARANCE, vimp_proto::appearance(0xC0B1_2764_9D0E_3347, 0));
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        let see = |w: &World, net: u16| w.core.entity_view(net).unwrap();
+        let driver = see(&w, ida);
+        assert_eq!((driver.vehicle, driver.health, driver.weapon), (Some((car, -1)), 160, Some(0)));
+        assert_eq!((see(&w, car).model, see(&w, car).owner, see(&w, car).vehicle), (0xC0B1_2764_9D0E_3347, ida, None));
+        w.cl[b].request_seat(car, 0, true);
+        w.cl[c].set_node(idc, NODE_VEHICLE, vehicle(car, 1));
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert_eq!(w.core.seat_holder(car, 0), Some(idb));
+        assert_eq!(see(&w, idb).vehicle, None, "given the seat, not in it yet");
+        assert_eq!(see(&w, idc).vehicle, None, "400 m away");
+        w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, 0));
+        w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert_eq!(see(&w, idb).vehicle, Some((car, 0)));
+        w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(0, 0));
+        w.cl[a].set_node(ida, vimp_proto::NODE_HEALTH, vimp_proto::health(100, true));
+        w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert_eq!((see(&w, ida).vehicle, see(&w, ida).health), (None, 0));
+        assert_eq!(w.core.entity_views(), w.core.entity_views().iter().map(|v| see(&w, v.net)).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn scripts_read_how_a_car_moves_and_what_state_it_is_in() {
+        use vimp_proto::{VehState, NODE_MOTION, NODE_NPC_REACT, NODE_VEHSTATE};
+        let xs = [0.0, 200.0];
+        let (mut w, ids, car) = setup(Conditions::PERFECT, 5, &xs);
+        let (a, ida) = (ids[0], w.id(ids[0]));
+        let see = |w: &World, net: u16| w.core.entity_view(net).unwrap();
+        let drive = |w: &mut World| {
+            if w.now % 50 == 0 {
+                let l = w.local(a);
+                w.walk(a, at(0.0));
+                w.walk(ids[1], at(200.0));
+                w.cl[a].send_vehicle_move(car, vimp_proto::Pose { vel: [3.0, 4.0, 0.0], rot: [0.5, -0.25], ..at(1.0) }, l);
+            }
+        };
+        w.run(500, drive);
+        let seen = see(&w, car);
+        assert_eq!((seen.velocity, seen.tilt, seen.state), ([3.0, 4.0, 0.0], [0.5, -0.25], Some(VehState::UNSAID)));
+        assert_eq!((see(&w, ida).state, see(&w, ida).ragdoll), (None, false));
+        w.cl[a].set_node(car, NODE_VEHSTATE, vec![1, 0, 2, 0, 200, 25, 0b0100_1110, 0, 0, 0, 0, 0b0101_0000, 3, 0]);
+        w.cl[a].set_node(ida, NODE_MOTION, vimp_proto::motion(vimp_proto::MOTION_RAGDOLL, 0, 0, 0));
+        w.cl[a].send_blob(blob::KIND_HELLO_NPCS, &[]);
+        w.run(500, drive);
+        w.cl[a].claim(2, vimp_proto::ENTITY_PED);
+        w.run(500, drive);
+        let want = VehState {
+            doors_open: 1,
+            tyres_burst: 2,
+            body: 200,
+            engine: 25,
+            lights: Some((true, true)),
+            siren: true,
+            locked: Some(true),
+        };
+        assert_eq!(see(&w, car).state, Some(want));
+        assert!(see(&w, ida).ragdoll);
+        let npc = w.cl[a].mine[&2];
+        assert!(!see(&w, npc).ragdoll);
+        w.cl[a].set_node(npc, NODE_NPC_REACT, vimp_proto::npc_react(vimp_proto::REACT_KNOCKDOWN, 0, 0));
+        w.run(500, drive);
+        assert!(see(&w, npc).ragdoll);
+        w.run(2_500, |w| w.walk(ids[1], at(200.0)));
+        assert_eq!((see(&w, car).owner, see(&w, car).velocity), (ida, [0.0; 3]), "its game went silent");
+        w.run(500, drive);
+        assert_eq!(see(&w, car).velocity, [3.0, 4.0, 0.0]);
+        let bye = w.cl[a].bye();
+        w.net.send(w.now, a + 1, SERVER, bye);
+        w.dead[a] = true;
+        w.run(1000, |w| w.walk(ids[1], at(200.0)));
+        let kept = see(&w, car);
+        assert_eq!((kept.owner, kept.velocity, kept.tilt, kept.state), (0, [0.0; 3], [0.5, -0.25], Some(want)), "kept still, as it was left");
+    }
+
+    #[test]
     fn a_player_who_says_it_sits_at_a_held_wheel_does_not_take_the_car() {
         // A derby: B's game mistook A's car (the same model, a crash away) for a parked one of its own and asks
         // for A's wheel, then says it sits there. The seat is refused as taken, and the car stays A's.
@@ -1837,7 +1920,11 @@ mod handover {
         let (a, b) = (ids[0], ids[1]);
         let ida = w.id(a);
         w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
-        assert!(w.cl[a].blobs.iter().any(|(k, body)| *k == blob::KIND_HELLO_VEHICLES && body.first() == Some(&blob::VEHICLES_PARK)), "the server says it takes PARK");
+        assert!(
+            w.cl[a].blobs.iter().any(|(k, body)| *k == blob::KIND_HELLO_VEHICLES
+                && body.first().is_some_and(|f| f & blob::VEHICLES_PARK != 0)),
+            "the server says it takes PARK"
+        );
         // Parking while at the wheel does nothing.
         w.cl[a].send_blob(blob::KIND_PARK, &blob::park(car));
         w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
@@ -1872,6 +1959,54 @@ mod handover {
         w.cl[a].send_blob(blob::KIND_PARK, &blob::park(car));
         w.run(1000, |w| tick(w, &ids, &far, car, 1.0, &[]));
         assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb));
+    }
+
+    /// B pushes A's car while no one drives it (KIND_PUSH): it is B's, so B's game moves it. Not while A drives it,
+    /// not from beyond PUSH_REACH, and not straight back to A within PUSH_HOLD_MS (two players pushing the same car).
+    #[test]
+    fn a_car_pushed_while_no_one_drives_it_goes_to_the_pusher() {
+        for (seed, loss) in [(31, 0.0), (32, 0.10)] {
+            let xs = [0.0, 5.0];
+            let (mut w, ids, car) = setup(Conditions::bad(loss), seed, &xs);
+            let (a, b) = (ids[0], ids[1]);
+            let (ida, idb) = (w.id(a), w.id(b));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert!(
+                w.cl[b].blobs.iter().any(|(k, body)| *k == blob::KIND_HELLO_VEHICLES
+                    && body.first().is_some_and(|f| f & blob::VEHICLES_PUSH != 0)),
+                "the server says it takes PUSH"
+            );
+            // A at the wheel: no.
+            w.cl[b].send_blob(blob::KIND_PUSH, &blob::push(car));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car), Some((ida, 0)));
+            // A gets out and stays by it: still A's.
+            w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(0, 0));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car), Some((ida, 0)), "{:?}", w.core.log);
+            // B 20 m away: no.
+            let far = [0.0, 20.0];
+            w.run(500, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            w.cl[b].send_blob(blob::KIND_PUSH, &blob::push(car));
+            w.run(1000, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car), Some((ida, 0)));
+            // B beside it: B's.
+            w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[b].send_blob(blob::KIND_PUSH, &blob::push(car));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 2.0, &[a]));
+            assert_eq!(w.core.vehicle_owner(car), Some((idb, 1)), "{:?}", w.core.log);
+            assert!(w.core.log.iter().any(|l| l.contains("a player pushes it")));
+            assert_eq!(w.cl[a].owners.get(&car), Some(&(idb, 1)), "A is told");
+            // A pushes it back at once: no.
+            w.cl[a].send_blob(blob::KIND_PUSH, &blob::push(car));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 2.0, &[a]));
+            assert_eq!(w.core.vehicle_owner(car), Some((idb, 1)));
+            // After PUSH_HOLD_MS: A's again.
+            w.run(2500, |w| tick(w, &ids, &xs, car, 2.0, &[a]));
+            w.cl[a].send_blob(blob::KIND_PUSH, &blob::push(car));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 2.0, &[b]));
+            assert_eq!(w.core.vehicle_owner(car), Some((ida, 2)), "{:?}", w.core.log);
+        }
     }
 
     /// A kept vehicle goes after vimp_vehicle_keep, for everyone.
@@ -2586,6 +2721,58 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
     }
 }
 
+#[test]
+fn adaptive_card_fallback_is_plain_connecting_text_not_a_submission() {
+    use vimp_server::{resources::Resource, script::Runtime};
+    let dir = std::env::temp_dir().join(format!("vimp-sim-card-fallback-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fxmanifest.lua"), "fx_version 'cerulean'\nserver_script 'server.lua'").unwrap();
+    std::fs::write(dir.join("server.lua"), r#"
+        AddEventHandler('playerConnecting', function(name, _, deferrals)
+            deferrals.defer()
+            Wait(0)
+            local card = {
+                type = 'AdaptiveCard', version = '1.5',
+                body = { { type = 'TextBlock', text = 'Interactive form' } },
+                actions = { { type = 'Action.Submit', data = { accepted = true } } },
+            }
+            if name == 'Table' then
+                card.fallbackText = '<b>Open the portal to accept the rules.</b>'
+            elseif name == 'Json' then
+                card.fallbackText = 'Este formulario requiere otra versión.'
+                card = json.encode(card)
+            elseif name == 'Blank' then
+                card.fallbackText = '   '
+            elseif name == 'Long' then
+                card.fallbackText = ('é'):rep(300)
+            end
+            deferrals.presentCard(card, function()
+                SetConvar('card_callback_ran', '1')
+                deferrals.done()
+            end)
+        end)
+    "#).unwrap();
+    let mut rt = Runtime::new(Default::default());
+    rt.start(&Resource::load("card", &dir).unwrap()).unwrap();
+    let mut w = World::new(Conditions::PERFECT, 56);
+    w.core.ask_before_joining(true);
+    for name in ["Table", "Json", "Blank", "Long"] {
+        w.cl.push(Client::new(name));
+        w.skew.push(1_000_000 * w.cl.len() as u64 + 37);
+        w.dead.push(false);
+    }
+    let mut log = Vec::new();
+    w.run(500, |w| pump(w, &mut rt, &mut log));
+    let text = |i: usize| w.cl[i].connecting.as_deref().unwrap_or("");
+    assert_eq!(text(0), "card: <b>Open the portal to accept the rules.</b>");
+    assert_eq!(text(1), "card: Este formulario requiere otra versión.");
+    assert_eq!(text(2), "card: Interactive form");
+    assert_eq!(text(3), format!("card: {}", "é".repeat(253)));
+    assert!(w.cl.iter().all(|c| c.id.is_none() && c.refused.is_none()));
+    assert_eq!(rt.convar("card_callback_ran"), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// playerConnecting with deferrals: an allow list lets one in and not another, the screen shows what
 /// it says meanwhile, a canceled event gives the kick reason, and one nobody decides about times out.
 #[test]
@@ -2774,9 +2961,12 @@ mod pvp {
             near(&mut w, a, b, 1_000);
             w.cl[b].set_node(idb, NODE_HEALTH, health(0, true));
             near(&mut w, a, b, 2_000);
+            let death = |w: &World, id: u16| w.core.entity_view(id).unwrap().death;
+            assert_eq!((death(&w, idb), death(&w, ida)), (Some((ida, PISTOL as u64)), None));
             // He comes back; then dies with no one's hit (a fall).
             w.cl[b].set_node(idb, NODE_HEALTH, health(200, false));
             near(&mut w, a, b, 1_000);
+            assert_eq!(death(&w, idb), None);
             w.cl[b].set_node(idb, NODE_HEALTH, health(0, true));
             near(&mut w, a, b, 2_000);
             // Beto runs Ana over.
@@ -2785,6 +2975,7 @@ mod pvp {
             near(&mut w, a, b, 2_000);
             w.cl[a].set_node(ida, NODE_HEALTH, health(0, true));
             near(&mut w, a, b, 3_000);
+            assert_eq!(death(&w, ida), Some((idb, 0)));
             let want = vec![(idb, Some(ida), PISTOL as u64), (idb, None, 0), (ida, Some(idb), 0)];
             assert_eq!(deaths(&mut w), want, "seed {seed}");
             // The line is the chat resource's: the server itself says nothing.
@@ -3248,6 +3439,83 @@ fn routing_buckets_hide_players_in_other_worlds() {
     assert!(sees(ida).is_empty(), "Ana must not see Bob in bucket 3");
 }
 
+/// Two nearby players, both visible in the default bucket after an ordinary scope tick.
+fn nearby_bucket_switch_pair(batch_ms: u64) -> (Core, u16, u16) {
+    let mut cfg = Config::default();
+    cfg.relay_instant = true;
+    cfg.relay_batch_ms = batch_ms;
+    let mut core = Core::new(cfg);
+    for (peer, name) in [(1, "Ana"), (2, "Beto")] {
+        core.on_datagram(addr(peer), &Msg::Hello { version: vimp_proto::VERSION, name: name.into() }.encode(), 0);
+    }
+    let ids = core.player_ids();
+    let (a, b) = (ids[0], ids[1]);
+    bucket_switch_pose(&mut core, 1, a, 1, 1, 0.0);
+    bucket_switch_pose(&mut core, 2, b, 1, 1, 1.0);
+    core.step(50);
+    assert!(bucket_switch_positions(&mut core, a).contains(&0.0));
+    (core, a, b)
+}
+
+fn bucket_switch_pose(core: &mut Core, peer: usize, net: u16, seq: u32, ms: u64, x: f32) {
+    core.on_datagram(addr(peer), &Msg::Move { net, seq, t: ms as u32, pose: at(x) }.encode(), ms);
+}
+
+fn bucket_switch_positions(core: &mut Core, net: u16) -> Vec<f32> {
+    core.take_out().into_iter().filter(|(dest, _)| *dest == addr(2)).flat_map(|(_, b)| match Msg::decode(&b) {
+        Some(Msg::Snapshot { moved, .. }) => moved.into_iter().filter(|m| m.net == net).map(|m| m.pose.pos[0]).collect(),
+        _ => Vec::new(),
+    }).collect()
+}
+
+#[test]
+fn instant_pose_relay_stops_before_next_tick_when_a_player_switches_buckets() {
+    let (mut core, a, b) = nearby_bucket_switch_pair(0);
+    for (i, switched) in [a, b].into_iter().enumerate() {
+        assert!(core.set_player_routing_bucket(switched, 8));
+        let seq = 2 + i as u32 * 2;
+        bucket_switch_pose(&mut core, 1, a, seq, 51 + i as u64 * 2, 2.0);
+        assert!(bucket_switch_positions(&mut core, a).is_empty(), "old seer after moving player {switched}");
+        assert!(core.set_player_routing_bucket(switched, 0));
+        bucket_switch_pose(&mut core, 1, a, seq + 1, 52 + i as u64 * 2, 3.0);
+        assert_eq!(bucket_switch_positions(&mut core, a), [3.0]);
+    }
+}
+
+#[test]
+fn queued_pose_batch_is_rechecked_after_a_bucket_switch() {
+    let (mut core, a, b) = nearby_bucket_switch_pair(10);
+    bucket_switch_pose(&mut core, 1, a, 2, 51, 2.0);
+    assert_eq!(bucket_switch_positions(&mut core, a), [2.0]);
+    bucket_switch_pose(&mut core, 1, a, 3, 53, 3.0);
+    assert!(bucket_switch_positions(&mut core, a).is_empty(), "pose is waiting for its batch");
+    assert!(core.set_player_routing_bucket(b, 8));
+    core.poll(62);
+    assert!(bucket_switch_positions(&mut core, a).is_empty(), "do not send the buffered position to the old bucket");
+    assert!(core.set_player_routing_bucket(b, 0));
+    bucket_switch_pose(&mut core, 1, a, 4, 75, 4.0);
+    assert_eq!(bucket_switch_positions(&mut core, a), [4.0]);
+}
+
+#[test]
+fn new_identity_is_not_sent_to_seers_in_the_previous_bucket() {
+    let (mut core, a, b) = nearby_bucket_switch_pair(0);
+    assert!(core.set_player_routing_bucket(b, 8));
+    assert!(core.set_shown_name(a, "New display name"));
+    core.step(100);
+    let names = |core: &mut Core| -> Vec<String> {
+        core.take_out().into_iter().filter(|(dest, _)| *dest == addr(2)).filter_map(|(_, bytes)| match Msg::decode(&bytes) {
+            Some(Msg::Rel { item: vimp_proto::Item::Node { net, node: NODE_IDENTITY, data, .. }, .. }) if net == a =>
+                String::from_utf8(data).ok(),
+            _ => None,
+        }).collect()
+    };
+    assert!(!names(&mut core).iter().any(|n| n == "New display name"));
+    assert!(core.set_player_routing_bucket(b, 0));
+    core.step(150);
+    assert!(names(&mut core).iter().any(|n| n == "New display name"), "scope-in still includes the latest identity");
+}
+
 /// vimp_client_logs: a game that offers its log is asked for it, and what it sends comes out for its file in order,
 /// with 20 % loss; a game that does not offer it, or a server with it off, gets no ask; over the rate is cut and said.
 #[test]
@@ -3548,6 +3816,37 @@ fn without_the_chat_feature_no_line_is_relayed() {
     w.run(1_000, |_| {});
     assert!(lines(&w.cl[a]).iter().any(|l| l.contains("Passive mode on")), "{:?}", lines(&w.cl[a]));
     assert!(lines(&w.cl[b]).iter().any(|l| l.contains("Lucía is in passive mode")), "{:?}", lines(&w.cl[b]));
+}
+
+/// A client still advertises chat support so a resource can start later without reconnecting,
+/// but leaving chat out must not send a welcome to a chat window that is unavailable.
+#[test]
+fn no_chat_resource_does_not_send_welcome_at_join() {
+    use vimp_proto::blob;
+    use vimp_server::features::Features;
+
+    let mut w = World::new(Conditions::PERFECT, 34);
+    w.core.set_features(Features { chat: false, ..Features::ALL });
+    let a = w.add("Lucía");
+    let b = w.add("Mateo");
+    for i in [a, b] {
+        w.cl[i].send_blob(blob::KIND_HELLO_CHAT, &[]);
+    }
+    let lines = |c: &Client| -> Vec<String> {
+        c.blobs.iter().filter(|(k, _)| *k == blob::KIND_CHAT).filter_map(|(_, body)| blob::read_chat(body)).map(|l| l.2).collect()
+    };
+    w.run(1_000, |_| {});
+    assert!(lines(&w.cl[a]).is_empty(), "{:?}", lines(&w.cl[a]));
+    assert!(lines(&w.cl[b]).is_empty(), "{:?}", lines(&w.cl[b]));
+
+    // Starting the resource keeps the negotiated sessions usable.
+    w.core.set_features(Features::ALL);
+    w.cl[a].send_blob(blob::KIND_CHAT, b"hola");
+    let later = w.add("Ana");
+    w.cl[later].send_blob(blob::KIND_HELLO_CHAT, &[]);
+    w.run(1_000, |_| {});
+    assert_eq!(lines(&w.cl[b]), ["hola"]);
+    assert!(lines(&w.cl[later]).iter().any(|line| line.ends_with(". Enter to chat.")));
 }
 
 /// A client that keeps files on disk (HELLO_CACHE) gets each file's hash and START, asks for the one it does not
@@ -4572,4 +4871,59 @@ fn ambient_people_and_traffic_are_shared_by_default() {
     assert!(answered.contains(&blob::KIND_HELLO_VEHICLES), "players' vehicles are still shared");
     assert!(answered.contains(&blob::KIND_HELLO_NPCS), "the game's own people are shared (one game makes them where two players meet)");
     assert!(answered.contains(&blob::KIND_HELLO_TRAFFIC), "and the game's own traffic and parked cars");
+}
+
+#[test]
+fn scoped_player_baseline_survives_the_first_snapshot_being_dropped_with_legacy_fallback() {
+    use vimp_proto::{blob, Item, Moved};
+
+    let mut core = Core::new(Config::default());
+    let mut join = |node, name: &str| {
+        core.on_datagram(addr(node), &Msg::Hello { version: vimp_proto::VERSION, name: name.into() }.encode(), 0);
+        core.player_ids().into_iter().max().unwrap()
+    };
+    let source = join(1, "source");
+    let observer_id = join(2, "observer");
+    join(3, "legacy");
+    let hello = blob::split(blob::KIND_HELLO_NET, &blob::hello_net(blob::NET_PLAYER_BASELINE, 0)).pop().unwrap();
+    core.on_datagram(addr(2), &Msg::Rel { seq: 1, item: hello }.encode(), 10);
+
+    let mut observer = Client::new("observer");
+    observer.net_want = blob::NET_PLAYER_BASELINE;
+    observer.id = Some(observer_id);
+    for (_, b) in core.take_out().into_iter().filter(|(a, _)| *a == addr(2)) {
+        observer.on_datagram(&b, 10);
+    }
+
+    core.on_datagram(addr(1), &Msg::Move { net: source, seq: 1, t: 20, pose: at(10.0) }.encode(), 20);
+    core.step(50);
+    let mut saw_baseline = false;
+    let mut saw_legacy = false;
+    let mut baseline_packet = None;
+    for (to, b) in core.take_out() {
+        match Msg::decode(&b) {
+            Some(Msg::Rel { item: Item::PlayerBaseline { net, t, pose }, .. }) if net == source => {
+                assert_eq!(to, addr(2), "legacy peers never get the new item");
+                assert_eq!((t, pose.pos[0]), (20, 10.0));
+                saw_baseline = true;
+                baseline_packet = Some(b.clone());
+            }
+            Some(Msg::Rel { item: Item::Entity { net, .. }, .. }) if net == source && to == addr(3) => saw_legacy = true,
+            _ => {}
+        }
+        if to == addr(2) && !matches!(Msg::decode(&b), Some(Msg::Snapshot { .. })) {
+            observer.on_datagram(&b, 50);
+        }
+    }
+    assert!(saw_baseline && saw_legacy);
+    assert_eq!(observer.remotes[&source].timeline.nth(0), Some((20, at(10.0))));
+    observer.on_datagram(&baseline_packet.unwrap(), 60);
+    let moved = vec![
+        Moved { net: source, t: 19, pose: at(1000.0) },
+        Moved { net: source, t: 40, pose: at(12.0) },
+    ];
+    observer.on_datagram(&Msg::Snapshot { tick: 1, moved }.encode(), 70);
+    let timeline = &observer.remotes[&source].timeline;
+    assert_eq!(timeline.len(), 2, "a delayed pre-baseline pose and a repeated introduction do not change history");
+    assert_eq!(timeline.nth(1), Some((40, at(12.0))));
 }
