@@ -38,7 +38,7 @@
 //!   doors    opens and closes each of the six door/hood/trunk slots separately
 //!   lights   cycles lights off, low beams and high beams
 //!   vehhealth stages body/engine health, then repairs
-//!   detach   detaches one door, then repairs it (not deformation or bumpers)
+//!   detach   detaches one door, then repairs it once a minute (not deformation or bumpers)
 //!   tyrewindow bursts one tyre, removes one window, then repairs both
 //!   dirt     goes from clean to very dirty and then clean again
 //!   park     drives to the far end and parks there, nose up a little as on a slight slope (PARK_TILT), gets out
@@ -389,6 +389,8 @@ const VS2_ENGINE_ON: u8 = 4;
 const VS2_SIREN_AUDIO: u8 = 8;
 const VS2_BODY_KNOWN: u8 = 64;
 const VEHSTAGE_MS: u64 = 4_000;
+/// The detach lane's cycle in stages: restored for one, detached for the rest (60 s).
+const DETACH_STAGES: u64 = 15;
 const PARTS_INTACT: [u8; 6] = [0, 0, 0, 0, 250, 250];
 
 /// The fields used by these test lanes. VEHSTATE is documented in docs/PROTOCOL.md and decoded in
@@ -451,9 +453,10 @@ fn vehicle_stimulus_at(kind: Kind, elapsed: u64, running: bool) -> VehicleStimul
             // Nearly dead: a copy at 20 of 250 showed nothing (synctest 19-12); this low its engine smokes.
             _ => { v.parts[4] = 125; v.parts[5] = 5; "body 125/250, engine 5/250" }
         },
-        Kind::Detach => match phase % 3 {
+        // One door a minute: each detach leaves a door on the ground, and every 12 s the lane filled the floor
+        // with them (synctest 19-12).
+        Kind::Detach => match phase % DETACH_STAGES {
             0 => "door restored",
-            1 => { v.parts[1] = 1; "door slot 0 detached" }
             _ => { v.parts[1] = 1; "door slot 0 detached" }
         },
         Kind::TyreWindow => match phase % 4 {
@@ -1596,7 +1599,8 @@ mod tests {
         assert_eq!(&at(Kind::VehHealth, 3)[4..6], &[125, 5]);
         assert_eq!(&at(Kind::VehHealth, 4)[4..6], &[250, 250]);
         assert_eq!(where_byte(Kind::Detach, 1, 1), 1);
-        assert_eq!(where_byte(Kind::Detach, 3, 1), 0);
+        assert_eq!(where_byte(Kind::Detach, DETACH_STAGES - 1, 1), 1);
+        assert_eq!(where_byte(Kind::Detach, DETACH_STAGES, 1), 0);
         assert_eq!(&at(Kind::TyreWindow, 1)[2..4], &[1, 0]);
         assert_eq!(&at(Kind::TyreWindow, 2)[2..4], &[1, 1]);
         assert_eq!(&at(Kind::TyreWindow, 4)[2..4], &[0, 0]);

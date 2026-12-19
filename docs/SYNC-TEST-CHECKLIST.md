@@ -35,7 +35,7 @@ other players are read the same way. Its last column only says where to look.
 | D4 | `lights` | The parked copy cycles off → low beams → high beams → off (use a dark test site). |
 | D8 | `engine` | The parked copy matches the engine state through on, off and on again. |
 | D10 (health/repair only) | `vehhealth` | The copy takes body and engine health separately and returns to full. Smoke/fire is a separate check. |
-| D11 (door only) | `detach` | On a compatible model, door slot 0 detaches and is restored by repair. Dents and bumpers are not covered. |
+| D11 (door only) | `detach` | On a compatible model, door slot 0 detaches and falls to the ground, then is restored by repair once a minute. Dents and bumpers are not covered. |
 | D12 | `tyrewindow` | On a compatible model, tyre slot 0 bursts, window slot 0 disappears, and both return on repair. |
 | D17 | `dirt` | Dirt goes from 0 to 7 to 15 to 0 (of 15), without a model or paint change. |
 | V4 | `carride` | Back at the near end, the copy starts getting out about 1.3 s before its bot is out (`MB_LEAVING`), not once it is out, and does not sit back down. |
