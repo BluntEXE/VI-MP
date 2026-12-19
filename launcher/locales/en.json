@@ -543,5 +543,9 @@
   "set.discord_link.unlink": "Unlink",
   "opt.discord.on": "Show the server",
   "opt.discord.private": "Private",
-  "opt.discord.off": "Off"
+  "opt.discord.off": "Off",
+  "host.partner.label": "Official hosting partner",
+  "host.partner.desc": "Experimental hosting for private VI:MP tests.",
+  "host.partner.cta": "View SentroHost plans",
+  "host.partner.cta.title": "Open SentroHost plans in your browser"
 }

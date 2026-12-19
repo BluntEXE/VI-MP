@@ -508,5 +508,9 @@
   "set.discord_link.unlink": "Desvincular",
   "opt.discord.on": "Mostrar el servidor",
   "opt.discord.private": "Privado",
-  "opt.discord.off": "Apagado"
+  "opt.discord.off": "Apagado",
+  "host.partner.label": "Partner oficial de hosting",
+  "host.partner.desc": "Hosting experimental para pruebas privadas de VI:MP.",
+  "host.partner.cta": "Ver planes de SentroHost",
+  "host.partner.cta.title": "Abrir los planes de SentroHost en el navegador"
 }
