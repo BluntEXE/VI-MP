@@ -586,6 +586,7 @@ choice of key was made before HELLO.
   newest poses are measured as they come (the shared clock then minus their time); a remote is drawn behind by the
   90th percentile of the last 60 of them plus one pose interval (50 ms) and 10 ms, never under `delay_ms` nor over
   `delay_max_ms` (400), moving toward it at 0.15 ms a ms up and 0.03 down. A vehicle goes with its owner's.
+  Replicas of one owner reuse the same lateness percentile until another observation arrives, not the final delay.
   The interval in that target is each sender's own (the median gap of its last ~20 pose times, 20..100 ms). With
   `adaptive_delay=0` a sender whose poses come further apart than ours (a person shared at `npc_rate` 10, every
   100 ms) is drawn that much further behind than `delay_ms` (the median of its last 15 gaps, less ours, at most
