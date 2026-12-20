@@ -210,7 +210,10 @@ blob, takes part; an older client or server ignores the blob and everything stay
   4 the last owner sent no pose, 5 its owner left it parked, 6 a player stayed near it while its owner was far (owner proximity; a client that does not know a reason only logs it), 7 a player pushed it (PUSH, below); 0 the state as it is, when the vehicle comes into range). A client that
   takes part puts the epoch after the pose of its vehicle MOVEs (u16; an older server does not read it),
   then the vehicle's spin (6 bytes, above; a server that does not know it does not read past the epoch),
-  and the server drops a MOVE with another epoch. A new owner that sends no pose of it within 2 s loses
+  and the server drops a MOVE with another epoch. A client still loading its copy waits for it to be
+  placed at the network pose before promoting the same handle; a newer OWNER, GONE, or a new session
+  cancels the pending grant. This does not request or spawn a second vehicle. A new owner that
+  sends no pose of it within 2 s loses
   it to the next nearest, or to the server.
 - Seats: SEAT_REQUEST (12, client): u16 vehicle, i8 seat, u8 1 take / 0 leave / 2 jack (take it from the
   player in it). SEAT (13, server): u16
