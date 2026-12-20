@@ -53,7 +53,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | L7 | Flashlight on, fishing rod, binoculars | Untested | | 90 |
 | L8 | Pointing | Untested | | 90 |
 | L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | Scenarios started by a resource are seen; those the game offers now go with their type (#326), not yet checked in the game | 60 |
-| L10 | Phone in the hand, calls, camera | Missing | | 0 |
+| L10 | Phone in the hand, calls, camera | Untested | Experimental build-only on-foot replica; 0 cases visually certified. No phone screen or call audio transmitted. | 0 |
 | L11 | Talking on voice chat | Untested | Voice works; the copy of a player who talks gets the game's talking face (`moodtalking`) | 80 |
 | L12 | Head and eyes looking at a point | Done | The copy's head follows its player's camera | 90 |
 | L13 | Carrying a body or a person | Untested | | 90 |

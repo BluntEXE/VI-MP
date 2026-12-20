@@ -27,6 +27,9 @@ if(VIMP_TEST_BUILD)
   add_compile_definitions(VIMP_TEST_BUILD=1)
 endif()
 
+# Isolated two-client QA only. Not set in release.yml; does not change protocol support.
+option(VIMP_EXPERIMENTAL_HANDHELD_PHONE "Test remote handheld phone rendering on the supported game build" OFF)
+
 # vimp.asi's version resource (version.rc.in), from cli/Cargo.toml's version: the one the release is tagged with.
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../cli/Cargo.toml" VIMP_VERSION_LINE REGEX "^version *= *\"[^\"]+\"" LIMIT_COUNT 1)
 string(REGEX REPLACE "^version *= *\"([^\"]+)\".*" "\\1" VIMP_VERSION "${VIMP_VERSION_LINE}")
@@ -160,6 +163,10 @@ add_executable(bonepreview_test bonepreview_test.cpp)
 target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32)
 target_compile_options(vimp PRIVATE /W4 /EHsc /utf-8)
 target_compile_definitions(vimp PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
+if(VIMP_EXPERIMENTAL_HANDHELD_PHONE)
+  target_compile_definitions(vimp PRIVATE VIMP_EXPERIMENTAL_HANDHELD_PHONE=1)
+endif()
+
 set_target_properties(vimp PROPERTIES SUFFIX ".asi")
 vimp_use_js(vimp)
 vimp_use_cs(vimp)
@@ -441,3 +448,12 @@ target_compile_options(script_guard_test PRIVATE /W4 /EHsc /utf-8)
 # The server/resource namespace of client key-value files; no game, socket, or Lua required.
 add_executable(kvp_namespace_test kvp_namespace_test.cpp)
 target_compile_options(kvp_namespace_test PRIVATE /W4 /EHsc /utf-8)
+
+
+# These exercise the actual activity adapter with fake game natives, regardless of the vimp.asi option.
+add_executable(handheld_runtime_off_test handheld_runtime_test.cpp)
+target_compile_definitions(handheld_runtime_off_test PRIVATE VIMP_EXPERIMENTAL_HANDHELD_PHONE=0)
+target_compile_options(handheld_runtime_off_test PRIVATE /W4 /EHsc /utf-8)
+add_executable(handheld_runtime_on_test handheld_runtime_test.cpp)
+target_compile_definitions(handheld_runtime_on_test PRIVATE VIMP_EXPERIMENTAL_HANDHELD_PHONE=1)
+target_compile_options(handheld_runtime_on_test PRIVATE /W4 /EHsc /utf-8)
