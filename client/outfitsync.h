@@ -684,8 +684,49 @@ void stepLocalPiece(Ped me, uint64_t now) {
     job = {};
 }
 
+// SetPlayerOutfitRefs: our own ped dressed again from the asset it wore when the snapshot was taken, the way the copies
+// are (stepRefs). One at a time; given up after 15 s, or when the body is another one by then.
+struct LocalRefs {
+    Ped owner{};
+    outfit::AssetRef ref;
+    uint64_t req[2] = {0, 0};
+    uint64_t started = 0;
+    int state = 0;  // 0 none asked yet, 1 loading, 2 done, -1 the last one failed
+} g_localRefs;
+
+const char* wearLocalRefs(Ped me, const outfit::Refs& refs) {
+    if (!on() || !me.valid() || !hasClothes(me) || !nativeExists(kIsLoaded) || !nativeExists(kApply) || !refStreamOk()) return "not available";
+    if (refs.empty() || !refs.refs[0].plausible()) return "no outfit refs";
+    if (g_localRefs.state == 1 || g_localPiece.active) return "busy";
+    LocalRefs job;
+    job.owner = me;
+    job.ref = refs.refs[0];
+    job.started = GetTickCount64();
+    if (!streamRef(job.ref, job.req)) return "load failed";
+    job.state = 1;
+    g_localRefs = job;
+    return nullptr;
+}
+
+void stepLocalRefs(Ped me, uint64_t now) {
+    auto& job = g_localRefs;
+    if (job.state != 1) return;
+    const auto end = [&](bool ok, const char* what) {
+        job.state = ok ? 2 : -1;
+        logf("outfit: our own asset %08X.%08X.%08X: %s (%llu ms)", job.ref.w[0], job.ref.w[1], job.ref.w[2], what,
+             (unsigned long long)(now - job.started));
+    };
+    if (!me.valid() || me.a != job.owner.a || me.b != job.owner.b || !hasClothes(me)) return end(false, "the body is another one now");
+    if (nIsLoaded(job.req)) {
+        const bool ok = nApply(me, job.req);
+        return end(ok, ok ? "put on" : "the game refused it");
+    }
+    if (now - job.started > 15000) end(false, "did not load");
+}
+
 void reset() {
     g_localPiece = {};
+    g_localRefs = {};
     forgetAll();
     g_allowSeen.clear();  // the game keeps its list; its add skips what it has
     g_sentFold = 0;
@@ -991,6 +1032,7 @@ void work(uint16_t id, Remote& rm, Copy& c, uint64_t now) {
 
 void step(Ped me, uint64_t now) {
     stepLocalPiece(me, now);
+    stepLocalRefs(me, now);
     if (!on()) return;
     if (me.valid()) readMine(me, now);
     // Copies that are gone, or whose ped is another now.

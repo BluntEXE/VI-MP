@@ -445,7 +445,9 @@ int outfitRefsTest() {
     startTestResource("outfit_refs_no_provider", R"lua(
         local value, err = GetPlayerOutfitRefs()
         assert(value == nil and err == "not available")
-        assert(SetPlayerOutfitRefs == nil)
+        local ok, why = SetPlayerOutfitRefs("v1:sample")
+        assert(ok == false and why == "not available")
+        assert(GetPlayerOutfitRefsState() == 0)
     )lua");
     scripts::reset();
 
@@ -456,6 +458,13 @@ int outfitRefsTest() {
         if (readings == 2) return "busy";
         return nullptr;  // an invalid provider response is not a successful capture
     };
+    static int state = 0;
+    env.wearOutfitRefs = [](const std::string& token) -> const char* {
+        if (token != "v1:sample") return "not a snapshot";
+        state = 1;
+        return nullptr;
+    };
+    env.outfitRefsState = [] { return state; };
     scripts::init(env, ".");
     startTestResource("outfit_refs", R"lua(
         local value, err = GetPlayerOutfitRefs()
@@ -464,6 +473,12 @@ int outfitRefsTest() {
         assert(value == nil and err == "busy")
         value, err = GetPlayerOutfitRefs()
         assert(value == nil and err == "capture failed")
+        local ok, why = SetPlayerOutfitRefs(12)
+        assert(ok == false and why == "not a snapshot")
+        ok, why = SetPlayerOutfitRefs("other")
+        assert(ok == false and why == "not a snapshot" and GetPlayerOutfitRefsState() == 0)
+        ok, why = SetPlayerOutfitRefs("v1:sample")
+        assert(ok == true and why == nil and GetPlayerOutfitRefsState() == 1)
         assert(#GetPlayerOutfit() == 0)
     )lua");
     scripts::reset();

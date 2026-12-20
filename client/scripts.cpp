@@ -2409,6 +2409,20 @@ int h_get_player_outfit_refs(lua_State* L) {
     lua_pushlstring(L, token.data(), token.size());
     return 1;
 }
+// true once the outfit is loading, or false and why.
+int h_set_player_outfit_refs(lua_State* L) {
+    size_t n = 0;
+    const char* s = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &n) : nullptr;
+    const char* why = !s ? "not a snapshot" : g_env.wearOutfitRefs ? g_env.wearOutfitRefs(std::string(s, n)) : "not available";
+    lua_pushboolean(L, why == nullptr);
+    if (!why) return 1;
+    lua_pushstring(L, why);
+    return 2;
+}
+int h_player_outfit_refs_state(lua_State* L) {
+    lua_pushinteger(L, g_env.outfitRefsState ? g_env.outfitRefsState() : 0);
+    return 1;
+}
 // true, or false and why.
 int bodyResult(lua_State* L, const char* reason) {
     lua_pushboolean(L, !reason);
@@ -2932,6 +2946,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
         {"set_outfit_piece", h_set_outfit_piece},
         {"replace_outfit_item", h_replace_outfit_item}, {"get_player_outfit_refs", h_get_player_outfit_refs},
+        {"set_player_outfit_refs", h_set_player_outfit_refs}, {"player_outfit_refs_state", h_player_outfit_refs_state},
         {"scan_player_bones", h_scan_bones}, {"preview_player_bones", h_preview_bones}, {"clear_player_bones", h_clear_bones},
         {"set_ped_body_shape", h_set_ped_body_shape}, {"get_ped_body_shape", h_get_ped_body_shape},
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},

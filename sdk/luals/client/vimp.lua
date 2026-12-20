@@ -158,6 +158,11 @@ function GetPlayerModelChangeState() end
 ---@return table #Array of { hash = integer, variant = integer, category = integer } last read from the local ped.
 function GetPlayerOutfit() end
 
+--- VI:MP extension: returns the status of the latest SetPlayerOutfitRefs() request.
+--- If -1 is returned, check vimp.log for the failure reason.
+---@return integer #0 = none requested, 1 = loading, 2 = completed, -1 = last request failed.
+function GetPlayerOutfitRefsState() end
+
 --- Converts a client player index into its server ID.
 ---@param playerIndex integer #Client player index (-1, PlayerId(), or index from GetActivePlayers()).
 ---@return integer #Player's server ID, or 0 if invalid.
@@ -503,6 +508,13 @@ function SetPlayerModel(player, model) end
 ---@return boolean #True if applied.
 ---@return string|nil #'refused' or 'not available' when ok is false.
 function SetPlayerOutfit(items) end
+
+--- VI:MP extension: dresses the local player in the model's look a snapshot was taken in.
+--- SetPlayerModel() gives a random look of the model (face, skin and base clothes); this gives a chosen one back. It replaces what the player wears: call it once GetPlayerModelChangeState() is 2, and SetPlayerOutfit() after it for other clothes. Poll completion with GetPlayerOutfitRefsState(). Not defined in older clients.
+---@param snapshot string #A string GetPlayerOutfitRefs() returned, unchanged, for the same game build and player model.
+---@return boolean #True once the outfit is loading.
+---@return string #Why not, when false.
+function SetPlayerOutfitRefs(snapshot) end
 
 --- Sets a locally controlled tank to a fraction of its capacity.
 --- Local fuel only (build 1.0.2.1); no network synchronization or persistence.
