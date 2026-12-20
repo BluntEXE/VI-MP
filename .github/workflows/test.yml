@@ -316,7 +316,7 @@ jobs:
           # Both targets build the same C# client project after linking; keep those builds separate.
           cmake --build build/client --config Release --parallel --target vimp
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
-          cmake --build build/client --config Release --parallel --target scripts_test @tests
+          cmake --build build/client --config Release --parallel --target scripts_test map_preview @tests
           if ($LASTEXITCODE) { throw 'VI:MP tests build failed' }
           # The client's C# assembly is built by vimp's CMake post-build step, as in release.yml.
           if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll -PathType Leaf)) {
