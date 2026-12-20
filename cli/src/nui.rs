@@ -69,6 +69,8 @@ mod cef_input;
 use cef_input::CefInput;
 #[path = "nui_cef_trace.rs"]
 mod native_trace;
+#[path = "game_view.rs"]
+mod game_view;
 
 // Frame kinds (client/nui.cpp has the same).
 const TO_FILE: u8 = 1;
@@ -94,7 +96,8 @@ const FROM_SURFACE: u8 = 15;
 // the window over the game. No fields.
 const TO_SURFACE_OFF: u8 = 16;
 const TO_PROFILE: u8 = 17;
-const FROM_REQUEST_SURFACE_OFF: u8 = 18;
+const FROM_REQUEST_SURFACE_OFF: u8 = 19;
+const FROM_GAME_VIEW: u8 = 18;
 /// In-game mode: how long the capture may run, with a page shown, before its first picture; past it the window
 /// mode takes over (vimp.asi has not heard FROM_SURFACE yet, so it is still in the window mode).
 const FIRST_PICTURE_WAIT: Duration = Duration::from_secs(10);
@@ -866,6 +869,12 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
             Browser::Cef(host) => { host.hidden(true); }
         }
     }
+    // #313 uses WebView2 frame-scoped shared buffers, not desktop capture. CEF
+    // intentionally exposes no pixel bridge; game_view.js reports it as unsupported.
+    let mut views = match &webview {
+        Browser::WebView2(view) => Some(game_view::install(view, writer.clone(), surface_mode)),
+        Browser::Cef(_) => None,
+    };
     let activated_cef = matches!(webview, Browser::Cef(_));
     send(&writer, FROM_LOG, &[b"backend", if activated_cef { b"CEF off-screen" } else { b"WebView2" }]);
     send(&writer, FROM_HELLO, &[]);
@@ -917,7 +926,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
     let mut queue_full_logged = false;
     let mut focus = FocusState::default();
     let mut focus_dirty = false;
-    let mut pages: HashSet<String> = HashSet::new();
+    let mut pages: HashMap<String, String> = HashMap::new();
     let mut personal_pages: HashSet<String> = HashSet::new();
 
     fn sync_focus_styles(window: &tao::window::Window, st: &FocusState) {
@@ -1152,7 +1161,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                     if let Some((why, tell_game)) = fall_back.take() {
                         if let Some(trace) = &mut profile { trace.record(native_trace::Event::SurfaceFallback); }
                         finish_profile(&writer, profile.take());
-                            capture = None;
+                        capture = None;
                         capture_since = None;
                         shown = false;
                         last = (0, 0, 0, 0);
@@ -1181,6 +1190,13 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                             queue_full_logged = false;
                         }
                         if let Browser::WebView2(view) = &webview {
+                            if was_cef {
+                                let state = game_view::install(view, writer.clone(), try_wgc);
+                                for (res, path) in &pages { state.borrow_mut().page(res, path); }
+                                views = Some(state);
+                            } else if let Some(views) = &views {
+                                views.borrow_mut().disable();
+                            }
                             if try_wgc { cdp(view, "Emulation.setFocusEmulationEnabled", r#"{"enabled":true}"#); }
                             else { set_page_scale(view, 0.0); }
                         }
@@ -1362,7 +1378,8 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                         if !valid_resource_name(&res) || !valid_file_path(&path) {
                             return;
                         }
-                        pages.insert(res.clone());
+                        pages.insert(res.clone(), path.clone());
+                        if let Some(views) = &views { views.borrow_mut().page(&res, &path); }
                         let origin = cfx_origin(&res);
                         let url = format!("{origin}/{path}");
                         emit(RootMsg::plain(format!(
@@ -1375,6 +1392,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                     TO_DROP => {
                         let res = s(0);
                         pages.remove(&res);
+                        if let Some(views) = &views { views.borrow_mut().drop_page(&res); }
                         files.lock().unwrap().remove(&res.to_ascii_lowercase());
                         if let Some(eff) = focus.drop_resource(&res) {
                             if !surface_on.get() {
@@ -2389,7 +2407,11 @@ fn prepare_resource_bytes(res: &str, file: &str, bytes: Vec<u8>) -> Vec<u8> {
     if ty.starts_with("text/html") {
         let raw = String::from_utf8_lossy(&bytes);
         let rewritten = rewrite_nui_urls(&raw);
-        let shim = format!("<script>{}</script>", SHIM.replace("__RES__", &js_str(res)));
+        let shim = format!(
+            "<script>{}\n{}</script>",
+            SHIM.replace("__RES__", &js_str(res)),
+            include_str!("game_view.js")
+        );
         let at = find_html_inject_offset(&rewritten);
         let mut out = String::with_capacity(rewritten.len() + shim.len());
         out.push_str(&rewritten[..at]);

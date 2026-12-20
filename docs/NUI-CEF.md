@@ -16,7 +16,7 @@ producer**, not the launcher UI, Lua APIs, game network protocol, or the existin
 The standalone preview does not modify the installed launcher or game, join a server, or provide
 the VI:MP resource bridge. The **game candidate** has that bridge and is a separate build artifact.
 It keeps the same F8 commands and Lua API. No setting, version bump or change to the release/auto-updater
-is needed to try it. Existing packages without the adjacent, complete CEF runtime use WebView2.
+is needed to try it. Existing packages without the adjacent, complete CEF runtime use WebView2. Live game view (WebGL/WebRTC) currently uses WebView2-only shared buffers and is not supported by the CEF candidate.
 
 The game candidate loads CEF through its Windows sandbox bootstrap, preserves a separate profile under
 `%LOCALAPPDATA%\ViMP\nui-cef`, and keeps resource storage origin-scoped. WebView2 cache/storage is not

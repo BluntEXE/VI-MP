@@ -9,6 +9,7 @@
 #include "nui.h"
 
 #include "gamewindow.h"
+#include "game_view.h"
 #include "nui_surface.h"
 
 #include <algorithm>
@@ -35,8 +36,9 @@ enum : uint8_t {
     TO_DEVTOOLS = 14,
     FROM_SURFACE = 15,  // in-game mode: picture section, width, height, frame event, input section, input event
     TO_PROFILE = 17,
-    FROM_REQUEST_SURFACE_OFF = 18,
+    FROM_REQUEST_SURFACE_OFF = 19,
     TO_SURFACE_OFF = 16,  // in-game mode failed here: the helper goes back to the window over the game
+    FROM_GAME_VIEW = 18,  // first local game view request, shared section named after the helper PID
 };
 // The player's own pages (personal.h), apart from the resources' (an older page window ignores these kinds).
 enum : uint8_t { TO_PFILE = 7, TO_PPAGE = 8, TO_PDROP = 9, TO_PMESSAGE = 12 };
@@ -257,6 +259,7 @@ void start() {
 }
 
 void closeAll(const char* why) {
+    gameview::close();
     if (g_sock != INVALID_SOCKET) closesocket(g_sock);
     if (g_listen != INVALID_SOCKET) closesocket(g_listen);
     g_sock = g_listen = INVALID_SOCKET;
@@ -285,6 +288,7 @@ void shownChanged() { nuisurf::setShown(!g_pages.empty() || !g_personal.empty())
 // mode for the session, with one line in the log. The helper is told (it then shows its window over the game) and
 // the focus held is sent again, now allowed to take the foreground the window mode's way.
 void surfaceOff(const std::string& why) {
+    gameview::close();
     g_ingame = false;
     g_ingameWanted = false;  // a later FROM_SURFACE (a picture in flight) is ignored
     nuisurf::setShown(false);
@@ -527,6 +531,10 @@ void poll(const std::function<void(const std::string&, const std::string&, const
             }
         } else if (kind == FROM_REQUEST_SURFACE_OFF) {
             if (g_ingameWanted) surfaceOff("page helper requested the overlay");
+        } else if (kind == FROM_GAME_VIEW) {
+            // Announced once per helper. A page may already have closed by the time we poll.
+            if (g_ingameWanted && !gameview::open(g_procId))
+                log("cannot open the game view section");
         } else if (kind == FROM_CONSOLE) {
             std::string res, level, text;
             if (takeField(p, n, res) && takeField(p, n, level) && takeField(p, n, text) && g_said) {
@@ -613,6 +621,7 @@ void reset() {
 }
 
 void shutdown() {
+    gameview::close();
     nuisurf::stop();  // the hook and the in-game window first: they belong to this module
     const bool connected = g_sock != INVALID_SOCKET;
     if (connected) {

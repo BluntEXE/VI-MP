@@ -625,16 +625,28 @@ mod platform {
 
     impl Shm {
         pub fn create(name: &str, len: usize) -> Result<Shm, String> {
+            Self::mapping(name, len, false)
+        }
+        pub fn create_new(name: &str, len: usize) -> Result<Shm, String> {
+            Self::mapping(name, len, true)
+        }
+        fn mapping(name: &str, len: usize, exclusive: bool) -> Result<Shm, String> {
+            use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
             unsafe {
+                let wide = HSTRING::from(name);
                 let h = CreateFileMappingW(
                     INVALID_HANDLE_VALUE,
                     None,
                     PAGE_READWRITE,
                     (len as u64 >> 32) as u32,
                     len as u32,
-                    &HSTRING::from(name),
+                    &wide,
                 )
                 .map_err(|e| format!("cannot make {name}: {e}"))?;
+                if exclusive && GetLastError() == ERROR_ALREADY_EXISTS {
+                    let _ = CloseHandle(h);
+                    return Err(format!("{name} already exists"));
+                }
                 let view = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, len);
                 if view.Value.is_null() {
                     let _ = CloseHandle(h);
@@ -651,6 +663,15 @@ mod platform {
             // Only the publisher's exclusive slot is written. Do not create a mutable slice
             // covering other slots or the atomic header, which the game can access concurrently.
             unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), self.view.add(offset), bytes.len()) }
+        }
+        // The game view's control words can change while its pixel payload is locked for reading.
+        pub fn payload(&self, start: usize, len: usize) -> &[u8] {
+            assert!(start <= self.len && len <= self.len - start);
+            unsafe { std::slice::from_raw_parts(self.view.add(start), len) }
+        }
+        #[cfg(test)]
+        pub fn bytes_mut(&mut self) -> &mut [u8] {
+            unsafe { std::slice::from_raw_parts_mut(self.view, self.len) }
         }
         pub fn u32_at(&self, off: usize) -> &AtomicU32 {
             assert!(off.is_multiple_of(4) && off + 4 <= self.len);
