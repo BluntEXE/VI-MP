@@ -62,6 +62,16 @@ namespace CitizenFX.Core.Native
         public static int GetPlayerFromStateBagName(string bagName) => Get<int>("GetPlayerFromStateBagName", bagName);
         public static int GetEntityFromStateBagName(string bagName) => Get<int>("GetEntityFromStateBagName", bagName);
         public static int GetVehiclePedIsIn(int ped, bool lastVehicle) => Get<int>("GetVehiclePedIsIn", ped, lastVehicle);
+        public static float? GetVehicleFuelLevel(int vehicle) => Get<float?>("GetVehicleFuelLevel", vehicle);
+        public static bool TryGetVehicleFuelState(int vehicle, out float capacity, out float level, out float fraction)
+        {
+            capacity = level = fraction = 0f;
+            var state = Get<IDictionary<string, float>>("GetVehicleFuelState", vehicle);
+            return state != null && state.TryGetValue("capacity", out capacity) && state.TryGetValue("level", out level)
+                && state.TryGetValue("fraction", out fraction);
+        }
+        public static bool SetVehicleFuelLevel(int vehicle, float litres) => Get<bool>("SetVehicleFuelLevel", vehicle, litres);
+        public static bool SetVehicleFuelFraction(int vehicle, float fraction) => Get<bool>("SetVehicleFuelFraction", vehicle, fraction);
         public static int CreateVehicle(InputArgument modelHash, float x, float y, float z, float heading, bool isNetwork, bool netMissionEntity) =>
             throw new InvalidOperationException("the game makes a vehicle over a few frames here: use await World.CreateVehicle(model, position, heading)");
         public static void GiveWeaponToPed(int ped, InputArgument weaponHash, int ammoCount, bool isHidden, bool bForceInHand) =>

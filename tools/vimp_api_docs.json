@@ -1861,6 +1861,104 @@
       "example": "local ok, gz = GetGroundZFor_3dCoord(pos.x, pos.y, pos.z + 50.0)"
     },
     {
+      "name": "GetVehicleFuelState",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "fuel",
+          "type": "table|nil",
+          "desc": "capacity and level in litres, fraction in 0..1; nil if unavailable."
+        }
+      ],
+      "summary": "Reads tank capacity, fuel level and fraction from a local vehicle.",
+      "notes": "Local fuel only (build 1.0.2.1); no network synchronization or persistence."
+    },
+    {
+      "name": "GetVehicleFuelLevel",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "level",
+          "type": "number|nil",
+          "desc": "Litres, or nil if unavailable."
+        }
+      ],
+      "summary": "Reads litres of fuel; a valid empty tank returns zero.",
+      "notes": "Local fuel only (build 1.0.2.1); no network synchronization or persistence."
+    },
+    {
+      "name": "SetVehicleFuelLevel",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        },
+        {
+          "name": "litres",
+          "type": "number",
+          "desc": "0 to the current tank capacity."
+        }
+      ],
+      "returns": [
+        {
+          "name": "ok",
+          "type": "boolean",
+          "desc": "True only after matching readback."
+        }
+      ],
+      "summary": "Sets litres in a locally controlled tank and verifies the result.",
+      "notes": "Local fuel only (build 1.0.2.1); no network synchronization or persistence."
+    },
+    {
+      "name": "SetVehicleFuelFraction",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        },
+        {
+          "name": "fraction",
+          "type": "number",
+          "desc": "0 (empty) to 1 (full)."
+        }
+      ],
+      "returns": [
+        {
+          "name": "ok",
+          "type": "boolean",
+          "desc": "True only after matching readback."
+        }
+      ],
+      "summary": "Sets a locally controlled tank to a fraction of its capacity.",
+      "notes": "Local fuel only (build 1.0.2.1); no network synchronization or persistence."
+    },
+    {
       "name": "GetVehiclePedIsIn",
       "category": "Game Helpers",
       "side": "client",
