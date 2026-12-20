@@ -154,6 +154,11 @@ inline const char* refsFromToken(const std::string& token, uint32_t build, uint6
     return nullptr;
 }
 
+// An item asked for without a style: in an outfit of the game's pool its plain style has a name of its own.
+constexpr uint32_t poolVariant(uint32_t variant) {
+    return variant ? variant : 0x44E21C90u;
+}
+
 // The worn-item default variant is pack zero for the one-piece loader.
 constexpr uint32_t piecePack(uint32_t variant) {
     return variant == 0x44E21C90u ? 0u : variant;

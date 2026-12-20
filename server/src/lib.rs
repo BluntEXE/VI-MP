@@ -399,7 +399,7 @@ struct Player {
     /// it asks for sealed. None: it never said HELLO_SEAL (an older client), and gets them as before.
     session_key: Option<[u8; 32]>,
     /// The hashes it was offered (KIND_FILE_REF) and has not asked for yet: it is sent only those, each once.
-    offered: HashSet<[u8; 32]>,
+    offered: HashSet<(String, String, [u8; 32])>, // not by the hash alone: two resources may hold the same file
     /// It said it shows chat (HELLO_CHAT): it is sent chat lines.
     chat: bool,
     /// It said it lists every player (HELLO_PLAYERS): it is sent KIND_PLAYERS then and at every join and leave.
@@ -709,7 +709,7 @@ fn push_resource(p: &mut Player, cr: &ClientResource, key: Option<&[u8; 32]>) {
     for (i, (r, path, bytes)) in cr.files.iter().enumerate() {
         let body = match cr.cached.get(i) {
             Some((sha, sealed)) if p.cache => {
-                p.offered.insert(*sha);
+                p.offered.insert((r.clone(), path.clone(), *sha));
                 blob::split(blob::KIND_FILE_REF, &blob::file_ref(r, path, sha, sealed.len() as u32))
             }
             _ => {
@@ -2684,7 +2684,7 @@ impl Core {
                         // Only a file it was offered, once: a client cannot have the server send it the same
                         // files over and over.
                         let Some((r, path, sha)) = blob::read_file_want(&body) else { return };
-                        if !p.offered.remove(&sha) {
+                        if !p.offered.remove(&(r.clone(), path.clone(), sha)) {
                             return;
                         }
                         let found = self.client_resources.iter().filter(|c| c.name == r).find_map(|c| {
