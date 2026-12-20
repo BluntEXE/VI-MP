@@ -209,15 +209,28 @@ function GetConvarInt(name, defaultValue) end
 function GetCurrentResourceName() end
 
 --- Extracts the numeric entity ID from an 'entity:<id>' state bag name.
+--- This is the network ID on both sides, not a local handle. It does not check liveness.
 ---@param bagName string #State bag name such as 'entity:12'.
 ---@return integer #Entity network ID, or 0 if bagName is not an entity bag.
 function GetEntityFromStateBagName(bagName) end
+
+--- Resolves an entity state bag name against the current entity registry.
+--- Unlike GetEntityFromStateBagName, checks liveness. Re-resolve after yielding instead of retaining the handle.
+---@param bagName string #Canonical state bag name such as 'entity:12'.
+---@return integer #Live client handle or tracked server network ID; 0 if invalid, absent, or not in scope.
+function GetEntityHandleFromStateBagName(bagName) end
 
 --- Returns the full 64-bit model key of an entity.
 --- The named wrapper and Citizen.InvokeNative both preserve all 64 bits. Ordinary name hashes remain 32-bit.
 ---@param entity integer #Entity handle.
 ---@return VimpModelKey #Full 64-bit GTA VI model key, or 0 if invalid.
 function GetEntityModel(entity) end
+
+--- Resolves the state bag name for a live entity without creating a bag.
+--- Entity(id).state still takes the network ID, not a local handle.
+---@param entity integer #Local client entity handle, or a server entity network ID.
+---@return string|nil #The canonical bag name, or nil when the entity is not tracked or not shared.
+function GetEntityStateBagNameFromHandle(entity) end
 
 --- Documented with FormatStackTrace; this alias has no separate typed signature.
 ---@type function

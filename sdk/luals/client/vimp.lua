@@ -236,6 +236,9 @@ MumbleAddVoiceTargetPlayer = function(...) end
 ---@param serverId integer #Target player server ID (or client player index for MumbleAddVoiceTargetPlayer).
 function MumbleAddVoiceTargetPlayerByServerId(targetId, serverId) end
 
+--- Takes the local player out of their voice channel (same as MumbleSetVoiceChannel(0)).
+function MumbleClearVoiceChannel() end
+
 --- Clears all channels and players from a voice target slot.
 ---@param targetId integer #Target slot ID to clear.
 function MumbleClearVoiceTarget(targetId) end
@@ -274,6 +277,10 @@ function MumbleRemoveVoiceChannelListen(channel) end
 --- Documented with MumbleAddVoiceTargetChannel; this alias has no separate typed signature.
 ---@type function
 MumbleRemoveVoiceTargetChannel = function(...) end
+
+--- Documented with MumbleAddVoiceTargetPlayerByServerId; this alias has no separate typed signature.
+---@type function
+MumbleRemoveVoiceTargetPlayer = function(...) end
 
 --- Documented with MumbleAddVoiceTargetPlayerByServerId; this alias has no separate typed signature.
 ---@type function
