@@ -40,7 +40,9 @@ namespace CitizenFX.Core.Native
         }
 
         public static void DisableControlAction(int padIndex, int control, bool disable) => Run("DisableControlAction", padIndex, control, disable);
+        // Compatibility with existing compiled CitizenFX resources: keep this 32-bit signature.
         public static uint GetEntityModel(int entity) => Get<uint>("GetEntityModel", entity);
+        public static ulong GetEntityModelKey(int entity) => Get<ulong>("GetEntityModel", entity);
         public static int GetGameTimer() => Get<int>("GetGameTimer");
         public static void ProfilerEnterScope(string scopeName) => Run("ProfilerEnterScope", scopeName);
         public static void ProfilerExitScope() => Run("ProfilerExitScope");
@@ -62,6 +64,16 @@ namespace CitizenFX.Core.Native
         public static int GetPlayerFromStateBagName(string bagName) => Get<int>("GetPlayerFromStateBagName", bagName);
         public static int GetEntityFromStateBagName(string bagName) => Get<int>("GetEntityFromStateBagName", bagName);
         public static int GetVehiclePedIsIn(int ped, bool lastVehicle) => Get<int>("GetVehiclePedIsIn", ped, lastVehicle);
+        public static float? GetVehicleFuelLevel(int vehicle) => Get<float?>("GetVehicleFuelLevel", vehicle);
+        public static bool TryGetVehicleFuelState(int vehicle, out float capacity, out float level, out float fraction)
+        {
+            capacity = level = fraction = 0f;
+            var state = Get<IDictionary<string, float>>("GetVehicleFuelState", vehicle);
+            return state != null && state.TryGetValue("capacity", out capacity) && state.TryGetValue("level", out level)
+                && state.TryGetValue("fraction", out fraction);
+        }
+        public static bool SetVehicleFuelLevel(int vehicle, float litres) => Get<bool>("SetVehicleFuelLevel", vehicle, litres);
+        public static bool SetVehicleFuelFraction(int vehicle, float fraction) => Get<bool>("SetVehicleFuelFraction", vehicle, fraction);
         public static int CreateVehicle(InputArgument modelHash, float x, float y, float z, float heading, bool isNetwork, bool netMissionEntity) =>
             throw new InvalidOperationException("the game makes a vehicle over a few frames here: use await World.CreateVehicle(model, position, heading)");
         public static void GiveWeaponToPed(int ped, InputArgument weaponHash, int ammoCount, bool isHidden, bool bForceInHand) =>
@@ -132,6 +144,51 @@ namespace CitizenFX.Core.Native
         public static int AddStateBagChangeHandler(string keyFilter, string bagFilter, InputArgument handler) =>
             Get<int>("AddStateBagChangeHandler", keyFilter, bagFilter, handler);
         public static void RemoveStateBagChangeHandler(int cookie) => Run("RemoveStateBagChangeHandler", cookie);
+
+        public static int NetworkGetNetworkIdFromEntity(int entity) => Get<int>("NetworkGetNetworkIdFromEntity", entity);
+        public static int NetworkGetEntityFromNetworkId(int netId) => Get<int>("NetworkGetEntityFromNetworkId", netId);
+        public static bool NetworkDoesNetworkIdExist(int netId) => Get<bool>("NetworkDoesNetworkIdExist", netId);
+        public static bool NetworkDoesEntityExistWithNetworkId(int netId) => Get<bool>("NetworkDoesEntityExistWithNetworkId", netId);
+        public static bool NetworkGetEntityIsNetworked(int entity) => Get<bool>("NetworkGetEntityIsNetworked", entity);
+        public static int NetworkGetEntityOwner(int entity) => Get<int>("NetworkGetEntityOwner", entity);
+        public static bool NetworkHasControlOfEntity(int entity) => Get<bool>("NetworkHasControlOfEntity", entity);
+        public static bool NetworkHasControlOfNetworkId(int netId) => Get<bool>("NetworkHasControlOfNetworkId", netId);
+        public static bool NetworkRequestControlOfEntity(int entity) => Get<bool>("NetworkRequestControlOfEntity", entity);
+        public static bool NetworkRequestControlOfNetworkId(int netId) => Get<bool>("NetworkRequestControlOfNetworkId", netId);
+        public static int VehToNet(int vehicle) => Get<int>("VehToNet", vehicle);
+        public static int PedToNet(int ped) => Get<int>("PedToNet", ped);
+        public static int ObjToNet(int obj) => Get<int>("ObjToNet", obj);
+        public static int NetToVeh(int netId) => Get<int>("NetToVeh", netId);
+        public static int NetToPed(int netId) => Get<int>("NetToPed", netId);
+        public static int NetToObj(int netId) => Get<int>("NetToObj", netId);
+        public static int NetToEnt(int netId) => Get<int>("NetToEnt", netId);
+        public static object GetGamePool(string poolName) => Get<object>("GetGamePool", poolName);
+        public static int FindFirstPed(ref int outEntity) => FindFirst("FindFirstPed", ref outEntity);
+        public static bool FindNextPed(int findHandle, ref int outEntity) => FindNext("FindNextPed", findHandle, ref outEntity);
+        public static void EndFindPed(int findHandle) => Run("EndFindPed", findHandle);
+        public static int FindFirstVehicle(ref int outEntity) => FindFirst("FindFirstVehicle", ref outEntity);
+        public static bool FindNextVehicle(int findHandle, ref int outEntity) => FindNext("FindNextVehicle", findHandle, ref outEntity);
+        public static void EndFindVehicle(int findHandle) => Run("EndFindVehicle", findHandle);
+        public static int FindFirstObject(ref int outEntity) => FindFirst("FindFirstObject", ref outEntity);
+        public static bool FindNextObject(int findHandle, ref int outEntity) => FindNext("FindNextObject", findHandle, ref outEntity);
+        public static void EndFindObject(int findHandle) => Run("EndFindObject", findHandle);
+        public static int FindFirstPickup(ref int outEntity) => FindFirst("FindFirstPickup", ref outEntity);
+        public static bool FindNextPickup(int findHandle, ref int outEntity) => FindNext("FindNextPickup", findHandle, ref outEntity);
+        public static void EndFindPickup(int findHandle) => Run("EndFindPickup", findHandle);
+
+        private static int FindFirst(string name, ref int outEntity)
+        {
+            List<object> r = Resource.Current.Call(name);
+            outEntity = r.Count > 1 ? (int)Conv.To(r[1], typeof(int)) : 0;
+            return r.Count > 0 ? (int)Conv.To(r[0], typeof(int)) : 0;
+        }
+
+        private static bool FindNext(string name, int findHandle, ref int outEntity)
+        {
+            List<object> r = Resource.Current.Call(name, findHandle);
+            outEntity = r.Count > 1 ? (int)Conv.To(r[1], typeof(int)) : 0;
+            return r.Count > 0 && (bool)Conv.To(r[0], typeof(bool));
+        }
 
         public static void SendNuiMessage(string jsonString) => Run("SendNuiMessage", jsonString);
         public static void SetNuiFocus(bool hasFocus, bool hasCursor) => Run("SetNuiFocus", hasFocus, hasCursor);

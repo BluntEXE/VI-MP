@@ -5,7 +5,7 @@ using Vimp.Runtime;
 
 namespace CitizenFX.Core.Native
 {
-    public static class API
+    public static partial class API
     {
         private static T Get<T>(string name, params object[] args)
         {
@@ -45,7 +45,9 @@ namespace CitizenFX.Core.Native
         public static bool DoesEntityExist(int entity) => Get<bool>("DoesEntityExist", entity);
         public static Vector3 GetEntityCoords(int entity) => Get<Vector3>("GetEntityCoords", entity);
         public static float GetEntityHeading(int entity) => Get<float>("GetEntityHeading", entity);
+        // Compatibility with existing compiled CitizenFX resources: keep this 32-bit signature.
         public static uint GetEntityModel(int entity) => Get<uint>("GetEntityModel", entity);
+        public static ulong GetEntityModelKey(int entity) => Get<ulong>("GetEntityModel", entity);
         public static int GetEntityType(int entity) => Get<int>("GetEntityType", entity);
         public static int GetEntityHealth(int entity) => Get<int>("GetEntityHealth", entity);
         public static bool IsPedAPlayer(int ped) => Get<bool>("IsPedAPlayer", ped);

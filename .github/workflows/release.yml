@@ -36,7 +36,7 @@ concurrency:
 env:
   # ACDevkit/vicehook, branch larp-support; third_party/vicehook-patches is applied on top.
   VICEHOOK_REPO: https://github.com/ACDevkit/vicehook
-  VICEHOOK_COMMIT: a204bbbc2bf056a11dd3f5813e0d8736288297d9
+  VICEHOOK_COMMIT: ca2620d665cec897908921f0de695bd77e7951a2
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -282,6 +282,7 @@ jobs:
           path: |
             ${{ runner.temp }}/vicehook/sdk
             ${{ runner.temp }}/vicehook/build/Release
+            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
             ${{ runner.temp }}/vicehook/build/_deps/**/LICENSE.txt
             ${{ runner.temp }}/vicehook/LICENSE
             ${{ runner.temp }}/vicehook/NOTICE.md

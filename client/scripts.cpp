@@ -22,6 +22,7 @@
 #include "native_prompts.h"
 #include "voice.h"
 #include "filecache.h"
+#include "sessionseal.h"
 #include "cs.h"
 #include "js.h"
 
@@ -37,6 +38,7 @@
 #include <memory>
 #include <set>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 
 #include <math.h>
@@ -55,15 +57,21 @@ extern "C" {
 #include "profiler_html.h"  // kProfilerHtml: server/src/profiler.html
 #include "latent.h"
 #include "bodynames.h"
+#include "colshape.h"
 #include "mapper.h"
 #include "keyheld.h"
+
+// RtlGenRandom (advapi32): the secret half of each session key.
+extern "C" BOOLEAN NTAPI SystemFunction036(PVOID buf, ULONG len);
+#pragma comment(lib, "advapi32.lib")
 
 namespace scripts {
 namespace {
 
 // proto/src/blob.rs
 enum : uint8_t { KIND_HELLO_SCRIPTS = 1, KIND_EVENT = 2, KIND_FILE = 3, KIND_START = 4, KIND_STOP = 5, KIND_STATE = 6, KIND_CONVAR = 7,
-                 KIND_HELLO_LATENT = 14, KIND_LATENT = 15, KIND_FILE_REF = 33, KIND_FILE_WANT = 34, KIND_FILE_KEY = 35 };
+                 KIND_HELLO_LATENT = 14, KIND_LATENT = 15, KIND_FILE_REF = 33, KIND_FILE_WANT = 34, KIND_FILE_KEY = 35,
+                 KIND_HELLO_SEAL = 61, KIND_FILE_KEY_SEALED = 62, KIND_FILE_SEALED = 63 };
 constexpr int kFromServer = 65535;
 // The file that holds a resource's ui_page path (server/src/manager.rs, UI_PAGE_FILE).
 const char* const kUiPageFile = "__vimp_ui_page";  // `source` of an event from the server, as in FiveM
@@ -96,6 +104,10 @@ struct Vm {
     // SetGameMouseBlocked(true): the game reads no mouse (the camera does not turn, clicks do not reach it) while
     // this is set, from the next frame until false or the resource stops (mouseblock.h).
     bool blockMouse = false;
+    // CreateWorldMarker: the handles this resource was given (ours, 1, 2, ...) and the game's marker id behind each.
+    // Removed with the resource (stopResource), so a stop, a rejoin or a disconnect leaves none in the world.
+    std::map<int, int> markers;
+    int nextMarker = 1;
 };
 
 // resmon: QueryPerformanceCounter ticks, and the frames in the second being counted.
@@ -186,6 +198,10 @@ std::map<std::string, Waiting> g_waiting;
 // The key this server seals its cached files with (KIND_FILE_KEY); none: they are plain.
 bool g_hasFileKey = false;
 filecache::Key g_fileKey{};
+// This session's X25519 halves and key (KIND_HELLO_SEAL, sessionseal.h): the file key comes wrapped under it.
+bool g_sealAsked = false;
+bool g_hasSession = false;
+sessionseal::Bytes32 g_sealSecret{}, g_sealPub{}, g_sessionKey{};
 
 void joinLog(const std::string& line) {
     if (line.empty()) return;
@@ -214,8 +230,17 @@ Entity entityOf(lua_Integer h) {
     return g_ents[static_cast<size_t>(h)];
 }
 
+Vm* findVm(const std::string& name);
+
+concore::Level levelOf(const std::string& s) {
+    const size_t end = s.find("] ");
+    if (s.empty() || s[0] != '[' || end == std::string::npos || !findVm(s.substr(1, end - 1))) return concore::levelOf(s);
+    return concore::saidLevel(s.substr(end + 2));
+}
+
 void logLine(const std::string& s) {
-    if (g_env.log) g_env.log(s.c_str());
+    if (g_env.say) g_env.say(s, levelOf(s));
+    else if (g_env.log) g_env.log(s.c_str());
 }
 
 void putStr(std::vector<uint8_t>& out, const std::string& s) {
@@ -807,7 +832,8 @@ uint32_t argInt(lua_State* L, int i) {
 
 // A hash argument. GTA VI's model keys are 64 bits wide, more than a Lua number of a script written for FiveM
 // usually carries, so a string "0x" + 9 to 16 hex digits is the whole 64-bit key ("0xAB8A9425D879B1C4"), and a
-// Lua integer over 32 bits goes whole too. Anything else as before: a name as its hash, a number as 32 bits.
+// Lua integer outside the signed/unsigned 32-bit ranges goes whole too. An integer in those ranges is
+// a legacy 32-bit hash; use the hex form when the 64-bit key has the same value as a signed int32.
 uint64_t argHash(lua_State* L, int i) {
     if (lua_type(L, i) == LUA_TSTRING) {
         const char* s = lua_tostring(L, i);
@@ -822,8 +848,8 @@ uint64_t argHash(lua_State* L, int i) {
             if (n >= 9) return v;
         }
     } else if (lua_type(L, i) == LUA_TNUMBER && lua_isinteger(L, i)) {
-        uint64_t v = static_cast<uint64_t>(lua_tointeger(L, i));
-        if (v >> 32 != 0 && v >> 32 != 0xFFFFFFFFull) return v;  // not a 32-bit value, nor a negative one
+        const lua_Integer v = lua_tointeger(L, i);
+        if (v < INT32_MIN || v > UINT32_MAX) return static_cast<uint64_t>(v);
     }
     return argInt(L, i);
 }
@@ -854,6 +880,7 @@ int pushResult(lua_State* L, char ret, const uint64_t* r) {
     case 'b': lua_pushboolean(L, (r[0] & 0xFF) != 0); return 1;
     case 'i': lua_pushinteger(L, static_cast<int32_t>(r[0])); return 1;
     case 'h': lua_pushinteger(L, static_cast<int32_t>(r[0])); return 1;
+    case 'k': lua_pushinteger(L, r ? static_cast<lua_Integer>(r[0]) : 0); return 1;
     case 'f': { float f; memcpy(&f, r, 4); lua_pushnumber(L, f); return 1; }
     case 'e': { Entity e; memcpy(&e, r, sizeof e); lua_pushinteger(L, handleOf(e)); return 1; }
     case 'v': {
@@ -977,9 +1004,16 @@ bool refusedNative(uint64_t id) {
     return false;
 }
 
+// A native that gives its ped a task or ends one (its first argument is the ped, and it returns nothing).
+bool givesOrder(const NativeDef* d) {
+    return d->ret == '-' && d->args[0] == 'e' &&
+           (!strncmp(d->name, "Task", 4) || !strncmp(d->name, "ClearPedTasks", 13) || !strcmp(d->name, "StopAnimTask"));
+}
+
 int callTyped(lua_State* L, const NativeDef* d, int first) {
     // Before anything is pushed or allocated, so the Lua error jumps over nothing.
     if (refusedNative(d->id)) return luaL_error(L, "%s is not available: it hangs the game with these arguments", d->name);
+    if (g_env.pedTakesOrders && givesOrder(d) && !g_env.pedTakesOrders(entityOf(lua_tointeger(L, first)))) return 0;
     if (setsWorld(d->name)) g_worldTouchedAt.store(GetTickCount64(), std::memory_order_relaxed);
     if ((d->id == kScenarioInPlaceHash || d->id == kScenarioAtPosition) && lua_isinteger(L, first)) {
         g_scenarioAsk.ped = entityOf(lua_tointeger(L, first));
@@ -1113,6 +1147,76 @@ int callTyped(lua_State* L, const NativeDef* d, int first) {
 int l_native(lua_State* L) {
     auto d = static_cast<const NativeDef*>(lua_touserdata(L, lua_upvalueindex(1)));
     return callTyped(L, d, 1);
+}
+
+int l_building_door(lua_State* L) {
+    Entity e = entityOf(lua_tointeger(L, 1));
+    nativeInit(0x00D31BCE46639701ull);  // _GET_DOOR_FROM_ENTITY
+    nativePush64(e.a);
+    nativePush64(e.b);
+    uint64_t id = nativeCall()[0];
+    if (id == 0) return 0;
+    if (lua_isinteger(L, 3)) {
+        uint64_t exp = static_cast<uint64_t>(lua_tointeger(L, 3));
+        if (exp != 0 && exp != id) return 0;
+    }
+    const char* mode = luaL_optstring(L, 2, "read");
+    auto requestFlags = [&](bool scripted, uint32_t mask, uint32_t val, uint32_t extra) {
+        nativeInit(0x395269F19E3F424Eull);  // _REQUEST_SET_DOOR_FLAGS
+        nativePush64(id);
+        nativePush64(scripted ? 1 : 0);
+        nativePush64(mask);
+        nativePush64(val);
+        nativePush64(extra);
+        nativeCall();
+    };
+    if (!strcmp(mode, "unlock")) {
+        requestFlags(false, 0x00280001u, 0u, 0u);  // clear LOCKED (bit 0), bit 19, FORCE_LOCKED (bit 21)
+    } else if (!strcmp(mode, "lock")) {
+        nativeInit(0xA1F27C0D57E673AAull);  // _CLOSE_DOOR
+        nativePush64(id);
+        nativePush64(1);
+        nativePush64(0);
+        nativeCall();
+        requestFlags(false, 0x00000001u, 0x00000001u, 0u);  // set LOCKED (bit 0)
+    } else if (!strcmp(mode, "clear")) {
+        nativeInit(0xADC134C21B0AB75Dull);  // _CLEAR_DOOR_FLAGS_REQUEST
+        nativePush64(id);
+        nativePush64(0);
+        nativeCall();
+        nativeInit(0xADC134C21B0AB75Dull);
+        nativePush64(id);
+        nativePush64(1);
+        nativeCall();
+    } else if (!strcmp(mode, "move")) {
+        float target = static_cast<float>(luaL_optnumber(L, 4, 0.0));
+        if (target == 0.0f) {
+            nativeInit(0xA1F27C0D57E673AAull);  // _CLOSE_DOOR
+            nativePush64(id);
+            nativePush64(0);
+            nativePush64(0);
+            nativeCall();
+        } else {
+            nativeInit(0xD86113579EC79365ull);  // _SET_DOOR_OPEN_RATIO
+            nativePush64(id);
+            pushF(target);
+            nativePush64(0);
+            nativePush64(1);
+            nativeCall();
+        }
+    }
+    nativeInit(0x3ADEA79DDF95AD81ull);  // _IS_LOCKED_DOOR
+    nativePush64(id);
+    bool locked = (nativeCall()[0] & 0xFF) != 0;
+    nativeInit(0x568293CB26F4DBBCull);  // _GET_DOOR_OPEN_RATIO
+    nativePush64(id);
+    float ratio = 0.0f;
+    uint64_t rawRatio = nativeCall()[0];
+    memcpy(&ratio, &rawRatio, 4);
+    lua_pushinteger(L, static_cast<lua_Integer>(id));
+    lua_pushboolean(L, locked);
+    lua_pushnumber(L, ratio);
+    return 3;
 }
 
 int l_result_marker(lua_State* L) {
@@ -1392,6 +1496,66 @@ void drawReserve(lua_State* L) {
     if (!g_drawFrame.reserve()) luaL_error(L, "resource drawing frame limit reached");
 }
 
+int l_shared_npcs(lua_State* L) {
+    lua_newtable(L);
+    if (g_env.sharedNpcs) {
+        for (const auto& npc : g_env.sharedNpcs()) {
+            lua_pushinteger(L, handleOf(npc.ped));
+            lua_rawseti(L, -2, npc.net);
+        }
+    }
+    return 1;
+}
+
+uint16_t npcNet(lua_State* L) {
+    const auto net = luaL_checkinteger(L, 1);
+    luaL_argcheck(L, net > 0 && net <= UINT16_MAX, 1, "expected nonzero uint16");
+    return static_cast<uint16_t>(net);
+}
+
+int l_npc_outfit(lua_State* L) {
+    const auto net = npcNet(L);
+    std::vector<std::array<uint32_t, 3>> rows;
+    const char* why = g_env.npcOutfit ? g_env.npcOutfit(net, 0, 0, 0, rows) : "not available";
+    if (why) {
+        lua_pushnil(L);
+        lua_pushstring(L, why);
+        return 2;
+    }
+    lua_createtable(L, static_cast<int>(rows.size()), 0);
+    lua_Integer i = 0;
+    for (const auto& it : rows) {
+        lua_createtable(L, 0, 3);
+        lua_pushinteger(L, it[0]);
+        lua_setfield(L, -2, "hash");
+        lua_pushinteger(L, it[1]);
+        lua_setfield(L, -2, "variant");
+        lua_pushinteger(L, it[2]);
+        lua_setfield(L, -2, "category");
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
+
+int l_remove_npc_piece(lua_State* L) {
+    const auto net = npcNet(L);
+    const auto hash = luaL_checkinteger(L, 2);
+    const auto variant = luaL_checkinteger(L, 3);
+    const auto category = luaL_checkinteger(L, 4);
+    luaL_argcheck(L, hash > 0 && hash <= UINT32_MAX, 2, "expected nonzero uint32");
+    luaL_argcheck(L, variant >= 0 && variant <= UINT32_MAX, 3, "expected uint32");
+    luaL_argcheck(L, category > 0 && category <= UINT32_MAX, 4, "expected nonzero uint32");
+    std::vector<std::array<uint32_t, 3>> unused;
+    const char* why = g_env.npcOutfit
+        ? g_env.npcOutfit(net, static_cast<uint32_t>(hash), static_cast<uint32_t>(variant),
+                          static_cast<uint32_t>(category), unused)
+        : "not available";
+    lua_pushboolean(L, !why);
+    if (!why) return 1;
+    lua_pushstring(L, why);
+    return 2;
+}
+
 int l_draw_text(lua_State* L) {
     size_t n;
     const char* text = drawTextArg(L, n);
@@ -1582,6 +1746,109 @@ int h_players(lua_State* L) {
         lua_rawseti(L, -2, i++);
     }
     return 1;
+}
+
+colshape::Set g_colshapes;
+uint64_t g_colshapesAt = 0;
+constexpr uint64_t kColshapeEveryMs = 50;
+
+std::vector<colshape::Place> sharedPlaces() {
+    std::vector<colshape::Place> out;
+    if (!g_env.shared) return out;
+    for (const auto& s : g_env.shared())
+        out.push_back({handleOf(s.entity), s.kind == 1 ? 11 : s.kind == 2 ? 0 : 6, {s.pos[0], s.pos[1], s.pos[2]}});
+    return out;
+}
+
+int colshapeArg(lua_State* L) { return static_cast<int>(luaL_checkinteger(L, 1)); }
+
+int h_colshape_create(lua_State* L) {
+    const uint8_t kind = static_cast<uint8_t>(luaL_checkinteger(L, 1));
+    luaL_checktype(L, 2, LUA_TTABLE);
+    std::vector<double> data(static_cast<size_t>(lua_rawlen(L, 2)));
+    for (size_t i = 0; i < data.size(); ++i) {
+        lua_rawgeti(L, 2, static_cast<lua_Integer>(i + 1));
+        data[i] = lua_tonumber(L, -1);
+        lua_pop(L, 1);
+    }
+    lua_pushinteger(L, g_colshapes.create(vmOf(L)->name, kind, std::move(data)));
+    return 1;
+}
+
+int h_colshape_delete(lua_State* L) {
+    g_colshapes.erase(colshapeArg(L));
+    return 0;
+}
+
+int h_colshape_kind(lua_State* L) {
+    const colshape::Shape* s = g_colshapes.find(colshapeArg(L));
+    lua_pushinteger(L, s ? s->kind : 0);
+    return 1;
+}
+
+int h_colshape_data(lua_State* L) {
+    const colshape::Shape* s = g_colshapes.find(colshapeArg(L));
+    if (!s || s->kind != luaL_checkinteger(L, 2)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, static_cast<int>(s->data.size()), 0);
+    for (size_t i = 0; i < s->data.size(); ++i) {
+        lua_pushnumber(L, s->data[i]);
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
+int h_colshape_contains(lua_State* L) {
+    const double at[3] = {luaL_checknumber(L, 2), luaL_checknumber(L, 3), luaL_checknumber(L, 4)};
+    const colshape::Shape* s = g_colshapes.find(colshapeArg(L));
+    lua_pushboolean(L, s && s->contains(at));
+    return 1;
+}
+
+int h_colshape_detect(lua_State* L) {
+    g_colshapes.detect(colshapeArg(L), static_cast<int>(luaL_checkinteger(L, 2)), lua_toboolean(L, 3) != 0);
+    return 0;
+}
+
+int h_colshape_detects(lua_State* L) {
+    lua_pushboolean(L, g_colshapes.detects(colshapeArg(L), static_cast<int>(luaL_checkinteger(L, 2))));
+    return 1;
+}
+
+int h_entities_near(lua_State* L) {
+    const double at[3] = {luaL_checknumber(L, 1), luaL_checknumber(L, 2), luaL_checknumber(L, 3)}, radius = luaL_checknumber(L, 4);
+    const bool vehicles = lua_toboolean(L, 5) != 0;
+    std::vector<std::pair<double, int>> found;
+    for (const colshape::Place& p : sharedPlaces()) {
+        double d = 0;
+        for (int i = 0; i < 3; ++i) d += (p.pos[i] - at[i]) * (p.pos[i] - at[i]);
+        if ((p.type == 0) == vehicles && radius >= 0 && d <= radius * radius) found.emplace_back(d, p.entity);
+    }
+    std::sort(found.begin(), found.end());
+    found.erase(std::unique(found.begin(), found.end()), found.end());
+    lua_createtable(L, static_cast<int>(found.size()), 0);
+    for (size_t i = 0; i < found.size(); ++i) {
+        lua_pushinteger(L, found[i].second);
+        lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1));
+    }
+    return 1;
+}
+
+void colshapeEvents() {
+    const uint64_t now = GetTickCount64();
+    if (now - g_colshapesAt < kColshapeEveryMs) return;
+    g_colshapesAt = now;
+    const auto crossings = g_colshapes.step(g_colshapes.empty() ? std::vector<colshape::Place>{} : sharedPlaces());
+    for (const colshape::Crossing& c : crossings) {
+        if (!g_colshapes.find(c.shape)) continue;
+        std::string args = "\x92\xce";
+        be(args, static_cast<uint32_t>(c.entity), 4);
+        args.push_back('\xce');
+        be(args, static_cast<uint32_t>(c.shape), 4);
+        dispatch(c.enter ? "onColshapeEnter" : "onColshapeExit", args, 0, false, nullptr);
+    }
 }
 
 int h_player_name(lua_State* L) {
@@ -1793,7 +2060,7 @@ int h_voice_state(lua_State* L) {
     if (!s.on) { lua_pushnil(L); return 1; }
     lua_createtable(L, 0, 10);
     lua_pushboolean(L, s.talking); lua_setfield(L, -2, "talking");
-    lua_pushstring(L, s.open ? "open" : "ptt"); lua_setfield(L, -2, "mode");
+    lua_pushstring(L, voice::modeName(s.mode)); lua_setfield(L, -2, "mode");
     lua_pushstring(L, s.key.c_str()); lua_setfield(L, -2, "key");
     lua_pushnumber(L, s.level); lua_setfield(L, -2, "micLevel");
     lua_pushboolean(L, s.monitor); lua_setfield(L, -2, "monitor");
@@ -1888,6 +2155,17 @@ int h_spawn_vehicle(lua_State* L) {
     else lua_pushinteger(L, t);
     return 1;
 }
+// CreatePed: as CreateVehicle (the same queue and h_spawn_result), for a ped of this resource.
+int h_spawn_ped(lua_State* L) {
+    auto key = static_cast<uint64_t>(luaL_checkinteger(L, 1));
+    float x = static_cast<float>(luaL_checknumber(L, 2)), y = static_cast<float>(luaL_checknumber(L, 3));
+    float z = static_cast<float>(luaL_checknumber(L, 4)), h = static_cast<float>(luaL_optnumber(L, 5, 0.0));
+    int t = g_env.askPed && key && std::isfinite(x) && std::isfinite(y) && std::isfinite(z) && std::isfinite(h)
+        ? g_env.askPed(vmOf(L)->name, key, x, y, z, h) : 0;
+    if (t <= 0) lua_pushnil(L);
+    else lua_pushinteger(L, t);
+    return 1;
+}
 // nil while it is being made, false if the game would not make it, else its handle.
 int h_spawn_result(lua_State* L) {
     Entity e{};
@@ -1896,6 +2174,18 @@ int h_spawn_result(lua_State* L) {
     else if (r < 0 || !e.valid()) lua_pushboolean(L, 0);
     else lua_pushinteger(L, handleOf(e));
     return 1;
+}
+// TaskPlayAnim(ped, dictionary, clip, ms): true once the game was asked to play it; false and why otherwise.
+int h_play_ped_anim(lua_State* L) {
+    Entity e = entityOf(luaL_checkinteger(L, 1));
+    const uint32_t dict = argInt(L, 2), clip = argInt(L, 3);
+    const lua_Integer ms = std::clamp<lua_Integer>(luaL_optinteger(L, 4, -1), -1, INT32_MAX);
+    const char* why = !g_env.playPedAnim ? "not available" : !dict || !clip ? "no animation named" :
+                      g_env.playPedAnim(e, dict, clip, static_cast<int>(ms));
+    lua_pushboolean(L, !why);
+    if (!why) return 1;
+    lua_pushstring(L, why);
+    return 2;
 }
 // CreateObject: as CreateVehicle, for a prop.
 int h_spawn_object(lua_State* L) {
@@ -1932,6 +2222,77 @@ int h_give_weapon(lua_State* L) {
     if (r == 1) return 1;
     lua_pushstring(L, r == 0 ? "refused" : r == -1 ? "unknown weapon" : "not allowed");
     return 2;
+}
+// CreateWorldMarker(type, x, y, z, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha): a handle (1, 2, ...) of a
+// marker the game draws in the world until DeleteWorldMarker(handle) or the resource stops; or false and a reason
+// ("unsupported", "not ready", "bad argument", "too many", "refused"). type: marker type hash or name; colour: the
+// name of a game colour or its hash; rotation in degrees; alpha 0..255 (default 255).
+constexpr size_t kMaxMarkersPerResource = 32;
+constexpr size_t kMaxMarkersAll = 48;  // the game allows 64, shared with its own races
+bool markerNumber(lua_State* L, int i, double lo, double hi, double def, bool optional, float& out) {
+    if (optional && lua_isnoneornil(L, i)) { out = static_cast<float>(def); return true; }
+    int ok = 0;
+    double v = lua_tonumberx(L, i, &ok);
+    if (!ok || !std::isfinite(v) || v < lo || v > hi) return false;
+    out = static_cast<float>(v);
+    return true;
+}
+int markerFail(lua_State* L, const char* why) {
+    lua_pushboolean(L, 0);
+    lua_pushstring(L, why);
+    return 2;
+}
+int h_create_world_marker(lua_State* L) {
+    if (!g_env.createMarker || !g_env.removeMarker) return markerFail(L, "unsupported");
+    Vm* vm = vmOf(L);
+    size_t all = 0;
+    for (auto& v : g_vms) all += v->markers.size();
+    if (vm->markers.size() >= kMaxMarkersPerResource || all >= kMaxMarkersAll) return markerFail(L, "too many");
+    const int tt = lua_type(L, 1);
+    if (tt != LUA_TNUMBER && tt != LUA_TSTRING) return markerFail(L, "bad argument");
+    Env::WorldMarkerSpec m{};
+    m.type = argInt(L, 1);
+    if (m.type == 0) return markerFail(L, "bad argument");
+    float v[9];
+    constexpr double kPos = 100000.0;
+    for (int k = 0; k < 3; k++)
+        if (!markerNumber(L, 2 + k, -kPos, kPos, 0, false, v[k])) return markerFail(L, "bad argument");
+    for (int k = 0; k < 3; k++)
+        if (!markerNumber(L, 5 + k, -100000.0, 100000.0, 0, true, v[3 + k])) return markerFail(L, "bad argument");
+    for (int k = 0; k < 3; k++)
+        if (!markerNumber(L, 8 + k, 0.01, 500.0, 1.0, true, v[6 + k])) return markerFail(L, "bad argument");
+    float alpha = 255.0f;
+    if (!markerNumber(L, 12, 0.0, 255.0, 255.0, true, alpha)) return markerFail(L, "bad argument");
+    const int ct = lua_type(L, 11);
+    m.colour = ct == LUA_TNUMBER || ct == LUA_TSTRING ? argInt(L, 11) : joaat("COLOR_RED");
+    if (m.colour == 0) return markerFail(L, "bad argument");
+    for (int k = 0; k < 3; k++) {
+        m.pos[k] = v[k];
+        m.rot[k] = v[3 + k] * 0.017453292519943295f;  // degrees in, radians to the game
+        m.scale[k] = v[6 + k];
+    }
+    m.opacity = alpha / 255.0f;
+    const int id = g_env.createMarker(m);
+    if (id < 0) return markerFail(L, id == -2 ? "not ready" : "refused");
+    const int handle = vm->nextMarker++;
+    vm->markers[handle] = id;
+    lua_pushinteger(L, handle);
+    return 1;
+}
+// DeleteWorldMarker(handle): true when it was this resource's and is gone.
+int h_delete_world_marker(lua_State* L) {
+    Vm* vm = vmOf(L);
+    int ok = 0;
+    lua_Integer handle = lua_tointegerx(L, 1, &ok);
+    auto it = ok ? vm->markers.find(static_cast<int>(handle)) : vm->markers.end();
+    if (it == vm->markers.end() || !g_env.removeMarker) {
+        lua_pushboolean(L, 0);
+        return 1;
+    }
+    const int id = it->second;
+    vm->markers.erase(it);
+    lua_pushboolean(L, g_env.removeMarker(id) ? 1 : 0);
+    return 1;
 }
 // SetPlayerModel(player, model): true once asked. The game's own SET_PLAYER_MODEL does nothing in free roam (it
 // queues a request nothing applies), so vimp.cpp does what works: a new ped of the model, and control moved to it.
@@ -2002,21 +2363,48 @@ int h_set_player_outfit(lua_State* L) {
     lua_pushstring(L, r == 0 ? "refused" : "not available");
     return 2;
 }
-// GetPlayerOutfit(): { { hash = , variant = , category = }, ... }, empty before the first read.
-int h_get_player_outfit(lua_State* L) {
+int pushOutfit(lua_State* L, const std::vector<std::array<uint32_t, 3>>& rows, bool components) {
     lua_newtable(L);
-    if (!g_env.myOutfit) return 1;
     lua_Integer i = 0;
-    for (const auto& it : g_env.myOutfit()) {
+    for (const auto& it : rows) {
         lua_createtable(L, 0, 3);
         lua_pushinteger(L, static_cast<lua_Integer>(it[0]));
         lua_setfield(L, -2, "hash");
-        lua_pushinteger(L, static_cast<lua_Integer>(it[1]));
-        lua_setfield(L, -2, "variant");
+        if (!components) {
+            lua_pushinteger(L, static_cast<lua_Integer>(it[1]));
+            lua_setfield(L, -2, "variant");
+        }
         lua_pushinteger(L, static_cast<lua_Integer>(it[2]));
         lua_setfield(L, -2, "category");
         lua_rawseti(L, -2, ++i);
     }
+    return 1;
+}
+int h_get_player_outfit(lua_State* L) {
+    if (g_env.myOutfit) return pushOutfit(L, g_env.myOutfit(), false);
+    lua_newtable(L);
+    return 1;
+}
+
+template <bool Components>
+int readOutfit(lua_State* L) {
+    std::vector<std::array<uint32_t, 3>> rows;
+    const char* why = g_env.readOutfit ? g_env.readOutfit(Components, rows) : "unavailable";
+    if (!why) return pushOutfit(L, rows, Components);
+    lua_pushnil(L);
+    lua_pushstring(L, why);
+    return 2;
+}
+
+int h_get_player_outfit_refs(lua_State* L) {
+    std::string token;
+    const char* why = g_env.captureOutfitRefs ? g_env.captureOutfitRefs(token) : "not available";
+    if (why || token.empty()) {
+        lua_pushnil(L);
+        lua_pushstring(L, why ? why : "capture failed");
+        return 2;
+    }
+    lua_pushlstring(L, token.data(), token.size());
     return 1;
 }
 // true, or false and why.
@@ -2025,6 +2413,75 @@ int bodyResult(lua_State* L, const char* reason) {
     if (!reason) return 1;
     lua_pushstring(L, reason);
     return 2;
+}
+// The local player only. Lua receives bone indices and a scan generation, never pointers.
+int h_scan_bones(lua_State* L) {
+    using namespace bonepreview;
+    luaL_checktype(L, 1, LUA_TTABLE);
+    if (lua_rawlen(L, 1) > maxTags) return luaL_error(L, "too many bone tags");
+    auto* scan = static_cast<Scan*>(lua_newuserdatauv(L, sizeof(Scan), 0));
+    scan->tagCount = static_cast<int>(lua_rawlen(L, 1));
+    for (int i = 0; i < scan->tagCount; ++i) {
+        lua_rawgeti(L, 1, i+1);
+        auto tag = luaL_checkinteger(L, -1);
+        if (tag < INT32_MIN || tag > UINT32_MAX) return luaL_error(L, "invalid bone tag");
+        scan->tags[i] = static_cast<uint32_t>(tag);
+        lua_pop(L, 1);
+    }
+    unsigned token = g_env.scanBones ? g_env.scanBones(vmOf(L)->name, *scan) : 0;
+    if (!token) return 0;
+    lua_pushinteger(L, token);
+    lua_newtable(L);
+    for (int i = 0; i < scan->count; ++i) {
+        const auto& b = scan->bones[i];
+        if (b.slot < 0) continue;
+        lua_createtable(L, 9, 0);
+        lua_pushinteger(L, b.parent); lua_rawseti(L, -2, 1);
+        lua_pushinteger(L, b.slot); lua_rawseti(L, -2, 2);
+        for (int j = 0; j < 3; ++j) { lua_pushnumber(L, b.position[j]); lua_rawseti(L, -2, j+3); }
+        for (int j = 0; j < 4; ++j) { lua_pushnumber(L, b.rotation[j]); lua_rawseti(L, -2, j+6); }
+        lua_rawseti(L, -2, i);
+    }
+    lua_newtable(L);
+    for (int i = 0; i < scan->tagCount; ++i) {
+        lua_pushinteger(L, scan->indices[i]); lua_rawseti(L, -2, i+1);
+    }
+    return 3;
+}
+int h_preview_bones(lua_State* L) {
+    auto token = luaL_checkinteger(L, 1);
+    luaL_checktype(L, 2, LUA_TTABLE);
+    if (token <= 0 || token > UINT32_MAX || lua_rawlen(L, 2) > bonepreview::maxEdits) return 0;
+    bonepreview::Batch batch{};
+    batch.count = static_cast<int>(lua_rawlen(L, 2));
+    for (int i = 0; i < batch.count; ++i) {
+        lua_rawgeti(L, 2, i+1);
+        luaL_checktype(L, -1, LUA_TTABLE);
+        if (lua_rawlen(L, -1) != 11) return 0;
+        auto& e = batch.rows[i];
+        lua_rawgeti(L, -1, 1);
+        auto bone = luaL_checkinteger(L, -1);
+        if (bone <= 0 || bone >= bonepreview::maxBones) return 0;
+        e.bone = static_cast<int>(bone);
+        lua_pop(L, 1);
+        for (int j = 0; j < 10; ++j) {
+            lua_rawgeti(L, -1, j+2);
+            float v = static_cast<float>(luaL_checknumber(L, -1));
+            lua_pop(L, 1);
+            if (j < 3) e.delta[j] = v;
+            else if (j < 6) e.scale[j-3] = v;
+            else e.rotation[j-6] = v;
+        }
+        lua_pop(L, 1);
+    }
+    unsigned frames = 0;
+    if (!g_env.previewBones || !g_env.previewBones(vmOf(L)->name, static_cast<unsigned>(token), batch, frames)) return 0;
+    lua_pushinteger(L, frames);
+    return 1;
+}
+int h_clear_bones(lua_State* L) {
+    if (g_env.clearBones) g_env.clearBones(vmOf(L)->name);
+    return 0;
 }
 Entity bodyPed(lua_State* L) { return lua_isnumber(L, 1) ? entityOf(lua_tointeger(L, 1)) : Entity{}; }
 // SetPedBodyShape(ped, { [id] = offset, ... }): an id is a uint32 or its hex text.
@@ -2110,10 +2567,55 @@ int h_set_ped_body_scale(lua_State* L) {
     return bodyResult(L, g_env.setBodyScale ? g_env.setBodyScale(bodyPed(L), scale, vmOf(L)->name) : "unsupported");
 }
 int h_reset_ped_body(lua_State* L) { return bodyResult(L, g_env.resetBody ? g_env.resetBody(bodyPed(L)) : "unsupported"); }
+struct EntityLists {
+    bool known = false;
+    std::vector<Env::Networked> list;
+    std::unordered_map<int, size_t> byHandle, byNet;
+    std::unordered_map<int, std::vector<int>> pools;
+} g_lists;
+
+void forgetLists() {
+    if (g_lists.known || !g_lists.pools.empty()) g_lists = {};
+}
+
+const EntityLists& networked() {
+    if (!g_lists.known) {
+        g_lists.known = true;
+        if (g_env.networked) g_lists.list = g_env.networked();
+        for (size_t i = 0; i < g_lists.list.size(); ++i) {
+            g_lists.byHandle.emplace(handleOf(g_lists.list[i].entity), i);
+            g_lists.byNet.emplace(g_lists.list[i].net, i);
+        }
+    }
+    return g_lists;
+}
+
+const Env::Networked* networkedBy(const std::unordered_map<int, size_t>& by, lua_Integer key) {
+    if (key <= 0 || key > INT32_MAX) return nullptr;
+    auto f = by.find(static_cast<int>(key));
+    return f == by.end() ? nullptr : &g_lists.list[f->second];
+}
+
+const std::vector<int>& poolHandles(int type) {
+    auto f = g_lists.pools.find(type);
+    if (f != g_lists.pools.end()) return f->second;
+    std::vector<int> out;
+    if (g_env.pool)
+        for (const Entity& e : g_env.pool(type))
+            if (int h = handleOf(e)) out.push_back(h);
+    return g_lists.pools.emplace(type, std::move(out)).first->second;
+}
+
 // DELETE_ENTITY takes the reference by pointer (FiveM's Lua hides that).
 int h_delete_entity(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
     if (!e.valid()) return 0;
+    nativeInit(0xD1F0E9882BD42914ull);  // DOES_ENTITY_EXIST: deleted already
+    nativePush64(e.a);
+    nativePush64(e.b);
+    const uint64_t* there = nativeCall();
+    if (!there || !(there[0] & 0xFF)) return 0;
+    if (g_env.deletePed && g_env.deletePed(e)) return 0;
     nativeInit(0xF7D1A79123E63D77ull);  // SET_ENTITY_AS_MISSION_ENTITY: the game deletes only its script's
     nativePush64(e.a);
     nativePush64(e.b);
@@ -2123,9 +2625,41 @@ int h_delete_entity(lua_State* L) {
     nativeInit(0x42E65B68B32C7387ull);  // DELETE_ENTITY
     nativePush64(reinterpret_cast<uint64_t>(&e));
     nativeCall();
+    forgetLists();
     return 0;
 }
-// GET_ENTITY_MODEL with the whole 64-bit key (the 'h' result keeps only 32 bits, as GTA V's hashes had).
+int h_net_of(lua_State* L) {
+    const auto* n = networkedBy(networked().byHandle, luaL_checkinteger(L, 1));
+    lua_pushinteger(L, n ? n->net : 0);
+    return 1;
+}
+int h_net_entity(lua_State* L) {
+    const auto* n = networkedBy(networked().byNet, luaL_checkinteger(L, 1));
+    lua_pushinteger(L, n ? handleOf(n->entity) : 0);
+    return 1;
+}
+int h_net_owner(lua_State* L) {
+    const auto* n = networkedBy(networked().byHandle, luaL_checkinteger(L, 1));
+    if (n) lua_pushinteger(L, n->owner);
+    else lua_pushnil(L);
+    return 1;
+}
+int h_net_ask(lua_State* L) {
+    const auto* n = networkedBy(networked().byHandle, luaL_checkinteger(L, 1));
+    if (n && g_env.askControl) g_env.askControl(n->net);
+    return 0;
+}
+int h_entity_pool(lua_State* L) {
+    const std::vector<int>& handles = poolHandles(static_cast<int>(luaL_checkinteger(L, 1)));
+    lua_createtable(L, static_cast<int>(handles.size()), 0);
+    lua_Integer i = 0;
+    for (int h : handles) {
+        lua_pushinteger(L, h);
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
+// Named wrapper also returns zero for an invalid entity.
 int h_entity_model(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
     if (!e.valid()) { lua_pushinteger(L, 0); return 1; }
@@ -2382,6 +2916,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"execute", h_execute}, {"get_convar", h_get_convar}, {"set_convar", h_set_convar},
         {"state_get", h_state_get}, {"state_set", h_state_set}, {"players", h_players},
         {"player_name", h_player_name}, {"player_ped", h_player_ped}, {"native", h_native},
+        {"net_of", h_net_of}, {"net_entity", h_net_entity}, {"net_owner", h_net_owner}, {"net_ask", h_net_ask},
+        {"entity_pool", h_entity_pool},
         {"load_file", h_load_file}, {"resource_state", h_resource_state}, {"resource_path", h_resource_path},
         {"resources", h_resources}, {"joaat", h_joaat}, {"my_server_id", h_my_server_id},
         {"server_endpoint", h_server_endpoint}, {"game_build", h_game_build},
@@ -2393,13 +2929,18 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
         {"set_outfit_piece", h_set_outfit_piece},
-        {"replace_outfit_item", h_replace_outfit_item},
+        {"replace_outfit_item", h_replace_outfit_item}, {"get_player_outfit_refs", h_get_player_outfit_refs},
+        {"scan_player_bones", h_scan_bones}, {"preview_player_bones", h_preview_bones}, {"clear_player_bones", h_clear_bones},
         {"set_ped_body_shape", h_set_ped_body_shape}, {"get_ped_body_shape", h_get_ped_body_shape},
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},
         {"reset_ped_body", h_reset_ped_body},
-        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
+        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
+        {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
+        {"colshape_create", h_colshape_create}, {"colshape_delete", h_colshape_delete}, {"colshape_kind", h_colshape_kind},
+        {"colshape_data", h_colshape_data}, {"colshape_contains", h_colshape_contains}, {"colshape_detect", h_colshape_detect},
+        {"colshape_detects", h_colshape_detects}, {"entities_near", h_entities_near},
         {"set_player_model", h_set_player_model}, {"player_model_state", h_player_model_state}, {"rt_ref", h_rt_ref},
         {"prof_on", h_prof_on}, {"prof_enter", h_prof_enter}, {"prof_leave", h_prof_leave}, {"prof_exit", h_prof_exit},
         {"fn_where", h_fn_where},
@@ -2449,10 +2990,13 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         }
     }
     luaL_unref(L, LUA_REGISTRYINDEX, hostRef);
-    const std::pair<const char*, lua_CFunction> drawFns[] = {
+    const std::pair<const char*, lua_CFunction> clientFns[] = {
+        {"GetSharedNpcs", l_shared_npcs}, {"GetSharedNpcOutfit", l_npc_outfit},
+        {"RemoveSharedNpcOutfitPiece", l_remove_npc_piece},
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
+        {"VimpBuildingDoor", l_building_door},
     };
-    for (const auto& f : drawFns) {
+    for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);
         lua_pushcclosure(L, f.second, 1);
         lua_setglobal(L, f.first);
@@ -2577,11 +3121,20 @@ void stopResource(const std::string& nameIn) {
     if ((*it)->kvpDirty) kvpSave(it->get());
     nui::drop(name);
     deletePrompts(name);
+    if (!(*it)->markers.empty()) {
+        for (auto& m : (*it)->markers)
+            if (g_env.removeMarker) g_env.removeMarker(m.second);
+        logLine("scripts: " + name + ": removed " + std::to_string((*it)->markers.size()) + " world marker(s)");
+        (*it)->markers.clear();
+    }
     if ((*it)->js) js::stop(name);
     if ((*it)->cs) cs::stop(name);
     lua_close((*it)->L);
     g_vms.erase(it);
+    if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
+    if (g_env.pedsResourceStopped) g_env.pedsResourceStopped(name);  // last: nothing of it holds them any more
+    g_colshapes.resourceStopped(name);
     if (name == g_voiceOwner) {  // its voice goes with it: no resource drives voice, the microphone closes
         voice::scripted() = voice::Scripted{};
         g_voiceOwner.clear();
@@ -2679,6 +3232,11 @@ void init(const Env& env, const std::string& dataDir) {
     g_dataDir = dataDir;
     g_enabled = env.enabled;
     nui::init(env.nuiHost, env.log, env.nuiIngame, env.nuiCursor, env.nuiFrame, env.devtoolsOff);
+    nui::onConsole([](const std::string& res, int level, const std::string& text) {
+        const std::string line = "nui: [" + res + "] " + text;
+        if (g_env.say) g_env.say(line, level == 2 ? concore::ERR : level == 1 ? concore::WARN : concore::INFO);
+        else if (g_env.log) g_env.log(line.c_str());
+    });
     if (g_enabled && env.js) {
         js::Env je;
         je.lua = runtimeLua;
@@ -2708,12 +3266,21 @@ void init(const Env& env, const std::string& dataDir) {
 
 bool caching() { return g_enabled && !g_cacheDir.empty(); }
 
+std::vector<uint8_t> sealHello() {
+    g_sealAsked = g_hasSession = false;
+    if (!SystemFunction036(g_sealSecret.data(), static_cast<ULONG>(g_sealSecret.size()))) return {};
+    g_sealPub = sessionseal::publicKey(g_sealSecret);
+    g_sealAsked = true;
+    return std::vector<uint8_t>(g_sealPub.begin(), g_sealPub.end());
+}
+
 bool javascript() { return g_enabled && js::ready(); }
 
 bool csharp() { return g_enabled && cs::ready(); }
 
 void onBlob(uint8_t kind, const std::vector<uint8_t>& body) {
     if (!script_guard::acceptBlob(kind, g_enabled)) return;
+    forgetLists();
     const uint8_t* p = body.data();
     size_t n = body.size();
     switch (kind) {
@@ -2725,6 +3292,36 @@ void onBlob(uint8_t kind, const std::vector<uint8_t>& body) {
         const bool asked = wanted(res, path);
         if (keepFile(res, path, std::string(reinterpret_cast<const char*>(p), n), "Downloading ") && asked && !g_cacheDir.empty() &&
             !filecache::write(g_cacheDir, g_hasFileKey ? filecache::seal(g_fileKey, g_files[res][path]) : g_files[res][path])) {
+            static int said = 0;
+            if (said++ < 2) logLine("scripts: cannot write the resource cache (" + g_cacheDir.u8string() + ")");
+        }
+        if (asked) arrived(res, path);
+        break;
+    }
+    case KIND_HELLO_SEAL: {
+        // The server's half: this session's key, and the secret half is not needed again.
+        if (!g_sealAsked || g_hasSession || n != 32) break;
+        sessionseal::Bytes32 serverPub;
+        std::memcpy(serverPub.data(), p, 32);
+        g_hasSession = sessionseal::agree(g_sealSecret, serverPub, g_sealPub, serverPub, g_sessionKey);
+        SecureZeroMemory(g_sealSecret.data(), g_sealSecret.size());
+        if (!g_hasSession) logLine("scripts: the server's session key is not good; its files will not open");
+        break;
+    }
+    case KIND_FILE_KEY_SEALED:
+        if (g_hasSession && sessionseal::unwrapKey(g_sessionKey, p, n, g_fileKey)) g_hasFileKey = true;
+        else logLine("scripts: the server's file key did not open under this session's key");
+        break;
+    case KIND_FILE_SEALED: {
+        // A file we asked for, sealed under the file key: the bytes its hash is of, kept as they came.
+        if (!g_scriptsHelloAt) g_scriptsHelloAt = GetTickCount64();
+        std::string res, path, plain;
+        if (!takeStr(p, n, res) || !takeStr(p, n, path)) break;
+        if (!fileAllowed(res, path)) break;
+        const bool asked = wanted(res, path);
+        std::string sealed(reinterpret_cast<const char*>(p), n);
+        if (asked && g_hasFileKey && filecache::open(g_fileKey, sealed, plain) &&
+            keepFile(res, path, std::move(plain), "Downloading ") && !g_cacheDir.empty() && !filecache::write(g_cacheDir, sealed)) {
             static int said = 0;
             if (said++ < 2) logLine("scripts: cannot write the resource cache (" + g_cacheDir.u8string() + ")");
         }
@@ -2845,6 +3442,7 @@ void rollUsage(uint64_t now) {
 
 void tick() {
     g_tellingError = false;
+    forgetLists();
     if (g_prof.on() && g_prof.frame(profNow()))
         g_profSaid.push_back("Stopped the recording after " + std::to_string(g_prof.frames()) + " frames" +
                              (g_prof.full() ? " (it is full)" : "") + ": profiler view, or profiler save <name>");
@@ -2912,6 +3510,7 @@ void tick() {
             runCommand(k.cmd);
         }
     }
+    colshapeEvents();
     std::vector<Vm*> vms;
     for (auto& v : g_vms) vms.push_back(v.get());
     for (Vm* vm : vms) callIn(vm, "tick", "", "__vimp_tick", [](lua_State*) { return 0; });
@@ -2975,6 +3574,10 @@ void reset() {
     g_waiting.clear();
     g_errorGate.clear();
     g_hasFileKey = false;
+    SecureZeroMemory(g_fileKey.data(), g_fileKey.size());
+    g_sealAsked = g_hasSession = false;
+    SecureZeroMemory(g_sealSecret.data(), g_sealSecret.size());
+    SecureZeroMemory(g_sessionKey.data(), g_sessionKey.size());
     g_resourcesStarted = 0;
     g_currentFile.clear();
     g_lastFileAt = 0;
@@ -3064,6 +3667,7 @@ bool command(const std::string& line) {
     std::string cmd = l.substr(0, l.find(' '));
     std::transform(cmd.begin(), cmd.end(), cmd.begin(), [](unsigned char c) { return static_cast<char>(tolower(c)); });
     if (cmd.empty() || !g_commands.count(cmd)) return false;
+    forgetLists();
     runCommand(l);
     return true;
 }

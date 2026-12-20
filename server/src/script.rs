@@ -19,6 +19,7 @@ use crate::admin;
 use crate::deferral::{Connect, Deferrals};
 use crate::entities::{self, EntityView};
 use crate::bridge::Bridge;
+use crate::colshapes::Colshapes;
 use crate::luaval;
 use crate::profiler::{self, Profiler};
 use crate::resources::{Manifest, Resource, Val};
@@ -261,6 +262,7 @@ struct Host {
     cancel: Vec<bool>,
     was_canceled: bool,
     entities: entities::ScriptEntities,
+    colshapes: Colshapes,
     /// resource -> the time its Lua took (resmon), and when the second being counted began.
     usage: HashMap<String, Usage>,
     usage_since: Option<Instant>,
@@ -1150,6 +1152,48 @@ impl Runtime {
             "game_pool",
             lua.create_function(move |_, name: String| Ok(h.lock().unwrap().entities.game_pool(&name)))?,
         )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
+            "colshape_create",
+            lua.create_function(move |_, (kind, data): (u8, Vec<f64>)| Ok(h.lock().unwrap().colshapes.create(&r, kind, data)))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "colshape_delete",
+            lua.create_function(move |_, id: i32| {
+                h.lock().unwrap().colshapes.delete(id);
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set("colshape_kind", lua.create_function(move |_, id: i32| Ok(h.lock().unwrap().colshapes.kind(id)))?)?;
+        let h = host.clone();
+        t.set(
+            "colshape_data",
+            lua.create_function(move |_, (id, kind): (i32, u8)| Ok(h.lock().unwrap().colshapes.data(id, kind).map(<[f64]>::to_vec)))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "colshape_contains",
+            lua.create_function(move |_, (id, x, y, z): (i32, f64, f64, f64)| Ok(h.lock().unwrap().colshapes.contains(id, [x, y, z])))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "colshape_detect",
+            lua.create_function(move |_, (id, entity_type, on): (i32, u8, bool)| {
+                h.lock().unwrap().colshapes.detect(id, entity_type, on);
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set("colshape_detects", lua.create_function(move |_, (id, entity_type): (i32, u8)| Ok(h.lock().unwrap().colshapes.detects(id, entity_type)))?)?;
+        let h = host.clone();
+        t.set(
+            "entities_near",
+            lua.create_function(move |_, (x, y, z, radius, vehicles): (f64, f64, f64, f64, bool)| {
+                Ok(h.lock().unwrap().entities.near([x, y, z], radius, vehicles))
+            })?,
+        )?;
         let (h, v, j, c) = (host.clone(), vms.clone(), self.js.clone(), self.cs.clone());
         t.set(
             "rt_ref",
@@ -1588,6 +1632,7 @@ impl Runtime {
             h.usage.remove(name);
             h.commands.retain(|_, (r, _)| r != name);
             h.command_fallback_handlers.remove(name);
+            h.colshapes.resource_stopped(name);
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut h.command_aces).into_iter().partition(|(r, _, _)| r == name);
             h.command_aces = rest;
             for (_, p, o) in mine {
@@ -1837,9 +1882,10 @@ impl Runtime {
         self.clear_bag(&format!("player:{id}"));
     }
 
-    /// An entity is gone (its network id is free to be reused): its state bag goes with it, and every client is
-    /// told each replicated key is nil, so the next entity with that id starts clean.
+    /// An entity is gone. Retire its script snapshot and state bag before its network ID can be reused.
+    /// Every client is told each replicated key is nil, so the next entity with that ID starts clean.
     pub fn entity_removed(&mut self, net: u16) {
+        self.host.lock().unwrap().entities.remove(net);
         self.clear_bag(&format!("entity:{net}"));
     }
 
@@ -2051,6 +2097,7 @@ impl Runtime {
             self.print(done);
         }
         self.http_answers();
+        self.colshape_events();
         let late: Vec<u16> = {
             let h = self.host.lock().unwrap();
             h.discord_wait.iter().filter(|(_, w)| w.since.elapsed() > DISCORD_WAIT).map(|(id, _)| *id).collect()
@@ -2098,6 +2145,24 @@ impl Runtime {
             if let Err(e) = r {
                 self.host.lock().unwrap().out.push(Out::Print(format!("[{}] error: {e}", d.res)));
             }
+        }
+    }
+
+    fn colshape_events(&mut self) {
+        let crossings = {
+            let h = &mut *self.host.lock().unwrap();
+            h.colshapes.step(h.entities.places())
+        };
+        for c in crossings {
+            if !self.host.lock().unwrap().colshapes.exists(c.shape) {
+                continue;
+            }
+            let mut args = vec![0x92, 0xcd];
+            args.extend_from_slice(&c.entity.to_be_bytes());
+            args.push(0xce);
+            args.extend_from_slice(&c.shape.to_be_bytes());
+            let name = if c.enter { "onColshapeEnter" } else { "onColshapeExit" };
+            Self::dispatch(&self.host, &self.vms, name, &args, None, false, None);
         }
     }
 
@@ -3182,6 +3247,106 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_vehicle_clears_script_seats_and_history_immediately() {
+        use vimp_proto::{Msg, ENTITY_VEHICLE, VERSION};
+        let root = tmp("remove-vehicle-reads");
+        let script = res(&root, "reads", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                RegisterCommand('before', function()
+                    assert(DoesEntityExist(20))
+                    assert(GetPedInVehicleSeat(20, -1) == 10)
+                    assert(GetVehiclePedIsIn(10) == 20)
+                    assert(GetVehiclePedIsIn(11, true) == 20)
+                    SetConvar('test_phase', 'before')
+                end)
+                RegisterCommand('removed', function()
+                    assert(not DoesEntityExist(20))
+                    assert(GetPedInVehicleSeat(20, -1) == 0)
+                    assert(GetVehiclePedIsIn(10) == 0)
+                    assert(GetVehiclePedIsIn(11, true) == 0)
+                    assert(DoesEntityExist(21))
+                    SetConvar('test_phase', 'removed')
+                end)
+                RegisterCommand('reused', function()
+                    assert(DoesEntityExist(20))
+                    assert(GetVehiclePedIsIn(10, true) == 0)
+                    assert(GetVehiclePedIsIn(11, true) == 0)
+                    assert(GetPedInVehicleSeat(20, -1) == 0)
+                    SetConvar('test_phase', 'reused')
+                end)
+            "#),
+        ]);
+        let mut core = crate::Core::new(crate::Config::default());
+        core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        let seed = core.entity_view(core.player_ids()[0]).unwrap();
+        let person = |net, vehicle| EntityView { net, vehicle, ..seed };
+        let car = |net| EntityView { net, kind: ENTITY_VEHICLE, ..seed };
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&script).unwrap();
+        rt.sync_entities(vec![person(10, Some((20, -1))), person(11, Some((20, 0))), car(20), car(21)]);
+        rt.sync_entities(vec![person(10, Some((20, -1))), person(11, None), car(20), car(21)]);
+        assert!(rt.command("before", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("before"));
+        // The server calls this from ScriptIn::EntityRemoved, before its next mirror snapshot.
+        rt.entity_removed(20);
+        assert!(rt.command("removed", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("removed"));
+        rt.sync_entities(vec![person(10, None), person(11, None), car(20), car(21)]);
+        assert!(rt.command("reused", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("reused"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn removing_an_occupant_keeps_its_history_out_of_a_new_entity() {
+        use vimp_proto::{Msg, ENTITY_VEHICLE, VERSION};
+        let root = tmp("remove-occupant-reads");
+        let script = res(&root, "reads", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                RegisterCommand('before', function()
+                    assert(GetPedInVehicleSeat(21, 0) == 10)
+                    assert(GetVehiclePedIsIn(10, true) == 20)
+                    SetConvar('test_phase', 'before')
+                end)
+                RegisterCommand('removed', function()
+                    assert(not DoesEntityExist(10))
+                    assert(GetPedInVehicleSeat(21, 0) == 0)
+                    assert(GetVehiclePedIsIn(10, true) == 0)
+                    assert(GetPedInVehicleSeat(21, -1) == 11)
+                    SetConvar('test_phase', 'removed')
+                end)
+                RegisterCommand('reused', function()
+                    assert(DoesEntityExist(10))
+                    assert(GetVehiclePedIsIn(10) == 0)
+                    assert(GetVehiclePedIsIn(10, true) == 0)
+                    assert(GetPedInVehicleSeat(21, -1) == 11)
+                    SetConvar('test_phase', 'reused')
+                end)
+            "#),
+        ]);
+        let mut core = crate::Core::new(crate::Config::default());
+        core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        let seed = core.entity_view(core.player_ids()[0]).unwrap();
+        let person = |net, vehicle| EntityView { net, vehicle, ..seed };
+        let car = |net| EntityView { net, kind: ENTITY_VEHICLE, ..seed };
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&script).unwrap();
+        rt.sync_entities(vec![person(10, Some((20, 0))), person(11, Some((21, -1))), car(20), car(21)]);
+        rt.sync_entities(vec![person(10, Some((21, 0))), person(11, Some((21, -1))), car(20), car(21)]);
+        assert!(rt.command("before", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("before"));
+        rt.entity_removed(10);
+        assert!(rt.command("removed", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("removed"));
+        rt.sync_entities(vec![person(10, None), person(11, Some((21, -1))), car(20), car(21)]);
+        assert!(rt.command("reused", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("reused"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_state_bag_dies_with_its_entity_and_its_player() {
         let root = tmp("bagdeath");
         let r = res(
@@ -3415,6 +3580,135 @@ mod tests {
             __vimp_tick()
             assert(#sent == 3 and not sent[3].p42 and not sent[3].p7 and sent[3].p8 and sent[3].channel9)
         "#).exec().unwrap();
+    }
+
+    #[test]
+    fn colshapes_tell_who_enters_and_leaves() {
+        let root = tmp("colshapes");
+        let a = res(
+            &root,
+            "a",
+            &[
+                ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'a.lua'\n"),
+                (
+                    "a.lua",
+                    r#"
+                    shop = CreateColshapeSphere(vector3(1.0, 2.0, 3.0), 2.0)
+                    box = CreateColshapeCuboid(1.0, 2.0, 3.0, 4.0, 6.0, 8.0)
+                    tube = CreateColshapeCylinder(1.0, 2.0, 3.0, 4.0, 6.0)
+                    ring = CreateColshapeCircle(500.0, 0.0, 10.0)
+                    strip = CreateColshapeRectangle(500.0, 0.0, 5.0, 2.0, 40.0, 1.5)
+                    yard = CreateColshapePolygon(28.0, 32.0, { 293.089, 180.466, 303.089, 180.466, 298.089, 190.466 })
+                    for _, id in ipairs({ box, tube }) do
+                        for t = 0, 13 do SetColshapeEntityType(id, t, false) end
+                    end
+                    SetColshapeEntityType(box, 0, true)
+                    SetColshapeEntityType(tube, 6, 1)
+                    AddEventHandler('onColshapeEnter', function(entity, shape)
+                        print('enter', entity, shape, source)
+                        if entity == 31 then DeleteColshape(shape) end
+                    end)
+                    AddEventHandler('onColshapeExit', function(entity, shape) print('exit', entity, shape) end)
+                    AddEventHandler('read', function()
+                        print('made', shop, box, tube, ring, strip, yard)
+                        print('kinds', IsColshapeSphere(shop), IsColshapeCuboid(box), IsColshapeCylinder(tube), IsColshapeCircle(ring), IsColshapeRectangle(strip), IsColshapePolygon(yard), IsColshapeCircle(shop), IsColshapeSphere(99))
+                        print('sphere', GetColshapeSphereData(shop))
+                        print('cuboid', GetColshapeCuboidData(box))
+                        print('cylinder', GetColshapeCylinderData(tube))
+                        print('circle', GetColshapeCircleData(ring))
+                        print('rectangle', GetColshapeRectangleData(strip))
+                        print('polygon', GetColshapePolygonData(yard))
+                        print('other', GetColshapeSphereData(box))
+                        print('points', IsPointInsideColshape(yard, 298.0, 185.0, 30.0), IsPointInsideColshape(yard, vector3(298.0, 185.0, 33.0)), IsPointInsideColshape(ring, 505.0, 5.0))
+                        print('types', IsColshapeEntityTypeSet(box, 0), IsColshapeEntityTypeSet(box, 11), IsColshapeEntityTypeSet(shop, 11), IsColshapeEntityTypeSet(shop, 14), IsColshapeEntityTypeSet(99, 0))
+                        print('near', json.encode(GetEntitiesInRadius(1.0, 2.0, 3.0, 5.0, 1, true)), json.encode(GetEntitiesInRadius(1.0, 2.0, 3.0, 5.0, 2, false)),
+                            json.encode(GetEntitiesInRadius(1.0, 2.0, 3.0, 5.0, 2, true, { GetEntityModel(20) })), #GetEntitiesInRadius(1.0, 2.0, 3.0, 5.0, 3, true), #GetEntitiesInRadius(90.0, 2.0, 3.0, 5.0, 1, true))
+                    end)
+                    AddEventHandler('bad', function()
+                        local failed = {}
+                        local wrong = { 70000, -1, 1.5, 1e300, -1 / 0, 0 / 0, 'abc', {}, math.mininteger, true }
+                        local function try(f, ...)
+                            local ok, value = pcall(_G[f], ...)
+                            if not ok or (value and value ~= -1 and not (type(value) == 'table' and #value == 0)) then failed[#failed + 1] = f .. ' ' .. tostring(value) end
+                        end
+                        for i = 1, #wrong + 1 do
+                            local v = wrong[i]
+                            for _, f in ipairs({ 'DeleteColshape', 'DoesColshapeExist', 'IsColshapeCircle', 'GetColshapeCircleData', 'GetColshapePolygonData' }) do try(f, v) end
+                            try('IsPointInsideColshape', v, 1.0, 2.0, 3.0)
+                            try('SetColshapeEntityType', v, v, v)
+                            try('IsColshapeEntityTypeSet', v, v)
+                            try('GetEntitiesInRadius', v, v, v, v, v, v, v)
+                            try('CreateColshapePolygon', 0.0, 10.0, v)
+                            try('CreateColshapePolygon', 0.0, 10.0, { v, v, v, v, v, v, 'x' })
+                            if v ~= 70000 and v ~= 1.5 then try('CreateColshapeSphere', 0.0, 0.0, 0.0, v) end
+                        end
+                        SetColshapeEntityType(shop, -1, false)
+                        SetColshapeEntityType(shop, 300, false)
+                        try('CreateColshapeCircle')
+                        try('CreateColshapeCuboid', 1.0, 2.0, 3.0)
+                        print('bad', #failed > 0 and table.concat(failed, '; '), DoesColshapeExist(shop), IsPointInsideColshape(shop, 'x', {}, nil))
+                    end)
+                    "#,
+                ),
+            ],
+        );
+        let b = res(&root, "b", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'b.lua'\n"), ("b.lua", "local zone = CreateColshapeCircle(1.0, 2.0, 1.0)\nAddEventHandler('read', function() print('b', zone, DoesColshapeExist(1), GetColshapeSphereData(1)) end)")]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&a).unwrap();
+        rt.start(&b).unwrap();
+        rt.sync_entities(parked_and_driven());
+        rt.tick();
+        let p = prints(&mut rt);
+        let told: Vec<&str> = p.iter().filter_map(|l| l.strip_prefix("[a] ")).collect();
+        let mut want = Vec::new();
+        for (entity, shapes) in [(7, vec![1, 7]), (8, vec![1, 7]), (20, vec![1, 2, 7]), (21, vec![1, 2, 7]), (30, vec![1, 3, 7])] {
+            want.extend(shapes.into_iter().map(|s| format!("enter {entity} {s} nil")));
+        }
+        assert_eq!(told, want);
+
+        fire(&rt, "read");
+        fire(&rt, "bad");
+        let p = prints(&mut rt);
+        for want in [
+            "[a] made 1 2 3 4 5 6",
+            "[a] kinds true true true true true true false false",
+            "[a] sphere true 1.0 2.0 3.0 2.0",
+            "[a] cuboid true 1.0 2.0 3.0 4.0 6.0 8.0",
+            "[a] cylinder true 1.0 2.0 3.0 4.0 6.0",
+            "[a] circle true 500.0 0.0 10.0",
+            "[a] rectangle true 500.0 0.0 5.0 2.0 40.0 1.5",
+            "[a] polygon true 28.0 32.0",
+            "[a] other false",
+            "[a] points true false true",
+            "[a] types true false true false false",
+            "[a] near [7,8,30] [20,21] [20] 0 0",
+            "[b] b 7 true true 1.0 2.0 3.0 2.0",
+            "[a] bad false true false",
+        ] {
+            assert!(p.contains(&want.to_string()), "{want}: {p:?}");
+        }
+
+        rt.tick();
+        assert!(prints(&mut rt).is_empty(), "nobody moved");
+        let mut rows = parked_and_driven();
+        rows[0].pos = Some([500.0, 0.0, 0.0]);
+        rows.pop();
+        rt.sync_entities(rows.clone());
+        rt.tick();
+        assert_eq!(prints(&mut rt), ["exit 7 1", "exit 7 7", "enter 7 4 nil", "enter 7 5 nil", "exit 30 1", "exit 30 3", "exit 30 7"].map(|l| format!("[a] {l}")));
+
+        rt.stop("b");
+        let car = EntityView { net: 31, ..rows[3] };
+        rows.push(car);
+        rows.push(EntityView { net: 32, ..car });
+        rt.sync_entities(rows.clone());
+        rt.tick();
+        assert_eq!(prints(&mut rt), ["[a] enter 31 1 nil", "[a] enter 31 2 nil"], "a shape a handler deleted tells nothing more, and b's went with it");
+        rt.stop("a");
+        rt.start(&b).unwrap();
+        fire(&rt, "read");
+        assert_eq!(prints(&mut rt), ["[b] b 8 false false"]);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -4130,6 +4424,32 @@ mod tests {
     }
 
     #[test]
+    fn javascript_makes_colshapes() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("jszones");
+        let script = r#"
+            const zone = CreateColshapeSphere(1.0, 2.0, 3.0, 2.0);
+            const yard = CreateColshapePolygon(0.0, 5.0, [0, 0, 9, 0, 9, 9]);
+            SetColshapeEntityType(zone, 0, false);
+            on('onColshapeEnter', (entity, shape) => console.log(`js entered ${entity} ${shape}`));
+            console.log(`js made ${zone} ${yard} ${JSON.stringify(GetColshapeSphereData(zone))} ${IsPointInsideColshape(yard, 8, 1, 2)} ${IsColshapeEntityTypeSet(zone, 0)}`);
+        "#;
+        let j = res(&root, "j", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'server.js'\n"), ("server.js", script)]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".to_string(), ("1".to_string(), false))]));
+        rt.start(&j).unwrap();
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("js made")));
+        assert!(seen.iter().any(|s| s == "[j] js made 1 2 [true,1,2,3,2] true false"), "{seen:#?}");
+        rt.sync_entities(parked_and_driven());
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("js entered 30 1")));
+        let entered: Vec<&str> = seen.iter().filter_map(|s| s.strip_prefix("[j] js entered ")).collect();
+        assert_eq!(entered, ["7 1", "8 1", "30 1"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn javascript_says_why_it_does_not_run_without_node() {
         let root = tmp("jsnonode");
         let r = res(&root, "r", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"), ("s.js", "console.log('no');\n")]);
@@ -4268,10 +4588,12 @@ mod tests {
         let has = |s: &str| seen.iter().any(|x| x.contains(s));
         assert!(has("[cs] .NET 1"), "{seen:#?}");
         assert!(has("[csdemo] cs started in csdemo"), "{seen:#?}");
+        assert!(has("[csdemo] cs zone 1 2 True 1 2 3 4 8 0.5 False True -1"), "{seen:#?}");
+        assert!(has("[csdemo] cs entered 20 1"), "{seen:#?}");
         assert!(has("[csdemo] kvp csv"), "{seen:#?}");
         assert!(has("[csdemo] state hello"), "{seen:#?}");
         assert!(has("[csdemo] cs ped 1 True 175 -1.5 C0B12764 car 20 0"), "{seen:#?}");
-        assert!(has("[csdemo] cs car 2 7 30 7 9D0E3347 C0B127649D0E3347"), "{seen:#?}");
+        assert!(has("[csdemo] cs car 2 7 30 7 9D0E3347 C0B127649D0E3347 C0B127649D0E3347"), "{seen:#?}");
         assert!(has("[csdemo] cs state 0.1 0.5 7 2 True True lights True True False"), "{seen:#?}");
         assert!(has("[csdemo] cs moves 0.5 -0.125 0.25 3 4 0 5 True True 7 C0B12764 True 5"), "{seen:#?}");
         assert!(has("[csdemo] in parts"), "{seen:#?}");

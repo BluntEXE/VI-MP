@@ -53,13 +53,17 @@
 #include "chatedit.h"
 #include "chatcmd.h"
 #include "anim.h"
+#include "activity_choice.h"
+#include "handheld.h"
 #include "jitter.h"
 #include "gamewindow.h"
 #include "ui_kit.h"
 #include "concore.h"
 #include "native_prompts.h"
 #include "scripts.h"
+#include <MinHook.h>
 #include "mapper.h"
+#include "scriptpeds.h"
 #include "nui.h"
 #include "mouseblock.h"
 #include "syscursor.h"
@@ -72,6 +76,7 @@
 #include "arm.h"
 #include "gear.h"
 #include "outfit.h"
+#include "outfit_reader.h"
 #include "bodyshape.h"
 #include "combat.h"
 #include "speclists.h"
@@ -143,7 +148,7 @@ struct Settings {
     // through the Mumble natives; without one the microphone stays closed.
     bool voice = true;                       // voice=0: no microphone, no speakers, no voice (the player's own switch)
     int voiceKey = 'N';                      // voice_key: push to talk (a letter, F1..F12, or a VK number)
-    bool voiceOpen = false;                  // voice_mode=open: talk whenever the microphone is loud enough
+    voice::Mode voiceMode = voice::Mode::Ptt;
     float voiceVolume = 1.f, micGain = 1.f;  // voice_volume, mic_gain
     float vadLevel = 0.02f;                  // voice_vad: the loudness that opens the microphone (RMS 0..1)
     std::string voiceIn, voiceOut;           // voice_input_device, voice_output_device: Windows endpoint ids ("": default)
@@ -844,6 +849,7 @@ std::string g_prevLog;         // the kept log's name, beside ours ("" when ther
 bool g_prevUnclean = false;    // the last session left a marker
 std::string g_sessionMark;     // vimp-<name>-sesion.txt, full path
 std::string g_prevLogOrigin;
+std::string g_prevSwitchIntent;
 std::string g_crashLogScope;
 bool g_ownLogMarker = false;
 
@@ -880,6 +886,38 @@ void writeLogOriginMarker(FILE* log) {
     }
 }
 
+// Only the game that wrote this marker and log may add a switch intent. Do not replace the origin.
+void markServerSwitchIntent() {
+    if (!g_log || !g_ownLogMarker) return;
+    const auto line = crashlog::switchIntentLine(logIdentity(g_log));
+    if (line.empty()) return;
+    if (FILE* f = _fsopen(g_sessionMark.c_str(), "ab", _SH_DENYWR)) {
+        std::fwrite(line.data(), 1, line.size(), f);
+        std::fclose(f);
+    }
+}
+
+std::string readLogTail(FILE* f, size_t limit) {
+    if (_fseeki64(f, 0, SEEK_END) != 0) return {};
+    const int64_t size = _ftelli64(f);
+    const int64_t bytes = std::min(size, static_cast<int64_t>(limit));
+    if (bytes <= 0 || _fseeki64(f, size - bytes, SEEK_SET) != 0) return {};
+    std::string text(static_cast<size_t>(bytes), '\0');
+    if (std::fread(text.data(), 1, text.size(), f) != text.size()) return {};
+    return text;
+}
+
+bool previousLogEndedWithSwitchRequest() {
+    if (!g_prevUnclean || g_prevLog.empty() || g_prevSwitchIntent.empty()) return false;
+    FILE* f = _fsopen((g_dir + g_prevLog).c_str(), "rb", _SH_DENYWR);
+    if (!f) return false;
+    const bool yes = crashlog::switchWasLast(g_prevSwitchIntent, logIdentity(f), [&](size_t limit) {
+        return readLogTail(f, limit);
+    });
+    std::fclose(f);
+    return yes;
+}
+
 void keepPreviousLog() {
     static bool done = false;  // once a game: the log in use is never moved
     if (done) return;
@@ -893,6 +931,7 @@ void keepPreviousLog() {
         if (FILE* f = _fsopen(g_sessionMark.c_str(), "rb", _SH_DENYNO)) {
             char line[192];
             if (std::fgets(line, static_cast<int>(sizeof line), f)) g_prevLogOrigin = line;
+            if (std::fgets(line, static_cast<int>(sizeof line), f)) g_prevSwitchIntent = line;
             std::fclose(f);
         }
     }
@@ -967,7 +1006,7 @@ void loadSettings() {
     g_cfg.serverKeys = iniString("server_keys", "1") != "0";
     g_cfg.voice = iniString("voice", "1") != "0";
     if (int vk = keyByName(iniString("voice_key", "N"))) g_cfg.voiceKey = vk;
-    g_cfg.voiceOpen = iniString("voice_mode", "ptt") == "open";
+    g_cfg.voiceMode = voice::parseMode(iniString("voice_mode", "ptt"));
     g_cfg.voiceVolume = static_cast<float>(atof(iniString("voice_volume", "1").c_str()));
     g_cfg.micGain = static_cast<float>(atof(iniString("mic_gain", "1").c_str()));
     g_cfg.vadLevel = static_cast<float>(atof(iniString("voice_vad", "0.02").c_str()));
@@ -1411,6 +1450,7 @@ struct Remote {
     Ped ped;
     bool spawned = false;
     uint8_t npcReaction = 0;  // latest NPC_REACT for this continuous scope, even before the copy exists
+    handheld::Copy phoneCopy; // scoped to this player replica, never retained by raw handle
     Ped lipsPed{};             // lipsFrame: the copy its mouth was last set on, and whether it was set talking
     bool lipsTalking = false;
     uint64_t nextSpawnTry = 0;
@@ -1569,6 +1609,11 @@ struct Remote {
     uint64_t duckCheckAt = 0;  // when to see whether TASK_DUCK lowered it (0: done)
     // The crouched motion state given to the copy (0 none, else its hash), when, and the head check
     uint32_t crouchState = 0;
+    int crouchBone = -2;
+    int crouchWay = 0;
+    bool crouchChecked = false;
+    crouch::Verify crouchVerify;
+    uint64_t crouchCheckUntil = 0;
     uint64_t crouchAt = 0, crouchCheckAt = 0;
     float crouchHeadBefore = 0;
     uint8_t prevMotion = 0;
@@ -2032,10 +2077,16 @@ bool applyNode(Remote& rm, uint8_t node, const std::vector<uint8_t>& d) {
         return true;
     }
     if (node == NODE_WEAPON && d.size() >= 8) {
-        std::memcpy(&rm.weapon, d.data(), 8);
-        rm.aiming = d.size() > 8 && (d[8] & 1);
-        if (d.size() >= 21) {
-            if (rm.aimAtWhen) {
+        uint64_t weapon;
+        std::memcpy(&weapon, d.data(), 8);
+        const bool aiming = d.size() > 8 && (d[8] & 1);
+        const bool continuing = rm.aiming && aiming && rm.weapon == weapon;
+        if (!continuing) rm.aimPrevWhen = 0;
+        if (rm.weapon != weapon) rm.aimAtWhen = 0;
+        rm.weapon = weapon;
+        rm.aiming = aiming;
+        if (aiming && d.size() >= 21) {
+            if (continuing && rm.aimAtWhen) {
                 std::memcpy(rm.aimPrev, rm.aimAt, 12);
                 rm.aimPrevWhen = rm.aimAtWhen;
             }
@@ -2150,6 +2201,7 @@ struct VehInfo {
     std::map<int8_t, uint16_t> seats;  // seat -> player
 };
 std::map<uint16_t, VehInfo> g_vehInfo;
+std::unordered_map<uint16_t, uint16_t> g_netOwner;
 struct SeatAsk {
     uint16_t net = 0;
     int8_t seat = 0;
@@ -2268,6 +2320,41 @@ std::string vehInfoText(uint16_t net) {
 void setState(uint16_t id, Remote& rm, const std::string& st, uint64_t now);
 Vehicle vehicleFor(uint16_t net);
 
+// Only unfulfilled local grants are queued; OWNER/GONE and a new session invalidate them.
+std::map<uint16_t, uint16_t> g_deferredVehicleGrants;
+
+bool readyVehicleCopy(const Remote& rm) {
+    return rm.kind == ENTITY_VEHICLE && !rm.left && !rm.stale && rm.spawned && rm.carPlaced &&
+           ENTITY::DOES_ENTITY_EXIST(rm.ped);
+}
+
+bool promoteVehicleCopy(uint16_t net, uint16_t epoch, uint64_t now) {
+    auto f = g_remotes.find(net);
+    if (f == g_remotes.end() || !readyVehicleCopy(f->second)) return false;
+    // Our copy is the vehicle now: simulated here, reported by us.
+    Remote& rm = f->second;
+    // A wrapped local number can still name another owned car. Never replace it.
+    uint16_t local = g_nextLocal;
+    while (g_myVehicles.count(local)) {
+        local = static_cast<uint16_t>(local % 250 + 1);
+        if (local == g_nextLocal) return false;
+    }
+    g_nextLocal = static_cast<uint16_t>(local % 250 + 1);
+    MyVehicle& mv = g_myVehicles[local];
+    mv.veh = rm.ped;
+    mv.net = net;
+    mv.model = rm.spawnedModel ? rm.spawnedModel : rm.model;
+    mv.modelSent = true;  // the server has its model from its maker
+    mv.lastNear = now;
+    mv.epoch = epoch;
+    mv.handed = true;
+    ENTITY::SET_ENTITY_INVINCIBLE(mv.veh, FALSE);
+    ENTITY::SET_ENTITY_COLLISION(mv.veh, TRUE, TRUE, FALSE);
+    g_remotes.erase(f);  // its copy stays: it is ours now
+    logf("owner: vehicle %u: our copy is ours to drive now (our vehicle %u)", net, local);
+    return true;
+}
+
 // The server says who drives vehicle `net` now.
 void onOwner(uint16_t net, uint16_t owner, uint16_t epoch, uint8_t reason, uint64_t now) {
     VehInfo& vi = g_vehInfo[net];
@@ -2329,28 +2416,12 @@ void onOwner(uint16_t net, uint16_t owner, uint16_t epoch, uint8_t reason, uint6
             mine->epoch = epoch;
             return;
         }
-        auto f = g_remotes.find(net);
-        if (f == g_remotes.end() || f->second.kind != ENTITY_VEHICLE || !f->second.spawned ||
-            !ENTITY::DOES_ENTITY_EXIST(f->second.ped)) {
-            logf("owner: vehicle %u is ours now but we have no copy of it: we send nothing and the server passes it on", net);
-            return;
+        if (!promoteVehicleCopy(net, epoch, now)) {
+            // OWNER may precede model streaming or the initial placement of a freshly created copy.
+            // Never claim another entity. The server can revoke this grant at any time.
+            g_deferredVehicleGrants[net] = epoch;
+            logf("owner: waiting for vehicle %u's copy (epoch %u)", net, epoch);
         }
-        // Our copy is the vehicle now: simulated here, reported by us.
-        Remote& rm = f->second;
-        uint16_t local = g_nextLocal;
-        g_nextLocal = static_cast<uint16_t>(g_nextLocal % 250 + 1);
-        MyVehicle& mv = g_myVehicles[local];
-        mv.veh = rm.ped;
-        mv.net = net;
-        mv.model = rm.spawnedModel ? rm.spawnedModel : rm.model;
-        mv.modelSent = true;  // the server has its model from its maker
-        mv.lastNear = now;
-        mv.epoch = epoch;
-        mv.handed = true;
-        ENTITY::SET_ENTITY_INVINCIBLE(mv.veh, FALSE);
-        ENTITY::SET_ENTITY_COLLISION(mv.veh, TRUE, TRUE, FALSE);
-        g_remotes.erase(f);  // its copy stays: it is ours now
-        logf("owner: vehicle %u: our copy is ours to drive now (our vehicle %u)", net, local);
         return;
     }
     if (mine) {
@@ -2431,6 +2502,9 @@ namespace pedactivity {
 void reset();
 void forget(uint16_t net);
 void onNode(uint16_t net, const std::vector<uint8_t>& d);
+void phoneRemote(uint16_t id, Remote& rm, uint64_t now);
+void releasePhone(Remote& rm, uint64_t now = 0);
+void suspendPhone(uint16_t id, Remote& rm, uint64_t now);
 uint32_t scenarioFor(uint16_t net);
 bool start(Ped copy, uint32_t hash);
 }  // namespace pedactivity
@@ -2471,6 +2545,25 @@ bool onOwner(uint16_t net, uint16_t owner);
 bool adoptAmbient(const Remote& rm, Ped& out);
 }  // namespace npcsync
 
+// Run after driving remotes so the first MOVE cannot send the temporary spawn location.
+void finishVehicleGrants(uint64_t now) {
+    for (auto it = g_deferredVehicleGrants.begin(); it != g_deferredVehicleGrants.end();) {
+        auto [net, epoch] = *it;
+        const auto vi = g_vehInfo.find(net);
+        if (g_myId < 0 || vi == g_vehInfo.end() || vi->second.owner != g_myId || vi->second.epoch != epoch) {
+            it = g_deferredVehicleGrants.erase(it);
+            continue;
+        }
+        const auto rm = g_remotes.find(net);
+        if (rm != g_remotes.end() && readyVehicleCopy(rm->second) &&
+            (trafficsync::onOwner(net, vi->second.owner) || promoteVehicleCopy(net, epoch, now))) {
+            it = g_deferredVehicleGrants.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 // KIND_HELLO_VEHICLES (10), KIND_OWNER (11), KIND_SEAT (13); false: not one of these.
 bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
     if (kind == 10) {
@@ -2487,6 +2580,8 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
     if (kind == 11) {
         if (b.size() >= 7) {
             uint16_t net = rd16(b, 0), owner = rd16(b, 2), epoch = rd16(b, 4);
+            g_deferredVehicleGrants.erase(net);  // reliable OWNER supersedes even if a specialized handler takes it
+            g_netOwner[net] = owner;
             // S10 / S16: check NPC and shared-traffic ownership handover first.
             if (npcsync::onOwner(net, owner)) return true;
             if (trafficsync::onOwner(net, owner)) return true;
@@ -2724,6 +2819,7 @@ void seatStep(Ped me, uint64_t now) {
 void onItem(const Item& it, uint64_t now) {
     switch (it.kind) {
     case ITEM_ENTITY: {
+        g_netOwner[it.net] = it.owner;
         vsync::forget(it.net);
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
@@ -2783,7 +2879,9 @@ void onItem(const Item& it, uint64_t now) {
     }
     case ITEM_GONE: {
         // On re-entry the server sends occupied seats only; an old occupant may have left while out of scope.
+        g_deferredVehicleGrants.erase(it.net);
         g_vehInfo.erase(it.net);
+        g_netOwner.erase(it.net);
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
@@ -3031,7 +3129,8 @@ void voiceStart() {
         sendto(g_sock, reinterpret_cast<const char*>(d.data()), static_cast<int>(d.size()), 0,
                reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
     };
-    g_voice.openMic = g_cfg.voiceOpen;
+    g_voice.openMic = g_cfg.voiceMode == voice::Mode::Open;
+    g_voice.setListenOnly(g_cfg.voiceMode == voice::Mode::Listen);
     g_voice.vadLevel = g_cfg.vadLevel;
     g_voice.volume = g_cfg.voiceVolume;
     g_voice.micGain = g_cfg.micGain;
@@ -3048,7 +3147,7 @@ void voiceStart() {
         voice::Core::Ack a = g_voice.ack();
         s.on = g_voiceOn;
         s.talking = g_voiceOn && !g_voice.muted.load() && (g_voice.selfTalking(now) || g_voice.transmitting(now));
-        s.open = g_cfg.voiceOpen;
+        s.mode = g_cfg.voiceMode;
         s.key = settings::keyName(g_cfg.voiceKey);
         s.level = g_voice.micLevel.load();
         s.monitor = g_voice.monitor.load();
@@ -3060,7 +3159,7 @@ void voiceStart() {
     };
     g_voiceOn = voice::startDevices(g_voice, [](const char* line) { logf("%s", line); });
     logf("voice: on for a resource of this server (%s, key 0x%02X)",
-         g_cfg.voiceOpen ? "open microphone" : "push to talk", g_cfg.voiceKey);
+         voice::modeName(g_cfg.voiceMode), g_cfg.voiceKey);
 }
 
 // The microphone and the speakers off: no resource uses voice, or the player turned it off.
@@ -3096,7 +3195,7 @@ void voiceFrame(Ped me, uint64_t now, bool focused) {
     if (g_cfg.voiceTestTone && g_cfg.voice && now % 5000 < 3000) g_voice.transmitFor(now, 60);  // tests: talk 3 s of 5
     // The settings menu changes these while playing; voice=0 there mutes both ways.
     g_voice.muted = (sc.active && sc.muted) || !g_cfg.voice;
-    g_voice.openMic = g_cfg.voiceOpen;
+    g_voice.openMic = g_cfg.voiceMode == voice::Mode::Open;
     g_voice.volume = g_cfg.voice ? g_cfg.voiceVolume : 0.f;
     g_voice.micGain = g_cfg.micGain;
 
@@ -3350,7 +3449,12 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             sendBlob(56, {});                    // KIND_HELLO_STREAM_LIVE: tell us when they change (STREAM_CHANGED)
             if (g_cfg.scripts) {
                 sendBlob(14, {});                 // KIND_HELLO_LATENT: before the scripts, so none is sent whole
-                if (scripts::caching()) sendBlob(32, {});  // KIND_HELLO_CACHE: the files' hashes, not the files
+                if (scripts::caching()) {
+                    // KIND_HELLO_SEAL: a key of this session, so the file key does not come in the clear
+                    auto seal = scripts::sealHello();
+                    if (!seal.empty()) sendBlob(61, seal);
+                    sendBlob(32, {});             // KIND_HELLO_CACHE: the files' hashes, not the files
+                }
                 if (scripts::javascript()) sendBlob(50, {});
                 if (scripts::csharp() && csharpFor(g_cfg.cs, g_cfg.server)) sendBlob(51, {});
                 sendBlob(1, {});                  // KIND_HELLO_SCRIPTS
@@ -3363,7 +3467,9 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_srvVehicles = false;               // until this server answers:
             g_srvParks = false;
             g_srvPushes = false;
+            g_deferredVehicleGrants.clear();
             g_vehInfo.clear();
+            g_netOwner.clear();
             sendBlob(10, {});                    // KIND_HELLO_VEHICLES: we take vehicles handed over
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground
@@ -3632,7 +3738,7 @@ void motionStep(Remote& rm, uint64_t now) {
 }
 
 // The pose at timeline time `t`: between the samples around it (on a Hermite curve, interp.h), or
-// the last one carried forward by its velocity (at most 250 ms). proto/src/timeline.rs does the same.
+// the last one carried forward to a bounded point. See the generic replay model in proto/src/timeline.rs.
 bool poseAt(const Remote& rm, uint32_t t, Pose& out) {
     if (rm.samples.empty()) return false;
     const auto& last = rm.samples.back();
@@ -3653,10 +3759,16 @@ bool poseAt(const Remote& rm, uint32_t t, Pose& out) {
             out.heading += turned;
             return true;
         }
-        // ped_run_on_ms: a person stops sooner than a car (it slid on past where its player stopped).
-        int32_t cap = g_cfg.pedRunOnMs;
-        float dt = static_cast<float>(ms > cap ? cap : ms) / 1000.0f;
-        for (int k = 0; k < 3; ++k) out.pos[k] += last.second.vel[k] * dt;
+        // NPC and other timelines keep their existing prediction. The player
+        // follower must receive the derivative of its bounded target.
+        const int32_t cap = g_cfg.pedRunOnMs;
+        if (rm.kind == ENTITY_PLAYER && ms > 0) {
+            interp::pedCarry(last.second.pos, last.second.vel, ms / 1000.0f, cap / 1000.0f, out.pos, out.vel);
+            if (ms >= cap) out.flags &= static_cast<uint8_t>(~3u);  // no stale locomotion gait
+        } else {
+            const float dt = static_cast<float>(ms > cap ? cap : ms) / 1000.0f;
+            for (int k = 0; k < 3; ++k) out.pos[k] += last.second.vel[k] * dt;
+        }
         return true;
     }
     if (tdiff(t, rm.samples.front().first) <= 0) {
@@ -3701,7 +3813,9 @@ bool poseAt(const Remote& rm, uint32_t t, Pose& out) {
                 for (int k = 0; k < 3 && spun; ++k) out.spin[k] = a.second.spin[k] + (b.second.spin[k] - a.second.spin[k]) * f;
             }
             out.hasSpin = spun;
-            out.flags = f < 0.5f ? a.second.flags : b.second.flags;
+            out.flags = rm.kind == ENTITY_PLAYER
+                ? interp::playerFlags(a.second.flags, b.second.flags, f, t, b.first)
+                : (f < 0.5f ? a.second.flags : b.second.flags);
             return true;
         }
     }
@@ -3785,8 +3899,7 @@ bool guardedBoneIndex(Ped p, int how, int nameHash, int& out) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-int g_headBone = -2;  // -2 not looked for yet, -1 none found
-bool findHeadBone(Ped p) {
+bool findHeadBone(Ped p, int& bone, bool allowScan) {
     static const char* kHow[] = {"GET_PED_BONE_INDEX 31086", "GET_PED_BONE_INDEX 21030", "bone name joaat SKEL_Head",
                                  "bone name joaat skel_head"};
     for (int how = 0; how < 4; ++how) {
@@ -3794,11 +3907,12 @@ bool findHeadBone(Ped p) {
         float off = 0;
         int name = static_cast<int>(joaatName(how == 2 ? "SKEL_Head" : "skel_head"));
         if (guardedBoneIndex(p, how, name, b) && b >= 0 && guardedBoneOffset(p, b, off) && off > 0.4f && off < 1.0f) {
-            g_headBone = b;
+            bone = b;
             logf("crouch: head bone %d (%s), %.2f m over the ped standing", b, kHow[how], off);
             return true;
         }
     }
+    if (!allowScan) { bone = -1; return false; }
     int best = -1, found = 0;
     float bestOff = 0;
     for (int b = 0; b < 200; ++b) {
@@ -3807,14 +3921,13 @@ bool findHeadBone(Ped p) {
         ++found;
         if (off > 0.4f && off < 1.0f && off > bestOff) { best = b; bestOff = off; }
     }
-    g_headBone = best;
+    bone = best;
     if (best >= 0) logf("crouch: head bone %d (highest of %d bone indices read), %.2f m over the ped standing", best, found, bestOff);
     else logf("crouch: no head bone (%d bone indices read, none 0.4-1.0 m over the ped): the crouch button alone tells it", found);
     return best >= 0;
 }
-bool guardedHeadOffset(Ped p, float& out) {
-    if (g_headBone < 0) return false;
-    return guardedBoneOffset(p, g_headBone, out);
+bool guardedHeadOffset(Ped p, int bone, float& out) {
+    return bone >= 0 && guardedBoneOffset(p, bone, out);
 }
 bool guardedConfigFlag(Ped p, int i, bool& out) {
     __try {
@@ -3862,7 +3975,21 @@ void crouchProbe(Ped me, bool onFoot, float drop, uint64_t now) {
 uint8_t duckWatch(Ped me, uint8_t f, uint64_t now) {
     static crouch::Head head;
     static crouch::Toggle toggle;
-    static bool headBroken = false, headSaid = false, enterBroken = false;
+    static int headBone = -2;
+    static Ped headPed{};
+    static uint64_t headModel = 0;
+    static bool headSaid = false, enterBroken = false;
+    const uint64_t model = modelOf(me);
+    if (me != headPed || model != headModel) {
+        if (headPed.valid()) g_duckTaps = 0;
+        headPed = me;
+        headModel = model;
+        headBone = -2;
+        head.reset();
+        toggle = {};
+        headSaid = false;
+        g_duckOnByInput = false;
+    }
     static int lastDuck = -1, lines = 0;
     static float lastDrop = -1;
     static uint64_t lastLine = 0;
@@ -3875,9 +4002,9 @@ uint8_t duckWatch(Ped me, uint8_t f, uint64_t now) {
     if (gettingIn) onFoot = false;
     float off = 0;
     // The head bone is looked for once, standing still on foot (its highest bone is the head then).
-    if (g_headBone == -2 && onFoot && (f & GAIT_MASK) == 0 && !g_duckOnByInput) findHeadBone(me);
-    bool haveHead = !headBroken && guardedHeadOffset(me, off);
-    if (!haveHead && !headSaid && g_headBone != -2) {
+    if (headBone == -2 && onFoot && (f & GAIT_MASK) == 0 && !g_duckOnByInput) findHeadBone(me, headBone, true);
+    bool haveHead = guardedHeadOffset(me, headBone, off);
+    if (!haveHead && !headSaid && headBone != -2) {
         headSaid = true;
         logf("crouch: no head to read: the crouch button alone tells it");
     }
@@ -4098,10 +4225,25 @@ void dropBlip(Remote& rm) {
     rm.blipPed = Ped{};
 }
 
+void resetCrouchBody(Remote& rm) {
+    // These observations belong to the materialized body's skeleton, not the
+    // player ID. In particular a fallback must not survive a model swap.
+    rm.crouchBone = -2;
+    rm.crouchWay = 0;
+    rm.crouchChecked = false;
+    rm.crouchVerify = {};
+    rm.crouchState = 0;
+    rm.crouchAt = rm.crouchCheckAt = rm.crouchCheckUntil = 0;
+    rm.crouchHeadBefore = rm.duckHeadBefore = 0;
+    rm.duckCheckAt = rm.duckRenew = 0;
+    if (rm.stance == 2) rm.stance = 0;
+}
+
 void deletePed(Remote& rm) {
     dropBlip(rm);
     if (!rm.spawned) return;
     if (ENTITY::DOES_ENTITY_EXIST(rm.ped)) {
+        pedactivity::releasePhone(rm);
         ENTITY::SET_ENTITY_AS_MISSION_ENTITY(rm.ped, TRUE, TRUE);
         Entity ref = rm.ped;  // the DELETE_* natives take the address of a reference and clear it
         if (rm.kind == ENTITY_VEHICLE) {
@@ -4117,8 +4259,10 @@ void deletePed(Remote& rm) {
         if (rm.kind == ENTITY_PLAYER && ENTITY::DOES_ENTITY_EXIST(rm.ped))
             logf("player copy: disappearance not confirmed (scope=%llu)", (unsigned long long)rm.playerSpawn.occurrence);
     }
+    rm.phoneCopy = {};
     rm.spawned = false;
     rm.ped = Ped{};
+    resetCrouchBody(rm);
 }
 
 // ---- stage 2: vehicles, weapons, health (remote side) ---------------------------------------
@@ -4132,6 +4276,19 @@ Vehicle vehicleFor(uint16_t net) {
     for (auto& [local, mv] : g_myVehicles)
         if (mv.net == net) return mv.veh;
     return Vehicle{};
+}
+
+pushask::In pushRead(uint16_t net, const Remote& rm, const Vector3& at) {
+    pushask::In in;
+    in.serverTakes = g_srvPushes;
+    const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+    in.dist = std::sqrt((c.x - at.x) * (c.x - at.x) + (c.y - at.y) * (c.y - at.y) + (c.z - at.z) * (c.z - at.z));
+    auto vi = g_vehInfo.find(net);
+    if (vi != g_vehInfo.end()) {
+        in.ours = vi->second.owner == static_cast<uint16_t>(g_myId);
+        in.driven = vi->second.seats.count(-1) != 0;
+    }
+    return in;
 }
 
 // V14: our ped, or the car we drive, pushes the copy of a vehicle no one drives that is someone else's (or the
@@ -4153,16 +4310,8 @@ void pushStep(Ped me, uint64_t now) {
     const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     for (auto& [net, rm] : g_remotes) {
         if (rm.kind != ENTITY_VEHICLE || !rm.spawned || net >= 0xFF00 || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
-        pushask::In in;
-        in.serverTakes = true;
+        pushask::In in = pushRead(net, rm, at);
         in.weSit = weSit;
-        const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
-        in.dist = std::sqrt((c.x - at.x) * (c.x - at.x) + (c.y - at.y) * (c.y - at.y) + (c.z - at.z) * (c.z - at.z));
-        auto vi = g_vehInfo.find(net);
-        if (vi != g_vehInfo.end()) {
-            in.ours = vi->second.owner == static_cast<uint16_t>(g_myId);
-            in.driven = vi->second.seats.count(-1) != 0;
-        }
         if (!pushask::worthTouch(k, in)) continue;
         if (pedInSeat(rm.ped, -1).valid()) continue;  // someone at its wheel here
         in.touching = vh::invoke<BOOL>(0xB3C37BDC65DCFB59ull, pusher, rm.ped) != 0;  // IS_ENTITY_TOUCHING_ENTITY
@@ -4172,6 +4321,22 @@ void pushStep(Ped me, uint64_t now) {
             logf("push: %s touches vehicle %u (%s), no one at its wheel: asked the server for it (%d so far)",
                  pusher == me ? "our ped" : "our car", net, vehInfoText(net).c_str(), asker.asks);
     }
+}
+
+void askControl(int net) {
+    static const pushask::Params k;
+    static pushask::Asker asker;
+    const uint64_t now = nowMs();
+    asker.forget(now);
+    auto f = g_remotes.find(static_cast<uint16_t>(net));
+    if (!g_srvPushes || g_myId < 0 || net <= 0 || net >= 0xFF00 || f == g_remotes.end()) return;
+    const Remote& rm = f->second;
+    if (rm.kind != ENTITY_VEHICLE || !rm.spawned || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
+    pushask::In in = pushRead(f->first, rm, ENTITY::GET_ENTITY_COORDS(PLAYER::PLAYER_PED_ID(), FALSE));
+    in.touching = true;
+    if (!pushask::worthTouch(k, in) || pedInSeat(rm.ped, -1).valid() || !asker.step(k, f->first, in, now)) return;
+    sendBlob(60, {static_cast<uint8_t>(net & 0xFF), static_cast<uint8_t>(net >> 8)});
+    if (asker.asks <= 30) logf("push: a script asked for vehicle %d (%s): asked the server for it (%d so far)", net, vehInfoText(f->first).c_str(), asker.asks);
 }
 
 // CLEAR_AREA (VI: position, radius, flags), guarded: the flags are a guess.
@@ -5337,6 +5502,7 @@ namespace {
 
 #include "pendingguard.h"
 #include "pedbody.h"
+#include "playerbones.h"
 #include "boom.h"
 #include "worldsync.h"
 #include "vehsync.h"
@@ -5437,17 +5603,25 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     motionStep(rm, now);  // motion_timeline: every frame, whatever returns early below
     if (!ENTITY::DOES_ENTITY_EXIST(rm.ped)) {
         logf("player %u (%s): the game removed our ped; creating it again", id, rm.name.c_str());
+        rm.phoneCopy = {};
         rm.spawned = false;
         rm.ped = Ped{};
+        resetCrouchBody(rm);
         rm.nextSpawnTry = now + 1000;
         return;
     }
-    if (csync::holdDead(id, rm)) return;  // death_sync: a dead player's copy lies where it fell
+    if (csync::holdDead(id, rm)) {  // death_sync: a dead player's copy lies where it fell
+        pedactivity::suspendPhone(id, rm, now);
+        return;
+    }
     if (rm.kind == ENTITY_PED && carry::held(rm.ped)) return;     // carried (carry_sync): its carrier takes it along
     if (rm.kind == ENTITY_PED && npcsync::holdDead(rm)) return;  // a person that died in its owner's game
     // death_sync: a copy dead here while its player lives is made again soon (respawn_ms); a dead ped is not moved by
     // placing it, and was "placed" every frame meanwhile (41 lines at 300 m off, 12-12 11:34).
-    if (g_cfg.deathSync && id != kMirrorId && rm.kind == ENTITY_PLAYER && ENTITY::IS_ENTITY_DEAD(rm.ped)) return;
+    if (g_cfg.deathSync && id != kMirrorId && rm.kind == ENTITY_PLAYER && ENTITY::IS_ENTITY_DEAD(rm.ped)) {
+        pedactivity::suspendPhone(id, rm, now);
+        return;
+    }
     Pose p;
     if (!poseAt(rm, renderTime(rm, now), p)) return;
     // teleport_mark: its player was put somewhere else at a moment the timeline has now reached. Once a pose from
@@ -5486,6 +5660,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         }
         return;
     }
+    pedactivity::phoneRemote(id, rm, now);
     applyWeapon(id, rm);
     if (rm.haveMotionShown) polishsync::injuredRemote(id, rm.ped, (rm.motionShown.bits & anim::MB_INJURED) != 0);
     if (boardRemote(id, rm, now)) return;  // getting in or out with the animation: left alone
@@ -5925,7 +6100,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         aim::Input ain;
         aim::inputFrom(arm::normalize(rm.weapon) != 0, rm.aiming, rm.aimAt, rm.aimAtWhen, rm.shotAt, rm.shotAtWhen, ain);
         float faceAt[3];
-        if (aim::resolvedAt(ain, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs, faceAt)) {
+        if (aim::resolvedAt(ain, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs, g_rates.everyMs(syncrates::kAim), p.pos, faceAt)) {
             Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
             float want = std::atan2(-(faceAt[0] - c.x), faceAt[1] - c.y);
             float speedNow = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]);
@@ -6427,14 +6602,8 @@ std::string previous() {
     if (!f) return {};
     const size_t cap = static_cast<size_t>(g_cfg.logPreviousKb) * 1024;
     auto cut = crashlog::readAttributedTail(g_prevLogOrigin, g_crashLogScope, logIdentity(f), cap, [&](size_t limit) {
-        if (_fseeki64(f, 0, SEEK_END) != 0) return std::string();
-        const int64_t size = _ftelli64(f);
-        // Read one byte before the limit too, so previousExcerpt can tell whether the first line is cut.
-        const int64_t bytes = std::min(size, static_cast<int64_t>(limit) + 1);
-        if (bytes <= 0 || _fseeki64(f, size - bytes, SEEK_SET) != 0) return std::string();
-        std::string text(static_cast<size_t>(bytes), '\0');
-        if (std::fread(text.data(), 1, text.size(), f) != text.size()) return std::string();
-        return text;
+        // One lookback byte lets previousExcerpt tell whether the first line is cut.
+        return readLogTail(f, limit + 1);
     });
     std::fclose(f);
     if (cut.empty()) return {};
@@ -6560,6 +6729,7 @@ struct ScriptCar {
     float heading = 0;
     int state = 0;  // 0 asked, 1 made, -1 refused
     Vehicle out{};
+    bool ped = false;  // CreatePed's (askScriptPed)
 };
 std::deque<ScriptCar> g_scriptCars;
 std::map<int, ScriptCar> g_scriptCarsDone;
@@ -6592,13 +6762,95 @@ int scriptCarResult(int ticket, Entity* out) {
     return st;
 }
 
+// CreatePed from resources (scripts.h askPed): through the same queue. They live on this client only, as mission
+// entities: the world sweeps (population.h, clearworld.h) leave those alone and npcsync.h does not share them. Each
+// belongs to the resource that asked (scriptpeds.h) and is deleted with it.
+scriptpeds::Registry<Entity> g_scriptPeds;
+
+void deleteBody(Ped p);
+
+int askScriptPed(const std::string& res, uint64_t model, float x, float y, float z, float heading) {
+    g_scriptPeds.prune([](const Entity& e) { return ENTITY::DOES_ENTITY_EXIST(e) != 0; });
+    if (const char* why = g_scriptPeds.refused(res)) {
+        logf("script ped: %s gets no more: %s", res.c_str(), why);
+        return 0;
+    }
+    int t = askScriptCar(model, x, y, z, scriptpeds::heading(heading));
+    if (t <= 0) return 0;
+    g_scriptCars.back().ped = true;
+    g_scriptPeds.ask(t, res);
+    return t;
+}
+
+bool guardedPedModel(uint64_t model, bool& out) {
+    __try {
+        out = vh::invoke<BOOL>(0xF848F103C6D37271ull, model) != 0 &&  // IS_MODEL_VALID
+              vh::invoke<BOOL>(0x292E82253C0F6216ull, model) != 0;    // IS_MODEL_A_PED
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool guardedSpawnPed(uint64_t model, Vector3 pos, float heading, Ped* out) {
+    __try {
+        return spawnPed(model, pos, heading, out) && out->valid();
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void scriptPedMake(ScriptCar& c) {
+    c.state = -1;
+    if (!g_scriptPeds.wanted(c.ticket)) return;  // its resource stopped
+    const uint64_t t0 = nowMs();
+    bool pedModel = false;
+    Ped p{};
+    if (!guardedPedModel(c.model, pedModel) || !pedModel)
+        logf("script ped %d: 0x%016llX is no ped model", c.ticket, (unsigned long long)c.model);
+    else if (waitModel(c.model, "script ped", [] { return !g_scriptPeds.wanted(g_scriptCarMaking); })) {
+        if (guardedSpawnPed(c.model, c.pos, c.heading, &p)) {
+            ENTITY::SET_ENTITY_AS_MISSION_ENTITY(p, TRUE, TRUE);
+            if (!g_scriptPeds.made(c.ticket, p)) {
+                deleteBody(p);
+                logf("script ped %d: made after its resource stopped; deleted", c.ticket);
+                return;
+            }
+            c.out = p;
+            c.state = 1;
+            logf("script ped %d: 0x%016llX made in %llu ms", c.ticket, (unsigned long long)c.model, (unsigned long long)(nowMs() - t0));
+            return;
+        }
+        logf("script ped %d: spawnPed 0x%016llX refused", c.ticket, (unsigned long long)c.model);
+    }
+    g_scriptPeds.failed(c.ticket);
+}
+
+bool deleteScriptPed(Entity ped) {
+    if (g_scriptPeds.slotOf(ped) < 0) return false;
+    deleteBody(ped);
+    return true;
+}
+
+void scriptPedsStopped(const std::string& res) {
+    const std::vector<Entity> peds = g_scriptPeds.stop(res);
+    for (const Entity& p : peds) deleteBody(p);
+    if (!peds.empty()) logf("script peds: %zu of %s deleted with it", peds.size(), res.c_str());
+}
+
+// A ped far away is kept without some of its parts, and a task then closes the game (the ped guard, animsync.h).
+bool scriptPedTakesOrders(Entity ped) {
+    if (g_scriptPeds.slotOf(ped) < 0) return true;
+    const char* why = "";
+    if (pedOrdersOk(ped, &why)) return true;
+    static int said = 0;
+    if (said++ < 8) logf("script ped: a task for it left out (no %s part: simplified, far?)", why);
+    return false;
+}
+
 void scriptCarStep() {
-    if (g_scriptCars.empty() || !newcars::room("a resource's car")) return;
+    if (g_scriptCars.empty() || (!g_scriptCars.front().ped && !newcars::room("a resource's car"))) return;
     ScriptCar c = g_scriptCars.front();
     g_scriptCars.pop_front();
     g_scriptCarMaking = c.ticket;
     uint64_t t0 = nowMs();
-    if (!vh::invoke<BOOL>(0xD21824F5CAB09D98ull, c.model)) {  // IS_MODEL_A_VEHICLE
+    if (c.ped) scriptPedMake(c);
+    else if (!vh::invoke<BOOL>(0xD21824F5CAB09D98ull, c.model)) {  // IS_MODEL_A_VEHICLE
         logf("script car %d: 0x%016llX is no vehicle model", c.ticket, (unsigned long long)c.model);
         c.state = -1;
     } else if (spawnVehicle(c.model, c.pos, c.heading, &c.out) && c.out.valid()) {
@@ -6996,7 +7248,7 @@ void playerModelKeep(Ped me, uint64_t now) {
     if (ENTITY::IS_ENTITY_VISIBLE(g_storyPed)) hideBody(g_storyPed, true);
 }
 
-// The script fiber that waits frames for the game: the autotest's car, the scripts' cars, the remotes' copies
+// The script fiber that waits frames for the game: the autotest's car, the scripts' cars and peds, the remotes' copies
 // (spawnJobStep) and the player's own model (playerModelStep).
 void spawnWorker() {
     while (true) {
@@ -7829,10 +8081,13 @@ void sendStage2(Ped me, uint64_t now) {
             logf("autotest: weapon now 0x%016llX", (unsigned long long)weapon);
         }
         if (aiming) ++g_mtotal.aimFrames;
+        const bool continuing = mirror->aiming && aiming && mirror->weapon == weapon;
+        if (!continuing) mirror->aimPrevWhen = 0;
+        if (mirror->weapon != weapon) mirror->aimAtWhen = 0;
         mirror->weapon = weapon;
         mirror->aiming = aiming;
         if (aiming) {
-            if (mirror->aimAtWhen) {
+            if (continuing && mirror->aimAtWhen) {
                 std::memcpy(mirror->aimPrev, mirror->aimAt, 12);
                 mirror->aimPrevWhen = mirror->aimAtWhen;
             }
@@ -8939,12 +9194,58 @@ uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
         }
     return 0;
 }
+std::vector<scripts::Env::Networked> networkedEntities() {
+    std::vector<scripts::Env::Networked> out;
+    if (g_myId < 0) return out;
+    const auto add = [&](Entity e, uint16_t net, uint8_t kind) {
+        if (!net || net >= 0xFF00 || !e.valid() || !ENTITY::DOES_ENTITY_EXIST(e)) return;
+        auto owner = g_netOwner.find(net);
+        out.push_back({e, net, kind == ENTITY_PLAYER ? net : owner == g_netOwner.end() ? 0 : owner->second, kind == ENTITY_VEHICLE});
+    };
+    add(PLAYER::PLAYER_PED_ID(), static_cast<uint16_t>(g_myId), ENTITY_PLAYER);
+    for (auto& [net, rm] : g_remotes)
+        if (rm.spawned && !rm.left) add(rm.ped, net, rm.kind);
+    for (auto& [local, mv] : g_myVehicles) add(mv.veh, mv.net, ENTITY_VEHICLE);
+    for (auto& [local, car] : trafficsync::g.mine) add(car.ref, car.net, ENTITY_VEHICLE);
+    for (auto& [local, person] : npcsync::g.mine) add(person.ref, person.net, ENTITY_PED);
+    return out;
+}
+
+std::vector<Entity> entityPool(int type) {
+    std::vector<Entity> out;
+    if (getGameVersion() != 1794606036u || clearworld::g_refBroken) {
+        for (const auto& n : networkedEntities())
+            if (type == (n.vehicle ? 2 : 3)) out.push_back(n.entity);
+        return out;
+    }
+    for (uintptr_t p : poolEntries(type, 8192)) {
+        Entity e;
+        if (clearworld::refOf(p, e)) out.push_back(e);
+    }
+    return out;
+}
+
 #include "crimesync.h"
 #include "polishsync.h"
 #include "passenger.h"
 #include "paxtest.h"
 #include "carry.h"
 #include "gearsync.h"
+
+// TaskPlayAnim on a ped CreatePed made (scripts.h playPedAnim), the dictionary loaded by the script first. The game
+// reads the parameters while the clip plays, so each ped's stay in a place of its own.
+const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int durationMs) {
+    alignas(16) static uint8_t blocks[scriptpeds::kInAll][scriptpeds::kAnimBlock];
+    const int slot = g_scriptPeds.slotOf(ped);
+    if (slot < 0) return "not a ped CreatePed made";
+    if (!ENTITY::DOES_ENTITY_EXIST(ped)) return "the ped is gone";
+    if (ENTITY::IS_ENTITY_DEAD(ped)) return "the ped is dead";
+    if (!scriptPedTakesOrders(ped)) return "the ped is too far away";
+    if (!gearsync::dictLoaded(dict)) return "the dictionary is not loaded";
+    scriptpeds::animParams(blocks[slot], dict, clip, durationMs);
+    return gearsync::playScripted(ped, blocks[slot]) ? nullptr : "the game failed";
+}
+
 #include "lookat.h"
 #include "grimesync.h"
 #include "slowmo.h"
@@ -9074,7 +9375,7 @@ void personalStep(Ped me, uint64_t now) {
     st.weatherHash = MISC::GET_PREV_WEATHER_TYPE_HASH_NAME();
     st.voiceOn = g_voiceOn;
     st.talking = g_voiceOn && voice::talkingFn && voice::talkingFn(g_myId);
-    st.voiceOpen = g_cfg.voiceOpen;
+    st.voiceMode = voice::modeName(g_cfg.voiceMode);
     st.voiceRange = voice::scripted().proximity;
     st.paused = pausekeep::menuUp();
     std::string json = personal::stateJson(st);
@@ -9389,6 +9690,7 @@ void tickBody() {
     g_carMe = me;  // spawnWorker makes the car
     g_step = "scripts";
     scripts::tick();
+    playerbones::tick();
     pedbody::g_peds.step(now);
     native_prompts::tick();
     g_step = "voice";
@@ -9630,6 +9932,7 @@ void tickBody() {
         bool stale = it->first != kMirrorId && rm.lastSeen && now - rm.lastSeen > 5000;
         if (stale && !rm.left && !rm.stale) {
             logf("player %u (%s): no news for 5 s, removed (kept 60 s in case its news comes again)", it->first, rm.name.c_str());
+            pedactivity::suspendPhone(it->first, rm, now);
             deletePed(rm);
             rm.stale = true;
             if (rm.kind == ENTITY_PLAYER) {
@@ -9684,6 +9987,8 @@ void tickBody() {
             if (trySpawn(id, rm, now)) break;
         }
     }
+
+    finishVehicleGrants(now);
 
     g_step = "blips";
     pblips::step(now);
@@ -9809,6 +10114,96 @@ void tickBody() {
     console::frame(now);
 }
 
+// ---- world markers (CreateWorldMarker / DeleteWorldMarker) ---------------------------------------------------------
+// The game's marker object: _CREATE_MARKER (0x3EE3A8EDB00C611A) takes a pointer to it and returns an id, _REMOVE_MARKER
+// (0xAD5DE3C4D6CD6A2C) takes the id back. Layout from another mod's comment ("checked in game on 1.0.2.1"), not yet
+// confirmed by us: a type record pointer, the marker type hash, a position, a colour name hash, rotation (radians),
+// scale and opacity; the object sits at 8 mod 16. The vectors are 16 bytes, the fourth float 0.
+namespace worldmarker {
+struct TypeRecord { uint64_t pad0; uint64_t pad8; uint64_t hash; };
+static_assert(offsetof(TypeRecord, hash) == 0x10);
+struct Obj {
+    const TypeRecord* type;  // 0x00
+    uint32_t markerType;     // 0x08
+    uint32_t pad0C[3];       // 0x0C
+    float pos[4];            // 0x18
+    uint32_t colour;         // 0x28
+    uint32_t pad2C[3];       // 0x2C
+    float rot[4];            // 0x38
+    float scale[4];          // 0x48
+    float opacity;           // 0x58
+    uint32_t pad5C;          // 0x5C
+};
+static_assert(offsetof(Obj, markerType) == 0x08);
+static_assert(offsetof(Obj, pos) == 0x18);
+static_assert(offsetof(Obj, colour) == 0x28);
+static_assert(offsetof(Obj, rot) == 0x38);
+static_assert(offsetof(Obj, scale) == 0x48);
+static_assert(offsetof(Obj, opacity) == 0x58);
+static_assert(sizeof(Obj) == 0x60);
+// The object is the last 0x60 bytes of a 16-aligned block, 8 bytes in: it sits at 8 mod 16.
+#pragma warning(suppress : 4324)  // the padding is the point
+struct alignas(16) Block { uint8_t head[8]; Obj obj; };
+static_assert(offsetof(Block, obj) == 8);
+const TypeRecord kType{0, 0, 0x5BEAAD65474B79D6ull};
+constexpr uint64_t kCreate = 0x3EE3A8EDB00C611Aull, kRemove = 0xAD5DE3C4D6CD6A2Cull;
+// Guarded game calls: POD only (no destructors in a function with __try).
+bool guardedCreate(Obj* o, int& id) {
+    __try {
+        id = vh::invoke<int>(kCreate, static_cast<void*>(o));
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool guardedRemove(int id, int& out) {
+    __try {
+        out = vh::invoke<int>(kRemove, id);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool guardedReady() {
+    __try {
+        return PLAYER::PLAYER_PED_ID().valid();
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+int g_made = 0, g_failed = 0, g_removed = 0;
+// -1 refused or failed (a fault in the game call is caught), -2 the game is not ready, else the game's marker id.
+int make(const scripts::Env::WorldMarkerSpec& m) {
+    if (!guardedReady()) return -2;
+    Block b{};
+    b.obj.type = &kType;
+    b.obj.markerType = m.type;
+    for (int k = 0; k < 3; k++) {
+        b.obj.pos[k] = m.pos[k];
+        b.obj.rot[k] = m.rot[k];
+        b.obj.scale[k] = m.scale[k];
+    }
+    b.obj.colour = m.colour;
+    b.obj.opacity = m.opacity;
+    int id = -1;
+    if (!guardedCreate(&b.obj, id)) {
+        g_failed++;
+        logf("marker: the game faulted making type 0x%08X (caught); nothing was made", m.type);
+        return -1;
+    }
+    if (g_made + g_failed < 12 || id < 0)
+        logf("marker: type 0x%08X colour 0x%08X at %.1f %.1f %.1f scale %.2f %.2f %.2f alpha %.2f -> id %d", m.type, m.colour,
+             m.pos[0], m.pos[1], m.pos[2], m.scale[0], m.scale[1], m.scale[2], m.opacity, id);
+    if (id < 0) { g_failed++; return -1; }
+    g_made++;
+    return id;
+}
+bool remove(int id) {
+    int out = 0;
+    if (!guardedRemove(id, out)) {
+        logf("marker: the game faulted removing id %d (caught)", id);
+        return false;
+    }
+    g_removed++;
+    if (g_removed <= 12) logf("marker: removed id %d -> %d (%d made, %d refused, %d removed)", id, out, g_made, g_failed, g_removed);
+    return true;
+}
+}  // namespace worldmarker
+
 void scriptMain() {
     loadSettings();
     loadTheme();
@@ -9828,6 +10223,10 @@ void scriptMain() {
         env.log = [](const char* line) { logf("%s", line); };
         env.logFile = [](const char* line) { logToFile(std::string(line).substr(0, 1023).c_str()); };
         env.myServerId = []() { return g_myId; };
+        env.say = [](const std::string& line, concore::Level level) {
+            g_conLog.push(concore::cutTo(line, 16384), level);
+            logToFile(concore::cutTo(line, 4096).c_str());
+        };
         env.myName = []() { return g_cfg.name; };
         env.serverEndpoint = []() -> std::string {
             if (g_myId < 0 || g_sock == INVALID_SOCKET) return {};
@@ -9841,13 +10240,36 @@ void scriptMain() {
                     v.push_back({net, rm.name, rm.spawned ? rm.ped : Ped{}});
             return v;
         };
+        env.shared = []() {
+            std::vector<scripts::Env::Shared> v;
+            const auto add = [&](Entity e, uint8_t kind) {
+                if (!e.valid() || !ENTITY::DOES_ENTITY_EXIST(e)) return;
+                const Vector3 at = ENTITY::GET_ENTITY_COORDS(e, FALSE);
+                v.push_back({e, kind, {at.x, at.y, at.z}});
+            };
+            add(PLAYER::PLAYER_PED_ID(), ENTITY_PLAYER);
+            for (auto& [net, rm] : g_remotes)
+                if (net < 0xFF00 && rm.spawned && !rm.left) add(rm.ped, rm.kind);
+            for (auto& [local, mv] : g_myVehicles) add(mv.veh, ENTITY_VEHICLE);
+            for (auto& [local, car] : trafficsync::g.mine) add(car.ref, ENTITY_VEHICLE);
+            for (auto& [local, person] : npcsync::g.mine) add(person.ref, ENTITY_PED);
+            return v;
+        };
         env.askVehicle = askScriptCar;
+        env.askPed = askScriptPed;
+        env.pedsResourceStopped = scriptPedsStopped;
+        env.deletePed = deleteScriptPed;
+        env.pedTakesOrders = scriptPedTakesOrders;
+        env.playPedAnim = scriptPedAnim;
         env.vehicleResult = scriptCarResult;
         env.askObject = askScriptProp;
         env.objectResult = scriptPropResult;
         env.mapLoad = loadMap;
         env.mapUnload = [](const std::string& res) { g_maps.unload(res); };
         env.modelNameHash = [](Entity e) { return modelNameHashOf(e); };
+        env.networked = networkedEntities;
+        env.pool = entityPool;
+        env.askControl = askControl;
         env.loadedVehicleModels = []() {
             int used = 0, valid = 0;
             std::vector<scripts::Env::LoadedModel> v;
@@ -9866,6 +10288,8 @@ void scriptMain() {
             logf("weapon: a resource gave us 0x%08X with %u rounds: %s", item, ammo, ok ? "asked" : inv ? "refused" : "no inventory");
             return ok ? 1 : 0;
         };
+        env.createMarker = [](const scripts::Env::WorldMarkerSpec& m) -> int { return worldmarker::make(m); };
+        env.removeMarker = [](int id) -> bool { return worldmarker::remove(id); };
         // SetPlayerOutfit: our own ped, dressed with the function that dresses the copies (outfit_metaped.h). What we
         // wear after is read within a second and sent to the others (osync::readMine), as any change of clothes.
         // The bodies those items are made for go on the game's list first, as for a copy (osync::allow): the game leaves
@@ -9886,6 +10310,9 @@ void scriptMain() {
             logf("outfit: a resource dressed us in %zu items%s: %s", l.size(), variants.empty() ? "" : ", each in its style", ok ? "asked" : why);
             return ok ? 1 : 0;
         };
+        env.scanBones = playerbones::scan;
+        env.previewBones = playerbones::preview;
+        env.clearBones = playerbones::clear;
         env.setBodyShape = [](Entity ped, const std::vector<bodyshape::Control>& offsets, const std::string& resource) {
             return pedbody::g_peds.setShape(ped.a, ped.b, offsets, resource, nowMs());
         };
@@ -9896,6 +10323,25 @@ void scriptMain() {
         };
         env.resetBody = [](Entity ped) { return pedbody::g_peds.reset(ped.a, ped.b); };
         env.bodyResourceStopped = [](const std::string& resource) { pedbody::g_peds.resourceStopped(resource); };
+        env.captureOutfitRefs = [](std::string& token) -> const char* {
+            const uint32_t build = getGameVersion();
+            if (!g_cfg.outfitSync) return "outfit sync disabled";
+            if (build != 1794606036u || !osync::on()) return "unsupported build";
+            if (playerModelState() == 1 || osync::g_localPiece.active) return "busy";
+            static uint64_t nextCapture = 0;  // shared across all resources
+            const uint64_t now = GetTickCount64();
+            if (now < nextCapture) return "busy";
+            nextCapture = now + 100;
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            if (!me.valid() || !osync::hasClothes(me)) return "no clothing component";
+            const uint64_t model = modelKeyOf(me);
+            if (!model) return "model not ready";
+            outfit::Refs refs;
+            if (!osync::captureRefs(me, refs)) return "capture failed";
+            if (refs.empty()) return "no outfit refs";
+            token = outfit::refsToken(build, model, refs);
+            return token.empty() ? "invalid outfit refs" : nullptr;
+        };
         env.setOutfitPiece = [](uint32_t hash, uint32_t variant, bool remove) -> const char* {
             if (!g_cfg.outfitEdit || !g_cfg.outfitPiece) return "disabled";
             if (!remove) osync::allow("us", {{hash, variant, 0}}, GetTickCount64());  // as SetPlayerOutfit
@@ -9924,10 +10370,69 @@ void scriptMain() {
             nextEdit = now + 1500;
             return ometa::dressPed(me, worn, &why, true) ? nullptr : why;
         };
+        env.readOutfit = [](bool components, outfit::Snapshot& rows) -> const char* {
+            // Bound work across resources on the script thread, independently for each reader.
+            static uint64_t next[2] = {};
+            const auto now = GetTickCount64();
+            auto& due = next[components ? 1 : 0];
+            if (now < due) return "busy";
+            due = now + 100;
+            const Ped me = PLAYER::PLAYER_PED_ID();
+            if (g_modelAsk.state || !me.valid() || !osync::on() || !osync::hasClothes(me)) return "unavailable";
+            if (components) {
+                const auto meta = ometa::componentOwner(me);
+                return outfit::components(meta, rows, readU32, readU64) ? nullptr : "unavailable";
+            }
+            outfit::List worn;
+            if (!osync::wears(me, worn)) return "capture failed";
+            for (const auto& item : worn) rows.push_back({item.hash, item.variant, osync::g_body ? osync::nSlot(item.hash) : 0u});
+            return nullptr;
+        };
         env.myOutfit = []() {
             std::vector<std::array<uint32_t, 3>> v;
             for (const outfit::Item& it : osync::mine()) v.push_back({it.hash, it.variant, it.cat});
             return v;
+        };
+        env.sharedNpcs = []() {
+            std::vector<scripts::Env::Npc> peds;
+            if (!npcsync::active()) return peds;
+            for (auto& [local, m] : npcsync::g.mine)
+                if (m.net && ENTITY::DOES_ENTITY_EXIST(m.ref) && resolveEntity(&m.ref) == m.ptr)
+                    peds.push_back({m.net, m.ref});
+            for (auto& [id, r] : g_remotes)
+                if (r.kind == ENTITY_PED && r.spawned && !r.left && ENTITY::DOES_ENTITY_EXIST(r.ped))
+                    peds.push_back({id, r.ped});
+            return peds;
+        };
+        env.npcOutfit = [](uint16_t net, uint32_t hash, uint32_t variant, uint32_t category,
+                           std::vector<std::array<uint32_t, 3>>& rows) -> const char* {
+            if (!npcsync::active() || !g_cfg.npcOutfit || !osync::on() || !osync::g_body) return "not available";
+            if (hash && (!g_cfg.outfitEdit || !g_cfg.outfitPiece)) return "disabled";
+            // Re-resolve the claim on every call. A network ID can outlive the local copy.
+            for (auto& [local, m] : npcsync::g.mine) {
+                if (m.net != net) continue;
+                if (!m.ptr || !ENTITY::DOES_ENTITY_EXIST(m.ref) || resolveEntity(&m.ref) != m.ptr ||
+                    modelOf(m.ref) != m.model || m.ref == PLAYER::PLAYER_PED_ID()) return "stale NPC";
+                bool mission = false, player = false;
+                if (!npcsync::guardedMission(m.ref, mission, player) || player) return "not an NPC";
+                // Bound synchronous captures across all resources, with a separate budget for edits.
+                static uint64_t next[2] = {};
+                auto& due = next[hash != 0];
+                const auto now = GetTickCount64();
+                if (now < due) return "busy";
+                due = now + 100;
+                if (hash) {
+                    if (auto why = osync::changeLocalPiece(m.ref, hash, variant, true, category)) return why;
+                    m.outfitFails = 0;
+                    m.outfitAt = now + 450;  // Give the game time to apply it before the normal sync pass.
+                    return nullptr;
+                }
+                outfit::List worn;
+                if (!osync::wears(m.ref, worn) || worn.empty()) return "capture failed";
+                for (const auto& it : worn) rows.push_back({it.hash, it.variant, osync::nSlot(it.hash)});
+                return nullptr;
+            }
+            return "not owner";
         };
         env.quit = []() {
             logf("scripts: quit (ExecuteCommand): the game closes");
@@ -9974,7 +10479,9 @@ void scriptMain() {
     }
     // Voice starts when a resource uses it (voiceFollowResources).
     crashwatch::start(g_cfg.crashLog, g_cfg.hangLogMs);
-    if (!g_prevLog.empty()) {
+    if (previousLogEndedWithSwitchRequest()) {
+        logf("log: the last recorded action was a server-switch close request; see vimp-switch.log for the next launch");
+    } else if (!g_prevLog.empty()) {
         logf("log: the last session's log is kept locally as %s; it %s", g_prevLog.c_str(),
              g_prevUnclean ? "did not close cleanly" : "closed cleanly");
     } else if (g_prevUnclean) {
@@ -10044,6 +10551,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         scriptUnregister(module);
         if (g_sock != INVALID_SOCKET) closesocket(g_sock);
         if (!reserved) gameHudRestore();
+        if (!reserved) playerbones::shutdown();
         if (!reserved) pedbody::leave();  // the peds' own body values go back
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)

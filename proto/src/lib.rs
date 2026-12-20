@@ -21,6 +21,7 @@ pub mod client;
 pub mod latent;
 pub mod rec;
 pub mod seal;
+pub mod session;
 pub mod sha256;
 pub mod sim;
 pub mod streamfile;
@@ -1610,6 +1611,7 @@ pub fn read_melee(d: &[u8]) -> Option<(u8, u16, u64, [f32; 3], u32)> {
 }
 
 /// S5: NODE_ACTIVITY data: `u8 kind` (0 none, 1 scenario, 2 phone, 3 converse), `u32 scenario_hash`, `u16 target_net`, `u8 flags`.
+/// For an on-foot player phone, flags encodes its observed state + 1; zero is unspecified.
 pub fn activity(kind: u8, scenario_hash: u32, target_net: u16, flags: u8) -> Vec<u8> {
     let mut v = Vec::with_capacity(8);
     v.push(kind);
