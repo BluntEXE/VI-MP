@@ -541,7 +541,9 @@ A kind's own convar wins over `vimp_sync_hz`.
 Distance rates (after 0.3.3-beta.3; always on, no convar, vehicles too since 0.3.3): a player is sent
 every pose of what is within 50 m of it, and fewer of what is farther: 20 a second to 150 m, 10 to 300 m, 5 past
 it, but every pose of what it aims at (within 12 m of its aim point). So a game sends 30 a second and
-only the players near it get them all. Once a minute the console says how many poses were held back (`rates:`).
+only the players near it normally get them all. With instant relay and more than 32 visible players within 50 m,
+player poses outside both the nearest 16 (including ties) and 12 m in that band use a 67 ms interval.
+The aim exception still applies; separate vehicle and NPC entities are unchanged. Once a minute the console says how many poses were held back (`rates:`).
 
 `vimp_jump_style <0..25>` (replicated, for tests): how each player's game plays the others' jumps, one of the
 client's jump ways (`jump test:` lines in `vimp.log` name them; 19 and 20 also change how a standing copy is held). Empty (the default) leaves each player's own setting.

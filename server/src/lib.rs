@@ -338,9 +338,58 @@ impl Config {
     }
 }
 
+// Only count visible player entities within the full-rate band. Keep the closest
+// sixteen (including ties) and everyone within 12 m. Select once per receiver
+// per tick, not once for each incoming pose.
+fn crowd_radius_sq(close: &mut [f32]) -> Option<f32> {
+    if close.len() <= 32 {
+        return None;
+    }
+    let (_, radius, _) = close.select_nth_unstable_by(15, f32::total_cmp);
+    Some(radius.max(12.0 * 12.0))
+}
+
+fn pose_interval_ms(kind: u8, dist_sq: f32, radius: Option<f32>) -> u32 {
+    let normal = entities::rate_interval_ms(dist_sq);
+    if kind == ENTITY_PLAYER && normal == 0 && radius.is_some_and(|r| dist_sq > r) {
+        67 // About 15 Hz. The existing interaction override still wins.
+    } else {
+        normal
+    }
+}
+
+#[cfg(test)]
+mod crowd_tests {
+    use super::*;
+
+    #[test]
+    fn crowd_preserves_nearest_ties_and_personal_space() {
+        let mut d: Vec<_> = (1..=33).rev().map(|x| (x * x) as f32).collect();
+        assert_eq!(crowd_radius_sq(&mut d[..32]), None);
+        let r = crowd_radius_sq(&mut d);
+        assert_eq!(r, Some(256.0));
+        assert_eq!(pose_interval_ms(ENTITY_PLAYER, 256.0, r), 0);
+        assert_eq!(pose_interval_ms(ENTITY_PLAYER, 257.0, r), 67);
+        assert_eq!(crowd_radius_sq(&mut [1.0; 40]), Some(144.0));
+    }
+
+    #[test]
+    fn crowd_leaves_other_bands_and_entities_alone() {
+        for d in [0.0, 144.0, 2500.0, 2501.0, 25000.0, 100000.0] {
+            let old = entities::rate_interval_ms(d);
+            assert_eq!(pose_interval_ms(ENTITY_PLAYER, d, None), old);
+            for kind in [ENTITY_VEHICLE, ENTITY_PED] {
+                assert_eq!(pose_interval_ms(kind, d, Some(144.0)), old);
+            }
+            assert_eq!(pose_interval_ms(ENTITY_PLAYER, d, Some(144.0)), if d == 2500.0 { 67 } else { old });
+        }
+    }
+}
+
 /// What `step` fills for one player at a time, kept between ticks so each tick starts with room.
 #[derive(Default)]
 struct TickScratch {
+    close_players: Vec<f32>,
     ids: Vec<u16>,
     cand: Vec<u16>,
     moved: Vec<Moved>,
@@ -383,6 +432,8 @@ struct Player {
     sees: HashSet<u16>,
     /// The set the next tick builds into (swapped with `sees`, so the tick allocates none).
     sees_spare: HashSet<u16>,
+    /// Full-rate radius squared from the last visibility pass. None outside crowds.
+    crowd_radius_sq: Option<f32>,
     /// Pieces of the blob this player is sending.
     asm: blob::Asm,
     /// It said it puts latent events back together (HELLO_LATENT): it is sent them in pieces.
@@ -2115,13 +2166,19 @@ impl Core {
     }
 
     /// Distance rates, always on, players and vehicles alike: a player is sent fewer poses of what is far from it, as
-    /// GTA V's update levels do: every pose within 50 m, 20 a second to 150 m, 10 to 300 m, 5 past it
+    /// GTA V's update levels do: full rate within 50 m except outer crowd players, 20 a second to 150 m, 10 to 300 m, 5 past it
     /// (`entities::rate_interval_ms`), but every one of what it aims at. Whether this pose of `net` (taken at `t`)
     /// goes on to player `to`.
-    fn rate_goes(&mut self, to: u16, net: u16, _kind: u8, t: u32, pose: &Pose) -> bool {
+    fn rate_goes(&mut self, to: u16, net: u16, kind: u8, t: u32, pose: &Pose) -> bool {
         let Some(me) = self.entities.get(&to) else { return true };
         let Some((_, my)) = me.pose else { return true };
-        let mut every = entities::rate_interval_ms(my.dist2(pose));
+        let dist_sq = my.dist2(pose);
+        let radius = if kind == ENTITY_PLAYER && dist_sq <= 2500.0 {
+            self.players.get(&to).and_then(|p| p.crowd_radius_sq)
+        } else {
+            None
+        };
+        let mut every = pose_interval_ms(kind, dist_sq, radius);
         // What it aims at (its WEAPON node: aiming, and the point within 12 m of this one) comes in full.
         if every > 0 && me.nodes.get(&NODE_WEAPON).and_then(|(_, d)| sync::aim_point(d)).is_some_and(|a| {
             let d = [a[0] - pose.pos[0], a[1] - pose.pos[1], a[2] - pose.pos[2]];
@@ -2432,6 +2489,7 @@ impl Core {
                 rx: RelRecv::default(),
                 sees: HashSet::new(),
                 sees_spare: HashSet::new(),
+                crowd_radius_sq: None,
                 asm: blob::Asm::default(),
                 latent: false,
                 latent_out: latent::Outbox::default(),
@@ -4214,8 +4272,9 @@ impl Core {
             if p.plates == PlateSync::Waiting && p.tx.bulk_waiting() == 0 {
                 p.hello_plates(id, &self.entities);
             }
-            let TickScratch { moved, scope_in, scope_out, prio_cands, prio_flat, prio_range, cand, .. } = &mut sc;
+            let TickScratch { close_players, moved, scope_in, scope_out, prio_cands, prio_flat, prio_range, cand, .. } = &mut sc;
             moved.clear();
+            close_players.clear();
             scope_in.clear();
             scope_out.clear();
             prio_cands.clear();
@@ -4246,6 +4305,9 @@ impl Core {
                 }
                 sees.insert(net);
                 let dist_sq = me.map(|m| m.dist2(&pose)).unwrap_or(0.0);
+                if self.cfg.relay_instant && me.is_some() && e.kind == ENTITY_PLAYER && dist_sq <= 2500.0 {
+                    close_players.push(dist_sq);
+                }
                 // relay_instant: this tick's newest pose already reached the players who saw the entity.
                 let relayed = e.relayed && e.fresh_since_tick && p.sees.contains(&net);
                 // The poses that came since the last tick before the newest, oldest first (the receiver puts each in
@@ -4309,6 +4371,7 @@ impl Core {
                     scope_out.push(net);
                 }
             }
+            p.crowd_radius_sq = crowd_radius_sq(close_players);
             p.sees_spare = std::mem::replace(&mut p.sees, sees);
             p.send_deformations(id, &self.entities);
             if !prio_cands.is_empty() {

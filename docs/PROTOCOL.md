@@ -606,6 +606,10 @@ choice of key was made before HELLO.
   150 m, every 100 ms to 300 m and every 200 ms past it (`entities::rate_interval_ms`, `rate_due`: on average, so 30
   a second thinned to 20 sends two of three), and every pose of what it aims at (its WEAPON node aims within 12 m of
   the entity). A pose held back goes at no tick either.
+  Instant relay exception: when a receiver sees more than 32 other player entities within 50 m at a tick,
+  the next poses in that band outside both 12 m and the 16th nearest distance use a 67 ms interval.
+  Equal distances keep full rate. Aimed-at entities still get every pose. The radius is recomputed each tick;
+  separate vehicle and NPC entities, reliable changes and the tick scheduler are unaffected.
   Nothing changes on the wire: a receiver measures each sender's interval itself (`adaptive_delay`). A game sends its
   pose 30 times a second, near or far, on foot or driving (fixed since 0.3.3; 0.3.3-beta.3 to beta.11 sent 30 near
   another player on foot and `vimp_pose_hz` otherwise).

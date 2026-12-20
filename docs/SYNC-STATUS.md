@@ -247,5 +247,5 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | Q6 | The sender's frame rate drops (20 fps) | Partial | | 50 |
 | Q7 | The receiver's frame rate drops | Done | | 100 |
 | Q8 | Two players in a car with very different pings | Partial | | 50 |
-| Q9 | Many players (32–64) and NPCs in one place | Untested | Farther players are sent less often | 85 |
+| Q9 | Many players (32–64) and NPCs in one place | Untested | Instant relay also thins outer player poses in crowds. Still needs an in-game check with NPCs | 85 |
 | Q10 | An older client or server | Done | Older clients and servers keep working (AGENTS.md) | 100 |
