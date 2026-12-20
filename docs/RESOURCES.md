@@ -1,5 +1,7 @@
 # Resources and scripts (FiveM-compatible)
 
+For editor completion and client/server API checks, set up the [LuaLS SDK](LUA-SDK.md).
+
 VI:MP runs resources shaped like FiveM's: a folder with an `fxmanifest.lua` and Lua 5.4 scripts for the server, the
 client, or both, started from `server.cfg`. The goal is to copy a FiveM resource into `resources\` and have it work
 unchanged (the test case is pma-voice). `docs/FIVEM-COMPAT.md` has the full picture. Maps (`map` files, `stream/` folders): `docs/MAPS.md`.

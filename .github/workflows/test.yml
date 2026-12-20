@@ -49,6 +49,18 @@ jobs:
       - name: The sync status list reads
         run: python3 tools/sync_tag.py --check
 
+      - name: LuaLS SDK metadata and side-specific checks
+        run: |
+          python3 tools/gen_luals_sdk.py --check
+          version=3.19.2
+          file="lua-language-server-${version}-linux-x64.tar.gz"
+          release_url="https://github.com/LuaLS/lua-language-server/releases/download/${version}/${file}"
+          curl --fail --silent --show-error --location --retry 3 "$release_url" -o "$RUNNER_TEMP/$file"
+          printf '%s  %s\n' '93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947' "$RUNNER_TEMP/$file" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/luals"
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP/luals"
+          python3 tools/test_luals_sdk.py --lua-language-server "$RUNNER_TEMP/luals/bin/lua-language-server"
+
       - name: Status coverage tooling (offline)
         run: |
           python3 -m unittest discover -s tools/status-suite -v
