@@ -3,13 +3,13 @@
 import argparse
 import json
 import pathlib
-import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.parse import unquote, urlsplit
 
 sys.dont_write_bytecode = True
 import gen_luals_sdk as gen
@@ -35,19 +35,34 @@ class MetadataTest(unittest.TestCase):
         self.assertNotIn("function N_0x", lib["client"])
 
 
-def run_luals(binary: str, root: pathlib.Path, temp: pathlib.Path) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [binary, f"--check={root}", "--checklevel=Warning",
-         f"--logpath={temp / 'logs'}", f"--metapath={temp / 'meta'}"],
+def run_luals(binary: str, root: pathlib.Path, temp: pathlib.Path) -> tuple[subprocess.CompletedProcess, dict]:
+    temp.mkdir()
+    report = temp / "diagnostics.json"
+    result = subprocess.run(
+        [binary, f"--check={root}", "--checklevel=Warning", "--check_format=json",
+         f"--check_out_path={report}", f"--logpath={temp / 'logs'}", f"--metapath={temp / 'meta'}"],
         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30, check=False,
     )
+    # A real LuaLS check always writes the report, including when there are no
+    # diagnostics. Do not infer success from colored/localized terminal text.
+    if not report.is_file():
+        raise AssertionError(f"LuaLS did not produce a diagnostic report ({result.returncode}):\n{result.stdout}")
+    data = json.loads(report.read_text(encoding="utf-8"))
+    if data == []:  # LuaLS may serialize an empty result table as an array.
+        data = {}
+    if not isinstance(data, dict):
+        raise AssertionError(f"Unexpected LuaLS report structure: {data!r}")
+    return result, data
 
 
 def validate(binary: str):
     negative = {
-        "client": ("DropPlayer(7, 'not a client API')\nSetPlayerModel(0, {})\n", {"undefined-global", "param-type-mismatch"}),
-        "server": ("PlayerPedId()\nSetNuiFocus(true, true)\n", {"undefined-global"}),
-        "shared": ("PlayerPedId()\nDropPlayer(7, 'not shared')\n", {"undefined-global"}),
+        "client": ("DropPlayer(7, 'not a client API')\nSetPlayerModel(0, {})\n",
+                   [(0, "undefined-global"), (1, "param-type-mismatch")]),
+        "server": ("PlayerPedId()\nSetNuiFocus(true, true)\n",
+                   [(0, "undefined-global"), (1, "undefined-global")]),
+        "shared": ("PlayerPedId()\nDropPlayer(7, 'not shared')\n",
+                   [(0, "undefined-global"), (1, "undefined-global")]),
     }
     model = (
         "---@type VimpModelKey\n"
@@ -63,15 +78,24 @@ def validate(binary: str):
         (target / "client/model_key.lua").write_text(model, encoding="utf-8")
         for side, (bad, expected) in negative.items():
             root = target / side
-            good = run_luals(binary, root, tmp / f"{side}-good")
-            if good.returncode or "no problems found" not in good.stdout:
-                raise AssertionError(f"{side} example unexpectedly failed:\n{good.stdout}")
+            good, report = run_luals(binary, root, tmp / f"{side}-good")
+            if good.returncode or report:
+                raise AssertionError(f"{side} example unexpectedly failed: {report!r}\n{good.stdout}")
             (root / "negative.lua").write_text(bad, encoding="utf-8")
-            wrong = run_luals(binary, root, tmp / f"{side}-negative")
-            codes = set(re.findall(r"\(([a-z]+(?:-[a-z]+)+)\)\s*\n", wrong.stdout))
-            if wrong.returncode != 1 or codes != expected or "negative.lua:1:" not in wrong.stdout or "negative.lua:2:" not in wrong.stdout:
-                raise AssertionError(f"{side} negative fixture did not report exactly {expected}:\n{wrong.stdout}")
-            print(f"{side}: clean normal fixture; both incorrect lines flagged ({', '.join(sorted(codes))})")
+            wrong, report = run_luals(binary, root, tmp / f"{side}-negative")
+            diagnostics = sorted(
+                (pathlib.PurePosixPath(unquote(urlsplit(uri).path)).name, d["range"]["start"]["line"], d["code"])
+                for uri, issues in report.items()
+                for d in issues
+            )
+            want = [("negative.lua", line, code) for line, code in expected]
+            if wrong.returncode != 1 or len(report) != 1 or diagnostics != want:
+                raise AssertionError(
+                    f"{side} negative fixture: expected {want!r}, got {diagnostics!r} "
+                    f"(exit {wrong.returncode})\n{wrong.stdout}"
+                )
+            print(f"{side}: clean normal fixture; both incorrect lines flagged "
+                  f"({', '.join(sorted({code for _, code in expected}))})")
 
 
 def main():
