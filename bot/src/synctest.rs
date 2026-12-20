@@ -57,7 +57,7 @@ use vimp_proto::{
     appearance, controls, health, melee, motion, shot, shot_group, vehicle, weapon, Pose, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE,
     EVENT_JUMP, EVENT_LEAVE_VEHICLE, EVENT_MELEE, EVENT_RELOAD, EVENT_SHOOT, EVENT_TELEPORT, F_DUCK, F_JUMP, F_VEHICLE,
     MB_DUCK, MB_ENTERING, MB_INJURED, MB_LEAVING, MOTION_IDLE, MOTION_JUMP, MOTION_RUN, MOTION_SPRINT, MOTION_VEHICLE, MOTION_WALK,
-    NODE_APPEARANCE, NODE_CONTROLS, NODE_HEALTH,
+    blob, NODE_APPEARANCE, NODE_CONTROLS, NODE_HEALTH, NODE_PLATE,
     NODE_LOADOUT, NODE_MOTION, NODE_VEHICLE, NODE_VEHSTATE, NODE_WEAPON,
 };
 
@@ -816,6 +816,49 @@ pub struct Lane {
     car: Car,
     car_model: u64,
     claimed: bool,
+    /// The server answered HELLO_PLATES: its car's plate (plate_text) goes out once per car.
+    pub plates_ready: bool,
+    plate_sent: bool,
+    /// The server answered HELLO_DEFORMATION (only the `car` lane asks: it needs HELLO_VEHICLES first).
+    pub dents_ready: bool,
+    /// `synctest:dent`: a VDF1 shape captured in a player's game; the `car` lane takes that model and those dents.
+    dent: Option<Vec<u8>>,
+    dent_sent: bool,
+    dent_revision: u32,
+    /// When it last sent its dents, and whether the server sent them back (accepted).
+    dent_at: u64,
+    dent_ok: bool,
+}
+
+/// The model key in a VDF1 shape ("VDF1", u32 build, u64 model, ...), if it looks like one.
+pub fn dent_model(shape: &[u8]) -> Option<u64> {
+    if shape.len() < 24 || &shape[..4] != b"VDF1" {
+        return None;
+    }
+    let model = u64::from_le_bytes(shape[8..16].try_into().ok()?);
+    (model != 0).then_some(model)
+}
+
+/// The first string of a msgpack array (`synctest:dent`: the shape as hex), decoded from hex.
+pub fn first_hex(a: &[u8]) -> Option<Vec<u8>> {
+    let b = match *a.first()? {
+        0x90..=0x9f => &a[1..],
+        0xdc => a.get(3..)?,
+        _ => return None,
+    };
+    let (len, at) = match *b.first()? {
+        t @ 0xa0..=0xbf => ((t & 0x1f) as usize, 1),
+        0xd9 => (*b.get(1)? as usize, 2),
+        0xda => (u16::from_be_bytes([*b.get(1)?, *b.get(2)?]) as usize, 3),
+        0xdb => (u32::from_be_bytes(b.get(1..5)?.try_into().ok()?) as usize, 5),
+        _ => return None,
+    };
+    let text = b.get(at..at + len)?;
+    if text.len() % 2 != 0 {
+        return None;
+    }
+    let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    text.chunks(2).map(|p| Some(digit(p[0])? << 4 | digit(p[1])?)).collect()
 }
 
 impl Lane {
@@ -854,6 +897,54 @@ impl Lane {
             car: Car { net: None, model_set: false, along: 0.0, speed: 0.0, seated: false },
             car_model: if kind == Kind::Ambulance { AMBULANCE } else { car_model },
             claimed: false,
+            plates_ready: false,
+            plate_sent: false,
+            dents_ready: false,
+            dent: None,
+            dent_sent: false,
+            dent_revision: 0,
+            dent_at: 0,
+            dent_ok: false,
+        }
+    }
+
+    /// Its car's plate: SYNC and the lane's number, so a copy shows which bot it belongs to.
+    pub fn plate_text(&self) -> String {
+        format!("SYNC {:02}", self.index + 1)
+    }
+
+    /// Only the `car` lane copies a player's dents (one car is enough to look at, and it drives).
+    pub fn takes_dents(&self) -> bool {
+        self.kind == Kind::Car
+    }
+
+    /// `synctest:dent`: this shape on its car from now on (a new car of that model at the next `synctest:go`,
+    /// or at once when it has none yet).
+    pub fn set_dent(&mut self, cl: &mut Client, shape: Vec<u8>) {
+        let Some(model) = dent_model(&shape) else {
+            self.say("dent: not a VDF1 shape");
+            return;
+        };
+        if !self.takes_dents() {
+            return;
+        }
+        self.say(&format!("dent: {} bytes for model {model:#018x}", shape.len()));
+        if model != self.car_model {
+            // Another model: a new car of that one (dents only fit the model they were taken on).
+            self.car_model = model;
+            self.release_car(cl);
+        }
+        self.dent = Some(shape);
+        self.dent_sent = false;
+        self.dent_ok = false;
+    }
+
+    /// A DEFORMATION from the server: its own car's dents coming back means the server took them.
+    pub fn dent_echo(&mut self, body: &[u8]) {
+        let Some(d) = blob::read_deformation(body) else { return };
+        if Some(d.net) == self.car.net && d.revision == self.dent_revision && !self.dent_ok && self.dent_sent {
+            self.dent_ok = true;
+            self.say(&format!("dent: the server took it (car {}, revision {})", d.net, d.revision));
         }
     }
 
@@ -873,6 +964,10 @@ impl Lane {
             self.claimed = false;
             self.car.net = None;
             self.car.model_set = false;
+            self.plate_sent = false;
+            self.dent_sent = false;
+            self.dent_revision = 0;
+            self.dent_ok = false;
         }
     }
 
@@ -1040,6 +1135,28 @@ impl Lane {
             if let (Some(net), false) = (self.car.net, self.car.model_set) {
                 cl.set_node(net, NODE_APPEARANCE, appearance(self.car_model, 0));
                 self.car.model_set = true;
+            }
+            if let (Some(net), true, false) = (self.car.net, self.plates_ready, self.plate_sent) {
+                // NODE_PLATE: 0 (the owner says it), then the text. A copy in a game shows it on the plate.
+                let mut data = vec![0];
+                data.extend_from_slice(self.plate_text().as_bytes());
+                cl.set_node(net, NODE_PLATE, data);
+                self.plate_sent = true;
+            }
+            // The dents once it is in its seat (the server checks that the owner is near its car).
+            // Sent again every 3 s until the server sends them back (it drops a report from too far, or too early).
+            let again = self.dent_sent && !self.dent_ok && now.saturating_sub(self.dent_at) >= 3_000;
+            if let (Some(net), true, true) = (self.car.net, self.dents_ready, self.car.seated) {
+                if let (Some(shape), true) = (&self.dent, !self.dent_sent || again) {
+                    let epoch = cl.owners.get(&net).map_or(0, |o| o.1);
+                    if !self.dent_sent {
+                        self.dent_revision += 1;
+                    }
+                    cl.send_blob(blob::KIND_DEFORMATION, &blob::deformation(net, epoch, self.dent_revision, shape));
+                    self.dent_sent = true;
+                    self.dent_at = now;
+                    self.say(&format!("dent: sent on car {net} (revision {})", self.dent_revision));
+                }
             }
         }
         let car = self.car.net.unwrap_or(0);
@@ -1969,5 +2086,33 @@ mod tests {
         let i = LANES.iter().position(|k| *k == Kind::Ambulance).unwrap();
         assert_eq!(Lane::new(i, 1).car_model, AMBULANCE);
         assert_eq!(Lane::new(i - 1, 1).car_model, 1);
+    }
+
+    #[test]
+    fn a_dent_comes_as_hex_and_names_its_model() {
+        let mut shape = b"VDF1".to_vec();
+        shape.extend_from_slice(&1794606036u32.to_le_bytes());
+        shape.extend_from_slice(&0xAB8A_9425_D879_B1C4u64.to_le_bytes());
+        shape.extend_from_slice(&[0; 8]);
+        let hex: String = shape.iter().map(|b| format!("{b:02X}")).collect();
+        // msgpack: an array of one str8.
+        let mut args = vec![0x91, 0xd9, hex.len() as u8];
+        args.extend_from_slice(hex.as_bytes());
+        let back = first_hex(&args).unwrap();
+        assert_eq!(back, shape);
+        assert_eq!(dent_model(&back), Some(0xAB8A_9425_D879_B1C4));
+        assert_eq!(first_hex(&[0x91, 0xa3, b'A', b'B', b'C']), None, "odd length");
+        assert_eq!(first_hex(&[0x91, 0xa2, b'G', b'0']), None, "not hex");
+        assert_eq!(dent_model(b"VDF2...................."), None);
+    }
+
+    #[test]
+    fn plates_name_the_lane_and_only_the_car_lane_takes_dents() {
+        let car = LANES.iter().position(|k| *k == Kind::Car).unwrap();
+        let lane = Lane::new(car, 1);
+        assert_eq!(lane.plate_text(), format!("SYNC {:02}", car + 1));
+        assert!(lane.plate_text().len() <= 8 && vimp_proto::Plate::pinned(&lane.plate_text()).is_some());
+        assert!(lane.takes_dents());
+        assert!(!Lane::new(car + 1, 1).takes_dents());
     }
 }

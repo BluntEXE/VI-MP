@@ -519,8 +519,16 @@ fn main() {
                 if c.drops {
                     b.cl.send_blob(blob::KIND_HELLO_DROPS, &[]);
                 }
+                if c.synctest {
+                    // Its car's plate, and on the `car` lane a player's dents (HELLO_DEFORMATION needs HELLO_VEHICLES).
+                    b.cl.send_blob(blob::KIND_HELLO_PLATES, &[]);
+                    if b.lane.takes_dents() {
+                        b.cl.hello_vehicles();
+                        b.cl.send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+                    }
+                }
                 if c.synctest && !c.scripts {
-                    // `synctest:go` and `synctest:stop` come as script events.
+                    // `synctest:go`, `synctest:stop` and `synctest:dent` come as script events.
                     b.cl.send_blob(blob::KIND_HELLO_SCRIPTS, &[]);
                     if bi == 0 {
                         println!("waiting for /synctest (ensure synctest on the server)");
@@ -582,8 +590,16 @@ fn main() {
                             }
                         } else if n == "synctest:stop" {
                             b.lane.stop(&mut b.cl, id, now);
+                        } else if n == "synctest:dent" {
+                            match synctest::first_hex(&a) {
+                                Some(shape) => b.lane.set_dent(&mut b.cl, shape),
+                                None => println!("{}: synctest:dent without a shape", b.cl.name),
+                            }
                         }
                     }
+                    blob::KIND_HELLO_PLATES if c.synctest => b.lane.plates_ready = true,
+                    blob::KIND_HELLO_DEFORMATION if c.synctest => b.lane.dents_ready = true,
+                    blob::KIND_DEFORMATION if c.synctest => b.lane.dent_echo(&body),
                     blob::KIND_EVENT => {
                         if let Some((n, a)) = blob::read_event(&body) {
                             println!("{}: event {n} ({} bytes) {}", b.cl.name, a.len(), hex(&a));
