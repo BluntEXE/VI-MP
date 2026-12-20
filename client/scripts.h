@@ -128,6 +128,10 @@ struct Env {
     std::vector<std::array<uint32_t, 3>> (*myOutfit)() = nullptr;
     // Opaque local snapshot. A null reason means the snapshot is ready.
     const char* (*captureOutfitRefs)(std::string& token) = nullptr;
+    // SetPlayerOutfitRefs: puts a snapshot's outfit on our own ped. Null: loading, otherwise a reason. outfitRefsState:
+    // 0 none asked yet, 1 loading, 2 done, -1 the last one failed (the log says why).
+    const char* (*wearOutfitRefs)(const std::string& token) = nullptr;
+    int (*outfitRefsState)() = nullptr;
     void (*quit)() = nullptr;
     // SetPedBodyShape and the others (bodyshape.h, pedbody.h), on any ped: null when done, otherwise a reason. What a
     // resource holds is put back when it stops (bodyResourceStopped).

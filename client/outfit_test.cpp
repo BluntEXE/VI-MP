@@ -296,6 +296,27 @@ int main() {
         check(token == "v1:ffffffff:0123456789abcdef:010200000000803fcdab341207000000040407ff0df0ad0b03000000040403ff",
               "resource token preserves model, build, float and ordered references");
         check(refsToken(build, model, r) == token, "same outfit snapshot is deterministic");
+        {
+            Refs back;
+            check(!refsFromToken(token, build, model, back) && back == r && back.scale == r.scale, "a snapshot reads back as it was taken");
+            Refs kept = back;
+            check(refsFromToken(token, build - 1, model, kept) && refsFromToken(token, build, model + 1, kept), "another build's or model's snapshot is refused");
+            check(refsFromToken("", build, model, kept) && refsFromToken("v1:", build, model, kept) &&
+                  refsFromToken(token.substr(0, token.size() - 1), build, model, kept) &&
+                  refsFromToken(token.substr(0, token.size() - 24), build, model, kept) &&
+                  refsFromToken(token + "00", build, model, kept) && refsFromToken(token + std::string(400, '0'), build, model, kept),
+                  "a cut or padded snapshot is refused");
+            std::string bad = token;
+            bad[2] = '-';
+            check(refsFromToken(bad, build, model, kept), "another format is refused");
+            bad = token;
+            bad[bad.size() - 1] = 'x';
+            check(refsFromToken(bad, build, model, kept), "a snapshot that is not hex is refused");
+            bad = token;
+            bad[bad.size() - 1] = '0';  // the last reference's top byte: not one the game gives
+            check(refsFromToken(bad, build, model, kept), "an implausible reference is refused");
+            check(kept == r, "a refused snapshot leaves the output alone");
+        }
         check(refsToken(build - 1, model, r) != token && refsToken(build, model + 1, r) != token, "token is bound to build and model");
         std::swap(r.refs[0], r.refs[1]);
         check(refsToken(build, model, r) != token, "order is meaningful");

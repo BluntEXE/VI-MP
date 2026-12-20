@@ -1733,6 +1733,35 @@
       "example": "local st = GetPlayerModelChangeState()"
     },
     {
+      "name": "SetPlayerOutfitRefs",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "snapshot", "type": "string", "desc": "A string GetPlayerOutfitRefs() returned, unchanged, for the same game build and player model."}
+      ],
+      "returns": [
+        {"name": "started", "type": "boolean", "desc": "True once the outfit is loading."},
+        {"name": "reason", "type": "string", "desc": "Why not, when false."}
+      ],
+      "summary": "VI:MP extension: dresses the local player in the model's look a snapshot was taken in.",
+      "notes": "SetPlayerModel() gives a random look of the model (face, skin and base clothes); this gives a chosen one back. It replaces what the player wears: call it once GetPlayerModelChangeState() is 2, and SetPlayerOutfit() after it for other clothes. Poll completion with GetPlayerOutfitRefsState(). Not defined in older clients.",
+      "example": "if SetPlayerOutfitRefs and SetPlayerOutfitRefs(saved) then\n    while GetPlayerOutfitRefsState() == 1 do Wait(50) end\nend"
+    },
+    {
+      "name": "GetPlayerOutfitRefsState",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "state", "type": "integer", "desc": "0 = none requested, 1 = loading, 2 = completed, -1 = last request failed."}
+      ],
+      "summary": "VI:MP extension: returns the status of the latest SetPlayerOutfitRefs() request.",
+      "notes": "If -1 is returned, check vimp.log for the failure reason.",
+      "example": "local st = GetPlayerOutfitRefsState()"
+    },
+    {
       "name": "SetPlayerOutfit",
       "category": "Game Helpers",
       "side": "client",

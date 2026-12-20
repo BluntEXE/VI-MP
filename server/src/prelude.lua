@@ -1077,6 +1077,11 @@ if not IS_SERVER then
 		if not host.get_player_outfit_refs then return nil, 'not available' end
 		return host.get_player_outfit_refs()
 	end
+	-- Not defined in a client older than this.
+	if host.set_player_outfit_refs then
+		function SetPlayerOutfitRefs(snapshot) return host.set_player_outfit_refs(snapshot) end
+		function GetPlayerOutfitRefsState() return host.player_outfit_refs_state() end
+	end
 	-- The body of any ped here, ours or another player's copy, only on this client. SetPedBodyShape holds offsets on the
 	-- ped's own values of its body controls, { ['334633c1'] = 0.4, ... } (a control's id as hex text, a number or a name such as neck_fat), and
 	-- replaces what was held on the ped; {} gives it its own body back. SetPedBodyScale: 1.0 = its own size. Both return
