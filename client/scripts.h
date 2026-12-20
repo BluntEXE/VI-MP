@@ -58,9 +58,11 @@ struct Env {
     std::vector<Shared> (*shared)() = nullptr;
     bool (*keysTaken)() = nullptr;
     // CreateVehicle: asks the game for a vehicle (made over a few frames, off the script's pass); a ticket, 0
-    // refused. Its result: 0 still being made, 1 made (in `out`), -1 the game would not make it.
-    int (*askVehicle)(uint64_t model, float x, float y, float z, float heading) = nullptr;
-    int (*vehicleResult)(int ticket, Entity* out) = nullptr;
+    // refused. Its result: 0 still being made, 1 made (in `out`), -1 failed/canceled.
+    // The resource owns the request until it first takes the result, not the delivered vehicle.
+    int (*askVehicle)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;
+    int (*vehicleResult)(const std::string& resource, int ticket, Entity* out) = nullptr;
+    void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
     // CreatePed: the same for a ped (vehicleResult answers its ticket too), which belongs to `resource`: deleted when
     // that stops (pedsResourceStopped, also when the player leaves the server). Heading in radians.
     int (*askPed)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;
@@ -126,6 +128,10 @@ struct Env {
     std::vector<std::array<uint32_t, 3>> (*myOutfit)() = nullptr;
     // Opaque local snapshot. A null reason means the snapshot is ready.
     const char* (*captureOutfitRefs)(std::string& token) = nullptr;
+    // SetPlayerOutfitRefs: puts a snapshot's outfit on our own ped. Null: loading, otherwise a reason. outfitRefsState:
+    // 0 none asked yet, 1 loading, 2 done, -1 the last one failed (the log says why).
+    const char* (*wearOutfitRefs)(const std::string& token) = nullptr;
+    int (*outfitRefsState)() = nullptr;
     void (*quit)() = nullptr;
     // SetPedBodyShape and the others (bodyshape.h, pedbody.h), on any ped: null when done, otherwise a reason. What a
     // resource holds is put back when it stops (bodyResourceStopped).

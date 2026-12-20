@@ -9,6 +9,34 @@ release. A server adds it like any resource (copy it into `resources` and `ensur
 The player's own pages from resources.vimp.app (kind `page`, no Lua) are shown by the same window, sandboxed apart
 from the resources' pages: see RESOURCES.md, "Your own pages and theme".
 
+## Preview a resource page without GTA VI
+
+Use the local NUI preview (Python 3.9+) for UI assets you own or trust. It opens no game, loads no Lua, and does not connect
+to a VI:MP server:
+
+```sh
+python3 tools/nui-preview/preview.py \
+  --assets tools/nui-preview/example/html \
+  --resource example \
+  --fixture tools/nui-preview/example/fixture.json
+```
+
+Paste the printed `127.0.0.1` URL directly into your browser. Choose a fixture message and press **Send** to dispatch it to the resource's
+`message` listener. Clicking **Close preview** in the sample calls the mock and adds a row to **Mock callback activity**.
+For your resource, point `--assets` at its UI assets directory (not the server or resource root) and give an optional
+`--page` relative to that directory. Relative paths and `/assets/...` both resolve inside that assets directory.
+
+Keep the optional fixture JSON outside the assets directory. It supplies a list of labelled `messages` (each with a `payload`) and a `callbacks` object.
+`GetParentResourceName()` returns the supplied resource name. A `fetch` POST to
+`https://RESOURCE/callback` receives the named fixture response. Missing callbacks return 404. The preview never
+uses the callback body, and the activity list shows names and success only. It serves trusted local UI files on
+an ephemeral loopback port, with external network requests blocked by the preview page's CSP; vendor CDN assets
+for the preview if needed. Press Ctrl+C to close the listener.
+
+This is a browser mock. It does not emulate XHR/jQuery callbacks, in-game focus/input, cross-resource origins,
+native rendering/CEF/WebView2 parity, or the real Lua callback implementation. Use the server preflight separately
+to check manifest packaging.
+
 ## How resource pages work
 
 FiveM draws every resource's `ui_page` with a Chromium inside the game. VI:MP uses the WebView2 that Windows already
@@ -37,7 +65,12 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    `https://<resource>/<name>` (any method) and `https://cfx-nui-<resource>/<name>` (non-`GET`/`HEAD`/`OPTIONS`).
    `XMLHttpRequest` honors `responseType` (`json`, `text`, `arraybuffer`, `blob`). Calls go over verified
    `postMessage` to the root page, which assigns collision-free IDs and forwards JSON IPC to `vimp nui` and the
-   game. The answer comes back as the response body (JSON).
+   game. The answer comes back as the response body (JSON, HTTP 200; an empty reply is `{}`).
+   Callbacks are asynchronous and stop waiting after 30 seconds. `fetch` rejects with `TimeoutError` when there
+   is no answer, and honors an `AbortSignal` before and during the request. `XMLHttpRequest` fires `timeout` with
+   status 0 and honors a shorter nonzero `timeout` set before `send()` or an explicit `abort()`. Reopening an XHR, leaving its page,
+   or dropping it retires the previous request; a late reply cannot resolve a newer one. Cancellation only
+   stops waiting for a reply: it cannot undo or stop a Lua, JavaScript or C# handler that already started.
 5. `SendNUIMessage(table)` encodes a Lua table as JSON and `SendNuiMessage(jsonString)` sends a raw JSON string
    directly (or encodes a table). Messages reach the page as a `message` event (`window.addEventListener('message')`).
    Messages sent before the page loads wait for it.
@@ -99,6 +132,21 @@ Limits, for now:
   foreground window at a time; `RegisterKeyMapping` and voice PTT keep working, while full raw movement requires
   cursor-only focus (`SetNuiFocus(false, true)`).
 - A page that holds the focus also covers the game's own cursor; the mouse is the page's until it lets go.
+
+## Measuring the in-frame compositor
+
+Open the page to test, then use **F8 → `profiler nui 10`**. After the capture finishes, use `profiler view` for
+a local summary, or `profiler save nui-test` for a Chrome/Perfetto trace. `profiler record stop` ends it early.
+The recording contains no page pixels, URLs, messages, resource names or user data. It keeps the last 4096
+sampled game Presents. A reused image is not evidence of a newly painted page. An unchanged WebView picture is
+not republished by the helper; this trace does not measure the browser's animation loop directly.
+
+The trace distinguishes a new picture from redrawing the previous one, coalesced publications, pictures taken
+but not drawn, surface/texture readiness, fence skips, copied pixel bytes, and failed or non-OK Presents.
+Its timings measure CPU work and helper publication to compositor submit, **not** GPU execution, actual
+display time, or game FPS for unobserved paths. Timestamp and sequence metadata are optional; mixed older
+helpers still draw normally. The helper stamps only changed pictures in shared memory; no trace is retained without
+the F8 command. The layered-window fallback and the macOS launcher are not measured.
 
 ## In-game mode (always on)
 
@@ -249,6 +297,16 @@ to other Present hooks (RTSS, Steam, Discord, NVIDIA overlays: hooks by inline p
 and the other way round). Every one of these ends, at worst, in the overlay window with a line in vimp.log, except
 a crash or a hang inside the driver, which the trial file turns into the overlay at the next start.
 
+## Diagnosing a lost GPU device (Windows)
+
+In F8, use `nui_gpu_diagnostics arm` **before** reproducing a device loss, then `nui_gpu_diagnostics status`
+to read the one-shot result (`off` disarms). This is local only: no automatic log, GPU settings change, page
+content, filenames, addresses, dumps or upload. It distinguishes a device removal from a slow/missing NUI
+frame and reports which stage observed the removal plus a bounded summary of D3D12 DRED breadcrumbs
+if the runtime already collected them. The explicit F8 status command reads it only after the renderer is inactive, not during Present,
+fallback, or shutdown. DRED can be unavailable or empty; an incomplete command list is
+evidence for triage, not a diagnosis of what caused the loss. Normal overlay fallback is unchanged.
+
 ## Functions added with it
 
 Added for the first menu built on NUI (a trainer), and open to any resource:
@@ -263,7 +321,8 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 | `GetEntityModel(e)` | The whole 64-bit key (also available through the raw native) |
 | `SetPlayerModel(player, model)` | GTA VI's own `SET_PLAYER_MODEL` does nothing in free roam. The client makes a ped of `model` (64-bit key: `"0x"` + 16 hex digits) where the player stands and moves the player's control into it; the body the game gave is kept hidden and comes back when its own model is asked for. Takes a few frames; on foot only. Returns true once asked. `GetPlayerModelChangeState()`: 0 none asked yet, 1 being made, 2 done, -1 the last one failed (the client log says why) |
 | `GiveWeaponToPed(ped, weapon, ammo)` | GTA VI keeps weapons as inventory items: `weapon` is the item's hash (joaat of its `WEAPONSPEC_*` name, or that name), not a GTA V weapon hash. Only the player's own ped. Returns `true`, or `false` and why |
-| `GetPlayerOutfitRefs()` | Read-only snapshot of the local player's base outfit asset references, not the current item/variant list. Returns an opaque ASCII string, or `nil, reason` (e.g. `busy`, `no outfit refs`, `unsupported build`). Requires `outfit_sync`; capture attempts are limited to once per 100 ms across resources. Call after the model finishes changing. Snapshots are tied to the build and model; store the string unchanged and do not infer that a snapshot restores the exact look. There is no script restore API yet. |
+| `GetPlayerOutfitRefs()` | Read-only snapshot of the local player's base outfit asset references, not the current item/variant list. Returns an opaque ASCII string, or `nil, reason` (e.g. `busy`, `no outfit refs`, `unsupported build`). Requires `outfit_sync`; capture attempts are limited to once per 100 ms across resources. Call after the model finishes changing. Snapshots are tied to the build and model; store the string unchanged. |
+| `SetPlayerOutfitRefs(snapshot)` | Dresses the local player from a `GetPlayerOutfitRefs()` snapshot: the model's look (its face, skin and base clothes) it was taken in, instead of the random one `SetPlayerModel` gives. For the same game build and model only. Returns `true` while it loads, or `false, reason` (e.g. `busy`, `another model's snapshot`, `another build's snapshot`). `GetPlayerOutfitRefsState()`: 0 none asked yet, 1 loading, 2 done, -1 the last one failed (the client log says why). It replaces what the player wears: call it once `GetPlayerModelChangeState()` is 2, and `SetPlayerOutfit` after it for other clothes. Not defined in older clients. Not yet tried in a game. |
 | `SetPlayerOutfit(items)`, `GetPlayerOutfit()` | What the player's own ped wears, as items of the game's item database (clothes, hair, beards). `SetPlayerOutfit({0x..., ...})` puts the whole list on (at most 64 item hashes; the rest comes off) and returns true, or false and why. `GetPlayerOutfit()` returns `{ { hash, variant, category }, ... }` as last read. The others see the change as any change of clothes. Compile-checked, not yet tried in a game. |
 | `GetPlayerOutfitNow()` | Capture local outfit rows with hash, variant and category immediately. The category is zero if slot lookup is disabled or unavailable. The periodic cache and network schedule stay unchanged. A queued edit can take several frames to appear. |
 | `GetPlayerOutfitComponents()` | Read the local MetaPed on supported builds. Each row has a hash and category. Repeated categories and components absent from outfit captures are possible. These rows lack variants and cannot be replayed as a complete saved outfit. |

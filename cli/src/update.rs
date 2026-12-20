@@ -498,9 +498,11 @@ fn api_get(url: &str, none: &str) -> Result<String, String> {
 
 /// Asks GitHub for the latest release of a channel (10 s at most).
 pub fn latest(channel: &str) -> Result<Release, String> {
-    // /releases/latest skips pre-releases: 404 there can mean "only betas so far".
-    let body = api_get(&api_url(channel), &format!("{REPO} has no {channel} release yet"))?;
-    release_from(&body, channel)
+    crate::update_health::observe(&crate::config_path(), channel, crate::now_ms, || {
+        // /releases/latest skips pre-releases: 404 there can mean "only betas so far".
+        let body = api_get(&api_url(channel), &format!("{REPO} has no {channel} release yet"))?;
+        release_from(&body, channel)
+    })
 }
 
 // ---- picking a version (Settings > Updates > Version to play, `vimp update --to`) ------------------
