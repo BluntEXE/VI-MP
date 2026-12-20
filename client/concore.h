@@ -480,6 +480,7 @@ inline const std::vector<Spec>& specs() {
         {"resmon", "[0 | 1]", "what each resource takes: this game's, and the server's for its admins", BUILTIN},
         {"profiler", "record <frames> | view | help", "records what each resource's scripts run here, frame by frame", BUILTIN},
         {"nui_devtools", "", "opens WebView2 DevTools for active resource pages (NUI)", BUILTIN},
+        {"nui_gpu_diagnostics", "arm | status | off", "local one-shot device-loss diagnostics for the in-frame NUI compositor", BUILTIN},
         {"settings", "", "the settings you can change here and their values", BUILTIN},
         {"cmdlist", "", "every command: the console's, the chat's, the resources' and the server's", BUILTIN},
         {"say", "<text>", "a chat line, or a server command with /", BUILTIN},

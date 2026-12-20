@@ -249,6 +249,16 @@ to other Present hooks (RTSS, Steam, Discord, NVIDIA overlays: hooks by inline p
 and the other way round). Every one of these ends, at worst, in the overlay window with a line in vimp.log, except
 a crash or a hang inside the driver, which the trial file turns into the overlay at the next start.
 
+## Diagnosing a lost GPU device (Windows)
+
+In F8, use `nui_gpu_diagnostics arm` **before** reproducing a device loss, then `nui_gpu_diagnostics status`
+to read the one-shot result (`off` disarms). This is local only: no automatic log, GPU settings change, page
+content, filenames, addresses, dumps or upload. It distinguishes a device removal from a slow/missing NUI
+frame and reports which stage observed the removal plus a bounded summary of D3D12 DRED breadcrumbs
+if the runtime already collected them. The explicit F8 status command reads it only after the renderer is inactive, not during Present,
+fallback, or shutdown. DRED can be unavailable or empty; an incomplete command list is
+evidence for triage, not a diagnosis of what caused the loss. Normal overlay fallback is unchanged.
+
 ## Functions added with it
 
 Added for the first menu built on NUI (a trainer), and open to any resource:

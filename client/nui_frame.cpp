@@ -19,6 +19,7 @@
 #include <wincodec.h>
 
 #include "nui_frame.h"
+#include "nui_device_diag.h"
 #include "nui_frame_shaders.h"
 #include "nui_surface.h"
 #include "shot.h"
@@ -54,6 +55,8 @@ std::atomic<uint64_t> g_lastReady{0};
 std::atomic<uint32_t> g_draws{0};
 SRWLOCK g_whyLock = SRWLOCK_INIT;
 std::string g_why;
+nuigpu::Latch g_gpuLoss;
+std::string g_gpuReport;  // Only the F8 command on the game's/script thread uses this.
 
 // Gives up for the session: the hooks pass everything through from now on, the pages' thread sees failed().
 void failNow(const std::string& why) {
@@ -382,6 +385,8 @@ void releaseDevice(Renderer& r, DWORD ms) {
 
 bool check(HRESULT hr, const char* what) {
     if (SUCCEEDED(hr)) return true;
+    if (nuigpu::isDeviceLoss(static_cast<uint32_t>(hr)))
+        g_gpuLoss.observe(nuigpu::Stage::Command, static_cast<uint32_t>(hr));
     failNow(std::string(what) + " failed (" + hex(hr) + ")");
     return false;
 }
@@ -849,7 +854,10 @@ void drawFrame(IDXGISwapChain* sc) {
     }
     if (!r.deviceReady) return;
     const HRESULT removed = r.dev->GetDeviceRemovedReason();
-    if (removed != S_OK) return failNow("the game's Direct3D device was removed (" + hex(removed) + ")");
+    if (removed != S_OK) {
+        g_gpuLoss.observe(nuigpu::Stage::DeviceReason, static_cast<uint32_t>(removed));
+        return failNow("the game's Direct3D device was removed (" + hex(removed) + ")");
+    }
 
     // The game's queue.
     if (!r.queue) {
@@ -1037,8 +1045,10 @@ void onPresent(IDXGISwapChain* sc, UINT flags) {
 
 void afterPresent(IDXGISwapChain* sc, HRESULT hr) {
     if ((hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) && reinterpret_cast<uintptr_t>(sc) == g_r.chain &&
-        g_on.load(std::memory_order_acquire))
+        g_on.load(std::memory_order_acquire)) {
+        g_gpuLoss.observe(nuigpu::Stage::Present, static_cast<uint32_t>(hr));
         failNow("the game's Present says its device was removed (" + hex(hr) + ")");
+    }
 }
 
 HRESULT STDMETHODCALLTYPE presentHook(IDXGISwapChain* sc, UINT sync, UINT flags) {
@@ -1095,6 +1105,55 @@ std::string moduleOf(const void* p) {
 }
 
 LRESULT CALLBACK probeProc(HWND h, UINT m, WPARAM w, LPARAM l) { return DefWindowProcW(h, m, w, l); }
+
+// Query only the lost device's already-captured DRED. Never enable DRED or the debug layer for the game.
+// Read only from an explicit F8 status command after renderer failure, never from Present, fallback or unload.
+struct Dred {
+    HRESULT reason = S_OK, query = E_NOINTERFACE, read = E_FAIL;
+    nuigpu::Counts counts{};
+    bool unreadable = false;
+};
+
+void queryDred(ID3D12Device* dev, Dred& d) noexcept {
+    ID3D12DeviceRemovedExtendedData* api = nullptr;
+    __try {
+        d.reason = dev->GetDeviceRemovedReason();
+        if (d.reason == S_OK) return;
+        d.query = dev->QueryInterface(IID_PPV_ARGS(&api));
+        if (SUCCEEDED(d.query) && api) {
+            D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT out{};
+            d.read = api->GetAutoBreadcrumbsOutput(&out);
+            if (SUCCEEDED(d.read)) d.counts = nuigpu::summarize(out.pHeadAutoBreadcrumbNode);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        d.unreadable = true;
+    }
+    if (api) api->Release();
+}
+
+std::string gpuReport(nuigpu::Loss loss, ID3D12Device* dev) {
+    const char* stage = loss.stage == nuigpu::Stage::Present ? "Present" :
+                        loss.stage == nuigpu::Stage::DeviceReason ? "GetDeviceRemovedReason" : "compositor command";
+    std::string line = std::string("NUI GPU diagnostic: ") + stage + " reported " + hex(static_cast<long>(loss.status));
+    if (!dev) return line + "; DRED unavailable (no device reference)";
+    Dred d;
+    queryDred(dev, d);
+    if (d.unreadable) return line + "; DRED unavailable (unreadable runtime data)";
+    if (d.reason == S_OK) return line + "; DRED not read: device reported no removal";
+    line += ", device reason " + hex(d.reason);
+    if (FAILED(d.query)) line += "; DRED interface unavailable (" + hex(d.query) + ")";
+    else if (FAILED(d.read)) line += "; DRED breadcrumbs unavailable (" + hex(d.read) + ")";
+    else if (!d.counts.visited) line += "; no DRED breadcrumbs recorded";
+    else {
+        const auto& c = d.counts;
+        line += "; DRED sampled " + std::to_string(c.visited) + " command lists, " +
+                std::to_string(c.incomplete) + " incomplete, " + std::to_string(c.unknown) +
+                " with unknown progress (" + std::to_string(c.completed) + " completion steps observed, " +
+                std::to_string(c.recorded) + " recorded in sampled lists)";
+        if (c.truncated || c.cycle) line += c.cycle ? " (cycle)" : " (sample capped)";
+    }
+    return line;
+}
 
 }  // namespace
 
@@ -1208,6 +1267,43 @@ bool failed(std::string& why) {
     why = g_why;
     ReleaseSRWLockExclusive(&g_whyLock);
     return true;
+}
+
+std::string gpuDiagnosticCommand(const std::string& action) {
+    if (action == "arm") {
+        if (g_failed.load(std::memory_order_acquire))
+            return "NUI GPU diagnostic: the in-frame path already failed; arm before reproducing in a new game session";
+        if (!g_gpuLoss.arm()) return "NUI GPU diagnostic: already armed or one failure is pending";
+        g_gpuReport.clear();
+        return "NUI GPU diagnostic armed for the next device loss in this game; GPU settings were not changed";
+    }
+    if (action == "off") {
+        g_gpuLoss.cancel();
+        return "NUI GPU diagnostic disarmed (an already captured result is kept)";
+    }
+    if (action != "status") return "nui_gpu_diagnostics [arm | status | off]";
+    if (!g_gpuReport.empty()) return g_gpuReport;
+    if (!g_gpuLoss.pending()) return g_gpuLoss.armed() ? "NUI GPU diagnostic: armed; no device loss captured" :
+                                                         "NUI GPU diagnostic: off";
+
+    // Explicit command on the game's/script thread. A failure in a Present may still be unwinding:
+    // do not wait for it or read the device until the in-frame renderer is inactive.
+    if (g_on.load(std::memory_order_acquire) || g_inHook.load(std::memory_order_acquire) != 0 ||
+        !TryAcquireSRWLockShared(&g_drawLock))
+        return "NUI GPU diagnostic: renderer is still settling; run status again";
+    const nuigpu::Loss loss = g_gpuLoss.takeForStatus(true);
+    ID3D12Device* dev = loss ? g_r.dev : nullptr;
+    if (dev) dev->AddRef();
+    ReleaseSRWLockShared(&g_drawLock);
+    // No lock or GPU wait around the query. The extra device reference never escapes this command.
+    try {
+        g_gpuReport = gpuReport(loss, dev);
+    } catch (...) {
+        if (dev) dev->Release();
+        return "NUI GPU diagnostic: could not format the device-loss result";
+    }
+    if (dev) dev->Release();
+    return g_gpuReport;
 }
 
 void disable(uint32_t& gen, uint32_t& front) {
