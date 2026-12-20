@@ -170,6 +170,26 @@ function errorText(e) {
 
 const now = () => Number(process.hrtime.bigint()) / 1000;
 
+let timerProfile = null;
+
+function runTimer(res, kind, fn, args) {
+	const profile = timerProfile;
+	if (!profile || (profile.only && profile.only !== res.name)) return api.guarded(res, '', fn, args);
+	const began = now();
+	try {
+		return api.guarded(res, '', fn, args);
+	} finally {
+		if (timerProfile === profile) {
+			const took = now() - began;
+			const key = `${Buffer.from(res.name).toString('hex')}\t${kind}`;
+			let row = profile.rows.get(key);
+			if (!row && profile.rows.size < 1024) profile.rows.set(key, row = [0, 0]);
+			if (row) { row[0]++; row[1] += took; }
+			else profile.dropped++;
+		}
+	}
+}
+
 const NODE_GLOBALS = [
 	'Buffer',
 	'process',
@@ -205,21 +225,21 @@ function nodeGlobals(res, g) {
 	const name = res.name;
 	for (const k of NODE_GLOBALS) if (k in globalThis) g[k] = globalThis[k];
 	res.timers = new Set();
-	const track = (make, once) => (fn, ms, ...args) => {
+	const track = (make, once, kind) => (fn, ms, ...args) => {
 		if (typeof fn !== 'function') throw new TypeError('the callback must be a function');
 		const t = make(() => {
 			if (once) res.timers.delete(t);
-			api.guarded(res, '', fn, args);
+			runTimer(res, kind, fn, args);
 		}, ms);
 		res.timers.add(t);
 		return t;
 	};
-	g.setTimeout = track(setTimeout, true);
-	g.setInterval = track(setInterval, false);
+	g.setTimeout = track(setTimeout, true, 'setTimeout');
+	g.setInterval = track(setInterval, false, 'setInterval');
 	g.setImmediate = (fn, ...args) => {
 		const t = setImmediate(() => {
 			res.timers.delete(t);
-			api.guarded(res, '', fn, args);
+			runTimer(res, 'setImmediate', fn, args);
 		});
 		res.timers.add(t);
 		return t;
@@ -268,6 +288,18 @@ process.on('unhandledRejection', (e) => process.stderr.write(`unhandled promise 
 
 const OPS = {
 	hello: () => process.version,
+	timer_profile: ([action, filter]) => {
+		if (text(action) === 'start') {
+			timerProfile = { only: text(filter), rows: new Map(), dropped: 0 };
+			return EMPTY;
+		}
+		if (text(action) !== 'stop') throw new Error('unknown timer profiling action');
+		const p = timerProfile;
+		timerProfile = null;
+		if (!p) throw new Error('timer profiling was not started');
+		return [`dropped\t${p.dropped}`, ...Array.from(p.rows, ([key, [count, us]]) =>
+			`${key}\t${count}\t${Math.round(us)}`)].join('\n');
+	},
 	start: ([name, dir, natives]) => {
 		const n = text(name);
 		const g = {};

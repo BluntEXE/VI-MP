@@ -1228,7 +1228,7 @@ fn main() {
             let words: Vec<&str> = line.split_whitespace().collect();
             if words[0].eq_ignore_ascii_case("profiler") {
                 let base = opts.cfg_path.as_ref().and_then(|p| std::path::Path::new(p).parent()).unwrap_or(std::path::Path::new(""));
-                for l in s.rt.profiler().command(&words, &base.join("profiles"), &s.rt.resource_names()) {
+                for l in s.rt.profiler_command(&words, &base.join("profiles")) {
                     log(&l);
                 }
                 continue;

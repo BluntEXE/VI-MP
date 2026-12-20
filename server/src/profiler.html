@@ -23,6 +23,9 @@ button:focus-visible,canvas:focus-visible{outline:2px solid #5fd0c5}
 <div class="tables">
 <div><h2>Resources</h2><table id="res"></table></div>
 <div><h2>Threads, handlers and scopes</h2><table id="scopes"></table></div>
+<div id="timersSection" hidden><h2>Server JavaScript timers</h2>
+<p>Whole-recording synchronous callback totals, not part of the frame timeline.</p>
+<table id="timers"></table><p id="timersDropped"></p></div>
 </div>
 <div id="tip"></div>
 <script>
@@ -117,6 +120,14 @@ function table(t, heads, rows) {
 	};
 	tr(heads, 'th');
 	for (const r of rows) tr(r, 'td');
+}
+const timerData = (TRACE && TRACE.otherData) || {};
+if (timerData.jsTimers || timerData.jsTimerDropped || timerData.jsTimerError) {
+	$('timersSection').hidden = false;
+	table($('timers'), ['Resource', 'Timer', 'Calls', 'Total'], (timerData.jsTimers || [])
+		.map(r => [r.resource, r.kind, r.count, ms(r.us)]));
+	if (timerData.jsTimerError) $('timersDropped').textContent = 'Timer collection failed; see the server console.';
+	else if (timerData.jsTimerDropped) $('timersDropped').textContent = `${timerData.jsTimerDropped} callbacks omitted: timer group limit reached.`;
 }
 if (!frames.length) {
 	$('about').textContent = 'This recording holds no frames.';
