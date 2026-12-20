@@ -35,6 +35,7 @@ std::vector<HMODULE> g_done;  // modules already looked at
 int g_entries = 0;            // imports pointed at the hooks
 uint64_t g_nextLook = 0;
 int g_looks = 0;
+std::atomic<bool> g_readerReady{false};
 bool g_wasOn = false;
 uint64_t g_since = 0;
 std::string g_why;
@@ -173,6 +174,7 @@ void look() {
         const int b = repoint(m, reinterpret_cast<ULONG_PTR>(g_realBuffer), reinterpret_cast<ULONG_PTR>(&hookBuffer));
         if (!d && !b) continue;
         g_entries += d + b;
+        if (d) g_readerReady.store(true, std::memory_order_release);
         say("mouse: a page with the cursor keeps the raw mouse from %s (%d import(s) of GetRawInputData, %d of "
             "GetRawInputBuffer)",
             baseName(path).c_str(), d, b);
@@ -180,6 +182,10 @@ void look() {
 }
 
 }  // namespace
+
+bool filteringMouse() {
+    return g_on.load(std::memory_order_acquire) && g_readerReady.load(std::memory_order_acquire);
+}
 
 void init(void (*log)(const char*)) { g_log = log; }
 

@@ -53,6 +53,9 @@ inline uint8_t motionOf(const MotionIn& s) {
 // A jump is IS_PED_JUMPING, or rising faster than `vz` m/s on foot (not climbing, not in a vehicle). The flag is
 // held `holdMs` after the last frame that said so, so the 20 Hz pose carries it; a new jump (the rising edge) only
 // `rearmMs` after the last one started.
+// Rising fast is not a jump for `settleMs` after the ped was in a vehicle, ragdolling or teleported (unsettle):
+// getting out of a seat, getting up from a ragdoll and a teleport move the ped up at once (10.8, 15.5 and 30 m/s in a
+// game on 2026-12-18), which the copies then played as a jump nobody made. IS_PED_JUMPING still counts then.
 struct JumpDetector {
     float vz = 2.5f;          // jump_vz (0: IS_PED_JUMPING only)
     // jump_vz_air (1.2 by default): rising faster than this (1.2 m/s, as sixm's takeoff.rs) is also a jump, but only while the
@@ -61,9 +64,16 @@ struct JumpDetector {
     float vzAir = 0.0f;
     uint32_t holdMs = 300;
     uint32_t rearmMs = 700;
+    uint32_t settleMs = 1000;
     uint64_t lastSeen = 0, lastStart = 0;
+    uint64_t unsettledAt = 0;  // the last frame in a vehicle, ragdolling or teleported (0: never)
     bool held = false;
     int byNative = 0, bySpeed = 0;  // jumps started by each signal (the log)
+    int settledOut = 0;             // frames of rising fast left out as no jump, by settleMs (the log)
+
+    // The ped is in a vehicle, ragdolling or teleported this frame: rising fast is no jump until settleMs after it.
+    void unsettle(uint64_t now) { unsettledAt = now; }
+    bool settled(uint64_t now) const { return !unsettledAt || now - unsettledAt >= settleMs; }
 
     // Whether the caller should read inAir and ragdoll for this vertical speed (they cost a native call each).
     bool needsAirCheck(float verticalSpeed) const { return vzAir > 0 && verticalSpeed > vzAir && (vz <= 0 || verticalSpeed <= vz); }
@@ -71,8 +81,13 @@ struct JumpDetector {
     // true: a jump starts now (send EVENT_JUMP). `held` says whether the pose's jump flag is up.
     // `inAir` and `ragdoll` are read by the caller only when they matter (see needsAirCheck).
     bool step(uint64_t now, bool nativeJumping, float verticalSpeed, bool onFoot, bool climbing, bool inAir = false, bool ragdoll = false) {
+        if (!onFoot) unsettle(now);
         bool fast = vz > 0 && onFoot && !climbing && verticalSpeed > vz;
         if (!fast && vzAir > 0 && onFoot && !climbing && inAir && !ragdoll && verticalSpeed > vzAir) fast = true;
+        if (fast && !settled(now)) {
+            fast = false;
+            if (!held && !(nativeJumping && onFoot)) ++settledOut;
+        }
         bool any = (nativeJumping && onFoot) || fast;
         bool start = false;
         if (any) {
@@ -115,6 +130,7 @@ struct BoardIn {
     float dist = 1e9f;       // from its ped to that vehicle
     bool inTarget = false;   // its ped sits in that vehicle's seat here
     bool inAny = false;      // its ped is in some vehicle here
+    bool leaving = false;    // the MOTION node: its player started to get out (MB_LEAVING), still seated there
 };
 
 enum Act : uint8_t {
@@ -126,6 +142,31 @@ enum Act : uint8_t {
     A_LEAVE_FAIL,  // still in after the time: the old way (TASK_LEAVE_ANY_VEHICLE)
     A_DONE,        // the phase ended normally (log only)
 };
+
+// A_LEAVE's flags. A copy whose car still goes faster than kBailMps when it is told to get out jumps out, as its player
+// did (TASK_LEAVE_VEHICLE 4160: 4096 jump out and 64 door left open, GTA V's values; the game copies the script flags
+// into the task's flags bit by bit, game+0x5803C00 and +0x19F3820, so the values carry over). Slower: `usual`
+// (leave_flags), as before. paxleave.h jumps our own passenger out at the same speed.
+// A car shared as parked traffic is sent once a second. The game puts a traffic car's driver in a moment after the
+// car, and a person may take a parked car: it then drove off still sent once a second and at 0 m/s, and its copies
+// were put back in place every second, 7 to 16 m on (seen on 2026-12-18 in two players' logs). With a driver in it or
+// moving, it is driven traffic from then on.
+constexpr float kParkedMovesMps = 1.0f;
+inline bool parkedCarDriven(bool hasDriver, float speedMps) { return hasDriver || speedMps >= kParkedMovesMps; }
+
+constexpr float kBailMps = 4.0f;
+constexpr int kLeaveBailFlags = 4160;
+inline int leaveFlags(float carSpeedMps, int usual) { return carSpeedMps > kBailMps ? kLeaveBailFlags : usual; }
+
+// Going down (its player's ragdoll, 250 ms on): the copy is first put at its player's pose when more than kDownPlaceM off,
+// and given its player's speed when more than kDownThrowMps (run over, an explosion, a fall), so it is thrown the same
+// way instead of dropping where it stood and being put 2.5 m further a second later.
+constexpr float kDownPlaceM = 1.0f, kDownThrowMps = 2.0f;
+struct DownStart {
+    bool place = false;
+    bool thrown = false;
+};
+inline DownStart downStart(float offM, float speedMps) { return {offM > kDownPlaceM, speedMps > kDownThrowMps}; }
 
 struct BoardOut {
     Act act = A_NONE;
@@ -162,13 +203,14 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
             o.why = "getting in near the car";
             return o;
         }
-        if (!in.seatedNet && !in.entering && in.inAny && !s.leaveGaveUp) {
+        // Out there, or getting out there (MB_LEAVING): the copy starts with its player, not a whole exit later.
+        if ((!in.seatedNet || in.leaving) && !in.entering && in.inAny && !s.leaveGaveUp) {
             s.phase = P_LEAVING;
             s.since = now;
             s.outAt = 0;
             o.act = A_LEAVE;
             o.hold = true;
-            o.why = "got out";
+            o.why = in.seatedNet ? "getting out" : "got out";
             return o;
         }
         return o;
@@ -213,7 +255,7 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
         return o;
     }
     case P_LEAVING: {
-        if (in.seatedNet || in.entering) {  // back in (or into another): the usual seating
+        if ((in.seatedNet && !in.leaving) || in.entering) {  // back in (or into another): the usual seating
             s.phase = P_NONE;
             o.act = A_DONE;
             o.why = "got back in";
@@ -221,7 +263,9 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
         }
         if (!in.inAny) {
             if (!s.outAt) s.outAt = now;
-            if (now - s.outAt >= k.settleMs) {
+            // Out before its player is (it started on MB_LEAVING): held until its player's VEHICLE node says so too, or
+            // the usual seating would put it back in.
+            if (now - s.outAt >= k.settleMs && !in.seatedNet) {
                 s.phase = P_NONE;
                 o.act = A_DONE;
                 o.why = "out with the animation";
@@ -244,6 +288,32 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
     return o;
 }
 
+// ---- getting out, told early --------------------------------------------------------------------
+// The leave key (F) pressed while we sit, with the keyboard the game's (not the chat, a menu, the console or a page):
+// MB_LEAVING goes on, so the others' copies start getting out with us instead of after our VEHICLE node says we are out
+// (in a game on 2026-12-18 the key came 0.7-1.4 s before we were out). E, which larp's controls.ini also gives to
+// getting in, is left out: in GTA V it is the horn in a car, and a honk must not get the copies out. The bit stays on
+// until we are out, or `holdMs` if we are still sitting then (the leave did not happen): the copies then sit back down.
+// 5 s, measured in the game on 2026-12-18 (Montagne, standing still): out 1.4 s after the key with room by the door,
+// 3.5 s with the driver's door against a palm tree. With 3 s the copies got out, sat back down at 3 s and got out
+// again half a second later.
+struct LeaveSignal {
+    uint32_t holdMs = 5000;
+    uint64_t since = 0;  // when the key went down (0: not leaving)
+    bool keyWas = false;
+    bool step(uint64_t now, bool seated, bool keyDown, bool keyForGame) {
+        const bool edge = keyDown && !keyWas;
+        keyWas = keyDown;
+        if (!seated) {
+            since = 0;
+            return false;
+        }
+        if (edge && keyForGame && !since) since = now;
+        if (since && now - since >= holdMs) since = 0;
+        return since != 0;
+    }
+};
+
 // ---- seats ------------------------------------------------------------------------------------
 // occupied[i] is seat i - 1 (index 0 the driver, -1): the first free one, from the driver on; -2 when none.
 inline int firstFreeSeat(const std::vector<bool>& occupied, int except = -2) {
@@ -263,7 +333,8 @@ constexpr uint8_t NODE_MOTION = 6;
 // u8 handbrake (0..255).
 constexpr uint8_t NODE_CONTROLS = 7;
 // EVENT_MELEE (5): u8 phase (1 starts or changes target, 0 ends), u16 target's net id (0: no one, the air), u64
-// weapon, f32 x y z where we are.
+// weapon, f32 x y z where we are; then, only when we start a move, u32 its melee action hash (an older reader reads
+// the first 23 bytes).
 constexpr uint8_t EVENT_MELEE = 5;
 
 // MB_CHUTE_OPEN (with M_PARACHUTE): the chute is open; without it, free fall. A receiver that does not know it reads
@@ -272,7 +343,11 @@ constexpr uint8_t EVENT_MELEE = 5;
 // motion alone (a climb or a walk).
 // MB_UNDER (after 0.3.4, with M_SWIM): wholly under water (IS_PED_SWIMMING_UNDER_WATER). A receiver that does not
 // know it plays the swim alone (at the surface).
-enum : uint8_t { MB_DUCK = 1, MB_ENTERING = 2, MB_INJURED = 4, MB_CHUTE_OPEN = 8, MB_LADDER = 16, MB_UNDER = 32 };
+// MB_LEAVING (after 0.3.5-beta.7, with M_VEHICLE): the player pressed the leave key while seated (LeaveSignal). A
+// receiver that knows it starts the copy getting out at once; one that does not waits for the VEHICLE node, as before.
+enum : uint8_t {
+    MB_DUCK = 1, MB_ENTERING = 2, MB_INJURED = 4, MB_CHUTE_OPEN = 8, MB_LADDER = 16, MB_UNDER = 32, MB_LEAVING = 64
+};
 
 struct MotionNode {
     uint8_t motion = 0, bits = 0;
@@ -370,13 +445,15 @@ struct Melee {
     uint16_t target = 0;
     uint64_t weapon = 0;
     float pos[3] = {0, 0, 0};
+    uint32_t action = 0;  // the move it starts (melee action hash), 0: none said
 };
 inline std::vector<uint8_t> meleeData(const Melee& m) {
-    std::vector<uint8_t> d(1 + 2 + 8 + 12);
+    std::vector<uint8_t> d(1 + 2 + 8 + 12 + (m.action ? 4 : 0));
     d[0] = m.phase;
     std::memcpy(d.data() + 1, &m.target, 2);
     std::memcpy(d.data() + 3, &m.weapon, 8);
     std::memcpy(d.data() + 11, m.pos, 12);
+    if (m.action) std::memcpy(d.data() + 23, &m.action, 4);
     return d;
 }
 inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
@@ -386,6 +463,7 @@ inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
     std::memcpy(&m.target, d.data() + 1, 2);
     if (d.size() >= 11) std::memcpy(&m.weapon, d.data() + 3, 8);
     if (d.size() >= 23) std::memcpy(m.pos, d.data() + 11, 12);
+    if (d.size() >= 27) std::memcpy(&m.action, d.data() + 23, 4);
     return true;
 }
 

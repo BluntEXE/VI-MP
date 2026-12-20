@@ -228,8 +228,15 @@ bool active();
 uint64_t lastReady();
 // Frames drawn with a page on them.
 uint32_t draws();
+
+// Local, opt-in capture from the script/F8 thread. profileJson() is called after stopProfile().
+void startProfile(unsigned seconds);
+void stopProfile();
+std::string profileJson();
 // The drawing gave up (it stopped itself; the hooks pass everything through): why.
 bool failed(std::string& why);
+// Explicit local, one-shot read of a lost device's already-available diagnostics.
+std::string gpuDiagnosticCommand(const std::string& action);
 // Stops drawing and puts the vtables back, then hands over the triple buffer's reader slot it held for picture
 // generation `gen` (0: none). On the pages' thread.
 void disable(uint32_t& gen, uint32_t& front);

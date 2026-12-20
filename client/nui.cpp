@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cstring>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace nui {
@@ -30,6 +31,7 @@ enum : uint8_t {
     FROM_CALL = 10,
     FROM_HELLO = 11,
     FROM_LOG = 13,
+    FROM_CONSOLE = 17,
     TO_DEVTOOLS = 14,
     FROM_SURFACE = 15,  // in-game mode: picture section, width, height, frame event, input section, input event
     TO_SURFACE_OFF = 16,  // in-game mode failed here: the helper goes back to the window over the game
@@ -57,7 +59,11 @@ bool g_ingameWanted = false;  // in-game pages: the helper is asked for it (--su
 bool g_ingame = false;        // and it said it does it (FROM_SURFACE): pages are drawn in the game
 uint64_t g_logWindowStart = 0;
 int g_logWindowCount = 0;
+void (*g_said)(const std::string&, int, const std::string&) = nullptr;
+uint64_t g_saidSince = 0;
+int g_saidCount[2] = {};
 bool (*g_devtoolsOff)() = nullptr;
+std::vector<PageError> g_errors;
 const char* const kDevtoolsVars[] = {"VIMP_NUI_DEVTOOLS", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"};
 
 void log(const std::string& s) {
@@ -109,7 +115,7 @@ void sendFocus(const std::string& res, bool keyboard, bool cursor, bool keep) {
     // Only allow taking foreground when activation is actually requested (keyboard, or cursor without keepInput).
     // In-game mode the page window never takes it: the game's own input goes to the page (nui_surface.cpp).
     if (!g_ingame && (keyboard || (cursor && !keep)) && g_procId) AllowSetForegroundWindow(g_procId);
-    nuisurf::setFocus(nuisurf::Focus{keyboard, cursor, keep});
+    nuisurf::setFocus(nuisurf::Focus{keyboard, cursor, keep}, res);
     std::string kb = keyboard ? "1" : "0", cu = cursor ? "1" : "0", ki = keep ? "1" : "0";
     frame(TO_FOCUS, {&res, &kb, &cu, &ki});
 }
@@ -244,6 +250,8 @@ void init(const std::string& hostExe, void (*logFn)(const char*), bool ingame, i
         log(std::string("in-game pages: resource pages are drawn in the game's window once the page window can (") +
             (inFrame ? "frame: into the game's own frame" : "overlay: in a window over the game") + ")");
 }
+
+void onConsole(void (*said)(const std::string&, int, const std::string&)) { g_said = said; }
 
 bool ingame() { return g_ingame; }
 
@@ -422,8 +430,19 @@ void poll(const std::function<void(const std::string&, const std::string&, const
                     nuisurf::open(section.c_str(), static_cast<uint32_t>(ww), static_cast<uint32_t>(hh), frameEv.c_str(),
                                   input.c_str(), inputEv.c_str());
                     shownChanged();
-                    if (!g_focusRes.empty()) nuisurf::setFocus(nuisurf::Focus{g_kb, g_cursor, keepInputOf(g_focusRes)});
+                    if (!g_focusRes.empty()) nuisurf::setFocus(nuisurf::Focus{g_kb, g_cursor, keepInputOf(g_focusRes)}, g_focusRes);
                 }
+            }
+        } else if (kind == FROM_CONSOLE) {
+            std::string res, level, text;
+            if (takeField(p, n, res) && takeField(p, n, level) && takeField(p, n, text) && g_said) {
+                const uint64_t now = GetTickCount64();
+                if (now - g_saidSince > 2000) {
+                    g_saidSince = now;
+                    g_saidCount[0] = g_saidCount[1] = 0;
+                }
+                const int lv = atoi(level.c_str());
+                if (++g_saidCount[lv == 2] <= 60) g_said(sanitizeLog(res), lv, text);
             }
         } else if (kind == FROM_HELLO) {
             log("the page window is ready");
@@ -435,7 +454,12 @@ void poll(const std::function<void(const std::string&, const std::string&, const
                     g_logWindowStart = now;
                     g_logWindowCount = 0;
                 }
-                if (++g_logWindowCount <= 12) log("[" + sanitizeLog(res) + "] " + sanitizeLog(msg));
+                if (++g_logWindowCount <= 12) {
+                    const std::string line = "[" + sanitizeLog(res) + "] " + sanitizeLog(msg);
+                    std::string stack;
+                    if (takeField(p, n, stack)) g_errors.push_back({res, msg.substr(0, msg.find('\n')) + "\n" + stack, "nui: " + line});
+                    else log(line);
+                }
             }
         }
         g_inOff += 4 + static_cast<size_t>(len);
@@ -445,6 +469,8 @@ void poll(const std::function<void(const std::string&, const std::string&, const
     std::string why;
     if (g_ingameWanted && nuisurf::failed(why)) surfaceOff(why);
 }
+
+std::vector<PageError> takeErrors() { return std::exchange(g_errors, {}); }
 
 void personalPage(const std::string& name, const std::string& path, const std::map<std::string, std::string>& files) {
     start();
@@ -483,6 +509,7 @@ void reset() {
     std::set<std::string> pages = g_pages;
     for (auto& r : pages) drop(r);
     g_keepInputByRes.clear();
+    g_errors.clear();
 }
 
 void shutdown() {

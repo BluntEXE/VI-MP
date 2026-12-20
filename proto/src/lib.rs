@@ -15,11 +15,13 @@
 //! - **The shared clock**: the server's milliseconds. PING/PONG let each client estimate it
 //!   ([`ClockSync`]), so every pose and event carries the moment it happened on one timeline.
 
+pub mod action_trace;
 pub mod blob;
 pub mod client;
 pub mod latent;
 pub mod rec;
 pub mod seal;
+pub mod session;
 pub mod sha256;
 pub mod sim;
 pub mod streamfile;
@@ -142,6 +144,8 @@ pub const ITEM_EVENT: u8 = 4;
 pub const ITEM_CLAIM: u8 = 5;
 /// A piece of a blob (resources and script events): see `blob`.
 pub const ITEM_BLOB: u8 = 6;
+/// Server-to-client only, negotiated via `NET_PLAYER_BASELINE`.
+pub const ITEM_PLAYER_BASELINE: u8 = 7;
 
 // Entity kinds.
 pub const ENTITY_PLAYER: u8 = 1;
@@ -245,6 +249,9 @@ pub const MB_ENTERING: u8 = 2;
 pub const MB_INJURED: u8 = 4;
 /// MOTION bit, with MOTION_PARACHUTE: the chute is open (without it, free fall).
 pub const MB_CHUTE_OPEN: u8 = 8;
+/// MOTION bit (after 0.3.5-beta.7), with MOTION_VEHICLE: the player pressed the leave key while seated, so the
+/// copies start getting out with it (client/anim.h LeaveSignal); off once it is out, or 5 s later if it stayed.
+pub const MB_LEAVING: u8 = 64;
 
 // Pose flags: bits 0-1 the gait (0 still, 1 walk, 2 run, 3 sprint), then states.
 pub const GAIT_MASK: u8 = 3;
@@ -348,6 +355,8 @@ pub enum Item {
     /// An entity exists (server to client). `local` is the owner's own number for it (from its
     /// CLAIM), sent only to the owner; 0 otherwise.
     Entity { net: u16, owner: u16, kind: u8, local: u16 },
+    /// Atomic player introduction and first usable pose. The player owns its own net id.
+    PlayerBaseline { net: u16, t: u32, pose: Pose },
     /// An entity is gone, or out of your range.
     Gone { net: u16 },
     /// A state node. The server keeps the newest `version` of each (net, node).
@@ -454,6 +463,12 @@ impl W {
                 self.u16(*owner);
                 self.u8(*kind);
                 self.u16(*local);
+            }
+            Item::PlayerBaseline { net, t, pose } => {
+                self.u8(ITEM_PLAYER_BASELINE);
+                self.u16(*net);
+                self.u32(*t);
+                self.pose(pose);
             }
             Item::Gone { net } => {
                 self.u8(ITEM_GONE);
@@ -595,6 +610,7 @@ impl<'a> R<'a> {
     fn item(&mut self) -> Option<Item> {
         Some(match self.u8()? {
             ITEM_ENTITY => Item::Entity { net: self.u16()?, owner: self.u16()?, kind: self.u8()?, local: self.u16()? },
+            ITEM_PLAYER_BASELINE => Item::PlayerBaseline { net: self.u16()?, t: self.u32()?, pose: self.pose()? },
             ITEM_GONE => Item::Gone { net: self.u16()? },
             ITEM_NODE => Item::Node { net: self.u16()?, node: self.u8()?, version: self.u16()?, data: self.bytes()? },
             ITEM_EVENT => Item::Event { net: self.u16()?, t: self.u32()?, event: self.u8()?, data: self.bytes()? },
@@ -1216,6 +1232,32 @@ impl Msg {
         Some(String::from_utf8_lossy(key).into_owned())
     }
 
+    /// A HELLO with a Discord pass after the per-server key (docs/DISCORD.md): the launcher got it from
+    /// resources.vimp.app for this server's address. `server_key` may be empty (a length of 0 is written, so the pass is
+    /// where a server looks for it). Older servers do not read so far.
+    pub fn hello_with_discord(name: &str, key: &str, password: &str, session: u64, version: &str, server_key: &str, pass: &str) -> Vec<u8> {
+        let mut b = Self::hello_with_server_key(name, key, password, session, version, server_key);
+        b.push(pass.len().min(64) as u8);
+        b.extend_from_slice(&pass.as_bytes()[..pass.len().min(64)]);
+        b
+    }
+
+    /// The Discord pass a HELLO may carry after the per-server key: 64 hex digits. Older clients send none.
+    pub fn hello_discord_pass(b: &[u8]) -> Option<String> {
+        Self::hello_session(b)?;
+        let at = 6 + *b.get(5)? as usize;
+        let at = at + 1 + *b.get(at)? as usize;
+        let at = at + 1 + *b.get(at)? as usize + 8;
+        let at = at + 1 + *b.get(at)? as usize;
+        let at = at + 1 + *b.get(at)? as usize;
+        let n = *b.get(at)? as usize;
+        let pass = b.get(at + 1..at + 1 + n)?;
+        if n != 64 || !pass.iter().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+            return None;
+        }
+        Some(String::from_utf8_lossy(pass).into_owned())
+    }
+
     /// The client's version a HELLO carries after the session number, if any (clients before 0.2.9-beta.2 send none).
     pub fn hello_client_version(b: &[u8]) -> Option<String> {
         Self::hello_session(b)?;
@@ -1420,6 +1462,13 @@ pub fn shot(target: [f32; 3]) -> Vec<u8> {
     target.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
+/// The existing grouped form of SHOOT; legacy receivers use the first 12 bytes as one shot.
+pub fn shot_group(target: [f32; 3], count: u8) -> Vec<u8> {
+    let mut data = shot(target);
+    data.push(count.clamp(1, 30));
+    data
+}
+
 pub fn read_shot(d: &[u8]) -> Option<[f32; 3]> {
     let f = |i: usize| -> Option<f32> { Some(f32::from_le_bytes(d.get(i * 4..i * 4 + 4)?.try_into().ok()?)) };
     Some([f(0)?, f(1)?, f(2)?])
@@ -1460,6 +1509,53 @@ pub fn motion(state: u8, bits: u8, enter_net: u16, enter_seat: i8) -> Vec<u8> {
     v
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VehState {
+    pub doors_open: u8,
+    pub tyres_burst: u8,
+    pub body: u8,
+    pub engine: u8,
+    pub lights: Option<(bool, bool)>,
+    pub siren: bool,
+    pub locked: Option<bool>,
+}
+
+impl VehState {
+    pub const WHOLE: u8 = 250;
+    pub const UNSAID: VehState = VehState {
+        doors_open: 0,
+        tyres_burst: 0,
+        body: VehState::WHOLE,
+        engine: VehState::WHOLE,
+        lights: None,
+        siren: false,
+        locked: None,
+    };
+}
+
+pub fn read_vehstate(d: &[u8]) -> Option<VehState> {
+    const LIGHTS: u8 = 1 << 1;
+    const HIGH_BEAMS: u8 = 1 << 2;
+    const SIREN: u8 = 1 << 3;
+    const LIGHTS_KNOWN: u8 = 1 << 6;
+    const PAINT_KNOWN: u8 = 1 << 7;
+    const DOORS_LOCKED: u8 = 1 << 4;
+    const BODY_KNOWN: u8 = 1 << 6;
+    let h: &[u8; 11] = d.get(..11)?.try_into().ok()?;
+    let flags = h[6];
+    let flags2 = d.get(if flags & PAINT_KNOWN != 0 { 19 } else { 11 }).copied().unwrap_or(0);
+    let locked = flags2 & DOORS_LOCKED != 0;
+    Some(VehState {
+        doors_open: h[0],
+        tyres_burst: h[2],
+        body: h[4].min(VehState::WHOLE),
+        engine: h[5].min(VehState::WHOLE),
+        lights: (flags & LIGHTS_KNOWN != 0).then_some((flags & LIGHTS != 0, flags & HIGH_BEAMS != 0)),
+        siren: flags & SIREN != 0,
+        locked: (locked || flags2 & BODY_KNOWN != 0).then_some(locked),
+    })
+}
+
 pub fn read_motion(d: &[u8]) -> Option<(u8, u8, u16, i8)> {
     let (state, bits) = (*d.first()?, *d.get(1)?);
     let net = d.get(2..4).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
@@ -1490,24 +1586,32 @@ pub fn read_controls(d: &[u8]) -> Option<[f32; 4]> {
     Some([b[0] as i8 as f32 / 127.0, b[1] as f32 / 255.0, b[2] as f32 / 255.0, b[3] as f32 / 255.0])
 }
 
-/// MELEE event data: phase (1 fights, 0 stops), the target's net id (0: no one), weapon, where the fighter is.
-pub fn melee(phase: u8, target: u16, weapon: u64, at: [f32; 3]) -> Vec<u8> {
+/// MELEE event data: phase (1 fights, 0 stops), the target's net id (0: no one), weapon, where the fighter is, and
+/// the move it starts (the game's 32-bit melee action hash; 0: none, and then it is not written, for older readers'
+/// sake nothing changes: they read the first 23 bytes).
+pub fn melee(phase: u8, target: u16, weapon: u64, at: [f32; 3], action: u32) -> Vec<u8> {
     let mut v = vec![phase];
     v.extend_from_slice(&target.to_le_bytes());
     v.extend_from_slice(&weapon.to_le_bytes());
     v.extend(at.iter().flat_map(|f| f.to_le_bytes()));
+    if action != 0 {
+        v.extend_from_slice(&action.to_le_bytes());
+    }
     v
 }
 
-pub fn read_melee(d: &[u8]) -> Option<(u8, u16, u64, [f32; 3])> {
+/// (phase, target, weapon, where, action); action 0 when the sender did not say one.
+pub fn read_melee(d: &[u8]) -> Option<(u8, u16, u64, [f32; 3], u32)> {
     let phase = *d.first()?;
     let target = u16::from_le_bytes(d.get(1..3)?.try_into().ok()?);
     let weapon = d.get(3..11).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
     let f = |i: usize| d.get(11 + i * 4..15 + i * 4).map_or(0.0, |b| f32::from_le_bytes(b.try_into().unwrap()));
-    Some((phase, target, weapon, [f(0), f(1), f(2)]))
+    let action = d.get(23..27).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
+    Some((phase, target, weapon, [f(0), f(1), f(2)], action))
 }
 
 /// S5: NODE_ACTIVITY data: `u8 kind` (0 none, 1 scenario, 2 phone, 3 converse), `u32 scenario_hash`, `u16 target_net`, `u8 flags`.
+/// For an on-foot player phone, flags encodes its observed state + 1; zero is unspecified.
 pub fn activity(kind: u8, scenario_hash: u32, target_net: u16, flags: u8) -> Vec<u8> {
     let mut v = Vec::with_capacity(8);
     v.push(kind);
@@ -1537,6 +1641,8 @@ pub fn npc_react(reaction: u8, actor_net: u16, t: u32) -> Vec<u8> {
     v.extend_from_slice(&t.to_le_bytes());
     v
 }
+
+pub const REACT_KNOCKDOWN: u8 = 2;
 
 pub fn read_npc_react(d: &[u8]) -> Option<(u8, u16, u32)> {
     if d.len() < 7 {
@@ -1621,6 +1727,7 @@ impl Item {
         match self {
             Item::Entity { .. } => 1 + 2 + 2 + 1 + 2,
             Item::Gone { .. } => 1 + 2,
+            Item::PlayerBaseline { .. } => 1 + 2 + 4 + Pose::SIZE,
             Item::Node { data, .. } => 1 + 2 + 1 + 2 + 1 + data.len().min(MAX_DATA),
             Item::Event { data, .. } => 1 + 2 + 4 + 1 + 1 + data.len().min(MAX_DATA),
             Item::Claim { .. } => 1 + 2 + 1,
@@ -1774,7 +1881,7 @@ impl RelSend {
                 self.unsent_node.insert(key, ticket);
                 self.queue(item)
             }
-            Item::Entity { net, .. } | Item::Gone { net } => {
+            Item::Entity { net, .. } | Item::PlayerBaseline { net, .. } | Item::Gone { net } => {
                 self.unsent_barrier.insert(*net, self.next_ticket);
                 self.queue(item)
             }
@@ -2177,6 +2284,15 @@ mod tests {
         assert_eq!(crate::Msg::hello_server_key(&h).as_deref(), Some(k));
         assert_eq!(crate::Msg::hello_server_key(&crate::Msg::hello_with_version("Ana", "", "", 9, "0.3.1")), None);
         assert_eq!(crate::Msg::hello_server_key(&crate::Msg::hello_with_server_key("Ana", "", "", 9, "0.3.2", "short")), None);
+        // A Discord pass after the per-server key, with one or without.
+        let pass = "0123456789abcdef".repeat(4);
+        let h = crate::Msg::hello_with_discord("Ana", "install0123456789", "pw", 9, "0.3.2", k, &pass);
+        assert_eq!(crate::Msg::hello_server_key(&h).as_deref(), Some(k));
+        assert_eq!(crate::Msg::hello_discord_pass(&h).as_deref(), Some(pass.as_str()));
+        let h = crate::Msg::hello_with_discord("Ana", "install0123456789", "", 9, "0.3.2", "", &pass);
+        assert_eq!((crate::Msg::hello_server_key(&h), crate::Msg::hello_discord_pass(&h).as_deref()), (None, Some(pass.as_str())));
+        assert_eq!(crate::Msg::hello_discord_pass(&crate::Msg::hello_with_server_key("Ana", "", "", 9, "0.3.2", k)), None);
+        assert_eq!(crate::Msg::hello_discord_pass(&crate::Msg::hello_with_discord("Ana", "", "", 9, "0.3.2", k, &pass.to_uppercase())), None);
     }
 
     use super::*;
@@ -2722,10 +2838,15 @@ mod tests {
         let r = read_controls(&c).unwrap();
         assert!((r[0] + 1.0).abs() < 0.01 && (r[1] - 0.5).abs() < 0.01 && r[2] == 1.0 && r[3] == 0.0);
         assert_eq!(controls(3.0, 2.0, -1.0, 0.0)[0], 127);
-        let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0]);
+        let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0);
         assert_eq!(e.len(), 23);
-        assert_eq!(read_melee(&e), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0])));
-        assert_eq!(read_melee(&[0, 0, 0]), Some((0, 0, 0, [0.0; 3])));
+        assert_eq!(e.len(), 23, "no move: the old 23 bytes");
+        assert_eq!(read_melee(&e), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0)));
+        let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0x6762_E804);
+        assert_eq!(e.len(), 27);
+        assert_eq!(read_melee(&e), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0x6762_E804)));
+        assert_eq!(read_melee(&e[..23]), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0)));
+        assert_eq!(read_melee(&[0, 0, 0]), Some((0, 0, 0, [0.0; 3], 0)));
         assert_eq!(read_melee(&[1]), None);
     }
 
@@ -2822,6 +2943,27 @@ mod tests {
         }
         assert!((dec[0].pose.heading - p0.heading).abs() <= 0.02);
         assert_eq!(dec[0].pose.flags, p0.flags);
+    }
+
+    #[test]
+    fn vehstate_reads_what_the_game_said_of_a_vehicle() {
+        let mut d = vec![0b100, 0, 0b10, 0, 200, 25, 0b0100_1010, 0, 0, 0, 0];
+        let v = read_vehstate(&d).unwrap();
+        assert_eq!((v.doors_open, v.tyres_burst, v.body, v.engine), (0b100, 0b10, 200, 25));
+        assert_eq!((v.lights, v.siren, v.locked), (Some((true, false)), true, None));
+        assert_eq!(read_vehstate(&d[..10]), None);
+        d.extend_from_slice(&[1 << 6, 0, 0]);
+        assert_eq!(read_vehstate(&d).unwrap().locked, Some(false));
+        d[11] |= 1 << 4;
+        assert_eq!(read_vehstate(&d).unwrap().locked, Some(true));
+        d.truncate(11);
+        d.push(1 << 4);
+        assert_eq!(read_vehstate(&d).unwrap().locked, Some(true));
+        let mut painted = vec![0, 0, 0, 0, 255, 250, 1 << 7];
+        painted.extend_from_slice(&[0xFF; 12]);
+        assert_eq!(read_vehstate(&painted), Some(VehState::UNSAID));
+        painted.push(1 << 4);
+        assert_eq!(read_vehstate(&painted).unwrap().locked, Some(true));
     }
 
     #[test]

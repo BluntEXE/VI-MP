@@ -9,6 +9,34 @@ release. A server adds it like any resource (copy it into `resources` and `ensur
 The player's own pages from resources.vimp.app (kind `page`, no Lua) are shown by the same window, sandboxed apart
 from the resources' pages: see RESOURCES.md, "Your own pages and theme".
 
+## Preview a resource page without GTA VI
+
+Use the local NUI preview (Python 3.9+) for UI assets you own or trust. It opens no game, loads no Lua, and does not connect
+to a VI:MP server:
+
+```sh
+python3 tools/nui-preview/preview.py \
+  --assets tools/nui-preview/example/html \
+  --resource example \
+  --fixture tools/nui-preview/example/fixture.json
+```
+
+Paste the printed `127.0.0.1` URL directly into your browser. Choose a fixture message and press **Send** to dispatch it to the resource's
+`message` listener. Clicking **Close preview** in the sample calls the mock and adds a row to **Mock callback activity**.
+For your resource, point `--assets` at its UI assets directory (not the server or resource root) and give an optional
+`--page` relative to that directory. Relative paths and `/assets/...` both resolve inside that assets directory.
+
+Keep the optional fixture JSON outside the assets directory. It supplies a list of labelled `messages` (each with a `payload`) and a `callbacks` object.
+`GetParentResourceName()` returns the supplied resource name. A `fetch` POST to
+`https://RESOURCE/callback` receives the named fixture response. Missing callbacks return 404. The preview never
+uses the callback body, and the activity list shows names and success only. It serves trusted local UI files on
+an ephemeral loopback port, with external network requests blocked by the preview page's CSP; vendor CDN assets
+for the preview if needed. Press Ctrl+C to close the listener.
+
+This is a browser mock. It does not emulate XHR/jQuery callbacks, in-game focus/input, cross-resource origins,
+native rendering/CEF/WebView2 parity, or the real Lua callback implementation. Use the server preflight separately
+to check manifest packaging.
+
 ## How resource pages work
 
 FiveM draws every resource's `ui_page` with a Chromium inside the game. VI:MP uses the WebView2 that Windows already
@@ -37,7 +65,12 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    `https://<resource>/<name>` (any method) and `https://cfx-nui-<resource>/<name>` (non-`GET`/`HEAD`/`OPTIONS`).
    `XMLHttpRequest` honors `responseType` (`json`, `text`, `arraybuffer`, `blob`). Calls go over verified
    `postMessage` to the root page, which assigns collision-free IDs and forwards JSON IPC to `vimp nui` and the
-   game. The answer comes back as the response body (JSON).
+   game. The answer comes back as the response body (JSON, HTTP 200; an empty reply is `{}`).
+   Callbacks are asynchronous and stop waiting after 30 seconds. `fetch` rejects with `TimeoutError` when there
+   is no answer, and honors an `AbortSignal` before and during the request. `XMLHttpRequest` fires `timeout` with
+   status 0 and honors a shorter nonzero `timeout` set before `send()` or an explicit `abort()`. Reopening an XHR, leaving its page,
+   or dropping it retires the previous request; a late reply cannot resolve a newer one. Cancellation only
+   stops waiting for a reply: it cannot undo or stop a Lua, JavaScript or C# handler that already started.
 5. `SendNUIMessage(table)` encodes a Lua table as JSON and `SendNuiMessage(jsonString)` sends a raw JSON string
    directly (or encodes a table). Messages reach the page as a `message` event (`window.addEventListener('message')`).
    Messages sent before the page loads wait for it.
@@ -66,10 +99,11 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 6 reply | to the window | call id, text |
 | 10 call | to the game | resource, callback name, body, call id |
 | 11 hello | to the game | (none) |
-| 13 log | to the game | resource, message (JS errors, rate-limited, max 512 chars) |
+| 13 log | to the game | resource, message (JS errors, rate-limited, max 512 chars), and for an uncaught error its stack (max 2,048 chars, may be empty), which makes it an `onClientScriptError` ([CLIENT-API.md](CLIENT-API.md#script-errors)) |
 | 14 devtools | to the window | (none; opens WebView2 DevTools from the F8 console command `nui_devtools`) |
 | 15 surface | to the game | in-game mode only: picture section, width, height, frame event, input section, input event |
 | 16 surface off | to the window | in-game mode only: vimp.asi cannot show the pictures; back to the window over the game (none) |
+| 17 console | to the game | resource, level (0 plain, 1 warning, 2 error), text: a line of the page's `console` (max 16,384 chars; 20 lines and 20 errors every 2 s per page) |
 
 ### Links out of a page
 
@@ -98,6 +132,21 @@ Limits, for now:
   foreground window at a time; `RegisterKeyMapping` and voice PTT keep working, while full raw movement requires
   cursor-only focus (`SetNuiFocus(false, true)`).
 - A page that holds the focus also covers the game's own cursor; the mouse is the page's until it lets go.
+
+## Measuring the in-frame compositor
+
+Open the page to test, then use **F8 → `profiler nui 10`**. After the capture finishes, use `profiler view` for
+a local summary, or `profiler save nui-test` for a Chrome/Perfetto trace. `profiler record stop` ends it early.
+The recording contains no page pixels, URLs, messages, resource names or user data. It keeps the last 4096
+sampled game Presents. A reused image is not evidence of a newly painted page. An unchanged WebView picture is
+not republished by the helper; this trace does not measure the browser's animation loop directly.
+
+The trace distinguishes a new picture from redrawing the previous one, coalesced publications, pictures taken
+but not drawn, surface/texture readiness, fence skips, copied pixel bytes, and failed or non-OK Presents.
+Its timings measure CPU work and helper publication to compositor submit, **not** GPU execution, actual
+display time, or game FPS for unobserved paths. Timestamp and sequence metadata are optional; mixed older
+helpers still draw normally. The helper stamps only changed pictures in shared memory; no trace is retained without
+the F8 command. The layered-window fallback and the macOS launcher are not measured.
 
 ## In-game mode (always on)
 
@@ -142,7 +191,9 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    (`Input.dispatchKeyEvent` / `Input.dispatchMouseEvent`, with `Emulation.setFocusEmulationEnabled` so the page
    acts focused). While a page has the keyboard without `SetNuiFocusKeepInput`, the game's own keys are blocked
    every frame (as `SetGameKeyboardBlocked`), key mappings and voice PTT wait, and the chat, console and settings
-   menu ignore keys; raw mouse input (`WM_INPUT`) is held back from the game while a page has the cursor.
+   menu ignore keys. When the raw mouse reader is filtered, the game window still receives `WM_INPUT`
+   for normal message cleanup. The filter blocks mouse motion and clicks at the reader. Without that
+   filter, the window hook continues to consume mouse input when the page owns it exclusively.
    A layer can read the raw mouse on a window and a thread of its own, which the game window's hook never sees:
    VODKA's mouse look registers the mouse with `RIDEV_INPUTSINK` on a message-only window and reads it with
    `GetRawInputData`, and polls the buttons with `GetAsyncKeyState`. So while a page holds the cursor without
@@ -156,11 +207,23 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    through (`mouse: the game reads the mouse through GetRawInputData (vodka.exe)`), and, each time the mouse goes back
    to the game, how long it was kept and what was held back (`mouse: back to the game after 4.2 s (a page holds the
    cursor); held back: 312 raw report(s) through GetRawInputData, ...`).
-5. The cursor: while the game shows Windows' cursor, it is the page's. While the game hides it (it steers the camera),
+5. The cursor is Windows' own: the player's arrow, at its size, moved by Windows whatever the game's frame rate. A game
+   that steers the camera hides it and clips it to the middle of the window; while a page holds the cursor (with or
+   without `SetNuiFocusKeepInput`) vimp.asi lifts that and shows the arrow (`client/syscursor.h`), and keeps what the
+   game asks of it meanwhile through `SetCursor`, `ShowCursor`, `SetCursorPos` and `ClipCursor` (the imports of the
+   game's and the layer's modules, as for the raw mouse above) until the page lets go. The camera reads raw input, so it
+   is not affected. In a window the cursor can leave the game; in a game that fills its monitor it stays on it.
+   vimp.log says which module it was taken from (`cursor: a page with the cursor gets Windows' own from vodka.exe ...`).
+   Where Windows' cursor stays hidden all the same (a game that hides it another way),
    VI:MP draws an arrow of its own that the raw mouse moves: in the game's frame with the pages, or in a small layered
    window in the overlay. A game that reads the mouse on a thread of its own (a raw-input window, as VODKA's mouse
    look does; its SDL 3 only reads pads) leaves its window without `WM_INPUT`: the steps then come from a low-level
-   mouse hook, set only while VI:MP's own cursor is the page's.
+   mouse hook, set only while VI:MP's own cursor is the page's. If the hook fails, the client logs the
+   Windows error and process USER object count, retries after two seconds and uses window motion where
+   available. Error 1158 means the process exhausted its Window Manager handle allowance.
+   In automatic mode a moving Windows pointer takes over again after Alt+Tab. If the game holds it
+   at the centre during sustained raw movement, the page uses relative motion instead. Reopening
+   the same resource restores its last cursor position within the current window bounds.
 6. Display scaling (Windows at 125%, 150%, 200%...): the page and its picture are sized in real pixels of the
    game's client area. A game that is not per-monitor DPI aware gets its mouse messages and its client area in
    logical pixels (the real ones over the scale), so vimp.asi carries each mouse point from the game window's own
@@ -183,6 +246,10 @@ saying why. The frame drawing gives way to the overlay window when:
   beside itself and deletes it after 600 frames drawn with a page (or when it gives up cleanly). If the game crashed,
   froze or was killed before that, the file is still there at the next start and the pages go to the overlay
   window until it is deleted (vimp.log says so).
+
+A capture resize can retire a shared section before the game opens its announcement. Both readers skip obsolete
+pictures and wait up to 750 ms for a usable section if the name is missing. A persistent miss or any other mapping
+failure still falls back.
 
 The vtables are put back when it gives way and when vimp.asi unloads. The in-game mode gives way to the window mode
 for the rest of the session whenever a step of its own fails:
@@ -230,6 +297,16 @@ to other Present hooks (RTSS, Steam, Discord, NVIDIA overlays: hooks by inline p
 and the other way round). Every one of these ends, at worst, in the overlay window with a line in vimp.log, except
 a crash or a hang inside the driver, which the trial file turns into the overlay at the next start.
 
+## Diagnosing a lost GPU device (Windows)
+
+In F8, use `nui_gpu_diagnostics arm` **before** reproducing a device loss, then `nui_gpu_diagnostics status`
+to read the one-shot result (`off` disarms). This is local only: no automatic log, GPU settings change, page
+content, filenames, addresses, dumps or upload. It distinguishes a device removal from a slow/missing NUI
+frame and reports which stage observed the removal plus a bounded summary of D3D12 DRED breadcrumbs
+if the runtime already collected them. The explicit F8 status command reads it only after the renderer is inactive, not during Present,
+fallback, or shutdown. DRED can be unavailable or empty; an incomplete command list is
+evidence for triage, not a diagnosis of what caused the loss. Normal overlay fallback is unchanged.
+
 ## Functions added with it
 
 Added for the first menu built on NUI (a trainer), and open to any resource:
@@ -241,9 +318,14 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 | `DeleteEntity`, `DeleteVehicle` | The native takes a pointer; this hides it, as FiveM does |
 | `GetGroundZFor_3dCoord(x, y, z)` | Returns `found, z`, as in FiveM |
 | `GetVehiclePedIsIn(ped, last)` | On top of `GET_VEHICLE_PED_IS_USING` |
-| `GetEntityModel(e)` | The whole 64-bit key (the plain native keeps 32 bits) |
+| `GetEntityModel(e)` | The whole 64-bit key (also available through the raw native) |
 | `SetPlayerModel(player, model)` | GTA VI's own `SET_PLAYER_MODEL` does nothing in free roam. The client makes a ped of `model` (64-bit key: `"0x"` + 16 hex digits) where the player stands and moves the player's control into it; the body the game gave is kept hidden and comes back when its own model is asked for. Takes a few frames; on foot only. Returns true once asked. `GetPlayerModelChangeState()`: 0 none asked yet, 1 being made, 2 done, -1 the last one failed (the client log says why) |
 | `GiveWeaponToPed(ped, weapon, ammo)` | GTA VI keeps weapons as inventory items: `weapon` is the item's hash (joaat of its `WEAPONSPEC_*` name, or that name), not a GTA V weapon hash. Only the player's own ped. Returns `true`, or `false` and why |
+| `GetPlayerOutfitRefs()` | Read-only snapshot of the local player's base outfit asset references, not the current item/variant list. Returns an opaque ASCII string, or `nil, reason` (e.g. `busy`, `no outfit refs`, `unsupported build`). Requires `outfit_sync`; capture attempts are limited to once per 100 ms across resources. Call after the model finishes changing. Snapshots are tied to the build and model; store the string unchanged. |
+| `SetPlayerOutfitRefs(snapshot)` | Dresses the local player from a `GetPlayerOutfitRefs()` snapshot: the model's look (its face, skin and base clothes) it was taken in, instead of the random one `SetPlayerModel` gives. For the same game build and model only. Returns `true` while it loads, or `false, reason` (e.g. `busy`, `another model's snapshot`, `another build's snapshot`). `GetPlayerOutfitRefsState()`: 0 none asked yet, 1 loading, 2 done, -1 the last one failed (the client log says why). It replaces what the player wears: call it once `GetPlayerModelChangeState()` is 2, and `SetPlayerOutfit` after it for other clothes. Not defined in older clients. Not yet tried in a game. |
 | `SetPlayerOutfit(items)`, `GetPlayerOutfit()` | What the player's own ped wears, as items of the game's item database (clothes, hair, beards). `SetPlayerOutfit({0x..., ...})` puts the whole list on (at most 64 item hashes; the rest comes off) and returns true, or false and why. `GetPlayerOutfit()` returns `{ { hash, variant, category }, ... }` as last read. The others see the change as any change of clothes. Compile-checked, not yet tried in a game. |
+| `GetPlayerOutfitNow()` | Capture local outfit rows with hash, variant and category immediately. The category is zero if slot lookup is disabled or unavailable. The periodic cache and network schedule stay unchanged. A queued edit can take several frames to appear. |
+| `GetPlayerOutfitComponents()` | Read the local MetaPed on supported builds. Each row has a hash and category. Repeated categories and components absent from outfit captures are possible. These rows lack variants and cannot be replayed as a complete saved outfit. |
+| Live read limits | Both readers require outfit sync and a stable local ped. Each live reader allows one call per 100 ms per client across resources. Success returns a table, possibly empty. Failure returns nil and a reason such as busy or unavailable. Retry later on busy. Check for both functions on older clients and fall back to the cached reader. |
 
 Natives GTA VI does not have, so resources must do without: `SetPedArmour` (no armour), ammo by weapon, `NetworkOverrideClockTime` (keep the clock on the server and set it in each game).

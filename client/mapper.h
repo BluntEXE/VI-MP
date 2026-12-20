@@ -16,10 +16,12 @@
 #pragma once
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <string>
 #include <string_view>
@@ -108,14 +110,25 @@ inline bool num(const std::string& s, float& out) {
     if (s.empty()) return false;
     char* end = nullptr;
     out = std::strtof(s.c_str(), &end);
-    return end && *end == 0 && std::isfinite(out);
+    return end && end != s.c_str() && end == s.c_str() + s.size() && std::isfinite(out);
 }
 inline bool key(const std::string& s, uint64_t& out) {
     if (s.empty()) return false;
     char* end = nullptr;
     const bool hex = s.size() > 2 && s[0] == '0' && (s[1] == 'x' || s[1] == 'X');
-    out = std::strtoull(hex ? s.c_str() + 2 : s.c_str(), &end, hex ? 16 : 10);
-    return end && *end == 0;
+    const char* begin = hex ? s.c_str() + 2 : s.c_str();
+    errno = 0;
+    out = std::strtoull(begin, &end, hex ? 16 : 10);
+    return end && end != begin && end == s.c_str() + s.size() && errno != ERANGE;
+}
+inline bool integer(const std::string& s, int& out) {
+    char* end = nullptr;
+    errno = 0;
+    const long value = std::strtol(s.c_str(), &end, 10);
+    if (!end || end == s.c_str() || end != s.c_str() + s.size() || errno == ERANGE ||
+        value < std::numeric_limits<int>::min() || value > std::numeric_limits<int>::max()) return false;
+    out = static_cast<int>(value);
+    return true;
 }
 inline bool token(const std::string& s) {
     if (s.empty() || s.size() > 96) return false;
@@ -137,10 +150,33 @@ inline std::vector<std::string> words(const std::string& line) {
 }
 }  // namespace detail
 
+// Optional diagnostics for the offline map inspector. The game parser can leave this unset
+// (no diagnostic vector allocations or messages beyond its existing log).
+struct RmpIssue {
+    size_t line;
+    std::string_view code;
+};
+struct RmpDiagnostics {
+    static constexpr size_t kMaxReported = 48;
+    int version = 0;
+    size_t issueCount = 0;
+    std::vector<RmpIssue> issues;
+
+    void add(size_t line, std::string_view code) {
+        ++issueCount;
+        if (issues.size() < kMaxReported) issues.push_back({line, code});
+    }
+};
+
 // A `.rmp` file. Lines it cannot read are skipped and counted in `error` (the rest of the map still loads).
-inline Map parseRmp(const std::string& text) {
+inline Map parseRmp(const std::string& text, RmpDiagnostics* diag = nullptr) {
     Map m;
-    if (text.size() > kMaxFileBytes) { m.error = "file over 8 MB"; return m; }
+    if (diag) *diag = {};
+    if (text.size() > kMaxFileBytes) {
+        m.error = "file over 8 MB";
+        if (diag) diag->add(0, "size_limit");
+        return m;
+    }
     size_t at = 0, lineNo = 0, bad = 0;
     int version = 0;
     while (at <= text.size()) {
@@ -153,12 +189,18 @@ inline Map parseRmp(const std::string& text) {
         if (version == 0) {
             if (w.size() == 2 && w[0] == "MAPLOADER_WORLD" && (w[1] == "1" || w[1] == "2" || w[1] == "3")) {
                 version = w[1][0] - '0';
+                if (diag) diag->version = version;
                 continue;
             }
             m.error = "not a GTA6 Mapper file (no MAPLOADER_WORLD line)";
+            if (diag) diag->add(lineNo, "header");
             return m;
         }
-        if (m.items.size() + m.hides.size() >= kMaxItemsPerMap) { m.error = "too many entries: the rest are left out"; break; }
+        if (m.items.size() + m.hides.size() >= kMaxItemsPerMap) {
+            m.error = "too many entries: the rest are left out";
+            if (diag) diag->add(lineNo, "entry_limit");
+            break;
+        }
         const std::string& kind = w[0];
         auto spawnAt = [&](size_t i, Item& it, int& type, bool allowZero) {
             // <key> x y z heading type name
@@ -167,8 +209,8 @@ inline Map parseRmp(const std::string& text) {
             if (!detail::key(w[i], it.model) || (!it.model && !allowZero)) return false;
             if (!detail::num(w[i + 1], it.pos[0]) || !detail::num(w[i + 2], it.pos[1]) || !detail::num(w[i + 3], it.pos[2])) return false;
             if (!detail::num(w[i + 4], h) || std::fabs(h) > 360000.f) return false;
-            type = std::atoi(w[i + 5].c_str());
-            if ((type != 0 && type != 1) || !detail::token(w[i + 6]) || !detail::finite3(it.pos)) return false;
+            if (!detail::integer(w[i + 5], type) || (type != 0 && type != 1) ||
+                !detail::token(w[i + 6]) || !detail::finite3(it.pos)) return false;
             it.rot[2] = h;
             return true;
         };
@@ -180,8 +222,9 @@ inline Map parseRmp(const std::string& text) {
             if (ok && kind == "P") {
                 ok = w.size() == 12 && type == 0;
                 if (ok) {
-                    int col = std::atoi(w[9].c_str()), dmg = std::atoi(w[10].c_str()), lod = std::atoi(w[11].c_str());
-                    ok = (col == 0 || col == 1) && (dmg == 0 || dmg == 1) && lod >= 30 && lod <= 155;
+                    int col = 0, dmg = 0, lod = 0;
+                    ok = detail::integer(w[9], col) && detail::integer(w[10], dmg) && detail::integer(w[11], lod) &&
+                         (col == 0 || col == 1) && (dmg == 0 || dmg == 1) && lod >= 30 && lod <= 155;
                     it.collision = col == 1;
                     it.invincible = dmg == 0;
                     it.lod = lod;
@@ -205,13 +248,26 @@ inline Map parseRmp(const std::string& text) {
                 int type = 0;
                 ok = w.size() == 14 && spawnAt(7, it, type, true) && type == 0;
                 if (ok && !it.model) it.model = h.model;
+                if (ok && m.items.size() + m.hides.size() + 2 > kMaxItemsPerMap) {
+                    m.error = "too many entries: the rest are left out";
+                    if (diag) diag->add(lineNo, "entry_limit");
+                    break;
+                }
                 if (ok) m.items.push_back(it);
             }
             if (ok) m.hides.push_back(h);
         }
-        if (!ok) ++bad;
+        if (!ok) {
+            ++bad;
+            if (diag) diag->add(lineNo, kind == "A" ? "invalid_add" :
+                kind == "P" ? (version < 2 ? "prop_requires_v2_or_v3" : "invalid_prop") :
+                kind == "H" ? "invalid_hide" : kind == "R" ? "invalid_replace" : "unknown_row");
+        }
     }
-    if (version == 0 && m.error.empty()) m.error = "empty file";
+    if (version == 0 && m.error.empty()) {
+        m.error = "empty file";
+        if (diag) diag->add(0, "empty");
+    }
     if (bad && m.error.empty()) m.error = std::to_string(bad) + " line(s) not read";
     return m;
 }

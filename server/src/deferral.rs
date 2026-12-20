@@ -166,7 +166,8 @@ impl Core {
         let id = self.next_temp;
         self.next_temp = self.next_temp.wrapping_add(1).max(TEMP_IDS);
         self.log.push(format!("connecting: {name} ({id}) from {from}"));
-        self.script_in.push(ScriptIn::Connecting { id, name: name.clone(), endpoint: from.to_string(), license: license.clone() });
+        let discord_pass = self.hello_pass.take();
+        self.script_in.push(ScriptIn::Connecting { id, name: name.clone(), endpoint: from.to_string(), license: license.clone(), discord_pass });
         self.pending.insert(id, Pending { addr: from, name, license, session, replaced, started: now, seen: now, message: String::new() });
     }
 

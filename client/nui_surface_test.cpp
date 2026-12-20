@@ -4,6 +4,7 @@
 // blending, where the quads go, the back buffer formats, finding the game's queue, falling back.
 #include "nui_surface.h"
 #include "nui_frame.h"
+#include "mouseblock.h"
 
 #include <cmath>
 
@@ -331,6 +332,111 @@ int main() {
         n3.overlayFailed = false;
         n3.frameFailed = true;
         check(!broke.step(n3, why) && broke.mode == Draw::Window, "never back up from the window mode");
+    }
+    {
+        Cursor c;
+        c.size(1920, 1080);
+        CursorMode mode;
+        check(mode.update(c, 0, false, true) && c.x == 960 && c.y == 540, "first relative focus");
+        c.step(250, -50);
+        bool kept = true;
+        for (int i = 0; i < 100; ++i) {
+            mode = {};
+            mode.update(c, 0, true, false);
+            mode.update(c, 0, false, false);
+            kept &= c.x == 1210 && c.y == 490;
+        }
+        check(kept, "100 cursor visibility changes preserve position on return");
+        mode.update(c, 0, true, false);
+        for (int i = 0; i < 20; ++i) {
+            c.absolute(950+i, 540);
+            mode.raw(c, i * 10, 1, 0);
+        }
+        check(!mode.update(c, 0, true, false), "ordinary mouse crosses centre");
+        c.absolute(960, 540);
+        for (int i = 0; i < 30; ++i) mode.raw(c, 200+i*16, 0, 0);
+        check(!mode.pinned, "stationary pointer and clicks");
+        for (int i = 0; i < 10; ++i) mode.raw(c, 800+i*16, 6, -3);
+        check(mode.update(c, 0, true, false), "raw motion with visible pinned cursor");
+        check(c.step(3, -4) && c.x == 963 && c.y == 536, "raw motion resumes");
+        mode.observePointer(c, 960, 540);
+        check(mode.update(c, 0, true, false), "Windows remains pinned at centre");
+        mode.observePointer(c, 1010, 580);
+        check(!mode.update(c, 0, true, false), "moving Windows cursor releases pin");
+        check(!mode.update(c, 1, true, false), "explicit absolute mode");
+        mode = {};
+        check(!mode.update(c, 0, true, false), "release pin on focus loss");
+        check(mode.update(c, 2, true, false), "explicit raw mode");
+        c.place(.75f, .25f);
+        mode.usedFallback = true;
+        mode.background();
+        check(mode.update(c, 0, false, false) && c.x == 1440 && c.y == 270, "click back from another app keeps fallback");
+        check(c.step(-8, 3) && c.x == 1432 && c.y == 273, "first fallback move on return");
+        mode = {};
+        check(!mode.update(c, 0, true, true), "another page can use Windows again");
+    }
+    {
+        Cursor c;
+        c.size(1920,1080);
+        CursorMode mode;
+        PageCursor page;
+        WindowMotion move;
+        check(!page.acquire("admin", c, mode), "first open");
+        mode.update(c, 0, false, true);
+        c.step(118,37);
+        mode.usedFallback = true;
+        bool good = true;
+        for (int i=0; i<100; ++i) {
+            page.release(c,mode);
+            c.center();
+            const bool resume = page.acquire("admin", c, mode);
+            good &= resume && mode.update(c,0,false,!resume) && c.x==1078 && c.y==577;
+        }
+        check(good, "100 admin close/reopen transitions");
+        page.release(c,mode);
+        check(page.acquire("admin",c,mode) && !mode.update(c,0,true,false), "visible cursor wins on reopen");
+        bool aligned = true;
+        for (int i=0; i<1000; ++i) {
+            aligned &= mode.update(c,0,false,false);
+            c.step(-8, 3);
+            aligned &= !mode.update(c,0,true,false);
+            c.absolute(1078,577);
+            aligned &= c.x==1078 && c.y==577;
+        }
+        check(aligned, "1000 fallback to Windows click transitions");
+        mode.update(c,0,false,false);
+        check(!move.move(c,960,540,true), "initial window sample");
+        check(move.move(c,970,535,true) && c.x==1088 && c.y==572, "window fallback after failed hook");
+        check(!move.move(c,960,540,true) && c.x==1088, "ignore forced recentre");
+        check(!move.move(c,971,535,false), "raw input takes priority");
+        check(!move.move(c,980,535,true), "no accumulated motion across focus loss");
+        page.release(c, mode);
+        check(!page.acquire("creator",c,mode) && !mode.usedFallback, "different menu starts fresh");
+    }
+    {
+        const Focus menu{true,true,false}, keep{true,true,true}, gameplay{};
+        check(!consumeRaw(true,menu,true), "pass filtered WM_INPUT to the window");
+        check(consumeRaw(true,menu,false), "unfiltered game mouse remains blocked");
+        check(consumeRaw(false,menu,true), "keyboard routing unchanged");
+        check(!consumeRaw(true,keep,true) && !consumeRaw(true,gameplay,false), "keep and gameplay");
+        bool ok=true;
+        mouseblock::Held held;
+        unsigned dispatched=0;
+        for (unsigned round=0; round<100; ++round) {
+            for (unsigned i=0; i<1000; ++i) {
+                RAWINPUT in{};
+                in.header.dwType=RIM_TYPEMOUSE;
+                in.header.dwSize=sizeof in;
+                in.data.mouse.lLastX=8;
+                in.data.mouse.lLastY=-9;
+                in.data.mouse.usButtonFlags=i%2 ? RI_MOUSE_LEFT_BUTTON_UP : RI_MOUSE_LEFT_BUTTON_DOWN;
+                if (!consumeRaw(true,menu,true)) ++dispatched;
+                ok &= mouseblock::scrubData(&in,sizeof in,held);
+                ok &= !in.data.mouse.lLastX && !in.data.mouse.lLastY && !in.data.mouse.ulButtons;
+            }
+            ok &= !consumeRaw(true,gameplay,false);
+        }
+        check(ok && dispatched==100000, "100k mixed motion and button reports routed, game input suppressed only during UI");
     }
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

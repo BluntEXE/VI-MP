@@ -60,7 +60,7 @@ struct State {
     int jackStops = 0;  // the guard: times we started pulling the driver out from our seat and were put back
     // enter_lock_door: the driver's door locked here while we get in past a player at the wheel, and how it was.
     Vehicle lockedCar;
-    int doorWas = 0;
+    int doorWas = 0, carWas = 1;  // the driver's door's lock status, and the car's (GET_VEHICLE_DOOR_LOCK_STATUS)
     uint64_t lockedAt = 0;
     // waitDriver: the car and seat we walk to once the driver's copy sits, and until when we wait for it.
     Vehicle pendCar;
@@ -75,16 +75,29 @@ struct State {
 void lockDriverDoor(Vehicle v, uint64_t now) {
     if (!g_cfg.enterLockDoor || !v.valid()) return;
     g.doorWas = vh::invoke<int>(0xE972168150B97EF6ull, v, 0);  // GET_VEHICLE_INDIVIDUAL_DOOR_LOCK_STATUS
+    g.carWas = vh::invoke<int>(0xB0DB962C379802EBull, v);      // GET_VEHICLE_DOOR_LOCK_STATUS
     vh::invoke<void>(0x6A33BF09560E28AEull, v, 0, 2);          // SET_VEHICLE_INDIVIDUAL_DOORS_LOCKED: locked
     g.lockedCar = v;
     g.lockedAt = now;
+    vsync::g_doorLockHere = v, vsync::g_doorLockWas = g.carWas;  // not sent as locked while we own it
     logf("passenger: the driver's door of vehicle %u locked here while we get in (it was %d)", netOfVehicle(v), g.doorWas);
 }
 void unlockDriverDoor(const char* why) {
     if (!g.lockedCar.valid()) return;
-    if (ENTITY::DOES_ENTITY_EXIST(g.lockedCar)) vh::invoke<void>(0x6A33BF09560E28AEull, g.lockedCar, 0, g.doorWas < 0 ? 0 : g.doorWas);
-    logf("passenger: the driver's door of vehicle %u back as it was (%s)", netOfVehicle(g.lockedCar), why);
+    int now = -1;
+    if (ENTITY::DOES_ENTITY_EXIST(g.lockedCar)) {
+        vh::invoke<void>(0x6A33BF09560E28AEull, g.lockedCar, 0, g.doorWas < 0 ? 0 : g.doorWas);
+        now = vh::invoke<int>(0xB0DB962C379802EBull, g.lockedCar);  // GET_VEHICLE_DOOR_LOCK_STATUS
+        // The door back as it was may leave the car's own status at 11 (one door locked): the car as it was too.
+        if (now != g.carWas && g.carWas >= 0 && g.carWas <= 1) {
+            vh::invoke<void>(0xF8A2AA2669087595ull, g.lockedCar, 1);  // SET_VEHICLE_DOORS_LOCKED, 1: unlocked
+            now = vh::invoke<int>(0xB0DB962C379802EBull, g.lockedCar);
+        }
+    }
+    logf("passenger: the driver's door of vehicle %u back as it was (%s; lock status %d, was %d)", netOfVehicle(g.lockedCar), why,
+         now, g.carWas);
     g.lockedCar = Vehicle{};
+    vsync::g_doorLockHere = Vehicle{};
 }
 
 bool seatFree(Vehicle v, int seat) {

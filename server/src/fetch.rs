@@ -16,6 +16,10 @@ pub struct Request {
     pub body: Vec<u8>,
     pub headers: Vec<(String, String)>,
     pub follow: bool,
+    /// Over IPv4 only (the Discord pass: resources.vimp.app checks the address a server asks from, docs/DISCORD.md).
+    pub ipv4: bool,
+    /// The most a request may take, in seconds; 0: TIMEOUT_SECS.
+    pub timeout_secs: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -144,7 +148,11 @@ pub fn run(req: &Request) -> Response {
     let send_body = method == "POST" || (method != "HEAD" && !req.body.is_empty());
     let mut c = crate::master::curl();
     c.args(["-q", "-sS", "--proto", "=https,http", "--proto-redir", "=https,http", "-D", "-"])
-        .args(["--max-time", &TIMEOUT_SECS.to_string(), "--connect-timeout", "10", "--max-filesize", &MAX_BODY.to_string()]);
+        .args(["--max-time", &(if req.timeout_secs > 0 { req.timeout_secs.min(TIMEOUT_SECS) } else { TIMEOUT_SECS }).to_string()])
+        .args(["--connect-timeout", "10", "--max-filesize", &MAX_BODY.to_string()]);
+    if req.ipv4 {
+        c.arg("-4");
+    }
     if req.follow {
         c.args(["-L", "--max-redirs", "10"]);
     }
@@ -334,6 +342,7 @@ mod tests {
             body: br#"{"content":"Jean est mort"}"#.to_vec(),
             headers: vec![("Content-Type".into(), "application/json".into()), ("Authorization".into(), "Bot x".into()), ("Bad".into(), "a\r\nX: y".into())],
             follow: true,
+            ..Default::default()
         };
         let a = f.submit("logs", post);
         let b = f.submit("logs", Request { url: format!("{base}/old"), method: "GET".into(), follow: true, ..Default::default() });

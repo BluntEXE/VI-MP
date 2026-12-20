@@ -30,6 +30,12 @@ public class ClientDemo : BaseScript
         Debug.WriteLine($"Game.PlayerPed {Game.PlayerPed.Handle}, by hash {Function.Call<int>(Hash.PLAYER_PED_ID)}");
         Debug.WriteLine($"my server id {GetPlayerServerId(PlayerId())}, players {Players.Count()}");
 
+        int found = 0, find = FindFirstPed(ref found);
+        bool more = FindNextPed(find, ref found);
+        EndFindPed(find);
+        Debug.WriteLine($"network: {Game.PlayerPed.NetworkId == GetPlayerServerId(PlayerId())} {NetToPed(PedToNet(ped)) == ped} {NetworkHasControlOfEntity(ped)} " +
+            $"{Game.PlayerPed.Owner.ServerId == GetPlayerServerId(PlayerId())} {((List<object>)GetGamePool("CPed")).Count} {more} {Entity.FromNetworkId(60000) == null}");
+
         LocalPlayer.State.Set("mood", "happy", false);
         Debug.WriteLine($"state bag: {LocalPlayer.State["mood"]}");
 
@@ -39,6 +45,15 @@ public class ClientDemo : BaseScript
         RegisterCommand("csping", new Action<int, List<object>, string>((src, args, raw) =>
             Debug.WriteLine($"command csping {string.Join(" ", args)}")), false);
         ExecuteCommand("csping a b");
+
+        EventHandlers["onClientScriptError"] += new Action<dynamic>(e =>
+        {
+            Debug.WriteLine($"cs heard an error: {e.resource} {e.runtime} {e.message} line {e.line}");
+            if (((string)e.message).Contains("hidden")) CancelEvent();
+        });
+        EventHandlers["csclient:broken"] += new Action<string>(text => throw new InvalidOperationException(text));
+        TriggerEvent("csclient:broken", "shown");
+        TriggerEvent("csclient:broken", "hidden");
 
         Tick += OnTick;
         _ = Later();

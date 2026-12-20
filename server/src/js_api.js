@@ -426,7 +426,8 @@ function vimpJs(env) {
 
 	function report(res, where, e) {
 		try {
-			env.host('print', res.name, `error: ${where}${errorText(e)}`, '', EMPTY);
+			if (SERVER) env.host('print', res.name, `error: ${where}${errorText(e)}`, '', EMPTY);
+			else env.host('error', res.name, `${where}${errorText(e)}`, '', EMPTY);
 		} catch (_) {
 		}
 	}
@@ -718,11 +719,13 @@ function vimpJs(env) {
 		return r === undefined ? packArgs(res, []) : packArgs(res, [r]);
 	}
 
-	function tickResource(res) {
+	function tickResource(res, record) {
 		if (res.stopped || res.ticks.size === 0) return;
 		for (const [id, fn] of res.ticks) {
 			if (res.busy.has(id)) continue;
+			const began = record ? env.now() : 0;
 			const r = guarded(res, 'setTick: ', fn, []);
+			if (record && !record(id, began, env.now() - began)) record = null;
 			if (r && typeof r.then === 'function') {
 				res.busy.add(id);
 				const done = () => res.busy.delete(id);
@@ -731,9 +734,13 @@ function vimpJs(env) {
 		}
 	}
 
-	function takeUsage() {
+	// turns: resource -> when its turn in this tick began and how long it was, for the server's profiler.
+	function takeUsage(turns) {
 		const lines = [];
-		for (const [n, us] of usage) lines.push(`${n}\t${Math.round(us)}`);
+		for (const [n, us] of usage) {
+			const turn = turns?.get(n);
+			lines.push(`${n}\t${Math.round(us)}` + (turn ? `\t${Math.round(turn[0])}\t${Math.round(turn[1])}` : ''));
+		}
 		usage.clear();
 		return lines.join('\n');
 	}

@@ -16,9 +16,11 @@
 // file (`outfit_refs`, `outfit_pack`, `outfit_unpack`, `preset_stream`, `outfit_preset_mode` 3). Changed: they go in a
 // node of their own instead of after the items, so a client that does not know them never sees them.
 #pragma once
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace outfit {
@@ -101,6 +103,57 @@ inline Refs keepPlausible(const Refs& in) {
     return out;
 }
 
+// Opaque resource snapshot, separate from the wire protocol. A complete capture preserves reference
+// order, the capture scale, model and build, so a restore (refsFromToken) can reject an incompatible snapshot.
+inline std::string refsToken(uint32_t build, uint64_t model, const Refs& refs) {
+    if (!build || !model || refs.empty() || refs.refs.size() > static_cast<size_t>(kMaxRefs) ||
+        !std::isfinite(refs.scale)) return {};
+    for (const auto& ref : refs.refs) if (!ref.plausible()) return {};
+
+    std::string token = "v1:";
+    const auto appendHex = [&token](uint64_t value, int digits) {
+        constexpr char hex[] = "0123456789abcdef";
+        for (int shift = 4 * (digits - 1); shift >= 0; shift -= 4)
+            token += hex[(value >> shift) & 0xf];
+    };
+    appendHex(build, 8);
+    token += ':';
+    appendHex(model, 16);
+    token += ':';
+    for (uint8_t byte : packRefs(refs)) appendHex(byte, 2);
+    return token;
+}
+
+// Reads a refsToken back. Null when `out` holds its references, otherwise why not: only a token refsToken would write
+// again, byte for byte, for this build and this model is taken (a reference of another build may name nothing).
+inline const char* refsFromToken(const std::string& token, uint32_t build, uint64_t model, Refs& out) {
+    constexpr size_t kBuildAt = 3, kModelAt = kBuildAt + 8 + 1, kRefsAt = kModelAt + 16 + 1;
+    if (token.size() <= kRefsAt || token.size() > kRefsAt + 2 * (8 + 12 * static_cast<size_t>(kMaxRefs)) ||
+        (token.size() - kRefsAt) % 2 || token.compare(0, kBuildAt, "v1:") != 0 || token[kModelAt - 1] != ':' ||
+        token[kRefsAt - 1] != ':') return "not a snapshot";
+    const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    uint64_t head[2] = {0, 0};
+    for (size_t i = kBuildAt; i < kRefsAt - 1; ++i) {
+        if (i == kModelAt - 1) continue;
+        const int d = digit(token[i]);
+        if (d < 0) return "not a snapshot";
+        uint64_t& v = head[i >= kModelAt];
+        v = (v << 4) | static_cast<uint64_t>(d);
+    }
+    if (head[0] != build) return "another build's snapshot";
+    if (head[1] != model) return "another model's snapshot";
+    std::vector<uint8_t> bytes;
+    for (size_t i = kRefsAt; i < token.size(); i += 2) {
+        const int hi = digit(token[i]), lo = digit(token[i + 1]);
+        if (hi < 0 || lo < 0) return "not a snapshot";
+        bytes.push_back(static_cast<uint8_t>(hi << 4 | lo));
+    }
+    Refs refs;
+    if (!readRefs(bytes, refs) || refsToken(build, model, refs) != token) return "not a snapshot";
+    out = std::move(refs);
+    return nullptr;
+}
+
 // The worn-item default variant is pack zero for the one-piece loader.
 constexpr uint32_t piecePack(uint32_t variant) {
     return variant == 0x44E21C90u ? 0u : variant;
@@ -117,6 +170,18 @@ struct Item {
     bool samePiece(const Item& o) const { return hash == o.hash && variant == o.variant; }
 };
 using List = std::vector<Item>;
+
+// The removal native takes only a hash. Refuse ambiguous hashes and layered categories.
+inline bool exactWornPiece(const List& worn, Item expected) {
+    if (!expected.hash || !expected.cat) return false;
+    bool found = false;
+    for (const auto& it : worn) {
+        if (it.hash != expected.hash && it.cat != expected.cat) continue;
+        if (found || it != expected) return false;
+        found = true;
+    }
+    return found;
+}
 
 // Inputs have their categories resolved locally. Preserve worn order and variants,
 // adding missing base layers only where the capture has no item in that slot.

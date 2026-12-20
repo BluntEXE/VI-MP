@@ -303,7 +303,9 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
             uint8_t bit = static_cast<uint8_t>(1 << i);
             bool broken = (want[vehstate::kDoorsBroken] & bit) != 0;
             if (broken && !(have[vehstate::kDoorsBroken] & bit)) {
-                vh::invoke<void>(0x5E39287F699930DFull, v, i, TRUE);  // SET_VEHICLE_DOOR_BROKEN
+                // Its last argument FALSE: the door falls off onto the ground. TRUE deleted it, and the door was seen
+                // vanishing from the copy instead of falling (synctest 19-12, detach lane).
+                vh::invoke<void>(0x5E39287F699930DFull, v, i, FALSE);  // SET_VEHICLE_DOOR_BROKEN
                 ++calls;
             } else if (!broken && ((want[vehstate::kDoorsOpen] ^ have[vehstate::kDoorsOpen]) & bit)) {
                 if (want[vehstate::kDoorsOpen] & bit) vh::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN
@@ -422,6 +424,11 @@ bool readDirt(Vehicle v, float& dirt) {
 }
 int g_roofSeen = -1;  // the last roof state read on our vehicle, logged when it changes
 uint64_t g_hornSaidAt = 0;
+// enter_lock_door (passenger.h) locks a car's driver's door here for a moment while we get in by G; the car's lock
+// status reads 11 meanwhile. That lock is ours alone: a car we own is not sent as locked for it (the lock status it
+// had before is), or every copy of it was locked with SET_VEHICLE_DOORS_LOCKED 2 and stayed so.
+Vehicle g_doorLockHere;
+int g_doorLockWas = 1;
 
 // S6/S7/S8 guarded native helpers (hashes verified against ViceHook sdk/inc/natives.h).
 bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
@@ -446,7 +453,7 @@ bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
         if (vh::invoke<BOOL>(0xC32047AEEAF9E21Bull, v)) st.flags2 |= vehstate::kSirenAudio;  // IS_VEHICLE_SIREN_AUDIO_ON
         if (vh::invoke<float>(0xBC4DDF7E6F240053ull, v) > 0.05f && PED::IS_PED_IN_VEHICLE(me, v, FALSE, FALSE, FALSE))
             st.flags2 |= vehstate::kEngineOn;
-        int lockSt = vh::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
+        int lockSt = v == g_doorLockHere ? g_doorLockWas : vh::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
         if (lockSt >= 2) st.flags2 |= vehstate::kDoorsLocked;
         if (PED::IS_PED_IN_VEHICLE(me, v, FALSE, FALSE, FALSE)) {
             int idx = vh::invoke<int>(0x3F95236C1750883Bull);  // GET_PLAYER_RADIO_STATION_INDEX
@@ -863,6 +870,19 @@ void copies(Ped me, uint64_t now) {
         if (f != g_remotes.end() && f->second.spawned && f->second.ped == c.v) continue;
         if (ENTITY::DOES_ENTITY_EXIST(c.v)) stopHorn(c.v);
         c.horn = false;
+    }
+    // Nor does it stay locked because its last driver's was. 12-17 test of 0.3.5-beta.3: a player jacked our car, got
+    // out, and we could never get back in. His game sent it locked (its driver's door locked for a moment by G, see
+    // g_doorLockHere), our copy was locked to match, and the server gave us the wheel back while it was: ours from then
+    // on, nobody unlocked it and we sent it locked to everyone. A car that becomes ours is opened here.
+    for (auto& [net, c] : g_copies) {
+        if (!c.locked) continue;
+        auto f = g_remotes.find(net);
+        if (f != g_remotes.end() && f->second.spawned && f->second.ped == c.v) continue;
+        c.locked = false;
+        if (!ENTITY::DOES_ENTITY_EXIST(c.v)) continue;
+        vh::invoke<void>(0xF8A2AA2669087595ull, c.v, 1);  // SET_VEHICLE_DOORS_LOCKED, 1: unlocked
+        logf("veh polish: vehicle %u is no longer a copy: unlocked (it was locked as its last driver's)", net);
     }
     watchBoarding(me, now);
     for (auto& [net, c] : g_copies) {

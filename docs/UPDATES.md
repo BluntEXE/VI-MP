@@ -18,6 +18,13 @@
 Testers pick the channel in Settings > Updates > Channel, or with `vimp config update_channel beta`
 (`stable` to go back). `vimp update --beta` / `--stable` uses a channel for one run.
 
+Settings > Updates shows the last successful release check for the selected channel and, if checks are currently
+failing, when the first failure in that series occurred. Any successful check clears that channel's failure streak.
+The launcher and `vimp update` share two small local files alongside `config.ini` (`update-health-stable.txt` and
+`update-health-beta.txt`), with timestamps only. A successful check means GitHub returned a usable release listing,
+not that a download or installation succeeded. The history is not sent anywhere, does not make any additional
+network requests, and cannot block Play, updates, or version selection.
+
 ## Picking a version (Stable, Staging, or one release)
 
 To play on a server that runs another version, or to leave a beta for Stable at once, a player picks the
