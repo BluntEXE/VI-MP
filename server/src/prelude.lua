@@ -803,6 +803,21 @@ if not IS_SERVER then
 	-- VI:MP extension: the game sees its phone button (the arrow up) pressed for a moment, so the player takes out
 	-- the game's own phone as if they had pressed it. It toggles, as the button does. False when it cannot.
 	function PressVimpPhoneButton() return host.press_phone and host.press_phone() or false end
+	-- VI:MP extension: a rectangle of the pages (fractions of the screen) shown in every texture of the game of
+	-- texWidth x texHeight pixels, instead of over the screen. No arguments: over the screen again. perSecond: how
+	-- many new pictures a second go into a texture the game only reads (default 30, 0 none). -> ok, error
+	function SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond)
+		if not host.page_texture then return false, 'not supported by this client' end
+		return host.page_texture(x, y, w, h, texWidth, texHeight, perSecond)
+	end
+	-- VI:MP extension: the game's own phone in the player's hand, held as the game shows it (state 0, 4, 9, 13...),
+	-- or put away (-1). -> ok, error ('loading': ask again in a moment)
+	function SetVimpPhonePose(state)
+		if not host.phone_pose then return false, 'not supported by this client' end
+		return host.phone_pose(state)
+	end
+	function GetVimpPageTextureInfo() return host.page_texture_info and host.page_texture_info() or '' end
+	function GetVimpPageTextureCopies() return host.page_texture_copies and host.page_texture_copies() or 0 end
 	function MumbleSetVolumeOverrideByServerId(id, v) voice.overrides[id] = v; changed() end
 	MumbleSetVolumeOverride = function(p, v) MumbleSetVolumeOverrideByServerId(GetPlayerServerId(p), v) end
 	-- Any effect a script puts on a speaker plays as a radio (band-limited) voice.

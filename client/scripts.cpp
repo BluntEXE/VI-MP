@@ -12,6 +12,7 @@
 #include <shellapi.h>
 
 #include "nui.h"
+#include "page_texture.h"
 #include "nui_frame.h"
 #include "nui_surface.h"
 #include "frame_capture.h"
@@ -2321,6 +2322,56 @@ int h_press_phone(lua_State* L) {
     lua_pushboolean(L, g_env.pressPhone && g_env.pressPhone());
     return 1;
 }
+int h_phone_pose(lua_State* L) {
+    const char* why = g_env.phonePose ? g_env.phonePose(static_cast<int>(luaL_checkinteger(L, 1))) : "not supported by this client";
+    lua_pushboolean(L, why == nullptr);
+    if (!why) return 1;
+    lua_pushstring(L, why);
+    return 2;
+}
+
+// SetVimpPageTexture (page_texture.h): one resource at a time holds it.
+std::string g_pageTextureOwner;
+int h_page_texture(lua_State* L) {
+    const std::string& name = vmOf(L)->name;
+    if (!lua_isnumber(L, 1)) {
+        if (g_pageTextureOwner == name) {
+            pagetex::clear();
+            g_pageTextureOwner.clear();
+        }
+        lua_pushboolean(L, true);
+        return 1;
+    }
+    const auto side = [&](int i) {
+        const double v = luaL_checknumber(L, i);
+        return v >= 1 && v <= pagetex::kMaxSide ? static_cast<uint32_t>(v) : 0u;
+    };
+    pagetex::Ask a;
+    a.x = static_cast<float>(luaL_checknumber(L, 1));
+    a.y = static_cast<float>(luaL_checknumber(L, 2));
+    a.w = static_cast<float>(luaL_checknumber(L, 3));
+    a.h = static_cast<float>(luaL_checknumber(L, 4));
+    a.tw = side(5);
+    a.th = side(6);
+    if (lua_isnumber(L, 7)) pagetex::setRate(static_cast<uint32_t>(luaL_checkinteger(L, 7)));
+    std::string why;
+    const bool held = !g_pageTextureOwner.empty() && g_pageTextureOwner != name;
+    if (held) why = "resource " + g_pageTextureOwner + " holds it";
+    const bool ok = !held && pagetex::set(a, why);
+    if (ok) g_pageTextureOwner = name;
+    lua_pushboolean(L, ok);
+    if (ok) return 1;
+    lua_pushstring(L, why.c_str());
+    return 2;
+}
+int h_page_texture_info(lua_State* L) {
+    lua_pushstring(L, pagetex::info().c_str());
+    return 1;
+}
+int h_page_texture_copies(lua_State* L) {
+    lua_pushinteger(L, pagetex::copies());
+    return 1;
+}
 
 // ---- NUI (nui.h) -------------------------------------------------------------------------------------
 int h_nui_message(lua_State* L) {
@@ -3242,7 +3293,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"vehicle_plate", h_vehicle_plate}, {"set_vehicle_plate", h_set_vehicle_plate},
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
-        {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
+        {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"page_texture", h_page_texture}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"colshape_create", h_colshape_create}, {"colshape_delete", h_colshape_delete}, {"colshape_kind", h_colshape_kind},
         {"colshape_data", h_colshape_data}, {"colshape_contains", h_colshape_contains}, {"colshape_detect", h_colshape_detect},
@@ -3474,6 +3525,10 @@ void stopResource(const std::string& nameIn) {
         }
         capture::cancel(shot->first);
         shot = g_shots.erase(shot);
+    }
+    if (g_pageTextureOwner == name) {
+        pagetex::clear();
+        g_pageTextureOwner.clear();
     }
     lua_close((*it)->L);
     g_vms.erase(it);

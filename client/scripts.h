@@ -173,6 +173,8 @@ struct Env {
     bool (*pauseMenu)() = nullptr;
     // PressVimpPhoneButton: the game sees its phone button pressed for a moment (phone.h); false when it cannot.
     bool (*pressPhone)() = nullptr;
+    // SetVimpPhonePose: the game's own phone in our ped's hand (pedactivity.h); null when done, else why not.
+    const char* (*phonePose)(int state) = nullptr;
     void (*blockPause)() = nullptr;
     void (*openFrontend)(bool settings) = nullptr;
     float (*measureResourceText)(const std::string& text, float size) = nullptr;

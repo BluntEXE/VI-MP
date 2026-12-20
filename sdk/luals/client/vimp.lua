@@ -195,6 +195,16 @@ function GetVehicleFuelState(vehicle) end
 ---@return integer #Vehicle entity handle, or 0 if none.
 function GetVehiclePedIsIn(ped, lastVehicle) end
 
+--- Counts the page pictures copied into game textures, so a script can tell the page really shows.
+--- 0 on a client without the feature.
+---@return integer #Pictures copied into game textures since the rectangle was set.
+function GetVimpPageTextureCopies() end
+
+--- Describes what SetVimpPageTexture is doing: pictures, copies, the kept texture and why a copy was skipped.
+--- Empty on a client without the feature.
+---@return string #Counters of the page texture copies, for debugging.
+function GetVimpPageTextureInfo() end
+
 --- Adds a GTA VI weapon item to the local player's inventory.
 --- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn.
 ---@param ped integer #Must be the local player's ped (PlayerPedId()).
@@ -533,6 +543,26 @@ function SetVehicleFuelFraction(vehicle, fraction) end
 ---@param litres number #0 to the current tank capacity.
 ---@return boolean #True only after matching readback.
 function SetVehicleFuelLevel(vehicle, litres) end
+
+--- Shows a rectangle of the resource pages inside every game texture of the given size instead of over the screen.
+--- Meant for a render target a script allocated and put on an entity (a phone, a TV): the page is copied into it when the game renders it and at the start of the game's command lists while it only reads it. No arguments: the pages go back over the screen. One resource at a time; cleared when it stops.
+---@param x? number #Left edge of the page rectangle, a fraction of the screen width.
+---@param y? number #Top edge, a fraction of the screen height.
+---@param w? number #Width, a fraction of the screen width.
+---@param h? number #Height, a fraction of the screen height.
+---@param texWidth? integer #Width in pixels of the game textures to fill.
+---@param texHeight? integer #Height in pixels of the game textures to fill.
+---@param perSecond? integer #New pictures a second into a texture the game only reads (default 30, 0 none).
+---@return boolean #True when the rectangle is now shown in the textures.
+---@return string #Why not, when ok is false.
+function SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond) end
+
+--- Puts the game's own phone in the local player's hand in one of the game's phone states, or away.
+--- Done in the client because the game's phone creation takes a 64-bit model key that Lua arguments would cut. Pair with SetVimpPageTexture to show a resource's phone on the game's phone screen.
+---@param state integer #The game's phone state to show (0 takes it out, 9 holds it up in front of the camera), or -1 to put it away.
+---@return boolean #True when the game took the request.
+---@return string #Why not; 'loading' means the phone model is still loading: ask again in a moment.
+function SetVimpPhonePose(state) end
 
 --- Streams a large client-to-server event in rate-limited chunks.
 --- Prevents big client uploads from spiking latency or tripping burst limits.
