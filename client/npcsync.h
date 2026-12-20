@@ -714,7 +714,7 @@ bool guardedFlinch(Ped p, Vector3 dir, float strength) {
 }
 void react(Ped p, const Vector3* from, int damage) {
     if (!g_cfg.npcReact || g.reactBroken || !p.valid() || !ENTITY::DOES_ENTITY_EXIST(p) || ENTITY::IS_ENTITY_DEAD(p)) return;
-    if (!nativeExists(kFlinch)) {
+    if (!vimp::gamehost::has_native({kFlinch})) {
         g.reactBroken = 1;
         logf("npcs: _TOGGLE_PLAYER_PED_FLINCH is not in this game: hits on people are not shown where they did not happen");
         return;

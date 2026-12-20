@@ -181,7 +181,7 @@ inline void phoneFault(const char* step) {
     logf("activity: remote phone %s failed; updates stopped for this session", step);
 }
 inline bool phoneEligible(const Remote& rm) {
-    return kHandheldEnabled && rm.kind == ENTITY_PLAYER && getGameVersion() == kHandheldBuild &&
+    return kHandheldEnabled && rm.kind == ENTITY_PLAYER && ::vimp::gamehost::runtime_info().game_build_stamp() == kHandheldBuild &&
            rm.ped != PLAYER::PLAYER_PED_ID();
 }
 inline bool readCopyPhone(const Remote& rm, int& actual, bool& sameModel) {
@@ -292,7 +292,7 @@ inline void step(Ped me, uint64_t now) {
     if (usingScen) {
         mine.kind = ACT_SCENARIO;
         mine.scenario = scenario.hash;
-    } else if (kHandheldEnabled && me.valid() && !g.phoneReadFault && getGameVersion() == kHandheldBuild
+    } else if (kHandheldEnabled && me.valid() && !g.phoneReadFault && ::vimp::gamehost::runtime_info().game_build_stamp() == kHandheldBuild
                && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) {
         int state = handheld::away;
         if (!readPhone(me, state)) {

@@ -105,9 +105,9 @@ const char* badSite(const uint8_t* b) {
 void checkBuild() {
     if (g.checked) return;
     g.checked = true;
-    g.buildOk = getGameVersion() == kBuild;
+    g.buildOk = ::vimp::gamehost::runtime_info().game_build_stamp() == kBuild;
     if (!g.buildOk) {
-        logf("map: this game build (%u) is not 1.0.2.1: the M map and the map reveal stay off", getGameVersion());
+        logf("map: this game build (%u) is not 1.0.2.1: the M map and the map reveal stay off", ::vimp::gamehost::runtime_info().game_build_stamp());
         return;
     }
     if (const char* bad = badSite(base())) {

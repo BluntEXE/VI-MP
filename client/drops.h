@@ -174,7 +174,7 @@ void dropHeld(Ped me) {
         return;
     }
     if (g_dropNative < 0) {
-        g_dropNative = nativeExists(kMakePedDropWeapon) && nativeExists(kHasPedGotWeapon) ? 1 : 0;
+        g_dropNative = vimp::gamehost::has_native({kMakePedDropWeapon}) && vimp::gamehost::has_native({kHasPedGotWeapon}) ? 1 : 0;
         if (!g_dropNative) logf("drops: MAKE_PED_DROP_WEAPON or HAS_PED_GOT_WEAPON is not in this game: weapon_drop_key does nothing");
     }
     if (g_dropNative != 1) return;

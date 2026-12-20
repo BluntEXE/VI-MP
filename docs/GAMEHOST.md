@@ -32,15 +32,36 @@ or make a Windows renderer work on macOS.
   [client API](CLIENT-API.md) and [NUI](NUI.md) documentation. Network or
   resource version negotiation is independent of the GameHost API version.
 
-The currently migrated production callers are the three built-in script registrations,
-module teardown and game-thread yields (`lifecycle.h`), the three UI key handlers
-and keyboard/pad frame blocks (`input.h` / `active_input.h`), the built-in HUD
-and standalone preview (`renderer.h`), and named `GetEntityModel` reads
-(`natives.h`). The renderer is link-time selected; the active input provider is
+The migrated production callers are the three built-in script registrations,
+module teardown and game-thread yields (`lifecycle.h`), the three UI key handlers,
+keyboard/pad frame blocks and optional merged controller reading (`input.h` /
+`active_input.h`), the built-in HUD and standalone preview (`renderer.h`), named
+and core entity-model reads and 41 existing native-availability probes (`natives.h`),
+all nine existing entity creation calls (`spawn.h`), and 22 game/backend version
+queries (`runtime.h`). The renderer is link-time selected; the input provider is
 compile-time selected. Both use the shipped ViceHook implementation in-game.
-Other native and game SDK consumers have not been migrated yet.
 
-## Capability scope in v1
+The optional `gamepadSupported()` probe checks the documented export; a connected
+pad at rest is not the same as absence, disconnection or loss of focus. Version
+queries are independent and uncached; unknown values never become a known build.
+Entity creation retains caller-owned cancellation and validation. The adapter
+forwards the complete model key and opaque entity identity and reports what the
+backend returned, not a guarantee that the entity is live.
+
+`nui_status` in F8 reports current local helper/page/surface state and cumulative
+in-frame submissions. It does not sample the screen or claim that a page rendered
+on Windows or macOS. The HTML engine and compositors themselves are unchanged.
+
+The dependency guard (`tools/check_gamehost_boundary.py`) audits first-party
+production sources against the pinned public SDK interface. Of 20 ordinary SDK
+services the existing client uses, 17 are routed through the adapters; three
+cell-marshalling services are only partly migrated. Remaining generic native
+invocations, the generated typed native catalogue and low-level game access are
+not equivalent to this API and still need careful, separately reviewed migration.
+The audit limits existing legacy references per file; an intentional exception
+must be documented and reviewed. It is not a native catalogue coverage metric.
+
+## Capability scope in v1.1
 
 | Capability | What it means (and what it does not) |
 |---|---|
@@ -49,6 +70,10 @@ Other native and game SDK consumers have not been migrated yet.
 | `input_blocking` | Suppress the documented input groups for a frame; not capture of unrelated apps. |
 | `overlay_drawing` | Immediate 2D primitives; not Chromium, WebView2, NUI composition or an FPS guarantee. |
 | `entity_model` | A typed entity-model read; not a generic native invoker. |
+| `runtime_info` | Game build stamp and host SDK version; not a statement that the build is supported. |
+| `gamepad_query` | Compiled query interface; the optional export and connected device are checked separately. |
+| `entity_spawning` | Existing object, ped and vehicle creation on the script fiber; not network ownership or a liveness guarantee. |
+| `native_availability` | Existence check for an already declared native ID; not permission, safe invocation or gameplay verification. |
 
 ## How to add a backend or domain
 
@@ -79,9 +104,20 @@ Run the portable metadata, fake script-owner, input and typed model-read checks 
 ```sh
 c++ -std=c++17 -Wall -Wextra -Werror client/gamehost_contract_test.cpp client/gamehost/host_vicehook.cpp -o /tmp/gamehost_contract_test
 /tmp/gamehost_contract_test
+for name in gamepad runtime presentation; do
+  c++ -std=c++17 -Wall -Wextra -Werror "client/gamehost_${name}_test.cpp" -o "/tmp/gamehost_${name}_test"
+  "/tmp/gamehost_${name}_test"
+done
+python3 tools/check_gamehost_boundary.py --self-test
+python3 tools/check_gamehost_boundary.py
 ```
 
-Also compile the normal Windows client with the pinned host SDK. Before
+The Windows CI job also links `gamehost_vicehook_adapter_test` to the production
+adapters and recording stubs using the pinned SDK declarations. It checks dispatch
+order, payloads, masks, return values, opaque identity and absence cases. The F2/F8
+preview smoke test renders two synthetic scenes and checks dimensions, non-flat
+panel content and distinct frames. Neither test starts the game or measures HTML
+NUI visibility. Also compile the normal Windows client with the pinned host SDK. Before
 claiming live parity, compare the existing launcher flow against the changed
 client in a private test session:
 

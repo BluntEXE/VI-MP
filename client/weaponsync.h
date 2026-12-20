@@ -131,7 +131,7 @@ bool on() {
              headText(g_base, kRegistryRead).c_str());
         return false;
     }
-    g_hide = nativeExists(kHidePedWeapons) != FALSE;
+    g_hide = vimp::gamehost::has_native({kHidePedWeapons}) != FALSE;
     g_on = 1;
     logf("weapon: on (11 functions match the dump; a copy is given its player's weapon (%u rounds), draws it and puts "
          "it away; _HIDE_PED_WEAPONS %s)", arm::kAmmo, g_hide ? "found" : "not in this game: put away by SET_CURRENT_PED_WEAPON only");

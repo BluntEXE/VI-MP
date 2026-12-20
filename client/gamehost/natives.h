@@ -24,6 +24,11 @@ struct GameNatives {
     }
 };
 
+// Lookup only: tests whether the running game knows a declared native ID;
+// does not invoke it, grant permission, cache, or change any caller policy.
+struct NativeId { std::uint64_t value; };
+bool has_native(NativeId id);
+
 // Linked backend for this client build. Returns a small table by value.
 GameNatives game_natives();
 

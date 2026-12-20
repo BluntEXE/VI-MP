@@ -88,7 +88,7 @@ double minuteNow(uint64_t now) {
 
 bool applyClock(int h, int m, int s, bool setClock, bool frozen, uint16_t scale) {
     __try {
-        if (scale && scale != g_scaleSet && nativeExists(0xB7253097FB1124C7ull)) {
+        if (scale && scale != g_scaleSet && vimp::gamehost::has_native({0xB7253097FB1124C7ull})) {
             vh::invoke<void>(0xB7253097FB1124C7ull, static_cast<int>(scale));  // _SET_MILLISECONDS_PER_GAME_MINUTE
             g_scaleSet = scale;
         }
@@ -187,7 +187,7 @@ void step(uint64_t now) {
     if (!g_w.weather) return;
     if (g_w.weather != g_shown) {
         ++g_weatherChanges;
-        bool blend = g_shown && g_w.blendS && nativeExists(kSetCurrWeatherState);
+        bool blend = g_shown && g_w.blendS && vimp::gamehost::has_native({kSetCurrWeatherState});
         logf("world: weather 0x%08X%s", g_w.weather, blend ? (" over " + std::to_string(g_w.blendS) + " s").c_str() : "");
         if (blend) {
             g_blend = Blend{g_shown, g_w.weather, now, static_cast<uint64_t>(g_w.blendS) * 1000};

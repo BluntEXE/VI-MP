@@ -11,6 +11,7 @@
 #include "gamewindow.h"
 #include "game_view.h"
 #include "nui_surface.h"
+#include "nui_frame.h"
 
 #include <algorithm>
 #include <cstring>
@@ -258,6 +259,11 @@ void init(const std::string& hostExe, void (*logFn)(const char*), bool ingame, i
 void onConsole(void (*said)(const std::string&, int, const std::string&)) { g_said = said; }
 
 bool ingame() { return g_ingame; }
+
+::vimp::gamehost::PresentationStatus presentationStatus() {
+    return {::vimp::gamehost::page_helper_state(g_failed, g_proc != nullptr, g_sock != INVALID_SOCKET),
+            g_pages.size(), g_personal.size(), g_ingameWanted, g_ingame, nuiframe::draws()};
+}
 
 bool keyboardTaken() { return g_ingame && !g_focusRes.empty() && g_kb && !keepInputOf(g_focusRes); }
 

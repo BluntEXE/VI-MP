@@ -334,7 +334,7 @@ uint64_t g_motionSentAt = 0;
 
 // jump_vz_air: whether the ped is in the air (IS_ENTITY_IN_AIR) and ragdolling; both false when the native is missing.
 void airRead(Ped me, bool& inAir, bool& ragdoll) {
-    static const bool haveInAir = nativeExists(0xB68DFF497791C813ull) != FALSE;
+    static const bool haveInAir = vimp::gamehost::has_native({0xB68DFF497791C813ull}) != FALSE;
     if (!haveInAir) return;
     __try {
         inAir = vh::invoke<BOOL>(0xB68DFF497791C813ull, me) != 0;

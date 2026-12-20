@@ -7,6 +7,7 @@
 #include <tuple>
 #include <type_traits>
 #include <vector>
+#include "gamehost/runtime.h"
 #include "activity_choice.h"
 #include "handheld.h"
 
@@ -49,7 +50,16 @@ struct Game {
     std::vector<uint8_t> lastNode;
 } game;
 
-uint32_t getGameVersion() { return game.build; }
+} // namespace
+
+namespace vimp::gamehost {
+const RuntimeInfo& runtime_info() noexcept {
+    static constexpr RuntimeInfo mock{+[]() -> std::uint32_t { return game.build; }, nullptr};
+    return mock;
+}
+} // namespace vimp::gamehost
+
+namespace {
 bool pedOrdersOk(Ped) { return game.canOrder; }
 bool guardedHasModel(uint64_t, bool& loaded) { loaded = true; return true; }
 bool guardedRequestModel(uint64_t) { return false; }

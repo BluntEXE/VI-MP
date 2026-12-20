@@ -2755,14 +2755,11 @@ int h_block_keys(lua_State* L) {
 
 bool gameFocused();
 // GetGamepadButtons (VI:MP): the pad's XINPUT_GAMEPAD_* buttons (A is cross, B circle), or nil with no pad, the game
-// not in front, or a ViceHook without getPadState. ViceHook's merged pads (XInput, and larp's SDL pads), never blocked:
+// not in front, or a host without merged-pad support. These buttons are never blocked:
 // while a page holds the keyboard, blockGameInput hides the d-pad, A and B from every other reader of the pad.
 int h_pad_buttons(lua_State* L) {
-    using PadFn = BOOL (*)(VhPad*);  // looked up: getPadState is newer than ViceHook 0.3.2 (sdk/inc/main.h)
-    static const PadFn get = reinterpret_cast<PadFn>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "getPadState"));
-    VhPad pad{};
     const bool front = nui::ingame() ? gameFocused() : gameFocused() || (nui::focused() && nui::helperFocused());
-    if (front && get && get(&pad)) lua_pushinteger(L, pad.buttons);
+    if (const auto pad = vimp::gamehost::input::Active::readGamepad(front)) lua_pushinteger(L, pad->buttons);
     else lua_pushnil(L);
     return 1;
 }

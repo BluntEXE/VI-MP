@@ -142,7 +142,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
         kit::chatNote("clearworld", "already clearing", kit::kSun);
         return false;
     }
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         if (quiet) {
             if (!g_sweep.startSaid) logf("world sweep: only build 1.0.2.1 is known (0x2A6520); off");
             g_sweep.startSaid = true;
@@ -321,7 +321,7 @@ struct NewPeds {
 void newPedsStep(Ped me, uint64_t now) {
     if (!g_cfg.playersOnly || !g_cfg.emptyWorld || g_refBroken) return;
     if (freeroam::g.on && freeroam::g.peds >= 0) return;  // freeroam_peds sets the people: they stay
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         if (!g_new.startSaid) logf("world sweep new: only build 1.0.2.1 is known (0x2A6520); off");
         g_new.startSaid = true;
         return;

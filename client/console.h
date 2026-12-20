@@ -333,6 +333,10 @@ void run(const std::string& raw, uint64_t now) {
         else if (cmd == "profiler") {
             for (const std::string& l : scripts::profiler(w)) reply(l);
         }
+        else if (cmd == "nui_status") {
+            if (w.size() == 1) reply(::vimp::gamehost::describe(nui::presentationStatus()));
+            else warn("usage: nui_status");
+        }
         else if (cmd == "nui_gpu_diagnostics") {
             reply(::nuiframe::gpuDiagnosticCommand(w.size() > 2 ? "" : w.size() == 2 ? concore::lower(w[1]) : "status"));
         }

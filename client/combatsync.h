@@ -186,8 +186,8 @@ bool guardedPush(Ped me, Vector3 force) {
 void blowFelt(Ped me, Entity by, int dmg) {
     static int pain = -1, push = -1;  // -1 not looked up, 0 off, 1 on
     if (g_cfg.meleeReact <= 0) return;
-    if (pain < 0) pain = nativeExists(kPlayPain) ? 1 : 0;
-    if (push < 0) push = nativeExists(kApplyForce) ? 1 : 0;
+    if (pain < 0) pain = vimp::gamehost::has_native({kPlayPain}) ? 1 : 0;
+    if (push < 0) push = vimp::gamehost::has_native({kApplyForce}) ? 1 : 0;
     if (pain == 1 && !guardedPain(me)) {
         pain = 0;
         logf("combat: PLAY_PAIN faulted (guarded): no cry on a blow from now on");
@@ -363,8 +363,8 @@ void hitReact(uint16_t id, Remote& rm, Track& t, uint64_t now) {
     int owner = rm.haveHealth ? rm.health : 0;
     int drop = t.react.update(owner, rm.haveHealth && rm.dead, t.health.oursAt, now);
     if (!drop || ENTITY::IS_ENTITY_DEAD(rm.ped)) return;
-    if (pain < 0) pain = nativeExists(kPlayPain) ? 1 : 0;
-    if (push < 0) push = nativeExists(kApplyForce) ? 1 : 0;
+    if (pain < 0) pain = vimp::gamehost::has_native({kPlayPain}) ? 1 : 0;
+    if (push < 0) push = vimp::gamehost::has_native({kApplyForce}) ? 1 : 0;
     bool cried = false, pushed = false;
     if (pain == 1) {
         cried = guardedPain(rm.ped);

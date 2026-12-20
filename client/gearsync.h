@@ -289,7 +289,7 @@ void loadoutTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
     case gear::Stow::BODY: {
         if (!g_cfg.bodyWeapons) break;
         if (g_bodyOk < 0) {
-            g_bodyOk = nativeExists(0xA3F368F3981DE533ull) ? 1 : 0;
+            g_bodyOk = vimp::gamehost::has_native({0xA3F368F3981DE533ull}) ? 1 : 0;
             if (!g_bodyOk) logf("gear: _SET_PED_WEAPON_ATTACH_POINT_VISIBILITY is not in this game: carried weapons are not shown on the body");
         }
         if (!g_bodyOk) break;

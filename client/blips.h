@@ -77,8 +77,8 @@ void clearGlobal() {
 }
 
 bool coordNativesAvailable() {
-    return nativeExists(kAddForCoords) && nativeExists(kSetBlipCoords) && nativeExists(kDoesBlipExist)
-        && nativeExists(kRemoveBlip);
+    return vimp::gamehost::has_native({kAddForCoords}) && vimp::gamehost::has_native({kSetBlipCoords}) && vimp::gamehost::has_native({kDoesBlipExist})
+        && vimp::gamehost::has_native({kRemoveBlip});
 }
 
 bool liveRemote(uint16_t id) {
@@ -151,7 +151,7 @@ void globalStep(uint64_t now) {
 // The server's word (its playerblips resource, or setr vimp_ui_blips off), checked at every step: it may start or
 // stop the resource while we play. With it off every blip goes.
 bool on() {
-    const bool want = !g_srvUi.part[serverui::kBlips] && nativeExists(kAddForEntity);
+    const bool want = !g_srvUi.part[serverui::kBlips] && vimp::gamehost::has_native({kAddForEntity});
     if (g_on == (want ? 1 : 0)) return want;
     g_on = want ? 1 : 0;
     if (want) {

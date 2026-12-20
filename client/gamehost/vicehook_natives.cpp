@@ -3,6 +3,8 @@
 
 namespace vimp::gamehost {
 
+bool has_native(NativeId id) { return nativeExists(id.value) != FALSE; }
+
 GameNatives game_natives() {
     return {[](EntityRef entity) -> std::uint64_t {
         // GET_ENTITY_MODEL: the generated SDK wrapper returns a 32-bit Hash.

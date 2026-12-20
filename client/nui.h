@@ -6,6 +6,7 @@
 // Frames on the socket (both ways): u32 length, then the body: u8 kind, then its fields, each a u32
 // length and its bytes (numbers as 4 bytes, little-endian).
 #pragma once
+#include "gamehost/presentation.h"
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -24,6 +25,8 @@ void init(const std::string& hostExe, void (*log)(const char*), bool ingame = fa
           bool (*devtoolsOff)() = nullptr);
 // The pages are drawn in the game (in-game mode, and the helper does it).
 bool ingame();
+// Local diagnostic sampled on the script thread; never starts or contacts the helper.
+::vimp::gamehost::PresentationStatus presentationStatus();
 // In-game mode: a page holds the keyboard without SetNuiFocusKeepInput: the game must not act on keys
 // (scripts.cpp blocks them every frame; key mappings and voice PTT wait), as when the page window was in front.
 bool keyboardTaken();

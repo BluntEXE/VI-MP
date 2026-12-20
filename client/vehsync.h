@@ -114,7 +114,7 @@ bool on() {
     }
     g_paint = 0;
     if (!g_cfg.vehPaint) logf("veh paint: off: veh_paint=0");
-    else if (nativeExists(kGetPaintSlot) && nativeExists(kFitModItem)) {
+    else if (vimp::gamehost::has_native({kGetPaintSlot}) && vimp::gamehost::has_native({kFitModItem})) {
         g_paint = 1;
         logf("veh paint: on (mod-slot natives found; Kerosene vehcustom path)");
     } else

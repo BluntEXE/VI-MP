@@ -147,7 +147,7 @@ uint64_t resolvePed(Ped p) {
 
 // Local read only. Guard the MetaPed lookup separately from the dress functions.
 uintptr_t componentOwner(Ped me) {
-    if (getGameVersion() != 1794606036u || !ready()) return 0;
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u || !ready()) return 0;
     const auto ped = resolvePed(me);
     uint32_t ecs = 0;
     if (!ped || !readU32(ped + kEcsOff, ecs)) return 0;

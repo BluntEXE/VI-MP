@@ -37,9 +37,9 @@ bool on() {
         logf("aim: off: aim_sync=0 (an aiming copy is only turned to its player's aim)");
         return false;
     }
-    g_haveWeaponTask = nativeExists(kTaskShootWithWeapon) != FALSE;
-    g_haveWalkAim = nativeExists(kGoToWhileAiming) != FALSE;
-    g_haveMuzzle = nativeExists(kWeaponEntity) != FALSE && nativeExists(kBoneIndexByName) != FALSE && nativeExists(kBonePosition) != FALSE;
+    g_haveWeaponTask = vimp::gamehost::has_native({kTaskShootWithWeapon}) != FALSE;
+    g_haveWalkAim = vimp::gamehost::has_native({kGoToWhileAiming}) != FALSE;
+    g_haveMuzzle = vimp::gamehost::has_native({kWeaponEntity}) != FALSE && vimp::gamehost::has_native({kBoneIndexByName}) != FALSE && vimp::gamehost::has_native({kBonePosition}) != FALSE;
     if (!g_haveWeaponTask && !g_haveWalkAim) {
         logf("aim: off: this game has neither the weapon task nor the walk-while-aiming task");
         return false;

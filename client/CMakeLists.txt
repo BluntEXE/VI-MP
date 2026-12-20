@@ -155,7 +155,8 @@ add_subdirectory("${OPUS_DIR}" opus EXCLUDE_FROM_ALL)
 add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp syscursor.cpp native_prompts.cpp voice.cpp ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_sources(vimp PRIVATE gamehost/host_vicehook.cpp gamehost/lifecycle_vicehook.cpp
-  gamehost/vicehook_natives.cpp gamehost/vicehook_renderer.cpp)
+  gamehost/vicehook_natives.cpp gamehost/vicehook_renderer.cpp
+  gamehost/vicehook_runtime.cpp gamehost/vicehook_spawn.cpp)
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 # Reuse ViceHook's MinHook dependency.
 find_library(POSE_MINHOOK minhook PATHS "${VICEHOOK_DIR}/build/Release" "${VICEHOOK_DIR}/build" NO_DEFAULT_PATH REQUIRED)
@@ -164,6 +165,18 @@ target_link_libraries(vimp PRIVATE "${POSE_MINHOOK}")
 add_executable(bonepreview_test bonepreview_test.cpp)
 add_executable(gamehost_contract_test gamehost_contract_test.cpp gamehost/host_vicehook.cpp)
 target_compile_options(gamehost_contract_test PRIVATE /W4 /EHsc /utf-8)
+foreach(gamehost_test IN ITEMS gamehost_gamepad_test gamehost_runtime_test gamehost_presentation_test)
+  add_executable(${gamehost_test} ${gamehost_test}.cpp)
+  target_compile_options(${gamehost_test} PRIVATE /W4 /EHsc /utf-8)
+endforeach()
+target_include_directories(gamehost_gamepad_test PRIVATE "${VICEHOOK_DIR}/sdk/inc")
+# Exercise the production adapters against the actual SDK declarations with recording stubs, not a running game.
+add_executable(gamehost_vicehook_adapter_test gamehost_vicehook_adapter_test.cpp
+  gamehost/lifecycle_vicehook.cpp gamehost/vicehook_renderer.cpp gamehost/vicehook_natives.cpp
+  gamehost/vicehook_spawn.cpp gamehost/vicehook_runtime.cpp)
+target_compile_definitions(gamehost_vicehook_adapter_test PRIVATE VICEHOOK_BUILDING)
+target_include_directories(gamehost_vicehook_adapter_test PRIVATE "${VICEHOOK_DIR}/sdk/inc")
+target_compile_options(gamehost_vicehook_adapter_test PRIVATE /W4 /EHsc /utf-8)
 target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32)
 target_compile_options(vimp PRIVATE /W4 /EHsc /utf-8)
 target_compile_definitions(vimp PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")

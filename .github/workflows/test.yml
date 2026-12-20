@@ -97,6 +97,12 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/gamehost_contract_test" client/gamehost_contract_test.cpp client/gamehost/host_vicehook.cpp
           "$RUNNER_TEMP/gamehost_contract_test"
+          for name in gamepad runtime presentation; do
+            g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/gamehost_${name}_test" "client/gamehost_${name}_test.cpp"
+            "$RUNNER_TEMP/gamehost_${name}_test"
+          done
+          python3 tools/check_gamehost_boundary.py --self-test
+          python3 tools/check_gamehost_boundary.py
 
       - name: Server endpoint formatting (offline)
         run: |
@@ -320,7 +326,7 @@ jobs:
         run: |
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'burst_test', 'combat_test', 'crashlog_test', 'freeroam_handoff_test', 'gamehost_contract_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'interp_test', 'jitter_test', 'mapper_test', 'nui_profile_test', 'nui_surface_generation_test', 'profiler_test', 'scriptpeds_test', 'syscursor_test', 'voice_local_test')
+          $tests = @('aim_test', 'burst_test', 'combat_test', 'crashlog_test', 'freeroam_handoff_test', 'gamehost_contract_test', 'gamehost_gamepad_test', 'gamehost_runtime_test', 'gamehost_presentation_test', 'gamehost_vicehook_adapter_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'interp_test', 'jitter_test', 'mapper_test', 'nui_profile_test', 'nui_surface_generation_test', 'profiler_test', 'scriptpeds_test', 'syscursor_test', 'voice_local_test')
           # Both targets build the same C# client project after linking; keep those builds separate.
           cmake --build build/client --config Release --parallel --target vimp
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
@@ -337,6 +343,8 @@ jobs:
             & "build/client/Release/${test}.exe"
             if ($LASTEXITCODE) { throw "$test failed" }
           }
+          & ./tools/test_ui_preview.ps1 -Exe "build/client/Release/ui_preview.exe"
+          if ($LASTEXITCODE) { throw 'HUD preview test failed' }
           python tools/test_map_preview.py "build/client/Release/map_preview.exe"
           if ($LASTEXITCODE) { throw 'Authored map preview test failed' }
           & "build/client/Release/scripts_test.exe" --language-test

@@ -35,6 +35,8 @@
 
 #include "natives.h"
 #include "gamehost/lifecycle.h"
+#include "gamehost/runtime.h"
+#include "gamehost/spawn.h"
 #include "gamehost/host.h"
 #include "gamehost/renderer.h"
 #include "trace.h"
@@ -3850,7 +3852,21 @@ enum : uint8_t {
 };
 
 // GET_ENTITY_MODEL: natives.h types it as a 32-bit Hash, but GTA VI's model keys are 64-bit.
-uint64_t modelOf(Entity e) { return vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, e); }
+uint64_t modelOf(Entity e) {
+    // Unlike the Lua wrapper, this core query has always submitted even an
+    // empty reference; retain that ordering instead of introducing a new gate.
+    const auto natives = vimp::gamehost::game_natives();
+    return natives.read_model ? natives.read_model({e.a, e.b}) : 0;
+}
+
+// Adapt the existing SDK value types at the call boundary, preserving both
+// entity cells and the fourth vector lane without aliasing either structure.
+BOOL spawnGameEntity(vimp::gamehost::SpawnKind kind, uint64_t model, Vector3 pos, float heading, Entity* out) {
+    const auto result = vimp::gamehost::spawn_entity({kind, model, {pos.x, pos.y, pos.z, pos._w}, heading},
+                                                     {out->a, out->b});
+    *out = Entity{result.entity.first, result.entity.second};
+    return result.status;
+}
 
 uint8_t stateFlags(Ped me) {
     uint8_t f = 0;
@@ -4138,7 +4154,7 @@ void probe(Ped me, uint64_t now) {
             {"SET_PED_DESIRED_MOVE_BLEND_RATIO", 0x8E96ED3AE167D537ull},
         };
         std::string have, missing;
-        for (auto& n : ids) (nativeExists(n.id) ? have : missing) += std::string(" ") + n.name;
+        for (auto& n : ids) (vimp::gamehost::has_native({n.id}) ? have : missing) += std::string(" ") + n.name;
         logf("probe: natives found:%s", have.c_str());
         if (!missing.empty()) logf("probe: natives NOT in this build:%s", missing.c_str());
         Entity second = vh::invoke<Entity>(0xDA47D31E9BE29968ull);
@@ -4559,8 +4575,8 @@ void spawnJobStep() {
     snprintf(what, sizeof what, "%s %u", g_job.vehicle ? "vehicle" : "player", g_job.id);
     if (!waitModel(g_job.model, what, g_job.player ? playerJobCancelled : nullptr, &g_job.modelTimedOut)) g_job.ok = FALSE;
     else
-        g_job.ok = g_job.vehicle ? spawnVehicle(g_job.model, g_job.pos, g_job.heading, &e)
-                                 : spawnPed(g_job.model, g_job.pos, g_job.heading, &e);
+        g_job.ok = g_job.vehicle ? spawnGameEntity(vimp::gamehost::SpawnKind::vehicle, g_job.model, g_job.pos, g_job.heading, &e)
+                                 : spawnGameEntity(vimp::gamehost::SpawnKind::ped, g_job.model, g_job.pos, g_job.heading, &e);
     g_job.out = e;
     g_job.done = nowMs();
     g_job.state = 3;
@@ -5524,7 +5540,7 @@ namespace {
 
 // task_gate: one condition of a remote ped, from the game (guarded: an unreadable one blocks, see taskgate.h).
 int taskGateAsk(Ped ped, taskgate::Cond c) {
-    static const bool haveGettingUp = nativeExists(0x0D0FF113D58B1E2Aull) != FALSE;  // IS_PED_GETTING_UP
+    static const bool haveGettingUp = vimp::gamehost::has_native({0x0D0FF113D58B1E2Aull}) != FALSE;  // IS_PED_GETTING_UP
     __try {
         switch (c) {
         case taskgate::DEAD: return ENTITY::IS_ENTITY_DEAD(ped) ? taskgate::kYes : taskgate::kNo;
@@ -6468,7 +6484,7 @@ bool guardedScreenCoord(Vector3 w, uint64_t& cx, uint64_t& cy, bool& on) {
 
 bool nativeScreen(Vector3 w, bool ownOn, float& sx, float& sy) {
     if (g_nativeProj.state == screenproj::kOff) return ownOn;
-    if (getGameVersion() != screenproj::kBuild) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != screenproj::kBuild) {
         g_nativeProj.state = screenproj::kOff;
         logf("tags: another game build: the game's screen projection is left alone, ours is used");
         return ownOn;
@@ -6749,7 +6765,7 @@ void carStep(Ped me) {
     at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     h = ENTITY::GET_ENTITY_HEADING(me);
     pos = vec(at.x - std::sin(h) * 4.0f, at.y + std::cos(h) * 4.0f, at.z);
-    BOOL ok = spawnVehicle(model, pos, h, &v);
+    BOOL ok = spawnGameEntity(vimp::gamehost::SpawnKind::vehicle, model, pos, h, &v);
     if (!ok || !v.valid()) {
         logf("car command: spawnVehicle 0x%016llX refused", (unsigned long long)model);
         ui::notice("test car", "the game would not make it", kit::kDanger);
@@ -6843,7 +6859,7 @@ bool guardedPedModel(uint64_t model, bool& out) {
 }
 bool guardedSpawnPed(uint64_t model, Vector3 pos, float heading, Ped* out) {
     __try {
-        return spawnPed(model, pos, heading, out) && out->valid();
+        return spawnGameEntity(vimp::gamehost::SpawnKind::ped, model, pos, heading, out) && out->valid();
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
@@ -6944,7 +6960,7 @@ void scriptCarStep() {
         if (!vh::invoke<BOOL>(0xD21824F5CAB09D98ull, c.model)) {  // IS_MODEL_A_VEHICLE
             logf("script car %d: 0x%016llX is no vehicle model", c.ticket, (unsigned long long)c.model);
             g_scriptVehicleJobs.failed(c.ticket);
-        } else if (spawnVehicle(c.model, c.pos, c.heading, &c.out) && c.out.valid()) {
+        } else if (spawnGameEntity(vimp::gamehost::SpawnKind::vehicle, c.model, c.pos, c.heading, &c.out) && c.out.valid()) {
             newcars::made(c.out);
             if (g_scriptVehicleJobs.complete(c.ticket, c.out, nowMs())) {
                 ENTITY::SET_ENTITY_AS_MISSION_ENTITY(c.out, TRUE, TRUE);
@@ -6977,7 +6993,7 @@ bool guardedModelValid(uint64_t model, bool& out) {
 }
 bool guardedSpawnObject(uint64_t model, Vector3 pos, Object* out) {
     __try {
-        return spawnObject(model, pos, out) && out->valid();
+        return spawnGameEntity(vimp::gamehost::SpawnKind::object, model, pos, 0.0f, out) && out->valid();
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedModelHide(uint64_t native, Vector3 pos, float radius, uint64_t model) {
@@ -7280,7 +7296,7 @@ void playerModelStep() {
     const int hp = ENTITY::GET_ENTITY_HEALTH(cur);
     Ped np{};
     // A little above, so it is not made inside our capsule; placed exactly once control has moved.
-    BOOL made = spawnPed(k, vec(pos.x, pos.y, pos.z + 0.5f), heading, &np);
+    BOOL made = spawnGameEntity(vimp::gamehost::SpawnKind::ped, k, vec(pos.x, pos.y, pos.z + 0.5f), heading, &np);
     if (!made || !np.valid() || !ENTITY::DOES_ENTITY_EXIST(np)) return end(false, "the game would not make a ped of it");
     ENTITY::SET_ENTITY_VISIBLE(np, TRUE);
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(np, TRUE, TRUE);
@@ -8925,7 +8941,7 @@ void autotestStep(Ped me, uint64_t now) {
                     if (!isVeh) continue;
                     Vector3 pos = vec(at.x + g_at.fwd[0] * 6.0f, at.y + g_at.fwd[1] * 6.0f, at.z + 0.5f);
                     Vehicle made;
-                    BOOL ok = spawnVehicle(v.key, pos, 0.0f, &made);
+                    BOOL ok = spawnGameEntity(vimp::gamehost::SpawnKind::vehicle, v.key, pos, 0.0f, &made);
                     logf("autotest: car: spawnVehicle 0x%016llX: %d", (unsigned long long)v.key, ok);
                     if (ok && made.valid()) {
                         ENTITY::SET_ENTITY_AS_MISSION_ENTITY(made, TRUE, TRUE);
@@ -8937,7 +8953,7 @@ void autotestStep(Ped me, uint64_t now) {
                 // A known model made 6 m ahead (players_only leaves no parked cars to take): /car's first one.
                 Vector3 pos = vec(at.x + g_at.fwd[0] * 6.0f, at.y + g_at.fwd[1] * 6.0f, at.z + 0.5f);
                 Vehicle made;
-                BOOL ok = spawnVehicle(kCarModels[0], pos, 0.0f, &made);
+                BOOL ok = spawnGameEntity(vimp::gamehost::SpawnKind::vehicle, kCarModels[0], pos, 0.0f, &made);
                 logf("autotest: car: spawnVehicle 0x%016llX: %d", (unsigned long long)kCarModels[0], ok);
                 g_at.car = ok ? made : Vehicle{};
                 if (g_at.car.valid()) ENTITY::SET_ENTITY_AS_MISSION_ENTITY(g_at.car, TRUE, TRUE);
@@ -9234,7 +9250,7 @@ int guardedGameHud(uint8_t packsOff) {
 void gameHudStep() {
     const uint8_t off = g_gamePacksOff;
     if (g_gameHudFault || (!off && !g_gameHudShown)) return;
-    if (getGameVersion() != gamehud::kBuild) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != gamehud::kBuild) {
         g_gameHudFault = true;
         logf("gamehud: vimp_game_*: only game build 1.0.2.1 is known, the game's own displays stay");
         return;
@@ -9308,7 +9324,7 @@ std::vector<scripts::Env::Networked> networkedEntities() {
 
 std::vector<Entity> entityPool(int type) {
     std::vector<Entity> out;
-    if (getGameVersion() != 1794606036u || clearworld::g_refBroken) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u || clearworld::g_refBroken) {
         for (const auto& n : networkedEntities())
             if (type == (n.vehicle ? 2 : 3)) out.push_back(n.entity);
         return out;
@@ -10327,7 +10343,7 @@ void scriptMain() {
             if (g_myId < 0 || g_sock == INVALID_SOCKET) return {};
             return server_endpoint::numeric(g_server, g_serverLen);
         };
-        env.gameBuild = []() -> uint32_t { return getGameVersion(); };
+        env.gameBuild = []() -> uint32_t { return ::vimp::gamehost::runtime_info().game_build_stamp(); };
         env.remotes = []() {
             std::vector<scripts::Env::Remote> v;
             for (auto& [net, rm] : g_remotes)
@@ -10420,7 +10436,7 @@ void scriptMain() {
         env.resetBody = [](Entity ped) { return pedbody::g_peds.reset(ped.a, ped.b); };
         env.bodyResourceStopped = [](const std::string& resource) { pedbody::g_peds.resourceStopped(resource); };
         env.captureOutfitRefs = [](std::string& token) -> const char* {
-            const uint32_t build = getGameVersion();
+            const uint32_t build = ::vimp::gamehost::runtime_info().game_build_stamp();
             if (!g_cfg.outfitSync) return "outfit sync disabled";
             if (build != 1794606036u || !osync::on()) return "unsupported build";
             if (playerModelState() == 1 || osync::g_localPiece.active || osync::g_localRefs.state == 1) return "busy";
@@ -10439,7 +10455,7 @@ void scriptMain() {
             return token.empty() ? "invalid outfit refs" : nullptr;
         };
         env.wearOutfitRefs = [](const std::string& token) -> const char* {
-            const uint32_t build = getGameVersion();
+            const uint32_t build = ::vimp::gamehost::runtime_info().game_build_stamp();
             if (!g_cfg.outfitSync) return "outfit sync disabled";
             if (build != 1794606036u || !osync::on()) return "unsupported build";
             if (playerModelState() == 1) return "busy";
@@ -10597,13 +10613,13 @@ void scriptMain() {
     } else if (g_prevUnclean) {
         logf("log: the last session did not close cleanly, and its log was not found");
     }
-    logf("VI:MP client up (ViceHook 0x%06X, game build stamp %u)", getHookVersion(), getGameVersion());
+    logf("VI:MP client up (ViceHook 0x%06X, game build stamp %u)", ::vimp::gamehost::runtime_info().backend_version(), ::vimp::gamehost::runtime_info().game_build_stamp());
     const auto& host = vimp::gamehost::host_info();
     logf("gamehost: API %u.%u backend=%s compiled capabilities=0x%llX",
          static_cast<unsigned>(host.api_major), static_cast<unsigned>(host.api_minor),
          host.backend_name, static_cast<unsigned long long>(host.capabilities));
-    if (getGameVersion() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
-    native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); },
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
+    native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(), [](const char* line) { logf("%s", line); },
                          g_cfg.promptDebug);
     // A game opened from the layer's own launcher, not by `vimp play`: offline until a server is picked (lobby.h).
     lobby::g_on = GetEnvironmentVariableA("VIMP_SERVER", nullptr, 0) == 0;
