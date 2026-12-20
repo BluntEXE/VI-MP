@@ -100,6 +100,12 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/player_baseline_test" client/player_baseline_test.cpp
           "$RUNNER_TEMP/player_baseline_test"
 
+      # client/sessionseal.h is plain C++: the session key that keeps the file key off the wire (proto/src/session.rs).
+      - name: The client's session key
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/sessionseal_test" client/sessionseal_test.cpp
+          "$RUNNER_TEMP/sessionseal_test"
+
   # The release also builds the server for arm64 (release.yml, linux-server): built and tested here too, so a change
   # that only breaks there (x86-only code, as GLM's SSE2 was in 0.3.5-beta.1) shows up before a release.
   linux-arm64:
@@ -186,6 +192,7 @@ jobs:
           path: |
             ${{ runner.temp }}/vicehook/sdk
             ${{ runner.temp }}/vicehook/build/Release
+            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
           key: vicehook-tests-${{ env.VICEHOOK_COMMIT }}-${{ hashFiles('third_party/vicehook-patches/*.patch') }}
 
       - name: Build the pinned ViceHook SDK
@@ -219,6 +226,7 @@ jobs:
           path: |
             ${{ runner.temp }}/vicehook/sdk
             ${{ runner.temp }}/vicehook/build/Release
+            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
           key: ${{ steps.vicehook-cache.outputs.cache-primary-key }}
 
       - name: Compile the client and run portable sync tests
@@ -228,12 +236,16 @@ jobs:
         run: |
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR"
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test', 'profiler_test', 'syscursor_test')
+          $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test', 'profiler_test', 'scriptpeds_test', 'syscursor_test')
           cmake --build build/client --config Release --parallel --target vimp scripts_test @tests
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
           foreach ($test in $tests) {
             & "build/client/Release/${test}.exe"
             if ($LASTEXITCODE) { throw "$test failed" }
           }
+          & "build/client/Release/scripts_test.exe" --language-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "build/client/Release/scripts_test.exe" --session-test
           if ($LASTEXITCODE) { throw "Client session API test failed" }
+          & "build/client/Release/scripts_test.exe" --ped-test
+          if ($LASTEXITCODE) { throw "Client ped API test failed" }

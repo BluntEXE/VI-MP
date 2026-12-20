@@ -9,6 +9,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cwchar>
+#include <initializer_list>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -40,6 +41,7 @@ LogFn g_log = nullptr;
 Hooks g_hooks;
 std::atomic<bool> g_on{false};
 bool g_hooked = false;  // this copy made the two hooks
+uint8_t* g_base = nullptr;
 
 // ---- the hub: one per game, whatever copy of vimp.asi hooked -------------------------------------------------------
 // ViceHook reloads its plugins once the world is up, and the copy it unloads may stay in memory (seen 2026-12-18: two
@@ -263,6 +265,7 @@ bool start(uintptr_t gameBase, uint32_t build, LogFn log, Hooks hooks) {
         return false;
     }
     auto* base = reinterpret_cast<uint8_t*>(gameBase);
+    g_base = base;
     // The event hook first: an entry the game shows must have its events taken.
     if (!hook(base, kUiEvent, kUiEventBytes, sizeof kUiEventBytes, reinterpret_cast<void*>(uiEvent),
               reinterpret_cast<void**>(&g_uiEvent), "the interface event post"))
@@ -294,9 +297,12 @@ void stop() {
     }
     // Unloading for real: hooks we made go with our code (a copy that took over then has none; it says so on the
     // next reload, where it hooks again).
+    // Only our two: the client's other MinHook hooks (playerbones.h) are not ours to take away.
     if (g_hooked) {
-        MH_DisableHook(MH_ALL_HOOKS);
-        MH_Uninitialize();
+        for (uintptr_t rva : {kUiEvent, kReadDocument}) {
+            MH_DisableHook(g_base + rva);
+            MH_RemoveHook(g_base + rva);
+        }
         g_hooked = false;
     }
 }

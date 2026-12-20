@@ -170,7 +170,8 @@ export 'openMenu'
 | `IsVehicleSirenOn(veh)` | `veh: integer` | `boolean` | |
 | `GetVehicleLightsState(veh)` | `veh: integer` | `boolean, integer, integer` | Whether the lights are known, then `1` or `0` for the lights and for the high beams. An array in JavaScript, two `ref bool` in C#. |
 | `GetAllVehicles()` | — | `integer[]` | Network IDs of all synced vehicles (`kind == 2`). |
-| `GetAllPeds()` | — | `integer[]` | Server IDs of all connected player peds. |
+| `GetAllPeds()` | — | `integer[]` | Network IDs of all player and NPC peds in the current server entity snapshot. For connected players only, use `GetPlayers()`. |
+| `GetGamePool(poolName)` | `string` | `integer[]` | `CPed` and `CVehicle` return fresh lists equivalent to `GetAllPeds()` and `GetAllVehicles()`. Other names return an empty list; the server does not track pickup or ambient prop handles. |
 | `NetworkDoesNetworkIdExist(netId)` | `netId: integer` | `boolean` | True if tracked by the server entity registry. |
 | `NetworkGetEntityFromNetworkId(netId)` / `NetworkGetNetworkIdFromEntity(ent)` | `id: integer` | `integer` | Identity mapping on server. |
 | `SetPlayerRoutingBucket(id, bucket)` | `id`, `bucket: integer` (default `0`) | — | Isolates player into dimension `bucket`. Proximity voice stays in it too; voice channels and targeted players do not (`docs/VOICE.md`). |
@@ -251,13 +252,18 @@ A refused query raises an error that names `vimp_db_strict`. `set vimp_db_strict
 
 `GetCurrentResourceName()`, `GetResourceState(res)`, `GetResourcePath(res)`, `GetNumResources()`, `GetResourceByFindIndex(i)`, `GetNumResourceMetadata(res, key)` *(server)*, `GetResourceMetadata(res, key, i)` *(server)*, `IsDuplicityVersion()`, `IsVimp()` *(VI:MP extension — returns `true`)*, `GetGameName()` *(returns `'fivem'` by default)*, `GetGameTimer()` *(uptime in **ms**)*, `GetHashKey(s)` / `joaat(s)` *(32-bit JOAAT hash)*.
 
+On the server, the resource list includes both running resources and installed resources from the last discovery
+scan, sorted by name with zero-based indexes. `GetResourceState` returns `started`, `stopped`, or `missing` and
+`GetResourcePath` also resolves installed stopped resources. Starting an installed resource can discover it before
+the next refresh. Client-side resource discovery is unchanged.
+
 ---
 
 ## Server events
 
 | Event | `source` | Cancelable | Arguments & units | Description |
 |---|---|---|---|---|
-| `playerConnecting` | temp ID | Yes | `(name, setKickReason, deferrals)` | Connection gate before join. `deferrals`: `.defer()`, `.update(msg)`, `.presentCard(card)` *(TextBlock text only)*, `.done(rejectReason?)`, `.handover()`. |
+| `playerConnecting` | temp ID | Yes | `(name, setKickReason, deferrals)` | Connection gate before join. `deferrals`: `.defer()`, `.update(msg)`, `.presentCard(card)` *(plain `fallbackText` or TextBlocks, no actions)*, `.done(rejectReason?)`, `.handover()`. |
 | `playerJoining` | player ID | No | `(oldTempId: string)` | Player entered the session. |
 | `playerDropped` | player ID | No | `(reason: string)` | Player disconnected; state bag still readable during handler. |
 | `chatMessage` | player ID | Yes | `(playerId, playerName, message)` | Non-command chat line. `CancelEvent()` suppresses global broadcast. |
@@ -274,6 +280,7 @@ A refused query raises an error that names `vimp_db_strict`. `set vimp_db_strict
 | `weaponPickedUp` | player ID | No | `(dropId, playerId)` | **VI:MP:** player picked up drop `dropId`. |
 | `weaponDropGone` | `nil` | No | `(dropId)` | **VI:MP:** drop expired or evicted without pickup. |
 | `onResourceStarting` | `nil` | Yes | `(resourceName: string)` | Before starting the resource. An already running server resource may call `CancelEvent()` synchronously to keep it stopped. |
+| `onResourceListRefresh` | `nil` | No | `()` | Fired once after each `refresh` updates the known server resource list. Does not start or stop anything. |
 | `onServerResourceStart` / `onResourceStart` | `nil` | No | `(resourceName: string)` | Resource started. |
 | `onServerResourceStop` / `onResourceStop` | `nil` | No | `(resourceName: string)` | Resource stopping (before Lua state closes). |
 

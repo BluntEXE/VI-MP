@@ -180,7 +180,7 @@ impl Manager {
     pub fn run(&mut self, rt: &mut Runtime, core: &mut Core, verb: &str, name: Option<&str>) -> Vec<String> {
         let mut log = Vec::new();
         match (verb, name) {
-            ("refresh", _) => self.refresh(&mut log),
+            ("refresh", _) => self.refresh(rt, &mut log),
             ("start", Some(n)) if self.is_started(n) => log.push(format!("{n} is already started")),
             ("start", Some(n)) => {
                 self.start(rt, core, n, &mut Vec::new(), &mut HashSet::new(), &mut log);
@@ -225,6 +225,7 @@ impl Manager {
             log.push(format!("resource {name}: not found in {}", self.root.display()));
             return false;
         };
+        rt.resource_discovered(name, &dir);
         let r = match Resource::load(name, &dir) {
             Ok(r) => r,
             Err(e) => {
@@ -301,7 +302,12 @@ impl Manager {
         }
     }
 
-    fn refresh(&mut self, log: &mut Vec<String>) {
+    /// Make installed resources visible to scripts, even before any of them starts.
+    pub fn publish_catalog(&self, rt: &mut Runtime) {
+        rt.set_resource_catalog(self.known.clone());
+    }
+
+    fn refresh(&mut self, rt: &mut Runtime, log: &mut Vec<String>) {
         let found = scan(&self.root);
         let new: Vec<&String> = found.keys().filter(|k| !self.known.contains_key(*k)).collect();
         log.push(format!(
@@ -311,6 +317,8 @@ impl Manager {
             if new.is_empty() { String::new() } else { format!("; new: {}", new.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")) }
         ));
         self.known = found;
+        self.publish_catalog(rt);
+        rt.resource_list_refreshed();
     }
 
     /// With `vimp_autoreload` on: restarts each started resource whose files changed and then
@@ -484,6 +492,64 @@ mod tests {
         assert!(log.iter().any(|l| l.contains("read as plain text: fxmanifest.lua:2: ")), "{log:#?}");
         assert!(prints(&mut rt).iter().any(|s| s == "[broken] still here"));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn refresh_notifies_running_scripts_with_the_new_catalog() {
+        let root = tmp("refresh-event");
+        write(&root, "watch/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'server.lua'\n");
+        write(&root, "watch/server.lua", r#"
+            SetConvar('initial_state', GetResourceState('dormant'))
+            AddEventHandler('onResourceListRefresh', function(...)
+                assert(select('#', ...) == 0)
+                local names = {}
+                for i = 0, GetNumResources() - 1 do
+                    names[#names + 1] = GetResourceByFindIndex(i)
+                end
+                SetConvar('refresh_count', tostring(GetConvarInt('refresh_count', 0) + 1))
+                SetConvar('seen_resources', table.concat(names, ','))
+                SetConvar('late_state', GetResourceState('late'))
+                SetConvar('late_path_known', tostring(GetResourcePath('late') ~= nil))
+                SetConvar('dormant_state', GetResourceState('dormant'))
+                if GetResourceState('late') == 'stopped' then ExecuteCommand('start late') end
+            end)
+        "#);
+        write(&root, "dormant/fxmanifest.lua", "fx_version 'cerulean'");
+        let mut rt = Runtime::new(HashMap::new());
+        let mut core = Core::new(Config::default());
+        let mut m = Manager::new(root.clone(), Vec::new());
+        m.publish_catalog(&mut rt);
+        m.run(&mut rt, &mut core, "start", Some("watch"));
+        assert_eq!(rt.convar("initial_state").as_deref(), Some("stopped"));
+        assert_eq!(rt.convar("refresh_count"), None, "boot and start are not explicit refreshes");
+
+        write(&root, "[extra]/late/fxmanifest.lua", "fx_version 'cerulean'\ndependency 'watch'");
+        std::fs::remove_file(root.join("dormant/fxmanifest.lua")).unwrap();
+        m.run(&mut rt, &mut core, "refresh", None);
+        assert_eq!(rt.convar("refresh_count").as_deref(), Some("1"));
+        assert_eq!(rt.convar("seen_resources").as_deref(), Some("late,watch"));
+        assert_eq!(rt.convar("late_state").as_deref(), Some("stopped"));
+        assert_eq!(rt.convar("late_path_known").as_deref(), Some("true"));
+        assert_eq!(rt.convar("dormant_state").as_deref(), Some("missing"));
+        let (p, _) = pump(&mut m, &mut rt, &mut core);
+        assert!(p.contains(&"Access denied for command start.".to_string()), "{p:?}");
+        assert!(!m.is_started("late"));
+
+        assert!(rt.command("add_ace resource.watch command.start allow", 0));
+        m.run(&mut rt, &mut core, "refresh", None);
+        assert_eq!(rt.convar("refresh_count").as_deref(), Some("2"), "unchanged scans also complete");
+        assert!(!m.is_started("late"), "dispatch does not execute the queued start reentrantly");
+        let (_, log) = pump(&mut m, &mut rt, &mut core);
+        assert!(log.iter().any(|l| l.starts_with("started late")), "{log:?}");
+        assert!(m.is_started("late"));
+
+        // Removing a running resource's manifest does not stop the already running VM.
+        std::fs::remove_file(root.join("[extra]/late/fxmanifest.lua")).unwrap();
+        m.run(&mut rt, &mut core, "refresh", None);
+        assert_eq!(rt.convar("refresh_count").as_deref(), Some("3"));
+        assert_eq!(rt.convar("late_state").as_deref(), Some("started"));
+        assert_eq!(rt.convar("seen_resources").as_deref(), Some("late,watch"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

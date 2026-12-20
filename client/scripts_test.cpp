@@ -37,6 +37,9 @@ uint64_t g_pushed[16];
 int g_pushedN = 0;
 int g_blipsAdded = 0, g_blipsRemoved = 0;
 uint64_t g_lastRemoved = 0;
+int g_tasks = 0, g_deletes = 0;       // TASK_HANDS_UP and DELETE_ENTITY calls
+uint64_t g_taskPed[2] = {};           // whom the last TASK_HANDS_UP was for
+uint64_t g_goneEntity = 0;            // DOES_ENTITY_EXIST says no to this one (its first half)
 }  // namespace
 
 VH_API void nativeInit(uint64_t id) {
@@ -58,6 +61,17 @@ VH_API uint64_t* nativeCall() {
         float v[4] = {-2349.1f, -5531.3f, 7.0f, 0};
         memcpy(g_cells, v, sizeof v);
     } else if (g_nativeId == 0xD1F0E9882BD42914ull) {  // DOES_ENTITY_EXIST
+        g_cells[0] = !g_goneEntity || g_pushed[0] != g_goneEntity;
+    } else if (g_nativeId == 0x865806EF0D154CE6ull) {  // TASK_HANDS_UP
+        ++g_tasks;
+        memcpy(g_taskPed, g_pushed, sizeof g_taskPed);
+    } else if (g_nativeId == 0x42E65B68B32C7387ull) {  // DELETE_ENTITY
+        ++g_deletes;
+    } else if (g_nativeId == 0xF47CF152597E83EEull && g_pushedN == 2 && g_pushed[1]) {  // GET_ENTITY_PLAYER_IS_FREE_AIMING_AT
+        Entity aimed;
+        aimed.a = 0x5001;  // the first ped of pedTest
+        aimed.b = 7;
+        memcpy(reinterpret_cast<void*>(g_pushed[1]), &aimed, sizeof aimed);
         g_cells[0] = 1;
     } else if (g_nativeId == 0x2591839EDC08B3D0ull) {  // BLIP_ADD_FOR_ENTITY: a blip handle
         g_cells[0] = 100 + static_cast<uint64_t>(++g_blipsAdded);
@@ -179,6 +193,22 @@ void startTestResource(const std::string& name, const std::string& code) {
     scripts::onBlob(4, start);
 }
 
+int languageTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    scripts::init(env, ".");
+    SetEnvironmentVariableA("VIMP_LAUNCHER_LANGUAGE", nullptr);
+    startTestResource("automatic", "assert(GetPlayerLanguage() == nil)");
+    SetEnvironmentVariableA("VIMP_LAUNCHER_LANGUAGE", "pt-BR");
+    startTestResource("explicit", "assert(GetPlayerLanguage() == 'pt-BR')");
+    SetEnvironmentVariableA("VIMP_LAUNCHER_LANGUAGE", "invalid/value");
+    startTestResource("invalid", "assert(GetPlayerLanguage() == nil)");
+    return g_errors ? 1 : 0;
+}
+
 int sessionTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -217,6 +247,43 @@ int sessionTest() {
 
 int g_quits = 0;
 
+int boneTest() {
+    scripts::Env env;
+    static int applied = 0, cleared = 0;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.scanBones = [](const std::string& name, bonepreview::Scan& scan) -> unsigned {
+        if (name != "bones" || scan.tagCount != 1 || scan.tags[0] != 42) return 0;
+        scan.indices[0] = 1;
+        scan.count = 2;
+        scan.bones[0].slot = -1;
+        scan.bones[1] = {3, 0, {1, 2, 3}, {0, 0, 0, 1}};
+        return 9;
+    };
+    env.previewBones = [](const std::string& name, unsigned token, const bonepreview::Batch& b, unsigned& passes) {
+        if (name != "bones" || token != 9 || b.count != 1 || b.rows[0].bone != 1 ||
+            b.rows[0].delta[1] != .05f || b.rows[0].scale[2] != 2 || b.rows[0].rotation[3] != 1) return false;
+        ++applied;
+        passes = 12;
+        return true;
+    };
+    env.clearBones = [](const std::string& name) { if (name == "bones") ++cleared; };
+    scripts::init(env, ".");
+    startTestResource("bones", R"lua(
+        local token, rig, ids = GetPlayerBoneRig({42})
+        assert(token == 9 and ids[1] == 1 and not rig[0])
+        assert(rig[1][2] == 3 and rig[1][5] == 3 and rig[1][9] == 1)
+        assert(not PreviewPlayerBones(token, {{1, 2}}))
+        assert(PreviewPlayerBones(token, {{1, 0,.05,0, 1,1,2, 0,0,0,1}}) == 12)
+        ClearPlayerBonePreview()
+    )lua");
+    scripts::reset();
+    std::printf("bone test: applied %d, cleared %d, errors %d\n", applied, cleared, g_errors);
+    return g_errors || applied != 1 || cleared < 2 ? 1 : 0;
+}
+
 int quitTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -235,6 +302,40 @@ int quitTest() {
     scripts::reset();
     std::printf(g_errors ? "quit test failed: %d (quit %d times)\n" : "quit test passed\n", g_errors, g_quits);
     return g_errors ? 1 : 0;
+}
+
+int outfitReadTest() {
+    scripts::Env env;
+    static bool passed = false;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "outfit assertions passed")) passed = true;
+    };
+    using Rows = std::vector<std::array<uint32_t, 3>>;
+    env.myOutfit = []() -> Rows { return {{1, 2, 3}}; };
+    env.readOutfit = [](bool components, Rows& rows) -> const char* {
+        static int captures = 0;
+        if (components) rows = {{0xFFFFFFFFu, 0, 9}, {5, 0, 9}};
+        else if (++captures == 1) rows = {{4, 5, 6}};
+        else if (captures == 2) return "busy";
+        return nullptr;
+    };
+    scripts::init(env, ".");
+    startTestResource("wardrobe", R"lua(
+        local live = GetPlayerOutfitNow()
+        assert(#live == 1 and live[1].hash == 4 and live[1].variant == 5 and live[1].category == 6)
+        local parts = GetPlayerOutfitComponents()
+        assert(#parts == 2 and parts[1].hash == 0xFFFFFFFF and parts[1].variant == nil)
+        assert(parts[1].category == 9 and parts[2].category == 9)
+        local missing, why = GetPlayerOutfitNow()
+        assert(missing == nil and why == 'busy')
+        assert(#GetPlayerOutfitNow() == 0)
+        assert(GetPlayerOutfit()[1].hash == 1)
+        print('outfit assertions passed')
+    )lua");
+    scripts::reset();
+    return passed && !g_errors ? 0 : 1;
 }
 
 int drawingTest() {
@@ -337,6 +438,156 @@ int pauseTest() {
     scripts::reset();
     std::printf(g_errors ? "pause test failed: %d (blocked %d, settings %d, pause %d)\n" : "pause test passed\n", g_errors,
                 g_blocked, g_settings, g_pauses);
+    return g_errors ? 1 : 0;
+}
+
+int g_pedAsks = 0, g_pedAnims = 0, g_pedDeletes = 0, g_pedTicks = 0;
+bool g_pedFar = false;
+std::string g_pedStops;
+
+// CreatePed and what a shop's clerk needs, the game answered by stubs: ticket n is made as ped 0x5000 + n on the third
+// look, and ticket 3 is refused.
+int pedTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.askPed = [](const std::string& res, uint64_t model, float x, float y, float z, float heading) {
+        if (res != "shop" || x != 1.0f || y != 2.0f || z != 3.0f || heading != 1.5f) ++g_errors;
+        // The story character's name and key are the same model (gear.h, kJason).
+        if (model != 0xFBF1DAE41545B75Dull) ++g_errors;
+        g_pedTicks = 0;
+        return ++g_pedAsks;
+    };
+    env.vehicleResult = [](int ticket, Entity* out) {
+        if (++g_pedTicks < 3) return 0;
+        if (ticket == 3) return -1;
+        out->a = 0x5000 + static_cast<uint64_t>(ticket);
+        out->b = 7;
+        return 1;
+    };
+    env.pedsResourceStopped = [](const std::string& res) { g_pedStops += res + ";"; };
+    env.deletePed = [](Entity e) {
+        if (e.b != 7) return false;
+        ++g_pedDeletes;
+        g_goneEntity = e.a;
+        return true;
+    };
+    env.pedTakesOrders = [](Entity e) { return e.b != 7 || !g_pedFar; };
+    env.playPedAnim = [](Entity e, uint32_t dict, uint32_t clip, int ms) -> const char* {
+        if (e.b != 7) return "not a ped CreatePed made";
+        if (!dict || !clip || ms != (g_pedAnims ? 1500 : -1)) ++g_errors;
+        ++g_pedAnims;
+        return nullptr;
+    };
+    scripts::init(env, ".");
+    startTestResource("no_thread", R"lua(
+        -- A coroutine of the script's own is no thread: an error, and no ped asked for that nobody would get.
+        local ok, err = pcall(coroutine.wrap(function() CreatePed(4, 'player_story000_01', 1, 2, 3, 1.5) end))
+        assert(not ok and err:find('outside a thread'))
+    )lua");
+    if (g_pedAsks) ++g_errors;
+    startTestResource("shop", R"lua(
+        CreateThread(function()
+            clerk = CreatePed(4, 'player_story000_01', 1, 2, 3, 1.5, false, true)
+            assert(clerk > 0 and DoesEntityExist(clerk))
+            local other = CreatePed(4, '0xFBF1DAE41545B75D', vector3(1.0, 2.0, 3.0), 1.5)
+            assert(other > 0 and other ~= clerk)
+            assert(CreatePed(4, 0xFBF1DAE41545B75D, 1.0, 2.0, 3.0, 1.5) == 0)  -- the game refused it
+
+            local aiming, at = GetEntityPlayerIsFreeAimingAt(PlayerId())
+            assert(aiming == true and at == clerk)
+            aiming, at = GetEntityPlayerIsFreeAimingAt(PlayerId(), Citizen.PointerValueEntity())
+            assert(aiming == true and at == clerk)
+
+            SetBlockingOfNonTemporaryEvents(clerk, true)
+            TaskHandsUp(clerk, 5000, PlayerPedId(), -1, true)
+            TaskCower(clerk, 5000)
+            assert(TaskPlayAnim(clerk, 'dict', 'clip', 8.0, -8.0, -1, 1, 0, false, false, false) == true)
+            assert(TaskPlayAnim(clerk, 'dict', 'clip', 8.0, -8.0, 1500.0, 1) == true)
+            local ok, why = TaskPlayAnim(PlayerPedId(), 'dict', 'clip', 8.0, -8.0, -1, 1)
+            assert(ok == false and why == 'not a ped CreatePed made')
+            assert(TaskPlayAnim(clerk, nil, 'clip') == false)
+            ClearPedTasks(clerk)
+            DeletePed(other)
+            DeletePed(other)  -- gone already: nothing
+            assert(not DoesEntityExist(other))
+            DeleteEntity(GetVehiclePedIsUsing(0))  -- no entity: nothing
+            print('shop done')
+        end)
+        RegisterCommand('far', function() TaskHandsUp(clerk, 5000, 0, -1, false) end, false)
+    )lua");
+    for (int i = 0; i < 30; ++i) scripts::tick();
+    auto expect = [](bool ok, const char* what) {
+        if (ok) return;
+        std::printf("FAIL: %s\n", what);
+        ++g_errors;
+    };
+    expect(g_pedAsks == 3, "three peds asked for");
+    expect(g_tasks == 1 && g_taskPed[0] == 0x5001 && g_taskPed[1] == 7, "hands up went to the clerk");
+    expect(g_pedAnims == 2, "two animations played");
+    expect(g_pedDeletes == 1 && g_deletes == 0, "a ped is deleted once, as a ped");
+    g_pedFar = true;
+    scripts::command("far");
+    expect(g_tasks == 1, "no task for a ped that cannot take one");
+    g_pedFar = false;
+    scripts::command("far");
+    expect(g_tasks == 2, "and again once it can");
+    scripts::onBlob(5, std::vector<uint8_t>{'s', 'h', 'o', 'p'});
+    expect(g_pedStops == "shop;", "its peds go when the resource stops");
+    scripts::reset();
+    expect(g_pedStops == "shop;no_thread;", "and when the player leaves");
+    std::printf(g_errors ? "ped test failed: %d\n" : "ped test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
+// CreateWorldMarker / DeleteWorldMarker: the arguments are checked before the game is asked, a handle is only
+// this resource's, and what a resource made is taken back when it stops.
+std::vector<int> g_madeMarkers, g_removedMarkers;
+
+int markerTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.createMarker = [](const scripts::Env::WorldMarkerSpec& m) -> int {
+        if (m.type == 0x0BADBADu) return -1;  // the game refuses
+        g_madeMarkers.push_back(100 + static_cast<int>(g_madeMarkers.size()));
+        return g_madeMarkers.back();
+    };
+    env.removeMarker = [](int id) -> bool { g_removedMarkers.push_back(id); return true; };
+    scripts::init(env, ".");
+    startTestResource("markers", R"lua(
+        local a = CreateWorldMarker(0x0C5B4035, 1.0, 2.0, 3.0, 0, 0, 90, 1, 1, 2, 'COLOR_RED', 200)
+        local b = CreateWorldMarker('some_type', 1, 2, 3)
+        assert(a == 1 and b == 2, 'handles ' .. tostring(a) .. ' ' .. tostring(b))
+        local r, why = CreateWorldMarker(0x0C5B4035, 0/0, 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0x0C5B4035, 1e9, 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0x0C5B4035, 'x', 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0x0C5B4035, 0, 0, 0, 0, 0, 0, 0, 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0x0C5B4035, 0, 0, 0, 0, 0, 0, 1, 1, 1, 'COLOR_RED', 300); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0, 0, 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker({}, 0, 0, 0); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(nil); assert(r == false and why == 'bad argument')
+        r, why = CreateWorldMarker(0x0BADBAD, 0, 0, 0); assert(r == false and why == 'refused')
+        assert(DeleteWorldMarker(99) == false and DeleteWorldMarker('x') == false and DeleteWorldMarker(nil) == false)
+        assert(DeleteWorldMarker(a) == true and DeleteWorldMarker(a) == false)
+        for i = 1, 40 do CreateWorldMarker(0x0C5B4035, i, 0, 0) end
+        r, why = CreateWorldMarker(0x0C5B4035, 0, 0, 0); assert(r == false and why == 'too many', tostring(why))
+    )lua");
+    // 1 + 1 made before the first delete; then 31 more fill the 32 of this resource: 33 made in all, 1 removed.
+    if (g_madeMarkers.size() != 33 || g_removedMarkers.size() != 1) {
+        std::printf("marker test: made %zu removed %zu\n", g_madeMarkers.size(), g_removedMarkers.size());
+        ++g_errors;
+    }
+    scripts::reset();  // the resource stops: its 32 live markers go
+    if (g_removedMarkers.size() != 33) {
+        std::printf("marker test: after stop removed %zu\n", g_removedMarkers.size());
+        ++g_errors;
+    }
+    std::printf(g_errors ? "marker test failed: %d\n" : "marker test passed\n", g_errors);
     return g_errors ? 1 : 0;
 }
 
@@ -479,13 +730,18 @@ int profilerTest() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--bone-test") == 0) return boneTest();
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--session-test") == 0) return sessionTest();
     if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
+    if (argc > 1 && std::strcmp(argv[1], "--language-test") == 0) return languageTest();
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
     if (argc > 1 && std::strcmp(argv[1], "--pause-test") == 0) return pauseTest();
+    if (argc > 1 && std::strcmp(argv[1], "--outfit-test") == 0) return outfitReadTest();
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
+    if (argc > 1 && std::strcmp(argv[1], "--marker-test") == 0) return markerTest();
+    if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;
@@ -551,6 +807,7 @@ int main(int argc, char** argv) {
         }
     }
     if (const char* host = getenv("VIMP_TEST_NUI")) env.nuiHost = host;
+    env.serverAddress = addr;
     scripts::init(env, tmp);
 
     uint64_t start = GetTickCount64(), lastHello = 0, lastPing = 0;

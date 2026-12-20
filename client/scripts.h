@@ -11,12 +11,15 @@
 
 #include "types.h"
 #include "bodyshape.h"
+#include "bonepreview.h"
 #include "resource_draw.h"
 
 namespace scripts {
 
 // What the script host needs from vimp.cpp.
 struct Env {
+    // The locally configured endpoint, not a name or address supplied by scripts or server replies.
+    std::string serverAddress;
     // A blob to the server (proto/src/blob.rs kinds), reliably and in order.
     void (*sendBlob)(uint8_t kind, const std::vector<uint8_t>& body) = nullptr;
     // Reliable items sent to the server and not acked yet (latent events wait while there are many).
@@ -42,6 +45,17 @@ struct Env {
     // refused. Its result: 0 still being made, 1 made (in `out`), -1 the game would not make it.
     int (*askVehicle)(uint64_t model, float x, float y, float z, float heading) = nullptr;
     int (*vehicleResult)(int ticket, Entity* out) = nullptr;
+    // CreatePed: the same for a ped (vehicleResult answers its ticket too), which belongs to `resource`: deleted when
+    // that stops (pedsResourceStopped, also when the player leaves the server). Heading in radians.
+    int (*askPed)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;
+    void (*pedsResourceStopped)(const std::string& resource) = nullptr;
+    // DeleteEntity of a ped CreatePed made: true when it was one (and is gone), false for any other entity.
+    bool (*deletePed)(Entity ped) = nullptr;
+    // TaskPlayAnim on such a ped: null when the game was asked to play it, otherwise why not.
+    const char* (*playPedAnim)(Entity ped, uint32_t dict, uint32_t clip, int durationMs) = nullptr;
+    // Whether a ped may be given a task now. False only for a ped CreatePed made that the game keeps simplified (far
+    // away): its task natives would close the game.
+    bool (*pedTakesOrders)(Entity ped) = nullptr;
     // CreateObject: the same for a prop (made frozen where it is asked; `dynamic` false keeps it frozen).
     int (*askObject)(uint64_t model, float x, float y, float z, bool dynamic) = nullptr;
     int (*objectResult)(int ticket, Entity* out) = nullptr;
@@ -63,6 +77,20 @@ struct Env {
     // GiveWeaponToPed: puts a weapon item with `ammo` rounds into the inventory of the player's own ped. 1 asked of
     // the game, 0 the game refused, -1 no such weapon in this game, -2 not our ped, or this build's inventory is not the dump's.
     int (*giveWeapon)(Entity ped, uint32_t item, uint32_t ammo) = nullptr;
+    // CreateWorldMarker / DeleteWorldMarker: the game's own world marker (the arrow, ring or chevron it draws at a
+    // place, as in its races). createMarker returns the game's marker id (>= 0), or -1 when it was not made;
+    // removeMarker takes that id back and says whether the game accepted it. Angles are radians, sizes and
+    // positions game units; every field was checked by the caller (finite, in range).
+    struct WorldMarkerSpec {
+        uint32_t type;      // marker type hash (0x0C5B4035: the race chevron)
+        uint32_t colour;    // joaat of a game colour name (COLOR_RED, ...)
+        float pos[3];
+        float rot[3];
+        float scale[3];
+        float opacity;      // 0..1
+    };
+    int (*createMarker)(const WorldMarkerSpec& m) = nullptr;
+    bool (*removeMarker)(int id) = nullptr;
     // SetPlayerModel: the player's own body becomes that model (made over a few frames, off the script's pass).
     // 1 asked, 0 one is already being made. playerModelState: 0 none asked yet, 1 being made, 2 done, -1 the last
     // one failed (the log says why).
@@ -75,6 +103,8 @@ struct Env {
     // Null result means the game accepted the request, otherwise a reason.
     const char* (*setOutfitPiece)(uint32_t hash, uint32_t variant, bool remove) = nullptr;
     const char* (*replaceOutfitItem)(uint32_t hash, uint32_t variant) = nullptr;
+    // On-demand reads, separate from the network cache. Null on success.
+    const char* (*readOutfit)(bool components, std::vector<std::array<uint32_t, 3>>& rows) = nullptr;
     // GetPlayerOutfit: what the player's own ped wears as last read (outfitsync.h, once a second): the item's hash,
     // its variant and its category, each.
     std::vector<std::array<uint32_t, 3>> (*myOutfit)() = nullptr;
@@ -86,6 +116,9 @@ struct Env {
     const char* (*bodyControls)(Entity ped, std::vector<bodyshape::Control>& own) = nullptr;
     const char* (*setBodyScale)(Entity ped, float scale, const std::string& resource) = nullptr;
     const char* (*resetBody)(Entity ped) = nullptr;
+    unsigned (*scanBones)(const std::string&, bonepreview::Scan&) = nullptr;
+    bool (*previewBones)(const std::string&, unsigned, const bonepreview::Batch&, unsigned&) = nullptr;
+    void (*clearBones)(const std::string&) = nullptr;
     void (*bodyResourceStopped)(const std::string& resource) = nullptr;
     // The vimp.exe that shows resource pages (nui.h); empty: none.
     std::string nuiHost;
@@ -123,6 +156,10 @@ void init(const Env& env, const std::string& dataDir);
 // Whether we keep the server's files on disk (VIMP_CACHE_DIR): then we say KIND_HELLO_CACHE before HELLO_SCRIPTS,
 // and the server sends the files' hashes (KIND_FILE_REF) for us to take from the cache or ask for.
 bool caching();
+// The body of our KIND_HELLO_SEAL, said before KIND_HELLO_CACHE: the public half of a fresh key for this session
+// (sessionseal.h), so the server's file key comes wrapped under the session's key. Empty: no random source, and
+// nothing is said (the server sends KIND_FILE_KEY, as to an older client).
+std::vector<uint8_t> sealHello();
 bool javascript();
 bool csharp();
 // A whole blob from the server (KIND_FILE, KIND_START, KIND_STOP, KIND_EVENT, KIND_STATE, KIND_CONVAR,

@@ -237,7 +237,7 @@ check (`mapreveal::badSite`), inside an SEH guard that turns it off on a fault:
 Escape > VI:MP (servers and settings, `client/pausemenu_rows.h`). The game rebuilds its pause menu from a layout
 document (`pause_menu/screens/root/pause_menu_main`, RBF0) each time it opens; we hand it that layout with our entry
 built in (`client/third_party/modsdk/pause_menu.cpp`), and take the events of our entries. Two inline hooks
-(MinHook), after the build check and the first bytes below; either check failing, or `modsdk.dll` in the game (its
+(MinHook, from the ViceHook build), after the build check and the first bytes below; either check failing, or `modsdk.dll` in the game (its
 loader hooks the same two for its own Mods entry), leaves both unhooked with one `pause menu:` line in `vimp.log`.
 Removed again when `vimp.asi` unloads while the game goes on. The hooks call through a small table the game shares
 (a named mapping of the process): ViceHook's reload once the world is up can leave the first `vimp.asi` in memory with
@@ -346,3 +346,14 @@ with one `gamehud:` line in `vimp.log`.
 
 **Not known yet:** whether the game writes the held values into the player's saved profile (for example if they
 save their settings while on such a server).
+
+## Local player bone preview
+
+Only build 1.0.2.1 (1794606036). See client/playerbones.h for entry checks. VI Emotes and VISE
+skeleton pose research identified the handle resolver 0x0526E340, ped skeleton 0x04E258A0,
+tag lookup 0x04BEA240, parent 0x04DA5A50 and pose evaluation 0x04DA5740. After evaluation,
+the local preview refreshes the derived pose via 0x04DA4DB0. The state holds a buffer pointer at
+zero, bone count at +0x1d4 and slot count N at +0x1d8. Local and object transforms are 12 floats
+each (quaternion at 0, translation at 4, scale at 8). Object rows begin at N+1 and the signed
+16-bit index map follows 2*N+1 rows. The worker validates mapping and parent before staging
+writes and restores the local values after refresh. No pose buffer pointers are retained.

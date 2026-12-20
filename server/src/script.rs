@@ -5,7 +5,7 @@
 //! The runtime knows nothing of sockets: main.rs feeds it what players did (`ScriptIn`) and the
 //! players' names and positions, and takes what scripts asked for (`Out`).
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -28,6 +28,21 @@ const COMMAND_FALLBACK: &str = "__cfx_internal:commandFallback";
 /// The second layer of the FiveM API (ACE, raw state bags, exports as events, metadata...).
 const PRELUDE_COMPAT: &str = include_str!("prelude_compat.lua");
 const PRELUDE_RUNTIMES: &str = include_str!("prelude_runtimes.lua");
+
+// Only the two explicit browser-label natives may put a runtime value in these public slots.
+const BROWSER_LABELS: [(&str, &str); 2] = [("set_game_type", "gametype"), ("set_map_name", "mapname")];
+const BROWSER_LABEL_MAX_BYTES: usize = 128;
+
+fn browser_label(text: &str) -> String {
+    let mut label = String::new();
+    for ch in text.trim().chars().filter(|c| !c.is_control()) {
+        if label.len() + ch.len_utf8() > BROWSER_LABEL_MAX_BYTES {
+            break;
+        }
+        label.push(ch);
+    }
+    label
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Lang {
@@ -172,7 +187,7 @@ impl Host {
                 }
                 if !self.card_warned {
                     self.card_warned = true;
-                    self.out.push(Out::Print(format!("[{resource}] presentCard: VI:MP shows no cards, only their text, and never calls the callback")));
+                    self.out.push(Out::Print(format!("[{resource}] presentCard: VI:MP only displays fallback text, with no card actions or callback")));
                 }
                 if text.is_empty() {
                     return;
@@ -222,7 +237,11 @@ fn metadata(m: &Manifest, key: &str) -> Vec<String> {
 struct Host {
     /// name -> (value, replicated)
     convars: HashMap<String, (String, bool)>,
+    /// Public overrides set explicitly by SetGameType and SetMapName, not by private SetConvar.
+    browser_labels: [Option<String>; BROWSER_LABELS.len()],
     players: BTreeMap<u16, PlayerInfo>,
+    /// Discovered resource folders, including those without a running VM.
+    resource_catalog: BTreeMap<String, PathBuf>,
     /// Players still connecting, by their temporary id: GetPlayerName and the identifiers answer
     /// for them, GetPlayers does not list them.
     connecting: HashMap<u16, Connecting>,
@@ -576,6 +595,13 @@ impl Runtime {
         });
     }
 
+    /// Notify AddConvarChangeListener in every resource, after releasing the host lock.
+    fn convar_changed(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, name: &str) {
+        Self::broadcast(host, vms, "__vimp_convar", || format!("convar [{name}]"), |lua| {
+            Ok(MultiValue::from_iter([Value::String(lua.create_string(name)?)]))
+        });
+    }
+
     /// The host functions one resource's prelude builds on.
     fn host_table(&self, lua: &Lua, res: &str) -> mlua::Result<mlua::Table> {
         let t = lua.create_table()?;
@@ -796,6 +822,23 @@ impl Runtime {
             "get_convar",
             lua.create_function(move |_, name: String| Ok(h.lock().unwrap().convars.get(&name).map(|c| c.0.clone())))?,
         )?;
+        for (slot, (native, name)) in BROWSER_LABELS.into_iter().enumerate() {
+            let (h, v) = (host.clone(), vms.clone());
+            t.set(native, lua.create_function(move |_, label: String| {
+                let label = browser_label(&label);
+                let changed = {
+                    let mut h = h.lock().unwrap();
+                    let changed = h.convars.get(name).is_none_or(|(previous, _)| *previous != label);
+                    h.convars.insert(name.into(), (label.clone(), false));
+                    h.browser_labels[slot] = Some(label);
+                    changed
+                };
+                if changed {
+                    Self::convar_changed(&h, &v, name);
+                }
+                Ok(())
+            })?)?;
+        }
         let (h, vc) = (host.clone(), vms.clone());
         t.set(
             "set_convar",
@@ -816,8 +859,7 @@ impl Runtime {
                         h.out.push(Out::Convar { name: key, value });
                     }
                 }
-                // AddConvarChangeListener, in every resource.
-                Self::broadcast(&h, &vc, "__vimp_convar", || format!("convar [{name}]"), |lua| Ok(MultiValue::from_iter([Value::String(lua.create_string(&name)?)])));
+                Self::convar_changed(&h, &vc, &name);
                 Ok(())
             })?,
         )?;
@@ -964,22 +1006,29 @@ impl Runtime {
                 Ok(std::fs::read(dir.join(path)).ok().map(|b| lua.create_string(&b)).transpose()?)
             })?,
         )?;
-        let v = vms.clone();
+        let (h, v) = (host.clone(), vms.clone());
         t.set(
             "resource_state",
             lua.create_function(move |_, r: String| {
-                Ok(if v.lock().unwrap().iter().any(|x| x.name == r) { "started" } else { "missing" })
+                let started = v.lock().unwrap().iter().any(|x| x.name == r);
+                Ok(if started { "started" } else if h.lock().unwrap().resource_catalog.contains_key(&r) { "stopped" } else { "missing" })
             })?,
         )?;
-        let v = vms.clone();
+        let (h, v) = (host.clone(), vms.clone());
         t.set(
             "resource_path",
             lua.create_function(move |_, r: String| {
-                Ok(v.lock().unwrap().iter().find(|x| x.name == r).map(|x| x.dir.to_string_lossy().to_string()))
+                let running = v.lock().unwrap().iter().find(|x| x.name == r).map(|x| x.dir.clone());
+                let path = running.or_else(|| h.lock().unwrap().resource_catalog.get(&r).cloned());
+                Ok(path.map(|p| p.to_string_lossy().into_owned()))
             })?,
         )?;
-        let v = vms.clone();
-        t.set("resources", lua.create_function(move |_, ()| Ok(v.lock().unwrap().iter().map(|x| x.name.clone()).collect::<Vec<_>>()))?)?;
+        let (h, v) = (host.clone(), vms.clone());
+        t.set("resources", lua.create_function(move |_, ()| {
+            let mut names: BTreeSet<String> = v.lock().unwrap().iter().map(|x| x.name.clone()).collect();
+            names.extend(h.lock().unwrap().resource_catalog.keys().cloned());
+            Ok(names.into_iter().collect::<Vec<_>>())
+        })?)?;
         t.set("joaat", lua.create_function(|_, s: String| Ok(joaat(&s) as i32 as i64))?)?;
         t.set("my_server_id", lua.create_function(|_, ()| Ok(0))?)?;
         let h = host.clone();
@@ -1098,8 +1147,8 @@ impl Runtime {
         )?;
         let h = host.clone();
         t.set(
-            "entity_nets",
-            lua.create_function(move |_, ()| Ok(h.lock().unwrap().entities.nets().collect::<Vec<u16>>()))?,
+            "game_pool",
+            lua.create_function(move |_, name: String| Ok(h.lock().unwrap().entities.game_pool(&name)))?,
         )?;
         let (h, v, j, c) = (host.clone(), vms.clone(), self.js.clone(), self.cs.clone());
         t.set(
@@ -1216,10 +1265,31 @@ impl Runtime {
             // Every resource's turn in one call: the host tells when each had it.
             let prof = self.profiler();
             let depth = prof.enter(lang.name(), "every resource's tick");
-            if let Ok(b) = Self::rt_call(&self.host, &self.vms, bridge, &[b"tick"]) {
+            let js_detail = matches!(lang, Lang::Js) && depth != profiler::OFF;
+            let filter;
+            let request: &[&[u8]] = if js_detail {
+                filter = prof.recording_filter();
+                &[b"tick", b"setTick", filter.as_bytes()]
+            } else {
+                &[b"tick"]
+            };
+            if let Ok(b) = Self::rt_call(&self.host, &self.vms, bridge, request) {
                 let text = String::from_utf8_lossy(&b);
                 let mut turns = Vec::new();
+                let mut callbacks = BTreeMap::<&str, Vec<profiler::TickCallback>>::new();
                 for line in text.lines() {
+                    if let Some(detail) = line.strip_prefix('\t') {
+                        if js_detail {
+                            // Additional rows from the in-process adapter; offsets are relative to the turn.
+                            let mut fields = detail.split('\t');
+                            let Some(res) = fields.next().filter(|s| !s.is_empty()) else { continue };
+                            let [Some(id), Some(at), Some(took)] = std::array::from_fn(|_| fields.next().and_then(|n| n.parse::<u64>().ok())) else { continue };
+                            if id != 0 {
+                                callbacks.entry(res).or_default().push(profiler::TickCallback { id, at, took });
+                            }
+                        }
+                        continue;
+                    }
                     let (res, n) = rt_usage(line);
                     if let Some(us) = n[0] {
                         charge(&self.host, res, Duration::from_micros(us));
@@ -1229,7 +1299,7 @@ impl Runtime {
                     }
                 }
                 turns.sort_by_key(|t| t.1);
-                prof.turns(depth, "tick", &turns);
+                prof.turns(depth, "tick", &turns, &callbacks);
             }
             prof.leave(depth);
         }
@@ -1475,6 +1545,18 @@ impl Runtime {
         self.host.lock().unwrap().out.push(Out::Print(s));
     }
 
+    pub(crate) fn resource_discovered(&mut self, name: &str, dir: &Path) {
+        self.host.lock().unwrap().resource_catalog.insert(name.to_string(), dir.to_path_buf());
+    }
+
+    pub(crate) fn set_resource_catalog(&mut self, catalog: BTreeMap<String, PathBuf>) {
+        self.host.lock().unwrap().resource_catalog = catalog;
+    }
+
+    pub(crate) fn resource_list_refreshed(&mut self) {
+        Self::dispatch(&self.host, &self.vms, "onResourceListRefresh", &[0x90], None, false, None);
+    }
+
     pub fn is_started(&self, name: &str) -> bool {
         self.vms.lock().unwrap().iter().any(|v| v.name == name)
     }
@@ -1534,6 +1616,21 @@ impl Runtime {
     /// A convar's value.
     pub fn convar(&self, name: &str) -> Option<String> {
         self.host.lock().unwrap().convars.get(name).map(|c| c.0.clone())
+    }
+
+    /// Only `sets` from server.cfg and the two public label natives appear in /info.json and /dynamic.json.
+    pub fn browser_vars(&self, configured: &[(String, String)]) -> Vec<(String, String)> {
+        let mut vars = configured.to_vec();
+        let h = self.host.lock().unwrap();
+        for ((_, name), label) in BROWSER_LABELS.into_iter().zip(&h.browser_labels) {
+            let Some(label) = label else { continue };
+            if let Some((_, value)) = vars.iter_mut().find(|(k, _)| k == name) {
+                value.clone_from(label);
+            } else {
+                vars.push((name.into(), label.clone()));
+            }
+        }
+        vars
     }
 
     /// A convar a manifest declares (convar_category), if nothing set it yet.
@@ -2200,6 +2297,78 @@ mod tests {
             std::fs::write(f, s).unwrap();
         }
         Resource::load(name, &dir).unwrap()
+    }
+
+    #[test]
+    fn browser_label_natives_update_the_public_fields_without_exporting_convars() {
+        let root = tmp("browser-labels");
+        let r = res(&root, "labels", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                assert(GetConvar('gametype', '') == 'private-before')
+                AddConvarChangeListener('gametype', function(k)
+                    SetConvar('test_observed', GetConvar(k, ''))
+                end)
+                SetGameType('  Racing  ')
+                SetMapName('Bahía "' .. string.char(10) .. 'Norte"')
+                assert(GetConvar('gametype', '') == 'Racing')
+                assert(GetConvar('mapname', '') == 'Bahía "Norte"')
+                RegisterCommand('update-labels', function()
+                    SetGameType('')
+                    SetMapName(string.rep('ő', 80))
+                    SetConvar('gametype', 'private-after')
+                end, false)
+            "#),
+        ]);
+        let convars = HashMap::from([
+            ("gametype".into(), ("private-before".into(), false)),
+            ("mapname".into(), ("private-map".into(), false)),
+            ("login_token".into(), ("private-secret".into(), false)),
+        ]);
+        let public = [("tags".into(), "events".into()), ("gametype".into(), "Cfg Mode".into())];
+        let mut rt = Runtime::new(convars);
+        assert_eq!(rt.browser_vars(&public), public);
+        rt.start(&r).unwrap();
+        rt.tick();
+        assert_eq!(rt.convar("test_observed").as_deref(), Some("Racing"));
+        let vars = rt.browser_vars(&public);
+        assert_eq!(vars, [("tags".into(), "events".into()), ("gametype".into(), "Racing".into()), ("mapname".into(), r#"Bahía "Norte""#.into())]);
+        assert!(rt.replicated_convars().is_empty());
+        let http = crate::http::Info { vars, ..Default::default() };
+        let info = http.respond("/info.json").unwrap();
+        let dynamic = http.respond("/dynamic.json").unwrap();
+        for json in [&info, &dynamic] {
+            assert!(json.contains(r#""gametype":"Racing""#), "{json}");
+            assert!(json.contains(r#""mapname":"Bahía \"Norte\"""#), "{json}");
+            assert!(!json.contains("private-"));
+            assert_eq!(json.matches(r#""gametype":"#).count(), 1);
+        }
+        assert!(rt.command("update-labels", 0));
+        let vars = rt.browser_vars(&public);
+        assert_eq!(vars[1].1, "", "an explicit empty label clears the browser label");
+        assert_eq!(vars[2].1, "ő".repeat(64), "the byte cap does not split a UTF-8 character");
+        assert_eq!(rt.convar("gametype").as_deref(), Some("private-after"));
+        assert!(rt.stop("labels"));
+        assert_eq!(rt.browser_vars(&public), vars, "the labels describe the server, not the resource lifetime");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn browser_label_natives_are_available_to_javascript() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("browser-labels-js");
+        let r = res(&root, "labels", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"),
+            ("s.js", "SetGameType('Races'); SetMapName('Beach'); console.log('browser labels ready');"),
+        ]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&r).unwrap();
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |logs, _| logs.iter().any(|l| l.contains("browser labels ready")));
+        assert_eq!(rt.browser_vars(&[]), [("gametype".into(), "Races".into()), ("mapname".into(), "Beach".into())]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -3488,6 +3657,43 @@ mod tests {
     }
 
     #[test]
+    fn javascript_profiler_records_individual_set_tick_calls_only_while_enabled() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("js-profile-ticks");
+        let noisy = res(
+            &root, "noise", &[
+                ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'tick.js'"),
+                ("tick.js", "for(let i=0; i<1030; i++) setTick(()=>{});"),
+            ],
+        );
+        let target = res(
+            &root, "target", &[
+                ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'tick.js'"),
+                ("tick.js", "setTick(function notInTheTrace() {}); setTick(() => new Promise(() => {}));"),
+            ],
+        );
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&noisy).unwrap();
+        rt.start(&target).unwrap();
+        let prof = rt.profiler();
+        assert_eq!(prof.command(&["profiler", "resource", "target", "2"], &root, &["target".into()]), ["Started recording 2 frames"]);
+        rt.tick();
+        rt.tick();
+        rt.tick(); // closes the second frame and must not record this one
+        assert!(!prof.on());
+        let trace = prof.json();
+        assert_eq!(trace.matches(r#""name":"setTick #1""#).count(), 2, "{trace}");
+        assert_eq!(trace.matches(r#""name":"setTick #2""#).count(), 1, "a pending tick callback is not called again");
+        assert!(!trace.contains("notInTheTrace") && !trace.contains("noise"), "{trace}");
+        assert!(!trace.contains("setTick #1024"), "{trace}");
+        rt.tick();
+        assert_eq!(prof.json(), trace, "ticks run normally while the recording is stopped");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn javascript_resources_share_events_exports_and_commands_with_lua() {
         if !node_here() {
             return;
@@ -3693,6 +3899,38 @@ mod tests {
     }
 
     #[test]
+    fn lua_resource_enumerates_live_server_game_pools() {
+        let root = tmp("pools");
+        let resource = res(&root, "pools", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'pools.lua'\n"),
+            ("pools.lua", r#"
+                AddEventHandler('read', function()
+                    local peds = GetAllPeds()
+                    assert(table.concat(peds, ',') == table.concat(GetGamePool('CPed'), ','))
+                    local cars = GetAllVehicles()
+                    assert(table.concat(cars, ',') == table.concat(GetGamePool('CVehicle'), ','))
+                    for _, pool in ipairs({'CObject', 'CNetObject', 'CPickup', 'cped', 'other'}) do
+                        assert(#GetGamePool(pool) == 0)
+                    end
+                    local snapshot = table.concat(peds, ',') .. '|' .. table.concat(cars, ',')
+                    if #peds > 0 then peds[1] = -1; assert(GetAllPeds()[1] ~= -1) end
+                    print('pool:' .. snapshot)
+                end)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        fire(&rt, "read");
+        rt.sync_entities(parked_and_driven());
+        fire(&rt, "read");
+        rt.sync_entities(parked_and_driven().into_iter().filter(|e| e.net == 8 || e.net == 21).collect());
+        fire(&rt, "read");
+        let rows: Vec<_> = prints(&mut rt).into_iter().filter(|s| s.starts_with("[pools] pool:")).collect();
+        assert_eq!(rows, ["[pools] pool:|", "[pools] pool:7,8,30|20,21", "[pools] pool:8|21"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn lua_reads_players_and_vehicles_on_the_server() {
         let root = tmp("ents");
         let a = res(
@@ -3818,6 +4056,7 @@ mod tests {
                         const car = GetVehiclePedIsIn(GetPlayerPed('7'), false);
                         const model = BigInt.asUintN(64, BigInt(GetEntityModel(car))).toString(16);
                         console.log(`js2 ${GetVehicleLightsState(car).join('/')} ${GetEntityRotation(car).join('/')} ${GetEntitySpeed(car)} ${GetVehicleEngineHealth(car)} ${GetVehicleDoorStatus(car, 1)} ${IsVehicleSirenOn(car)} ${GetPedSourceOfDeath(8)}`);
+                        console.log(`pools ${GetGamePool('CPed').join(',')}|${GetAllVehicles().join(',')}`);
                         console.log(`js ${car} ${GetPedInVehicleSeat(car, -1)} ${GetEntityType(car)} ${NetworkGetEntityOwner(car)} ${GetEntityHealth(7)} ${GetEntityHeading(7)} ${model}`);
                     });
                     console.log('js ready');
@@ -3836,6 +4075,7 @@ mod tests {
         run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("js 20")));
         assert!(seen.iter().any(|s| s == "[j] js 20 7 2 7 175 -1.5 c0b127649d0e3347"), "{seen:#?}");
         assert!(seen.iter().any(|s| s == "[j] js2 true/1/0 0.5/-0.125/0.25 5 0.1 7 true 7"), "{seen:#?}");
+        assert!(seen.iter().any(|s| s == "[j] pools 7,8,30|20,21"), "{seen:#?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 

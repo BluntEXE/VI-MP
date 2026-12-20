@@ -473,6 +473,7 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>)
         log("database: vimp_db_strict off: a resource's SQL may ATTACH other files, VACUUM, load extensions and read every resource's KVP (vimp_kvp)");
     }
     let mut s = Scripts { rt, mgr: Manager::new(root, Vec::new()) };
+    s.mgr.publish_catalog(&mut s.rt);
     for l in cfg.ignored.iter().filter(|l| is_ace(l)) {
         s.rt.command(l, 0);
     }
@@ -931,35 +932,13 @@ fn dir_size(d: &std::path::Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// 32 bytes from the system's random source.
-fn os_random() -> Option<[u8; 32]> {
-    let mut k = [0u8; 32];
-    #[cfg(windows)]
-    {
-        #[link(name = "advapi32")]
-        extern "system" {
-            fn SystemFunction036(buf: *mut u8, len: u32) -> u8; // RtlGenRandom
-        }
-        // SAFETY: the buffer is 32 writable bytes.
-        if unsafe { SystemFunction036(k.as_mut_ptr(), 32) } == 0 {
-            return None;
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        use std::io::Read;
-        std::fs::File::open("/dev/urandom").ok()?.read_exact(&mut k).ok()?;
-    }
-    Some(k)
-}
-
 /// The key in `path` (64 hex digits), or a new one written there; `true` with a new one.
 fn resource_key(path: &std::path::Path) -> Result<([u8; 32], bool), String> {
     if let Ok(t) = std::fs::read_to_string(path) {
         let k = vimp_proto::sha256::from_hex(t.trim()).ok_or_else(|| format!("{} is not a key (64 hex digits)", path.display()))?;
         return Ok((k, false));
     }
-    let k = os_random().ok_or("no random source for a key")?;
+    let k = vimp_server::os_random().ok_or("no random source for a key")?;
     std::fs::write(path, vimp_proto::sha256::hex(&k) + "\n").map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok((k, true))
 }
@@ -1206,7 +1185,7 @@ fn main() {
                 max,
                 players: core.player_ids().into_iter().map(|id| (id, core.player_shown_name(id).unwrap_or("").to_string(), core.player_ping(id))).collect(),
                 resources: rt.as_ref().map(|s| s.rt.resource_names()).unwrap_or_default(),
-                vars: public.clone(),
+                vars: rt.as_ref().map_or_else(|| public.clone(), |s| s.rt.browser_vars(&public)),
                 icon: icon.clone(),
                 banner: banner.clone(),
                 chat_commands: core.chat_commands(),

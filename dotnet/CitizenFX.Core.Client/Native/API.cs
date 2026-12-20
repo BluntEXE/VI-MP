@@ -143,6 +143,7 @@ namespace CitizenFX.Core.Native
         public static void SetCursorLocation(float x, float y) => Run("SetCursorLocation", x, y);
 
         public static bool MumbleIsConnected() => Get<bool>("MumbleIsConnected");
+        public static bool MumbleIsActive() => Get<bool>("MumbleIsActive");
         public static void MumbleSetActive(bool state) => Run("MumbleSetActive", state);
         public static bool MumbleIsPlayerTalking(int player) => Get<bool>("MumbleIsPlayerTalking", player);
         public static void MumbleSetVoiceChannel(int channel) => Run("MumbleSetVoiceChannel", channel);

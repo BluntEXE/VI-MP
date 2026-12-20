@@ -2,7 +2,7 @@
 //! server tick), as FiveM's profiler records it. The twin of `client/profiler.h`: both write the same file, Chrome's
 //! trace format.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -177,6 +177,13 @@ fn page(json: &str) -> String {
     PAGE.replacen(MARK, &json.replace('<', "\\u003c"), 1)
 }
 
+pub(crate) struct TickCallback {
+    pub id: u64,
+    /// Microseconds from the start of its own resource turn.
+    pub at: u64,
+    pub took: u64,
+}
+
 pub struct Profiler {
     /// Read at every call into a script, so without the lock.
     on: AtomicBool,
@@ -193,6 +200,10 @@ impl Default for Profiler {
 impl Profiler {
     pub fn on(&self) -> bool {
         self.on.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn recording_filter(&self) -> String {
+        self.rec.lock().unwrap().only.clone()
     }
 
     fn now(&self) -> u64 {
@@ -223,7 +234,7 @@ impl Profiler {
     /// Every resource's turn in the open call `depth`, timed by the JavaScript or C# host: its name, when it began
     /// (microseconds after the host did) and how long it was. How long the call took to reach the host is not known:
     /// what the turns called here, on this clock, tells it.
-    pub fn turns(&self, depth: usize, why: &str, turns: &[(&str, u64, u64)]) {
+    pub(crate) fn turns(&self, depth: usize, why: &str, turns: &[(&str, u64, u64)], callbacks: &BTreeMap<&str, Vec<TickCallback>>) {
         if depth == OFF || !self.on() {
             return;
         }
@@ -249,8 +260,21 @@ impl Profiler {
             let end = (from + at + late + took).max(c.1).max(begin);
             free = end;
             if r.frame_at.is_some() && r.slices.len() < MAX_SLICES && (r.only.is_empty() || r.only == res) {
-                let (name, res) = (r.id(why), r.id(res));
-                r.slices.push(Slice { at: begin, took: end - begin, name, res, kind: Kind::Resource });
+                let (name, res_id) = (r.id(why), r.id(res));
+                r.slices.push(Slice { at: begin, took: end - begin, name, res: res_id, kind: Kind::Resource });
+                if let Some(children) = callbacks.get(res) {
+                    for child in children {
+                        if r.slices.len() >= MAX_SLICES {
+                            break;
+                        }
+                        if child.at > took || child.at > end - begin {
+                            continue;
+                        }
+                        let at = begin + child.at;
+                        let name = r.id(&format!("setTick #{}", child.id));
+                        r.slices.push(Slice { at, took: child.took.min(end - at), name, res: res_id, kind: Kind::Scope });
+                    }
+                }
             }
         }
     }
@@ -477,7 +501,11 @@ mod tests {
             turns.push((res, at, us() - at));
         }
         sleep(2); // on its way back
-        p.turns(tick, "tick", &turns);
+        let callbacks = BTreeMap::from([
+            ("a", vec![TickCallback { id: 1, at: 100, took: 200 }, TickCallback { id: 7, at: u64::MAX, took: 1 }]),
+            ("b", vec![TickCallback { id: 1, at: 50, took: u64::MAX }]),
+        ]);
+        p.turns(tick, "tick", &turns, &callbacks);
         p.leave(tick);
         let r = p.rec.lock().unwrap();
         let find = |name: &str, res: &str| {
@@ -492,6 +520,11 @@ mod tests {
             last = turn.1;
         }
         assert!(last <= whole.1);
+        let turn = find("tick", "a");
+        assert_eq!(find("setTick #1", "a"), (turn.0 + 100, turn.0 + 300));
+        let turn = find("tick", "b");
+        assert_eq!(find("setTick #1", "b"), (turn.0 + 50, turn.1), "callback duration is clamped to the turn");
+        assert!(!r.ids.contains_key("setTick #7"), "a callback outside the turn is ignored");
     }
 
     #[test]

@@ -296,18 +296,9 @@ if IS_SERVER then
 	end
 	function NetworkGetEntityFromNetworkId(net) return tonumber(net) or 0 end
 	function NetworkGetNetworkIdFromEntity(ent) return tonumber(ent) or 0 end
-	function GetAllVehicles()
-		local r = {}
-		for _, net in ipairs(host.entity_nets()) do
-			if host.entity_kind(net) == 2 then r[#r + 1] = net end
-		end
-		return r
-	end
-	function GetAllPeds()
-		local r = {}
-		for _, id in ipairs(host.players()) do r[#r + 1] = id end
-		return r
-	end
+	function GetGamePool(poolName) return host.game_pool(poolName) end
+	function GetAllVehicles() return GetGamePool('CVehicle') end
+	function GetAllPeds() return GetGamePool('CPed') end
 	local ENTITY_TYPES = { 1, 2, 1 }
 	local UNARMED = GetHashKey('WEAPON_UNARMED')
 	function GetEntityType(ent) return ENTITY_TYPES[host.entity_kind(tonumber(ent) or 0)] or 0 end

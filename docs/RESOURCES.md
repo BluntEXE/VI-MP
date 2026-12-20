@@ -203,7 +203,14 @@ Edit a script and restart its resource from the server window; the server keeps 
 | `ensure <resource>` | Starts it if it is stopped, restarts it if it runs |
 | `start <resource>` | Starts it, and first its dependencies that are not running |
 | `stop <resource>` | Stops it, and first the started resources that depend on it |
-| `refresh` | Scans `resources\` again and lists new resources (start reads the folder anyway, so this is only needed to see what is there) |
+| `refresh` | Scans `resources\` again, updates the server script catalog, and fires `onResourceListRefresh` |
+
+Each explicit refresh fires the server-side `onResourceListRefresh()` event once, with no arguments, after the
+catalog has been updated. Refresh does not start or stop resources. Server scripts can enumerate installed resources
+(including stopped ones) with `GetNumResources` and `GetResourceByFindIndex`; a running resource remains listed even
+if its manifest is removed. A resource that chooses to start something from the handler can use
+`ExecuteCommand('start name')` with its existing ACE permission; the command is processed after the handler, not
+reentrantly.
 
 Stopping a resource runs `onResourceStop` and `onServerResourceStop` in every resource (the stopping one too), then
 closes its Lua state: its event handlers, threads, timers and exports go with it, and so do its commands
@@ -334,6 +341,19 @@ oxmysql in place of VI:MP's:
 **Files.** `SaveResourceFile(resource, 'data/x.json', text, length)` writes inside that resource's folder only (no
 `..`, no full paths), making the folders on the way. With `vimp_autoreload 1` a resource that saves into its own
 folder restarts itself: save into another resource's folder, or use KVP.
+
+## Server browser labels
+
+Call `SetGameType('Racing')` or `SetMapName('Vice City')` from a server resource to publish these
+two labels while the server is running. These calls override `sets gametype` and `sets mapname` in
+`/info.json` and `/dynamic.json`. The launcher uses the game type to display its Mode; the map name is
+available to panels that read server metadata. Neither call loads a map, changes gameplay, or
+replicates a client convar. A private `SetConvar` does not publish or change a browser label.
+Other convars stay private unless configured with `sets`.
+
+The labels remain after a resource stops, until changed or the process restarts. An empty value
+clears a label. Labels have leading/trailing whitespace and control characters removed and are
+limited to 128 bytes, without cutting a UTF-8 character.
 
 ## The chat
 
@@ -495,9 +515,11 @@ end)
   A resource that stops while it defers a player refuses that player.
 - The player sees `update`'s text above the connection badge, and the reason when refused. A client of VI:MP 0.2
   keeps showing "Connecting..." and reads only the first 32 bytes of a reason.
-- `presentCard`: VI:MP draws no Adaptive Cards. It shows the text of the card's TextBlocks as an update, says so
-  once in the console, and never calls the callback: a resource that waits for an answer to a card keeps the
-  player waiting until the time runs out.
+- `presentCard`: VI:MP draws no Adaptive Cards. It shows a non-blank
+  [`fallbackText`](https://learn.microsoft.com/en-us/adaptive-cards/schema-explorer/adaptive-card) as plain text,
+  or the card's TextBlocks when no fallback was supplied. It logs this limitation once and never calls the
+  callback: a resource that waits for a card submission keeps the player waiting until the deferral times out.
+  Use fallback text to explain how to proceed; it may not depend on submitting the card.
 - `handover` does nothing (there is no loading screen that would read it).
 - `set vimp_deferral_timeout 300` in `server.cfg` gives a long queue more time (seconds; 120 by default).
 

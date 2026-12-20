@@ -149,13 +149,6 @@ set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
 add_subdirectory("${OPUS_DIR}" opus EXCLUDE_FROM_ALL)
 
-# MinHook 1.3.4 (BSD-2-Clause, third_party/minhook): the detours of the pause menu's VI:MP entry (pausemenu.cpp).
-set(MINHOOK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/minhook")
-add_library(minhook STATIC "${MINHOOK_DIR}/src/buffer.c" "${MINHOOK_DIR}/src/hook.c" "${MINHOOK_DIR}/src/trampoline.c"
-            "${MINHOOK_DIR}/src/hde/hde64.c")
-target_include_directories(minhook PUBLIC "${MINHOOK_DIR}/include")
-target_compile_options(minhook PRIVATE /W0)
-
 # The pause menu's layout builder, from modsdk (MIT, third_party/modsdk).
 set(MODSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/modsdk")
 set(MODSDK_MENU "${MODSDK_DIR}/rbf.cpp" "${MODSDK_DIR}/pause_menu.cpp")
@@ -163,7 +156,12 @@ set(MODSDK_MENU "${MODSDK_DIR}/rbf.cpp" "${MODSDK_DIR}/pause_menu.cpp")
 add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp syscursor.cpp native_prompts.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
-target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32 minhook)
+# Reuse ViceHook's MinHook dependency.
+find_library(POSE_MINHOOK minhook PATHS "${VICEHOOK_DIR}/build/Release" "${VICEHOOK_DIR}/build" NO_DEFAULT_PATH REQUIRED)
+target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/build/_deps/minhook-src/include")
+target_link_libraries(vimp PRIVATE "${POSE_MINHOOK}")
+add_executable(bonepreview_test bonepreview_test.cpp)
+target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32)
 target_compile_options(vimp PRIVATE /W4 /EHsc /utf-8)
 target_compile_definitions(vimp PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
 set_target_properties(vimp PROPERTIES SUFFIX ".asi")
@@ -207,6 +205,10 @@ target_compile_options(netlost_test PRIVATE /W4 /EHsc /utf-8)
 # filecache_test: filecache.h (the resource cache on disk: SHA-256, the layout, only a right file read back), no game.
 add_executable(filecache_test filecache_test.cpp)
 target_compile_options(filecache_test PRIVATE /W4 /EHsc /utf-8)
+
+# sessionseal_test: sessionseal.h (X25519, HMAC-SHA256, the session key and the wrapped file key), no game.
+add_executable(sessionseal_test sessionseal_test.cpp)
+target_compile_options(sessionseal_test PRIVATE /W4 /EHsc /utf-8)
 
 # mapper_test: mapper.h (map files of resources: .rmp and IMZ, props made and removed by distance), no game.
 add_executable(mapper_test mapper_test.cpp)
@@ -270,6 +272,10 @@ target_compile_options(crouch_test PRIVATE /W4 /EHsc /utf-8)
 # throwsync_test: a thrown or fired projectile seen flying (throwsync.h), no game.
 add_executable(throwsync_test throwsync_test.cpp)
 target_compile_options(throwsync_test PRIVATE /W4 /EHsc /utf-8)
+
+# scriptpeds_test: whose the peds of CreatePed are, how many, and their animation's parameters (scriptpeds.h), no game.
+add_executable(scriptpeds_test scriptpeds_test.cpp)
+target_compile_options(scriptpeds_test PRIVATE /W4 /EHsc /utf-8)
 
 # npcowner_test: whose game makes the people where two players meet (npcowner.h), no game.
 add_executable(npcowner_test npcowner_test.cpp)
@@ -429,3 +435,7 @@ target_compile_definitions(voice_test PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}"
 add_executable(script_guard_test script_guard_test.cpp script_sandbox.cpp)
 target_link_libraries(script_guard_test PRIVATE lua54)
 target_compile_options(script_guard_test PRIVATE /W4 /EHsc /utf-8)
+
+# The server/resource namespace of client key-value files; no game, socket, or Lua required.
+add_executable(kvp_namespace_test kvp_namespace_test.cpp)
+target_compile_options(kvp_namespace_test PRIVATE /W4 /EHsc /utf-8)

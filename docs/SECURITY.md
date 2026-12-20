@@ -42,7 +42,9 @@ Every program VI:MP starts is one of these, started with ordinary user rights.
   `vimp.ini` there once (your in-game settings; never replaced; `nui_host` in it says where `vimp.exe` is), and for a layer with no mods loader of its own,
   ViceHook's loader as `xinput1_4.dll` beside the layer's program. A foreign `xinput1_4.dll` is never overwritten:
   VI:MP refuses to start instead. `vimp-play-<name>.log` (the layer's output) goes in the layer's folder;
-  `vimp.log` (the client's) in `mods`.
+  `vimp.log` (the client's) in `mods`. Client resource key-value data stays in the client data folder, in a
+  separate file for each configured server address and resource. Old unscoped files are left on disk but not
+  imported automatically because they do not identify which server wrote them.
 - **`%TEMP%\vimp-update\`**: an update's download, deleted after installing or when the check fails.
 - **The folder `vimp.exe` is in**: an update replaces the release files there (the running ones are renamed to
   `<name>.old` and deleted at the next start). `config.ini`, `vimp.ini` and files already in `server\` are never
@@ -192,6 +194,22 @@ Server resources can send Lua scripts and HTML pages to the players' games, as i
 - Node.js, the .NET runtime and V8 are in the release's runtimes zip as their makers publish them: `tools\fetch-node.ps1`,
   `tools\fetch-dotnet.ps1` and `tools\fetch-v8.ps1` download them when VI:MP is built, and check each against the
   SHA-256 or SHA-512 that nodejs.org, Microsoft and nuget.org publish for it.
+
+What a server's client files look like on the way and in the cache (`proto/src/seal.rs`, `proto/src/session.rs`):
+
+- The files are sealed (ChaCha20) under the server's own key, `resources.key` beside its `server.cfg`, in the
+  launcher's download (`/vimp/file/<sha256>`) and in the players' cache. They open only in the game's memory.
+- That key never crosses the network in the clear: at every join the game and the server make fresh X25519 keys and
+  agree on a key of that session, and the server sends its file key wrapped under it (`HELLO_SEAL`, docs/PROTOCOL.md).
+  A file the game asks for comes sealed too. Someone who records a player's traffic gets neither the key nor a
+  script, and a session key copied off one player opens nothing in another player's session.
+- The file key itself is the same for every player of a server, so the cache keeps its files from one join to the
+  next and nothing is downloaded again.
+- What this does not stop: someone who rewrites the traffic between a player and the server (the server's half is
+  not signed by anything the game knows beforehand), and a player who joined and reads the scripts out of their own
+  game's memory, where they have to be in the clear to run. Nothing that runs on a player's PC can be kept from
+  that player, in VI:MP or in FiveM. What must stay secret belongs in server scripts, which are never sent.
+- A client older than `HELLO_SEAL` is still sent the file key in the clear, as before.
 
 Pages run in WebView2 (`cli/src/nui.rs`), which also checks resource names and page paths. Even so, only join
 servers you trust, as with any game that runs server-provided scripts. Server-side resources are code the server's

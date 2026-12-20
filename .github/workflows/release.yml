@@ -282,6 +282,7 @@ jobs:
           path: |
             ${{ runner.temp }}/vicehook/sdk
             ${{ runner.temp }}/vicehook/build/Release
+            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
             ${{ runner.temp }}/vicehook/build/_deps/**/LICENSE.txt
             ${{ runner.temp }}/vicehook/LICENSE
             ${{ runner.temp }}/vicehook/NOTICE.md

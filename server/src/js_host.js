@@ -306,14 +306,23 @@ const OPS = {
 		return EMPTY;
 	},
 	ref: ([name, id, src, payload]) => api.callRef(text(name), text(id), text(src), payload),
-	tick: () => {
+	tick: ([detail, filter]) => {
 		const began = now(), turns = new Map();
+		const slices = text(detail) === 'setTick' ? [] : null;
+		const only = slices ? text(filter) : '';
+		// Keep a burst of callbacks from ballooning a tick reply. No names, arguments or results.
+		const maxSlices = 1024;
 		for (const res of api.resources.values()) {
 			if (res.stopped || res.ticks.size === 0) continue;
 			const at = now();
-			api.tickResource(res);
+			const record = slices && slices.length < maxSlices && (!only || only === res.name) ? (id, start, took) => {
+				slices.push(`\t${res.name}\t${id}\t${Math.round(start - at)}\t${Math.round(took)}`);
+				return slices.length < maxSlices;
+			} : null;
+			api.tickResource(res, record);
 			turns.set(res.name, [at - began, now() - at]);
 		}
-		return api.takeUsage(turns);
+		const usage = api.takeUsage(turns);
+		return slices?.length ? `${usage}\n${slices.join('\n')}` : usage;
 	},
 };

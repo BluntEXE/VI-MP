@@ -1645,7 +1645,8 @@ impl Host {
                 }
                 let addr = if addr.contains(':') { addr } else { format!("{addr}:{DEFAULT_PORT}") };
                 let label = field(msg, "serverName").filter(|s| !s.is_empty());
-                self.play(addr, field(msg, "password").filter(|p| !p.is_empty()), label);
+                let language = field(msg, "launcherLanguage").and_then(|s| crate::locales::check(&s).ok());
+                self.play(addr, field(msg, "password").filter(|p| !p.is_empty()), label, language);
             }
             "fav" => {
                 let (Some(id), on) = (field(msg, "id"), field(msg, "on").as_deref() == Some("true")) else { return };
@@ -2617,7 +2618,7 @@ impl Host {
 
     /// `vimp play <addr> --name <profile>`: our own CLI, so the window and the command line start the game
     /// the same way. It returns once the game is on its way.
-    fn play(self: &Arc<Self>, addr: String, password: Option<String>, server_label: Option<String>) {
+    fn play(self: &Arc<Self>, addr: String, password: Option<String>, server_label: Option<String>, language: Option<String>) {
         let me = self.clone();
         std::thread::spawn(move || {
             let mut ctx = Ctx::load();
@@ -2636,6 +2637,7 @@ impl Host {
             me.join_progress("Installing mods", &format!("Joining {label}"), 0.86, &log);
             let child = Command::new(std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe")))
                 .args(["play", &addr, "--name", &name])
+                .env("VIMP_WINDOW_LANGUAGE", language.unwrap_or_default())
                 .args(password.iter().flat_map(|p| ["--password".to_string(), p.clone()]))
                 .args(known.then_some("--known-server"))
                 .stdin(Stdio::null())

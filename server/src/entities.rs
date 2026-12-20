@@ -207,8 +207,15 @@ impl ScriptEntities {
         }
     }
 
-    pub fn nets(&self) -> impl Iterator<Item = u16> + '_ {
-        self.rows.keys().copied()
+    /// Script handles in the current server snapshot, not players from the connection registry.
+    /// The server has no script handles for ambient objects or pickups.
+    pub fn game_pool(&self, name: &str) -> Vec<u16> {
+        let include: fn(u8) -> bool = match name {
+            "CPed" => |kind| matches!(kind, ENTITY_PLAYER | ENTITY_PED),
+            "CVehicle" => |kind| kind == ENTITY_VEHICLE,
+            _ => return Vec::new(),
+        };
+        self.rows.values().filter(|row| include(row.kind)).map(|row| row.net).collect()
     }
 
     pub fn ped_in_seat(&self, vehicle: u16, seat: i8) -> Option<u16> {

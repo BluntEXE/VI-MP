@@ -2721,6 +2721,58 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
     }
 }
 
+#[test]
+fn adaptive_card_fallback_is_plain_connecting_text_not_a_submission() {
+    use vimp_server::{resources::Resource, script::Runtime};
+    let dir = std::env::temp_dir().join(format!("vimp-sim-card-fallback-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fxmanifest.lua"), "fx_version 'cerulean'\nserver_script 'server.lua'").unwrap();
+    std::fs::write(dir.join("server.lua"), r#"
+        AddEventHandler('playerConnecting', function(name, _, deferrals)
+            deferrals.defer()
+            Wait(0)
+            local card = {
+                type = 'AdaptiveCard', version = '1.5',
+                body = { { type = 'TextBlock', text = 'Interactive form' } },
+                actions = { { type = 'Action.Submit', data = { accepted = true } } },
+            }
+            if name == 'Table' then
+                card.fallbackText = '<b>Open the portal to accept the rules.</b>'
+            elseif name == 'Json' then
+                card.fallbackText = 'Este formulario requiere otra versión.'
+                card = json.encode(card)
+            elseif name == 'Blank' then
+                card.fallbackText = '   '
+            elseif name == 'Long' then
+                card.fallbackText = ('é'):rep(300)
+            end
+            deferrals.presentCard(card, function()
+                SetConvar('card_callback_ran', '1')
+                deferrals.done()
+            end)
+        end)
+    "#).unwrap();
+    let mut rt = Runtime::new(Default::default());
+    rt.start(&Resource::load("card", &dir).unwrap()).unwrap();
+    let mut w = World::new(Conditions::PERFECT, 56);
+    w.core.ask_before_joining(true);
+    for name in ["Table", "Json", "Blank", "Long"] {
+        w.cl.push(Client::new(name));
+        w.skew.push(1_000_000 * w.cl.len() as u64 + 37);
+        w.dead.push(false);
+    }
+    let mut log = Vec::new();
+    w.run(500, |w| pump(w, &mut rt, &mut log));
+    let text = |i: usize| w.cl[i].connecting.as_deref().unwrap_or("");
+    assert_eq!(text(0), "card: <b>Open the portal to accept the rules.</b>");
+    assert_eq!(text(1), "card: Este formulario requiere otra versión.");
+    assert_eq!(text(2), "card: Interactive form");
+    assert_eq!(text(3), format!("card: {}", "é".repeat(253)));
+    assert!(w.cl.iter().all(|c| c.id.is_none() && c.refused.is_none()));
+    assert_eq!(rt.convar("card_callback_ran"), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 /// playerConnecting with deferrals: an allow list lets one in and not another, the screen shows what
 /// it says meanwhile, a canceled event gives the kick reason, and one nobody decides about times out.
 #[test]
@@ -3863,6 +3915,56 @@ fn sealed_files_for_the_cache() {
     w.cl[a].send_blob(blob::KIND_FILE_WANT, &blob::file_want("hud", "a.lua", &sha));
     w.run(5_000, |_| {});
     assert_eq!(w.cl[a].blobs, vec![(blob::KIND_FILE, blob::file("hud", "a.lua", b"secret = 1"))]);
+}
+
+/// A client that says HELLO_SEAL never sees the file key or a file in the clear: the key comes wrapped under the key
+/// of its session, which opens nothing in another player's session, and a file it asks for comes sealed.
+#[test]
+fn the_file_key_goes_under_a_key_of_each_session() {
+    use vimp_proto::{blob, seal, session, sha256::sha256};
+    let mut w = World::new(Conditions::bad(0.10), 4);
+    let key = [9u8; 32];
+    w.core.set_file_key(key);
+    w.core.set_client_resources(vec![vimp_server::ClientResource {
+        name: "hud".into(),
+        files: vec![("hud".into(), "a.lua".into(), b"secret = 1".to_vec().into())],
+        scripts: vec!["a.lua".into()],
+        ..Default::default()
+    }]);
+    let join = |w: &mut World, name: &str, secret: [u8; 32]| {
+        let i = w.add(name);
+        let cp = session::public_key(&secret);
+        w.cl[i].send_blob(blob::KIND_HELLO_SEAL, &cp);
+        w.cl[i].send_blob(blob::KIND_HELLO_CACHE, &[]);
+        w.cl[i].send_blob(blob::KIND_HELLO_SCRIPTS, &[]);
+        w.run(3_000, |_| {});
+        let id = w.id(i);
+        w.core.take_script_in();
+        w.core.send_resources(id);
+        w.run(5_000, |_| {});
+        let got = std::mem::take(&mut w.cl[i].blobs);
+        let kinds: Vec<u8> = got.iter().map(|b| b.0).collect();
+        assert_eq!(kinds, vec![blob::KIND_HELLO_SEAL, blob::KIND_FILE_KEY_SEALED, blob::KIND_FILE_REF, blob::KIND_START]);
+        let sp: [u8; 32] = got[0].1[..].try_into().unwrap();
+        let s = session::agree(&secret, &sp, &cp, &sp).unwrap();
+        assert!(!got[1].1.windows(4).any(|x| x == [9; 4]), "the key does not show");
+        (i, s, got)
+    };
+    let (a, sa, got) = join(&mut w, "Ana", [1u8; 32]);
+    assert_eq!(session::unwrap_key(&sa, &got[1].1), Some(key));
+    let (_, sb, gotb) = join(&mut w, "Bea", [2u8; 32]);
+    assert_ne!(sa, sb, "every session has its own key");
+    assert_ne!(got[1].1, gotb[1].1);
+    assert_eq!(session::unwrap_key(&sa, &gotb[1].1), None, "Ana's session key does not open Bea's");
+    // The same player's next join: a new server half, so a new session key, and the same file key (the cache holds).
+    let (_, sa2, got2) = join(&mut w, "Ana", [1u8; 32]);
+    assert_ne!(sa, sa2);
+    assert_eq!(session::unwrap_key(&sa2, &got2[1].1), Some(key));
+    // A file asked for comes sealed, the bytes of its hash.
+    let sealed = seal::seal(&key, b"secret = 1");
+    w.cl[a].send_blob(blob::KIND_FILE_WANT, &blob::file_want("hud", "a.lua", &sha256(&sealed)));
+    w.run(5_000, |_| {});
+    assert_eq!(w.cl[a].blobs, vec![(blob::KIND_FILE_SEALED, blob::file("hud", "a.lua", &sealed))]);
 }
 
 // ---- the world every game shows the same (server/src/world.rs) -------------------------------------------------

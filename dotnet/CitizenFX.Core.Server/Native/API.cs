@@ -80,6 +80,7 @@ namespace CitizenFX.Core.Native
         public static int NetworkGetEntityFromNetworkId(int netId) => Get<int>("NetworkGetEntityFromNetworkId", netId);
         public static int NetworkGetNetworkIdFromEntity(int entity) => Get<int>("NetworkGetNetworkIdFromEntity", entity);
         public static int GetEntityFromStateBagName(string bagName) => Get<int>("GetEntityFromStateBagName", bagName);
+        public static object GetGamePool(string poolName) => Get<object>("GetGamePool", poolName);
         public static object GetAllPeds() => Get<object>("GetAllPeds");
         public static object GetAllVehicles() => Get<object>("GetAllVehicles");
 
@@ -88,6 +89,8 @@ namespace CitizenFX.Core.Native
         public static float GetConvarFloat(string varName, float default_) => Get<float>("GetConvarFloat", varName, default_);
         public static bool GetConvarBool(string varName, bool default_) => Get<bool>("GetConvarBool", varName, default_);
         public static void SetConvar(string varName, string value) => Run("SetConvar", varName, value);
+        public static void SetGameType(string gametypeName) => Run("SetGameType", gametypeName);
+        public static void SetMapName(string mapName) => Run("SetMapName", mapName);
         public static void SetConvarReplicated(string varName, string value) => Run("SetConvarReplicated", varName, value);
         public static void SetConvarServerInfo(string varName, string value) => Run("SetConvarServerInfo", varName, value);
         public static int AddConvarChangeListener(string conVarFilter, InputArgument handler) => Get<int>("AddConvarChangeListener", conVarFilter, handler);

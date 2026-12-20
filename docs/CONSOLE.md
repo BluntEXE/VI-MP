@@ -84,6 +84,9 @@ What a recording shows:
   whether one is being recorded.
 
 A resource that calls another one waits for it, so both have that time. It does not show each Lua function: use scopes
-to look closer. JavaScript and C# show as the call into them, not their own functions. On the server, what a JavaScript
-resource does in its own timers (`setTimeout`) is not in it; `resmon` counts that. A recording ends by itself at 300,000
-calls. It holds resource, file, event and command names, never what was sent.
+to look closer. JavaScript and C# show as calls into the runtimes, not as per-function CPU samples. On the server,
+JavaScript's `setTick` callbacks also show individual scopes labeled by the ID returned from `setTick` (e.g.
+`setTick #3`), up to 1,024 per tick. They measure the callback until it returns, not an async continuation after
+`await`. This detail is collected only while recording. Standalone JavaScript timers (`setTimeout`, etc.) are not
+in the recording; `resmon` counts them. A recording ends by itself at 300,000 calls. It holds resource, file, event and
+command names, never what was sent.
