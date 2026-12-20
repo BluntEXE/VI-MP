@@ -3510,7 +3510,8 @@ impl Core {
         }
     }
 
-    /// Where `record` writes (`recordings/` beside server.cfg).
+    /// Where `record` writes (`recordings/` beside server.cfg). Its lines name the file alone: they reach the chat,
+    /// where the server's own folders are nobody's business and a long path is cut.
     pub fn set_record_dir(&mut self, dir: std::path::PathBuf) {
         self.record_dir = dir;
     }
@@ -3519,7 +3520,7 @@ impl Core {
     pub fn record_start(&mut self, id: u16, file: Option<&str>) -> Result<String, String> {
         let Some(name) = self.players.get(&id).map(|p| p.name.clone()) else { return Err(format!("no player {id}")) };
         if let Some(r) = self.recorders.get(&id) {
-            return Err(format!("{name} (id {id}) is already being recorded into {}", r.path.display()));
+            return Err(format!("{name} (id {id}) is already being recorded into recordings/{}", file_of(&r.path)));
         }
         let want = file.map(str::to_string).unwrap_or_else(|| format!("{name}-{}", self.unix_time()));
         let Some(file) = recorder::file_name(&want) else { return Err(format!("not a file name: {want}")) };
@@ -3532,7 +3533,7 @@ impl Core {
                 r.entity(self.now, net, e.kind, e.nodes.iter().map(|(k, (_, d))| (*k, d.clone())));
             }
         }
-        let line = format!("record: {name} (id {id}) into {}; record stop {id} to end it", r.path.display());
+        let line = format!("record: {name} (id {id}) into recordings/{}; record stop {id} to end it", file_of(&r.path));
         self.recorders.insert(id, r);
         Ok(line)
     }
@@ -3542,7 +3543,7 @@ impl Core {
         let r = self.recorders.remove(&id)?;
         let (secs, moves) = (r.since(self.now) as f32 / 1000.0, r.moves);
         let path = r.finish();
-        Some(format!("record: stopped player {id} after {secs:.1} s, {moves} poses, in {} (vimp-bot --replay {0})", path.display()))
+        Some(format!("record: stopped player {id} after {secs:.1} s, {moves} poses: recordings/{} (vimp-bot --replay)", file_of(&path)))
     }
 
     pub fn recording_players(&self) -> Vec<u16> {
@@ -3554,7 +3555,7 @@ impl Core {
         let mut out: Vec<String> = self
             .recorders
             .iter()
-            .map(|(id, r)| format!("recording player {id}: {} ({:.0} s)", r.path.display(), r.since(self.now) as f32 / 1000.0))
+            .map(|(id, r)| format!("recording player {id}: recordings/{} ({:.0} s)", file_of(&r.path), r.since(self.now) as f32 / 1000.0))
             .collect();
         let mut files: Vec<String> = std::fs::read_dir(&self.record_dir)
             .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".vrec")).collect())
@@ -4536,4 +4537,9 @@ impl Core {
             e.relayed = false;
         }
     }
+}
+
+/// A recording's file name, for the lines `record` answers with.
+fn file_of(p: &std::path::Path) -> String {
+    p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
 }
