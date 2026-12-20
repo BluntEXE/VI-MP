@@ -24,6 +24,11 @@ the cumulative `snaps` in the client log as well as the large placements in `too
 The `trimmed` count includes small corrections during a stride and while braking. Inspect the animation
 even when the position error is small.
 
+For F7, run `--lanes jump` alone and keep the bot in view. Check the `jump test:` lines for animation,
+rise and horizontal travel on at least 12 jumps. Compare the rise with the bot's 0.55 m arc and check both
+feet leave the ground without the copy running forward. Mark idle-camera intervals separately because the
+game may stop animating the ped off screen. Use `--lanes runjump` separately for moving takeoffs.
+
 `tools/synctest_report.py <vimp.log>` turns the log of a game that watched the bots into one row per lane: how far
 each copy was from its pose, how far behind it was drawn, jumps played, getting out, shots shown, and how still each
 parked car stood (`--since`/`--until` pick a time window, `--lanes` some lanes, `--csv` writes the table). Run it
