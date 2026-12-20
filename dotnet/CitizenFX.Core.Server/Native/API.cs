@@ -5,7 +5,7 @@ using Vimp.Runtime;
 
 namespace CitizenFX.Core.Native
 {
-    public static class API
+    public static partial class API
     {
         private static T Get<T>(string name, params object[] args)
         {
@@ -45,7 +45,9 @@ namespace CitizenFX.Core.Native
         public static bool DoesEntityExist(int entity) => Get<bool>("DoesEntityExist", entity);
         public static Vector3 GetEntityCoords(int entity) => Get<Vector3>("GetEntityCoords", entity);
         public static float GetEntityHeading(int entity) => Get<float>("GetEntityHeading", entity);
+        // Compatibility with existing compiled CitizenFX resources: keep this 32-bit signature.
         public static uint GetEntityModel(int entity) => Get<uint>("GetEntityModel", entity);
+        public static ulong GetEntityModelKey(int entity) => Get<ulong>("GetEntityModel", entity);
         public static int GetEntityType(int entity) => Get<int>("GetEntityType", entity);
         public static int GetEntityHealth(int entity) => Get<int>("GetEntityHealth", entity);
         public static bool IsPedAPlayer(int ped) => Get<bool>("IsPedAPlayer", ped);
@@ -80,6 +82,8 @@ namespace CitizenFX.Core.Native
         public static int NetworkGetEntityFromNetworkId(int netId) => Get<int>("NetworkGetEntityFromNetworkId", netId);
         public static int NetworkGetNetworkIdFromEntity(int entity) => Get<int>("NetworkGetNetworkIdFromEntity", entity);
         public static int GetEntityFromStateBagName(string bagName) => Get<int>("GetEntityFromStateBagName", bagName);
+        public static int GetEntityHandleFromStateBagName(string bagName) => Get<int>("GetEntityHandleFromStateBagName", bagName);
+        public static string GetEntityStateBagNameFromHandle(int entity) => Get<string>("GetEntityStateBagNameFromHandle", entity);
         public static object GetGamePool(string poolName) => Get<object>("GetGamePool", poolName);
         public static object GetAllPeds() => Get<object>("GetAllPeds");
         public static object GetAllVehicles() => Get<object>("GetAllVehicles");

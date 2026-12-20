@@ -33,12 +33,14 @@
 //   Microphone and speakers (Settings): { cmd: 'audio_devices' } -> window.vimp.audio({ inputs, outputs: [{ id, name, default }] })
 //                    { cmd: 'mic_test', on, input, output, monitor, gain } -> window.vimp.level(0..1) 25 times a second (-1: failed)
 //                    { cmd: 'sound_test', output }   a two-note chime on those speakers
+//   Diagnostics (Settings): { cmd: 'diag' } puts VI:MP's logs and a summary in a .zip beside config.ini and shows
+//                    it in Explorer (cli/src/diag.rs), with notices as it goes | { cmd: 'logs_open' } opens that folder
 //   The game Connect started -> window.vimp.session({ stage, addr, name }) or (null) once it is gone.
 //                    stage: starting (`vimp play` returned, the game's .exe is not open yet: Connect waits) |
 //                    ingame (the game's .exe is open) | running (older hosts: it runs, the server does not say).
 //   Updates (GitHub releases): { cmd: 'update_check' } | { cmd: 'update_install' } | { cmd: 'update_restart' }
 //                    | { cmd: 'update_resume' }   (a pinned version: the pin goes and updates are back on)
-//                    -> window.vimp.update({ status, current, latest, beta, page, notes, progress, error, mode, channel })
+//                    -> window.vimp.update({ status, current, latest, beta, page, notes, progress, error, mode, channel, checkHealth })
 //                    status: checking|current|available|pinned|downloading|installing|restarting|updated|error|off|dev
 //                    (updated: the new files are in place but it could not restart by itself: Restart now)
 //                    (pin: the version picked to stay on, or null; pinned: a newer one is out, but it stays)
@@ -617,7 +619,7 @@
     ['tag_range', [50, 100, 150, 250, 500].map((v) => [String(v), t('unit.m', { n: v })])],
     ['ui_scale', PCT([0.75, 0.9, 1, 1.1, 1.25, 1.5])],
     ['voice', ONOFF()],
-    ['voice_mode', [['ptt', t('opt.voice.ptt')], ['open', t('opt.voice.open')]]],
+    ['voice_mode', [['ptt', t('opt.voice.ptt')], ['open', t('opt.voice.open')], ['listen', t('opt.voice.listen')]]],
     ['voice_volume', PCT([0, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2])],
     ['mic_gain', PCT([0.5, 0.75, 1, 1.5, 2, 3])],
     ['chat_lines', [3, 5, 7, 10, 15].map((v) => [String(v), String(v)])],
@@ -724,6 +726,8 @@
     }
     $('#settings').innerHTML = `<h1>${esc(t('nav.settings'))}</h1>
       <div class="row"><label>${esc(t('set.setup'))}</label><span class="note">${esc(t('set.setup.hint'))}</span><div class="btn2" id="s-setup">${esc(t('set.setup.run'))}</div></div>
+      <div class="row"><label>${esc(t('set.diag'))}</label><span class="note">${esc(t('set.diag.hint'))}</span><div class="btn2" id="s-diag">${esc(t('set.diag.run'))}</div>
+        <div class="hint">${esc(t('set.diag.more'))} <a href="#" class="lnk" id="s-logs">${esc(t('set.diag.folder'))}</a></div></div>
       <h2>${esc(t('set.h.language'))}</h2>${pick('language', ...lh('language'))}
       <h2>${esc(t('set.h.profile'))}</h2>${text('name', ...lh('name'))}
       ${pick('discord', ...lh('discord'))}
@@ -737,7 +741,8 @@
       <h2>${esc(t('set.h.updates'))}</h2>${pick('auto_update', ...lh('auto_update'))}
       ${pick('update_channel', ...lh('update_channel'))}
       ${pick('news', ...lh('news'))}
-      <div class="row"><label>${esc(t('set.version'))}</label><span class="note" id="upd-note">${esc(updNote())}</span><div class="btn2" id="upd-check2">${esc(t('set.version.check'))}</div></div>
+      <div class="row"><label>${esc(t('set.version'))}</label><span class="note" id="upd-note">${esc(updNote())}</span><div class="btn2" id="upd-check2">${esc(t('set.version.check'))}</div>
+        <div class="hint" id="upd-health" ${updateHealthNote() ? '' : 'hidden'}>${esc(updateHealthNote())}</div></div>
       <div id="ver-row">${versionRow()}</div>
       <h2>${esc(t('set.h.ingame'))}</h2>${v.ingame ? `<div class="hint">${esc(t('set.h.ingame.hint'))}</div>` + GAME().map((r) => gamePick(v.ingame, r)).join('') + audioRows(v.ingame)
         + `<h2>${esc(t('set.h.keys'))}</h2><div class="hint">${esc(t('set.h.keys.hint'))}</div>` + KEYS().map((r) => gamePick(v.ingame, r)).join('')
@@ -763,11 +768,12 @@
       ${devPick(g, 'voice_output_device', esc(t('audio.out')), a.outputs, esc(t('audio.out.hint')))}
       <div class="row"><label>${esc(t('audio.mictest'))}</label>
         <div class="meter" id="a-meter">${'<i></i>'.repeat(30)}</div>
-        <div class="btn2 ${st.micOn ? 'on' : ''}" id="a-mic">${esc(t(st.micOn ? 'audio.stop' : 'audio.test'))}</div>
+        <div class="btn2 ${st.micOn ? 'on' : ''}" id="a-mic" aria-disabled="${g.voice_mode === 'listen' ? 'true' : 'false'}">${esc(t(st.micOn ? 'audio.stop' : 'audio.test'))}</div>
         <div class="hint"><label class="check"><input type="checkbox" id="a-monitor" ${st.monitor ? 'checked' : ''}> ${esc(t('audio.monitor'))}</label> · ${esc(t('audio.mictest.hint'))}</div></div>
       <div class="row"><label>${esc(t('audio.outtest'))}</label><span class="note">${esc(t('audio.outtest.hint'))}</span><div class="btn2" id="a-play">${esc(t('audio.play'))}</div></div>`;
   };
   const micTest = (on) => {
+    if (on && $('#g-voice_mode')?.value === 'listen') return;
     st.micOn = on;
     const v = (id) => ($(id) || {}).value || '';
     send(on ? { cmd: 'mic_test', on: true, input: v('#g-voice_input_device'), output: v('#g-voice_output_device'), monitor: !!st.monitor, gain: v('#g-mic_gain') || '1' } : { cmd: 'mic_test', on: false });
@@ -1391,6 +1397,17 @@
     return ['checking', 'current', 'current.pin', 'available', 'pinned', 'downloading', 'installing', 'restarting', 'updated', 'error', 'off', 'dev'].includes(k)
       ? t(`upd.${k}`, { ...v, cur }) : cur;
   }
+  function updateHealthNote() {
+    const u = st.update;
+    if (!u?.checkHealth || u.status === 'dev') return '';
+    const { lastSuccessMs, failedSinceMs } = u.checkHealth;
+    const date = (ms) => !Number.isSafeInteger(ms) || ms <= 0 || ms > 8640000000000000 ? ''
+      : new Date(ms).toLocaleString(I18N.code, { dateStyle: 'medium', timeStyle: 'short' });
+    const channel = t(u.channel === 'beta' ? 'ver.staging' : 'ver.stable');
+    const last = date(lastSuccessMs), failed = date(failedSinceMs);
+    const success = last ? t('set.version.last_check', { channel, date: last }) : t('set.version.no_check', { channel });
+    return failed ? `${success} · ${t('set.version.failed_since', { date: failed })}` : success;
+  }
   function updFooter() {
     const u = st.update; if (!u) return '';
     const v = { version: u.latest, progress: pct(u.progress) };
@@ -1789,6 +1806,8 @@
     if (tg.closest('#s-save')) return saveSettings();
     if (tg.closest('#a-mic')) return micTest(!st.micOn);
     if (tg.closest('#a-play')) return send({ cmd: 'sound_test', output: ($('#g-voice_output_device') || {}).value || '' });
+    if (tg.closest('#s-diag')) return send({ cmd: 'diag' });
+    if (tg.closest('#s-logs')) { e.preventDefault(); return send({ cmd: 'logs_open' }); }
     const br = tg.closest('[data-browse]'); if (br) return send({ cmd: 'browse', what: br.dataset.browse });
     const pr = tg.closest('[data-profile]');
     if (pr) { send({ cmd: 'profile', name: pr.dataset.profile, remove: !!tg.closest('[data-remove]') }); $('#profiles').hidden = true; return; }
@@ -1827,6 +1846,11 @@
   document.addEventListener('change', (e) => {
     if (mac && e.target.id === 's-language') { send({ cmd: 'settings', language: e.target.value }); return; }
     if (e.target.id === 's-version') { st.verPick = e.target.value; st.verConfirm = null; drawVersionRow(); return; }
+    if (e.target.id === 'g-voice_mode') {
+      const listen = e.target.value === 'listen';
+      $('#a-mic')?.setAttribute('aria-disabled', String(listen));
+      if (listen && st.micOn) micTest(false);
+    }
     if (e.target.id === 'a-monitor') st.monitor = e.target.checked;
     if (st.micOn && (e.target.id === 'a-monitor' || e.target.matches('[data-dev]') || e.target.id === 'g-mic_gain')) micTest(true);
   });
@@ -2002,6 +2026,8 @@
       if (u.status === 'available' && was !== 'available' && was !== 'checking') st.updHidden = false;
       drawFooter(); drawUpdate();
       const n = $('#upd-note'); if (n) n.textContent = updNote();
+      const h = $('#upd-health');
+      if (h) { h.textContent = updateHealthNote(); h.hidden = !h.textContent; }
       // config.ini changed under the form (a version picked: channel, or auto -> notify for a pin): Settings
       // follows, so Save does not write the old values back. Only what changed there, not what is being edited.
       const had = st.updCfg; st.updCfg = { mode: u.mode, channel: u.channel };

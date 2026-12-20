@@ -42,4 +42,36 @@ inline float renewWhenLeft(float horizonM, bool runHorizon) { return runHorizon 
 // The pace (move blend ratio) for a sprint's copy: at least a sprint's.
 inline float pace(float fromSpeed, uint8_t g) { return g == SPRINT && fromSpeed < 3.0f ? 3.0f : fromSpeed; }
 
+// Keep the first task in the running range while the player accelerates. Its
+// whole range is narrower than the 0.5 change that restarts a straight task.
+inline float orderPace(float blend, uint8_t gait) {
+    return gait == RUN ? std::fmax(1.55f, std::fmin(2.0f, blend)) : gait == SPRINT ? 3.0f : blend;
+}
+inline float orderSpeed(float speed, uint8_t gait) {
+    return gait == RUN ? std::fmax(speed, 4.0f) : gait == SPRINT ? std::fmax(speed, 6.5f) : speed;
+}
+
+// Trim along the path only, leaving vertical motion and lateral obstacle avoidance to the task.
+inline float strideTrim(float behind, float dt) {
+    float gap = std::fabs(behind) - 0.25f;
+    if (!std::isfinite(gap) || gap <= 0 || dt < 0.045f) return 0;
+    return std::copysign(std::fmin(gap * 4.0f, 3.5f) * std::fmin(dt, 0.055f), behind);
+}
+
+inline bool braking(uint64_t now, uint64_t runningAt, uint8_t gait, float speed, float gap) {
+    return runningAt && now - runningAt < 1400 && gait == STILL && speed < 0.5f && gap < 4.0f;
+}
+
+// Close a standing jump's height error over about 100 ms. Limit the correction
+// after missed poses and don't keep injecting upward speed at the apex.
+inline float standingJumpVz(float heightError, float senderVz) {
+    if (!std::isfinite(heightError) || !std::isfinite(senderVz)) return 0;
+    const float correction = std::fmax(-3.5f, std::fmin(3.5f, heightError * 10.0f));
+    return std::fmax(-8.0f, std::fmin(5.0f, senderVz + correction));
+}
+
+inline float standingJumpGain(float distance) {
+    return distance > 0.15f ? 1.5f / distance : 10.0f;
+}
+
 }  // namespace gait

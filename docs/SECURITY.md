@@ -215,6 +215,24 @@ Pages run in WebView2 (`cli/src/nui.rs`), which also checks resource names and p
 servers you trust, as with any game that runs server-provided scripts. Server-side resources are code the server's
 owner chose to run, with the server's rights.
 
+A server resource's active `ui_page` can request a [live game view](NUI.md#live-game-view-in-a-resource-page)
+without a prompt. It sees the player's current game frame, including the game's HUD, before VI:MP adds resource
+pages. This does not capture the desktop, microphone or webcam. The NUI helper checks the requesting frame's
+WebView2 source against the registered resource page and returns read-only pixels to that frame. Personal pages
+have no game view. The built-in transport stays on this PC. As with screenshots, a resource could itself record
+or forward what it receives. CSS cropping does not restrict which pixels a resource can read or transmit.
+
+The `game-view` example lets a player start a public or restricted one-way stream. Any player on the server
+can tune in to a public stream without further approval. Use `/viewstop` to take it offline. The local
+`/viewrtc` test keeps both endpoints and their session descriptions inside the page.
+
+Player streams use [relay-only ICE](https://www.w3.org/TR/webrtc/#dom-rtcicetransportpolicy-relay).
+The browser sends only TURN candidates, clears related addresses and replaces SDP connection addresses
+with placeholders. The example server rejects direct candidates. If TURN fails, the example closes the call.
+The other player sees relay endpoints. The game server and TURN operator still see client network addresses.
+The TURN credentials sent to each client are readable by that client. Use short-lived credentials and
+keep the signing key on a trusted service. Other resources control their own WebRTC configuration and sharing.
+
 The microphone is opened only for voice chat (`voice=0` in `vimp.ini` turns it off) and by the Settings screen's
 level meter.
 
@@ -322,8 +340,20 @@ What this stops, and what it does not:
   replaces its own `.exe` when it updates.
 - **It is new and has few users.** Reputation-based engines flag rare files.
 
+- **The installer is a standard Inno Setup installer.** Sandboxes such as VirusTotal's tag every Inno Setup
+  installer the same way: `overlay` (the compressed files are appended after the setup program), `obfuscated` /
+  `ObfuscatedPoly` (that LZMA2 data looks random to a heuristic), `self-delete` (the uninstaller copies itself to
+  %TEMP% to remove the folder it runs from, then deletes that copy), `detect-debug-environment` and `crypto`
+  (Inno Setup's own runtime). These describe how Inno Setup works, not anything VI:MP adds; a handful of
+  machine-learning engines may call such an unsigned file "Unsafe" or "Malicious". Code signing is what makes these
+  verdicts go away over time.
+
 If your antivirus quarantines a file, check the download (below) before allowing it, and report the false positive
 to the antivirus vendor. Never turn your antivirus off for VI:MP.
+
+Maintainers: VirusTotal keeps the list of where to report a false positive to each engine at
+<https://docs.virustotal.com/docs/false-positive-contacts>. Send the file (or its SHA-256 and the release link), say
+it is an open-source program built by GitHub Actions from this repository, and link this page.
 
 ## How to check a download
 

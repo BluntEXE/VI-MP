@@ -44,7 +44,15 @@ inline bool ownStall(uint64_t passGapMs, const Params& k) {
 }
 
 struct Lateness {
+private:
     std::deque<int32_t> late;  // ms, newest last
+    // Only the order statistic is shared across an owner's replicas: each replica still has its own interval and delay.
+    // Owned by the game thread. Size scratch on receive; percentile reads never allocate, even after a window change.
+    mutable std::vector<int32_t> scratch;
+    mutable size_t cachedRank = static_cast<size_t>(-1);
+    mutable int32_t cachedValue = 0;
+
+public:
     uint64_t lastAt = 0;       // when the newest came (our clock)
 
     void add(int32_t ms, uint64_t now, size_t window) {
@@ -52,25 +60,29 @@ struct Lateness {
         // hold the delay at its maximum for the next 3 s.
         late.push_back(std::max<int32_t>(-1000, std::min<int32_t>(ms, 1000)));
         while (late.size() > window) late.pop_front();
+        if (scratch.size() < late.size()) scratch.resize(late.size());
+        cachedRank = static_cast<size_t>(-1);  // two packets can have the same local timestamp
         lastAt = now;
     }
 
     // A percentile (0..1) of the last latenesses, for the log; INT32_MIN with fewer than 5.
     int32_t pct(float q) const {
         if (late.size() < 5) return INT32_MIN;
-        std::vector<int32_t> v(late.begin(), late.end());
-        size_t i = static_cast<size_t>(q * static_cast<float>(v.size() - 1) + 0.5f);
-        std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(i), v.end());
-        return v[i];
+        const size_t i = static_cast<size_t>(q * static_cast<float>(late.size() - 1) + 0.5f);
+        if (i != cachedRank) {
+            auto end = std::copy(late.begin(), late.end(), scratch.begin());
+            std::nth_element(scratch.begin(), scratch.begin() + static_cast<std::ptrdiff_t>(i), end);
+            cachedValue = scratch[i];
+            cachedRank = i;
+        }
+        return cachedValue;
     }
 
     // The delay this sender needs (ms). No poses yet: delay_ms.
     int target(const Params& k) const {
-        if (late.size() < 5) return k.minMs;
-        std::vector<int32_t> v(late.begin(), late.end());
-        size_t i = static_cast<size_t>(k.pct * static_cast<float>(v.size() - 1) + 0.5f);
-        std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(i), v.end());
-        int want = v[i] + k.intervalMs + k.marginMs;
+        const int32_t lateness = pct(k.pct);
+        if (lateness == INT32_MIN) return k.minMs;
+        int want = lateness + k.intervalMs + k.marginMs;
         return std::max(k.minMs, std::min(want, k.maxMs));
     }
 };

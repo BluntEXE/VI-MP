@@ -50,6 +50,9 @@ print(('pos=(%.2f, %.2f, %.2f) h=%.2f'):format(pos.x, pos.y, pos.z, heading))
 - **Entity handles:** GTA VI's 128-bit entity GUIDs are translated transparently to integer handles (`0` = invalid).
 - **Vectors:** Pass either a `vector3(x, y, z)`, `{x, y, z}`, or three floats `x, y, z`.
 - **64-bit model & item keys:** Pass `'0x'` + 16 hex digits (e.g. `'0x32EDCFD0174003E8'`) or a 64-bit integer.
+  The generic hash parameter still treats integers from `-2147483648` to `4294967295` as legacy 32-bit hashes.
+  Use the full hex string when the 64-bit key has the same Lua integer value as a signed 32-bit hash: `-1` sends
+  `0x00000000ffffffff`, while `'0xffffffffffffffff'` sends all 64 bits.
 - **Direct invocation & pointers:**
   - `Citizen.InvokeNative(hash, ...)`
   - Output pointer markers (up to 8 per call; written values are returned as extra Lua results):
@@ -97,7 +100,7 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 
 | Function | Arguments & units | Returns | Notes |
 |---|---|---|---|
-| `CreateVehicle(model, x, y, z [, heading])` | `model: int\|string` (**64-bit model key**), coords (**meters**, or `vector3`), `heading` (**degrees**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread** — yields until GTA VI finishes async vehicle creation. |
+| `CreateVehicle(model, x, y, z [, heading])` | `model: int\|string` (**64-bit model key**), coords (**meters**, or `vector3`), `heading` (**degrees**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread** — yields until GTA VI finishes async vehicle creation. Stopping the resource cancels requests that have not returned a handle. Abandoned ready results expire after 30 s. A returned vehicle is managed by the caller as before. |
 | `CreatePed(pedType, model, x, y, z [, heading, isNetwork, scriptHost])` | `model: int\|string` (**64-bit model key**, or a name such as `'player_story000_01'`), coords (**meters**, or `vector3`), `heading` (**radians**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game: the other players do not see the ped (`isNetwork`, `scriptHost` and `pedType` are ignored). At most **32** a resource and 64 in all. Deleted when the resource stops or the player leaves. See [Peds](#peds). |
 | `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | a ped `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). Blends, flag, rate and locks are not used. See [Peds](#peds). |
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
@@ -111,17 +114,21 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `SetPlayerOutfitItem(hash, variant?)` | unsigned 32-bit integers, variant defaults to zero | `ok: bool, reason?: string` | On by default with outfit sync and body support; `outfit_edit=0` in the client's vimp.ini turns it off. Replaces one occupied non-body slot inferred from the item. Captures the current body and keeps unrelated item variants. True means the game accepted a build request. Check the appearance after streaming. Wait at least 1.5 seconds between requests. |
 | `SetPlayerOutfit(items, variants?)` | `items: (int\|string)[]` (max **64** MetaPed item hashes), `variants: int[]` (the style of each item, at the same place) | `ok: bool, reason?: string` | **VI:MP extension:** dresses local ped in GTA VI MetaPed items (unlisted items come off; without `variants` each in its plain style) and syncs to others within 1–2 s. |
 | `GetPlayerOutfit()` | — | `{hash, variant, category}[]` | **VI:MP extension:** last read MetaPed items worn by local ped (updated 1 Hz). |
+| `GetSharedNpcs()` | — | table keyed by network ID | Lua. Local ped handles for shared NPCs in scope, including remote copies. Iterate with `pairs`. Handles can change. |
+| `GetSharedNpcOutfit(netId)` | nonzero uint16 | `{hash, variant, category}[]` or `nil, reason` | Lua. Reads the current outfit on the client that owns the NPC. Other clients get `not owner`. An empty or unreadable capture returns `capture failed`. |
+| `RemoveSharedNpcOutfitPiece(netId, hash, variant, category)` | nonzero uint16 ID, three uint32 values from the read (only variant can be zero) | `ok, reason?` | Lua. On the owning client, requests removal only if the hash and category are unique and the variant still matches. A changed or ambiguous item returns `garment changed`. Success means the request was issued. Read again after streaming to confirm. |
 | `SetPedBodyShape(ped, controls)` | any ped, `{ ['334633c1'] = 0.4, ... }` or `{ neck_fat = 0.4 }` (ids as 1 to 8 hex digits, or numbers, or names; at most **256**) | `ok: bool, reason?: string` | **VI:MP extension**, see [Body shape](#body-shape). |
 | `GetPedBodyShape(ped)` | any ped | `{ [id] = offset }` or `nil` | The offsets on the ped now; not those of controls it lacks or the game took back. |
 | `GetPedBodyControls(ped)` | any ped | `{ { id, value }, ... }` or `nil, reason` | The body controls this ped has, with its **own** values (without our offsets). |
 | `SetPedBodyScale(ped, scale)` | any ped, `1.0` = its own size | `ok: bool, reason?: string` | **VI:MP extension**, see [Body shape](#body-shape). |
 | `ResetPedBody(ped)` | any ped | `ok: bool, reason?: string` | Shape and size back to the ped's own. |
 | `DeleteEntity(e)` / `DeleteVehicle` / `DeletePed` / `DeleteObject` | `e: entity` | — | Marks entity as mission entity and deletes it by value. An entity that is gone already: nothing. |
-| `GetEntityModel(e)` | `e: entity` | `integer` (**64-bit key**) | Returns full 64-bit GTA VI model key (raw native keeps 32 bits). |
+| `GetEntityModel(e)` | `e: entity` | `integer` (**64-bit key**) | Returns full 64-bit GTA VI model key (also preserved by `Citizen.InvokeNative`). |
 | `GetEntityModelNameHash(e)` | `e: entity` | `integer` (joaat, 32 bits) or `nil` | The joaat of the model's **name**, which the game keeps beside the 64-bit key (e.g. `GetHashKey('dinghy')`). Lets a script match a 64-bit key with a model name list. Read-only. |
 | `GetLoadedVehicleModels()` | — | `{ { key, nameHash, count }, ... }` | Every vehicle model in the game's vehicle pool now, once each: 64-bit `key`, name joaat `nameHash`, `count` vehicles using it. Read-only. |
 | `GetGroundZFor_3dCoord(x, y, z)` / `GetGroundZFor3dCoord` | `x, y, z` (**meters**, or `vector3`; `z` default `1000.0`) | `found: bool, groundZ: number` (**meters**) | Probes ground elevation below `(x, y, z)`. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: entity`, `last?: boolean` | `entity` (`0` if none) | Current vehicle or local player's last vehicle. |
+| `VimpBuildingDoor(entity [, mode [, expectedDoorId [, ratio]]])` | `entity: entity`, `mode?: 'read' \| 'unlock' \| 'lock' \| 'clear' \| 'move'` (default `'read'`), `expectedDoorId?: integer` (64-bit door ID filter, `0` = any), `ratio?: number` (target open ratio for `'move'`, default `0.0`) | `doorId: integer, locked: boolean, openRatio: number` (or nothing if entity is not a building door) | **VI:MP extension:** inspects or controls a GTA VI building door purely via game natives (`GetDoorFromEntity`, `RequestSetDoorFlags`, `ClearDoorFlagsRequest`, `IsLockedDoor`, `GetDoorOpenRatio`, `SetDoorOpenRatio`, `CloseDoor`). Local to this client. |
 | `TakeVimpScreenshot([options,] cb)` | `options.width` (most **pixels** wide, default `1280`, never wider than the game), `options.quality` (JPEG, `0..1`, default `0.92`); `cb(data, err)` | `integer` (the request's number) | **VI:MP extension:** a picture of the game's frame **without the resource pages on it** (a phone's camera app). `data` is `"data:image/jpeg;base64,..."`; on failure it is `nil` and `err` says why. Works only while the pages are drawn in the game's frame (not in the overlay window fallback), and not when the game outputs HDR10. The copy is made at the next frame and encoded on a thread of its own; `cb` runs a few frames later, or with an error after 5 s. A picture is a few hundred KB: send it to the server with `TriggerLatentServerEvent`. |
 
 ### Peds
@@ -156,6 +163,12 @@ end)
 - `TaskPlayAnim` with `-1` lasts until `ClearPedTasks` or `StopAnimTask(ped, dict, name, blend)`: a clip made to loop
   goes on, another one holds its last frame. FiveM's flags (loop, upper body, hold) have no known counterpart here.
 
+### Zones (colshapes)
+
+`CreateColshapeSphere` and the other `...Colshape...` functions, `GetEntitiesInRadius`, and the events
+`onColshapeEnter` and `onColshapeExit` are the server's, with the entities this game knows: see
+[Zones in SERVER-API.md](SERVER-API.md#zones-colshapes-shared).
+
 ### Body shape
 
 `SetPedBodyShape` and `SetPedBodyScale` change the body of any ped this client has: the player's own or another
@@ -185,6 +198,157 @@ end
 - Reasons: `no ped`, `not ready` (the ped's body is not there yet: try again), `none of the controls is on this ped`,
   `bad value`, `bad control id`, `too many controls`, `too many peds` (128 held at once), `unsupported` (not the game
   build VI:MP knows: nothing is read or written).
+
+### Map blips (client Lua)
+
+Start with a handle from `BlipAddForCoords`, `BlipAddForEntity` or `BlipAddForStyle` in this
+resource. Set the sprite and modifiers first. These extensions are local to the current client.
+Check for each function if the resource also runs on earlier clients.
+
+- `SetBlipCustomName(handle, text)` supplies a literal UTF-8 name for map selection and the legend.
+  The game decides whether a given style can be selected. A name alone does not insert a row.
+- `SetBlipDescription(handle, text[, icon])` adds a detail line to the pause-map cursor caption.
+  Supply a selectable blip with a display name. The optional icon is `"none"` (default) or `"cash"`.
+  The description follows the name's text limits. An empty string clears it. The list still uses
+  the original single-line name. Removing the blip or stopping its resource releases the detail.
+- `SetBlipIconScale(handle, factor)` scales the sprite on this blip. `1.0` restores its native size.
+  Repeating a value does not compound it. This is separate from the game's area scale.
+- `SetBlipInLegend(handle, visible)` requests an entry in the pause map's Personal list when
+  enabled and adds the key needed to draw and select the marker there. Pass `false` to undo this resource's
+  registration without deleting the blip. Existing game entries and the original style remain.
+  The game decides the order and can still show the blip under other filters.
+
+Each call returns `true` when accepted, or `false, reason`. The game can defer changes.
+Call once after setup. The client reapplies scale and legend options for up to six ticks after
+a change to allow for deferred sprites. Remove your blips as usual when stopping the resource.
+
+| Reason | Meaning |
+|---|---|
+| `invalid_handle` | Expected a positive integer in the signed 32-bit range. |
+| `invalid_text` | Use 1–64 bytes of UTF-8. Empty or space-only text, control characters, line and paragraph separators, double quotes and tildes are rejected. |
+| `unsupported` | The build or function checks failed, or a previous game call faulted. |
+| `blip_missing` | No script blip was found for this handle. |
+| `not_owned` | The handle was not created by this Lua resource. |
+| `invalid_scale` | Expected a finite number from 0.1 to 4.0 inclusive. |
+| `invalid_sprite` | The game's sprite has no usable dimensions. |
+| `invalid_visibility` | Expected a boolean. |
+| `invalid_highlight` | Pass a boolean for the tab highlight. |
+| `invalid_icon` | Expected a tab icon hash or a supported description icon, depending on the function. |
+| `not_tab` | Only custom top-level categories have a sidebar icon and highlight. |
+| `map_unavailable` | The map registry is not ready. |
+| `invalid_styles` | The game's style list is unavailable. |
+| `registration_failed`, `removal_failed` | The requested list change could not be verified. |
+| `game_fault` | A game call faulted. Further requests are disabled for the session. |
+
+### Pause-map categories (client Lua)
+
+Each call returns `true` when the local registry accepts the change, or `false, reason`. The map takes a snapshot when it opens. Close and reopen
+it to see edits. Register the layout once per resource, then assign blips as you create them.
+
+- `CreateMapCategory(id, label[, icon])` appends a tab. Use a 32-bit game icon hash or omit it for the default.
+- `SetMapCategoryIcon(id, icon)` replaces the sidebar icon on a custom tab. Use zero to restore the
+  default book. These are native sidebar picture keys. A world sprite hash may produce an empty icon.
+- `SetMapCategoryHighlighted(id, boolean)` requests the native highlighted or plain tab appearance.
+  This is independent of focus and does not change the icon or the visibility of Story.
+- `SetMapCategoryIconColor(id, rgbOrNil)` sets the icon tint for a tab created by this resource.
+- `SetMapCategoryHighlightColor(id, rgbOrNil)` sets the highlight tint for that tab. Enable the highlight
+  separately with `SetMapCategoryHighlighted`. Both color setters accept an integer `0xRRGGBB` (including
+  `0x000000` for black) or an explicit `nil` to restore the respective game default. Invalid values return
+  `false, "invalid_color"`. Built-in tabs and groups do not accept color overrides.
+  If the optional native color integration could not start, these setters return
+  `false, "color_unavailable"`. Reopen the map to apply the changes. Two tabs
+  may share an icon and use different tints. The game still supplies opacity
+  and the selection background.
+- `CreateMapGroup(tabId, id, label)` adds a selectable group to a custom tab. The tab includes its visible
+  groups' blips. Focusing a group previews its blips. Groups cannot contain other groups.
+- `AddMapHeading(parentId, label)` inserts a section heading in a custom tab or group. Rows follow insertion
+  order. Empty tabs, groups and sections are skipped.
+- `SetBlipMapGroup(handle, parentId)` moves a blip to one custom tab or group. Pass `nil` explicitly to
+  unassign it. Each blip can have one custom parent. The Personal list and minimap are independent.
+- `SetMapCategoryVisible(id, boolean)` shows or hides a custom tab or group. For the built-in IDs
+  `personal`, `story`, `robberies`, `activities`, `vehicles`, `weapons`, `clothing` and `food`, `true` clears
+  only your resource's hide request. Keep at least one populated tab visible.
+- `RemoveMapCategory(id)` removes a custom tab or group and its contents. The blips themselves remain.
+  Stopping the resource releases its categories and hide requests.
+
+Custom IDs are case-sensitive and unique within the resource. Use 1–48 ASCII letters, digits, dots,
+underscores or hyphens. Built-in IDs are reserved. Labels follow the blip text rules above. Across all
+resources, up to 128 custom categories can exist, of which at most 7 can be tabs. Each tab or group holds
+up to 128 rows, including headings. The client reserves up to 1,024 distinct category and heading labels per session.
+
+| Reason | Meaning |
+|---|---|
+| `invalid_id`, `duplicate_id` | The ID is reserved, malformed or already in use in this resource. |
+| `unknown_parent`, `unknown_category` | The requested parent or category does not exist in this resource. |
+| `invalid_parent` | The assignment needs a nonempty ID or an explicit nil. |
+| `invalid_label` | The label is invalid or the client could not allocate a text key. |
+| `group_depth` | Only a tab can contain a group. |
+| `category_limit`, `tab_limit`, `row_limit` | The category, tab or row budget is full. |
+| `map_storage` | The client could not store the change. |
+
+The client resolves these 32-bit keys to the corresponding stock pictures before hiding any tabs.
+
+| Tab | Picture key | Tab | Picture key |
+|---|---|---|---|
+| Personal | `0xA273BAB9` | Vehicles | `0x429DEDB6` |
+| Story | `0x0968CE4A` | Weapons | `0xBBC532C0` |
+| Robberies | `0xEF408E04` | Clothing | `0xEC66FD5B` |
+| Activities | `0xD8EFC63C` | Food | `0xBA160184` |
+
+### Network ids and entity lists
+
+An entity's handle is this game's own number: another player's game has another one for the same car. Its **network id** is
+the same in every game and on the server, so that is what goes in an event. In Lua, JavaScript and C#:
+
+```lua
+-- client
+TriggerServerEvent('garage:lock', NetworkGetNetworkIdFromEntity(car))
+
+-- server
+RegisterNetEvent('garage:lock', function(net)
+    local car = NetworkGetEntityFromNetworkId(net)
+    if GetEntityType(car) ~= 2 then return end
+    print(GetPlayerName(source) .. ' locks vehicle ' .. car)
+end)
+```
+
+| Function | Arguments & units | Returns | Notes |
+|---|---|---|---|
+| `NetworkGetNetworkIdFromEntity(entity)`, `VehToNet`, `PedToNet`, `ObjToNet` | `entity` | `integer` | `0` when VI:MP does not share the entity. A player's ped has its player's server id. |
+| `NetworkGetEntityFromNetworkId(net)`, `NetToVeh`, `NetToPed`, `NetToObj`, `NetToEnt` | `net: integer` | `entity` | `0` when this game does not have it: out of range, not made yet, or no such id. |
+| `NetworkDoesNetworkIdExist(net)`, `NetworkDoesEntityExistWithNetworkId(net)` | `net: integer` | `boolean` | Whether this game has the entity now. |
+| `NetworkGetEntityIsNetworked(entity)` | `entity` | `boolean` | Whether it has a network id. |
+| `NetworkGetEntityOwner(entity)` | `entity` | `integer` (player index) | Whose game moves it: give it to `GetPlayerServerId`. This player for what is only in this game, `-1` when the server keeps it or there is no such entity. |
+| `NetworkHasControlOfEntity(entity)`, `NetworkHasControlOfNetworkId(net)` | `entity` or `net` | `boolean` | Whether this game moves it. Also `true` for what is only in this game. |
+| `NetworkRequestControlOfEntity(entity)`, `NetworkRequestControlOfNetworkId(net)` | `entity` or `net` | `boolean` | `true` when it is ours already. Else `false`, and for a vehicle no one drives within 10 m the server is asked for it (once a second at most): look at `NetworkHasControlOfEntity` in the next frames. The server may say no, and players and NPCs are never handed over this way, so give up after a while. |
+| `GetGamePool(name)` | `'CPed'`, `'CVehicle'` or `'CObject'` | `entity[]` | Everything of that kind in this game now, shared or not: people (players and this player too), vehicles, objects. `'CPickup'`, `'CNetObject'` and any other name give an empty list. |
+| `FindFirstPed()`, `FindFirstVehicle()`, `FindFirstObject()`, `FindFirstPickup()` | — | `find, entity` | The same lists, one entity at a time. `entity` is `0` when the list is empty. |
+| `FindNextPed(find)`, `...Vehicle`, `...Object`, `...Pickup` | `find: integer` | `found: boolean, entity` | |
+| `EndFindPed(find)`, `...Vehicle`, `...Object`, `...Pickup` | `find: integer` | — | A resource has 32 open at most: the oldest one ends. |
+
+- Shared entities are the players, the vehicles someone drives or drove, and the traffic, parked cars and NPCs that VI:MP
+  shares. A vehicle from `CreateVehicle` has no id until someone drives it. Objects never have one.
+- The lists are read once for each frame and kept for every resource. Reading one is cheap, going through it 60 times a
+  second is not: ask when it is needed, or a few times a second.
+- On a game build other than 1.0.2.1 `GetGamePool` gives only the shared entities.
+- An id in an event is what that player's game says. On the server, check it before acting: that it is a vehicle, and that
+  the player is near it.
+- `Entity(id).state` takes the network id on both sides, not the handle. Use
+  `GetEntityStateBagNameFromHandle(entity)` to get the bag name for a local shared entity, or
+  `GetEntityHandleFromStateBagName(bagName)` to go from a state bag callback to the live local entity:
+
+```lua
+AddStateBagChangeHandler('garage:locked', nil, function(bagName, _, locked)
+    local vehicle = GetEntityHandleFromStateBagName(bagName)
+    if vehicle == 0 or not IsEntityAVehicle(vehicle) then return end
+    -- Use vehicle with gameplay natives; use bagName with GetStateBagValue.
+    TriggerEvent('garage:showLockChanged', vehicle, locked)
+end)
+```
+
+Only replicas present in this client's shared-entity registry resolve. A state callback can arrive before the
+copy has streamed in; 0 means not available yet. Resolve again after waiting rather than caching handles across
+stream-out, replacements or reconnects. A bare bag name does not identify an entity generation.
 
 ### Resource drawing
 
@@ -277,6 +441,7 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 - `window.invokeNative('openUrl', url)` / `window.open(url)` → opens `https:`, `http:`, or `discord:` links in Windows (rate-limited to 1/s, max 2048 chars).
 - Runtime JS errors are forwarded (rate-limited) to `vimp.log` and the F8 console. The uncaught ones also trigger [`onClientScriptError`](#script-errors).
 - Type `nui_devtools` in the **F8 console** to inspect your live NUI DOM, network callbacks, and console in WebView2 DevTools.
+- The page's `console.log`, `console.warn`, `console.error` and the like also go to `vimp.log` and the F8 console, as `nui: [resource] ...` (rate-limited).
 
 ---
 
@@ -287,12 +452,12 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 | Functions | Arguments & units | Behavior |
 |---|---|---|
 | `MumbleIsConnected()` | — | Returns `true` (`mumbleConnected` fires 500 ms after resource start). |
-| `MumbleSetVoiceChannel(ch)` / `NetworkSetVoiceChannel(ch)` / `NetworkClearVoiceChannel()` | `ch: integer` (`0` = none) | Sets active voice channel. |
+| `MumbleSetVoiceChannel(ch)` / `NetworkSetVoiceChannel(ch)` / `MumbleClearVoiceChannel()` / `NetworkClearVoiceChannel()` | `ch: integer` (`0` = none) | Sets or clears the active voice channel. |
 | `MumbleGetVoiceChannelFromServerId(id)` | `id: integer` | Local channel or `Player(id).state.assignedChannel`. |
 | `MumbleAddVoiceChannelListen(ch)` / `MumbleRemoveVoiceChannelListen(ch)` | `ch: integer` | Listen to audio sent to channel `ch`. |
 | `MumbleSetVoiceTarget(t)` / `MumbleClearVoiceTarget(t)` | `t: integer` (`0` = plain proximity) | Selects outgoing voice target (overrides plain proximity once set). |
 | `MumbleAddVoiceTargetChannel(t, ch)` / `MumbleRemoveVoiceTargetChannel(t, ch)` / `MumbleClearVoiceTargetChannels(t)` | `t`, `ch` | Manages target channel list. |
-| `MumbleAddVoiceTargetPlayerByServerId(t, id)` / `MumbleRemoveVoiceTargetPlayerByServerId(t, id)` / `MumbleAddVoiceTargetPlayer(t, idx)` / `MumbleClearVoiceTargetPlayers(t)` | `t`, `id`/`idx` | Manages target player list. |
+| `MumbleAddVoiceTargetPlayerByServerId(t, id)` / `MumbleRemoveVoiceTargetPlayerByServerId(t, id)` / `MumbleAddVoiceTargetPlayer(t, idx)` / `MumbleRemoveVoiceTargetPlayer(t, idx)` / `MumbleClearVoiceTargetPlayers(t)` | `t`, `id`/`idx` | Manages target player list; `idx` is a client player index, not a server ID. |
 | `MumbleSetTalkerProximity(dist)` / `MumbleGetTalkerProximity()` / `NetworkSetTalkerProximity` / `NetworkGetTalkerProximity` | `dist: number` (**meters**, server cap **100 m**) | Proximity talk radius and distance attenuation. |
 | `MumbleIsPlayerTalking(idx)` / `NetworkIsPlayerTalking(idx)` | `idx: integer` | True while transmitting or voice arrived in the last **250 ms**. |
 | `MumbleSetVolumeOverrideByServerId(id, vol)` / `MumbleSetVolumeOverride(idx, vol)` | `vol: number` (`0.0..1.0`, `-1` resets) | Flat volume playback (no 3D falloff). |
@@ -353,7 +518,7 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 - The same error triggers the event at most once every 10 seconds, and all errors together at most 10 times every 2 seconds, so one that happens every frame stays cheap. The errors in between are written to the log as usual, or hidden too if the last one was canceled.
 - An error inside a handler of this event is logged and does not trigger it again.
 - A listener only hears what fails after it started: `ensure` the resource that listens before the others.
-- `console.error` in a page is not an uncaught error: it goes to the log only.
+- `console.error` in a page is not an uncaught error: it goes to the F8 console and the log only.
 
 To gather the errors of all players on the server:
 
@@ -376,7 +541,7 @@ end)
 
 ## Developer tools: F8 console, `resmon` & chat commands
 
-Press **F8** (configurable via `console_key` in `vimp.ini`) to open the live log & command console (`Tab` completes commands, `Up`/`Down` recalls history, `PgUp`/`PgDn` scrolls, `Ctrl+L` clears, `F8`/`Esc` closes).
+Press **F8** (configurable via `console_key` in `vimp.ini`) to open the live log & command console (`Tab` completes commands, `Up`/`Down` recalls history, `PgUp`/`PgDn` scrolls, `Ctrl+F` filters, `Ctrl+E` keeps the errors, `Ctrl+Up`/`Ctrl+Down` picks a line, `Enter` opens its object and `Ctrl+C` copies it, `Ctrl+L` clears, `F8`/`Esc` closes).
 
 ### F8 console built-in commands
 
@@ -384,6 +549,7 @@ Press **F8** (configurable via `console_key` in `vimp.ini`) to open the live log
 |---|---|---|
 | `help [command]` | optional command | Lists all console commands or shows detailed usage for one. |
 | `clear` | — | Clears the console log view. |
+| `filter [errors \| warnings] [text]` | optional level and words | Shows only the lines with these words; alone, every line. |
 | `profiler` | `record <frames>` \| `record start` \| `record stop` \| `view` \| `save <name>` | Records what each client resource's scripts run, frame by frame ([profiler](CONSOLE.md#profiler)). |
 | `resmon [0 \| 1]` | optional toggle | Toggles the live resource profiler overlay (**ms/frame**, peak **ms**, memory for client resources; **ms/s** & memory for server resources if you hold ACE `command.resmon`). |
 | `nui_devtools` | — | Opens WebView2 DevTools for active NUI pages. |
@@ -456,7 +622,7 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 |---|---|---|---|
 | `voice` | `1` | `0` \| `1` | The player's own voice switch. Voice runs only on a server with the `voice` resource (docs/VOICE.md). |
 | `voice_key` | `N` | key / VK code | Push-to-talk key. |
-| `voice_mode` | `ptt` | `ptt` \| `open` | Push-to-talk or voice-activity detection. |
+| `voice_mode` | `ptt` | `ptt` \| `open` \| `listen` | Push-to-talk, voice-activity detection, or playback without a microphone. |
 | `voice_vad` | `0.02` | RMS (`0..1`) | Activation threshold in `open` mode. |
 | `voice_volume` / `mic_gain` | `1` / `1` | multiplier | Playback and microphone gain. |
 

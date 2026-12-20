@@ -10,6 +10,7 @@ pub mod ace;
 pub mod admin;
 pub mod bans;
 pub mod bridge;
+pub mod colshapes;
 pub mod combat;
 pub mod crime;
 pub mod db;
@@ -25,6 +26,7 @@ pub mod keys;
 pub mod luaval;
 pub mod manager;
 pub mod master;
+pub mod observability;
 pub mod profiler;
 pub mod pvp;
 pub mod ratelimit;
@@ -396,7 +398,7 @@ struct Player {
     /// it asks for sealed. None: it never said HELLO_SEAL (an older client), and gets them as before.
     session_key: Option<[u8; 32]>,
     /// The hashes it was offered (KIND_FILE_REF) and has not asked for yet: it is sent only those, each once.
-    offered: HashSet<[u8; 32]>,
+    offered: HashSet<(String, String, [u8; 32])>, // not by the hash alone: two resources may hold the same file
     /// It said it shows chat (HELLO_CHAT): it is sent chat lines.
     chat: bool,
     /// It said it lists every player (HELLO_PLAYERS): it is sent KIND_PLAYERS then and at every join and leave.
@@ -704,7 +706,7 @@ fn push_resource(p: &mut Player, cr: &ClientResource, key: Option<&[u8; 32]>) {
     for (i, (r, path, bytes)) in cr.files.iter().enumerate() {
         let body = match cr.cached.get(i) {
             Some((sha, sealed)) if p.cache => {
-                p.offered.insert(*sha);
+                p.offered.insert((r.clone(), path.clone(), *sha));
                 blob::split(blob::KIND_FILE_REF, &blob::file_ref(r, path, sha, sealed.len() as u32))
             }
             _ => {
@@ -1398,6 +1400,11 @@ impl Core {
     /// append), in order.
     pub fn take_client_logs(&mut self) -> Vec<(String, Vec<u8>)> {
         std::mem::take(&mut self.client_log_out)
+    }
+
+    /// Total connected players, without walking the roster or copying any identifiers.
+    pub fn player_count(&self) -> usize {
+        self.players.len()
     }
 
     pub fn player_names(&self) -> Vec<String> {
@@ -2666,7 +2673,7 @@ impl Core {
                         // Only a file it was offered, once: a client cannot have the server send it the same
                         // files over and over.
                         let Some((r, path, sha)) = blob::read_file_want(&body) else { return };
-                        if !p.offered.remove(&sha) {
+                        if !p.offered.remove(&(r.clone(), path.clone(), sha)) {
                             return;
                         }
                         let found = self.client_resources.iter().filter(|c| c.name == r).find_map(|c| {
@@ -3587,6 +3594,7 @@ impl Core {
         e.seq_known = false;
         e.handed_at = Some(now);
         let epoch = e.epoch;
+        let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
             p.sees.remove(&net);
         }
@@ -3595,7 +3603,7 @@ impl Core {
         let tell: Vec<u16> = self
             .players
             .iter()
-            .filter(|(&i, p)| p.npcs && (p.sees.contains(&net) || i == to || i == from))
+            .filter(|(&i, p)| p.npcs && (i == to || i == from || (p.bucket == bucket && p.sees.contains(&net))))
             .map(|(&i, _)| i)
             .collect();
         for i in tell {
@@ -3638,6 +3646,7 @@ impl Core {
         e.last_hand_at = Some(now);
         e.kept_since = (to == 0).then_some(now);
         let epoch = e.epoch;
+        let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
             p.sees.remove(&net);
         }
@@ -3647,7 +3656,7 @@ impl Core {
         let tell: Vec<u16> = self
             .players
             .iter()
-            .filter(|(&i, p)| p.vehicles && (p.sees.contains(&net) || i == to || i == from))
+            .filter(|(&i, p)| p.vehicles && (i == to || i == from || (p.bucket == bucket && p.sees.contains(&net))))
             .map(|(&i, _)| i)
             .collect();
         for i in tell {
@@ -3673,12 +3682,13 @@ impl Core {
     /// Who sits in a seat now (0: free), to every player that takes vehicles and sees the vehicle or owns it,
     /// and to the one in the seat.
     fn seat_news(&mut self, net: u16, seat: i8, player: u16) {
-        let owner = self.entities.get(&net).map_or(0, |e| e.owner);
+        let Some(e) = self.entities.get(&net) else { return };
+        let (owner, bucket) = (e.owner, e.bucket);
         let body = blob::seat(net, seat, player, blob::SEAT_OK);
         let tell: Vec<u16> = self
             .players
             .iter()
-            .filter(|(&i, p)| p.vehicles && (p.sees.contains(&net) || i == owner || i == player))
+            .filter(|(&i, p)| p.vehicles && (i == owner || i == player || (p.bucket == bucket && p.sees.contains(&net))))
             .map(|(&i, _)| i)
             .collect();
         for i in tell {

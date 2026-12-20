@@ -47,8 +47,10 @@ The client stays in the layer's `mods` after that (install once). Next time you 
 always do (VODKA's launcher, AmericasLauncher, larp): VI:MP loads offline, says "Offline · F2 servers" bottom left,
 and changes nothing in your game. Once the world is up the F2 menu opens on its Servers page by itself: your saved
 servers and the public ones, with players and ping. Press Enter twice on one and the game restarts on that server,
-in freeroam, as Connect does (your story save is not played on). What `vimp.exe` said while restarting is in
-`vimp-switch.log` beside `vimp.asi`. Esc closes the menu and you keep playing your story.
+in freeroam, as Connect does (your story save is not played on). If the launcher exits before the switch, the
+current game stays open. A server-switch close request is not a crash or proof that the next game reached the
+server: see `vimp-switch.log` beside `vimp.asi` for the launcher's next steps. For a direct Connect from the launcher,
+use the `vimp-play-<profile>.log` from that attempt instead. Esc closes the menu and you keep playing your story.
 A server with a password is joined from the VI:MP window. `vimp remove` (or uninstalling VI:MP) takes the client out.
 If another mod's `ViceHook.dll` or another multiplayer's client is in `mods`, VI:MP is there only while its own game
 runs, as before, and puts theirs back after.
@@ -135,6 +137,27 @@ kept. If larp has no `game-dir.txt`, tell it where the game is: `vimp config gam
 `vimp remove` takes the client out of the layer.
 
 `vimp help` lists every command.
+
+## When something goes wrong
+
+The game does not open, Connect stays on "Starting game", or the game closes: open **Settings > Save
+diagnostics**. It makes `vimp-diagnostics-<date>.zip` in the `diagnostics` folder beside `config.ini` and shows it
+in Explorer: send that file to whoever helps you (Discord, a GitHub issue). It holds:
+
+- `summary.txt`: VI:MP's version, Windows', the build and its folders, `vimp status`, whether the game's process
+  and the build's program run now, and which files it found.
+- `vimp-launcher.log`: what the launcher did, one line each: every Connect, every line `vimp play` said, when the
+  game's process was seen and when it closed, every notice. It starts over past 1 MB (the previous one is kept as
+  `vimp-launcher.old.log`).
+- `mods-guard.log` and `mods-installed.txt`: whether the guard saw the game and when it took the client out.
+- The newest `vimp-play-<profile>.log` files from the game folder (what the build printed while starting the game),
+  and the newest `.log` files from the build's `mods` folder (`vimp.log`, `vimp-switch.log`...) with `vimp.ini`. No
+  `vimp.log` there means the game never loaded the client.
+- `config.ini`, with the value of any key that names a password, token or secret replaced by `<removed>`.
+
+Each log is cut to its last 2 MB. It holds your player name and your folders' paths. "Open the logs folder", under
+the button, opens the folder beside `config.ini`. If the game is not seen within 2 minutes of Connect, the launcher
+says so and points here.
 
 ## Remove VI:MP
 

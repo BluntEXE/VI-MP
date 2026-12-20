@@ -194,6 +194,23 @@ impl ScriptEntities {
         self.last_vehicle.retain(|ped, vehicle| rows.contains_key(ped) && rows.contains_key(vehicle));
     }
 
+    /// Retire an entity before the next full mirror update. The next entity with this ID must not
+    /// inherit a seat or a last vehicle from its previous lifetime.
+    pub fn remove(&mut self, net: u16) {
+        let Some(row) = self.rows.remove(&net) else { return };
+        if row.kind == ENTITY_VEHICLE && self.seats.range((net, i8::MIN)..=(net, i8::MAX)).next().is_some() {
+            // Inspect the rows only for an occupied vehicle: all occupants, even a duplicate
+            // report that lost the reverse seat lookup, must stop pointing at this vehicle.
+            for ped in self.rows.values_mut() {
+                if ped.vehicle.is_some_and(|(vehicle, _)| vehicle == net) {
+                    ped.vehicle = None;
+                }
+            }
+        }
+        self.seats.retain(|&(vehicle, _), ped| vehicle != net && *ped != net);
+        self.last_vehicle.retain(|ped, vehicle| *ped != net && *vehicle != net);
+    }
+
     pub fn get(&self, net: u16) -> Option<&EntityView> {
         self.rows.get(&net)
     }
@@ -216,6 +233,24 @@ impl ScriptEntities {
             _ => return Vec::new(),
         };
         self.rows.values().filter(|row| include(row.kind)).map(|row| row.net).collect()
+    }
+
+    pub fn places(&self) -> impl Iterator<Item = (u16, u8, Option<[f32; 3]>)> + '_ {
+        self.rows.values().map(|r| (r.net, r.kind, r.pos))
+    }
+
+    pub fn near(&self, at: [f64; 3], radius: f64, vehicles: bool) -> Vec<u16> {
+        let mut found: Vec<(f64, u16)> = self
+            .places()
+            .filter(|(_, kind, _)| (*kind == ENTITY_VEHICLE) == vehicles)
+            .filter_map(|(net, _, pos)| {
+                let pos = pos?;
+                let d: f64 = (0..3).map(|i| (f64::from(pos[i]) - at[i]).powi(2)).sum();
+                (radius >= 0.0 && d <= radius * radius).then_some((d, net))
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        found.into_iter().map(|(_, net)| net).collect()
     }
 
     pub fn ped_in_seat(&self, vehicle: u16, seat: i8) -> Option<u16> {

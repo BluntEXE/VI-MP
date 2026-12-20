@@ -44,6 +44,7 @@ void focus(const std::string& res, bool keyboard, bool cursor);
 void keepInput(const std::string& res, bool keep);
 bool focused();
 bool keepingInput();
+void onConsole(void (*said)(const std::string& res, int level, const std::string& text));
 // True when the foreground window belongs to the NUI helper process (`vimp.exe nui`).
 bool helperFocused();
 // GetNuiCursorPosition: cursor position in pixels relative to the game's client area.
@@ -59,6 +60,10 @@ struct PageError {
     std::string res, text, line;
 };
 std::vector<PageError> takeErrors();
+// Sends what was queued since the last poll() at the end of the scripts' frame: without it a message waited for the
+// next frame of the game before it left.
+void flush();
+
 // The server dropped us: every page goes (the helper stays for the next server).
 void reset();
 

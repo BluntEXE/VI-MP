@@ -19,6 +19,8 @@
 mod audio;
 mod client_digest;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod diag;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod discord;
 mod gamelink;
 mod hostcfg;
@@ -34,6 +36,7 @@ mod rescache;
 mod streamcache;
 mod runtime;
 mod update;
+mod update_health;
 #[cfg(windows)]
 mod nui;
 #[cfg(windows)]
@@ -1240,10 +1243,20 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         if get("LARP_CONTROLS_INI", &env).is_empty() && rt.root.join("controls.ini").is_file() {
             env.insert("LARP_CONTROLS_INI".into(), rt.root.join("controls.ini").display().to_string());
         }
-        if get("LARP_FSR_PATH", &env).is_empty() {
-            let fsr = rt.exe.parent().map(|b| b.join("fsr")).unwrap_or_default();
-            if fsr.is_dir() {
-                env.insert("LARP_FSR_PATH".into(), fsr.display().to_string());
+        let bin = rt.exe.parent().map(Path::to_path_buf).unwrap_or_default();
+        // The other runtime folders VODKA's launcher passes (Streamline for DLSS frame generation and Reflex, Intel
+        // XeSS), when they are beside the program as its runtime manager installs them.
+        for (key, sub) in [("LARP_FSR_PATH", "fsr"), ("LARP_STREAMLINE_DIR", "streamline"), ("LARP_XESS_PATH", "xess")] {
+            if get(key, &env).is_empty() && bin.join(sub).is_dir() {
+                env.insert(key.into(), bin.join(sub).display().to_string());
+            }
+        }
+        // VODKA's built-in MFG-Unlocker (DLSS frame generation on RTX 20/30/40): vodka.exe loads it only from
+        // LARP_MFG_UNLOCKER, which its launcher sets while Settings > Upscaling keeps it on.
+        if rt.variant() == "vodka" && get("LARP_MFG_UNLOCKER", &env).is_empty() {
+            if let Some(dll) = chosen.mfg_unlocker_dll(&bin) {
+                println!("  MFG-Unlocker: {}", dll.display());
+                env.insert("LARP_MFG_UNLOCKER".into(), dll.display().to_string());
             }
         }
     }
@@ -1324,7 +1337,14 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     );
     if dry {
         for (k, v) in &env {
-            println!("  {k}={}", if k == "VIMP_PASSWORD" && !v.is_empty() { "***" } else { v });
+            // The password, and the Discord pass (good for a day at that server), stay out of what may be pasted
+            // into a bug report: the pass shows only which server it is for.
+            let shown = match k.as_str() {
+                "VIMP_PASSWORD" if !v.is_empty() => "***".to_string(),
+                "VIMP_DISCORD_PASS" => format!("{}|***", v.rsplit_once('|').map_or("", |(s, _)| s)),
+                _ => v.clone(),
+            };
+            println!("  {k}={shown}");
         }
         println!("{} {args} > {}", quote(&larp_exe.display().to_string()), quote(&log.display().to_string()));
         return ExitCode::SUCCESS;
@@ -2133,7 +2153,8 @@ fn open_window(_: bool) -> ExitCode {
 /// Once per part that moved from the core into a resource (hostcfg::MOVED_TO_RESOURCES): the server\server.cfg
 /// that the installer or an older release put there gets its `ensure` line, so hosting keeps that part after the
 /// update. config.ini's `server_cfg_moved` lists the ones done; a part whose resource folder is not there yet is
-/// tried again next time. The user's own edits stay: a cfg that names it (even `#ensure voice`) is left alone.
+/// tried again next time. The user's own edits stay: a cfg that names it (even `#ensure voice`, including in a
+/// nested `exec` file) is left alone. If an included cfg cannot be checked, defer without marking it done.
 fn migrate_server_cfg() {
     let mut ctx = Ctx::load();
     let done: Vec<String> = ctx.get("server_cfg_moved").unwrap_or_default().split(',').map(|s| s.trim().to_string()).collect();
@@ -2149,7 +2170,8 @@ fn migrate_server_cfg() {
     if todo.is_empty() {
         return;
     }
-    if let Some(new) = hostcfg::add_moved(&text, &todo) {
+    let Ok(migration) = hostcfg::add_moved(&path, &text, &todo) else { return };
+    if let Some(new) = migration {
         if std::fs::write(&path, new).is_err() {
             return;
         }

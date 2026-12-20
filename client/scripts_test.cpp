@@ -20,7 +20,10 @@
 
 #include "main.h"
 #include "native_prompts.h"
+#include "blip_legend.h"
+#include "blip_scale.h"
 #include "scripts.h"
+#include "scriptvehiclejobs.h"
 #include "voice.h"
 #include "wire.h"
 
@@ -36,10 +39,14 @@ int g_nativeCalls = 0;
 uint64_t g_pushed[16];
 int g_pushedN = 0;
 int g_blipsAdded = 0, g_blipsRemoved = 0;
+int g_failedRemoval = 0;
 uint64_t g_lastRemoved = 0;
 int g_tasks = 0, g_deletes = 0;       // TASK_HANDS_UP and DELETE_ENTITY calls
 uint64_t g_taskPed[2] = {};           // whom the last TASK_HANDS_UP was for
+float g_fuelLevel = 15.0f;
+int g_fuelWrites = 0;
 uint64_t g_goneEntity = 0;            // DOES_ENTITY_EXIST says no to this one (its first half)
+std::vector<uint64_t> g_modelArgs;    // IS_MODEL_A_VEHICLE sees one hash cell per call
 }  // namespace
 
 VH_API void nativeInit(uint64_t id) {
@@ -62,6 +69,23 @@ VH_API uint64_t* nativeCall() {
         memcpy(g_cells, v, sizeof v);
     } else if (g_nativeId == 0xD1F0E9882BD42914ull) {  // DOES_ENTITY_EXIST
         g_cells[0] = !g_goneEntity || g_pushed[0] != g_goneEntity;
+    } else if (g_nativeId == 0xD21824F5CAB09D98ull && g_pushedN == 1) {  // IS_MODEL_A_VEHICLE
+        g_modelArgs.push_back(g_pushed[0]);
+    } else if (g_nativeId == 0x6DEF2C9A2589560Cull && g_pushedN == 2) {  // GET_ENTITY_MODEL
+        g_cells[0] = 0xFFFFFFFF12345678ull;
+    } else if (g_nativeId == 0xA03313B33C26950Bull) {  // IS_ENTITY_A_VEHICLE
+        g_cells[0] = g_pushedN == 2 && g_pushed[0] >= 0x30 && g_pushed[0] <= 0x70;
+    } else if (g_nativeId == 0x9D3825FF88C2ACF0ull && g_pushedN == 4 && g_pushed[2] && g_pushed[3]) {
+        if (g_pushed[0] != 0x70) {  // An unavailable tank leaves the caller's out parameters untouched.
+            const float capacity = 60.0f;
+            memcpy(reinterpret_cast<void*>(g_pushed[2]), &capacity, sizeof capacity);
+            memcpy(reinterpret_cast<void*>(g_pushed[3]), &g_fuelLevel, sizeof g_fuelLevel);
+        }
+    } else if (g_nativeId == 0x27AF2B2CB362AC7Bull && g_pushedN == 3) {
+        ++g_fuelWrites;
+        float fraction;
+        memcpy(&fraction, &g_pushed[2], sizeof fraction);
+        g_fuelLevel = 60.0f * fraction;
     } else if (g_nativeId == 0x865806EF0D154CE6ull) {  // TASK_HANDS_UP
         ++g_tasks;
         memcpy(g_taskPed, g_pushed, sizeof g_taskPed);
@@ -73,10 +97,11 @@ VH_API uint64_t* nativeCall() {
         aimed.b = 7;
         memcpy(reinterpret_cast<void*>(g_pushed[1]), &aimed, sizeof aimed);
         g_cells[0] = 1;
-    } else if (g_nativeId == 0x2591839EDC08B3D0ull) {  // BLIP_ADD_FOR_ENTITY: a blip handle
+    } else if (g_nativeId == 0x2591839EDC08B3D0ull || g_nativeId == 0x09692FFDAAB262ACull) {
         g_cells[0] = 100 + static_cast<uint64_t>(++g_blipsAdded);
-    } else if (g_nativeId == 0xB8555AB50D3C3625ull && g_pushedN == 1) {  // REMOVE_BLIP(&blip): read and clear it
+    } else if ((g_nativeId == 0xB8555AB50D3C3625ull || g_nativeId == 0xC1E34A625065B4E0ull) && g_pushedN) {
         uint64_t* at = reinterpret_cast<uint64_t*>(g_pushed[0]);
+        if (!at || *at == static_cast<uint64_t>(g_failedRemoval)) return g_cells;
         g_lastRemoved = *at;
         *at = 0;
         ++g_blipsRemoved;
@@ -193,6 +218,45 @@ void startTestResource(const std::string& name, const std::string& code) {
     scripts::onBlob(4, start);
 }
 
+int npcOutfitTest() {
+    scripts::Env env;
+    static bool passed = false;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "outfit assertions passed")) passed = true;
+    };
+    using Rows = std::vector<std::array<uint32_t, 3>>;
+    env.sharedNpcs = []() { return std::vector<scripts::Env::Npc>{{72, Entity{1, 2}}}; };
+    env.npcOutfit = [](uint16_t net, uint32_t hash, uint32_t variant, uint32_t slot, Rows& rows) -> const char* {
+        if (net != 72) return "not owner";
+        if (!hash) rows = {{0xAAAAFFFF, 0xDEADBEEF, 0x1B3E549C}};
+        else if (hash != 0xAAAAFFFF || variant != 0xDEADBEEF || slot != 0x1B3E549C) return "changed";
+        return nullptr;
+    };
+    scripts::init(env, ".");
+    startTestResource("wardrobe", R"lua(
+        assert(GetSharedNpcs()[72] > 0)
+        local item = GetSharedNpcOutfit(72)[1]
+        assert(item.hash == 0xAAAAFFFF and item.variant == 0xDEADBEEF and item.category == 0x1B3E549C)
+        local missing, why = GetSharedNpcOutfit(73)
+        assert(missing == nil and why == 'not owner')
+        local remove = RemoveSharedNpcOutfitPiece
+        assert(not pcall(GetSharedNpcOutfit, 65536))
+        assert(not pcall(remove, 0, 1, 0, 1))
+        assert(not pcall(remove, 72, 0, 0, 1))
+        assert(not pcall(remove, 72, 1, -1, 1))
+        assert(not pcall(remove, 72, 1, 0, 0x100000000))
+        assert(not pcall(remove, 72, 1, 0, 0))
+        assert(not remove(73, item.hash, item.variant, item.category))
+        assert(not remove(72, item.hash, 0, item.category))
+        assert(remove(72, item.hash, item.variant, item.category))
+        print('outfit assertions passed')
+    )lua");
+    scripts::reset();
+    return passed && !g_errors ? 0 : 1;
+}
+
 int languageTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -207,6 +271,149 @@ int languageTest() {
     SetEnvironmentVariableA("VIMP_LAUNCHER_LANGUAGE", "invalid/value");
     startTestResource("invalid", "assert(GetPlayerLanguage() == nil)");
     return g_errors ? 1 : 0;
+}
+
+bool blipFilterTest() {
+    using namespace blip_legend::detail;
+    uint32_t values[4] = {0x50E51B78};
+    Keys keys{4, 1, values};
+    blip_legend::Membership m;
+    if (filter(keys, true, m) || !m.tagged || filter(keys, true, m)
+        || keys.count != 2 || values[1] != kPersonalKey) return false;
+    values[keys.count++] = 123;
+    if (filter(keys, false, m) || m.tagged || filter(keys, false, m)
+        || keys.count != 2 || values[0] != 0x50E51B78 || values[1] != 123) return false;
+    // A pre-existing key belongs to the game. Neither toggle can remove it.
+    values[keys.count++] = kPersonalKey;
+    if (filter(keys, true, m) || m.tagged || filter(keys, false, m) || keys.count != 3) return false;
+    keys.count = keys.capacity + 1;
+    return filter(keys, true, m) != nullptr;
+}
+
+int blipNameTest() {
+    if (!blipFilterTest()) return 1;
+    const float limits[4] = {64, 1, 128, 1};
+    float icon[2] = {};
+    for (float scale : {1.5f, 1.5f, 1.0f}) {
+        if (!blip_scale::compute(96, 64, limits, scale, icon)
+            || std::abs(icon[0] - scale * 2 / 3) > 0.00001f || icon[1] != scale) return 1;
+    }
+    if (blip_scale::compute(0, 0, limits, 1, icon) || blip_scale::valid(0) || blip_scale::valid(4.01f)) return 1;
+    static bool completed = false;
+    static bool recycled = false;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "blip name checks passed")) completed = true;
+        if (std::strstr(line, "blip ownership checks passed")) recycled = true;
+    };
+    scripts::init(env, ".");
+    // No loaded game. Valid arguments reach the build guard, malformed ones never reach game code.
+    g_failedRemoval = 103;
+    startTestResource("blip_names", R"lua(
+        local pin = BlipAddForCoords(123, 1, 2, 3)
+        assert(pin == 101)
+        local function mapError(expected, ok, reason)
+            assert(ok == false and reason == expected, tostring(reason))
+        end
+        mapError("invalid_icon", CreateMapCategory("shops", "Shops", {}))
+        mapError("invalid_icon", SetMapCategoryIcon("shops", nil))
+        mapError("invalid_icon", SetMapCategoryIcon("shops", 0x100000000))
+        mapError("invalid_highlight", SetMapCategoryHighlighted("shops", 1))
+        mapError("map_unavailable", SetMapCategoryHighlighted("shops", true))
+        mapError("map_unavailable", SetMapCategoryIcon("shops", 0xEF408E04))
+        assert(SetMapCategoryIconColor and SetMapCategoryHighlightColor)
+        for _, setColor in ipairs({SetMapCategoryIconColor, SetMapCategoryHighlightColor}) do
+            mapError("invalid_color", setColor("shops"))
+            for _, value in ipairs({-1, 0x1000000, 0xFFFFFFFF, 0.5, "123", false}) do
+                mapError("invalid_color", setColor("shops", value))
+            end
+            mapError("map_unavailable", setColor("shops", 0))
+            mapError("map_unavailable", setColor("shops", 0xFFFFFF))
+            mapError("map_unavailable", setColor("shops", nil))
+        end
+        mapError("invalid_visibility", SetMapCategoryVisible("story", 1))
+        mapError("invalid_parent", SetBlipMapGroup(pin, false))
+        mapError("not_owned", SetBlipMapGroup(102, "shops"))
+        mapError("map_unavailable", CreateMapCategory("shops", "Shops"))
+        mapError("map_unavailable", CreateMapGroup("shops", "food", "Food"))
+        mapError("map_unavailable", AddMapHeading("shops", "Food"))
+        mapError("map_unavailable", SetBlipMapGroup(pin, nil))
+        mapError("map_unavailable", RemoveMapCategory("shops"))
+        mapError("invalid_handle", SetBlipDescription(0, "Opening hours"))
+        mapError("not_owned", SetBlipDescription(102, "Opening hours"))
+        mapError("invalid_text", SetBlipDescription(pin, false))
+        mapError("invalid_text", SetBlipDescription(pin, "~n~"))
+        mapError("invalid_icon", SetBlipDescription(pin, "Open", "other"))
+        mapError("unsupported", SetBlipDescription(pin, "Open", "cash"))
+        mapError("unsupported", SetBlipDescription(pin, ""))
+        local function fails(id, text, expected)
+            local ok, why = SetBlipCustomName(id, text)
+            assert(ok == false and why == expected, tostring(why))
+        end
+        for _,id in ipairs({0, -1, 1.5, 0x100000001, false, "42"}) do
+            fails(id, "Bank", "invalid_handle")
+        end
+        for _,text in ipairs({false, 42, {}, "", "  ", "~red~", '"', "a\0b", "\n",
+                              "\xC0\x80", "\xED\xA0\x80", "\u{2028}", "\u{2029}", string.rep("Ä", 33)}) do
+            fails(pin, text, "invalid_text")
+        end
+        fails(pin, "Café", "unsupported")
+        fails(pin, string.rep("Ä", 32), "unsupported")
+        local function rejects(fn, id, value, reason)
+            local ok, why = fn(id, value)
+            assert(ok == false and why == reason, tostring(why))
+        end
+        for _,id in ipairs({0, -1, 1.5, 0x100000001, false, "42"}) do
+            rejects(SetBlipIconScale, id, 1, "invalid_handle")
+            rejects(SetBlipInLegend, id, true, "invalid_handle")
+        end
+        for _,scale in ipairs({false, 0/0, math.huge, -1, 0, 0.09, 4.1, "2"}) do
+            rejects(SetBlipIconScale, pin, scale, "invalid_scale")
+        end
+        for _,value in ipairs({1, 0, "true", {}}) do
+            rejects(SetBlipInLegend, pin, value, "invalid_visibility")
+        end
+        rejects(SetBlipInLegend, pin, nil, "invalid_visibility")
+        rejects(SetBlipInLegend, pin, true, "unsupported")
+        rejects(SetBlipInLegend, pin, false, "unsupported")
+        rejects(SetBlipIconScale, pin, 0.1, "unsupported")
+        rejects(SetBlipIconScale, pin, 4, "unsupported")
+        RemoveBlip(Citizen.PointerValueIntInitialized(pin))
+        fails(pin, "Bank", "not_owned")
+        rejects(SetBlipInLegend, pin, true, "not_owned")
+        rejects(SetBlipIconScale, pin, 1, "not_owned")
+        local second = Citizen.InvokeNative(0x09692FFDAAB262AC, 123, 1, 2, 3)
+        assert(second == 102)
+        rejects(SetBlipInLegend, second, true, "unsupported")
+        Citizen.InvokeNative(0xC1E34A625065B4E0, Citizen.PointerValueIntInitialized(second), nil)
+        rejects(SetBlipInLegend, second, true, "not_owned")
+        local retained = BlipAddForCoords(123, 1, 2, 3)
+        RemoveBlip(Citizen.PointerValueIntInitialized(retained))
+        rejects(SetBlipIconScale, retained, 1, "unsupported")
+        AddEventHandler("test:recycled", function()
+            rejects(SetBlipInLegend, retained, true, "not_owned")
+            print("blip ownership checks passed")
+        end)
+        print("blip name checks passed")
+    )lua");
+    g_failedRemoval = 0;
+    g_blipsAdded = 2;  // simulate reuse of the exact same handle
+    startTestResource("other_resource", R"lua(
+        local ok, why = SetBlipIconScale(103, 1)
+        assert(not ok and why == "not_owned")
+        ok, why = SetBlipCustomName(103, "Bank")
+        assert(not ok and why == "not_owned")
+        ok, why = SetBlipInLegend(103, true)
+        assert(not ok and why == "not_owned")
+        assert(BlipAddForCoords(123, 1, 2, 3) == 103)
+        ok, why = SetBlipInLegend(103, true)
+        assert(not ok and why == "unsupported")
+        TriggerEvent("test:recycled")
+    )lua");
+    scripts::reset();
+    return completed && recycled && !g_errors ? 0 : 1;
 }
 
 int sessionTest() {
@@ -242,6 +449,43 @@ int sessionTest() {
     if (!scripts::command("checkpeer [::1]:7790")) ++g_errors;
     scripts::reset();
     std::printf(g_errors ? "session API test failed: %d\n" : "session API test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
+int voiceApiTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.myServerId = []() { return 42; };
+    scripts::init(env, ".");
+    startTestResource("voice_api", R"lua(
+        MumbleSetVoiceChannel(12)
+        MumbleSetVoiceTarget(1)
+        MumbleAddVoiceTargetPlayer(1, PlayerId())
+        MumbleAddVoiceTargetPlayer(1, 1007)
+        MumbleAddVoiceTargetPlayer(1, 1008)
+        MumbleAddVoiceTargetChannel(1, 9)
+        RegisterCommand('removevoice', function()
+            MumbleClearVoiceChannel()
+            MumbleRemoveVoiceTargetPlayer(1, 1007)
+        end, false)
+    )lua");
+    scripts::tick();
+    const auto& s = voice::scripted();
+    auto has = [](const auto& values, int n) {
+        for (auto v : values) if (v == n) return true;
+        return false;
+    };
+    if (!s.active || s.channel != 12 || !s.hasTarget || !has(s.targetPlayers, 42) ||
+        !has(s.targetPlayers, 7) || !has(s.targetPlayers, 8) || !has(s.targetChannels, 9)) ++g_errors;
+    if (!scripts::command("removevoice")) ++g_errors;
+    scripts::tick();
+    if (s.channel != 0 || !s.hasTarget || !has(s.targetPlayers, 42) ||
+        has(s.targetPlayers, 7) || !has(s.targetPlayers, 8) || !has(s.targetChannels, 9)) ++g_errors;
+    scripts::reset();
+    std::printf(g_errors ? "voice API test failed: %d\n" : "voice API test passed\n", g_errors);
     return g_errors ? 1 : 0;
 }
 
@@ -336,6 +580,57 @@ int outfitReadTest() {
     )lua");
     scripts::reset();
     return passed && !g_errors ? 0 : 1;
+}
+
+int outfitRefsTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    scripts::init(env, ".");
+    startTestResource("outfit_refs_no_provider", R"lua(
+        local value, err = GetPlayerOutfitRefs()
+        assert(value == nil and err == "not available")
+        local ok, why = SetPlayerOutfitRefs("v1:sample")
+        assert(ok == false and why == "not available")
+        assert(GetPlayerOutfitRefsState() == 0)
+    )lua");
+    scripts::reset();
+
+    static int readings = 0;
+    env.captureOutfitRefs = [](std::string& token) -> const char* {
+        ++readings;
+        if (readings == 1) { token = "v1:sample"; return nullptr; }
+        if (readings == 2) return "busy";
+        return nullptr;  // an invalid provider response is not a successful capture
+    };
+    static int state = 0;
+    env.wearOutfitRefs = [](const std::string& token) -> const char* {
+        if (token != "v1:sample") return "not a snapshot";
+        state = 1;
+        return nullptr;
+    };
+    env.outfitRefsState = [] { return state; };
+    scripts::init(env, ".");
+    startTestResource("outfit_refs", R"lua(
+        local value, err = GetPlayerOutfitRefs()
+        assert(value == "v1:sample" and err == nil)
+        value, err = GetPlayerOutfitRefs()
+        assert(value == nil and err == "busy")
+        value, err = GetPlayerOutfitRefs()
+        assert(value == nil and err == "capture failed")
+        local ok, why = SetPlayerOutfitRefs(12)
+        assert(ok == false and why == "not a snapshot")
+        ok, why = SetPlayerOutfitRefs("other")
+        assert(ok == false and why == "not a snapshot" and GetPlayerOutfitRefsState() == 0)
+        ok, why = SetPlayerOutfitRefs("v1:sample")
+        assert(ok == true and why == nil and GetPlayerOutfitRefsState() == 1)
+        assert(#GetPlayerOutfit() == 0)
+    )lua");
+    scripts::reset();
+    std::printf(g_errors ? "outfit refs API test failed: %d\n" : "outfit refs API test passed\n", g_errors);
+    return g_errors ? 1 : 0;
 }
 
 int drawingTest() {
@@ -441,6 +736,81 @@ int pauseTest() {
     return g_errors ? 1 : 0;
 }
 
+// Exercise the actual Lua CreateVehicle bridge and stop notification without
+// the game. The worker finishes one car before stop and another after it.
+int vehicleJobsTest() {
+    static scriptvehiclejobs::Registry<Entity> requests;
+    static int ticket = 0, delivered = 0;
+    static std::vector<std::pair<std::string, Entity>> abandoned;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "viewer received")) ++delivered;
+    };
+    env.askVehicle = [](const std::string& res, uint64_t model, float x, float y, float z, float h) {
+        if (model != 0x10B562DEC1E138AAull || x != 1 || y != 2 || z != 3 || h != 4) ++g_errors;
+        return requests.ask(++ticket, res) ? ticket : 0;
+    };
+    env.vehicleResult = [](const std::string& res, int id, Entity* out) {
+        switch (requests.poll(id, res, *out)) {
+        case scriptvehiclejobs::Poll::Pending: return 0;
+        case scriptvehiclejobs::Poll::Ready: return 1;
+        default: return -1;
+        }
+    };
+    env.vehicleJobsResourceStopped = [](const std::string& res) {
+        for (const auto& ref : requests.stop(res)) abandoned.emplace_back(res, ref);
+    };
+    scripts::init(env, ".");
+    startTestResource("invalid", R"lua(
+        local function attempt()
+            return CreateVehicle('0x10B562DEC1E138AA', 1, 2, 3, 4)
+        end
+        -- A resource's top-level chunk is managed and may yield; the intervening
+        -- C callback here intentionally cannot.
+        local ok, err = pcall(table.sort, {2, 1}, function() return attempt() end)
+        assert(not ok and err:find('outside a thread'))
+        CreateThread(function()
+            -- A plain Lua coroutine is yieldable but is not owned by the VI:MP scheduler.
+            local nested, why = coroutine.resume(coroutine.create(attempt))
+            assert(not nested and why:find('outside a thread'))
+        end)
+    )lua");
+    scripts::tick();
+    if (ticket != 0) ++g_errors;
+    startTestResource("garage", R"lua(
+        local function request()
+            CreateVehicle('0x10B562DEC1E138AA', 1, 2, 3, 4)
+            error('stopped garage continued')
+        end
+        CreateThread(request)
+        CreateThread(request)
+    )lua");
+    scripts::tick();
+    if (ticket != 2) ++g_errors;
+    startTestResource("viewer", R"lua(
+        -- The managed top-level resource itself remains allowed to wait.
+        assert(CreateVehicle('0x10B562DEC1E138AA', 1, 2, 3, 4) > 0)
+        print('viewer received')
+    )lua");
+    scripts::tick();
+    if (ticket != 3) ++g_errors;
+    Entity justReady{}, late{}, someoneElses{};
+    justReady.a = 0x510; justReady.b = 3;
+    late.a = 0x510; late.b = 4;
+    someoneElses.a = 0x550; someoneElses.b = 1;
+    if (!requests.complete(1, justReady, 1)) ++g_errors;
+    scripts::onBlob(5, std::vector<uint8_t>{'g', 'a', 'r', 'a', 'g', 'e'});
+    if (abandoned.size() != 1 || abandoned.front().first != "garage" || !(abandoned.front().second == justReady)) ++g_errors;
+    if (requests.complete(2, late, 2) || !requests.complete(3, someoneElses, 2)) ++g_errors;
+    for (int i = 0; i < 5; ++i) scripts::tick();
+    scripts::reset();
+    if (abandoned.size() != 1 || delivered != 1) ++g_errors;
+    std::printf(g_errors ? "vehicle jobs test failed: %d\n" : "vehicle jobs test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int g_pedAsks = 0, g_pedAnims = 0, g_pedDeletes = 0, g_pedTicks = 0;
 bool g_pedFar = false;
 std::string g_pedStops;
@@ -460,7 +830,8 @@ int pedTest() {
         g_pedTicks = 0;
         return ++g_pedAsks;
     };
-    env.vehicleResult = [](int ticket, Entity* out) {
+    env.vehicleResult = [](const std::string& res, int ticket, Entity* out) {
+        if (res != "shop") ++g_errors;
         if (++g_pedTicks < 3) return 0;
         if (ticket == 3) return -1;
         out->a = 0x5000 + static_cast<uint64_t>(ticket);
@@ -483,11 +854,31 @@ int pedTest() {
     };
     scripts::init(env, ".");
     startTestResource("no_thread", R"lua(
+        local function isVehicle(key) return Citizen.InvokeNative(0xD21824F5CAB09D98, key) end
+        local ped = PlayerPedId()
+        local model = Citizen.InvokeNative(0x6DEF2C9A2589560C, ped)
+        assert(math.type(model) == 'integer' and model == 0xffffffff12345678)
+        assert(GetEntityModel(ped) == model)
+        IsModelAVehicle(model)       -- return-to-argument round-trip, not just a literal
+        isVehicle(0xffffffff7fffffff) -- just below signed int32
+        isVehicle(-2147483648)       -- legacy signed JOAAT
+        isVehicle(-1)                -- legacy signed JOAAT
+        isVehicle(0xffffffff)        -- legacy unsigned JOAAT
+        isVehicle(0x100000000)       -- just above unsigned int32
+        isVehicle(0x8000000000000000)
+        isVehicle('0xffffffff80000000') -- explicit 64-bit key in the ambiguous range
+        isVehicle('0xffffffffffffffff') -- explicit 64-bit key, not signed JOAAT -1
         -- A coroutine of the script's own is no thread: an error, and no ped asked for that nobody would get.
         local ok, err = pcall(coroutine.wrap(function() CreatePed(4, 'player_story000_01', 1, 2, 3, 1.5) end))
         assert(not ok and err:find('outside a thread'))
     )lua");
     if (g_pedAsks) ++g_errors;
+    if (g_modelArgs != std::vector<uint64_t>{0xFFFFFFFF12345678ull, 0xFFFFFFFF7FFFFFFFull, 0x80000000ull,
+            0xFFFFFFFFull, 0xFFFFFFFFull, 0x100000000ull, 0x8000000000000000ull, 0xFFFFFFFF80000000ull,
+            0xFFFFFFFFFFFFFFFFull}) {
+        std::printf("FAIL: named or raw model native lost hash bits\n");
+        ++g_errors;
+    }
     startTestResource("shop", R"lua(
         CreateThread(function()
             clerk = CreatePed(4, 'player_story000_01', 1, 2, 3, 1.5, false, true)
@@ -604,6 +995,95 @@ void expectLines(const std::vector<std::string>& lines, const char* text, int n)
     if (got == n) return;
     std::printf("expected %d of \"%s\", got %d\n", n, text, got);
     ++g_errors;
+}
+
+std::vector<scripts::Env::Shared> g_around;
+
+Entity fakeEntity(uint64_t n) {
+    Entity e;
+    e.a = n;
+    e.b = 1;
+    return e;
+}
+
+void nextColshapeCheck() {
+    g_shownLines.clear();
+    Sleep(70);
+    scripts::tick();
+}
+
+int colshapeTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+    };
+    env.shared = []() { return g_around; };
+    env.modelNameHash = [](Entity e) { return e.a == 0x22 ? 0x7777u : 0x5555u; };
+    scripts::init(env, ".");
+    g_around = {{fakeEntity(0x11), 1, {1, 2, 3}}, {fakeEntity(0x22), 2, {100, 0, 0}}, {fakeEntity(0x33), 3, {1, 2, 4}}};
+    startTestResource("zones", R"lua(
+        shop = CreateColshapeSphere(vector3(1.0, 2.0, 3.0), 5.0)
+        cars = CreateColshapeCircle(1.0, 2.0, 5.0, 'extra')
+        for t = 1, 13 do SetColshapeEntityType(cars, t, false) end
+        yard = CreateColshapePolygon(0.0, 10.0, { 0, 0, 10, 0, 10, 10 })
+        assert(shop == 1 and cars == 2 and yard == 3)
+        assert(IsColshapeSphere(shop) and not IsColshapeCircle(shop) and DoesColshapeExist(yard))
+        local ok, x, y, z, r = GetColshapeSphereData(shop)
+        assert(ok == true and x == 1.0 and y == 2.0 and z == 3.0 and r == 5.0)
+        assert(GetColshapeSphereData(cars) == false and select('#', GetColshapePolygonData(yard)) == 3)
+        assert(IsPointInsideColshape(yard, 8.0, 2.0, 5.0) and not IsPointInsideColshape(yard, vector3(2.0, 8.0, 5.0)))
+        assert(not IsColshapeEntityTypeSet(cars, 11) and IsColshapeEntityTypeSet(cars, 0))
+        for _, v in ipairs({ 70000, -1, 1.5, 1e300, -1 / 0, 0 / 0, 'abc', {}, math.mininteger, true }) do
+            DeleteColshape(v)
+            SetColshapeEntityType(v, v, v)
+            assert(not DoesColshapeExist(v) and not IsColshapeCircle(v) and not GetColshapeCircleData(v))
+            assert(not IsPointInsideColshape(v, 1.0, 2.0, 3.0) and not IsPointInsideColshape(yard, v, 9.0, 5.0) and not IsColshapeEntityTypeSet(v, v))
+            assert(#GetEntitiesInRadius(v, v, v, v, v, v, v) == 0 and CreateColshapePolygon(v, v, v) == -1)
+        end
+        assert(CreateColshapeCuboid() == -1 and CreateColshapeSphere(1.0, 2.0, 3.0, 0.0 / 0.0) == -1 and CreateColshapeCircle(1.0, 2.0, -1.0) == -1)
+        AddEventHandler('onColshapeEnter', function(entity, shape) print(('enter %d %d'):format(entity, shape)) end)
+        AddEventHandler('onColshapeExit', function(entity, shape) print(('exit %d %d'):format(entity, shape)) end)
+        RegisterCommand('near', function()
+            local people, cars = GetEntitiesInRadius(1.0, 2.0, 3.0, 5.0, 1, true), GetEntitiesInRadius(1.0, 2.0, 3.0, 500.0, 2, true)
+            print(('near %s | %s | %d %d'):format(table.concat(people, ','), table.concat(cars, ','),
+                #GetEntitiesInRadius(1.0, 2.0, 3.0, 500.0, 2, true, { 0x7777 }), #GetEntitiesInRadius(1.0, 2.0, 3.0, 500.0, 2, true, { 0x1234 })))
+        end, false)
+        RegisterCommand('close', function() DeleteColshape(shop) end, false)
+    )lua");
+    startTestResource("other", "assert(CreateColshapeSphere(1.0, 2.0, 3.0, 2.0) == 4 and DoesColshapeExist(1))");
+    nextColshapeCheck();
+    expectLines(g_shownLines, "enter 1 1", 1);
+    expectLines(g_shownLines, "enter 1 4", 1);
+    expectLines(g_shownLines, "enter 3 1", 1);
+    expectLines(g_shownLines, "enter", 4);
+    nextColshapeCheck();
+    expectLines(g_shownLines, "[zones]", 0);
+    scripts::command("near");
+    expectLines(g_shownLines, "near 1,3 | 2 | 1 0", 1);
+    g_around[0].pos[0] = 50;
+    g_around[1].pos[0] = 1;
+    g_around.pop_back();
+    nextColshapeCheck();
+    expectLines(g_shownLines, "exit 1 1", 1);
+    expectLines(g_shownLines, "exit 1 4", 1);
+    expectLines(g_shownLines, "enter 2 1", 1);
+    expectLines(g_shownLines, "enter 2 2", 1);
+    expectLines(g_shownLines, "enter 2 3", 1);
+    expectLines(g_shownLines, "exit 3 1", 1);
+    scripts::onBlob(5, std::vector<uint8_t>{'o', 't', 'h', 'e', 'r'});
+    scripts::command("close");
+    g_around.clear();
+    nextColshapeCheck();
+    expectLines(g_shownLines, "exit 2 2", 1);
+    expectLines(g_shownLines, "exit", 2);
+    scripts::reset();
+    g_shownLines.clear();
+    startTestResource("again", "assert(not DoesColshapeExist(1) and not DoesColshapeExist(3))");
+    expectLines(g_shownLines, "script error", 0);
+    scripts::reset();
+    std::printf(g_errors ? "colshape test failed: %d\n" : "colshape test passed\n", g_errors);
+    return g_errors ? 1 : 0;
 }
 
 int errorTest() {
@@ -727,21 +1207,171 @@ int profilerTest() {
     return g_errors ? 1 : 0;
 }
 
+std::vector<scripts::Env::Networked> g_net;
+std::vector<Entity> g_pools[5];
+std::vector<int> g_asked;
+int g_netReads = 0, g_poolReads = 0;
+
+int networkTest() {
+    const auto thing = [](uint64_t n) {
+        Entity e;
+        e.a = n;
+        e.b = 1;
+        return e;
+    };
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.myServerId = []() { return 5; };
+    env.myName = []() { return std::string("me"); };
+    env.remotes = []() { return std::vector<scripts::Env::Remote>{{9, "Other", Entity{}}}; };
+    env.networked = []() { ++g_netReads; return g_net; };
+    env.pool = [](int type) { ++g_poolReads; return g_pools[type]; };
+    env.askControl = [](int net) { g_asked.push_back(net); };
+    scripts::init(env, ".");
+    // The third reference gets local handle 3, which is the network ID of a different vehicle.
+    g_net = {{thing(0x10), 5, 5, false}, {thing(0x20), 9, 9, false}, {thing(0x30), 300, 5, true}, {thing(0x40), 301, 9, true},
+             {thing(0x50), 302, 0, true}, {thing(0x70), 303, 77, true}, {thing(0x80), 3, 9, true}};
+    g_pools[2] = {thing(0x30), thing(0x40), thing(0x50), thing(0x60)};
+    g_pools[3] = {thing(0x10), thing(0x20)};
+    startTestResource("net", R"lua(
+        local mine, theirs, kept = NetToVeh(300), NetworkGetEntityFromNetworkId(301), NetworkGetEntityFromNetworkId('302')
+        local cars = GetGamePool('CVehicle')
+        local alone = cars[4]
+        local other = NetToVeh(3)
+        assert(mine == 3 and other ~= mine)
+        assert(GetEntityFromStateBagName('entity:3') == 3) -- legacy parser is still a network ID
+        assert(GetEntityHandleFromStateBagName('entity:3') == other)
+        assert(GetEntityHandleFromStateBagName('entity:300') == mine)
+        Entity(3).state:set('location', 'other', false)
+        Entity(300).state:set('location', 'mine', false)
+        assert(Entity(mine).state.location == 'other') -- documented network-ID semantics
+        assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
+        assert(GetStateBagValue(GetEntityStateBagNameFromHandle(mine), 'location') == 'mine')
+        assert(GetEntityStateBagNameFromHandle(other) == 'entity:3')
+        assert(GetEntityStateBagNameFromHandle(alone) == nil)
+        assert(GetEntityStateBagNameFromHandle(tostring(mine)) == nil)
+        for _, bad in ipairs({false, {}, 3, '', 'global', 'player:3', 'entity:03', 'entity:0', 'entity:3.0',
+            'entity:+3', 'entity:3\n', 'entity:3\0', 'entity:65539', 'entity:65535', 'entity:9999999999999999999'}) do
+            assert(GetEntityHandleFromStateBagName(bad) == 0)
+        end
+        assert(GetEntityHandleFromStateBagName(nil) == 0)
+        CreateThread(function()
+            while NetworkDoesNetworkIdExist(3) do Wait(0) end
+            assert(GetEntityFromStateBagName('entity:3') == 3)
+            assert(GetEntityHandleFromStateBagName('entity:3') == 0)
+            assert(GetEntityStateBagNameFromHandle(other) == nil)
+            assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
+            print('bag stream-out')
+            repeat Wait(0) until NetworkDoesNetworkIdExist(3)
+            local replacement = GetEntityHandleFromStateBagName('entity:3')
+            assert(replacement ~= 0 and replacement ~= mine and replacement ~= other)
+            assert(GetEntityStateBagNameFromHandle(other) == nil)
+            assert(GetEntityStateBagNameFromHandle(replacement) == 'entity:3')
+            assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
+            print('bag ID reused')
+        end)
+        local fuel = GetVehicleFuelState(mine)
+        assert(fuel.capacity == 60 and fuel.level == 15 and fuel.fraction == 0.25)
+        assert(GetVehicleFuelState(NetToPed(5)) == nil and GetVehicleFuelLevel(NetToVeh(303)) == nil)
+        assert(SetVehicleFuelLevel(mine, 0) and GetVehicleFuelLevel(mine) == 0)
+        assert(SetVehicleFuelFraction(alone, 1) and GetVehicleFuelLevel(alone) == 60)
+        assert(not SetVehicleFuelLevel(theirs, 10) and not SetVehicleFuelLevel(kept, 10))
+        assert(not SetVehicleFuelFraction(mine, 0 / 0) and not SetVehicleFuelLevel(mine, -1))
+        assert(not SetVehicleFuelFraction(mine, 1.1) and not SetVehicleFuelLevel(mine, 61))
+        print('ids', VehToNet(mine), NetworkGetNetworkIdFromEntity(theirs), PedToNet(NetToPed(5)), PedToNet(NetToPed(9)), VehToNet(alone))
+        print('exist', NetworkDoesNetworkIdExist(300), NetworkDoesEntityExistWithNetworkId(400), NetworkGetEntityIsNetworked(kept),
+            NetworkGetEntityIsNetworked(alone))
+        print('owners', GetPlayerServerId(NetworkGetEntityOwner(mine)), GetPlayerServerId(NetworkGetEntityOwner(theirs)), NetworkGetEntityOwner(kept),
+            GetPlayerServerId(NetworkGetEntityOwner(alone)), NetworkGetEntityOwner(0), GetPlayerServerId(NetworkGetEntityOwner(NetToVeh(303))))
+        print('control', NetworkHasControlOfEntity(mine), NetworkHasControlOfEntity(theirs), NetworkHasControlOfEntity(kept),
+            NetworkHasControlOfEntity(alone), NetworkHasControlOfNetworkId(300), NetworkHasControlOfNetworkId(301), NetworkHasControlOfNetworkId(400))
+        print('request', NetworkRequestControlOfEntity(mine), NetworkRequestControlOfEntity(theirs), NetworkRequestControlOfNetworkId(302),
+            NetworkRequestControlOfEntity(alone), NetworkRequestControlOfNetworkId(400))
+        print('pools', #cars, #GetGamePool('CPed'), #GetGamePool('CObject'), #GetGamePool('CPickup'), #GetGamePool('nothing'), #GetGamePool())
+        for _, bad in ipairs({ 0, -1, 1.5, 70000, 2 ^ 40, 0 / 0, 'x', {}, false }) do
+            assert(NetworkGetEntityFromNetworkId(bad) == 0 and NetworkGetNetworkIdFromEntity(bad) == 0)
+            assert(not NetworkDoesNetworkIdExist(bad) and not FindNextPed(bad))
+            EndFindPed(bad)
+        end
+        assert(NetworkGetEntityFromNetworkId() == 0 and VehToNet() == 0 and not NetworkHasControlOfEntity())
+        local seen = {}
+        local find, car = FindFirstVehicle()
+        repeat
+            seen[#seen + 1] = car == cars[#seen + 1]
+            local more
+            more, car = FindNextVehicle(find)
+        until not more
+        EndFindVehicle(find)
+        print('find', table.concat({ tostring(seen[1]), tostring(seen[4]), #seen }, ' '), FindNextVehicle(find))
+        local none, object = FindFirstObject()
+        print('empty', object, FindNextObject(none))
+        for i = 1, 40 do FindFirstPed() end
+        print('old find', (FindNextObject(none)))
+        CreateThread(function()
+            while true do
+                Wait(0)
+                if NetworkHasControlOfEntity(theirs) and #GetGamePool('CVehicle') == 1 then return print('handed over', VehToNet(theirs)) end
+            end
+        end)
+    )lua");
+    expectLines(g_shownLines, "ids 300 301 5 9 0", 1);
+    expectLines(g_shownLines, "exist true false true false", 1);
+    expectLines(g_shownLines, "owners 5 9 -1 5 -1 77", 1);
+    expectLines(g_shownLines, "control true false false true true false false", 1);
+    expectLines(g_shownLines, "request true false false true false", 1);
+    expectLines(g_shownLines, "pools 4 2 0 0 0 0", 1);
+    expectLines(g_shownLines, "find true true 4 false 0", 1);
+    expectLines(g_shownLines, "empty 0 false 0", 1);
+    expectLines(g_shownLines, "old find false", 1);
+    if (g_fuelWrites != 2) std::printf("expected 2 fuel writes, got %d\n", g_fuelWrites), ++g_errors;
+    if (g_asked != std::vector<int>{301, 302} || g_netReads != 1 || g_poolReads != 3) {
+        std::printf("asked %zu, read the ids %d times and the pools %d times\n", g_asked.size(), g_netReads, g_poolReads);
+        ++g_errors;
+    }
+    scripts::tick();
+    expectLines(g_shownLines, "handed over", 0);
+    g_net[3].owner = 5;
+    g_net.pop_back();
+    g_pools[2].resize(1);
+    Sleep(2);
+    scripts::tick();
+    expectLines(g_shownLines, "handed over 301", 1);
+    expectLines(g_shownLines, "bag stream-out", 1);
+    g_net.push_back({thing(0x90), 3, 9, true});
+    Sleep(2);
+    scripts::tick();
+    expectLines(g_shownLines, "bag ID reused", 1);
+    scripts::reset();
+    std::printf(g_errors ? "network test failed: %d\n" : "network test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--bone-test") == 0) return boneTest();
     setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc > 1 && std::strcmp(argv[1], "--npc-outfit-test") == 0) return npcOutfitTest();
     if (argc > 1 && std::strcmp(argv[1], "--session-test") == 0) return sessionTest();
+    if (argc > 1 && std::strcmp(argv[1], "--blip-name-test") == 0) return blipNameTest();
+    if (argc > 1 && std::strcmp(argv[1], "--voice-api-test") == 0) return voiceApiTest();
     if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
     if (argc > 1 && std::strcmp(argv[1], "--language-test") == 0) return languageTest();
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();
+    if (argc > 1 && std::strcmp(argv[1], "--network-test") == 0) return networkTest();
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
+    if (argc > 1 && std::strcmp(argv[1], "--outfit-refs-test") == 0) return outfitRefsTest();
+    if (argc > 1 && std::strcmp(argv[1], "--colshape-test") == 0) return colshapeTest();
     if (argc > 1 && std::strcmp(argv[1], "--pause-test") == 0) return pauseTest();
     if (argc > 1 && std::strcmp(argv[1], "--outfit-test") == 0) return outfitReadTest();
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
     if (argc > 1 && std::strcmp(argv[1], "--marker-test") == 0) return markerTest();
     if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();
+    if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;
@@ -781,6 +1411,15 @@ int main(int argc, char** argv) {
         }
         return out;
     };
+    static Entity ownPed;
+    ownPed.a = 0x1111;
+    ownPed.b = 0x2222;
+    env.networked = []() {
+        std::vector<scripts::Env::Networked> out;
+        if (g_id >= 0) out.push_back({ownPed, g_id, g_id, false});
+        return out;
+    };
+    env.pool = [](int type) { return type == 3 ? std::vector<Entity>{ownPed} : std::vector<Entity>{}; };
     char tmp[MAX_PATH];
     GetTempPathA(MAX_PATH, tmp);
     if (getenv("VIMP_TEST_JS")) {

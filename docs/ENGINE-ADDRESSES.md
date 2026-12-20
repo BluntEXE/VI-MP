@@ -221,6 +221,247 @@ it is committed. A failed check leaves the missions (or the icons) where they ar
 
 **Not known yet:** whether the game keeps a turned off entry in a save it writes while in freeroam.
 
+## Literal names for script blips (`client/native_blip_names.cpp`)
+
+Source: the game's 1.0.2.1 handlers for `SET_BLIP_NAME_TO_PLAYER_NAME` (`0xE43D4BA6F6C22A5C`,
+RVA `0x44EF1C0`) and the blip label key native (`0xDDBB343E2839E45E`). The script-text handler
+(`0x6D506409F43F5177`) expects a game object. Client Lua builds a temporary label through the
+player-name path instead. The caller holds the blip lock across lookup, construction, application
+and release. Application copies or queues the name. The temporary is released before unlocking.
+
+| RVA | Use | Signature in 1.0.2.1 |
+|---|---|---|
+| `0x4B40` | Enter the lock, checked up to the runtime-specific TLS access | `41 57 41 56 56 57 55 53 48 83 EC 28` |
+| `0x4D9DAB0` | Leave the lock | `48 8B 01 FF 49 10 75 2A 49 B8` |
+| `0xAAD44E0` | Blip lock, identified by the RIP-relative reference at `0x44BC69F` | `48 8D 3D 3A 7E 61 06` |
+| `0x15446D0` | Look up a script blip by handle | `56 48 83 EC 20 89 CE E8 64 44 98 03` |
+| `0x375E010` | Construct the label from a terminated UTF-8 string | `41 56 56 57 53 48 83 EC 28 48 89 D6` |
+| `0xC1B770` | Submit the label to the blip | `56 57 53 48 83 EC 20 8A 81 4B 01 00` |
+| `0xC1B950` | Release the temporary label | `56 48 83 EC 20 31 D2 48 89 CE` |
+
+Seen on 0.3.6-beta.1 with a Lua coordinate blip. The map displayed the custom name on selection.
+The script thread checks the timestamp, these signatures and the full handle field
+at +0x140 (see the check at 0x2A58495 below) at startup. A mismatch leaves
+the feature disabled. No hook or recurring work is required.
+
+## Script blip lists and icon sizes
+
+The Lua host tracks the first pointer argument to the removal natives
+`0xB8555AB50D3C3625` and `0xC1E34A625065B4E0` only when the game clears it.
+ViceHook lists the second native as unnamed. On 1.0.2.1 the first handler
+at `0x44C2080` calls `0x5E53300` and the second at `0x44C2030` forwards
+to `0x44F1FF0`, which calls the same routine with its first argument.
+This was checked statically. The client never invokes those addresses directly.
+
+Build 1.0.2.1, the same timestamp and script thread as the label path above. These checks are
+independent of naming. A mismatch disables only the affected extension. No hooks, UI scripts,
+network changes or new textures are involved.
+
+### Icon size (`client/blip_scale.h`)
+
+The existing scale native addresses the area provider. For a sprite, the game's icon setter
+normalizes the larger of width and height in two lanes. Recompute the same pair from the shared
+sprite record, then multiply by the requested factor and store only on this instance. Never
+multiply the previous values. The game can defer a sprite change. A short bounded retry after
+the script's change avoids undoing the scale when the queue drains.
+
+| RVA | Use | Signature |
+|---|---|---|
+| `0x44BCE3F` | Lock reference, same enter, leave and lookup checks as names | `48 8D 3D 9A 76 61 06` |
+| `0x2A58495` | Full handle at +0x140 | `89 8E 40 01 00 00` |
+| `0x2A57230` | Deferred work on a blip | `C6 80 4B 01 00 00 01` |
+| `0x420340` | Icon at +0xC0 | `48 8D 81 C0 00 00 00 C3` |
+| `0x13017C2` | Sprite record at icon +0x20 | `48 89 46 20 48 85 C0` |
+| `0x13017FF` | Two target/cap pairs at 0x999AB38 | `C5 F8 10 0D 31 93 69 08` |
+| `0x1301823` | Sprite width and height | `C5 FA 10 40 20 C5 FA 5F 40 24` |
+| `0x1301836` | Scale pair at blip +0xE8 and +0xEC | `C5 F0 59 C0 C5 F8 5D C2 C5 F8 13 46 28` |
+
+### Pause map (`client/blip_legend.h`)
+
+The map script asks for eight lists of published handles through `0x85C1827BF34DD7A0`
+(handler 0x44BF400, implementation 0x44F5130). These are **not** tab numbers or the style
+category at +0x110. The game's component calls add/remove with the full handle. Both helpers
+notify the map via event 0xE2040075 on queue 0x7EE5DFB9. Let the title manage ordering,
+display text, icons, focus, and recycling. Never create or hold a reference to a UI row.
+
+List 1 accepted multiple independent entries in the Personal tab. Publishing the handle alone
+created a selectable row but the corresponding map icon was missing. The Personal filter
+(`0x3151BECF`) also needs a matching style key for drawing and hit testing. Append the stock
+mailbox key `0xA40B0CC4` to this blip's key vector without applying the full mailbox style.
+This keeps the chosen sprite, colour and size. The vector at +0x40 holds capacity, count and
+a pointer to 32-bit keys. Reserve through the game's own allocator. The first key is the
+base style. Preserve pre-existing keys and entries, and only remove the ones added by VI:MP.
+
+The same map lock, lookup and full handle checks as for names apply here. Acquire the map
+lock before the registry lock at +0x10. Validate the registry and list bounds before looking
+up a handle. Recheck membership after changes, including on removal and resource stop.
+
+| RVA | Use | Signature |
+|---|---|---|
+| `0x1B962C0` | Apply, lists at 0x9E24DC0 | `48 8B 05 F9 EA 28 08 44 8B 41 08 8B 92 40 01` |
+| `0x16C32B0` | Unapply, same registry | `48 8B 05 09 1B 76 08 44 8B 41 08 8B 92 40 01` |
+| `0x1B962E0`, `0x16C3380` | Add/remove a handle in a list | `41 57 41 56 56 57 53 48 83 EC 40 44 89 44 24 24` |
+| `0x5741B00` | Find the list by group | `56 57 B8 FF FF FF FF 85 C9 0F 84 83` |
+| `0x226C9F5` | List layout in the map getter | `48 69 C9 90 01 00 00 48 01 CF 48 8D 5C C7 18` |
+| `0x1B96530` | Map refresh | `56 48 83 EC 40 48 8D 74 24 28 BA 75 00 04 E2` |
+| `0xC1CB80` | Reserve space for keys | `41 56 56 57 53 48 83 EC 28 4C 8D 74 24 20` |
+| `0x2A56F11` | Read vector at +0x40 and count at +0x44 | `8B 57 44 48 8D 4F 40 85 D2 75 06 89 B7 88` |
+| `0x2A56F26` | Grow by four and reserve | `83 C2 04 E8 52 5C 1C FE` |
+| `0x2A5D766` | Key count and data | `8B 4E 44 48 8B 56 48 E8 EE FC FF FF` |
+| `0x2A72CF7` | Map filter reads the same pair | `48 8B 47 48 8B 4F 44 89 D3 4D 89 C8 48 89 C2 E8 55 A7 FE FF` |
+
+### Pause-map cursor captions (1.0.2.1)
+
+These checks come from the game's cursor update and text setter on 1.0.2.1.
+Only the call to the setter is redirected. For each direct call in the tables below,
+`client/map_hooks.cpp` checks the full five-byte `E8` instruction against the expected
+destination. This identifies the call site without verifying the whole destination.
+
+| RVA | Use | Signature or required target |
+|---|---|---|
+| `0x2323356` | Load the cursor's current blip and call `0x2325010` at `0x232335D` | `48 89 F1 48 8B 56 60 E8 AE 1C 00 00` |
+| `0x232503A` | Load the literal and pass the controller and label key | `48 8B 97 C0 00 00 00 48 89 F1 41 89 D8` |
+| `0x2325047` | Submit the caption | Direct call to `0x23259A0` |
+| `0x23259A0` | Caption setter, including its call to the text resolver | `56 57 48 83 EC 28 48 89 CE 48 89 D1 44 89 C2 E8 7C 5F 00 00` |
+| `0x232B930` | Resolve the literal or localized title | `48 85 C9 74 04 48 89 C8 C3 85 D2 74 09 89 D1` |
+
+After the game's own eligibility check, `client/map_tooltip.cpp` verifies the literal
+at blip +0xC0 and the key at +0xC8 against the current selection (cursor +0x60) before
+reading the full handle at +0x140. If either field differs, the original caption passes through.
+The setter copies the resulting text into the cursor's HoveredName (+0x130). No pointer
+to a game string or cursor is retained. The list and the blip itself stay unchanged.
+The client adds the line break and, optionally, the game's tooltip cash style
+(`BLIP_STYLE_TOOLTIP_CASH_DOLLAR`, `0x21CC972F`). Resource strings cannot contain markup.
+
+### Custom pause-map categories (1.0.2.1)
+
+The Personal list above is independent of the optional category tree. The category
+adapter takes a resource snapshot when the native map binding is registered. It
+resolves the binding by its game handle on the owning script. A managed object can
+move during allocation. The backing list retains the original tab array for the
+duration of the open map. Changes are discarded on unregister.
+
+The binding, reference barrier, list and label layouts come from VISE `8a00dc7`
+(`core/src/game_ui.cpp` and the map row helpers, credited in [THIRD_PARTY.md](../THIRD_PARTY.md)).
+The interpreter, class and filter checks follow the 1.0.2.1 script and map functions.
+The signatures, direct call targets and vtable entries in the caption and category
+tables were also checked against the local 1.0.2.1 LARP image (timestamp `0x6AF783D4`).
+That static check covers the image layout. Live heap contents and widget lifetimes
+can only be checked while the map is open.
+
+#### Script ownership and UI bindings
+
+| RVA | Use | Signature or required value |
+|---|---|---|
+| `0x44CD140`, `0x44CCEE0`, `0x44CE460` | Register a type, register and unregister a data source | `56 48 83 EC 30 83 79 10 00 48 89 CE` |
+| `0x3DE204F` | Drain pending work on the map script before interpreter entry | Direct call to `0x3DE2540` |
+| `0x4F61F09` | Current script getter at `0x4F61F00`, after the nine-byte thread lookup that LARP rewrites | `48 8B 00 48 8B 90 78 14 00 00 31 C0 48 85 D2` |
+| `0x4F61F1D` | Same getter, script ID read and output store | `48 8B 42 08 8B 80 48 03 00 00 89 01 C3` |
+| `0x4B40`, `0x4D9DAB0` | Enter and leave the lock at `0xAAD44E0` for registry lookup and filter refresh | `41 57 41 56 56 57 55 53 48 83 EC 28 8B 69 1C` and `48 8B 01 FF 49 10 75 2A 49 B8 00 00 00 00 FF FF` |
+| `0x1A1B1D8` | RIP-relative references to registry count `0x9E24948` and storage `0x9E24950` | `8B 05 6A 97 40 08 4C 8B 35 6B 97 40 08` |
+| `0x1540FD0` | Resolve the registered handle | `56 48 83 EC 30 85 C9 0F 84 8D 00 00 00 89 CE` |
+| `0x9E24C90` | Class pointer for a wrapped script type | Require a non-null value and compare it with the object's class before unwrapping |
+| `0x3E09500` | Iterate the map program's class table | `83 7E 2C 00 74 29 31 FF 31 DB 48 8B 4E 30` |
+| `0x3E05912` | Locate the program's declared dependencies | `49 8B 55 50 48 8B 82 48 01 00 00 8B 92 44 01 00 00` |
+
+`client/map_heap.cpp` requires a non-null registry with a power-of-two group count
+of at most 4,096. It checks the source name, source type and owning script ID, then
+requires the handle to resolve to the object being registered. The type comparison
+at `0x133BD78` identifies `0x9E24C90` in the image. The client verifies the
+reference (`48 3B 05 11 8F AE 08`) and caches only recognized types.
+
+#### Managed lists and garbage collection
+
+| RVA | Use | Signature or required value |
+|---|---|---|
+| `0x7CD470` | Allocate a managed object | `56 57 53 48 83 EC 30 48 8D 5C 24 28 48 89 CE` |
+| `0xAEB590` | Allocate a managed array | `56 48 83 EC 20 85 D2 89 CE 0F 44 D1 4C 89 C1` |
+| `0x3DFDBB0` | Assign an array reference | `4C 8B 49 20 48 89 C8 45 8B 51 6C 41 F6 C2 1C` |
+| `0x3DFDC18` | Reference barrier in the array setter, including the load from `0xABCE178` | `48 8B 15 59 05 DD 06 4C 8D 8A FF FF 1F 00` |
+| `0xABCE178`, `0xABCE1E8`, `0xABCE1F8` | Young heap base, old heap base and card table | Require all three pointers before a field reference write |
+| `0x1517F10` | Notify a changed binding field | `56 57 53 48 83 EC 30 48 89 CE E8` |
+| `0x44D1310` | Notify an append | `56 57 53 48 83 EC 60 48 8D 54 24 20 48 C7 02` |
+| `0x5E526E0` | Notify a removal | `41 56 56 57 53 48 83 EC 68 89 D6 48 8D 54 24` |
+| `0x6625680`, `0x66256D0`, `0x6625708` | Three item source vtable slots | Each must point to the image base plus `0x2301960`, `0x23039C0` and `0x1CF33B0` respectively |
+| `0x2303B62` | Observe list realization | Direct call to `0xB7B6B0` |
+| `0x230E4C0` | Reset the marker list | `41 57 41 56 56 57 55 53 48 83 EC 28 8B A9 20` |
+| `0x230E230` | Bind a rendered row | `41 57 41 56 41 54 56 57 55 53 48 81 EC 10 01` |
+
+For a reference from a field in the 16 MiB old heap to an object in the 2 MiB young
+heap, the adapter marks the corresponding 512-byte card. The barrier signature covers
+the young-base load. The client verifies the RIP-relative loads of the old
+base at `0x3DFDC41` (`48 2B 05 A0 05 DD 06`) and the card table at
+`0x3DFDC58` (`48 8B 0D 99 05 DD 06`) and checks the pointers for null.
+
+#### Navigation, filters and labels
+
+| RVA | Use | Signature or required target |
+|---|---|---|
+| `0x547A705` | Observe map queue `0x7EE5DFB9` and translate visible tabs to game indexes | Direct call to `0xB449B0` |
+| `0x2B181A0` | Refresh visible markers | `41 57 41 56 41 54 56 57 53 48 83 EC 38` |
+| `0x2B18100` | Refresh highlighted markers | `56 57 53 48 83 EC 30` |
+| `0x2B1822C`, `0x2B18297`, `0x2B182F5`, `0x2B18173` | Select the custom page's filter tree | Direct calls to `0x22DDED0` |
+| `0x22AD500` | Evaluate custom leaves using the full handle at +0x140 | `41 56 56 57 53 48 83 EC 28` |
+| `0x1CD5270` | Check label keys before publication | `56 57 53 48 83 EC 30 48 8D 3D` and `89 CE 48 89 F9 E8` at +0x0E |
+| `0x37580D0` | Resolve published text keys | `41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 78` |
+
+The title uses different row classes for section headings (`0x92918902`, template
+`0x7A5C560D`) and group navigation (`0x30E31F2D`, template `0xA9317F68`).
+The group row (`0xF22A9866`, template `0x994B3E98`) takes the handle of its
+representative marker at +0x20. Create custom tabs in spare list slots, announce
+removals first and publish the new rows at their final indexes. Only start this
+after the original script has processed the first sidebar focus.
+
+The filter item (`0xF8111D1C`) stores a two-word picture at +0x10. Resolve short icon
+keys against stock rows while all originals are still present. On 1.0.2.1 the Story
+row with a pink bar had the pair (1, 1) at +0x1C and +0x20, and all seven plain rows
+had (0, 0). Only write this pair on freshly allocated custom rows. The game supplies
+the colour and the focus background separately.
+
+#### Tab icons and highlight colours
+
+The image constructor and panel test follow VISE's UI checks. The picture-change
+and colour paths below come from the 1.0.2.1 native sidebar.
+
+| RVA | Use | Signature or required target |
+|---|---|---|
+| `0x132B60D` | Image constructor reference to the image vtable at `0x619DBA0` | `48 8D 05 8C 25 E7 04` |
+| `0x13B889D` | Read the picture at +0x198 and call `0x13B8950` at `0x13B88A7` | `48 8B 96 98 01 00 00 49 89 D8 E8 A4 00 00 00` |
+| `0x593240` | Check whether a widget is a panel | `56 57 48 83 EC 28 48 8D 7C 24 24 48 89 CE 48 89 F9` |
+| `0x591A70` | Read colour with modifiers and opacity | `56 57 48 83 EC 38 48 89 D6 48 89 CF` |
+| `0x22CA59E` | Prepare the texture update flag before the call at `0x22CA5A6` | `48 89 F1 BA 00 02 00 00` |
+| `0x22CA5A6` | Invalidate the picture on rebinding | Direct call to `0x76C100` |
+| `0x76C100` | Mark a widget for update | `56 57 53 48 83 EC 20 8B 81 4C 01 00 00 48 89 CE 89 D7` |
+
+The optional tab tint path preserves the original 64-bit picture. The image
+binding at `0x13B88A7` resolves the input at +0x198 through `0x13B8950` and
+stores the resulting picture at +0x178. Replacing the input with a synthetic
+key caused the game to omit the image even when the resolver returned the
+real picture. Several rows can share the same picture and use different colours.
+
+The colour callback at `0x591A70` applies element modifiers and opacity after
+the lookup of the UI colour key at +0x13C. Inspect only the tab glyph (image
+vtable `0x619DBA0`, key `0x067FA8F3`) and stripe (vtable `0x61A0F90`, key
+`0x291B1928`). On this build the stripe is child 0 and the image is child 2
+of a five-child row. Follow the parent at +0x70 and check panels with
+`0x593240` before reading count +0x16C and array +0x170. Verify both back
+references, find the row in its parent's custom suffix and check its picture
+when available. Compute that suffix after hidden stock tabs have been removed.
+An immutable snapshot holds values only. Closing the map clears it. Preserve
+native alpha and replace RGB only for a matching override. The palette and
+focus background remain unchanged.
+
+On reuse the game can colour the stripe before it binds the icon. At the
+`0x22CA5A6` call to `0x76C100`, request a colour update (bit `0x10`) for
+the matched icon and stripe along with the native texture update (`0x200`).
+Other image updates pass through. Both hooks require the supported build,
+verified UI instructions and original targets. Failure disables the optional
+colour setters independently of ordinary categories.
+
+The interpreter call is redirected only on the recognized build with the expected
+callee. The UI heap adapter verifies signatures and vtable entries in
+`client/map_heap.cpp`. See `THIRD_PARTY.md` for the upstream UI research.
+
 ## The game's pause menu and settings screen (`client/frontend.h`)
 
 `ActivateFrontendMenu` launches two more UI apps through the same
