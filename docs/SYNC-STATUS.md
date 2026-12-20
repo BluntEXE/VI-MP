@@ -33,7 +33,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | F9 | Falling, landing, rolling | Untested | The copy falls on its own with its player's speed and lands with the game's animation; when it has to be put back at its pose (falling 3 m off, landing 1.5 m off) it is drawn in its new pose in the same frame (#317) | 65 |
 | F10 | Ragdoll (run over, explosion, tripping) | Partial | The copy falls and gets up with its player; only short ragdolls checked. It now goes down where its player does and is thrown with its player's speed (#318), not yet checked in the game | 70 |
 | F11 | Swimming, diving, under water | Untested | The copy dives to its player's depth and floats back up | 75 |
-| F12 | Free fall, parachute | Untested | Free fall and the open chute on the copy | 85 |
+| F12 | Free fall, parachute | Untested | Free fall and the open chute on the copy. A replacement body no longer inherits the previous body's chute task receipt; continuity across a model change still needs an in-game check | 85 |
 | F13 | Taking cover, moving in cover, blind fire | Untested | The copy takes cover where its player did and fires from it | 50 |
 | F14 | Walking hurt (low health) | Partial | The copy limps under 30 % health | 60 |
 | F15 | Teleports (scripts, respawn, `/tp`) | Untested | The copy is placed there without drawing the way, with its AI and animation brought up to date in the same frame (`FORCE_PED_AI_AND_ANIMATION_UPDATE`, #315) | 85 |
@@ -52,7 +52,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | L6 | Weapons carried on the body | Untested | | 90 |
 | L7 | Flashlight on, fishing rod, binoculars | Untested | | 90 |
 | L8 | Pointing | Untested | | 90 |
-| L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | Scenarios started by a resource are seen; those the game offers now go with their type (#326), not yet checked in the game | 60 |
+| L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | Scenarios started by a resource are seen; those the game offers now go with their type (#326). A replacement body can restart the current scenario without a new activity node; model changes during a scenario still need an in-game check | 60 |
 | L10 | Phone in the hand, calls, camera | Untested | Experimental build-only on-foot replica; 0 cases visually certified. No phone screen or call audio transmitted. | 0 |
 | L11 | Talking on voice chat | Untested | Voice works; the copy of a player who talks gets the game's talking face (`moodtalking`) | 80 |
 | L12 | Head and eyes looking at a point | Done | The copy's head follows its player's camera | 90 |

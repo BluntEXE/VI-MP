@@ -67,6 +67,22 @@ static void motionTests() {
     CHECK(readMotion(motionData(surface), surfaceBack) && !(surfaceBack.bits & MB_UNDER) && surfaceBack != dive);
 }
 
+static void persistentTaskTests() {
+    for (uint8_t phase : {1, 2}) {
+        uint8_t stance = 4, chute = phase;
+        uint32_t scenario = 0;
+        forgetPersistentTasks(stance, chute, scenario);
+        CHECK(stance == 0 && chute == 0); // same authoritative phase must start on the replacement
+    }
+    uint8_t stance = 5, chute = 0;
+    uint32_t scenario = 0x12345678;
+    forgetPersistentTasks(stance, chute, scenario);
+    CHECK(stance == 0 && scenario == 0); // do not enter the already-playing branch
+    stance = 6; // a ladder is not owned by the persistent-task reset
+    forgetPersistentTasks(stance, chute, scenario);
+    CHECK(stance == 6 && chute == 0 && scenario == 0);
+}
+
 static void jumpTests() {
     JumpDetector j;
     // Standing: nothing.
@@ -416,6 +432,7 @@ int main() {
     leaveSignalTests();
     timelineTests();
     motionTests();
+    persistentTaskTests();
     jumpTests();
     boardTests();
     seatTests();

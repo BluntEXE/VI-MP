@@ -49,6 +49,14 @@ inline uint8_t motionOf(const MotionIn& s) {
     return static_cast<uint8_t>(s.gait < 0 ? 0 : s.gait > 3 ? 3 : s.gait);
 }
 
+// Persistent tasks belong to the materialized ped. Preserve the remote's desired
+// MOTION / ACTIVITY nodes: they tell the next body whether it still needs a task.
+inline void forgetPersistentTasks(uint8_t& stance, uint8_t& chute, uint32_t& scenario) {
+    if (stance == 4 || stance == 5) stance = 0; // chute / scenario
+    chute = 0;
+    scenario = 0;
+}
+
 // ---- jump detector ----------------------------------------------------------------------------
 // A jump is IS_PED_JUMPING, or rising faster than `vz` m/s on foot (not climbing, not in a vehicle). The flag is
 // held `holdMs` after the last frame that said so, so the 20 Hz pose carries it; a new jump (the rising edge) only
