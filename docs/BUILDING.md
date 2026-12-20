@@ -26,6 +26,7 @@ needs Windows, and anything that changes what players see needs a run in the gam
 
 - Rust (cargo) and Visual Studio 2022 Build Tools with CMake (MSVC).
 - ViceHook from the `larp-support` branch of [ACDevkit/vicehook](https://github.com/ACDevkit/vicehook) (MIT).
+  The pinned [overlay fix](https://github.com/ACDevkit/vicehook/commit/ca2620d665cec897908921f0de695bd77e7951a2) creates the overlay without a window owner, so painting it does not couple its input queue to the game thread. The VI:MP patch for background drawing still applies.
   `tools\fetch-vicehook.ps1` gets it the way a release does (the commit `release.yml` pins, with
   `third_party\vicehook-patches` applied) and builds it in `vicehook` beside this repo (or `-Dest <folder>`).
   Reusing a checkout verifies both the Git revision and patch state. If a patch conflicts with local changes,
@@ -87,6 +88,9 @@ cargo test --release
   publishes. Nothing runs the game: say in the pull request what you tested there. The same tests run on each push to
   `develop`, and only those runs save the CI caches (Rust's built dependencies, the ViceHook SDK): a pull request
   reads them from `develop` but never writes its own.
+- For changes to the client or its script runtimes, the Windows CI job builds JavaScript and C# support and runs
+  portable client tests. It checks all changes in a push or pull request and builds the client and `scripts_test`
+  sequentially, since both build the same C# client project after linking.
 - **A game layer (larp, VODKA, VIctory...) is tested in three places**, one row per build in each: how the launcher
   finds it (`cli/src/runtime.rs`, `finds_each_layout` and `names_each_build`), where the client places its files
   (`client/integrity_test.cpp`) and what the server makes of its report (`server/src/integrity.rs`, `BUILDS`). A

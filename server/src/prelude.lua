@@ -139,10 +139,13 @@ __vimp_spawn_for = spawn_for -- for the second layer (prelude_compat.lua)
 Citizen = {}
 function Citizen.CreateThread(fn) threads[#threads + 1] = { co = coroutine.create(fn), of = fn, src = nil, wake = 0 } end
 function Citizen.CreateThreadNow(fn) spawn(fn, nil) end
-function Citizen.Wait(ms)
-	if not current or coroutine.running() ~= current.co then
-		error('Wait() outside a thread: use CreateThread', 2)
+local function requireWaitThread()
+	if not current or coroutine.running() ~= current.co or not coroutine.isyieldable() then
+		error('Wait() outside a thread: use CreateThread', 3)
 	end
+end
+function Citizen.Wait(ms)
+	requireWaitThread()
 	coroutine.yield(ms or 0)
 end
 function Citizen.SetTimeout(ms, fn)
@@ -543,6 +546,30 @@ function GetEntityFromStateBagName(name)
 	return id and tonumber(id) or 0
 end
 
+-- The legacy resolver above extracts a network id on both sides, even if it is not in scope.
+-- These explicit conversions use the current entity registry and never infer the meaning of a number.
+function GetEntityHandleFromStateBagName(name)
+	if type(name) ~= 'string' or #name > 12 then return 0 end
+	local id = tonumber(name:match('^entity:([1-9][0-9]*)$'))
+	if not id or id > 0xffff then return 0 end
+	if IS_SERVER then return host.entity_exists(id) and id or 0 end
+	return host.net_entity(id)
+end
+
+function GetEntityStateBagNameFromHandle(entity)
+	if type(entity) ~= 'number' then return nil end
+	local handle = math.tointeger(entity)
+	if not handle or handle < 1 or handle > 0x7fffffff then return nil end
+	local net
+	if IS_SERVER then
+		if handle <= 0xffff and host.entity_exists(handle) then net = handle end
+	else
+		net = host.net_of(handle)
+	end
+	if not net or net == 0 then return nil end
+	return 'entity:' .. net
+end
+
 -- ---- players (server) -------------------------------------------------------------------------
 -- On the server a player's ped is its id (the network id of its entity).
 if IS_SERVER then
@@ -720,7 +747,9 @@ if not IS_SERVER then
 	function MumbleAddVoiceTargetPlayerByServerId(t, id) tgt(t).players[id] = true end
 	function MumbleRemoveVoiceTargetPlayerByServerId(t, id) tgt(t).players[id] = nil end
 	MumbleAddVoiceTargetPlayer = function(t, p) MumbleAddVoiceTargetPlayerByServerId(t, GetPlayerServerId(p)) end
+	MumbleRemoveVoiceTargetPlayer = function(t, p) MumbleRemoveVoiceTargetPlayerByServerId(t, GetPlayerServerId(p)) end
 	function MumbleSetVoiceChannel(ch) voice.channel = ch; changed() end
+	function MumbleClearVoiceChannel() MumbleSetVoiceChannel(0) end
 	function MumbleGetVoiceChannelFromServerId(id)
 		if id == me() then return voice.channel end
 		return Player(id).state.assignedChannel or 0
@@ -914,6 +943,7 @@ if not IS_SERVER then
 	-- Entities FiveM makes in one call; GTA VI makes them over a few frames, so these wait (call them from a thread).
 	-- The model is the game's 64-bit key (GET_ENTITY_MODEL of a car shows one), not a GTA V name hash.
 	function CreateVehicle(model, x, y, z, heading)
+		requireWaitThread() -- fail before allocating a ticket the caller cannot consume
 		if type(x) == 'table' or type(x) == 'vector3' then x, y, z, heading = x.x, x.y, x.z, y end
 		local ticket = host.spawn_vehicle(tonumber(model) or 0, x + 0.0, y + 0.0, z + 0.0, (heading or 0.0) + 0.0)
 		if not ticket then return 0 end
@@ -953,11 +983,53 @@ if not IS_SERVER then
 		end
 	end
 	CreateObject = CreateObjectNoOffset
+	-- A person who stands where they are made until given a task (a shop's clerk), on this client only: isNetwork and
+	-- scriptHost are ignored, and so is pedType (the model decides). The model is a 64-bit key or a name, as a prop's.
+	-- Heading in radians, as GetEntityHeading gives it. Waits as CreateVehicle does; 0 if the game would not make it or
+	-- the resource has 32 already. The ped is this resource's: deleted when it stops or the player leaves the server.
+	function CreatePed(pedType, model, x, y, z, heading, isNetwork, scriptHost)
+		if type(x) == 'table' or type(x) == 'vector3' then x, y, z, heading = x.x, x.y, x.z, y end
+		if not host.spawn_ped then return 0 end
+		Wait(0) -- outside a thread this is the error, before a ped is asked for that nobody would get
+		local ticket = host.spawn_ped(propKey(model), x + 0.0, y + 0.0, z + 0.0, (heading or 0.0) + 0.0)
+		if not ticket then return 0 end
+		while true do
+			local r = host.spawn_result(ticket)
+			if r ~= nil then return r or 0 end
+			Wait(0)
+		end
+	end
+	-- An animation on a ped CreatePed made (no other), on its whole body, once RequestAnimDict has loaded the dictionary.
+	-- duration in ms; -1: until ClearPedTasks or StopAnimTask, a clip that does not loop then holding its last frame.
+	-- Blends, flag, rate and locks are not used. True, or false and why.
+	if host.play_ped_anim then
+		function TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration)
+			return host.play_ped_anim(ped, dict, name, math.floor(tonumber(duration) or -1))
+		end
+	end
+	-- FiveM gives the entity as a second result; the game writes it through a pointer, which a script may still pass
+	-- itself (Citizen.PointerValueEntity()).
+	local freeAimingAt
+	function GetEntityPlayerIsFreeAimingAt(player, out)
+		freeAimingAt = freeAimingAt or nat('GetEntityPlayerIsFreeAimingAt')
+		if not freeAimingAt then return false, 0 end
+		return freeAimingAt(player, type(out) == 'userdata' and out or Citizen.PointerValueEntity())
+	end
 	-- GTA VI keeps weapons as inventory items: `weapon` is the item's hash (joaat of its WEAPONSPEC_* name, or
 	-- that name), not a GTA V weapon hash. Only the player's own ped can be given one; the others see it once
 	-- it is in the hand, as any weapon. Returns true, or false and why ("unknown weapon", "refused", "not allowed").
 	function GiveWeaponToPed(ped, weapon, ammo)
 		return host.give_weapon(ped, weapon, math.floor(tonumber(ammo) or 120))
+	end
+	-- World markers: the game's own marker drawn in the world (VI:MP extension, 64 at most, shared with the game's
+	-- races). CreateWorldMarker(type, x, y, z, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha) returns a
+	-- handle, or false and a reason ("unsupported", "not ready", "bad argument", "too many", "refused"). `type` is a
+	-- marker type hash or name (0x0C5B4035 is the race chevron), `colour` the name of a game colour ("COLOR_RED")
+	-- or its hash, rotations in degrees, `alpha` 0..255 (default 255). A marker cannot be moved: delete it and make
+	-- a new one. DeleteWorldMarker(handle) removes one; a resource's markers go when it stops.
+	if host.create_world_marker then
+		function CreateWorldMarker(...) return host.create_world_marker(...) end
+		function DeleteWorldMarker(handle) return host.delete_world_marker(handle) end
 	end
 	-- The player's own body becomes `model` (a 64-bit key: "0x" + 16 hex digits, or an integer). GTA VI's own
 	-- SET_PLAYER_MODEL does nothing in free roam, so the client makes a ped of the model and moves the player
@@ -989,8 +1061,21 @@ if not IS_SERVER then
 		if type(items) ~= 'table' then return false, 'refused' end
 		return host.set_player_outfit(items, type(variants) == 'table' and variants or nil)
 	end
+	-- A failed live read returns nil and a reason. An empty table is a successful empty read.
+	function GetPlayerOutfitNow()
+		if not host.get_player_outfit_now then return nil, 'unavailable' end
+		return host.get_player_outfit_now()
+	end
+	function GetPlayerOutfitComponents()
+		if not host.get_player_outfit_components then return nil, 'unavailable' end
+		return host.get_player_outfit_components()
+	end
 	function GetPlayerOutfit()
 		return host.get_player_outfit and host.get_player_outfit() or {}
+	end
+	function GetPlayerOutfitRefs()
+		if not host.get_player_outfit_refs then return nil, 'not available' end
+		return host.get_player_outfit_refs()
 	end
 	-- The body of any ped here, ours or another player's copy, only on this client. SetPedBodyShape holds offsets on the
 	-- ped's own values of its body controls, { ['334633c1'] = 0.4, ... } (a control's id as hex text, a number or a name such as neck_fat), and
@@ -998,6 +1083,11 @@ if not IS_SERVER then
 	-- true, or false and why. Held until the ped is gone or the resource stops: a new ped needs them again.
 	-- GetPedBodyShape: the offsets on the ped now, or nil. GetPedBodyControls: { { id = , value = }, ... }, the controls
 	-- the ped has with its own values, or nil and why. Not defined in a client older than this.
+	if host.scan_player_bones then
+		function GetPlayerBoneRig(tags) return host.scan_player_bones(tags or {}) end
+		function PreviewPlayerBones(token, edits) return host.preview_player_bones(token, edits) end
+		function ClearPlayerBonePreview() host.clear_player_bones() end
+	end
 	if host.set_ped_body_shape then
 		function SetPedBodyShape(ped, controls) return host.set_ped_body_shape(ped, controls) end
 		function GetPedBodyShape(ped) return host.get_ped_body_shape(ped) end
@@ -1016,13 +1106,43 @@ if not IS_SERVER then
 		return g ~= nil, g or 0.0
 	end
 	GetGroundZFor3dCoord = GetGroundZFor_3dCoord
-	-- A model is a 64-bit key in GTA VI; the plain native keeps 32 bits of it.
+	-- A model is a 64-bit key in GTA VI, not the joaat of its name.
 	function GetEntityModel(e) return host.entity_model(e) end
 	-- The joaat of the model's name (the game keeps it beside the 64-bit key), or nil: matches name lists such as
 	-- GetHashKey('dinghy'). Read-only.
 	function GetEntityModelNameHash(e) return host.entity_model_name_hash(e) end
 	-- The vehicle models loaded now, each once: { { key = <64-bit key>, nameHash = <joaat>, count = n }, ... }.
 	function GetLoadedVehicleModels() return host.loaded_vehicle_models() end
+	-- Petrol is local game state, not a VI:MP network field. Both native outputs must be
+	-- written: a missing powertrain must not look like a successfully read empty tank.
+	local function fuelState(vehicle)
+		if type(vehicle) ~= 'number' or not math.tointeger(vehicle) or vehicle <= 0
+			or vehicle > 0x7fffffff or not DoesEntityExist(vehicle) or not IsEntityAVehicle(vehicle) then return nil end
+		local cap, level = GetVehiclePetrolCapacityAndLevel(vehicle,
+			Citizen.PointerValueFloatInitialized(-1), Citizen.PointerValueFloatInitialized(-1))
+		if not (cap and cap > 0 and cap < math.huge and level and level >= 0 and level <= cap) then return nil end
+		return { capacity = cap, level = level, fraction = level / cap }
+	end
+	function GetVehicleFuelState(vehicle) return fuelState(vehicle) end
+	function GetVehicleFuelLevel(vehicle)
+		local fuel = fuelState(vehicle)
+		return fuel and fuel.level
+	end
+	local function setFuel(vehicle, amount, inLitres)
+		if type(amount) ~= 'number' or not (amount >= 0 and amount < math.huge) then return false end
+		local fuel = fuelState(vehicle)
+		if not fuel or not host.net_owner then return false end
+		local owner = host.net_owner(vehicle)
+		-- A purely local vehicle has no owner entry. Zero is an explicitly unowned network vehicle.
+		if owner ~= nil and (owner <= 0 or owner ~= me()) then return false end
+		local fraction = inLitres and amount / fuel.capacity or amount
+		if fraction > 1 then return false end
+		SetPetrolLevelFraction(vehicle, fraction)
+		local after = fuelState(vehicle)
+		return after ~= nil and math.abs(after.fraction - fraction) <= 0.00001
+	end
+	function SetVehicleFuelLevel(vehicle, litres) return setFuel(vehicle, litres, true) end
+	function SetVehicleFuelFraction(vehicle, fraction) return setFuel(vehicle, fraction, false) end
 	function GetVehiclePedIsIn(ped, last)
 		if last then
 			local f = nat('GetPlayersLastVehicle')

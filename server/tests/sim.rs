@@ -8,6 +8,9 @@ use vimp_proto::sim::{Conditions, SimNet};
 use vimp_proto::{rec, read_appearance, appearance, Msg, Pose, ENTITY_VEHICLE, EVENT_JUMP, NODE_APPEARANCE, NODE_IDENTITY, NODE_OUTFIT, NODE_VEHSTATE};
 use vimp_server::{Config, Core, ScriptIn};
 
+#[path = "scenarios/snapshot_budget.rs"]
+mod snapshot_budget;
+
 const SERVER: usize = 0;
 
 fn addr(node: usize) -> SocketAddr {
@@ -38,11 +41,15 @@ impl World {
         World { core: Core::new(cfg), net: SimNet::new(cond, seed), cl: Vec::new(), skew: Vec::new(), dead: Vec::new(), now: 0, to_clients: 0, step_ms: 10 }
     }
 
-    fn add(&mut self, name: &str) -> usize {
+    fn begin_join(&mut self, name: &str) -> usize {
         self.cl.push(Client::new(name));
         self.skew.push(1_000_000 * self.cl.len() as u64 + 37);
         self.dead.push(false);
-        let i = self.cl.len() - 1;
+        self.cl.len() - 1
+    }
+
+    fn add(&mut self, name: &str) -> usize {
+        let i = self.begin_join(name);
         // Until welcomed (HELLO is repeated every second: with 30 % loss it may take a few).
         for _ in 0..3000 {
             if self.cl[i].id.is_some() {
@@ -82,6 +89,10 @@ impl World {
 
     /// 10 ms of everything: arrivals, the server's tick every 50 ms, the clients' frames.
     fn frame(&mut self) {
+        self.frame_observed(|_, _| {});
+    }
+
+    fn frame_observed(&mut self, mut outgoing: impl FnMut(SocketAddr, &[u8])) {
         let now = self.now;
         for (from, to, b) in self.net.deliver(now) {
             if to == SERVER {
@@ -96,6 +107,7 @@ impl World {
             self.core.step(now);
         }
         for (a, b) in self.core.take_out() {
+            outgoing(a, &b);
             self.to_clients += 1;
             self.net.send(now, SERVER, (a.port() - 10_000) as usize, b);
         }
@@ -1069,6 +1081,47 @@ fn weapon_shots_and_health() {
         let r = &w.cl[c].remotes[&ida];
         assert_eq!(read_weapon(&r.nodes[&NODE_WEAPON].1), Some((PISTOL, true)));
         assert_eq!(read_health(&r.nodes[&NODE_HEALTH].1), Some((0, true)));
+    }
+}
+
+/// A late observer needs the current weapon, not its past shots. The continuous
+/// witness proves that those shots really traversed the relay. After the join,
+/// both observers must receive the new shots exactly once and in order.
+#[test]
+fn a_late_observer_gets_current_weapon_and_only_live_shots() {
+    for (seed, cond) in [(1, Conditions::PERFECT), (7, Conditions::bad(0.30)), (23, Conditions::bad(0.30))] {
+        let mut w = World::new(cond, seed);
+        let actor = w.add("sync-shoot");
+        let witness = w.add("continuous-observer");
+        let id = w.id(actor);
+        let weapon_hash = 0x1B06_D571_AAAA_0001;
+        w.cl[actor].set_node(id, NODE_WEAPON, weapon(weapon_hash, true));
+        w.run(4000, |w| w.walk(actor, at(0.0)));
+        let fire = |w: &mut World, n: u8| {
+            let local = w.local(actor);
+            w.cl[actor].event(id, EVENT_SHOOT, shot([n as f32, 20.0, 1.0]), local);
+            w.run(250, |w| w.walk(actor, at(0.0)));
+        };
+        let shots = |cl: &Client| -> Vec<_> {
+            cl.events.iter().filter(|e| e.0 == id && e.2 == EVENT_SHOOT)
+                .map(|e| read_shot(&e.3).expect("valid relayed shot")).collect()
+        };
+        let expected = |range: std::ops::RangeInclusive<u8>| -> Vec<_> {
+            range.map(|n| [n as f32, 20.0, 1.0]).collect()
+        };
+        for n in 1..=3 { fire(&mut w, n); }
+        w.run(4000, |w| w.walk(actor, at(0.0)));
+        assert_eq!(shots(&w.cl[witness]), expected(1..=3), "seed {seed}: pre-join control");
+
+        let late = w.add("late-observer");
+        w.run(4000, |w| w.walk(actor, at(0.0)));
+        let remote = &w.cl[late].remotes[&id];
+        assert_eq!(read_weapon(&remote.nodes[&NODE_WEAPON].1), Some((weapon_hash, true)), "seed {seed}: baseline");
+        assert!(shots(&w.cl[late]).is_empty(), "seed {seed}: old shots replayed on join");
+        for n in 4..=6 { fire(&mut w, n); }
+        w.run(5000, |w| w.walk(actor, at(0.0)));
+        assert_eq!(shots(&w.cl[late]), expected(4..=6), "seed {seed}: only post-join shots");
+        assert_eq!(shots(&w.cl[witness]), expected(1..=6), "seed {seed}: uninterrupted control");
     }
 }
 
@@ -3915,6 +3968,56 @@ fn sealed_files_for_the_cache() {
     w.cl[a].send_blob(blob::KIND_FILE_WANT, &blob::file_want("hud", "a.lua", &sha));
     w.run(5_000, |_| {});
     assert_eq!(w.cl[a].blobs, vec![(blob::KIND_FILE, blob::file("hud", "a.lua", b"secret = 1"))]);
+}
+
+/// A client that says HELLO_SEAL never sees the file key or a file in the clear: the key comes wrapped under the key
+/// of its session, which opens nothing in another player's session, and a file it asks for comes sealed.
+#[test]
+fn the_file_key_goes_under_a_key_of_each_session() {
+    use vimp_proto::{blob, seal, session, sha256::sha256};
+    let mut w = World::new(Conditions::bad(0.10), 4);
+    let key = [9u8; 32];
+    w.core.set_file_key(key);
+    w.core.set_client_resources(vec![vimp_server::ClientResource {
+        name: "hud".into(),
+        files: vec![("hud".into(), "a.lua".into(), b"secret = 1".to_vec().into())],
+        scripts: vec!["a.lua".into()],
+        ..Default::default()
+    }]);
+    let join = |w: &mut World, name: &str, secret: [u8; 32]| {
+        let i = w.add(name);
+        let cp = session::public_key(&secret);
+        w.cl[i].send_blob(blob::KIND_HELLO_SEAL, &cp);
+        w.cl[i].send_blob(blob::KIND_HELLO_CACHE, &[]);
+        w.cl[i].send_blob(blob::KIND_HELLO_SCRIPTS, &[]);
+        w.run(3_000, |_| {});
+        let id = w.id(i);
+        w.core.take_script_in();
+        w.core.send_resources(id);
+        w.run(5_000, |_| {});
+        let got = std::mem::take(&mut w.cl[i].blobs);
+        let kinds: Vec<u8> = got.iter().map(|b| b.0).collect();
+        assert_eq!(kinds, vec![blob::KIND_HELLO_SEAL, blob::KIND_FILE_KEY_SEALED, blob::KIND_FILE_REF, blob::KIND_START]);
+        let sp: [u8; 32] = got[0].1[..].try_into().unwrap();
+        let s = session::agree(&secret, &sp, &cp, &sp).unwrap();
+        assert!(!got[1].1.windows(4).any(|x| x == [9; 4]), "the key does not show");
+        (i, s, got)
+    };
+    let (a, sa, got) = join(&mut w, "Ana", [1u8; 32]);
+    assert_eq!(session::unwrap_key(&sa, &got[1].1), Some(key));
+    let (_, sb, gotb) = join(&mut w, "Bea", [2u8; 32]);
+    assert_ne!(sa, sb, "every session has its own key");
+    assert_ne!(got[1].1, gotb[1].1);
+    assert_eq!(session::unwrap_key(&sa, &gotb[1].1), None, "Ana's session key does not open Bea's");
+    // The same player's next join: a new server half, so a new session key, and the same file key (the cache holds).
+    let (_, sa2, got2) = join(&mut w, "Ana", [1u8; 32]);
+    assert_ne!(sa, sa2);
+    assert_eq!(session::unwrap_key(&sa2, &got2[1].1), Some(key));
+    // A file asked for comes sealed, the bytes of its hash.
+    let sealed = seal::seal(&key, b"secret = 1");
+    w.cl[a].send_blob(blob::KIND_FILE_WANT, &blob::file_want("hud", "a.lua", &sha256(&sealed)));
+    w.run(5_000, |_| {});
+    assert_eq!(w.cl[a].blobs, vec![(blob::KIND_FILE_SEALED, blob::file("hud", "a.lua", &sealed))]);
 }
 
 // ---- the world every game shows the same (server/src/world.rs) -------------------------------------------------

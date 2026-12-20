@@ -19,6 +19,7 @@ use crate::admin;
 use crate::deferral::{Connect, Deferrals};
 use crate::entities::{self, EntityView};
 use crate::bridge::Bridge;
+use crate::colshapes::Colshapes;
 use crate::luaval;
 use crate::profiler::{self, Profiler};
 use crate::resources::{Manifest, Resource, Val};
@@ -28,6 +29,44 @@ const COMMAND_FALLBACK: &str = "__cfx_internal:commandFallback";
 /// The second layer of the FiveM API (ACE, raw state bags, exports as events, metadata...).
 const PRELUDE_COMPAT: &str = include_str!("prelude_compat.lua");
 const PRELUDE_RUNTIMES: &str = include_str!("prelude_runtimes.lua");
+
+/// Bytes verified before stopping the running version of a resource.
+pub(crate) struct StagedScript {
+    pub name: String,
+    pub path: PathBuf,
+    pub data: Vec<u8>,
+}
+
+/// Use the same loader as the real runtime, including Cfx backtick hashes, without a live host.
+/// The trusted prelude defines the compiler; the candidate only becomes an uncalled function.
+pub(crate) struct LuaPreflight {
+    lua: Lua,
+    loader: Function,
+}
+
+impl LuaPreflight {
+    pub fn new(memory_limit: usize) -> mlua::Result<Self> {
+        let lua = Lua::new();
+        lua.set_memory_limit(memory_limit)?;
+        let host = lua.create_table()?;
+        host.set("resource_name", lua.create_function(|_, ()| Ok("preflight"))?)?;
+        host.set("is_server", lua.create_function(|_, ()| Ok(true))?)?;
+        host.set("joaat", lua.create_function(|_, s: String| Ok(joaat(&s) as i32 as i64))?)?;
+        lua.globals().set("__host", host)?;
+        lua.load(PRELUDE).set_name("@vimp/prelude.lua").exec()?;
+        let loader = lua.globals().get("__vimp_load")?;
+        Ok(Self { lua, loader })
+    }
+
+    pub fn check(&self, file: &str, src: &[u8]) -> mlua::Result<()> {
+        let (compiled, error): (Option<Function>, Option<String>) =
+            self.loader.call((self.lua.create_string(src)?, format!("@{file}")))?;
+        if compiled.is_none() {
+            return Err(lerr(error.unwrap_or_default()));
+        }
+        Ok(())
+    }
+}
 
 // Only the two explicit browser-label natives may put a runtime value in these public slots.
 const BROWSER_LABELS: [(&str, &str); 2] = [("set_game_type", "gametype"), ("set_map_name", "mapname")];
@@ -261,6 +300,7 @@ struct Host {
     cancel: Vec<bool>,
     was_canceled: bool,
     entities: entities::ScriptEntities,
+    colshapes: Colshapes,
     /// resource -> the time its Lua took (resmon), and when the second being counted began.
     usage: HashMap<String, Usage>,
     usage_since: Option<Instant>,
@@ -349,6 +389,34 @@ fn rt_usage(line: &str) -> (&str, [Option<u64>; 3]) {
     (res, std::array::from_fn(|_| f.next().and_then(|n| n.parse().ok())))
 }
 
+type JsTimerRows = (Vec<(String, String, u64, u64)>, u64);
+
+fn parse_js_timer_profile(bytes: &[u8]) -> Result<JsTimerRows, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let mut lines = text.lines();
+    let dropped = lines.next().and_then(|l| l.strip_prefix("dropped\t"))
+        .and_then(|n| n.parse().ok()).ok_or("invalid timer profile header")?;
+    let mut rows = Vec::new();
+    for line in lines {
+        let fields: Vec<_> = line.split('\t').collect();
+        if fields.len() != 4 || rows.len() >= 1024 || !matches!(fields[1], "setTimeout" | "setInterval" | "setImmediate") {
+            return Err("invalid timer profile row".into());
+        }
+        let hex = fields[0].as_bytes();
+        if hex.len() % 2 != 0 { return Err("invalid timer resource name".into()); }
+        let mut name = Vec::with_capacity(hex.len() / 2);
+        for pair in hex.chunks_exact(2) {
+            let digit = |b: u8| (b as char).to_digit(16).ok_or("invalid timer resource name");
+            name.push((digit(pair[0])? * 16 + digit(pair[1])?) as u8);
+        }
+        let name = String::from_utf8(name).map_err(|e| e.to_string())?;
+        let count = fields[2].parse().map_err(|_| "invalid timer count")?;
+        let us = fields[3].parse().map_err(|_| "invalid timer duration")?;
+        rows.push((name, fields[1].to_string(), count, us));
+    }
+    Ok((rows, dropped))
+}
+
 pub struct Runtime {
     host: Arc<Mutex<Host>>,
     vms: Arc<Mutex<Vec<Vm>>>,
@@ -356,6 +424,8 @@ pub struct Runtime {
     /// What the resources keep (server KVP, VimpDbQuery and oxmysql): in memory until `set_db` gives a file.
     db: Arc<Mutex<Db>>,
     js: Arc<Bridge>,
+    js_timer_profiling: bool,
+    js_timer_start_failed: bool,
     cs: Arc<Bridge>,
     http: Arc<Fetcher>,
 }
@@ -511,6 +581,8 @@ impl Runtime {
             start: Instant::now(),
             db: Arc::new(Mutex::new(db)),
             js: Arc::new(Bridge::node()),
+            js_timer_profiling: false,
+            js_timer_start_failed: false,
             cs: Arc::new(Bridge::dotnet()),
             http: Arc::new(Fetcher::new()),
         }
@@ -1150,6 +1222,48 @@ impl Runtime {
             "game_pool",
             lua.create_function(move |_, name: String| Ok(h.lock().unwrap().entities.game_pool(&name)))?,
         )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
+            "colshape_create",
+            lua.create_function(move |_, (kind, data): (u8, Vec<f64>)| Ok(h.lock().unwrap().colshapes.create(&r, kind, data)))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "colshape_delete",
+            lua.create_function(move |_, id: i32| {
+                h.lock().unwrap().colshapes.delete(id);
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set("colshape_kind", lua.create_function(move |_, id: i32| Ok(h.lock().unwrap().colshapes.kind(id)))?)?;
+        let h = host.clone();
+        t.set(
+            "colshape_data",
+            lua.create_function(move |_, (id, kind): (i32, u8)| Ok(h.lock().unwrap().colshapes.data(id, kind).map(<[f64]>::to_vec)))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "colshape_contains",
+            lua.create_function(move |_, (id, x, y, z): (i32, f64, f64, f64)| Ok(h.lock().unwrap().colshapes.contains(id, [x, y, z])))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "colshape_detect",
+            lua.create_function(move |_, (id, entity_type, on): (i32, u8, bool)| {
+                h.lock().unwrap().colshapes.detect(id, entity_type, on);
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set("colshape_detects", lua.create_function(move |_, (id, entity_type): (i32, u8)| Ok(h.lock().unwrap().colshapes.detects(id, entity_type)))?)?;
+        let h = host.clone();
+        t.set(
+            "entities_near",
+            lua.create_function(move |_, (x, y, z, radius, vehicles): (f64, f64, f64, f64, bool)| {
+                Ok(h.lock().unwrap().entities.near([x, y, z], radius, vehicles))
+            })?,
+        )?;
         let (h, v, j, c) = (host.clone(), vms.clone(), self.js.clone(), self.cs.clone());
         t.set(
             "rt_ref",
@@ -1310,6 +1424,32 @@ impl Runtime {
         self.host.lock().unwrap().prof.clone()
     }
 
+    fn stop_js_timer_profile(&mut self) {
+        if !self.js_timer_profiling {
+            return;
+        }
+        self.js_timer_profiling = false;
+        let result = Self::rt_call(&self.host, &self.vms, &self.js, &[b"timer_profile", b"stop"])
+            .and_then(|b| parse_js_timer_profile(&b));
+        match result {
+            Ok((rows, dropped)) => self.profiler().js_timers(rows, dropped),
+            Err(e) => {
+                self.profiler().js_timers_failed();
+                self.print(format!("[js] timer profiling failed: {e}"));
+            }
+        }
+    }
+
+    pub fn profiler_command(&mut self, words: &[&str], dir: &Path) -> Vec<String> {
+        if words.get(1).is_some_and(|w| w.eq_ignore_ascii_case("record") || w.eq_ignore_ascii_case("resource"))
+            && words.get(2) == Some(&"stop") && self.profiler().on()
+        {
+            self.stop_js_timer_profile();
+            self.js_timer_start_failed = false;
+        }
+        self.profiler().command(words, dir, &self.resource_names())
+    }
+
     pub fn pump(&mut self) -> bool {
         for lang in Lang::ALL {
             let bridge = self.bridge(lang);
@@ -1426,7 +1566,15 @@ impl Runtime {
 
     /// Starts a resource: a new Lua state, the prelude, then its server scripts in order.
     pub fn start(&mut self, r: &Resource) -> Result<(), String> {
-        // The candidate must not even have a VM when already running resources vote.
+        self.start_impl(r, None)
+    }
+
+    pub(crate) fn start_staged(&mut self, r: &Resource, scripts: &[StagedScript]) -> Result<(), String> {
+        self.start_impl(r, Some(scripts))
+    }
+
+    fn start_impl(&mut self, r: &Resource, staged: Option<&[StagedScript]>) -> Result<(), String> {
+        // The candidate must not even have a live VM when already running resources vote.
         let args = luaval_args(&r.name);
         Self::dispatch(&self.host, &self.vms, "onResourceStarting", &args, None, false, None);
         if self.host.lock().unwrap().was_canceled {
@@ -1439,7 +1587,7 @@ impl Runtime {
         let lua = unsafe { Lua::unsafe_new_with(mlua::StdLib::ALL_SAFE | mlua::StdLib::DEBUG, mlua::LuaOptions::default()) };
         // Known before its prelude runs: the second layer reads the manifest.
         self.vms.lock().unwrap().push(Vm { name: r.name.clone(), dir: r.dir.clone(), lua: lua.clone(), manifest: r.manifest.clone(), langs: Vec::new() });
-        let files = r.server_files();
+        let files = staged.map_or_else(|| r.server_files(), |s| s.iter().map(|f| f.name.clone()).collect());
         let has: Vec<Lang> = Lang::ALL.into_iter().filter(|l| files.iter().any(|f| l.owns(f))).collect();
         let on: Vec<Lang> = has.iter().copied().filter(|l| self.wanted(*l)).collect();
         let setup = (|| -> mlua::Result<()> {
@@ -1478,32 +1626,37 @@ impl Runtime {
         if let Some(v) = self.vms.lock().unwrap().iter_mut().find(|v| v.name == r.name) {
             v.langs = runs.clone();
         }
-        for f in files {
+        for (i, f) in files.into_iter().enumerate() {
             let lang = Lang::ALL.into_iter().find(|l| l.owns(&f));
             if lang.is_some_and(|l| !runs.contains(&l)) {
                 continue;
             }
-            // `@other/lib/x.lua` (how oxmysql's lib is loaded): that resource's file, wherever its folder is.
-            let path = match f.strip_prefix('@').and_then(|x| x.split_once('/')) {
-                Some((other, file)) if !file.split('/').any(|p| p == "..") => {
-                    let started = self.vms.lock().unwrap().iter().find(|v| v.name == other).map(|v| v.dir.clone());
-                    let dir = started.or_else(|| r.dir.parent().map(|p| p.join(other)).filter(|d| d.is_dir()));
-                    match dir {
-                        Some(d) => d.join(file),
-                        None => {
-                            self.print(format!("[{}] {f}: no resource {other} (start it before this one)", r.name));
-                            continue;
+            let (path, src) = if let Some(staged) = staged {
+                (staged[i].path.clone(), std::borrow::Cow::Borrowed(staged[i].data.as_slice()))
+            } else {
+                // `@other/lib/x.lua` (how oxmysql's lib is loaded): that resource's file, wherever its folder is.
+                let path = match f.strip_prefix('@').and_then(|x| x.split_once('/')) {
+                    Some((other, file)) if !file.split('/').any(|p| p == "..") => {
+                        let started = self.vms.lock().unwrap().iter().find(|v| v.name == other).map(|v| v.dir.clone());
+                        let dir = started.or_else(|| r.dir.parent().map(|p| p.join(other)).filter(|d| d.is_dir()));
+                        match dir {
+                            Some(d) => d.join(file),
+                            None => {
+                                self.print(format!("[{}] {f}: no resource {other} (start it before this one)", r.name));
+                                continue;
+                            }
                         }
                     }
-                }
-                _ => r.dir.join(&f),
-            };
-            let src = match std::fs::read(&path) {
-                Ok(s) => s,
-                Err(e) => {
-                    self.print(format!("[{}] {f}: {e}", r.name));
-                    continue;
-                }
+                    _ => r.dir.join(&f),
+                };
+                let src = match std::fs::read(&path) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        self.print(format!("[{}] {f}: {e}", r.name));
+                        continue;
+                    }
+                };
+                (path, std::borrow::Cow::Owned(src))
             };
             if let Some(lang) = lang {
                 let full = path.to_string_lossy().to_string();
@@ -1588,6 +1741,7 @@ impl Runtime {
             h.usage.remove(name);
             h.commands.retain(|_, (r, _)| r != name);
             h.command_fallback_handlers.remove(name);
+            h.colshapes.resource_stopped(name);
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut h.command_aces).into_iter().partition(|(r, _, _)| r == name);
             h.command_aces = rest;
             for (_, p, o) in mine {
@@ -1837,9 +1991,10 @@ impl Runtime {
         self.clear_bag(&format!("player:{id}"));
     }
 
-    /// An entity is gone (its network id is free to be reused): its state bag goes with it, and every client is
-    /// told each replicated key is nil, so the next entity with that id starts clean.
+    /// An entity is gone. Retire its script snapshot and state bag before its network ID can be reused.
+    /// Every client is told each replicated key is nil, so the next entity with that ID starts clean.
     pub fn entity_removed(&mut self, net: u16) {
+        self.host.lock().unwrap().entities.remove(net);
         self.clear_bag(&format!("entity:{net}"));
     }
 
@@ -2047,10 +2202,31 @@ impl Runtime {
 
     /// Wakes the threads that are due, in every resource. The profiler's frames begin here.
     pub fn tick(&mut self) {
-        if let Some(done) = self.profiler().frame() {
+        let prof = self.profiler();
+        let recording = prof.on();
+        if !recording {
+            self.js_timer_start_failed = false;
+        }
+        if !recording || (self.js_timer_profiling && prof.ending_frame()) {
+            self.stop_js_timer_profile();
+        }
+        if let Some(done) = prof.frame() {
+            self.js_timer_start_failed = false;
             self.print(done);
         }
+        if prof.on() && !self.js_timer_profiling && !self.js_timer_start_failed && self.js.running() {
+            let filter = prof.recording_filter();
+            match Self::rt_call(&self.host, &self.vms, &self.js, &[b"timer_profile", b"start", filter.as_bytes()]) {
+                Ok(_) => self.js_timer_profiling = true,
+                Err(e) => {
+                    self.js_timer_start_failed = true;
+                    prof.js_timers_failed();
+                    self.print(format!("[js] timer profiling failed to start: {e}"));
+                }
+            }
+        }
         self.http_answers();
+        self.colshape_events();
         let late: Vec<u16> = {
             let h = self.host.lock().unwrap();
             h.discord_wait.iter().filter(|(_, w)| w.since.elapsed() > DISCORD_WAIT).map(|(id, _)| *id).collect()
@@ -2101,6 +2277,24 @@ impl Runtime {
         }
     }
 
+    fn colshape_events(&mut self) {
+        let crossings = {
+            let h = &mut *self.host.lock().unwrap();
+            h.colshapes.step(h.entities.places())
+        };
+        for c in crossings {
+            if !self.host.lock().unwrap().colshapes.exists(c.shape) {
+                continue;
+            }
+            let mut args = vec![0x92, 0xcd];
+            args.extend_from_slice(&c.entity.to_be_bytes());
+            args.push(0xce);
+            args.extend_from_slice(&c.shape.to_be_bytes());
+            let name = if c.enter { "onColshapeEnter" } else { "onColshapeExit" };
+            Self::dispatch(&self.host, &self.vms, name, &args, None, false, None);
+        }
+    }
+
     /// Once a second: what each resource took in it becomes its resmon numbers.
     fn roll_usage(&mut self, now: Instant) {
         let mut h = self.host.lock().unwrap();
@@ -2131,6 +2325,27 @@ impl Runtime {
                 vimp_proto::blob::ResUsage { name, ms_per_s: u.last_ms, peak_ms: u.last_peak_ms, mem_kb }
             })
             .collect()
+    }
+
+    /// Local health adapter: the same resmon counters aggregated here without serializing any names.
+    pub fn observability_metrics(&self) -> crate::observability::ScriptHealth {
+        let (resource_count, lua_memory_kib) = {
+            let vms = self.vms.lock().unwrap();
+            let kib = vms.iter().map(|vm| (vm.lua.used_memory() / 1024) as u64).fold(0u64, u64::saturating_add);
+            (vms.len(), kib)
+        };
+        let us = |ms: f32| if ms.is_finite() && ms > 0.0 { (ms as f64 * 1000.0).round() as u64 } else { 0 };
+        let (usage_us_per_s, peak_call_us, prof) = {
+            let h = self.host.lock().unwrap();
+            let (mut total, mut peak) = (0u64, 0u64);
+            for u in h.usage.values() {
+                total = total.saturating_add(us(u.last_ms));
+                peak = peak.max(us(u.last_peak_ms));
+            }
+            (total, peak, h.prof.clone())
+        };
+        crate::observability::ScriptHealth { resource_count, usage_us_per_s, peak_call_us, lua_memory_kib,
+            profiler_recording: prof.on() }
     }
 
     /// May player `id` use `object` (`command.resmon`)? The same access lists as its commands.
@@ -3182,6 +3397,106 @@ mod tests {
     }
 
     #[test]
+    fn removing_a_vehicle_clears_script_seats_and_history_immediately() {
+        use vimp_proto::{Msg, ENTITY_VEHICLE, VERSION};
+        let root = tmp("remove-vehicle-reads");
+        let script = res(&root, "reads", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                RegisterCommand('before', function()
+                    assert(DoesEntityExist(20))
+                    assert(GetPedInVehicleSeat(20, -1) == 10)
+                    assert(GetVehiclePedIsIn(10) == 20)
+                    assert(GetVehiclePedIsIn(11, true) == 20)
+                    SetConvar('test_phase', 'before')
+                end)
+                RegisterCommand('removed', function()
+                    assert(not DoesEntityExist(20))
+                    assert(GetPedInVehicleSeat(20, -1) == 0)
+                    assert(GetVehiclePedIsIn(10) == 0)
+                    assert(GetVehiclePedIsIn(11, true) == 0)
+                    assert(DoesEntityExist(21))
+                    SetConvar('test_phase', 'removed')
+                end)
+                RegisterCommand('reused', function()
+                    assert(DoesEntityExist(20))
+                    assert(GetVehiclePedIsIn(10, true) == 0)
+                    assert(GetVehiclePedIsIn(11, true) == 0)
+                    assert(GetPedInVehicleSeat(20, -1) == 0)
+                    SetConvar('test_phase', 'reused')
+                end)
+            "#),
+        ]);
+        let mut core = crate::Core::new(crate::Config::default());
+        core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        let seed = core.entity_view(core.player_ids()[0]).unwrap();
+        let person = |net, vehicle| EntityView { net, vehicle, ..seed };
+        let car = |net| EntityView { net, kind: ENTITY_VEHICLE, ..seed };
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&script).unwrap();
+        rt.sync_entities(vec![person(10, Some((20, -1))), person(11, Some((20, 0))), car(20), car(21)]);
+        rt.sync_entities(vec![person(10, Some((20, -1))), person(11, None), car(20), car(21)]);
+        assert!(rt.command("before", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("before"));
+        // The server calls this from ScriptIn::EntityRemoved, before its next mirror snapshot.
+        rt.entity_removed(20);
+        assert!(rt.command("removed", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("removed"));
+        rt.sync_entities(vec![person(10, None), person(11, None), car(20), car(21)]);
+        assert!(rt.command("reused", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("reused"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn removing_an_occupant_keeps_its_history_out_of_a_new_entity() {
+        use vimp_proto::{Msg, ENTITY_VEHICLE, VERSION};
+        let root = tmp("remove-occupant-reads");
+        let script = res(&root, "reads", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                RegisterCommand('before', function()
+                    assert(GetPedInVehicleSeat(21, 0) == 10)
+                    assert(GetVehiclePedIsIn(10, true) == 20)
+                    SetConvar('test_phase', 'before')
+                end)
+                RegisterCommand('removed', function()
+                    assert(not DoesEntityExist(10))
+                    assert(GetPedInVehicleSeat(21, 0) == 0)
+                    assert(GetVehiclePedIsIn(10, true) == 0)
+                    assert(GetPedInVehicleSeat(21, -1) == 11)
+                    SetConvar('test_phase', 'removed')
+                end)
+                RegisterCommand('reused', function()
+                    assert(DoesEntityExist(10))
+                    assert(GetVehiclePedIsIn(10) == 0)
+                    assert(GetVehiclePedIsIn(10, true) == 0)
+                    assert(GetPedInVehicleSeat(21, -1) == 11)
+                    SetConvar('test_phase', 'reused')
+                end)
+            "#),
+        ]);
+        let mut core = crate::Core::new(crate::Config::default());
+        core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        let seed = core.entity_view(core.player_ids()[0]).unwrap();
+        let person = |net, vehicle| EntityView { net, vehicle, ..seed };
+        let car = |net| EntityView { net, kind: ENTITY_VEHICLE, ..seed };
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&script).unwrap();
+        rt.sync_entities(vec![person(10, Some((20, 0))), person(11, Some((21, -1))), car(20), car(21)]);
+        rt.sync_entities(vec![person(10, Some((21, 0))), person(11, Some((21, -1))), car(20), car(21)]);
+        assert!(rt.command("before", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("before"));
+        rt.entity_removed(10);
+        assert!(rt.command("removed", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("removed"));
+        rt.sync_entities(vec![person(10, None), person(11, Some((21, -1))), car(20), car(21)]);
+        assert!(rt.command("reused", 0));
+        assert_eq!(rt.convar("test_phase").as_deref(), Some("reused"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_state_bag_dies_with_its_entity_and_its_player() {
         let root = tmp("bagdeath");
         let r = res(
@@ -3225,6 +3540,101 @@ mod tests {
         assert!(out.iter().any(|o| matches!(o, Out::State { bag, key, value } if bag == "player:7" && key == "job" && value == &[0xc0])), "{out:#?}");
         assert!(rt.replicated_state().is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn state_bag_handle_resolvers_follow_the_live_entity_registry() {
+        use vimp_proto::{Msg, ENTITY_VEHICLE, VERSION};
+        let root = tmp("bag-handles");
+        let node = node_here();
+        let manifest = if node {
+            "fx_version 'cerulean'\nserver_scripts { 's.lua', 's.js' }\n"
+        } else {
+            "fx_version 'cerulean'\nserver_script 's.lua'\n"
+        };
+        let r = res(
+            &root,
+            "bags",
+            &[
+                ("fxmanifest.lua", manifest),
+                ("s.lua", r#"
+                    RegisterCommand('live', function()
+                        assert(GetEntityHandleFromStateBagName('entity:42') == 42)
+                        assert(GetEntityStateBagNameFromHandle(42) == 'entity:42')
+                        for _, bad in ipairs({false, {}, 'global', 'player:42', 'entity:042',
+                            'entity:42.0', 'entity:65578', 'entity:99999999999999999', 'entity:43'}) do
+                            assert(GetEntityHandleFromStateBagName(bad) == 0)
+                        end
+                        for _, bad in ipairs({false, {}, 0, -1, 42.5, 43, 65578, '42', '0x2a', 0 / 0, math.huge}) do
+                            assert(GetEntityStateBagNameFromHandle(bad) == nil)
+                        end
+                        assert(GetEntityHandleFromStateBagName(nil) == 0)
+                        assert(GetEntityStateBagNameFromHandle(nil) == nil)
+                        Entity(42).state:set('location', 'garage', false)
+                        assert(GetStateBagValue(GetEntityStateBagNameFromHandle(42), 'location') == 'garage')
+                        SetConvar('bag_lua', 'live')
+                    end)
+                    RegisterCommand('gone', function()
+                        assert(GetEntityHandleFromStateBagName('entity:42') == 0)
+                        assert(GetEntityStateBagNameFromHandle(42) == nil)
+                        assert(GetEntityFromStateBagName('entity:42') == 42)
+                        assert(Entity(42).state.location == nil)
+                        SetConvar('bag_lua', 'gone')
+                    end)
+                    RegisterCommand('reused', function()
+                        assert(GetEntityHandleFromStateBagName('entity:42') == 42)
+                        assert(GetEntityStateBagNameFromHandle(42) == 'entity:42')
+                        assert(Entity(42).state.location == nil)
+                        SetConvar('bag_lua', 'reused')
+                    end)
+                "#),
+                ("s.js", r#"
+                    RegisterCommand('jslive', () => {
+                        if (GetEntityHandleFromStateBagName('entity:42') === 42 &&
+                            GetEntityStateBagNameFromHandle(42) === 'entity:42' &&
+                            GetStateBagValue(GetEntityStateBagNameFromHandle(42), 'location') === 'garage') {
+                            SetConvar('bag_js', 'live');
+                        }
+                    });
+                    RegisterCommand('jsgone', () => {
+                        if (GetEntityHandleFromStateBagName('entity:42') === 0 &&
+                            GetEntityStateBagNameFromHandle(42) == null &&
+                            GetEntityFromStateBagName('entity:42') === 42) {
+                            SetConvar('bag_js', 'gone');
+                        }
+                    });
+                    RegisterCommand('jsreused', () => {
+                        if (GetEntityHandleFromStateBagName('entity:42') === 42 &&
+                            GetEntityStateBagNameFromHandle(42) === 'entity:42' &&
+                            GetEntityStateBagNameFromHandle('42') == null &&
+                            GetStateBagValue('entity:42', 'location') == null) {
+                            SetConvar('bag_js', 'reused');
+                        }
+                    });
+                "#),
+            ],
+        );
+        let mut core = crate::Core::new(crate::Config::default());
+        core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        let seed = core.entity_view(core.player_ids()[0]).unwrap();
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&r).unwrap();
+        rt.sync_entities(vec![EntityView { net: 42, kind: ENTITY_VEHICLE, ..seed }]);
+        for (phase, js_command) in [("live", "jslive"), ("gone", "jsgone"), ("reused", "jsreused")] {
+            if phase == "reused" {
+                rt.sync_entities(vec![EntityView { net: 42, kind: vimp_proto::ENTITY_PED, ..seed }]);
+            }
+            assert!(rt.command(phase, 0));
+            assert_eq!(rt.convar("bag_lua").as_deref(), Some(phase));
+            if node {
+                assert!(rt.command(js_command, 0));
+                assert_eq!(rt.convar("bag_js").as_deref(), Some(phase));
+            }
+            if phase == "live" {
+                rt.entity_removed(42);
+            }
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -3366,6 +3776,185 @@ mod tests {
     }
 
     const PRELUDE_TEST_VEC: &str = "function vector3(x,y,z) return setmetatable({x,y,z}, {__vimp_vec=3}) end";
+
+    #[test]
+    fn client_voice_channel_and_target_removals() {
+        let lua = Lua::new();
+        lua.load(r#"
+            sent = {}
+            __host = {
+                resource_name = function() return 'voice-test' end,
+                is_server = function() return false end,
+                now = function() return 0 end,
+                my_server_id = function() return 42 end,
+                native = function() return nil end,
+                print = function() end,
+                error = function(msg) error(msg) end,
+                voice = function(v)
+                    local t = v.targets[1]
+                    sent[#sent + 1] = {
+                        channel = v.channel,
+                        p42 = t and t.players[42],
+                        p7 = t and t.players[7],
+                        p8 = t and t.players[8],
+                        channel9 = t and t.channels[9],
+                    }
+                end,
+            }
+            msgpack, json = {}, {}
+        "#).exec().unwrap();
+        lua.load(PRELUDE).exec().unwrap();
+        lua.load(r#"
+            MumbleSetVoiceChannel(12)
+            MumbleSetVoiceTarget(1)
+            MumbleAddVoiceTargetPlayer(1, PlayerId())
+            MumbleAddVoiceTargetPlayer(1, 1007)
+            MumbleAddVoiceTargetPlayer(1, 1008)
+            MumbleAddVoiceTargetChannel(1, 9)
+            __vimp_tick()
+            assert(sent[1].channel == 12 and sent[1].p42 and sent[1].p7 and sent[1].p8 and sent[1].channel9)
+
+            MumbleRemoveVoiceTargetPlayer(1, 1007)
+            MumbleClearVoiceChannel()
+            __vimp_tick()
+            assert(#sent == 2 and sent[2].channel == 0)
+            assert(sent[2].p42 and not sent[2].p7 and sent[2].p8 and sent[2].channel9)
+
+            MumbleRemoveVoiceTargetPlayer(1, PlayerId())
+            MumbleRemoveVoiceTargetPlayer(1, 1007)
+            __vimp_tick()
+            assert(#sent == 3 and not sent[3].p42 and not sent[3].p7 and sent[3].p8 and sent[3].channel9)
+        "#).exec().unwrap();
+    }
+
+    #[test]
+    fn colshapes_tell_who_enters_and_leaves() {
+        let root = tmp("colshapes");
+        let a = res(
+            &root,
+            "a",
+            &[
+                ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'a.lua'\n"),
+                (
+                    "a.lua",
+                    r#"
+                    shop = CreateColshapeSphere(vector3(1.0, 2.0, 3.0), 2.0)
+                    box = CreateColshapeCuboid(1.0, 2.0, 3.0, 4.0, 6.0, 8.0)
+                    tube = CreateColshapeCylinder(1.0, 2.0, 3.0, 4.0, 6.0)
+                    ring = CreateColshapeCircle(500.0, 0.0, 10.0)
+                    strip = CreateColshapeRectangle(500.0, 0.0, 5.0, 2.0, 40.0, 1.5)
+                    yard = CreateColshapePolygon(28.0, 32.0, { 293.089, 180.466, 303.089, 180.466, 298.089, 190.466 })
+                    for _, id in ipairs({ box, tube }) do
+                        for t = 0, 13 do SetColshapeEntityType(id, t, false) end
+                    end
+                    SetColshapeEntityType(box, 0, true)
+                    SetColshapeEntityType(tube, 6, 1)
+                    AddEventHandler('onColshapeEnter', function(entity, shape)
+                        print('enter', entity, shape, source)
+                        if entity == 31 then DeleteColshape(shape) end
+                    end)
+                    AddEventHandler('onColshapeExit', function(entity, shape) print('exit', entity, shape) end)
+                    AddEventHandler('read', function()
+                        print('made', shop, box, tube, ring, strip, yard)
+                        print('kinds', IsColshapeSphere(shop), IsColshapeCuboid(box), IsColshapeCylinder(tube), IsColshapeCircle(ring), IsColshapeRectangle(strip), IsColshapePolygon(yard), IsColshapeCircle(shop), IsColshapeSphere(99))
+                        print('sphere', GetColshapeSphereData(shop))
+                        print('cuboid', GetColshapeCuboidData(box))
+                        print('cylinder', GetColshapeCylinderData(tube))
+                        print('circle', GetColshapeCircleData(ring))
+                        print('rectangle', GetColshapeRectangleData(strip))
+                        print('polygon', GetColshapePolygonData(yard))
+                        print('other', GetColshapeSphereData(box))
+                        print('points', IsPointInsideColshape(yard, 298.0, 185.0, 30.0), IsPointInsideColshape(yard, vector3(298.0, 185.0, 33.0)), IsPointInsideColshape(ring, 505.0, 5.0))
+                        print('types', IsColshapeEntityTypeSet(box, 0), IsColshapeEntityTypeSet(box, 11), IsColshapeEntityTypeSet(shop, 11), IsColshapeEntityTypeSet(shop, 14), IsColshapeEntityTypeSet(99, 0))
+                        print('near', json.encode(GetEntitiesInRadius(1.0, 2.0, 3.0, 5.0, 1, true)), json.encode(GetEntitiesInRadius(1.0, 2.0, 3.0, 5.0, 2, false)),
+                            json.encode(GetEntitiesInRadius(1.0, 2.0, 3.0, 5.0, 2, true, { GetEntityModel(20) })), #GetEntitiesInRadius(1.0, 2.0, 3.0, 5.0, 3, true), #GetEntitiesInRadius(90.0, 2.0, 3.0, 5.0, 1, true))
+                    end)
+                    AddEventHandler('bad', function()
+                        local failed = {}
+                        local wrong = { 70000, -1, 1.5, 1e300, -1 / 0, 0 / 0, 'abc', {}, math.mininteger, true }
+                        local function try(f, ...)
+                            local ok, value = pcall(_G[f], ...)
+                            if not ok or (value and value ~= -1 and not (type(value) == 'table' and #value == 0)) then failed[#failed + 1] = f .. ' ' .. tostring(value) end
+                        end
+                        for i = 1, #wrong + 1 do
+                            local v = wrong[i]
+                            for _, f in ipairs({ 'DeleteColshape', 'DoesColshapeExist', 'IsColshapeCircle', 'GetColshapeCircleData', 'GetColshapePolygonData' }) do try(f, v) end
+                            try('IsPointInsideColshape', v, 1.0, 2.0, 3.0)
+                            try('SetColshapeEntityType', v, v, v)
+                            try('IsColshapeEntityTypeSet', v, v)
+                            try('GetEntitiesInRadius', v, v, v, v, v, v, v)
+                            try('CreateColshapePolygon', 0.0, 10.0, v)
+                            try('CreateColshapePolygon', 0.0, 10.0, { v, v, v, v, v, v, 'x' })
+                            if v ~= 70000 and v ~= 1.5 then try('CreateColshapeSphere', 0.0, 0.0, 0.0, v) end
+                        end
+                        SetColshapeEntityType(shop, -1, false)
+                        SetColshapeEntityType(shop, 300, false)
+                        try('CreateColshapeCircle')
+                        try('CreateColshapeCuboid', 1.0, 2.0, 3.0)
+                        print('bad', #failed > 0 and table.concat(failed, '; '), DoesColshapeExist(shop), IsPointInsideColshape(shop, 'x', {}, nil))
+                    end)
+                    "#,
+                ),
+            ],
+        );
+        let b = res(&root, "b", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'b.lua'\n"), ("b.lua", "local zone = CreateColshapeCircle(1.0, 2.0, 1.0)\nAddEventHandler('read', function() print('b', zone, DoesColshapeExist(1), GetColshapeSphereData(1)) end)")]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&a).unwrap();
+        rt.start(&b).unwrap();
+        rt.sync_entities(parked_and_driven());
+        rt.tick();
+        let p = prints(&mut rt);
+        let told: Vec<&str> = p.iter().filter_map(|l| l.strip_prefix("[a] ")).collect();
+        let mut want = Vec::new();
+        for (entity, shapes) in [(7, vec![1, 7]), (8, vec![1, 7]), (20, vec![1, 2, 7]), (21, vec![1, 2, 7]), (30, vec![1, 3, 7])] {
+            want.extend(shapes.into_iter().map(|s| format!("enter {entity} {s} nil")));
+        }
+        assert_eq!(told, want);
+
+        fire(&rt, "read");
+        fire(&rt, "bad");
+        let p = prints(&mut rt);
+        for want in [
+            "[a] made 1 2 3 4 5 6",
+            "[a] kinds true true true true true true false false",
+            "[a] sphere true 1.0 2.0 3.0 2.0",
+            "[a] cuboid true 1.0 2.0 3.0 4.0 6.0 8.0",
+            "[a] cylinder true 1.0 2.0 3.0 4.0 6.0",
+            "[a] circle true 500.0 0.0 10.0",
+            "[a] rectangle true 500.0 0.0 5.0 2.0 40.0 1.5",
+            "[a] polygon true 28.0 32.0",
+            "[a] other false",
+            "[a] points true false true",
+            "[a] types true false true false false",
+            "[a] near [7,8,30] [20,21] [20] 0 0",
+            "[b] b 7 true true 1.0 2.0 3.0 2.0",
+            "[a] bad false true false",
+        ] {
+            assert!(p.contains(&want.to_string()), "{want}: {p:?}");
+        }
+
+        rt.tick();
+        assert!(prints(&mut rt).is_empty(), "nobody moved");
+        let mut rows = parked_and_driven();
+        rows[0].pos = Some([500.0, 0.0, 0.0]);
+        rows.pop();
+        rt.sync_entities(rows.clone());
+        rt.tick();
+        assert_eq!(prints(&mut rt), ["exit 7 1", "exit 7 7", "enter 7 4 nil", "enter 7 5 nil", "exit 30 1", "exit 30 3", "exit 30 7"].map(|l| format!("[a] {l}")));
+
+        rt.stop("b");
+        let car = EntityView { net: 31, ..rows[3] };
+        rows.push(car);
+        rows.push(EntityView { net: 32, ..car });
+        rt.sync_entities(rows.clone());
+        rt.tick();
+        assert_eq!(prints(&mut rt), ["[a] enter 31 1 nil", "[a] enter 31 2 nil"], "a shape a handler deleted tells nothing more, and b's went with it");
+        rt.stop("a");
+        rt.start(&b).unwrap();
+        fire(&rt, "read");
+        assert_eq!(prints(&mut rt), ["[b] b 8 false false"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn client_nui_prelude_parity() {
@@ -3690,6 +4279,90 @@ mod tests {
         assert!(!trace.contains("setTick #1024"), "{trace}");
         rt.tick();
         assert_eq!(prof.json(), trace, "ticks run normally while the recording is stopped");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn javascript_profiler_collects_timer_totals_only_during_recording() {
+        if !node_here() { return; }
+        let root = tmp("js-profile-timers");
+        let script = r#"
+            RegisterCommand('timers', () => {
+                let done = 0;
+                function finish() { if (++done === 3) console.log('timers done'); }
+                setTimeout(function privateName() { const start = performance.now(); while (performance.now() - start < 2) {} finish(); }, 1, 'privateArgument');
+                setImmediate(finish);
+                let calls = 0;
+                const timer = setInterval(() => { if (++calls === 2) { clearInterval(timer); finish(); } }, 1);
+                const cancelled = setTimeout(() => console.log('cancelled ran'), 1);
+                clearTimeout(cancelled);
+            }, false);
+        "#;
+        let target = res(&root, "target", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&target).unwrap();
+        assert_eq!(rt.profiler_command(&["profiler", "resource", "target"], &root), ["Started recording: profiler record stop ends it"]);
+        rt.tick();
+        assert!(rt.command("timers", 0));
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("timers done")));
+        assert!(seen.iter().any(|s| s.contains("timers done")), "{seen:?}");
+        assert!(!seen.iter().any(|s| s.contains("cancelled ran")));
+        assert!(rt.profiler_command(&["profiler", "record", "stop"], &root)[0].starts_with("Stopped"));
+        let trace = rt.profiler().json();
+        for expected in [r#""kind":"setTimeout","count":1"#, r#""kind":"setImmediate","count":1"#, r#""kind":"setInterval","count":2"#] {
+            assert!(trace.contains(expected), "{expected}: {trace}");
+        }
+        let valid = std::process::Command::new("node").args([
+            "-e",
+            "const t=JSON.parse(process.argv[1]).otherData.jsTimers; if (t.find(x=>x.kind==='setTimeout').us < 1000) process.exit(1);",
+            &trace,
+        ]).status().unwrap();
+        assert!(valid.success(), "timer duration must be measured and the recording must be valid JSON");
+        assert!(!trace.contains("privateName") && !trace.contains("privateArgument"), "{trace}");
+        assert!(rt.command("timers", 0));
+        seen.clear();
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("timers done")));
+        assert!(seen.iter().any(|s| s.contains("timers done")));
+        assert_eq!(rt.profiler().json(), trace);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn javascript_timer_profile_rejects_malformed_rows() {
+        assert!(parse_js_timer_profile(b"dropped\t0\n746172676574\tsetTimeout\t1\t42").is_ok());
+        assert!(parse_js_timer_profile(b"dropped\t0\nzz\tsetTimeout\t1\t42").is_err());
+        assert!(parse_js_timer_profile(b"dropped\t0\n61\tunknown\t1\t42").is_err());
+    }
+
+    #[test]
+    fn javascript_timer_profile_stops_at_frame_limit_and_filters_resources() {
+        if !node_here() { return; }
+        let root = tmp("js-profile-timer-limit");
+        let script = "RegisterCommand('fire_' + GetCurrentResourceName(), () => { setTimeout(() => console.log('timer fired'), 1); }, false);";
+        let target = res(&root, "target", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
+        let noise = res(&root, "noise", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&target).unwrap();
+        rt.start(&noise).unwrap();
+        rt.profiler_command(&["profiler", "resource", "target", "1"], &root);
+        rt.tick();
+        assert!(rt.command("fire_target", 0));
+        assert!(rt.command("fire_noise", 0));
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && seen.iter().filter(|s: &&String| s.contains("timer fired")).count() < 2 {
+            rt.pump();
+            seen.extend(prints(&mut rt));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(seen.iter().filter(|s| s.contains("timer fired")).count(), 2, "{seen:?}");
+        rt.tick();
+        assert!(!rt.profiler().on());
+        assert!(!rt.js_timer_profiling);
+        let trace = rt.profiler().json();
+        assert!(trace.contains(r#""resource":"target","kind":"setTimeout","count":1"#), "{trace}");
+        assert!(!trace.contains(r#""resource":"noise","kind":"setTimeout""#), "{trace}");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -4080,6 +4753,32 @@ mod tests {
     }
 
     #[test]
+    fn javascript_makes_colshapes() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("jszones");
+        let script = r#"
+            const zone = CreateColshapeSphere(1.0, 2.0, 3.0, 2.0);
+            const yard = CreateColshapePolygon(0.0, 5.0, [0, 0, 9, 0, 9, 9]);
+            SetColshapeEntityType(zone, 0, false);
+            on('onColshapeEnter', (entity, shape) => console.log(`js entered ${entity} ${shape}`));
+            console.log(`js made ${zone} ${yard} ${JSON.stringify(GetColshapeSphereData(zone))} ${IsPointInsideColshape(yard, 8, 1, 2)} ${IsColshapeEntityTypeSet(zone, 0)}`);
+        "#;
+        let j = res(&root, "j", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'server.js'\n"), ("server.js", script)]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".to_string(), ("1".to_string(), false))]));
+        rt.start(&j).unwrap();
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("js made")));
+        assert!(seen.iter().any(|s| s == "[j] js made 1 2 [true,1,2,3,2] true false"), "{seen:#?}");
+        rt.sync_entities(parked_and_driven());
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("js entered 30 1")));
+        let entered: Vec<&str> = seen.iter().filter_map(|s| s.strip_prefix("[j] js entered ")).collect();
+        assert_eq!(entered, ["7 1", "8 1", "30 1"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn javascript_says_why_it_does_not_run_without_node() {
         let root = tmp("jsnonode");
         let r = res(&root, "r", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"), ("s.js", "console.log('no');\n")]);
@@ -4218,12 +4917,15 @@ mod tests {
         let has = |s: &str| seen.iter().any(|x| x.contains(s));
         assert!(has("[cs] .NET 1"), "{seen:#?}");
         assert!(has("[csdemo] cs started in csdemo"), "{seen:#?}");
+        assert!(has("[csdemo] cs zone 1 2 True 1 2 3 4 8 0.5 False True -1"), "{seen:#?}");
+        assert!(has("[csdemo] cs entered 20 1"), "{seen:#?}");
         assert!(has("[csdemo] kvp csv"), "{seen:#?}");
         assert!(has("[csdemo] state hello"), "{seen:#?}");
         assert!(has("[csdemo] cs ped 1 True 175 -1.5 C0B12764 car 20 0"), "{seen:#?}");
-        assert!(has("[csdemo] cs car 2 7 30 7 9D0E3347 C0B127649D0E3347"), "{seen:#?}");
+        assert!(has("[csdemo] cs car 2 7 30 7 9D0E3347 C0B127649D0E3347 C0B127649D0E3347"), "{seen:#?}");
         assert!(has("[csdemo] cs state 0.1 0.5 7 2 True True lights True True False"), "{seen:#?}");
         assert!(has("[csdemo] cs moves 0.5 -0.125 0.25 3 4 0 5 True True 7 C0B12764 True 5"), "{seen:#?}");
+        assert!(has("[csdemo] cs bags entity:20 20 0 True"), "{seen:#?}");
         assert!(has("[csdemo] in parts"), "{seen:#?}");
         assert!(has("[csdemo] cs got ping hi 21"), "{seen:#?}");
         assert!(has("[csdemo] lua got pong hi 42"), "{seen:#?}");

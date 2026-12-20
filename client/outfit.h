@@ -16,9 +16,11 @@
 // file (`outfit_refs`, `outfit_pack`, `outfit_unpack`, `preset_stream`, `outfit_preset_mode` 3). Changed: they go in a
 // node of their own instead of after the items, so a client that does not know them never sees them.
 #pragma once
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace outfit {
@@ -101,6 +103,27 @@ inline Refs keepPlausible(const Refs& in) {
     return out;
 }
 
+// Opaque resource snapshot, separate from the wire protocol. A complete capture preserves reference
+// order, the capture scale, model and build, so a future restore can reject an incompatible snapshot.
+inline std::string refsToken(uint32_t build, uint64_t model, const Refs& refs) {
+    if (!build || !model || refs.empty() || refs.refs.size() > static_cast<size_t>(kMaxRefs) ||
+        !std::isfinite(refs.scale)) return {};
+    for (const auto& ref : refs.refs) if (!ref.plausible()) return {};
+
+    std::string token = "v1:";
+    const auto appendHex = [&token](uint64_t value, int digits) {
+        constexpr char hex[] = "0123456789abcdef";
+        for (int shift = 4 * (digits - 1); shift >= 0; shift -= 4)
+            token += hex[(value >> shift) & 0xf];
+    };
+    appendHex(build, 8);
+    token += ':';
+    appendHex(model, 16);
+    token += ':';
+    for (uint8_t byte : packRefs(refs)) appendHex(byte, 2);
+    return token;
+}
+
 // The worn-item default variant is pack zero for the one-piece loader.
 constexpr uint32_t piecePack(uint32_t variant) {
     return variant == 0x44E21C90u ? 0u : variant;
@@ -117,6 +140,18 @@ struct Item {
     bool samePiece(const Item& o) const { return hash == o.hash && variant == o.variant; }
 };
 using List = std::vector<Item>;
+
+// The removal native takes only a hash. Refuse ambiguous hashes and layered categories.
+inline bool exactWornPiece(const List& worn, Item expected) {
+    if (!expected.hash || !expected.cat) return false;
+    bool found = false;
+    for (const auto& it : worn) {
+        if (it.hash != expected.hash && it.cat != expected.cat) continue;
+        if (found || it != expected) return false;
+        found = true;
+    }
+    return found;
+}
 
 // Inputs have their categories resolved locally. Preserve worn order and variants,
 // adding missing base layers only where the capture has no item in that slot.

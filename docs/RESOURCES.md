@@ -1,5 +1,7 @@
 # Resources and scripts (FiveM-compatible)
 
+For editor completion and client/server API checks, set up the [LuaLS SDK](LUA-SDK.md).
+
 VI:MP runs resources shaped like FiveM's: a folder with an `fxmanifest.lua` and Lua 5.4 scripts for the server, the
 client, or both, started from `server.cfg`. The goal is to copy a FiveM resource into `resources\` and have it work
 unchanged (the test case is pma-voice). `docs/FIVEM-COMPAT.md` has the full picture. Maps (`map` files, `stream/` folders): `docs/MAPS.md`.
@@ -237,6 +239,20 @@ have already stopped; they are not rolled back. A subsequent `ensure` can try ag
 every started resource a few times a second and restarts a resource once its files changed and then stayed unchanged
 for 300 ms (one save often writes several files). Folders starting with a dot and `node_modules` are left out. A
 script can turn it on or off with `SetConvar('vimp_autoreload', '1')`.
+
+Before an automatic restart, VI:MP checks the replacement manifests, the dependency order, and the declared
+server/client files of the resources the restart would affect. It compiles Lua, including FiveM backtick literals,
+without running the replacement scripts. A missing file, malformed manifest, missing/cyclic dependency or Lua
+syntax error keeps the running versions and their client files in place. The console says what failed; the next
+edit to the watched resource triggers another attempt. The validated entry point bytes and client files are
+used for the restart, even if old stop handlers write over the edited files. Staging is limited to 128 resources,
+4,096 files and 64 MiB per restart (1 MiB per manifest). Server scripts can still import a file with
+`@resource/path`. The client does not receive these external paths, so declaring one as a client or shared
+script blocks automatic restart; put the distributable client script inside the consuming resource instead.
+
+This check does not validate JavaScript or C# syntax, dynamic includes, code that throws at startup, or a later
+`onResourceStarting` veto; it does not roll back after the restart begins. The manual `restart` and `ensure`
+commands retain their existing behavior.
 
 **Permissions.** From the server window the commands are always allowed. From a script, `ExecuteCommand('restart
 x')` runs as `resource.<name>` and needs the right, as in FiveM:
@@ -491,6 +507,37 @@ but should not pay out or punish on them alone.
 Movement reporting is always on. `vimp_move_max_speed` tunes its threshold; it defaults to 150 m/s. The first pose and five seconds after a revive are grace periods. Resources that teleport a player can call `VimpAllowTeleport(playerId, ms)` for a one-to-60000 ms grace period; see [Server API](SERVER-API.md). The detector only reports anomalies: it does not kick players, correct poses, or reject relays.
 
 Clients get `SetPlayerOutfit(items)` and `GetPlayerOutfit()` for the player's own clothes ([NUI.md](NUI.md)).
+
+For shared NPCs, client Lua can call `GetSharedNpcs()` to associate local handles with network IDs.
+Only the owning client can read or remove pieces. Check for the functions before using them on older clients.
+
+```lua
+-- On the owner, after the resource has validated the interaction.
+local function takePiece(netId, item)
+    if not RemoveSharedNpcOutfitPiece then return false, "unsupported client" end
+    return RemoveSharedNpcOutfitPiece(netId, item.hash, item.variant, item.category)
+end
+```
+
+Use a row from `GetSharedNpcOutfit(netId)`. Both calls need NPC and outfit sync with category lookup.
+Removal also respects the same edit settings as `SetPlayerOutfitPiece`. Each operation allows one capture
+per 100 ms across resources. Retry `busy` later. Resolve the owner again if the claim changes. The normal
+NPC sync pass checks for changes after a removal. The server resource remains responsible for authorization,
+distance, permitted categories and inventory. A client report alone is insufficient proof of ownership.
+
+### Vehicle fuel (client)
+
+`GetVehicleFuelState(vehicle)` reads the local game vehicle and returns
+`{capacity = litres, level = litres, fraction = 0..1}`, or `nil` for an invalid
+handle or unreadable tank. An empty tank with a known capacity returns level zero.
+`GetVehicleFuelLevel(vehicle)` returns just the litres, or `nil`.
+
+`SetVehicleFuelLevel(vehicle, litres)` and `SetVehicleFuelFraction(vehicle, fraction)`
+operate only on a local vehicle or the local client's owned network vehicle.
+They return `true` only when the readback agrees to within 0.00001 of a full tank.
+Invalid numbers, out-of-range values, missing tanks and remote or unowned network
+vehicles return `false`. No ownership request, fuel persistence or network replication
+is implied. The API reads the tank, not its damage/health value.
 
 ## playerConnecting
 

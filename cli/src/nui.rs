@@ -76,6 +76,7 @@ const TO_PMESSAGE: u8 = 12;
 const FROM_CALL: u8 = 10;
 const FROM_HELLO: u8 = 11;
 const FROM_LOG: u8 = 13;
+const FROM_CONSOLE: u8 = 17;
 const TO_DEVTOOLS: u8 = 14;
 // In-game mode only (`--surface`): the picture's section and the input ring (nui_surface.rs). Fields: picture
 // section, width, height, frame event, input section, input event. An older vimp.asi never passes `--surface`.
@@ -1387,6 +1388,13 @@ fn handle_ipc(calls: &Arc<Mutex<TcpStream>>, proxy: &tao::event_loop::EventLoopP
             }
             send(calls, FROM_CALL, &[res.as_bytes(), name.as_bytes(), body.as_bytes(), id.as_bytes()]);
         }
+        Some(IpcMsg::Say { res, level, msg }) => {
+            if !valid_resource_name(&res) {
+                return;
+            }
+            let clean: String = msg.chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').take(16384).collect();
+            send(calls, FROM_CONSOLE, &[res.as_bytes(), level.as_bytes(), clean.as_bytes()]);
+        }
         Some(IpcMsg::OpenUrl { url }) => {
             open_external(&url);
         }
@@ -1410,6 +1418,7 @@ fn handle_ipc(calls: &Arc<Mutex<TcpStream>>, proxy: &tao::event_loop::EventLoopP
 #[derive(Debug, PartialEq, Eq)]
 enum IpcMsg {
     RootReady,
+    Say { res: String, level: String, msg: String },
     Call { id: String, res: String, name: String, body: String },
     OpenUrl { url: String },
     Log { res: String, msg: String, stack: Option<String> },
@@ -1420,6 +1429,11 @@ fn parse_ipc(raw: &str) -> Option<IpcMsg> {
     let t = json_string_field(raw, "t")?;
     match t.as_str() {
         "root_ready" => Some(IpcMsg::RootReady),
+        "say" => Some(IpcMsg::Say {
+            res: json_string_field(raw, "res")?,
+            level: json_string_field(raw, "level")?,
+            msg: json_string_field(raw, "msg")?,
+        }),
         "call" => Some(IpcMsg::Call {
             id: json_string_or_u64_field(raw, "id")?,
             res: json_string_field(raw, "res")?,
@@ -2136,38 +2150,53 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:transpa
 iframe.focus{pointer-events:auto;z-index:1000000}
 iframe.personal{z-index:0;pointer-events:none}iframe.personal.hide{visibility:hidden}
 </style></head><body><script>
-const frames={},calls={};let next=1,order=0,focusState={res:'',kb:false,cursor:false};
+const frames={},calls=new Map(),CALL_TIMEOUT=30000;let next=1,order=0,focusState={res:'',kb:false,cursor:false};
 const deliver=(fr,d)=>{try{fr.el.contentWindow.postMessage(d,fr.origin)}catch(e){}};
+const forgetCall=id=>{const c=calls.get(id);if(!c)return;
+ calls.delete(id);c.frame.pending.delete(c.key);clearTimeout(c.timer);return c};
+const replyCall=(id,text,error)=>{const c=forgetCall(id);if(!c||frames[c.frame.res]!==c.frame)return;
+ deliver(c.frame,{__vimpReply:1,id:c.localId,gen:c.gen,text:text==null||text===''?'{}':String(text),error})};
 const applyFrameFocus=fr=>{const on=fr.res===focusState.res&&(focusState.kb||focusState.cursor);
  fr.el.classList.toggle('focus',on&&focusState.cursor);fr.el.style.zIndex=on?'1000000':String(fr.z);
  if(on&&focusState.kb&&fr.ready){fr.el.focus();try{fr.el.contentWindow.focus()}catch(e){}}};
 const markReady=fr=>{if(fr.ready)return;fr.ready=true;for(const m of fr.q)deliver(fr,m);fr.q.length=0;applyFrameFocus(fr)};
 window.__vimpPage=(res,url,origin)=>{__vimpDrop(res);const el=document.createElement('iframe');
  el.setAttribute('allowtransparency','true');el.setAttribute('allow','clipboard-read; clipboard-write; autoplay');
- const fr={res,el,origin:origin||new URL(url,location.href).origin,ready:false,q:[],z:++order};
+ const fr={res,el,origin:origin||new URL(url,location.href).origin,ready:false,q:[],pending:new Map(),z:++order};
  frames[res]=fr;el.style.zIndex=String(fr.z);
  el.onload=()=>markReady(fr);
  el.src=url;document.body.appendChild(el)};
-window.__vimpDrop=res=>{const fr=frames[res];if(fr){fr.el.remove();delete frames[res]}
- for(const id in calls){if(calls[id].res===res)delete calls[id]}
+window.__vimpDrop=res=>{const fr=frames[res];if(fr){
+ for(const id of fr.pending.values())forgetCall(id);
+ fr.el.remove();delete frames[res]}
  if(focusState.res===res)focusState={res:'',kb:false,cursor:false}};
 window.__vimpMsg=(res,data)=>{const fr=frames[res];if(!fr)return;
  if(fr.ready)deliver(fr,data);else{if(fr.q.length>=256)fr.q.shift();fr.q.push(data)}};
 window.__vimpFocus=(res,kb,cursor)=>{focusState={res:kb||cursor?res:'',kb:!!kb,cursor:!!cursor};
  for(const k in frames){if(frames[k])applyFrameFocus(frames[k])}};
-window.__vimpReply=(id,text)=>{const c=calls[id];delete calls[id];if(!c)return;
- const fr=frames[c.res];if(!fr)return;
- deliver(fr,{__vimpReply:1,id:c.localId,text:text==null||text===''?'{}':String(text)})};
+window.__vimpReply=(id,text)=>replyCall(id,text);
 window.addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')return;
  let owner=null;for(const k in frames){const f=frames[k];if(f&&f.el.contentWindow===e.source&&e.origin===f.origin){owner=f;break}}
  if(!owner)return;
  if(d.__vimpFrameReady===1){markReady(owner);
- }else if(d.__vimpCall===1){const localId=Number(d.id);if(!Number.isFinite(localId))return;
-  const ipcId=next++;calls[ipcId]={res:owner.res,localId};
+ }else if(d.__vimpCall===1||d.__vimpCancel===1){
+  const localId=d.id,gen=d.gen;
+  if(!Number.isSafeInteger(localId)||localId<1||typeof gen!=='string'||!/^[0-9a-f]{32}$/.test(gen))return;
+  // An iframe can navigate without changing contentWindow; its new document starts IDs at 1 again.
+  const key=gen+':'+localId,previous=owner.pending.get(key);
+  if(d.__vimpCancel===1){if(previous!==undefined)forgetCall(previous);return}
+  if(previous!==undefined)return;
+  const ipcId=next++;
+  const timer=setTimeout(()=>replyCall(ipcId,'','timeout'),CALL_TIMEOUT);
+  owner.pending.set(key,ipcId);
+  calls.set(ipcId,{frame:owner,key,localId,gen,timer});
   const target=typeof d.res==='string'&&d.res?d.res:owner.res;
   const name=typeof d.name==='string'?d.name:'';
   const body=d.body==null?'{}':String(d.body);
-  window.ipc.postMessage(JSON.stringify({t:'call',id:ipcId,res:target,name,body}));
+  try{window.ipc.postMessage(JSON.stringify({t:'call',id:ipcId,res:target,name,body}))}
+  catch(e){replyCall(ipcId,'','network')}
+ }else if(d.__vimpSay===1&&typeof d.msg==='string'){
+  window.ipc.postMessage(JSON.stringify({t:'say',res:owner.res,level:String(d.level),msg:d.msg.slice(0,16384)}));
  }else if(d.__vimpOpenUrl===1&&typeof d.url==='string'){
   window.ipc.postMessage(JSON.stringify({t:'open_url',url:d.url}));
  }else if(d.__vimpLog===1&&typeof d.msg==='string'){
@@ -2201,23 +2230,89 @@ window.ipc.postMessage(JSON.stringify({t:'root_ready'}));
 /// `invokeNative('openUrl', url)`, `nui://` URL rewriting (DOM, CSS, `new Audio`), early `DOMContentLoaded`
 /// readiness signal, JS error forwarding, and `fetch`/`XMLHttpRequest` callback interception over `postMessage`
 /// to `ROOT` (`http://nui.localhost`).
-const SHIM: &str = r#"(function(){var R=__RES__,RL=R.toLowerCase(),P=window.parent,RO='http://nui.localhost',pend={},seq=1;
+const SHIM: &str = r#"(function(){var R=__RES__,RL=R.toLowerCase(),P=window.parent,RO='http://nui.localhost',pend=new Map(),seq=1,DEADLINE=30000;
+var generation=Array.from(window.crypto.getRandomValues(new Uint32Array(4)),function(n){return n.toString(16).padStart(8,'0')}).join('');
 window.GetParentResourceName=function(){return R};
 window.invokeNative=function(t,a){if(t==='openUrl'&&typeof a==='string')P.postMessage({__vimpOpenUrl:1,url:a},RO)};
 window.addEventListener('message',function(e){
  if(e.origin==='null'||e.origin==='http://personal.localhost'){e.stopImmediatePropagation();return}
  if(e.source===P&&e.origin===RO&&e.data&&e.data.__vimpReply===1){
-  var fn=pend[e.data.id];delete pend[e.data.id];if(fn)fn(e.data.text);e.stopImmediatePropagation();return}},true);
+  var d=e.data,p=d.gen===generation&&pend.get(d.id);if(p)p.reply(d);e.stopImmediatePropagation();return}},true);
 function sigReady(){setTimeout(function(){try{P.postMessage({__vimpFrameReady:1},RO)}catch(e){}},0)}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',sigReady,{once:true});else sigReady();
-function post(res,name,body){return new Promise(function(ok){var id=seq++;pend[id]=ok;
- P.postMessage({__vimpCall:1,id:id,res:res,name:name,body:body==null?'{}':String(body)},RO)})}
+function aborted(){return new DOMException('The operation was aborted.','AbortError')}
+function timedOut(){return new DOMException('The NUI callback did not reply before the deadline.','TimeoutError')}
+function request(route,body,signal,ms){
+ var id=seq++,sent=false,done=false,timer,resolve,reject,listen=false;
+ var promise=new Promise(function(ok,fail){resolve=ok;reject=fail});
+ function finish(ok,value,notify){
+  if(done)return;done=true;pend.delete(id);clearTimeout(timer);
+  if(listen)try{signal.removeEventListener('abort',onAbort)}catch(e){}
+  // Retire the bridge request, not the Lua handler or any effects already dispatched to it.
+  if(notify&&sent)try{P.postMessage({__vimpCancel:1,id:id,gen:generation},RO)}catch(e){}
+  if(ok)resolve(value);else reject(value);
+ }
+ function cancel(reason){finish(false,reason,true)}
+ function onAbort(){if(signal.aborted)cancel(signal.reason===undefined?aborted():signal.reason)}
+ var pending={promise:promise,cancel:cancel,reply:function(d){
+  if(d.error)finish(false,d.error==='timeout'?timedOut():new TypeError('The NUI callback could not be sent.'),false);
+  else finish(true,d.text,false)}};
+ if(signal!=null){
+  if(typeof signal.addEventListener!=='function'||typeof signal.removeEventListener!=='function'){
+   cancel(new TypeError('Invalid AbortSignal'));return pending}
+  if(signal.aborted){onAbort();return pending}
+  try{signal.addEventListener('abort',onAbort);listen=true}catch(e){cancel(e);return pending}
+ }
+ pend.set(id,pending);timer=setTimeout(function(){cancel(timedOut())},ms);
+ Promise.resolve().then(function(){if(!done)return body()}).then(function(value){
+  if(done)return;sent=true;
+  P.postMessage({__vimpCall:1,id:id,gen:generation,res:route[0],name:route[1],body:value==null?'{}':String(value)},RO)
+ }).catch(cancel);
+ return pending;
+}
+window.addEventListener('pagehide',function(){for(var p of pend.values())p.cancel(aborted())});
 var logN=0,logT=Date.now();
 function sendLog(m,stack){try{var now=Date.now();if(now-logT>2000){logT=now;logN=0}if(++logN>10)return;
  var o={__vimpLog:1,msg:String(m).slice(0,512)};if(stack!==undefined)o.stack=String(stack).slice(0,2048);P.postMessage(o,RO)}catch(e){}}
 window.addEventListener('error',function(e){sendLog((e.message||'error')+(e.filename?' @ '+e.filename+':'+e.lineno:''),e.error&&e.error.stack||'')});
 window.addEventListener('unhandledrejection',function(e){var r=e.reason;sendLog('unhandled rejection: '+(r&&r.stack||r&&r.message||r),r&&r.stack||'')});
-var CE=console.error;if(CE)console.error=function(){try{var a=[];for(var i=0;i<arguments.length;i++)a.push(typeof arguments[i]==='string'?arguments[i]:(arguments[i]&&arguments[i].message)||String(arguments[i]));sendLog(a.join(' '))}catch(e){}return CE.apply(console,arguments)};
+var sayN=[0,0],sayT=Date.now(),sayLost=0;
+function dump(x){var left=12000,above=[];
+ function text(s){var t=JSON.stringify(s.length>2000?s.slice(0,2000)+'\u2026':s);left-=t.length;return t}
+ function go(v){var t=typeof v;
+  if(t==='string')return text(v);
+  if(t==='function')return text('function '+(v.name||''));
+  if(t==='symbol'||t==='bigint')return text(String(v));
+  if(v===null||t!=='object'){left-=8;return String(v)}
+  if(v instanceof Error)return text(String(v.stack||v));
+  if(v.nodeType)return text('<'+String(v.nodeName).toLowerCase()+(v.id?'#'+v.id:'')+'>');
+  if(v instanceof Date)return text(isNaN(v)?'Invalid Date':v.toISOString());
+  if(above.indexOf(v)>=0)return text('[Circular]');
+  if(above.length>8)return text(Array.isArray(v)?'[Array]':'[Object]');
+  var list=Array.isArray(v)||ArrayBuffer.isView(v)&&v.length>=0?v:v instanceof Set?Array.from(v):null,out=[],i=0,n;
+  above.push(v);
+  if(list){for(n=list.length;i<n&&left>0;i++)out.push(go(list[i]));if(i<n)out.push(text((n-i)+' more'))}
+  else{var map=v instanceof Map?Array.from(v):null,keys=map||Object.keys(v);
+   for(n=keys.length;i<n&&left>0;i++){var k=map?keys[i][0]:keys[i],h=above.length,y;try{y=go(map?keys[i][1]:v[k])}catch(e){above.length=h;y=text(String(e))}
+    out.push(text(typeof k==='object'&&k?'[Object]':String(k))+':'+y)}
+   if(i<n)out.push(text('\u2026')+':'+text((n-i)+' more'))}
+  above.pop();return list?'['+out.join(',')+']':'{'+out.join(',')+'}'}
+ return go(x)}
+function shown(x){if(typeof x==='string')return x;if(x instanceof Error)return String(x.stack||x);
+ if(x&&typeof x==='object'&&!x.nodeType){try{return dump(x)}catch(e){}}return String(x)}
+function told(a){a=Array.prototype.slice.call(a);var out=[];
+ if(typeof a[0]==='string'&&/%[sdifoOjc%]/.test(a[0]))out.push(a.shift().replace(/%([sdifoOjc%])/g,function(m,k){if(k==='%')return'%';if(!a.length)return m;
+  var v=a.shift();return k==='c'?'':k==='d'||k==='i'?String(parseInt(v,10)):k==='f'?String(parseFloat(v)):shown(v)}));
+ return out.concat(a.map(shown)).join(' ')}
+function say(level,a){try{var now=Date.now();
+ if(now-sayT>2000){if(sayLost)P.postMessage({__vimpSay:1,level:1,msg:sayLost+' more console lines of this page left out (at most 20 and 20 errors every 2 s)'},RO);sayT=now;sayN=[0,0];sayLost=0}
+ if(++sayN[level===2?1:0]>20){sayLost++;return}
+ P.postMessage({__vimpSay:1,level:level,msg:told(a).slice(0,16384)},RO)}catch(e){}}
+[['log',0],['info',0],['debug',0],['dir',0],['table',0],['warn',1],['error',2]].forEach(function(m){var own=console[m[0]];
+ if(own)console[m[0]]=function(){say(m[1],arguments);return own.apply(console,arguments)}});
+var CT=console.trace,CA=console.assert;
+if(CT)console.trace=function(){say(0,[told(arguments)+'\n'+String(new Error().stack).split('\n').slice(2).join('\n')]);return CT.apply(console,arguments)};
+if(CA)console.assert=function(ok){if(!ok)say(2,['Assertion failed:'].concat(Array.prototype.slice.call(arguments,1)));return CA.apply(console,arguments)};
 function rw(u){if(typeof u!=='string')return u;var m=u.match(/^nui:\/\/([A-Za-z0-9_-]+)\/(.*)$/i);
  return m?'https://cfx-nui-'+m[1].toLowerCase()+'/'+m[2]:u}
 function rwCss(v){return typeof v==='string'&&/nui:\/\//i.test(v)?v.replace(/nui:\/\/([A-Za-z0-9_-]+)\//gi,function(_,h){return'https://cfx-nui-'+h.toLowerCase()+'/'}):v}
@@ -2244,29 +2339,60 @@ var F=window.fetch;window.fetch=function(u,o){
  var c=cb(url,meth);
  if(!c){if(isReq){if(url!==u.url)return F.call(this,new Request(url,u),o);return F.apply(this,arguments)}
   return F.call(this,url,o)}
- var sig=(o&&o.signal)||(isReq&&u.signal);
- if(sig&&sig.aborted)return Promise.reject(new DOMException('The operation was aborted.','AbortError'));
- var bp=(o&&o.body!=null)?readBody(o.body):(isReq&&meth.toUpperCase()!=='GET'&&meth.toUpperCase()!=='HEAD'?u.clone().text().then(function(t){return t||'{}'}):Promise.resolve('{}'));
- return bp.then(function(b){return post(c[0],c[1],b)}).then(resp)};
-var X=window.XMLHttpRequest.prototype,O=X.open,S=X.send,H=X.setRequestHeader;
-X.open=function(m,u){this.__vm=m||'GET';var ru=rw(typeof u==='string'?u:String(u));this.__vu=ru;this.__v=cb(ru,this.__vm);
- if(!this.__v){var a=Array.prototype.slice.call(arguments);a[1]=ru;return O.apply(this,a)}};
-X.setRequestHeader=function(){if(!this.__v)return H.apply(this,arguments)};
-X.send=function(b){var t=this;if(!t.__v)return S.apply(t,arguments);
- readBody(b).then(function(body){return post(t.__v[0],t.__v[1],body)}).then(function(r){
-  var rt=t.responseType||'',rv=r;
+ var sig=o&&o.signal!==undefined?o.signal:isReq?u.signal:null;
+ return request(c,function(){
+  if(o&&o.body!=null)return readBody(o.body);
+  return isReq&&meth.toUpperCase()!=='GET'&&meth.toUpperCase()!=='HEAD'?u.clone().text().then(function(t){return t||'{}'}):'{}';
+ },sig,DEADLINE).promise.then(resp)};
+var X=window.XMLHttpRequest.prototype,O=X.open,S=X.send,H=X.setRequestHeader,A=X.abort,xhrs=new WeakMap();
+var xhrFields=['readyState','status','statusText','response','responseURL','responseText','getResponseHeader','getAllResponseHeaders'];
+function xhrPut(t,k,v){Object.defineProperty(t,k,{value:v,configurable:true})}
+function xhrFinish(t,state,r,event){
+ if(xhrs.get(t)!==state||!state.call)return;
+ state.call=null;state.opened=false;
+ var load=event==='load',rt=t.responseType||'',rv=load?r:null;
+ if(load){
   if(rt==='json'){try{rv=JSON.parse(r)}catch(e){rv=null}}
   else if(rt==='arraybuffer'){try{rv=new TextEncoder().encode(r).buffer}catch(e){}}
   else if(rt==='blob'){rv=new Blob([r],{type:'application/json; charset=UTF-8'})}
-  Object.defineProperty(t,'readyState',{value:4,configurable:true});
-  Object.defineProperty(t,'status',{value:200,configurable:true});
-  Object.defineProperty(t,'statusText',{value:'OK',configurable:true});
-  Object.defineProperty(t,'response',{value:rv,configurable:true});
-  Object.defineProperty(t,'responseURL',{value:t.__vu||'',configurable:true});
-  if(rt===''||rt==='text')Object.defineProperty(t,'responseText',{value:r,configurable:true});
-  t.getResponseHeader=function(k){return String(k).toLowerCase()==='content-type'?'application/json; charset=UTF-8':null};
-  t.getAllResponseHeaders=function(){return'content-type: application/json; charset=UTF-8\r\n'};
-  ['readystatechange','load','loadend'].forEach(function(ev){t.dispatchEvent(new Event(ev))})})};
+ }
+ xhrPut(t,'readyState',4);xhrPut(t,'status',load?200:0);xhrPut(t,'statusText',load?'OK':'');
+ xhrPut(t,'response',!load&&(rt===''||rt==='text')?'':rv);xhrPut(t,'responseURL',load?state.url:'');
+ if(rt===''||rt==='text')xhrPut(t,'responseText',load?r:'');
+ xhrPut(t,'getResponseHeader',function(k){return load&&String(k).toLowerCase()==='content-type'?'application/json; charset=UTF-8':null});
+ xhrPut(t,'getAllResponseHeaders',function(){return load?'content-type: application/json; charset=UTF-8\r\n':''});
+ ['readystatechange',event,'loadend'].forEach(function(ev){
+  if(xhrs.get(t)===state)t.dispatchEvent(ev==='readystatechange'?new Event(ev):new ProgressEvent(ev))});
+ if(event==='abort'&&xhrs.get(t)===state)xhrPut(t,'readyState',0);
+}
+X.open=function(m,u){
+ var t=this,previous=xhrs.get(t);
+ if(previous){
+  xhrs.delete(t);if(previous.call)previous.call.cancel(aborted());
+  xhrFields.forEach(function(k){delete t[k]});
+ }
+ var a=Array.prototype.slice.call(arguments),ru=rw(typeof u==='string'?u:String(u));a[1]=ru;
+ var c=cb(ru,m||'GET');if(!c)return O.apply(t,a);
+ if(a[2]===false)throw new DOMException('NUI callbacks require an asynchronous request.','InvalidAccessError');
+ var state={route:c,url:ru,call:null,opened:true};
+ xhrs.set(t,state);
+ // Native open initializes readyState/responseType/timeout without sending a network request.
+ try{return O.apply(t,a)}catch(e){if(xhrs.get(t)===state)xhrs.delete(t);throw e}
+};
+X.setRequestHeader=function(){if(!xhrs.has(this))return H.apply(this,arguments)};
+X.send=function(b){
+ var t=this,state=xhrs.get(t);if(!state)return S.apply(t,arguments);
+ if(!state.opened||state.call)throw new DOMException('The request is not open for sending.','InvalidStateError');
+ var call=request(state.route,function(){return readBody(b)},null,t.timeout>0?Math.min(t.timeout,DEADLINE):DEADLINE);
+ state.call=call;
+ call.promise.then(function(r){xhrFinish(t,state,r,'load')},function(e){
+  xhrFinish(t,state,null,e&&e.name==='TimeoutError'?'timeout':e&&e.name==='AbortError'?'abort':'error')});
+};
+X.abort=function(){
+ var t=this,state=xhrs.get(t);if(!state)return A.apply(t,arguments);
+ if(state.call){state.call.cancel(aborted());xhrFinish(t,state,null,'abort')}
+ else{state.opened=false;xhrPut(t,'readyState',0)}
+};
 function wrapProp(C,k,fn){try{var d=Object.getOwnPropertyDescriptor(C.prototype,k);if(!d||!d.set)return;
  Object.defineProperty(C.prototype,k,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){d.set.call(this,fn(v))}})}catch(e){}}
 [window.HTMLImageElement,window.HTMLMediaElement,window.HTMLScriptElement,window.HTMLSourceElement,window.HTMLIFrameElement].forEach(function(c){if(c)wrapProp(c,'src',rw)});
@@ -2427,6 +2553,10 @@ mod tests {
         assert_eq!(
             parse_ipc(r#"{"t":"log","res":"hud","msg":"boom @ app.js:3","stack":"Error: boom\n    at f"}"#),
             Some(IpcMsg::Log { res: "hud".into(), msg: "boom @ app.js:3".into(), stack: Some("Error: boom\n    at f".into()) })
+        );
+        assert_eq!(
+            parse_ipc(r#"{"t":"say","res":"hud","level":"1","msg":"money 5"}"#),
+            Some(IpcMsg::Say { res: "hud".into(), level: "1".into(), msg: "money 5".into() })
         );
         assert_eq!(parse_ipc(r#"{"t":"root_ready"}"#), Some(IpcMsg::RootReady));
         assert_eq!(parse_ipc(r#"{"t":"unknown"}"#), None);

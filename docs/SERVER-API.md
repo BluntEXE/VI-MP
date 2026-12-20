@@ -69,7 +69,9 @@ server_export 'getPlayerProfile'
 export 'openMenu'
 ```
 
-- Cross-resource `@resource/path.lua` includes are supported in `server_scripts`, `client_scripts`, and `shared_scripts`.
+- Cross-resource `@resource/path.lua` includes are supported when a script loads **on the server**. Client scripts
+  must be packaged in their own resource; a cross-resource entry in `shared_scripts` only works on the server.
+  [Resource Doctor](HOSTING.md#resource-doctor-opt-in) flags these client entries before startup.
 - `server_export 'fn'` and `export 'fn'` automatically register the matching global function as an export.
 
 ---
@@ -120,7 +122,7 @@ export 'openMenu'
 |---|---|---|---|---|
 | `GlobalState.<key>` / `GlobalState:set(k, v, replicated)` | Shared | `k: string`, `v: any`, `replicated?: boolean` | — | On server, `GlobalState.k = v` replicates automatically to all clients. |
 | `Player(id).state` | Shared | `id: integer` | state bag | Bag name `player:<id>`. Removed automatically after `playerDropped`. |
-| `Entity(id).state` | Shared | `id: integer` | state bag | Bag name `entity:<id>`. |
+| `Entity(id).state` | Shared | `id: integer` (network ID) | state bag | Bag name `entity:<id>`. A client must not pass a local gameplay handle. |
 | `GetStateBagValue(bag, key)` | Shared | `bag: string`, `key: string` | `any \| nil` | Reads and unpacks a bag key. |
 | `SetStateBagValue(bag, key, payload, len, replicated)` | Shared | `bag`, `key`, `payload`, `len` (**bytes**), `replicated: boolean` | — | Low-level pre-packed setter. |
 | `StateBagHasKey(bag, key)` | Shared | `bag: string`, `key: string` | `boolean` | Checks key presence without unpacking. |
@@ -128,7 +130,16 @@ export 'openMenu'
 | `AddStateBagChangeHandler(keyFilter, bagFilter, fn)` | Shared | `keyFilter: string \| nil`, `bagFilter: string \| nil`, `fn(bag, key, val, reserved, replicated)` | `cookie: integer` | `nil` or `''` matches any key/bag. |
 | `RemoveStateBagChangeHandler(cookie)` | Shared | `cookie: integer` | — | Removes state bag listener. |
 | `GetPlayerFromStateBagName(bag)` | Shared | `bag: string` | `integer` | Extracts `id` from `'player:<id>'`, or `0`. |
-| `GetEntityFromStateBagName(bag)` | Shared | `bag: string` | `integer` | Extracts `id` from `'entity:<id>'`, or `0`. |
+| `GetEntityFromStateBagName(bag)` | Shared | `bag: string` | `integer` | Extracts the **network ID** from `'entity:<id>'`, or `0`; does not check if the entity still exists. |
+| `GetEntityHandleFromStateBagName(bag)` | Shared | `bag: string` | `integer` | Resolves a canonical `'entity:<id>'` to a currently tracked entity: its local gameplay handle on the client, its network ID on the server. Returns `0` for an invalid bag, a removed entity, or a client replica that is not present yet or is out of scope. |
+| `GetEntityStateBagNameFromHandle(entity)` | Shared | `entity: integer` (gameplay handle on client; network ID on server) | `string \| nil` | Resolves the current entity's canonical bag name, or `nil` when the entity does not exist or is not shared. Does not create a bag. |
+
+On the server these helpers use the script-side entity snapshot. A new entity may first resolve on the next
+server tick. Bag names contain a network ID, not a generation: resolve at the point of use rather than keeping
+a name as proof that an entity still has the same identity.
+
+Both explicit resolvers are available in Lua, JavaScript and C#. They resolve the current mapping, not an entity's history.
+Resolve again after yielding; do not cache handles across a stream-out or a reused network ID.
 
 ### Players, entities & isolation (routing buckets)
 
@@ -186,6 +197,50 @@ export 'openMenu'
 | `SetPlayerChatMuted(id, muted)` | `id: integer`, `muted: boolean` | `boolean, error?` | VI:MP: queues a mute of ordinary chat until unmuted or disconnect. Returns false and an error for an invalid or disconnected player or invalid boolean. A queued request may later fail if the player leaves; the server logs that failure. Does not affect voice or custom resource communication. |
 | `VimpModeratePlayerChat(actor, id, muted)` | `actor: integer`, `id: integer`, `muted: boolean` | `boolean, error?` | VI:MP: queues the same operation with admin feedback and logging when it is applied; actor 0 is the console. The bundled admin resource uses this. |
 | `VimpAllowTeleport(playerId, ms)` | `playerId: integer`, `ms: integer` (1–60000) | `boolean, error?` | VI:MP: queues a grace period for movement reports and resets the player's sample. Call before requesting a resource-initiated teleport. A queued request may later fail if the player leaves; the server logs that failure. |
+
+When a removal reaches the script runtime, the entity and its current and historical seat references
+are retired before the next snapshot. If the server reuses the network ID, the next entity does not
+inherit that seat history.
+
+### Zones: colshapes (shared)
+
+A colshape is a zone that tells when something enters or leaves it, so a resource needs no loop that measures distances. The same functions and events are on the server and in the game, in Lua, JavaScript and C#. On the server:
+
+```lua
+local garage = CreateColshapeCylinder(215.0, -810.0, 30.0, 6.0, 4.0)
+AddEventHandler('onColshapeEnter', function(entity, shape)
+    if shape == garage and IsPedAPlayer(entity) then print(GetPlayerName(entity) .. ' is at the garage') end
+end)
+```
+
+| Function | Arguments & units | Returns | Notes |
+|---|---|---|---|
+| `CreateColshapeCircle(x, y, radius)` | **meters** | `integer` | Flat: any height is inside. |
+| `CreateColshapeSphere(x, y, z, radius)` | **meters** | `integer` | |
+| `CreateColshapeCylinder(x, y, z, radius, height)` | **meters**, `z` the middle | `integer` | |
+| `CreateColshapeCuboid(x, y, z, width, depth, height)` | **meters**, the middle and whole sizes | `integer` | `width` along x, `depth` along y. Not turned. |
+| `CreateColshapeRectangle(x, y, z, width, depth, heading)` | **meters**, `heading` in **radians** | `integer` | Turned as `GetEntityHeading`: `depth` runs the way an entity with that heading looks. Flat: any height is inside, `z` is only kept. |
+| `CreateColshapePolygon(minZ, maxZ, points)` | **meters**, `points: number[]` (`{ x1, y1, x2, y2, x3, y3, ... }`, 3 points or more) | `integer` | |
+| `DeleteColshape(shape)` | `shape: integer` | — | No `onColshapeExit` for what was inside. |
+| `DoesColshapeExist(shape)` | `shape: integer` | `boolean` | |
+| `IsColshapeCircle(shape)`, `...Sphere`, `...Cylinder`, `...Cuboid`, `...Rectangle`, `...Polygon` | `shape: integer` | `boolean` | Which kind it is. |
+| `GetColshapeCircleData(shape)`, `...SphereData`, `...CylinderData`, `...CuboidData`, `...RectangleData` | `shape: integer` | `true`, then the numbers it was made with, in that order | `false` alone when there is none of that kind. |
+| `GetColshapePolygonData(shape)` | `shape: integer` | `true, minZ, maxZ` | `false` alone when it is no polygon. |
+| `IsPointInsideColshape(shape, x, y, z)` | `shape: integer`, **meters** or a `vector3` | `boolean` | Answers at once, whatever the entity types. |
+| `SetColshapeEntityType(shape, type, on)` | `type: integer`, `on: boolean` | — | A new colshape sees every type; `false` leaves one out. VI:MP knows three: `11` a player, `6` an NPC, `0` a vehicle of any class. The other numbers up to `13` are kept and match nothing. |
+| `IsColshapeEntityTypeSet(shape, type)` | `type: integer` | `boolean` | |
+| `GetEntitiesInRadius(x, y, z, radius, type, sort, models)` | **meters**, `type: 1` people, `2` vehicles; `models?: integer[]` as `GetEntityModel` gives them | `integer[]` | No colshape needed. Always the nearest first, whatever `sort` says. Objects (`3`) are not known: an empty list. In the game, a model's `GetHashKey('dinghy')` works too. |
+
+| Event | Arguments | When |
+|---|---|---|
+| `onColshapeEnter` | `(entity, shape)` | An entity is inside and was not at the last check. Also what was already there when the colshape was made. |
+| `onColshapeExit` | `(entity, shape)` | It was inside and is not any more: it moved out, it is gone (its player left, the vehicle was deleted), or its type was turned off. |
+
+- A create function returns `-1` when the zone cannot be: a size of zero or less, a number missing, not a number or infinite. An id that cannot be one is no colshape, never an error.
+- Every resource gets the events of every colshape: compare `shape` with yours. A colshape goes with the resource that made it. The server's and each game's are apart, with their own ids.
+- **The server** checks at each tick, on the last positions the games sent: a player that crosses a small zone between two positions is not seen in it. Routing buckets do not count: compare `GetEntityRoutingBucket(entity)` when it matters.
+- **A game** checks 20 times a second, and knows its own player, the other players, and the vehicles and NPCs that VI:MP shares around it. When it makes a player's copy again, the copy has a new handle: the old one exits and the new one enters.
+- A position is what a player's game says, and a modified one can lie. Before a zone gives money or items, check on the server what the player did to earn it; `playerMoveSuspicious` reports impossible speeds.
 
 ### Commands, ACE & convars
 
@@ -270,6 +325,7 @@ the next refresh. Client-side resource discovery is unchanged.
 | `weaponDamageEvent` | attacker ID | Yes | `(senderId, data)` | Validated player-on-player hit. `data = { hitGlobalId, hitGlobalIds, weaponType, weaponDamage, willKill }`. `CancelEvent()` blocks hit delivery. |
 | `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope (`vimp_range`, same bucket). |
 | `playerLeftScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` left `forPlayerId`'s scope or bucket. |
+| `onColshapeEnter`, `onColshapeExit` | — | No | `(entity, shape)`: see [Zones](#zones-colshapes-shared). |
 | `entityCreated` | owner ID | No | `(entityNetId, ownerId, kind)` | Synced entity claimed (`kind`: `2` = vehicle, `3` = NPC ped). |
 | `playerModelChanged` | player ID | No | `(playerId, modelHex, prevModelHex)` | **VI:MP:** 64-bit hex model keys (`"0x..."`, prev is all zeros initially). |
 | `entityModelChanged` | owner ID | No | `(entityNetId, ownerId, kind, modelHex, prevModelHex)` | **VI:MP:** non-player entity model reported/changed. |
