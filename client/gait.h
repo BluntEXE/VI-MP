@@ -62,4 +62,16 @@ inline bool braking(uint64_t now, uint64_t runningAt, uint8_t gait, float speed,
     return runningAt && now - runningAt < 1400 && gait == STILL && speed < 0.5f && gap < 4.0f;
 }
 
+// Close a standing jump's height error over about 100 ms. Limit the correction
+// after missed poses and don't keep injecting upward speed at the apex.
+inline float standingJumpVz(float heightError, float senderVz) {
+    if (!std::isfinite(heightError) || !std::isfinite(senderVz)) return 0;
+    const float correction = std::fmax(-3.5f, std::fmin(3.5f, heightError * 10.0f));
+    return std::fmax(-8.0f, std::fmin(5.0f, senderVz + correction));
+}
+
+inline float standingJumpGain(float distance) {
+    return distance > 0.15f ? 1.5f / distance : 10.0f;
+}
+
 }  // namespace gait
