@@ -21,6 +21,7 @@
 #include "main.h"
 #include "native_prompts.h"
 #include "scripts.h"
+#include "scriptvehiclejobs.h"
 #include "voice.h"
 #include "wire.h"
 
@@ -536,6 +537,81 @@ int pauseTest() {
     return g_errors ? 1 : 0;
 }
 
+// Exercise the actual Lua CreateVehicle bridge and stop notification without
+// the game. The worker finishes one car before stop and another after it.
+int vehicleJobsTest() {
+    static scriptvehiclejobs::Registry<Entity> requests;
+    static int ticket = 0, delivered = 0;
+    static std::vector<std::pair<std::string, Entity>> abandoned;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "viewer received")) ++delivered;
+    };
+    env.askVehicle = [](const std::string& res, uint64_t model, float x, float y, float z, float h) {
+        if (model != 0x10B562DEC1E138AAull || x != 1 || y != 2 || z != 3 || h != 4) ++g_errors;
+        return requests.ask(++ticket, res) ? ticket : 0;
+    };
+    env.vehicleResult = [](const std::string& res, int id, Entity* out) {
+        switch (requests.poll(id, res, *out)) {
+        case scriptvehiclejobs::Poll::Pending: return 0;
+        case scriptvehiclejobs::Poll::Ready: return 1;
+        default: return -1;
+        }
+    };
+    env.vehicleJobsResourceStopped = [](const std::string& res) {
+        for (const auto& ref : requests.stop(res)) abandoned.emplace_back(res, ref);
+    };
+    scripts::init(env, ".");
+    startTestResource("invalid", R"lua(
+        local function attempt()
+            return CreateVehicle('0x10B562DEC1E138AA', 1, 2, 3, 4)
+        end
+        -- A resource's top-level chunk is managed and may yield; the intervening
+        -- C callback here intentionally cannot.
+        local ok, err = pcall(table.sort, {2, 1}, function() return attempt() end)
+        assert(not ok and err:find('outside a thread'))
+        CreateThread(function()
+            -- A plain Lua coroutine is yieldable but is not owned by the VI:MP scheduler.
+            local nested, why = coroutine.resume(coroutine.create(attempt))
+            assert(not nested and why:find('outside a thread'))
+        end)
+    )lua");
+    scripts::tick();
+    if (ticket != 0) ++g_errors;
+    startTestResource("garage", R"lua(
+        local function request()
+            CreateVehicle('0x10B562DEC1E138AA', 1, 2, 3, 4)
+            error('stopped garage continued')
+        end
+        CreateThread(request)
+        CreateThread(request)
+    )lua");
+    scripts::tick();
+    if (ticket != 2) ++g_errors;
+    startTestResource("viewer", R"lua(
+        -- The managed top-level resource itself remains allowed to wait.
+        assert(CreateVehicle('0x10B562DEC1E138AA', 1, 2, 3, 4) > 0)
+        print('viewer received')
+    )lua");
+    scripts::tick();
+    if (ticket != 3) ++g_errors;
+    Entity justReady{}, late{}, someoneElses{};
+    justReady.a = 0x510; justReady.b = 3;
+    late.a = 0x510; late.b = 4;
+    someoneElses.a = 0x550; someoneElses.b = 1;
+    if (!requests.complete(1, justReady, 1)) ++g_errors;
+    scripts::onBlob(5, std::vector<uint8_t>{'g', 'a', 'r', 'a', 'g', 'e'});
+    if (abandoned.size() != 1 || abandoned.front().first != "garage" || !(abandoned.front().second == justReady)) ++g_errors;
+    if (requests.complete(2, late, 2) || !requests.complete(3, someoneElses, 2)) ++g_errors;
+    for (int i = 0; i < 5; ++i) scripts::tick();
+    scripts::reset();
+    if (abandoned.size() != 1 || delivered != 1) ++g_errors;
+    std::printf(g_errors ? "vehicle jobs test failed: %d\n" : "vehicle jobs test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int g_pedAsks = 0, g_pedAnims = 0, g_pedDeletes = 0, g_pedTicks = 0;
 bool g_pedFar = false;
 std::string g_pedStops;
@@ -555,7 +631,8 @@ int pedTest() {
         g_pedTicks = 0;
         return ++g_pedAsks;
     };
-    env.vehicleResult = [](int ticket, Entity* out) {
+    env.vehicleResult = [](const std::string& res, int ticket, Entity* out) {
+        if (res != "shop") ++g_errors;
         if (++g_pedTicks < 3) return 0;
         if (ticket == 3) return -1;
         out->a = 0x5000 + static_cast<uint64_t>(ticket);
@@ -1053,6 +1130,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
     if (argc > 1 && std::strcmp(argv[1], "--marker-test") == 0) return markerTest();
     if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();
+    if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;

@@ -98,6 +98,11 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/handheld_test" client/handheld_test.cpp
           "$RUNNER_TEMP/handheld_test"
 
+      - name: Resource vehicle request lifecycle (offline)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/scriptvehiclejobs_test" client/scriptvehiclejobs_test.cpp
+          "$RUNNER_TEMP/scriptvehiclejobs_test"
+
       - name: The player's reliable first pose and lane timing
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/player_baseline_test" client/player_baseline_test.cpp
@@ -285,3 +290,5 @@ jobs:
           if ($LASTEXITCODE) { throw "Client session API test failed" }
           & "build/client/Release/scripts_test.exe" --ped-test
           if ($LASTEXITCODE) { throw "Client ped API test failed" }
+          & "build/client/Release/scripts_test.exe" --vehicle-jobs-test
+          if ($LASTEXITCODE) { throw "Client vehicle job lifecycle test failed" }

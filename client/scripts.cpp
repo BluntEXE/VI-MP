@@ -2148,7 +2148,7 @@ int h_nui_has_page(lua_State* L) {
 // ---- entities the game makes over a few frames (CreateVehicle), and what takes pointers ---------------
 int h_spawn_vehicle(lua_State* L) {
     if (!g_env.askVehicle) { lua_pushnil(L); return 1; }
-    int t = g_env.askVehicle(static_cast<uint64_t>(luaL_checkinteger(L, 1)), static_cast<float>(luaL_checknumber(L, 2)),
+    int t = g_env.askVehicle(vmOf(L)->name, static_cast<uint64_t>(luaL_checkinteger(L, 1)), static_cast<float>(luaL_checknumber(L, 2)),
                              static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4)),
                              static_cast<float>(luaL_optnumber(L, 5, 0.0)));
     if (t <= 0) lua_pushnil(L);
@@ -2169,7 +2169,7 @@ int h_spawn_ped(lua_State* L) {
 // nil while it is being made, false if the game would not make it, else its handle.
 int h_spawn_result(lua_State* L) {
     Entity e{};
-    int r = g_env.vehicleResult ? g_env.vehicleResult(static_cast<int>(luaL_checkinteger(L, 1)), &e) : -1;
+    int r = g_env.vehicleResult ? g_env.vehicleResult(vmOf(L)->name, static_cast<int>(luaL_checkinteger(L, 1)), &e) : -1;
     if (r == 0) lua_pushnil(L);
     else if (r < 0 || !e.valid()) lua_pushboolean(L, 0);
     else lua_pushinteger(L, handleOf(e));
@@ -3133,6 +3133,7 @@ void stopResource(const std::string& nameIn) {
     g_vms.erase(it);
     if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
+    if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);
     if (g_env.pedsResourceStopped) g_env.pedsResourceStopped(name);  // last: nothing of it holds them any more
     g_colshapes.resourceStopped(name);
     if (name == g_voiceOwner) {  // its voice goes with it: no resource drives voice, the microphone closes
