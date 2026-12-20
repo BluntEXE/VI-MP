@@ -50,6 +50,9 @@ print(('pos=(%.2f, %.2f, %.2f) h=%.2f'):format(pos.x, pos.y, pos.z, heading))
 - **Entity handles:** GTA VI's 128-bit entity GUIDs are translated transparently to integer handles (`0` = invalid).
 - **Vectors:** Pass either a `vector3(x, y, z)`, `{x, y, z}`, or three floats `x, y, z`.
 - **64-bit model & item keys:** Pass `'0x'` + 16 hex digits (e.g. `'0x32EDCFD0174003E8'`) or a 64-bit integer.
+  The generic hash parameter still treats integers from `-2147483648` to `4294967295` as legacy 32-bit hashes.
+  Use the full hex string when the 64-bit key has the same Lua integer value as a signed 32-bit hash: `-1` sends
+  `0x00000000ffffffff`, while `'0xffffffffffffffff'` sends all 64 bits.
 - **Direct invocation & pointers:**
   - `Citizen.InvokeNative(hash, ...)`
   - Output pointer markers (up to 8 per call; written values are returned as extra Lua results):
@@ -120,7 +123,7 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `SetPedBodyScale(ped, scale)` | any ped, `1.0` = its own size | `ok: bool, reason?: string` | **VI:MP extension**, see [Body shape](#body-shape). |
 | `ResetPedBody(ped)` | any ped | `ok: bool, reason?: string` | Shape and size back to the ped's own. |
 | `DeleteEntity(e)` / `DeleteVehicle` / `DeletePed` / `DeleteObject` | `e: entity` | — | Marks entity as mission entity and deletes it by value. An entity that is gone already: nothing. |
-| `GetEntityModel(e)` | `e: entity` | `integer` (**64-bit key**) | Returns full 64-bit GTA VI model key (raw native keeps 32 bits). |
+| `GetEntityModel(e)` | `e: entity` | `integer` (**64-bit key**) | Returns full 64-bit GTA VI model key (also preserved by `Citizen.InvokeNative`). |
 | `GetEntityModelNameHash(e)` | `e: entity` | `integer` (joaat, 32 bits) or `nil` | The joaat of the model's **name**, which the game keeps beside the 64-bit key (e.g. `GetHashKey('dinghy')`). Lets a script match a 64-bit key with a model name list. Read-only. |
 | `GetLoadedVehicleModels()` | — | `{ { key, nameHash, count }, ... }` | Every vehicle model in the game's vehicle pool now, once each: 64-bit `key`, name joaat `nameHash`, `count` vehicles using it. Read-only. |
 | `GetGroundZFor_3dCoord(x, y, z)` / `GetGroundZFor3dCoord` | `x, y, z` (**meters**, or `vector3`; `z` default `1000.0`) | `found: bool, groundZ: number` (**meters**) | Probes ground elevation below `(x, y, z)`. |

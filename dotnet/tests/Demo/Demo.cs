@@ -40,7 +40,7 @@ namespace CsDemo
             {
                 int ped = API.GetPlayerPed("7"), car = API.GetVehiclePedIsIn(ped, false);
                 Debug.WriteLine($"cs ped {API.GetEntityType(ped)} {API.IsPedAPlayer(ped)} {API.GetEntityHealth(ped)} {API.GetEntityHeading(ped)} {API.GetSelectedPedWeapon(ped):X8} car {car} {API.GetVehiclePedIsIn(ped, true)}");
-                Debug.WriteLine($"cs car {API.GetEntityType(car)} {API.GetPedInVehicleSeat(car, -1)} {API.GetPedInVehicleSeat(car, 0)} {API.NetworkGetEntityOwner(car)} {API.GetEntityModel(car):X8} {Function.Call<ulong>(Hash.GET_ENTITY_MODEL, car):X16}");
+                Debug.WriteLine($"cs car {API.GetEntityType(car)} {API.GetPedInVehicleSeat(car, -1)} {API.GetPedInVehicleSeat(car, 0)} {API.NetworkGetEntityOwner(car)} {API.GetEntityModel(car):X8} {API.GetEntityModelKey(car):X16} {Function.Call<ulong>(Hash.GET_ENTITY_MODEL, car):X16}");
                 bool lights = false, high = true;
                 bool read = API.GetVehicleLightsState(car, ref lights, ref high);
                 Vector3 turn = API.GetEntityRotation(car), go = API.GetEntityVelocity(car);

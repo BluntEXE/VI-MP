@@ -42,6 +42,7 @@ uint64_t g_taskPed[2] = {};           // whom the last TASK_HANDS_UP was for
 float g_fuelLevel = 15.0f;
 int g_fuelWrites = 0;
 uint64_t g_goneEntity = 0;            // DOES_ENTITY_EXIST says no to this one (its first half)
+std::vector<uint64_t> g_modelArgs;    // IS_MODEL_A_VEHICLE sees one hash cell per call
 }  // namespace
 
 VH_API void nativeInit(uint64_t id) {
@@ -64,6 +65,10 @@ VH_API uint64_t* nativeCall() {
         memcpy(g_cells, v, sizeof v);
     } else if (g_nativeId == 0xD1F0E9882BD42914ull) {  // DOES_ENTITY_EXIST
         g_cells[0] = !g_goneEntity || g_pushed[0] != g_goneEntity;
+    } else if (g_nativeId == 0xD21824F5CAB09D98ull && g_pushedN == 1) {  // IS_MODEL_A_VEHICLE
+        g_modelArgs.push_back(g_pushed[0]);
+    } else if (g_nativeId == 0x6DEF2C9A2589560Cull && g_pushedN == 2) {  // GET_ENTITY_MODEL
+        g_cells[0] = 0xFFFFFFFF12345678ull;
     } else if (g_nativeId == 0xA03313B33C26950Bull) {  // IS_ENTITY_A_VEHICLE
         g_cells[0] = g_pushedN == 2 && g_pushed[0] >= 0x30 && g_pushed[0] <= 0x70;
     } else if (g_nativeId == 0x9D3825FF88C2ACF0ull && g_pushedN == 4 && g_pushed[2] && g_pushed[3]) {
@@ -573,11 +578,31 @@ int pedTest() {
     };
     scripts::init(env, ".");
     startTestResource("no_thread", R"lua(
+        local function isVehicle(key) return Citizen.InvokeNative(0xD21824F5CAB09D98, key) end
+        local ped = PlayerPedId()
+        local model = Citizen.InvokeNative(0x6DEF2C9A2589560C, ped)
+        assert(math.type(model) == 'integer' and model == 0xffffffff12345678)
+        assert(GetEntityModel(ped) == model)
+        IsModelAVehicle(model)       -- return-to-argument round-trip, not just a literal
+        isVehicle(0xffffffff7fffffff) -- just below signed int32
+        isVehicle(-2147483648)       -- legacy signed JOAAT
+        isVehicle(-1)                -- legacy signed JOAAT
+        isVehicle(0xffffffff)        -- legacy unsigned JOAAT
+        isVehicle(0x100000000)       -- just above unsigned int32
+        isVehicle(0x8000000000000000)
+        isVehicle('0xffffffff80000000') -- explicit 64-bit key in the ambiguous range
+        isVehicle('0xffffffffffffffff') -- explicit 64-bit key, not signed JOAAT -1
         -- A coroutine of the script's own is no thread: an error, and no ped asked for that nobody would get.
         local ok, err = pcall(coroutine.wrap(function() CreatePed(4, 'player_story000_01', 1, 2, 3, 1.5) end))
         assert(not ok and err:find('outside a thread'))
     )lua");
     if (g_pedAsks) ++g_errors;
+    if (g_modelArgs != std::vector<uint64_t>{0xFFFFFFFF12345678ull, 0xFFFFFFFF7FFFFFFFull, 0x80000000ull,
+            0xFFFFFFFFull, 0xFFFFFFFFull, 0x100000000ull, 0x8000000000000000ull, 0xFFFFFFFF80000000ull,
+            0xFFFFFFFFFFFFFFFFull}) {
+        std::printf("FAIL: named or raw model native lost hash bits\n");
+        ++g_errors;
+    }
     startTestResource("shop", R"lua(
         CreateThread(function()
             clerk = CreatePed(4, 'player_story000_01', 1, 2, 3, 1.5, false, true)

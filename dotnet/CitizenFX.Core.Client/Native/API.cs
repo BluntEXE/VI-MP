@@ -40,7 +40,9 @@ namespace CitizenFX.Core.Native
         }
 
         public static void DisableControlAction(int padIndex, int control, bool disable) => Run("DisableControlAction", padIndex, control, disable);
+        // Compatibility with existing compiled CitizenFX resources: keep this 32-bit signature.
         public static uint GetEntityModel(int entity) => Get<uint>("GetEntityModel", entity);
+        public static ulong GetEntityModelKey(int entity) => Get<ulong>("GetEntityModel", entity);
         public static int GetGameTimer() => Get<int>("GetGameTimer");
         public static void ProfilerEnterScope(string scopeName) => Run("ProfilerEnterScope", scopeName);
         public static void ProfilerExitScope() => Run("ProfilerExitScope");
