@@ -48,7 +48,8 @@ fn usage() -> ! {
          (sv_masterUrl changes where to).
          Console: start/stop/restart/ensure <resource>, refresh (set vimp_autoreload 1 in the cfg to
          restart a resource when its files change), say <text>, kick <id> [reason], ban <id|identifier>
-         [minutes] [reason], unban <identifier|#n>, banlist (bans.json beside the cfg), the ACE commands and
+         [minutes] [reason], unban <identifier|#n>, banlist (bans.json beside the cfg), record <id> [file] | record stop
+         (what a player's game sends into recordings/, for vimp-bot --replay), the ACE commands and
          RegisterCommand's."
     );
     std::process::exit(2)
@@ -558,7 +559,7 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                 }
                 Out::Admin { words, by, src, allowed } => {
                     let lines = match allowed {
-                        true => admin::run(core, &words, &by),
+                        true => admin::run_from(core, &words, &by, src),
                         false => vec![format!("Access denied for command {}.", words[0].to_ascii_lowercase())],
                     };
                     for line in lines {
@@ -1065,6 +1066,10 @@ fn main() {
         if let Ok((k, _)) = r {
             core.set_file_key(k);
         }
+    }
+    // `record` writes into recordings/ beside server.cfg (the working folder without one).
+    if let Some(p) = &opts.cfg_path {
+        core.set_record_dir(std::path::Path::new(p).parent().unwrap_or(std::path::Path::new(".")).join("recordings"));
     }
     // bans.json beside server.cfg. One that cannot be read stops the server: an empty list written
     // over it would lose every ban.

@@ -32,6 +32,7 @@ mod plates;
 pub mod profiler;
 pub mod pvp;
 pub mod ratelimit;
+pub mod recorder;
 pub mod spatial;
 pub mod resources;
 pub mod script;
@@ -931,6 +932,9 @@ pub struct Core {
     token_rng: u64,
     /// S4: broken / looted world objects persisted for late joiners.
     pub world_objects: world_objects::WorldObjects,
+    /// `record`: the players being recorded (recorder.rs), and the folder the files go in.
+    recorders: BTreeMap<u16, recorder::Recorder>,
+    record_dir: std::path::PathBuf,
     objects_logged: (u64, u64, u64),
     objects_log_at: u64,
     /// S13-S16: shared traffic & parked vehicles state.
@@ -1041,6 +1045,8 @@ impl Core {
             spoof_dropped: 0,
             token_rng: 0xA076_1D64_78BD_642F,
             world_objects: world_objects::WorldObjects::default(),
+            recorders: BTreeMap::new(),
+            record_dir: std::path::PathBuf::from("recordings"),
             objects_logged: (0, 0, 0),
             objects_log_at: 0,
             traffic: traffic::TrafficState::default(),
@@ -1986,6 +1992,7 @@ impl Core {
                         self.script_in.push(ScriptIn::MoveSuspicious { id, speed, from, to });
                     }
                 }
+                self.rec_pose(id, net, t, pose);
                 if instant {
                     // On to everyone who sees it (a player who does not yet gets it, with the entity, at the tick):
                     // at once with relay_batch_ms 0, else with the other poses of the next few ms.
@@ -2602,6 +2609,7 @@ impl Core {
                 if player_health && data.len() >= 3 {
                     self.on_health_node(id, data[2] != 0);
                 }
+                self.rec_node(id, net, node, &data);
                 self.to_seers(net, Item::Node { net, node, version, data });
             }
             Item::Event { net, t, event, data } => {
@@ -2638,6 +2646,7 @@ impl Core {
                             return;
                         }
                     }
+                    self.rec_event(id, net, t, event, &data);
                     self.to_seers(net, Item::Event { net, t, event, data });
                 }
             }
@@ -3501,6 +3510,134 @@ impl Core {
         }
     }
 
+    /// Where `record` writes (`recordings/` beside server.cfg).
+    pub fn set_record_dir(&mut self, dir: std::path::PathBuf) {
+        self.record_dir = dir;
+    }
+
+    /// `record`: everything player `id`'s game sends, from now, into `file` (`<name>-<time>.vrec` without one).
+    pub fn record_start(&mut self, id: u16, file: Option<&str>) -> Result<String, String> {
+        let Some(name) = self.players.get(&id).map(|p| p.name.clone()) else { return Err(format!("no player {id}")) };
+        if let Some(r) = self.recorders.get(&id) {
+            return Err(format!("{name} (id {id}) is already being recorded into {}", r.path.display()));
+        }
+        let want = file.map(str::to_string).unwrap_or_else(|| format!("{name}-{}", self.unix_time()));
+        let Some(file) = recorder::file_name(&want) else { return Err(format!("not a file name: {want}")) };
+        let mut r = recorder::Recorder::start(&self.record_dir, &file, id, &name, self.now)?;
+        // The player, and the vehicle it is in, as they stand now. Other entities its game hosts (traffic, NPCs) are
+        // not its own doing: only a vehicle the player gets into joins the recording.
+        let car = self.entities.get(&id).and_then(|e| e.nodes.get(&NODE_VEHICLE)).and_then(|(_, d)| vimp_proto::read_vehicle(d)).map_or(0, |v| v.0);
+        for net in [id, car] {
+            if let Some(e) = self.entities.get(&net).filter(|_| net != 0) {
+                r.entity(self.now, net, e.kind, e.nodes.iter().map(|(k, (_, d))| (*k, d.clone())));
+            }
+        }
+        let line = format!("record: {name} (id {id}) into {}; record stop {id} to end it", r.path.display());
+        self.recorders.insert(id, r);
+        Ok(line)
+    }
+
+    /// Ends player `id`'s recording; what to say, or None when it had none.
+    pub fn record_stop(&mut self, id: u16) -> Option<String> {
+        let r = self.recorders.remove(&id)?;
+        let (secs, moves) = (r.since(self.now) as f32 / 1000.0, r.moves);
+        let path = r.finish();
+        Some(format!("record: stopped player {id} after {secs:.1} s, {moves} poses, in {} (vimp-bot --replay {0})", path.display()))
+    }
+
+    pub fn recording_players(&self) -> Vec<u16> {
+        self.recorders.keys().copied().collect()
+    }
+
+    /// `record list`: the recordings running and the files in the folder.
+    pub fn recordings(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .recorders
+            .iter()
+            .map(|(id, r)| format!("recording player {id}: {} ({:.0} s)", r.path.display(), r.since(self.now) as f32 / 1000.0))
+            .collect();
+        let mut files: Vec<String> = std::fs::read_dir(&self.record_dir)
+            .map(|d| d.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.ends_with(".vrec")).collect())
+            .unwrap_or_default();
+        files.sort();
+        out.push(if files.is_empty() { format!("no recordings in {}", self.record_dir.display()) } else { format!("in {}: {}", self.record_dir.display(), files.join(", ")) });
+        out
+    }
+
+    /// The `ent` line of `net` the first time the recording of `id` meets it.
+    fn rec_meet(&mut self, id: u16, net: u16) {
+        let Some(r) = self.recorders.get_mut(&id) else { return };
+        if net == 0 || !r.new_entity(net) {
+            return;
+        }
+        if let Some(e) = self.entities.get(&net) {
+            r.entity(self.now, net, e.kind, e.nodes.iter().map(|(k, (_, d))| (*k, d.clone())));
+        }
+    }
+
+    /// Whether the recording of `id` keeps what `net` does: the player, and the vehicles it got into.
+    fn rec_keeps(&self, id: u16, net: u16) -> bool {
+        self.recorders.get(&id).is_some_and(|r| net == id || !r.new_entity(net))
+    }
+
+    fn rec_pose(&mut self, id: u16, net: u16, t: u32, pose: Pose) {
+        if !self.rec_keeps(id, net) {
+            return;
+        }
+        self.rec_meet(id, net);
+        if let Some(r) = self.recorders.get_mut(&id) {
+            r.pose(net, t, pose);
+        }
+    }
+
+    /// A node, after the vehicle it names (VEHICLE, MOTION) has had its `ent` line.
+    fn rec_node(&mut self, id: u16, net: u16, node: u8, data: &[u8]) {
+        if !self.rec_keeps(id, net) {
+            return;
+        }
+        self.rec_meet(id, net);
+        if let Some(at) = vimp_proto::rec::node_net_at(node) {
+            if let Some(b) = data.get(at..at + 2) {
+                self.rec_meet(id, u16::from_le_bytes([b[0], b[1]]));
+            }
+        }
+        let now = self.now;
+        if let Some(r) = self.recorders.get_mut(&id) {
+            r.node(now, net, node, data.to_vec());
+        }
+    }
+
+    fn rec_event(&mut self, id: u16, net: u16, t: u32, event: u8, data: &[u8]) {
+        if !self.rec_keeps(id, net) {
+            return;
+        }
+        self.rec_meet(id, net);
+        if let Some(at) = vimp_proto::rec::event_net_at(event) {
+            if let Some(b) = data.get(at..at + 2) {
+                self.rec_meet(id, u16::from_le_bytes([b[0], b[1]]));
+            }
+        }
+        if let Some(r) = self.recorders.get_mut(&id) {
+            r.event(net, t, event, data.to_vec());
+        }
+    }
+
+    /// Writes out what waits, and stops a recording at `recorder::MAX_MS`.
+    fn record_step(&mut self, now: u64) {
+        let mut long = Vec::new();
+        for (id, r) in self.recorders.iter_mut() {
+            r.flush_due(now);
+            if r.since(now) >= recorder::MAX_MS {
+                long.push(*id);
+            }
+        }
+        for id in long {
+            if let Some(l) = self.record_stop(id) {
+                self.log.push(format!("{l} (an hour is the most)"));
+            }
+        }
+    }
+
     pub fn drop_player(&mut self, id: u16, why: &str) {
         let key = self.pvp_key(id);
         let Some(p) = self.players.remove(&id) else { return };
@@ -3512,6 +3649,9 @@ impl Core {
         self.drops.forget(id);
         self.world_objects.forget(id);
         self.rate_next.retain(|&(to, net), _| to != id && net != id);
+        if let Some(l) = self.record_stop(id) {
+            self.log.push(l);
+        }
         self.log.push(format!("leave: {} (id {id}): {why}", p.name));
         self.roster_news();
         self.script_in.push(ScriptIn::Dropped { id, reason: why.to_string() });
@@ -4137,6 +4277,7 @@ impl Core {
 
     /// One tick (`Config::tick_hz`, 20 a second by default): timeouts, who sees what, snapshots, reliable items due, acks.
     pub fn step(&mut self, now: u64) {
+        self.record_step(now);
         self.now = now;
         self.poll(now);
         self.tick = self.tick.wrapping_add(1);
