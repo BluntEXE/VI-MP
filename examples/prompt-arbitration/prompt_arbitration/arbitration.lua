@@ -30,7 +30,7 @@ end
 -- Back end functions wrap only the first-party UI prompt natives.
 -- step() returns the winning entry only for a fresh press on a prompt that was already enabled last tick.
 function PromptArbiter.new(ui, control)
-    local handle, activeId, activeLabel, unavailable
+    local handle, activeId, activeLabel, unavailable, released
     local arbiter = {}
 
     local function hide()
@@ -38,7 +38,7 @@ function PromptArbiter.new(ui, control)
             ui.enabled(handle, false)
             ui.visible(handle, false)
         end
-        activeId, activeLabel = nil, nil
+        activeId, activeLabel, released = nil, nil, false
     end
 
     function arbiter.step(entries, pos, context, blocked)
@@ -67,6 +67,11 @@ function PromptArbiter.new(ui, control)
             ui.enabled(handle, true)
             activeId, activeLabel = p.id, p.label
             return nil  -- don't transfer a press on the same frame on which the winner changes
+        end
+        -- Don't accept a hold that began in a different prompt or while another UI owned input.
+        if not released then
+            released = not ui.isPressed(handle)
+            return nil
         end
         if ui.justPressed(handle) then return p end
     end

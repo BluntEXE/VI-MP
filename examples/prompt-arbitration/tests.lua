@@ -33,6 +33,11 @@ UiPromptSetEnabled = function(h, enabled) handle(h); state.enabled = enabled end
 UiPromptSetVisible = function(h, visible) handle(h); state.visible = visible end
 UiPromptSetText = function(h, label) handle(h); state.label = label end
 UiPromptRegisterEnd = function(h) handle(h); assert(not state.enabled and not state.visible) end
+UiPromptIsPressed = function(h)
+    handle(h)
+    assert(state.visible and state.enabled and not flags.pause and not flags.focused)
+    return state.pressed
+end
 UiPromptIsJustPressed = function(h)
     handle(h)
     assert(state.visible and state.enabled and not flags.pause and not flags.focused)
@@ -65,12 +70,17 @@ state.pressed = true
 frame(0)
 assert(state.label == 'Inspect Arena A' and state.visible and state.enabled)
 assert(state.polls == 0 and #output == 0)              -- not on first show
-frame(0)
+frame(0); frame(0)
+assert(state.polls == 0 and #output == 0)              -- a prior hold is not a fresh press
+state.pressed = false; frame(0)                       -- observe release
+state.pressed = true; frame(0)
 assert(output[1] == 'Prompt example selected: arena-a')
 pos = {x=1, y=0, z=0}
 frame(0)
 assert(state.label == 'Inspect Arena B' and #output == 1) -- not on winner change
 assert(state.creates == 1)
+frame(0)
+assert(state.polls == 1 and #output == 1)              -- the same hold cannot reach arena B
 
 flags.focused = true; frame(0)
 assert(not state.visible and not state.enabled and state.polls == 1)
@@ -78,6 +88,10 @@ flags.focused = false; flags.pause = true; frame(0)
 assert(not state.visible and state.polls == 1)
 flags.pause = false; frame(0)
 assert(state.visible and state.polls == 1)             -- input not inherited on resume
+frame(0); assert(state.polls == 1 and #output == 1)     -- still physically held
+state.pressed = false; frame(0)
+state.pressed = true; frame(0)
+assert(output[2] == 'Prompt example selected: arena-b')
 
 cmd(nil, {'garage'}); frame(0)
 assert(state.label == 'Inspect Garage' and state.creates == 2 and state.deletes == 1)

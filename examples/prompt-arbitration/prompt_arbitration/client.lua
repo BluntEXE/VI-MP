@@ -2,7 +2,7 @@
 local prompt = PromptArbiter.new({
     begin = UiPromptRegisterBegin, control = UiPromptSetControlAction, mode = UiPromptSetStandardMode,
     enabled = UiPromptSetEnabled, visible = UiPromptSetVisible, finish = UiPromptRegisterEnd,
-    text = UiPromptSetText, justPressed = UiPromptIsJustPressed, delete = UiPromptDelete,
+    text = UiPromptSetText, isPressed = UiPromptIsPressed, justPressed = UiPromptIsJustPressed, delete = UiPromptDelete,
 }, GetHashKey('INPUT_ENTER'))
 
 local entries, context

@@ -10,7 +10,7 @@ game's input or grabbing NUI focus. It's separate from Destruction Derby and has
    Follow the game's displayed control to print the selected ID in the client console.
 3. Try `/promptdemo garage`: the garage gets priority while close enough, but the arenas remain
    candidates outside that radius. Open a focused NUI page or Pause to hide and disable the example
-   prompt; close it, and the prompt returns without carrying the previous press over.
+   prompt; close it, and the prompt returns. A new or returning prompt must see the control released before it accepts a new press.
 4. `/promptdemo stop` deletes the example prompt, as does stopping the resource.
 
 The chooser uses eligibility, numeric priority, 3D distance, and then a stable string ID. Copy only the
