@@ -81,6 +81,7 @@
 #include "pending.h"
 #include "pads.h"
 #include "vehstate.h"
+#include "plate.h"
 #include "pushask.h"
 #include "arm.h"
 #include "gear.h"
@@ -522,10 +523,27 @@ bool room(const char* what);
 void made(Vehicle v);
 void beforeDelete(Vehicle v);
 }
+namespace platesync {  // platesync.h
+void afterPreset(uint16_t net, uint64_t now);
+void ready();
+void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& data);
+void forget(uint16_t net);
+void reset();
+}
 namespace vsync {  // vehsync.h
 void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& d);
 void forget(uint16_t net);
 void reset();
+}
+namespace deformationsync {
+void hello();
+void reset();
+void introduce(uint16_t net, bool vehicle);
+void handover(uint16_t net, uint16_t epoch, uint64_t now);
+void invalidate(uint16_t net, uint64_t now);
+void appearance(uint16_t net, uint64_t model);
+void receive(uint8_t kind, const std::vector<uint8_t>& body);
+void leaving(uint16_t net, uint64_t now);
 }
 namespace osync {  // outfitsync.h
 void onNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& d);
@@ -2575,6 +2593,10 @@ void finishVehicleGrants(uint64_t now) {
 
 // KIND_HELLO_VEHICLES (10), KIND_OWNER (11), KIND_SEAT (13); false: not one of these.
 bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
+    if (kind == KIND_HELLO_PLATES) {
+        if (b.empty()) platesync::ready();
+        return true;
+    }
     if (kind == 10) {
         bool parks = !b.empty() && (b[0] & 1);  // VEHICLES_PARK; an older server sends nothing
         bool pushes = !b.empty() && (b[0] & 2);  // VEHICLES_PUSH (after 0.3.5-beta.7)
@@ -2591,6 +2613,7 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
             uint16_t net = rd16(b, 0), owner = rd16(b, 2), epoch = rd16(b, 4);
             g_deferredVehicleGrants.erase(net);  // reliable OWNER supersedes even if a specialized handler takes it
             g_netOwner[net] = owner;
+            deformationsync::handover(net, epoch, now);
             // S10 / S16: check NPC and shared-traffic ownership handover first.
             if (npcsync::onOwner(net, owner)) return true;
             if (trafficsync::onOwner(net, owner)) return true;
@@ -2829,7 +2852,9 @@ void onItem(const Item& it, uint64_t now) {
     switch (it.kind) {
     case ITEM_ENTITY: {
         g_netOwner[it.net] = it.owner;
+        deformationsync::introduce(it.net, it.entityKind == ENTITY_VEHICLE);
         vsync::forget(it.net);
+        platesync::forget(it.net);
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
@@ -2891,6 +2916,8 @@ void onItem(const Item& it, uint64_t now) {
         g_deferredVehicleGrants.erase(it.net);
         g_vehInfo.erase(it.net);
         g_netOwner.erase(it.net);
+        platesync::forget(it.net);
+        deformationsync::introduce(it.net, false);
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
@@ -2921,6 +2948,10 @@ void onItem(const Item& it, uint64_t now) {
         break;
     }
     case ITEM_NODE: {
+        if (it.node == NODE_PLATE) {
+            platesync::onNode(it.net, it.version, it.data);
+            break;
+        }
         if (it.node == vehstate::NODE_VEHSTATE) {
             vsync::onNode(it.net, it.version, it.data);
             break;
@@ -2970,6 +3001,7 @@ void onItem(const Item& it, uint64_t now) {
         } else if (it.node == NODE_APPEARANCE && it.data.size() >= 8) {
             uint64_t model;
             std::memcpy(&model, it.data.data(), 8);
+            if (rm.kind == ENTITY_VEHICLE) deformationsync::appearance(it.net, model);
             logf("entity %u (%s): model 0x%016llX", it.net, rm.name.c_str(), (unsigned long long)model);
             // A new model on a ped already made: make it again.
             if (rm.spawned && model != rm.spawnedModel && !(badModel(model) && rm.spawnedModel == g_cfg.model)) {
@@ -2992,12 +3024,19 @@ void onItem(const Item& it, uint64_t now) {
             g_blob.clear();
             g_blobKind = it.blobKind;
         }
-        g_blob.insert(g_blob.end(), it.data.begin(), it.data.end());
+        // Keep one overflow byte until the final fragment so a suffix cannot become a fresh record.
+        if (it.blobKind == KIND_DEFORMATION || it.blobKind == KIND_HELLO_DEFORMATION) {
+            const size_t limit = it.blobKind == KIND_DEFORMATION ? kMaxDeformation : 0;
+            if (g_blob.size() <= limit)
+                g_blob.insert(g_blob.end(), it.data.begin(), it.data.begin() + std::min(it.data.size(), limit + 1 - g_blob.size()));
+        } else g_blob.insert(g_blob.end(), it.data.begin(), it.data.end());
         if (!it.more) {
             std::vector<uint8_t> body;
             body.swap(g_blob);
             g_blobKind = 0;
             if (it.blobKind == 8) ui::onChat(body);  // KIND_CHAT
+            else if (it.blobKind == KIND_HELLO_DEFORMATION || it.blobKind == KIND_DEFORMATION)
+                deformationsync::receive(it.blobKind, body);
             else if (it.blobKind == roster::KIND_PLAYERS) ui::onRoster(body);
             else if (it.blobKind == globalblips::kHello && body.empty()) {
                 g_srvGlobalBlips = true;
@@ -3454,6 +3493,8 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             if (g_cfg.netQuant) g_netWant |= NET_QUANT;
             if (g_cfg.netSessionToken) g_netWant |= NET_TOKEN;
             if (g_netWant != 0) sendBlob(41, {g_netWant});
+            platesync::reset();
+            sendBlob(KIND_HELLO_PLATES, {});     // before resource downloads
             sendBlob(55, streamRevision());      // KIND_HELLO_STREAM: the streamed files the launcher got (none: empty)
             sendBlob(56, {});                    // KIND_HELLO_STREAM_LIVE: tell us when they change (STREAM_CHANGED)
             if (g_cfg.scripts) {
@@ -3480,6 +3521,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_vehInfo.clear();
             g_netOwner.clear();
             sendBlob(10, {});                    // KIND_HELLO_VEHICLES: we take vehicles handed over
+            deformationsync::hello();
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground
             logsend::hello();                    // KIND_HELLO_LOGS: we can send our log
@@ -5180,12 +5222,13 @@ uint32_t modelNameHashOf(Entity ent) {
 
 // The model of a car we are in, to send: GET_ENTITY_MODEL, checked with IS_MODEL_A_VEHICLE; if that gives no
 // vehicle model, the key read from the entity itself.
-uint64_t vehicleModelOf(Vehicle veh) {
+uint64_t vehicleModelOf(Vehicle veh, bool reportFallback = true) {
     uint64_t byNative = modelOf(veh);
     if (byNative && vh::invoke<BOOL>(0xD21824F5CAB09D98ull, byNative)) return byNative;  // IS_MODEL_A_VEHICLE
     uint64_t byReader = modelKeyOf(veh);
-    logf("vehicle model: GET_ENTITY_MODEL gave 0x%016llX (not a vehicle model), the entity reader 0x%016llX",
-         (unsigned long long)byNative, (unsigned long long)byReader);
+    if (reportFallback)
+        logf("vehicle model: GET_ENTITY_MODEL gave 0x%016llX (not a vehicle model), the entity reader 0x%016llX",
+             (unsigned long long)byNative, (unsigned long long)byReader);
     return byReader ? byReader : byNative;
 }
 
@@ -5516,6 +5559,8 @@ namespace {
 #include "boom.h"
 #include "worldsync.h"
 #include "vehsync.h"
+#include "localplate.h"
+#include "dentsample.h"
 #include "weaponsync.h"
 #include "outfitsync.h"
 #include "aimsync.h"
@@ -6798,8 +6843,8 @@ int askScriptCar(const std::string& res, uint64_t model, float x, float y, float
     return queueScriptCar(res, model, x, y, z, heading, false);
 }
 
-int scriptCarResult(const std::string& res, int ticket, Entity* out) {
-    switch (g_scriptVehicleJobs.poll(ticket, res, *out)) {
+int scriptCarResult(const std::string& res, int ticket, Entity* out, bool consume) {
+    switch (g_scriptVehicleJobs.poll(ticket, res, *out, consume)) {
     case scriptvehiclejobs::Poll::Pending: return 0;
     case scriptvehiclejobs::Poll::Ready: return 1;
     case scriptvehiclejobs::Poll::OtherResource: return -1;
@@ -7988,6 +8033,7 @@ void sendStage2(Ped me, uint64_t now) {
     int32_t packed = vnet ? (static_cast<int32_t>(vnet) << 8 | static_cast<uint8_t>(static_cast<int8_t>(seat))) : 0;
     if (connected && packed != g_sentVeh) {
         int32_t old = g_sentVeh;
+        if (old > 0 && (old >> 8) != vnet) deformationsync::leaving(static_cast<uint16_t>(old >> 8), now);
         pushNode(static_cast<uint16_t>(g_myId), NODE_VEHICLE, vehicleData(vnet, seat));
         if (old > 0 && (packed == 0 || (old >> 8) != vnet)) {
             uint16_t was = static_cast<uint16_t>(old >> 8);
@@ -9289,6 +9335,9 @@ uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
         }
     return 0;
 }
+#include "platesync.h"
+#include "dentrestore.h"
+#include "deformationsync.h"
 std::vector<scripts::Env::Networked> networkedEntities() {
     std::vector<scripts::Env::Networked> out;
     if (g_myId < 0) return out;
@@ -9371,11 +9420,13 @@ void netDisconnect(uint64_t now) {
     g_sessionToken.store(0, std::memory_order_relaxed);
     g_quantDec.reset();
     vsync::reset();
+    platesync::reset();
     objsync::reset();
     pedactivity::reset();
     trafficsync::reset();
     crimesync::reset();
     polishsync::reset();
+    deformationsync::reset();
     g_controlsVersion.clear();
     scripts::reset();
     drops::reset();
@@ -9818,11 +9869,13 @@ void tickBody() {
         g_sessionToken.store(0, std::memory_order_relaxed);
         g_quantDec.reset();
         vsync::reset();
+        platesync::reset();
         objsync::reset();
         pedactivity::reset();
         trafficsync::reset();
         crimesync::reset();
         polishsync::reset();
+        deformationsync::reset();
         g_controlsVersion.clear();
     }
     // The server going quiet: the box, its countdown, and leaving at 0 (netlost.h).
@@ -10091,6 +10144,7 @@ void tickBody() {
     pblips::step(now);
     newcars::step(now);
     vsync::step(me, now);
+    platesync::step(now);
     boom::step(me, now);
     wsync::step(now);
     objsync::step(me, now);
@@ -10099,6 +10153,7 @@ void tickBody() {
     trafficsync::step(me, now);
     crimesync::step(me, now);
     polishsync::step(me, now);
+    deformationsync::step(now);
     // S34: F4 test scoreboard summary (logs a compact live snapshot of all sync subsystems when pressed).
     if (g_cfg.syncScoreboard && g_cfg.scoreboardKey) {
         static bool f4Down = false;
@@ -10362,6 +10417,9 @@ void scriptMain() {
         env.pedTakesOrders = scriptPedTakesOrders;
         env.playPedAnim = scriptPedAnim;
         env.vehicleResult = scriptCarResult;
+        env.vehiclePlate = platesync::script;
+        env.getDeformation = deformationgeo::capture;
+        env.setDeformation = deformationsync::set;
         env.askObject = askScriptProp;
         env.objectResult = scriptPropResult;
         env.mapLoad = loadMap;

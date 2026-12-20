@@ -8,6 +8,7 @@
 
 #include "nui.h"
 #include "nui_frame.h"
+#include "frame_capture.h"
 
 #include <cstdio>
 #include <filesystem>
@@ -216,7 +217,12 @@ void run(HWND window, const std::string& helper) {
     check(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)), "CreateFence");
 
     nui::init(helper, [](const char* line) { std::puts(line); }, true);
-    nui::page("viewtest", "index.html", {{"index.html", kPage}});
+    // Install capture first, then open a page on the same swap chain and capture again during live delivery.
+    std::string why;
+    if (!nuisurf::ensureFrame(why)) throw std::runtime_error(why);
+    uint32_t shotId = capture::request(128, 0.9f);
+    if (!shotId) throw std::runtime_error("first screenshot rejected");
+    unsigned shots = 0;
     bool passed = false, resize = false;
     enum class Restart { Idle, Paused, LastFrame, Resuming };
     auto restart = Restart::Idle;
@@ -225,11 +231,22 @@ void run(HWND window, const std::string& helper) {
     for (uint64_t frame = 1; !passed; ++frame) {
         MSG msg{};
         while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+        for (const auto& result : capture::takeResults()) {
+            if (!result.error.empty()) throw std::runtime_error(result.error);
+            if (result.id != shotId || result.data.find("data:image/jpeg;base64,/9j/") != 0)
+                throw std::runtime_error("unexpected screenshot");
+            shotId = 0;
+            if (++shots == 1) nui::page("viewtest", "index.html", {{"index.html", kPage}});
+        }
         nui::poll([&](const auto&, const auto& name, const auto& body, uint32_t id) {
             std::printf("viewtest: %s %s\n", name.c_str(), body.c_str());
             if (name == "failed") throw std::runtime_error(body);
             if (name == "resize") resize = true;
-            if (name == "filtered") sampling = 48;
+            if (name == "filtered") {
+                sampling = 48;
+                shotId = capture::request(320, 0.9f);
+                if (!shotId) throw std::runtime_error("live screenshot rejected");
+            }
             if (name == "pending") restart = Restart::LastFrame;
             if (name == "opened") restart = Restart::Resuming;
             if (name == "restarted") restart = Restart::Idle;
@@ -287,6 +304,7 @@ void run(HWND window, const std::string& helper) {
         }
     }
     if (!nui::ingame() || !nuiframe::draws()) throw std::runtime_error("NUI was never drawn");
+    if (shots != 2) throw std::runtime_error("missing screenshot before or during live view");
     nui::drop("viewtest");
 }
 }  // namespace

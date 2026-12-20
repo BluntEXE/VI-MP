@@ -773,9 +773,9 @@ if not IS_SERVER then
 	function GetVimpVoiceState() return host.voice_state and host.voice_state() or nil end
 
 	-- VI:MP extension: a picture of the game's frame, without the resource pages on it (a phone's camera). `options`:
-	-- `width` (most pixels wide, 1280 by default, never wider than the game) and `quality` (JPEG, 0..1, 0.92).
-	-- `cb(data, err)`: data is "data:image/jpeg;base64,...", or nil and err says why (the pages are not drawn in the
-	-- game's frame, HDR10, no frame in 5 s...). Returns the request's number.
+	-- `width` (most pixels wide, 1280 by default, never wider than the game) and `quality` (JPEG, 0 < quality <= 1, 0.92).
+	-- `cb(data, err)`: data is "data:image/jpeg;base64,...", or nil and err says why (no access to the
+	-- game's frame, HDR10, no frame in 5 s...). Returns the request's number, or 0 when rejected.
 	local shots = {}
 	function TakeVimpScreenshot(options, cb)
 		if type(options) == 'function' then options, cb = nil, options end
@@ -785,6 +785,10 @@ if not IS_SERVER then
 			return 0
 		end
 		local id = host.screenshot(tonumber(options.width) or 1280, tonumber(options.quality) or 0.92)
+		if id == 0 then
+			if cb then Citizen.CreateThread(function() cb(nil, 'too many pictures asked at once') end) end
+			return 0
+		end
 		shots[id] = cb or false
 		return id
 	end
@@ -942,16 +946,37 @@ if not IS_SERVER then
 
 	-- Entities FiveM makes in one call; GTA VI makes them over a few frames, so these wait (call them from a thread).
 	-- The model is the game's 64-bit key (GET_ENTITY_MODEL of a car shows one), not a GTA V name hash.
-	function CreateVehicle(model, x, y, z, heading)
+	function CreateVehicle(model, x, y, z, heading, plate)
 		requireWaitThread() -- fail before allocating a ticket the caller cannot consume
-		if type(x) == 'table' or type(x) == 'vector3' then x, y, z, heading = x.x, x.y, x.z, y end
-		local ticket = host.spawn_vehicle(tonumber(model) or 0, x + 0.0, y + 0.0, z + 0.0, (heading or 0.0) + 0.0)
+		if type(x) == 'table' or type(x) == 'vector3' then x, y, z, heading, plate = x.x, x.y, x.z, y, z end
+		-- FiveM's isNetwork boolean in the same position is still ignored.
+		if type(plate) == 'boolean' then plate = nil end
+		local ticket = host.spawn_vehicle(tonumber(model) or 0, x + 0.0, y + 0.0, z + 0.0, (heading or 0.0) + 0.0, plate)
 		if not ticket then return 0 end
-		while true do
-			local r = host.spawn_result(ticket)
-			if r ~= nil then return r or 0 end
+		-- While the plate is loading, keep the ticket so a resource stop can reclaim the car.
+		local consume = plate == nil
+		local vehicle = host.spawn_result(ticket, consume)
+		while vehicle == nil do
 			Wait(0)
+			vehicle = host.spawn_result(ticket, consume)
 		end
+		-- The visual can arrive after the vehicle. Return the handle even if this model has no plate.
+		if vehicle and plate then
+			for i = 1, 60 do
+				local ok, pending = host.set_vehicle_plate(vehicle, plate)
+				if ok or not pending then break end
+				Wait(50)
+			end
+			vehicle = host.spawn_result(ticket)
+		end
+		return vehicle or 0
+	end
+	function GetVehicleNumberPlateText(vehicle)
+		return host.vehicle_plate(vehicle)
+	end
+	function SetVehicleNumberPlateText(vehicle, text)
+		local ok = host.set_vehicle_plate(vehicle, text)
+		return ok
 	end
 	-- A prop, frozen where it is asked unless `dynamic` (FiveM's 7th argument of CreateObject is doorFlag and is
 	-- ignored). The model is the game's 64-bit key, or the model's name ('prop_bench_01a'), turned into its key here.

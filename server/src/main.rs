@@ -613,6 +613,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("SetEntityRoutingBucket: no entity {net}"));
                     }
                 }
+                Out::VehiclePlate { net, generation, plate } => {
+                    if !core.entity_view(net).is_some_and(|e| e.generation == generation) || !core.set_vehicle_plate(net, plate.text()) {
+                        log(&format!("SetVehicleNumberPlateText: vehicle {net} no longer exists"));
+                    }
+                }
                 Out::AllowTeleport { id, ms } => {
                     if dropped.contains(&id) || !core.allow_player_teleport(id, ms) {
                         log(&format!("VimpAllowTeleport: player {id} disconnected before the request was applied"));
@@ -751,7 +756,14 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::WeaponDropGone { drop, by } => rt.weapon_drop_gone(drop, by),
             ScriptIn::PlayerWeapon { id, weapon } => rt.player_weapon(id, weapon),
             ScriptIn::Model { net, owner, kind, model, was } => rt.entity_model(net, owner, kind, model, was),
-            ScriptIn::EntityCreated { net, owner, kind } => rt.entity_created(net, owner, kind),
+            ScriptIn::EntityCreated { net, owner, kind, generation } => {
+                if kind == vimp_proto::ENTITY_VEHICLE {
+                    if let Some(vehicle) = core.entity_view(net).filter(|e| e.generation == generation) {
+                        rt.sync_new_vehicle(vehicle);
+                    }
+                }
+                rt.entity_created(net, owner, kind);
+            }
             ScriptIn::EntityRemoved { net } => rt.entity_removed(net),
             ScriptIn::EntitySeen { for_player, net } => {
                 for (key, value) in rt.replicated_bag(&format!("entity:{net}")) {
@@ -1433,6 +1445,52 @@ mod resource_lifecycle_tests {
         assert!(s.rt.command("probe", 0));
         assert_eq!(s.rt.convar("exported").as_deref(), Some("false"));
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod vehicle_plate_tests {
+    use super::*;
+    use vimp_proto::{Item, Msg, ENTITY_VEHICLE};
+    use vimp_server::resources::Resource;
+
+    #[test]
+    fn vehicle_plate_can_be_pinned_on_creation_but_not_by_a_stale_write() {
+        let root = std::env::temp_dir().join(format!("vimp-plate-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest = root.join("fxmanifest.lua");
+        let script = root.join("server.lua");
+        std::fs::write(&manifest, "fx_version 'cerulean'\nserver_script 'server.lua'\n").unwrap();
+        std::fs::write(&script, r#"
+            AddEventHandler('entityCreated', function(net, _, kind)
+                if kind == 2 then SetVehicleNumberPlateText(net, 'a1') end
+            end)
+            RegisterCommand('replace', function(_, args)
+                SetConvar('test_queued', tostring(SetVehicleNumberPlateText(args[1], 'STALE')))
+            end)
+        "#).unwrap();
+        let resource = Resource::load("plates", &root).unwrap();
+        let mut rt = Runtime::new(Default::default());
+        rt.start(&resource).unwrap();
+        let mut scripts = Scripts { rt, mgr: Manager::new(root.clone(), vec![resource]) };
+        let mut core = Core::new(Config::default());
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        core.on_datagram(addr, &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        core.on_datagram(addr, &Msg::Rel { seq: 1, item: Item::Claim { local: 1, kind: ENTITY_VEHICLE } }.encode(), 1);
+        handle_in(Some(&mut scripts), &mut core);
+        let mut car = core.entity_views().into_iter().find(|e| e.kind == ENTITY_VEHICLE).unwrap();
+        assert_eq!(car.plate, vimp_proto::Plate::pinned("A1"));
+
+        // Simulate the script mirror from an earlier lifetime of this ID with the same model and owner.
+        car.generation = car.generation.wrapping_sub(1);
+        scripts.rt.sync_entities(vec![car]);
+        assert!(scripts.rt.command(&format!("replace {}", car.net), 0));
+        assert_eq!(scripts.rt.convar("test_queued").as_deref(), Some("true"));
+        handle_out(&mut scripts, &mut core);
+        assert_eq!(core.entity_view(car.net).unwrap().plate, car.plate);
+        std::fs::remove_file(script).unwrap();
+        std::fs::remove_file(manifest).unwrap();
+        std::fs::remove_dir(root).unwrap();
     }
 }
 

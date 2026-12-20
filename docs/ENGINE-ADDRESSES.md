@@ -12,6 +12,51 @@ and `client/pendingguard.h`, which carry their own notes today.)
 - **Status column:** *source* = taken from the project named, not yet run by us; *seen* = VI:MP ran it in the game
   (say in which version).
 
+## Vehicle deformation
+
+The source is the 1.0.2.1 image above, traced from native 0x22F74E670A7452D6 (capture) and
+0x14E5F2782BB15189 (condition restore). The game gives the caller a temporary record ID.
+`client/dentsample.h` reads only its deformation data. Native 0x18E5C2204FFA7A1F releases that
+record even if reading fails. No ID or pointer leaves the game. The reader checks the build and
+all four 16-byte instruction signatures below on each sample. It does not invoke game code at
+any of these addresses.
+
+| RVA | Use and check | Status |
+|---|---|---|
+| 0x024EF550, 0x024EF562 | Record lookup. The two guarded RIP-relative loads select the count and table below. | seen, 0.3.6-beta.3 with deformation sync |
+| 0x0A4B9C2C, 0x0A4B9C30 | Count (u32, capped at 4096) and pointer to record pointers. Match ID at +0x10 and capture mask 0x1000000FC at +0. | seen, 0.3.6-beta.3 with deformation sync |
+| 0x01C72D73 | Capture sets flags 0x10 in the block at record +0x68 and calls the point collector. | seen, 0.3.6-beta.3 with deformation sync |
+| 0x01C73472 | Collector stores point count. Arrays at block +8 and +0x18 store capacity, count and data for float4 points and u16 group indices respectively. Check ranges and reread the block before returning XYZ. | seen, 0.3.6-beta.3 with deformation sync |
+
+### VDF1 restore
+
+The separate `client/dentrestore.h` path uses the same game image. It follows the geometry portion of
+0x14E5F2782BB15189 at 0x057DFFB0, skipping unrelated vehicle condition and detached-part updates. All
+function entries and instruction sites below are checked by 16 bytes, alongside the build stamp and
+the existing `kObjectFromRef` check. A mismatched signature disables the feature before negotiation.
+The current vehicle's model key must match the packet. Its deformation groups must match the same
+ordered subset selected by the collector, including the total number of points.
+
+A local test restored a 7-group, 156-point Thrax after a full game restart. The immediate
+readback matched at the reported precision. At 250 ms and 2 s, 60 points differed by more than
+1 mm. This experiment verifies the geometry path only. It does not show which optional body
+refresh branches executed or establish a stable match after simulation resumes.
+
+| RVA | Use and check | Status |
+|---|---|---|
+| 0x00C51680 | Existing guarded reference lookup. Vehicle ID at object +0x9C, checked by vehicleObject. | seen, pendingguard |
+| 0x04E25990 | Look up fragment component by vehicle ID. Require the fragment at +0x18. | seen, 0.3.6-beta.3 with deformation sync |
+| 0x057DFFBF, 0x057DFFCD | Fragment virtual calls +0x180 (initialize) and +0x1B0 (controller). Require functions inside the image text range [0x1000, 0x5F40966). | seen, 0.3.6-beta.3 with deformation sync |
+| 0x02989CE0, 0x02989E20, 0x047F7130 | Engine topology check, geometry restore and group copy. Controller +0x98 must be active. Check topology at +0x78, its descriptor pointer +0x30 and count +0x38, 22-byte descriptors (bit 2 at +0, length +4, start +6). Check every range against the point buffer at +0x140 with size at +0x13C. | seen, 0.3.6-beta.3 with deformation sync |
+| 0x01C734B8 | Rest-point branch of the collector. The descriptor start indexes the packed XYZ triples at topology +0x40. Only the checked groups of a current sample are read. | source |
+| 0x04DB7A10, 0x057E005D | Optional body component and RIP-relative reference to the refresh argument 0x0AB440C8. Verify the tagged owner at +8 before refresh. | source |
+| 0x015A7A10, 0x05DAF8E0, 0x04E98AF0 | Vehicle refresh, fragment update and its internal lookup. Recheck the component and fragment after the first refresh. | source |
+
+The XYZ expansion in `client/dentpacket.h` follows the rest-point conversion at 0x01C734E3.
+The client never calls that instruction site. For a clean VDF1 packet, a clean target is left alone.
+If the target has points, the client uses the same checked restore with the model's rest positions.
+This keeps body geometry separate from engine, tyre and component repairs.
+
 ## Rules for using an address
 
 1. **Check before the first call.** A function is used only if the bytes at its RVA equal its signature below, and
@@ -598,3 +643,36 @@ zero, bone count at +0x1d4 and slot count N at +0x1d8. Local and object transfor
 each (quaternion at 0, translation at 4, scale at 8). Object rows begin at N+1 and the signed
 16-bit index map follows 2*N+1 rows. The worker validates mapping and parent before staging
 writes and restores the local values after refresh. No pose buffer pointers are retained.
+
+## Vehicle plate text (`client/localplate.h`)
+
+The layout and refresh sequence come from letilav0's [VISE vehicle cosmetics research, section 3.2](https://github.com/letilav0/VISE/blob/1aba18c143e96b9eda6b8170456d1e0fcbd5ec4c/docs/re-deep/vehicle-paints-cosmetics-1.0.2.1.md)
+and [VISE's reference implementation](https://github.com/letilav0/VISE/blob/1aba18c143e96b9eda6b8170456d1e0fcbd5ec4c/plugins/vise-menu/src/scarlett_runtime.cpp#L931-L990)
+([MIT](../client/third_party/vise_vfs/LICENSE)). The local prototype checked the entry points against build 1.0.2.1.
+Status *seen* on 2026-12-19 in that prototype, based on VI:MP `e729e81` under VODKA. A newly spawned Thrax
+changed from `DL4  83R` to `SN2026`. The client read `SN2026` back on the same handle about half a second
+later and the player confirmed the visible text. That run covered one local vehicle on one client.
+On 2026-12-20, two players using the plate changes on VI:MP `74f90cc` also confirmed the rendered
+text over the network, after a vehicle left and re-entered streaming range, and on join.
+
+| RVA | Signature in the client | Use |
+|---|---|---|
+| `0x00C51680` | `kObjectFromRef` in `pendingguard.h` | Resolve a script reference to its object. The vehicle id is at `+0x9C`. |
+| `0x04EC8C40` | `kVisual` | Find visual component C16 by id. Its tagged shader owner is at `+8`. |
+| `0x04E68150` | `vsync::kLookComp` in `vehsync.h` | Find mod component C1E by id. |
+| `0x0037D880` | `kData` | Get plate data from the tagged owner. |
+| `0x038A34C0` | `kEncode` | Centre and encode the text into eight glyphs, starting at zero. |
+| `0x012941F0` | `kDecode` | Decode the glyphs. Copy eight bytes from the thread's scratch buffer immediately. |
+| `0x03D3B2B0` | `kApply` | Refresh the drawable with the tagged owner and plate data. |
+
+On the script thread the client checks the timestamp, the first 16 bytes at each RVA and the availability of
+`GET_VEHICLE_PLATE_TYPE` (`0x326D86CE4371B078`, `Hash (Entity)` in ViceHook). The handle must name a live
+vehicle and `vehicleObject` must resolve a vehicle id. Plate type 3 has no plate. A missing visual, plate
+or font (`data + 0x88`, metadata at `font + 0x10`) can mean the vehicle is still loading.
+
+Before a write, the client saves the glyphs at `data + 0x80`, the eight decoded bytes at `C1E + 0x508` and
+the flags at `C1E + 0x510`. It checks the encoding before applying the shader, copies the centred text to C1E,
+sets flag bit 0 and checks both copies. On failure it checks the object and components again before restoring
+the saved fields. A verification mismatch also refreshes the old plate. A game call fault skips that refresh.
+An unsupported build, a fault or a failed restore disables plate access for the session. No vehicle pointer
+survives the call.

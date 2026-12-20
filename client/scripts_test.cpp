@@ -122,6 +122,7 @@ RelRecv g_rx;
 std::vector<uint8_t> g_blob;
 uint8_t g_blobKind = 0;
 int g_errors = 0;
+int g_shotBusy = 0;
 int g_shotAnswers = 0;  // TakeVimpScreenshot answers seen by the drawing test
 int g_blobs[32] = {};
 int g_rels = 0;
@@ -639,6 +640,7 @@ int drawingTest() {
         std::printf("%s\n", line);
         if (std::strstr(line, "script error")) ++g_errors;
         // TakeVimpScreenshot with no game frame drawn on: answered through its callback, with no picture.
+        if (std::strstr(line, "shot busy")) ++g_shotBusy;
         if (std::strstr(line, "shot answer: nil not drawn")) ++g_shotAnswers;
     };
     env.measureResourceText = [](const std::string& text, float size) { return static_cast<float>(text.size()) * size; };
@@ -689,6 +691,15 @@ int drawingTest() {
     scripts::reset();
     if (!cmds.empty()) ++g_errors;
 
+    // Stopping a resource must release all slots immediately, even before a tick.
+    startTestResource("camera", R"lua(
+        for i = 1, 8 do
+            assert(TakeVimpScreenshot(function() error("stale capture") end) > 0)
+        end
+        assert(TakeVimpScreenshot() == 0)
+    )lua");
+    scripts::onBlob(5, std::vector<uint8_t>{'c','a','m','e','r','a'});
+
     // Screenshots: no game here, so each one is answered with an error, once, to the resource that asked.
     startTestResource("camera", R"lua(
         local function answer(data, err)
@@ -696,11 +707,17 @@ int drawingTest() {
         end
         assert(TakeVimpScreenshot({ width = 640, quality = 0.8 }, answer) > 0)
         assert(TakeVimpScreenshot(answer) > 0)
-        TakeVimpScreenshot()  -- no callback: answered and forgotten
+        for i = 1, 6 do assert(TakeVimpScreenshot({ width = 0/0 }) > 0) end
+        local returned = false
+        assert(TakeVimpScreenshot(function(data, err)
+            assert(returned and data == nil and err:find("too many"))
+            print("shot busy")
+        end) == 0)
+        returned = true
     )lua");
     scripts::tick();
     scripts::tick();
-    if (g_shotAnswers != 2) {
+    if (g_shotAnswers != 2 || g_shotBusy != 1) {
         std::printf("screenshots: %d answers, 2 expected\n", g_shotAnswers);
         ++g_errors;
     }
@@ -740,7 +757,7 @@ int pauseTest() {
 // the game. The worker finishes one car before stop and another after it.
 int vehicleJobsTest() {
     static scriptvehiclejobs::Registry<Entity> requests;
-    static int ticket = 0, delivered = 0;
+    static int ticket = 0, delivered = 0, plateAttempts = 0;
     static std::vector<std::pair<std::string, Entity>> abandoned;
     scripts::Env env;
     env.log = [](const char* line) {
@@ -752,8 +769,8 @@ int vehicleJobsTest() {
         if (model != 0x10B562DEC1E138AAull || x != 1 || y != 2 || z != 3 || h != 4) ++g_errors;
         return requests.ask(++ticket, res) ? ticket : 0;
     };
-    env.vehicleResult = [](const std::string& res, int id, Entity* out) {
-        switch (requests.poll(id, res, *out)) {
+    env.vehicleResult = [](const std::string& res, int id, Entity* out, bool consume) {
+        switch (requests.poll(id, res, *out, consume)) {
         case scriptvehiclejobs::Poll::Pending: return 0;
         case scriptvehiclejobs::Poll::Ready: return 1;
         default: return -1;
@@ -761,6 +778,11 @@ int vehicleJobsTest() {
     };
     env.vehicleJobsResourceStopped = [](const std::string& res) {
         for (const auto& ref : requests.stop(res)) abandoned.emplace_back(res, ref);
+    };
+    env.vehiclePlate = [](Entity, const std::string&, std::string&, bool& pending) {
+        ++plateAttempts;
+        pending = true;
+        return false;
     };
     scripts::init(env, ".");
     startTestResource("invalid", R"lua(
@@ -805,8 +827,18 @@ int vehicleJobsTest() {
     if (abandoned.size() != 1 || abandoned.front().first != "garage" || !(abandoned.front().second == justReady)) ++g_errors;
     if (requests.complete(2, late, 2) || !requests.complete(3, someoneElses, 2)) ++g_errors;
     for (int i = 0; i < 5; ++i) scripts::tick();
+    startTestResource("dealer", R"lua(
+        CreateVehicle('0x10B562DEC1E138AA', 1, 2, 3, 4, 'TEST')
+        error('stopped dealer continued')
+    )lua");
+    scripts::tick();
+    if (ticket != 4 || !requests.complete(4, late, 3)) ++g_errors;
+    scripts::tick();
+    if (plateAttempts != 1) ++g_errors;
+    scripts::onBlob(5, std::vector<uint8_t>{'d', 'e', 'a', 'l', 'e', 'r'});
+    if (abandoned.size() != 2 || abandoned.back().first != "dealer" || !(abandoned.back().second == late)) ++g_errors;
     scripts::reset();
-    if (abandoned.size() != 1 || delivered != 1) ++g_errors;
+    if (abandoned.size() != 2 || delivered != 1) ++g_errors;
     std::printf(g_errors ? "vehicle jobs test failed: %d\n" : "vehicle jobs test passed\n", g_errors);
     return g_errors ? 1 : 0;
 }
@@ -830,7 +862,7 @@ int pedTest() {
         g_pedTicks = 0;
         return ++g_pedAsks;
     };
-    env.vehicleResult = [](const std::string& res, int ticket, Entity* out) {
+    env.vehicleResult = [](const std::string& res, int ticket, Entity* out, bool) {
         if (res != "shop") ++g_errors;
         if (++g_pedTicks < 3) return 0;
         if (ticket == 3) return -1;
@@ -1212,6 +1244,51 @@ std::vector<Entity> g_pools[5];
 std::vector<int> g_asked;
 int g_netReads = 0, g_poolReads = 0;
 
+int plateTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    static int spawns = 0, changes = 0;
+    static std::string have;
+    env.askVehicle = [](const std::string&, uint64_t, float, float, float, float) { return ++spawns; };
+    env.vehicleResult = [](const std::string&, int ticket, Entity* out, bool) { out->a = ticket; out->b = 1; return 1; };
+    env.vehiclePlate = [](Entity v, const std::string& text, std::string& actual, bool& pending) {
+        if (!v.valid()) return false;
+        if (!text.empty()) {
+            if (++changes == 1) { pending = true; return false; }
+            have = text;
+        }
+        actual = have;
+        return true;
+    };
+    scripts::init(env, ".");
+    startTestResource("plates", R"lua(
+        CreateThread(function()
+            assert(GetVehicleNumberPlateText(0) == nil and not SetVehicleNumberPlateText(0, 'BAD'))
+            local car = CreateVehicle(1, 0, 0, 0, 0, 'sn2026')
+            assert(car ~= 0 and GetVehicleNumberPlateText(car) == 'SN2026')
+            assert(SetVehicleNumberPlateText(car, 'ab  1234') and GetVehicleNumberPlateText(car) == 'AB  1234')
+            for _, bad in ipairs({'', ' ', ' A', 'A ', '012345678', 'SN-1', 'A' .. string.char(0) .. 'B', 123, {}}) do
+                assert(not SetVehicleNumberPlateText(car, bad))
+                assert(CreateVehicle(1, 0, 0, 0, 0, bad) == 0)
+            end
+            assert(GetVehicleNumberPlateText(car) == 'AB  1234')
+            local second = CreateVehicle(1, vector3(0, 1, 2), 90, 'test')
+            assert(second ~= 0 and GetVehicleNumberPlateText(second) == 'TEST')
+            assert(CreateVehicle(1, 1, 2, 3, 0, true, true) ~= 0 and CreateVehicle(1, 1, 2, 3) ~= 0)
+            print('plates ok')
+        end)
+    )lua");
+    for (int i = 0; i < 10; ++i) { scripts::tick(); Sleep(10); }
+    expectLines(g_shownLines, "plates ok", 1);
+    if (spawns != 4 || changes != 4) ++g_errors;
+    scripts::reset();
+    return g_errors ? 1 : 0;
+}
+
 int networkTest() {
     const auto thing = [](uint64_t n) {
         Entity e;
@@ -1370,6 +1447,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--outfit-test") == 0) return outfitReadTest();
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
     if (argc > 1 && std::strcmp(argv[1], "--marker-test") == 0) return markerTest();
+    if (argc > 1 && std::strcmp(argv[1], "--plate-test") == 0) return plateTest();
     if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();
     if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";

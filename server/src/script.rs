@@ -168,6 +168,8 @@ pub enum Out {
     AllowTeleport { id: u16, ms: u64 },
     /// SetEntityRoutingBucket (network id).
     EntityBucket { net: u16, bucket: i32 },
+    /// SetVehicleNumberPlateText, for this lifetime of the vehicle only.
+    VehiclePlate { net: u16, generation: u64, plate: vimp_proto::Plate },
     /// `start`, `stop`, `restart`, `ensure` or `refresh` (`name` is None for refresh), already
     /// allowed by the access lists. main.rs runs it once the script that asked has returned: a
     /// resource may restart itself with ExecuteCommand, so its Lua state cannot be closed mid-call.
@@ -1202,6 +1204,26 @@ impl Runtime {
         )?;
         let h = host.clone();
         t.set(
+            "vehicle_plate",
+            lua.create_function(move |_, Net(net): Net| {
+                let plate = h.lock().unwrap().entities.get(net).and_then(|e| e.plate);
+                Ok(plate.map(|p| p.text().to_owned()))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "set_vehicle_plate",
+            lua.create_function(move |_, (Net(net), text): (Net, Value)| {
+                let Value::String(text) = text else { return Ok(false) };
+                let Some(plate) = text.to_str().ok().and_then(|s| vimp_proto::Plate::pinned(&s)) else { return Ok(false) };
+                let mut h = h.lock().unwrap();
+                let Some(generation) = h.entities.set_vehicle_plate(net, plate) else { return Ok(false) };
+                h.out.push(Out::VehiclePlate { net, generation, plate });
+                Ok(true)
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
             "vehicle_damage",
             lua.create_function(move |_, Net(net): Net| {
                 let state = h.lock().unwrap().entities.get(net).and_then(|e| e.state);
@@ -2173,6 +2195,11 @@ impl Runtime {
 
     pub fn sync_entities(&mut self, rows: Vec<EntityView>) {
         self.host.lock().unwrap().entities.replace(rows);
+    }
+
+    /// A newly claimed vehicle can receive a plate in entityCreated, before the next tick.
+    pub fn sync_new_vehicle(&mut self, row: EntityView) {
+        self.host.lock().unwrap().entities.add_vehicle(row);
     }
 
     /// A player set a key of its own state bag (LocalPlayer.state:set(k, v, true)). Only its own bag.
@@ -4601,6 +4628,45 @@ mod tests {
         let rows: Vec<_> = prints(&mut rt).into_iter().filter(|s| s.starts_with("[pools] pool:")).collect();
         assert_eq!(rows, ["[pools] pool:|", "[pools] pool:7,8,30|20,21", "[pools] pool:8|21"]);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lua_vehicle_plates_validate_before_changing_the_snapshot_or_queueing() {
+        let root = tmp("plates");
+        let resource = res(&root, "plates", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'plates.lua'\n"),
+            ("plates.lua", r#"
+                AddEventHandler('check', function()
+                    assert(GetVehicleNumberPlateText(20) == 'OLD')
+                    assert(GetVehicleNumberPlateText(21) == nil)
+                    for _, id in ipairs({7, 30, 99, 0, -1, 20.5, 65556, math.huge, false, {}}) do
+                        assert(GetVehicleNumberPlateText(id) == nil)
+                        assert(SetVehicleNumberPlateText(id, 'BAD') == false)
+                    end
+                    assert(SetVehicleNumberPlateText(20, 'ab  1234') == true)
+                    assert(SetVehicleNumberPlateText(20, nil) == false)
+                    for _, text in ipairs({'', ' ', ' A', 'A ', 'A-B', '123456789', 'A\0B', 'A\tB', 'Ä', '\255', 12, false, {}}) do
+                        assert(SetVehicleNumberPlateText(20, text) == false)
+                    end
+                    assert(GetVehicleNumberPlateText(20) == 'AB  1234')
+                    print('ok')
+                end)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        rt.take_out();
+        let mut rows = parked_and_driven();
+        let car = rows.iter_mut().find(|e| e.net == 20).unwrap();
+        car.generation = 42;
+        car.plate = vimp_proto::read_plate(b"\0OLD");
+        rt.sync_entities(rows);
+        fire(&rt, "check");
+        assert_eq!(rt.take_out(), [
+            Out::VehiclePlate { net: 20, generation: 42, plate: vimp_proto::Plate::pinned("AB  1234").unwrap() },
+            Out::Print("[plates] ok".into()),
+        ]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
