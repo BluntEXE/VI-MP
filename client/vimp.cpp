@@ -2307,6 +2307,41 @@ std::string vehInfoText(uint16_t net) {
 void setState(uint16_t id, Remote& rm, const std::string& st, uint64_t now);
 Vehicle vehicleFor(uint16_t net);
 
+// Only unfulfilled local grants are queued; OWNER/GONE and a new session invalidate them.
+std::map<uint16_t, uint16_t> g_deferredVehicleGrants;
+
+bool readyVehicleCopy(const Remote& rm) {
+    return rm.kind == ENTITY_VEHICLE && !rm.left && !rm.stale && rm.spawned && rm.carPlaced &&
+           ENTITY::DOES_ENTITY_EXIST(rm.ped);
+}
+
+bool promoteVehicleCopy(uint16_t net, uint16_t epoch, uint64_t now) {
+    auto f = g_remotes.find(net);
+    if (f == g_remotes.end() || !readyVehicleCopy(f->second)) return false;
+    // Our copy is the vehicle now: simulated here, reported by us.
+    Remote& rm = f->second;
+    // A wrapped local number can still name another owned car. Never replace it.
+    uint16_t local = g_nextLocal;
+    while (g_myVehicles.count(local)) {
+        local = static_cast<uint16_t>(local % 250 + 1);
+        if (local == g_nextLocal) return false;
+    }
+    g_nextLocal = static_cast<uint16_t>(local % 250 + 1);
+    MyVehicle& mv = g_myVehicles[local];
+    mv.veh = rm.ped;
+    mv.net = net;
+    mv.model = rm.spawnedModel ? rm.spawnedModel : rm.model;
+    mv.modelSent = true;  // the server has its model from its maker
+    mv.lastNear = now;
+    mv.epoch = epoch;
+    mv.handed = true;
+    ENTITY::SET_ENTITY_INVINCIBLE(mv.veh, FALSE);
+    ENTITY::SET_ENTITY_COLLISION(mv.veh, TRUE, TRUE, FALSE);
+    g_remotes.erase(f);  // its copy stays: it is ours now
+    logf("owner: vehicle %u: our copy is ours to drive now (our vehicle %u)", net, local);
+    return true;
+}
+
 // The server says who drives vehicle `net` now.
 void onOwner(uint16_t net, uint16_t owner, uint16_t epoch, uint8_t reason, uint64_t now) {
     VehInfo& vi = g_vehInfo[net];
@@ -2368,28 +2403,12 @@ void onOwner(uint16_t net, uint16_t owner, uint16_t epoch, uint8_t reason, uint6
             mine->epoch = epoch;
             return;
         }
-        auto f = g_remotes.find(net);
-        if (f == g_remotes.end() || f->second.kind != ENTITY_VEHICLE || !f->second.spawned ||
-            !ENTITY::DOES_ENTITY_EXIST(f->second.ped)) {
-            logf("owner: vehicle %u is ours now but we have no copy of it: we send nothing and the server passes it on", net);
-            return;
+        if (!promoteVehicleCopy(net, epoch, now)) {
+            // OWNER may precede model streaming or the initial placement of a freshly created copy.
+            // Never claim another entity. The server can revoke this grant at any time.
+            g_deferredVehicleGrants[net] = epoch;
+            logf("owner: waiting for vehicle %u's copy (epoch %u)", net, epoch);
         }
-        // Our copy is the vehicle now: simulated here, reported by us.
-        Remote& rm = f->second;
-        uint16_t local = g_nextLocal;
-        g_nextLocal = static_cast<uint16_t>(g_nextLocal % 250 + 1);
-        MyVehicle& mv = g_myVehicles[local];
-        mv.veh = rm.ped;
-        mv.net = net;
-        mv.model = rm.spawnedModel ? rm.spawnedModel : rm.model;
-        mv.modelSent = true;  // the server has its model from its maker
-        mv.lastNear = now;
-        mv.epoch = epoch;
-        mv.handed = true;
-        ENTITY::SET_ENTITY_INVINCIBLE(mv.veh, FALSE);
-        ENTITY::SET_ENTITY_COLLISION(mv.veh, TRUE, TRUE, FALSE);
-        g_remotes.erase(f);  // its copy stays: it is ours now
-        logf("owner: vehicle %u: our copy is ours to drive now (our vehicle %u)", net, local);
         return;
     }
     if (mine) {
@@ -2510,6 +2529,25 @@ bool onOwner(uint16_t net, uint16_t owner);
 bool adoptAmbient(const Remote& rm, Ped& out);
 }  // namespace npcsync
 
+// Run after driving remotes so the first MOVE cannot send the temporary spawn location.
+void finishVehicleGrants(uint64_t now) {
+    for (auto it = g_deferredVehicleGrants.begin(); it != g_deferredVehicleGrants.end();) {
+        auto [net, epoch] = *it;
+        const auto vi = g_vehInfo.find(net);
+        if (g_myId < 0 || vi == g_vehInfo.end() || vi->second.owner != g_myId || vi->second.epoch != epoch) {
+            it = g_deferredVehicleGrants.erase(it);
+            continue;
+        }
+        const auto rm = g_remotes.find(net);
+        if (rm != g_remotes.end() && readyVehicleCopy(rm->second) &&
+            (trafficsync::onOwner(net, vi->second.owner) || promoteVehicleCopy(net, epoch, now))) {
+            it = g_deferredVehicleGrants.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 // KIND_HELLO_VEHICLES (10), KIND_OWNER (11), KIND_SEAT (13); false: not one of these.
 bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
     if (kind == 10) {
@@ -2526,6 +2564,7 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
     if (kind == 11) {
         if (b.size() >= 7) {
             uint16_t net = rd16(b, 0), owner = rd16(b, 2), epoch = rd16(b, 4);
+            g_deferredVehicleGrants.erase(net);  // reliable OWNER supersedes even if a specialized handler takes it
             g_netOwner[net] = owner;
             // S10 / S16: check NPC and shared-traffic ownership handover first.
             if (npcsync::onOwner(net, owner)) return true;
@@ -2824,6 +2863,7 @@ void onItem(const Item& it, uint64_t now) {
     }
     case ITEM_GONE: {
         // On re-entry the server sends occupied seats only; an old occupant may have left while out of scope.
+        g_deferredVehicleGrants.erase(it.net);
         g_vehInfo.erase(it.net);
         g_netOwner.erase(it.net);
         pedactivity::forget(it.net);
@@ -3411,6 +3451,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_srvVehicles = false;               // until this server answers:
             g_srvParks = false;
             g_srvPushes = false;
+            g_deferredVehicleGrants.clear();
             g_vehInfo.clear();
             g_netOwner.clear();
             sendBlob(10, {});                    // KIND_HELLO_VEHICLES: we take vehicles handed over
@@ -9879,6 +9920,8 @@ void tickBody() {
             if (trySpawn(id, rm, now)) break;
         }
     }
+
+    finishVehicleGrants(now);
 
     g_step = "blips";
     pblips::step(now);
