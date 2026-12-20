@@ -2538,6 +2538,7 @@ void onNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& d);
 bool isChuting();
 bool chuteOpen();
 bool chute(Ped copy, int state);
+void forgetInjuredBody(uint16_t net);
 void injuredRemote(uint16_t net, Ped copy, bool injured);
 void drivebyRemote(uint16_t net, Ped copy, bool aiming, const float at[3], uint64_t now);
 bool isInjured();
@@ -5260,6 +5261,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
         // S11: adopt a matching local ambient ped within 2.5 m instead of double-spawning.
         Ped adopted;
         if (!g_job.state && npcsync::adoptAmbient(rm, adopted)) {
+            polishsync::forgetInjuredBody(id);
             rm.ped = adopted;
             rm.spawned = true;
             rm.spawnedModel = rm.model;
@@ -5327,6 +5329,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
              (unsigned long long)model, rm.spawnFails);
         return true;
     }
+    polishsync::forgetInjuredBody(id);
     rm.ped = ped;
     rm.spawned = true;
     rm.spawnedModel = model;
