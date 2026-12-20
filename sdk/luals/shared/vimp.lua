@@ -214,7 +214,7 @@ function GetCurrentResourceName() end
 function GetEntityFromStateBagName(bagName) end
 
 --- Returns the full 64-bit model key of an entity.
---- Overrides the raw native wrapper (which truncates hashes to 32 bits) so full 64-bit GTA VI model keys are preserved.
+--- The named wrapper and Citizen.InvokeNative both preserve all 64 bits. Ordinary name hashes remain 32-bit.
 ---@param entity integer #Entity handle.
 ---@return VimpModelKey #Full 64-bit GTA VI model key, or 0 if invalid.
 function GetEntityModel(entity) end
