@@ -21,12 +21,12 @@ python3 tools/nui-preview/preview.py \
   --fixture tools/nui-preview/example/fixture.json
 ```
 
-Open the printed `127.0.0.1` URL. Choose a fixture message and press **Send** to dispatch it to the resource's
+Paste the printed `127.0.0.1` URL directly into your browser. Choose a fixture message and press **Send** to dispatch it to the resource's
 `message` listener. Clicking **Close preview** in the sample calls the mock and adds a row to **Mock callback activity**.
 For your resource, point `--assets` at its UI assets directory (not the server or resource root) and give an optional
 `--page` relative to that directory. Relative paths and `/assets/...` both resolve inside that assets directory.
 
-An optional fixture JSON supplies a list of labelled `messages` (each with a `payload`) and a `callbacks` object.
+Keep the optional fixture JSON outside the assets directory. It supplies a list of labelled `messages` (each with a `payload`) and a `callbacks` object.
 `GetParentResourceName()` returns the supplied resource name. A `fetch` POST to
 `https://RESOURCE/callback` receives the named fixture response. Missing callbacks return 404. The preview never
 uses the callback body, and the activity list shows names and success only. It serves trusted local UI files on

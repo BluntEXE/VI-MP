@@ -52,6 +52,7 @@ class PreviewTests(unittest.TestCase):
         self.assertIn("connect-src 'self'", headers["Content-Security-Policy"])
         self.assertIn("frame-ancestors 'self'", headers["Content-Security-Policy"])
         self.assertEqual(headers["Cache-Control"], "no-store")
+        self.assertEqual(headers["Cross-Origin-Resource-Policy"], "same-origin")
         self.assertEqual(self.ask("/app.css")[:2], (200, b"body{color:red}"))
         self.assertEqual(self.ask("/app.css", method="HEAD")[:2], (200, b""))
         self.assertEqual(self.ask("/__vimp_preview/")[0], 200)
@@ -64,6 +65,10 @@ class PreviewTests(unittest.TestCase):
             self.assertEqual(self.ask(url)[0], 404, url)
         self.assertEqual(self.ask("/app.css", headers={"Host": "not-loopback.example"})[0], 403)
         self.assertEqual(self.ask("/app.css", method="POST")[0], 501)
+        for site in ("cross-site", "same-site"):
+            self.assertEqual(self.ask("/__vimp_preview/config.js", headers={"Sec-Fetch-Site": site})[0], 403)
+        self.assertEqual(self.ask("/__vimp_preview/config.js", headers={"Origin": "https://example.invalid"})[0], 403)
+        self.assertEqual(self.ask("/__vimp_preview/config.js", headers={"Sec-Fetch-Site": "same-origin"})[0], 200)
         try:
             (self.assets / "link.css").symlink_to(self.root / "outside.css")
         except OSError:
@@ -79,6 +84,10 @@ class PreviewTests(unittest.TestCase):
                 read_fixture(self.fixture)
         with self.assertRaises(PreviewError):
             Preview.create(self.assets, "../outside.css", "my-resource", None)
+        exposed = self.assets / "fixture.json"
+        exposed.write_text("{}")
+        with self.assertRaises(PreviewError):
+            Preview.create(self.assets, "index.html", "my-resource", exposed)
 
     def test_injection_preserves_document_placement(self):
         self.assertTrue(add_bridge(b"<!doctype html><p>plain</p>").startswith(b"<!doctype html><script"))

@@ -133,6 +133,8 @@ class Preview:
         if not entry or entry.suffix.lower() not in {".html", ".htm"}:
             raise PreviewError("Page must be a local HTML file, relative to the assets directory.")
         add_bridge(limited_file(entry, MAX_PAGE))  # Reject malformed/oversized input before listening.
+        if fixture is not None and fixture.resolve().is_relative_to(root):
+            raise PreviewError("Keep the fixture outside the served asset directory.")
         cfg = {**read_fixture(fixture), "resource": resource, "page": "/" + quote(page, safe="/")}
         # Parse a quoted JSON string, not an object literal with special __proto__ semantics.
         js = "window.__vimpPreviewConfig=JSON.parse(" + json.dumps(json.dumps(cfg, allow_nan=False)) + ");"
@@ -167,6 +169,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-DNS-Prefetch-Control", "off")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         self.end_headers()
@@ -177,6 +181,13 @@ class Handler(BaseHTTPRequestHandler):
         expected = f"127.0.0.1:{self.server.server_port}"
         if self.headers.get_all("Host") != [expected]:
             self.response(403, b"Use the exact loopback URL printed by the preview tool.")
+            return
+        sites = self.headers.get_all("Sec-Fetch-Site")
+        origins = self.headers.get_all("Origin")
+        if (sites is not None and sites not in (["same-origin"], ["none"])) or (
+            origins is not None and origins != [f"http://{expected}"]
+        ):
+            self.response(403, b"Open the printed preview URL directly in your browser.")
             return
         try:
             uri = urlsplit(self.path)
