@@ -171,7 +171,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Check for native client and script runtime changes
         id: scope
@@ -182,9 +182,20 @@ jobs:
             'server/src/prelude_runtimes.lua', 'server/src/js_api.js', 'server/src/js_host.js',
             'tools/fetch-opus.ps1', 'tools/fetch-v8.ps1', '.github/workflows/test.yml', '.github/workflows/release.yml'
           )
-          $files = @(git diff --name-only HEAD^1 HEAD -- @paths)
-          if ($LASTEXITCODE) { throw 'Cannot compare the pull request to its base' }
-          $changed = if ($files.Count) { 'true' } else { 'false' }
+          $event = Get-Content $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          $base = if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { $event.pull_request.base.sha } else { $event.before }
+          if (-not $base) { throw 'Cannot determine the comparison base' }
+          $changed = 'true'
+          if ($base -notmatch '^0+$') {
+            git cat-file -e "$base^{commit}" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              $files = @(git diff --name-only $base HEAD -- @paths)
+              if ($LASTEXITCODE) { throw 'Cannot compare the changes to their base' }
+              $changed = if ($files.Count) { 'true' } else { 'false' }
+            } else {
+              Write-Host 'Comparison base is unavailable; building the client and script runtimes'
+            }
+          }
           "changed=$changed" >> $env:GITHUB_OUTPUT
 
       - name: Fetch libopus
@@ -266,8 +277,11 @@ jobs:
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
           $tests = @('aim_test', 'burst_test', 'combat_test', 'crashlog_test', 'freeroam_handoff_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'interp_test', 'jitter_test', 'nui_surface_generation_test', 'profiler_test', 'scriptpeds_test', 'syscursor_test', 'voice_local_test')
-          cmake --build build/client --config Release --parallel --target vimp scripts_test @tests
+          # Both targets build the same C# client project after linking; keep those builds separate.
+          cmake --build build/client --config Release --parallel --target vimp
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
+          cmake --build build/client --config Release --parallel --target scripts_test @tests
+          if ($LASTEXITCODE) { throw 'VI:MP tests build failed' }
           # The client's C# assembly is built by vimp's CMake post-build step, as in release.yml.
           if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll -PathType Leaf)) {
             throw 'The client C# API was not built'
