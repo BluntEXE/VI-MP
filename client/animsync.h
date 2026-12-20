@@ -333,9 +333,14 @@ bool g_motionSentOnce = false;
 uint64_t g_motionSentAt = 0;
 
 // jump_vz_air: whether the ped is in the air (IS_ENTITY_IN_AIR) and ragdolling; both false when the native is missing.
+// Keep the typed availability query outside the SEH frame: MSVC rejects
+// aggregate temporaries in functions containing __try (C2712).
+bool haveAirNative() {
+    static const bool available = vimp::gamehost::has_native({0xB68DFF497791C813ull});
+    return available;
+}
 void airRead(Ped me, bool& inAir, bool& ragdoll) {
-    static const bool haveInAir = vimp::gamehost::has_native({0xB68DFF497791C813ull}) != FALSE;
-    if (!haveInAir) return;
+    if (!haveAirNative()) return;
     __try {
         inAir = vh::invoke<BOOL>(0xB68DFF497791C813ull, me) != 0;
         ragdoll = PED::IS_PED_RAGDOLL(me) != 0;

@@ -5539,8 +5539,14 @@ namespace {
 #include "syncreport.h"
 
 // task_gate: one condition of a remote ped, from the game (guarded: an unreadable one blocks, see taskgate.h).
+// Cache the availability in a separate function to keep aggregate construction
+// out of the MSVC SEH function. The first probe still precedes the guarded call.
+bool haveGettingUpNative() {
+    static const bool available = vimp::gamehost::has_native({0x0D0FF113D58B1E2Aull});  // IS_PED_GETTING_UP
+    return available;
+}
 int taskGateAsk(Ped ped, taskgate::Cond c) {
-    static const bool haveGettingUp = vimp::gamehost::has_native({0x0D0FF113D58B1E2Aull}) != FALSE;  // IS_PED_GETTING_UP
+    const bool haveGettingUp = haveGettingUpNative();
     __try {
         switch (c) {
         case taskgate::DEAD: return ENTITY::IS_ENTITY_DEAD(ped) ? taskgate::kYes : taskgate::kNo;
