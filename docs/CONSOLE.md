@@ -141,3 +141,32 @@ registered before it began. Attributing those callbacks by inherited context or 
 charge one resource for another's work. A future implementation needs reliable ownership across resource calls,
 bounded tracking and explicit handling of unknown ownership and recording boundaries, without changing promise
 ordering or exposing another resource's data.
+
+## Local read-only health
+
+Start the process with `--health-port 17990` to let a monitor **on the same host/container** read a small JSON snapshot:
+
+```sh
+curl -sS http://127.0.0.1:17990/healthz
+```
+
+The extra TCP listener is off by default. It binds only to IPv4 loopback, not the game port or the public
+`/info.json`, `/dynamic.json` or `/players.json` listener. It accepts only a GET to that exact path, using the
+numeric loopback address and port as the Host header. It does not accept a console command or expose player
+identifiers, names, resource names, addresses, config, trace contents or files. It does not enable CORS.
+Do not port-forward or publish the health listener via a reverse proxy; any process with access to that
+loopback network can read the aggregate snapshot.
+
+Before rollout, run `vimp-server check --json --health-port 17990` with the same `--bind` and `--cfg` options
+as startup. The `health` bind status, present only with that flag, reports loopback port conflicts (including
+the public TCP listener) and contributes to the exit status. The check does not start a health server.
+
+The snapshot's `schema: 1` includes server uptime and sample age in milliseconds, player count/capacity,
+entity count, configured tick rate, and peak tick lateness in microseconds over the last sampling window.
+With scripts enabled it adds total script time per second, longest script call, Lua memory, resource count
+and whether the profiler is recording, without starting a recording or collecting its contents.
+
+Samples update once a second from the game loop. `starting` and `stale` (no new sample for three seconds)
+return HTTP 503; monitor requests are served independently of game ticks. `degraded` returns HTTP 200 when
+the previous sampling window ended with at least one nominal tick of delay; it is a performance hint, not
+a liveness failure. `ok` means fresh and below that threshold, not that a client has joined or been tested.

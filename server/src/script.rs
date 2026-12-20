@@ -2327,6 +2327,27 @@ impl Runtime {
             .collect()
     }
 
+    /// Local health adapter: the same resmon counters aggregated here without serializing any names.
+    pub fn observability_metrics(&self) -> crate::observability::ScriptHealth {
+        let (resource_count, lua_memory_kib) = {
+            let vms = self.vms.lock().unwrap();
+            let kib = vms.iter().map(|vm| (vm.lua.used_memory() / 1024) as u64).fold(0u64, u64::saturating_add);
+            (vms.len(), kib)
+        };
+        let us = |ms: f32| if ms.is_finite() && ms > 0.0 { (ms as f64 * 1000.0).round() as u64 } else { 0 };
+        let (usage_us_per_s, peak_call_us, prof) = {
+            let h = self.host.lock().unwrap();
+            let (mut total, mut peak) = (0u64, 0u64);
+            for u in h.usage.values() {
+                total = total.saturating_add(us(u.last_ms));
+                peak = peak.max(us(u.last_peak_ms));
+            }
+            (total, peak, h.prof.clone())
+        };
+        crate::observability::ScriptHealth { resource_count, usage_us_per_s, peak_call_us, lua_memory_kib,
+            profiler_recording: prof.on() }
+    }
+
     /// May player `id` use `object` (`command.resmon`)? The same access lists as its commands.
     pub fn player_may(&self, id: u16, object: &str) -> bool {
         let h = self.host.lock().unwrap();

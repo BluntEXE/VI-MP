@@ -26,6 +26,7 @@ pub mod keys;
 pub mod luaval;
 pub mod manager;
 pub mod master;
+pub mod observability;
 pub mod profiler;
 pub mod pvp;
 pub mod ratelimit;
@@ -1399,6 +1400,11 @@ impl Core {
     /// append), in order.
     pub fn take_client_logs(&mut self) -> Vec<(String, Vec<u8>)> {
         std::mem::take(&mut self.client_log_out)
+    }
+
+    /// Total connected players, without walking the roster or copying any identifiers.
+    pub fn player_count(&self) -> usize {
+        self.players.len()
     }
 
     pub fn player_names(&self) -> Vec<String> {
