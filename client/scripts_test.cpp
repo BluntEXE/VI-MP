@@ -231,6 +231,43 @@ int sessionTest() {
     return g_errors ? 1 : 0;
 }
 
+int voiceApiTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.myServerId = []() { return 42; };
+    scripts::init(env, ".");
+    startTestResource("voice_api", R"lua(
+        MumbleSetVoiceChannel(12)
+        MumbleSetVoiceTarget(1)
+        MumbleAddVoiceTargetPlayer(1, PlayerId())
+        MumbleAddVoiceTargetPlayer(1, 1007)
+        MumbleAddVoiceTargetPlayer(1, 1008)
+        MumbleAddVoiceTargetChannel(1, 9)
+        RegisterCommand('removevoice', function()
+            MumbleClearVoiceChannel()
+            MumbleRemoveVoiceTargetPlayer(1, 1007)
+        end, false)
+    )lua");
+    scripts::tick();
+    const auto& s = voice::scripted();
+    auto has = [](const auto& values, int n) {
+        for (auto v : values) if (v == n) return true;
+        return false;
+    };
+    if (!s.active || s.channel != 12 || !s.hasTarget || !has(s.targetPlayers, 42) ||
+        !has(s.targetPlayers, 7) || !has(s.targetPlayers, 8) || !has(s.targetChannels, 9)) ++g_errors;
+    if (!scripts::command("removevoice")) ++g_errors;
+    scripts::tick();
+    if (s.channel != 0 || !s.hasTarget || !has(s.targetPlayers, 42) ||
+        has(s.targetPlayers, 7) || !has(s.targetPlayers, 8) || !has(s.targetChannels, 9)) ++g_errors;
+    scripts::reset();
+    std::printf(g_errors ? "voice API test failed: %d\n" : "voice API test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int g_quits = 0;
 
 int quitTest() {
@@ -497,6 +534,7 @@ int profilerTest() {
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--session-test") == 0) return sessionTest();
+    if (argc > 1 && std::strcmp(argv[1], "--voice-api-test") == 0) return voiceApiTest();
     if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
     if (argc > 1 && std::strcmp(argv[1], "--language-test") == 0) return languageTest();
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();

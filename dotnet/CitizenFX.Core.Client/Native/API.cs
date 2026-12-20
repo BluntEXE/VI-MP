@@ -147,10 +147,12 @@ namespace CitizenFX.Core.Native
         public static void MumbleSetActive(bool state) => Run("MumbleSetActive", state);
         public static bool MumbleIsPlayerTalking(int player) => Get<bool>("MumbleIsPlayerTalking", player);
         public static void MumbleSetVoiceChannel(int channel) => Run("MumbleSetVoiceChannel", channel);
+        public static void MumbleClearVoiceChannel() => Run("MumbleClearVoiceChannel");
         public static void MumbleSetVoiceTarget(int targetId) => Run("MumbleSetVoiceTarget", targetId);
         public static void MumbleClearVoiceTarget(int targetId) => Run("MumbleClearVoiceTarget", targetId);
         public static void MumbleAddVoiceTargetChannel(int targetId, int channel) => Run("MumbleAddVoiceTargetChannel", targetId, channel);
         public static void MumbleAddVoiceTargetPlayerByServerId(int targetId, int serverId) => Run("MumbleAddVoiceTargetPlayerByServerId", targetId, serverId);
+        public static void MumbleRemoveVoiceTargetPlayer(int targetId, int player) => Run("MumbleRemoveVoiceTargetPlayer", targetId, player);
         public static void MumbleSetTalkerProximity(float value) => Run("MumbleSetTalkerProximity", value);
         public static float MumbleGetTalkerProximity() => Get<float>("MumbleGetTalkerProximity");
         public static void MumbleSetVolumeOverrideByServerId(int serverId, float volume) => Run("MumbleSetVolumeOverrideByServerId", serverId, volume);

@@ -3368,6 +3368,56 @@ mod tests {
     const PRELUDE_TEST_VEC: &str = "function vector3(x,y,z) return setmetatable({x,y,z}, {__vimp_vec=3}) end";
 
     #[test]
+    fn client_voice_channel_and_target_removals() {
+        let lua = Lua::new();
+        lua.load(r#"
+            sent = {}
+            __host = {
+                resource_name = function() return 'voice-test' end,
+                is_server = function() return false end,
+                now = function() return 0 end,
+                my_server_id = function() return 42 end,
+                native = function() return nil end,
+                print = function() end,
+                error = function(msg) error(msg) end,
+                voice = function(v)
+                    local t = v.targets[1]
+                    sent[#sent + 1] = {
+                        channel = v.channel,
+                        p42 = t and t.players[42],
+                        p7 = t and t.players[7],
+                        p8 = t and t.players[8],
+                        channel9 = t and t.channels[9],
+                    }
+                end,
+            }
+            msgpack, json = {}, {}
+        "#).exec().unwrap();
+        lua.load(PRELUDE).exec().unwrap();
+        lua.load(r#"
+            MumbleSetVoiceChannel(12)
+            MumbleSetVoiceTarget(1)
+            MumbleAddVoiceTargetPlayer(1, PlayerId())
+            MumbleAddVoiceTargetPlayer(1, 1007)
+            MumbleAddVoiceTargetPlayer(1, 1008)
+            MumbleAddVoiceTargetChannel(1, 9)
+            __vimp_tick()
+            assert(sent[1].channel == 12 and sent[1].p42 and sent[1].p7 and sent[1].p8 and sent[1].channel9)
+
+            MumbleRemoveVoiceTargetPlayer(1, 1007)
+            MumbleClearVoiceChannel()
+            __vimp_tick()
+            assert(#sent == 2 and sent[2].channel == 0)
+            assert(sent[2].p42 and not sent[2].p7 and sent[2].p8 and sent[2].channel9)
+
+            MumbleRemoveVoiceTargetPlayer(1, PlayerId())
+            MumbleRemoveVoiceTargetPlayer(1, 1007)
+            __vimp_tick()
+            assert(#sent == 3 and not sent[3].p42 and not sent[3].p7 and sent[3].p8 and sent[3].channel9)
+        "#).exec().unwrap();
+    }
+
+    #[test]
     fn client_nui_prelude_parity() {
         use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
         let lua = Lua::new();
