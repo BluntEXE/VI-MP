@@ -304,6 +304,7 @@ footer a.upd:hover { color: var(--sand); }
 footer a.upd.new { color: var(--flamingo); font-weight: 600; }
 footer .upd-pin { color: var(--mist); }
 .hint a.upd { color: var(--flamingo); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; margin-left: 4px; }
+.hint a.lnk { color: var(--flamingo); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 #updbar { position: fixed; top: 52px; right: 18px; width: 380px; z-index: 9; background: var(--night-2); border: 1px solid var(--night-3);
   border-top: 4px solid var(--flamingo); padding: 16px 18px; box-shadow: 0 12px 32px rgba(0,0,0,.5); animation: toast-in .18s ease-out; }
 #updbar[hidden] { display: none; }

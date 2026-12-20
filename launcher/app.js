@@ -33,6 +33,8 @@
 //   Microphone and speakers (Settings): { cmd: 'audio_devices' } -> window.vimp.audio({ inputs, outputs: [{ id, name, default }] })
 //                    { cmd: 'mic_test', on, input, output, monitor, gain } -> window.vimp.level(0..1) 25 times a second (-1: failed)
 //                    { cmd: 'sound_test', output }   a two-note chime on those speakers
+//   Diagnostics (Settings): { cmd: 'diag' } puts VI:MP's logs and a summary in a .zip beside config.ini and shows
+//                    it in Explorer (cli/src/diag.rs), with notices as it goes | { cmd: 'logs_open' } opens that folder
 //   The game Connect started -> window.vimp.session({ stage, addr, name }) or (null) once it is gone.
 //                    stage: starting (`vimp play` returned, the game's .exe is not open yet: Connect waits) |
 //                    ingame (the game's .exe is open) | running (older hosts: it runs, the server does not say).
@@ -724,6 +726,8 @@
     }
     $('#settings').innerHTML = `<h1>${esc(t('nav.settings'))}</h1>
       <div class="row"><label>${esc(t('set.setup'))}</label><span class="note">${esc(t('set.setup.hint'))}</span><div class="btn2" id="s-setup">${esc(t('set.setup.run'))}</div></div>
+      <div class="row"><label>${esc(t('set.diag'))}</label><span class="note">${esc(t('set.diag.hint'))}</span><div class="btn2" id="s-diag">${esc(t('set.diag.run'))}</div>
+        <div class="hint">${esc(t('set.diag.more'))} <a href="#" class="lnk" id="s-logs">${esc(t('set.diag.folder'))}</a></div></div>
       <h2>${esc(t('set.h.language'))}</h2>${pick('language', ...lh('language'))}
       <h2>${esc(t('set.h.profile'))}</h2>${text('name', ...lh('name'))}
       ${pick('discord', ...lh('discord'))}
@@ -1802,6 +1806,8 @@
     if (tg.closest('#s-save')) return saveSettings();
     if (tg.closest('#a-mic')) return micTest(!st.micOn);
     if (tg.closest('#a-play')) return send({ cmd: 'sound_test', output: ($('#g-voice_output_device') || {}).value || '' });
+    if (tg.closest('#s-diag')) return send({ cmd: 'diag' });
+    if (tg.closest('#s-logs')) { e.preventDefault(); return send({ cmd: 'logs_open' }); }
     const br = tg.closest('[data-browse]'); if (br) return send({ cmd: 'browse', what: br.dataset.browse });
     const pr = tg.closest('[data-profile]');
     if (pr) { send({ cmd: 'profile', name: pr.dataset.profile, remove: !!tg.closest('[data-remove]') }); $('#profiles').hidden = true; return; }

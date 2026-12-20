@@ -19,6 +19,8 @@
 mod audio;
 mod client_digest;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod diag;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod discord;
 mod gamelink;
 mod hostcfg;
