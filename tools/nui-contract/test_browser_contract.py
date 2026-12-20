@@ -257,9 +257,9 @@ def test_pending_callbacks(browser, root, shim):
     # Narrow production limits and clock durations only in this synthetic browser fixture.
     # Both live code paths are the actual extracted NUI scripts.
     root = root.replace("callLimitPerFrame=128", "callLimitPerFrame=4")
-    root = root.replace("callTimeoutMs=30000", "callTimeoutMs=1200")
+    root = root.replace("CALL_TIMEOUT=30000", "CALL_TIMEOUT=1200")
     shim = shim.replace("localCallLimit=128", "localCallLimit=6")
-    shim = shim.replace("localCallTimeoutMs=35000", "localCallTimeoutMs=2500")
+    shim = shim.replace("DEADLINE=35000", "DEADLINE=2500")
     context = browser.new_context(service_workers="block")
     context.add_init_script(BOOTSTRAP)
 
@@ -288,10 +288,11 @@ def test_pending_callbacks(browser, root, shim):
     alpha.evaluate("""() => {
        window.settled=[];
        window.stuck=Array.from({length:7}, (_,i)=>fetch('https://alpha/abandoned-'+i,{method:'POST'})
-         .then(r=>r.json()).then(x=>{settled.push(i);return x}));
+         .then(r=>r.json()).catch(e=>e.name).then(x=>{settled.push(i);return x}));
     }""")
     page.wait_for_function("outbox.filter(m=>m.name?.startsWith('abandoned-')).length >= 4")
-    assert alpha.evaluate("() => settled.length") == 3, "overflow settles the excess immediately"
+    alpha.evaluate("() => Promise.all(stuck.slice(4))")
+    assert alpha.evaluate("() => [...settled].sort()") == [4, 5, 6], "only overflow resolves immediately"
     beta.evaluate("""() => {
        window.independent=xhr('https://cfx-nui-beta/other', 'arraybuffer');
     }""")
@@ -301,7 +302,7 @@ def test_pending_callbacks(browser, root, shim):
     beta_id = page.evaluate("outbox.find(m=>m.name==='other').id")
     page.evaluate("id=>window.deliver({t:'reply',id,text:'{\"ok\":true}'})", beta_id)
     assert beta.evaluate("() => independent") == {"status": 200, "body": '{"ok":true}'}
-    assert alpha.evaluate("() => Promise.all(stuck)") == [{}] * 7
+    assert alpha.evaluate("() => Promise.all(stuck)") == ["TimeoutError"] * 4 + [{}] * 3
     for call in accepted:
         page.evaluate("id=>window.deliver({t:'reply',id,text:'{\"ignored\":true}'})", call["id"])
     alpha.evaluate("""() => {

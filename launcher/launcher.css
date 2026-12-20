@@ -826,3 +826,26 @@ tbody tr.hasbg.sel td { background: rgba(255, 255, 255, .035); }
   -webkit-mask-image: linear-gradient(90deg, transparent, #000 45%, #000 85%, transparent); mask-image: linear-gradient(90deg, transparent, #000 45%, #000 85%, transparent); }
 .rbg::before { content: ""; position: absolute; inset: 0; background: var(--bg) center / cover no-repeat; filter: saturate(.85); }
 tbody tr.hasbg:hover .rbg, tbody tr.hasbg.sel .rbg { opacity: .48; }
+
+/* The shared launcher inside a native macOS window. Only Windows-only controls change. */
+.macos .titlebar .win, .macos .titlebar .profile, .macos #btn-direct { display: none; }
+.macos .titlebar nav a[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+
+
+/* WebKit does not use a positioned table row as the containing block of .rbg.
+   Keep the same artwork, clipping, mask and opacity in an overlay behind the table. */
+.macos .table-wrap { position: relative; isolation: isolate; }
+.macos .table-wrap > table { position: relative; z-index: 1; }
+.macos .row-art-layer { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+.macos .row-art-slot { position: absolute; overflow: hidden; }
+.macos .row-art-slot .rbg { z-index: auto; }
+.macos tr.hasbg > td > .rbg { display: none; }
+.macos .row-art-slot.sel .rbg, .macos .row-art-slot.hover .rbg { opacity: .48; }
+/* The normal row fill must be below its artwork, not over the overlay. */
+.macos tbody tr.hasbg:is(:hover, .sel) { background: transparent; }
+.macos .row-art-slot.hover { background: rgba(255, 255, 255, .025); }
+.macos .row-art-slot.sel { background: var(--night-2); }
+
+.macos button.mac-action { font-family: inherit; }
+.macos button.mac-action:disabled { cursor: default; opacity: .5; }
+.macos button.mac-action:focus-visible { outline: 2px solid var(--sun); outline-offset: 3px; }

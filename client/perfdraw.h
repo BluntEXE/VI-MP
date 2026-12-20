@@ -1,5 +1,5 @@
 // perfdraw.h: how the performance strip and the graph panels look (kit: ui_kit.h). perf.h gives them their numbers;
-// ui_preview draws them without the game (scenes 17 and 18).
+// ui_preview draws them without the game (scenes 21 and 22).
 #pragma once
 #include "perfstats.h"
 #include "ui_kit.h"

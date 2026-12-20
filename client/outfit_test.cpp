@@ -3,7 +3,11 @@
 #include <cstdio>
 #include <string>
 
+#include <limits>
+
 #include "outfit.h"
+#include "outfit_reader.h"
+#include <map>
 
 namespace {
 
@@ -36,6 +40,46 @@ bool roundTrip(const outfit::List& l, size_t parts, const char* what) {
 }  // namespace
 
 int main() {
+    {
+        const outfit::Item piece{1, 2, 3};
+        check(outfit::exactWornPiece({{4, 5, 6}, piece}, piece), "unique NPC garment");
+        check(!outfit::exactWornPiece({}, piece), "missing garment");
+        check(!outfit::exactWornPiece({piece}, {1, 9, 3}), "changed variant");
+        check(!outfit::exactWornPiece({piece}, {1, 2, 9}), "changed category");
+        check(!outfit::exactWornPiece({piece, {4, 5, 3}}, piece), "layered category");
+        check(!outfit::exactWornPiece({piece, {1, 2, 6}}, piece), "ambiguous hash");
+        check(!outfit::exactWornPiece({piece, piece}, piece), "duplicate item");
+    }
+    {
+        // Synthetic addresses. Four rows spanning two blocks with a repeated category.
+        std::map<uintptr_t, uint64_t> words = {{0x1160, 4}, {0x1168, 0x2000}, {0x1170, 0x3000},
+            {0x2000, 0x4000}, {0x2028, 0x4100}, {0x2050, 0x4200}, {0x3000, 0x4300}};
+        for (unsigned i = 0; i < 4; ++i) {
+            words[0x4050 + i * 256] = 0x80000000u + i;
+            words[0x4054 + i * 256] = 7;
+        }
+        auto read32 = [&](uintptr_t at, uint32_t& value) {
+            if (!words.count(at)) return false;
+            value = static_cast<uint32_t>(words.at(at));
+            return true;
+        };
+        auto read64 = [&](uintptr_t at, uint64_t& value) {
+            if (!words.count(at)) return false;
+            value = words.at(at);
+            return true;
+        };
+        outfit::Snapshot rows;
+        check(outfit::components(0x1000, rows, read32, read64) && rows.size() == 4 &&
+                  rows.front()[2] == 7 && rows.back()[2] == 7 && rows.back()[0] == 0x80000003u,
+              "preserve repeated categories and component block order");
+        words.erase(0x1170);
+        check(!outfit::components(0x1000, rows, read32, read64) && rows.empty(), "discard partial component reads");
+        words[0x1160] = 0;
+        check(outfit::components(0x1000, rows, read32, read64) && rows.empty(), "valid empty component list");
+        words[0x1160] = 513;
+        check(!outfit::components(0x1000, rows, read32, read64), "reject excessive component count");
+        check(!outfit::components(0, rows, read32, read64), "reject missing MetaPed");
+    }
     check(outfit::piecePack(0x44E21C90u) == 0 && outfit::piecePack(0) == 0, "piece default pack");
     check(outfit::piecePack(0xCF0F312Fu) == 0xCF0F312Fu, "piece preserves explicit pack");
     check(!outfit::pieceExpired(100, 99) && !outfit::pieceExpired(100, 8099) &&
@@ -241,6 +285,50 @@ int main() {
         for (int i = 0; i < 9; ++i) many.refs.push_back({{static_cast<uint32_t>(i + 1), 0, 0xFF070404u}});
         check(keepPlausible(many).refs.size() == static_cast<size_t>(kMaxRefs) && packRefs(many).size() == 8 + 12 * kMaxRefs,
               "at most 6 references");
+    }
+    {
+        Refs r;
+        r.scale = 1.0f;
+        r.refs = {{{0x1234ABCDu, 7u, 0xFF070404u}}, {{0x0BADF00Du, 3u, 0xFF030404u}}};
+        constexpr uint32_t build = 0xffffffffu;
+        constexpr uint64_t model = 0x0123456789abcdefull;
+        const auto token = refsToken(build, model, r);
+        check(token == "v1:ffffffff:0123456789abcdef:010200000000803fcdab341207000000040407ff0df0ad0b03000000040403ff",
+              "resource token preserves model, build, float and ordered references");
+        check(refsToken(build, model, r) == token, "same outfit snapshot is deterministic");
+        {
+            Refs back;
+            check(!refsFromToken(token, build, model, back) && back == r && back.scale == r.scale, "a snapshot reads back as it was taken");
+            Refs kept = back;
+            check(refsFromToken(token, build - 1, model, kept) && refsFromToken(token, build, model + 1, kept), "another build's or model's snapshot is refused");
+            check(refsFromToken("", build, model, kept) && refsFromToken("v1:", build, model, kept) &&
+                  refsFromToken(token.substr(0, token.size() - 1), build, model, kept) &&
+                  refsFromToken(token.substr(0, token.size() - 24), build, model, kept) &&
+                  refsFromToken(token + "00", build, model, kept) && refsFromToken(token + std::string(400, '0'), build, model, kept),
+                  "a cut or padded snapshot is refused");
+            std::string bad = token;
+            bad[2] = '-';
+            check(refsFromToken(bad, build, model, kept), "another format is refused");
+            bad = token;
+            bad[bad.size() - 1] = 'x';
+            check(refsFromToken(bad, build, model, kept), "a snapshot that is not hex is refused");
+            bad = token;
+            bad[bad.size() - 1] = '0';  // the last reference's top byte: not one the game gives
+            check(refsFromToken(bad, build, model, kept), "an implausible reference is refused");
+            check(kept == r, "a refused snapshot leaves the output alone");
+        }
+        check(refsToken(build - 1, model, r) != token && refsToken(build, model + 1, r) != token, "token is bound to build and model");
+        std::swap(r.refs[0], r.refs[1]);
+        check(refsToken(build, model, r) != token, "order is meaningful");
+        r.refs[1].w[2] = 0;
+        check(refsToken(build, model, r).empty(), "invalid refs are refused rather than dropping parts of the look");
+        r.refs.resize(1);
+        r.scale = std::numeric_limits<float>::quiet_NaN();
+        check(refsToken(build, model, r).empty(), "nonfinite scale is refused");
+        r.scale = 1.0f;
+        r.refs.resize(kMaxRefs + 1, r.refs[0]);
+        check(refsToken(build, model, r).empty(), "oversize capture is refused rather than truncated");
+        check(refsToken(build, model, {}).empty(), "empty capture is not a snapshot");
     }
     // A later pass with nothing to add is not applied: the copy stays as the pass before left it.
     {

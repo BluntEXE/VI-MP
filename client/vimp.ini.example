@@ -1,7 +1,11 @@
 ; VI:MP client settings. Copy to vimp.ini beside vimp.asi (in Larp\mods\).
 [vimp]
-; The vimp-server to join (host:port).
+; The vimp-server to join (host:port), when the game is started by `vimp play` (the launcher's Connect). A game opened
+; from the layer's own launcher is offline until a server is picked in F2 > Servers (client/lobby.h).
 server=127.0.0.1:7788
+; Where vimp.exe is: written by `vimp install` and `vimp play`, so a game opened from the layer's own launcher can list
+; servers (F2) and show resource pages. Not a setting.
+;nui_host=
 ; Your name over your head in the others' games. Default: this PC's name.
 name=
 ; server_keys=1 (default): every server gets a key of its own, made from a secret that never leaves this PC
@@ -546,6 +550,7 @@ theme=
 ; than voice_vad (0..1).
 voice=1
 voice_key=N
+; listen keeps playback on without opening the microphone, including when a resource requests PTT.
 voice_mode=ptt
 voice_vad=0.02
 voice_volume=1

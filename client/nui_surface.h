@@ -25,6 +25,8 @@
 #include <cstring>
 #include <string>
 
+#include "nui_surface_generation.h"
+
 namespace nuisurf {
 
 // ---- the picture's section ----------------------------------------------------------------------------------
@@ -34,6 +36,8 @@ constexpr size_t kHeaderBytes = 4096;
 constexpr uint32_t kFresh = 4;
 constexpr size_t kOffMagic = 0, kOffVersion = 4, kOffWidth = 8, kOffHeight = 12, kOffStride = 16, kOffMiddle = 20,
                  kOffPublished = 24, kOffDirty = 32;
+// Unused in older helpers; metadata belongs to each owned slot (published with its pixels).
+constexpr size_t kOffFrameMeta = 80, kFrameMetaBytes = 12;
 
 inline size_t surfaceBytes(uint32_t w, uint32_t h) { return kHeaderBytes + 3ull * w * 4 * h; }
 inline size_t slotOffset(uint32_t slot, uint32_t w, uint32_t h) { return kHeaderBytes + static_cast<size_t>(slot) * w * 4 * h; }
@@ -271,8 +275,9 @@ struct PageCursor {
     std::string owner;
     bool saved = false, fallback = false;
     int x = 0, y = 0;
-    void release(const Cursor& c, const CursorMode& mode) {
-        saved = !owner.empty() && c.relative;
+    // `handed`: Windows' cursor was the page's because the game hides it (syscursor.h): its place is kept as well.
+    void release(const Cursor& c, const CursorMode& mode, bool handed = false) {
+        saved = !owner.empty() && (c.relative || handed);
         x = c.x;
         y = c.y;
         fallback = mode.usedFallback;

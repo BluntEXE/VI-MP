@@ -10,6 +10,7 @@ pub mod ace;
 pub mod admin;
 pub mod bans;
 pub mod bridge;
+pub mod colshapes;
 pub mod combat;
 pub mod crime;
 pub mod db;
@@ -25,6 +26,7 @@ pub mod keys;
 pub mod luaval;
 pub mod manager;
 pub mod master;
+pub mod observability;
 pub mod profiler;
 pub mod pvp;
 pub mod ratelimit;
@@ -41,7 +43,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
-use vimp_proto::{blob, latent, seal, sha256};
+use vimp_proto::{blob, latent, seal, session, sha256};
 use vimp_proto::{
     newer16, read_info_request, read_shot, read_vehicle, Item, Moved, Msg, Pose, RelRecv, RelSend, ServerInfo, DEFAULT_RANGE,
     DEFAULT_TICK_HZ, ENTITY_PED, ENTITY_PLAYER, ENTITY_VEHICLE, EVENT_SHOOT, MAX_RANGE, MAX_TICK_HZ, MIN_RANGE, MIN_TICK_HZ, NODE_IDENTITY,
@@ -256,6 +258,7 @@ pub struct Config {
 
 /// A death is put down to the last player who hurt the victim this long before it, at most.
 pub const KILL_CREDIT_MS: u64 = 10_000;
+const STILL_AFTER_MS: u64 = 2_000;
 /// Player movement is compared over windows of at least this much server time.
 pub const MOVE_SAMPLE_INTERVAL_MS: u64 = 1_000;
 /// A revive is allowed this long to settle before movement is reported.
@@ -389,8 +392,11 @@ struct Player {
     cache: bool,
     js: bool,
     cs: bool,
-    /// It was sent the key the cached files are sealed with (KIND_FILE_KEY).
+    /// It was sent the key the cached files are sealed with (KIND_FILE_KEY, or KIND_FILE_KEY_SEALED).
     key_sent: bool,
+    /// The key of its session (KIND_HELLO_SEAL, session.rs): it is sent the file key wrapped under it and the files
+    /// it asks for sealed. None: it never said HELLO_SEAL (an older client), and gets them as before.
+    session_key: Option<[u8; 32]>,
     /// The hashes it was offered (KIND_FILE_REF) and has not asked for yet: it is sent only those, each once.
     offered: HashSet<[u8; 32]>,
     /// It said it shows chat (HELLO_CHAT): it is sent chat lines.
@@ -453,6 +459,7 @@ struct Player {
     log_dropped: usize,
     /// The last player whose hit reached it: who, when, with what (0: their car).
     last_hurt: Option<(u16, u64, u64)>,
+    death: Option<(u16, u64)>,
     /// Negotiated `KIND_HELLO_NET` capability bits (`blob::NET_*`) and per-session token (N12).
     net_caps: u8,
     session_token: u32,
@@ -524,6 +531,8 @@ pub enum ScriptIn {
     State { from: u16, bag: String, key: String, value: Vec<u8> },
     /// A chat line that is one of the server's own commands (`admin::COMMANDS`): "/ban 3 10 rude".
     Command { from: u16, line: String },
+    /// An unknown slash command sent by a client that supports the private fallback path.
+    CommandFallback { from: u16, line: String },
     /// A player's F8 console asked what the resources use (KIND_RESMON_ASK): answered with KIND_RESMON.
     Resmon { from: u16 },
     Devtools { from: u16 },
@@ -549,7 +558,7 @@ pub enum ScriptIn {
     MoveSuspicious { id: u16, speed: f64, from: [f32; 3], to: [f32; 3] },
     /// An entity was removed: its state bag goes (its network id will be reused).
     EntityRemoved { net: u16 },
-    /// `for_player` came to see entity `net`: it is sent the entity's replicated state.
+    /// Send this eligible entity's replicated keys on script startup or scope entry.
     EntitySeen { for_player: u16, net: u16 },
 }
 
@@ -586,6 +595,51 @@ impl ClientResource {
                 })
                 .collect();
         }
+    }
+}
+
+/// 32 bytes from the system's random source (RtlGenRandom, /dev/urandom); None when it cannot be read.
+pub fn os_random() -> Option<[u8; 32]> {
+    let mut k = [0u8; 32];
+    #[cfg(windows)]
+    {
+        #[link(name = "advapi32")]
+        extern "system" {
+            fn SystemFunction036(buf: *mut u8, len: u32) -> u8; // RtlGenRandom
+        }
+        // SAFETY: the buffer is 32 writable bytes.
+        if unsafe { SystemFunction036(k.as_mut_ptr(), 32) } == 0 {
+            return None;
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom").ok()?.read_exact(&mut k).ok()?;
+    }
+    Some(k)
+}
+
+/// Secret keys for the players' sessions: the ChaCha20 stream of a seed from the system's random source, 32 bytes
+/// at a time, so a join costs no system call.
+#[derive(Debug)]
+struct SealRng {
+    seed: [u8; 32],
+    counter: u64,
+}
+
+impl SealRng {
+    fn new(seed: [u8; 32]) -> SealRng {
+        SealRng { seed, counter: 0 }
+    }
+
+    fn next(&mut self) -> [u8; 32] {
+        let mut nonce = [0u8; 12];
+        nonce[..8].copy_from_slice(&self.counter.to_le_bytes());
+        self.counter += 1;
+        let mut out = [0u8; 32];
+        seal::chacha20(&self.seed, &nonce, 0, &mut out);
+        out
     }
 }
 
@@ -639,7 +693,11 @@ fn push_blob(tx: &mut RelSend, kind: u8, body: &[u8]) {
 fn push_resource(p: &mut Player, cr: &ClientResource, key: Option<&[u8; 32]>) {
     if p.cache && !p.key_sent {
         if let Some(k) = key {
-            for it in blob::split(blob::KIND_FILE_KEY, k) {
+            let items = match &p.session_key {
+                Some(s) => blob::split(blob::KIND_FILE_KEY_SEALED, &session::wrap_key(s, k)),
+                None => blob::split(blob::KIND_FILE_KEY, k),
+            };
+            for it in items {
                 p.tx.push(it);
             }
         }
@@ -783,6 +841,9 @@ pub struct Core {
     stream_hashes: stream::HashCache,
     /// The key the client files are sealed with for the cache and HTTP (`set_file_key`); None: they go plain.
     file_key: Option<[u8; 32]>,
+    /// The secret halves of the players' session keys come from here (KIND_HELLO_SEAL); None: no random source, and
+    /// HELLO_SEAL goes unanswered (the client takes KIND_FILE_KEY as from an older server).
+    seal_rng: Option<SealRng>,
     script_in: Vec<ScriptIn>,
     /// The Discord pass of the HELLO being handled, for `hold` (docs/DISCORD.md).
     hello_pass: Option<String>,
@@ -922,6 +983,7 @@ impl Core {
             stream: Arc::new(stream::StreamIndex::default()),
             stream_hashes: stream::HashCache::default(),
             file_key: None,
+            seal_rng: os_random().map(SealRng::new),
             script_in: Vec::new(),
             hello_pass: None,
             now: 0,
@@ -1340,6 +1402,11 @@ impl Core {
         std::mem::take(&mut self.client_log_out)
     }
 
+    /// Total connected players, without walking the roster or copying any identifiers.
+    pub fn player_count(&self) -> usize {
+        self.players.len()
+    }
+
     pub fn player_names(&self) -> Vec<String> {
         self.players.iter().map(|(id, p)| format!("{}#{id}", p.name)).collect()
     }
@@ -1511,10 +1578,25 @@ impl Core {
         let (Some(net), true) = (net, value != [0xc0]) else {
             return self.send_blob(-1, blob::KIND_STATE, &body);
         };
-        let owner = self.entities.get(&net).map(|e| e.owner);
-        let tell: Vec<u16> = self.players.iter().filter(|(&i, p)| p.scripts && (p.sees.contains(&net) || Some(i) == owner)).map(|(&i, _)| i).collect();
-        for i in tell {
-            self.send_blob(i as i32, blob::KIND_STATE, &body);
+        let Some(entity) = self.entities.get(&net) else { return };
+        for (&id, player) in &mut self.players {
+            if player.scripts && Self::entity_state_visible(id, player, net, entity) {
+                push_blob(&mut player.tx, blob::KIND_STATE, &body);
+            }
+        }
+    }
+
+    fn entity_state_visible(id: u16, player: &Player, net: u16, entity: &Entity) -> bool {
+        // The scope set is rebuilt on ticks, but a resource can change buckets and write state immediately.
+        entity.owner == id || (entity.bucket == player.bucket && player.sees.contains(&net))
+    }
+
+    /// Send a state snapshot for an entity that came into scope. The queued notification can outlive
+    /// its scope if a resource changed routing buckets while earlier events were being handled.
+    pub fn send_entity_state_snapshot(&mut self, id: u16, net: u16, key: &str, value: &[u8]) {
+        let (Some(player), Some(entity)) = (self.players.get_mut(&id), self.entities.get(&net)) else { return };
+        if player.scripts && Self::entity_state_visible(id, player, net, entity) {
+            push_blob(&mut player.tx, blob::KIND_STATE, &blob::state(&format!("entity:{net}"), key, value));
         }
     }
 
@@ -1637,6 +1719,12 @@ impl Core {
     fn view(&self, net: u16, e: &Entity) -> entities::EntityView {
         let node = |kind: u8| e.nodes.get(&kind).map(|(_, d)| d.as_slice());
         let person = e.kind != ENTITY_VEHICLE;
+        let moving = e.owner != 0 && e.last_pose_at.is_some_and(|at| self.now.saturating_sub(at) <= STILL_AFTER_MS);
+        let ragdoll = match e.kind {
+            ENTITY_PLAYER => node(vimp_proto::NODE_MOTION).and_then(vimp_proto::read_motion).is_some_and(|m| m.0 == vimp_proto::MOTION_RAGDOLL),
+            ENTITY_PED => node(vimp_proto::NODE_NPC_REACT).and_then(vimp_proto::read_npc_react).is_some_and(|r| r.0 == vimp_proto::REACT_KNOCKDOWN),
+            _ => false,
+        };
         let sits = |(v, s): &(u16, i8)| {
             let vehicle = self.entities.get(v).filter(|x| x.kind == ENTITY_VEHICLE);
             vehicle.is_some_and(|x| e.kind == ENTITY_PED || x.seats.get(s).is_some_and(|&(id, _, said)| id == net && said))
@@ -1652,6 +1740,11 @@ impl Core {
             health: node(NODE_HEALTH).and_then(vimp_proto::read_health).map_or(0, |(hp, dead)| if dead { 0 } else { hp }),
             weapon: node(NODE_WEAPON).filter(|_| person).and_then(sync::read_weapon_node).map(|h| h.weapon),
             vehicle: node(NODE_VEHICLE).filter(|_| person).and_then(read_vehicle).filter(sits),
+            tilt: e.pose.map_or([0.0; 2], |(_, p)| p.rot),
+            velocity: e.pose.filter(|_| moving).map_or([0.0; 3], |(_, p)| p.vel),
+            ragdoll,
+            death: self.players.get(&net).and_then(|p| p.death),
+            state: (!person).then(|| node(vimp_proto::NODE_VEHSTATE).and_then(vimp_proto::read_vehstate).unwrap_or(vimp_proto::VehState::UNSAID)),
         }
     }
 
@@ -2037,8 +2130,10 @@ impl Core {
             let Some((mut moved, _)) = self.relay_out.remove(&i) else { continue };
             let Some(p) = self.players.get_mut(&i) else { continue };
             self.relay_last.insert(i, now);
-            // Still seen and still there (a pose after its entity's GONE would bring it back).
-            moved.retain(|m| p.sees.contains(&m.net) && self.entities.contains_key(&m.net));
+            // A resource can change buckets while a pose is waiting in the batch, before scope is rebuilt.
+            moved.retain(|m| {
+                p.sees.contains(&m.net) && self.entities.get(&m.net).is_some_and(|e| e.bucket == p.bucket)
+            });
             let a = p.addr;
             let tok = p.session_token;
             let use_quant = (p.net_caps & blob::NET_QUANT) != 0;
@@ -2324,6 +2419,7 @@ impl Core {
                 js: false,
                 cs: false,
                 key_sent: false,
+                session_key: None,
                 offered: HashSet::new(),
                 chat: false,
                 roster: false,
@@ -2352,6 +2448,7 @@ impl Core {
                 bucket: entities::DEFAULT_BUCKET,
                 dead: false,
                 last_hurt: None,
+                death: None,
                 log_file: None,
                 log_window: (0, 0),
                 log_dropped: 0,
@@ -2380,10 +2477,11 @@ impl Core {
 
     /// Something to every player who sees entity `net`, but its owner.
     fn to_seers(&mut self, net: u16, item: Item) {
+        let Some(bucket) = self.entity_bucket(net) else { return };
         let Some(list) = self.seers.get(&net) else { return };
         for i in list {
             if let Some(p) = self.players.get_mut(i) {
-                if p.sees.contains(&net) {
+                if p.bucket == bucket && p.sees.contains(&net) {
                     p.tx.push(item.clone());
                 }
             }
@@ -2392,7 +2490,11 @@ impl Core {
 
     /// The players that see `net` now, ascending (not its owner: it never sees its own).
     fn seers_of(&self, net: u16) -> Vec<u16> {
-        self.seers.get(&net).map_or_else(Vec::new, |l| l.iter().copied().filter(|i| self.players.get(i).is_some_and(|p| p.sees.contains(&net))).collect())
+        // The cached seers can still contain players who have changed buckets since the previous tick.
+        let Some(bucket) = self.entity_bucket(net) else { return Vec::new() };
+        self.seers.get(&net).map_or_else(Vec::new, |list| {
+            list.iter().copied().filter(|i| self.players.get(i).is_some_and(|p| p.bucket == bucket && p.sees.contains(&net))).collect()
+        })
     }
 
     /// `seers` from the players' `sees`: once a tick, after they are built.
@@ -2543,11 +2645,28 @@ impl Core {
                 match kind {
                     blob::KIND_HELLO_SCRIPTS if !p.scripts => {
                         p.scripts = true;
-                        // The caller sends the replicated convars and state, then the resources
-                        // (send_resources): scripts start with them in place.
+                        // Scope can predate HELLO_SCRIPTS. Replay current visible and owned entity bags
+                        // before ScriptsReady queues the resources. Owners never see their own entities
+                        // in the scope set. This runs once per connection, not per tick.
+                        for (&net, entity) in &self.entities {
+                            if Self::entity_state_visible(id, p, net, entity) {
+                                self.script_in.push(ScriptIn::EntitySeen { for_player: id, net });
+                            }
+                        }
                         self.script_in.push(ScriptIn::ScriptsReady { id });
                     }
                     blob::KIND_HELLO_CACHE if !p.scripts => p.cache = true,
+                    blob::KIND_HELLO_SEAL if !p.scripts && !p.key_sent && p.session_key.is_none() => {
+                        // A fresh secret half for this player and this session; its public half answers.
+                        let (Ok(client_pub), Some(rng)) = (<[u8; 32]>::try_from(&body[..]), self.seal_rng.as_mut()) else { return };
+                        let secret = rng.next();
+                        let server_pub = session::public_key(&secret);
+                        let Some(k) = session::agree(&secret, &client_pub, &client_pub, &server_pub) else { return };
+                        p.session_key = Some(k);
+                        for it in blob::split(blob::KIND_HELLO_SEAL, &server_pub) {
+                            p.tx.push(it);
+                        }
+                    }
                     blob::KIND_HELLO_JS if !p.scripts => p.js = true,
                     blob::KIND_HELLO_CS if !p.scripts => p.cs = true,
                     blob::KIND_FILE_WANT => {
@@ -2562,16 +2681,29 @@ impl Core {
                                 .iter()
                                 .zip(&c.cached)
                                 .find(|((_, fp, _), (h, _))| *fp == path && *h == sha)
-                                .map(|(f, _)| f.2.clone())
+                                .map(|(f, (_, sealed))| (f.2.clone(), sealed.clone()))
                         });
-                        if let Some(bytes) = found {
-                            push_blob(&mut p.tx, blob::KIND_FILE, &blob::file(&r, &path, &bytes));
+                        // A client with a session key holds the file key only under it: the file goes sealed, as
+                        // the cache keeps it. Without a file key, `cached` is the plain file and it goes whole.
+                        if let Some((bytes, sealed)) = found {
+                            if p.session_key.is_some() && self.file_key.is_some() {
+                                push_blob(&mut p.tx, blob::KIND_FILE_SEALED, &blob::file(&r, &path, &sealed));
+                            } else {
+                                push_blob(&mut p.tx, blob::KIND_FILE, &blob::file(&r, &path, &bytes));
+                            }
                         }
                     }
                     blob::KIND_EVENT => {
                         if let Some((name, args)) = blob::read_event(&body) {
-                            let verdict = self.limits.event(id, &name, args.len(), self.now);
-                            self.net_event(id, name, args, verdict);
+                            if name == blob::CHAT_FALLBACK_REQUEST {
+                                // No extra budget: slash commands use the same limiter and sanitization as chat.
+                                if args.len() <= 4 * blob::MAX_CHAT_CHARS {
+                                    self.on_chat(id, &args, true);
+                                }
+                            } else {
+                                let verdict = self.limits.event(id, &name, args.len(), self.now);
+                                self.net_event(id, name, args, verdict);
+                            }
                         }
                     }
                     blob::KIND_HELLO_LATENT if !p.latent => {
@@ -2580,16 +2712,20 @@ impl Core {
                     }
                     blob::KIND_LATENT => {
                         if let Some((name, args)) = p.latent_in.push(&body).and_then(|b| blob::read_event(&b)) {
-                            let verdict = self.limits.latent_event(id, self.now);
-                            self.net_event(id, name, args, verdict);
+                            if name != blob::CHAT_FALLBACK_REQUEST {
+                                let verdict = self.limits.latent_event(id, self.now);
+                                self.net_event(id, name, args, verdict);
+                            }
                         }
                     }
                     blob::KIND_HELLO_CHAT if !p.chat => {
                         p.chat = true;
-                        let hi = format!("Welcome to {}. Enter to chat.", self.cfg.name);
-                        self.chat_to(id, 0, "", &hi);
+                        if self.features.chat {
+                            let hi = format!("Welcome to {}. Enter to chat.", self.cfg.name);
+                            self.chat_to(id, 0, "", &hi);
+                        }
                     }
-                    blob::KIND_CHAT => self.on_chat(id, &body),
+                    blob::KIND_CHAT => self.on_chat(id, &body, false),
                     blob::KIND_RESMON_ASK => self.script_in.push(ScriptIn::Resmon { from: id }),
                     blob::KIND_DEVTOOLS_ASK => self.script_in.push(ScriptIn::Devtools { from: id }),
                     blob::KIND_HELLO_PLAYERS if !p.roster => {
@@ -3094,6 +3230,7 @@ impl Core {
         let Some(p) = self.players.get_mut(&id) else { return };
         let was = std::mem::replace(&mut p.dead, dead);
         if !dead {
+            p.death = None;
             if was {
                 p.last_hurt = None;  // alive again: an old hit kills no one
                 p.move_sample = None;
@@ -3107,6 +3244,7 @@ impl Core {
         }
         let victim = p.name.clone();
         let by = p.last_hurt.take().filter(|&(k, at, _)| k != id && now.saturating_sub(at) <= KILL_CREDIT_MS);
+        p.death = Some(by.map_or((0, 0), |(k, _, w)| (k, w)));
         self.script_in.push(ScriptIn::Life { id, dead: true, killer: by.map(|(k, _, _)| k), weapon: by.map_or(0, |(_, _, w)| w) });
         let line = match by.and_then(|(k, _, w)| self.players.get(&k).map(|kp| (kp.name.clone(), w))) {
             Some((killer, 0)) => format!("{killer} ran over {victim}"),
@@ -3151,8 +3289,12 @@ impl Core {
 
     /// A chat line from player id: cleaned, rate limited, then to every player that shows chat (the
     /// sender too: that is how it sees its line went through).
-    fn on_chat(&mut self, id: u16, body: &[u8]) {
+    fn on_chat(&mut self, id: u16, body: &[u8], fallback: bool) {
         let Some(line) = blob::clean_chat(body) else { return };
+        let word = line.strip_prefix('/').and_then(|l| l.split_whitespace().next()).map(str::to_ascii_lowercase);
+        if fallback && word.as_deref().is_none_or(|w| w == "me" || w.starts_with('/')) {
+            return;
+        }
         let now = self.now;
         let Some(p) = self.players.get_mut(&id) else { return };
         while p.said.front().is_some_and(|&t| now.saturating_sub(t) >= CHAT_WINDOW_MS) {
@@ -3164,10 +3306,15 @@ impl Core {
         }
         p.said.push_back(now);
         let name = p.name.clone();
+        if fallback {
+            if self.features.chat && !self.reject_muted_chat(id) {
+                self.script_in.push(ScriptIn::CommandFallback { from: id, line });
+            }
+            return;
+        }
         self.log.push(format!("chat: {name}: {line}"));
         // "/kick 3", "/ban ..", "/players": a command of the server's or of a resource, not a line
         // for the others.
-        let word = line.strip_prefix('/').and_then(|l| l.split_whitespace().next()).map(str::to_ascii_lowercase);
         if word.is_some_and(|w| admin::COMMANDS.contains(&w.as_str()) || self.script_commands.contains(&w)) {
             self.script_in.push(ScriptIn::Command { from: id, line });
             return;
@@ -3447,6 +3594,7 @@ impl Core {
         e.seq_known = false;
         e.handed_at = Some(now);
         let epoch = e.epoch;
+        let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
             p.sees.remove(&net);
         }
@@ -3455,7 +3603,7 @@ impl Core {
         let tell: Vec<u16> = self
             .players
             .iter()
-            .filter(|(&i, p)| p.npcs && (p.sees.contains(&net) || i == to || i == from))
+            .filter(|(&i, p)| p.npcs && (i == to || i == from || (p.bucket == bucket && p.sees.contains(&net))))
             .map(|(&i, _)| i)
             .collect();
         for i in tell {
@@ -3498,6 +3646,7 @@ impl Core {
         e.last_hand_at = Some(now);
         e.kept_since = (to == 0).then_some(now);
         let epoch = e.epoch;
+        let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
             p.sees.remove(&net);
         }
@@ -3507,7 +3656,7 @@ impl Core {
         let tell: Vec<u16> = self
             .players
             .iter()
-            .filter(|(&i, p)| p.vehicles && (p.sees.contains(&net) || i == to || i == from))
+            .filter(|(&i, p)| p.vehicles && (i == to || i == from || (p.bucket == bucket && p.sees.contains(&net))))
             .map(|(&i, _)| i)
             .collect();
         for i in tell {
@@ -3533,12 +3682,13 @@ impl Core {
     /// Who sits in a seat now (0: free), to every player that takes vehicles and sees the vehicle or owns it,
     /// and to the one in the seat.
     fn seat_news(&mut self, net: u16, seat: i8, player: u16) {
-        let owner = self.entities.get(&net).map_or(0, |e| e.owner);
+        let Some(e) = self.entities.get(&net) else { return };
+        let (owner, bucket) = (e.owner, e.bucket);
         let body = blob::seat(net, seat, player, blob::SEAT_OK);
         let tell: Vec<u16> = self
             .players
             .iter()
-            .filter(|(&i, p)| p.vehicles && (p.sees.contains(&net) || i == owner || i == player))
+            .filter(|(&i, p)| p.vehicles && (i == owner || i == player || (p.bucket == bucket && p.sees.contains(&net))))
             .map(|(&i, _)| i)
             .collect();
         for i in tell {
@@ -4055,7 +4205,9 @@ impl Core {
                     if e.kind == ENTITY_PLAYER && net != id {
                         scope_in.push(net);
                     }
-                    self.script_in.push(ScriptIn::EntitySeen { for_player: id, net });
+                    if p.scripts {
+                        self.script_in.push(ScriptIn::EntitySeen { for_player: id, net });
+                    }
                     // Coming into range: the entity and everything known of it, in that order.
                     if e.kind == ENTITY_PLAYER && p.net_caps & blob::NET_PLAYER_BASELINE != 0 {
                         // Actual player MOVEs have no spin; do not include the vehicle-only tail in the baseline.

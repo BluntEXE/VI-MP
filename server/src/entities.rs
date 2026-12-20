@@ -15,6 +15,7 @@ pub const DEFAULT_BUCKET: i32 = 0;
 #[derive(Debug, Default)]
 pub struct PriorityScheduler {
     acc: HashMap<u16, f32>,
+    last_saturated: u16,
 }
 
 impl PriorityScheduler {
@@ -26,6 +27,7 @@ impl PriorityScheduler {
         entry_bytes: usize,
         budget_bytes: usize,
     ) -> Vec<u16> {
+        const CEILING: f32 = 10.0;
         let mut scored: Vec<(f32, u16)> = Vec::with_capacity(candidates.len());
         for &(net, kind, dist_sq, speed, parked) in candidates {
             let base: f32 = if parked {
@@ -56,7 +58,7 @@ impl PriorityScheduler {
             };
             let delta: f32 = (base * dist_f * speed_f).max(0.05);
             let e = self.acc.entry(net).or_insert(1.0);
-            *e = (*e + delta).min(10.0);
+            *e = (*e + delta).min(CEILING);
             if *e >= 1.0 {
                 scored.push((*e, net));
             }
@@ -66,14 +68,26 @@ impl PriorityScheduler {
             let live: std::collections::HashSet<u16> = candidates.iter().map(|c| c.0).collect();
             self.acc.retain(|k, _| live.contains(k));
         }
-        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        // At the ceiling an old unsent pose ties a recently served, fast one. Rotate only
+        // these ties; ID ordering everywhere else and the existing byte cap stay unchanged.
+        let first = self.last_saturated.wrapping_add(1);
+        scored.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| {
+            if a.0 == CEILING {
+                a.1.wrapping_sub(first).cmp(&b.1.wrapping_sub(first))
+            } else {
+                a.1.cmp(&b.1)
+            }
+        }));
         let max_entries = if budget_bytes == 0 {
             usize::MAX
         } else {
             (budget_bytes / entry_bytes.max(1)).max(1)
         };
         let mut chosen = Vec::with_capacity(scored.len().min(max_entries));
-        for (_, net) in scored.into_iter().take(max_entries) {
+        for (score, net) in scored.into_iter().take(max_entries) {
+            if score == CEILING {
+                self.last_saturated = net;
+            }
             if let Some(a) = self.acc.get_mut(&net) {
                 *a = 0.0;
             }
@@ -88,7 +102,7 @@ impl PriorityScheduler {
 }
 
 /// Snapshot of one networked entity for server Lua (`GetEntityCoords`, routing buckets...).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct EntityView {
     pub net: u16,
     pub kind: u8,
@@ -100,6 +114,11 @@ pub struct EntityView {
     pub health: i16,
     pub weapon: Option<u32>,
     pub vehicle: Option<(u16, i8)>,
+    pub tilt: [f32; 2],
+    pub velocity: [f32; 3],
+    pub ragdoll: bool,
+    pub death: Option<(u16, u64)>,
+    pub state: Option<vimp_proto::VehState>,
 }
 
 /// Distance rates (always on, vehicles too): the least time between two poses of one entity that go
@@ -175,12 +194,63 @@ impl ScriptEntities {
         self.last_vehicle.retain(|ped, vehicle| rows.contains_key(ped) && rows.contains_key(vehicle));
     }
 
+    /// Retire an entity before the next full mirror update. The next entity with this ID must not
+    /// inherit a seat or a last vehicle from its previous lifetime.
+    pub fn remove(&mut self, net: u16) {
+        let Some(row) = self.rows.remove(&net) else { return };
+        if row.kind == ENTITY_VEHICLE && self.seats.range((net, i8::MIN)..=(net, i8::MAX)).next().is_some() {
+            // Inspect the rows only for an occupied vehicle: all occupants, even a duplicate
+            // report that lost the reverse seat lookup, must stop pointing at this vehicle.
+            for ped in self.rows.values_mut() {
+                if ped.vehicle.is_some_and(|(vehicle, _)| vehicle == net) {
+                    ped.vehicle = None;
+                }
+            }
+        }
+        self.seats.retain(|&(vehicle, _), ped| vehicle != net && *ped != net);
+        self.last_vehicle.retain(|ped, vehicle| *ped != net && *vehicle != net);
+    }
+
     pub fn get(&self, net: u16) -> Option<&EntityView> {
         self.rows.get(&net)
     }
 
-    pub fn nets(&self) -> impl Iterator<Item = u16> + '_ {
-        self.rows.keys().copied()
+    pub fn life(&mut self, net: u16, death: Option<(u16, u64)>) {
+        if let Some(r) = self.rows.get_mut(&net) {
+            r.death = death;
+            if death.is_some() {
+                r.health = 0;
+            }
+        }
+    }
+
+    /// Script handles in the current server snapshot, not players from the connection registry.
+    /// The server has no script handles for ambient objects or pickups.
+    pub fn game_pool(&self, name: &str) -> Vec<u16> {
+        let include: fn(u8) -> bool = match name {
+            "CPed" => |kind| matches!(kind, ENTITY_PLAYER | ENTITY_PED),
+            "CVehicle" => |kind| kind == ENTITY_VEHICLE,
+            _ => return Vec::new(),
+        };
+        self.rows.values().filter(|row| include(row.kind)).map(|row| row.net).collect()
+    }
+
+    pub fn places(&self) -> impl Iterator<Item = (u16, u8, Option<[f32; 3]>)> + '_ {
+        self.rows.values().map(|r| (r.net, r.kind, r.pos))
+    }
+
+    pub fn near(&self, at: [f64; 3], radius: f64, vehicles: bool) -> Vec<u16> {
+        let mut found: Vec<(f64, u16)> = self
+            .places()
+            .filter(|(_, kind, _)| (*kind == ENTITY_VEHICLE) == vehicles)
+            .filter_map(|(net, _, pos)| {
+                let pos = pos?;
+                let d: f64 = (0..3).map(|i| (f64::from(pos[i]) - at[i]).powi(2)).sum();
+                (radius >= 0.0 && d <= radius * radius).then_some((d, net))
+            })
+            .collect();
+        found.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        found.into_iter().map(|(_, net)| net).collect()
     }
 
     pub fn ped_in_seat(&self, vehicle: u16, seat: i8) -> Option<u16> {
@@ -195,6 +265,22 @@ impl ScriptEntities {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn saturated_pose_budget_reaches_every_id() {
+        let mut scheduler = PriorityScheduler::default();
+        // Two distant ID blocks exercise the wrap. One near, moving player's pose fits per tick.
+        let candidates: Vec<_> = (1..=16).chain((u16::MAX - 15)..=u16::MAX)
+            .map(|id| (id, ENTITY_PLAYER, 1.0, 10.0, false)).collect();
+        let mut last = BTreeMap::new();
+        for tick in 1..=160 {
+            let chosen = scheduler.pick(&candidates, 43, 50);
+            assert_eq!(chosen.len(), 1);
+            last.insert(chosen[0], tick);
+        }
+        assert_eq!(last.len(), candidates.len());
+        assert!(last.values().all(|&tick| 160 - tick < candidates.len()));
+    }
 
     #[test]
     fn rate_bands() {
@@ -218,6 +304,7 @@ mod tests {
             health: 100,
             weapon: None,
             vehicle,
+            ..EntityView::default()
         };
         let (car, other) = (row(20, 2, None), row(21, 2, None));
         let mut e = ScriptEntities::default();

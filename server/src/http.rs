@@ -15,7 +15,7 @@
 //! download never holds the game's tick.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -35,6 +35,7 @@ pub struct Info {
     pub vars: Vec<(String, String)>,
     /// The chat commands the server answers (Core::chat_commands): "vimpChat".
     pub chat_commands: Vec<String>,
+    pub chat_fallback: bool,
     /// The client files (Core::file_index), for `/vimp/files.json` and `/vimp/file/<sha256>`.
     pub files: Arc<FileIndex>,
     /// The streamed files (Core::stream_index), for `/vimp/stream.json` and `/vimp/stream/<sha256>`.
@@ -135,7 +136,8 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-pub(crate) fn esc(s: &str) -> String {
+/// Quote a string for one JSON value.
+pub fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
     for c in s.chars() {
@@ -173,9 +175,10 @@ impl Info {
                 // also puts the picture here, in base64; nothing of VI:MP's reads it, so it is left out.)
                 let icon = self.banner.as_ref().map(|i| format!("\"bannerVersion\":\"{}\",", i.version)).unwrap_or_default()
                     + &self.icon.as_ref().map(|i| format!("\"iconVersion\":\"{}\",", i.version)).unwrap_or_default();
+                let fallback = if self.chat_fallback { "\"commandFallback\":true," } else { "" };
                 // FXServer's fields, then VI:MP's chat: the clients' /help lists these commands and sends them here.
                 Some(format!(
-                    "{{\"enhancedHostSupport\":false,{icon}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{\"commands\":[{}]}}}}",
+                    "{{\"enhancedHostSupport\":false,{icon}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{{fallback}\"commands\":[{}]}}}}",
                     res.join(","),
                     esc(&format!("VI:MP {}", self.version)),
                     vars.join(","),
@@ -305,6 +308,43 @@ impl Http {
     }
 
     fn poll_at(&mut self, now: Instant, info: impl Fn() -> Info) {
+        let mut info_now: Option<Info> = None;
+        self.poll_requests(now, |p| answer(p, &mut info_now, &info));
+    }
+
+    pub(crate) fn local_observer(port: u16) -> std::io::Result<(Self, SocketAddr)> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        listener.set_nonblocking(true)?;
+        let addr = listener.local_addr()?;
+        Ok((Self { listener, pending: Vec::new() }, addr))
+    }
+
+    pub(crate) fn poll_observer(&mut self, host: &str, mut snapshot: impl FnMut() -> (&'static str, String)) {
+        self.poll_requests(Instant::now(), |Pending { mut s, buf, .. }| {
+            let (method, path) = request_line(&buf);
+            let req = String::from_utf8_lossy(&buf);
+            let headers = req.split_once("\r\n\r\n").or_else(|| req.split_once("\n\n")).map(|(h, _)| h);
+            // Host validation prevents DNS rebinding; never trust proxy headers. This separate
+            // listener never calls Info, file serving or a resource/console handler.
+            let local = s.peer_addr().is_ok_and(|a| a.ip().is_loopback()) && headers.is_some_and(|h| {
+                let hosts = h.lines().skip(1).filter_map(|l| l.split_once(':'))
+                    .filter(|(key, _)| key.trim().eq_ignore_ascii_case("host"));
+                let one_host = hosts.map(|(_, value)| value.trim()).eq(std::iter::once(host));
+                one_host && ["origin", "forwarded", "x-forwarded-for", "x-forwarded-host"]
+                    .into_iter().all(|name| header(h, name).is_none())
+            });
+            let (status, body) = if local && method == "GET" && path == "/healthz" {
+                snapshot()
+            } else {
+                ("404 Not Found", r#"{"error":"not found"}"#.into())
+            };
+            let _ = s.set_nonblocking(false);
+            let _ = s.set_write_timeout(Some(Duration::from_millis(30)));
+            let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{body}", body.len());
+        });
+    }
+
+    fn poll_requests(&mut self, now: Instant, mut complete: impl FnMut(Pending)) {
         for _ in 0..ACCEPT_PER_POLL {
             let Ok((s, _)) = self.listener.accept() else { break };
             // Accepted sockets do not take the listener's non-blocking mode everywhere.
@@ -319,7 +359,6 @@ impl Http {
         if self.pending.is_empty() {
             return;
         }
-        let mut info_now: Option<Info> = None;
         let mut i = 0;
         while i < self.pending.len() {
             let p = &mut self.pending[i];
@@ -327,9 +366,9 @@ impl Http {
             match p.read() {
                 Request::Partial if !late => i += 1,
                 // Out of time: answer what has come if the request line is there, else give up on it.
-                Request::Partial if has_line(&p.buf) => answer(self.pending.remove(i), &mut info_now, &info),
+                Request::Partial if has_line(&p.buf) => complete(self.pending.remove(i)),
                 Request::Partial | Request::Gone => drop(self.pending.remove(i)),
-                Request::Done => answer(self.pending.remove(i), &mut info_now, &info),
+                Request::Done => complete(self.pending.remove(i)),
             }
         }
     }
@@ -484,6 +523,8 @@ mod tests {
             i.respond("/info.json").unwrap(),
             r#"{"enhancedHostSupport":false,"resources":["pma-voice","hello"],"server":"VI:MP 0.1.0","vars":{"sv_hostname":"My server","tags":"rp, en","sv_maxClients":"32"},"version":0,"vimpChat":{"commands":["passive","kick","car"]}}"#
         );
+        let fallback = Info { chat_fallback: true, ..i.clone() };
+        assert!(fallback.respond("/info.json").unwrap().contains(r#""vimpChat":{"commandFallback":true,"commands":["passive""#));
         assert_eq!(
             i.respond("/players.json?x=1").unwrap(),
             r#"[{"endpoint":"127.0.0.1","id":1,"identifiers":["vimp:Ana"],"name":"Ana","ping":42},{"endpoint":"127.0.0.1","id":2,"identifiers":["vimp:Eva \"the boss\""],"name":"Eva \"the boss\"","ping":0}]"#

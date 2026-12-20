@@ -549,8 +549,38 @@
         {"name": "entityId", "type": "integer", "desc": "Entity network ID, or 0 if bagName is not an entity bag."}
       ],
       "summary": "Extracts the numeric entity ID from an 'entity:<id>' state bag name.",
-      "notes": "",
+      "notes": "This is the network ID on both sides, not a local handle. It does not check liveness.",
       "example": "local ent = GetEntityFromStateBagName('entity:12') -- 12"
+    },
+    {
+      "name": "GetEntityHandleFromStateBagName",
+      "category": "State Bags",
+      "side": "shared",
+      "origin": "vimp",
+      "params": [
+        {"name": "bagName", "type": "string", "desc": "Canonical state bag name such as 'entity:12'."}
+      ],
+      "returns": [
+        {"name": "entity", "type": "integer", "desc": "Live client handle or tracked server network ID; 0 if invalid, absent, or not in scope."}
+      ],
+      "summary": "Resolves an entity state bag name against the current entity registry.",
+      "notes": "Unlike GetEntityFromStateBagName, checks liveness. Re-resolve after yielding instead of retaining the handle.",
+      "example": "local vehicle = GetEntityHandleFromStateBagName(bagName)"
+    },
+    {
+      "name": "GetEntityStateBagNameFromHandle",
+      "category": "State Bags",
+      "side": "shared",
+      "origin": "vimp",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Local client entity handle, or a server entity network ID."}
+      ],
+      "returns": [
+        {"name": "bagName", "type": "string|nil", "desc": "The canonical bag name, or nil when the entity is not tracked or not shared."}
+      ],
+      "summary": "Resolves the state bag name for a live entity without creating a bag.",
+      "notes": "Entity(id).state still takes the network ID, not a local handle.",
+      "example": "local bagName = GetEntityStateBagNameFromHandle(vehicle)"
     },
     {
       "name": "EnsureEntityStateBag",
@@ -1703,6 +1733,35 @@
       "example": "local st = GetPlayerModelChangeState()"
     },
     {
+      "name": "SetPlayerOutfitRefs",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "snapshot", "type": "string", "desc": "A string GetPlayerOutfitRefs() returned, unchanged, for the same game build and player model."}
+      ],
+      "returns": [
+        {"name": "started", "type": "boolean", "desc": "True once the outfit is loading."},
+        {"name": "reason", "type": "string", "desc": "Why not, when false."}
+      ],
+      "summary": "VI:MP extension: dresses the local player in the model's look a snapshot was taken in.",
+      "notes": "SetPlayerModel() gives a random look of the model (face, skin and base clothes); this gives a chosen one back. It replaces what the player wears: call it once GetPlayerModelChangeState() is 2, and SetPlayerOutfit() after it for other clothes. Poll completion with GetPlayerOutfitRefsState(). Not defined in older clients.",
+      "example": "if SetPlayerOutfitRefs and SetPlayerOutfitRefs(saved) then\n    while GetPlayerOutfitRefsState() == 1 do Wait(50) end\nend"
+    },
+    {
+      "name": "GetPlayerOutfitRefsState",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "state", "type": "integer", "desc": "0 = none requested, 1 = loading, 2 = completed, -1 = last request failed."}
+      ],
+      "summary": "VI:MP extension: returns the status of the latest SetPlayerOutfitRefs() request.",
+      "notes": "If -1 is returned, check vimp.log for the failure reason.",
+      "example": "local st = GetPlayerOutfitRefsState()"
+    },
+    {
       "name": "SetPlayerOutfit",
       "category": "Game Helpers",
       "side": "client",
@@ -1838,7 +1897,7 @@
         {"name": "modelKey", "type": "integer", "units": "64-bit model key", "desc": "Full 64-bit GTA VI model key, or 0 if invalid."}
       ],
       "summary": "Returns the full 64-bit model key of an entity.",
-      "notes": "Overrides the raw native wrapper (which truncates hashes to 32 bits) so full 64-bit GTA VI model keys are preserved.",
+      "notes": "The named wrapper and Citizen.InvokeNative both preserve all 64 bits. Ordinary name hashes remain 32-bit.",
       "example": "local key = GetEntityModel(veh)\nprint(('0x%016X'):format(key))"
     },
     {
@@ -1859,6 +1918,104 @@
       "summary": "Finds the ground Z elevation beneath a 3D world position.",
       "notes": "Wraps GTA VI's GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD to return (found, z) like FiveM.",
       "example": "local ok, gz = GetGroundZFor_3dCoord(pos.x, pos.y, pos.z + 50.0)"
+    },
+    {
+      "name": "GetVehicleFuelState",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "fuel",
+          "type": "table|nil",
+          "desc": "capacity and level in litres, fraction in 0..1; nil if unavailable."
+        }
+      ],
+      "summary": "Reads tank capacity, fuel level and fraction from a local vehicle.",
+      "notes": "Local fuel only (build 1.0.2.1); no network synchronization or persistence."
+    },
+    {
+      "name": "GetVehicleFuelLevel",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "level",
+          "type": "number|nil",
+          "desc": "Litres, or nil if unavailable."
+        }
+      ],
+      "summary": "Reads litres of fuel; a valid empty tank returns zero.",
+      "notes": "Local fuel only (build 1.0.2.1); no network synchronization or persistence."
+    },
+    {
+      "name": "SetVehicleFuelLevel",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        },
+        {
+          "name": "litres",
+          "type": "number",
+          "desc": "0 to the current tank capacity."
+        }
+      ],
+      "returns": [
+        {
+          "name": "ok",
+          "type": "boolean",
+          "desc": "True only after matching readback."
+        }
+      ],
+      "summary": "Sets litres in a locally controlled tank and verifies the result.",
+      "notes": "Local fuel only (build 1.0.2.1); no network synchronization or persistence."
+    },
+    {
+      "name": "SetVehicleFuelFraction",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        },
+        {
+          "name": "fraction",
+          "type": "number",
+          "desc": "0 (empty) to 1 (full)."
+        }
+      ],
+      "returns": [
+        {
+          "name": "ok",
+          "type": "boolean",
+          "desc": "True only after matching readback."
+        }
+      ],
+      "summary": "Sets a locally controlled tank to a fraction of its capacity.",
+      "notes": "Local fuel only (build 1.0.2.1); no network synchronization or persistence."
     },
     {
       "name": "GetVehiclePedIsIn",
@@ -2067,6 +2224,17 @@
       "example": "MumbleSetVoiceChannel(10)"
     },
     {
+      "name": "MumbleClearVoiceChannel",
+      "category": "Voice (Mumble)",
+      "side": "client",
+      "origin": "fivem",
+      "params": [],
+      "returns": [],
+      "summary": "Takes the local player out of their voice channel (same as MumbleSetVoiceChannel(0)).",
+      "notes": "",
+      "example": "MumbleClearVoiceChannel()"
+    },
+    {
       "name": "NetworkClearVoiceChannel",
       "category": "Voice (Mumble)",
       "side": "client",
@@ -2175,7 +2343,7 @@
     },
     {
       "name": "MumbleAddVoiceTargetPlayerByServerId",
-      "aliases": ["MumbleRemoveVoiceTargetPlayerByServerId", "MumbleAddVoiceTargetPlayer"],
+      "aliases": ["MumbleRemoveVoiceTargetPlayerByServerId", "MumbleAddVoiceTargetPlayer", "MumbleRemoveVoiceTargetPlayer"],
       "category": "Voice (Mumble)",
       "side": "client",
       "origin": "fivem",
@@ -2744,6 +2912,18 @@
       "summary": "VI:MP event: fired when a ground weapon drop expires without being picked up.",
       "notes": "",
       "example": "AddEventHandler('weaponDropGone', function(dropId) print('expired:', dropId) end)"
+    },
+    {
+      "name": "onResourceStarting",
+      "side": "server",
+      "source": "nil",
+      "cancelable": true,
+      "params": [
+        {"name": "resourceName", "type": "string", "desc": "Name of the resource about to start."}
+      ],
+      "summary": "Fired in running server resources before the candidate executes scripts or announces files to clients.",
+      "notes": "Call CancelEvent() synchronously to keep the candidate stopped. Start the supervising resource before its targets.",
+      "example": "AddEventHandler('onResourceStarting', function(name) if name == 'maintenance_only' then CancelEvent() end end)"
     },
     {
       "name": "onResourceStart",

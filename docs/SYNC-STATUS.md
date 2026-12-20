@@ -23,12 +23,12 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | F1 | Standing still, turning on the spot | Done | | 100 |
-| F2 | Walking, jogging, running, sprinting and the changes between them | Done | | 100 |
-| F3 | Sudden stops, 180° turns, strafing | Done | The copy stops within about 5 cm of its player and turns without snapping | 95 |
+| F2 | Walking, jogging, running, sprinting and the changes between them | Untested | Walking works. In separate local run and sprint tests on 1.0.2.1 the copy kept its stride, braked and turned at both ends without large mid-run placements. It can still overshoot briefly at a stop. Direct changes between walking, jogging, running and sprinting still need a game test | 80 |
+| F3 | Sudden stops, 180° turns, strafing | Done | The copy stops within about 5 cm of its player and turns without snapping. The bounded target now also stops after a gap in poses (#336); packet-loss behavior needs a game check | 95 |
 | F4 | Stairs, slopes, rough ground | Partial | The height is taken as it arrives | 50 |
-| F5 | Crouching, stealth | Done | Seen in the game. Since 0.3.5-beta.6 a truck's cab or a punch no longer leaves the copy crouched, and running crouched stays crouched (#252, #263) | 100 |
+| F5 | Crouching, stealth | Done | Seen in the game. Since 0.3.5-beta.6 a truck's cab or a punch no longer leaves the copy crouched, and running crouched stays crouched (#252, #263). A crouched walk no longer restarts its stride every 1.5 s (the crouched state is given again only when the copy stood up), and crouch fallbacks are checked separately for each spawned body (#336), not yet checked in the game | 95 |
 | F6 | Lying down, crawling (if the game has it) | Missing | | 0 |
-| F7 | Jumping (standing, running) | Partial | A running jump is right; a standing jump is now aimed at the spot its player took off from (it moved 1.6-3 m forward), not yet checked in the game. Getting out of a car or up from a ragdoll is no longer sent as a jump the copy then played (seen in the game with the mirror; #331) | 80 |
+| F7 | Jumping (standing, running) | Partial | A running jump is right; a standing jump is now aimed at the spot its player took off from (it moved 1.6-3 m forward), not yet checked in the game. Getting out of a car or up from a ragdoll is no longer sent as a jump the copy then played (seen in the game with the mirror; #331). A standing jump that played rose 1.3-1.9 m (its own up speed was set back every frame); it now rises no faster than its player, not yet checked in the game | 80 |
 | F8 | Vaulting a fence, climbing a wall, a ladder | Done | Walls and fences seen in the game; ladders not yet checked | 80 |
 | F9 | Falling, landing, rolling | Untested | The copy falls on its own with its player's speed and lands with the game's animation; when it has to be put back at its pose (falling 3 m off, landing 1.5 m off) it is drawn in its new pose in the same frame (#317) | 65 |
 | F10 | Ragdoll (run over, explosion, tripping) | Partial | The copy falls and gets up with its player; only short ragdolls checked. It now goes down where its player does and is thrown with its player's speed (#318), not yet checked in the game | 70 |
@@ -53,7 +53,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | L7 | Flashlight on, fishing rod, binoculars | Untested | | 90 |
 | L8 | Pointing | Untested | | 90 |
 | L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | Scenarios started by a resource are seen; those the game offers now go with their type (#326), not yet checked in the game | 60 |
-| L10 | Phone in the hand, calls, camera | Missing | | 0 |
+| L10 | Phone in the hand, calls, camera | Untested | Experimental build-only on-foot replica; 0 cases visually certified. No phone screen or call audio transmitted. | 0 |
 | L11 | Talking on voice chat | Untested | Voice works; the copy of a player who talks gets the game's talking face (`moodtalking`) | 80 |
 | L12 | Head and eyes looking at a point | Done | The copy's head follows its player's camera | 90 |
 | L13 | Carrying a body or a person | Untested | | 90 |
@@ -63,14 +63,14 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| C1 | Aiming (weapon up, where to) | Done | Sent 10 times a second (`vimp_aim_hz`, 5 before #320) and drawn 80 ms ahead along the sweep; a fast sweep is no longer seen in 200 ms steps, not yet checked in the game | 80 |
+| C1 | Aiming (weapon up, where to) | Done | Sent 10 times a second (`vimp_aim_hz`, 5 before #320) and drawn 80 ms ahead along the sweep; a fast sweep is no longer seen in 200 ms steps, not yet checked in the game. A copy walking while it aims now keeps up with its player (it fell 5 m behind and was placed in the 19-12 synctest). Receipt bursts and large angle changes no longer inflate aim prediction (#336) | 80 |
 | C2 | Firing (every shot) | Done | A standing copy fires its own weapon (firing animation and muzzle flash), and its ammo no longer runs out in a long fight (#324); not yet checked in the game | 90 |
 | C3 | Automatic fire | Partial | A SHOOT goes out at most 8 times a second and now says how many shots it stands for; the copy fires the rest as bullets from its muzzle, at its player's rate, each where its player aims at that moment (#321). Not yet checked in the game | 65 |
 | C4 | A shot hits a player | Done | | 100 |
 | C5 | Hit reactions (flinch, stagger, fall) | Untested | The copy flinches and steps back from the hit | 75 |
 | C6 | Headshots, death | Done | | 100 |
-| C7 | Melee: punch, kick, knife, takedown | Partial | The phases travel, and now each move the player starts (the game's melee action hash); the copy is told to play the same move, which in a 17-12 test took with 2 of 14 moves. Not yet checked between two players | 45 |
-| C8 | Reloading | Untested | The copy reloads after the last shots it is shown firing, and a standing copy's aim orders wait while it reloads (#322), and its clip is emptied first so the game has a reload to play (#323); the log says whether it reloaded | 90 |
+| C7 | Melee: punch, kick, knife, takedown | Partial | The phases travel, and now each move the player starts (the game's melee action hash); the copy is told to play the same move, which in a 17-12 test took with 2 of 14 moves. Not yet checked between two players. A copy fighting with fists has its fists in hand (in the 19-12 synctest it drew a pistol and shot) | 45 |
+| C8 | Reloading | Untested | The copy reloads after the last shots it is shown firing, and a standing copy's aim orders wait while it reloads (#322); the log says whether it reloaded. Its clip is no longer emptied first (#323 froze the game: SET_AMMO_IN_CLIP takes no weapon hash), so a copy with rounds left may not show the reload | 90 |
 | C9 | Throwing a grenade, molotov or sticky bomb | Partial | The explosion is seen; the thrown object now flies on its curve and rests where it lands, not yet checked in the game; the copy does not play the throw | 30 |
 | C10 | Rockets, RPGs, missiles | Partial | As C9: the rocket flies from where it was fired, not yet checked in the game | 30 |
 | C11 | Drive-by (shooting from a car) | Done | The copy leans out armed; its shots leave its muzzle | 90 |
@@ -96,7 +96,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | V7 | Passengers in a player's car | Done | | 100 |
 | V8 | A passenger leaning out and shooting | Done | | 85 |
 | V9 | The driver gets out and the car rolls on | Done | | 100 |
-| V10 | A car left parked | Done | | 100 |
+| V10 | A car left parked | Done | A parked car whose pose is tilted as on its driver's slope now rests on our ground (only its heading is set): it rocked and crept forward in the 19-12 synctest, not yet checked in the game | 95 |
 | V11 | The owner leaves the server while driving | Done | | 100 |
 | V12 | Two players in a car, the driver with lag | Partial | To be checked | 50 |
 | V13 | Towing, hooking and unhooking a trailer | Missing | | 0 |
@@ -116,7 +116,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | D8 | Engine on and off | Untested | | 75 |
 | D9 | Radio station | Untested | | 75 |
 | D10 | Body and engine health, smoke, fire under the hood | Done | | 100 |
-| D11 | Dents, bumpers and panels falling off | Untested | | 75 |
+| D11 | Dents, bumpers and panels falling off | Untested | A door broken off now falls to the ground instead of vanishing | 75 |
 | D12 | Burst tyres, broken windows | Done | | 100 |
 | D13 | The car blows up | Done | | 100 |
 | D14 | A car on fire | Untested | The copy burns while its driver's car does | 70 |
@@ -175,8 +175,8 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| T1 | Moving traffic near a player | Untested | Up to 12 cars within 150 m; the driver rides along when it is among the people shared | 75 |
-| T2 | Parked cars | Untested | Up to 16 | 75 |
+| T1 | Moving traffic near a player | Untested | Up to 12 cars within 150 m; the driver rides along when it is among the people shared. Its poses carry its velocity, pitch and roll (they went as 0, so its copies were steered at 0 m/s, #361) | 75 |
+| T2 | Parked cars | Untested | Up to 16. A parked car that gets a driver or moves is driven traffic from then on: a car the game had just made, its driver in a moment later, drove off sent once a second at 0 m/s and its copies jumped 7-16 m every second (#361) | 75 |
 | T3 | A player takes a car from the traffic (pulls the NPC driver out) | Partial | Shown once: the car becomes that player's, no longer traffic | 50 |
 | T4 | Traffic reacts to a player (horn, swerve, brake, crash) | Partial | Seen through the cars' poses | 50 |
 | T5 | Traffic lights | Missing | | 0 |

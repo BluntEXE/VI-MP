@@ -44,9 +44,12 @@ pub struct Listed {
 /// What a download did.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Done {
-    /// Files the server lists, and how many of them were downloaded now (the rest were in the cache).
+    /// Entries the server lists, including any aliases that share the same bytes.
     pub files: usize,
+    /// Unique cache files downloaded on this pass.
     pub fetched: usize,
+    /// Unique cache files the server no longer offers, normally because a resource restarted.
+    pub changed: usize,
     pub bytes: u64,
     /// The server lists no files (`/vimp/files.json` answered 404: an older server).
     pub unsupported: bool,
@@ -190,7 +193,7 @@ pub fn fetch(
     if total > MAX_TOTAL {
         return Err(format!("{a}: its files are over {} MB", MAX_TOTAL >> 20));
     }
-    for f in todo {
+    'download: for f in todo {
         let name = format!("{}/{}", f.resource, f.path);
         progress(done.bytes, total, &name);
         let path = format!("/vimp/file/{}", sha256::hex(&f.sha));
@@ -207,7 +210,10 @@ pub fn fetch(
                 }
                 Ok((200, _)) => last = format!("{name}: the server sent other bytes than it listed"),
                 // Gone since the list (the resource restarted): the game gets the new one.
-                Ok((404, _)) => break,
+                Ok((404, _)) => {
+                    done.changed += 1;
+                    continue 'download;
+                }
                 Ok((s, _)) => last = format!("{name}: the server answered {s}"),
                 Err(e) => last = e,
             }
@@ -218,7 +224,6 @@ pub fn fetch(
                 done.fetched += 1;
                 done.bytes += b.len() as u64;
             }
-            None if last.is_empty() => {}
             None => return Err(last),
         }
     }
@@ -312,13 +317,58 @@ mod tests {
         let a = serve(3, answer.clone());
         let mut seen = Vec::new();
         let done = fetch(&a, None, &d, |x, t, n| seen.push((x, t, n.to_string()))).unwrap();
-        assert_eq!(done, Done { files: 3, fetched: 2, bytes: 10, unsupported: false });
+        assert_eq!(done, Done { files: 3, fetched: 2, changed: 0, bytes: 10, unsupported: false });
         assert_eq!(seen, vec![(0, 10, "hud/a.lua".into()), (5, 10, "hud/b.lua".into()), (10, 10, String::new())]);
         assert_eq!(std::fs::read(path_of(&d, &sha256::sha256(b"B = 2"))).unwrap(), b"B = 2");
         // Again: all of it is in the cache, only the list is asked for.
         let a = serve(1, answer);
         assert_eq!(fetch(&a, None, &d, |_, _, _| {}).unwrap().fetched, 0);
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn reload_during_prefetch_does_not_report_a_complete_cache() {
+        let d = tmp("reload");
+        let old = sha256::sha256(b"retired file");
+        let keep = sha256::sha256(b"still available");
+        let path = format!("/vimp/file/{}", sha256::hex(&old));
+        let list = list_of(&[("old", b"retired file"), ("keep", b"still available"), ("alias", b"retired file")]);
+        let a = serve(3, move |what| {
+            if what == "/vimp/files.json" {
+                (200, list.as_bytes().to_vec())
+            } else if what == path {
+                (404, Vec::new())
+            } else {
+                (200, b"still available".to_vec())
+            }
+        });
+        let result = fetch(&a, None, &d, |_, _, _| {}).unwrap();
+        assert_eq!((result.fetched, result.changed, result.bytes), (1, 1, 15));
+        assert!(!result.unsupported);
+        assert!(!path_of(&d, &old).exists());
+        assert_eq!(std::fs::read(path_of(&d, &keep)).unwrap(), b"still available");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn restart_after_a_retry_still_defers_the_missing_file() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let d = tmp("reload-retry");
+        let list = list_of(&[("old", b"retired file")]);
+        let tries = AtomicUsize::new(0);
+        let a = serve(3, move |what| {
+            if what == "/vimp/files.json" {
+                (200, list.as_bytes().to_vec())
+            } else if tries.fetch_add(1, Ordering::Relaxed) == 0 {
+                (503, Vec::new())
+            } else {
+                (404, Vec::new())
+            }
+        });
+        let done = fetch(&a, None, &d, |_, _, _| {}).unwrap();
+        assert_eq!((done.fetched, done.changed, done.bytes), (0, 1, 0));
+        assert!(!path_of(&d, &sha256::sha256(b"retired file")).exists());
     }
 
     #[test]

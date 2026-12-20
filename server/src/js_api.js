@@ -708,11 +708,13 @@ function vimpJs(env) {
 		return r === undefined ? packArgs(res, []) : packArgs(res, [r]);
 	}
 
-	function tickResource(res) {
+	function tickResource(res, record) {
 		if (res.stopped || res.ticks.size === 0) return;
 		for (const [id, fn] of res.ticks) {
 			if (res.busy.has(id)) continue;
+			const began = record ? env.now() : 0;
 			const r = guarded(res, 'setTick: ', fn, []);
+			if (record && !record(id, began, env.now() - began)) record = null;
 			if (r && typeof r.then === 'function') {
 				res.busy.add(id);
 				const done = () => res.busy.delete(id);
