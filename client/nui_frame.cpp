@@ -23,6 +23,8 @@
 #include "nui_profile.h"
 #include "nui_surface.h"
 #include "frame_capture.h"
+#include "shot.h"
+#include "game_view.h"
 
 #include <atomic>
 #include <cstdio>
@@ -245,7 +247,7 @@ struct Renderer {
     ID3D12RootSignature* root = nullptr;
     ID3D12PipelineState* pso[4] = {};
     DXGI_FORMAT psoFmt[4] = {};
-    ID3D12DescriptorHeap* srvHeap = nullptr;  // 0: the page, 1: the cursor
+    ID3D12DescriptorHeap* srvHeap = nullptr;  // 0: the page, 1: the cursor, 2 and 3: game view
     ID3D12DescriptorHeap* rtvHeap = nullptr;
     UINT srvStep = 0;
     ID3D12GraphicsCommandList* list = nullptr;
@@ -280,6 +282,121 @@ struct Renderer {
 Renderer g_r;
 SRWLOCK g_drawLock = SRWLOCK_INIT;
 
+// Cached per size, used only while the live preview is requested. No retained reference to a swap-chain buffer.
+struct ViewScale {
+    uint32_t w = 0, h = 0;
+    DXGI_FORMAT fmt = DXGI_FORMAT_UNKNOWN;
+    ID3D12Resource* copy = nullptr;    // only when the back buffer cannot be sampled
+    ID3D12Resource* middle = nullptr;  // for reduction by more than 2x
+    ID3D12Resource* output = nullptr;
+    void clear() {
+        release(copy);
+        release(middle);
+        release(output);
+    }
+};
+
+// Under g_drawLock. A discarded copy must still finish. A failed Signal leaves no safe reuse point.
+enum class ShotPhase { Free, Copying, Discarding, Unfenced, Publishing };
+struct Shooter {
+    ID3D12CommandAllocator* alloc = nullptr;
+    ID3D12GraphicsCommandList* list = nullptr;
+    ID3D12Fence* fence = nullptr;
+    uint64_t value = 0;
+    ID3D12Resource* readback = nullptr;
+    uint64_t size = 0, bytes = 0;
+    ID3D12Resource* spare = nullptr;  // A second small readback only for overlapping live frames.
+    uint64_t spareSize = 0;
+    bool filtered = false;
+    ID3D12PipelineState* scalePso = nullptr;
+    ViewScale scale;
+    ShotPhase phase = ShotPhase::Free;
+    gameview::Request req;
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
+    shot::Kind kind = shot::Kind::None;
+    uint32_t w = 0, h = 0;
+    uint64_t since = 0;
+};
+Shooter g_shooter;
+
+// One reusable job. Present retains the mapped buffer even across a change of device.
+// The worker only touches memory: no driver, COM or loader calls while stop() drains it.
+struct ViewJob {
+    const uint8_t* src;
+    uint32_t pitch, w, h;
+    shot::Kind kind;
+    bool filtered;
+    ID3D12Resource* buffer;
+    gameview::Request request;
+};
+ViewJob g_viewJob{};
+std::atomic<bool> g_publishing{false};
+SRWLOCK g_workLock = SRWLOCK_INIT;
+PTP_WORK g_viewWork = nullptr;
+
+void CALLBACK publishView(PTP_CALLBACK_INSTANCE, void*, PTP_WORK) {
+    const auto& job = g_viewJob;
+    try {
+        gameview::publish(job.src, job.pitch, job.w, job.h, job.kind, job.filtered, job.request);
+    } catch (...) {
+        gameview::fail(job.request);
+    }
+    g_publishing.store(false, std::memory_order_release);
+}
+
+// Under g_drawLock. Take the completion once per Present, before reusing either buffer.
+bool retireView() {
+    if (g_publishing.load(std::memory_order_acquire)) return false;
+    if (g_viewJob.buffer) {
+        g_viewJob.buffer->Unmap(0, nullptr);
+        release(g_viewJob.buffer);
+        g_viewJob.request = {};
+    }
+    return true;
+}
+
+bool submitView(const Shooter& s, const uint8_t* p) {
+    if (!TryAcquireSRWLockShared(&g_workLock)) return false;
+    const bool ready = g_viewWork && g_on.load(std::memory_order_acquire);
+    if (ready) {
+        g_viewJob = {p + s.fp.Offset, s.fp.Footprint.RowPitch, s.w, s.h, s.kind, s.filtered, s.readback, s.req};
+        s.readback->AddRef();
+        g_publishing.store(true, std::memory_order_release);
+        SubmitThreadpoolWork(g_viewWork);
+    }
+    ReleaseSRWLockShared(&g_workLock);
+    return ready;
+}
+
+// Unhook first. A pending callback may be cancelled, an executing one must return before unload.
+void stopViews() {
+    AcquireSRWLockExclusive(&g_workLock);
+    if (g_viewWork) {
+        WaitForThreadpoolWorkCallbacks(g_viewWork, TRUE);
+        CloseThreadpoolWork(g_viewWork);
+        g_viewWork = nullptr;
+        g_publishing.store(false, std::memory_order_release);
+    }
+    ReleaseSRWLockExclusive(&g_workLock);
+}
+
+// With the device: released when nothing of ours uses it (`done`: the GPU finished with our lists), else forgotten,
+// like the rest of releaseDevice. The publisher holds its own reference to the mapped buffer.
+void releaseShooter(bool done) {
+    Shooter& s = g_shooter;
+    // A replacement swap chain drops one live frame. The next Present can supply another.
+    if (done) {
+        release(s.readback);
+        release(s.spare);
+        release(s.list);
+        release(s.alloc);
+        release(s.fence);
+        release(s.scalePso);
+        s.scale.clear();
+    }
+    s = Shooter{};
+}
+
 bool waitFence(Renderer& r, uint64_t value, DWORD ms) {
     if (!r.fence || r.fence->GetCompletedValue() >= value) return true;
     if (FAILED(r.fence->SetEventOnCompletion(value, r.fenceEvent))) return false;
@@ -298,10 +415,18 @@ void closeSection(Renderer& r) {
     r.profileSeq = 0;
 }
 
+bool finishFrame(Renderer& r, DWORD ms) {
+    // The preview also uses the root signature and heaps. Its submission may follow the last page
+    // fence (e.g. a frame where the page wasn't drawn). Fence both on their common queue at teardown.
+    const auto phase = g_shooter.phase;
+    const bool pending = phase == ShotPhase::Copying || phase == ShotPhase::Discarding || phase == ShotPhase::Unfenced;
+    return (!pending || SUCCEEDED(r.queue->Signal(r.fence, ++r.fenceValue))) && waitFence(r, r.fenceValue, ms);
+}
+
 // Everything of the device: released once the GPU is done with it, if that happens within `ms`; else forgotten (left
 // allocated: freeing what the GPU may still read is worse than a leak), so nothing of it is used again either way.
 void releaseDevice(Renderer& r, DWORD ms) {
-    const bool done = !r.fence || waitFence(r, r.fenceValue, ms);
+    const bool done = finishFrame(r, ms);
     auto drop = [done](auto*& p) {
         if (done) release(p);
         else p = nullptr;
@@ -317,6 +442,7 @@ void releaseDevice(Renderer& r, DWORD ms) {
     drop(r.list);
     drop(r.fence);
     for (auto*& p : r.pso) drop(p);
+    releaseShooter(done);
     drop(r.root);
     drop(r.srvHeap);
     drop(r.rtvHeap);
@@ -372,7 +498,7 @@ bool makeDevice(Renderer& r) {
     release(blob);
     if (!check(hr, "CreateRootSignature")) return false;
 
-    D3D12_DESCRIPTOR_HEAP_DESC sh{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 2, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
+    D3D12_DESCRIPTOR_HEAP_DESC sh{D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4, D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE, 0};
     if (!check(r.dev->CreateDescriptorHeap(&sh, IID_PPV_ARGS(&r.srvHeap)), "CreateDescriptorHeap (SRV)")) return false;
     D3D12_DESCRIPTOR_HEAP_DESC rh{D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1, D3D12_DESCRIPTOR_HEAP_FLAG_NONE, 0};
     if (!check(r.dev->CreateDescriptorHeap(&rh, IID_PPV_ARGS(&r.rtvHeap)), "CreateDescriptorHeap (RTV)")) return false;
@@ -412,18 +538,13 @@ bool makeDevice(Renderer& r) {
     return true;
 }
 
-ID3D12PipelineState* psoFor(Renderer& r, DXGI_FORMAT fmt) {
-    for (int i = 0; i < 4; ++i)
-        if (r.pso[i] && r.psoFmt[i] == fmt) return r.pso[i];
-    int slot = 0;
-    while (slot < 4 && r.pso[slot]) ++slot;
-    if (slot == 4) return nullptr;
+HRESULT createPipeline(Renderer& r, DXGI_FORMAT fmt, bool blend, ID3D12PipelineState** out) {
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
     d.pRootSignature = r.root;
     d.VS = {kNuiFrameVs, sizeof kNuiFrameVs};
     d.PS = {kNuiFramePs, sizeof kNuiFramePs};
     D3D12_RENDER_TARGET_BLEND_DESC& b = d.BlendState.RenderTarget[0];
-    b.BlendEnable = TRUE;
+    b.BlendEnable = blend;
     b.SrcBlend = D3D12_BLEND_ONE;
     b.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
     b.BlendOp = D3D12_BLEND_OP_ADD;
@@ -442,7 +563,16 @@ ID3D12PipelineState* psoFor(Renderer& r, DXGI_FORMAT fmt) {
     d.NumRenderTargets = 1;
     d.RTVFormats[0] = fmt;
     d.SampleDesc.Count = 1;
-    if (!check(r.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&r.pso[slot])), "CreateGraphicsPipelineState")) return nullptr;
+    return r.dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(out));
+}
+
+ID3D12PipelineState* psoFor(Renderer& r, DXGI_FORMAT fmt) {
+    for (int i = 0; i < 4; ++i)
+        if (r.pso[i] && r.psoFmt[i] == fmt) return r.pso[i];
+    int slot = 0;
+    while (slot < 4 && r.pso[slot]) ++slot;
+    if (slot == 4) return nullptr;
+    if (!check(createPipeline(r, fmt, true, &r.pso[slot]), "CreateGraphicsPipelineState")) return nullptr;
     r.psoFmt[slot] = fmt;
     return r.pso[slot];
 }
@@ -565,6 +695,259 @@ bool openSection(Renderer& r, const nuisurf::FrameView& v, uint64_t now) {
     return true;
 }
 
+// Prefer a small GPU-filtered readback for SDR video. On allocation failure keep the CPU path until
+// the size or format changes. Screenshots still use the full source, as does linear FP16 for its conversion.
+bool prepareScale(Renderer& r, Shooter& s, const D3D12_RESOURCE_DESC& bd) {
+    auto& v = s.scale;
+    if (v.w == bd.Width && v.h == bd.Height && v.fmt == bd.Format) return v.output != nullptr;
+    v.clear(); // The previous copy's fence was reached before this submission.
+    v.w = static_cast<uint32_t>(bd.Width);
+    v.h = bd.Height;
+    v.fmt = bd.Format;
+    const auto out = gameview::fit(v.w, v.h);
+    if ((out.w == v.w && out.h == v.h) || bd.Format == DXGI_FORMAT_R16G16B16A16_FLOAT ||
+        bd.SampleDesc.Count != 1 || bd.DepthOrArraySize != 1 || bd.MipLevels != 1)
+        return false;
+
+    constexpr DXGI_FORMAT rgba = DXGI_FORMAT_R8G8B8A8_UNORM;
+    DXGI_SWAP_CHAIN_DESC1 desc{};
+    const bool direct = SUCCEEDED(r.sc3->GetDesc1(&desc)) && (desc.BufferUsage & DXGI_USAGE_SHADER_INPUT) &&
+                        !(bd.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
+    auto texture = [&](ID3D12Resource** res, uint32_t w, uint32_t h, bool target) {
+        D3D12_HEAP_PROPERTIES heap{D3D12_HEAP_TYPE_DEFAULT};
+        D3D12_RESOURCE_DESC td{};
+        td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        td.Width = w;
+        td.Height = h;
+        td.DepthOrArraySize = td.MipLevels = 1;
+        td.SampleDesc.Count = 1;
+        td.Format = target ? rgba : bd.Format;
+        td.Flags = target ? D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET : D3D12_RESOURCE_FLAG_NONE;
+        const auto initial = target ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_COPY_DEST;
+        return SUCCEEDED(r.dev->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &td, initial, nullptr, IID_PPV_ARGS(res)));
+    };
+    // At 1440p -> 720p each linear sample already averages four pixels. At 4K a single sample
+    // would land on every third texel's centre. Filter at twice the output size first.
+    const bool twoPass = v.w > 2 * out.w + 1 || v.h > 2 * out.h + 1;
+    if ((!s.scalePso && FAILED(createPipeline(r, rgba, false, &s.scalePso))) ||
+        (!direct && !texture(&v.copy, v.w, v.h, false)) ||
+        (twoPass && !texture(&v.middle, out.w * 2, out.h * 2, true)) ||
+        !texture(&v.output, out.w, out.h, true)) {
+        v.clear();
+        nuisurf::note("game view: GPU scaling unavailable, filtering on the worker");
+        return false;
+    }
+    nuisurf::note("game view: GPU filtering " + std::to_string(v.w) + "x" + std::to_string(v.h) + " to " +
+                  std::to_string(out.w) + "x" + std::to_string(out.h) + (direct ? " (direct)" : " (texture copy)"));
+    return true;
+}
+
+// Draw with the page's full-screen quad and linear sampler, without blending. Each pass gets
+// its own shader-visible descriptor until the copy fence completes. CPU RTV descriptors can be reused.
+void scaleView(Renderer& r, Shooter& s, ID3D12Resource* bb) {
+    auto* l = s.list;
+    auto& v = s.scale;
+    auto* source = v.copy ? v.copy : bb;
+    const auto prior = v.copy ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_PRESENT;
+    if (v.copy) {
+        barrier(l, bb, D3D12_RESOURCE_STATE_PRESENT, D3D12_RESOURCE_STATE_COPY_SOURCE);
+        l->CopyResource(v.copy, bb);
+        barrier(l, bb, D3D12_RESOURCE_STATE_COPY_SOURCE, D3D12_RESOURCE_STATE_PRESENT);
+    }
+    l->SetGraphicsRootSignature(r.root);
+    l->SetDescriptorHeaps(1, &r.srvHeap);
+    l->SetPipelineState(s.scalePso);
+    l->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+    const auto q = full();
+    const float constants[8] = {q.x0, q.y0, q.x1, q.y1};
+    l->SetGraphicsRoot32BitConstants(0, 8, constants, 0);
+    auto pass = [&](ID3D12Resource* src, D3D12_RESOURCE_STATES state, ID3D12Resource* dst, UINT index) {
+        auto cpu = r.srvHeap->GetCPUDescriptorHandleForHeapStart();
+        auto gpu = r.srvHeap->GetGPUDescriptorHandleForHeapStart();
+        cpu.ptr += index * r.srvStep;
+        gpu.ptr += index * r.srvStep;
+        D3D12_SHADER_RESOURCE_VIEW_DESC sv{};
+        sv.Format = src->GetDesc().Format;
+        sv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        sv.Texture2D.MipLevels = 1;
+        sv.Shader4ComponentMapping = D3D12_ENCODE_SHADER_4_COMPONENT_MAPPING(0, 1, 2, D3D12_SHADER_COMPONENT_MAPPING_FORCE_VALUE_1);
+        r.dev->CreateShaderResourceView(src, &sv, cpu);
+        const auto rtv = r.rtvHeap->GetCPUDescriptorHandleForHeapStart();
+        r.dev->CreateRenderTargetView(dst, nullptr, rtv);
+        const auto size = dst->GetDesc();
+        const D3D12_VIEWPORT vp{0, 0, static_cast<float>(size.Width), static_cast<float>(size.Height), 0, 1};
+        const D3D12_RECT rect{0, 0, static_cast<LONG>(size.Width), static_cast<LONG>(size.Height)};
+        barrier(l, src, state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        l->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+        l->RSSetViewports(1, &vp);
+        l->RSSetScissorRects(1, &rect);
+        l->SetGraphicsRootDescriptorTable(1, gpu);
+        l->DrawInstanced(4, 1, 0, 0);
+        barrier(l, src, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, state);
+    };
+    if (v.middle) {
+        pass(source, prior, v.middle, 2);
+        pass(v.middle, D3D12_RESOURCE_STATE_RENDER_TARGET, v.output, 3);
+    } else {
+        pass(source, prior, v.output, 2);
+    }
+}
+
+// Copy on the game's queue, before the resource pages. Capture failures do not stop the page renderer.
+void takeView(Renderer& r, const gameview::Request& request) {
+    Shooter& s = g_shooter;
+    auto fail = [&] { gameview::fail(request); };
+    if (s.phase == ShotPhase::Unfenced) return fail();
+    ID3D12Resource* bb = nullptr;
+    if (FAILED(r.sc3->GetBuffer(r.sc3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&bb))) || !bb) return fail();
+    D3D12_RESOURCE_DESC bd = bb->GetDesc();
+    const uint32_t cs = g_csChain.load(std::memory_order_acquire) == r.chain ? g_cs.load(std::memory_order_relaxed) : CS_UNKNOWN;
+    const shot::Kind kind = shot::kindOf(static_cast<uint32_t>(bd.Format), cs);
+    if (kind == shot::Kind::None) {
+        bb->Release();
+        return fail();
+    }
+    if (!s.alloc) {
+        if (FAILED(r.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&s.alloc))) ||
+            FAILED(r.dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, s.alloc, nullptr, IID_PPV_ARGS(&s.list))) ||
+            FAILED(r.dev->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&s.fence)))) {
+            bb->Release();
+            release(s.list);
+            release(s.alloc);
+            release(s.fence);
+            return fail();
+        }
+        s.list->Close();
+    }
+    const bool scale = prepareScale(r, s, bd);
+    const auto read = scale ? s.scale.output->GetDesc() : bd;
+    UINT64 total = 0;
+    r.dev->GetCopyableFootprints(&read, 0, 1, 0, &s.fp, nullptr, nullptr, &total);
+    if (!s.readback || s.size < total) {
+        release(s.readback);  // Free: no copy or publisher uses it
+        s.size = 0;
+        D3D12_HEAP_PROPERTIES rb{D3D12_HEAP_TYPE_READBACK};
+        D3D12_RESOURCE_DESC d{};
+        d.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        d.Width = total;
+        d.Height = 1;
+        d.DepthOrArraySize = 1;
+        d.MipLevels = 1;
+        d.Format = DXGI_FORMAT_UNKNOWN;
+        d.SampleDesc.Count = 1;
+        d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        if (FAILED(r.dev->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&s.readback)))) {
+            bb->Release();
+            return fail();
+        }
+        s.size = total;
+    }
+    if (FAILED(s.alloc->Reset()) || FAILED(s.list->Reset(s.alloc, nullptr))) {
+        bb->Release();
+        return fail();
+    }
+    if (scale) scaleView(r, s, bb);
+    auto* source = scale ? s.scale.output : bb;
+    const auto state = scale ? D3D12_RESOURCE_STATE_RENDER_TARGET : D3D12_RESOURCE_STATE_PRESENT;
+    barrier(s.list, source, state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    D3D12_TEXTURE_COPY_LOCATION dst{};
+    dst.pResource = s.readback;
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint = s.fp;
+    D3D12_TEXTURE_COPY_LOCATION src{};
+    src.pResource = source;
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    src.SubresourceIndex = 0;
+    s.list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    barrier(s.list, source, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
+    const HRESULT closed = s.list->Close();
+    bb->Release();
+    if (FAILED(closed)) return fail();
+    ID3D12CommandList* lists[] = {s.list};
+    orig<EclFn>(P_ECL)(r.queue, 1, lists);
+    if (FAILED(r.queue->Signal(s.fence, ++s.value))) {
+        s.phase = ShotPhase::Unfenced; // The allocator, descriptors and buffer may all still be in use.
+        nuisurf::note("game view: capture disabled after a GPU fence failure");
+        return fail();
+    }
+    s.phase = ShotPhase::Copying;
+    s.req = request;
+    s.filtered = scale;
+    s.kind = scale ? shot::Kind::Rgba8 : kind;
+    s.w = static_cast<uint32_t>(read.Width);
+    s.h = read.Height;
+    s.bytes = total;
+    s.since = GetTickCount64();
+}
+
+// Retire completed copies even when a screenshot has priority over the next live frame.
+void viewStep(Renderer& r, bool allowNewFrame) {
+    Shooter& s = g_shooter;
+    const bool viewReady = retireView();
+    if (s.phase == ShotPhase::Publishing) {
+        if (!viewReady) return;
+        s.phase = ShotPhase::Free;
+    }
+    if (s.phase == ShotPhase::Copying || s.phase == ShotPhase::Discarding) {
+        if (s.fence->GetCompletedValue() < s.value) {
+            if (s.phase == ShotPhase::Copying && GetTickCount64() - s.since > shot::kWaitMs) {
+                gameview::fail(s.req);
+                s.phase = ShotPhase::Discarding;
+            }
+            return;
+        }
+        if (s.phase == ShotPhase::Discarding) {
+            s.req = {};
+            s.phase = ShotPhase::Free;
+            return;
+        }
+        // A previous reader may still hold the spare or a buffer from a replaced device.
+        if (!viewReady) return;
+        void* p = nullptr;
+        const D3D12_RANGE all{0, static_cast<SIZE_T>(s.bytes)};
+        if (FAILED(s.readback->Map(0, &all, &p)) || !p) {
+            gameview::fail(s.req);
+            s.req = {};
+            s.phase = ShotPhase::Free;
+            return;
+        }
+        if (!submitView(s, static_cast<const uint8_t*>(p))) {
+            s.readback->Unmap(0, nullptr);
+            s.phase = ShotPhase::Free;
+            gameview::fail(s.req);
+            s.req = {};
+            return;
+        }
+        s.req = {};
+        s.phase = ShotPhase::Publishing;
+        // The fence has passed. Reuse the GPU commands immediately if another
+        // frame is due, but let the worker finish reading its own buffer.
+        if (!allowNewFrame || s.bytes > gameview::kBytes - gameview::kHeader) return;
+        if (auto next = gameview::wanted()) {
+            if (s.size > gameview::kBytes - gameview::kHeader) {
+                // A previous unscaled frame grew this buffer. Only the worker needs it now.
+                release(s.readback);
+                s.size = 0;
+            }
+            std::swap(s.readback, s.spare);
+            std::swap(s.size, s.spareSize);
+            s.phase = ShotPhase::Free;
+            takeView(r, next);
+        }
+        return;
+    }
+    if (viewReady && allowNewFrame) {
+        if (auto next = gameview::wanted()) return takeView(r, next);
+    }
+    if (s.phase == ShotPhase::Free && (s.readback || s.spare || s.scale.output) && GetTickCount64() - s.since > 3000) {
+        release(s.readback);
+        release(s.spare);
+        s.size = s.spareSize = 0;
+        s.scale.clear();
+        s.scale = {};
+    }
+}
+
 // Whether `sc` shows the game's window. Check again on each capture in case the window changed.
 bool isGameChain(IDXGISwapChain* sc, HWND game) {
     DXGI_SWAP_CHAIN_DESC d{};
@@ -581,7 +964,8 @@ void drawFrame(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
     const nuisurf::FrameView& v = r.fv;
     const uintptr_t key = reinterpret_cast<uintptr_t>(sc);
     // A resource can use the frame hook before a page exists. Leave the page pipeline uninitialized until needed.
-    if (!v.gen && !sample && !capture::pending()) return;
+    const bool screenshot = capture::pending();
+    if (!v.gen && !sample && !screenshot && !r.deviceReady) return;
     if (key == r.rejected) return;
     if (key != r.chain) {
         if (!isGameChain(sc, v.game)) {
@@ -639,13 +1023,14 @@ void drawFrame(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
     }
     g_lastReady.store(GetTickCount64(), std::memory_order_release);
     // Offer the game buffer before compositing. The frame consumer owns its commands and their lifetime.
-    if (capture::pending() && v.game && IsWindow(v.game) && isGameChain(sc, v.game)) {
+    if (screenshot && v.game && IsWindow(v.game) && isGameChain(sc, v.game)) {
         ID3D12Resource* buffer = nullptr;
         r.sc3->GetBuffer(r.sc3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&buffer));
         const uint32_t space = g_csChain.load(std::memory_order_acquire) == key ? g_cs.load(std::memory_order_relaxed) : CS_UNKNOWN;
         capture::submit(r.dev, r.queue, buffer, space);
         release(buffer);
     }
+    if (r.deviceReady) viewStep(r, v.gen && !screenshot);
     if (!v.shown || !v.gen) {
         if (sample) sample->result = nuiprof::Result::NoPage;
         return;
@@ -905,10 +1290,16 @@ HRESULT STDMETHODCALLTYPE present1Hook(IDXGISwapChain1* sc, UINT sync, UINT flag
 
 // Before a resize, retire the capture's source reference and finish any page drawing.
 void beforeResize(IDXGISwapChain* sc) {
-    if (reinterpret_cast<uintptr_t>(sc) != g_r.chain) return;
     AcquireSRWLockExclusive(&g_drawLock);
-    if (!capture::beforeResize(1000)) nuisurf::note("frame capture: GPU copy still pending at resize");
-    if (g_r.fence && !waitFence(g_r, g_r.fenceValue, 1000)) nuisurf::note("in-game pages: the GPU took over 1 s to finish our last frame before a resize");
+    if (reinterpret_cast<uintptr_t>(sc) == g_r.chain) {
+        if (!capture::beforeResize(1000)) nuisurf::note("frame capture: GPU copy still pending at resize");
+        // A live copy awaiting the next Present belongs to the old back buffer.
+        // Skip it even if the new output will have the same size.
+        if (g_shooter.phase == ShotPhase::Copying)
+            g_shooter.phase = ShotPhase::Discarding;
+        if (!finishFrame(g_r, 1000))
+            nuisurf::note("in-game pages: the GPU did not confirm the last frame before a resize");
+    }
     ReleaseSRWLockExclusive(&g_drawLock);
 }
 
@@ -1073,6 +1464,9 @@ bool install(std::string& why) {
     }
 
     // Hook: the queue first (the candidates are there by the first Present), the colour space before the Presents.
+    AcquireSRWLockExclusive(&g_workLock);
+    g_viewWork = CreateThreadpoolWork(publishView, nullptr, nullptr);
+    ReleaseSRWLockExclusive(&g_workLock);
     g_on.store(true, std::memory_order_release);
     for (int i = 0; i < kPatches; ++i) {
         Patch& p = g_patch[i];
@@ -1081,6 +1475,7 @@ bool install(std::string& why) {
             why = "cannot write a vtable slot (error " + std::to_string(GetLastError()) + ")";
             g_on.store(false, std::memory_order_release);
             unpatchAll();
+            stopViews();
             return false;
         }
         p.on = true;
@@ -1160,8 +1555,10 @@ void disable(uint32_t& gen, uint32_t& front) {
     gen = front = 0;
     g_on.store(false, std::memory_order_release);
     unpatchAll();
+    stopViews();
     if (!quiet(250)) return;  // a hook still running (a Present blocked on the display): leave what it uses alone
     AcquireSRWLockExclusive(&g_drawLock);
+    retireView();
     if (g_r.taken) {
         gen = g_r.gen;
         front = g_r.front;
@@ -1174,6 +1571,7 @@ void disable(uint32_t& gen, uint32_t& front) {
 void stop() {
     g_on.store(false, std::memory_order_release);
     unpatchAll();
+    stopViews();
     quiet(200);
 }
 

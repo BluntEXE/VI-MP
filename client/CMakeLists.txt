@@ -304,6 +304,16 @@ target_compile_options(frame_capture_test PRIVATE /W4 /EHsc /utf-8)
 target_link_libraries(frame_capture_test PRIVATE d3d12 dxgi windowscodecs ole32 crypt32)
 target_compile_options(shot_test PRIVATE /W4 /EHsc /utf-8)
 
+# game_view_test: synthetic D3D12 frames through the actual NUI helper. Pass the built vimp.exe as its argument.
+add_executable(game_view_test EXCLUDE_FROM_ALL game_view_test.cpp nui.cpp nui_surface.cpp nui_frame.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
+target_compile_options(game_view_test PRIVATE /W4 /EHsc /utf-8)
+target_link_libraries(game_view_test PRIVATE ws2_32 shcore windowscodecs ole32 d3d12 dxgi)
+
+# The example's Lua handlers with controlled delivery of client and server events.
+add_executable(game_view_calls_test game_view_calls_test.cpp)
+target_link_libraries(game_view_calls_test PRIVATE lua54)
+target_compile_options(game_view_calls_test PRIVATE /W4 /EHsc /utf-8)
+
 # blend_test: blend.h (the error blend of a copy's followed point, the teleport mark), no game.
 add_executable(blend_test blend_test.cpp)
 target_compile_options(blend_test PRIVATE /W4 /EHsc /utf-8)
