@@ -667,6 +667,18 @@
       <select id="g-${k}" data-game>${list.map(([val, l]) => `<option value="${esc(val)}" ${cur === val ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select><span></span>
       ${hint ? `<div class="hint">${hint}</div>` : ''}</div>`;
   };
+  // The Discord account row of Settings. Drawn on its own: the rest of the page is not redrawn while it is open (the
+  // player may be typing), but this row changes when the browser comes back from linking. The button says what it does
+  // (data-act), so a click never does the other thing than what it shows.
+  function drawDiscordLink() {
+    const note = $('#s-dlink-note'), btn = $('#s-dlink');
+    if (!note || !btn) return;
+    const d = (st.info.settings || {}).discordLink;
+    note.textContent = d == null ? t('set.discord_link.none') : d ? t('set.discord_link.as', { name: d }) : t('set.discord_link.yes');
+    btn.dataset.act = d == null ? 'discord_link' : 'discord_unlink';
+    btn.textContent = t(d == null ? 'set.discord_link.link' : 'set.discord_link.unlink');
+  }
+
   // Settings: its sections on the left, one shown at a time. Every row is drawn (the others hidden), so Save
   // sends all of them whichever section is open. The build, game and console are an installation's (Installations).
   // Advanced (traces and sync tuning, for tests and bug reports) shows only on the Beta channel; its rows are still
@@ -732,7 +744,7 @@
         ${SET_SECS.map((id) => `<a data-setsec="${id}" class="${st.setSec === id ? 'on' : ''}" ${id === 'advanced' && !beta ? 'hidden' : ''}>${esc(t(`set.sec.${id}`))}</a>`).join('')}
         <p>${esc(t('set.sec.where'))}</p></nav>
       <div class="setbody">
-      ${sec('player', pick('language', ...lh('language')) + text('name', ...lh('name')) + pick('discord', ...lh('discord')) + `<div class="row"><label>${esc(t('set.discord_link'))}</label><span class="note">${esc(v.discordLink == null ? t('set.discord_link.none') : v.discordLink ? t('set.discord_link.as', { name: v.discordLink }) : t('set.discord_link.yes'))}</span><div class="btn2" id="s-dlink">${esc(t(v.discordLink == null ? 'set.discord_link.link' : 'set.discord_link.unlink'))}</div>
+      ${sec('player', pick('language', ...lh('language')) + text('name', ...lh('name')) + pick('discord', ...lh('discord')) + `<div class="row"><label>${esc(t('set.discord_link'))}</label><span class="note" id="s-dlink-note"></span><div class="btn2" id="s-dlink"></div>
         <div class="hint">${esc(t('set.discord_link.hint'))}</div></div>`)}
       ${sec('voice', g ? inGame + rows(['voice', 'voice_mode', 'voice_volume', 'mic_gain']) + audioRows(g) : none)}
       ${sec('interface', g ? inGame + GAME().filter(([k]) => !['debug', 'voice', 'voice_mode', 'voice_volume', 'mic_gain'].includes(k)).map((r) => gamePick(g, r)).join('') : none)}
@@ -743,6 +755,7 @@
       ${sec('advanced', g ? `<p class="lead">${esc(t('set.h.advanced.hint'))}</p>` + rows(['debug']) + ADVANCED().map((r) => gamePick(g, r)).join('') : none)}
       <div class="save"><div class="connect" id="s-save"><span>${esc(t('common.save'))}</span></div></div>
       </div>`;
+    drawDiscordLink();
   }
   const showSetSec = (id) => {
     st.setSec = id;
@@ -1849,7 +1862,7 @@
     // The rail's "Plays on" card and Servers' "Change": Installations.
     if (tg.closest('#plays')) return showView('installs');
     const go = tg.closest('[data-view-go]'); if (go) return showView(go.dataset.viewGo);
-    if (tg.closest('#s-dlink')) return send({ cmd: (st.info.settings || {}).discordLink == null ? 'discord_link' : 'discord_unlink' });
+    if (tg.closest('#s-dlink')) { const act = tg.closest('#s-dlink').dataset.act; return act && send({ cmd: act }); }
     // A server's resources window: ✕ or a click outside it closes it.
     if (!$('#resbox').hidden) { if (tg.closest('[data-resclose]') || !tg.closest('.modal-card')) closeServerResources(); return; }
     // "+N" (or the heading) under a server's resources: all of them.
@@ -2095,7 +2108,8 @@
         drawHostStatus();
       } else if (st.view === 'installs') installsChanged();
       else if (st.view === 'settings' && mac) drawSettings();
-      else if (st.view !== 'settings') drawList();
+      else if (st.view === 'settings') drawDiscordLink();
+      else drawList();
       findLink();
     },
     link(l) {
