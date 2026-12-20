@@ -8,6 +8,7 @@
 //
 // Settings: vimp.ini beside this file (see vimp.ini.example). Log: vimp.log beside it.
 // Protocol: docs/PROTOCOL.md (the Rust side is proto/src/lib.rs).
+#include <climits>
 #include <mutex>
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -64,6 +65,7 @@
 #include <MinHook.h>
 #include "mapper.h"
 #include "scriptpeds.h"
+#include "scriptvehiclejobs.h"
 #include "nui.h"
 #include "mouseblock.h"
 #include "syscursor.h"
@@ -6755,53 +6757,63 @@ void carStep(Ped me) {
     logf("car command: 0x%016llX made in %llu ms, we drive it", (unsigned long long)model, (unsigned long long)(nowMs() - t0));
 }
 
-// CreateVehicle from resources (scripts.h askVehicle): made on spawnWorker's fiber too, in the order asked; the
-// script's thread waits for the result (vehicleResult). Made as mission entities, as the test car is: once the player
-// sits in one, it is ours and goes to the others as any car of ours does (sendStage2).
+// CreateVehicle from a resource is made on the spawn worker's fiber. A resource
+// owns its pending ticket and any ready result it hasn't taken yet. Delivered
+// cars are unchanged: once a player sits in one it can be shared normally.
 struct ScriptCar {
     int ticket = 0;
     uint64_t model = 0;
     Vector3 pos{};
     float heading = 0;
-    int state = 0;  // 0 asked, 1 made, -1 refused
+    int state = 0;  // CreatePed only: 1 made, -1 refused.
     Vehicle out{};
-    bool ped = false;  // CreatePed's (askScriptPed)
+    bool ped = false;
 };
 std::deque<ScriptCar> g_scriptCars;
-std::map<int, ScriptCar> g_scriptCarsDone;
+std::map<int, ScriptCar> g_scriptPedsDone;
+scriptvehiclejobs::Registry<Vehicle> g_scriptVehicleJobs;
+scriptpeds::Registry<Entity> g_scriptPeds;
 int g_scriptCarTicket = 0;
+int g_scriptCarMaking = 0;
 
-int askScriptCar(uint64_t model, float x, float y, float z, float heading) {
-    if (g_scriptCars.size() > 8) return 0;
+int queueScriptCar(const std::string& res, uint64_t model, float x, float y, float z, float heading, bool ped) {
+    if (g_scriptCars.size() > 8 || g_scriptCarTicket == INT_MAX) return 0;
     ScriptCar c;
     c.ticket = ++g_scriptCarTicket;
     c.model = model;
     c.pos = vec(x, y, z);
     c.heading = heading;
+    c.ped = ped;
+    if (!ped && !g_scriptVehicleJobs.ask(c.ticket, res)) return 0;
     g_scriptCars.push_back(c);
     return c.ticket;
 }
 
-int g_scriptCarMaking = 0;  // the ticket spawnVehicle is on: it left the queue but is not done
-
-int scriptCarResult(int ticket, Entity* out) {
-    auto f = g_scriptCarsDone.find(ticket);
-    if (f == g_scriptCarsDone.end()) {
-        if (ticket == g_scriptCarMaking) return 0;
-        for (auto& c : g_scriptCars)
-            if (c.ticket == ticket) return 0;
-        return -1;
-    }
-    *out = f->second.out;
-    int st = f->second.state;
-    g_scriptCarsDone.erase(f);
-    return st;
+int askScriptCar(const std::string& res, uint64_t model, float x, float y, float z, float heading) {
+    return queueScriptCar(res, model, x, y, z, heading, false);
 }
 
-// CreatePed from resources (scripts.h askPed): through the same queue. They live on this client only, as mission
-// entities: the world sweeps (population.h, clearworld.h) leave those alone and npcsync.h does not share them. Each
-// belongs to the resource that asked (scriptpeds.h) and is deleted with it.
-scriptpeds::Registry<Entity> g_scriptPeds;
+int scriptCarResult(const std::string& res, int ticket, Entity* out) {
+    switch (g_scriptVehicleJobs.poll(ticket, res, *out)) {
+    case scriptvehiclejobs::Poll::Pending: return 0;
+    case scriptvehiclejobs::Poll::Ready: return 1;
+    case scriptvehiclejobs::Poll::OtherResource: return -1;
+    case scriptvehiclejobs::Poll::Missing: break;
+    }
+    // Peds use the same worker but retain their existing resource-owned lifetime.
+    auto f = g_scriptPedsDone.find(ticket);
+    if (f != g_scriptPedsDone.end()) {
+        *out = f->second.out;
+        int state = f->second.state;
+        g_scriptPedsDone.erase(f);
+        return state;
+    }
+    if (!g_scriptPeds.wanted(ticket)) return -1;
+    if (ticket == g_scriptCarMaking) return 0;
+    for (const auto& c : g_scriptCars)
+        if (c.ped && c.ticket == ticket) return 0;
+    return -1;
+}
 
 void deleteBody(Ped p);
 
@@ -6811,9 +6823,8 @@ int askScriptPed(const std::string& res, uint64_t model, float x, float y, float
         logf("script ped: %s gets no more: %s", res.c_str(), why);
         return 0;
     }
-    int t = askScriptCar(model, x, y, z, scriptpeds::heading(heading));
+    int t = queueScriptCar(res, model, x, y, z, scriptpeds::heading(heading), true);
     if (t <= 0) return 0;
-    g_scriptCars.back().ped = true;
     g_scriptPeds.ask(t, res);
     return t;
 }
@@ -6879,28 +6890,71 @@ bool scriptPedTakesOrders(Entity ped) {
     return false;
 }
 
+// Only an exact unclaimed spawn result reaches here. Keep a car if a
+// player took it in the meantime, or if its occupancy cannot be confirmed.
+bool abandonedVehicleEmpty(Vehicle v) {
+    __try {
+        int passengers = vh::invoke<int>(0xEA19D1F9563AA0E3ull, v);  // GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS
+        if (passengers < 0 || passengers > 32) return false;
+        for (int seat = -1; seat < passengers; ++seat)
+            if (pedInSeat(v, seat).valid()) return false;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void deleteAbandonedScriptVehicle(Vehicle v) {
+    if (!v.valid() || !ENTITY::DOES_ENTITY_EXIST(v)) return;
+    for (const auto& [_, mv] : g_myVehicles)
+        if (mv.veh == v) return;
+    if (!abandonedVehicleEmpty(v)) return;
+    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
+    newcars::beforeDelete(v);
+    Entity ref = v;
+    vh::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&ref));  // DELETE_VEHICLE
+    if (ENTITY::DOES_ENTITY_EXIST(v)) {
+        ref = v;
+        ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&ref));
+    }
+}
+
+void scriptVehicleJobsStopped(const std::string& res) {
+    for (const auto& v : g_scriptVehicleJobs.stop(res)) deleteAbandonedScriptVehicle(v);
+    g_scriptCars.erase(std::remove_if(g_scriptCars.begin(), g_scriptCars.end(), [](const ScriptCar& c) {
+        return !c.ped && !g_scriptVehicleJobs.wanted(c.ticket);
+    }), g_scriptCars.end());
+}
+
 void scriptCarStep() {
+    for (const auto& v : g_scriptVehicleJobs.expireReady(nowMs())) deleteAbandonedScriptVehicle(v);
     if (g_scriptCars.empty() || (!g_scriptCars.front().ped && !newcars::room("a resource's car"))) return;
     ScriptCar c = g_scriptCars.front();
     g_scriptCars.pop_front();
     g_scriptCarMaking = c.ticket;
     uint64_t t0 = nowMs();
-    if (c.ped) scriptPedMake(c);
-    else if (!vh::invoke<BOOL>(0xD21824F5CAB09D98ull, c.model)) {  // IS_MODEL_A_VEHICLE
-        logf("script car %d: 0x%016llX is no vehicle model", c.ticket, (unsigned long long)c.model);
-        c.state = -1;
-    } else if (spawnVehicle(c.model, c.pos, c.heading, &c.out) && c.out.valid()) {
-        newcars::made(c.out);
-        ENTITY::SET_ENTITY_AS_MISSION_ENTITY(c.out, TRUE, TRUE);
-        c.state = 1;
-        logf("script car %d: 0x%016llX made in %llu ms", c.ticket, (unsigned long long)c.model, (unsigned long long)(nowMs() - t0));
-    } else {
-        logf("script car %d: spawnVehicle 0x%016llX refused", c.ticket, (unsigned long long)c.model);
-        c.state = -1;
+    if (c.ped) {
+        scriptPedMake(c);
+        g_scriptPedsDone[c.ticket] = c;
+        while (g_scriptPedsDone.size() > 32) g_scriptPedsDone.erase(g_scriptPedsDone.begin());
+    } else if (g_scriptVehicleJobs.wanted(c.ticket)) {
+        if (!vh::invoke<BOOL>(0xD21824F5CAB09D98ull, c.model)) {  // IS_MODEL_A_VEHICLE
+            logf("script car %d: 0x%016llX is no vehicle model", c.ticket, (unsigned long long)c.model);
+            g_scriptVehicleJobs.failed(c.ticket);
+        } else if (spawnVehicle(c.model, c.pos, c.heading, &c.out) && c.out.valid()) {
+            newcars::made(c.out);
+            if (g_scriptVehicleJobs.complete(c.ticket, c.out, nowMs())) {
+                ENTITY::SET_ENTITY_AS_MISSION_ENTITY(c.out, TRUE, TRUE);
+                logf("script car %d: 0x%016llX made in %llu ms", c.ticket, (unsigned long long)c.model, (unsigned long long)(nowMs() - t0));
+            } else {
+                // The game yielded while making it; a stop or reconnect took its ticket away.
+                deleteAbandonedScriptVehicle(c.out);
+                logf("script car %d: result discarded after its resource stopped", c.ticket);
+            }
+        } else {
+            logf("script car %d: spawnVehicle 0x%016llX refused", c.ticket, (unsigned long long)c.model);
+            g_scriptVehicleJobs.failed(c.ticket);
+        }
     }
-    g_scriptCarsDone[c.ticket] = c;
     g_scriptCarMaking = 0;
-    while (g_scriptCarsDone.size() > 32) g_scriptCarsDone.erase(g_scriptCarsDone.begin());  // never asked for
 }
 
 // ---- props: CreateObject from resources, and the map files of resources (mapper.h) -----------------------------
@@ -10292,6 +10346,7 @@ void scriptMain() {
             return v;
         };
         env.askVehicle = askScriptCar;
+        env.vehicleJobsResourceStopped = scriptVehicleJobsStopped;
         env.askPed = askScriptPed;
         env.pedsResourceStopped = scriptPedsStopped;
         env.deletePed = deleteScriptPed;
