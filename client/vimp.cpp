@@ -61,6 +61,11 @@
 #include "ui_kit.h"
 #include "concore.h"
 #include "native_prompts.h"
+#include "native_blip_names.h"
+#include "blip_legend.h"
+#include "map_categories.h"
+#include "map_tooltip.h"
+#include "blip_scale.h"
 #include "scripts.h"
 #include <MinHook.h>
 #include "mapper.h"
@@ -10600,6 +10605,20 @@ void scriptMain() {
     if (getGameVersion() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
     native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); },
                          g_cfg.promptDebug);
+    if (const char* reason = native_blip_names::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
+        logf("blips: custom labels unavailable, check %s", reason);
+    else
+        logf("blips: custom labels ready");
+    if (const char* reason = blip_legend::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
+        logf("blips: map legend unavailable, check %s", reason);
+    if (const char* reason = blip_scale::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
+        logf("blips: icon scale unavailable, check %s", reason);
+    if (const char* reason = map_tooltip::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(),
+                                              [](const char* line) { logf("[map-caption] %s", line); }))
+        logf("[map-caption] disabled: %s", reason);
+    if (const char* reason = map_categories::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(),
+                                                 [](const char* line) { logf("[map-tabs] %s", line); }))
+        logf("[map-tabs] disabled: %s", reason);
     // A game opened from the layer's own launcher, not by `vimp play`: offline until a server is picked (lobby.h).
     lobby::g_on = GetEnvironmentVariableA("VIMP_SERVER", nullptr, 0) == 0;
     if (lobby::g_on) {
