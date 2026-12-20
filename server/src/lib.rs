@@ -3588,6 +3588,7 @@ impl Core {
         e.seq_known = false;
         e.handed_at = Some(now);
         let epoch = e.epoch;
+        let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
             p.sees.remove(&net);
         }
@@ -3596,7 +3597,7 @@ impl Core {
         let tell: Vec<u16> = self
             .players
             .iter()
-            .filter(|(&i, p)| p.npcs && (p.sees.contains(&net) || i == to || i == from))
+            .filter(|(&i, p)| p.npcs && (i == to || i == from || (p.bucket == bucket && p.sees.contains(&net))))
             .map(|(&i, _)| i)
             .collect();
         for i in tell {
@@ -3639,6 +3640,7 @@ impl Core {
         e.last_hand_at = Some(now);
         e.kept_since = (to == 0).then_some(now);
         let epoch = e.epoch;
+        let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
             p.sees.remove(&net);
         }
@@ -3648,7 +3650,7 @@ impl Core {
         let tell: Vec<u16> = self
             .players
             .iter()
-            .filter(|(&i, p)| p.vehicles && (p.sees.contains(&net) || i == to || i == from))
+            .filter(|(&i, p)| p.vehicles && (i == to || i == from || (p.bucket == bucket && p.sees.contains(&net))))
             .map(|(&i, _)| i)
             .collect();
         for i in tell {
@@ -3674,12 +3676,13 @@ impl Core {
     /// Who sits in a seat now (0: free), to every player that takes vehicles and sees the vehicle or owns it,
     /// and to the one in the seat.
     fn seat_news(&mut self, net: u16, seat: i8, player: u16) {
-        let owner = self.entities.get(&net).map_or(0, |e| e.owner);
+        let Some(e) = self.entities.get(&net) else { return };
+        let (owner, bucket) = (e.owner, e.bucket);
         let body = blob::seat(net, seat, player, blob::SEAT_OK);
         let tell: Vec<u16> = self
             .players
             .iter()
-            .filter(|(&i, p)| p.vehicles && (p.sees.contains(&net) || i == owner || i == player))
+            .filter(|(&i, p)| p.vehicles && (i == owner || i == player || (p.bucket == bucket && p.sees.contains(&net))))
             .map(|(&i, _)| i)
             .collect();
         for i in tell {
