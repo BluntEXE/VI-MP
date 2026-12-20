@@ -11,6 +11,7 @@ the same everywhere. Only `vimp.exe` needs to know which layer it starts (`cli/s
 | minixs and any other larp fork that renamed its program | `minixs.exe`, or any program that reads `LARP_DATA_DIR` (`bin\`, the folder or `target\release\`) | `LARP_*` | `mods` by the program | no |
 | an older larp without its own mods loader | `bin\larp.exe` | `LARP_*` | `<folder>\mods` + ViceHook's loader `bin\xinput1_4.dll` | no |
 | VIctory and its forks (VIctory Raptor, VIcious Scarlett...) | `victory.exe` (the folder, `bin\` or `target\release\`) | `VICTORY_*` | `mods` by the program + ViceHook's loader beside it | no |
+| [VIctory Suspect](https://github.com/DKSus17/Suspect) (NVIDIA Edition) | `victory-suspect.exe` | `SUSPECT_*` | `mods` next to the engine, using its built-in loader | no |
 | Darner | `bin\darner.exe` | `DARNER_*` | `%DARNER_HOME%\mods`, else `%LOCALAPPDATA%\darner\mods` | no |
 | anything else | `runtime_command` | - | `runtime_mods` | no |
 
@@ -27,6 +28,18 @@ programs in each place, skipping the game, `vimp*.exe` and installers.
 
 All three programs start the game the same way: `<program> run <game> --console series-x --execute`.
 
+## VIctory Suspect on Windows
+
+Install the engine in the SUSPECT launcher first. In VI:MP, pick **VIctory Suspect** from the detected builds.
+For manual setup, browse to `victory-suspect.exe` in `%LOCALAPPDATA%\VIctorySuspect\versions\<version>`.
+The configuration program `VIctory-Suspect-Launcher.exe` is not the engine. From the command line the family
+name is `suspect`.
+
+VI:MP reads the game folder from `launcher\config.json` and uses the launcher's `data` and `suspect-cache`
+defaults, including a valid `cache-folder.txt` override. `VICTORY_SUSPECT_HOME` selects a custom installation.
+As with other builds, freeroam uses its own player data. VI:MP installs the client in the engine's local `mods`
+folder and leaves the launcher's shared story mods alone. Keep the engine folder free of story plugins for multiplayer.
+
 ## Picking one
 
 - The quick setup asks only for the folder: it lists the builds it found on the PC (and fills in the first),
@@ -34,7 +47,7 @@ All three programs start the game the same way: `<program> run <game> --console 
 - Settings > Game folder: the layer's folder (Browse: pick its program). Settings > Build: found by itself, or
   pick one when a folder holds more than one.
 - From a terminal: `vimp config larp <folder>` (the key keeps its old name) and `vimp config runtime
-  auto|larp|victory|darner|custom`, or `--larp` and `--runtime` on `install`, `status`, `remove` and `play`.
+  auto|larp|victory|bogdy|suspect|darner|custom`, or `--larp` and `--runtime` on `install`, `status`, `remove` and `play`.
 - Custom: `vimp config runtime custom`, `vimp config runtime_command "C:\X\x.exe run {game} --execute"` (`{game}`
   is the game exe) and `vimp config runtime_mods C:\X\mods` (where that layer, or ViceHook's loader, loads
   `ViceHook.dll` from). VI:MP only adds its own `VIMP_*` variables there.

@@ -601,7 +601,7 @@
   // ---- settings ----
   // Functions, not lists: their labels follow the language.
   const OPTS = () => ({
-    runtime: [['', t('opt.runtime.auto')], ['larp', t('opt.runtime.larp')], ['victory', t('opt.runtime.victory')], ['bogdy', t('opt.runtime.bogdy')], ['darner', 'Darner'], ['custom', t('opt.runtime.custom')]],
+    runtime: [['', t('opt.runtime.auto')], ['larp', t('opt.runtime.larp')], ['victory', t('opt.runtime.victory')], ['bogdy', t('opt.runtime.bogdy')], ['suspect', t('opt.runtime.suspect')], ['darner', 'Darner'], ['custom', t('opt.runtime.custom')]],
     console: [['', t('opt.console.auto')], ['x', t('opt.console.x')], ['s', t('opt.console.s')]],
     base_save: [['off', t('opt.base_save.off')], ['on', t('opt.base_save.on')]],
     auto_update: [['auto', t('opt.update.auto')], ['notify', t('opt.update.notify')], ['off', t('opt.update.off')]],
@@ -2178,13 +2178,13 @@
         : 'C:\\Larp';
       later(() => window.vimp.picked({ what: m.what, path }));
     } else if (m.cmd === 'setup_check') {
-      const p = m.larp.trim(), names = { larp: 'larp', victory: 'VIctory', darner: 'Darner' };
-      const fam = /vodka|larp|minixs/i.test(p) ? 'larp' : /raptor|victory/i.test(p) ? 'victory' : /darner/i.test(p) ? 'darner' : null;
+      const p = m.larp.trim(), names = { larp: 'larp', suspect: 'VIctory Suspect', victory: 'VIctory', darner: 'Darner' };
+      const fam = /suspect/i.test(p) ? 'suspect' : /vodka|larp|minixs/i.test(p) ? 'larp' : /raptor|victory/i.test(p) ? 'victory' : /darner/i.test(p) ? 'darner' : null;
       let layer;
       if (!p) layer = { ok: false, text: 'No folder yet.', other: null };
-      else if (!fam) layer = { ok: false, text: `${p} is not a game folder VI:MP knows: no bin\\larp.exe, vodka.exe, bin\\darner.exe or victory.exe`, other: null };
+      else if (!fam) layer = { ok: false, text: `${p} is not a game folder VI:MP knows: no bin\\larp.exe, vodka.exe, bin\\darner.exe, victory-suspect.exe or victory.exe`, other: null };
       else {
-        const exe = fam === 'victory' ? 'victory.exe' : fam === 'darner' ? 'bin\\darner.exe' : /vodka/i.test(p) ? 'vodka.exe' : 'bin\\larp.exe';
+        const exe = fam === 'suspect' ? 'victory-suspect.exe' : fam === 'victory' ? 'victory.exe' : fam === 'darner' ? 'bin\\darner.exe' : /vodka/i.test(p) ? 'vodka.exe' : 'bin\\larp.exe';
         const build = /vodka/i.test(p) ? 'VODKA' : /raptor/i.test(p) ? 'VIctory Raptor' : names[fam];
         layer = { ok: true, text: `${build} found: ${p}\\${exe}`, family: fam, build, label: `${build} · ${p.split('\\').pop()}`, root: p, mods: `${p}\\mods` };
       }
