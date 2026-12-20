@@ -91,6 +91,13 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/nui_surface_generation_test" client/nui_surface_generation_test.cpp
           "$RUNNER_TEMP/nui_surface_generation_test"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: NUI callback bridge (offline)
+        run: node --test tools/test-nui-callbacks.mjs
+
       - name: Confirmed scenario selection (offline)
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/activity_choice_test" client/activity_choice_test.cpp
