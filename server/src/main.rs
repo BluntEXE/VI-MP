@@ -6,6 +6,7 @@
 //! Std only, one thread, no game: runs on the host's PC or on a VPS.
 
 mod preflight;
+mod resource_doctor;
 
 use std::collections::HashSet;
 use std::net::UdpSocket;
@@ -31,12 +32,13 @@ const TEMP_BAN_MINUTES: u64 = 10;
 
 fn usage() -> ! {
     eprintln!(
-        "vimp-server check [--json] [same server flags]: check local configuration, resources and UDP/TCP, then exit.
+        "vimp-server check [--json] [--resource-doctor] [same server flags]: check local configuration, resources and UDP/TCP, then exit.
          vimp-server [--bind 127.0.0.1:{DEFAULT_PORT}] [--max 32] [--range 300] [--hz 20] [--name VI:MP] [--spawn x,y,z[,heading]]
-                     [--password P] [--cfg server.cfg] [--resources dir]
+                     [--password P] [--cfg server.cfg] [--resources dir] [--health-port PORT]
          --range: metres within which players see each other ({MIN_RANGE} to {MAX_RANGE}; cfg: vimp_range).
          --hz: snapshots a second ({MIN_TICK_HZ} to {MAX_TICK_HZ}; cfg: vimp_tick_hz). Clients send 30 poses a second (fixed since 0.3.3; older clients follow setr vimp_pose_hz).
          --bind 0.0.0.0:{DEFAULT_PORT} accepts players from other PCs (open the UDP port in the firewall).
+         --health-port: optional read-only HTTP health endpoint on 127.0.0.1 only (off by default).
          --name: what the server list shows. --spawn: where freeroam players start.
          --password: players must give it to join (the server list shows the server as locked).
          --cfg: a FiveM-style server.cfg (ensure/start, set/setr/sets, exec, sv_hostname, sv_maxclients,
@@ -54,9 +56,11 @@ fn usage() -> ! {
 
 struct Opts {
     json: bool,
+    resource_doctor: bool,
     cfg_path: Option<String>,
     cfg: Option<ServerCfg>,
     resources: Option<String>,
+    health_port: Option<u16>,
     /// The masterlist's URL, when sv_master 1 publishes the server.
     master: Option<String>,
 }
@@ -79,7 +83,7 @@ fn movement_config(c: &mut Config, max_speed: Option<&str>, log: &dyn Fn(&str)) 
 }
 
 fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) -> (String, Config, Opts) {
-    let mut o = Opts { json: false, cfg_path: None, cfg: None, resources: None, master: None };
+    let mut o = Opts { json: false, resource_doctor: false, cfg_path: None, cfg: None, resources: None, health_port: None, master: None };
     let mut bind: Option<String> = None;
     let mut c = Config::default();
     c.min_client = Some(env!("CARGO_PKG_VERSION").to_string());  // vimp_min_client_version server (see below)
@@ -89,9 +93,11 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
         let mut v = || a.next().unwrap_or_else(|| usage());
         match k.as_str() {
             "--json" if check => o.json = true,
+            "--resource-doctor" if check => o.resource_doctor = true,
             "--bind" => bind = Some(v()),
             "--cfg" => o.cfg_path = Some(v()),
             "--resources" => o.resources = Some(v()),
+            "--health-port" => o.health_port = Some(v().parse::<u16>().ok().filter(|&p| p > 0).unwrap_or_else(|| usage())),
             "--max" => max = Some(v().parse().unwrap_or_else(|_| usage())),
             "--range" => range = Some(v().parse().unwrap_or_else(|_| usage())),
             "--hz" => hz = Some(v().parse().unwrap_or_else(|_| usage())),
@@ -1105,6 +1111,16 @@ fn main() {
             None
         }
     };
+    let mut observer = opts.health_port.and_then(|port| match vimp_server::observability::Observer::listen(port, tick_hz) {
+        Ok(o) => {
+            log(&format!("health: local read-only listener on http://{}/healthz", o.addr()));
+            Some(o)
+        }
+        Err(e) => {
+            log(&format!("health: cannot listen on 127.0.0.1:{port}: {e} (disabled)"));
+            None
+        }
+    });
     let mut master = match &opts.master {
         Some(url) => {
             if bind.starts_with("127.") || bind.starts_with("localhost") {
@@ -1228,7 +1244,7 @@ fn main() {
             let words: Vec<&str> = line.split_whitespace().collect();
             if words[0].eq_ignore_ascii_case("profiler") {
                 let base = opts.cfg_path.as_ref().and_then(|p| std::path::Path::new(p).parent()).unwrap_or(std::path::Path::new(""));
-                for l in s.rt.profiler().command(&words, &base.join("profiles"), &s.rt.resource_names()) {
+                for l in s.rt.profiler_command(&words, &base.join("profiles")) {
                     log(&l);
                 }
                 continue;
@@ -1263,7 +1279,8 @@ fn main() {
             }
         }
         if now >= next_tick {
-            tick_late_max = tick_late_max.max(now - next_tick);
+            let lateness = now - next_tick;
+            tick_late_max = tick_late_max.max(lateness);
             if let Some(s) = rt.as_mut() {
                 for id in core.player_ids() {
                     s.rt.set_player_pos(id, core.player_pos(id));
@@ -1275,6 +1292,15 @@ fn main() {
                 core.set_script_commands(s.rt.command_names());
             }
             core.step(ms());
+            if let Some(o) = observer.as_mut() {
+                let at = Instant::now();
+                o.tick(at, lateness, || vimp_server::observability::Counters {
+                    players: core.player_count(),
+                    capacity: max,
+                    entities: core.entity_count(),
+                    scripts: rt.as_ref().map(|s| s.rt.observability_metrics()),
+                });
+            }
             next_tick += period;
             if next_tick < now {
                 next_tick = now + period;
@@ -1369,7 +1395,7 @@ mod resource_lifecycle_tests {
         resource(&root, "other", "", "SetConvar('other_ran', 'yes')");
         let file = root.join("server.cfg");
         fs::write(&file, "set vimp_db off\nensure guard\nensure child\nensure other\n").unwrap();
-        let opts = Opts { json: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, master: None };
+        let opts = Opts { json: false, resource_doctor: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, health_port: None, master: None };
         let mut core = Core::new(Config::default());
         let mut s = load_resources(&opts, &mut core, &mut Vec::new()).unwrap();
         assert_eq!(s.mgr.started(), ["guard", "other"]);

@@ -21,6 +21,7 @@
 #include "main.h"
 #include "native_prompts.h"
 #include "scripts.h"
+#include "scriptvehiclejobs.h"
 #include "voice.h"
 #include "wire.h"
 
@@ -304,6 +305,43 @@ int sessionTest() {
     return g_errors ? 1 : 0;
 }
 
+int voiceApiTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.myServerId = []() { return 42; };
+    scripts::init(env, ".");
+    startTestResource("voice_api", R"lua(
+        MumbleSetVoiceChannel(12)
+        MumbleSetVoiceTarget(1)
+        MumbleAddVoiceTargetPlayer(1, PlayerId())
+        MumbleAddVoiceTargetPlayer(1, 1007)
+        MumbleAddVoiceTargetPlayer(1, 1008)
+        MumbleAddVoiceTargetChannel(1, 9)
+        RegisterCommand('removevoice', function()
+            MumbleClearVoiceChannel()
+            MumbleRemoveVoiceTargetPlayer(1, 1007)
+        end, false)
+    )lua");
+    scripts::tick();
+    const auto& s = voice::scripted();
+    auto has = [](const auto& values, int n) {
+        for (auto v : values) if (v == n) return true;
+        return false;
+    };
+    if (!s.active || s.channel != 12 || !s.hasTarget || !has(s.targetPlayers, 42) ||
+        !has(s.targetPlayers, 7) || !has(s.targetPlayers, 8) || !has(s.targetChannels, 9)) ++g_errors;
+    if (!scripts::command("removevoice")) ++g_errors;
+    scripts::tick();
+    if (s.channel != 0 || !s.hasTarget || !has(s.targetPlayers, 42) ||
+        has(s.targetPlayers, 7) || !has(s.targetPlayers, 8) || !has(s.targetChannels, 9)) ++g_errors;
+    scripts::reset();
+    std::printf(g_errors ? "voice API test failed: %d\n" : "voice API test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int g_quits = 0;
 
 int boneTest() {
@@ -536,6 +574,81 @@ int pauseTest() {
     return g_errors ? 1 : 0;
 }
 
+// Exercise the actual Lua CreateVehicle bridge and stop notification without
+// the game. The worker finishes one car before stop and another after it.
+int vehicleJobsTest() {
+    static scriptvehiclejobs::Registry<Entity> requests;
+    static int ticket = 0, delivered = 0;
+    static std::vector<std::pair<std::string, Entity>> abandoned;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "viewer received")) ++delivered;
+    };
+    env.askVehicle = [](const std::string& res, uint64_t model, float x, float y, float z, float h) {
+        if (model != 0x10B562DEC1E138AAull || x != 1 || y != 2 || z != 3 || h != 4) ++g_errors;
+        return requests.ask(++ticket, res) ? ticket : 0;
+    };
+    env.vehicleResult = [](const std::string& res, int id, Entity* out) {
+        switch (requests.poll(id, res, *out)) {
+        case scriptvehiclejobs::Poll::Pending: return 0;
+        case scriptvehiclejobs::Poll::Ready: return 1;
+        default: return -1;
+        }
+    };
+    env.vehicleJobsResourceStopped = [](const std::string& res) {
+        for (const auto& ref : requests.stop(res)) abandoned.emplace_back(res, ref);
+    };
+    scripts::init(env, ".");
+    startTestResource("invalid", R"lua(
+        local function attempt()
+            return CreateVehicle('0x10B562DEC1E138AA', 1, 2, 3, 4)
+        end
+        -- A resource's top-level chunk is managed and may yield; the intervening
+        -- C callback here intentionally cannot.
+        local ok, err = pcall(table.sort, {2, 1}, function() return attempt() end)
+        assert(not ok and err:find('outside a thread'))
+        CreateThread(function()
+            -- A plain Lua coroutine is yieldable but is not owned by the VI:MP scheduler.
+            local nested, why = coroutine.resume(coroutine.create(attempt))
+            assert(not nested and why:find('outside a thread'))
+        end)
+    )lua");
+    scripts::tick();
+    if (ticket != 0) ++g_errors;
+    startTestResource("garage", R"lua(
+        local function request()
+            CreateVehicle('0x10B562DEC1E138AA', 1, 2, 3, 4)
+            error('stopped garage continued')
+        end
+        CreateThread(request)
+        CreateThread(request)
+    )lua");
+    scripts::tick();
+    if (ticket != 2) ++g_errors;
+    startTestResource("viewer", R"lua(
+        -- The managed top-level resource itself remains allowed to wait.
+        assert(CreateVehicle('0x10B562DEC1E138AA', 1, 2, 3, 4) > 0)
+        print('viewer received')
+    )lua");
+    scripts::tick();
+    if (ticket != 3) ++g_errors;
+    Entity justReady{}, late{}, someoneElses{};
+    justReady.a = 0x510; justReady.b = 3;
+    late.a = 0x510; late.b = 4;
+    someoneElses.a = 0x550; someoneElses.b = 1;
+    if (!requests.complete(1, justReady, 1)) ++g_errors;
+    scripts::onBlob(5, std::vector<uint8_t>{'g', 'a', 'r', 'a', 'g', 'e'});
+    if (abandoned.size() != 1 || abandoned.front().first != "garage" || !(abandoned.front().second == justReady)) ++g_errors;
+    if (requests.complete(2, late, 2) || !requests.complete(3, someoneElses, 2)) ++g_errors;
+    for (int i = 0; i < 5; ++i) scripts::tick();
+    scripts::reset();
+    if (abandoned.size() != 1 || delivered != 1) ++g_errors;
+    std::printf(g_errors ? "vehicle jobs test failed: %d\n" : "vehicle jobs test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int g_pedAsks = 0, g_pedAnims = 0, g_pedDeletes = 0, g_pedTicks = 0;
 bool g_pedFar = false;
 std::string g_pedStops;
@@ -555,7 +668,8 @@ int pedTest() {
         g_pedTicks = 0;
         return ++g_pedAsks;
     };
-    env.vehicleResult = [](int ticket, Entity* out) {
+    env.vehicleResult = [](const std::string& res, int ticket, Entity* out) {
+        if (res != "shop") ++g_errors;
         if (++g_pedTicks < 3) return 0;
         if (ticket == 3) return -1;
         out->a = 0x5000 + static_cast<uint64_t>(ticket);
@@ -956,14 +1070,48 @@ int networkTest() {
     env.pool = [](int type) { ++g_poolReads; return g_pools[type]; };
     env.askControl = [](int net) { g_asked.push_back(net); };
     scripts::init(env, ".");
+    // The third reference gets local handle 3, which is the network ID of a different vehicle.
     g_net = {{thing(0x10), 5, 5, false}, {thing(0x20), 9, 9, false}, {thing(0x30), 300, 5, true}, {thing(0x40), 301, 9, true},
-             {thing(0x50), 302, 0, true}, {thing(0x70), 303, 77, true}};
+             {thing(0x50), 302, 0, true}, {thing(0x70), 303, 77, true}, {thing(0x80), 3, 9, true}};
     g_pools[2] = {thing(0x30), thing(0x40), thing(0x50), thing(0x60)};
     g_pools[3] = {thing(0x10), thing(0x20)};
     startTestResource("net", R"lua(
         local mine, theirs, kept = NetToVeh(300), NetworkGetEntityFromNetworkId(301), NetworkGetEntityFromNetworkId('302')
         local cars = GetGamePool('CVehicle')
         local alone = cars[4]
+        local other = NetToVeh(3)
+        assert(mine == 3 and other ~= mine)
+        assert(GetEntityFromStateBagName('entity:3') == 3) -- legacy parser is still a network ID
+        assert(GetEntityHandleFromStateBagName('entity:3') == other)
+        assert(GetEntityHandleFromStateBagName('entity:300') == mine)
+        Entity(3).state:set('location', 'other', false)
+        Entity(300).state:set('location', 'mine', false)
+        assert(Entity(mine).state.location == 'other') -- documented network-ID semantics
+        assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
+        assert(GetStateBagValue(GetEntityStateBagNameFromHandle(mine), 'location') == 'mine')
+        assert(GetEntityStateBagNameFromHandle(other) == 'entity:3')
+        assert(GetEntityStateBagNameFromHandle(alone) == nil)
+        assert(GetEntityStateBagNameFromHandle(tostring(mine)) == nil)
+        for _, bad in ipairs({false, {}, 3, '', 'global', 'player:3', 'entity:03', 'entity:0', 'entity:3.0',
+            'entity:+3', 'entity:3\n', 'entity:3\0', 'entity:65539', 'entity:65535', 'entity:9999999999999999999'}) do
+            assert(GetEntityHandleFromStateBagName(bad) == 0)
+        end
+        assert(GetEntityHandleFromStateBagName(nil) == 0)
+        CreateThread(function()
+            while NetworkDoesNetworkIdExist(3) do Wait(0) end
+            assert(GetEntityFromStateBagName('entity:3') == 3)
+            assert(GetEntityHandleFromStateBagName('entity:3') == 0)
+            assert(GetEntityStateBagNameFromHandle(other) == nil)
+            assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
+            print('bag stream-out')
+            repeat Wait(0) until NetworkDoesNetworkIdExist(3)
+            local replacement = GetEntityHandleFromStateBagName('entity:3')
+            assert(replacement ~= 0 and replacement ~= mine and replacement ~= other)
+            assert(GetEntityStateBagNameFromHandle(other) == nil)
+            assert(GetEntityStateBagNameFromHandle(replacement) == 'entity:3')
+            assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
+            print('bag ID reused')
+        end)
         local fuel = GetVehicleFuelState(mine)
         assert(fuel.capacity == 60 and fuel.level == 15 and fuel.fraction == 0.25)
         assert(GetVehicleFuelState(NetToPed(5)) == nil and GetVehicleFuelLevel(NetToVeh(303)) == nil)
@@ -1025,10 +1173,16 @@ int networkTest() {
     scripts::tick();
     expectLines(g_shownLines, "handed over", 0);
     g_net[3].owner = 5;
+    g_net.pop_back();
     g_pools[2].resize(1);
     Sleep(2);
     scripts::tick();
     expectLines(g_shownLines, "handed over 301", 1);
+    expectLines(g_shownLines, "bag stream-out", 1);
+    g_net.push_back({thing(0x90), 3, 9, true});
+    Sleep(2);
+    scripts::tick();
+    expectLines(g_shownLines, "bag ID reused", 1);
     scripts::reset();
     std::printf(g_errors ? "network test failed: %d\n" : "network test passed\n", g_errors);
     return g_errors ? 1 : 0;
@@ -1041,6 +1195,7 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--npc-outfit-test") == 0) return npcOutfitTest();
     if (argc > 1 && std::strcmp(argv[1], "--session-test") == 0) return sessionTest();
+    if (argc > 1 && std::strcmp(argv[1], "--voice-api-test") == 0) return voiceApiTest();
     if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
     if (argc > 1 && std::strcmp(argv[1], "--language-test") == 0) return languageTest();
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();
@@ -1053,6 +1208,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
     if (argc > 1 && std::strcmp(argv[1], "--marker-test") == 0) return markerTest();
     if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();
+    if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;
