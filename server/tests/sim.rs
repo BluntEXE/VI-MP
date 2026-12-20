@@ -5116,13 +5116,13 @@ fn a_game_that_never_reports_is_put_out_but_not_on_the_server_s_own_machine() {
     assert!(not_taken(&r).is_some_and(|s| s.contains("cannot be read")), "{:?}", r.core.log);
 }
 
-/// As the server ships: the game's own people, traffic and parked cars are shared (HELLO_NPCS and HELLO_TRAFFIC are
-/// answered; one game makes them where two players meet). Handing them over stays off.
+/// As the server ships: the game's own people are shared (HELLO_NPCS is answered; one game makes them where two
+/// players meet), its traffic and parked cars are not for now (HELLO_TRAFFIC gets no answer). Handing over stays off.
 #[test]
-fn ambient_people_and_traffic_are_shared_by_default() {
+fn ambient_people_are_shared_and_traffic_is_not_by_default() {
     use vimp_proto::{blob, Item};
     let cfg = Config::default();
-    assert!(cfg.npc_sync && !cfg.npc_handover && cfg.traffic_sync && cfg.parked_sync && !cfg.traffic_handover);
+    assert!(cfg.npc_sync && !cfg.npc_handover && !cfg.traffic_sync && !cfg.parked_sync && !cfg.traffic_handover);
     let mut core = Core::new(cfg);
     core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 1), 0);
     let _ = core.take_out();
@@ -5144,7 +5144,7 @@ fn ambient_people_and_traffic_are_shared_by_default() {
         .collect();
     assert!(answered.contains(&blob::KIND_HELLO_VEHICLES), "players' vehicles are still shared");
     assert!(answered.contains(&blob::KIND_HELLO_NPCS), "the game's own people are shared (one game makes them where two players meet)");
-    assert!(answered.contains(&blob::KIND_HELLO_TRAFFIC), "and the game's own traffic and parked cars");
+    assert!(!answered.contains(&blob::KIND_HELLO_TRAFFIC), "the game's own traffic and parked cars are not shared");
 }
 
 #[test]

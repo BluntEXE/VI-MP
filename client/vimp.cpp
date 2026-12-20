@@ -365,10 +365,13 @@ struct Settings {
     std::string theme;                       // theme: a theme's name, none, or empty: the one installed last
     // Phase 1-6 sync plan: every feature is always on (objects, NPCs, traffic, crime, vehicle and player polish), each
     // negotiated with the server in its HELLO_*. Only these tune it.
-    // S13-S15 shared ambient traffic and parked cars, no setting: where two players meet one game makes the cars
-    // (trafficsync.h, npcowner.h), so the same parked car is not shown twice.
-    bool trafficSync = true;
-    bool parkedSync = true;
+    // S13-S15 shared ambient traffic and parked cars: off for now, no setting (2026-12-20: sharing the game's own cars
+    // brought more trouble than it solved; a police car one player saw stood in the other's game too). We never say
+    // HELLO_TRAFFIC, so even a server that still shares cars shares none of ours and sends us none; every game keeps
+    // its world to players and their cars, and the world sweep (clearworld.h) takes the game's own cars away. The code
+    // stays (trafficsync.h, npcowner.h): true again here and on the server brings it back.
+    bool trafficSync = false;
+    bool parkedSync = false;
     int trafficMax = 12;                     // S13: traffic_max
     int parkedMax = 16;                      // S14: parked_max
     float trafficRadius = 150.0f;            // S13: traffic_radius
