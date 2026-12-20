@@ -45,7 +45,7 @@ struct State {
 } g;
 
 // Local test builds can opt in before the two-client lifecycle check.
-#ifdef VIMP_EXPERIMENTAL_HANDHELD_PHONE
+#if defined(VIMP_EXPERIMENTAL_HANDHELD_PHONE) && VIMP_EXPERIMENTAL_HANDHELD_PHONE
 constexpr bool kHandheldEnabled = true;
 #else
 constexpr bool kHandheldEnabled = false;
