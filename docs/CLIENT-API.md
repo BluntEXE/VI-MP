@@ -341,12 +341,12 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 | Functions | Arguments & units | Behavior |
 |---|---|---|
 | `MumbleIsConnected()` | — | Returns `true` (`mumbleConnected` fires 500 ms after resource start). |
-| `MumbleSetVoiceChannel(ch)` / `NetworkSetVoiceChannel(ch)` / `NetworkClearVoiceChannel()` | `ch: integer` (`0` = none) | Sets active voice channel. |
+| `MumbleSetVoiceChannel(ch)` / `NetworkSetVoiceChannel(ch)` / `MumbleClearVoiceChannel()` / `NetworkClearVoiceChannel()` | `ch: integer` (`0` = none) | Sets or clears the active voice channel. |
 | `MumbleGetVoiceChannelFromServerId(id)` | `id: integer` | Local channel or `Player(id).state.assignedChannel`. |
 | `MumbleAddVoiceChannelListen(ch)` / `MumbleRemoveVoiceChannelListen(ch)` | `ch: integer` | Listen to audio sent to channel `ch`. |
 | `MumbleSetVoiceTarget(t)` / `MumbleClearVoiceTarget(t)` | `t: integer` (`0` = plain proximity) | Selects outgoing voice target (overrides plain proximity once set). |
 | `MumbleAddVoiceTargetChannel(t, ch)` / `MumbleRemoveVoiceTargetChannel(t, ch)` / `MumbleClearVoiceTargetChannels(t)` | `t`, `ch` | Manages target channel list. |
-| `MumbleAddVoiceTargetPlayerByServerId(t, id)` / `MumbleRemoveVoiceTargetPlayerByServerId(t, id)` / `MumbleAddVoiceTargetPlayer(t, idx)` / `MumbleClearVoiceTargetPlayers(t)` | `t`, `id`/`idx` | Manages target player list. |
+| `MumbleAddVoiceTargetPlayerByServerId(t, id)` / `MumbleRemoveVoiceTargetPlayerByServerId(t, id)` / `MumbleAddVoiceTargetPlayer(t, idx)` / `MumbleRemoveVoiceTargetPlayer(t, idx)` / `MumbleClearVoiceTargetPlayers(t)` | `t`, `id`/`idx` | Manages target player list; `idx` is a client player index, not a server ID. |
 | `MumbleSetTalkerProximity(dist)` / `MumbleGetTalkerProximity()` / `NetworkSetTalkerProximity` / `NetworkGetTalkerProximity` | `dist: number` (**meters**, server cap **100 m**) | Proximity talk radius and distance attenuation. |
 | `MumbleIsPlayerTalking(idx)` / `NetworkIsPlayerTalking(idx)` | `idx: integer` | True while transmitting or voice arrived in the last **250 ms**. |
 | `MumbleSetVolumeOverrideByServerId(id, vol)` / `MumbleSetVolumeOverride(idx, vol)` | `vol: number` (`0.0..1.0`, `-1` resets) | Flat volume playback (no 3D falloff). |
