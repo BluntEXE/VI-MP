@@ -35,6 +35,7 @@ pub struct Info {
     pub vars: Vec<(String, String)>,
     /// The chat commands the server answers (Core::chat_commands): "vimpChat".
     pub chat_commands: Vec<String>,
+    pub chat_fallback: bool,
     /// The client files (Core::file_index), for `/vimp/files.json` and `/vimp/file/<sha256>`.
     pub files: Arc<FileIndex>,
     /// The streamed files (Core::stream_index), for `/vimp/stream.json` and `/vimp/stream/<sha256>`.
@@ -135,7 +136,8 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-pub(crate) fn esc(s: &str) -> String {
+/// Quote a string for one JSON value.
+pub fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
     for c in s.chars() {
@@ -173,9 +175,10 @@ impl Info {
                 // also puts the picture here, in base64; nothing of VI:MP's reads it, so it is left out.)
                 let icon = self.banner.as_ref().map(|i| format!("\"bannerVersion\":\"{}\",", i.version)).unwrap_or_default()
                     + &self.icon.as_ref().map(|i| format!("\"iconVersion\":\"{}\",", i.version)).unwrap_or_default();
+                let fallback = if self.chat_fallback { "\"commandFallback\":true," } else { "" };
                 // FXServer's fields, then VI:MP's chat: the clients' /help lists these commands and sends them here.
                 Some(format!(
-                    "{{\"enhancedHostSupport\":false,{icon}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{\"commands\":[{}]}}}}",
+                    "{{\"enhancedHostSupport\":false,{icon}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{{fallback}\"commands\":[{}]}}}}",
                     res.join(","),
                     esc(&format!("VI:MP {}", self.version)),
                     vars.join(","),
@@ -484,6 +487,8 @@ mod tests {
             i.respond("/info.json").unwrap(),
             r#"{"enhancedHostSupport":false,"resources":["pma-voice","hello"],"server":"VI:MP 0.1.0","vars":{"sv_hostname":"My server","tags":"rp, en","sv_maxClients":"32"},"version":0,"vimpChat":{"commands":["passive","kick","car"]}}"#
         );
+        let fallback = Info { chat_fallback: true, ..i.clone() };
+        assert!(fallback.respond("/info.json").unwrap().contains(r#""vimpChat":{"commandFallback":true,"commands":["passive""#));
         assert_eq!(
             i.respond("/players.json?x=1").unwrap(),
             r#"[{"endpoint":"127.0.0.1","id":1,"identifiers":["vimp:Ana"],"name":"Ana","ping":42},{"endpoint":"127.0.0.1","id":2,"identifiers":["vimp:Eva \"the boss\""],"name":"Eva \"the boss\"","ping":0}]"#

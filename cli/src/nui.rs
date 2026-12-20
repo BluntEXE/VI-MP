@@ -79,6 +79,7 @@ const TO_PMESSAGE: u8 = 12;
 const FROM_CALL: u8 = 10;
 const FROM_HELLO: u8 = 11;
 const FROM_LOG: u8 = 13;
+const FROM_CONSOLE: u8 = 17;
 const TO_DEVTOOLS: u8 = 14;
 // In-game mode only (`--surface`): the picture's section and the input ring (nui_surface.rs). Fields: picture
 // section, width, height, frame event, input section, input event. An older vimp.asi never passes `--surface`.
@@ -86,7 +87,7 @@ const FROM_SURFACE: u8 = 15;
 // In-game mode only: vimp.asi cannot show the pictures or take the game's input (it says why in its log): back to
 // the window over the game. No fields.
 const TO_SURFACE_OFF: u8 = 16;
-const FROM_GAME_VIEW: u8 = 17;
+const FROM_GAME_VIEW: u8 = 18;
 /// In-game mode: how long the capture may run, with a page shown, before its first picture; past it the window
 /// mode takes over (vimp.asi has not heard FROM_SURFACE yet, so it is still in the window mode).
 const FIRST_PICTURE_WAIT: Duration = Duration::from_secs(10);
@@ -1395,15 +1396,28 @@ fn handle_ipc(calls: &Arc<Mutex<TcpStream>>, proxy: &tao::event_loop::EventLoopP
             }
             send(calls, FROM_CALL, &[res.as_bytes(), name.as_bytes(), body.as_bytes(), id.as_bytes()]);
         }
+        Some(IpcMsg::Say { res, level, msg }) => {
+            if !valid_resource_name(&res) {
+                return;
+            }
+            let clean: String = msg.chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').take(16384).collect();
+            send(calls, FROM_CONSOLE, &[res.as_bytes(), level.as_bytes(), clean.as_bytes()]);
+        }
         Some(IpcMsg::OpenUrl { url }) => {
             open_external(&url);
         }
-        Some(IpcMsg::Log { res, msg }) => {
+        Some(IpcMsg::Log { res, msg, stack }) => {
             if !valid_resource_name(&res) {
                 return;
             }
             let clean: String = msg.chars().take(512).collect();
-            send(calls, FROM_LOG, &[res.as_bytes(), clean.as_bytes()]);
+            match stack {
+                Some(stack) => {
+                    let stack: String = stack.chars().take(2048).collect();
+                    send(calls, FROM_LOG, &[res.as_bytes(), clean.as_bytes(), stack.as_bytes()]);
+                }
+                None => send(calls, FROM_LOG, &[res.as_bytes(), clean.as_bytes()]),
+            }
         }
         None => {}
     }
@@ -1412,9 +1426,10 @@ fn handle_ipc(calls: &Arc<Mutex<TcpStream>>, proxy: &tao::event_loop::EventLoopP
 #[derive(Debug, PartialEq, Eq)]
 enum IpcMsg {
     RootReady,
+    Say { res: String, level: String, msg: String },
     Call { id: String, res: String, name: String, body: String },
     OpenUrl { url: String },
-    Log { res: String, msg: String },
+    Log { res: String, msg: String, stack: Option<String> },
 }
 
 /// Parses a flat JSON object sent by `ROOT` (`window.ipc.postMessage(JSON.stringify(...))`).
@@ -1422,6 +1437,11 @@ fn parse_ipc(raw: &str) -> Option<IpcMsg> {
     let t = json_string_field(raw, "t")?;
     match t.as_str() {
         "root_ready" => Some(IpcMsg::RootReady),
+        "say" => Some(IpcMsg::Say {
+            res: json_string_field(raw, "res")?,
+            level: json_string_field(raw, "level")?,
+            msg: json_string_field(raw, "msg")?,
+        }),
         "call" => Some(IpcMsg::Call {
             id: json_string_or_u64_field(raw, "id")?,
             res: json_string_field(raw, "res")?,
@@ -1432,6 +1452,7 @@ fn parse_ipc(raw: &str) -> Option<IpcMsg> {
         "log" => Some(IpcMsg::Log {
             res: json_string_field(raw, "res")?,
             msg: json_string_field(raw, "msg")?,
+            stack: json_string_field(raw, "stack"),
         }),
         _ => None,
     }
@@ -2173,10 +2194,13 @@ window.addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')
   const name=typeof d.name==='string'?d.name:'';
   const body=d.body==null?'{}':String(d.body);
   window.ipc.postMessage(JSON.stringify({t:'call',id:ipcId,res:target,name,body}));
+ }else if(d.__vimpSay===1&&typeof d.msg==='string'){
+  window.ipc.postMessage(JSON.stringify({t:'say',res:owner.res,level:String(d.level),msg:d.msg.slice(0,16384)}));
  }else if(d.__vimpOpenUrl===1&&typeof d.url==='string'){
   window.ipc.postMessage(JSON.stringify({t:'open_url',url:d.url}));
  }else if(d.__vimpLog===1&&typeof d.msg==='string'){
-  window.ipc.postMessage(JSON.stringify({t:'log',res:owner.res,msg:d.msg.slice(0,512)}));
+  const m={t:'log',res:owner.res,msg:d.msg.slice(0,512)};if(typeof d.stack==='string')m.stack=d.stack.slice(0,2048);
+  window.ipc.postMessage(JSON.stringify(m));
  }});
 const mine={};
 window.__vimpPPage=(name,url)=>{__vimpPDrop(name);const el=document.createElement('iframe');el.className='personal';
@@ -2217,11 +2241,47 @@ if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',
 function post(res,name,body){return new Promise(function(ok){var id=seq++;pend[id]=ok;
  P.postMessage({__vimpCall:1,id:id,res:res,name:name,body:body==null?'{}':String(body)},RO)})}
 var logN=0,logT=Date.now();
-function sendLog(m){try{var now=Date.now();if(now-logT>2000){logT=now;logN=0}if(++logN>10)return;
- P.postMessage({__vimpLog:1,msg:String(m).slice(0,512)},RO)}catch(e){}}
-window.addEventListener('error',function(e){sendLog((e.message||'error')+(e.filename?' @ '+e.filename+':'+e.lineno:''))});
-window.addEventListener('unhandledrejection',function(e){var r=e.reason;sendLog('unhandled rejection: '+(r&&r.stack||r&&r.message||r))});
-var CE=console.error;if(CE)console.error=function(){try{var a=[];for(var i=0;i<arguments.length;i++)a.push(typeof arguments[i]==='string'?arguments[i]:(arguments[i]&&arguments[i].message)||String(arguments[i]));sendLog(a.join(' '))}catch(e){}return CE.apply(console,arguments)};
+function sendLog(m,stack){try{var now=Date.now();if(now-logT>2000){logT=now;logN=0}if(++logN>10)return;
+ var o={__vimpLog:1,msg:String(m).slice(0,512)};if(stack!==undefined)o.stack=String(stack).slice(0,2048);P.postMessage(o,RO)}catch(e){}}
+window.addEventListener('error',function(e){sendLog((e.message||'error')+(e.filename?' @ '+e.filename+':'+e.lineno:''),e.error&&e.error.stack||'')});
+window.addEventListener('unhandledrejection',function(e){var r=e.reason;sendLog('unhandled rejection: '+(r&&r.stack||r&&r.message||r),r&&r.stack||'')});
+var sayN=[0,0],sayT=Date.now(),sayLost=0;
+function dump(x){var left=12000,above=[];
+ function text(s){var t=JSON.stringify(s.length>2000?s.slice(0,2000)+'\u2026':s);left-=t.length;return t}
+ function go(v){var t=typeof v;
+  if(t==='string')return text(v);
+  if(t==='function')return text('function '+(v.name||''));
+  if(t==='symbol'||t==='bigint')return text(String(v));
+  if(v===null||t!=='object'){left-=8;return String(v)}
+  if(v instanceof Error)return text(String(v.stack||v));
+  if(v.nodeType)return text('<'+String(v.nodeName).toLowerCase()+(v.id?'#'+v.id:'')+'>');
+  if(v instanceof Date)return text(isNaN(v)?'Invalid Date':v.toISOString());
+  if(above.indexOf(v)>=0)return text('[Circular]');
+  if(above.length>8)return text(Array.isArray(v)?'[Array]':'[Object]');
+  var list=Array.isArray(v)||ArrayBuffer.isView(v)&&v.length>=0?v:v instanceof Set?Array.from(v):null,out=[],i=0,n;
+  above.push(v);
+  if(list){for(n=list.length;i<n&&left>0;i++)out.push(go(list[i]));if(i<n)out.push(text((n-i)+' more'))}
+  else{var map=v instanceof Map?Array.from(v):null,keys=map||Object.keys(v);
+   for(n=keys.length;i<n&&left>0;i++){var k=map?keys[i][0]:keys[i],h=above.length,y;try{y=go(map?keys[i][1]:v[k])}catch(e){above.length=h;y=text(String(e))}
+    out.push(text(typeof k==='object'&&k?'[Object]':String(k))+':'+y)}
+   if(i<n)out.push(text('\u2026')+':'+text((n-i)+' more'))}
+  above.pop();return list?'['+out.join(',')+']':'{'+out.join(',')+'}'}
+ return go(x)}
+function shown(x){if(typeof x==='string')return x;if(x instanceof Error)return String(x.stack||x);
+ if(x&&typeof x==='object'&&!x.nodeType){try{return dump(x)}catch(e){}}return String(x)}
+function told(a){a=Array.prototype.slice.call(a);var out=[];
+ if(typeof a[0]==='string'&&/%[sdifoOjc%]/.test(a[0]))out.push(a.shift().replace(/%([sdifoOjc%])/g,function(m,k){if(k==='%')return'%';if(!a.length)return m;
+  var v=a.shift();return k==='c'?'':k==='d'||k==='i'?String(parseInt(v,10)):k==='f'?String(parseFloat(v)):shown(v)}));
+ return out.concat(a.map(shown)).join(' ')}
+function say(level,a){try{var now=Date.now();
+ if(now-sayT>2000){if(sayLost)P.postMessage({__vimpSay:1,level:1,msg:sayLost+' more console lines of this page left out (at most 20 and 20 errors every 2 s)'},RO);sayT=now;sayN=[0,0];sayLost=0}
+ if(++sayN[level===2?1:0]>20){sayLost++;return}
+ P.postMessage({__vimpSay:1,level:level,msg:told(a).slice(0,16384)},RO)}catch(e){}}
+[['log',0],['info',0],['debug',0],['dir',0],['table',0],['warn',1],['error',2]].forEach(function(m){var own=console[m[0]];
+ if(own)console[m[0]]=function(){say(m[1],arguments);return own.apply(console,arguments)}});
+var CT=console.trace,CA=console.assert;
+if(CT)console.trace=function(){say(0,[told(arguments)+'\n'+String(new Error().stack).split('\n').slice(2).join('\n')]);return CT.apply(console,arguments)};
+if(CA)console.assert=function(ok){if(!ok)say(2,['Assertion failed:'].concat(Array.prototype.slice.call(arguments,1)));return CA.apply(console,arguments)};
 function rw(u){if(typeof u!=='string')return u;var m=u.match(/^nui:\/\/([A-Za-z0-9_-]+)\/(.*)$/i);
  return m?'https://cfx-nui-'+m[1].toLowerCase()+'/'+m[2]:u}
 function rwCss(v){return typeof v==='string'&&/nui:\/\//i.test(v)?v.replace(/nui:\/\/([A-Za-z0-9_-]+)\//gi,function(_,h){return'https://cfx-nui-'+h.toLowerCase()+'/'}):v}
@@ -2426,7 +2486,15 @@ mod tests {
         );
         assert_eq!(
             parse_ipc(r#"{"t":"log","res":"hud","msg":"boom \u00e9"}"#),
-            Some(IpcMsg::Log { res: "hud".into(), msg: "boom é".into() })
+            Some(IpcMsg::Log { res: "hud".into(), msg: "boom é".into(), stack: None })
+        );
+        assert_eq!(
+            parse_ipc(r#"{"t":"log","res":"hud","msg":"boom @ app.js:3","stack":"Error: boom\n    at f"}"#),
+            Some(IpcMsg::Log { res: "hud".into(), msg: "boom @ app.js:3".into(), stack: Some("Error: boom\n    at f".into()) })
+        );
+        assert_eq!(
+            parse_ipc(r#"{"t":"say","res":"hud","level":"1","msg":"money 5"}"#),
+            Some(IpcMsg::Say { res: "hud".into(), level: "1".into(), msg: "money 5".into() })
         );
         assert_eq!(parse_ipc(r#"{"t":"root_ready"}"#), Some(IpcMsg::RootReady));
         assert_eq!(parse_ipc(r#"{"t":"unknown"}"#), None);

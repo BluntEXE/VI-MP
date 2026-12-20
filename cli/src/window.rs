@@ -1022,7 +1022,7 @@ fn settings_json(ctx: &Ctx) -> String {
 /// The client's settings the in-game menu (F2) has too, with the client's defaults (chat, the player list, name
 /// tags and blips are not here: the server's resources decide them). The launcher writes them
 /// to larp\mods\vimp.ini, and a running game picks the change up within a second.
-const GAME_SETTINGS: [(&str, &str); 34] = [
+const GAME_SETTINGS: [(&str, &str); 35] = [
     ("debug", "0"),
     ("tag_range", "150"),
     ("ui_scale", "1"),
@@ -1061,6 +1061,8 @@ const GAME_SETTINGS: [(&str, &str); 34] = [
     ("jump_turn_pause_ms", "300"),
     ("order_budget", "16"),
     ("jump_vz_air", "1.2"),
+    // Advanced: how far the head must drop below standing to confirm a crouch (client/crouch.h).
+    ("duck_drop_m", "0.28"),
 ];
 
 /// The client's vimp.ini: in the mods folder of the game layer the launcher plays with.
@@ -1078,8 +1080,8 @@ fn check_game_setting(key: &str, value: &str) -> Result<String, String> {
     match key {
         "debug" | "voice" if v == "0" || v == "1" => Ok(v.to_string()),
         "debug" | "voice" => Err(format!("{key}: {v} is not 0 or 1")),
-        "voice_mode" if v == "ptt" || v == "open" => Ok(v.to_string()),
-        "voice_mode" => Err(format!("voice_mode: {v} is not ptt or open")),
+        "voice_mode" if matches!(v, "ptt" | "open" | "listen") => Ok(v.to_string()),
+        "voice_mode" => Err(format!("voice_mode: {v} is not ptt, open or listen")),
         "trace" | "trace_csv" if v.is_empty() || v == "0" || v == "1" => Ok(v.to_string()),
         "trace_legacy_log" if v == "0" || v == "1" => Ok(v.to_string()),
         "trace" | "trace_csv" | "trace_legacy_log" => Err(format!("{key}: {v} is not 0 or 1")),
@@ -1100,6 +1102,8 @@ fn check_game_setting(key: &str, value: &str) -> Result<String, String> {
         "jump_turn_pause_ms" => range(0.0, 2000.0),
         "order_budget" => range(0.0, 256.0),
         "jump_vz_air" => range(0.5, 10.0),
+        // client/vimp.cpp clamps it to 0.10-0.80.
+        "duck_drop_m" => range(0.1, 0.8),
         "chat_lines" if matches!(v.parse::<u32>(), Ok(1..=30)) => Ok(v.to_string()),
         "chat_lines" => Err(format!("chat_lines: {v} is not a number from 1 to 30")),
         "chat_lines_typing" if matches!(v.parse::<u32>(), Ok(1..=40)) => Ok(v.to_string()),
@@ -1529,7 +1533,11 @@ impl Host {
         let mut last = Instant::now() - Duration::from_secs(1);
         let mut shown = String::new();
         let r = rescache::fetch(&a, password, &dir, |done, total, file| {
-            if !file.is_empty() && file != shown {
+            // An empty file marks the end of the pass, not that every file was available.
+            if file.is_empty() {
+                return;
+            }
+            if file != shown {
                 shown = file.to_string();
                 log.push(format!("Downloading {file}"));
                 if log.len() > 40 {
@@ -1537,30 +1545,41 @@ impl Host {
                 }
             }
             // At most ten updates a second: a page eval per file of a big server would be too many.
-            if last.elapsed() < Duration::from_millis(100) && !file.is_empty() {
+            if last.elapsed() < Duration::from_millis(100) {
                 return;
             }
             last = Instant::now();
             let part = if total == 0 { 1.0 } else { done as f64 / total as f64 };
-            let sub = if file.is_empty() {
-                "Resources ready".to_string()
-            } else {
-                format!("{file} · {:.1} of {:.1} MB", done as f64 / 1048576.0, total as f64 / 1048576.0)
-            };
+            let sub = format!("{file} · {:.1} of {:.1} MB", done as f64 / 1048576.0, total as f64 / 1048576.0);
             self.join_progress("Downloading resources", &sub, 0.10 + 0.74 * part, log);
         });
-        match r {
-            Ok(d) if d.unsupported => log.push("The server sends its resources in game (an older server)".into()),
-            Ok(d) if d.fetched == 0 => log.push(format!("Resources up to date ({} files in the cache)", d.files)),
-            Ok(d) => log.push(format!(
-                "Downloaded {} of {} files ({:.1} MB); the rest were in the cache",
-                d.fetched,
-                d.files,
-                d.bytes as f64 / 1048576.0
-            )),
-            Err(e) => log.push(format!("Resources: {e}; the game downloads them instead")),
-        }
-        self.join_progress("Resources ready", "Starting the game…", 0.84, log);
+        let step = match r {
+            Ok(d) if d.unsupported => {
+                log.push("The server sends its resources in game (an older server)".into());
+                "Resources will load in game"
+            }
+            Ok(d) if d.changed > 0 => {
+                log.push(format!(
+                    "Downloaded {} files ({:.1} MB); the server's resources changed during download. The game will request the current files.",
+                    d.fetched,
+                    d.bytes as f64 / 1048576.0
+                ));
+                "Resources changed"
+            }
+            Ok(d) if d.fetched == 0 => {
+                log.push(format!("Resources up to date ({} files in the cache)", d.files));
+                "Resources ready"
+            }
+            Ok(d) => {
+                log.push(format!("Downloaded {} resource files ({:.1} MB)", d.fetched, d.bytes as f64 / 1048576.0));
+                "Resources ready"
+            }
+            Err(e) => {
+                log.push(format!("Resources: {e}; the game downloads them instead"));
+                "Resources will load in game"
+            }
+        };
+        self.join_progress(step, "Starting the game…", 0.84, log);
     }
 
     fn join_progress(&self, step: &str, sub: &str, progress: f64, log: &[String]) {
@@ -1626,7 +1645,8 @@ impl Host {
                 }
                 let addr = if addr.contains(':') { addr } else { format!("{addr}:{DEFAULT_PORT}") };
                 let label = field(msg, "serverName").filter(|s| !s.is_empty());
-                self.play(addr, field(msg, "password").filter(|p| !p.is_empty()), label);
+                let language = field(msg, "launcherLanguage").and_then(|s| crate::locales::check(&s).ok());
+                self.play(addr, field(msg, "password").filter(|p| !p.is_empty()), label, language);
             }
             "fav" => {
                 let (Some(id), on) = (field(msg, "id"), field(msg, "on").as_deref() == Some("true")) else { return };
@@ -1732,6 +1752,10 @@ impl Host {
                     return;
                 }
                 let me = self.clone();
+                if game_ini(&Ctx::load()).and_then(|p| Ini::load(&p).get("vimp", "voice_mode")).as_deref() == Some("listen") {
+                    me.eval("window.vimp.level&&window.vimp.level(-1)".to_string());
+                    return;
+                }
                 let last = Mutex::new((Instant::now(), 0f32));
                 let level = Box::new(move |rms: f32| {
                     // 25 times a second, the loudest of what came since.
@@ -1967,7 +1991,7 @@ impl Host {
                 }
                 let me = self.clone();
                 std::thread::spawn(move || {
-                    match crate::gamelink::link(&hub_base()) {
+                    match crate::gamelink::link(&hub_base(), open_url) {
                         Ok(name) if name.is_empty() => me.notice("ok", "Linked to Discord."),
                         Ok(name) => me.notice("ok", &format!("Linked to Discord as {name}.")),
                         Err(e) => me.notice("bad", &e),
@@ -2598,7 +2622,7 @@ impl Host {
 
     /// `vimp play <addr> --name <profile>`: our own CLI, so the window and the command line start the game
     /// the same way. It returns once the game is on its way.
-    fn play(self: &Arc<Self>, addr: String, password: Option<String>, server_label: Option<String>) {
+    fn play(self: &Arc<Self>, addr: String, password: Option<String>, server_label: Option<String>, language: Option<String>) {
         let me = self.clone();
         std::thread::spawn(move || {
             let mut ctx = Ctx::load();
@@ -2617,6 +2641,7 @@ impl Host {
             me.join_progress("Installing mods", &format!("Joining {label}"), 0.86, &log);
             let child = Command::new(std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe")))
                 .args(["play", &addr, "--name", &name])
+                .env("VIMP_WINDOW_LANGUAGE", language.unwrap_or_default())
                 .args(password.iter().flat_map(|p| ["--password".to_string(), p.clone()]))
                 .args(known.then_some("--known-server"))
                 .stdin(Stdio::null())
@@ -3596,6 +3621,7 @@ mod tests {
         assert_eq!(check_game_setting("ui_scale", " 1.25 "), Ok("1.25".into()));
         assert!(check_game_setting("ui_scale", "9").is_err());
         assert_eq!(check_game_setting("voice_mode", "open"), Ok("open".into()));
+        assert_eq!(check_game_setting("voice_mode", "listen"), Ok("listen".into()));
         assert!(check_game_setting("server", "1").is_err());
         let mic = "{0.0.1.00000000}.{8a3f1c52-07b1-4c1e-9d8e-2a4b6c8d0e1f}";
         assert_eq!(check_game_setting("voice_input_device", mic), Ok(mic.into()));
@@ -3621,6 +3647,9 @@ mod tests {
         assert!(check_game_setting("jump_vz_air", "1.2").is_ok());
         assert!(check_game_setting("jump_vz_air", "50").is_err());
         assert!(check_game_setting("jump_vz_air", "0.1").is_err());
+        assert!(check_game_setting("duck_drop_m", "0.28").is_ok());
+        assert!(check_game_setting("duck_drop_m", "0.05").is_err());
+        assert!(check_game_setting("duck_drop_m", "1").is_err());
         assert!(GAME_SETTINGS.iter().all(|(k, d)| check_game_setting(k, d).is_ok()));
         assert_eq!(check_game_setting("chat_lines", "7"), Ok("7".into()));
         assert!(check_game_setting("chat_lines", "0").is_err());

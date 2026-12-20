@@ -8,7 +8,7 @@
 //   (no convar)                our pose, and the car we drive goes with it      fixed at 30 (since 0.3.3; 20 before)
 //   setr vimp_npc_rate N       each person (NPC) we share                        1..60,  default vimp.ini's npc_rate (10)
 //   setr vimp_traffic_hz N     each moving traffic car we share                  1..60,  default 10 (parked: 1)
-//   setr vimp_aim_hz N         our aim point while aiming                        1..60,  default 5
+//   setr vimp_aim_hz N         our aim point while aiming                        1..60,  default 10 (5 before #320)
 //   setr vimp_controls_hz N    our car's steering, throttle and brake            1..60,  default 10
 //   setr vimp_motion_hz N      at most this many changes of our motion a second  1..60,  default 10
 //
@@ -36,7 +36,7 @@ struct Spec {
 inline const Spec& spec(int k) {
     static const Spec specs[kKinds] = {
         {"vimp_pose_hz", 30, 30, 30},    {"vimp_npc_rate", 1, 60, 0},    {"vimp_traffic_hz", 1, 60, 10},
-        {"vimp_aim_hz", 1, 60, 5},        {"vimp_controls_hz", 1, 60, 10}, {"vimp_motion_hz", 1, 60, 10},
+        {"vimp_aim_hz", 1, 60, 10},       {"vimp_controls_hz", 1, 60, 10}, {"vimp_motion_hz", 1, 60, 10},
     };
     return specs[k >= 0 && k < kKinds ? k : 0];
 }

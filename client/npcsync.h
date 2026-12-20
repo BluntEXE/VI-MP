@@ -86,7 +86,6 @@ struct State {
     uint64_t outfitReadAt = 0;
     int outfitsSent = 0, outfitsFailed = 0, refsSent = 0;
     // S9/S10/S11/S12/S18/S19 counters
-    std::map<uint16_t, uint8_t> remoteReact;
     int reactSent = 0, reactApplied = 0, handoversIn = 0, handoversOut = 0, dedupAdopted = 0, inVehSeated = 0;
     int weaponsSent = 0, shotsSent = 0;
     // Where another game makes the people (npcowner.h).
@@ -170,7 +169,7 @@ void hello() {
     g.mine.clear();
     g.byPtr.clear();
     g.notOurs.clear();
-    g.remoteReact.clear();
+    for (auto& [id, rm] : g_remotes) rm.npcReaction = REACT_NONE;
     g.sharers = npcowner::Sharers{};
     g.others.clear();
     g.yieldSaid.clear();
@@ -181,15 +180,11 @@ void hello() {
     if (g.asked) sendBlob(KIND_HELLO_NPCS, {});
 }
 
-// S9: incoming NODE_NPC_REACT for a remote NPC copy.
-void onReactNode(uint16_t net, const std::vector<uint8_t>& d) {
-    if (d.size() < 7) return;
-    uint8_t reactKind = d[0];
-    if (g.remoteReact[net] == reactKind) return;
-    g.remoteReact[net] = reactKind;
-    auto it = g_remotes.find(net);
-    if (it == g_remotes.end() || it->second.kind != ENTITY_PED || !it->second.spawned || !ENTITY::DOES_ENTITY_EXIST(it->second.ped)) return;
-    Ped p = it->second.ped;
+// The latest reaction is state, not an event: apply it on change, or once on a newly made/adopted copy.
+void applyReact(Remote& rm) {
+    const uint8_t reactKind = rm.npcReaction;
+    if (!reactKind || rm.left || !rm.spawned || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
+    Ped p = rm.ped;
     __try {
         if (reactKind == REACT_FLEE) {
             Vector3 at = ENTITY::GET_ENTITY_COORDS(p, FALSE);
@@ -206,6 +201,16 @@ void onReactNode(uint16_t net, const std::vector<uint8_t>& d) {
             ++g.reactApplied;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+void onReactNode(uint16_t net, const std::vector<uint8_t>& d) {
+    if (d.size() < 7 || d[0] > REACT_COWER) return;
+    auto it = g_remotes.find(net);
+    if (it == g_remotes.end()) return;  // ENTITY precedes its baseline nodes
+    Remote& rm = it->second;
+    if (rm.kind != ENTITY_PED || rm.left || rm.npcReaction == d[0]) return;
+    rm.npcReaction = d[0];
+    applyReact(rm);
 }
 
 // S10: KIND_OWNER for an ENTITY_PED handed to us (promote copy -> Mine) or away from us.

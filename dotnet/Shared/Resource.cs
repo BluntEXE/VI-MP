@@ -247,7 +247,15 @@ namespace Vimp.Runtime
         {
             while (e is TargetInvocationException && e.InnerException != null) e = e.InnerException;
             if (e is AggregateException ae && ae.InnerExceptions.Count == 1) e = ae.InnerExceptions[0];
-            Print($"error: {where}{Trace(e)}");
+            string text = where + Trace(e);
+#if CLIENT
+            if (OnMainThread && !stopped)
+            {
+                host("error", text, "", Array.Empty<byte>());
+                return;
+            }
+#endif
+            Print("error: " + text);
         }
 
         private static string Trace(Exception e)

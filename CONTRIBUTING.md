@@ -22,6 +22,7 @@ rules, plus the technical ones in [AGENTS.md](AGENTS.md).
 | Report a security problem | **Not** in a public issue: follow [docs/SECURITY.md](docs/SECURITY.md) |
 | Translate the launcher | One JSON file: [docs/TRANSLATING.md](docs/TRANSLATING.md) |
 | Send screenshots | Real captures from a running game or launcher (never renders or generated images), in a pull request to `design/screenshots/` |
+| Share what you found out about a native | Add a note on [vimp.app/natives](https://vimp.app/natives) through [VI-MP/natives](https://github.com/VI-MP/natives#contribute-what-you-found), without sharing your script: in Claude Code, `/vimp <resource>` writes it and opens the pull request. Natives whose effect other players should see are what VI:MP needs to sync |
 | Share a resource | Publish it on [resources.vimp.app](https://resources.vimp.app); default resources live in [VI-MP/server-data](https://github.com/VI-MP/server-data) |
 | Change the website, the server list or the hub | They are other repositories: [web](https://github.com/VI-MP/web), [masterlist](https://github.com/VI-MP/masterlist), [resources](https://github.com/VI-MP/resources) |
 | Change VI:MP itself | Read on |
@@ -123,6 +124,8 @@ AI-written pull requests are welcome and held to the same bar as any other. If y
   a claim that was never checked is not.
 - Game natives, hashes and addresses are never guessed: they are checked against ViceHook's `natives.h` or
   [docs/ENGINE-ADDRESSES.md](docs/ENGINE-ADDRESSES.md).
+- To turn what a script of yours found out about natives into notes on vimp.app/natives, use the `/vimp` skill from
+  [VI-MP/natives](https://github.com/VI-MP/natives#contribute-what-you-found) (other agents follow its `SKILL.md`).
 
 ## Releases
 

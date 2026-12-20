@@ -179,6 +179,7 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     // A MOTION node older than 3 s says nothing about getting in now (its sender may have gone quiet).
     bool fresh = rm.haveMotion && now - rm.motionAt < 3000;
     in.entering = fresh && (rm.motion.bits & anim::MB_ENTERING) && rm.motion.enterNet;
+    in.leaving = fresh && (rm.motion.bits & anim::MB_LEAVING) && rm.vehNet;
     in.enterNet = rm.motion.enterNet;
     in.enterSeat = rm.motion.enterSeat;
     uint16_t target = rm.board.phase == anim::P_BOARDING ? rm.board.veh : in.entering ? in.enterNet : rm.vehNet;
@@ -187,7 +188,7 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     in.dist = in.vehExists ? distTo(rm.ped, v) : 1e9f;
     in.inAny = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE);
     in.inTarget = in.vehExists && PED::IS_PED_IN_VEHICLE(rm.ped, v, FALSE, FALSE, FALSE);
-    if (rm.board.phase == anim::P_NONE && !in.entering && !(in.inAny && !rm.vehNet)) {  // the usual case
+    if (rm.board.phase == anim::P_NONE && !in.entering && !(in.inAny && (!rm.vehNet || in.leaving))) {  // the usual case
         if (!rm.vehNet) rm.board.refused = 0;
         if (!in.inAny) rm.board.leaveGaveUp = false;
         return false;
@@ -277,9 +278,12 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
                  cur.valid() ? guardWhy : "no vehicle");
             return false;
         }
-        bb(id, "leave-vehicle", nullptr, static_cast<float>(g_cfg.leaveFlags));
-        TASK::TASK_LEAVE_VEHICLE(rm.ped, cur, g_cfg.leaveFlags, Entity{}, 0, 0);
-        logf("leave anim: player %u (%s) TASK_LEAVE_VEHICLE flags %d", id, rm.name.c_str(), g_cfg.leaveFlags);
+        // Its car still moving fast (its player jumped out, or the car rolls on): it jumps out too.
+        const float carSpeed = ENTITY::GET_ENTITY_SPEED(cur);
+        const int flags = anim::leaveFlags(carSpeed, g_cfg.leaveFlags);
+        bb(id, "leave-vehicle", nullptr, static_cast<float>(flags));
+        TASK::TASK_LEAVE_VEHICLE(rm.ped, cur, flags, Entity{}, 0, 0);
+        logf("leave anim: player %u (%s) TASK_LEAVE_VEHICLE flags %d (car at %.1f m/s)", id, rm.name.c_str(), flags, carSpeed);
         return true;
     }
     case anim::A_LEAVE_FAIL:
@@ -399,9 +403,15 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     g_jump.vzAir = g_cfg.jumpVzAir;
     bool inAir = false, ragdoll = false;
     if (g_jump.needsAirCheck(vz) && !inVeh && me.valid()) airRead(me, inAir, ragdoll);  // jump_vz_air: only in the air
+    // Ragdolling (and getting up from it) moves the ped up at once: not a jump until settleMs after (anim.h).
+    const bool ragNow = PED::IS_PED_RAGDOLL(me) != 0;
+    if (ragNow) g_jump.unsettle(now);
+    const int settledBefore = g_jump.settledOut;
     jumped = g_jump.step(now, native, vz, !inVeh, (flags & F_CLIMB) != 0, inAir, ragdoll);
     if (jumped)
         logf("jump: ours starts (%s, rising %.1f m/s)", native ? "IS_PED_JUMPING" : "rising fast", vz);
+    else if (g_jump.settledOut != settledBefore && g_jump.settledOut <= 50)
+        logf("jump: ours rises %.1f m/s just out of a vehicle, a ragdoll or a teleport: no jump (%d so far)", vz, g_jump.settledOut);
     flags = static_cast<uint8_t>(g_jump.held ? flags | F_JUMP : flags & ~F_JUMP);
     {
         // Our own falls in the log (seldom seen in tests so far: whether IS_PED_FALLING tells them here).
@@ -418,7 +428,7 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     anim::MotionIn s;
     s.dead = ENTITY::IS_ENTITY_DEAD(me);
     s.inVehicle = inVeh;
-    s.ragdoll = PED::IS_PED_RAGDOLL(me);
+    s.ragdoll = ragNow;
     s.climbing = (flags & F_CLIMB) != 0;
     s.swimming = (flags & F_SWIM) != 0;
     s.jumping = g_jump.held;
@@ -468,6 +478,21 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
         was = under;
     }
     if (polishsync::isInjured()) m.bits |= anim::MB_INJURED;
+    {
+        // Getting out, told when the leave key goes down, not when we are out (anim.h LeaveSignal).
+        static anim::LeaveSignal leave;
+        // F only: E is the horn in a car in GTA V, and a honk must not get the copies out.
+        const bool key = (GetAsyncKeyState('F') & 0x8000) != 0;
+        const bool forGame = gameInFront() && !ui::g_typing && !ui::g_menuOpen && !ui::g_consoleOpen && !nui::focused();
+        const bool was = leave.since != 0;
+        if (key && !leave.keyWas && inVeh && !forGame)
+            logf("motion: F down while seated, not for the game (front %d, chat %d, menu %d, console %d, page %d): not getting out",
+                 gameInFront(), ui::g_typing, ui::g_menuOpen, ui::g_consoleOpen, nui::focused());
+        if (leave.step(now, inVeh, key, forGame)) m.bits |= anim::MB_LEAVING;
+        if ((leave.since != 0) != was)
+            logf("motion: %s", leave.since ? "getting out (the leave key while seated)" : inVeh ? "still seated 5 s after the "
+                 "leave key: not getting out" : "out");
+    }
     if (!inVeh) {
         uint16_t net = 0;
         int8_t seat = 0;
@@ -530,8 +555,12 @@ void jumpWay15(uint16_t id, Remote& rm) {
 // The crouched motion states (the joaat of V's names) and which pair crouches a copy in this build:
 // 0 MotionState_Crouch_*, 1 MotionState_Stealth_*, 2 neither (TASK_DUCK while still). Learned once a session.
 constexpr uint32_t kCrouchIdle = 0x43FB099Eu, kCrouchWalk = 0x08C31A98u, kStealthIdle = 0x422D7A25u, kStealthWalk = 0x042AB6A2u;
-int g_crouchWay = 0;
-bool g_crouchChecked = false;
+
+// A copy just put somewhere at once: its AI and animation brought up to date in this frame, so it is not drawn a frame at
+// the new spot in the pose it had where it was. FORCE_PED_AI_AND_ANIMATION_UPDATE(ped, FALSE, FALSE) (rage.tools,
+// corroborated): its handler (game+0x4BC9FF0) calls game+0x4BEC7B0, which only queues the ped for this frame's AI update
+// and flags its animation for one (game+0x123D500); no task is cleared, the ped is not moved.
+void forcePedUpdate(Ped p) { vh::invoke<void>(0xEDB7D5E5DDF7BC7Full, p, FALSE, FALSE); }
 
 // Whether a copy is in the air or falling itself: IS_ENTITY_IN_AIR, and IS_PED_FALLING (the ped's own flag, read from
 // the exe: game+0x2144E40 tests bit 0x40 at +0xE5B).
@@ -793,11 +822,14 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
                 ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
                 ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
+                forcePedUpdate(rm.ped);
             }
             return true;
         }
-        if (off > 1.5f && pedOrdersOk(rm.ped))
+        if (off > 1.5f && pedOrdersOk(rm.ped)) {
             ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            forcePedUpdate(rm.ped);  // lands where its player did, already in its landing pose
+        }
         char why[96];
         std::snprintf(why, sizeof why, "lands (%.1f s falling), %.1f m off its pose%s", static_cast<float>(held) / 1000.0f, off,
                       off > 1.5f ? ": placed" : "");
@@ -813,6 +845,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
             ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
             ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
+            forcePedUpdate(rm.ped);
         }
         rm.fallTook = -1;
         rm.fallPlacedAt = now;
@@ -830,9 +863,25 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (downNow && rm.stance == 0) {
         if (!pedOrdersOk(rm.ped)) return false;
         bb(id, "knocked-out");
+        // Where and how fast its player goes down: the copy starts there, with that speed (anim::downStart).
+        Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        const float off = std::sqrt((c.x - p.pos[0]) * (c.x - p.pos[0]) + (c.y - p.pos[1]) * (c.y - p.pos[1]) +
+                                    (c.z - p.pos[2]) * (c.z - p.pos[2]));
+        const float speed3 = std::sqrt(speed * speed + p.vel[2] * p.vel[2]);
+        const anim::DownStart ds = anim::downStart(off, speed3);
+        if (ds.place) {
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+            forcePedUpdate(rm.ped);
+        }
         PED::SET_PED_CAN_RAGDOLL(rm.ped, TRUE);
         TASK::TASK_KNOCKED_OUT(rm.ped, -1, TRUE);
-        clearTo(1, m == anim::M_RAGDOLL ? "goes down (ragdoll): TASK_KNOCKED_OUT" : "goes down (falling over 1 s): TASK_KNOCKED_OUT");
+        if (ds.thrown) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
+        char why[128];
+        std::snprintf(why, sizeof why, "%s: TASK_KNOCKED_OUT (%.1f m off%s, %.1f m/s%s)",
+                      m == anim::M_RAGDOLL ? "goes down (ragdoll)" : "goes down (falling over 1 s)", off,
+                      ds.place ? ": placed" : "", speed3, ds.thrown ? ": thrown with it" : "");
+        clearTo(1, why);
         return true;
     }
     // Cover (motion 9, stance 9): its player's cover task runs. The copy is put where its player took cover, facing
@@ -954,45 +1003,72 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // (FORCE_PED_MOTION_STATE, the hashes of V's names, as MotionState_Walk already answers for the jump): crouched idle
     // still, crouched walk moving, so it crouches standing and walking and keeps its walk orders (no TASK_DUCK, no
     // slide). Given again when it starts or stops moving and every 1.5 s; the normal idle or walk once it stands up.
-    // Which states crouch a copy in this build is told by its head, 700 ms after the first: MotionState_Crouch_* first,
-    // then MotionState_Stealth_*; if neither lowers it, TASK_DUCK while still, as before ("duck:" in the log).
-    if (g_cfg.duckSync && g_crouchWay < 2) {
+    // The first check is after 700 ms. Two consistent measurements in this body
+    // generation select MotionState_Crouch_*, then MotionState_Stealth_*, then
+    // TASK_DUCK while still. An unreadable or ambiguous head cannot force fallback.
+    if (g_cfg.duckSync && rm.crouchWay < 2) {
         if (rm.stance == 2) {  // the old way had it (a stance before the check gave up on it)
             clearTo(0, "stands up (crouched motion from here)");
         }
         bool want = ducking && m <= anim::M_WALK && speed < 3.0f;
         bool moving = speed >= 0.3f;
         uint32_t st = 0;
-        if (want) st = g_crouchWay == 0 ? (moving ? kCrouchWalk : kCrouchIdle) : (moving ? kStealthWalk : kStealthIdle);
-        if (st != rm.crouchState || (st && now - rm.crouchAt >= 1500)) {
+        if (want) st = rm.crouchWay == 0 ? (moving ? kCrouchWalk : kCrouchIdle) : (moving ? kStealthWalk : kStealthIdle);
+        // The renewal every 1.5 s only for a copy the game stood up: given again on a copy still crouched, the state
+        // starts its crouched walk over, and its legs were seen jumping back to the start of the stride every ~1.5 s
+        // (synctest 19-12, crouch lane: a "crouch-motion" every 1.5 s through a 25 s crouched walk). Its head tells:
+        // still within 0.2 m of where the crouch put it, it is left alone. With no head bone, renewed every 6 s.
+        bool renew = st && st == rm.crouchState && now - rm.crouchAt >= 1500;
+        if (renew && rm.crouchChecked) {
+            float head = 0;
+            if (rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, head)) {
+                if (rm.crouchHeadBefore - head >= 0.2f) {
+                    renew = false;
+                    rm.crouchAt = now;
+                }
+            } else if (now - rm.crouchAt < 6000) {
+                renew = false;
+            }
+        }
+        if (st != rm.crouchState || renew) {
             if (!pedOrdersOk(rm.ped)) return false;
             if (st && !rm.crouchState) {
                 rm.crouchHeadBefore = 0;
-                guardedHeadOffset(rm.ped, rm.crouchHeadBefore);
-                rm.crouchCheckAt = g_crouchChecked ? 0 : now + 700;
-                logf("duck: player %u (%s) crouches: %s", id, rm.name.c_str(), g_crouchWay == 0 ? "MotionState_Crouch" : "MotionState_Stealth");
+                if (rm.crouchBone == -2) findHeadBone(rm.ped, rm.crouchBone, false);
+                guardedHeadOffset(rm.ped, rm.crouchBone, rm.crouchHeadBefore);
+                rm.crouchVerify = {};
+                rm.crouchCheckAt = rm.crouchChecked ? 0 : now + 700;
+                rm.crouchCheckUntil = now + 1400;
+                logf("duck: player %u (%s) crouches: %s", id, rm.name.c_str(), rm.crouchWay == 0 ? "MotionState_Crouch" : "MotionState_Stealth");
             }
             uint32_t give = st ? st : (moving ? 0xD827C3DBu : 0x9072A713u);  // up again: MotionState_Walk / _Idle
             if (st || rm.crouchState) {
                 bb(id, st ? "crouch-motion" : "crouch-end");
                 vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, give, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
             }
-            if (!st && rm.crouchState) logf("duck: player %u (%s) stands up", id, rm.name.c_str());
+            if (!st && rm.crouchState) {
+                rm.crouchCheckAt = 0;
+                logf("duck: player %u (%s) stands up", id, rm.name.c_str());
+            }
             rm.crouchState = st;
             rm.crouchAt = now;
         }
         if (rm.crouchCheckAt && now >= rm.crouchCheckAt) {
             rm.crouchCheckAt = 0;
             float after = 0;
-            if (rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, after)) {
-                bool low = rm.crouchHeadBefore - after >= 0.2f;
+            const bool read = rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, after);
+            const auto evidence = rm.crouchVerify.step(read, rm.crouchHeadBefore, after);
+            if (evidence == crouch::Evidence::pending && now + 100 <= rm.crouchCheckUntil) {
+                rm.crouchCheckAt = now + 100;
+            } else if (evidence != crouch::Evidence::pending) {
+                const bool low = evidence == crouch::Evidence::lowered;
                 logf("duck: player %u (%s): %s %s its copy's head (%.2f m over it before, %.2f after)%s", id, rm.name.c_str(),
-                     g_crouchWay == 0 ? "MotionState_Crouch" : "MotionState_Stealth", low ? "lowered" : "did NOT lower",
+                     rm.crouchWay == 0 ? "MotionState_Crouch" : "MotionState_Stealth", low ? "lowered" : "did NOT lower",
                      rm.crouchHeadBefore, after,
-                     low ? "" : g_crouchWay == 0 ? ": MotionState_Stealth next" : ": TASK_DUCK while still from here");
-                if (low) g_crouchChecked = true;
+                     low ? "" : rm.crouchWay == 0 ? ": MotionState_Stealth next" : ": TASK_DUCK while still from here");
+                if (low) rm.crouchChecked = true;
                 else {
-                    ++g_crouchWay;
+                    ++rm.crouchWay;
                     rm.crouchState = 0;  // given again at once with the next way
                 }
             }
@@ -1019,7 +1095,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         if (rm.duckCheckAt && now >= rm.duckCheckAt) {
             rm.duckCheckAt = 0;
             float after = 0;
-            if (rm.duckHeadBefore > 0 && guardedHeadOffset(rm.ped, after)) {
+            if (rm.duckHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, after)) {
                 static int said = 0;
                 if (said++ < 20)
                     logf("duck: player %u (%s): TASK_DUCK %s its copy's head (%.2f m over it before, %.2f after)", id,
@@ -1032,7 +1108,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         if (!pedOrdersOk(rm.ped)) return false;
         bb(id, "duck");
         rm.duckHeadBefore = 0;
-        guardedHeadOffset(rm.ped, rm.duckHeadBefore);
+        guardedHeadOffset(rm.ped, rm.crouchBone, rm.duckHeadBefore);
         rm.duckCheckAt = now + 800;
         TASK::TASK_DUCK(rm.ped, 2600);
         rm.duckRenew = now + 2000;
@@ -1394,6 +1470,9 @@ bool meleeRemote(uint16_t id, Remote& rm, uint64_t now) {
     if (!pedOrdersOk(rm.ped)) return false;
     bb(id, "combat", nullptr, static_cast<float>(rm.melee.target));
     if (rm.melee.target == g_myId && !g_cfg.meleeAtUs) PED::SET_PED_RELATIONSHIP_GROUP_HASH(rm.ped, static_cast<Hash>(kCivGroup));
+    // A player fighting with fists: its copy's fists in hand before the fighting AI starts (and at each renewal). Left
+    // to itself the AI drew a pistol the copy had and shot its target (synctest 19-12, melee lane against shoot).
+    if (arm::normalize(rm.melee.weapon) == 0 && arm::normalize(rm.weapon) == 0) guardedSetWeapon(rm.ped, arm::kUnarmed);
     TASK::TASK_COMBAT_PED(rm.ped, target, 0, 0, 0, 0);
     logf("melee: player %u (%s) TASK_COMBAT_PED at #%u%s (%s)", id, rm.name.c_str(), rm.melee.target,
          rm.melee.target == g_myId ? " (us)" : "", rm.meleeTasked ? "renewed" : "first");

@@ -6,11 +6,14 @@
 // other 101 "fired under 120 ms after one and not sent". The copy fired 43 times.
 //
 // So each SHOOT now says how many shots it stands for: a u8 after its f32 x, y, z (older games read the 12 bytes and
-// play one). The count is the shots fired since the last SHOOT sent, this one included; shots still uncounted when the
-// weapon stops are sent once 120 ms have passed. The copy fires the first as before, and the rest as bullets of 0
+// play one). The count is the number of sampled shot edges since the last SHOOT. Any remaining edges
+// are sent once the interval has passed, including after the trigger is released. The copy fires the first as before, and the rest as bullets of 0
 // damage from its muzzle (combatsync.h's way), evenly over the time its player took for them: the gap since that
 // player's previous SHOOT, at most kGapMaxMs, kept between kEveryMinMs and kEveryMaxMs a shot.
 #pragma once
+#include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 namespace burst {
@@ -23,19 +26,22 @@ constexpr uint32_t kEveryMaxMs = 150;
 
 // Ours: shots fired (the game's shooting flag coming on) and how many the next SHOOT says.
 struct Count {
-    int pending = 0;  // fired and not yet in a SHOOT sent
+    int pending = 0;  // sampled rising edges not yet in a SHOOT
+    bool wasShooting = false;
 
-    void fired() {
-        if (pending < 255) ++pending;
+    bool sample(bool shooting) {
+        const bool edge = shooting && !wasShooting;
+        wasShooting = shooting;
+        if (edge && pending < kMaxCount) ++pending;
+        return edge;
     }
-    // A SHOOT goes now: how many shots it stands for (at least 1: the one it is sent for).
+
+    bool ready(uint64_t sinceSentMs) const { return pending > 0 && sinceSentMs >= kSendEveryMs; }
     uint8_t take() {
-        int n = pending < 1 ? 1 : pending;
+        const uint8_t n = static_cast<uint8_t>(pending);
         pending = 0;
-        return static_cast<uint8_t>(n > 255 ? 255 : n);
+        return n;
     }
-    // Shots left after the weapon stopped: a last SHOOT for them, once sendEvery has passed.
-    bool flushDue(bool shooting, uint64_t sinceSentMs) const { return !shooting && pending > 0 && sinceSentMs >= kSendEveryMs; }
 };
 
 // Theirs: the extra shots of one SHOOT, spread over the time its player took for them.
@@ -66,5 +72,61 @@ struct Spread {
         return true;
     }
 };
+
+// One bounded queue per copy. Keep the existing 30 ms minimum intra-group spacing; service the
+// earliest shot across groups and submit at most one extra per frame. An extra more than 180 ms
+// behind its scheduled slot is too stale to replay. Cap overflow drops the arrival, not older work.
+constexpr uint64_t kExtraLateMs = 180;
+constexpr std::size_t kQueuedGroups = 8;
+struct Step {
+    unsigned expired = 0;
+    bool fire = false;
+    float at[3] = {};
+};
+
+struct Pending {
+    std::array<Spread, kQueuedGroups> groups{};
+
+    unsigned push(int count, uint32_t gapMs, const float at[3], uint64_t now) {
+        if (count <= 1) return 0;
+        for (auto& group : groups) {
+            if (group.left) continue;
+            group.start(count, gapMs, at, now);
+            return 0;
+        }
+        return static_cast<unsigned>((count > kMaxCount ? kMaxCount : count) - 1);
+    }
+
+    unsigned size() const {
+        unsigned total = 0;
+        for (const auto& group : groups) total += static_cast<unsigned>(group.left);
+        return total;
+    }
+
+    Step step(uint64_t now) {
+        Step out{};
+        Spread* first = nullptr;
+        for (auto& group : groups) {
+            while (group.left && now > group.next && now - group.next > kExtraLateMs) {
+                group.due(now);
+                ++out.expired;
+            }
+            if (group.left && (!first || group.next < first->next)) first = &group;
+        }
+        if (first && first->due(now)) {
+            out.fire = true;
+            for (int i = 0; i < 3; ++i) out.at[i] = first->at[i];
+        }
+        return out;
+    }
+};
+
+// Where one extra shot goes: its player's aim as the copy has it now (aim.h resolvedAt: the newest aim point, 10 a
+// second, drawn ahead along the sweep) while it has one, so a spray follows its player's sweep; else the SHOOT's point,
+// which all the extra shots went to before (a sweep while firing was a line of shots at one spot).
+inline void shotTarget(const float shootAt[3], bool haveLive, const float live[3], float out[3]) {
+    const bool ok = haveLive && std::isfinite(live[0]) && std::isfinite(live[1]) && std::isfinite(live[2]);
+    for (int i = 0; i < 3; ++i) out[i] = ok ? live[i] : shootAt[i];
+}
 
 }  // namespace burst

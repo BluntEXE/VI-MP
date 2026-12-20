@@ -15,6 +15,15 @@ pub struct Remote {
     /// node kind -> (version, data)
     pub nodes: BTreeMap<u8, (u16, Vec<u8>)>,
     pub timeline: Timeline,
+    baseline_at: Option<u32>,
+}
+
+impl Remote {
+    fn push_pose(&mut self, t: u32, pose: Pose) {
+        if self.baseline_at.is_none_or(|floor| (t.wrapping_sub(floor) as i32) >= 0) {
+            self.timeline.push(t, pose);
+        }
+    }
 }
 
 /// An event from someone else: (entity, shared-clock time, kind, data).
@@ -181,7 +190,7 @@ impl Client {
                     for Moved { net, t, pose } in moved {
                         map.insert(net, pose);
                         if let Some(r) = self.remotes.get_mut(&net) {
-                            r.timeline.push(t, pose);
+                            r.push_pose(t, pose);
                         }
                     }
                 }
@@ -201,7 +210,7 @@ impl Client {
                 for Moved { net, t, pose } in moved {
                     snap_map.insert(net, pose);
                     if let Some(r) = self.remotes.get_mut(&net) {
-                        r.timeline.push(t, pose);
+                        r.push_pose(t, pose);
                     }
                 }
                 self.quant_history.push_back((tick, snap_map));
@@ -240,7 +249,7 @@ impl Client {
                 }
                 for Moved { net, t, pose } in moved {
                     if let Some(r) = self.remotes.get_mut(&net) {
-                        r.timeline.push(t, pose);
+                        r.push_pose(t, pose);
                     }
                 }
             }
@@ -273,6 +282,14 @@ impl Client {
                 let r = self.remotes.entry(net).or_default();
                 r.owner = owner;
                 r.kind = kind;
+            }
+            Item::PlayerBaseline { net, t, pose } => {
+                if self.net_want & blob::NET_PLAYER_BASELINE == 0 || self.id == Some(net) {
+                    return;
+                }
+                let mut remote = Remote { owner: net, kind: crate::ENTITY_PLAYER, baseline_at: Some(t), ..Remote::default() };
+                remote.push_pose(t, pose);
+                self.remotes.insert(net, remote);
             }
             Item::Gone { net } => {
                 self.remotes.remove(&net);
@@ -500,5 +517,35 @@ impl Client {
 
     pub fn unacked(&self) -> usize {
         self.tx.unacked()
+    }
+}
+
+#[cfg(test)]
+mod baseline_tests {
+    use super::*;
+
+    #[test]
+    fn player_reentry_does_not_draw_a_reordered_snapshot_from_the_previous_visit() {
+        let mut client = Client::new("observer");
+        client.net_want = blob::NET_PLAYER_BASELINE;
+        let net = 12;
+        let item = |seq, item| Msg::Rel { seq, item }.encode();
+        let pose = |x| Pose { pos: [x, 0., 0.], ..Pose::default() };
+        let base = |seq, t, x| item(seq, Item::PlayerBaseline { net, t, pose: pose(x) });
+        client.on_datagram(&base(1, 0xffff_ff00, 3.0), 10);
+        client.on_datagram(&item(2, Item::Gone { net }), 20);
+        assert!(!client.remotes.contains_key(&net));
+        let stale = Moved { net, t: 0xffff_fff0, pose: pose(1000.0) };
+        // One prior-scope snapshot lands while out of scope, another after the reliable re-introduction.
+        let snapshots = Msg::encode_snapshot_quant(3, &[stale], None, 1200);
+        for b in &snapshots {
+            client.on_datagram(b, 25);
+        }
+        client.on_datagram(&base(3, 1, 4.0), 30);
+        for b in &snapshots {
+            client.on_datagram(b, 35);
+        }
+        assert_eq!(client.remotes[&net].timeline.len(), 1);
+        assert_eq!(client.remotes[&net].timeline.nth(0), Some((1, pose(4.0))));
     }
 }

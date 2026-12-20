@@ -45,7 +45,11 @@ UI, and images, so `ui_kit.h` draws each string in Barlow Condensed into a textu
   distance, the player list, notices, the text chat, the interface size, and the voice chat (on or off, push to talk
   or open microphone, volume, microphone gain; on a server where no resource uses voice the row says so). Up and down choose a row, left and right or Enter change it, Esc or F2
   close it; a pad's D-pad, A and B work too. While it is open the game gets no keyboard. A change shows at once and is
-  written to `vimp.ini` (code: `client/settings.h`).
+  written to `vimp.ini` (code: `client/settings.h`). Tab goes through its pages: **Servers**, Settings, Debug ·
+  Tests. Servers lists your saved servers and the public ones, with players and ping (read from `vimp.exe servers
+  --public --tsv`); Enter twice on one has `vimp.exe` start the game again on it. A game opened without a server (from
+  the layer's own launcher) is offline: the badge says "Offline · F2 servers" and the menu opens on Servers by itself
+  once the world is up (`client/lobby.h`).
 
 `vimp.ini` is watched while playing: when another program changes one of the menu's keys (the launcher's Settings,
 whose *In game* section has the same rows, or an editor), the game applies it within a second and says so in a notice.
@@ -89,7 +93,7 @@ the weapon, passenger and point keys). A key set by hand that the launcher does 
 
 `build\client\Release\ui_preview.exe <background.jpg> <out.png>` draws every part with sample players over an image;
 scene 4 (`ui_preview <in> <out> 1920 1080 4`) draws the settings menu, scenes 15 and 16 the connection-lost box (counting
-down, then disconnected).
+down, then disconnected), scenes 17 to 20 the F8 console (as it opens, with a filter, with a line picked, with an object open).
 With `VIMP_PREVIEW_THEME=<theme.json>` it draws them in a player's theme (a `theme` resource), as the game would: the
 pictures of the official themes on resources.vimp.app are made this way.
 `vimp-bot --names Lucia,Mateo,Sofia --showcase` puts three bots on a server to look at in game: one loses health and

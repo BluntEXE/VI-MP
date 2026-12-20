@@ -311,7 +311,8 @@ bool wears(Ped p, outfit::List& out) {
 }
 
 // The asset references of outfit `h` (false: not readable). Under the outfit pool's lock, every read guarded.
-bool entryRefs(uint32_t h, outfit::Refs& out) {
+// Resource snapshots require a complete read, unlike the bounded wire baseline.
+bool entryRefs(uint32_t h, outfit::Refs& out, bool exact = false) {
     out = {};
     if (!lockCall(kLockEnter.rva)) return false;
     uint64_t e = lookup(h), p = 0;
@@ -319,7 +320,9 @@ bool entryRefs(uint32_t h, outfit::Refs& out) {
     bool ok = e && readU32(static_cast<uintptr_t>(e) + kRefCount, n) && readU64(static_cast<uintptr_t>(e) + kRefs, p) &&
               readU32(static_cast<uintptr_t>(e) + kRefScale, scale);
     if (ok) std::memcpy(&out.scale, &scale, 4);
-    if (ok && n && p > 0x10000 && p < 0x7FFFFFFFFFFFull) {
+    const bool validPtr = p > 0x10000 && p < 0x7FFFFFFFFFFFull;
+    if (exact && (n > static_cast<uint32_t>(outfit::kMaxRefs) || (n && !validPtr))) ok = false;
+    if (ok && n && validPtr) {
         n = std::min<uint32_t>(n, outfit::kMaxRefs);
         for (uint32_t i = 0; i < n && ok; ++i) {
             outfit::AssetRef a;
@@ -328,8 +331,8 @@ bool entryRefs(uint32_t h, outfit::Refs& out) {
             if (ok) out.refs.push_back(a);
         }
     }
-    lockCall(kLockLeave.rva);
-    return ok;
+    const bool released = lockCall(kLockLeave.rva);
+    return ok && (!exact || released);
 }
 
 // What `p` wears now and the assets it was dressed from, from one capture. false: not read.
@@ -340,6 +343,15 @@ bool wearsRefs(Ped p, outfit::List& out, outfit::Refs& refs) {
     if (!nCreate(h)) return false;
     bool ok = nCapture(p, h) && items(h, out);
     if (ok) entryRefs(h, refs);
+    nRelease(h);
+    return ok;
+}
+
+// Read only the local player's references, without queuing outfit sync or mutating the ped.
+bool captureRefs(Ped p, outfit::Refs& refs) {
+    uint32_t h = 0;
+    if (!nCreate(h)) return false;
+    const bool ok = nCapture(p, h) && entryRefs(h, refs, true);
     nRelease(h);
     return ok;
 }
@@ -576,6 +588,13 @@ void cancel(uint16_t id, Copy& c, const char* why, uint64_t now) {
     if (g_rate.ok(now, "outfit:")) logf("outfit: player %u: dressing stopped (%s)", id, why);
 }
 
+void forgetCopy(uint16_t net, uint64_t now) {
+    auto it = g_copies.find(net);
+    if (it == g_copies.end()) return;
+    cancel(net, it->second, "its player left", now);
+    g_copies.erase(it);
+}
+
 void forgetAll() {
     for (auto& [id, c] : g_copies) releaseJob(c);
     g_copies.clear();
@@ -618,7 +637,7 @@ bool wearLocalPiece(Ped p, const uint8_t* key) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-const char* changeLocalPiece(Ped me, uint32_t hash, uint32_t variant, bool remove) {
+const char* changeLocalPiece(Ped me, uint32_t hash, uint32_t variant, bool remove, uint32_t expectedCategory = 0) {
     if (!on() || !g_body || !me.valid() || !hasClothes(me) || !ometa::pieceReady() ||
         !nativeExists(ometa::kWearNative) || !nativeExists(ometa::kTakeOffNative)) return "not available";
     if (g_localPiece.active) return "busy";
@@ -626,6 +645,11 @@ const char* changeLocalPiece(Ped me, uint32_t hash, uint32_t variant, bool remov
     if (remove) {
         outfit::List worn;
         if (!wears(me, worn)) return "capture failed";
+        if (expectedCategory) {
+            for (auto& it : worn) it.cat = nSlot(it.hash);
+            if (!outfit::exactWornPiece(worn, {hash, variant, expectedCategory})) return "garment changed";
+            return removeLocalPiece(me, hash) ? nullptr : "remove failed";
+        }
         unsigned matches = 0;
         for (const auto& item : worn) if (item.hash == hash) ++matches;
         if (matches != 1) return "expected one worn item";

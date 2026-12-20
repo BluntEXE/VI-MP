@@ -147,8 +147,31 @@ export 'openMenu'
 | `GetPlayerPed(id)` | `id` | `integer` | On server, equals the player's entity/server ID. |
 | `DoesEntityExist(ent)` | `ent: integer` | `boolean` | True for connected players or tracked vehicles/NPCs. |
 | `GetEntityCoords(ent)` | `ent: integer` | `vector3` (**meters**) | Last reported world position, or `vector3(0, 0, 0)`. |
+| `GetEntityType(ent)` | `ent: integer` | `integer` | `1` a person (a player or an NPC), `2` a vehicle, `0` nothing. |
+| `IsPedAPlayer(ped)` | `ped: integer` | `boolean` | True for a player, false for an NPC. |
+| `GetEntityHeading(ent)` | `ent: integer` | `number` (**radians**) | As the game gives it to a client script; `math.deg(h) % 360` for degrees. |
+| `GetEntityModel(ent)` | `ent: integer` | `integer` (**64-bit key**) | As the client's `GetEntityModel`; `('0x%016X'):format(...)` is the form `playerModelChanged` gives. `0` until its game said it. A `BigInt` in JavaScript when it passes 2^53; C#'s `API.GetEntityModel` keeps the low 32 bits, `Function.Call<ulong>(Hash.GET_ENTITY_MODEL, ent)` gives the whole key. |
+| `GetEntityHealth(ent)` | `ent: integer` | `integer` | A person's health, `0` when dead. `0` for a vehicle. |
+| `GetSelectedPedWeapon(ped)` | `ped: integer` | `integer` (hash) | The weapon in hand, to compare with `GetHashKey('WEAPON_...')`; `WEAPON_UNARMED` with empty hands, `0` when not known. |
+| `GetVehiclePedIsIn(ped [, last])` | `ped: integer`, `last?: boolean` | `integer` (`0` if none) | The vehicle it sits in; with `last`, the one it was in before that. A seat the server refused (taken, or too far from the player) does not count. |
+| `GetPedInVehicleSeat(veh, seat)` | `veh: integer`, `seat: integer` (`-1` the driver) | `integer` (`0` if free) | Who sits there. |
+| `NetworkGetEntityOwner(ent)` | `ent: integer` | `integer` | The player whose game drives the entity; `-1` when the server keeps it, `0` when there is no such entity. |
+| `GetEntityRotation(ent)` | `ent: integer` | `vector3` (**radians**) | Pitch, roll and heading, as the client's `GetEntityRotation(ent, 2)`. A person only has a heading. |
+| `GetEntityVelocity(ent)` | `ent: integer` | `vector3` (**m/s**) | Along the world's axes. Zero for a vehicle the server keeps (its owner left), and for anything whose game has sent no position for 2 s. |
+| `GetEntitySpeed(ent)` | `ent: integer` | `number` (**m/s**) | As its game says it: `* 3.6` for km/h, `* 2.236936` for mph. `playerMoveSuspicious` is the server's own check, made from positions. |
+| `IsPedInAnyVehicle(ped)` | `ped: integer` | `boolean` | True when `GetVehiclePedIsIn(ped)` gives a vehicle. |
+| `IsPedRagdoll(ped)` | `ped: integer` | `boolean` | False for a player who is dead or sits in a vehicle: its game says that instead. |
+| `GetPedSourceOfDeath(ped)` | `ped: integer` | `integer` | While a player is dead, the player credited with it (as `playerDied` says it); `0` for nobody, or an NPC. |
+| `GetPedCauseOfDeath(ped)` | `ped: integer` | `integer` (hash) | The weapon of that kill, to compare with `GetHashKey('WEAPON_...')`; `0` for a vehicle, or when nobody is credited. |
+| `GetVehicleEngineHealth(veh)` / `GetVehicleBodyHealth(veh)` | `veh: integer` | `number` (`0.0` to `1.0`) | `1.0` is whole, as the client's, and what a vehicle has until its game says otherwise. `0.0` when there is no such vehicle. |
+| `GetVehicleDoorStatus(veh, door)` | `veh: integer`, `door: integer` (`0` to `5`) | `integer` | `7` fully open, else `0`: games do not say that a door is half open. |
+| `GetVehicleDoorLockStatus(veh)` | `veh: integer` | `integer` | `2` locked, `1` not locked, `0` not known. |
+| `IsVehicleTyreBurst(veh, wheel)` | `veh: integer`, `wheel: integer` (`0` to `5`) | `boolean` | A third argument (`completely`) is ignored: games only say that a tyre is burst. |
+| `IsVehicleSirenOn(veh)` | `veh: integer` | `boolean` | |
+| `GetVehicleLightsState(veh)` | `veh: integer` | `boolean, integer, integer` | Whether the lights are known, then `1` or `0` for the lights and for the high beams. An array in JavaScript, two `ref bool` in C#. |
 | `GetAllVehicles()` | — | `integer[]` | Network IDs of all synced vehicles (`kind == 2`). |
-| `GetAllPeds()` | — | `integer[]` | Server IDs of all connected player peds. |
+| `GetAllPeds()` | — | `integer[]` | Network IDs of all player and NPC peds in the current server entity snapshot. For connected players only, use `GetPlayers()`. |
+| `GetGamePool(poolName)` | `string` | `integer[]` | `CPed` and `CVehicle` return fresh lists equivalent to `GetAllPeds()` and `GetAllVehicles()`. Other names return an empty list; the server does not track pickup or ambient prop handles. |
 | `NetworkDoesNetworkIdExist(netId)` | `netId: integer` | `boolean` | True if tracked by the server entity registry. |
 | `NetworkGetEntityFromNetworkId(netId)` / `NetworkGetNetworkIdFromEntity(ent)` | `id: integer` | `integer` | Identity mapping on server. |
 | `SetPlayerRoutingBucket(id, bucket)` | `id`, `bucket: integer` (default `0`) | — | Isolates player into dimension `bucket`. Proximity voice stays in it too; voice channels and targeted players do not (`docs/VOICE.md`). |
@@ -163,6 +186,50 @@ export 'openMenu'
 | `SetPlayerChatMuted(id, muted)` | `id: integer`, `muted: boolean` | `boolean, error?` | VI:MP: queues a mute of ordinary chat until unmuted or disconnect. Returns false and an error for an invalid or disconnected player or invalid boolean. A queued request may later fail if the player leaves; the server logs that failure. Does not affect voice or custom resource communication. |
 | `VimpModeratePlayerChat(actor, id, muted)` | `actor: integer`, `id: integer`, `muted: boolean` | `boolean, error?` | VI:MP: queues the same operation with admin feedback and logging when it is applied; actor 0 is the console. The bundled admin resource uses this. |
 | `VimpAllowTeleport(playerId, ms)` | `playerId: integer`, `ms: integer` (1–60000) | `boolean, error?` | VI:MP: queues a grace period for movement reports and resets the player's sample. Call before requesting a resource-initiated teleport. A queued request may later fail if the player leaves; the server logs that failure. |
+
+When a removal reaches the script runtime, the entity and its current and historical seat references
+are retired before the next snapshot. If the server reuses the network ID, the next entity does not
+inherit that seat history.
+
+### Zones: colshapes (shared)
+
+A colshape is a zone that tells when something enters or leaves it, so a resource needs no loop that measures distances. The same functions and events are on the server and in the game, in Lua, JavaScript and C#. On the server:
+
+```lua
+local garage = CreateColshapeCylinder(215.0, -810.0, 30.0, 6.0, 4.0)
+AddEventHandler('onColshapeEnter', function(entity, shape)
+    if shape == garage and IsPedAPlayer(entity) then print(GetPlayerName(entity) .. ' is at the garage') end
+end)
+```
+
+| Function | Arguments & units | Returns | Notes |
+|---|---|---|---|
+| `CreateColshapeCircle(x, y, radius)` | **meters** | `integer` | Flat: any height is inside. |
+| `CreateColshapeSphere(x, y, z, radius)` | **meters** | `integer` | |
+| `CreateColshapeCylinder(x, y, z, radius, height)` | **meters**, `z` the middle | `integer` | |
+| `CreateColshapeCuboid(x, y, z, width, depth, height)` | **meters**, the middle and whole sizes | `integer` | `width` along x, `depth` along y. Not turned. |
+| `CreateColshapeRectangle(x, y, z, width, depth, heading)` | **meters**, `heading` in **radians** | `integer` | Turned as `GetEntityHeading`: `depth` runs the way an entity with that heading looks. Flat: any height is inside, `z` is only kept. |
+| `CreateColshapePolygon(minZ, maxZ, points)` | **meters**, `points: number[]` (`{ x1, y1, x2, y2, x3, y3, ... }`, 3 points or more) | `integer` | |
+| `DeleteColshape(shape)` | `shape: integer` | — | No `onColshapeExit` for what was inside. |
+| `DoesColshapeExist(shape)` | `shape: integer` | `boolean` | |
+| `IsColshapeCircle(shape)`, `...Sphere`, `...Cylinder`, `...Cuboid`, `...Rectangle`, `...Polygon` | `shape: integer` | `boolean` | Which kind it is. |
+| `GetColshapeCircleData(shape)`, `...SphereData`, `...CylinderData`, `...CuboidData`, `...RectangleData` | `shape: integer` | `true`, then the numbers it was made with, in that order | `false` alone when there is none of that kind. |
+| `GetColshapePolygonData(shape)` | `shape: integer` | `true, minZ, maxZ` | `false` alone when it is no polygon. |
+| `IsPointInsideColshape(shape, x, y, z)` | `shape: integer`, **meters** or a `vector3` | `boolean` | Answers at once, whatever the entity types. |
+| `SetColshapeEntityType(shape, type, on)` | `type: integer`, `on: boolean` | — | A new colshape sees every type; `false` leaves one out. VI:MP knows three: `11` a player, `6` an NPC, `0` a vehicle of any class. The other numbers up to `13` are kept and match nothing. |
+| `IsColshapeEntityTypeSet(shape, type)` | `type: integer` | `boolean` | |
+| `GetEntitiesInRadius(x, y, z, radius, type, sort, models)` | **meters**, `type: 1` people, `2` vehicles; `models?: integer[]` as `GetEntityModel` gives them | `integer[]` | No colshape needed. Always the nearest first, whatever `sort` says. Objects (`3`) are not known: an empty list. In the game, a model's `GetHashKey('dinghy')` works too. |
+
+| Event | Arguments | When |
+|---|---|---|
+| `onColshapeEnter` | `(entity, shape)` | An entity is inside and was not at the last check. Also what was already there when the colshape was made. |
+| `onColshapeExit` | `(entity, shape)` | It was inside and is not any more: it moved out, it is gone (its player left, the vehicle was deleted), or its type was turned off. |
+
+- A create function returns `-1` when the zone cannot be: a size of zero or less, a number missing, not a number or infinite. An id that cannot be one is no colshape, never an error.
+- Every resource gets the events of every colshape: compare `shape` with yours. A colshape goes with the resource that made it. The server's and each game's are apart, with their own ids.
+- **The server** checks at each tick, on the last positions the games sent: a player that crosses a small zone between two positions is not seen in it. Routing buckets do not count: compare `GetEntityRoutingBucket(entity)` when it matters.
+- **A game** checks 20 times a second, and knows its own player, the other players, and the vehicles and NPCs that VI:MP shares around it. When it makes a player's copy again, the copy has a new handle: the old one exits and the new one enters.
+- A position is what a player's game says, and a modified one can lie. Before a zone gives money or items, check on the server what the player did to earn it; `playerMoveSuspicious` reports impossible speeds.
 
 ### Commands, ACE & convars
 
@@ -201,6 +268,8 @@ For FiveM resources expecting `oxmysql` / `mysql-async`, ensure the bundled `oxm
 
 **One database for every resource.** All resources share `vimp.db`, as they would share one MySQL database: a resource can read and change another resource's tables. A query may hold several statements, so a resource's install `.sql` runs whole (`DROP TABLE IF EXISTS ...; CREATE TABLE ...; INSERT ...`, comments included); several statements take no parameters, and the answer is the last one's. MySQL lines with no meaning here are skipped (`SET NAMES`, `SET SQL_MODE`, `USE`, `CREATE DATABASE`, `LOCK TABLES`), `SET FOREIGN_KEY_CHECKS` becomes `PRAGMA foreign_keys`, and `START TRANSACTION` becomes `BEGIN`. PRAGMAs work. A trigger in SQLite's form (`CREATE TRIGGER ... BEGIN ...; END`) is one statement, `;` inside included; MySQL's `DELIMITER` is not supported.
 
+MySQL's `\0` escape in a quoted string becomes an embedded NUL in the SQLite text value, not SQL `NULL` or the characters `\0`. This works in queries and in `CREATE TABLE` defaults. SQLite does not allow an expression default in `ALTER TABLE ... ADD COLUMN` on an existing populated table; add the column and backfill it separately if you need this value.
+
 Which resources run, and what their SQL does, is the server owner's call. A resource that pastes a player's text into its SQL is open to SQL injection, as on FiveM: pass a player's text as a parameter (`?` or `@name`), never pasted into the SQL.
 
 **What a resource's SQL may not do** (`vimp_db_strict`, on by default) is only what reaches past the database's tables:
@@ -227,19 +296,25 @@ A refused query raises an error that names `vimp_db_strict`. `set vimp_db_strict
 
 `GetCurrentResourceName()`, `GetResourceState(res)`, `GetResourcePath(res)`, `GetNumResources()`, `GetResourceByFindIndex(i)`, `GetNumResourceMetadata(res, key)` *(server)*, `GetResourceMetadata(res, key, i)` *(server)*, `IsDuplicityVersion()`, `IsVimp()` *(VI:MP extension — returns `true`)*, `GetGameName()` *(returns `'fivem'` by default)*, `GetGameTimer()` *(uptime in **ms**)*, `GetHashKey(s)` / `joaat(s)` *(32-bit JOAAT hash)*.
 
+On the server, the resource list includes both running resources and installed resources from the last discovery
+scan, sorted by name with zero-based indexes. `GetResourceState` returns `started`, `stopped`, or `missing` and
+`GetResourcePath` also resolves installed stopped resources. Starting an installed resource can discover it before
+the next refresh. Client-side resource discovery is unchanged.
+
 ---
 
 ## Server events
 
 | Event | `source` | Cancelable | Arguments & units | Description |
 |---|---|---|---|---|
-| `playerConnecting` | temp ID | Yes | `(name, setKickReason, deferrals)` | Connection gate before join. `deferrals`: `.defer()`, `.update(msg)`, `.presentCard(card)` *(TextBlock text only)*, `.done(rejectReason?)`, `.handover()`. |
+| `playerConnecting` | temp ID | Yes | `(name, setKickReason, deferrals)` | Connection gate before join. `deferrals`: `.defer()`, `.update(msg)`, `.presentCard(card)` *(plain `fallbackText` or TextBlocks, no actions)*, `.done(rejectReason?)`, `.handover()`. |
 | `playerJoining` | player ID | No | `(oldTempId: string)` | Player entered the session. |
 | `playerDropped` | player ID | No | `(reason: string)` | Player disconnected; state bag still readable during handler. |
 | `chatMessage` | player ID | Yes | `(playerId, playerName, message)` | Non-command chat line. `CancelEvent()` suppresses global broadcast. |
 | `weaponDamageEvent` | attacker ID | Yes | `(senderId, data)` | Validated player-on-player hit. `data = { hitGlobalId, hitGlobalIds, weaponType, weaponDamage, willKill }`. `CancelEvent()` blocks hit delivery. |
 | `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope (`vimp_range`, same bucket). |
 | `playerLeftScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` left `forPlayerId`'s scope or bucket. |
+| `onColshapeEnter`, `onColshapeExit` | — | No | `(entity, shape)`: see [Zones](#zones-colshapes-shared). |
 | `entityCreated` | owner ID | No | `(entityNetId, ownerId, kind)` | Synced entity claimed (`kind`: `2` = vehicle, `3` = NPC ped). |
 | `playerModelChanged` | player ID | No | `(playerId, modelHex, prevModelHex)` | **VI:MP:** 64-bit hex model keys (`"0x..."`, prev is all zeros initially). |
 | `entityModelChanged` | owner ID | No | `(entityNetId, ownerId, kind, modelHex, prevModelHex)` | **VI:MP:** non-player entity model reported/changed. |
@@ -249,6 +324,8 @@ A refused query raises an error that names `vimp_db_strict`. `set vimp_db_strict
 | `weaponDropped` | player ID | No | `(dropId, playerId, weaponHex, ammo, x, y, z)` | **VI:MP:** ground weapon drop created (`x, y, z` in **meters**). |
 | `weaponPickedUp` | player ID | No | `(dropId, playerId)` | **VI:MP:** player picked up drop `dropId`. |
 | `weaponDropGone` | `nil` | No | `(dropId)` | **VI:MP:** drop expired or evicted without pickup. |
+| `onResourceStarting` | `nil` | Yes | `(resourceName: string)` | Before starting the resource. An already running server resource may call `CancelEvent()` synchronously to keep it stopped. |
+| `onResourceListRefresh` | `nil` | No | `()` | Fired once after each `refresh` updates the known server resource list. Does not start or stop anything. |
 | `onServerResourceStart` / `onResourceStart` | `nil` | No | `(resourceName: string)` | Resource started. |
 | `onServerResourceStop` / `onResourceStop` | `nil` | No | `(resourceName: string)` | Resource stopping (before Lua state closes). |
 
@@ -267,6 +344,7 @@ Commands typed in the `vimp-server` window run with `source = 0` and full permis
 | `restart <resource>` | resource name | Hot-reloads files and `fxmanifest.lua` from disk without disconnecting players. |
 | `ensure <resource>` | resource name | Starts if stopped, restarts if running. |
 | `refresh` | — | Re-scans `resources/` for newly added folders. |
+| `profiler` | `record <frames>` \| `record start` \| `record stop` \| `view` \| `save <name>` | Records what each resource's scripts run, tick by tick ([profiler](CONSOLE.md#profiler)). |
 | `resmon` | — | Prints CPU time (**ms/s**, peak **ms**) and Lua memory (**KB/MB**) per resource. |
 | `say <text>` | chat message | Broadcasts a `(server)` chat line to all players. |
 | `kick <id> [reason]` | player ID | Disconnects player. Also usable from chat with ACE `command.kick`. |
@@ -365,6 +443,8 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_weather_cycle` | `30` | **minutes** | Interval between weather changes in a list. |
 | `vimp_weather_random` | `on` | `on` \| `off` | Weighted random vs sequential cycle order. |
 | `vimp_weather_blend` | `30` | **seconds** (`0` = instant) | Weather transition blend duration on clients. |
+| `vimp_big_map_key` | *(none)* | key name (`M`) | Opens and closes the game's full map on every client (game 1.0.2.1 only); a player's own `big_map_key` in `vimp.ini` wins. |
+| `vimp_map_reveal` | *(not set: each player's `map_reveal`)* | `on` \| `off` | Lifts (`on`) or keeps (`off`) the fog over the whole map on every client (game 1.0.2.1 only); once set, it overrides the player's `map_reveal`. |
 
 For a fixed `vimp_time`, one game day lasts `vimp_time_scale * 24 / 1000` real minutes:
 `2000` gives 48 minutes (the default), `4000` gives 96, and `6000` gives 144. To choose another
@@ -438,7 +518,7 @@ A kind's own convar wins over `vimp_sync_hz`.
 | `vimp_pose_hz` | `20` | `10..128` | Clients before 0.3.3 only: the player's pose, and the car they drive with it. Since 0.3.3 it is fixed at 30 and not part of `vimp_sync_hz` |
 | `vimp_npc_rate` | `vimp.ini`'s `npc_rate` (10) | `1..60` | Each person (NPC) the player shares |
 | `vimp_traffic_hz` | `10` | `1..60` | Each moving traffic car the player shares (parked ones: once a second) |
-| `vimp_aim_hz` | `5` | `1..60` | The aim point while aiming |
+| `vimp_aim_hz` | `10` | `1..60` | The aim point while aiming (5 before #320) |
 | `vimp_controls_hz` | `10` | `1..60` | The steering, throttle and brake of the car the player drives |
 | `vimp_motion_hz` | `10` | `1..60` | At most this many changes of motion (jump, climb, getting in) |
 | `vimp_error_blend_ms` | `200` | `0..1000` | A late pose's step eased out over this (0: followed at once); not part of `vimp_sync_hz` |

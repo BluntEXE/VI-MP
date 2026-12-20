@@ -50,6 +50,11 @@ Limits, each of which only means "no `discord:`", never someone else's:
 - A server on a VPN between player and server (Radmin, ZeroTier, Tailscale): the address is private and the public
   addresses differ.
 
+One limit is not only "no `discord:`": the check is on the address, not the port. Servers that share an address (two
+servers on one PC, or a game host that puts several customers on one IP) can each redeem a pass made for the other for
+the day it lasts. A player who links Discord should know that a server on the same address as one they joined can
+claim their `discord:` there.
+
 ## For scripts
 
 | Function | Gives |

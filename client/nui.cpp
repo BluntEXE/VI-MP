@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstring>
 #include <set>
+#include <utility>
 #include <vector>
 
 namespace nui {
@@ -31,10 +32,11 @@ enum : uint8_t {
     FROM_CALL = 10,
     FROM_HELLO = 11,
     FROM_LOG = 13,
+    FROM_CONSOLE = 17,
     TO_DEVTOOLS = 14,
     FROM_SURFACE = 15,  // in-game mode: picture section, width, height, frame event, input section, input event
     TO_SURFACE_OFF = 16,  // in-game mode failed here: the helper goes back to the window over the game
-    FROM_GAME_VIEW = 17,  // first local game view request, shared section named after the helper PID
+    FROM_GAME_VIEW = 18,  // first local game view request, shared section named after the helper PID
 };
 // The player's own pages (personal.h), apart from the resources' (an older page window ignores these kinds).
 enum : uint8_t { TO_PFILE = 7, TO_PPAGE = 8, TO_PDROP = 9, TO_PMESSAGE = 12 };
@@ -59,7 +61,11 @@ bool g_ingameWanted = false;  // in-game pages: the helper is asked for it (--su
 bool g_ingame = false;        // and it said it does it (FROM_SURFACE): pages are drawn in the game
 uint64_t g_logWindowStart = 0;
 int g_logWindowCount = 0;
+void (*g_said)(const std::string&, int, const std::string&) = nullptr;
+uint64_t g_saidSince = 0;
+int g_saidCount[2] = {};
 bool (*g_devtoolsOff)() = nullptr;
+std::vector<PageError> g_errors;
 const char* const kDevtoolsVars[] = {"VIMP_NUI_DEVTOOLS", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"};
 
 void log(const std::string& s) {
@@ -249,6 +255,8 @@ void init(const std::string& hostExe, void (*logFn)(const char*), bool ingame, i
             (inFrame ? "frame: into the game's own frame" : "overlay: in a window over the game") + ")");
 }
 
+void onConsole(void (*said)(const std::string&, int, const std::string&)) { g_said = said; }
+
 bool ingame() { return g_ingame; }
 
 bool keyboardTaken() { return g_ingame && !g_focusRes.empty() && g_kb && !keepInputOf(g_focusRes); }
@@ -433,6 +441,17 @@ void poll(const std::function<void(const std::string&, const std::string&, const
             // Announced once per helper. A page may already have closed by the time we poll.
             if (g_ingameWanted && !gameview::open(g_procId))
                 log("cannot open the game view section");
+        } else if (kind == FROM_CONSOLE) {
+            std::string res, level, text;
+            if (takeField(p, n, res) && takeField(p, n, level) && takeField(p, n, text) && g_said) {
+                const uint64_t now = GetTickCount64();
+                if (now - g_saidSince > 2000) {
+                    g_saidSince = now;
+                    g_saidCount[0] = g_saidCount[1] = 0;
+                }
+                const int lv = atoi(level.c_str());
+                if (++g_saidCount[lv == 2] <= 60) g_said(sanitizeLog(res), lv, text);
+            }
         } else if (kind == FROM_HELLO) {
             log("the page window is ready");
         } else if (kind == FROM_LOG) {
@@ -443,7 +462,12 @@ void poll(const std::function<void(const std::string&, const std::string&, const
                     g_logWindowStart = now;
                     g_logWindowCount = 0;
                 }
-                if (++g_logWindowCount <= 12) log("[" + sanitizeLog(res) + "] " + sanitizeLog(msg));
+                if (++g_logWindowCount <= 12) {
+                    const std::string line = "[" + sanitizeLog(res) + "] " + sanitizeLog(msg);
+                    std::string stack;
+                    if (takeField(p, n, stack)) g_errors.push_back({res, msg.substr(0, msg.find('\n')) + "\n" + stack, "nui: " + line});
+                    else log(line);
+                }
             }
         }
         g_inOff += 4 + static_cast<size_t>(len);
@@ -453,6 +477,8 @@ void poll(const std::function<void(const std::string&, const std::string&, const
     std::string why;
     if (g_ingameWanted && nuisurf::failed(why)) surfaceOff(why);
 }
+
+std::vector<PageError> takeErrors() { return std::exchange(g_errors, {}); }
 
 void personalPage(const std::string& name, const std::string& path, const std::map<std::string, std::string>& files) {
     start();
@@ -491,6 +517,7 @@ void reset() {
     std::set<std::string> pages = g_pages;
     for (auto& r : pages) drop(r);
     g_keepInputByRes.clear();
+    g_errors.clear();
 }
 
 void shutdown() {
