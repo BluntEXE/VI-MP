@@ -100,6 +100,7 @@ FiveM's commands, in the game (F8) and in the server's own console, where a fram
 |---|---|
 | `profiler record <frames>` | records so many frames and stops by itself. 200 to 500 is a good start |
 | `profiler record start`, `profiler record stop` | records until you stop it |
+| `profiler nui [seconds]` | client only: records the Windows in-frame NUI compositor for 1–60 seconds (10 by default); use the same stop, view and save commands |
 | `profiler resource <name> [frames]` | records only what that resource runs |
 | `profiler status` | whether it records, and how much it holds |
 | `profiler view [name]` | shows the recording, or a saved one, as a page: in the game it opens in your browser, the server writes the file and says where |

@@ -416,6 +416,9 @@ target_compile_options(concore_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(profiler_test profiler_test.cpp)
 target_compile_options(profiler_test PRIVATE /W4 /EHsc /utf-8)
 
+add_executable(nui_profile_test nui_profile_test.cpp)
+target_compile_options(nui_profile_test PRIVATE /W4 /EHsc /utf-8)
+
 add_executable(scripterror_test scripterror_test.cpp)
 target_compile_options(scripterror_test PRIVATE /W4 /EHsc /utf-8)
 

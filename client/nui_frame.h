@@ -234,6 +234,11 @@ bool install(std::string& why);
 uint64_t lastReady();
 // Frames drawn with a page on them.
 uint32_t draws();
+
+// Local, opt-in capture from the script/F8 thread. profileJson() is called after stopProfile().
+void startProfile(unsigned seconds);
+void stopProfile();
+std::string profileJson();
 // The drawing gave up (it stopped itself; the hooks pass everything through): why.
 bool failed(std::string& why);
 // Explicit local, one-shot read of a lost device's already-available diagnostics.
