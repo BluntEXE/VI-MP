@@ -27,6 +27,22 @@
       "name": "SET_PARTICLE_FX_BULLET_IMPACT_SCALE",
       "namespace": "GRAPHICS",
       "how": "Hash rule: this id is the RDR2 id 0xA53C8D7D0F8C74D0 of SET_PARTICLE_FX_BULLET_IMPACT_SCALE (alloc8or's rdr3 NativeDB) with its 32-bit halves swapped and its bits inverted. gta6.gg's list (data 20261129) names it the same."
+    },
+    "0x03F702CB2068322B": {
+      "was": "DOOR_SYSTEM_GET_IS_PHYSICS_LOADED",
+      "name": "DOOR_SYSTEM_GET_IS_PHYSICS_LOADED",
+      "params": [
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1: takes a 64-bit door ID hash, not a 32-bit 'any' integer (which callTyped truncates to 32 bits)."
+    },
+    "0x14F139BAADCF40CB": {
+      "was": "_DOOR_SYSTEM_CLEAR_FORCED_OPEN_PLAYER",
+      "name": "_DOOR_SYSTEM_CLEAR_FORCED_OPEN_PLAYER",
+      "params": [
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1: takes a 64-bit door ID hash, not a 32-bit 'any' integer (which callTyped truncates to 32 bits)."
     }
   },
   "natives": {
@@ -72,6 +88,82 @@
         "float"
       ],
       "how": "Game build 1.0.2.1 (VISE static analysis, MIT; also confirmed in Exanety/vice-menu, MIT): handler 0x4A90D90 -> impl 0x5929C50 resolves CVehicle* and its powertrain component, rejects fraction < 0.0f or > 1.0f, and sets every CFuelTank level to fraction * capacity via 0x4A980. Checked in game 2026-12-14."
+    },
+    "0x00D31BCE46639701": {
+      "name": "GET_DOOR_FROM_ENTITY",
+      "namespace": "OBJECT",
+      "params": [
+        "entity"
+      ],
+      "how": "Game build 1.0.2.1: resolves an entity handle to its 64-bit building door ID (0 if the entity is not a registered building door). Checked in game on single and double building doors."
+    },
+    "0x395269F19E3F424E": {
+      "name": "REQUEST_SET_DOOR_FLAGS",
+      "namespace": "OBJECT",
+      "params": [
+        "uint",
+        "bool",
+        "int",
+        "int",
+        "int"
+      ],
+      "how": "Game build 1.0.2.1, disassembled (impl 0x17CA540): takes (doorId64, scripted, mask, value, extra) and applies active door flag overrides (bit 0 LOCKED, bit 19 open-ratio lock, bit 21 FORCE_LOCKED). Checked in game: clearing 0x00280001 unlocks locked building single and double doors; setting 0x1 locks them."
+    },
+    "0xADC134C21B0AB75D": {
+      "name": "CLEAR_DOOR_FLAGS_REQUEST",
+      "namespace": "OBJECT",
+      "params": [
+        "uint",
+        "bool"
+      ],
+      "how": "Game build 1.0.2.1: takes (doorId64, scripted) and clears a pending REQUEST_SET_DOOR_FLAGS override on a building door. Checked in game."
+    },
+    "0x3ADEA79DDF95AD81": {
+      "name": "IS_LOCKED_DOOR",
+      "namespace": "OBJECT",
+      "params": [
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1: takes a 64-bit door ID and returns whether the door is currently locked. Checked in game before and after REQUEST_SET_DOOR_FLAGS."
+    },
+    "0x568293CB26F4DBBC": {
+      "name": "GET_DOOR_OPEN_RATIO",
+      "namespace": "OBJECT",
+      "params": [
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1: takes a 64-bit door ID and returns its current swing/open ratio as a float (-1.0 to 1.0). Checked in game."
+    },
+    "0xD86113579EC79365": {
+      "name": "SET_DOOR_OPEN_RATIO",
+      "namespace": "OBJECT",
+      "params": [
+        "uint",
+        "float",
+        "bool",
+        "int"
+      ],
+      "how": "Game build 1.0.2.1: takes (doorId64, ratio, instant, force) and swings/opens an unlocked building door to the requested ratio. Checked in game on single and double doors."
+    },
+    "0xA1F27C0D57E673AA": {
+      "name": "CLOSE_DOOR",
+      "namespace": "OBJECT",
+      "params": [
+        "uint",
+        "bool",
+        "int"
+      ],
+      "how": "Game build 1.0.2.1: takes (doorId64, instant, flags) and closes a building door back to ratio 0.0. Checked in game."
+    },
+    "0xE7B4FE10ADC1E3B8": {
+      "name": "SET_DOOR_FLAG_ENABLED",
+      "namespace": "OBJECT",
+      "params": [
+        "uint",
+        "uint",
+        "bool"
+      ],
+      "how": "Game build 1.0.2.1, disassembled: takes (doorId64, flagMask64, enabled) and sets/clears script flag bits on the door record (+0x38). Checked in game."
     }
   }
 }

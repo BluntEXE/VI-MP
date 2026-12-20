@@ -1115,6 +1115,76 @@ int l_native(lua_State* L) {
     return callTyped(L, d, 1);
 }
 
+int l_building_door(lua_State* L) {
+    Entity e = entityOf(lua_tointeger(L, 1));
+    nativeInit(0x00D31BCE46639701ull);  // _GET_DOOR_FROM_ENTITY
+    nativePush64(e.a);
+    nativePush64(e.b);
+    uint64_t id = nativeCall()[0];
+    if (id == 0) return 0;
+    if (lua_isinteger(L, 3)) {
+        uint64_t exp = static_cast<uint64_t>(lua_tointeger(L, 3));
+        if (exp != 0 && exp != id) return 0;
+    }
+    const char* mode = luaL_optstring(L, 2, "read");
+    auto requestFlags = [&](bool scripted, uint32_t mask, uint32_t val, uint32_t extra) {
+        nativeInit(0x395269F19E3F424Eull);  // _REQUEST_SET_DOOR_FLAGS
+        nativePush64(id);
+        nativePush64(scripted ? 1 : 0);
+        nativePush64(mask);
+        nativePush64(val);
+        nativePush64(extra);
+        nativeCall();
+    };
+    if (!strcmp(mode, "unlock")) {
+        requestFlags(false, 0x00280001u, 0u, 0u);  // clear LOCKED (bit 0), bit 19, FORCE_LOCKED (bit 21)
+    } else if (!strcmp(mode, "lock")) {
+        nativeInit(0xA1F27C0D57E673AAull);  // _CLOSE_DOOR
+        nativePush64(id);
+        nativePush64(1);
+        nativePush64(0);
+        nativeCall();
+        requestFlags(false, 0x00000001u, 0x00000001u, 0u);  // set LOCKED (bit 0)
+    } else if (!strcmp(mode, "clear")) {
+        nativeInit(0xADC134C21B0AB75Dull);  // _CLEAR_DOOR_FLAGS_REQUEST
+        nativePush64(id);
+        nativePush64(0);
+        nativeCall();
+        nativeInit(0xADC134C21B0AB75Dull);
+        nativePush64(id);
+        nativePush64(1);
+        nativeCall();
+    } else if (!strcmp(mode, "move")) {
+        float target = static_cast<float>(luaL_optnumber(L, 4, 0.0));
+        if (target == 0.0f) {
+            nativeInit(0xA1F27C0D57E673AAull);  // _CLOSE_DOOR
+            nativePush64(id);
+            nativePush64(0);
+            nativePush64(0);
+            nativeCall();
+        } else {
+            nativeInit(0xD86113579EC79365ull);  // _SET_DOOR_OPEN_RATIO
+            nativePush64(id);
+            pushF(target);
+            nativePush64(0);
+            nativePush64(1);
+            nativeCall();
+        }
+    }
+    nativeInit(0x3ADEA79DDF95AD81ull);  // _IS_LOCKED_DOOR
+    nativePush64(id);
+    bool locked = (nativeCall()[0] & 0xFF) != 0;
+    nativeInit(0x568293CB26F4DBBCull);  // _GET_DOOR_OPEN_RATIO
+    nativePush64(id);
+    float ratio = 0.0f;
+    uint64_t rawRatio = nativeCall()[0];
+    memcpy(&ratio, &rawRatio, 4);
+    lua_pushinteger(L, static_cast<lua_Integer>(id));
+    lua_pushboolean(L, locked);
+    lua_pushnumber(L, ratio);
+    return 3;
+}
+
 int l_result_marker(lua_State* L) {
     lua_pushlightuserdata(L, lua_touserdata(L, lua_upvalueindex(1)));
     return 1;
@@ -2451,6 +2521,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     luaL_unref(L, LUA_REGISTRYINDEX, hostRef);
     const std::pair<const char*, lua_CFunction> drawFns[] = {
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
+        {"VimpBuildingDoor", l_building_door},
     };
     for (const auto& f : drawFns) {
         lua_pushlightuserdata(L, raw);
