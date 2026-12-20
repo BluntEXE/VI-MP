@@ -528,7 +528,7 @@ never dispatched as a resource net event or broadcast as chat. A running resourc
 request, only the originating player gets an ordinary CHAT reply. Existing CHAT packets are unchanged.
 
 A chat line that starts with `/kick`, `/ban`, `/unban`,
-`/banlist`, `/license_links`, `/license_link`, `/license_unlink` or the name of a command a server script registered (`RegisterCommand`) is a command, not chat: it is
+`/banlist`, `/license_links`, `/license_link`, `/license_unlink`, `/record` or the name of a command a server script registered (`RegisterCommand`) is a command, not chat: it is
 not shown to anyone, and needs ACE `command.<name>` unless the command is not restricted.
 
 The optional chat mute drops ordinary incoming chat for the current connection, using existing messages without

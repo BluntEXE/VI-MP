@@ -5201,3 +5201,125 @@ fn scoped_player_baseline_survives_the_first_snapshot_being_dropped_with_legacy_
     assert_eq!(timeline.len(), 2, "a delayed pre-baseline pose and a repeated introduction do not change history");
     assert_eq!(timeline.nth(1), Some((40, at(12.0))));
 }
+
+/// `record` writes what a player's game sends (on foot, getting into its car, driving it, getting out) and a client
+/// playing the file back (`vimp-bot --replay`) is seen by the others doing the same: its own car of the same model,
+/// in the same seat, on the same path (2 m aside), with the same controls, 40 % loss on the way both times.
+#[test]
+fn a_recorded_drive_is_played_back_by_another_client_in_its_own_car() {
+    use vimp_proto::rec::Recording;
+    use vimp_proto::replay::Replay;
+    use vimp_proto::{controls, read_controls, read_vehicle, vehicle, EVENT_ENTER_VEHICLE, EVENT_LEAVE_VEHICLE, NODE_CONTROLS, NODE_VEHICLE};
+    let words = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+    let dir = std::env::temp_dir().join(format!("vimp-record-sim-{}", std::process::id()));
+    let mut w = World::new(Conditions::bad(0.40), 23);
+    w.core.set_record_dir(dir.clone());
+    let (ana, eva) = (w.add("Ana"), w.add("Eva"));
+    let ida = w.id(ana);
+    const MODEL: u64 = 0xAB8A_9425_D879_B1C4;
+    w.run(2000, |w| w.walk(ana, at(0.0)));
+    w.cl[ana].claim(7, ENTITY_VEHICLE);
+    w.run(2000, |w| w.walk(ana, at(0.0)));
+    let car = *w.cl[ana].mine.get(&7).expect("Ana's car");
+    w.cl[ana].set_node(car, NODE_APPEARANCE, appearance(MODEL, 0));
+    w.cl[ana].set_node(ida, NODE_APPEARANCE, appearance(0xFBF1_DAE4_1545_B75D, 9)); // Jason
+    w.run(1000, |w| w.walk(ana, at(0.0)));
+
+    let said = vimp_server::admin::run(&mut w.core, &words(&format!("record {ida} drive one")), "console");
+    assert!(said[0].starts_with("record: Ana"), "{said:?}");
+    // On foot for a second, in, 4 s of driving along x at 10 m/s with the wheel turning, out.
+    let path = |ms: u64| Pose { pos: [ms as f32 / 100.0, 5.0, 1.0], heading: 1.0, vel: [10.0, 0.0, 0.0], ..Pose::default() };
+    w.run(1000, |w| w.walk(ana, at(0.0)));
+    let l = w.local(ana);
+    w.cl[ana].event(ida, EVENT_ENTER_VEHICLE, vehicle(car, -1), l);
+    w.cl[ana].set_node(ida, NODE_VEHICLE, vehicle(car, -1));
+    let t_in = w.now;
+    w.run(4000, |w| {
+        let t = w.now - t_in;
+        if w.now % 50 == 0 {
+            let l = w.local(ana);
+            w.cl[ana].send_vehicle_move(car, path(t), l);
+            w.cl[ana].send_move(ida, Pose { flags: vimp_proto::F_VEHICLE, ..path(t) }, l);
+            // The wheel a quarter further each second (a node goes only when it changes).
+            w.cl[ana].set_node(car, NODE_CONTROLS, controls((t / 1000) as f32 / 4.0, 1.0, 0.0, 0.0));
+        }
+    });
+    let l = w.local(ana);
+    w.cl[ana].event(ida, EVENT_LEAVE_VEHICLE, car.to_le_bytes().to_vec(), l);
+    w.cl[ana].set_node(ida, NODE_VEHICLE, vehicle(0, 0));
+    w.run(1000, |w| w.walk(ana, at(41.0)));
+    let said = vimp_server::admin::run(&mut w.core, &words("record stop"), "console");
+    assert!(said[0].starts_with(&format!("record: stopped player {ida}")), "{said:?}");
+
+    let text = std::fs::read_to_string(dir.join("drive_one.vrec")).unwrap();
+    let _ = std::fs::remove_dir_all(&dir);
+    let rec = Recording::parse(&text).expect("a recording");
+    assert_eq!(rec.player, ida);
+    // Ana leaves; a bot plays her recording 2 m aside.
+    for _ in 0..8 {
+        let bye = w.cl[ana].bye();
+        w.net.send(w.now, ana + 1, SERVER, bye);
+    }
+    w.dead[ana] = true;
+    let bot = w.add("Bot");
+    let mut play = Replay::new(rec, [0.0, 2.0]);
+    play.player_model = Some(0x32ED_CFD0_1740_03E8);
+    assert_eq!(play.vehicles(), 1);
+    let (mut seen_car, mut seated, mut steer, mut aside) = (None, false, Vec::new(), Vec::new());
+    w.run(12_000, |w| {
+        let l = w.local(bot);
+        play.step(&mut w.cl[bot], l);
+        let idb = w.cl[bot].id.unwrap();
+        let mycar = w.cl[bot].mine.get(&0x5200).copied();
+        if let Some(c) = mycar.and_then(|c| w.cl[eva].remotes.get(&c)) {
+            seen_car = Some(read_appearance(&c.nodes.get(&NODE_APPEARANCE).map(|n| n.1.clone()).unwrap_or_default()).map(|a| a.0));
+            if let Some(n) = c.nodes.get(&NODE_CONTROLS) {
+                steer.push(read_controls(&n.1).unwrap()[0]);
+            }
+            if let Some(p) = c.timeline.last_t().and_then(|t| c.timeline.at(t)) {
+                aside.push(p.pos[1]);
+            }
+        }
+        if let Some(n) = w.cl[eva].remotes.get(&idb).and_then(|r| r.nodes.get(&NODE_VEHICLE)) {
+            seated |= read_vehicle(&n.1).is_some_and(|v| Some(v.0) == mycar && v.1 == -1);
+        }
+    });
+    assert_eq!(seen_car, Some(Some(MODEL)), "Eva sees the bot's car with Ana's model");
+    assert!(seated, "Eva sees the bot in the driver's seat of its own car");
+    let idb = w.id(bot);
+    let shown = w.cl[eva].remotes[&idb].nodes.get(&NODE_APPEARANCE).and_then(|n| read_appearance(&n.1));
+    assert_eq!(shown, Some((0x32ED_CFD0_1740_03E8, 0)), "the bot keeps its own model");
+    assert!(steer.iter().any(|s| *s > 0.7), "the wheel turned as Ana turned it: {:?}", steer.last());
+    assert!(!aside.is_empty() && aside.iter().all(|y| (y - 7.0).abs() < 1e-3), "the car drives 2 m aside of Ana's path");
+    assert!(play.rounds >= 1, "it started over after the end");
+}
+
+/// `/record` in the chat records whoever typed it, `/record stop` ends it, and a recording ends when its player
+/// leaves; a file name cannot leave the recordings folder.
+#[test]
+fn record_from_the_chat_is_of_who_typed_it_and_ends_when_they_leave() {
+    use vimp_server::admin::{run, run_from};
+    let words = |s: &str| s.split(' ').filter(|w| !w.is_empty()).map(str::to_string).collect::<Vec<_>>();
+    let dir = std::env::temp_dir().join(format!("vimp-record-chat-{}", std::process::id()));
+    let mut w = World::new(Conditions::bad(0.0), 3);
+    w.core.set_record_dir(dir.clone());
+    let (ana, beto) = (w.add("Ana"), w.add("Beto"));
+    let (ida, idb) = (w.id(ana), w.id(beto));
+    assert!(run_from(&mut w.core, &words("record ../../x"), "Ana", ida)[0].contains("______x.vrec"));
+    assert!(run_from(&mut w.core, &words("record"), "Ana", ida)[0].contains("is already being recorded"));
+    assert!(run_from(&mut w.core, &words("record stop"), "Ana", ida)[0].starts_with(&format!("record: stopped player {ida}")));
+    assert_eq!(run(&mut w.core, &words("record stop"), "console"), vec!["nobody is being recorded"]);
+    assert_eq!(run(&mut w.core, &words("record"), "console").len(), 1, "usage");
+    assert!(run(&mut w.core, &words(&format!("record {idb} beto")), "console")[0].starts_with("record: Beto"));
+    assert!(run(&mut w.core, &words("record list"), "console")[0].contains("beto.vrec"));
+    for _ in 0..8 {
+        let bye = w.cl[beto].bye();
+        w.net.send(w.now, beto + 1, SERVER, bye);
+    }
+    w.dead[beto] = true;
+    w.run(2000, |_| {});
+    assert_eq!(w.core.recording_players(), Vec::<u16>::new(), "Beto left: his recording ended");
+    let list = run(&mut w.core, &words("record list"), "console");
+    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(list, vec![format!("in {}: ______x.vrec, beto.vrec", dir.display())]);
+}

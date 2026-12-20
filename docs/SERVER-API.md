@@ -364,6 +364,7 @@ Commands typed in the `vimp-server` window run with `source = 0` and full permis
 | `ban <id\|identifier> [minutes] [reason]` | ID or `license:...`, `0` = permanent | Bans player/identifier and writes `bans.json`. ACE `command.ban`. |
 | `unban <identifier\|#n>` | identifier or `#id` | Lifts ban(s). ACE `command.unban`. |
 | `banlist` | — | Lists active bans. ACE `command.banlist`. |
+| `record <id> [file]` \| `record stop [id]` \| `record list` | player ID, file name | Records what that player's game sends (and their car) into `recordings/<file>.vrec`, for `vimp-bot --replay` ([RECORDING.md](RECORDING.md)). From chat, `/record` records yourself. ACE `command.record`. |
 | `license_links` | — | Lists licenses linked to a per-server key ([SERVER-KEYS.md](SERVER-KEYS.md)). ACE `command.license_links`. |
 | `license_link <now> <old>` | two licenses | The player who has license `now` comes in as `old` from their next join. ACE `command.license_link`. |
 | `license_unlink <license>` | license | Frees a linked license (a player who changed PC links again). ACE `command.license_unlink`. |

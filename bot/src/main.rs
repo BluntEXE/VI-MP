@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use vimp_proto::client::Client;
 use vimp_proto::{
-    appearance, health, rec, weapon, Pose, DEFAULT_PORT, EVENT_JUMP, F_JUMP, NODE_APPEARANCE, NODE_HEALTH, NODE_IDENTITY,
+    appearance, health, rec, replay, weapon, Pose, DEFAULT_PORT, NODE_APPEARANCE, NODE_HEALTH, NODE_IDENTITY,
     NODE_WEAPON,
 };
 
@@ -47,7 +47,8 @@ struct Cfg {
     ghost: Option<String>,
     delay: f32,
     offset: [f32; 2],
-    /// Replay mode: one bot that plays a client's recording (record=1, vimp-rec-<name>.csv), in a loop.
+    /// Replay mode: one bot that plays a recording in a loop: the server's `record` (recordings/<file>.vrec, its
+    /// player and the cars it drove) or the client's record=1 CSV (vimp-rec-<name>.csv, on foot). docs/RECORDING.md.
     replay: Option<String>,
     /// --names Ana,Mateo: the bots' names (the rest get prefix + number).
     names: Vec<String>,
@@ -94,7 +95,8 @@ fn usage() -> ! {
          \x20                       shooting, fighting, drawing a rifle, driving, steering or sounding a siren on its own\n\
          \x20                       lane; the synctest resource says /synctest; --list-lanes lists names)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
-\n                  [--replay vimp-rec-<name>.csv [--offset 1.5,0]]   (one bot that plays a recording, in a loop)\n\
+\n\
+         \x20        [--replay recordings/<file>.vrec [--offset 1.5,0]]   (one bot that plays a `record` of the server, its car too, in a loop)\n\
          \x20        --scenario car --for <player> [--name botcar] [--path line|circle|park] [--speed 5] [--drive 30] [--car-model 0x..] [--wait 300]"
     );
     std::process::exit(2)
@@ -383,22 +385,23 @@ fn main() {
     if let Some(s) = scenario_args() {
         std::process::exit(scenario::run(s));
     }
-    let mut c = cfg();
-    let recording = c.replay.as_deref().map(|path| {
+    let c = cfg();
+    let mut recording = c.replay.as_deref().map(|path| {
         let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
             eprintln!("cannot read {path}: {e}");
             std::process::exit(1)
         });
-        let (rows, model) = rec::parse(&text);
-        if rows.is_empty() {
-            eprintln!("{path}: no rows");
+        let Some(r) = rec::Recording::parse(&text) else {
+            eprintln!("{path}: not a recording, or nothing in it");
             std::process::exit(1)
-        }
-        if let Some(m) = model {
-            c.model = m;
-        }
-        println!("replay: {} rows, {:.1} s, model 0x{:016X}", rows.len(), rows.last().unwrap().0 as f32 / 1000.0, c.model);
-        rows
+        };
+        let moves = r.lines.iter().filter(|l| matches!(l.1, rec::Line::Move { .. })).count();
+        let mut play = replay::Replay::new(r, c.offset);
+        // The bot's model (--model), not the recorded one: a game cannot show a second Jason or Lucia.
+        play.player_model = Some(c.model);
+        let who = if play.recording().name.is_empty() { String::new() } else { format!(" of {}", play.recording().name) };
+        println!("replay{who}: {moves} poses, {:.1} s, {} car(s), in a loop", play.recording().len_ms() as f32 / 1000.0, play.vehicles());
+        play
     });
     let foot_lanes = c.lanes.iter().filter(|lane| !lane.has_car()).count();
     let mut bots: Vec<Bot> = (0..c.count)
@@ -439,8 +442,6 @@ fn main() {
     let ms = || start.elapsed().as_millis() as u64;
     let mut center = c.center;
     let mut walk_start: Option<u64> = None;
-    let mut replay_start: Option<u64> = None;
-    let mut last_flags = 0u8;
     let mut ghost_net: Option<u16> = None;
     let period = Duration::from_millis(1000 / SEND_HZ);
     let mut next_send = Instant::now();
@@ -741,20 +742,12 @@ fn main() {
                     }
                 }
                 b.jt.step(&mut b.cl, id, now);
-            } else if let Some(rows) = &recording {
-                let rs = *replay_start.get_or_insert(now);
-                let len = rows.last().unwrap().0.max(1);
-                // A loop, with a 1 s pause on the last pose.
-                let at = (now - rs) % (len + 1000);
-                let i = rows.partition_point(|(t, _)| *t <= at).saturating_sub(1);
-                let mut q = rows[i].1;
-                q.pos[0] += c.offset[0];
-                q.pos[1] += c.offset[1];
-                if q.flags & F_JUMP != 0 && last_flags & F_JUMP == 0 {
-                    b.cl.event(id, EVENT_JUMP, vec![], now);
+            } else if let Some(play) = recording.as_mut() {
+                let was = play.rounds;
+                play.step(&mut b.cl, now);
+                if play.rounds != was {
+                    println!("{}: round {} done, starting over", b.cl.name, play.rounds);
                 }
-                last_flags = q.flags;
-                b.cl.send_move(id, q, now);
             } else if let Some(want) = &c.ghost {
                 if ghost_net.is_none() {
                     ghost_net = b.cl.remotes.keys().copied().find(|&n| name_of(&b.cl, n).as_deref() == Some(want.as_str()));
