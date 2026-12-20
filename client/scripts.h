@@ -62,6 +62,8 @@ struct Env {
     // The resource owns the request until it first takes the result, not the delivered vehicle.
     int (*askVehicle)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;
     int (*vehicleResult)(const std::string& resource, int ticket, Entity* out) = nullptr;
+    const char* (*getDeformation)(Entity vehicle, std::string& out) = nullptr;
+    const char* (*setDeformation)(Entity vehicle, const char* data, size_t size) = nullptr;
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
     // CreatePed: the same for a ped (vehicleResult answers its ticket too), which belongs to `resource`: deleted when
     // that stops (pedsResourceStopped, also when the player leaves the server). Heading in radians.

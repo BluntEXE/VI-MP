@@ -1561,6 +1561,87 @@ mod handover {
         }
     }
 
+    // A Thrax-sized shape. Its ten reliable items must reassemble under loss.
+    fn bodywork(x: f32) -> Vec<u8> {
+        let mut v = b"VDF1".to_vec();
+        v.extend_from_slice(&1794606036u32.to_le_bytes());
+        v.extend_from_slice(&7u64.to_le_bytes());
+        v.extend_from_slice(&7u32.to_le_bytes());
+        v.extend_from_slice(&156u32.to_le_bytes());
+        for id in [0u16, 4, 5, 21, 22, 26, 29] {
+            v.extend_from_slice(&id.to_le_bytes());
+        }
+        v.extend_from_slice(&x.to_le_bytes().repeat(156 * 3));
+        v
+    }
+
+    fn shapes(client: &Client) -> Vec<Vec<u8>> {
+        client.blobs.iter().filter(|(k, _)| *k == blob::KIND_DEFORMATION).map(|(_, b)| b.clone()).collect()
+    }
+
+    #[test]
+    fn deformation_survives_loss_late_negotiation_scope_and_handover() {
+        let near = [0.0, 5.0];
+        let (mut w, ids, car) = setup(Conditions::bad(0.10), 195, &near);
+        let (a, b) = (ids[0], ids[1]);
+        w.cl[a].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.cl[a].set_node(car, NODE_APPEARANCE, appearance(7, 0));
+        let drive = |w: &mut World, xs: &[f32]| tick(w, &ids, xs, car, 1.0, &[]);
+        w.run(1500, |w| drive(w, &near));
+        let first = blob::deformation(car, 0, 1, &bodywork(0.25));
+        w.cl[a].send_blob(blob::KIND_DEFORMATION, &first);
+        w.run(2500, |w| drive(w, &near));
+        assert_eq!(shapes(&w.cl[a]), vec![first.clone()], "owner gets the accepted revision");
+        assert!(shapes(&w.cl[b]).is_empty(), "legacy viewer");
+        w.cl[b].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.run(2000, |w| drive(w, &near));
+        assert_eq!(shapes(&w.cl[b]), vec![first.clone()], "replay on late negotiation");
+        let far = [0.0, 5000.0];
+        w.run(1500, |w| drive(w, &far));
+        assert!(!w.cl[b].remotes.contains_key(&car));
+        let second = blob::deformation(car, 0, 2, &bodywork(0.5));
+        w.cl[a].send_blob(blob::KIND_DEFORMATION, &second);
+        w.run(2000, |w| drive(w, &far));
+        assert_eq!(shapes(&w.cl[b]), vec![first.clone()]);
+        w.run(2000, |w| drive(w, &near));
+        assert_eq!(shapes(&w.cl[b]), vec![first, second], "current shape on re-entry");
+        w.cl[b].request_seat_jack(car, -1);
+        w.run(2000, |w| drive(w, &near));
+        assert_eq!(w.core.vehicle_owner(car), Some((w.id(b), 1)));
+        assert_eq!(shapes(&w.cl[b]).last(), Some(&blob::deformation(car, 1, 2, &bodywork(0.5))));
+        w.cl[a].send_blob(blob::KIND_DEFORMATION, &blob::deformation(car, 0, 3, &bodywork(0.2)));
+        let third = blob::deformation(car, 1, 3, &bodywork(0.75));
+        w.cl[b].send_blob(blob::KIND_DEFORMATION, &third);
+        w.run(2500, |w| drive(w, &near));
+        assert_eq!(shapes(&w.cl[a]).last(), Some(&third));
+        assert_eq!(shapes(&w.cl[b]).last(), Some(&third));
+    }
+
+    #[test]
+    fn deformation_survives_the_last_player_leaving_without_scripts() {
+        let (mut w, ids, car) = setup(Conditions::PERFECT, 196, &[0.0]);
+        let a = ids[0];
+        w.cl[a].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.cl[a].set_node(car, NODE_APPEARANCE, appearance(7, 0));
+        w.run(500, |w| tick(w, &ids, &[0.0], car, 1.0, &[]));
+        w.cl[a].send_blob(blob::KIND_DEFORMATION, &blob::deformation(car, 0, 1, &bodywork(0.5)));
+        w.run(500, |w| tick(w, &ids, &[0.0], car, 1.0, &[]));
+        w.net.send(w.now, a + 1, SERVER, w.cl[a].bye());
+        w.dead[a] = true;
+        w.run(1000, |_| {});
+        assert!(w.core.player_ids().is_empty());
+        assert_eq!(w.core.vehicle_owner(car), Some((0, 1)));
+        let back = w.add("P0");
+        assert_ne!(w.id(back), w.id(a));
+        w.cl[back].hello_vehicles();
+        w.cl[back].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.run(1000, |w| w.walk(back, at(80.0)));
+        assert_eq!(shapes(&w.cl[back]), vec![blob::deformation(car, 1, 1, &bodywork(0.5))]);
+        w.run(2000, |w| tick(w, &[back], &[1.0], car, 1.0, &[]));
+        assert_eq!(w.core.vehicle_owner(car), Some((w.id(back), 2)));
+        assert_eq!(shapes(&w.cl[back]).last(), Some(&blob::deformation(car, 2, 1, &bodywork(0.5))));
+    }
+
     #[test]
     fn a_parked_car_a_player_drives_is_no_longer_traffic() {
         // A's game shares a parked car (NODE_TRAFFIC kind 2). B takes the wheel: from then on it is B's car, handed

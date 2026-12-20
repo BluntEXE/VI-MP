@@ -434,6 +434,10 @@ pub const KIND_FILE_KEY_SEALED: u8 = 62;
 /// KIND_FILE_WANT, sealed under the file key (`seal`). The layout of KIND_FILE (`file`); the bytes are those the
 /// KIND_FILE_REF hash is of, so the client keeps them as they are.
 pub const KIND_FILE_SEALED: u8 = 63;
+/// Empty both ways after HELLO_VEHICLES. The session can exchange model-bound geometry.
+pub const KIND_HELLO_DEFORMATION: u8 = 65;
+/// Both ways, reliable. Vehicle net, ownership epoch, shape revision and a VDF1 record.
+pub const KIND_DEFORMATION: u8 = 66;
 
 /// One resource in a KIND_RESMON.
 #[derive(Debug, Clone, PartialEq)]
@@ -611,7 +615,12 @@ impl Asm {
             self.kind = Some(kind);
         }
         if !self.skip {
-            if self.buf.len() + data.len() > MAX_BLOB {
+            let limit = match kind {
+                KIND_HELLO_DEFORMATION => 0,
+                KIND_DEFORMATION => MAX_DEFORMATION,
+                _ => MAX_BLOB,
+            };
+            if self.buf.len() + data.len() > limit {
                 self.skip = true;
                 self.buf = Vec::new();
             } else {
@@ -758,6 +767,66 @@ pub fn owner(net: u16, owner: u16, epoch: u16, reason: u8) -> Vec<u8> {
 pub fn read_owner(b: &[u8]) -> Option<(u16, u16, u16, u8)> {
     let u = |i: usize| -> Option<u16> { Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?)) };
     Some((u(0)?, u(2)?, u(4)?, *b.get(6)?))
+}
+
+const MAX_GROUPS: usize = 256;
+const MAX_POINTS: usize = 2048;
+const MAX_DEFORMATION: usize = 8 + 24 + MAX_GROUPS * 2 + MAX_POINTS * 12;
+
+/// The VDF1 bytes are identical in both directions. The server supplies the current epoch on replay.
+pub fn deformation(net: u16, epoch: u16, revision: u32, shape: &[u8]) -> Vec<u8> {
+    let mut body = Vec::with_capacity(8 + shape.len());
+    body.extend_from_slice(&net.to_le_bytes());
+    body.extend_from_slice(&epoch.to_le_bytes());
+    body.extend_from_slice(&revision.to_le_bytes());
+    body.extend_from_slice(shape);
+    body
+}
+
+/// A checked vehicle geometry report. Group lengths and destinations are verified against the
+/// actual model on each receiving client. Zero groups AND zero points explicitly clear a dent.
+#[derive(Debug, PartialEq)]
+pub struct Deformation<'a> {
+    pub net: u16,
+    pub epoch: u16,
+    pub revision: u32,
+    pub model: u64,
+    pub shape: &'a [u8],
+}
+
+pub fn read_deformation(body: &[u8]) -> Option<Deformation<'_>> {
+    if !(32..=MAX_DEFORMATION).contains(&body.len()) || &body[8..12] != b"VDF1" {
+        return None;
+    }
+    let net = u16::from_le_bytes(body[..2].try_into().ok()?);
+    let epoch = u16::from_le_bytes(body[2..4].try_into().ok()?);
+    let revision = u32::from_le_bytes(body[4..8].try_into().ok()?);
+    let build = u32::from_le_bytes(body[12..16].try_into().ok()?);
+    let model = u64::from_le_bytes(body[16..24].try_into().ok()?);
+    let groups = u32::from_le_bytes(body[24..28].try_into().ok()?) as usize;
+    let points = u32::from_le_bytes(body[28..32].try_into().ok()?) as usize;
+    if net == 0 || revision == 0 || build != 1794606036 || model == 0
+        || groups > MAX_GROUPS || points > MAX_POINTS || (groups == 0) != (points == 0)
+        || body.len() != 32 + groups * 2 + points * 12
+    {
+        return None;
+    }
+    let (indices, xyz) = body[32..].split_at(groups * 2);
+    let mut previous = None;
+    for pair in indices.chunks_exact(2) {
+        let group = u16::from_le_bytes(pair.try_into().ok()?);
+        if group >= 4096 || previous.is_some_and(|last| group <= last) {
+            return None;
+        }
+        previous = Some(group);
+    }
+    for bytes in xyz.chunks_exact(4) {
+        let coordinate = f32::from_le_bytes(bytes.try_into().ok()?);
+        if !coordinate.is_finite() || coordinate.abs() > 64.0 {
+            return None;
+        }
+    }
+    Some(Deformation { net, epoch, revision, model, shape: &body[8..] })
 }
 
 /// KIND_PARK: u16 the vehicle's net id.
@@ -1150,6 +1219,48 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn deformation_round_trips_at_the_bound_and_rejects_malformed_records() {
+        let model = 0x9861_6824_B640_027Au64;
+        let mut shape = b"VDF1".to_vec();
+        shape.extend_from_slice(&1794606036u32.to_le_bytes());
+        shape.extend_from_slice(&model.to_le_bytes());
+        shape.extend_from_slice(&[0; 8]);
+        let clean = deformation(2, 0, 1, &shape);
+        assert_eq!(read_deformation(&clean), Some(Deformation { net: 2, epoch: 0, revision: 1, model, shape: &shape }));
+        shape[16..20].copy_from_slice(&(MAX_GROUPS as u32).to_le_bytes());
+        shape[20..24].copy_from_slice(&(MAX_POINTS as u32).to_le_bytes());
+        for id in 0..MAX_GROUPS as u16 {
+            shape.extend_from_slice(&id.to_le_bytes());
+        }
+        shape.extend_from_slice(&(-64.0f32).to_le_bytes().repeat(MAX_POINTS * 3));
+        let packet = deformation(3, 5, u32::MAX, &shape);
+        let mut asm = Asm::default();
+        assert_eq!(packet.len(), MAX_DEFORMATION);
+        let out = feed(&mut asm, split(KIND_DEFORMATION, &packet));
+        assert_eq!(out.len(), 1);
+        assert_eq!(read_deformation(&out[0].1), Some(Deformation { net: 3, epoch: 5, revision: u32::MAX, model, shape: &shape }));
+        for n in [0, 7, 31, 32, packet.len() - 1] {
+            assert!(read_deformation(&packet[..n]).is_none());
+        }
+        for (start, end) in [(0, 2), (4, 8), (8, 12), (12, 16), (16, 24), (24, 28), (28, 32), (34, 36)] {
+            let mut bad = packet.clone();
+            bad[start..end].fill(0);
+            assert!(read_deformation(&bad).is_none());
+        }
+        for value in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, 64.001, -65.0] {
+            let mut bad = packet.clone();
+            bad[MAX_DEFORMATION - 4..].copy_from_slice(&value.to_le_bytes());
+            assert!(read_deformation(&bad).is_none());
+        }
+        let mut bad = packet;
+        bad[32..34].copy_from_slice(&4096u16.to_le_bytes());
+        assert!(read_deformation(&bad).is_none());
+        bad.push(0);
+        assert!(feed(&mut asm, split(KIND_DEFORMATION, &bad)).is_empty());
+        assert!(!feed(&mut asm, split(KIND_DEFORMATION, &clean)).is_empty());
     }
 
     #[test]

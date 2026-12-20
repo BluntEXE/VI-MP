@@ -12,6 +12,51 @@ and `client/pendingguard.h`, which carry their own notes today.)
 - **Status column:** *source* = taken from the project named, not yet run by us; *seen* = VI:MP ran it in the game
   (say in which version).
 
+## Vehicle deformation
+
+The source is the 1.0.2.1 image above, traced from native 0x22F74E670A7452D6 (capture) and
+0x14E5F2782BB15189 (condition restore). The game gives the caller a temporary record ID.
+`client/dentsample.h` reads only its deformation data. Native 0x18E5C2204FFA7A1F releases that
+record even if reading fails. No ID or pointer leaves the game. The reader checks the build and
+all four 16-byte instruction signatures below on each sample. It does not invoke game code at
+any of these addresses.
+
+| RVA | Use and check | Status |
+|---|---|---|
+| 0x024EF550, 0x024EF562 | Record lookup. The two guarded RIP-relative loads select the count and table below. | seen, 0.3.6-beta.3 with deformation sync |
+| 0x0A4B9C2C, 0x0A4B9C30 | Count (u32, capped at 4096) and pointer to record pointers. Match ID at +0x10 and capture mask 0x1000000FC at +0. | seen, 0.3.6-beta.3 with deformation sync |
+| 0x01C72D73 | Capture sets flags 0x10 in the block at record +0x68 and calls the point collector. | seen, 0.3.6-beta.3 with deformation sync |
+| 0x01C73472 | Collector stores point count. Arrays at block +8 and +0x18 store capacity, count and data for float4 points and u16 group indices respectively. Check ranges and reread the block before returning XYZ. | seen, 0.3.6-beta.3 with deformation sync |
+
+### VDF1 restore
+
+The separate `client/dentrestore.h` path uses the same game image. It follows the geometry portion of
+0x14E5F2782BB15189 at 0x057DFFB0, skipping unrelated vehicle condition and detached-part updates. All
+function entries and instruction sites below are checked by 16 bytes, alongside the build stamp and
+the existing `kObjectFromRef` check. A mismatched signature disables the feature before negotiation.
+The current vehicle's model key must match the packet. Its deformation groups must match the same
+ordered subset selected by the collector, including the total number of points.
+
+A local test restored a 7-group, 156-point Thrax after a full game restart. The immediate
+readback matched at the reported precision. At 250 ms and 2 s, 60 points differed by more than
+1 mm. This experiment verifies the geometry path only. It does not show which optional body
+refresh branches executed or establish a stable match after simulation resumes.
+
+| RVA | Use and check | Status |
+|---|---|---|
+| 0x00C51680 | Existing guarded reference lookup. Vehicle ID at object +0x9C, checked by vehicleObject. | seen, pendingguard |
+| 0x04E25990 | Look up fragment component by vehicle ID. Require the fragment at +0x18. | seen, 0.3.6-beta.3 with deformation sync |
+| 0x057DFFBF, 0x057DFFCD | Fragment virtual calls +0x180 (initialize) and +0x1B0 (controller). Require functions inside the image text range [0x1000, 0x5F40966). | seen, 0.3.6-beta.3 with deformation sync |
+| 0x02989CE0, 0x02989E20, 0x047F7130 | Engine topology check, geometry restore and group copy. Controller +0x98 must be active. Check topology at +0x78, its descriptor pointer +0x30 and count +0x38, 22-byte descriptors (bit 2 at +0, length +4, start +6). Check every range against the point buffer at +0x140 with size at +0x13C. | seen, 0.3.6-beta.3 with deformation sync |
+| 0x01C734B8 | Rest-point branch of the collector. The descriptor start indexes the packed XYZ triples at topology +0x40. Only the checked groups of a current sample are read. | source |
+| 0x04DB7A10, 0x057E005D | Optional body component and RIP-relative reference to the refresh argument 0x0AB440C8. Verify the tagged owner at +8 before refresh. | source |
+| 0x015A7A10, 0x05DAF8E0, 0x04E98AF0 | Vehicle refresh, fragment update and its internal lookup. Recheck the component and fragment after the first refresh. | source |
+
+The XYZ expansion in `client/dentpacket.h` follows the rest-point conversion at 0x01C734E3.
+The client never calls that instruction site. For a clean VDF1 packet, a clean target is left alone.
+If the target has points, the client uses the same checked restore with the model's rest positions.
+This keeps body geometry separate from engine, tyre and component repairs.
+
 ## Rules for using an address
 
 1. **Check before the first call.** A function is used only if the bytes at its RVA equal its signature below, and
