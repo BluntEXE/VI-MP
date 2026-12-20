@@ -6,6 +6,7 @@
 //! Std only, one thread, no game: runs on the host's PC or on a VPS.
 
 mod preflight;
+mod resource_doctor;
 
 use std::collections::HashSet;
 use std::net::UdpSocket;
@@ -31,7 +32,7 @@ const TEMP_BAN_MINUTES: u64 = 10;
 
 fn usage() -> ! {
     eprintln!(
-        "vimp-server check [--json] [same server flags]: check local configuration, resources and UDP/TCP, then exit.
+        "vimp-server check [--json] [--resource-doctor] [same server flags]: check local configuration, resources and UDP/TCP, then exit.
          vimp-server [--bind 127.0.0.1:{DEFAULT_PORT}] [--max 32] [--range 300] [--hz 20] [--name VI:MP] [--spawn x,y,z[,heading]]
                      [--password P] [--cfg server.cfg] [--resources dir]
          --range: metres within which players see each other ({MIN_RANGE} to {MAX_RANGE}; cfg: vimp_range).
@@ -54,6 +55,7 @@ fn usage() -> ! {
 
 struct Opts {
     json: bool,
+    resource_doctor: bool,
     cfg_path: Option<String>,
     cfg: Option<ServerCfg>,
     resources: Option<String>,
@@ -79,7 +81,7 @@ fn movement_config(c: &mut Config, max_speed: Option<&str>, log: &dyn Fn(&str)) 
 }
 
 fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) -> (String, Config, Opts) {
-    let mut o = Opts { json: false, cfg_path: None, cfg: None, resources: None, master: None };
+    let mut o = Opts { json: false, resource_doctor: false, cfg_path: None, cfg: None, resources: None, master: None };
     let mut bind: Option<String> = None;
     let mut c = Config::default();
     c.min_client = Some(env!("CARGO_PKG_VERSION").to_string());  // vimp_min_client_version server (see below)
@@ -89,6 +91,7 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
         let mut v = || a.next().unwrap_or_else(|| usage());
         match k.as_str() {
             "--json" if check => o.json = true,
+            "--resource-doctor" if check => o.resource_doctor = true,
             "--bind" => bind = Some(v()),
             "--cfg" => o.cfg_path = Some(v()),
             "--resources" => o.resources = Some(v()),
@@ -1369,7 +1372,7 @@ mod resource_lifecycle_tests {
         resource(&root, "other", "", "SetConvar('other_ran', 'yes')");
         let file = root.join("server.cfg");
         fs::write(&file, "set vimp_db off\nensure guard\nensure child\nensure other\n").unwrap();
-        let opts = Opts { json: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, master: None };
+        let opts = Opts { json: false, resource_doctor: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, master: None };
         let mut core = Core::new(Config::default());
         let mut s = load_resources(&opts, &mut core, &mut Vec::new()).unwrap();
         assert_eq!(s.mgr.started(), ["guard", "other"]);
