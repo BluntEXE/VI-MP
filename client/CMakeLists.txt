@@ -156,7 +156,9 @@ add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cp
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_sources(vimp PRIVATE gamehost/host_vicehook.cpp gamehost/lifecycle_vicehook.cpp
   gamehost/vicehook_natives.cpp gamehost/vicehook_renderer.cpp
-  gamehost/vicehook_runtime.cpp gamehost/vicehook_spawn.cpp)
+  gamehost/vicehook_runtime.cpp gamehost/vicehook_spawn.cpp
+  gamehost/vicehook_script_cells.cpp gamehost/vicehook_vehicle.cpp
+  gamehost/vicehook_entities.cpp gamehost/vicehook_ped.cpp gamehost/vicehook_camera.cpp)
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 # Reuse ViceHook's MinHook dependency.
 find_library(POSE_MINHOOK minhook PATHS "${VICEHOOK_DIR}/build/Release" "${VICEHOOK_DIR}/build" NO_DEFAULT_PATH REQUIRED)
@@ -177,6 +179,17 @@ add_executable(gamehost_vicehook_adapter_test gamehost_vicehook_adapter_test.cpp
 target_compile_definitions(gamehost_vicehook_adapter_test PRIVATE VICEHOOK_BUILDING)
 target_include_directories(gamehost_vicehook_adapter_test PRIVATE "${VICEHOOK_DIR}/sdk/inc")
 target_compile_options(gamehost_vicehook_adapter_test PRIVATE /W4 /EHsc /utf-8)
+foreach(domain IN ITEMS camera ped)
+  if(domain STREQUAL "camera")
+    set(domain_test gamehost_camera_adapter_test)
+  else()
+    set(domain_test gamehost_ped_test)
+  endif()
+  add_executable(${domain_test} ${domain_test}.cpp gamehost/vicehook_${domain}.cpp)
+  target_compile_definitions(${domain_test} PRIVATE VICEHOOK_BUILDING)
+  target_include_directories(${domain_test} PRIVATE "${VICEHOOK_DIR}/sdk/inc")
+  target_compile_options(${domain_test} PRIVATE /W4 /EHsc /utf-8)
+endforeach()
 target_link_libraries(vimp PRIVATE "${VICEHOOK_LIB}" ws2_32 lua54 opus winmm shcore windowscodecs ole32)
 target_compile_options(vimp PRIVATE /W4 /EHsc /utf-8)
 target_compile_definitions(vimp PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
@@ -458,7 +471,7 @@ add_executable(ui_preview ui_preview.cpp ui_fonts.rc)
 target_compile_options(ui_preview PRIVATE /W4 /EHsc /utf-8)
 # scripts_test: the client scripts (scripts.cpp) against a real vimp-server, natives stubbed, no game.
 add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp mouseblock.cpp syscursor.cpp native_prompts.cpp voice.cpp)
-target_sources(scripts_test PRIVATE gamehost/vicehook_natives.cpp)
+target_sources(scripts_test PRIVATE gamehost/vicehook_natives.cpp gamehost/vicehook_script_cells.cpp)
 target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_VERSION_STR="${VIMP_VERSION}")
 target_include_directories(scripts_test PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm shcore windowscodecs ole32)

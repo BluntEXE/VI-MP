@@ -250,7 +250,7 @@ bool reveal(uint32_t id) {
 
 void revealStep(Ped me, uint64_t now) {
     if (!g.reveal || g.revealBroken) return;
-    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
     if (!up) {
         g.upSince = 0;
         return;

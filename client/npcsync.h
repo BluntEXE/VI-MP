@@ -283,7 +283,7 @@ inline bool guardedVehOfPed(Ped ref, Vehicle& v) {
 // In a vehicle the others do not see (npc_in_vehicles off: any vehicle): not shared, as its copy would ride the
 // air where the others have no car.
 inline bool ridesUnshared(Ped ref) {
-    if (!PED::IS_PED_IN_ANY_VEHICLE(ref, FALSE, FALSE, FALSE)) return false;
+    if (!pedread::read(ref, pedread::State::in_any_vehicle)) return false;
     Vehicle v;
     if (!guardedVehOfPed(ref, v)) return true;
     bool shared = false;
@@ -586,7 +586,7 @@ void step(Ped me, uint64_t now) {
         // S12: if NPC is inside a shared vehicle, send NODE_VEHICLE.
         uint16_t vnet = 0;
         int8_t seat = -1;
-        if (PED::IS_PED_IN_ANY_VEHICLE(m.ref, FALSE, FALSE, FALSE)) {
+        if (pedread::read(m.ref, pedread::State::in_any_vehicle)) {
             // Its car: a player's, shared traffic or a remote's copy (0 while its CLAIM has no answer), and the
             // seat it sits in (it was always sent as the driver).
             Vehicle v;

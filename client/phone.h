@@ -241,7 +241,7 @@ bool guardedPutAway(Ped me) {
 }
 bool guardedSpeed(Ped me, float& out) {
     __try {
-        out = ENTITY::GET_ENTITY_SPEED(me);
+        out = entity_view::speed(me);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

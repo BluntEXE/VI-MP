@@ -110,8 +110,8 @@ int typeAt(Vector3 at) {
 
 bool vehicleNear(Vector3 at) {
     for (auto& [local, mv] : g_myVehicles) {
-        if (!ENTITY::DOES_ENTITY_EXIST(mv.veh)) continue;
-        Vector3 c = ENTITY::GET_ENTITY_COORDS(mv.veh, FALSE);
+        if (!entity_view::exists(mv.veh)) continue;
+        Vector3 c = entity_view::coords(mv.veh, FALSE);
         float p[3] = {c.x, c.y, c.z}, q[3] = {at.x, at.y, at.z};
         if (dist2(p, q) < 6.f * 6.f) return true;
     }
@@ -128,7 +128,7 @@ void step(Ped me, uint64_t now) {
     if (!g_cfg.explosionSync || g_broken || g_myId < 0 || !me.valid()) return;
     summary(now);
     forget(now);
-    Vector3 c = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    Vector3 c = entity_view::coords(me, FALSE);
     bool any = false;
     if (!askSphere(-1, c, kScanM, any)) return broken("IS_EXPLOSION_IN_SPHERE");
     if (!any) return;

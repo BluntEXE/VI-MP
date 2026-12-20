@@ -13,7 +13,11 @@ const HostInfo& host_info() noexcept {
         capability_bit(Capability::runtime_info) |
         capability_bit(Capability::gamepad_query) |
         capability_bit(Capability::entity_spawning) |
-        capability_bit(Capability::native_availability),
+        capability_bit(Capability::native_availability) |
+        capability_bit(Capability::entity_observation) |
+        capability_bit(Capability::vehicle_services) |
+        capability_bit(Capability::ped_observation) |
+        capability_bit(Capability::camera_presentation),
         "ViceHook"
     };
     return compiled;

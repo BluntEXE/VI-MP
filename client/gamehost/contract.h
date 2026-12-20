@@ -7,7 +7,7 @@
 namespace vimp::gamehost {
 
 inline constexpr std::uint16_t kApiMajor = 1;
-inline constexpr std::uint16_t kApiMinor = 1;
+inline constexpr std::uint16_t kApiMinor = 2;
 using Capabilities = std::uint64_t;
 
 // Stable single-bit identifiers. A capability describes the specific service
@@ -22,6 +22,10 @@ enum class Capability : Capabilities {
     gamepad_query       = 1ull << 6, // optional runtime service, not device presence
     entity_spawning     = 1ull << 7, // existing game-thread spawn operations
     native_availability = 1ull << 8, // availability query, not invocation
+    entity_observation  = 1ull << 9, // migrated existence, coordinate, heading, speed reads
+    vehicle_services    = 1ull << 10, // health, lock and density operations
+    ped_observation     = 1ull << 11, // selected player/ped states
+    camera_presentation = 1ull << 12, // fade query and immediate script camera toggle
 };
 
 [[nodiscard]] constexpr Capabilities capability_bit(Capability capability) noexcept {

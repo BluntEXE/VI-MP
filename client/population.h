@@ -210,7 +210,7 @@ bool guardedVehicleRange() {
 
 void clearAround(Ped me) {
     // The car we sit in is ours to keep.
-    if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) {
+    if (pedread::read(me, pedread::State::in_any_vehicle)) {
         Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
         if (v.valid()) ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
     }
@@ -251,9 +251,7 @@ void step(Ped me, uint64_t now) {
     if (ourCars) {
         float vd = trafficsync::drivenActive() ? 0.5f : 0.0f;
         float pd = trafficsync::parkedActive() ? 0.5f : 0.0f;
-        VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
-        VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
-        VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(pd);
+        vimp::gamehost::set_vehicle_density_this_frame(vd, vd, pd);
         if (trafficsync::parkedActive() && g_empty.said && !g_empty.generatorsBroken && vimp::gamehost::has_native({kGeneratorsInArea}) &&
             guardedGenerators(true)) {
             g_empty.said = false;
@@ -285,7 +283,7 @@ void step(Ped me, uint64_t now) {
              ourPeds ? "off" : "as freeroam_peds says", ourCars ? "off" : "as freeroam_cars says");
     }
     // The world is up: our ped exists, no loading screen, the screen faded in, for 3 s.
-    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
     if (!up) {
         g.upSince = 0;
         return;

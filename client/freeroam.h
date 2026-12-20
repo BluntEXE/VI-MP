@@ -404,12 +404,10 @@ void step(Ped me, uint64_t now) {
         PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(g.peds);
     }
     if (g.cars >= 0) {
-        VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(g.cars);
-        VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(g.cars);
-        VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(g.cars);
+        vimp::gamehost::set_vehicle_density_this_frame(g.cars, g.cars, g.cars);
     }
     // The world is up: our ped exists, no loading screen, the screen faded in, for 3 s.
-    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
     if (!up) {
         g.readySince = 0;
         return;
@@ -425,7 +423,7 @@ void step(Ped me, uint64_t now) {
     }
     // A story script we ended may leave its cameras on and the player held: drop them, then place us again.
     g.storyHandoff.afterScan(g.killed, [&] {
-        CAM::RENDER_SCRIPT_CAMS(FALSE, FALSE, 0, TRUE, FALSE, 0);
+        vimp::gamehost::GameCamera::render_script_cameras_now(false);
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
         ENTITY::FREEZE_ENTITY_POSITION(me, FALSE);
         logf("freeroam: script cameras off, player tasks cleared");

@@ -84,7 +84,7 @@ bool coordNativesAvailable() {
 bool liveRemote(uint16_t id) {
     auto it = g_remotes.find(id);
     return it != g_remotes.end() && it->second.kind == ENTITY_PLAYER && !it->second.left && it->second.spawned
-        && !it->second.stale && ENTITY::DOES_ENTITY_EXIST(it->second.ped);
+        && !it->second.stale && entity_view::exists(it->second.ped);
 }
 
 void globalStep(uint64_t now) {
@@ -182,7 +182,7 @@ void step(uint64_t now) {
     globalStep(now);
     for (auto& [id, rm] : g_remotes) {
         if (id == kMirrorId || rm.kind != ENTITY_PLAYER) continue;
-        bool alive = !rm.left && rm.spawned && !rm.stale && ENTITY::DOES_ENTITY_EXIST(rm.ped);
+        bool alive = !rm.left && rm.spawned && !rm.stale && entity_view::exists(rm.ped);
         if (rm.blip && (!alive || rm.blipPed != rm.ped)) dropBlip(rm);
         if (rm.blip) {
             bool exists = false;

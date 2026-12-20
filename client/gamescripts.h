@@ -185,7 +185,7 @@ void step(Ped me, uint64_t now) {
         logf("game scripts: our thread %d; ending %zu script(s) when they run", g.self, g.kill.size());
     }
     if (g.broken) return;
-    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
     if (!up) { g.upSince = 0; return; }
     if (!g.upSince) g.upSince = now;
     if (now - g.upSince < 3000) return;

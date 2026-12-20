@@ -8,12 +8,13 @@ SDK surface is sdk/inc/main.h at the release.yml pin.
 When changing that pin review this list. No dependency or network required.
 """
 import argparse
-from collections import Counter
+import json
+from collections import Counter, deque
 from pathlib import Path
 import re
 import sys
 
-# Map each service to its single owning adapter; empty means not used by the
+# Map each service to the adapters that own it; empty means not used by the
 # client. The older WAIT macro names the same service as scriptWait.
 ADAPTERS = {
     "gamehost/lifecycle_vicehook.cpp": "scriptRegister scriptUnregister scriptWait WAIT",
@@ -23,8 +24,10 @@ ADAPTERS = {
     "gamehost/vicehook_spawn.cpp": "spawnPed spawnObject spawnVehicle",
     "gamehost/vicehook_runtime.cpp": "getGameVersion getHookVersion",
 }
-OWNERS = {s: path for path, services in ADAPTERS.items() for s in services.split()}
-OWNERS.update(dict.fromkeys(("logLine", "showNotification", "getGameBase")))
+ADAPTERS["gamehost/vicehook_script_cells.cpp"] = "nativeInit nativePush64 nativeCall"
+OWNERS = {s: {p for p, group in ADAPTERS.items() if s in group.split()}
+          for services in ADAPTERS.values() for s in services.split()}
+OWNERS.update(dict.fromkeys(("logLine", "showNotification", "getGameBase"), ()))
 # Existing checked engine-native calls and low-level client code are not new
 # public GameHost services. Budgets allow removal, but not new files or growth.
 LEGACY = {
@@ -57,7 +60,6 @@ LEGACY = {
     "playerbones.h": {"getGameBase": 1},
     "polishsync.h": {"vh::invoke": 12},
     "population.h": {"vh::invoke": 10},
-    "scripts.cpp": {"nativeInit": 15, "nativePush64": 40, "nativeCall": 15},
     "slowmo.h": {"getGameBase": 1},
     "speechlog.h": {"vh::invoke": 3},
     "trafficsync.h": {"vh::invoke": 3},
@@ -70,7 +72,7 @@ LEGACY = {
 # C++ lexical tokens: ignore comments and quoted/embedded script code, but
 # retain literal tokens to recognize documented optional export lookups.
 LEX = re.compile(
-    r'(?P<skip>\s+|//[^\n]*(?:\\\n[^\n]*)*|/\*[\s\S]*?\*/)'
+    r'(?P<skip>\s+|//(?:\\\r?\n|[^\r\n])*|/\*[\s\S]*?\*/)'
     r'|(?P<raw>(?:u8|u|U|L)?R"(?P<delim>[^ ()\\\s]{0,16})\([\s\S]*?\)(?P=delim)")'
     r'|(?P<string>(?:u8|u|U|L)?"(?:\\[\s\S]|[^"\\])*")'
     r"|(?P<char>(?:u8|u|U|L)?'(?:\\[\s\S]|[^'\\])*')"
@@ -111,19 +113,88 @@ def references(source):
         previous_line = where
 
 
-def violations(rel, source):
+# Operations whose direct callers have all been migrated. Other operations in
+# the same domain remain visible in the inventory but are NOT forbidden.
+MIGRATED = {
+    "gamehost/vicehook_vehicle.cpp": {
+        "VEHICLE::GET_VEHICLE_ENGINE_HEALTH", "VEHICLE::GET_VEHICLE_BODY_HEALTH",
+        "VEHICLE::SET_VEHICLE_DOORS_LOCKED", "VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME",
+        "VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME",
+        "VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME",
+    },
+    "gamehost/vicehook_ped.cpp": {"PED::" + op for op in (
+        "IS_PED_RAGDOLL", "IS_PED_JUMPING", "IS_PED_FALLING", "IS_PED_CLIMBING",
+        "IS_PED_VAULTING", "_IS_PED_CLIMBING_LADDER", "IS_PED_SWIMMING", "IS_PED_SWIMMING_UNDER_WATER",
+        "IS_PED_DUCKING", "IS_PED_SHOOTING", "IS_PED_IN_MELEE_COMBAT", "GET_PED_IS_BEING_GRAPPLED",
+        "IS_PED_GETTING_INTO_A_VEHICLE", "IS_PED_IN_VEHICLE",
+    )},
+    "gamehost/vicehook_camera.cpp": {"CAM::IS_SCREEN_FADED_IN", "CAM::RENDER_SCRIPT_CAMS"},
+}
+DOMAIN_OWNER = {name: rel for rel, names in MIGRATED.items() for name in names}
+
+
+# A partial domain is enforced only in the callers that have migrated. Other
+# consumers remain visible without a giant line- or symbol-count allowlist.
+ENTITY_READS = {"ENTITY::" + op for op in
+                ("DOES_ENTITY_EXIST", "GET_ENTITY_COORDS", "GET_ENTITY_HEADING", "GET_ENTITY_SPEED")}
+PARTIAL = {
+    "gamehost/vicehook_ped.cpp": ({
+        "PED::IS_PED_IN_ANY_VEHICLE", "PLAYER::PLAYER_PED_ID", "PLAYER::GET_PLAYER_INDEX",
+    }, {"vimp.cpp", "ui.h"}),
+    "gamehost/vicehook_entities.cpp": (ENTITY_READS, {
+        "actionprobe.h", "blips.h", "boom.h", "lookat.h", "phone.h", "ui.h", "vimp.cpp",
+    }),
+}
+
+
+def qualified_calls(source, domains):
+    """Explicit DOMAIN::operation(...) syntax only; not AST or runtime coverage."""
+    line = 1
+    tail = deque(maxlen=3)
+    for token in LEX.finditer(source):
+        value = token.group()
+        where = line
+        line += value.count("\n")
+        if token.lastgroup == "skip":
+            continue
+        if value == "(" and len(tail) == 3:
+            (domain, start), (qualifier, _), (operation, _) = tail
+            if domain in domains and qualifier == "::" and operation.isidentifier():
+                yield f"{domain}::{operation}", start
+        tail.append((value, where))
+
+
+def findings(rel, source, domains):
     seen = Counter()
     for name, where, explicit in references(source):
-        if OWNERS.get(name) == rel:
-            continue
-        # These files define their own unqualified, namespace-local logLine.
-        # A qualified or dynamically resolved SDK call is never exempt.
-        if name == "logLine" and not explicit and rel in ("scripts.cpp", "vimp_stream.cpp"):
-            continue
-        seen[name] += 1
-        limit = LEGACY.get(rel, {}).get(name, 0)
-        if seen[name] > limit:
-            yield f"client/{rel}:{where}: {name} outside its adapter (legacy limit {limit})"
+        if rel in OWNERS.get(name, ()):
+            kind = "owner"
+        elif name == "logLine" and not explicit and rel in ("scripts.cpp", "vimp_stream.cpp"):
+            kind = "local-homonym"
+        else:
+            seen[name] += 1
+            kind = "legacy" if seen[name] <= LEGACY.get(rel, {}).get(name, 0) else "violation"
+        yield ("service-reference", name, where, kind)
+    for name, where in qualified_calls(source, domains):
+        owner = DOMAIN_OWNER.get(name)
+        if owner:
+            kind = "owner" if rel == owner else "violation"
+        else:
+            kind = "unmigrated"
+            for adapter, (operations, migrated_files) in PARTIAL.items():
+                if name in operations:
+                    if rel == adapter:
+                        kind = "owner"
+                    elif rel in migrated_files:
+                        kind = "violation"
+                    break
+        yield ("qualified-call", name, where, kind)
+
+
+def violations(rel, source, domains=()):
+    for _, name, where, kind in findings(rel, source, domains):
+        if kind == "violation":
+            yield f"client/{rel}:{where}: {name} outside its adapter"
 
 
 def production_sources(root):
@@ -148,35 +219,69 @@ def self_test():
         ("future.h", "vh :: invoke<int>(0);", 1),
         ("future.h", "WAIT(0); nativeExists(1);", 2),
         ("arm.h", "enum Action { WAIT }; Action a = WAIT;", 0),
-        ("scripts.cpp", "nativeCall();" * 16, 1),
+        ("scripts.cpp", "nativeInit(0); nativePush64(0); nativeCall();", 3),
+        ("gamehost/vicehook_script_cells.cpp", "nativeInit(0); nativePush64(0); nativeCall();", 0),
+        ("gamehost/vicehook_script_cells.cpp", "nativeExists(0);", 1),
         ("future.h", "/* nativeCall(); */ auto fn = scriptRegister;", 1),
     ]
     for rel, sample, expected in checks:
         actual = list(violations(rel, sample))
         if len(actual) != expected:
             raise RuntimeError(f"self-test {rel}: {sample!r}: expected {expected}, got {actual}")
-    print(f"GameHost dependency guard: {len(checks)} self-tests passed")
+    sample = ('// CAM::WRONG();\n ::CAM /* x */ ::\n IS_SCREEN_FADED_IN (); '
+              'R"x(CAM::HIDDEN())x"; CAM::OTHER; return PED::GET_X();')
+    expected = [("CAM::IS_SCREEN_FADED_IN", 2), ("PED::GET_X", 3)]
+    if list(qualified_calls(sample, {"CAM", "PED"})) != expected:
+        raise RuntimeError("qualified-call lexical or source location regression")
+    for rel, count in (("gamehost/vicehook_camera.cpp", 0), ("future.cpp", 1)):
+        if len(list(violations(rel, sample, {"CAM", "PED"}))) != count:
+            raise RuntimeError(f"qualified-call policy regression: {rel}")
+    partial = "ENTITY::GET_ENTITY_COORDS(ped, 1);"
+    for rel, expected in (("gamehost/vicehook_entities.cpp", "owner"),
+                          ("ui.h", "violation"), ("legacy.h", "unmigrated")):
+        if list(findings(rel, partial, {"ENTITY"})) != [("qualified-call", "ENTITY::GET_ENTITY_COORDS", 1, expected)]:
+            raise RuntimeError(f"partial migration regression: {rel}")
+    print(f"GameHost dependency guard: {len(checks) + 6} self-tests passed")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--inventory-json", action="store_true",
+                        help="print all in-scope references, classifications and source locations as JSON")
+    parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[1],
+                        help="checkout to audit (e.g. a separate baseline worktree)")
     args = parser.parse_args()
     if args.self_test:
         self_test()
         return 0
-    root = Path(__file__).resolve().parents[1] / "client"
+    root = args.repo.resolve() / "client"
     if not root.is_dir():
         raise SystemExit("Missing client directory; cannot audit")
+    catalog = json.loads((root.parent / "docs/natives-named.json").read_text(encoding="utf-8"))
+    domains = {entry["name"] for entry in catalog["namespaces"]}
+    if not domains or any(name.split("::")[0] not in domains for name in DOMAIN_OWNER):
+        raise SystemExit("Missing or incompatible native domain catalog")
     count, failed = 0, False
+    rows = []
+    totals = Counter()
     for rel, path in production_sources(root):
         count += 1
-        for failure in violations(rel, path.read_text(encoding="utf-8-sig")):
-            failed = True
-            print(failure, file=sys.stderr)
+        for category, name, line, kind in findings(rel, path.read_text(encoding="utf-8-sig"), domains):
+            totals[(category, kind)] += 1
+            if args.inventory_json:
+                rows.append(dict(path=f"client/{rel}", line=line, category=category, symbol=name, status=kind))
+            if kind == "violation":
+                failed = True
+                print(f"client/{rel}:{line}: {name} outside its adapter", file=sys.stderr)
     if not count:
         raise SystemExit("No client sources; cannot audit")
-    if not failed:
+    if args.inventory_json:
+        print(json.dumps({"schema": 1, "source_files": count,
+                          "scope": "shipping client source, lexical references; no alias expansion or runtime proof",
+                          "totals": {f"{cat}/{kind}": n for (cat, kind), n in sorted(totals.items())},
+                          "legacy_ceilings": LEGACY, "sites": rows}, sort_keys=True, indent=2))
+    elif not failed:
         print(f"GameHost dependency guard: {count} client source files checked")
     return int(failed)
 

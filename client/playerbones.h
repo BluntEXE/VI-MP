@@ -22,7 +22,7 @@ int parent(void* state, int id) {
     return reinterpret_cast<int (*)(void*, int)>(base + 0x04DA5A50)(state, id);
 }
 bool resolve(void*& ped, void*& state) {
-    Entity e = PLAYER::PLAYER_PED_ID();
+    Entity e = pedread::local_ped();
     if (!e.valid() || !PED::IS_PED_HUMAN(e)) return false;
     __try {
         ped = reinterpret_cast<void* (*)(const void*)>(base + 0x0526E340)(&e);

@@ -163,7 +163,7 @@ bool shot(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     if (!standing || rm.aimPed != rm.ped || arm::normalize(rm.weapon) == 0 || g_meleeGuard.broken) return false;
     uint64_t until = now + aim::kFireMs + kShotGuardMs;
     if (g_meleeGuard.until < until) g_meleeGuard.until = until;
-    meleeGuard(PLAYER::PLAYER_PED_ID(), now);
+    meleeGuard(pedread::local_ped(), now);
     if (!g_meleeGuard.on) return false;
     if (!weaponTask(rm.ped, aim::kModeFire, at, aim::kFireMs, aim::kSingleShot)) return false;
     rm.aimState.fired = now;

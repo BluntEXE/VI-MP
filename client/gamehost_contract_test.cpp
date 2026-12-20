@@ -57,7 +57,7 @@ int main() {
     const HostInfo future{kApiMajor, kApiMinor + 1, current.capabilities, "test"};
     check(compatible(future, kApiMajor, kApiMinor), "new minor accepts old requirements");
     const HostInfo v1_0{kApiMajor, 0, current.capabilities, "test"};
-    check(compatible(v1_0, kApiMajor, 0) && !compatible(v1_0), "v1.0 satisfies its own requirements, not v1.1");
+    check(compatible(v1_0, kApiMajor, 0) && !compatible(v1_0), "v1.0 satisfies its own requirements, not the current minor");
     check(supports(current, Capability::script_lifecycle), "advertised capability available");
     const HostInfo empty{kApiMajor, kApiMinor, 0, "test"};
     check(!supports(empty, Capability::script_lifecycle), "absent capability unavailable");
@@ -90,7 +90,9 @@ int main() {
     for (const auto capability : {Capability::script_lifecycle, Capability::keyboard_events,
                                   Capability::input_blocking, Capability::overlay_drawing,
                                   Capability::entity_model, Capability::runtime_info, Capability::gamepad_query,
-                                  Capability::entity_spawning, Capability::native_availability}) {
+                                  Capability::entity_spawning, Capability::native_availability,
+                                  Capability::entity_observation, Capability::vehicle_services,
+                                  Capability::ped_observation, Capability::camera_presentation}) {
         check(supports(linked, capability), "linked ViceHook service is disclosed");
     }
     using Input = GameInput<FakeInput>;

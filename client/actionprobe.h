@@ -72,7 +72,7 @@ bool guardedWeapon(Entity p, uint32_t& out) {
 }
 bool guardedInCar(Entity p, bool& out) {
     __try {
-        out = PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) != 0;
+        out = pedread::read(p, pedread::State::in_any_vehicle) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -112,7 +112,7 @@ constexpr int kOffWeapon = kFlagCount, kOffTarget = kFlagCount + 1, kOffInCar = 
 double since(uint64_t now) { return (now - g.began) / 1000.0; }
 
 Ped pedOf(const Who& w) {
-    if (!w.id) return PLAYER::PLAYER_PED_ID();
+    if (!w.id) return pedread::local_ped();
     auto it = g_remotes.find(w.id);
     if (it == g_remotes.end() || !it->second.spawned || it->second.kind == ENTITY_VEHICLE) return Ped{};
     return it->second.ped;
@@ -223,7 +223,7 @@ void step(Ped me, uint64_t now) {
     Ped rp;
     if (g.hasRem) {
         rp = pedOf(g.rem);
-        if (!rp.valid() || !ENTITY::DOES_ENTITY_EXIST(rp)) {
+        if (!rp.valid() || !entity_view::exists(rp)) {
             logf("tasks: +%.3f s %s is gone; only ours from here", since(now), g.rem.label);
             g.hasRem = false;
         }
@@ -267,7 +267,7 @@ bool command(const std::string& line) {
 
 // The probe for s seconds; why: what started it (for the log); chat: whether the chat says so.
 void start(int s, const char* why, bool chat) {
-    Ped me = PLAYER::PLAYER_PED_ID();
+    Ped me = pedread::local_ped();
     if (!me.valid()) {
         logf("tasks: PLAYER_PED_ID invalid: nothing done");
         if (chat) kit::chatNote("tasks", "no ped of ours yet: nothing done", kit::kSun);
@@ -287,11 +287,11 @@ void start(int s, const char* why, bool chat) {
     g.sweeps = 0;
     g.hasRem = false;
     // The nearest remote player's copy (a person, not a car), kept for the whole window.
-    Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    Vector3 at = entity_view::coords(me, FALSE);
     float best = 1e9f;
     for (auto& [id, rm] : g_remotes) {
         if (!rm.spawned || rm.kind != ENTITY_PLAYER || !rm.ped.valid()) continue;
-        Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        Vector3 c = entity_view::coords(rm.ped, FALSE);
         float d = std::sqrt((c.x - at.x) * (c.x - at.x) + (c.y - at.y) * (c.y - at.y) + (c.z - at.z) * (c.z - at.z));
         if (d < best) {
             best = d;

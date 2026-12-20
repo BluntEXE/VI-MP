@@ -328,7 +328,7 @@ void leaveStep(Ped me, uint64_t now) {
         return;
     }
     if (s.act == paxleave::Act::StopAndOrder) TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
-    if (PED::IS_PED_IN_VEHICLE(me, g.car, FALSE, FALSE, FALSE)) TASK::TASK_LEAVE_VEHICLE(me, g.car, s.flags, Entity{}, 0, 0);
+    if (pedread::in_vehicle(me, g.car)) TASK::TASK_LEAVE_VEHICLE(me, g.car, s.flags, Entity{}, 0, 0);
     logf("passenger: getting out of vehicle %u: order %d, flags %d, %.1f m/s%s", netOfVehicle(g.car), g.leave.orders, s.flags, speed,
          pulling ? ", the game's move to the wheel ended first" : "");
 }
@@ -358,7 +358,7 @@ void stay(Ped me, uint64_t now) {
     // enter_lock_door: the door back as it was once we sit, give up, or after 12 s.
     if (g.lockedCar.valid()) {
         if (!g.car.valid() || g.car != g.lockedCar) unlockDriverDoor("no longer getting in");
-        else if (PED::IS_PED_IN_VEHICLE(me, g.car, FALSE, FALSE, FALSE)) unlockDriverDoor("we sit");
+        else if (pedread::in_vehicle(me, g.car)) unlockDriverDoor("we sit");
         else if (now - g.lockedAt > 12000) unlockDriverDoor("12 s passed");
     }
     if (!g.car.valid()) return;
@@ -371,7 +371,7 @@ void stay(Ped me, uint64_t now) {
         forget(me);
         return;
     }
-    bool inIt = exists && PED::IS_PED_IN_VEHICLE(me, g.car, FALSE, FALSE, FALSE);
+    bool inIt = exists && pedread::in_vehicle(me, g.car);
     if (!inIt) {
         // enter_no_jack: getting in past another player's copy at the wheel, our ped took the driver's door and pulled
         // it out; seated again, it threw us out (12-13 test of 0.2.8-beta.8, H4CKER's car). Caught as it starts: we sit
@@ -488,7 +488,7 @@ void issue(Ped me, Vehicle v, int seat, const EnterOpts& o, uint64_t now) {
 void pendingStep(Ped me, uint64_t now) {
     if (!g.pendCar.valid()) return;
     Vehicle v = g.pendCar;
-    if (!ENTITY::DOES_ENTITY_EXIST(v) || PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) {
+    if (!ENTITY::DOES_ENTITY_EXIST(v) || pedread::read(me, pedread::State::in_any_vehicle)) {
         logf("passenger: no longer waiting for the driver's copy (the car is gone, or we sit)");
         g.pendCar = Vehicle{};
         return;
@@ -569,7 +569,7 @@ void step(Ped me, uint64_t now) {
     stay(me, now);
     if (!g_cfg.passengerKey) return;
     bool may = gameInFront() && !ui::g_typing && !ui::g_menuOpen && !ENTITY::IS_ENTITY_DEAD(me) &&
-               !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE);
+               !pedread::read(me, pedread::State::in_any_vehicle);
     bool down = (GetAsyncKeyState(g_cfg.passengerKey) & 0x8000) != 0;
     bool pressed = may && down && !g.keyDown && now - g.pressedAt > 300;
     g.keyDown = down;

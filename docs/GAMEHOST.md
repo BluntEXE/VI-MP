@@ -53,15 +53,37 @@ in-frame submissions. It does not sample the screen or claim that a page rendere
 on Windows or macOS. The HTML engine and compositors themselves are unchanged.
 
 The dependency guard (`tools/check_gamehost_boundary.py`) audits first-party
-production sources against the pinned public SDK interface. Of 20 ordinary SDK
-services the existing client uses, 17 are routed through the adapters; three
-cell-marshalling services are only partly migrated. Remaining generic native
-invocations, the generated typed native catalogue and low-level game access are
-not equivalent to this API and still need careful, separately reviewed migration.
-The audit limits existing legacy references per file; an intentional exception
-must be documented and reviewed. It is not a native catalogue coverage metric.
+production source against the pinned public SDK. All 20 ordinary SDK service
+names used by the existing client now route through first-party adapters when
+called directly; the existing resource marshaller uses the private
+`vimp::gamehost::detail::ScriptCells` transport without changing resource validation,
+argument encoding, return cells or the public scripting API. This is source
+isolation, not replacement of the underlying SDK or permission to call arbitrary
+new natives. Generated SDK wrappers and legacy access remain.
 
-## Capability scope in v1.1
+Phase 3 moves 320 of 930 previously direct qualified native-wrapper call sites
+into four typed domains, measured by the lexical inventory. This leaves 610
+outside adapters (including 394 entity and 101 task sites), plus 338 existing
+`vh::invoke` sites and 26 low-level `getGameBase` references. Counts are not
+native catalogue coverage or a measure of in-game correctness. `--inventory-json`
+reports exact source locations and distinguishes owned, unmigrated and legacy
+references; do not infer gameplay support from static counts.
+
+- Entity observation: existence, coordinates (all four float lanes), heading and
+  speed, with no cache or implicit existence check.
+- Vehicle services: current engine/body health, existing door unlock and three
+  current-frame density settings in their existing order.
+- Ped observations: local identity/index, selected movement and current vehicle
+  states; raw predicate values and both opaque entity cells are retained.
+- Camera presentation: query fade and preserve the exact existing immediate script
+  camera renderer toggle. Other camera operations and NUI compositors are unchanged.
+
+The guard enforces that fully migrated qualified operations stay in the adapter;
+partially migrated operations remain visible in the inventory. An intentional
+legacy exception must be reviewed. The guard is a lexical inventory, not a full
+C++ semantic analyser.
+
+## Capability scope in v1.2
 
 | Capability | What it means (and what it does not) |
 |---|---|
@@ -74,6 +96,10 @@ must be documented and reviewed. It is not a native catalogue coverage metric.
 | `gamepad_query` | Compiled query interface; the optional export and connected device are checked separately. |
 | `entity_spawning` | Existing object, ped and vehicle creation on the script fiber; not network ownership or a liveness guarantee. |
 | `native_availability` | Existence check for an already declared native ID; not permission, safe invocation or gameplay verification. |
+| `entity_observation` | Migrated existence, coordinate, heading and speed queries; not a simulation. |
+| `vehicle_services` | Current health, unlock and frame density operations; not ownership. |
+| `ped_observation` | Selected ped and player states; not an animation replay guarantee. |
+| `camera_presentation` | Existing fade query and immediate script camera renderer toggle; not browser visibility. |
 
 ## How to add a backend or domain
 
@@ -110,10 +136,13 @@ for name in gamepad runtime presentation; do
 done
 python3 tools/check_gamehost_boundary.py --self-test
 python3 tools/check_gamehost_boundary.py
+# Optional machine-readable source inventory (does not certify gameplay)
+python3 tools/check_gamehost_boundary.py --inventory-json
 ```
 
 The Windows CI job also links `gamehost_vicehook_adapter_test` to the production
-adapters and recording stubs using the pinned SDK declarations. It checks dispatch
+adapters and recording stubs using the pinned SDK declarations. The separate ped and camera
+contract tests compare their production adapters with recording SDK calls. It checks dispatch
 order, payloads, masks, return values, opaque identity and absence cases. The F2/F8
 preview smoke test renders two synthetic scenes and checks dimensions, non-flat
 panel content and distinct frames. Neither test starts the game or measures HTML

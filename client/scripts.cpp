@@ -50,7 +50,8 @@ extern "C" {
 #include "lgrit_lib.h"  // CfxLua's vectors: lua_tovector, lua_pushvector
 }
 
-#include "main.h"
+#include <types.h>  // ViceHook value types used by the existing bindings
+#include "gamehost/script_cells.h"
 #include "gamehost/active_input.h"
 #include "prelude_lua.h"  // kPreludeLua: server/src/prelude.lua, made by CMake
 #include "prelude_compat_lua.h"  // kPreludeCompatLua: server/src/prelude_compat.lua
@@ -808,21 +809,6 @@ const NativeDef* findNativeById(uint64_t id) {
     return f == byId.end() ? nullptr : f->second;
 }
 
-void push32(uint32_t v) { nativePush64(v); }
-void pushF(float f) {
-    uint32_t b;
-    memcpy(&b, &f, 4);
-    nativePush64(b);
-}
-void pushVec(float x, float y, float z) {
-    uint64_t c0 = 0, c1 = 0;
-    memcpy(&c0, &x, 4);
-    memcpy(reinterpret_cast<char*>(&c0) + 4, &y, 4);
-    memcpy(&c1, &z, 4);
-    nativePush64(c0);
-    nativePush64(c1);
-}
-
 // An int argument: integers, numbers, booleans, and strings as their hash (GTA VI takes hashes
 // where GTA V took names: anim dicts, models).
 uint32_t argInt(lua_State* L, int i) {
@@ -1037,18 +1023,18 @@ int callTyped(lua_State* L, const NativeDef* d, int first) {
         refusedNumber(d, v);
         return 0;
     };
-    nativeInit(d->id);
+    vimp::gamehost::detail::ScriptCells call(d->id);
     int i = first;
     for (const char* a = d->args; *a; ++a) {
         switch (*a) {
-        case 'i': push32(argInt(L, i++)); break;
-        case 'h': nativePush64(argHash(L, i++)); break;
-        case 'f': pushF(static_cast<float>(lua_tonumber(L, i++))); break;
-        case 'b': nativePush64(lua_toboolean(L, i++) ? 1 : 0); break;
+        case 'i': call.push(argInt(L, i++)); break;
+        case 'h': call.push(argHash(L, i++)); break;
+        case 'f': call.push_float(static_cast<float>(lua_tonumber(L, i++))); break;
+        case 'b': call.push(lua_toboolean(L, i++) ? 1 : 0); break;
         case 'e': {
             Entity e = entityOf(lua_tointeger(L, i++));
-            nativePush64(e.a);
-            nativePush64(e.b);
+            call.push(e.a);
+            call.push(e.b);
             break;
         }
         case 'v': {
@@ -1056,7 +1042,7 @@ int callTyped(lua_State* L, const NativeDef* d, int first) {
             float nv[4];
             if (nativeVec(L, i, nv) >= 3) {
                 ++i;
-                pushVec(nv[0], nv[1], nv[2]);
+                call.push_vec3(nv[0], nv[1], nv[2]);
             } else if (lua_type(L, i) == LUA_TTABLE) {
                 float c[3];
                 for (int k = 0; k < 3; ++k) {
@@ -1065,9 +1051,9 @@ int callTyped(lua_State* L, const NativeDef* d, int first) {
                     lua_pop(L, 1);
                 }
                 ++i;
-                pushVec(c[0], c[1], c[2]);
+                call.push_vec3(c[0], c[1], c[2]);
             } else {
-                pushVec(static_cast<float>(lua_tonumber(L, i)), static_cast<float>(lua_tonumber(L, i + 1)),
+                call.push_vec3(static_cast<float>(lua_tonumber(L, i)), static_cast<float>(lua_tonumber(L, i + 1)),
                         static_cast<float>(lua_tonumber(L, i + 2)));
                 i += 3;
             }
@@ -1113,11 +1099,11 @@ int callTyped(lua_State* L, const NativeDef* d, int first) {
             default: break;
             }
             ++i;
-            nativePush64(c);
+            call.push(c);
         }
         }
     }
-    const uint64_t* r = nativeCall();
+    const uint64_t* r = call.finish();
     char ret = d->ret;
     // ResultAsString() on a native whose result the table does not type.
     if (ret == 'a' && resultMarker(L, i) == 's') ret = 's';
@@ -1155,10 +1141,10 @@ int l_native(lua_State* L) {
 
 int l_building_door(lua_State* L) {
     Entity e = entityOf(lua_tointeger(L, 1));
-    nativeInit(0x00D31BCE46639701ull);  // _GET_DOOR_FROM_ENTITY
-    nativePush64(e.a);
-    nativePush64(e.b);
-    uint64_t id = nativeCall()[0];
+    vimp::gamehost::detail::ScriptCells getDoor(0x00D31BCE46639701ull);  // _GET_DOOR_FROM_ENTITY
+    getDoor.push(e.a);
+    getDoor.push(e.b);
+    uint64_t id = getDoor.finish()[0];
     if (id == 0) return 0;
     if (lua_isinteger(L, 3)) {
         uint64_t exp = static_cast<uint64_t>(lua_tointeger(L, 3));
@@ -1166,56 +1152,56 @@ int l_building_door(lua_State* L) {
     }
     const char* mode = luaL_optstring(L, 2, "read");
     auto requestFlags = [&](bool scripted, uint32_t mask, uint32_t val, uint32_t extra) {
-        nativeInit(0x395269F19E3F424Eull);  // _REQUEST_SET_DOOR_FLAGS
-        nativePush64(id);
-        nativePush64(scripted ? 1 : 0);
-        nativePush64(mask);
-        nativePush64(val);
-        nativePush64(extra);
-        nativeCall();
+        vimp::gamehost::detail::ScriptCells request(0x395269F19E3F424Eull);  // _REQUEST_SET_DOOR_FLAGS
+        request.push(id);
+        request.push(scripted ? 1 : 0);
+        request.push(mask);
+        request.push(val);
+        request.push(extra);
+        request.finish();
     };
     if (!strcmp(mode, "unlock")) {
         requestFlags(false, 0x00280001u, 0u, 0u);  // clear LOCKED (bit 0), bit 19, FORCE_LOCKED (bit 21)
     } else if (!strcmp(mode, "lock")) {
-        nativeInit(0xA1F27C0D57E673AAull);  // _CLOSE_DOOR
-        nativePush64(id);
-        nativePush64(1);
-        nativePush64(0);
-        nativeCall();
+        vimp::gamehost::detail::ScriptCells close(0xA1F27C0D57E673AAull);  // _CLOSE_DOOR
+        close.push(id);
+        close.push(1);
+        close.push(0);
+        close.finish();
         requestFlags(false, 0x00000001u, 0x00000001u, 0u);  // set LOCKED (bit 0)
     } else if (!strcmp(mode, "clear")) {
-        nativeInit(0xADC134C21B0AB75Dull);  // _CLEAR_DOOR_FLAGS_REQUEST
-        nativePush64(id);
-        nativePush64(0);
-        nativeCall();
-        nativeInit(0xADC134C21B0AB75Dull);
-        nativePush64(id);
-        nativePush64(1);
-        nativeCall();
+        vimp::gamehost::detail::ScriptCells clear0(0xADC134C21B0AB75Dull);  // _CLEAR_DOOR_FLAGS_REQUEST
+        clear0.push(id);
+        clear0.push(0);
+        clear0.finish();
+        vimp::gamehost::detail::ScriptCells clear1(0xADC134C21B0AB75Dull);
+        clear1.push(id);
+        clear1.push(1);
+        clear1.finish();
     } else if (!strcmp(mode, "move")) {
         float target = static_cast<float>(luaL_optnumber(L, 4, 0.0));
         if (target == 0.0f) {
-            nativeInit(0xA1F27C0D57E673AAull);  // _CLOSE_DOOR
-            nativePush64(id);
-            nativePush64(0);
-            nativePush64(0);
-            nativeCall();
+            vimp::gamehost::detail::ScriptCells close(0xA1F27C0D57E673AAull);  // _CLOSE_DOOR
+            close.push(id);
+            close.push(0);
+            close.push(0);
+            close.finish();
         } else {
-            nativeInit(0xD86113579EC79365ull);  // _SET_DOOR_OPEN_RATIO
-            nativePush64(id);
-            pushF(target);
-            nativePush64(0);
-            nativePush64(1);
-            nativeCall();
+            vimp::gamehost::detail::ScriptCells move(0xD86113579EC79365ull);  // _SET_DOOR_OPEN_RATIO
+            move.push(id);
+            move.push_float(target);
+            move.push(0);
+            move.push(1);
+            move.finish();
         }
     }
-    nativeInit(0x3ADEA79DDF95AD81ull);  // _IS_LOCKED_DOOR
-    nativePush64(id);
-    bool locked = (nativeCall()[0] & 0xFF) != 0;
-    nativeInit(0x568293CB26F4DBBCull);  // _GET_DOOR_OPEN_RATIO
-    nativePush64(id);
+    vimp::gamehost::detail::ScriptCells lockedQuery(0x3ADEA79DDF95AD81ull);  // _IS_LOCKED_DOOR
+    lockedQuery.push(id);
+    bool locked = (lockedQuery.finish()[0] & 0xFF) != 0;
+    vimp::gamehost::detail::ScriptCells ratioQuery(0x568293CB26F4DBBCull);  // _GET_DOOR_OPEN_RATIO
+    ratioQuery.push(id);
     float ratio = 0.0f;
-    uint64_t rawRatio = nativeCall()[0];
+    uint64_t rawRatio = ratioQuery.finish()[0];
     memcpy(&ratio, &rawRatio, 4);
     lua_pushinteger(L, static_cast<lua_Integer>(id));
     lua_pushboolean(L, locked);
@@ -1910,9 +1896,9 @@ int l_prompt_set_text(lua_State* L) {
 
 void deletePrompts(const std::string& owner) {
     for (int p : native_prompts::untrackOwner(owner)) {
-        nativeInit(kPromptDelete);
-        push32(static_cast<uint32_t>(p));
-        nativeCall();
+        vimp::gamehost::detail::ScriptCells remove(kPromptDelete);
+        remove.push(static_cast<uint32_t>(p));
+        remove.finish();
     }
 }
 
@@ -2628,21 +2614,21 @@ const std::vector<int>& poolHandles(int type) {
 int h_delete_entity(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
     if (!e.valid()) return 0;
-    nativeInit(0xD1F0E9882BD42914ull);  // DOES_ENTITY_EXIST: deleted already
-    nativePush64(e.a);
-    nativePush64(e.b);
-    const uint64_t* there = nativeCall();
+    vimp::gamehost::detail::ScriptCells exists(0xD1F0E9882BD42914ull);  // DOES_ENTITY_EXIST: deleted already
+    exists.push(e.a);
+    exists.push(e.b);
+    const uint64_t* there = exists.finish();
     if (!there || !(there[0] & 0xFF)) return 0;
     if (g_env.deletePed && g_env.deletePed(e)) return 0;
-    nativeInit(0xF7D1A79123E63D77ull);  // SET_ENTITY_AS_MISSION_ENTITY: the game deletes only its script's
-    nativePush64(e.a);
-    nativePush64(e.b);
-    nativePush64(1);
-    nativePush64(1);
-    nativeCall();
-    nativeInit(0x42E65B68B32C7387ull);  // DELETE_ENTITY
-    nativePush64(reinterpret_cast<uint64_t>(&e));
-    nativeCall();
+    vimp::gamehost::detail::ScriptCells claim(0xF7D1A79123E63D77ull);  // SET_ENTITY_AS_MISSION_ENTITY: the game deletes only its script's
+    claim.push(e.a);
+    claim.push(e.b);
+    claim.push(1);
+    claim.push(1);
+    claim.finish();
+    vimp::gamehost::detail::ScriptCells remove(0x42E65B68B32C7387ull);  // DELETE_ENTITY
+    remove.push(reinterpret_cast<uint64_t>(&e));
+    remove.finish();
     forgetLists();
     return 0;
 }
@@ -2713,11 +2699,11 @@ int h_loaded_vehicle_models(lua_State* L) {
 int h_ground_z(lua_State* L) {
     float z = 0;
     Vector3 normal{};
-    nativeInit(0x9CE61954D5D63565ull);
-    pushVec(static_cast<float>(luaL_checknumber(L, 1)), static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)));
-    nativePush64(reinterpret_cast<uint64_t>(&z));
-    nativePush64(reinterpret_cast<uint64_t>(&normal));
-    const uint64_t* r = nativeCall();
+    vimp::gamehost::detail::ScriptCells ground(0x9CE61954D5D63565ull);
+    ground.push_vec3(static_cast<float>(luaL_checknumber(L, 1)), static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)));
+    ground.push(reinterpret_cast<uint64_t>(&z));
+    ground.push(reinterpret_cast<uint64_t>(&normal));
+    const uint64_t* r = ground.finish();
     if (r && (r[0] & 0xFF)) lua_pushnumber(L, z);
     else lua_pushnil(L);
     return 1;

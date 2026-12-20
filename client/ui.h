@@ -125,7 +125,7 @@ Cam frameCamera() {
 
 // ---- name tags --------------------------------------------------------------------------------------
 void tag(uint16_t id, const Remote& rm, Vector3 mePos, const Cam& cam, uint64_t now) {
-    Vector3 pp = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+    Vector3 pp = entity_view::coords(rm.ped, FALSE);
     float dx = pp.x - mePos.x, dy = pp.y - mePos.y, dz = pp.z - mePos.z;
     float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
     if (dist > s.tagRange) return;
@@ -241,7 +241,7 @@ uint64_t g_joinHideAfter = 0;
 bool g_joinScreenDone = false;
 
 bool worldReady(Ped me, bool meValid) {
-    return meValid && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    return meValid && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
 }
 
 bool joinScreenOpen(Ped me, bool meValid, uint64_t now) {
@@ -348,8 +348,8 @@ void liftOverMap(uint64_t now) {
     bool inCar = false;
     if (g_cfg.mapLiftVehicle && g_cfg.mapLiftCar > 0) {
         static bool was = false;
-        Ped me = PLAYER::PLAYER_PED_ID();
-        bool in = me.valid() && PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE);
+        Ped me = pedread::local_ped();
+        bool in = me.valid() && pedread::read(me, pedread::State::in_any_vehicle);
         inCar = in;
         if (in != was) logf("hud: %s a vehicle: the badge and the chat %s", in ? "in" : "out of", in ? "go up over its minimap" : "come back down");
         was = in;
@@ -854,7 +854,7 @@ int draw(Ped me, bool meValid, uint64_t now) {
     if ((GetAsyncKeyState(s.listKey) & 1) && !g_menuOpen) g_listShown = !g_listShown;
     if (g_sentHealth != INT32_MIN) g_maxHealth = std::max<int>(g_maxHealth, static_cast<int16_t>(g_sentHealth & 0xFFFF));
 
-    Vector3 mePos = meValid ? ENTITY::GET_ENTITY_COORDS(me, FALSE) : vec(0, 0, 0);
+    Vector3 mePos = meValid ? entity_view::coords(me, FALSE) : vec(0, 0, 0);
     // The players in our range (the game knows them), then the rest of the server's list as far ones.
     std::vector<roster::Entry> inRange;
     std::map<uint16_t, const Remote*> byId;
@@ -863,7 +863,7 @@ int draw(Ped me, bool meValid, uint64_t now) {
         if (rm.haveHealth) g_maxHealth = std::max<int>(g_maxHealth, rm.health);
         float dist = -1;
         if (rm.spawned && meValid) {
-            Vector3 pp = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+            Vector3 pp = entity_view::coords(rm.ped, FALSE);
             float dx = pp.x - mePos.x, dy = pp.y - mePos.y, dz = pp.z - mePos.z;
             dist = std::sqrt(dx * dx + dy * dy + dz * dz);
         }
@@ -883,7 +883,7 @@ int draw(Ped me, bool meValid, uint64_t now) {
     for (auto& [id, rm] : g_remotes) {
         if (!rm.spawned || rm.kind != ENTITY_PLAYER) continue;
         if (id != kMirrorId) ++shown;
-        Vector3 pp = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        Vector3 pp = entity_view::coords(rm.ped, FALSE);
         float dx = pp.x - mePos.x, dy = pp.y - mePos.y;
         order.push_back({dx * dx + dy * dy, id});
     }

@@ -188,8 +188,8 @@ inline bool onOwner(uint16_t net, uint16_t owner) {
         if (it == g_remotes.end() || it->second.kind != ENTITY_VEHICLE || !it->second.spawned || !ENTITY::DOES_ENTITY_EXIST(it->second.ped))
             return false;
         // If our local player is sitting in this car (e.g. entered a parked car), let normal onOwner promote it to g_myVehicles.
-        Ped me = PLAYER::PLAYER_PED_ID();
-        if (me.valid() && PED::IS_PED_IN_VEHICLE(me, it->second.ped, FALSE, FALSE, FALSE)) return false;
+        Ped me = pedread::local_ped();
+        if (me.valid() && pedread::in_vehicle(me, it->second.ped)) return false;
         uintptr_t ptr = resolveEntity(&it->second.ped);
         if (!ptr || g.byPtr.count(ptr)) return true;
         uint16_t local = static_cast<uint16_t>(kLocalTrafficBase + g.nextLocal);
@@ -353,7 +353,7 @@ inline void step(Ped me, uint64_t now) {
         for (auto& [_, rm] : g_remotes)
             if (rm.kind == ENTITY_VEHICLE && rm.spawned && ENTITY::DOES_ENTITY_EXIST(rm.ped))
                 if (uintptr_t p = resolveEntity(&rm.ped)) skip.insert(p);
-        if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) {
+        if (pedread::read(me, pedread::State::in_any_vehicle)) {
             Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
             if (v.valid())
                 if (uintptr_t p = resolveEntity(&v)) skip.insert(p);

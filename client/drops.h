@@ -80,7 +80,7 @@ void sendDrop(uint64_t weapon, uint16_t ammo, const Vector3& at, const char* why
 
 // Our ped gets the weapon: the inventory's own add (what GiveWeaponToPed uses), then the game's give steps.
 void give(const Ground& g) {
-    Ped me = PLAYER::PLAYER_PED_ID();
+    Ped me = pedread::local_ped();
     uint32_t item = static_cast<uint32_t>(g.weapon);
     uint32_t ammo = g.ammo ? g.ammo : arm::kAmmo;
     bool ok = false;
@@ -221,7 +221,7 @@ void step(Ped me, uint64_t now) {
     }
     g_wasDead = dead;
     if (dead) return;
-    bool mayKey = gameInFront() && !ui::g_typing && !ui::g_menuOpen && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE);
+    bool mayKey = gameInFront() && !ui::g_typing && !ui::g_menuOpen && !pedread::read(me, pedread::State::in_any_vehicle);
     if (g_cfg.weaponDropKey) {
         bool down = mayKey && (GetAsyncKeyState(g_cfg.weaponDropKey) & 0x8000);
         if (down && !g_dropKeyDown) dropHeld(me);
