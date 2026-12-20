@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **172** FiveM-compatible & VI:MP scripting API functions and **20** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **174** FiveM-compatible & VI:MP scripting API functions and **20** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 172 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 174 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 20 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,505 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 9 named by VI:MP |
 | Guide-named GTA VI natives | 552 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
@@ -44,6 +44,8 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 
 | Function | Why VI:MP wraps/extends it |
 |---|---|
+| `GetEntityHandleFromStateBagName` | Resolves an entity state bag name against the current entity registry. |
+| `GetEntityStateBagNameFromHandle` | Resolves the state bag name for a live entity without creating a bag. |
 | `PlayerId` | Returns the local player's client-side player index. |
 | `IsPlayerDead` | Checks whether the local player is dead. |
 | `CreateVehicle` | Spawns a GTA VI vehicle asynchronously and yields the script thread until ready. |

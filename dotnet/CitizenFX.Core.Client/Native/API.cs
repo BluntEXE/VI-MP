@@ -61,6 +61,8 @@ namespace CitizenFX.Core.Native
         public static bool NetworkIsSessionStarted() => Get<bool>("NetworkIsSessionStarted");
         public static int GetPlayerFromStateBagName(string bagName) => Get<int>("GetPlayerFromStateBagName", bagName);
         public static int GetEntityFromStateBagName(string bagName) => Get<int>("GetEntityFromStateBagName", bagName);
+        public static int GetEntityHandleFromStateBagName(string bagName) => Get<int>("GetEntityHandleFromStateBagName", bagName);
+        public static string GetEntityStateBagNameFromHandle(int entity) => Get<string>("GetEntityStateBagNameFromHandle", entity);
         public static int GetVehiclePedIsIn(int ped, bool lastVehicle) => Get<int>("GetVehiclePedIsIn", ped, lastVehicle);
         public static int CreateVehicle(InputArgument modelHash, float x, float y, float z, float heading, bool isNetwork, bool netMissionEntity) =>
             throw new InvalidOperationException("the game makes a vehicle over a few frames here: use await World.CreateVehicle(model, position, heading)");

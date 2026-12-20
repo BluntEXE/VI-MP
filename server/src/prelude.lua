@@ -543,6 +543,29 @@ function GetEntityFromStateBagName(name)
 	return id and tonumber(id) or 0
 end
 
+-- The legacy resolver above extracts a network id on both sides, even if it is not in scope.
+-- These explicit conversions use the current entity registry and never infer the meaning of a number.
+function GetEntityHandleFromStateBagName(name)
+	if type(name) ~= 'string' or #name > 12 then return 0 end
+	local id = tonumber(name:match('^entity:([1-9][0-9]*)$'))
+	if not id or id > 0xffff then return 0 end
+	if IS_SERVER then return host.entity_exists(id) and id or 0 end
+	return host.net_entity(id)
+end
+
+function GetEntityStateBagNameFromHandle(entity)
+	local handle = math.tointeger(entity)
+	if not handle or handle < 1 or handle > 0x7fffffff then return nil end
+	local net
+	if IS_SERVER then
+		if handle <= 0xffff and host.entity_exists(handle) then net = handle end
+	else
+		net = host.net_of(handle)
+	end
+	if not net or net == 0 then return nil end
+	return 'entity:' .. net
+end
+
 -- ---- players (server) -------------------------------------------------------------------------
 -- On the server a player's ped is its id (the network id of its entity).
 if IS_SERVER then

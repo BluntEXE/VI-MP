@@ -283,3 +283,5 @@ jobs:
           if ($LASTEXITCODE) { throw "Client session API test failed" }
           & "build/client/Release/scripts_test.exe" --ped-test
           if ($LASTEXITCODE) { throw "Client ped API test failed" }
+          & "build/client/Release/scripts_test.exe" --network-test
+          if ($LASTEXITCODE) { throw "Client network API test failed" }

@@ -120,7 +120,7 @@ export 'openMenu'
 |---|---|---|---|---|
 | `GlobalState.<key>` / `GlobalState:set(k, v, replicated)` | Shared | `k: string`, `v: any`, `replicated?: boolean` | — | On server, `GlobalState.k = v` replicates automatically to all clients. |
 | `Player(id).state` | Shared | `id: integer` | state bag | Bag name `player:<id>`. Removed automatically after `playerDropped`. |
-| `Entity(id).state` | Shared | `id: integer` | state bag | Bag name `entity:<id>`. |
+| `Entity(id).state` | Shared | `id: integer` (network ID) | state bag | Bag name `entity:<id>`. A client must not pass a local gameplay handle. |
 | `GetStateBagValue(bag, key)` | Shared | `bag: string`, `key: string` | `any \| nil` | Reads and unpacks a bag key. |
 | `SetStateBagValue(bag, key, payload, len, replicated)` | Shared | `bag`, `key`, `payload`, `len` (**bytes**), `replicated: boolean` | — | Low-level pre-packed setter. |
 | `StateBagHasKey(bag, key)` | Shared | `bag: string`, `key: string` | `boolean` | Checks key presence without unpacking. |
@@ -128,7 +128,12 @@ export 'openMenu'
 | `AddStateBagChangeHandler(keyFilter, bagFilter, fn)` | Shared | `keyFilter: string \| nil`, `bagFilter: string \| nil`, `fn(bag, key, val, reserved, replicated)` | `cookie: integer` | `nil` or `''` matches any key/bag. |
 | `RemoveStateBagChangeHandler(cookie)` | Shared | `cookie: integer` | — | Removes state bag listener. |
 | `GetPlayerFromStateBagName(bag)` | Shared | `bag: string` | `integer` | Extracts `id` from `'player:<id>'`, or `0`. |
-| `GetEntityFromStateBagName(bag)` | Shared | `bag: string` | `integer` | Extracts `id` from `'entity:<id>'`, or `0`. |
+| `GetEntityFromStateBagName(bag)` | Shared | `bag: string` | `integer` | Extracts the **network ID** from `'entity:<id>'`, or `0`; does not check if the entity still exists. |
+| `GetEntityHandleFromStateBagName(bag)` | Shared | `bag: string` | `integer` | Resolves a canonical `'entity:<id>'` to a currently tracked entity: its local gameplay handle on the client, its network ID on the server. Returns `0` for an invalid bag, a removed entity, or a client replica that is not present yet or is out of scope. |
+| `GetEntityStateBagNameFromHandle(entity)` | Shared | `entity: integer` (gameplay handle on client; network ID on server) | `string \| nil` | Resolves the current entity's canonical bag name, or `nil` when the entity does not exist or is not shared. Does not create a bag. |
+
+Both explicit resolvers are available in Lua, JavaScript and C#. They resolve the current mapping, not an entity's history.
+Resolve again after yielding; do not cache handles across a stream-out or a reused network ID.
 
 ### Players, entities & isolation (routing buckets)
 
