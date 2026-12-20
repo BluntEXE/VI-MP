@@ -637,7 +637,7 @@ bool wearLocalPiece(Ped p, const uint8_t* key) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-const char* changeLocalPiece(Ped me, uint32_t hash, uint32_t variant, bool remove) {
+const char* changeLocalPiece(Ped me, uint32_t hash, uint32_t variant, bool remove, uint32_t expectedCategory = 0) {
     if (!on() || !g_body || !me.valid() || !hasClothes(me) || !ometa::pieceReady() ||
         !nativeExists(ometa::kWearNative) || !nativeExists(ometa::kTakeOffNative)) return "not available";
     if (g_localPiece.active) return "busy";
@@ -645,6 +645,11 @@ const char* changeLocalPiece(Ped me, uint32_t hash, uint32_t variant, bool remov
     if (remove) {
         outfit::List worn;
         if (!wears(me, worn)) return "capture failed";
+        if (expectedCategory) {
+            for (auto& it : worn) it.cat = nSlot(it.hash);
+            if (!outfit::exactWornPiece(worn, {hash, variant, expectedCategory})) return "garment changed";
+            return removeLocalPiece(me, hash) ? nullptr : "remove failed";
+        }
         unsigned matches = 0;
         for (const auto& item : worn) if (item.hash == hash) ++matches;
         if (matches != 1) return "expected one worn item";

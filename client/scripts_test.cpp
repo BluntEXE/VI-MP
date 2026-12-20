@@ -193,6 +193,45 @@ void startTestResource(const std::string& name, const std::string& code) {
     scripts::onBlob(4, start);
 }
 
+int npcOutfitTest() {
+    scripts::Env env;
+    static bool passed = false;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "outfit assertions passed")) passed = true;
+    };
+    using Rows = std::vector<std::array<uint32_t, 3>>;
+    env.sharedNpcs = []() { return std::vector<scripts::Env::Npc>{{72, Entity{1, 2}}}; };
+    env.npcOutfit = [](uint16_t net, uint32_t hash, uint32_t variant, uint32_t slot, Rows& rows) -> const char* {
+        if (net != 72) return "not owner";
+        if (!hash) rows = {{0xAAAAFFFF, 0xDEADBEEF, 0x1B3E549C}};
+        else if (hash != 0xAAAAFFFF || variant != 0xDEADBEEF || slot != 0x1B3E549C) return "changed";
+        return nullptr;
+    };
+    scripts::init(env, ".");
+    startTestResource("wardrobe", R"lua(
+        assert(GetSharedNpcs()[72] > 0)
+        local item = GetSharedNpcOutfit(72)[1]
+        assert(item.hash == 0xAAAAFFFF and item.variant == 0xDEADBEEF and item.category == 0x1B3E549C)
+        local missing, why = GetSharedNpcOutfit(73)
+        assert(missing == nil and why == 'not owner')
+        local remove = RemoveSharedNpcOutfitPiece
+        assert(not pcall(GetSharedNpcOutfit, 65536))
+        assert(not pcall(remove, 0, 1, 0, 1))
+        assert(not pcall(remove, 72, 0, 0, 1))
+        assert(not pcall(remove, 72, 1, -1, 1))
+        assert(not pcall(remove, 72, 1, 0, 0x100000000))
+        assert(not pcall(remove, 72, 1, 0, 0))
+        assert(not remove(73, item.hash, item.variant, item.category))
+        assert(not remove(72, item.hash, 0, item.category))
+        assert(remove(72, item.hash, item.variant, item.category))
+        print('outfit assertions passed')
+    )lua");
+    scripts::reset();
+    return passed && !g_errors ? 0 : 1;
+}
+
 int languageTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -951,6 +990,7 @@ int networkTest() {
 int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--bone-test") == 0) return boneTest();
     setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc > 1 && std::strcmp(argv[1], "--npc-outfit-test") == 0) return npcOutfitTest();
     if (argc > 1 && std::strcmp(argv[1], "--session-test") == 0) return sessionTest();
     if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
     if (argc > 1 && std::strcmp(argv[1], "--language-test") == 0) return languageTest();

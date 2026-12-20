@@ -492,6 +492,23 @@ Movement reporting is always on. `vimp_move_max_speed` tunes its threshold; it d
 
 Clients get `SetPlayerOutfit(items)` and `GetPlayerOutfit()` for the player's own clothes ([NUI.md](NUI.md)).
 
+For shared NPCs, client Lua can call `GetSharedNpcs()` to associate local handles with network IDs.
+Only the owning client can read or remove pieces. Check for the functions before using them on older clients.
+
+```lua
+-- On the owner, after the resource has validated the interaction.
+local function takePiece(netId, item)
+    if not RemoveSharedNpcOutfitPiece then return false, "unsupported client" end
+    return RemoveSharedNpcOutfitPiece(netId, item.hash, item.variant, item.category)
+end
+```
+
+Use a row from `GetSharedNpcOutfit(netId)`. Both calls need NPC and outfit sync with category lookup.
+Removal also respects the same edit settings as `SetPlayerOutfitPiece`. Each operation allows one capture
+per 100 ms across resources. Retry `busy` later. Resolve the owner again if the claim changes. The normal
+NPC sync pass checks for changes after a removal. The server resource remains responsible for authorization,
+distance, permitted categories and inventory. A client report alone is insufficient proof of ownership.
+
 ## playerConnecting
 
 As in FiveM: `name`, `setKickReason` and `deferrals`, with `source` the temporary id of the player.

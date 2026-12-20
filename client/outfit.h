@@ -141,6 +141,18 @@ struct Item {
 };
 using List = std::vector<Item>;
 
+// The removal native takes only a hash. Refuse ambiguous hashes and layered categories.
+inline bool exactWornPiece(const List& worn, Item expected) {
+    if (!expected.hash || !expected.cat) return false;
+    bool found = false;
+    for (const auto& it : worn) {
+        if (it.hash != expected.hash && it.cat != expected.cat) continue;
+        if (found || it != expected) return false;
+        found = true;
+    }
+    return found;
+}
+
 // Inputs have their categories resolved locally. Preserve worn order and variants,
 // adding missing base layers only where the capture has no item in that slot.
 inline const char* replaceWornItem(const List& body, List& worn, Item next) {

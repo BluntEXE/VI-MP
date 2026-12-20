@@ -41,6 +41,16 @@ bool roundTrip(const outfit::List& l, size_t parts, const char* what) {
 
 int main() {
     {
+        const outfit::Item piece{1, 2, 3};
+        check(outfit::exactWornPiece({{4, 5, 6}, piece}, piece), "unique NPC garment");
+        check(!outfit::exactWornPiece({}, piece), "missing garment");
+        check(!outfit::exactWornPiece({piece}, {1, 9, 3}), "changed variant");
+        check(!outfit::exactWornPiece({piece}, {1, 2, 9}), "changed category");
+        check(!outfit::exactWornPiece({piece, {4, 5, 3}}, piece), "layered category");
+        check(!outfit::exactWornPiece({piece, {1, 2, 6}}, piece), "ambiguous hash");
+        check(!outfit::exactWornPiece({piece, piece}, piece), "duplicate item");
+    }
+    {
         // Synthetic addresses. Four rows spanning two blocks with a repeated category.
         std::map<uintptr_t, uint64_t> words = {{0x1160, 4}, {0x1168, 0x2000}, {0x1170, 0x3000},
             {0x2000, 0x4000}, {0x2028, 0x4100}, {0x2050, 0x4200}, {0x3000, 0x4300}};

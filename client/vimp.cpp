@@ -10283,6 +10283,47 @@ void scriptMain() {
             for (const outfit::Item& it : osync::mine()) v.push_back({it.hash, it.variant, it.cat});
             return v;
         };
+        env.sharedNpcs = []() {
+            std::vector<scripts::Env::Npc> peds;
+            if (!npcsync::active()) return peds;
+            for (auto& [local, m] : npcsync::g.mine)
+                if (m.net && ENTITY::DOES_ENTITY_EXIST(m.ref) && resolveEntity(&m.ref) == m.ptr)
+                    peds.push_back({m.net, m.ref});
+            for (auto& [id, r] : g_remotes)
+                if (r.kind == ENTITY_PED && r.spawned && !r.left && ENTITY::DOES_ENTITY_EXIST(r.ped))
+                    peds.push_back({id, r.ped});
+            return peds;
+        };
+        env.npcOutfit = [](uint16_t net, uint32_t hash, uint32_t variant, uint32_t category,
+                           std::vector<std::array<uint32_t, 3>>& rows) -> const char* {
+            if (!npcsync::active() || !g_cfg.npcOutfit || !osync::on() || !osync::g_body) return "not available";
+            if (hash && (!g_cfg.outfitEdit || !g_cfg.outfitPiece)) return "disabled";
+            // Re-resolve the claim on every call. A network ID can outlive the local copy.
+            for (auto& [local, m] : npcsync::g.mine) {
+                if (m.net != net) continue;
+                if (!m.ptr || !ENTITY::DOES_ENTITY_EXIST(m.ref) || resolveEntity(&m.ref) != m.ptr ||
+                    modelOf(m.ref) != m.model || m.ref == PLAYER::PLAYER_PED_ID()) return "stale NPC";
+                bool mission = false, player = false;
+                if (!npcsync::guardedMission(m.ref, mission, player) || player) return "not an NPC";
+                // Bound synchronous captures across all resources, with a separate budget for edits.
+                static uint64_t next[2] = {};
+                auto& due = next[hash != 0];
+                const auto now = GetTickCount64();
+                if (now < due) return "busy";
+                due = now + 100;
+                if (hash) {
+                    if (auto why = osync::changeLocalPiece(m.ref, hash, variant, true, category)) return why;
+                    m.outfitFails = 0;
+                    m.outfitAt = now + 450;  // Give the game time to apply it before the normal sync pass.
+                    return nullptr;
+                }
+                outfit::List worn;
+                if (!osync::wears(m.ref, worn) || worn.empty()) return "capture failed";
+                for (const auto& it : worn) rows.push_back({it.hash, it.variant, osync::nSlot(it.hash)});
+                return nullptr;
+            }
+            return "not owner";
+        };
         env.quit = []() {
             logf("scripts: quit (ExecuteCommand): the game closes");
             TerminateProcess(GetCurrentProcess(), 0);

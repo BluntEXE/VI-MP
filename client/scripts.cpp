@@ -1424,6 +1424,66 @@ void drawReserve(lua_State* L) {
     if (!g_drawFrame.reserve()) luaL_error(L, "resource drawing frame limit reached");
 }
 
+int l_shared_npcs(lua_State* L) {
+    lua_newtable(L);
+    if (g_env.sharedNpcs) {
+        for (const auto& npc : g_env.sharedNpcs()) {
+            lua_pushinteger(L, handleOf(npc.ped));
+            lua_rawseti(L, -2, npc.net);
+        }
+    }
+    return 1;
+}
+
+uint16_t npcNet(lua_State* L) {
+    const auto net = luaL_checkinteger(L, 1);
+    luaL_argcheck(L, net > 0 && net <= UINT16_MAX, 1, "expected nonzero uint16");
+    return static_cast<uint16_t>(net);
+}
+
+int l_npc_outfit(lua_State* L) {
+    const auto net = npcNet(L);
+    std::vector<std::array<uint32_t, 3>> rows;
+    const char* why = g_env.npcOutfit ? g_env.npcOutfit(net, 0, 0, 0, rows) : "not available";
+    if (why) {
+        lua_pushnil(L);
+        lua_pushstring(L, why);
+        return 2;
+    }
+    lua_createtable(L, static_cast<int>(rows.size()), 0);
+    lua_Integer i = 0;
+    for (const auto& it : rows) {
+        lua_createtable(L, 0, 3);
+        lua_pushinteger(L, it[0]);
+        lua_setfield(L, -2, "hash");
+        lua_pushinteger(L, it[1]);
+        lua_setfield(L, -2, "variant");
+        lua_pushinteger(L, it[2]);
+        lua_setfield(L, -2, "category");
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
+
+int l_remove_npc_piece(lua_State* L) {
+    const auto net = npcNet(L);
+    const auto hash = luaL_checkinteger(L, 2);
+    const auto variant = luaL_checkinteger(L, 3);
+    const auto category = luaL_checkinteger(L, 4);
+    luaL_argcheck(L, hash > 0 && hash <= UINT32_MAX, 2, "expected nonzero uint32");
+    luaL_argcheck(L, variant >= 0 && variant <= UINT32_MAX, 3, "expected uint32");
+    luaL_argcheck(L, category > 0 && category <= UINT32_MAX, 4, "expected nonzero uint32");
+    std::vector<std::array<uint32_t, 3>> unused;
+    const char* why = g_env.npcOutfit
+        ? g_env.npcOutfit(net, static_cast<uint32_t>(hash), static_cast<uint32_t>(variant),
+                          static_cast<uint32_t>(category), unused)
+        : "not available";
+    lua_pushboolean(L, !why);
+    if (!why) return 1;
+    lua_pushstring(L, why);
+    return 2;
+}
+
 int l_draw_text(lua_State* L) {
     size_t n;
     const char* text = drawTextArg(L, n);
@@ -2858,10 +2918,12 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         }
     }
     luaL_unref(L, LUA_REGISTRYINDEX, hostRef);
-    const std::pair<const char*, lua_CFunction> drawFns[] = {
+    const std::pair<const char*, lua_CFunction> clientFns[] = {
+        {"GetSharedNpcs", l_shared_npcs}, {"GetSharedNpcOutfit", l_npc_outfit},
+        {"RemoveSharedNpcOutfitPiece", l_remove_npc_piece},
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
     };
-    for (const auto& f : drawFns) {
+    for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);
         lua_pushcclosure(L, f.second, 1);
         lua_setglobal(L, f.first);
