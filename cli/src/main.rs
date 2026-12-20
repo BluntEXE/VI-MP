@@ -34,6 +34,7 @@ mod rescache;
 mod streamcache;
 mod runtime;
 mod update;
+mod update_health;
 #[cfg(windows)]
 mod nui;
 #[cfg(windows)]

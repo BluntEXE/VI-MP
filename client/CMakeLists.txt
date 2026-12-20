@@ -217,6 +217,10 @@ target_compile_options(sessionseal_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(mapper_test mapper_test.cpp)
 target_compile_options(mapper_test PRIVATE /W4 /EHsc /utf-8)
 
+# Standalone inspection of authored RMP layouts: no GTA, hooks or asset archives.
+add_executable(map_preview EXCLUDE_FROM_ALL ../tools/map_preview.cpp)
+target_compile_options(map_preview PRIVATE /W4 /EHsc /utf-8)
+
 # serverkeys_test: serverkeys.h (per-server keys: HMAC-SHA256, the key for a server, what HELLO says), no game.
 add_executable(serverkeys_test serverkeys_test.cpp)
 target_compile_options(serverkeys_test PRIVATE /W4 /EHsc /utf-8)
@@ -349,6 +353,9 @@ target_compile_options(nui_surface_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(nui_surface_generation_test nui_surface_generation_test.cpp)
 target_compile_options(nui_surface_generation_test PRIVATE /W4 /EHsc /utf-8)
 
+add_executable(nui_device_diag_test nui_device_diag_test.cpp)
+target_compile_options(nui_device_diag_test PRIVATE /W4 /EHsc /utf-8)
+
 # mouseblock_test: the mouse kept from the game under a page (mouseblock.h: a raw report emptied, GetRawInputBuffer's
 # array walked within its bounds, the buttons polled, the log line), no game.
 add_executable(mouseblock_test mouseblock_test.cpp)
@@ -408,6 +415,9 @@ target_compile_options(concore_test PRIVATE /W4 /EHsc /utf-8)
 # profiler_test: the F8 console's profiler without the game (profiler.h: the recording, its file, its commands' words).
 add_executable(profiler_test profiler_test.cpp)
 target_compile_options(profiler_test PRIVATE /W4 /EHsc /utf-8)
+
+add_executable(nui_profile_test nui_profile_test.cpp)
+target_compile_options(nui_profile_test PRIVATE /W4 /EHsc /utf-8)
 
 add_executable(scripterror_test scripterror_test.cpp)
 target_compile_options(scripterror_test PRIVATE /W4 /EHsc /utf-8)

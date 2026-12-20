@@ -38,7 +38,7 @@
 //                    ingame (the game's .exe is open) | running (older hosts: it runs, the server does not say).
 //   Updates (GitHub releases): { cmd: 'update_check' } | { cmd: 'update_install' } | { cmd: 'update_restart' }
 //                    | { cmd: 'update_resume' }   (a pinned version: the pin goes and updates are back on)
-//                    -> window.vimp.update({ status, current, latest, beta, page, notes, progress, error, mode, channel })
+//                    -> window.vimp.update({ status, current, latest, beta, page, notes, progress, error, mode, channel, checkHealth })
 //                    status: checking|current|available|pinned|downloading|installing|restarting|updated|error|off|dev
 //                    (updated: the new files are in place but it could not restart by itself: Restart now)
 //                    (pin: the version picked to stay on, or null; pinned: a newer one is out, but it stays)
@@ -737,7 +737,8 @@
       <h2>${esc(t('set.h.updates'))}</h2>${pick('auto_update', ...lh('auto_update'))}
       ${pick('update_channel', ...lh('update_channel'))}
       ${pick('news', ...lh('news'))}
-      <div class="row"><label>${esc(t('set.version'))}</label><span class="note" id="upd-note">${esc(updNote())}</span><div class="btn2" id="upd-check2">${esc(t('set.version.check'))}</div></div>
+      <div class="row"><label>${esc(t('set.version'))}</label><span class="note" id="upd-note">${esc(updNote())}</span><div class="btn2" id="upd-check2">${esc(t('set.version.check'))}</div>
+        <div class="hint" id="upd-health" ${updateHealthNote() ? '' : 'hidden'}>${esc(updateHealthNote())}</div></div>
       <div id="ver-row">${versionRow()}</div>
       <h2>${esc(t('set.h.ingame'))}</h2>${v.ingame ? `<div class="hint">${esc(t('set.h.ingame.hint'))}</div>` + GAME().map((r) => gamePick(v.ingame, r)).join('') + audioRows(v.ingame)
         + `<h2>${esc(t('set.h.keys'))}</h2><div class="hint">${esc(t('set.h.keys.hint'))}</div>` + KEYS().map((r) => gamePick(v.ingame, r)).join('')
@@ -1392,6 +1393,17 @@
     return ['checking', 'current', 'current.pin', 'available', 'pinned', 'downloading', 'installing', 'restarting', 'updated', 'error', 'off', 'dev'].includes(k)
       ? t(`upd.${k}`, { ...v, cur }) : cur;
   }
+  function updateHealthNote() {
+    const u = st.update;
+    if (!u?.checkHealth || u.status === 'dev') return '';
+    const { lastSuccessMs, failedSinceMs } = u.checkHealth;
+    const date = (ms) => !Number.isSafeInteger(ms) || ms <= 0 || ms > 8640000000000000 ? ''
+      : new Date(ms).toLocaleString(I18N.code, { dateStyle: 'medium', timeStyle: 'short' });
+    const channel = t(u.channel === 'beta' ? 'ver.staging' : 'ver.stable');
+    const last = date(lastSuccessMs), failed = date(failedSinceMs);
+    const success = last ? t('set.version.last_check', { channel, date: last }) : t('set.version.no_check', { channel });
+    return failed ? `${success} · ${t('set.version.failed_since', { date: failed })}` : success;
+  }
   function updFooter() {
     const u = st.update; if (!u) return '';
     const v = { version: u.latest, progress: pct(u.progress) };
@@ -2008,6 +2020,8 @@
       if (u.status === 'available' && was !== 'available' && was !== 'checking') st.updHidden = false;
       drawFooter(); drawUpdate();
       const n = $('#upd-note'); if (n) n.textContent = updNote();
+      const h = $('#upd-health');
+      if (h) { h.textContent = updateHealthNote(); h.hidden = !h.textContent; }
       // config.ini changed under the form (a version picked: channel, or auto -> notify for a pin): Settings
       // follows, so Save does not write the old values back. Only what changed there, not what is being edited.
       const had = st.updCfg; st.updCfg = { mode: u.mode, channel: u.channel };

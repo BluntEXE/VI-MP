@@ -2306,7 +2306,7 @@ impl Host {
         Ok(format!("{name} taken away. It is kept in {}.", kept.display()))
     }
 
-    /// The page's `update`: { status, current, latest, beta, page, notes, progress, error, mode, channel, pin }.
+    /// The page's `update`: { status, current, latest, beta, page, notes, progress, error, mode, channel, pin, checkHealth }.
     /// beta: the release found is a pre-release. pin: the version picked to stay on (this one), or null.
     /// status: checking, current, available, pinned (a newer one is out, but this version was picked),
     /// downloading, installing, restarting, error, off (auto_update=off) or dev (a build from the repo, which
@@ -2314,12 +2314,15 @@ impl Host {
     fn set_update(&self, status: &str, extra: &[(&str, String)]) {
         let ctx = Ctx::load();
         let pin = crate::pinned(&ctx);
+        let channel = update::channel(ctx.get("update_channel"));
+        let health = crate::update_health::load(&ctx.cfg_path, channel);
         let mut f = vec![
             format!("\"status\":{}", jstr(status)),
             format!("\"current\":{}", jstr(&update::current())),
             format!("\"mode\":{}", jstr(update::mode(ctx.get("auto_update")))),
-            format!("\"channel\":{}", jstr(update::channel(ctx.get("update_channel")))),
+            format!("\"channel\":{}", jstr(channel)),
             format!("\"pin\":{}", pin.as_deref().map(jstr).unwrap_or_else(|| "null".into())),
+            format!("\"checkHealth\":{{\"lastSuccessMs\":{},\"failedSinceMs\":{}}}", health.last_success_ms, health.failed_since_ms),
         ];
         if let Some(r) = self.release.lock().unwrap().as_ref() {
             f.push(format!("\"latest\":{},\"page\":{},\"beta\":{}", jstr(r.tag.trim_start_matches('v')), jstr(&r.page), r.prerelease));

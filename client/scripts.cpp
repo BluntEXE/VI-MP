@@ -125,6 +125,8 @@ int g_usageFrames = 0;
 
 // The F8 console's profiler (profiler.h): all of it on the script thread.
 prof::Recorder g_prof;
+uint64_t g_nuiProfileUntil = 0;
+bool g_lastProfileNui = false;
 std::vector<std::string> g_profSaid;  // what the console has still to show
 uint64_t profNow() {
     const int64_t t = qpcNow(), hz = qpcHz();
@@ -2148,7 +2150,7 @@ int h_nui_has_page(lua_State* L) {
 // ---- entities the game makes over a few frames (CreateVehicle), and what takes pointers ---------------
 int h_spawn_vehicle(lua_State* L) {
     if (!g_env.askVehicle) { lua_pushnil(L); return 1; }
-    int t = g_env.askVehicle(static_cast<uint64_t>(luaL_checkinteger(L, 1)), static_cast<float>(luaL_checknumber(L, 2)),
+    int t = g_env.askVehicle(vmOf(L)->name, static_cast<uint64_t>(luaL_checkinteger(L, 1)), static_cast<float>(luaL_checknumber(L, 2)),
                              static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4)),
                              static_cast<float>(luaL_optnumber(L, 5, 0.0)));
     if (t <= 0) lua_pushnil(L);
@@ -2169,7 +2171,7 @@ int h_spawn_ped(lua_State* L) {
 // nil while it is being made, false if the game would not make it, else its handle.
 int h_spawn_result(lua_State* L) {
     Entity e{};
-    int r = g_env.vehicleResult ? g_env.vehicleResult(static_cast<int>(luaL_checkinteger(L, 1)), &e) : -1;
+    int r = g_env.vehicleResult ? g_env.vehicleResult(vmOf(L)->name, static_cast<int>(luaL_checkinteger(L, 1)), &e) : -1;
     if (r == 0) lua_pushnil(L);
     else if (r < 0 || !e.valid()) lua_pushboolean(L, 0);
     else lua_pushinteger(L, handleOf(e));
@@ -3133,6 +3135,7 @@ void stopResource(const std::string& nameIn) {
     g_vms.erase(it);
     if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
+    if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);
     if (g_env.pedsResourceStopped) g_env.pedsResourceStopped(name);  // last: nothing of it holds them any more
     g_colshapes.resourceStopped(name);
     if (name == g_voiceOwner) {  // its voice goes with it: no resource drives voice, the microphone closes
@@ -3443,6 +3446,11 @@ void rollUsage(uint64_t now) {
 void tick() {
     g_tellingError = false;
     forgetLists();
+    if (g_nuiProfileUntil && GetTickCount64() >= g_nuiProfileUntil) {
+        nuiframe::stopProfile();
+        g_nuiProfileUntil = 0;
+        g_profSaid.push_back("NUI capture complete: profiler view, or profiler save <name>");
+    }
     if (g_prof.on() && g_prof.frame(profNow()))
         g_profSaid.push_back("Stopped the recording after " + std::to_string(g_prof.frames()) + " frames" +
                              (g_prof.full() ? " (it is full)" : "") + ": profiler view, or profiler save <name>");
@@ -3558,6 +3566,10 @@ void beginDrawFrame() { g_drawFrame.begin(); }
 const std::vector<resource_draw::Command>& drawCommands() { return g_drawFrame.commands(); }
 
 void reset() {
+    if (g_nuiProfileUntil) {
+        nuiframe::stopProfile();
+        g_nuiProfileUntil = 0;
+    }
     while (!g_vms.empty()) stopResource(std::string(g_vms.back()->name));
     g_drawFrame.clear();
     g_keys.clear();  // none of them belongs to a resource that runs now
@@ -3623,17 +3635,32 @@ std::vector<std::string> profiler(const std::vector<std::string>& words) {
     case prof::Ask::HELP: return prof::help();
     case prof::Ask::BAD: return {a.bad};
     case prof::Ask::STATUS: {
+        if (g_nuiProfileUntil) return {"Recording: NUI compositor"};
+        if (g_lastProfileNui) return {"Recording: No; last capture: NUI compositor (profiler view)"};
         std::string rec = "Recording: No";
         if (g_prof.on()) rec = "Recording: Yes" + (g_prof.framesLeft() ? " (" + std::to_string(g_prof.framesLeft()) + " frames left)" : std::string());
         return {rec, "Buffer: " + std::to_string(g_prof.calls()) + " events over " + std::to_string(g_prof.frames()) + " frames"};
     }
+    case prof::Ask::NUI:
+        if (g_prof.on() || g_nuiProfileUntil) return {"A recording is already taking place"};
+        g_lastProfileNui = true;
+        nuiframe::startProfile(static_cast<unsigned>(a.seconds));
+        g_nuiProfileUntil = GetTickCount64() + static_cast<uint64_t>(a.seconds) * 1000;
+        return {"Recording the in-frame NUI compositor for " + std::to_string(a.seconds) +
+                " s: profiler record stop ends it early"};
     case prof::Ask::START:
-        if (g_prof.on()) return {"A recording is already taking place"};
+        if (g_prof.on() || g_nuiProfileUntil) return {"A recording is already taking place"};
         if (!a.resource.empty() && !findVm(a.resource)) return {"no resource " + a.resource + " runs here"};
         if (g_vms.empty()) return {"no resources running: join a server first"};
+        g_lastProfileNui = false;
         g_prof.start(a.frames, a.resource, profNow());
         return {a.frames ? "Started recording " + std::to_string(a.frames) + " frames" : "Started recording: profiler record stop ends it"};
     case prof::Ask::STOP:
+        if (g_nuiProfileUntil) {
+            nuiframe::stopProfile();
+            g_nuiProfileUntil = 0;
+            return {"Stopped NUI capture: profiler view, or profiler save <name>"};
+        }
         if (!g_prof.on()) return {"No active recording"};
         g_prof.stop(profNow());
         return {"Stopped the recording: profiler view, or profiler save <name>"};
@@ -3641,18 +3668,19 @@ std::vector<std::string> profiler(const std::vector<std::string>& words) {
     case prof::Ask::VIEW: break;
     }
     const bool view = a.what == prof::Ask::VIEW, saved = view && !a.file.empty();
-    if (!saved && g_prof.on()) return {"it is still recording: profiler record stop first"};
-    if (!saved && g_prof.empty()) return {"nothing recorded yet: profiler record <frames>"};
+    if (!saved && (g_prof.on() || g_nuiProfileUntil)) return {"it is still recording: profiler record stop first"};
+    if (!saved && !g_lastProfileNui && g_prof.empty()) return {"nothing recorded yet: profiler record <frames> or profiler nui"};
+    const auto trace = [] { return g_lastProfileNui ? nuiframe::profileJson() : g_prof.json("client"); };
     const fs::path dir = folder();
     if (dir.empty()) return {"profiler: LOCALAPPDATA is not set"};
-    if (!view) return {write(dir / a.file, g_prof.json("client")) ? "Saved: %LOCALAPPDATA%\\ViMP\\profiles\\" + a.file : "profiler save: the file cannot be written"};
+    if (!view) return {write(dir / a.file, trace()) ? "Saved: %LOCALAPPDATA%\\ViMP\\profiles\\" + a.file : "profiler save: the file cannot be written"};
     std::string json;
     if (saved) {
         std::ifstream f(dir / a.file, std::ios::binary);
         if (!f) return {"profiler view: no " + a.file + " in %LOCALAPPDATA%\\ViMP\\profiles"};
         json.assign(std::istreambuf_iterator<char>(f), {});
     } else {
-        json = g_prof.json("client");
+        json = trace();
     }
     const fs::path page = dir / "view.html";
     if (!write(page, prof::page(kProfilerHtml, std::move(json)))) return {"profiler view: the page cannot be written"};

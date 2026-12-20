@@ -270,7 +270,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "| `vector3` | `vector3` (or `x, y, z`) | World coordinates in **meters** |",
         "| `int` | `integer` (32-bit) | Strings passed to `int` params are auto-hashed with JOAAT |",
         "| `uint` | `integer` or `'0x...'` string | 32-bit JOAAT hash or full 64-bit GTA VI model/item key |",
-        "| `float` | `number` | Angles/headings in **degrees** (`0..360`), distances in **meters** |",
+        "| `float` | `number` | Headings and entity rotations in **radians** (`math.deg(h) % 360` for degrees), distances in **meters** |",
         "| `bool` | `boolean` | `true` / `false` |",
         "| `any` | `number` / `string` / `PointerValue*` | Sandboxed untyped VM cell |",
         "",

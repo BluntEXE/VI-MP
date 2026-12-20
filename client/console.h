@@ -333,6 +333,9 @@ void run(const std::string& raw, uint64_t now) {
         else if (cmd == "profiler") {
             for (const std::string& l : scripts::profiler(w)) reply(l);
         }
+        else if (cmd == "nui_gpu_diagnostics") {
+            reply(::nuiframe::gpuDiagnosticCommand(w.size() > 2 ? "" : w.size() == 2 ? concore::lower(w[1]) : "status"));
+        }
         else if (cmd == "nui_devtools") {
             if (nuiDevtoolsOff() && g_myId >= 0) {
                 sendBlob(KIND_DEVTOOLS_ASK, {});

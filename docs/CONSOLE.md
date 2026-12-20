@@ -100,6 +100,7 @@ FiveM's commands, in the game (F8) and in the server's own console, where a fram
 |---|---|
 | `profiler record <frames>` | records so many frames and stops by itself. 200 to 500 is a good start |
 | `profiler record start`, `profiler record stop` | records until you stop it |
+| `profiler nui [seconds]` | client only: records the Windows in-frame NUI compositor for 1–60 seconds (10 by default); use the same stop, view and save commands |
 | `profiler resource <name> [frames]` | records only what that resource runs |
 | `profiler status` | whether it records, and how much it holds |
 | `profiler view [name]` | shows the recording, or a saved one, as a page: in the game it opens in your browser, the server writes the file and says where |
@@ -123,6 +124,49 @@ A resource that calls another one waits for it, so both have that time. It does 
 to look closer. JavaScript and C# show as calls into the runtimes, not as per-function CPU samples. On the server,
 JavaScript's `setTick` callbacks also show individual scopes labeled by the ID returned from `setTick` (e.g.
 `setTick #3`), up to 1,024 per tick. They measure the callback until it returns, not an async continuation after
-`await`. This detail is collected only while recording. Standalone JavaScript timers (`setTimeout`, etc.) are not
-in the recording; `resmon` counts them. A recording ends by itself at 300,000 calls. It holds resource, file, event and
+`await`. The server also reports whole-recording totals per resource for `setTimeout`, `setInterval` and
+`setImmediate` callbacks in the viewer and the JSON's `otherData.jsTimers`. These are elapsed synchronous callback
+times, including calls into the server, not CPU samples; they are not placed on the frame timeline. Collection starts
+when Node receives the start request after a recorded frame begins (or on a later frame if Node starts later) and ends
+when Node receives the stop request. It is limited to 1,024 resource/type groups; the viewer reports omitted callbacks.
+Timers registered through Node modules, promises and async continuations are not covered. Callbacks still executing
+when Node processes a stop are omitted. This detail is collected only while recording.
+`resmon` also counts timer callbacks. A recording ends by itself at 300,000 calls. It holds resource, file, event and
 command names, never what was sent.
+
+Server JavaScript promise continuations remain unprofiled. Resources share the Node process and can pass function
+references across resource boundaries: an async context can identify the registering caller rather than the resource
+whose callback runs. Enabling Node's async hooks only for a recording also misses initialization of continuations
+registered before it began. Attributing those callbacks by inherited context or promise ancestry could therefore
+charge one resource for another's work. A future implementation needs reliable ownership across resource calls,
+bounded tracking and explicit handling of unknown ownership and recording boundaries, without changing promise
+ordering or exposing another resource's data.
+
+## Local read-only health
+
+Start the process with `--health-port 17990` to let a monitor **on the same host/container** read a small JSON snapshot:
+
+```sh
+curl -sS http://127.0.0.1:17990/healthz
+```
+
+The extra TCP listener is off by default. It binds only to IPv4 loopback, not the game port or the public
+`/info.json`, `/dynamic.json` or `/players.json` listener. It accepts only a GET to that exact path, using the
+numeric loopback address and port as the Host header. It does not accept a console command or expose player
+identifiers, names, resource names, addresses, config, trace contents or files. It does not enable CORS.
+Do not port-forward or publish the health listener via a reverse proxy; any process with access to that
+loopback network can read the aggregate snapshot.
+
+Before rollout, run `vimp-server check --json --health-port 17990` with the same `--bind` and `--cfg` options
+as startup. The `health` bind status, present only with that flag, reports loopback port conflicts (including
+the public TCP listener) and contributes to the exit status. The check does not start a health server.
+
+The snapshot's `schema: 1` includes server uptime and sample age in milliseconds, player count/capacity,
+entity count, configured tick rate, and peak tick lateness in microseconds over the last sampling window.
+With scripts enabled it adds total script time per second, longest script call, Lua memory, resource count
+and whether the profiler is recording, without starting a recording or collecting its contents.
+
+Samples update once a second from the game loop. `starting` and `stale` (no new sample for three seconds)
+return HTTP 503; monitor requests are served independently of game ticks. `degraded` returns HTTP 200 when
+the previous sampling window ended with at least one nominal tick of delay; it is a performance hint, not
+a liveness failure. `ok` means fresh and below that threshold, not that a client has joined or been tested.

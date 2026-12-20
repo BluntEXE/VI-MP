@@ -549,8 +549,38 @@
         {"name": "entityId", "type": "integer", "desc": "Entity network ID, or 0 if bagName is not an entity bag."}
       ],
       "summary": "Extracts the numeric entity ID from an 'entity:<id>' state bag name.",
-      "notes": "",
+      "notes": "This is the network ID on both sides, not a local handle. It does not check liveness.",
       "example": "local ent = GetEntityFromStateBagName('entity:12') -- 12"
+    },
+    {
+      "name": "GetEntityHandleFromStateBagName",
+      "category": "State Bags",
+      "side": "shared",
+      "origin": "vimp",
+      "params": [
+        {"name": "bagName", "type": "string", "desc": "Canonical state bag name such as 'entity:12'."}
+      ],
+      "returns": [
+        {"name": "entity", "type": "integer", "desc": "Live client handle or tracked server network ID; 0 if invalid, absent, or not in scope."}
+      ],
+      "summary": "Resolves an entity state bag name against the current entity registry.",
+      "notes": "Unlike GetEntityFromStateBagName, checks liveness. Re-resolve after yielding instead of retaining the handle.",
+      "example": "local vehicle = GetEntityHandleFromStateBagName(bagName)"
+    },
+    {
+      "name": "GetEntityStateBagNameFromHandle",
+      "category": "State Bags",
+      "side": "shared",
+      "origin": "vimp",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Local client entity handle, or a server entity network ID."}
+      ],
+      "returns": [
+        {"name": "bagName", "type": "string|nil", "desc": "The canonical bag name, or nil when the entity is not tracked or not shared."}
+      ],
+      "summary": "Resolves the state bag name for a live entity without creating a bag.",
+      "notes": "Entity(id).state still takes the network ID, not a local handle.",
+      "example": "local bagName = GetEntityStateBagNameFromHandle(vehicle)"
     },
     {
       "name": "EnsureEntityStateBag",
@@ -2165,6 +2195,17 @@
       "example": "MumbleSetVoiceChannel(10)"
     },
     {
+      "name": "MumbleClearVoiceChannel",
+      "category": "Voice (Mumble)",
+      "side": "client",
+      "origin": "fivem",
+      "params": [],
+      "returns": [],
+      "summary": "Takes the local player out of their voice channel (same as MumbleSetVoiceChannel(0)).",
+      "notes": "",
+      "example": "MumbleClearVoiceChannel()"
+    },
+    {
       "name": "NetworkClearVoiceChannel",
       "category": "Voice (Mumble)",
       "side": "client",
@@ -2273,7 +2314,7 @@
     },
     {
       "name": "MumbleAddVoiceTargetPlayerByServerId",
-      "aliases": ["MumbleRemoveVoiceTargetPlayerByServerId", "MumbleAddVoiceTargetPlayer"],
+      "aliases": ["MumbleRemoveVoiceTargetPlayerByServerId", "MumbleAddVoiceTargetPlayer", "MumbleRemoveVoiceTargetPlayer"],
       "category": "Voice (Mumble)",
       "side": "client",
       "origin": "fivem",

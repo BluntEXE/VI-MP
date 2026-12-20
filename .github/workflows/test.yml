@@ -49,6 +49,18 @@ jobs:
       - name: The sync status list reads
         run: python3 tools/sync_tag.py --check
 
+      - name: LuaLS SDK metadata and side-specific checks
+        run: |
+          python3 tools/gen_luals_sdk.py --check
+          version=3.19.2
+          file="lua-language-server-${version}-linux-x64.tar.gz"
+          release_url="https://github.com/LuaLS/lua-language-server/releases/download/${version}/${file}"
+          curl --fail --silent --show-error --location --retry 3 "$release_url" -o "$RUNNER_TEMP/$file"
+          printf '%s  %s\n' '93ad326b10f6c00911dd8c450fa098332dbd8f9f45d1052f5636a2d54479b947' "$RUNNER_TEMP/$file" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/luals"
+          tar -xzf "$RUNNER_TEMP/$file" -C "$RUNNER_TEMP/luals"
+          python3 tools/test_luals_sdk.py --lua-language-server "$RUNNER_TEMP/luals/bin/lua-language-server"
+
       - name: Status coverage tooling (offline)
         run: |
           python3 -m unittest discover -s tools/status-suite -v
@@ -91,12 +103,36 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/nui_surface_generation_test" client/nui_surface_generation_test.cpp
           "$RUNNER_TEMP/nui_surface_generation_test"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: NUI callback bridge (offline)
+        run: node --test tools/test-nui-callbacks.mjs
+
+      - name: Local NUI preview (offline)
+        run: |
+          python3 -B -m unittest discover -s tools/nui-preview -v
+          node --test tools/nui-preview/bridge.test.cjs
+
       - name: Confirmed scenario selection (offline)
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/activity_choice_test" client/activity_choice_test.cpp
           "$RUNNER_TEMP/activity_choice_test"
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/handheld_test" client/handheld_test.cpp
           "$RUNNER_TEMP/handheld_test"
+
+      - name: Resource vehicle request lifecycle (offline)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/scriptvehiclejobs_test" client/scriptvehiclejobs_test.cpp
+          "$RUNNER_TEMP/scriptvehiclejobs_test"
+
+      - name: Authored map validation and offline preview
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/mapper_test" client/mapper_test.cpp
+          "$RUNNER_TEMP/mapper_test"
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/map_preview" tools/map_preview.cpp
+          python3 tools/test_map_preview.py "$RUNNER_TEMP/map_preview"
 
       - name: The player's reliable first pose and lane timing
         run: |
@@ -171,7 +207,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Check for native client and script runtime changes
         id: scope
@@ -182,9 +218,20 @@ jobs:
             'server/src/prelude_runtimes.lua', 'server/src/js_api.js', 'server/src/js_host.js',
             'tools/fetch-opus.ps1', 'tools/fetch-v8.ps1', '.github/workflows/test.yml', '.github/workflows/release.yml'
           )
-          $files = @(git diff --name-only HEAD^1 HEAD -- @paths)
-          if ($LASTEXITCODE) { throw 'Cannot compare the pull request to its base' }
-          $changed = if ($files.Count) { 'true' } else { 'false' }
+          $event = Get-Content $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          $base = if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { $event.pull_request.base.sha } else { $event.before }
+          if (-not $base) { throw 'Cannot determine the comparison base' }
+          $changed = 'true'
+          if ($base -notmatch '^0+$') {
+            git cat-file -e "$base^{commit}" 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              $files = @(git diff --name-only $base HEAD -- @paths)
+              if ($LASTEXITCODE) { throw 'Cannot compare the changes to their base' }
+              $changed = if ($files.Count) { 'true' } else { 'false' }
+            } else {
+              Write-Host 'Comparison base is unavailable; building the client and script runtimes'
+            }
+          }
           "changed=$changed" >> $env:GITHUB_OUTPUT
 
       - name: Fetch libopus
@@ -265,9 +312,12 @@ jobs:
         run: |
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'burst_test', 'combat_test', 'crashlog_test', 'freeroam_handoff_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'interp_test', 'jitter_test', 'nui_surface_generation_test', 'profiler_test', 'scriptpeds_test', 'syscursor_test', 'voice_local_test')
-          cmake --build build/client --config Release --parallel --target vimp scripts_test @tests
+          $tests = @('aim_test', 'burst_test', 'combat_test', 'crashlog_test', 'freeroam_handoff_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'interp_test', 'jitter_test', 'mapper_test', 'nui_profile_test', 'nui_surface_generation_test', 'profiler_test', 'scriptpeds_test', 'syscursor_test', 'voice_local_test')
+          # Both targets build the same C# client project after linking; keep those builds separate.
+          cmake --build build/client --config Release --parallel --target vimp
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
+          cmake --build build/client --config Release --parallel --target scripts_test map_preview @tests
+          if ($LASTEXITCODE) { throw 'VI:MP tests build failed' }
           # The client's C# assembly is built by vimp's CMake post-build step, as in release.yml.
           if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll -PathType Leaf)) {
             throw 'The client C# API was not built'
@@ -279,9 +329,25 @@ jobs:
             & "build/client/Release/${test}.exe"
             if ($LASTEXITCODE) { throw "$test failed" }
           }
+          python tools/test_map_preview.py "build/client/Release/map_preview.exe"
+          if ($LASTEXITCODE) { throw 'Authored map preview test failed' }
           & "build/client/Release/scripts_test.exe" --language-test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "build/client/Release/scripts_test.exe" --session-test
           if ($LASTEXITCODE) { throw "Client session API test failed" }
+          & "build/client/Release/scripts_test.exe" --voice-api-test
+          if ($LASTEXITCODE) { throw "Client voice API test failed" }
           & "build/client/Release/scripts_test.exe" --ped-test
           if ($LASTEXITCODE) { throw "Client ped API test failed" }
+          & "build/client/Release/scripts_test.exe" --network-test
+          if ($LASTEXITCODE) { throw "Client network API test failed" }
+          & "build/client/Release/scripts_test.exe" --vehicle-jobs-test
+          if ($LASTEXITCODE) { throw "Client vehicle job lifecycle test failed" }
+
+      - name: Test bounded NUI device-loss diagnostics (no game)
+        if: steps.scope.outputs.changed == 'true'
+        run: |
+          cmake --build build/client --config Release --parallel --target nui_device_diag_test
+          if ($LASTEXITCODE) { throw 'NUI device-loss diagnostic build failed' }
+          & "build/client/Release/nui_device_diag_test.exe"
+          if ($LASTEXITCODE) { throw 'NUI device-loss diagnostics failed' }
