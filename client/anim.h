@@ -50,7 +50,7 @@ inline uint8_t motionOf(const MotionIn& s) {
 }
 
 // ---- jump detector ----------------------------------------------------------------------------
-// A jump is IS_PED_JUMPING, or rising faster than `vz` m/s on foot (not climbing, not in a vehicle). The flag is
+// A jump is IS_PED_JUMPING, or rising faster than `vz` m/s on foot (not swimming, climbing or in a vehicle). The flag is
 // held `holdMs` after the last frame that said so, so the 20 Hz pose carries it; a new jump (the rising edge) only
 // `rearmMs` after the last one started.
 // Rising fast is not a jump for `settleMs` after the ped was in a vehicle, ragdolling or teleported (unsettle):
@@ -80,10 +80,14 @@ struct JumpDetector {
 
     // true: a jump starts now (send EVENT_JUMP). `held` says whether the pose's jump flag is up.
     // `inAir` and `ragdoll` are read by the caller only when they matter (see needsAirCheck).
-    bool step(uint64_t now, bool nativeJumping, float verticalSpeed, bool onFoot, bool climbing, bool inAir = false, bool ragdoll = false) {
+    bool step(uint64_t now, bool nativeJumping, float verticalSpeed, bool onFoot, bool climbing, bool inAir = false, bool ragdoll = false,
+              bool swimming = false) {
         if (!onFoot) unsettle(now);
-        bool fast = vz > 0 && onFoot && !climbing && verticalSpeed > vz;
-        if (!fast && vzAir > 0 && onFoot && !climbing && inAir && !ragdoll && verticalSpeed > vzAir) fast = true;
+        // Surfacing can exceed either threshold. A swim is not a velocity-inferred jump;
+        // a real native jump at the water edge still counts and keeps its normal hold.
+        const bool inferFromRise = onFoot && !climbing && !swimming;
+        bool fast = vz > 0 && inferFromRise && verticalSpeed > vz;
+        if (!fast && vzAir > 0 && inferFromRise && inAir && !ragdoll && verticalSpeed > vzAir) fast = true;
         if (fast && !settled(now)) {
             fast = false;
             if (!held && !(nativeJumping && onFoot)) ++settledOut;
