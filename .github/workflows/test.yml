@@ -127,6 +127,13 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/scriptvehiclejobs_test" client/scriptvehiclejobs_test.cpp
           "$RUNNER_TEMP/scriptvehiclejobs_test"
 
+      - name: Authored map validation and offline preview
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/mapper_test" client/mapper_test.cpp
+          "$RUNNER_TEMP/mapper_test"
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/map_preview" tools/map_preview.cpp
+          python3 tools/test_map_preview.py "$RUNNER_TEMP/map_preview"
+
       - name: The player's reliable first pose and lane timing
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/player_baseline_test" client/player_baseline_test.cpp
@@ -305,7 +312,7 @@ jobs:
         run: |
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'burst_test', 'combat_test', 'crashlog_test', 'freeroam_handoff_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'interp_test', 'jitter_test', 'nui_surface_generation_test', 'profiler_test', 'scriptpeds_test', 'syscursor_test', 'voice_local_test')
+          $tests = @('aim_test', 'burst_test', 'combat_test', 'crashlog_test', 'freeroam_handoff_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'interp_test', 'jitter_test', 'mapper_test', 'nui_surface_generation_test', 'profiler_test', 'scriptpeds_test', 'syscursor_test', 'voice_local_test')
           # Both targets build the same C# client project after linking; keep those builds separate.
           cmake --build build/client --config Release --parallel --target vimp
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
@@ -322,6 +329,8 @@ jobs:
             & "build/client/Release/${test}.exe"
             if ($LASTEXITCODE) { throw "$test failed" }
           }
+          python tools/test_map_preview.py "build/client/Release/map_preview.exe"
+          if ($LASTEXITCODE) { throw 'Authored map preview test failed' }
           & "build/client/Release/scripts_test.exe" --language-test
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "build/client/Release/scripts_test.exe" --session-test
