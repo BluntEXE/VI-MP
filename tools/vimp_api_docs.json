@@ -2733,6 +2733,21 @@
       "example": "AddEventHandler('entityCreated', function(ent, owner, kind)\n    print(('entity %d (kind=%d) claimed by %d'):format(ent, kind, owner))\nend)"
     },
     {
+      "name": "entityRemoved",
+      "side": "server",
+      "source": "last owner player ID (integer), nil when the server kept the entity",
+      "cancelable": false,
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Server entity network ID (it may be reused afterwards)."},
+        {"name": "owner", "type": "integer", "desc": "Player server ID whose game had the entity last; 0 when the server kept it."},
+        {"name": "kind", "type": "integer", "desc": "Entity kind: 2 = vehicle, 3 = NPC ped."},
+        {"name": "reason", "type": "string", "desc": "Why it went: 'gone', 'released', 'left', 'silent', 'expired' (vimp_vehicle_keep) or 'limit'."}
+      ],
+      "summary": "Fired when a synced vehicle or shared NPC is removed, before the server forgets it.",
+      "notes": "Extends FiveM's entityRemoved by passing owner, kind and reason as 2nd to 4th arguments. GetEntityCoords, GetEntityModel and Entity(entity).state still read the entity inside the handler. Not fired for a player's own entity (see playerDropped).",
+      "example": "AddEventHandler('entityRemoved', function(ent, owner, kind, reason)\n    local c = GetEntityCoords(ent)\n    print(('entity %d (kind=%d) removed (%s) at %.1f, %.1f'):format(ent, kind, reason, c.x, c.y))\nend)"
+    },
+    {
       "name": "playerModelChanged",
       "side": "server",
       "source": "player ID (integer)",

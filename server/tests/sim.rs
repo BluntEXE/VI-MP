@@ -596,8 +596,13 @@ fn a_claimed_vehicle_is_shared_and_goes_with_its_owner() {
         w.net.send(w.now, a + 1, SERVER, bye);
     }
     w.dead[a] = true;
+    w.core.take_script_in();
     w.run(5000, |_| {});
     assert!(w.cl[b].remotes.is_empty(), "{:?}", w.cl[b].remotes.keys().collect::<Vec<_>>());
+    // The scripts hear of the car (A's own entity goes too, for playerDropped): who had it and why it went.
+    let removed: Vec<ScriptIn> = w.core.take_script_in().into_iter()
+        .filter(|e| matches!(e, ScriptIn::EntityRemoved { kind: ENTITY_VEHICLE, .. })).collect();
+    assert_eq!(removed, vec![ScriptIn::EntityRemoved { net: car, owner: ida, kind: ENTITY_VEHICLE, reason: "left" }]);
 }
 
 /// A car's spin (how fast its heading, pitch and roll turn) goes from its owner to whoever sees it, over a lossy
@@ -2077,9 +2082,14 @@ mod handover {
         w.cl[a].send_blob(blob::KIND_PARK, &blob::park(car));
         w.run(5_000, |w| tick(w, &ids, &far, car, 1.0, &[a]));
         assert_eq!(w.core.vehicle_owner(car), Some((0, 1)));
+        w.core.take_script_in();
         w.run(7_000, |w| tick(w, &ids, &far, car, 1.0, &[a]));
         assert_eq!(w.core.vehicle_owner(car), None, "{:?}", w.core.log);
         assert!(!w.cl[b].remotes.contains_key(&car), "gone for B too");
+        // The scripts hear why: the server kept it (owner 0) past vimp_vehicle_keep.
+        let removed: Vec<ScriptIn> =
+            w.core.take_script_in().into_iter().filter(|e| matches!(e, ScriptIn::EntityRemoved { .. })).collect();
+        assert_eq!(removed, vec![ScriptIn::EntityRemoved { net: car, owner: 0, kind: ENTITY_VEHICLE, reason: "expired" }]);
     }
 
     /// A drives its car; its game dies and comes back (same install key, same name, a new port). The old session
@@ -3661,7 +3671,7 @@ fn client_state_writes_are_limited_and_a_removed_entity_is_told() {
     let _ = w.core.take_script_in();
     w.cl[a].release(1);
     w.run(500, |_| {});
-    let gone = w.core.take_script_in().into_iter().any(|i| matches!(i, ScriptIn::EntityRemoved { net } if net == car));
+    let gone = w.core.take_script_in().into_iter().any(|i| matches!(i, ScriptIn::EntityRemoved { net, .. } if net == car));
     assert!(gone, "removing an entity is told to the scripts");
 }
 

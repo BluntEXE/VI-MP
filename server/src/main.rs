@@ -746,7 +746,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::PlayerWeapon { id, weapon } => rt.player_weapon(id, weapon),
             ScriptIn::Model { net, owner, kind, model, was } => rt.entity_model(net, owner, kind, model, was),
             ScriptIn::EntityCreated { net, owner, kind } => rt.entity_created(net, owner, kind),
-            ScriptIn::EntityRemoved { net } => rt.entity_removed(net),
+            ScriptIn::EntityRemoved { net, owner, kind, reason } => rt.entity_removed(net, owner, kind, reason),
             ScriptIn::EntitySeen { for_player, net } => {
                 for (key, value) in rt.replicated_bag(&format!("entity:{net}")) {
                     core.send_entity_state_snapshot(for_player, net, &key, &value);

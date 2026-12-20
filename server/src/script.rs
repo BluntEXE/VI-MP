@@ -1882,9 +1882,17 @@ impl Runtime {
         self.clear_bag(&format!("player:{id}"));
     }
 
-    /// An entity is gone. Retire its script snapshot and state bag before its network ID can be reused.
-    /// Every client is told each replicated key is nil, so the next entity with that ID starts clean.
-    pub fn entity_removed(&mut self, net: u16) {
+    /// An entity is gone. FiveM: entityRemoved (the entity). Then who had it (0: the server kept it), its kind and
+    /// why it went (`crate::removal`), which FiveM's does not give. Not for a player's own entity (playerDropped
+    /// tells that), as entityCreated is not. It runs first, while the handlers can still read
+    /// the entity (`GetEntityCoords`, `GetEntityModel`, `Entity(net).state`) as it was last; then its script
+    /// snapshot and state bag are retired before its network ID can be reused. Every client is told each replicated
+    /// key is nil, so the next entity with that ID starts clean.
+    pub fn entity_removed(&mut self, net: u16, owner: u16, kind: u8, reason: &str) {
+        if kind != vimp_proto::ENTITY_PLAYER {
+            let args = entity_removed_args(net, owner, kind, reason);
+            Self::dispatch(&self.host, &self.vms, "entityRemoved", &args, (owner != 0).then_some(owner), false, None);
+        }
         self.host.lock().unwrap().entities.remove(net);
         self.clear_bag(&format!("entity:{net}"));
     }
@@ -2332,6 +2340,19 @@ fn luaval_two_u16(a: u16, b: u16) -> Vec<u8> {
     v.push(0xcd);
     v.extend_from_slice(&b.to_be_bytes());
     v
+}
+
+/// `[net, owner, kind, reason]` for entityRemoved. `reason` is one of the short names of `crate::removal`.
+fn entity_removed_args(net: u16, owner: u16, kind: u8, reason: &str) -> Vec<u8> {
+    let mut out = vec![0x94, 0xcd];
+    out.extend_from_slice(&net.to_be_bytes());
+    out.push(0xcd);
+    out.extend_from_slice(&owner.to_be_bytes());
+    out.push(kind & 0x7f);
+    let b = &reason.as_bytes()[..reason.len().min(31)];
+    out.push(0xa0 | b.len() as u8);
+    out.extend_from_slice(b);
+    out
 }
 
 fn move_suspicious_args(id: u16, speed: f64, from: [f32; 3], to: [f32; 3]) -> Vec<u8> {
@@ -3289,7 +3310,7 @@ mod tests {
         assert!(rt.command("before", 0));
         assert_eq!(rt.convar("test_phase").as_deref(), Some("before"));
         // The server calls this from ScriptIn::EntityRemoved, before its next mirror snapshot.
-        rt.entity_removed(20);
+        rt.entity_removed(20, 1, ENTITY_VEHICLE, "gone");
         assert!(rt.command("removed", 0));
         assert_eq!(rt.convar("test_phase").as_deref(), Some("removed"));
         rt.sync_entities(vec![person(10, None), person(11, None), car(20), car(21)]);
@@ -3337,12 +3358,50 @@ mod tests {
         rt.sync_entities(vec![person(10, Some((21, 0))), person(11, Some((21, -1))), car(20), car(21)]);
         assert!(rt.command("before", 0));
         assert_eq!(rt.convar("test_phase").as_deref(), Some("before"));
-        rt.entity_removed(10);
+        rt.entity_removed(10, 1, 3, "gone");
         assert!(rt.command("removed", 0));
         assert_eq!(rt.convar("test_phase").as_deref(), Some("removed"));
         rt.sync_entities(vec![person(10, None), person(11, Some((21, -1))), car(20), car(21)]);
         assert!(rt.command("reused", 0));
         assert_eq!(rt.convar("test_phase").as_deref(), Some("reused"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn entity_removed_tells_the_scripts_while_they_can_still_read_the_entity() {
+        use vimp_proto::{Msg, ENTITY_VEHICLE, VERSION};
+        let root = tmp("entity-removed-event");
+        let script = res(&root, "watch", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                Entity(20).state:set('vin', 'ABC123', true)
+                AddEventHandler('entityRemoved', function(net, owner, kind, reason)
+                    local c = GetEntityCoords(net)
+                    SetConvar('test_removed', ('%d %d %d %s %s %s %s %s'):format(net, owner, kind, reason,
+                        tostring(DoesEntityExist(net)), tostring(c.x), tostring(Entity(net).state.vin), tostring(source)))
+                end)
+                -- FiveM's handlers take only the entity; they work as they are.
+                AddEventHandler('entityRemoved', function(ent) SetConvar('test_fivem', tostring(ent)) end)
+            "#),
+        ]);
+        let mut core = crate::Core::new(crate::Config::default());
+        core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        let seed = core.entity_view(core.player_ids()[0]).unwrap();
+        let car = |net| EntityView { net, kind: ENTITY_VEHICLE, pos: Some([12.0, 0.0, 0.0]), ..seed };
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&script).unwrap();
+        rt.sync_entities(vec![car(20), car(21)]);
+        rt.entity_removed(20, 1, ENTITY_VEHICLE, "gone");
+        assert_eq!(rt.convar("test_removed").as_deref(), Some("20 1 2 gone true 12.0 ABC123 1"));
+        assert_eq!(rt.convar("test_fivem").as_deref(), Some("20"));
+        // Kept by the server (owner 0): no source.
+        rt.entity_removed(21, 0, ENTITY_VEHICLE, "expired");
+        assert_eq!(rt.convar("test_removed").as_deref(), Some("21 0 2 expired true 12.0 nil nil"));
+        // A player's own entity: playerDropped says it, not entityRemoved.
+        rt.entity_removed(1, 1, vimp_proto::ENTITY_PLAYER, "left");
+        assert_eq!(rt.convar("test_fivem").as_deref(), Some("21"));
+        // After the handlers, the entity and its bag are gone.
+        assert!(rt.replicated_bag("entity:20").is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -3369,7 +3428,7 @@ mod tests {
         rt.player_joined(7, "Ana", "127.0.0.1:1", None);
         let _ = rt.take_out();
         assert_eq!(rt.replicated_bag("entity:5").len(), 1, "only the replicated key");
-        rt.entity_removed(5);
+        rt.entity_removed(5, 0, 2, "expired");
         let out = rt.take_out();
         let nils: Vec<(&str, &str)> = out
             .iter()
@@ -3382,7 +3441,7 @@ mod tests {
         assert!(rt.replicated_bag("entity:5").is_empty());
         assert!(rt.replicated_state().iter().all(|(b, _, _)| b != "entity:5"));
         // A new entity with that id inherits nothing.
-        rt.entity_removed(5);
+        rt.entity_removed(5, 0, 2, "expired");
         assert!(rt.take_out().iter().all(|o| !matches!(o, Out::State { .. })));
         // The player's bag too.
         rt.player_dropped(7, "quit");

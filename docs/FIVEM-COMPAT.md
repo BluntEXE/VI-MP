@@ -176,9 +176,10 @@ line (see [Resources](RESOURCES.md#unknown-slash-commands)).
 | `presentCard` in `playerConnecting` | VI:MP shows plain-text `fallbackText` (or the card's TextBlocks), not forms, and never calls its callback |
 | `rconCommand` | Legacy remote-console event; VI:MP does not run an RCON service |
 
-**Depends on sync.** `entityCreating`, `entityRemoved`, `onPlayerBucketChange` and `onEntityBucketChange` need
-the server's entity registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person,
-with the owner and the kind after the entity ([RESOURCES.md](RESOURCES.md)).
+**Depends on sync.** `entityCreating`, `onPlayerBucketChange` and `onEntityBucketChange` need the server's entity
+registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person, with the owner and the
+kind after the entity; `entityRemoved` when one goes, with the last owner, the kind and why
+([RESOURCES.md](RESOURCES.md)).
 
 **Needs research.** `gameEventTriggered` and the `CEventNetwork...` events (damage, death, entering a vehicle) come
 from GTA V's network event system. In GTA VI the equivalent has to be found, or emulated by comparing state every
