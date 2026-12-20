@@ -101,6 +101,14 @@ Nodes:
 | 23 | POINT | u8 1 pointing / 0 not; while pointing f32 x, y, z (where) | a player, about itself, at a start and a stop, and while pointing at most 5 times a second when the spot moves 0.5 m (below) |
 | 24 | LOOK | u8 1 looking / 0 not; while looking f32 x, y, z (a spot 60 m along its camera) | a player, about itself, on foot and not aiming, while the spot is within 100 degrees of where it faces: at a start and a stop, and at most 5 times a second when the spot moves 2.5 m, and every 3 s (`look_sync`; the copy's head turns to it with `SET_IK_TARGET`, client/look.h). An older client ignores it |
 | 25 | GRIME | u8 wet (0 dry to 15 soaked), u8 flags (bit 0 bloody) | a player, about itself, while alive: when either changes, at most twice a second, and every 10 s (client/grime.h). The copy is wetted to match (`SET_PED_WETNESS_HEIGHT` 1.0, `_SET_PED_WETNESS_AMOUNT`) or dried (`CLEAR_PED_WETNESS`); it gets the game's blood damage pack when its player turns bloody and is washed (`CLEAR_PED_BLOOD_DAMAGE`) when its player is. An older client ignores it |
+| 26 | PLATE | u8 source (0 owner, 1 server), then 1–8 ASCII bytes, uppercase A–Z, 0–9 or internal spaces | a shared vehicle after HELLO_PLATES, on first observation or change |
+
+PLATE has its own wrapping u16 revision per vehicle, starting at 1. Only a negotiated owner in the vehicle's
+routing bucket may propose source 0, with exactly the next revision and subject to the existing NODE limits.
+A server assignment sets source 1 and prevents subsequent owner writes for the lifetime of the entity. The
+server echoes the accepted revision to the owner and sends it to negotiated observers in scope. A stale
+revision or pinned plate sends the current value back to the owner. Scope entry, handover and a late
+handshake replay the latest plate. No game handles, encoded glyphs or pointers travel over the network.
 
 Event data: JUMP none; ENTER_VEHICLE u16 vehicle net, i8 seat; LEAVE_VEHICLE u16 vehicle net;
 SHOOT f32 x, y, z, then, after 0.3.5-beta.2, u8 count (the shots it stands for, this one included: an automatic weapon fires faster than the 8 SHOOT a second a game sends; a receiver that knows it fires the rest as bullets of 0 damage from the copy's muzzle, evenly over the time since that player's previous SHOOT; an older one reads the 12 bytes and plays one) (where the shot went: a standing copy fires its own weapon there, else a bullet of 0 damage, `shot_sync`, and keeps its weapon up at it for a moment, `aim_sync`; damage goes as HIT and HURT, see PvP); MELEE u8 phase (1 fights or changes
@@ -203,7 +211,7 @@ A client that sends blob HELLO_VEHICLES (10) after WELCOME, to a server that ans
 blob, takes part; an older client or server ignores the blob and everything stays as above.
 - The server decides whose game drives (simulates and reports) each vehicle: whoever sits at the wheel;
   when the driver gets out, the nearest player within 150 m; when the owner leaves, the nearest, else the
-  server keeps it still (owner 0) for up to 5 minutes. An older client keeps its own vehicles and is
+  server keeps it still (owner 0) under the parked vehicle limits below. An older client keeps its own vehicles and is
   handed none.
 - Each hand-over raises the vehicle's epoch and is told with blob OWNER (11): u16 vehicle, u16 owner (0:
   the server), u16 epoch, u8 reason (1 new driver, 2 nearest after the driver got out, 3 owner left,
@@ -253,13 +261,13 @@ blob, takes part; an older client or server ignores the blob and everything stay
   the PUSH is ignored. Our copy becomes our car, simulated by our game, so it moves as we push it. An older server
   never sets bit 1 and is sent no PUSH; an older client never sends one, and pushes the copy as before.
 
-Blobs (`proto/src/blob.rs`) carry what does not fit in one item: resource files and script events.
+Blobs (`proto/src/blob.rs`) carry resource files, script events and other messages such as vehicle deformation.
 The lane is in order, so the receiver appends pieces until one has `more` 0. Strings inside a blob are a
 u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 
 | Kind | Name | Body | Direction |
 |---|---|---|---|
-| 1 | HELLO_SCRIPTS | (none) | client: I run scripts. Until then the server sends this client no BLOB, so an older vimp.asi never gets an item it cannot read |
+| 1 | HELLO_SCRIPTS | (none) | client: I run scripts. The server waits for this before sending script data. Other features negotiate their own blobs. |
 | 2 | EVENT | string name, msgpack arguments | both ways: TriggerServerEvent / TriggerClientEvent, except for the reserved chat request below |
 | 3 | FILE | string resource, string path, bytes | server: a client file of a started resource |
 | 4 | START | string resource, then its client scripts in run order (strings) | server: every file of it was sent; start it. A START of a resource that already runs replaces it |
@@ -309,6 +317,9 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 61 | HELLO_SEAL | 32-byte X25519 public key (RFC 7748) | client, before HELLO_CACHE: the public half of a key it made for this session. The server answers at once with HELLO_SEAL and the public half of its own fresh key, and both work out the session key: HMAC-SHA256 under `VI:MP session 1` of the shared secret, the client's half and the server's half (proto/src/session.rs, client/sessionseal.h). The server then sends FILE_KEY_SEALED in place of FILE_KEY and FILE_SEALED in place of FILE, so neither the file key nor a file crosses the network in the clear. Both halves are new at every join: each player and each session has its own key. An older server ignores it and sends FILE_KEY; an older client never says it and is sent FILE_KEY, as before. |
 | 62 | FILE_KEY_SEALED | 48 bytes: the file key XORed with the ChaCha20 stream of (HMAC(session, `file key stream`), nonce 0, counter 1), then the first 16 bytes of HMAC(HMAC(session, `file key tag`), those 32 bytes) | server, in place of FILE_KEY to a client whose HELLO_SEAL it answered, before its first FILE_REF. A client whose session key does not open it takes no key (and its cached files do not open). |
 | 63 | FILE_SEALED | as FILE: string resource, string path, then the file sealed under the file key (proto/src/seal.rs) | server, in place of FILE to a client whose HELLO_SEAL it answered: a file it asked for with FILE_WANT. The bytes are those its FILE_REF hash is of, so the client opens them in memory and keeps them in its cache as they came. |
+| 64 | HELLO_PLATES | empty | client after WELCOME, server replies empty before the first PLATE node. Without an answer clients keep plate changes local. Legacy peers receive no plate nodes. |
+| 65 | HELLO_DEFORMATION | empty | Client after HELLO_VEHICLES, then server reply. |
+| 66 | DEFORMATION | u16 vehicle net, u16 owner epoch, u32 revision, VDF1 bytes | Both ways after HELLO_DEFORMATION. See [Vehicle deformation](#vehicle-deformation). |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -324,6 +335,46 @@ an EVENT. No piece is queued while 128 reliable items wait to be acked, so later
 back. A sender works on 8 transfers at once (8 MB between them) and keeps at most 32 MB waiting per peer; one
 event is at most 4 MB. A piece that does not follow the one before drops its transfer. A peer that never said
 HELLO_LATENT (0.2.x) gets the event as an ordinary EVENT at once, as it did before.
+
+## Vehicle deformation
+
+The vehicle owner sends changed geometry as a complete reliable blob. The server sends the accepted state
+back to the owner and to players who see the vehicle in the same routing bucket. Neither side sends
+DEFORMATION until it receives HELLO_DEFORMATION. Older peers keep ordinary vehicle sync. This exchange
+runs independently of scripts and leaves the existing VEH_DAMAGE node (19) unchanged.
+
+The server checks the current owner, bucket, ownership epoch and APPEARANCE model. It requires both poses
+and a distance of at most 150 m between the owner and the vehicle. Each sender has a budget of eight updates
+per second with a burst of 16. The owner proposes the next revision, starting at 1 and wrapping from
+0xffffffff to 1. Zero is reserved. A conflicting revision gets the last accepted snapshot back when available.
+
+The server queues vehicle IDs per recipient and sends the most recent shape once no bulk transfer is
+waiting and fewer than 32 reliable items are outstanding. It checks visibility again before queuing the
+whole record on the ordinary reliable lane. Intermediate revisions may therefore be skipped.
+
+The server keeps one accepted shape per vehicle. It replays that shape when a player enters scope, negotiates
+the feature late or takes ownership. Reconnecting players receive it when the same vehicle comes into scope
+again. The server can retain a damaged car even when the last player leaves. The normal parked vehicle limits
+apply (`vimp_vehicle_keep` in minutes, default 30, 0 until shutdown, up to 256 retained vehicles). Removal,
+model replacement and server shutdown discard the shape. A [garage resource](CLIENT-API.md#vehicle-deformation)
+can store VDF1 separately across restarts.
+
+VDF1 contains the geometry only. The client Lua functions use these same bytes without the eight-byte network
+header. All fields are little-endian. The size must be exactly `24 + 2G + 12P` bytes. Zero for both counts
+denotes a clean vehicle. A missing snapshot means the shape is unknown.
+
+| Offset | Field | Validation |
+|---|---|---|
+| 0 | 4 ASCII bytes | `VDF1` |
+| 4 | u32 game build stamp | 1794606036 |
+| 8 | u64 model key | Nonzero, matches the target vehicle |
+| 16 | u32 group count G | 1–256 for a deformed vehicle |
+| 20 | u32 point count P | 1–2048 for a deformed vehicle |
+| 24 | G × u16 group ID | Strictly increasing, each below 4096 |
+| 24 + 2G | P × (f32 x, y, z) | Model space, each coordinate finite and within ±64 |
+
+Before applying the shape, the receiving client checks the target's point groups and their buffer ranges.
+The server can check the record structure but cannot verify that an impact occurred.
 
 ## The game's own people (NPCs)
 

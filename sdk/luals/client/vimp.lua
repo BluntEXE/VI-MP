@@ -66,14 +66,18 @@ Citizen.ReturnResultAnyway = function(...) end
 function CreateAudioSubmix(name) end
 
 --- Spawns a GTA VI vehicle asynchronously and yields the script thread until ready.
---- Must be called inside a thread (CreateThread or callback) because GTA VI spawns vehicles over several frames. Accepts either (model, x, y, z, heading) or (model, vector3, heading).
+--- Call from a thread that can yield. Both (model, x, y, z, heading, plate) and (model, vector3, heading, plate) accept an optional plate. FiveM's networking booleans after heading are ignored. A vehicle without plate support still spawns. Check the result with GetVehicleNumberPlateText.
+---@overload fun(model: VimpModelKey|string, pos: VimpVector3, heading?: number, plate?: string): integer
+---@overload fun(model: VimpModelKey|string, pos: VimpVector3, heading: number, isNetwork: boolean, netMissionEntity?: boolean): integer
+---@overload fun(model: VimpModelKey|string, x: number, y: number, z: number, heading: number, isNetwork: boolean, netMissionEntity?: boolean): integer
 ---@param model VimpModelKey|string #GTA VI 64-bit model key (from GetEntityModel or '0x...' hex key), not a GTA V model name hash.
----@param x number|VimpVector3 #World X coordinate (or a vector3, in which case the 2nd arg is heading).
+---@param x number|VimpVector3 #World X coordinate or a vector3 position.
 ---@param y? number #World Y coordinate (or heading when arg 2 is a vector3).
 ---@param z? number #World Z coordinate.
 ---@param heading? number #Spawn heading in degrees (default 0.0).
----@return integer #Entity handle of the created vehicle, or 0 if creation failed.
-function CreateVehicle(model, x, y, z, heading) end
+---@param plate? string #Initial plate text. The same rules apply as for SetVehicleNumberPlateText.
+---@return integer #Vehicle handle, or 0 for invalid plate text or a failed spawn.
+function CreateVehicle(model, x, y, z, heading, plate) end
 
 --- Marks an entity as a mission entity and deletes it cleanly.
 --- Wraps GTA VI's SET_ENTITY_AS_MISSION_ENTITY + pointer-taking DELETE_ENTITY so scripts can pass the handle by value.

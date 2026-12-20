@@ -103,6 +103,13 @@ def declared_function(name: str, item: dict) -> list[str]:
     lines: list[str] = []
     describe(lines, item["summary"])
     describe(lines, item.get("notes", ""))
+    if name == "CreateVehicle":
+        # A vector shifts the plate into the Z slot. FiveM scripts can still pass networking flags instead.
+        lines.extend([
+            "---@overload fun(model: VimpModelKey|string, pos: VimpVector3, heading?: number, plate?: string): integer",
+            "---@overload fun(model: VimpModelKey|string, pos: VimpVector3, heading: number, isNetwork: boolean, netMissionEntity?: boolean): integer",
+            "---@overload fun(model: VimpModelKey|string, x: number, y: number, z: number, heading: number, isNetwork: boolean, netMissionEntity?: boolean): integer",
+        ])
     for p in item["params"]:
         n = p["name"]
         if n != "..." and not identifier(n):

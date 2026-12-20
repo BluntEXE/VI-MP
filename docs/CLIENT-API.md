@@ -100,7 +100,9 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 
 | Function | Arguments & units | Returns | Notes |
 |---|---|---|---|
-| `CreateVehicle(model, x, y, z [, heading])` | `model: int\|string` (**64-bit model key**), coords (**meters**, or `vector3`), `heading` (**degrees**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread** — yields until GTA VI finishes async vehicle creation. Stopping the resource cancels requests that have not returned a handle. Abandoned ready results expire after 30 s. A returned vehicle is managed by the caller as before. |
+| `CreateVehicle(model, x, y, z [, heading [, plate]])` | `model: int\|string` (**64-bit model key**), coords (**meters**, or `vector3`), `heading` (**degrees**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread** — yields until GTA VI finishes async vehicle creation. An optional plate string goes after the heading, including in the vector form. The FiveM networking boolean is still ignored. Invalid text returns 0 before creation. If the plate visual is late, waits up to about three more seconds. A model without a usable plate still returns its handle. Check with the getter. Stopping the resource cancels requests that have not returned a handle. Abandoned ready results expire after 30 s. A returned vehicle is managed by the caller as before. |
+| `GetVehicleNumberPlateText(vehicle)` | local vehicle handle | `string` or `nil` | Reads the rendered vehicle's text without padding. Unavailable for invalid handles, a missing plate or unsupported builds. |
+| `SetVehicleNumberPlateText(vehicle, text)` | local vehicle handle, 1–8 ASCII letters, digits or internal spaces | `boolean` | Uppercases letters. True after local readback. For a shared vehicle only its network owner can propose a change, and a server assignment takes priority. |
 | `CreatePed(pedType, model, x, y, z [, heading, isNetwork, scriptHost])` | `model: int\|string` (**64-bit model key**, or a name such as `'player_story000_01'`), coords (**meters**, or `vector3`), `heading` (**radians**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game: the other players do not see the ped (`isNetwork`, `scriptHost` and `pedType` are ignored). At most **32** a resource and 64 in all. Deleted when the resource stops or the player leaves. See [Peds](#peds). |
 | `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | a ped `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). Blends, flag, rate and locks are not used. See [Peds](#peds). |
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
@@ -128,8 +130,31 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetLoadedVehicleModels()` | — | `{ { key, nameHash, count }, ... }` | Every vehicle model in the game's vehicle pool now, once each: 64-bit `key`, name joaat `nameHash`, `count` vehicles using it. Read-only. |
 | `GetGroundZFor_3dCoord(x, y, z)` / `GetGroundZFor3dCoord` | `x, y, z` (**meters**, or `vector3`; `z` default `1000.0`) | `found: bool, groundZ: number` (**meters**) | Probes ground elevation below `(x, y, z)`. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: entity`, `last?: boolean` | `entity` (`0` if none) | Current vehicle or local player's last vehicle. |
+| `GetVehicleDeformationData(vehicle)` | Vehicle handle | Binary Lua string or `nil, reason` | Capture the current body shape in [VDF1](PROTOCOL.md#vehicle-deformation). |
+| `SetVehicleDeformationData(vehicle, data)` | Vehicle handle, binary string from the getter | `true` or `false, reason` | Restore the shape on a local vehicle or one this client controls. See [Vehicle deformation](#vehicle-deformation). |
 | `VimpBuildingDoor(entity [, mode [, expectedDoorId [, ratio]]])` | `entity: entity`, `mode?: 'read' \| 'unlock' \| 'lock' \| 'clear' \| 'move'` (default `'read'`), `expectedDoorId?: integer` (64-bit door ID filter, `0` = any), `ratio?: number` (target open ratio for `'move'`, default `0.0`) | `doorId: integer, locked: boolean, openRatio: number` (or nothing if entity is not a building door) | **VI:MP extension:** inspects or controls a GTA VI building door purely via game natives (`GetDoorFromEntity`, `RequestSetDoorFlags`, `ClearDoorFlagsRequest`, `IsLockedDoor`, `GetDoorOpenRatio`, `SetDoorOpenRatio`, `CloseDoor`). Local to this client. |
 | `TakeVimpScreenshot([options,] cb)` | `options.width` (most **pixels** wide, default `1280`, never wider than the game), `options.quality` (JPEG, `0..1`, default `0.92`); `cb(data, err)` | `integer` (the request's number) | **VI:MP extension:** a picture of the game's frame **without the resource pages on it** (a phone's camera app). `data` is `"data:image/jpeg;base64,..."`; on failure it is `nil` and `err` says why. Works only while the pages are drawn in the game's frame (not in the overlay window fallback), and not when the game outputs HDR10. The copy is made at the next frame and encoded on a thread of its own; `cb` runs a few frames later, or with an error after 5 s. A picture is a few hundred KB: send it to the server with `TriggerLatentServerEvent`. |
+
+### Vehicle deformation
+
+VI:MP synchronizes dents on shared vehicles automatically. No resource needs to poll the getter or relay
+updates. While the server retains the vehicle, a returning player gets its latest accepted shape when
+the vehicle comes into scope. The usual [vehicle retention rules](PROTOCOL.md#vehicle-deformation) apply.
+
+Use the two client functions above when a garage must keep the shape across a server restart or vehicle
+deletion. Capture it before removing the vehicle, store the bytes under the garage's persistent vehicle ID
+and apply them once to the replacement vehicle after it loads. A vehicle created locally can receive its
+shape before it gets a network ID. For a shared vehicle check `NetworkHasControlOfEntity` first. A successful
+setter reports local application. Network delivery happens separately.
+
+The string can contain zero bytes. Keep it intact or encode it reversibly for text-only storage. Check the
+player's authority over the stored vehicle on the server. Use the same game build and 64-bit model key
+when restoring. The client also checks that the target has matching point groups. The shape only describes
+body geometry. Save health, broken parts and other vehicle state separately. The game can move individual
+points as physics settles, so a later capture may differ from the original.
+
+A successful capture with no deformation points is a 24-byte VDF1 record. Applying that record restores
+the model's rest geometry. A failed capture returns `nil`. Keep the previous save when that happens.
 
 ### Peds
 
@@ -328,6 +353,10 @@ end)
 
 - Shared entities are the players, the vehicles someone drives or drove, and the traffic, parked cars and NPCs that VI:MP
   shares. A vehicle from `CreateVehicle` has no id until someone drives it. Objects never have one.
+- Plates use the same network id as the car. When the vehicle is first shared, the owner reports its current plate,
+  including a plate set before driving. A local write does not confirm server acceptance. An older server keeps the
+  change local. The visual adapter currently checks game build 1.0.2.1 and the engine entry points before use.
+  See [server assignments](SERVER-API.md) and [engine checks](ENGINE-ADDRESSES.md).
 - The lists are read once for each frame and kept for every resource. Reading one is cheap, going through it 60 times a
   second is not: ask when it is needed, or a few times a second.
 - On a game build other than 1.0.2.1 `GetGamePool` gives only the shared entities.

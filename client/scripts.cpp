@@ -19,6 +19,7 @@
 #include "script_sandbox.h"
 #include "scripterror.h"
 #include "scripts.h"
+#include "plate.h"
 #include "native_prompts.h"
 #include "native_blip_names.h"
 #include "blip_legend.h"
@@ -2374,8 +2375,62 @@ int h_nui_has_page(lua_State* L) {
     return 1;
 }
 
+// Garage storage uses the same opaque VDF1 bytes as the built-in vehicle sync.
+int l_get_vehicle_deformation(lua_State* L) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    std::string bytes;
+    if (const char* reason = g_env.getDeformation ? g_env.getDeformation(v, bytes) : "not available") {
+        lua_pushnil(L);
+        lua_pushstring(L, reason);
+        return 2;
+    }
+    lua_pushlstring(L, bytes.data(), bytes.size());
+    return 1;
+}
+
+int l_set_vehicle_deformation(lua_State* L) {
+    const Entity v = entityOf(luaL_checkinteger(L, 1));
+    size_t size = 0;
+    luaL_checktype(L, 2, LUA_TSTRING);
+    const char* data = luaL_checklstring(L, 2, &size);
+    if (const char* error = g_env.setDeformation ? g_env.setDeformation(v, data, size) : "not available") {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, error);
+        return 2;
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 // ---- entities the game makes over a few frames (CreateVehicle), and what takes pointers ---------------
+bool plateText(lua_State* L, int index, std::string& text) {
+    if (lua_type(L, index) != LUA_TSTRING) return false;
+    size_t n;
+    const char* s = lua_tolstring(L, index, &n);
+    if (n > 8) return false;
+    text.assign(s, n);
+    return plate::normalize(text);
+}
+int h_vehicle_plate(lua_State* L) {
+    const Entity v = entityOf(lua_tointeger(L, 1));
+    std::string actual;
+    bool pending = false;
+    if (g_env.vehiclePlate && v.valid() && g_env.vehiclePlate(v, {}, actual, pending) && !actual.empty())
+        lua_pushlstring(L, actual.data(), actual.size());
+    else lua_pushnil(L);
+    return 1;
+}
+int h_set_vehicle_plate(lua_State* L) {
+    const Entity v = entityOf(lua_tointeger(L, 1));
+    std::string text, actual;
+    bool pending = false;
+    lua_pushboolean(L, g_env.vehiclePlate && v.valid() && plateText(L, 2, text) && g_env.vehiclePlate(v, text, actual, pending));
+    lua_pushboolean(L, pending);
+    return 2;
+}
 int h_spawn_vehicle(lua_State* L) {
+    std::string plate;
+    if (!lua_isnoneornil(L, 6) && !plateText(L, 6, plate)) { lua_pushnil(L); return 1; }
     if (!g_env.askVehicle) { lua_pushnil(L); return 1; }
     int t = g_env.askVehicle(vmOf(L)->name, static_cast<uint64_t>(luaL_checkinteger(L, 1)), static_cast<float>(luaL_checknumber(L, 2)),
                              static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4)),
@@ -2398,7 +2453,8 @@ int h_spawn_ped(lua_State* L) {
 // nil while it is being made, false if the game would not make it, else its handle.
 int h_spawn_result(lua_State* L) {
     Entity e{};
-    int r = g_env.vehicleResult ? g_env.vehicleResult(vmOf(L)->name, static_cast<int>(luaL_checkinteger(L, 1)), &e) : -1;
+    const bool consume = lua_isnoneornil(L, 2) || lua_toboolean(L, 2);
+    int r = g_env.vehicleResult ? g_env.vehicleResult(vmOf(L)->name, static_cast<int>(luaL_checkinteger(L, 1)), &e, consume) : -1;
     if (r == 0) lua_pushnil(L);
     else if (r < 0 || !e.valid()) lua_pushboolean(L, 0);
     else lua_pushinteger(L, handleOf(e));
@@ -3178,6 +3234,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"set_ped_body_shape", h_set_ped_body_shape}, {"get_ped_body_shape", h_get_ped_body_shape},
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},
         {"reset_ped_body", h_reset_ped_body},
+        {"vehicle_plate", h_vehicle_plate}, {"set_vehicle_plate", h_set_vehicle_plate},
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
@@ -3265,6 +3322,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"RemoveSharedNpcOutfitPiece", l_remove_npc_piece},
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
         {"VimpBuildingDoor", l_building_door},
+        {"GetVehicleDeformationData", l_get_vehicle_deformation},
+        {"SetVehicleDeformationData", l_set_vehicle_deformation},
     };
     for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);

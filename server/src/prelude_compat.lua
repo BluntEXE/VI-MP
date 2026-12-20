@@ -407,6 +407,8 @@ if IS_SERVER then
 		index = math.tointeger(tonumber(index) or -1)
 		return index ~= nil and index >= 0 and index < 6 and bits >> index & 1 == 1
 	end
+	function GetVehicleNumberPlateText(vehicle) return host.vehicle_plate(tonumber(vehicle) or 0) end
+	function SetVehicleNumberPlateText(vehicle, text) return host.set_vehicle_plate(tonumber(vehicle) or 0, text) end
 	function GetVehicleEngineHealth(vehicle) return (host.vehicle_damage(tonumber(vehicle) or 0)) end
 	function GetVehicleBodyHealth(vehicle) return (select(2, host.vehicle_damage(tonumber(vehicle) or 0))) end
 	function GetVehicleDoorStatus(vehicle, door)

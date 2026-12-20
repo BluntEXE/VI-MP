@@ -291,7 +291,7 @@ Lua functions from game natives. The overlap by group gives a first indication o
   an inventory system (ITEMDATABASE, INVENTORY). FiveM clothing resources will not work as they are: the component
   numbers belong to GTA Online's models.
 - Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim` plays on peds made by `CreatePed`, whole body, through
-  `PLAY_ENTITY_SCRIPTED_ANIM`; the flags, and the player's own ped, are missing), vehicle mods, plates, fuel, weather,
+  `PLAY_ENTITY_SCRIPTED_ANIM`; the flags, and the player's own ped, are missing), vehicle mods, plate styles, fuel, weather,
   sounds, screen fades (`DoScreenFadeOut`), notifications and on-screen help.
 - The 552 natives with a guide name (they start with `_`) are not exposed to scripts. They can be, with an
   "unreviewed" warning.
@@ -470,7 +470,9 @@ the server and a distance filter. Cars are in progress.
   Done, with `GetEntityHealth`, `GetSelectedPedWeapon`, `GetVehiclePedIsIn` and `GetPedInVehicleSeat`, all but
   `DeleteEntity`. So are the reads of what the sync already shares: rotation, velocity and speed, ragdoll, cause and
   source of death, and a vehicle's engine and body health, doors, locks, tyres, siren and lights. Not offered, because
-  no game sends them: armour, maximum health, number plate, livery, and colours as FiveM numbers them.
+  no game sends them: armour, maximum health, livery, and colours as FiveM numbers them.
+  Both sides support `GetVehicleNumberPlateText` and `SetVehicleNumberPlateText`. The client uses a local handle,
+  the server uses the vehicle network id. A server assignment takes priority over owner changes.
   `GetIsVehicleEngineRunning` neither: `kEngineOn` only says that the owner sits in a vehicle whose engine is not
   wrecked.
   Server resources can also enumerate the same ped and vehicle snapshots with

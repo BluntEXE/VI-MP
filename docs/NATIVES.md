@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **178** FiveM-compatible & VI:MP scripting API functions and **20** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **183** FiveM-compatible & VI:MP scripting API functions and **20** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 178 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 183 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 20 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,505 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 9 named by VI:MP |
 | Guide-named GTA VI natives | 552 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
@@ -52,6 +52,8 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `GiveWeaponToPed` | Adds a GTA VI weapon item to the local player's inventory. |
 | `SetPlayerModel` | Changes the local player's ped model in freeroam. |
 | `GetPlayerModelChangeState` | VI:MP extension: returns the status of the latest SetPlayerModel() request. |
+| `SetPlayerOutfitRefs` | VI:MP extension: dresses the local player in the model's look a snapshot was taken in. |
+| `GetPlayerOutfitRefsState` | VI:MP extension: returns the status of the latest SetPlayerOutfitRefs() request. |
 | `SetPlayerOutfit` | VI:MP extension: dresses the local player using GTA VI MetaPed item database hashes. |
 | `SetPedBodyShape` | VI:MP extension: holds a ped's body shape on this client, as offsets on its own values. |
 | `GetPedBodyShape` | VI:MP extension: the body offsets held on a ped. |
@@ -62,6 +64,8 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `DeleteEntity` | Marks an entity as a mission entity and deletes it cleanly. |
 | `GetEntityModel` | Returns the full 64-bit model key of an entity. |
 | `GetGroundZFor_3dCoord` | Finds the ground Z elevation beneath a 3D world position. |
+| `GetVehicleNumberPlateText` | Reads the local vehicle plate or the last plate known to the server. |
+| `SetVehicleNumberPlateText` | Sets a locally controlled vehicle's plate or pins the text from a server resource. |
 | `GetVehicleFuelState` | Reads tank capacity, fuel level and fraction from a local vehicle. |
 | `GetVehicleFuelLevel` | Reads litres of fuel; a valid empty tank returns zero. |
 | `SetVehicleFuelLevel` | Sets litres in a locally controlled tank and verifies the result. |

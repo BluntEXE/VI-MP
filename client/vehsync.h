@@ -726,6 +726,9 @@ void dress(uint16_t net, Copy& c, uint32_t want, uint64_t now) {
     if (!applyPreset(c.v, want)) {
         g_look = 0;
         logf("veh look: off: _APPLY_VEHICLE_PRESET_BY_HASH failed (guarded)");
+    } else {
+        platesync::afterPreset(net, now);
+        deformationsync::invalidate(net, now);
     }
 }
 
@@ -782,12 +785,14 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
             if (vehstate::needsRepair(c.have.parts, to)) std::memcpy(to, c.have.parts, sizeof to);
         }
         if (std::memcmp(to, c.have.parts, sizeof to) != 0) {
+            const bool repaired = vehstate::needsRepair(c.have.parts, to);
             int calls = putParts(c.v, c.have.parts, to);
             if (calls < 0) {
                 g_partsBroken = true;
                 logf("veh state: parts off: a vehicle setter failed (guarded)");
                 return;
             }
+            if (repaired) deformationsync::invalidate(net, now);
             std::memcpy(c.have.parts, to, sizeof to);
             if (calls && now - c.saidAt >= 1000) {
                 c.saidAt = now;
