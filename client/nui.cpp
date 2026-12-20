@@ -14,6 +14,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <set>
 #include <utility>
 #include <vector>
@@ -168,8 +170,19 @@ bool gameListener(uint16_t& port) {
     return false;
 }
 
-// The CEF candidate is staged alongside the launcher only in packages containing
-// the complete, tested runtime. Older launchers and incomplete packages still use WebView2.
+// What a small text file says, up to the end of its first line that starts with `key`.
+std::string stampOf(const std::string& path, const std::string& key) {
+    std::ifstream in(std::filesystem::path(windowsPath(path)));
+    for (std::string line; std::getline(in, line);) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.compare(0, key.size(), key) == 0) return line.substr(key.size());
+    }
+    return {};
+}
+
+// CEF, when it is whole beside the launcher. The launcher downloads Chromium apart (cli/src/chromium.rs): while it is
+// missing, or is another one than these DLLs were built for, the pages use WebView2. A build by hand has no
+// chromium.txt and is taken as it is.
 std::string preferredHelper() {
     if (!g_ingameWanted || g_triedCef) return g_exe;
     const size_t slash = g_exe.find_last_of("\\/");
@@ -178,6 +191,13 @@ std::string preferredHelper() {
     for (const char* name : {"vimp_nui_game.exe", "vimp_nui_game.dll", "vimp_nui_backend.dll", "libcef.dll"}) {
         const DWORD attrs = helperAttributes(root + name);
         if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY)) return g_exe;
+    }
+    if (helperAttributes(root + "chromium.txt") != INVALID_FILE_ATTRIBUTES) {
+        const std::string wanted = stampOf(root + "chromium.txt", "version=");
+        if (wanted.empty() || stampOf(root + "chromium-installed.txt", "") != wanted) {
+            log("Chromium for pages is not here yet (the launcher downloads it): using WebView2");
+            return g_exe;
+        }
     }
     return root + "vimp_nui_game.exe";
 }

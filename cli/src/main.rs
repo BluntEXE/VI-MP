@@ -17,6 +17,8 @@
 
 #[cfg(windows)]
 mod audio;
+#[cfg(windows)]
+mod chromium;
 mod client_digest;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod discord;

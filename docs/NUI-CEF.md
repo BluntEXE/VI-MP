@@ -8,15 +8,18 @@ producer**, not the launcher UI, Lua APIs, game network protocol, or the existin
 
 | Path | Scope | Evidence required |
 |---|---|---|
-| Current VI:MP NUI | WebView2; the page runs in the existing game helper. F8 `nui_devtools` inspects actual resources. | Run the NUI lab in an isolated Windows game session. |
+| WebView2 (fallback) | WebView2; the page runs in the existing game helper. F8 `nui_devtools` inspects actual resources. | Run the NUI lab in an isolated Windows game session. |
 | CEF preview | Independent Windows helper, built separately; synthetic content and native Chromium DevTools. | Hosted smoke verifies startup, pixels and shutdown; manual preview verifies DevTools and input. |
-| Integrated CEF candidate | CEF renders the existing root, shares premultiplied BGRA with the game's compositor, and uses the existing VI:MP resource and input protocols. | Windows helper gate plus the same live lab against both backends, including resource bridge, focus, composition and fallback. |
+| Integrated CEF (releases) | CEF renders the existing root, shares premultiplied BGRA with the game's compositor, and uses the existing VI:MP resource and input protocols. | Windows helper gate plus the same live lab against both backends, including resource bridge, focus, composition and fallback. |
 | GPU accelerated CEF | Proposed after correctness and measured CPU OSR. | Measured performance improvement and no frame/alpha regressions. |
 
 The standalone preview does not modify the installed launcher or game, join a server, or provide
-the VI:MP resource bridge. The **game candidate** has that bridge and is a separate build artifact.
-It keeps the same F8 commands and Lua API. No setting, version bump or change to the release/auto-updater
-is needed to try it. Existing packages without the adjacent, complete CEF runtime use WebView2. Live game view (WebGL/WebRTC) currently uses WebView2-only shared buffers and is not supported by the CEF candidate.
+the VI:MP resource bridge. The **game helper** has that bridge, keeps the same F8 commands and Lua API, and is what
+releases use: the launcher downloads Chromium once ([UPDATES.md](UPDATES.md#chromium-for-resource-pages)) and the
+client shows pages with it from the next game start. There is no setting. While Chromium is missing, incomplete or
+not the version VI:MP's DLLs were built for, the pages use WebView2.
+The live game view (WebGL/WebRTC) works in both: WebView2 shares a buffer with the page, CEF answers a request
+to the page's own origin.
 
 The game candidate loads CEF through its Windows sandbox bootstrap, preserves a separate profile under
 `%LOCALAPPDATA%\ViMP\nui-cef`, and keeps resource storage origin-scoped. WebView2 cache/storage is not
@@ -58,7 +61,7 @@ The game retains its existing protocol; the mode transition and profile command 
    metrics. Diagnostic captures stay local unless the tester chooses to share them.
 6. **Build gates.** Pin the official Windows x64 CEF archive by immutable version and SHA-256,
    stage same-version wrapper/bootstrap/resources, include notices, and test a separate Windows
-   preview artifact. Package with the launcher/updater only after Windows live acceptance.
+   preview artifact. Publish a release with it only after Windows live acceptance.
 
 ## Run and compare on Windows
 

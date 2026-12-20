@@ -19,7 +19,7 @@ Everything below is checked against the source; file references are to this repo
 | the game layer (`larp.exe`, `vodka.exe`, `victory.exe`...) | `vimp play` | its own | the program that runs the game; VI:MP starts it the way its own launcher would (`cli/src/runtime.rs`) |
 | `vimp.exe servers --public --tsv` | `vimp.asi`, inside the game (F2 > Servers) | no | reads the public list and asks each server for players and ping, prints them and exits (`cli/src/main.rs`, `client/lobby.h`) |
 | `vimp.exe play <server> --after-pid <game>` | `vimp.asi`, when you pick a server in F2 | no | waits for that game to close, then starts it again on the server, as Connect does |
-| `vimp.exe nui` | `vimp.asi`, inside the game | a transparent page over the game | shows a server resource's HTML page (WebView2), talking to the game over a local-only socket (`cli/src/nui.rs`, `client/nui.cpp`) |
+| `vimp.exe nui` | `vimp.asi`, inside the game | a transparent page over the game | shows a server resource's HTML page (Chromium from `nui-cef\`, or WebView2), talking to the game over a local-only socket (`cli/src/nui.rs`, `client/nui.cpp`) |
 | `vimp-server.exe` | the window's Host server screen, `vimp host`, or you | no (from the window) | the server you host; it stops when the window closes; output in `server.log` (`cli/src/window.rs`) |
 | `curl.exe`, `tar.exe` (Windows' own, from System32) | the updater | no | download a release over HTTPS and unzip it; they run for seconds (`cli/src/update.rs`) |
 
@@ -30,7 +30,10 @@ Every program VI:MP starts is one of these, started with ordinary user rights.
 - **`%APPDATA%\ViMP\`** (or beside `vimp.exe` if a `config.ini` is there, a portable copy): `config.ini` (your
   settings), `mods-installed.txt` (what `vimp play` put into a game, so it can be taken out), `mods-guard.log`, and
   `server\` (the Host server screen's `server.cfg`, its `resources\` and `server.log`).
-- **`%LOCALAPPDATA%\ViMP\`**: `webview\` and `nui\` (WebView2's own data for the window and the resource pages), and
+- **`nui-cef\` beside `vimp.exe`**: Chromium for resource pages, downloaded once from this version's GitHub release and
+  checked against the SHA-256 that came with the version ([UPDATES.md](UPDATES.md#chromium-for-resource-pages)).
+- **`%LOCALAPPDATA%\ViMP\`**: `webview\`, `nui\` (WebView2's own data for the window and the resource pages) and
+  `nui-cef\` (Chromium's), and
   for VIctory-family layers a `<family>\...\data` folder, made once from the layer's, because VIctory refuses data
   inside its own folder.
 - **The game layer's folder**: `ViceHook.dll` and `vimp.asi` in its `mods` folder. They stay there after the game
@@ -211,14 +214,15 @@ What a server's client files look like on the way and in the cache (`proto/src/s
   that player, in VI:MP or in FiveM. What must stay secret belongs in server scripts, which are never sent.
 - A client older than `HELLO_SEAL` is still sent the file key in the clear, as before.
 
-Pages run in WebView2 (`cli/src/nui.rs`), which also checks resource names and page paths. Even so, only join
+Pages run in Chromium (CEF, in its sandbox) or, while that is not installed, in WebView2. `cli/src/nui.rs` also checks resource names and page paths. Even so, only join
 servers you trust, as with any game that runs server-provided scripts. Server-side resources are code the server's
 owner chose to run, with the server's rights.
 
 A server resource's active `ui_page` can request a [live game view](NUI.md#live-game-view-in-a-resource-page)
 without a prompt. It sees the player's current game frame, including the game's HUD, before VI:MP adds resource
 pages. This does not capture the desktop, microphone or webcam. The NUI helper checks the requesting frame's
-WebView2 source against the registered resource page and returns read-only pixels to that frame. Personal pages
+WebView2 source against the registered resource page and returns read-only pixels to that frame. With CEF it answers
+only a request whose `Origin`, which the browser writes and a page cannot change, is that resource's own. Personal pages
 have no game view. The built-in transport stays on this PC. As with screenshots, a resource could itself record
 or forward what it receives. CSS cropping does not restrict which pixels a resource can read or transmit.
 
@@ -397,7 +401,7 @@ Releases are built by GitHub Actions from this repository (`.github/workflows/re
 Everything shipped is built from this repository plus ViceHook (at the commit pinned in
 `.github/workflows/release.yml`, with `third_party/vicehook-patches`) and libopus 1.5.2 (`tools/fetch-opus.ps1`
 checks its SHA-256). See [BUILDING.md](BUILDING.md): `tools\build.cmd <ViceHook folder>`, then
-`tools\package-release.ps1 -Version <version> -ViceHook <ViceHook folder>` makes the same zip, its
+`tools\package-release.ps1 -Version <version> -ViceHook <ViceHook folder> -NuiCef <Chromium folder>` makes the same zip, its
 `SHA256SUMS.txt`, and `client.sha256`. A `vimp.exe` built from the repository (`target\release`) never updates
 itself and does not require `client.sha256` while you develop.
 
