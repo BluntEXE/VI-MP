@@ -10382,13 +10382,14 @@ void scriptMain() {
         };
         env.createMarker = [](const scripts::Env::WorldMarkerSpec& m) -> int { return worldmarker::make(m); };
         env.removeMarker = [](int id) -> bool { return worldmarker::remove(id); };
-        // SetPlayerOutfit: our own ped, dressed with the function that dresses the copies (outfit_metaped.h). What we
+        // SetPlayerOutfit: our own ped, dressed the way the copies are (osync::dressLocal; without the outfit pool with
+        // outfit_metaped.h, which the game takes and then leaves our clothes as they were, 2026-12-20). What we
         // wear after is read within a second and sent to the others (osync::readMine), as any change of clothes.
         // The bodies those items are made for go on the game's list first, as for a copy (osync::allow): the game leaves
         // out every item whose body is not on it, and it lists only those of its two lead characters by itself.
         env.setOutfit = [](const std::vector<uint32_t>& items, const std::vector<uint32_t>& variants) {
             Ped me = PLAYER::PLAYER_PED_ID();
-            if (!me.valid() || !ometa::ready()) return -1;
+            if (!me.valid()) return -1;
             outfit::List l;
             for (size_t i = 0; i < items.size(); ++i) {
                 outfit::Item it;
@@ -10396,9 +10397,12 @@ void scriptMain() {
                 if (i < variants.size()) it.variant = variants[i];
                 l.push_back(it);
             }
-            osync::allow("us", l, GetTickCount64());
-            const char* why = "";
-            const bool ok = ometa::dressPed(me, l, &why, !variants.empty());
+            const char* why = osync::dressLocal(me, l, GetTickCount64());
+            if (why && !strcmp(why, "not available") && ometa::ready()) {
+                osync::allow("us", l, GetTickCount64());
+                if (ometa::dressPed(me, l, &why, !variants.empty())) why = nullptr;
+            }
+            const bool ok = !why;
             logf("outfit: a resource dressed us in %zu items%s: %s", l.size(), variants.empty() ? "" : ", each in its style", ok ? "asked" : why);
             return ok ? 1 : 0;
         };
@@ -10474,6 +10478,8 @@ void scriptMain() {
             if (const char* error = outfit::replaceWornItem(body, worn, {hash, variant, slot})) return error;
             const char* why = "";
             nextEdit = now + 1500;
+            why = osync::dressLocal(me, worn, now);
+            if (!why || strcmp(why, "not available")) return why;
             return ometa::dressPed(me, worn, &why, true) ? nullptr : why;
         };
         env.readOutfit = [](bool components, outfit::Snapshot& rows) -> const char* {
