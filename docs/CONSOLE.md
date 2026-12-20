@@ -123,6 +123,20 @@ A resource that calls another one waits for it, so both have that time. It does 
 to look closer. JavaScript and C# show as calls into the runtimes, not as per-function CPU samples. On the server,
 JavaScript's `setTick` callbacks also show individual scopes labeled by the ID returned from `setTick` (e.g.
 `setTick #3`), up to 1,024 per tick. They measure the callback until it returns, not an async continuation after
-`await`. This detail is collected only while recording. Standalone JavaScript timers (`setTimeout`, etc.) are not
-in the recording; `resmon` counts them. A recording ends by itself at 300,000 calls. It holds resource, file, event and
+`await`. The server also reports whole-recording totals per resource for `setTimeout`, `setInterval` and
+`setImmediate` callbacks in the viewer and the JSON's `otherData.jsTimers`. These are elapsed synchronous callback
+times, including calls into the server, not CPU samples; they are not placed on the frame timeline. Collection starts
+when Node receives the start request after a recorded frame begins (or on a later frame if Node starts later) and ends
+when Node receives the stop request. It is limited to 1,024 resource/type groups; the viewer reports omitted callbacks.
+Timers registered through Node modules, promises and async continuations are not covered. Callbacks still executing
+when Node processes a stop are omitted. This detail is collected only while recording.
+`resmon` also counts timer callbacks. A recording ends by itself at 300,000 calls. It holds resource, file, event and
 command names, never what was sent.
+
+Server JavaScript promise continuations remain unprofiled. Resources share the Node process and can pass function
+references across resource boundaries: an async context can identify the registering caller rather than the resource
+whose callback runs. Enabling Node's async hooks only for a recording also misses initialization of continuations
+registered before it began. Attributing those callbacks by inherited context or promise ancestry could therefore
+charge one resource for another's work. A future implementation needs reliable ownership across resource calls,
+bounded tracking and explicit handling of unknown ownership and recording boundaries, without changing promise
+ordering or exposing another resource's data.

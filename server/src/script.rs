@@ -351,6 +351,34 @@ fn rt_usage(line: &str) -> (&str, [Option<u64>; 3]) {
     (res, std::array::from_fn(|_| f.next().and_then(|n| n.parse().ok())))
 }
 
+type JsTimerRows = (Vec<(String, String, u64, u64)>, u64);
+
+fn parse_js_timer_profile(bytes: &[u8]) -> Result<JsTimerRows, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let mut lines = text.lines();
+    let dropped = lines.next().and_then(|l| l.strip_prefix("dropped\t"))
+        .and_then(|n| n.parse().ok()).ok_or("invalid timer profile header")?;
+    let mut rows = Vec::new();
+    for line in lines {
+        let fields: Vec<_> = line.split('\t').collect();
+        if fields.len() != 4 || rows.len() >= 1024 || !matches!(fields[1], "setTimeout" | "setInterval" | "setImmediate") {
+            return Err("invalid timer profile row".into());
+        }
+        let hex = fields[0].as_bytes();
+        if hex.len() % 2 != 0 { return Err("invalid timer resource name".into()); }
+        let mut name = Vec::with_capacity(hex.len() / 2);
+        for pair in hex.chunks_exact(2) {
+            let digit = |b: u8| (b as char).to_digit(16).ok_or("invalid timer resource name");
+            name.push((digit(pair[0])? * 16 + digit(pair[1])?) as u8);
+        }
+        let name = String::from_utf8(name).map_err(|e| e.to_string())?;
+        let count = fields[2].parse().map_err(|_| "invalid timer count")?;
+        let us = fields[3].parse().map_err(|_| "invalid timer duration")?;
+        rows.push((name, fields[1].to_string(), count, us));
+    }
+    Ok((rows, dropped))
+}
+
 pub struct Runtime {
     host: Arc<Mutex<Host>>,
     vms: Arc<Mutex<Vec<Vm>>>,
@@ -358,6 +386,8 @@ pub struct Runtime {
     /// What the resources keep (server KVP, VimpDbQuery and oxmysql): in memory until `set_db` gives a file.
     db: Arc<Mutex<Db>>,
     js: Arc<Bridge>,
+    js_timer_profiling: bool,
+    js_timer_start_failed: bool,
     cs: Arc<Bridge>,
     http: Arc<Fetcher>,
 }
@@ -513,6 +543,8 @@ impl Runtime {
             start: Instant::now(),
             db: Arc::new(Mutex::new(db)),
             js: Arc::new(Bridge::node()),
+            js_timer_profiling: false,
+            js_timer_start_failed: false,
             cs: Arc::new(Bridge::dotnet()),
             http: Arc::new(Fetcher::new()),
         }
@@ -1354,6 +1386,32 @@ impl Runtime {
         self.host.lock().unwrap().prof.clone()
     }
 
+    fn stop_js_timer_profile(&mut self) {
+        if !self.js_timer_profiling {
+            return;
+        }
+        self.js_timer_profiling = false;
+        let result = Self::rt_call(&self.host, &self.vms, &self.js, &[b"timer_profile", b"stop"])
+            .and_then(|b| parse_js_timer_profile(&b));
+        match result {
+            Ok((rows, dropped)) => self.profiler().js_timers(rows, dropped),
+            Err(e) => {
+                self.profiler().js_timers_failed();
+                self.print(format!("[js] timer profiling failed: {e}"));
+            }
+        }
+    }
+
+    pub fn profiler_command(&mut self, words: &[&str], dir: &Path) -> Vec<String> {
+        if words.get(1).is_some_and(|w| w.eq_ignore_ascii_case("record") || w.eq_ignore_ascii_case("resource"))
+            && words.get(2) == Some(&"stop") && self.profiler().on()
+        {
+            self.stop_js_timer_profile();
+            self.js_timer_start_failed = false;
+        }
+        self.profiler().command(words, dir, &self.resource_names())
+    }
+
     pub fn pump(&mut self) -> bool {
         for lang in Lang::ALL {
             let bridge = self.bridge(lang);
@@ -2093,8 +2151,28 @@ impl Runtime {
 
     /// Wakes the threads that are due, in every resource. The profiler's frames begin here.
     pub fn tick(&mut self) {
-        if let Some(done) = self.profiler().frame() {
+        let prof = self.profiler();
+        let recording = prof.on();
+        if !recording {
+            self.js_timer_start_failed = false;
+        }
+        if !recording || (self.js_timer_profiling && prof.ending_frame()) {
+            self.stop_js_timer_profile();
+        }
+        if let Some(done) = prof.frame() {
+            self.js_timer_start_failed = false;
             self.print(done);
+        }
+        if prof.on() && !self.js_timer_profiling && !self.js_timer_start_failed && self.js.running() {
+            let filter = prof.recording_filter();
+            match Self::rt_call(&self.host, &self.vms, &self.js, &[b"timer_profile", b"start", filter.as_bytes()]) {
+                Ok(_) => self.js_timer_profiling = true,
+                Err(e) => {
+                    self.js_timer_start_failed = true;
+                    prof.js_timers_failed();
+                    self.print(format!("[js] timer profiling failed to start: {e}"));
+                }
+            }
         }
         self.http_answers();
         self.colshape_events();
@@ -3984,6 +4062,90 @@ mod tests {
         assert!(!trace.contains("setTick #1024"), "{trace}");
         rt.tick();
         assert_eq!(prof.json(), trace, "ticks run normally while the recording is stopped");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn javascript_profiler_collects_timer_totals_only_during_recording() {
+        if !node_here() { return; }
+        let root = tmp("js-profile-timers");
+        let script = r#"
+            RegisterCommand('timers', () => {
+                let done = 0;
+                function finish() { if (++done === 3) console.log('timers done'); }
+                setTimeout(function privateName() { const start = performance.now(); while (performance.now() - start < 2) {} finish(); }, 1, 'privateArgument');
+                setImmediate(finish);
+                let calls = 0;
+                const timer = setInterval(() => { if (++calls === 2) { clearInterval(timer); finish(); } }, 1);
+                const cancelled = setTimeout(() => console.log('cancelled ran'), 1);
+                clearTimeout(cancelled);
+            }, false);
+        "#;
+        let target = res(&root, "target", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&target).unwrap();
+        assert_eq!(rt.profiler_command(&["profiler", "resource", "target"], &root), ["Started recording: profiler record stop ends it"]);
+        rt.tick();
+        assert!(rt.command("timers", 0));
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("timers done")));
+        assert!(seen.iter().any(|s| s.contains("timers done")), "{seen:?}");
+        assert!(!seen.iter().any(|s| s.contains("cancelled ran")));
+        assert!(rt.profiler_command(&["profiler", "record", "stop"], &root)[0].starts_with("Stopped"));
+        let trace = rt.profiler().json();
+        for expected in [r#""kind":"setTimeout","count":1"#, r#""kind":"setImmediate","count":1"#, r#""kind":"setInterval","count":2"#] {
+            assert!(trace.contains(expected), "{expected}: {trace}");
+        }
+        let valid = std::process::Command::new("node").args([
+            "-e",
+            "const t=JSON.parse(process.argv[1]).otherData.jsTimers; if (t.find(x=>x.kind==='setTimeout').us < 1000) process.exit(1);",
+            &trace,
+        ]).status().unwrap();
+        assert!(valid.success(), "timer duration must be measured and the recording must be valid JSON");
+        assert!(!trace.contains("privateName") && !trace.contains("privateArgument"), "{trace}");
+        assert!(rt.command("timers", 0));
+        seen.clear();
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("timers done")));
+        assert!(seen.iter().any(|s| s.contains("timers done")));
+        assert_eq!(rt.profiler().json(), trace);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn javascript_timer_profile_rejects_malformed_rows() {
+        assert!(parse_js_timer_profile(b"dropped\t0\n746172676574\tsetTimeout\t1\t42").is_ok());
+        assert!(parse_js_timer_profile(b"dropped\t0\nzz\tsetTimeout\t1\t42").is_err());
+        assert!(parse_js_timer_profile(b"dropped\t0\n61\tunknown\t1\t42").is_err());
+    }
+
+    #[test]
+    fn javascript_timer_profile_stops_at_frame_limit_and_filters_resources() {
+        if !node_here() { return; }
+        let root = tmp("js-profile-timer-limit");
+        let script = "RegisterCommand('fire_' + GetCurrentResourceName(), () => { setTimeout(() => console.log('timer fired'), 1); }, false);";
+        let target = res(&root, "target", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
+        let noise = res(&root, "noise", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&target).unwrap();
+        rt.start(&noise).unwrap();
+        rt.profiler_command(&["profiler", "resource", "target", "1"], &root);
+        rt.tick();
+        assert!(rt.command("fire_target", 0));
+        assert!(rt.command("fire_noise", 0));
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && seen.iter().filter(|s: &&String| s.contains("timer fired")).count() < 2 {
+            rt.pump();
+            seen.extend(prints(&mut rt));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(seen.iter().filter(|s| s.contains("timer fired")).count(), 2, "{seen:?}");
+        rt.tick();
+        assert!(!rt.profiler().on());
+        assert!(!rt.js_timer_profiling);
+        let trace = rt.profiler().json();
+        assert!(trace.contains(r#""resource":"target","kind":"setTimeout","count":1"#), "{trace}");
+        assert!(!trace.contains(r#""resource":"noise","kind":"setTimeout""#), "{trace}");
         let _ = std::fs::remove_dir_all(root);
     }
 
