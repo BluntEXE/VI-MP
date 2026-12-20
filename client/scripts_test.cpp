@@ -279,16 +279,24 @@ int sessionTest() {
     startTestResource("session_no_provider", R"lua(
         assert(GetCurrentServerEndpoint() == nil)
         assert(GetGameBuildNumber() == 0)
+        assert(ViGetSessionState() == "unavailable" and NetworkIsSessionStarted() == false)
     )lua");
     scripts::reset();
 
     static std::string peer;
+    static int sessionId = -1;
+    env.myServerId = []() { return sessionId; };
     env.serverEndpoint = []() { return peer; };
     env.gameBuild = []() -> uint32_t { return 1794606036u; };
     scripts::init(env, ".");
     startTestResource("session_test", R"lua(
         assert(GetCurrentServerEndpoint() == nil)
         assert(GetGameBuildNumber() == 1794606036)
+        assert(ViGetSessionState() == "disconnected" and NetworkIsSessionStarted() == false)
+        RegisterCommand('checksession', function(_, args)
+            assert(ViGetSessionState() == args[1])
+            assert(NetworkIsSessionStarted() == (args[1] == "ready"))
+        end, false)
         RegisterCommand('checkpeer', function(_, args)
             assert(GetCurrentServerEndpoint() == args[1])
             assert(GetGameBuildNumber() == 1794606036)
@@ -296,6 +304,13 @@ int sessionTest() {
     )lua");
     peer = "127.0.0.1:7788";
     if (!scripts::command("checkpeer 127.0.0.1:7788")) ++g_errors;
+    if (!scripts::command("checksession disconnected")) ++g_errors;  // endpoint alone is not a WELCOME
+    sessionId = 0;  // zero is a valid assigned id
+    if (!scripts::command("checksession ready")) ++g_errors;
+    sessionId = -1;  // timeout/reset
+    if (!scripts::command("checksession disconnected")) ++g_errors;
+    sessionId = 73;  // another WELCOME
+    if (!scripts::command("checksession ready")) ++g_errors;
     peer.clear();
     if (!scripts::command("checkpeer")) ++g_errors;
     peer = "[::1]:7790";

@@ -89,7 +89,8 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetPlayerLanguage()` | — | `string \| nil` | Local launcher language at launch, including the language resolved by Automatic (e.g. `es` or `pt-BR`). A CLI launch without an explicit setting or an older launcher returns `nil`. Independent of the game's `GetCurrentLanguage()`. Older clients lack this function, so check it before calling. No remote lookup or network message. |
 | `GetPlayerName(playerIdx)` | `playerIdx: integer` | `string \| nil` | Display name. |
 | `NetworkIsPlayerActive(playerIdx)` / `NetworkIsPlayerConnected` | `playerIdx: integer` | `boolean` | True if local player or active remote player. |
-| `NetworkIsSessionStarted()` | — | `boolean` | Always `true` once client scripts start. |
+| `NetworkIsSessionStarted()` | — | `boolean` | True only after a VI:MP WELCOME assigns a player ID; false before joining and after a reset. |
+| `ViGetSessionState()` | — | `string` | VI:MP transport state: `unavailable` (no session provider), `disconnected` (includes waiting for WELCOME), or `ready` (assigned ID, including zero). This does not assert that the local ped, camera, or resources have finished loading. |
 | `IsPlayerDead(playerIdx)` | `playerIdx: integer` | `boolean` | Checks local player death (`IsEntityDead(GetPlayerPed(p))` for remote peds). |
 | `IsPauseMenuActive()` | — | `boolean` | **VI:MP wrapper:** detects Escape pause menu (GTA VI has no native for this). |
 | `PressVimpPhoneButton()` | — | `boolean` | **VI:MP extension:** the game sees its phone button (the arrow up) pressed for 150 ms, so the player takes out the game's own phone (or puts it away: it toggles, as the button does). `false` when the client cannot (no module of the game reads the keyboard through VI:MP's filter). `SET_CONTROL_VALUE_NEXT_FRAME` with `INPUT_PHONE` does not do it. Check `IsPedRunningMobilePhoneTask` before and after. |

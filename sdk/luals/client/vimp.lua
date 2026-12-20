@@ -368,8 +368,8 @@ function NetworkIsPlayerConnected(playerIndex) end
 function NetworkIsPlayerTalking(playerIndex) end
 
 --- Returns whether the multiplayer session has started.
---- Client scripts only start after joining a server, so this always returns true.
----@return boolean #Always true once client scripts are running.
+--- False when the session provider is unavailable or disconnected, including during a reconnect.
+---@return boolean #True only after VI:MP accepts a WELCOME for the current session.
 function NetworkIsSessionStarted() end
 
 --- Sets the local player's proximity voice range in meters.
@@ -557,6 +557,11 @@ function TriggerServerEvent(eventName, ...) end
 ---@param payload string #Pre-packed msgpack payload bytes.
 ---@param len integer #Payload length.
 function TriggerServerEventInternal(eventName, payload, len) end
+
+--- Reads the local client's VI:MP transport session.
+--- Ready means a WELCOME assigned a player ID, not that a ped or resource finished loading. Disconnected includes waiting for WELCOME.
+---@return string #unavailable, disconnected, or ready.
+function ViGetSessionState() end
 
 --- Client runtime catalogue seed. Game-native names: ScriptHook VI NativeDB
 --- (CC BY 4.0, https://github.com/modpapi/scripthook-vi), via ViceHook.

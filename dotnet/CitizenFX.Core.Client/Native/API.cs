@@ -60,6 +60,7 @@ namespace CitizenFX.Core.Native
         public static object GetActivePlayers() => Get<object>("GetActivePlayers");
         public static bool NetworkIsPlayerConnected(int player) => Get<bool>("NetworkIsPlayerConnected", player);
         public static bool NetworkIsPlayerTalking(int player) => Get<bool>("NetworkIsPlayerTalking", player);
+        public static string ViGetSessionState() => Get<string>("ViGetSessionState");
         public static bool NetworkIsSessionStarted() => Get<bool>("NetworkIsSessionStarted");
         public static int GetPlayerFromStateBagName(string bagName) => Get<int>("GetPlayerFromStateBagName", bagName);
         public static int GetEntityFromStateBagName(string bagName) => Get<int>("GetEntityFromStateBagName", bagName);

@@ -689,7 +689,8 @@ if not IS_SERVER then
 	end
 	function NetworkIsPlayerActive(p) return isMe(p) or (p >= REMOTE and host.player_name(p - REMOTE) ~= nil) end
 	NetworkIsPlayerConnected = NetworkIsPlayerActive
-	function NetworkIsSessionStarted() return true end
+	function ViGetSessionState() return host.session_state() end
+	function NetworkIsSessionStarted() return host.session_state() == "ready" end
 	function NetworkIsInSpectatorMode() return false end
 	function GetRenderingCam() return -1 end
 	-- Holding INPUT_PUSH_TO_TALK (249) from a script talks (pma-voice's radio does it every frame).

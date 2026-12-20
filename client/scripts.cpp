@@ -1973,6 +1973,12 @@ int h_game_build(lua_State* L) {
     return 1;
 }
 
+// Report the VI:MP handshake, not a Rockstar session, endpoint, or game native.
+int h_session_state(lua_State* L) {
+    lua_pushstring(L, !g_env.myServerId ? "unavailable" : g_env.myServerId() < 0 ? "disconnected" : "ready");
+    return 1;
+}
+
 int h_my_server_id(lua_State* L) { lua_pushinteger(L, g_env.myServerId ? g_env.myServerId() : -1); return 1; }
 
 // ---- voice: what the prelude's Mumble functions keep, handed over (server/src/prelude.lua) ----
@@ -2935,7 +2941,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"net_of", h_net_of}, {"net_entity", h_net_entity}, {"net_owner", h_net_owner}, {"net_ask", h_net_ask},
         {"entity_pool", h_entity_pool},
         {"load_file", h_load_file}, {"resource_state", h_resource_state}, {"resource_path", h_resource_path},
-        {"resources", h_resources}, {"joaat", h_joaat}, {"my_server_id", h_my_server_id},
+        {"resources", h_resources}, {"joaat", h_joaat}, {"my_server_id", h_my_server_id}, {"session_state", h_session_state},
         {"server_endpoint", h_server_endpoint}, {"game_build", h_game_build},
         {"voice", h_voice}, {"voice_ptt", h_voice_ptt}, {"voice_talking", h_voice_talking}, {"voice_state", h_voice_state},
         {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},

@@ -1116,16 +1116,29 @@
       "example": "if NetworkIsPlayerActive(idx) then print('active') end"
     },
     {
+      "name": "ViGetSessionState",
+      "category": "Players",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "state", "type": "string", "desc": "unavailable, disconnected, or ready."}
+      ],
+      "summary": "Reads the local client's VI:MP transport session.",
+      "notes": "Ready means a WELCOME assigned a player ID, not that a ped or resource finished loading. Disconnected includes waiting for WELCOME.",
+      "example": "if ViGetSessionState() == 'ready' then print('joined') end"
+    },
+    {
       "name": "NetworkIsSessionStarted",
       "category": "Players",
       "side": "client",
       "origin": "fivem",
       "params": [],
       "returns": [
-        {"name": "started", "type": "boolean", "desc": "Always true once client scripts are running."}
+        {"name": "started", "type": "boolean", "desc": "True only after VI:MP accepts a WELCOME for the current session."}
       ],
       "summary": "Returns whether the multiplayer session has started.",
-      "notes": "Client scripts only start after joining a server, so this always returns true.",
+      "notes": "False when the session provider is unavailable or disconnected, including during a reconnect.",
       "example": "while not NetworkIsSessionStarted() do Wait(0) end"
     },
     {
