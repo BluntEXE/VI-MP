@@ -37,7 +37,12 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    `https://<resource>/<name>` (any method) and `https://cfx-nui-<resource>/<name>` (non-`GET`/`HEAD`/`OPTIONS`).
    `XMLHttpRequest` honors `responseType` (`json`, `text`, `arraybuffer`, `blob`). Calls go over verified
    `postMessage` to the root page, which assigns collision-free IDs and forwards JSON IPC to `vimp nui` and the
-   game. The answer comes back as the response body (JSON).
+   game. The answer comes back as the response body (JSON, HTTP 200; an empty reply is `{}`).
+   Callbacks are asynchronous and stop waiting after 30 seconds. `fetch` rejects with `TimeoutError` when there
+   is no answer, and honors an `AbortSignal` before and during the request. `XMLHttpRequest` fires `timeout` with
+   status 0 and honors a shorter nonzero `timeout` set before `send()` or an explicit `abort()`. Reopening an XHR, leaving its page,
+   or dropping it retires the previous request; a late reply cannot resolve a newer one. Cancellation only
+   stops waiting for a reply: it cannot undo or stop a Lua, JavaScript or C# handler that already started.
 5. `SendNUIMessage(table)` encodes a Lua table as JSON and `SendNuiMessage(jsonString)` sends a raw JSON string
    directly (or encodes a table). Messages reach the page as a `message` event (`window.addEventListener('message')`).
    Messages sent before the page loads wait for it.
