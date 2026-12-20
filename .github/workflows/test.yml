@@ -110,6 +110,11 @@ jobs:
       - name: NUI callback bridge (offline)
         run: node --test tools/test-nui-callbacks.mjs
 
+      - name: Local NUI preview (offline)
+        run: |
+          python3 -B -m unittest discover -s tools/nui-preview -v
+          node --test tools/nui-preview/bridge.test.cjs
+
       - name: Confirmed scenario selection (offline)
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/activity_choice_test" client/activity_choice_test.cpp
