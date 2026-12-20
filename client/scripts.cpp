@@ -879,6 +879,7 @@ int pushResult(lua_State* L, char ret, const uint64_t* r) {
     case 'b': lua_pushboolean(L, (r[0] & 0xFF) != 0); return 1;
     case 'i': lua_pushinteger(L, static_cast<int32_t>(r[0])); return 1;
     case 'h': lua_pushinteger(L, static_cast<int32_t>(r[0])); return 1;
+    case 'k': lua_pushinteger(L, r ? static_cast<lua_Integer>(r[0]) : 0); return 1;
     case 'f': { float f; memcpy(&f, r, 4); lua_pushnumber(L, f); return 1; }
     case 'e': { Entity e; memcpy(&e, r, sizeof e); lua_pushinteger(L, handleOf(e)); return 1; }
     case 'v': {
@@ -2587,7 +2588,7 @@ int h_entity_pool(lua_State* L) {
     }
     return 1;
 }
-// GET_ENTITY_MODEL with the whole 64-bit key (the 'h' result keeps only 32 bits, as GTA V's hashes had).
+// Named wrapper also returns zero for an invalid entity.
 int h_entity_model(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
     if (!e.valid()) { lua_pushinteger(L, 0); return 1; }

@@ -13,7 +13,7 @@ IN_LUA = {
 }
 
 PARAM = {"i": "int", "h": "InputArgument", "f": "float", "b": "bool", "a": "InputArgument", "e": "int", "v": "Vector3"}
-RESULT = {"-": "void", "i": "int", "h": "uint", "f": "float", "b": "bool", "a": "int", "e": "int", "v": "Vector3"}
+RESULT = {"-": "void", "k": "ulong", "i": "int", "h": "uint", "f": "float", "b": "bool", "a": "int", "e": "int", "v": "Vector3"}
 
 ROW = re.compile(r'^\{"(\w+)", (0x[0-9A-F]+)ull, \'(.)\', "(\w*)"\},\s*//\s*(\w+)')
 

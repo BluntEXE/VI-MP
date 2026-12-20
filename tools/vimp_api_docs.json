@@ -1838,7 +1838,7 @@
         {"name": "modelKey", "type": "integer", "units": "64-bit model key", "desc": "Full 64-bit GTA VI model key, or 0 if invalid."}
       ],
       "summary": "Returns the full 64-bit model key of an entity.",
-      "notes": "Overrides the raw native wrapper (which truncates hashes to 32 bits) so full 64-bit GTA VI model keys are preserved.",
+      "notes": "The named wrapper and Citizen.InvokeNative both preserve all 64 bits. Ordinary name hashes remain 32-bit.",
       "example": "local key = GetEntityModel(veh)\nprint(('0x%016X'):format(key))"
     },
     {

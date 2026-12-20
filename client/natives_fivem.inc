@@ -2,7 +2,7 @@
 // GTA VI NativeDB from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0,
 // via ViceHook's natives-1794606036.json. Changed: FiveM-style names, one row per named native,
 // and the names VI:MP found itself (tools/natives_vimp_names.json).
-// { FiveM name, id, result (- none, i int, h hash, f float, b bool, a any, e entity, v vector3), params }
+// { FiveM name, id, result (- none, i int, h hash32, k model key64, f float, b bool, a any, e entity, v vector3), params }
 {"ActivateAudioSlowmoMode", 0x45D148872FEFFA2Dull, '-', "i"},  // ACTIVATE_AUDIO_SLOWMO_MODE
 {"ActivateInteriorEntitySet", 0xEE3128C6E8B2F554ull, '-', "iiib"},  // ACTIVATE_INTERIOR_ENTITY_SET
 {"ActivatePhysics", 0x0F1DF8CF8EFCEE52ull, '-', "e"},  // ACTIVATE_PHYSICS
@@ -377,7 +377,7 @@
 {"GetEntityHeightAboveGround", 0x5F709C16F2C4A451ull, 'f', "eb"},  // GET_ENTITY_HEIGHT_ABOVE_GROUND
 {"GetEntityLodDist", 0xD56B797C20DBF2F3ull, 'i', "e"},  // GET_ENTITY_LOD_DIST
 {"GetEntityMaxHealth", 0x92E8F3C3EA28A89Full, 'i', "eb"},  // GET_ENTITY_MAX_HEALTH
-{"GetEntityModel", 0x6DEF2C9A2589560Cull, 'h', "e"},  // GET_ENTITY_MODEL
+{"GetEntityModel", 0x6DEF2C9A2589560Cull, 'k', "e"},  // GET_ENTITY_MODEL
 {"GetEntityPlayerIsFreeAimingAt", 0xF47CF152597E83EEull, 'b', "ia"},  // GET_ENTITY_PLAYER_IS_FREE_AIMING_AT
 {"GetEntityPopulationType", 0x492847A4521D779Dull, 'h', "e"},  // GET_ENTITY_POPULATION_TYPE
 {"GetEntityProofs", 0x05EF7715930F2528ull, 'h', "e"},  // GET_ENTITY_PROOFS
