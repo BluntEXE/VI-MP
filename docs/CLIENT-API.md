@@ -50,6 +50,9 @@ print(('pos=(%.2f, %.2f, %.2f) h=%.2f'):format(pos.x, pos.y, pos.z, heading))
 - **Entity handles:** GTA VI's 128-bit entity GUIDs are translated transparently to integer handles (`0` = invalid).
 - **Vectors:** Pass either a `vector3(x, y, z)`, `{x, y, z}`, or three floats `x, y, z`.
 - **64-bit model & item keys:** Pass `'0x'` + 16 hex digits (e.g. `'0x32EDCFD0174003E8'`) or a 64-bit integer.
+  The generic hash parameter still treats integers from `-2147483648` to `4294967295` as legacy 32-bit hashes.
+  Use the full hex string when the 64-bit key has the same Lua integer value as a signed 32-bit hash: `-1` sends
+  `0x00000000ffffffff`, while `'0xffffffffffffffff'` sends all 64 bits.
 - **Direct invocation & pointers:**
   - `Citizen.InvokeNative(hash, ...)`
   - Output pointer markers (up to 8 per call; written values are returned as extra Lua results):

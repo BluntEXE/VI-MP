@@ -832,7 +832,8 @@ uint32_t argInt(lua_State* L, int i) {
 
 // A hash argument. GTA VI's model keys are 64 bits wide, more than a Lua number of a script written for FiveM
 // usually carries, so a string "0x" + 9 to 16 hex digits is the whole 64-bit key ("0xAB8A9425D879B1C4"), and a
-// Lua integer over 32 bits goes whole too. Anything else as before: a name as its hash, a number as 32 bits.
+// Lua integer outside the signed/unsigned 32-bit ranges goes whole too. An integer in those ranges is
+// a legacy 32-bit hash; use the hex form when the 64-bit key has the same value as a signed int32.
 uint64_t argHash(lua_State* L, int i) {
     if (lua_type(L, i) == LUA_TSTRING) {
         const char* s = lua_tostring(L, i);
@@ -847,8 +848,8 @@ uint64_t argHash(lua_State* L, int i) {
             if (n >= 9) return v;
         }
     } else if (lua_type(L, i) == LUA_TNUMBER && lua_isinteger(L, i)) {
-        uint64_t v = static_cast<uint64_t>(lua_tointeger(L, i));
-        if (v >> 32 != 0 && v >> 32 != 0xFFFFFFFFull) return v;  // not a 32-bit value, nor a negative one
+        const lua_Integer v = lua_tointeger(L, i);
+        if (v < INT32_MIN || v > UINT32_MAX) return static_cast<uint64_t>(v);
     }
     return argInt(L, i);
 }
