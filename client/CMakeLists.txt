@@ -353,6 +353,9 @@ target_compile_options(nui_surface_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(nui_surface_generation_test nui_surface_generation_test.cpp)
 target_compile_options(nui_surface_generation_test PRIVATE /W4 /EHsc /utf-8)
 
+add_executable(nui_device_diag_test nui_device_diag_test.cpp)
+target_compile_options(nui_device_diag_test PRIVATE /W4 /EHsc /utf-8)
+
 # mouseblock_test: the mouse kept from the game under a page (mouseblock.h: a raw report emptied, GetRawInputBuffer's
 # array walked within its bounds, the buttons polled, the log line), no game.
 add_executable(mouseblock_test mouseblock_test.cpp)

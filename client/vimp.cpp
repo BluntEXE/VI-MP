@@ -67,6 +67,7 @@
 #include "scriptpeds.h"
 #include "scriptvehiclejobs.h"
 #include "nui.h"
+#include "nui_frame.h"
 #include "mouseblock.h"
 #include "syscursor.h"
 #include "personal.h"
