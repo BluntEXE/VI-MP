@@ -120,18 +120,21 @@ impl ReloadPlan {
         self.stack.pop();
         self.available.insert(name.to_string(), dir.clone());
 
+        let client_scripts = r.client_scripts();
+        // The client loads START entries only from the receiving resource's file table.
+        // Never treat a readable @provider file on the server as proof it was sent to this client.
+        // Automatically copying it could publish a server-only file the provider never exposed.
+        if let Some(f) = client_scripts.iter().find(|f| f.starts_with('@')) {
+            return Err(format!("{}: {f}: external client scripts are not delivered by VI:MP", r.name));
+        }
         let server = r.server_files().iter().map(|f| self.script(&r, f, !f.ends_with(".js") && !is_net_dll(f))).collect::<Result<Vec<_>, _>>()?;
         let mut files = Vec::new();
-        let client_scripts = r.client_scripts();
         for f in r.client_files() {
             let (_, data) = self.read(&dir, &f).map_err(|e| format!("{}: {f}: {e}", r.name))?;
             if f.ends_with(".lua") && client_scripts.contains(&f) {
                 self.check_lua(&r, &f, &data)?;
             }
             files.push((r.name.clone(), f, data.into()));
-        }
-        for f in client_scripts.iter().filter(|f| f.starts_with('@')) {
-            self.script(&r, f, f.ends_with(".lua"))?;
         }
         let client = client_resource_with_files(&r, files, client_scripts);
         if fingerprint(&dir) != fp {
@@ -770,6 +773,7 @@ mod tests {
     fn autoreload_rejects_bad_candidates_without_stopping_working_resources() {
         let root = tmp("auto-preflight");
         let (mut m, mut rt, mut core) = setup(&root);
+        write(&root, "provider/lib.lua", "print('valid server import')");
         let good = "fx_version 'cerulean'
 server_script 's.lua'
 client_script 'c.lua'
@@ -789,6 +793,8 @@ dependency 'user'
 server_script 's.lua'", "print('candidate ran')", "circular"),
             ("fx_version 'cerulean'
 server_script 'absent.lua'", "print('candidate ran')", "absent.lua"),
+            ("fx_version 'cerulean'\nclient_script '@provider/lib.lua'", "print('candidate ran')", "external client scripts"),
+            ("fx_version 'cerulean'\nshared_script '@provider/lib.lua'", "print('candidate ran')", "external client scripts"),
             (good, "SetConvar('bad_candidate', 'ran')
 local =", "s.lua"),
         ] {
@@ -831,8 +837,8 @@ local =", "s.lua"),
         prints(&mut rt); // User's fixed edit may have independently restarted it.
         write(&root, "base/c.lua", "-- fixed client");
 
-        // Backtick literals compile using the actual VI:MP loader, not stock Lua.
-        write(&root, "base/fxmanifest.lua", good);
+        // Backtick literals compile using VI:MP's loader. A server-only import still works.
+        write(&root, "base/fxmanifest.lua", &format!("{good}server_script '@provider/lib.lua'\n"));
         write(&root, "base/s.lua", "assert(`weapon_pistol` == GetHashKey('weapon_pistol'))
 print('new base')");
         now += POLL_EVERY;
@@ -844,6 +850,7 @@ print('new base')");
             ["stopped user", "stopped base", "started base", "started user"]);
         let p = prints(&mut rt);
         assert_eq!(p.iter().filter(|s| s.as_str() == "[base] new base").count(), 1, "{p:?}");
+        assert_eq!(p.iter().filter(|s| s.as_str() == "[base] valid server import").count(), 1, "{p:?}");
         std::fs::remove_dir_all(root).unwrap();
     }
 

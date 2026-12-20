@@ -244,8 +244,9 @@ without running the replacement scripts. A missing file, malformed manifest, mis
 syntax error keeps the running versions and their client files in place. The console says what failed; the next
 edit to the watched resource triggers another attempt. The validated entry point bytes and client files are
 used for the restart, even if old stop handlers write over the edited files. Staging is limited to 128 resources,
-4,096 files and 64 MiB per restart (1 MiB per manifest). Entry points outside their resource folder must use a
-declared resource import rather than a path that escapes the folder.
+4,096 files and 64 MiB per restart (1 MiB per manifest). Server scripts can still import a file with
+`@resource/path`. The client does not receive these external paths, so declaring one as a client or shared
+script blocks automatic restart; put the distributable client script inside the consuming resource instead.
 
 This check does not validate JavaScript or C# syntax, dynamic includes, code that throws at startup, or a later
 `onResourceStarting` veto; it does not roll back after the restart begins. The manual `restart` and `ensure`
