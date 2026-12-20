@@ -678,6 +678,10 @@ pub struct LauncherChoices {
     pub fsr_fg_version: Option<String>,
     /// `options.ini` `stream_budget` (MB), passed as `--stream-budget <n>`.
     pub stream_budget: Option<String>,
+    /// VODKA's `launch.useMfgUnlocker` (Settings > Upscaling > Built-in MFG-Unlocker).
+    pub use_mfg_unlocker: Option<bool>,
+    /// VODKA's `launch.mfgUnlocker`: the player's own MFGUnlocker.dll; None for the one VODKA installs.
+    pub mfg_unlocker: Option<String>,
 }
 
 fn parse_console_mode(s: &str) -> Option<String> {
@@ -704,8 +708,25 @@ impl LauncherChoices {
             console,
             vsync: json_bool(launch, "vsync"),
             allow_tearing: json_bool(launch, "allowTearing"),
+            use_mfg_unlocker: json_bool(launch, "useMfgUnlocker"),
+            mfg_unlocker: json_string(launch, "mfgUnlocker").filter(|p| !p.trim().is_empty()),
             ..Default::default()
         }
+    }
+
+    /// The MFG-Unlocker DLL VODKA's launcher hands vodka.exe in `LARP_MFG_UNLOCKER` (what lets RTX 20/30/40 cards
+    /// use DLSS frame generation): the player's own file, else `mfg\MFGUnlocker.dll` beside vodka.exe, as its
+    /// runtime manager installs it. vodka.exe loads it only when that variable names it, so a game started without
+    /// it falls back to FSR or no frame generation. None when the player turned it off or the file is not there.
+    pub fn mfg_unlocker_dll(&self, exe_dir: &Path) -> Option<PathBuf> {
+        if self.use_mfg_unlocker == Some(false) {
+            return None;
+        }
+        let dll = match &self.mfg_unlocker {
+            Some(own) => PathBuf::from(own),
+            None => exe_dir.join("mfg").join("MFGUnlocker.dll"),
+        };
+        dll.is_file().then_some(dll)
     }
 
     /// Reads LarpCity's console mode (`OneClickCnfConsole`) from AmericasLauncher's `config.json`.
@@ -832,6 +853,28 @@ mod tests {
         assert!(c.vars().is_empty());
         assert_eq!(LauncherChoices::from_vodka(r#"{ "launch": { "resolution": "" } }"#), LauncherChoices::default());
         assert_eq!(LauncherChoices::from_vodka("not json"), LauncherChoices::default());
+    }
+
+    #[test]
+    fn finds_vodka_mfg_unlocker() {
+        let dir = tmp("vodka-mfg");
+        let own = dir.join("own.dll");
+        std::fs::write(&own, b"dll").unwrap();
+        let on = LauncherChoices::from_vodka(r#"{ "launch": { "useMfgUnlocker": true, "mfgUnlocker": "" } }"#);
+        assert_eq!((on.use_mfg_unlocker, on.mfg_unlocker.as_deref()), (Some(true), None));
+        // Not installed yet: nothing to pass.
+        assert_eq!(on.mfg_unlocker_dll(&dir), None);
+        std::fs::create_dir_all(dir.join("mfg")).unwrap();
+        std::fs::write(dir.join("mfg").join("MFGUnlocker.dll"), b"dll").unwrap();
+        assert_eq!(on.mfg_unlocker_dll(&dir), Some(dir.join("mfg").join("MFGUnlocker.dll")));
+        // An older launcher-config.json without the key: VODKA's default is on.
+        assert!(LauncherChoices::from_vodka(r#"{ "launch": {} }"#).mfg_unlocker_dll(&dir).is_some());
+        let off = LauncherChoices::from_vodka(r#"{ "launch": { "useMfgUnlocker": false } }"#);
+        assert_eq!(off.mfg_unlocker_dll(&dir), None);
+        let text = format!(r#"{{ "launch": {{ "useMfgUnlocker": true, "mfgUnlocker": "{}" }} }}"#, own.display().to_string().replace('\\', "\\\\"));
+        assert_eq!(LauncherChoices::from_vodka(&text).mfg_unlocker_dll(&dir), Some(own));
+        // The unlocker is not one of the settings variables: it goes in on its own, with the file's path.
+        assert!(on.vars().is_empty());
     }
 
     #[test]

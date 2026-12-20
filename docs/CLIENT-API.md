@@ -283,6 +283,102 @@ end
   `bad value`, `bad control id`, `too many controls`, `too many peds` (128 held at once), `unsupported` (not the game
   build VI:MP knows: nothing is read or written).
 
+### Map blips (client Lua)
+
+Start with a handle from `BlipAddForCoords`, `BlipAddForEntity` or `BlipAddForStyle` in this
+resource. Set the sprite and modifiers first. These extensions are local to the current client.
+Check for each function if the resource also runs on earlier clients.
+
+- `SetBlipCustomName(handle, text)` supplies a literal UTF-8 name for map selection and the legend.
+  The game decides whether a given style can be selected. A name alone does not insert a row.
+- `SetBlipDescription(handle, text[, icon])` adds a detail line to the pause-map cursor caption.
+  Supply a selectable blip with a display name. The optional icon is `"none"` (default) or `"cash"`.
+  The description follows the name's text limits. An empty string clears it. The list still uses
+  the original single-line name. Removing the blip or stopping its resource releases the detail.
+- `SetBlipIconScale(handle, factor)` scales the sprite on this blip. `1.0` restores its native size.
+  Repeating a value does not compound it. This is separate from the game's area scale.
+- `SetBlipInLegend(handle, visible)` requests an entry in the pause map's Personal list when
+  enabled and adds the key needed to draw and select the marker there. Pass `false` to undo this resource's
+  registration without deleting the blip. Existing game entries and the original style remain.
+  The game decides the order and can still show the blip under other filters.
+
+Each call returns `true` when accepted, or `false, reason`. The game can defer changes.
+Call once after setup. The client reapplies scale and legend options for up to six ticks after
+a change to allow for deferred sprites. Remove your blips as usual when stopping the resource.
+
+| Reason | Meaning |
+|---|---|
+| `invalid_handle` | Expected a positive integer in the signed 32-bit range. |
+| `invalid_text` | Use 1–64 bytes of UTF-8. Empty or space-only text, control characters, line and paragraph separators, double quotes and tildes are rejected. |
+| `unsupported` | The build or function checks failed, or a previous game call faulted. |
+| `blip_missing` | No script blip was found for this handle. |
+| `not_owned` | The handle was not created by this Lua resource. |
+| `invalid_scale` | Expected a finite number from 0.1 to 4.0 inclusive. |
+| `invalid_sprite` | The game's sprite has no usable dimensions. |
+| `invalid_visibility` | Expected a boolean. |
+| `invalid_highlight` | Pass a boolean for the tab highlight. |
+| `invalid_icon` | Expected a tab icon hash or a supported description icon, depending on the function. |
+| `not_tab` | Only custom top-level categories have a sidebar icon and highlight. |
+| `map_unavailable` | The map registry is not ready. |
+| `invalid_styles` | The game's style list is unavailable. |
+| `registration_failed`, `removal_failed` | The requested list change could not be verified. |
+| `game_fault` | A game call faulted. Further requests are disabled for the session. |
+
+### Pause-map categories (client Lua)
+
+Each call returns `true` when the local registry accepts the change, or `false, reason`. The map takes a snapshot when it opens. Close and reopen
+it to see edits. Register the layout once per resource, then assign blips as you create them.
+
+- `CreateMapCategory(id, label[, icon])` appends a tab. Use a 32-bit game icon hash or omit it for the default.
+- `SetMapCategoryIcon(id, icon)` replaces the sidebar icon on a custom tab. Use zero to restore the
+  default book. These are native sidebar picture keys. A world sprite hash may produce an empty icon.
+- `SetMapCategoryHighlighted(id, boolean)` requests the native highlighted or plain tab appearance.
+  This is independent of focus and does not change the icon or the visibility of Story.
+- `SetMapCategoryIconColor(id, rgbOrNil)` sets the icon tint for a tab created by this resource.
+- `SetMapCategoryHighlightColor(id, rgbOrNil)` sets the highlight tint for that tab. Enable the highlight
+  separately with `SetMapCategoryHighlighted`. Both color setters accept an integer `0xRRGGBB` (including
+  `0x000000` for black) or an explicit `nil` to restore the respective game default. Invalid values return
+  `false, "invalid_color"`. Built-in tabs and groups do not accept color overrides.
+  If the optional native color integration could not start, these setters return
+  `false, "color_unavailable"`. Reopen the map to apply the changes. Two tabs
+  may share an icon and use different tints. The game still supplies opacity
+  and the selection background.
+- `CreateMapGroup(tabId, id, label)` adds a selectable group to a custom tab. The tab includes its visible
+  groups' blips. Focusing a group previews its blips. Groups cannot contain other groups.
+- `AddMapHeading(parentId, label)` inserts a section heading in a custom tab or group. Rows follow insertion
+  order. Empty tabs, groups and sections are skipped.
+- `SetBlipMapGroup(handle, parentId)` moves a blip to one custom tab or group. Pass `nil` explicitly to
+  unassign it. Each blip can have one custom parent. The Personal list and minimap are independent.
+- `SetMapCategoryVisible(id, boolean)` shows or hides a custom tab or group. For the built-in IDs
+  `personal`, `story`, `robberies`, `activities`, `vehicles`, `weapons`, `clothing` and `food`, `true` clears
+  only your resource's hide request. Keep at least one populated tab visible.
+- `RemoveMapCategory(id)` removes a custom tab or group and its contents. The blips themselves remain.
+  Stopping the resource releases its categories and hide requests.
+
+Custom IDs are case-sensitive and unique within the resource. Use 1–48 ASCII letters, digits, dots,
+underscores or hyphens. Built-in IDs are reserved. Labels follow the blip text rules above. Across all
+resources, up to 128 custom categories can exist, of which at most 7 can be tabs. Each tab or group holds
+up to 128 rows, including headings. The client reserves up to 1,024 distinct category and heading labels per session.
+
+| Reason | Meaning |
+|---|---|
+| `invalid_id`, `duplicate_id` | The ID is reserved, malformed or already in use in this resource. |
+| `unknown_parent`, `unknown_category` | The requested parent or category does not exist in this resource. |
+| `invalid_parent` | The assignment needs a nonempty ID or an explicit nil. |
+| `invalid_label` | The label is invalid or the client could not allocate a text key. |
+| `group_depth` | Only a tab can contain a group. |
+| `category_limit`, `tab_limit`, `row_limit` | The category, tab or row budget is full. |
+| `map_storage` | The client could not store the change. |
+
+The client resolves these 32-bit keys to the corresponding stock pictures before hiding any tabs.
+
+| Tab | Picture key | Tab | Picture key |
+|---|---|---|---|
+| Personal | `0xA273BAB9` | Vehicles | `0x429DEDB6` |
+| Story | `0x0968CE4A` | Weapons | `0xBBC532C0` |
+| Robberies | `0xEF408E04` | Clothing | `0xEC66FD5B` |
+| Activities | `0xD8EFC63C` | Food | `0xBA160184` |
+
 ### Network ids and entity lists
 
 An entity's handle is this game's own number: another player's game has another one for the same car. Its **network id** is

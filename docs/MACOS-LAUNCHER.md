@@ -113,8 +113,14 @@ does not replace running the GUI on an Intel Mac.
 
 ## Public distribution
 
-The preview workflow does not publish or notarize builds. Do not distribute its ad-hoc artifacts
-as a public release. A release maintainer can explicitly provide a Developer ID Application identity
+The separate preview workflow does not publish or notarize builds. The release workflow can publish the
+clearly labelled, ad-hoc-signed universal launcher ZIP on exact `-beta.N` versions; Stable
+and other prereleases are unchanged. It includes VI:MP's source-built native NUI helpers, but no Windows
+client, VODKA, game or save. Experimental Play on Apple silicon requires a compatible external VODKA
+installation and the official Windows client downloaded separately; Intel is browse-only.
+The Mac ZIP gets a separate row in the release's existing SHA256SUMS.txt and a build provenance attestation.
+This is an experimental, non-notarized Mac distribution, not certification of in-game compatibility. For a signed production
+package, a release maintainer can explicitly provide a Developer ID Application identity
 and a local notarytool profile through `VIMP_MACOS_SIGN_IDENTITY` and `VIMP_MACOS_NOTARY_PROFILE`
 to invoke the existing signed/notarized ZIP path. Neither is used by the preview checks, and the
 script never publishes a release. The optional development DMG is not a public distribution format.

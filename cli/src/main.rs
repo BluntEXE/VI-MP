@@ -19,6 +19,8 @@
 mod audio;
 mod client_digest;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod diag;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod discord;
 mod gamelink;
 mod hostcfg;
@@ -1241,10 +1243,20 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         if get("LARP_CONTROLS_INI", &env).is_empty() && rt.root.join("controls.ini").is_file() {
             env.insert("LARP_CONTROLS_INI".into(), rt.root.join("controls.ini").display().to_string());
         }
-        if get("LARP_FSR_PATH", &env).is_empty() {
-            let fsr = rt.exe.parent().map(|b| b.join("fsr")).unwrap_or_default();
-            if fsr.is_dir() {
-                env.insert("LARP_FSR_PATH".into(), fsr.display().to_string());
+        let bin = rt.exe.parent().map(Path::to_path_buf).unwrap_or_default();
+        // The other runtime folders VODKA's launcher passes (Streamline for DLSS frame generation and Reflex, Intel
+        // XeSS), when they are beside the program as its runtime manager installs them.
+        for (key, sub) in [("LARP_FSR_PATH", "fsr"), ("LARP_STREAMLINE_DIR", "streamline"), ("LARP_XESS_PATH", "xess")] {
+            if get(key, &env).is_empty() && bin.join(sub).is_dir() {
+                env.insert(key.into(), bin.join(sub).display().to_string());
+            }
+        }
+        // VODKA's built-in MFG-Unlocker (DLSS frame generation on RTX 20/30/40): vodka.exe loads it only from
+        // LARP_MFG_UNLOCKER, which its launcher sets while Settings > Upscaling keeps it on.
+        if rt.variant() == "vodka" && get("LARP_MFG_UNLOCKER", &env).is_empty() {
+            if let Some(dll) = chosen.mfg_unlocker_dll(&bin) {
+                println!("  MFG-Unlocker: {}", dll.display());
+                env.insert("LARP_MFG_UNLOCKER".into(), dll.display().to_string());
             }
         }
     }

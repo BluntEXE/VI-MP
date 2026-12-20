@@ -61,6 +61,11 @@
 #include "ui_kit.h"
 #include "concore.h"
 #include "native_prompts.h"
+#include "native_blip_names.h"
+#include "blip_legend.h"
+#include "map_categories.h"
+#include "map_tooltip.h"
+#include "blip_scale.h"
 #include "scripts.h"
 #include <MinHook.h>
 #include "mapper.h"
@@ -1522,8 +1527,7 @@ struct Remote {
     bool jumpLanded = false;  // jump way 23: its standing jump landed and it was stopped there
     uint64_t jumpLandedAt = 0;
     uint64_t jumpAnimAt = 0;          // jump way 23 standing: when its jump animation was first seen
-    float jumpPrevZ = 0;               // ... and its height a frame before (its own up speed)
-    uint64_t jumpPrevAt = 0;
+    float jumpSenderZ = 0;            // height at takeoff in the sender's coordinate frame
     bool jumpFollowing = false;  // jump way 16: no jump animation came, so it follows its player's height        // the most its copy rose over jumpZ (the jump test line)       // its player's speed on the ground when the jump came (the jump test line)
     follow::State follow;      // walk orders and standing (follow.h)
     float prevZ = 0;
@@ -5869,7 +5873,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         rm.jumpToH = p.heading;
         rm.jumpTravel = 0;
         rm.jumpRise = 0;
-        rm.jumpPrevAt = 0;
+        rm.jumpSenderZ = p.pos[2];
         rm.jumpAnimAt = 0;
         rm.jumpFollowing = false;
         rm.jumpLanded = false;
@@ -5976,19 +5980,17 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 // under 0.7 s before the next jump, that jump played no animation (jumptest 16-12, 3 of 5 after walks).
                 rm.follow.standing = true;
             }
-            // Its sideways speed taken away, its rise kept. 0.3.3-beta.11 set its up speed to its player's every frame
-            // (12-16 test: the animation played on every standing jump, but the copy rose 0.09-0.16 m: "it tries to jump
-            // and does not"): the jump's own push is left alone its first 300 ms, and then it keeps the larger of its
-            // own up speed and its player's.
-            float ownVz = rm.jumpPrevAt && now > rm.jumpPrevAt ? (cur.z - rm.jumpPrevZ) * 1000.0f / static_cast<float>(now - rm.jumpPrevAt) : 0.0f;
-            rm.jumpPrevZ = cur.z;
-            rm.jumpPrevAt = now;
-            if (now - rm.jumpAnimAt >= 300) {
-                // Its own up speed, but never more than its player's: set back every frame, its own speed cancelled the
-                // fall and the copy rose 1.3-1.9 m where its player rose 0.55 (synctest 19-12, jump lane: "it jumps much
-                // higher"). Its own when lower: its player's every frame lifted it only 0.1 m (0.3.3-beta.11).
-                float vz = std::min(p.vel[2], std::clamp(ownVz, -8.0f, 8.0f));
-                vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(0.0f, 0.0f, vz));  // SET_ENTITY_VELOCITY
+            // The animation winds up later than the network jump. Matching only the lower
+            // vertical speed cut the push short as soon as the sender reached the apex.
+            // Keep the task alive and track relative height, not absolute ground coordinates.
+            if (!rm.jumpLanded && now - rm.jumpAnimAt >= 80) {
+                float gap = (p.pos[2] - rm.jumpSenderZ) - (cur.z - rm.jumpZ);
+                float vz = gait::standingJumpVz(gap, p.vel[2]);
+                // A jump started from walk still carries the ped forward. Ease it back
+                // towards takeoff in the air instead of snapping it back on landing.
+                float dx = rm.jumpToX - cur.x, dy = rm.jumpToY - cur.y;
+                float gain = gait::standingJumpGain(std::hypot(dx, dy));
+                vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(dx * gain, dy * gain, vz));  // SET_ENTITY_VELOCITY
             }
         }
         if (rm.jumpWay == 5 || rm.jumpWay == 8 || rm.jumpWay == 9 || follow16) {
@@ -10382,13 +10384,14 @@ void scriptMain() {
         };
         env.createMarker = [](const scripts::Env::WorldMarkerSpec& m) -> int { return worldmarker::make(m); };
         env.removeMarker = [](int id) -> bool { return worldmarker::remove(id); };
-        // SetPlayerOutfit: our own ped, dressed with the function that dresses the copies (outfit_metaped.h). What we
+        // SetPlayerOutfit: our own ped, dressed the way the copies are (osync::dressLocal; without the outfit pool with
+        // outfit_metaped.h, which the game takes and then leaves our clothes as they were, 2026-12-20). What we
         // wear after is read within a second and sent to the others (osync::readMine), as any change of clothes.
         // The bodies those items are made for go on the game's list first, as for a copy (osync::allow): the game leaves
         // out every item whose body is not on it, and it lists only those of its two lead characters by itself.
         env.setOutfit = [](const std::vector<uint32_t>& items, const std::vector<uint32_t>& variants) {
             Ped me = PLAYER::PLAYER_PED_ID();
-            if (!me.valid() || !ometa::ready()) return -1;
+            if (!me.valid()) return -1;
             outfit::List l;
             for (size_t i = 0; i < items.size(); ++i) {
                 outfit::Item it;
@@ -10396,9 +10399,12 @@ void scriptMain() {
                 if (i < variants.size()) it.variant = variants[i];
                 l.push_back(it);
             }
-            osync::allow("us", l, GetTickCount64());
-            const char* why = "";
-            const bool ok = ometa::dressPed(me, l, &why, !variants.empty());
+            const char* why = osync::dressLocal(me, l, GetTickCount64());
+            if (why && !strcmp(why, "not available") && ometa::ready()) {
+                osync::allow("us", l, GetTickCount64());
+                if (ometa::dressPed(me, l, &why, !variants.empty())) why = nullptr;
+            }
+            const bool ok = !why;
             logf("outfit: a resource dressed us in %zu items%s: %s", l.size(), variants.empty() ? "" : ", each in its style", ok ? "asked" : why);
             return ok ? 1 : 0;
         };
@@ -10474,6 +10480,8 @@ void scriptMain() {
             if (const char* error = outfit::replaceWornItem(body, worn, {hash, variant, slot})) return error;
             const char* why = "";
             nextEdit = now + 1500;
+            why = osync::dressLocal(me, worn, now);
+            if (!why || strcmp(why, "not available")) return why;
             return ometa::dressPed(me, worn, &why, true) ? nullptr : why;
         };
         env.readOutfit = [](bool components, outfit::Snapshot& rows) -> const char* {
@@ -10597,6 +10605,20 @@ void scriptMain() {
     if (getGameVersion() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
     native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); },
                          g_cfg.promptDebug);
+    if (const char* reason = native_blip_names::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
+        logf("blips: custom labels unavailable, check %s", reason);
+    else
+        logf("blips: custom labels ready");
+    if (const char* reason = blip_legend::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
+        logf("blips: map legend unavailable, check %s", reason);
+    if (const char* reason = blip_scale::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
+        logf("blips: icon scale unavailable, check %s", reason);
+    if (const char* reason = map_tooltip::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(),
+                                              [](const char* line) { logf("[map-caption] %s", line); }))
+        logf("[map-caption] disabled: %s", reason);
+    if (const char* reason = map_categories::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(),
+                                                 [](const char* line) { logf("[map-tabs] %s", line); }))
+        logf("[map-tabs] disabled: %s", reason);
     // A game opened from the layer's own launcher, not by `vimp play`: offline until a server is picked (lobby.h).
     lobby::g_on = GetEnvironmentVariableA("VIMP_SERVER", nullptr, 0) == 0;
     if (lobby::g_on) {
