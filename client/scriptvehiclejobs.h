@@ -45,13 +45,13 @@ public:
         if (it != jobs_.end() && !it->second.ready) jobs_.erase(it);
     }
 
-    Poll poll(int ticket, const std::string& resource, Ref& out) {
+    Poll poll(int ticket, const std::string& resource, Ref& out, bool consume = true) {
         auto it = jobs_.find(ticket);
         if (it == jobs_.end()) return Poll::Missing;
         if (it->second.resource != resource) return Poll::OtherResource;
         if (!it->second.ready) return Poll::Pending;
         out = it->second.ref;
-        jobs_.erase(it);
+        if (consume) jobs_.erase(it);
         return Poll::Ready;
     }
 

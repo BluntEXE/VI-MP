@@ -59,10 +59,12 @@ struct Env {
     bool (*keysTaken)() = nullptr;
     // CreateVehicle: asks the game for a vehicle (made over a few frames, off the script's pass); a ticket, 0
     // refused. Its result: 0 still being made, 1 made (in `out`), -1 failed/canceled.
-    // The resource owns the request until it first takes the result, not the delivered vehicle.
+    // The resource owns the request until it consumes the result, including while its plate loads.
     int (*askVehicle)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;
-    int (*vehicleResult)(const std::string& resource, int ticket, Entity* out) = nullptr;
+    int (*vehicleResult)(const std::string& resource, int ticket, Entity* out, bool consume) = nullptr;
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
+    // Empty text reads. A write succeeds only after reading the change back from the game.
+    bool (*vehiclePlate)(Entity vehicle, const std::string& text, std::string& actual, bool& pending) = nullptr;
     // CreatePed: the same for a ped (vehicleResult answers its ticket too), which belongs to `resource`: deleted when
     // that stops (pedsResourceStopped, also when the player leaves the server). Heading in radians.
     int (*askPed)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;

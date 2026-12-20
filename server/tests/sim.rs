@@ -461,6 +461,60 @@ fn a_vehicles_state_node_reaches_whoever_joins_later() {
 }
 
 #[test]
+fn plates_follow_individual_vehicles_across_late_negotiation_and_range() {
+    use vimp_proto::{blob::KIND_HELLO_PLATES, NODE_PLATE};
+    let mut w = World::new(Conditions::bad(0.10), 7);
+    let owner = w.add("Owner");
+    let old = w.add("Legacy");
+    w.cl[owner].send_blob(KIND_HELLO_PLATES, &[]);
+    for local in [1, 2] {
+        w.cl[owner].claim(local, ENTITY_VEHICLE);
+    }
+    w.run(2000, |w| w.walk(owner, at(0.0)));
+    assert!(w.cl[owner].blobs.contains(&(KIND_HELLO_PLATES, vec![])));
+    let (a, b) = (w.cl[owner].mine[&1], w.cl[owner].mine[&2]);
+    w.cl[owner].set_node(a, NODE_PLATE, b"\0A  0123Z".to_vec());
+    assert!(w.core.set_vehicle_plate(b, "unit 2"));
+    let drive = |w: &mut World| {
+        if w.now % 50 == 0 {
+            let t = w.local(owner);
+            w.cl[owner].send_vehicle_move(a, at(1.0), t);
+            w.cl[owner].send_vehicle_move(b, at(2.0), t);
+        }
+    };
+    w.run(1500, drive);
+    let late = w.add("Late");
+    w.run(1500, drive);
+    for car in [a, b] {
+        assert!(!w.cl[late].remotes[&car].nodes.contains_key(&NODE_PLATE));
+    }
+    w.cl[late].send_blob(KIND_HELLO_PLATES, &[]);
+    w.run(1500, drive);
+    for who in [owner, late] {
+        assert_eq!(w.cl[who].remotes[&a].nodes[&NODE_PLATE], (1, b"\0A  0123Z".to_vec()));
+        assert_eq!(w.cl[who].remotes[&b].nodes[&NODE_PLATE], (1, b"\x01UNIT 2".to_vec()));
+    }
+    w.run(1500, |w| {
+        drive(w);
+        w.walk(late, at(500.0));
+    });
+    assert!(!w.cl[late].remotes.contains_key(&a));
+    assert!(w.core.set_vehicle_plate(a, "renamed"));
+    w.run(1000, drive);
+    assert!(!w.cl[late].remotes.contains_key(&a));
+    w.run(2000, |w| {
+        drive(w);
+        w.walk(late, at(1.0));
+    });
+    assert_eq!(w.cl[late].remotes[&a].nodes[&NODE_PLATE], (2, b"\x01RENAMED".to_vec()));
+    assert_eq!(w.cl[late].remotes[&b].nodes[&NODE_PLATE], (1, b"\x01UNIT 2".to_vec()));
+    assert!(w.cl[old].blobs.iter().all(|(k, _)| *k != KIND_HELLO_PLATES));
+    for car in [a, b] {
+        assert!(!w.cl[old].remotes[&car].nodes.contains_key(&NODE_PLATE));
+    }
+}
+
+#[test]
 fn a_players_outfit_parts_reach_whoever_joins_later() {
     // A list of 30 items goes in two parts (nodes 9 and 10); a later one of 5 in one part, whose fold tells the
     // receiver the stored second part is stale. Every part is kept as any node.
@@ -1578,6 +1632,42 @@ mod handover {
         assert_eq!(w.core.vehicle_owner(car), Some((idb, 1)), "{:?}", w.core.log);
         assert_eq!(w.core.traffic.kind(car), vimp_server::traffic::TRAFFIC_PLAYER, "a player's car now");
         assert!(w.core.log.iter().any(|l| l.contains("a player's car now, no longer traffic")));
+    }
+
+    #[test]
+    fn a_vehicle_plate_and_its_revision_survive_a_driver_change() {
+        use vimp_proto::NODE_PLATE;
+        let xs = [0.0, 5.0];
+        let (mut w, ids, car) = setup(Conditions::bad(0.10), 2, &xs);
+        let (a, b) = (ids[0], ids[1]);
+        let (ida, idb) = (w.id(a), w.id(b));
+        let drive = |w: &mut World| tick(w, &ids, &xs, car, 1.0, &[]);
+        for i in [a, b] {
+            w.cl[i].send_blob(blob::KIND_HELLO_PLATES, &[]);
+        }
+        w.run(1500, drive);
+        w.cl[a].set_node(car, NODE_PLATE, b"\0FIRST".to_vec());
+        w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(0, 0));
+        w.run(1500, drive);
+        assert_eq!(w.cl[b].remotes[&car].nodes[&NODE_PLATE], (1, b"\0FIRST".to_vec()));
+        w.cl[b].request_seat(car, -1, true);
+        w.run(2000, drive);
+        assert_eq!(w.core.vehicle_owner(car), Some((idb, 1)));
+        // The simulated client drops its remote when it gets OWNER. The server sends the revision again.
+        assert_eq!(w.cl[b].remotes[&car].nodes[&NODE_PLATE], (1, b"\0FIRST".to_vec()));
+        w.cl[a].set_node(car, NODE_PLATE, b"\0OLD".to_vec()); // Revision 2, no longer the owner.
+        w.cl[b].set_node(car, NODE_PLATE, b"\0STALE".to_vec()); // Revision 1, already in use.
+        w.run(1500, drive);
+        assert_eq!(w.core.entity_view(car).unwrap().plate.unwrap().text(), "FIRST");
+        w.cl[b].set_node(car, NODE_PLATE, b"\0SECOND".to_vec());
+        w.run(1500, drive);
+        assert_eq!(w.cl[a].remotes[&car].nodes[&NODE_PLATE], (2, b"\0SECOND".to_vec()));
+        assert!(w.core.set_vehicle_plate(car, "fixed"));
+        w.cl[b].set_node(car, NODE_PLATE, b"\0RACE".to_vec());
+        w.run(1500, drive);
+        for i in [a, b] {
+            assert_eq!(w.cl[i].remotes[&car].nodes[&NODE_PLATE], (3, b"\x01FIXED".to_vec()));
+        }
     }
 
     #[test]

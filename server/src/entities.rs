@@ -105,6 +105,8 @@ impl PriorityScheduler {
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct EntityView {
     pub net: u16,
+    /// Stable across ownership changes, different when this network ID is reused.
+    pub generation: u64,
     pub kind: u8,
     pub owner: u16,
     pub bucket: i32,
@@ -119,6 +121,7 @@ pub struct EntityView {
     pub ragdoll: bool,
     pub death: Option<(u16, u64)>,
     pub state: Option<vimp_proto::VehState>,
+    pub plate: Option<vimp_proto::Plate>,
 }
 
 /// Distance rates (always on, vehicles too): the least time between two poses of one entity that go
@@ -213,6 +216,19 @@ impl ScriptEntities {
 
     pub fn get(&self, net: u16) -> Option<&EntityView> {
         self.rows.get(&net)
+    }
+
+    pub(crate) fn add_vehicle(&mut self, row: EntityView) {
+        if row.kind == ENTITY_VEHICLE {
+            self.rows.insert(row.net, row);
+        }
+    }
+
+    /// Make a queued write visible to the next script read, even in the same handler.
+    pub(crate) fn set_vehicle_plate(&mut self, net: u16, plate: vimp_proto::Plate) -> Option<u64> {
+        let vehicle = self.rows.get_mut(&net).filter(|e| e.kind == ENTITY_VEHICLE)?;
+        vehicle.plate = Some(plate);
+        Some(vehicle.generation)
     }
 
     pub fn life(&mut self, net: u16, death: Option<(u16, u64)>) {

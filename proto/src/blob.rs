@@ -434,6 +434,8 @@ pub const KIND_FILE_KEY_SEALED: u8 = 62;
 /// KIND_FILE_WANT, sealed under the file key (`seal`). The layout of KIND_FILE (`file`); the bytes are those the
 /// KIND_FILE_REF hash is of, so the client keeps them as they are.
 pub const KIND_FILE_SEALED: u8 = 63;
+/// Empty both ways after WELCOME, before exchanging vehicle NODE_PLATE items.
+pub const KIND_HELLO_PLATES: u8 = 64;
 
 /// One resource in a KIND_RESMON.
 #[derive(Debug, Clone, PartialEq)]

@@ -58,6 +58,10 @@ changed.
 
 ## Reference only, no code taken
 
+Vehicle plate layout and refresh sequence in `client/localplate.h` follow letilav0's VISE research (MIT),
+commit `1aba18c143e96b9eda6b8170456d1e0fcbd5ec4c`, vehicle cosmetics section 3.2 and
+`scarlett_runtime.cpp` lines 931–990. [References and verification](docs/ENGINE-ADDRESSES.md).
+
 alt:V, gta6-coop (MIT), and RAGEngineer's GTAVI-Native-Database (MIT) and GTAVI-Classes were read to learn how
 things are done. No code from them is in this repository. Besides what the table above lists, FiveM / OneSync was
 read the same way.

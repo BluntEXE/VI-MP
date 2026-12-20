@@ -1673,16 +1673,17 @@
       "origin": "wrapper",
       "params": [
         {"name": "model", "type": "integer|string", "units": "64-bit model key", "desc": "GTA VI 64-bit model key (from GetEntityModel or '0x...' hex key), not a GTA V model name hash."},
-        {"name": "x", "type": "number|vector3", "units": "meters", "desc": "World X coordinate (or a vector3, in which case the 2nd arg is heading)."},
+        {"name": "x", "type": "number|vector3", "units": "meters", "desc": "World X coordinate or a vector3 position."},
         {"name": "y", "type": "number", "units": "meters", "optional": true, "desc": "World Y coordinate (or heading when arg 2 is a vector3)."},
         {"name": "z", "type": "number", "units": "meters", "optional": true, "desc": "World Z coordinate."},
-        {"name": "heading", "type": "number", "units": "degrees", "optional": true, "desc": "Spawn heading in degrees (default 0.0)."}
+        {"name": "heading", "type": "number", "units": "degrees", "optional": true, "desc": "Spawn heading in degrees (default 0.0)."},
+        {"name": "plate", "type": "string", "optional": true, "desc": "Initial plate text. The same rules apply as for SetVehicleNumberPlateText."}
       ],
       "returns": [
-        {"name": "vehicle", "type": "integer", "desc": "Entity handle of the created vehicle, or 0 if creation failed."}
+        {"name": "vehicle", "type": "integer", "desc": "Vehicle handle, or 0 for invalid plate text or a failed spawn."}
       ],
       "summary": "Spawns a GTA VI vehicle asynchronously and yields the script thread until ready.",
-      "notes": "Must be called inside a thread (CreateThread or callback) because GTA VI spawns vehicles over several frames. Accepts either (model, x, y, z, heading) or (model, vector3, heading).",
+      "notes": "Call from a thread that can yield. Both (model, x, y, z, heading, plate) and (model, vector3, heading, plate) accept an optional plate. FiveM's networking booleans after heading are ignored. A vehicle without plate support still spawns. Check the result with GetVehicleNumberPlateText.",
       "example": "CreateThread(function()\n    local pos = GetEntityCoords(PlayerPedId())\n    local veh = CreateVehicle(0x..., pos.x + 3.0, pos.y, pos.z, 0.0)\n    if veh ~= 0 then TaskWarpPedIntoVehicle(PlayerPedId(), veh, -1) end\nend)"
     },
     {
@@ -1918,6 +1919,37 @@
       "summary": "Finds the ground Z elevation beneath a 3D world position.",
       "notes": "Wraps GTA VI's GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD to return (found, z) like FiveM.",
       "example": "local ok, gz = GetGroundZFor_3dCoord(pos.x, pos.y, pos.z + 50.0)"
+    },
+    {
+      "name": "GetVehicleNumberPlateText",
+      "category": "Game Helpers",
+      "side": "shared",
+      "origin": "wrapper",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle on the client or vehicle network ID on the server."}
+      ],
+      "returns": [
+        {"name": "text", "type": "string|nil", "desc": "Plate text, or nil if the vehicle or its plate is unavailable."}
+      ],
+      "summary": "Reads the local vehicle plate or the last plate known to the server.",
+      "notes": "A server resource may read a plate reported by the owner. Use a server-side assignment for a trusted value.",
+      "example": "local text = GetVehicleNumberPlateText(vehicle)"
+    },
+    {
+      "name": "SetVehicleNumberPlateText",
+      "category": "Game Helpers",
+      "side": "shared",
+      "origin": "wrapper",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle on the client or vehicle network ID on the server."},
+        {"name": "text", "type": "string", "desc": "1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True for a successful local write or a server request accepted for the current vehicle."}
+      ],
+      "summary": "Sets a locally controlled vehicle's plate or pins the text from a server resource.",
+      "notes": "A client cannot change another owner's vehicle or override a server assignment. A server assignment survives ownership changes until a server resource replaces it or the vehicle is removed.",
+      "example": "local ok = SetVehicleNumberPlateText(vehicle, 'VIMP 42')"
     },
     {
       "name": "GetVehicleFuelState",
