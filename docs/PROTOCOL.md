@@ -210,7 +210,10 @@ blob, takes part; an older client or server ignores the blob and everything stay
   4 the last owner sent no pose, 5 its owner left it parked, 6 a player stayed near it while its owner was far (owner proximity; a client that does not know a reason only logs it), 7 a player pushed it (PUSH, below); 0 the state as it is, when the vehicle comes into range). A client that
   takes part puts the epoch after the pose of its vehicle MOVEs (u16; an older server does not read it),
   then the vehicle's spin (6 bytes, above; a server that does not know it does not read past the epoch),
-  and the server drops a MOVE with another epoch. A new owner that sends no pose of it within 2 s loses
+  and the server drops a MOVE with another epoch. A client still loading its copy waits for it to be
+  placed at the network pose before promoting the same handle; a newer OWNER, GONE, or a new session
+  cancels the pending grant. This does not request or spawn a second vehicle. A new owner that
+  sends no pose of it within 2 s loses
   it to the next nearest, or to the server.
 - Seats: SEAT_REQUEST (12, client): u16 vehicle, i8 seat, u8 1 take / 0 leave / 2 jack (take it from the
   player in it). SEAT (13, server): u16
@@ -224,6 +227,9 @@ blob, takes part; an older client or server ignores the blob and everything stay
   also fills and frees seats. Asking for the wheel of a vehicle with no driver hands it over.
   A VEHICLE node that names a seat the player was not given by a request is believed only within 12 m of the vehicle's
   last pose; the wheel is never handed over from farther than that.
+- A change of routing bucket takes effect immediately for observers of vehicle seats and vehicle/NPC ownership;
+  the server does not use the previous scope tick to notify observers in a different bucket. The old and new
+  owners still receive the handover itself, and an occupant and vehicle owner still receive their seat update.
 - Joining again (a new session, a new id): the game's client asks for each of its vehicles back under its
   old entity (the wheel, when the server keeps it; it is the same car: same model, within 25 m) and claims
   one anew only if that entity does not come back within 4 s (an older server) or is refused. If someone
@@ -586,6 +592,7 @@ choice of key was made before HELLO.
   newest poses are measured as they come (the shared clock then minus their time); a remote is drawn behind by the
   90th percentile of the last 60 of them plus one pose interval (50 ms) and 10 ms, never under `delay_ms` nor over
   `delay_max_ms` (400), moving toward it at 0.15 ms a ms up and 0.03 down. A vehicle goes with its owner's.
+  Replicas of one owner reuse the same lateness percentile until another observation arrives, not the final delay.
   The interval in that target is each sender's own (the median gap of its last ~20 pose times, 20..100 ms). With
   `adaptive_delay=0` a sender whose poses come further apart than ours (a person shared at `npc_rate` 10, every
   100 ms) is drawn that much further behind than `delay_ms` (the median of its last 15 gaps, less ours, at most

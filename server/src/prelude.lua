@@ -554,6 +554,7 @@ function GetEntityHandleFromStateBagName(name)
 end
 
 function GetEntityStateBagNameFromHandle(entity)
+	if type(entity) ~= 'number' then return nil end
 	local handle = math.tointeger(entity)
 	if not handle or handle < 1 or handle > 0x7fffffff then return nil end
 	local net
@@ -1106,6 +1107,36 @@ if not IS_SERVER then
 	function GetEntityModelNameHash(e) return host.entity_model_name_hash(e) end
 	-- The vehicle models loaded now, each once: { { key = <64-bit key>, nameHash = <joaat>, count = n }, ... }.
 	function GetLoadedVehicleModels() return host.loaded_vehicle_models() end
+	-- Petrol is local game state, not a VI:MP network field. Both native outputs must be
+	-- written: a missing powertrain must not look like a successfully read empty tank.
+	local function fuelState(vehicle)
+		if type(vehicle) ~= 'number' or not math.tointeger(vehicle) or vehicle <= 0
+			or vehicle > 0x7fffffff or not DoesEntityExist(vehicle) or not IsEntityAVehicle(vehicle) then return nil end
+		local cap, level = GetVehiclePetrolCapacityAndLevel(vehicle,
+			Citizen.PointerValueFloatInitialized(-1), Citizen.PointerValueFloatInitialized(-1))
+		if not (cap and cap > 0 and cap < math.huge and level and level >= 0 and level <= cap) then return nil end
+		return { capacity = cap, level = level, fraction = level / cap }
+	end
+	function GetVehicleFuelState(vehicle) return fuelState(vehicle) end
+	function GetVehicleFuelLevel(vehicle)
+		local fuel = fuelState(vehicle)
+		return fuel and fuel.level
+	end
+	local function setFuel(vehicle, amount, inLitres)
+		if type(amount) ~= 'number' or not (amount >= 0 and amount < math.huge) then return false end
+		local fuel = fuelState(vehicle)
+		if not fuel or not host.net_owner then return false end
+		local owner = host.net_owner(vehicle)
+		-- A purely local vehicle has no owner entry. Zero is an explicitly unowned network vehicle.
+		if owner ~= nil and (owner <= 0 or owner ~= me()) then return false end
+		local fraction = inLitres and amount / fuel.capacity or amount
+		if fraction > 1 then return false end
+		SetPetrolLevelFraction(vehicle, fraction)
+		local after = fuelState(vehicle)
+		return after ~= nil and math.abs(after.fraction - fraction) <= 0.00001
+	end
+	function SetVehicleFuelLevel(vehicle, litres) return setFuel(vehicle, litres, true) end
+	function SetVehicleFuelFraction(vehicle, fraction) return setFuel(vehicle, fraction, false) end
 	function GetVehiclePedIsIn(ped, last)
 		if last then
 			local f = nat('GetPlayersLastVehicle')

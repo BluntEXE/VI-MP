@@ -132,6 +132,10 @@ export 'openMenu'
 | `GetEntityHandleFromStateBagName(bag)` | Shared | `bag: string` | `integer` | Resolves a canonical `'entity:<id>'` to a currently tracked entity: its local gameplay handle on the client, its network ID on the server. Returns `0` for an invalid bag, a removed entity, or a client replica that is not present yet or is out of scope. |
 | `GetEntityStateBagNameFromHandle(entity)` | Shared | `entity: integer` (gameplay handle on client; network ID on server) | `string \| nil` | Resolves the current entity's canonical bag name, or `nil` when the entity does not exist or is not shared. Does not create a bag. |
 
+On the server these helpers use the script-side entity snapshot. A new entity may first resolve on the next
+server tick. Bag names contain a network ID, not a generation: resolve at the point of use rather than keeping
+a name as proof that an entity still has the same identity.
+
 Both explicit resolvers are available in Lua, JavaScript and C#. They resolve the current mapping, not an entity's history.
 Resolve again after yielding; do not cache handles across a stream-out or a reused network ID.
 

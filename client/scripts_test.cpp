@@ -39,6 +39,8 @@ int g_blipsAdded = 0, g_blipsRemoved = 0;
 uint64_t g_lastRemoved = 0;
 int g_tasks = 0, g_deletes = 0;       // TASK_HANDS_UP and DELETE_ENTITY calls
 uint64_t g_taskPed[2] = {};           // whom the last TASK_HANDS_UP was for
+float g_fuelLevel = 15.0f;
+int g_fuelWrites = 0;
 uint64_t g_goneEntity = 0;            // DOES_ENTITY_EXIST says no to this one (its first half)
 }  // namespace
 
@@ -62,6 +64,19 @@ VH_API uint64_t* nativeCall() {
         memcpy(g_cells, v, sizeof v);
     } else if (g_nativeId == 0xD1F0E9882BD42914ull) {  // DOES_ENTITY_EXIST
         g_cells[0] = !g_goneEntity || g_pushed[0] != g_goneEntity;
+    } else if (g_nativeId == 0xA03313B33C26950Bull) {  // IS_ENTITY_A_VEHICLE
+        g_cells[0] = g_pushedN == 2 && g_pushed[0] >= 0x30 && g_pushed[0] <= 0x70;
+    } else if (g_nativeId == 0x9D3825FF88C2ACF0ull && g_pushedN == 4 && g_pushed[2] && g_pushed[3]) {
+        if (g_pushed[0] != 0x70) {  // An unavailable tank leaves the caller's out parameters untouched.
+            const float capacity = 60.0f;
+            memcpy(reinterpret_cast<void*>(g_pushed[2]), &capacity, sizeof capacity);
+            memcpy(reinterpret_cast<void*>(g_pushed[3]), &g_fuelLevel, sizeof g_fuelLevel);
+        }
+    } else if (g_nativeId == 0x27AF2B2CB362AC7Bull && g_pushedN == 3) {
+        ++g_fuelWrites;
+        float fraction;
+        memcpy(&fraction, &g_pushed[2], sizeof fraction);
+        g_fuelLevel = 60.0f * fraction;
     } else if (g_nativeId == 0x865806EF0D154CE6ull) {  // TASK_HANDS_UP
         ++g_tasks;
         memcpy(g_taskPed, g_pushed, sizeof g_taskPed);
@@ -937,6 +952,7 @@ int networkTest() {
         assert(GetStateBagValue(GetEntityStateBagNameFromHandle(mine), 'location') == 'mine')
         assert(GetEntityStateBagNameFromHandle(other) == 'entity:3')
         assert(GetEntityStateBagNameFromHandle(alone) == nil)
+        assert(GetEntityStateBagNameFromHandle(tostring(mine)) == nil)
         for _, bad in ipairs({false, {}, 3, '', 'global', 'player:3', 'entity:03', 'entity:0', 'entity:3.0',
             'entity:+3', 'entity:3\n', 'entity:3\0', 'entity:65539', 'entity:65535', 'entity:9999999999999999999'}) do
             assert(GetEntityHandleFromStateBagName(bad) == 0)
@@ -949,7 +965,22 @@ int networkTest() {
             assert(GetEntityStateBagNameFromHandle(other) == nil)
             assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
             print('bag stream-out')
+            repeat Wait(0) until NetworkDoesNetworkIdExist(3)
+            local replacement = GetEntityHandleFromStateBagName('entity:3')
+            assert(replacement ~= 0 and replacement ~= mine and replacement ~= other)
+            assert(GetEntityStateBagNameFromHandle(other) == nil)
+            assert(GetEntityStateBagNameFromHandle(replacement) == 'entity:3')
+            assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
+            print('bag ID reused')
         end)
+        local fuel = GetVehicleFuelState(mine)
+        assert(fuel.capacity == 60 and fuel.level == 15 and fuel.fraction == 0.25)
+        assert(GetVehicleFuelState(NetToPed(5)) == nil and GetVehicleFuelLevel(NetToVeh(303)) == nil)
+        assert(SetVehicleFuelLevel(mine, 0) and GetVehicleFuelLevel(mine) == 0)
+        assert(SetVehicleFuelFraction(alone, 1) and GetVehicleFuelLevel(alone) == 60)
+        assert(not SetVehicleFuelLevel(theirs, 10) and not SetVehicleFuelLevel(kept, 10))
+        assert(not SetVehicleFuelFraction(mine, 0 / 0) and not SetVehicleFuelLevel(mine, -1))
+        assert(not SetVehicleFuelFraction(mine, 1.1) and not SetVehicleFuelLevel(mine, 61))
         print('ids', VehToNet(mine), NetworkGetNetworkIdFromEntity(theirs), PedToNet(NetToPed(5)), PedToNet(NetToPed(9)), VehToNet(alone))
         print('exist', NetworkDoesNetworkIdExist(300), NetworkDoesEntityExistWithNetworkId(400), NetworkGetEntityIsNetworked(kept),
             NetworkGetEntityIsNetworked(alone))
@@ -995,6 +1026,7 @@ int networkTest() {
     expectLines(g_shownLines, "find true true 4 false 0", 1);
     expectLines(g_shownLines, "empty 0 false 0", 1);
     expectLines(g_shownLines, "old find false", 1);
+    if (g_fuelWrites != 2) std::printf("expected 2 fuel writes, got %d\n", g_fuelWrites), ++g_errors;
     if (g_asked != std::vector<int>{301, 302} || g_netReads != 1 || g_poolReads != 3) {
         std::printf("asked %zu, read the ids %d times and the pools %d times\n", g_asked.size(), g_netReads, g_poolReads);
         ++g_errors;
@@ -1008,6 +1040,10 @@ int networkTest() {
     scripts::tick();
     expectLines(g_shownLines, "handed over 301", 1);
     expectLines(g_shownLines, "bag stream-out", 1);
+    g_net.push_back({thing(0x90), 3, 9, true});
+    Sleep(2);
+    scripts::tick();
+    expectLines(g_shownLines, "bag ID reused", 1);
     scripts::reset();
     std::printf(g_errors ? "network test failed: %d\n" : "network test passed\n", g_errors);
     return g_errors ? 1 : 0;

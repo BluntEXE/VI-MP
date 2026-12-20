@@ -246,6 +246,10 @@ AddStateBagChangeHandler('garage:locked', nil, function(bagName, _, locked)
 end)
 ```
 
+Only replicas present in this client's shared-entity registry resolve. A state callback can arrive before the
+copy has streamed in; 0 means not available yet. Resolve again after waiting rather than caching handles across
+stream-out, replacements or reconnects. A bare bag name does not identify an entity generation.
+
 ### Resource drawing
 
 Client Lua can draw text and rectangles over the game (the `voice` resource's HUD uses it). Always on; it does
