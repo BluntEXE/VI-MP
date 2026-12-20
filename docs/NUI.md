@@ -198,7 +198,7 @@ window.addEventListener('pagehide', () => preview.destroy());
   uses linear filtering and clamp-to-edge wrapping without mipmaps.
 - Both return a handle immediately. Its `width` and `height` start at zero. Optional `onFrame(view)` runs after
   each upload or draw. The `fps` target defaults to 30 and is limited to 1–30. Actual delivery depends on the
-  game, the GPU and WebView2. Starting a view can throw. Later failures, including five seconds without a frame,
+  game, the GPU and the browser. Starting a view can throw. Later failures, including five seconds without a frame,
   stop the view and call `onError(error)` if supplied. A synchronous exception in `onFrame` does the same.
 - Keep one view or texture active per resource iframe. Call `view.destroy()` to stop requests and delete the
   texture. It is safe to call again. Hiding a canvas with CSS alone leaves the view running.
@@ -211,7 +211,9 @@ to a read-only WebView2 buffer for the requesting iframe to upload to WebGL. A s
 The helper tags each new session so a late capture from a previous view cannot supply its first frame.
 When a second capture is due while the worker is reading, the GPU can use a spare readback buffer of up to
 3.52 MiB. The client releases idle readback buffers and scaling textures after three seconds of inactivity
-while the game keeps presenting. There is still a GPU readback and upload. The game view currently requires WebView2 (not the experimental CEF backend) and the normal
+while the game keeps presenting. There is still a GPU readback and upload. With CEF, which has no buffers to
+share with one frame, the page posts to `/__vimp/view` of its own origin instead and the reply's body is the picture.
+The game view requires the normal
 `https://cfx-nui-<resource>` page and in-frame rendering. HDR10, overlay and window fallback modes, and personal
 pages do not support it.
 ## Measuring the in-frame compositor

@@ -853,9 +853,10 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
     }
     let paint_count = Arc::new(AtomicU64::new(0));
     let cef_mode = cef_api.is_some() && surface_mode;
+    let views = game_view::shared(surface_mode);
     let mut webview = if let Some(api) = cef_api.filter(|_| cef_mode) {
         match start_cef(api, &window, &event_loop, files.clone(), personal.clone(),
-                        frame_event.clone().expect("surface event"), paint_count.clone(), me_pid) {
+                        (views.clone(), writer.clone()), frame_event.clone().expect("surface event"), paint_count.clone(), me_pid) {
             Ok(host) => Browser::Cef(host),
             Err(error) => {
                 send(&writer, FROM_LOG, &[b"backend", format!("CEF unavailable: {error}; using WebView2").as_bytes()]);
@@ -869,12 +870,9 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
             Browser::Cef(host) => { host.hidden(true); }
         }
     }
-    // #313 uses WebView2 frame-scoped shared buffers, not desktop capture. CEF
-    // intentionally exposes no pixel bridge; game_view.js reports it as unsupported.
-    let mut views = match &webview {
-        Browser::WebView2(view) => Some(game_view::install(view, writer.clone(), surface_mode)),
-        Browser::Cef(_) => None,
-    };
+    if let Browser::WebView2(view) = &webview {
+        game_view::install(view, writer.clone(), views.clone());
+    }
     let activated_cef = matches!(webview, Browser::Cef(_));
     send(&writer, FROM_LOG, &[b"backend", if activated_cef { b"CEF off-screen" } else { b"WebView2" }]);
     send(&writer, FROM_HELLO, &[]);
@@ -926,7 +924,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
     let mut queue_full_logged = false;
     let mut focus = FocusState::default();
     let mut focus_dirty = false;
-    let mut pages: HashMap<String, String> = HashMap::new();
+    let mut pages: HashSet<String> = HashSet::new();
     let mut personal_pages: HashSet<String> = HashSet::new();
 
     fn sync_focus_styles(window: &tao::window::Window, st: &FocusState) {
@@ -1191,12 +1189,9 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                         }
                         if let Browser::WebView2(view) = &webview {
                             if was_cef {
-                                let state = game_view::install(view, writer.clone(), try_wgc);
-                                for (res, path) in &pages { state.borrow_mut().page(res, path); }
-                                views = Some(state);
-                            } else if let Some(views) = &views {
-                                views.borrow_mut().disable();
+                                game_view::install(view, writer.clone(), views.clone());
                             }
+                            if !try_wgc { views.lock().unwrap().disable(); }
                             if try_wgc { cdp(view, "Emulation.setFocusEmulationEnabled", r#"{"enabled":true}"#); }
                             else { set_page_scale(view, 0.0); }
                         }
@@ -1378,8 +1373,8 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                         if !valid_resource_name(&res) || !valid_file_path(&path) {
                             return;
                         }
-                        pages.insert(res.clone(), path.clone());
-                        if let Some(views) = &views { views.borrow_mut().page(&res, &path); }
+                        pages.insert(res.clone());
+                        views.lock().unwrap().page(&res, &path);
                         let origin = cfx_origin(&res);
                         let url = format!("{origin}/{path}");
                         emit(RootMsg::plain(format!(
@@ -1392,7 +1387,7 @@ pub(crate) fn run_with_backend(args: &[String], cef_api: Option<cef::Api>) -> Re
                     TO_DROP => {
                         let res = s(0);
                         pages.remove(&res);
-                        if let Some(views) = &views { views.borrow_mut().drop_page(&res); }
+                        views.lock().unwrap().drop_page(&res);
                         files.lock().unwrap().remove(&res.to_ascii_lowercase());
                         if let Some(eff) = focus.drop_resource(&res) {
                             if !surface_on.get() {
@@ -1569,8 +1564,8 @@ fn cef_resource(files: &ResourceStore, personal: &PersonalStore, request: cef::R
 
 fn start_cef(
     api: cef::Api, window: &tao::window::Window, event_loop: &tao::event_loop::EventLoop<Ev>,
-    files: ResourceStore, personal: PersonalStore, frame_event: Arc<crate::nui_surface::Event>,
-    paint_count: Arc<AtomicU64>, pid: u32,
+    files: ResourceStore, personal: PersonalStore, (views, writer): (game_view::Shared, Arc<Mutex<TcpStream>>),
+    frame_event: Arc<crate::nui_surface::Event>, paint_count: Arc<AtomicU64>, pid: u32,
 ) -> Result<cef::Host, &'static str> {
     use crate::nui_surface::BgraPublisher;
     let surface = Mutex::new(BgraPublisher::new(format!("Local\\vimp-nui-cef-surface-{pid}"), frame_event));
@@ -1600,7 +1595,9 @@ fn start_cef(
                 }
             }
         }),
-        request: Box::new(move |request| cef_resource(&files, &personal, request)),
+        request: Box::new(move |request| {
+            game_view::serve(&views, &writer, &request).or_else(|| cef_resource(&files, &personal, request))
+        }),
         message: Box::new(move |message| { let _ = messages.send_event(Ev::CefMessage(message.to_owned())); }),
         state: Box::new(move |state| {
             if state < 0 { let _ = state_proxy.send_event(Ev::CefFailed); }
@@ -2409,8 +2406,8 @@ fn prepare_resource_bytes(res: &str, file: &str, bytes: Vec<u8>) -> Vec<u8> {
         let rewritten = rewrite_nui_urls(&raw);
         let shim = format!(
             "<script>{}\n{}</script>",
-            SHIM.replace("__RES__", &js_str(res)),
-            include_str!("game_view.js")
+            include_str!("game_view.js"), // first: it keeps the browser's own fetch
+            SHIM.replace("__RES__", &js_str(res))
         );
         let at = find_html_inject_offset(&rewritten);
         let mut out = String::with_capacity(rewritten.len() + shim.len());
@@ -3109,7 +3106,7 @@ mod tests {
         let page = serve_cfx_parts(&files, "GET", "https://cfx-nui-mymenu/html/index.html", Some("http://nui.localhost"), None);
         assert_eq!(page.status, 200);
         let body = String::from_utf8(page.body_slice().to_vec()).unwrap();
-        assert!(body.starts_with("<!DOCTYPE html><html><head class=\"a\"><script>(function(){var R=\"MyMenu\""), "{body}");
+        assert!(body.starts_with("<!DOCTYPE html><html><head class=\"a\"><script>") && body.contains("(function(){var R=\"MyMenu\""), "{body}");
         assert!(body.contains("src=\"https://cfx-nui-mymenu/a.png\""), "{body}");
         assert_eq!(page.header("Access-Control-Allow-Origin"), Some("*"));
 
@@ -3141,7 +3138,7 @@ mod tests {
         let get = |p: &str| serve(&files, Request::builder().uri(format!("http://nui.localhost{p}")).body(Vec::new()).unwrap());
         let page = get("/menu/html/index.html");
         let body = String::from_utf8(page.body().to_vec()).unwrap();
-        assert!(body.starts_with("<html><head><script>(function(){var R=\"menu\""), "{body}");
+        assert!(body.starts_with("<html><head><script>") && body.contains("(function(){var R=\"menu\""), "{body}");
         assert!(body.contains("<title>x</title>"));
         assert_eq!(get("/menu/html/app.js").headers()[CONTENT_TYPE], "text/javascript; charset=utf-8");
         assert_eq!(get("/favicon.ico").status(), 204);
