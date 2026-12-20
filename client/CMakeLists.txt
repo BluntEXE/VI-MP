@@ -193,6 +193,8 @@ target_compile_options(vimp_stream PRIVATE /W4 /permissive- /EHsc /utf-8)
 
 # wire_test: the C++ protocol (wire.h) against a real vimp-server, no game (see wire_test.cpp).
 add_executable(wire_test wire_test.cpp)
+add_executable(deformation_test deformation_test.cpp)
+target_compile_options(deformation_test PRIVATE /W4 /EHsc /utf-8)
 target_link_libraries(wire_test PRIVATE ws2_32)
 target_compile_options(wire_test PRIVATE /W4 /EHsc /utf-8)
 # The tests that join a real server say this version in their HELLO, as vimp.asi does: a server with

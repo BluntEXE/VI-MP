@@ -62,6 +62,8 @@ struct Env {
     // The resource owns the request until it consumes the result, including while its plate loads.
     int (*askVehicle)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;
     int (*vehicleResult)(const std::string& resource, int ticket, Entity* out, bool consume) = nullptr;
+    const char* (*getDeformation)(Entity vehicle, std::string& out) = nullptr;
+    const char* (*setDeformation)(Entity vehicle, const char* data, size_t size) = nullptr;
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
     // Empty text reads. A write succeeds only after reading the change back from the game.
     bool (*vehiclePlate)(Entity vehicle, const std::string& text, std::string& actual, bool& pending) = nullptr;

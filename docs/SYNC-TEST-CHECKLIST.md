@@ -165,7 +165,7 @@ communication is not covered.
 | S24–S26 | always on | on | `polish:` | Ride bike, boat, heli/plane with 2 players |
 | F10 | always on | on | `stance:` | Get knocked down (a car, a blow, a fall that ragdolls you): the copy falls too and gets up when you do, where you are (`goes down (ragdoll)`, `is down`, `gets up`) |
 | F9 | always on | on | `fall:` / `stance:` | Walk or run off a ledge or a roof (one storey, then higher): the copy falls from where you are and lands on its feet or rolls with you, not lying down (`falls: ...`, `its copy falls itself`, `lands (... s falling)`); if you ragdoll, it goes down with you. Your own log says `motion: ours falls` when your game tells the fall |
-| S27 | always on | on | `polish:` | Crash car; deformation/detached parts synced |
+| S27 / D11 | always on | on | `deformation:` / `polish:` | [Test dents across ownership changes and reconnects](#vehicle-deformation-d11). Check detached parts separately. |
 | S28 | always on | on | `polish:` | Held props / hair / overlays synced |
 | S29 | always on | on | `polish:` | Drop under 30 % health; the copy walks injured (native unchecked: a fault turns it off and logs it) |
 | F17 | `set vimp_ladder_sync off` to turn it off | `on` (`ladder_sync`) | `ladder:` | Climb a ladder up and down: the copy climbs it with the ladder animation, not walking in the air or jumping up it |
@@ -174,6 +174,23 @@ communication is not covered.
 | S31 | always on | on | `polish:` / `stance:` | Jump: the copy free falls (`TASK_SKY_DIVE`); open the chute: it opens its own (`TASK_PARACHUTE`); it lands and walks again |
 | F13 | always on | on | `cover:` | Take cover behind a wall and a car, move along it, aim and shoot from it, leave it: the copy takes cover where you did. `cover:` says whether your own cover ran task 413 and whether the copy's took |
 | L11 | always on | on | `voice: player N talks` | With the `voice` resource, two players face each other and one talks: the other sees the copy's mouth move while the voice is heard, and stop when it ends. Talk again with the copy respawned (die, rejoin). A `facial mood faulted` line means it turned itself off |
+
+### Vehicle deformation (D11)
+
+1. Connect A and B without a damage or garage resource. Drive a car so it has a network ID. Park a second
+   car of the same model nearby. Have A dent one corner of the first car. B should see the same corner change
+   and the second car stay intact. Leave both still and check that unchanged geometry stops sending.
+2. Move B out of streaming range. Have A dent a different corner. Bring B back and check both dents.
+   Repeat with B reconnecting and with a late joiner. A player in another routing bucket should receive no update.
+3. Give B the wheel. The dents should survive the handover. Have B add another dent and check it on A's screen.
+   Let both players disconnect after the update reaches the server. Keep the server running. Rejoin within the
+   vehicle retention window and return to the same car. Its shape should return without any script.
+4. Delete the vehicle and create a fresh one of the same model. No previous dent should carry over.
+   Check that a peer without `HELLO_DEFORMATION` can still drive and see the ordinary vehicle state.
+5. Test a garage separately. Save `GetVehicleDeformationData` before shutting down the server. After restarting,
+   restore those bytes once with `SetVehicleDeformationData` on a fresh vehicle of the same model and verify the
+   result on another client. Try a truncated record, a different model and a vehicle controlled by another player.
+   Each rejected write should leave the target unchanged.
 
 ## Phase 6 — Stability & Diagnostics (S32–S34)
 
