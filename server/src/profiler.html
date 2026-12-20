@@ -15,7 +15,9 @@ button{font:inherit;color:inherit;background:#2a2c35;border:0;padding:4px 12px;m
 button:focus-visible,canvas:focus-visible{outline:2px solid #5fd0c5}
 </style></head><body>
 <h1>VI:MP profiler</h1><p id="about"></p>
-<h2>Script time in each frame</h2><p id="picked"></p>
+<section id="nui" hidden><h2>NUI compositor</h2><p id="nuiNote"></p>
+<div class="tables"><div><table id="nuiCounts"></table></div><div><table id="nuiTimes"></table></div></div></section>
+<section id="scripts"><h2>Script time in each frame</h2><p id="picked"></p>
 <canvas id="bars" height="130" tabindex="0" aria-label="Frames: left and right arrows choose one"></canvas>
 <h2 id="frameTitle"></h2>
 <p><button id="prev">Previous</button><button id="next">Next</button><button id="worst">Slowest frame</button></p>
@@ -24,14 +26,14 @@ button:focus-visible,canvas:focus-visible{outline:2px solid #5fd0c5}
 <div><h2>Resources</h2><table id="res"></table></div>
 <div><h2>Threads, handlers and scopes</h2><table id="scopes"></table></div>
 </div>
-<div id="tip"></div>
+</section><div id="tip"></div>
 <script>
 const TRACE = /*TRACE*/null;
 const $ = id => document.getElementById(id);
 const ms = us => (us / 1000).toFixed(us < 10000 ? 3 : 2) + ' ms';
 const frames = [], items = [];
 for (const e of (TRACE && TRACE.traceEvents) || []) {
-	if (e.ph !== 'X') continue;
+	if (e.ph !== 'X' || e.cat === 'nui') continue;
 	if (e.cat === 'frame') frames.push({ at: e.ts, took: e.dur, items: [], script: 0 });
 	else items.push({ at: e.ts, took: e.dur, name: String(e.name), call: e.cat === 'resource', res: String((e.args || {}).resource || ''), depth: 0 });
 }
@@ -118,8 +120,30 @@ function table(t, heads, rows) {
 	tr(heads, 'th');
 	for (const r of rows) tr(r, 'td');
 }
-if (!frames.length) {
-	$('about').textContent = 'This recording holds no frames.';
+const nui = TRACE && TRACE.otherData && TRACE.otherData.nui;
+if (nui) {
+    $('scripts').hidden = true;
+    $('nui').hidden = false;
+    const seconds = (Number(nui.duration_us) || 0) / 1e6;
+    $('about').textContent = `Windows in-frame compositor trace · ${seconds.toFixed(2)} s`;
+    $('nuiNote').textContent = !nui.samples
+        ? 'No in-frame compositor Presents observed. Open a page with the in-frame path active; the fallback overlay is not measured.'
+        : 'CPU-side measurements, not GPU time or display timing. Identical helper pictures are not published. An overwritten ring retains only the last 4096 samples.';
+    const rate = count => nui.overwritten || !seconds ? '—' : (Number(count) / seconds).toFixed(1) + '/s';
+    table($('nuiCounts'), ['Frame result', 'Count', 'Per second'], [
+        ['Sampled game Presents', nui.samples], ['Fresh picture submitted', nui.fresh], ['Reused picture submitted', nui.repeat],
+        ['No page', nui.no_page], ['Waiting for surface', nui.waiting_surface], ['Waiting for first picture', nui.waiting_picture],
+        ['Compositor busy', nui.render_busy], ['Fence wait', nui.fence_wait], ['Draw failed', nui.draw_failed],
+        ['Coalesced helper publications', nui.coalesced], ['Taken but replaced before draw', nui.replaced_before_draw],
+        ['Non-OK DXGI Present return', nui.present_non_ok], ['Overwritten trace samples', nui.overwritten],
+    ].map(([name, count]) => [name, count, rate(count)]));
+    table($('nuiTimes'), ['Stage (CPU wall time)', 'Samples', 'p50', 'p95', 'p99'], [
+        ['Helper publication → take', nui.publish_to_take_us], ['Helper publication → fresh submit', nui.publish_to_submit_us],
+        ['Ensure page texture', nui.texture_us], ['Page pixel copy', nui.copy_us], ['Record and submit', nui.record_submit_us],
+        ['DXGI Present call', nui.present_us],
+    ].map(([name, m]) => m ? [name, m.samples, ms(m.p50), ms(m.p95), ms(m.p99)] : [name, '—', '—', '—', '—']));
+} else if (!frames.length) {
+    $('about').textContent = 'This recording holds no frames.';
 } else {
 	const side = (TRACE.otherData || {}).side || '', span = frames[frames.length - 1].at + frames[frames.length - 1].took - frames[0].at;
 	$('about').textContent = `${side ? side[0].toUpperCase() + side.slice(1) + ': ' : ''}${frames.length} frames in ${(span / 1e6).toFixed(2)} s, ${items.length} calls and scopes.`;

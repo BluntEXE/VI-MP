@@ -100,6 +100,21 @@ Limits, for now:
   cursor-only focus (`SetNuiFocus(false, true)`).
 - A page that holds the focus also covers the game's own cursor; the mouse is the page's until it lets go.
 
+## Measuring the in-frame compositor
+
+Open the page to test, then use **F8 → `profiler nui 10`**. After the capture finishes, use `profiler view` for
+a local summary, or `profiler save nui-test` for a Chrome/Perfetto trace. `profiler record stop` ends it early.
+The recording contains no page pixels, URLs, messages, resource names or user data. It keeps the last 4096
+sampled game Presents. A reused image is not evidence of a newly painted page. An unchanged WebView picture is
+not republished by the helper; this trace does not measure the browser's animation loop directly.
+
+The trace distinguishes a new picture from redrawing the previous one, coalesced publications, pictures taken
+but not drawn, surface/texture readiness, fence skips, copied pixel bytes, and failed or non-OK Presents.
+Its timings measure CPU work and helper publication to compositor submit, **not** GPU execution, actual
+display time, or game FPS for unobserved paths. Timestamp and sequence metadata are optional; mixed older
+helpers still draw normally. The helper stamps only changed pictures in shared memory; no trace is retained without
+the F8 command. The layered-window fallback and the macOS launcher are not measured.
+
 ## In-game mode (always on)
 
 The pages are drawn into the game's own frame, FiveM-style, instead of in a

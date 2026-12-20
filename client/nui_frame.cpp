@@ -20,6 +20,7 @@
 
 #include "nui_frame.h"
 #include "nui_frame_shaders.h"
+#include "nui_profile.h"
 #include "nui_surface.h"
 #include "shot.h"
 
@@ -52,6 +53,14 @@ std::atomic<bool> g_on{false}, g_failed{false}, g_installed{false};
 std::atomic<int> g_inHook{0};
 std::atomic<uint64_t> g_lastReady{0};
 std::atomic<uint32_t> g_draws{0};
+std::atomic<uintptr_t> g_profileChain{0};
+std::atomic<uint64_t> g_profileUntil{0};
+nuiprof::Ring<> g_profile;
+
+uint64_t profileClock() noexcept {
+    LARGE_INTEGER t{};
+    return QueryPerformanceCounter(&t) ? static_cast<uint64_t>(t.QuadPart) : 0;
+}
 SRWLOCK g_whyLock = SRWLOCK_INIT;
 std::string g_why;
 
@@ -263,6 +272,8 @@ struct Renderer {
     uint8_t* view = nullptr;
     uint32_t gen = 0, w = 0, h = 0, front = 2;
     bool taken = false;  // a picture was taken from this section (front holds it)
+    bool pictureUndrawn = false;
+    uint32_t profileSeq = 0, profileEpoch = 0;
     nuisurf::MissingSurface missing;
 
     nuisurf::FrameView fv;
@@ -341,7 +352,8 @@ void closeSection(Renderer& r) {
     r.map = nullptr;
     r.gen = r.w = r.h = 0;
     r.front = 2;
-    r.taken = false;
+    r.taken = r.pictureUndrawn = false;
+    r.profileSeq = 0;
 }
 
 // Everything of the device: released once the GPU is done with it, if that happens within `ms`; else forgotten (left
@@ -375,6 +387,7 @@ void releaseDevice(Renderer& r, DWORD ms) {
     r.fenceValue = 0;
     r.deviceReady = false;
     r.chain = 0;
+    g_profileChain.store(0, std::memory_order_relaxed);
     r.texW = r.texH = 0;
     r.cursorFilled = false;
     r.queueTries = r.skips = 0;
@@ -819,7 +832,7 @@ bool isGameChain(IDXGISwapChain* sc, HWND game) {
 }
 
 // One Present of a swap chain: draw the page into its back buffer, on the game's queue, before the Present.
-void drawFrame(IDXGISwapChain* sc) {
+void drawFrame(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
     Renderer& r = g_r;
     nuisurf::frameView(r.fv);
     const nuisurf::FrameView& v = r.fv;
@@ -830,6 +843,7 @@ void drawFrame(IDXGISwapChain* sc) {
             r.rejected = key;
             return;
         }
+        if (sample) sample->result = nuiprof::Result::Failed;
         if (r.chain) {
             nuisurf::note("in-game pages: the game made a new swap chain; drawing on it");
             releaseDevice(r, 500);
@@ -844,8 +858,17 @@ void drawFrame(IDXGISwapChain* sc) {
         r.sc3 = sc3;
         r.dev = dev;
         r.chain = key;
-        if (!makeDevice(r)) return;
+        g_profileChain.store(key, std::memory_order_relaxed);
+        if (!makeDevice(r)) {
+            if (sample) sample->result = nuiprof::Result::Failed;
+            return;
+        }
         nuisurf::note("in-game pages: drawing into the game's Direct3D 12 frame");
+    }
+    if (sample) {
+        sample->result = nuiprof::Result::Failed;  // default for a known game chain that errors before draw
+        sample->entered = profileClock();
+        if (r.profileEpoch != epoch) { r.profileEpoch = epoch; r.profileSeq = 0; }
     }
     if (!r.deviceReady) return;
     const HRESULT removed = r.dev->GetDeviceRemovedReason();
@@ -872,18 +895,43 @@ void drawFrame(IDXGISwapChain* sc) {
     }
     g_lastReady.store(GetTickCount64(), std::memory_order_release);
     shotStep(r);  // before the page: it is not in the picture
-    if (!v.shown || !v.gen) return;
+    if (!v.shown || !v.gen) {
+        if (sample) sample->result = nuiprof::Result::NoPage;
+        return;
+    }
 
     // The picture.
-    if (!nuisurf::currentSurface(v.gen, r.gen) && !openSection(r, v, GetTickCount64())) return;
+    if (!nuisurf::currentSurface(v.gen, r.gen) && !openSection(r, v, GetTickCount64())) {
+        if (sample && !g_failed.load(std::memory_order_acquire)) sample->result = nuiprof::Result::WaitingSurface;
+        return;
+    }
     auto* middle = reinterpret_cast<std::atomic<uint32_t>*>(r.view + nuisurf::kOffMiddle);
     const int slot = nuisurf::take(*middle, r.front);
     if (slot >= 0) {
-        r.taken = true;
+        if (sample) sample->replacedBeforeDraw = r.pictureUndrawn;
+        r.taken = r.pictureUndrawn = true;
         nuisurf::noteFront(r.gen, r.front);
     }
-    if (!r.taken) return;  // the helper has not published a picture yet
+    if (sample) sample->generation = r.gen;
+    if (!r.taken) {
+        if (sample) sample->result = nuiprof::Result::WaitingPicture;
+        return;  // the helper has not published a picture yet
+    }
+    if (sample) {
+        uint32_t words[3]{};
+        std::memcpy(words, r.view + nuisurf::kOffFrameMeta + r.front * nuisurf::kFrameMetaBytes, sizeof words);
+        sample->serial = words[0];
+        sample->published = (static_cast<uint64_t>(words[2]) << 32) | words[1];
+        if (slot >= 0) {
+            sample->take = profileClock();
+            sample->coalesced = nuiprof::coalesced(r.profileSeq, sample->serial);
+        }
+        // Seed the first observed (possibly already held) picture; don't count a gap from before start.
+        r.profileSeq = sample->serial;
+        sample->textureBegin = profileClock();
+    }
     if (!ensureTexture(r, r.w, r.h)) return;
+    if (sample) sample->textureEnd = profileClock();
 
     // A frame slot of ours whose last use the GPU is done with.
     Ctx& c = r.ctx[r.frame % kFrames];
@@ -891,6 +939,7 @@ void drawFrame(IDXGISwapChain* sc) {
         // This frame goes without the page. A picture taken just now is not lost: its changed rectangle is, so the
         // next frame uploads the whole picture.
         if (slot >= 0) r.texNeedFull = true;
+        if (sample) sample->result = nuiprof::Result::Fence;
         if (++r.skips > kMaxSkips) failNow("the GPU kept " + std::to_string(kMaxSkips) + " frames of ours waiting");
         return;
     }
@@ -936,7 +985,14 @@ void drawFrame(IDXGISwapChain* sc) {
         bb->Release();
         return;
     }
-    if (!page.empty()) copyRows(r.view + nuisurf::slotOffset(r.front, r.w, r.h), r.w * 4, c.mapped, page);
+    if (!page.empty()) {
+        if (sample) {
+            sample->bytes = static_cast<uint64_t>(page.rowBytes) * page.h;
+            sample->copyBegin = profileClock();
+        }
+        copyRows(r.view + nuisurf::slotOffset(r.front, r.w, r.h), r.w * 4, c.mapped, page);
+        if (sample) sample->copyEnd = profileClock();
+    }
     if (!cur.empty()) {
         uint32_t px[kCursorSize * kCursorSize];
         nuisurf::drawArrow(px, kCursorSize, kCursorSize);
@@ -944,6 +1000,7 @@ void drawFrame(IDXGISwapChain* sc) {
     }
 
     // Record.
+    if (sample) sample->recordBegin = profileClock();
     if (!check(c.alloc->Reset(), "CommandAllocator::Reset") || !check(r.list->Reset(c.alloc, nullptr), "CommandList::Reset")) {
         bb->Release();
         return;
@@ -1003,22 +1060,27 @@ void drawFrame(IDXGISwapChain* sc) {
     ++r.frame;
     if (!page.empty()) r.texNeedFull = false;
     if (!cur.empty()) r.cursorFilled = true;
+    if (sample) {
+        sample->submit = profileClock();
+        if (drawPage) sample->result = r.pictureUndrawn ? nuiprof::Result::Fresh : nuiprof::Result::Repeat;
+    }
+    if (drawPage) r.pictureUndrawn = false;
     g_draws.fetch_add(1, std::memory_order_relaxed);
 }
 
 // drawFrame with every exception kept in here: an SEH one (an access violation) and a C++ one each end the
 // drawing for the session instead of the game.
-bool drawCpp(IDXGISwapChain* sc) {
+bool drawCpp(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
     try {
-        drawFrame(sc);
+        drawFrame(sc, sample, epoch);
         return true;
     } catch (...) {
         return false;
     }
 }
-int drawSeh(IDXGISwapChain* sc) {
+int drawSeh(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
     __try {
-        return drawCpp(sc) ? 0 : 1;
+        return drawCpp(sc, sample, epoch) ? 0 : 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 2;
     }
@@ -1026,10 +1088,14 @@ int drawSeh(IDXGISwapChain* sc) {
 
 thread_local int t_depth = 0;  // Present1 may be inside Present (or the other way) in some runtime: draw once
 
-void onPresent(IDXGISwapChain* sc, UINT flags) {
+void onPresent(IDXGISwapChain* sc, UINT flags, nuiprof::Sample* sample, uint32_t epoch) {
     if (t_depth != 1 || (flags & DXGI_PRESENT_TEST) || !g_on.load(std::memory_order_acquire)) return;
-    if (!TryAcquireSRWLockExclusive(&g_drawLock)) return;  // another thread is presenting: this frame goes without
-    const int r = g_on.load(std::memory_order_acquire) ? drawSeh(sc) : 0;
+    if (!TryAcquireSRWLockExclusive(&g_drawLock)) {
+        if (sample && g_profileChain.load(std::memory_order_relaxed) == reinterpret_cast<uintptr_t>(sc))
+            sample->result = nuiprof::Result::Busy;
+        return;  // another thread is presenting: this frame goes without
+    }
+    const int r = g_on.load(std::memory_order_acquire) ? drawSeh(sc, sample, epoch) : 0;
     ReleaseSRWLockExclusive(&g_drawLock);
     if (r == 1) failNow("a C++ exception while drawing in the game's frame");
     if (r == 2) failNow("an access violation while drawing in the game's frame");
@@ -1041,11 +1107,35 @@ void afterPresent(IDXGISwapChain* sc, HRESULT hr) {
         failNow("the game's Present says its device was removed (" + hex(hr) + ")");
 }
 
+// One trace record per outer game Present; DXGI_PRESENT_TEST and other chains are not frames.
+template <typename Present>
+HRESULT timedPresent(IDXGISwapChain* sc, UINT flags, Present&& call) {
+    const uint32_t token = t_depth == 1 && !(flags & DXGI_PRESENT_TEST) ? g_profile.active() : 0;
+    if (!token) {
+        onPresent(sc, flags, nullptr, 0);
+        return call();
+    }
+    nuiprof::Sample s{};
+    s.begin = profileClock();
+    if (!s.begin || s.begin >= g_profileUntil.load(std::memory_order_relaxed)) {
+        onPresent(sc, flags, nullptr, 0);
+        return call();
+    }
+    onPresent(sc, flags, &s, token);
+    if (s.result != nuiprof::Result::Ignore) s.present = profileClock();
+    const HRESULT hr = call();
+    if (s.result != nuiprof::Result::Ignore) {
+        s.end = profileClock();
+        s.hr = static_cast<int32_t>(hr);
+        g_profile.push(token, s);
+    }
+    return hr;
+}
+
 HRESULT STDMETHODCALLTYPE presentHook(IDXGISwapChain* sc, UINT sync, UINT flags) {
     InHook in;
     ++t_depth;
-    onPresent(sc, flags);
-    const HRESULT hr = orig<PresentFn>(P_PRESENT)(sc, sync, flags);
+    const HRESULT hr = timedPresent(sc, flags, [&] { return orig<PresentFn>(P_PRESENT)(sc, sync, flags); });
     --t_depth;
     afterPresent(sc, hr);
     return hr;
@@ -1054,8 +1144,7 @@ HRESULT STDMETHODCALLTYPE presentHook(IDXGISwapChain* sc, UINT sync, UINT flags)
 HRESULT STDMETHODCALLTYPE present1Hook(IDXGISwapChain1* sc, UINT sync, UINT flags, const DXGI_PRESENT_PARAMETERS* p) {
     InHook in;
     ++t_depth;
-    onPresent(sc, flags);
-    const HRESULT hr = orig<Present1Fn>(P_PRESENT1)(sc, sync, flags, p);
+    const HRESULT hr = timedPresent(sc, flags, [&] { return orig<Present1Fn>(P_PRESENT1)(sc, sync, flags, p); });
     --t_depth;
     afterPresent(sc, hr);
     return hr;
@@ -1201,6 +1290,22 @@ bool install(std::string& why) {
 uint64_t lastReady() { return g_lastReady.load(std::memory_order_acquire); }
 
 uint32_t draws() { return g_draws.load(std::memory_order_relaxed); }
+
+void startProfile(unsigned seconds) {
+    LARGE_INTEGER hz{};
+    QueryPerformanceFrequency(&hz);
+    const uint64_t now = profileClock();
+    g_profileUntil.store(now + static_cast<uint64_t>(hz.QuadPart) * seconds, std::memory_order_relaxed);
+    g_profile.start(now);
+}
+void stopProfile() {
+    g_profile.stop(std::min(profileClock(), g_profileUntil.load(std::memory_order_relaxed)));
+}
+std::string profileJson() {
+    LARGE_INTEGER hz{};
+    QueryPerformanceFrequency(&hz);
+    return nuiprof::json(g_profile.trace(), static_cast<uint64_t>(hz.QuadPart));
+}
 
 bool failed(std::string& why) {
     if (!g_failed.load(std::memory_order_acquire)) return false;
