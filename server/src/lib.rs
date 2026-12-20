@@ -2518,7 +2518,7 @@ impl Core {
             return;
         }
         match it {
-            Item::Node { net, node, version, data } => {
+            Item::Node { net, node, version, mut data } => {
                 let Some(e) = self.entities.get(&net) else { return };
                 // A player's name is the server's: it is what HELLO said.
                 if e.owner != id || (node == NODE_IDENTITY && e.kind == ENTITY_PLAYER) {
@@ -2534,6 +2534,11 @@ impl Core {
                 let player_vehicle = node == NODE_VEHICLE && net == id && e.kind == ENTITY_PLAYER;
                 if player_vehicle && self.names_a_held_seat(id, &data) {
                     return;
+                }
+                if player_vehicle {
+                    // Cache and relay the same seat decision as the authority. The input
+                    // can still name the previous car while the player has already left.
+                    self.on_vehicle_node(id, &mut data);
                 }
                 let Some(e) = self.entities.get_mut(&net) else { return };
                 // A player's weapon, when it changes (not its aim flag): one console line, for the sync audit's reader.
@@ -2564,9 +2569,6 @@ impl Core {
                     self.log.push(if w == 0 { format!("weapon: {name} (id {id}) holds nothing") } else { format!("weapon: {name} (id {id}) holds 0x{w:08X}") });
                 }
                 let player_health = node == NODE_HEALTH && net == id && e.kind == ENTITY_PLAYER;
-                if player_vehicle {
-                    self.on_vehicle_node(id, &data);
-                }
                 if player_health && data.len() >= 3 {
                     self.on_health_node(id, data[2] != 0);
                 }
@@ -3698,8 +3700,9 @@ impl Core {
 
     /// A player's VEHICLE node: the seats it held elsewhere go free, the one it names is its, and a driver who
     /// takes vehicles becomes the owner (an older client keeps its own vehicle).
-    fn on_vehicle_node(&mut self, id: u16, data: &[u8]) {
-        let Some((mut vnet, seat)) = read_vehicle(data) else { return };
+    fn on_vehicle_node(&mut self, id: u16, data: &mut [u8]) {
+        let Some((reported, seat)) = read_vehicle(data) else { return };
+        let mut vnet = reported;
         let now = self.now;
         // Just pulled out of that seat by a jack: its game still names it until its ped is out.
         if let Some(e) = self.entities.get_mut(&vnet) {
@@ -3716,6 +3719,10 @@ impl Core {
                 self.log.push(format!("vehicle {vnet}: {who} says it sits in seat {seat}, but is more than {SEAT_REACH} m away: ignored"));
                 vnet = 0;
             }
+        }
+        if reported != vnet {
+            // The wire prefix is (u16 vehicle, i8 seat); retain any optional trailing data.
+            data[..3].fill(0);
         }
         let mut news = Vec::new();
         let mut left_driving = Vec::new();
