@@ -126,3 +126,28 @@ JavaScript's `setTick` callbacks also show individual scopes labeled by the ID r
 `await`. This detail is collected only while recording. Standalone JavaScript timers (`setTimeout`, etc.) are not
 in the recording; `resmon` counts them. A recording ends by itself at 300,000 calls. It holds resource, file, event and
 command names, never what was sent.
+
+## Local read-only health
+
+Start the process with `--health-port 17990` to let a monitor **on the same host/container** read a small JSON snapshot:
+
+```sh
+curl -sS http://127.0.0.1:17990/healthz
+```
+
+The extra TCP listener is off by default. It binds only to IPv4 loopback, not the game port or the public
+`/info.json`, `/dynamic.json` or `/players.json` listener. It accepts only a GET to that exact path, using the
+numeric loopback address and port as the Host header. It does not accept a console command or expose player
+identifiers, names, resource names, addresses, config, trace contents or files. It does not enable CORS.
+Do not port-forward or publish the health listener via a reverse proxy; any process with access to that
+loopback network can read the aggregate snapshot.
+
+The snapshot's `schema: 1` includes server uptime and sample age in milliseconds, player count/capacity,
+entity count, configured tick rate, and peak tick lateness in microseconds over the last sampling window.
+With scripts enabled it adds total script time per second, longest script call, Lua memory, resource count
+and whether the profiler is recording, without starting a recording or collecting its contents.
+
+Samples update once a second from the game loop. `starting` and `stale` (no new sample for three seconds)
+return HTTP 503; monitor requests are served independently of game ticks. `degraded` returns HTTP 200 when
+the previous sampling window ended with at least one nominal tick of delay; it is a performance hint, not
+a liveness failure. `ok` means fresh and below that threshold, not that a client has joined or been tested.
