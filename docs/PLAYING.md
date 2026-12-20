@@ -137,6 +137,27 @@ kept. If larp has no `game-dir.txt`, tell it where the game is: `vimp config gam
 
 `vimp help` lists every command.
 
+## When something goes wrong
+
+The game does not open, Connect stays on "Starting game", or the game closes: open **Settings > Save
+diagnostics**. It makes `vimp-diagnostics-<date>.zip` in the `diagnostics` folder beside `config.ini` and shows it
+in Explorer: send that file to whoever helps you (Discord, a GitHub issue). It holds:
+
+- `summary.txt`: VI:MP's version, Windows', the build and its folders, `vimp status`, whether the game's process
+  and the build's program run now, and which files it found.
+- `vimp-launcher.log`: what the launcher did, one line each: every Connect, every line `vimp play` said, when the
+  game's process was seen and when it closed, every notice. It starts over past 1 MB (the previous one is kept as
+  `vimp-launcher.old.log`).
+- `mods-guard.log` and `mods-installed.txt`: whether the guard saw the game and when it took the client out.
+- The newest `vimp-play-<profile>.log` files from the game folder (what the build printed while starting the game),
+  and the newest `.log` files from the build's `mods` folder (`vimp.log`, `vimp-switch.log`...) with `vimp.ini`. No
+  `vimp.log` there means the game never loaded the client.
+- `config.ini`, with the value of any key that names a password, token or secret replaced by `<removed>`.
+
+Each log is cut to its last 2 MB. It holds your player name and your folders' paths. "Open the logs folder", under
+the button, opens the folder beside `config.ini`. If the game is not seen within 2 minutes of Connect, the launcher
+says so and points here.
+
 ## Remove VI:MP
 
 - Installed with the Setup: Settings > Apps > VI:MP.

@@ -22,6 +22,7 @@ use tao::window::{Icon, WindowBuilder};
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 use wry::{WebContext, WebViewBuilder};
 
+use crate::diag;
 use crate::discord;
 use crate::hostcfg::{self, HostCfg};
 use crate::hub;
@@ -1520,6 +1521,7 @@ impl Host {
     }
 
     fn notice(&self, kind: &str, text: &str) {
+        diag::log(&format!("notice ({kind}): {text}"));
         self.eval(format!("window.vimp.notice&&window.vimp.notice({{kind:{},text:{}}})", jstr(kind), jstr(text)));
     }
 
@@ -1693,6 +1695,15 @@ impl Host {
                 let Some(url) = field(msg, "link").as_deref().and_then(link_url) else { return };
                 if !open_url(url) {
                     self.notice("bad", &format!("Could not open {url}"));
+                }
+            }
+            "diag" => {
+                let me = self.clone();
+                std::thread::spawn(move || me.save_diagnostics());
+            }
+            "logs_open" => {
+                if !show_in_explorer(&diag::dir(), false) {
+                    self.notice("bad", &format!("Could not open {}", diag::dir().display()));
                 }
             }
             "copy" => {
@@ -2637,6 +2648,7 @@ impl Host {
             let label = server_label.as_deref().unwrap_or(&addr);
             let my_gen = me.session_gen.fetch_add(1, Ordering::SeqCst) + 1;
             let mut log = vec![format!("Connecting to {addr}"), format!("Profile: {name}")];
+            diag::log(&format!("Connect: {label} ({addr}) as {name}"));
             me.join_progress("Preparing client", "Checking client files beside vimp.exe…", 0.06, &log);
             me.prefetch(&addr, password.as_deref(), &mut log);
             me.notice("info", &format!("Starting the game on {addr} as {name}..."));
@@ -2655,6 +2667,7 @@ impl Host {
             let out = child.map_err(|e| e.to_string()).and_then(|c| me.follow_play(c, label, &mut log));
             match out {
                 Ok(o) if o.success => {
+                    diag::log("vimp play ended well: waiting for the game's process");
                     log.push("Game process started".into());
                     *me.playing.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(Playing { addr: addr.clone(), name: server_label.clone(), since: now_ms() / 1000, started: Instant::now() });
@@ -2668,6 +2681,7 @@ impl Host {
                     return;
                 }
                 Ok(o) => {
+                    diag::log(&format!("vimp play failed: {}", o.stderr.trim()));
                     let err = o.stderr.trim().trim_start_matches("vimp: ");
                     me.notice("bad", if err.is_empty() { "vimp play failed" } else { err });
                 }
@@ -2724,7 +2738,7 @@ impl Host {
                     success: false,
                     stderr: format!(
                         "vimp play said nothing for {} s and was stopped. Last: {}. Try again; if it stops at the same place, \
-                         send vimp-launcher.log and the vimp-play log from the game layer's folder.",
+                         send the file that Settings > Save diagnostics makes.",
                         PLAY_STALL.as_secs(),
                         if said.is_empty() { "nothing yet" } else { said.as_str() }
                     ),
@@ -2746,6 +2760,7 @@ impl Host {
             return;
         }
         *said = line.to_string();
+        diag::log(&format!("vimp play: {line}"));
         log.push(line.to_string());
         if log.len() > 40 {
             log.drain(..log.len() - 40);
@@ -2781,6 +2796,7 @@ impl Host {
             match watch_step(stage, started.elapsed(), running, held) {
                 Watch::Stay => continue,
                 Watch::To(next) => {
+                    diag::log(&format!("the game's process is running ({} s after vimp play)", started.elapsed().as_secs()));
                     stage = next;
                     // Not over a newer Connect that is on its way (it waits for nothing of ours).
                     if self.stage.compare_exchange(STAGE_STARTING, next, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
@@ -2791,11 +2807,96 @@ impl Host {
                     if self.session_gen.load(Ordering::SeqCst) != my_gen {
                         return;
                     }
+                    if held {
+                        diag::log(&format!("the game closed ({} s after vimp play)", started.elapsed().as_secs()));
+                    } else {
+                        // Connect comes back with nothing said: say why, and where to look.
+                        self.notice(
+                            "bad",
+                            &format!(
+                                "The game did not open within {} s. Settings > Save diagnostics makes a .zip with the logs to send.",
+                                START_GRACE.as_secs()
+                            ),
+                        );
+                    }
                     let _ = self.stage.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |s| (s != STAGE_LAUNCHING).then_some(STAGE_NONE));
                     self.set_session(STAGE_NONE, "", "");
                     let _ = self.refresh.send(());
                     return;
                 }
+            }
+        }
+    }
+
+    /// Settings > Save diagnostics: VI:MP's logs and a summary of this setup in one .zip beside config.ini
+    /// (diag.rs), shown in Explorer, to send to whoever helps.
+    fn save_diagnostics(&self) {
+        self.notice("info", "Saving diagnostics...");
+        let ctx = Ctx::load();
+        let dir = diag::dir();
+        let mut parts = vec![
+            diag::Part::new("vimp-launcher.log", diag::launcher_log()),
+            diag::Part::new("vimp-launcher.old.log", dir.join("vimp-launcher.old.log")),
+            diag::Part::new("mods-guard.log", dir.join("mods-guard.log")),
+            diag::Part::new("mods-installed.txt", dir.join("mods-installed.txt")),
+            diag::Part { name: "config.ini".into(), path: ctx.cfg_path.clone(), redact: true },
+        ];
+        let mut summary = format!(
+            "VI:MP diagnostics, {} UTC\nVI:MP {} ({})\nWindows: {}\nconfig.ini: {}\n",
+            diag::stamp(now_ms()),
+            update::current(),
+            std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
+            windows_version(),
+            ctx.cfg_path.display()
+        );
+        let stage = match self.stage.load(Ordering::SeqCst) {
+            STAGE_STARTING => "starting (vimp play is done, the game's process was not seen yet)",
+            STAGE_INGAME => "in game (the game's process runs)",
+            STAGE_LAUNCHING => "launching (vimp play runs)",
+            _ => "none",
+        };
+        summary.push_str(&format!("Launcher's game: {stage}; a VI:MP game runs: {}\n", crate::game_running()));
+        let mut names = vec!["game_scarlett_master.exe".to_string()];
+        match ctx.runtime(None, None) {
+            Ok(rt) => {
+                summary.push_str(&format!(
+                    "Build: {}\nGame folder: {}\nProgram: {}\nMods: {}\nGame: {}\n",
+                    rt.label(),
+                    rt.root.display(),
+                    rt.exe.display(),
+                    rt.mods.display(),
+                    ctx.get("game").unwrap_or_else(|| "(the build's own)".into())
+                ));
+                if let Some(n) = rt.exe.file_name() {
+                    names.push(n.to_string_lossy().to_string());
+                }
+                for p in diag::newest(&rt.root, "vimp-play-", ".log", 3) {
+                    let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    parts.push(diag::Part::new(n, p));
+                }
+                for p in diag::newest(&rt.mods, "", ".log", 6) {
+                    let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    parts.push(diag::Part::new(format!("mods-{n}"), p));
+                }
+                parts.push(diag::Part::new("mods-vimp.ini", rt.mods.join("vimp.ini")));
+            }
+            Err(e) => summary.push_str(&format!("Build: none ({e})\n")),
+        }
+        summary.push_str(&format!("\nvimp status\n{}\n", own_output(&["status"])));
+        summary.push_str(&format!("Running now\n{}\n", running_programs(&names)));
+        let out = dir.join("diagnostics").join(format!("vimp-diagnostics-{}", diag::stamp(now_ms()).replace([' ', ':'], "-")));
+        if let Err(e) = diag::gather(&out, &summary, &parts) {
+            self.notice("bad", &format!("Could not save diagnostics: {e}"));
+            return;
+        }
+        match diag::zip(&out) {
+            Ok(zip) => {
+                show_in_explorer(&zip, true);
+                self.notice("ok", &format!("Diagnostics saved: {}. Send that file to whoever helps you.", zip.display()));
+            }
+            Err(e) => {
+                show_in_explorer(&out, false);
+                self.notice("info", &format!("Diagnostics saved in {} (no .zip: {e}). Send that folder.", out.display()));
             }
         }
     }
@@ -3009,6 +3110,60 @@ fn relaunch(exe: &Path) -> Result<(), String> {
     }
 }
 
+/// Opens a folder in Explorer, or (select) the folder that holds a file, with the file picked.
+fn show_in_explorer(path: &Path, select: bool) -> bool {
+    let explorer = std::env::var_os("SystemRoot")
+        .map(|r| PathBuf::from(r).join("explorer.exe"))
+        .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+    let _ = std::fs::create_dir_all(if select { path.parent().unwrap_or(path) } else { path });
+    let mut c = Command::new(explorer);
+    // A Windows path has no quote in it: `/select,"C:\a b\c.zip"` as Explorer reads it.
+    if select {
+        c.raw_arg(format!("/select,\"{}\"", path.display()));
+    } else {
+        c.raw_arg(format!("\"{}\"", path.display()));
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
+}
+
+/// What this vimp.exe says for `args` (vimp status), for the diagnostics.
+fn own_output(args: &[&str]) -> String {
+    let exe = std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe"));
+    match Command::new(exe).args(args).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output() {
+        Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim_end().to_string(),
+        Err(e) => format!("(cannot run: {e})"),
+    }
+}
+
+/// The lines of `tasklist` for these programs (the game, the build's program, vimp): which of them run now.
+fn running_programs(names: &[String]) -> String {
+    let mut c = Command::new("tasklist");
+    c.args(["/FO", "CSV", "/NH"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+    let Ok(o) = c.output() else { return "(tasklist did not run)".into() };
+    let mut want: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+    want.extend(["vimp.exe".into(), "vimp-server.exe".into()]);
+    let lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter(|l| {
+            let first = l.split(',').next().unwrap_or("").trim_matches('"').to_ascii_lowercase();
+            want.contains(&first)
+        })
+        .map(str::to_string)
+        .collect();
+    if lines.is_empty() { format!("(none of {})", want.join(", ")) } else { lines.join("\n") }
+}
+
+/// `ver`'s line: Windows' version.
+fn windows_version() -> String {
+    Command::new("cmd")
+        .args(["/C", "ver"])
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
 fn wait_for_old(pid: u32) {
     const SYNCHRONIZE: u32 = 0x0010_0000;
     let h = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
@@ -3211,6 +3366,12 @@ pub fn run(from_explorer: bool, link: Option<String>) -> Result<(), String> {
     let updated_from = std::env::var("VIMP_UPDATED_FROM").ok();
     std::env::remove_var("VIMP_UPDATED_FROM");
     std::env::remove_var("VIMP_WAIT_PID");
+    diag::rotate(&diag::launcher_log());
+    diag::log(&format!(
+        "VI:MP {} opened: {}",
+        update::current(),
+        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
+    ));
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = WindowBuilder::new()
