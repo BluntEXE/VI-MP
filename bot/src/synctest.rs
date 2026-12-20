@@ -794,6 +794,8 @@ pub struct Lane {
     /// On foot: how fast it goes now (it speeds up and slows down as a player does, not from 0 to a sprint at once).
     foot_speed: f32,
     last: Option<u64>,
+    // Last position before a new lineup, kept until the first pose on the new lane.
+    before_lineup: Option<[f32; 3]>,
     jump_at: u64,
     next_jump: u64,
     last_round: Option<u64>,
@@ -835,6 +837,7 @@ impl Lane {
             heading: 0.0,
             foot_speed: 0.0,
             last: None,
+            before_lineup: None,
             jump_at: 0,
             next_jump: 0,
             last_round: None,
@@ -876,6 +879,9 @@ impl Lane {
     /// `synctest:go`: the lanes in front of a player at `origin` facing `heading`; this lane starts over. A car lane
     /// lets its old car go and takes a new one (the resource hides every car on the lanes first, its own too).
     pub fn go(&mut self, cl: &mut Client, id: u16, field: Field, now: u64) {
+        if self.last.is_some() && !self.kind.has_car() {
+            self.before_lineup = Some(self.pos());
+        }
         if self.car.seated {
             self.leave_car(cl, id, now);
         }
@@ -1391,6 +1397,13 @@ impl Lane {
             }
         }
         self.set_motion(cl, id, mstate, mbits, mcar);
+        // /synctest moves an already visible bot back to the start in one tick.
+        // Mark that discontinuity at the new pose's time, never during a normal leg.
+        if let Some(prev) = self.before_lineup.take() {
+            if lineup_teleport(prev, pos) {
+                cl.event(id, EVENT_TELEPORT, pos.iter().flat_map(|v| v.to_le_bytes()).collect(), now);
+            }
+        }
         cl.send_move(id, Pose { pos, heading: self.heading, vel, flags, rot: [0.0; 2], spin: None }, now);
 
         if let Some(net) = self.car.net {
@@ -1430,12 +1443,36 @@ pub fn field_from(nums: &[f64]) -> Option<Field> {
     Some(Field::new([nums[1] as f32, nums[2] as f32, nums[3] as f32], heading.to_radians(), length, gap))
 }
 
+fn lineup_teleport(prev: [f32; 3], pos: [f32; 3]) -> bool {
+    (pos[0] - prev[0]).hypot(pos[1] - prev[1]) > 8.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn field() -> Field {
         Field::new([100.0, -50.0, 7.0], 0.0, LENGTH_M, GAP_M)
+    }
+
+    #[test]
+    fn lineup_only_marks_a_discontinuous_restart_once() {
+        let mut cl = Client::new("t");
+        for kind in [Kind::Run, Kind::Sprint] {
+            let mut lane = Lane::selected(kind, 0, 1, 1, 1);
+            lane.go(&mut cl, 1, field(), 0);
+            assert!(lane.before_lineup.is_none());
+            lane.step(&mut cl, 1, 50);
+            lane.along = 15.0;
+            let old = lane.pos();
+            lane.go(&mut cl, 1, field(), 100);
+            lane.go(&mut cl, 1, field(), 101);
+            assert_eq!(lane.before_lineup, Some(old));
+            assert!(lineup_teleport(old, lane.pos()));
+            lane.step(&mut cl, 1, 150);
+            assert!(lane.before_lineup.is_none());
+        }
+        assert!(!lineup_teleport([0.0; 3], [8.0, 0.0, 0.0]));
     }
 
     /// Every lane runs ahead of the player (north for heading 0), side by side, none on another.
