@@ -19,6 +19,11 @@ namespace CsDemo
                 Debug.WriteLine($"cs got ping {s} {n}");
                 TriggerEvent("csdemo:pong", s, n * 2);
             });
+            int zone = API.CreateColshapeRectangle(1f, 2f, 3f, 4f, 8f, 0.5f), yard = API.CreateColshapePolygon(0f, 5f, new[] { 0f, 0f, 9f, 0f, 9f, 9f });
+            float x = 0, y = 0, z = 0, width = 0, depth = 0, heading = 0;
+            bool found = API.GetColshapeRectangleData(zone, ref x, ref y, ref z, ref width, ref depth, ref heading);
+            Debug.WriteLine($"cs zone {zone} {yard} {found} {x} {y} {z} {width} {depth} {heading} {API.IsColshapeCircle(zone)} {API.IsPointInsideColshape(yard, 8f, 1f, 2f)} {API.CreateColshapeSphere(1f, 2f, 3f, 0f)}");
+            EventHandlers["onColshapeEnter"] += new Action<int, int>((entity, shape) => Debug.WriteLine($"cs entered {entity} {shape}"));
             Exports.Add("csTriple", new Func<int, int>(x => x * 3));
             Exports.Add("csLater", new Func<int, Task<int>>(async x =>
             {
@@ -35,7 +40,7 @@ namespace CsDemo
             {
                 int ped = API.GetPlayerPed("7"), car = API.GetVehiclePedIsIn(ped, false);
                 Debug.WriteLine($"cs ped {API.GetEntityType(ped)} {API.IsPedAPlayer(ped)} {API.GetEntityHealth(ped)} {API.GetEntityHeading(ped)} {API.GetSelectedPedWeapon(ped):X8} car {car} {API.GetVehiclePedIsIn(ped, true)}");
-                Debug.WriteLine($"cs car {API.GetEntityType(car)} {API.GetPedInVehicleSeat(car, -1)} {API.GetPedInVehicleSeat(car, 0)} {API.NetworkGetEntityOwner(car)} {API.GetEntityModel(car):X8} {Function.Call<ulong>(Hash.GET_ENTITY_MODEL, car):X16}");
+                Debug.WriteLine($"cs car {API.GetEntityType(car)} {API.GetPedInVehicleSeat(car, -1)} {API.GetPedInVehicleSeat(car, 0)} {API.NetworkGetEntityOwner(car)} {API.GetEntityModel(car):X8} {API.GetEntityModelKey(car):X16} {Function.Call<ulong>(Hash.GET_ENTITY_MODEL, car):X16}");
                 bool lights = false, high = true;
                 bool read = API.GetVehicleLightsState(car, ref lights, ref high);
                 Vector3 turn = API.GetEntityRotation(car), go = API.GetEntityVelocity(car);

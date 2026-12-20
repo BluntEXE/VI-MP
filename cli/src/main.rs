@@ -103,8 +103,11 @@ play options:
   --save               freeroam starting from your save (default in freeroam: a new game, its prologue
                        ended, in a data folder of VI:MP's own, <larp>\\vimp\\<name>\\data or, for VIctory,
                        Darner and a layer built from its source, %LOCALAPPDATA%\\ViMP\\<layer>\\<name>\\data,
-                       made once from the layer's
-                       without the saves; settings and profile kept, the game's saves there cleared on
+                       made once from the layer's data. On native macOS the default outside the runtime is
+                       ~/Library/Application Support/ViMP/<layer>/<name>/data unless LOCALAPPDATA is set.
+                       Old profiles inside a source workspace are not moved; choose another name or copy
+                       the old profile out and use --save --data <copied data folder>.
+                       Fresh data starts without saves; settings and profile kept, its saves are cleared on
                        every start; your story is never touched)
   --base-save          freeroam from VI:MP's base save instead of a new game (base-save beside vimp.exe,
                        past the prologue: the pause map opens, but the story's texts, calls and
@@ -1176,7 +1179,10 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         let from = data_var.as_ref().and_then(|v| env.get(v).cloned().or_else(|| inherited(v))).unwrap_or_default();
         match data_var {
             Some(var) if !from.is_empty() => {
-                let to = rt.vimp_data(&file_word(name.as_deref()));
+                let to = match rt.vimp_data(&file_word(name.as_deref())) {
+                    Ok(to) => to,
+                    Err(e) => return fail(e),
+                };
                 if !dry {
                     if let Err(e) = fresh_data(Path::new(&from), &to) {
                         return fail(e);
@@ -1318,7 +1324,14 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     );
     if dry {
         for (k, v) in &env {
-            println!("  {k}={}", if k == "VIMP_PASSWORD" && !v.is_empty() { "***" } else { v });
+            // The password, and the Discord pass (good for a day at that server), stay out of what may be pasted
+            // into a bug report: the pass shows only which server it is for.
+            let shown = match k.as_str() {
+                "VIMP_PASSWORD" if !v.is_empty() => "***".to_string(),
+                "VIMP_DISCORD_PASS" => format!("{}|***", v.rsplit_once('|').map_or("", |(s, _)| s)),
+                _ => v.clone(),
+            };
+            println!("  {k}={shown}");
         }
         println!("{} {args} > {}", quote(&larp_exe.display().to_string()), quote(&log.display().to_string()));
         return ExitCode::SUCCESS;
@@ -2127,7 +2140,8 @@ fn open_window(_: bool) -> ExitCode {
 /// Once per part that moved from the core into a resource (hostcfg::MOVED_TO_RESOURCES): the server\server.cfg
 /// that the installer or an older release put there gets its `ensure` line, so hosting keeps that part after the
 /// update. config.ini's `server_cfg_moved` lists the ones done; a part whose resource folder is not there yet is
-/// tried again next time. The user's own edits stay: a cfg that names it (even `#ensure voice`) is left alone.
+/// tried again next time. The user's own edits stay: a cfg that names it (even `#ensure voice`, including in a
+/// nested `exec` file) is left alone. If an included cfg cannot be checked, defer without marking it done.
 fn migrate_server_cfg() {
     let mut ctx = Ctx::load();
     let done: Vec<String> = ctx.get("server_cfg_moved").unwrap_or_default().split(',').map(|s| s.trim().to_string()).collect();
@@ -2143,7 +2157,8 @@ fn migrate_server_cfg() {
     if todo.is_empty() {
         return;
     }
-    if let Some(new) = hostcfg::add_moved(&text, &todo) {
+    let Ok(migration) = hostcfg::add_moved(&path, &text, &todo) else { return };
+    if let Some(new) = migration {
         if std::fs::write(&path, new).is_err() {
             return;
         }

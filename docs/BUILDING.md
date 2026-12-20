@@ -26,6 +26,7 @@ needs Windows, and anything that changes what players see needs a run in the gam
 
 - Rust (cargo) and Visual Studio 2022 Build Tools with CMake (MSVC).
 - ViceHook from the `larp-support` branch of [ACDevkit/vicehook](https://github.com/ACDevkit/vicehook) (MIT).
+  The pinned [overlay fix](https://github.com/ACDevkit/vicehook/commit/ca2620d665cec897908921f0de695bd77e7951a2) creates the overlay without a window owner, so painting it does not couple its input queue to the game thread. The VI:MP patch for background drawing still applies.
   `tools\fetch-vicehook.ps1` gets it the way a release does (the commit `release.yml` pins, with
   `third_party\vicehook-patches` applied) and builds it in `vicehook` beside this repo (or `-Dest <folder>`).
   Reusing a checkout verifies both the Git revision and patch state. If a patch conflicts with local changes,

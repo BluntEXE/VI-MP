@@ -267,14 +267,17 @@ Lua functions from game natives. The overlap by group gives a first indication o
 
 **Possible and clear: emulate with other natives or with VI:MP's own data.**
 
-- Network: `NetworkGetNetworkIdFromEntity`, `NetworkGetEntityFromNetworkId`, `NetworkDoesNetworkIdExist`,
-  `NetworkHasControlOfEntity`, `NetworkGetEntityOwner`, `NetworkIsSessionStarted`. They come from VI:MP's entity
-  registry, not from the game.
+- Network (done, docs/CLIENT-API.md): `NetworkGetNetworkIdFromEntity`, `NetworkGetEntityFromNetworkId`,
+  `NetworkDoesNetworkIdExist`, `NetworkHasControlOfEntity`, `NetworkRequestControlOfEntity`, `NetworkGetEntityOwner`,
+  `NetworkIsSessionStarted`. They come from VI:MP's entity registry, not from the game.
+- Entity lists (done, docs/CLIENT-API.md): `GetGamePool` and `FindFirstPed`, `FindFirstVehicle` and `FindFirstObject`, from
+  the game's own pools. Pickups are not read yet.
 - Maths: `GetDistanceBetweenCoords`, and `GetEntityVelocity` if there is another way to read it.
 - The "disabled" variants of the controls (`IsDisabledControlPressed`): the game has the normal ones.
 - Creation: GTA VI creates asynchronously (`VI_CREATE_PED_ASYNC`, `VI_CREATE_VEHICLE_ASYNC`,
-  `VI_CREATE_OBJECT_ASYNC`). `CreateVehicle` and `CreateObject` are offered with FiveM's signature by waiting inside
-  the script's thread (docs/CLIENT-API.md); `CreatePed` is not yet. `map` files and `stream/` folders: docs/MAPS.md.
+  `VI_CREATE_OBJECT_ASYNC`). `CreateVehicle`, `CreateObject` and `CreatePed` are offered with FiveM's signature by waiting
+  inside the script's thread (docs/CLIENT-API.md). A ped is on that client only, its heading is in radians and it goes
+  with its resource. `map` files and `stream/` folders: docs/MAPS.md.
 
 **Needs research, one by one.**
 
@@ -287,8 +290,9 @@ Lua functions from game natives. The overlap by group gives a first indication o
 - Clothing: there is no `SetPedComponentVariation`. There are `_GET_PERSCHAR_OUTFIT` and `_SET_PERSCHAR_OUTFIT` and
   an inventory system (ITEMDATABASE, INVENTORY). FiveM clothing resources will not work as they are: the component
   numbers belong to GTA Online's models.
-- Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim`: VI has `PLAY_ENTITY_SCRIPTED_ANIM`), vehicle mods,
-  plates, fuel, weather, sounds, screen fades (`DoScreenFadeOut`), notifications and on-screen help.
+- Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim` plays on peds made by `CreatePed`, whole body, through
+  `PLAY_ENTITY_SCRIPTED_ANIM`; the flags, and the player's own ped, are missing), vehicle mods, plates, fuel, weather,
+  sounds, screen fades (`DoScreenFadeOut`), notifications and on-screen help.
 - The 552 natives with a guide name (they start with `_`) are not exposed to scripts. They can be, with an
   "unreviewed" warning.
 
@@ -315,7 +319,7 @@ can find on each side. Some are stubs. For example, the server's `GetPlayerToken
 | HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` and `PerformHttpRequestAwait`: done (the system's `curl`, off the server's loop). `SetHttpHandler`: possible |
 | Entities on the server | `GetEntityHealth`, `GetVehiclePedIsIn` and `GetAllVehicles` already work with the server's synchronized entities. Other functions depend on which data VI:MP syncs. |
 | Buckets and culling | Server scripts can get and set a player or entity's routing bucket. There is no per-player `SetPlayerCullingRadius` API. |
-| Colshapes | Possible: pure geometry on the server |
+| Colshapes | Done, on the server and in the game: players, NPCs and vehicles, not objects |
 | Raw keys (`IsRawKeyDown`...) | Possible in `vimp.asi` |
 | Client session (`GetCurrentServerEndpoint`, `GetGameBuildNumber`) | Implemented. `IsNuiFocused` also works on the client. |
 | NUI and DUI | Section 7 |
@@ -583,7 +587,7 @@ Tested with `cargo test`, the pma-voice server with a bot joining radio 5, and t
 
 7. **The game's natives as they are.** GTA VI's names in CamelCase and GTA VI's arguments, with no GTA V or RedM
    aliases, at least for now; see "As in the game" in section 4. What the engine needs on top is done by
-   `vimp.asi` underneath. The GTA V-named functions proposed above (`CreatePed`, `AddBlipForCoord`...) wait.
+   `vimp.asi` underneath. The GTA V-named functions proposed above (`AddBlipForCoord`...) wait.
 
 ## Resource API parity checks (2026-12-19)
 

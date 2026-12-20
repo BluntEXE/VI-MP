@@ -38,6 +38,11 @@ def apply(natives, src_name, ours=None):
         else:
             entry.pop("confidence", None)
         natives[name] = entry
+    for name, override in ours.get("result_types", {}).items():
+        entry = natives.get(name)
+        if entry is None or int(entry["id"], 16) != int(override["id"], 16):
+            raise SystemExit(f"natives_vimp_names.json: result override for {name} does not match {src_name}")
+        natives[name] = dict(entry, ret=override["ret"])
     for nid, v in ours["natives"].items():
         unnamed = f"_0x{int(nid, 16):016X}"
         old = next((k for k in natives if k.upper() == unnamed.upper()), None)

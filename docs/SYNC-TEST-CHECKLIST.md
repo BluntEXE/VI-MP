@@ -53,6 +53,16 @@ These bots emit replication stimuli, not a game-level verdict. Record the observ
 same-run client and server logs before marking an in-game result. A stimulus missing from the sender log makes
 that interval inconclusive, not a pass.
 
+## Freeroam: a resource's scripted camera
+
+1. Start freeroam from a save with an opening shot. Confirm the first story-script termination releases
+   the camera and player normally (look for `freeroam: script cameras off, player tasks cleared` once in `vimp.log`).
+2. Then activate a resource camera **once**, not on every tick. Keep it on for 15 seconds while the story
+   restarts. Compare against the same save and resource on the previous client. There should be no flicker or
+   cut back to gameplay. Stop the resource camera and verify the gameplay camera returns normally.
+3. Repeat without a camera resource: the opening shot should not stick or return. Record the save/build,
+   clip and client log. If story threads did not restart, the repeated-termination case is inconclusive.
+
 ## Chat moderation
 
 With two players, the `admin` and `chat` resources, and ACE rights for a moderator, verify `/mute` blocks the
@@ -82,7 +92,7 @@ communication is not covered.
 | S1b | `set vimp_player_outfit_ref 1` (off by default: `0`) | `1` | `outfit:` | Two players on NPC models (`SetPlayerModel`): each sees the other fully dressed, `outfit: player N: dressed from its outfit asset`; change clothes and the copy follows |
 | S2/S3 | `set vimp_world on` | `on` | `world:` | Already in develop; verify `worldtime` and `worldweather` sync |
 | S4 | always on | on | `objects:` | Break a street object; second player joins late and sees it broken. Walking around with nothing broken, the 60 s `objects:` line shows `sent 0` and the other game breaks nothing on its own. Walk 300 m away and back: the object is still broken |
-| S5 | always on | on | `activity:` | A resource starts a scenario on the player (`TaskStartScenarioInPlaceHash`); the copy plays it where it stands and stops when the player leaves it |
+| S5 | always on | on | `activity:` | A resource starts a scenario on the player (`TaskStartScenarioInPlaceHash`); the copy plays it where it stands and stops when the player leaves it. In a local build configured with CMake `-DVIMP_EXPERIMENTAL_HANDHELD_PHONE=ON` on both clients (off by default in release builds), open the phone on foot, change to camera, then close it. Watch from a second client, including re-entering scope with the phone already out, driving or dying while open, and clients without the experiment. Only the remote hand/pose should change, never the observer’s phone screen. The model and pose check cannot distinguish a replacement with both the identical model and identical pose |
 | S6 | always on | on | `veh polish:` | Honk, toggle indicators, engine on remote car copy |
 | D6 | always on | on | `veh polish:` | The driver honks: a short tap, then a long press. The others hear the copy's horn for as long as it is held (`ours: horn pressed` on the driver's side) |
 | D15 | always on | on | `veh polish:` | In a convertible: lower the roof, then raise it. The others see the copy's roof go down and up (`roof lowered`, `roof raised`); a player who comes later sees it as it is. The driver's log says the roof states read (`convertible roof state`): 1 and 3 while it moves are what to confirm |

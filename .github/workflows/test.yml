@@ -86,10 +86,28 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/server_endpoint_test" client/server_endpoint_test.cpp
           "$RUNNER_TEMP/server_endpoint_test"
 
+      - name: NUI resizing (offline)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/nui_surface_generation_test" client/nui_surface_generation_test.cpp
+          "$RUNNER_TEMP/nui_surface_generation_test"
+
+      - name: Confirmed scenario selection (offline)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/activity_choice_test" client/activity_choice_test.cpp
+          "$RUNNER_TEMP/activity_choice_test"
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/handheld_test" client/handheld_test.cpp
+          "$RUNNER_TEMP/handheld_test"
+
       - name: The player's reliable first pose and lane timing
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/player_baseline_test" client/player_baseline_test.cpp
           "$RUNNER_TEMP/player_baseline_test"
+
+      # client/sessionseal.h is plain C++: the session key that keeps the file key off the wire (proto/src/session.rs).
+      - name: The client's session key
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/sessionseal_test" client/sessionseal_test.cpp
+          "$RUNNER_TEMP/sessionseal_test"
 
   # The release also builds the server for arm64 (release.yml, linux-server): built and tested here too, so a change
   # that only breaks there (x86-only code, as GLM's SSE2 was in 0.3.5-beta.1) shows up before a release.
@@ -146,7 +164,7 @@ jobs:
     timeout-minutes: 40
     env:
       VICEHOOK_REPO: https://github.com/ACDevkit/vicehook
-      VICEHOOK_COMMIT: a204bbbc2bf056a11dd3f5813e0d8736288297d9
+      VICEHOOK_COMMIT: ca2620d665cec897908921f0de695bd77e7951a2
     defaults:
       run:
         shell: pwsh
@@ -155,10 +173,16 @@ jobs:
         with:
           fetch-depth: 2
 
-      - name: Check for native client changes
+      - name: Check for native client and script runtime changes
         id: scope
         run: |
-          $files = @(git diff --name-only HEAD^1 HEAD -- client/ proto/ third_party/vicehook-patches/ .github/workflows/test.yml)
+          $paths = @(
+            'client/', 'proto/', 'dotnet/', 'third_party/cfxlua/', 'third_party/vicehook-patches/',
+            'server/src/script.rs', 'server/src/prelude.lua', 'server/src/prelude_compat.lua',
+            'server/src/prelude_runtimes.lua', 'server/src/js_api.js', 'server/src/js_host.js',
+            'tools/fetch-opus.ps1', 'tools/fetch-v8.ps1', '.github/workflows/test.yml', '.github/workflows/release.yml'
+          )
+          $files = @(git diff --name-only HEAD^1 HEAD -- @paths)
           if ($LASTEXITCODE) { throw 'Cannot compare the pull request to its base' }
           $changed = if ($files.Count) { 'true' } else { 'false' }
           "changed=$changed" >> $env:GITHUB_OUTPUT
@@ -177,7 +201,28 @@ jobs:
           path: |
             ${{ runner.temp }}/vicehook/sdk
             ${{ runner.temp }}/vicehook/build/Release
+            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
           key: vicehook-tests-${{ env.VICEHOOK_COMMIT }}-${{ hashFiles('third_party/vicehook-patches/*.patch') }}
+
+      # Match the release build, so the optional scripting runtimes cannot break a release unnoticed.
+      - name: Set up the .NET SDK
+        if: steps.scope.outputs.changed == 'true'
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Fetch V8
+        if: steps.scope.outputs.changed == 'true'
+        run: ./tools/fetch-v8.ps1
+
+      - name: Build the server C# host
+        if: steps.scope.outputs.changed == 'true'
+        run: |
+          dotnet build dotnet/CitizenFX.Core.Server -c Release -nologo -v q -o build/server-cs
+          if ($LASTEXITCODE) { throw 'The server C# host build failed' }
+          if (-not (Test-Path build/server-cs/CitizenFX.Core.Server.dll -PathType Leaf)) {
+            throw 'The server C# host was not built'
+          }
 
       - name: Build the pinned ViceHook SDK
         if: steps.scope.outputs.changed == 'true'
@@ -200,7 +245,7 @@ jobs:
           }
           cmake -S $vh -B "$vh/build" -A x64
           if ($LASTEXITCODE) { throw 'ViceHook configure failed' }
-          cmake --build "$vh/build" --config Release --parallel --target ViceHook
+          cmake --build "$vh/build" --config Release --parallel --target ViceHook overlaytest
           if ($LASTEXITCODE) { throw 'ViceHook build failed' }
 
       - name: Save the ViceHook SDK
@@ -210,18 +255,26 @@ jobs:
           path: |
             ${{ runner.temp }}/vicehook/sdk
             ${{ runner.temp }}/vicehook/build/Release
+            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
           key: ${{ steps.vicehook-cache.outputs.cache-primary-key }}
 
-      - name: Compile the client and run portable sync tests
+      - name: Compile the client with JavaScript and C# and run portable sync tests
         if: steps.scope.outputs.changed == 'true'
         env:
           CL: /MP
         run: |
-          cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR"
+          cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'burst_test', 'combat_test', 'interp_test', 'jitter_test', 'map_catalog_test', 'profiler_test', 'syscursor_test')
+          $tests = @('aim_test', 'burst_test', 'combat_test', 'crashlog_test', 'freeroam_handoff_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'interp_test', 'jitter_test', 'map_catalog_test', 'nui_surface_generation_test', 'profiler_test', 'scriptpeds_test', 'syscursor_test', 'voice_local_test')
           cmake --build build/client --config Release --parallel --target vimp scripts_test @tests
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
+          # The client's C# assembly is built by vimp's CMake post-build step, as in release.yml.
+          if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll -PathType Leaf)) {
+            throw 'The client C# API was not built'
+          }
+          if (-not (Test-Path build/client/Release/v8/v8.dll -PathType Leaf)) {
+            throw 'The V8 runtime was not staged'
+          }
           foreach ($test in $tests) {
             & "build/client/Release/${test}.exe"
             if ($LASTEXITCODE) { throw "$test failed" }
@@ -230,5 +283,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "build/client/Release/scripts_test.exe" --session-test
           if ($LASTEXITCODE) { throw "Client session API test failed" }
+          & "build/client/Release/scripts_test.exe" --ped-test
+          if ($LASTEXITCODE) { throw "Client ped API test failed" }
           & "build/client/Release/scripts_test.exe" --blip-name-test
           if ($LASTEXITCODE) { throw "Client blip name API test failed" }
