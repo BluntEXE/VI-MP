@@ -30,6 +30,44 @@ const COMMAND_FALLBACK: &str = "__cfx_internal:commandFallback";
 const PRELUDE_COMPAT: &str = include_str!("prelude_compat.lua");
 const PRELUDE_RUNTIMES: &str = include_str!("prelude_runtimes.lua");
 
+/// Bytes verified before stopping the running version of a resource.
+pub(crate) struct StagedScript {
+    pub name: String,
+    pub path: PathBuf,
+    pub data: Vec<u8>,
+}
+
+/// Use the same loader as the real runtime, including Cfx backtick hashes, without a live host.
+/// The trusted prelude defines the compiler; the candidate only becomes an uncalled function.
+pub(crate) struct LuaPreflight {
+    lua: Lua,
+    loader: Function,
+}
+
+impl LuaPreflight {
+    pub fn new(memory_limit: usize) -> mlua::Result<Self> {
+        let lua = Lua::new();
+        lua.set_memory_limit(memory_limit)?;
+        let host = lua.create_table()?;
+        host.set("resource_name", lua.create_function(|_, ()| Ok("preflight"))?)?;
+        host.set("is_server", lua.create_function(|_, ()| Ok(true))?)?;
+        host.set("joaat", lua.create_function(|_, s: String| Ok(joaat(&s) as i32 as i64))?)?;
+        lua.globals().set("__host", host)?;
+        lua.load(PRELUDE).set_name("@vimp/prelude.lua").exec()?;
+        let loader = lua.globals().get("__vimp_load")?;
+        Ok(Self { lua, loader })
+    }
+
+    pub fn check(&self, file: &str, src: &[u8]) -> mlua::Result<()> {
+        let (compiled, error): (Option<Function>, Option<String>) =
+            self.loader.call((self.lua.create_string(src)?, format!("@{file}")))?;
+        if compiled.is_none() {
+            return Err(lerr(error.unwrap_or_default()));
+        }
+        Ok(())
+    }
+}
+
 // Only the two explicit browser-label natives may put a runtime value in these public slots.
 const BROWSER_LABELS: [(&str, &str); 2] = [("set_game_type", "gametype"), ("set_map_name", "mapname")];
 const BROWSER_LABEL_MAX_BYTES: usize = 128;
@@ -1470,7 +1508,15 @@ impl Runtime {
 
     /// Starts a resource: a new Lua state, the prelude, then its server scripts in order.
     pub fn start(&mut self, r: &Resource) -> Result<(), String> {
-        // The candidate must not even have a VM when already running resources vote.
+        self.start_impl(r, None)
+    }
+
+    pub(crate) fn start_staged(&mut self, r: &Resource, scripts: &[StagedScript]) -> Result<(), String> {
+        self.start_impl(r, Some(scripts))
+    }
+
+    fn start_impl(&mut self, r: &Resource, staged: Option<&[StagedScript]>) -> Result<(), String> {
+        // The candidate must not even have a live VM when already running resources vote.
         let args = luaval_args(&r.name);
         Self::dispatch(&self.host, &self.vms, "onResourceStarting", &args, None, false, None);
         if self.host.lock().unwrap().was_canceled {
@@ -1483,7 +1529,7 @@ impl Runtime {
         let lua = unsafe { Lua::unsafe_new_with(mlua::StdLib::ALL_SAFE | mlua::StdLib::DEBUG, mlua::LuaOptions::default()) };
         // Known before its prelude runs: the second layer reads the manifest.
         self.vms.lock().unwrap().push(Vm { name: r.name.clone(), dir: r.dir.clone(), lua: lua.clone(), manifest: r.manifest.clone(), langs: Vec::new() });
-        let files = r.server_files();
+        let files = staged.map_or_else(|| r.server_files(), |s| s.iter().map(|f| f.name.clone()).collect());
         let has: Vec<Lang> = Lang::ALL.into_iter().filter(|l| files.iter().any(|f| l.owns(f))).collect();
         let on: Vec<Lang> = has.iter().copied().filter(|l| self.wanted(*l)).collect();
         let setup = (|| -> mlua::Result<()> {
@@ -1522,32 +1568,37 @@ impl Runtime {
         if let Some(v) = self.vms.lock().unwrap().iter_mut().find(|v| v.name == r.name) {
             v.langs = runs.clone();
         }
-        for f in files {
+        for (i, f) in files.into_iter().enumerate() {
             let lang = Lang::ALL.into_iter().find(|l| l.owns(&f));
             if lang.is_some_and(|l| !runs.contains(&l)) {
                 continue;
             }
-            // `@other/lib/x.lua` (how oxmysql's lib is loaded): that resource's file, wherever its folder is.
-            let path = match f.strip_prefix('@').and_then(|x| x.split_once('/')) {
-                Some((other, file)) if !file.split('/').any(|p| p == "..") => {
-                    let started = self.vms.lock().unwrap().iter().find(|v| v.name == other).map(|v| v.dir.clone());
-                    let dir = started.or_else(|| r.dir.parent().map(|p| p.join(other)).filter(|d| d.is_dir()));
-                    match dir {
-                        Some(d) => d.join(file),
-                        None => {
-                            self.print(format!("[{}] {f}: no resource {other} (start it before this one)", r.name));
-                            continue;
+            let (path, src) = if let Some(staged) = staged {
+                (staged[i].path.clone(), std::borrow::Cow::Borrowed(staged[i].data.as_slice()))
+            } else {
+                // `@other/lib/x.lua` (how oxmysql's lib is loaded): that resource's file, wherever its folder is.
+                let path = match f.strip_prefix('@').and_then(|x| x.split_once('/')) {
+                    Some((other, file)) if !file.split('/').any(|p| p == "..") => {
+                        let started = self.vms.lock().unwrap().iter().find(|v| v.name == other).map(|v| v.dir.clone());
+                        let dir = started.or_else(|| r.dir.parent().map(|p| p.join(other)).filter(|d| d.is_dir()));
+                        match dir {
+                            Some(d) => d.join(file),
+                            None => {
+                                self.print(format!("[{}] {f}: no resource {other} (start it before this one)", r.name));
+                                continue;
+                            }
                         }
                     }
-                }
-                _ => r.dir.join(&f),
-            };
-            let src = match std::fs::read(&path) {
-                Ok(s) => s,
-                Err(e) => {
-                    self.print(format!("[{}] {f}: {e}", r.name));
-                    continue;
-                }
+                    _ => r.dir.join(&f),
+                };
+                let src = match std::fs::read(&path) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        self.print(format!("[{}] {f}: {e}", r.name));
+                        continue;
+                    }
+                };
+                (path, std::borrow::Cow::Owned(src))
             };
             if let Some(lang) = lang {
                 let full = path.to_string_lossy().to_string();

@@ -238,6 +238,19 @@ every started resource a few times a second and restarts a resource once its fil
 for 300 ms (one save often writes several files). Folders starting with a dot and `node_modules` are left out. A
 script can turn it on or off with `SetConvar('vimp_autoreload', '1')`.
 
+Before an automatic restart, VI:MP checks the replacement manifests, the dependency order, and the declared
+server/client files of the resources the restart would affect. It compiles Lua, including FiveM backtick literals,
+without running the replacement scripts. A missing file, malformed manifest, missing/cyclic dependency or Lua
+syntax error keeps the running versions and their client files in place. The console says what failed; the next
+edit to the watched resource triggers another attempt. The validated entry point bytes and client files are
+used for the restart, even if old stop handlers write over the edited files. Staging is limited to 128 resources,
+4,096 files and 64 MiB per restart (1 MiB per manifest). Entry points outside their resource folder must use a
+declared resource import rather than a path that escapes the folder.
+
+This check does not validate JavaScript or C# syntax, dynamic includes, code that throws at startup, or a later
+`onResourceStarting` veto; it does not roll back after the restart begins. The manual `restart` and `ensure`
+commands retain their existing behavior.
+
 **Permissions.** From the server window the commands are always allowed. From a script, `ExecuteCommand('restart
 x')` runs as `resource.<name>` and needs the right, as in FiveM:
 
