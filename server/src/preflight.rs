@@ -50,6 +50,9 @@ pub(super) fn run(bind: &str, cfg: &Config, opts: &Opts, notices: usize) -> i32 
     let mut problems: Vec<(Option<String>, &'static str)> = Vec::new();
     let mut resolved = Vec::new();
     let mut root = None;
+    let mut doctor = opts
+        .resource_doctor
+        .then(super::resource_doctor::Report::default);
     let config_status = match (opts.cfg_path.as_deref(), opts.cfg.as_ref()) {
         (None, _) => "defaults",
         (Some(_), None) => {
@@ -67,6 +70,9 @@ pub(super) fn run(bind: &str, cfg: &Config, opts: &Opts, notices: usize) -> i32 
                     problems.push(problem);
                 }
             });
+            if opts.resource_doctor {
+                doctor = Some(super::resource_doctor::inspect(&dir, &loaded.resources));
+            }
             resolved = loaded.resources.into_iter().map(|r| r.name).collect();
             root = Some(dir);
             "loaded"
@@ -77,7 +83,10 @@ pub(super) fn run(bind: &str, cfg: &Config, opts: &Opts, notices: usize) -> i32 
     // never accept TCP, read UDP, contact the masterlist, or reserve a port until the real start.
     let udp = Probe::from(UdpSocket::bind(bind).and_then(|s| s.local_addr()));
     let tcp = Probe::from(TcpListener::bind(bind).and_then(|s| s.local_addr()));
-    let ok = problems.is_empty() && udp.error.is_none() && tcp.error.is_none();
+    let ok = problems.is_empty()
+        && !doctor.as_ref().is_some_and(|d| d.failed())
+        && udp.error.is_none()
+        && tcp.error.is_none();
     // Echo only a validated numeric endpoint; malformed values may contain arbitrary text.
     let endpoint = bind.parse::<SocketAddr>().ok();
     if opts.json {
@@ -96,7 +105,7 @@ pub(super) fn run(bind: &str, cfg: &Config, opts: &Opts, notices: usize) -> i32 
             concat!(
                 r#"{{"schema_version":1,"ok":{},"config":{{"status":{},"path":{},"notices":{},"max_players":{},"tick_hz":{}}},"#,
                 r#""configured_socket_address":{},"resource_root":{},"resolved_resources":[{}],"problems":[{}],"#,
-                r#""udp":{},"tcp":{},"public_reachability":"not_tested"}}"#
+                r#""udp":{},"tcp":{},"public_reachability":"not_tested"{}}}"#
             ),
             ok,
             esc(config_status),
@@ -113,7 +122,11 @@ pub(super) fn run(bind: &str, cfg: &Config, opts: &Opts, notices: usize) -> i32 
                 .join(","),
             problem_json.join(","),
             udp.json(),
-            tcp.json()
+            tcp.json(),
+            doctor.as_ref().map_or(String::new(), |d| format!(
+                r#","resource_doctor":{}"#,
+                d.json()
+            ))
         );
     } else {
         println!(
@@ -139,6 +152,9 @@ pub(super) fn run(bind: &str, cfg: &Config, opts: &Opts, notices: usize) -> i32 
                 "Problem: {code}{}",
                 resource.map(|r| format!(" ({r})")).unwrap_or_default()
             );
+        }
+        if let Some(doctor) = &doctor {
+            doctor.print();
         }
         for (protocol, p) in [("UDP", udp), ("TCP", tcp)] {
             println!(

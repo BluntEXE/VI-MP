@@ -177,3 +177,225 @@ fn malformed_cli_is_usage_not_a_report() {
     assert!(out.stdout.is_empty());
     assert!(!out.stderr.is_empty());
 }
+
+fn write(root: &Path, rel: &str, text: &str) {
+    let p = root.join(rel);
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    fs::write(p, text).unwrap();
+}
+
+fn codes(t: &Table) -> Vec<String> {
+    t.get::<Table>("resource_doctor")
+        .unwrap()
+        .get::<Table>("findings")
+        .unwrap()
+        .sequence_values::<Table>()
+        .map(|r| r.unwrap().get("code").unwrap())
+        .collect()
+}
+
+#[test]
+fn doctor_finds_literal_conflicts_without_running_scripts_or_printing_symbols() {
+    let lua = Lua::new();
+    let f = Fixture::new("doctor");
+    let root = &f.0;
+    write(root, "server.cfg", "ensure a\nensure b");
+    write(
+        root,
+        "resources/a/fxmanifest.lua",
+        "server_script 'a.lua'\nclient_script 'client.lua'\nserver_export 'Listed'\n",
+    );
+    write(
+        root,
+        "resources/a/a.lua",
+        r#"
+error('DO_NOT_PRINT this file never runs')
+RegisterCommand('DO_NOT_PRINT', function() end)
+-- RegisterCommand('STRAY', function() end)
+--[=[
+exports('same', function() end)
+]=]
+local s = [=[RegisterCommand('STRAY', function() end)]=]
+exports('same', function() end)
+exports('same', function() end)
+"#,
+    );
+    write(
+        root,
+        "resources/a/client.lua",
+        "RegisterCommand('do_not_print', function() end)",
+    );
+    write(root, "resources/b/fxmanifest.lua", "server_script 'b.lua'");
+    write(
+        root,
+        "resources/b/b.lua",
+        r#"
+RegisterCommand('do_not_print', function() end)
+RegisterCommand(build_name(), function() end)
+RegisterCommand('STRAY', function() end)
+exports('same', function() end)
+exports.a:Listed()
+exports['a']:same()
+exports.a:UnverifiedExport()
+exports[lateProvider]:dynamicCall()
+exports.missing:Call()
+"#,
+    );
+    let args = ["--cfg", "server.cfg", "--bind", "127.0.0.1:0"];
+    let unchanged = check(&lua, root, &args, 0);
+    assert!(matches!(
+        unchanged.get::<Value>("resource_doctor").unwrap(),
+        Value::Nil
+    ));
+    let t = check(&lua, root, &[&args[..], &["--resource-doctor"]].concat(), 0);
+    let doctor: Table = t.get("resource_doctor").unwrap();
+    let r = codes(&t);
+    assert_eq!(
+        r,
+        [
+            "repeated_export_declaration",
+            "possible_command_collision",
+            "literal_export_not_verified",
+            "literal_export_provider_not_resolved",
+        ]
+    );
+    assert_eq!(doctor.get::<usize>("scanned_script_sides").unwrap(), 3);
+    assert_eq!(doctor.get::<usize>("unresolved_dynamic_sites").unwrap(), 2);
+    let collision = doctor
+        .get::<Table>("findings")
+        .unwrap()
+        .get::<Table>(2)
+        .unwrap();
+    let site: Table = collision.get("location").unwrap();
+    let other: Table = collision.get("other").unwrap();
+    assert_eq!(site.get::<String>("file").unwrap(), "b.lua");
+    assert_eq!(site.get::<usize>("line").unwrap(), 2);
+    assert_eq!(site.get::<String>("side").unwrap(), "server");
+    assert_eq!(other.get::<String>("resource").unwrap(), "a");
+    assert_eq!(other.get::<usize>("line").unwrap(), 3);
+    assert_eq!(fs::read_dir(root).unwrap().count(), 2);
+}
+
+#[test]
+fn doctor_fails_packaging_errors_and_separates_advisory_dependencies() {
+    let lua = Lua::new();
+    let f = Fixture::new("doctor-pack");
+    let root = &f.0;
+    write(root, "server.cfg", "ensure a\nensure b");
+    write(
+        root,
+        "resources/a/fxmanifest.lua",
+        "server_scripts {'@b/real.lua', '@b/missing.lua'}",
+    );
+    write(
+        root,
+        "resources/b/fxmanifest.lua",
+        "files {'Ui.css','ui.css','img/*.png'}",
+    );
+    write(root, "resources/b/Ui.css", "color: red");
+    write(root, "resources/b/ui.css", "color: blue");
+    write(
+        root,
+        "resources/b/real.lua",
+        "error('DO_NOT_PRINT this external script is not run')",
+    );
+    let t = check(
+        &lua,
+        root,
+        &[
+            "--cfg",
+            "server.cfg",
+            "--bind",
+            "127.0.0.1:0",
+            "--resource-doctor",
+        ],
+        1,
+    );
+    assert_eq!(
+        codes(&t),
+        [
+            "shared_script_without_direct_dependency",
+            "shared_script_missing",
+            "package_case_collision",
+            "unmatched_manifest_glob",
+        ]
+    );
+    assert!(!t.get::<bool>("ok").unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn doctor_does_not_scan_a_declared_file_outside_its_resource() {
+    let lua = Lua::new();
+    let f = Fixture::new("doctor-boundary");
+    let root = &f.0;
+    write(root, "server.cfg", "ensure a");
+    write(
+        root,
+        "resources/a/fxmanifest.lua",
+        "client_script 'linked.lua'",
+    );
+    write(
+        root,
+        "outside.lua",
+        "RegisterCommand('DO_NOT_PRINT', function() end)",
+    );
+    std::os::unix::fs::symlink(
+        root.join("outside.lua"),
+        root.join("resources/a/linked.lua"),
+    )
+    .unwrap();
+    let t = check(
+        &lua,
+        root,
+        &[
+            "--cfg",
+            "server.cfg",
+            "--bind",
+            "127.0.0.1:0",
+            "--resource-doctor",
+        ],
+        1,
+    );
+    let d: Table = t.get("resource_doctor").unwrap();
+    assert_eq!(codes(&t), ["package_path_not_regular_or_outside_resource"]);
+    assert_eq!(d.get::<usize>("scanned_script_sides").unwrap(), 0);
+    assert_eq!(d.get::<usize>("skipped_script_sides").unwrap(), 1);
+}
+
+#[test]
+fn doctor_reports_unshipped_client_includes_and_bounds_lua_scan() {
+    let lua = Lua::new();
+    let f = Fixture::new("doctor-client");
+    let root = &f.0;
+    write(root, "server.cfg", "ensure a\nensure b");
+    write(
+        root,
+        "resources/a/fxmanifest.lua",
+        "dependency 'b'\nshared_script '@b/local.lua'\nserver_scripts {'huge.lua','env.js'}",
+    );
+    write(root, "resources/a/huge.lua", &" ".repeat(512 * 1024 + 1));
+    write(
+        root,
+        "resources/a/env.js",
+        "throw new Error('DO_NOT_PRINT');",
+    );
+    write(root, "resources/b/fxmanifest.lua", "files {'local.lua'}");
+    write(root, "resources/b/local.lua", "error('DO_NOT_PRINT')");
+    let t = check(
+        &lua,
+        root,
+        &[
+            "--cfg",
+            "server.cfg",
+            "--bind",
+            "127.0.0.1:0",
+            "--resource-doctor",
+        ],
+        1,
+    );
+    let d: Table = t.get("resource_doctor").unwrap();
+    assert_eq!(codes(&t), ["client_shared_script_not_packaged"]);
+    assert_eq!(d.get::<usize>("scanned_script_sides").unwrap(), 0);
+    assert_eq!(d.get::<usize>("skipped_script_sides").unwrap(), 4);
+}

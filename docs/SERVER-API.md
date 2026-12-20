@@ -69,7 +69,9 @@ server_export 'getPlayerProfile'
 export 'openMenu'
 ```
 
-- Cross-resource `@resource/path.lua` includes are supported in `server_scripts`, `client_scripts`, and `shared_scripts`.
+- Cross-resource `@resource/path.lua` includes are supported when a script loads **on the server**. Client scripts
+  must be packaged in their own resource; a cross-resource entry in `shared_scripts` only works on the server.
+  [Resource Doctor](HOSTING.md#resource-doctor-opt-in) flags these client entries before startup.
 - `server_export 'fn'` and `export 'fn'` automatically register the matching global function as an export.
 
 ---
