@@ -54,6 +54,7 @@
 #include "chatcmd.h"
 #include "anim.h"
 #include "activity_choice.h"
+#include "handheld.h"
 #include "jitter.h"
 #include "gamewindow.h"
 #include "ui_kit.h"
@@ -1449,6 +1450,7 @@ struct Remote {
     Ped ped;
     bool spawned = false;
     uint8_t npcReaction = 0;  // latest NPC_REACT for this continuous scope, even before the copy exists
+    handheld::Copy phoneCopy; // scoped to this player replica, never retained by raw handle
     Ped lipsPed{};             // lipsFrame: the copy its mouth was last set on, and whether it was set talking
     bool lipsTalking = false;
     uint64_t nextSpawnTry = 0;
@@ -2470,6 +2472,9 @@ namespace pedactivity {
 void reset();
 void forget(uint16_t net);
 void onNode(uint16_t net, const std::vector<uint8_t>& d);
+void phoneRemote(uint16_t id, Remote& rm, uint64_t now);
+void releasePhone(Remote& rm, uint64_t now = 0);
+void suspendPhone(uint16_t id, Remote& rm, uint64_t now);
 uint32_t scenarioFor(uint16_t net);
 bool start(Ped copy, uint32_t hash);
 }  // namespace pedactivity
@@ -4151,6 +4156,7 @@ void deletePed(Remote& rm) {
     dropBlip(rm);
     if (!rm.spawned) return;
     if (ENTITY::DOES_ENTITY_EXIST(rm.ped)) {
+        pedactivity::releasePhone(rm);
         ENTITY::SET_ENTITY_AS_MISSION_ENTITY(rm.ped, TRUE, TRUE);
         Entity ref = rm.ped;  // the DELETE_* natives take the address of a reference and clear it
         if (rm.kind == ENTITY_VEHICLE) {
@@ -4166,6 +4172,7 @@ void deletePed(Remote& rm) {
         if (rm.kind == ENTITY_PLAYER && ENTITY::DOES_ENTITY_EXIST(rm.ped))
             logf("player copy: disappearance not confirmed (scope=%llu)", (unsigned long long)rm.playerSpawn.occurrence);
     }
+    rm.phoneCopy = {};
     rm.spawned = false;
     rm.ped = Ped{};
 }
@@ -5508,17 +5515,24 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     motionStep(rm, now);  // motion_timeline: every frame, whatever returns early below
     if (!ENTITY::DOES_ENTITY_EXIST(rm.ped)) {
         logf("player %u (%s): the game removed our ped; creating it again", id, rm.name.c_str());
+        rm.phoneCopy = {};
         rm.spawned = false;
         rm.ped = Ped{};
         rm.nextSpawnTry = now + 1000;
         return;
     }
-    if (csync::holdDead(id, rm)) return;  // death_sync: a dead player's copy lies where it fell
+    if (csync::holdDead(id, rm)) {  // death_sync: a dead player's copy lies where it fell
+        pedactivity::suspendPhone(id, rm, now);
+        return;
+    }
     if (rm.kind == ENTITY_PED && carry::held(rm.ped)) return;     // carried (carry_sync): its carrier takes it along
     if (rm.kind == ENTITY_PED && npcsync::holdDead(rm)) return;  // a person that died in its owner's game
     // death_sync: a copy dead here while its player lives is made again soon (respawn_ms); a dead ped is not moved by
     // placing it, and was "placed" every frame meanwhile (41 lines at 300 m off, 12-12 11:34).
-    if (g_cfg.deathSync && id != kMirrorId && rm.kind == ENTITY_PLAYER && ENTITY::IS_ENTITY_DEAD(rm.ped)) return;
+    if (g_cfg.deathSync && id != kMirrorId && rm.kind == ENTITY_PLAYER && ENTITY::IS_ENTITY_DEAD(rm.ped)) {
+        pedactivity::suspendPhone(id, rm, now);
+        return;
+    }
     Pose p;
     if (!poseAt(rm, renderTime(rm, now), p)) return;
     // teleport_mark: its player was put somewhere else at a moment the timeline has now reached. Once a pose from
@@ -5557,6 +5571,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         }
         return;
     }
+    pedactivity::phoneRemote(id, rm, now);
     applyWeapon(id, rm);
     if (rm.haveMotionShown) polishsync::injuredRemote(id, rm.ped, (rm.motionShown.bits & anim::MB_INJURED) != 0);
     if (boardRemote(id, rm, now)) return;  // getting in or out with the animation: left alone
@@ -9825,6 +9840,7 @@ void tickBody() {
         bool stale = it->first != kMirrorId && rm.lastSeen && now - rm.lastSeen > 5000;
         if (stale && !rm.left && !rm.stale) {
             logf("player %u (%s): no news for 5 s, removed (kept 60 s in case its news comes again)", it->first, rm.name.c_str());
+            pedactivity::suspendPhone(it->first, rm, now);
             deletePed(rm);
             rm.stale = true;
             if (rm.kind == ENTITY_PLAYER) {
