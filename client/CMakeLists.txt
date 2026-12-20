@@ -213,6 +213,12 @@ target_compile_options(filecache_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(sessionseal_test sessionseal_test.cpp)
 target_compile_options(sessionseal_test PRIVATE /W4 /EHsc /utf-8)
 
+# Plate engine adapter and two simulated vehicle owners, without starting the game.
+add_executable(localplate_test localplate_test.cpp)
+target_compile_options(localplate_test PRIVATE /W4 /EHsc /utf-8)
+add_executable(platesync_test platesync_test.cpp)
+target_compile_options(platesync_test PRIVATE /W4 /EHsc /utf-8)
+
 # mapper_test: mapper.h (map files of resources: .rmp and IMZ, props made and removed by distance), no game.
 add_executable(mapper_test mapper_test.cpp)
 target_compile_options(mapper_test PRIVATE /W4 /EHsc /utf-8)

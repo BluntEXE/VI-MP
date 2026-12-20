@@ -100,7 +100,9 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 
 | Function | Arguments & units | Returns | Notes |
 |---|---|---|---|
-| `CreateVehicle(model, x, y, z [, heading])` | `model: int\|string` (**64-bit model key**), coords (**meters**, or `vector3`), `heading` (**degrees**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread** — yields until GTA VI finishes async vehicle creation. Stopping the resource cancels requests that have not returned a handle. Abandoned ready results expire after 30 s. A returned vehicle is managed by the caller as before. |
+| `CreateVehicle(model, x, y, z [, heading [, plate]])` | `model: int\|string` (**64-bit model key**), coords (**meters**, or `vector3`), `heading` (**degrees**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread** — yields until GTA VI finishes async vehicle creation. An optional plate string goes after the heading, including in the vector form. The FiveM networking boolean is still ignored. Invalid text returns 0 before creation. If the plate visual is late, waits up to about three more seconds. A model without a usable plate still returns its handle. Check with the getter. Stopping the resource cancels requests that have not returned a handle. Abandoned ready results expire after 30 s. A returned vehicle is managed by the caller as before. |
+| `GetVehicleNumberPlateText(vehicle)` | local vehicle handle | `string` or `nil` | Reads the rendered vehicle's text without padding. Unavailable for invalid handles, a missing plate or unsupported builds. |
+| `SetVehicleNumberPlateText(vehicle, text)` | local vehicle handle, 1–8 ASCII letters, digits or internal spaces | `boolean` | Uppercases letters. True after local readback. For a shared vehicle only its network owner can propose a change, and a server assignment takes priority. |
 | `CreatePed(pedType, model, x, y, z [, heading, isNetwork, scriptHost])` | `model: int\|string` (**64-bit model key**, or a name such as `'player_story000_01'`), coords (**meters**, or `vector3`), `heading` (**radians**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game: the other players do not see the ped (`isNetwork`, `scriptHost` and `pedType` are ignored). At most **32** a resource and 64 in all. Deleted when the resource stops or the player leaves. See [Peds](#peds). |
 | `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | a ped `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). Blends, flag, rate and locks are not used. See [Peds](#peds). |
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
@@ -232,6 +234,10 @@ end)
 
 - Shared entities are the players, the vehicles someone drives or drove, and the traffic, parked cars and NPCs that VI:MP
   shares. A vehicle from `CreateVehicle` has no id until someone drives it. Objects never have one.
+- Plates use the same network id as the car. When the vehicle is first shared, the owner reports its current plate,
+  including a plate set before driving. A local write does not confirm server acceptance. An older server keeps the
+  change local. The visual adapter currently checks game build 1.0.2.1 and the engine entry points before use.
+  See [server assignments](SERVER-API.md) and [engine checks](ENGINE-ADDRESSES.md).
 - The lists are read once for each frame and kept for every resource. Reading one is cheap, going through it 60 times a
   second is not: ask when it is needed, or a few times a second.
 - On a game build other than 1.0.2.1 `GetGamePool` gives only the shared entities.

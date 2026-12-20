@@ -75,6 +75,7 @@
 #include "pending.h"
 #include "pads.h"
 #include "vehstate.h"
+#include "plate.h"
 #include "pushask.h"
 #include "arm.h"
 #include "gear.h"
@@ -515,6 +516,13 @@ namespace newcars {  // pendingguard.h
 bool room(const char* what);
 void made(Vehicle v);
 void beforeDelete(Vehicle v);
+}
+namespace platesync {  // platesync.h
+void afterPreset(uint16_t net, uint64_t now);
+void ready();
+void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& data);
+void forget(uint16_t net);
+void reset();
 }
 namespace vsync {  // vehsync.h
 void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& d);
@@ -2570,6 +2578,10 @@ void finishVehicleGrants(uint64_t now) {
 
 // KIND_HELLO_VEHICLES (10), KIND_OWNER (11), KIND_SEAT (13); false: not one of these.
 bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
+    if (kind == KIND_HELLO_PLATES) {
+        if (b.empty()) platesync::ready();
+        return true;
+    }
     if (kind == 10) {
         bool parks = !b.empty() && (b[0] & 1);  // VEHICLES_PARK; an older server sends nothing
         bool pushes = !b.empty() && (b[0] & 2);  // VEHICLES_PUSH (after 0.3.5-beta.7)
@@ -2825,6 +2837,7 @@ void onItem(const Item& it, uint64_t now) {
     case ITEM_ENTITY: {
         g_netOwner[it.net] = it.owner;
         vsync::forget(it.net);
+        platesync::forget(it.net);
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
@@ -2886,6 +2899,7 @@ void onItem(const Item& it, uint64_t now) {
         g_deferredVehicleGrants.erase(it.net);
         g_vehInfo.erase(it.net);
         g_netOwner.erase(it.net);
+        platesync::forget(it.net);
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
@@ -2916,6 +2930,10 @@ void onItem(const Item& it, uint64_t now) {
         break;
     }
     case ITEM_NODE: {
+        if (it.node == NODE_PLATE) {
+            platesync::onNode(it.net, it.version, it.data);
+            break;
+        }
         if (it.node == vehstate::NODE_VEHSTATE) {
             vsync::onNode(it.net, it.version, it.data);
             break;
@@ -3449,6 +3467,8 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             if (g_cfg.netQuant) g_netWant |= NET_QUANT;
             if (g_cfg.netSessionToken) g_netWant |= NET_TOKEN;
             if (g_netWant != 0) sendBlob(41, {g_netWant});
+            platesync::reset();
+            sendBlob(KIND_HELLO_PLATES, {});     // before resource downloads
             sendBlob(55, streamRevision());      // KIND_HELLO_STREAM: the streamed files the launcher got (none: empty)
             sendBlob(56, {});                    // KIND_HELLO_STREAM_LIVE: tell us when they change (STREAM_CHANGED)
             if (g_cfg.scripts) {
@@ -5511,6 +5531,7 @@ namespace {
 #include "boom.h"
 #include "worldsync.h"
 #include "vehsync.h"
+#include "localplate.h"
 #include "weaponsync.h"
 #include "outfitsync.h"
 #include "aimsync.h"
@@ -6794,8 +6815,8 @@ int askScriptCar(const std::string& res, uint64_t model, float x, float y, float
     return queueScriptCar(res, model, x, y, z, heading, false);
 }
 
-int scriptCarResult(const std::string& res, int ticket, Entity* out) {
-    switch (g_scriptVehicleJobs.poll(ticket, res, *out)) {
+int scriptCarResult(const std::string& res, int ticket, Entity* out, bool consume) {
+    switch (g_scriptVehicleJobs.poll(ticket, res, *out, consume)) {
     case scriptvehiclejobs::Poll::Pending: return 0;
     case scriptvehiclejobs::Poll::Ready: return 1;
     case scriptvehiclejobs::Poll::OtherResource: return -1;
@@ -9285,6 +9306,7 @@ uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
         }
     return 0;
 }
+#include "platesync.h"
 std::vector<scripts::Env::Networked> networkedEntities() {
     std::vector<scripts::Env::Networked> out;
     if (g_myId < 0) return out;
@@ -9367,6 +9389,7 @@ void netDisconnect(uint64_t now) {
     g_sessionToken.store(0, std::memory_order_relaxed);
     g_quantDec.reset();
     vsync::reset();
+    platesync::reset();
     objsync::reset();
     pedactivity::reset();
     trafficsync::reset();
@@ -9812,6 +9835,7 @@ void tickBody() {
         g_sessionToken.store(0, std::memory_order_relaxed);
         g_quantDec.reset();
         vsync::reset();
+        platesync::reset();
         objsync::reset();
         pedactivity::reset();
         trafficsync::reset();
@@ -10085,6 +10109,7 @@ void tickBody() {
     pblips::step(now);
     newcars::step(now);
     vsync::step(me, now);
+    platesync::step(now);
     boom::step(me, now);
     wsync::step(now);
     objsync::step(me, now);
@@ -10354,6 +10379,7 @@ void scriptMain() {
         env.pedTakesOrders = scriptPedTakesOrders;
         env.playPedAnim = scriptPedAnim;
         env.vehicleResult = scriptCarResult;
+        env.vehiclePlate = platesync::script;
         env.askObject = askScriptProp;
         env.objectResult = scriptPropResult;
         env.mapLoad = loadMap;

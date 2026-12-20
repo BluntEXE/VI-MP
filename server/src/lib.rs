@@ -27,6 +27,7 @@ pub mod luaval;
 pub mod manager;
 pub mod master;
 pub mod observability;
+mod plates;
 pub mod profiler;
 pub mod pvp;
 pub mod ratelimit;
@@ -43,11 +44,12 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use plates::PlateSync;
 use vimp_proto::{blob, latent, seal, session, sha256};
 use vimp_proto::{
     newer16, read_info_request, read_shot, read_vehicle, Item, Moved, Msg, Pose, RelRecv, RelSend, ServerInfo, DEFAULT_RANGE,
     DEFAULT_TICK_HZ, ENTITY_PED, ENTITY_PLAYER, ENTITY_VEHICLE, EVENT_SHOOT, MAX_RANGE, MAX_TICK_HZ, MIN_RANGE, MIN_TICK_HZ, NODE_IDENTITY,
-    NODE_HEALTH, NODE_VEHICLE, NODE_WEAPON, RANGE_HYSTERESIS, VA_MUTED, VERSION, VF_PROXIMITY,
+    NODE_HEALTH, NODE_PLATE, NODE_VEHICLE, NODE_WEAPON, RANGE_HYSTERESIS, VA_MUTED, VERSION, VF_PROXIMITY,
 };
 
 pub const TICK_HZ: u16 = DEFAULT_TICK_HZ;
@@ -427,6 +429,7 @@ struct Player {
     /// It said it takes vehicles handed over and asks for seats (HELLO_VEHICLES): it is sent KIND_OWNER and
     /// KIND_SEAT, and vehicles may be handed to it. An older client keeps its vehicles and is handed none.
     vehicles: bool,
+    plates: PlateSync,
     /// The session number its HELLO carried (a random number per start of the client): a HELLO from the same
     /// address with another one is a client that started over. None: an older client.
     session: Option<u64>,
@@ -550,7 +553,7 @@ pub enum ScriptIn {
     /// entityModelChanged (a vehicle, a shared person). `was`: the model before, 0 the first time.
     Model { net: u16, owner: u16, kind: u8, model: u64, was: u64 },
     /// A player claimed an entity (a vehicle, a shared person), for the scripts' entityCreated.
-    EntityCreated { net: u16, owner: u16, kind: u8 },
+    EntityCreated { net: u16, owner: u16, kind: u8, generation: u64 },
     /// A player's HEALTH node said they died (`killer`: who the kill is credited to, if anyone) or that they
     /// are alive again, for the scripts' playerDied and playerRevived.
     Life { id: u16, dead: bool, killer: Option<u16>, weapon: u64 },
@@ -731,6 +734,8 @@ fn push_resource(p: &mut Player, cr: &ClientResource, key: Option<&[u8; 32]>) {
 }
 
 struct Entity {
+    /// Stable through handover. A queued script write must not follow a reused network id.
+    generation: u64,
     /// The player whose game drives it; 0: the server keeps it (a vehicle no one could take), still.
     owner: u16,
     kind: u8,
@@ -770,8 +775,9 @@ struct Entity {
 }
 
 impl Entity {
-    fn new(owner: u16, kind: u8, nodes: BTreeMap<u8, (u16, Vec<u8>)>) -> Entity {
+    fn new(generation: u64, owner: u16, kind: u8, nodes: BTreeMap<u8, (u16, Vec<u8>)>) -> Entity {
         Entity {
+            generation,
             owner,
             kind,
             pose: None,
@@ -813,6 +819,7 @@ pub struct Core {
     by_addr: HashMap<SocketAddr, u16>,
     entities: BTreeMap<u16, Entity>,
     next_id: u16,
+    next_generation: u64,
     tick: u32,
     /// The playerblips resource's `Config.Global` (VimpSetGlobalBlips): every player on everyone's map, not only
     /// those in range. Off until a running resource turns it on; off again when playerblips stops.
@@ -965,6 +972,7 @@ impl Core {
             by_addr: HashMap::new(),
             entities: BTreeMap::new(),
             next_id: 0,
+            next_generation: 0,
             tick: 0,
             global_blips: false,
             global_blips_seq: 0,
@@ -1690,20 +1698,25 @@ impl Core {
 
     pub fn set_player_routing_bucket(&mut self, id: u16, bucket: i32) -> bool {
         let Some(p) = self.players.get_mut(&id) else { return false };
+        if p.bucket == bucket {
+            return true;
+        }
         p.bucket = bucket;
         if let Some(e) = self.entities.get_mut(&id) {
             e.bucket = bucket;
         }
+        p.replay_plates(id, &self.entities);
         true
     }
 
     pub fn set_entity_routing_bucket(&mut self, net: u16, bucket: i32) -> bool {
         let Some(e) = self.entities.get_mut(&net) else { return false };
-        e.bucket = bucket;
         if e.kind == ENTITY_PLAYER {
-            if let Some(p) = self.players.get_mut(&net) {
-                p.bucket = bucket;
-            }
+            return self.set_player_routing_bucket(net, bucket);
+        }
+        if e.bucket != bucket {
+            e.bucket = bucket;
+            self.publish_plate(net);
         }
         true
     }
@@ -1731,6 +1744,7 @@ impl Core {
         };
         entities::EntityView {
             net,
+            generation: e.generation,
             kind: e.kind,
             owner: e.owner,
             bucket: e.bucket,
@@ -1745,15 +1759,17 @@ impl Core {
             ragdoll,
             death: self.players.get(&net).and_then(|p| p.death),
             state: (!person).then(|| node(vimp_proto::NODE_VEHSTATE).and_then(vimp_proto::read_vehstate).unwrap_or(vimp_proto::VehState::UNSAID)),
+            plate: node(NODE_PLATE).and_then(vimp_proto::read_plate),
         }
     }
 
     /// Network ids are shared by players and entities: a player's entity has its id.
-    fn free_id(&mut self) -> u16 {
+    fn free_id(&mut self) -> (u16, u64) {
         loop {
             self.next_id = if self.next_id >= deferral::TEMP_IDS - 1 { 1 } else { self.next_id + 1 };
             if !self.entities.contains_key(&self.next_id) && !self.players.contains_key(&self.next_id) {
-                return self.next_id;
+                self.next_generation = self.next_generation.wrapping_add(1);
+                return (self.next_id, self.next_generation);
             }
         }
     }
@@ -2378,12 +2394,12 @@ impl Core {
             self.send(from, &Msg::Refuse { reason: "server full".into() });
             return;
         }
-        let id = self.free_id();
+        let (id, generation) = self.free_id();
         self.log.push(format!("join: {name} (id {id}) from {from}"));
         let mut nodes = BTreeMap::new();
         // The name, as a node of the player's entity: whoever sees it gets it with the rest.
         nodes.insert(NODE_IDENTITY, (1, name.as_bytes().to_vec()));
-        self.entities.insert(id, Entity::new(id, ENTITY_PLAYER, nodes));
+        self.entities.insert(id, Entity::new(generation, id, ENTITY_PLAYER, nodes));
         let mut tx = RelSend::default();
         tx.rto_mode = true;
         tx.fast_retransmit = true;
@@ -2435,6 +2451,7 @@ impl Core {
                 voice_ack_at: 0,
                 license,
                 vehicles: false,
+                plates: PlateSync::Legacy,
                 session,
                 replaced,
                 combat: false,
@@ -2525,6 +2542,10 @@ impl Core {
                     return;
                 }
                 if !self.flood.node(id, net, node, self.now) {
+                    return;
+                }
+                if node == NODE_PLATE {
+                    self.on_plate(id, net, version, data);
                     return;
                 }
                 let Some(e) = self.entities.get_mut(&net) else { return };
@@ -2626,13 +2647,13 @@ impl Core {
                 if npc && !self.players.get(&id).is_some_and(|p| p.npcs) {
                     return;
                 }
-                let net = self.free_id();
+                let (net, generation) = self.free_id();
                 let bucket = self.players.get(&id).map(|p| p.bucket).unwrap_or(entities::DEFAULT_BUCKET);
-                let mut ent = Entity::new(id, kind, BTreeMap::new());
+                let mut ent = Entity::new(generation, id, kind, BTreeMap::new());
                 ent.bucket = bucket;
                 self.entities.insert(net, ent);
                 self.players.get_mut(&id).unwrap().tx.push(Item::Entity { net, owner: id, kind, local });
-                self.script_in.push(ScriptIn::EntityCreated { net, owner: id, kind });
+                self.script_in.push(ScriptIn::EntityCreated { net, owner: id, kind, generation });
             }
             Item::Gone { net } => {
                 if net != id && self.entities.get(&net).is_some_and(|e| e.owner == id) {
@@ -2761,6 +2782,9 @@ impl Core {
                     blob::KIND_HELLO_GLOBAL_BLIPS if !p.global_blips => {
                         p.global_blips = true;
                         self.blob_to(id, blob::KIND_HELLO_GLOBAL_BLIPS, &[]);
+                    }
+                    blob::KIND_HELLO_PLATES if p.plates == PlateSync::Legacy && body.is_empty() => {
+                        p.hello_plates(id, &self.entities);
                     }
                     blob::KIND_HELLO_VEHICLES if !p.vehicles => {
                         p.vehicles = true;
@@ -3662,6 +3686,10 @@ impl Core {
         for i in tell {
             self.blob_to(i, blob::KIND_OWNER, &body);
         }
+        // The new owner no longer enters scope. It needs the current revision even if it never saw the car.
+        if let Some(p) = self.players.get_mut(&to) {
+            p.send_plate(net, &self.entities[&net]);
+        }
     }
 
     /// A vehicle's owner and seats, to one player that takes vehicles (it came into its range).
@@ -4153,6 +4181,9 @@ impl Core {
             let me = self.entities.get(&id).and_then(|e| e.pose).map(|p| p.1);
             let my_bucket = self.players.get(&id).map(|p| p.bucket).unwrap_or(entities::DEFAULT_BUCKET);
             let p = self.players.get_mut(&id).unwrap();
+            if p.plates == PlateSync::Waiting && p.tx.bulk_waiting() == 0 {
+                p.hello_plates(id, &self.entities);
+            }
             let TickScratch { moved, scope_in, scope_out, prio_cands, prio_flat, prio_range, cand, .. } = &mut sc;
             moved.clear();
             scope_in.clear();
@@ -4216,6 +4247,9 @@ impl Core {
                         p.tx.push(Item::Entity { net, owner: e.owner, kind: e.kind, local: 0 });
                     }
                     for (&node, (version, data)) in &e.nodes {
+                        if node == NODE_PLATE && p.plates != PlateSync::Ready {
+                            continue;
+                        }
                         p.tx.push(Item::Node { net, node, version: *version, data: data.clone() });
                     }
                     if p.vehicles && e.kind == ENTITY_VEHICLE {

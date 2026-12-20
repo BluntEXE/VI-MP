@@ -335,3 +335,36 @@ zero, bone count at +0x1d4 and slot count N at +0x1d8. Local and object transfor
 each (quaternion at 0, translation at 4, scale at 8). Object rows begin at N+1 and the signed
 16-bit index map follows 2*N+1 rows. The worker validates mapping and parent before staging
 writes and restores the local values after refresh. No pose buffer pointers are retained.
+
+## Vehicle plate text (`client/localplate.h`)
+
+The layout and refresh sequence come from letilav0's [VISE vehicle cosmetics research, section 3.2](https://github.com/letilav0/VISE/blob/1aba18c143e96b9eda6b8170456d1e0fcbd5ec4c/docs/re-deep/vehicle-paints-cosmetics-1.0.2.1.md)
+and [VISE's reference implementation](https://github.com/letilav0/VISE/blob/1aba18c143e96b9eda6b8170456d1e0fcbd5ec4c/plugins/vise-menu/src/scarlett_runtime.cpp#L931-L990)
+([MIT](../client/third_party/vise_vfs/LICENSE)). The local prototype checked the entry points against build 1.0.2.1.
+Status *seen* on 2026-12-19 in that prototype, based on VI:MP `e729e81` under VODKA. A newly spawned Thrax
+changed from `DL4  83R` to `SN2026`. The client read `SN2026` back on the same handle about half a second
+later and the player confirmed the visible text. That run covered one local vehicle on one client.
+On 2026-12-20, two players using the plate changes on VI:MP `74f90cc` also confirmed the rendered
+text over the network, after a vehicle left and re-entered streaming range, and on join.
+
+| RVA | Signature in the client | Use |
+|---|---|---|
+| `0x00C51680` | `kObjectFromRef` in `pendingguard.h` | Resolve a script reference to its object. The vehicle id is at `+0x9C`. |
+| `0x04EC8C40` | `kVisual` | Find visual component C16 by id. Its tagged shader owner is at `+8`. |
+| `0x04E68150` | `vsync::kLookComp` in `vehsync.h` | Find mod component C1E by id. |
+| `0x0037D880` | `kData` | Get plate data from the tagged owner. |
+| `0x038A34C0` | `kEncode` | Centre and encode the text into eight glyphs, starting at zero. |
+| `0x012941F0` | `kDecode` | Decode the glyphs. Copy eight bytes from the thread's scratch buffer immediately. |
+| `0x03D3B2B0` | `kApply` | Refresh the drawable with the tagged owner and plate data. |
+
+On the script thread the client checks the timestamp, the first 16 bytes at each RVA and the availability of
+`GET_VEHICLE_PLATE_TYPE` (`0x326D86CE4371B078`, `Hash (Entity)` in ViceHook). The handle must name a live
+vehicle and `vehicleObject` must resolve a vehicle id. Plate type 3 has no plate. A missing visual, plate
+or font (`data + 0x88`, metadata at `font + 0x10`) can mean the vehicle is still loading.
+
+Before a write, the client saves the glyphs at `data + 0x80`, the eight decoded bytes at `C1E + 0x508` and
+the flags at `C1E + 0x510`. It checks the encoding before applying the shader, copies the centred text to C1E,
+sets flag bit 0 and checks both copies. On failure it checks the object and components again before restoring
+the saved fields. A verification mismatch also refreshes the old plate. A game call fault skips that refresh.
+An unsupported build, a fault or a failed restore disables plate access for the session. No vehicle pointer
+survives the call.

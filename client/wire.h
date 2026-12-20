@@ -15,6 +15,8 @@ namespace wire {
 
 // ---- protocol (same as proto/src/lib.rs) -------------------------------------------------------
 constexpr uint16_t kVersion = 2;
+constexpr uint8_t KIND_HELLO_PLATES = 64;
+constexpr uint8_t NODE_PLATE = 26;
 enum : uint8_t {
     HELLO = 1, MOVE = 2, BYE = 3, PING = 4, PONG = 5,
     WELCOME = 10, REFUSE = 11, SNAPSHOT = 12, CONNECTING = 16, REL = 20, ACK = 21,

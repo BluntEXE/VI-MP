@@ -61,7 +61,8 @@ struct Client {
     uint16_t car = 0;  // the network id of our claimed car (A)
     // Vehicles the server hands over (blob kinds 10 HELLO_VEHICLES, 11 OWNER, 13 SEAT): only with a server that
     // answers; an older one ignores our HELLO_VEHICLES and the rest of the test runs as before.
-    bool vehicles = false;
+    bool vehicles = false, plates = false;
+    std::map<uint16_t, std::pair<uint16_t, std::string>> plate;
     int badTails = 0;  // snapshots whose spin tail did not read
     std::map<uint16_t, std::pair<uint16_t, uint16_t>> owners;  // net -> (owner, epoch)
     std::map<std::pair<uint16_t, int>, uint16_t> seats;         // (net, seat) -> player
@@ -116,6 +117,17 @@ struct Client {
         tx.push(it);
     }
 
+    void sendPlate(uint16_t net, uint16_t version, const std::string& text) {
+        Item it;
+        it.kind = ITEM_NODE;
+        it.net = net;
+        it.node = NODE_PLATE;
+        it.version = version;
+        it.data.push_back(0);
+        it.data.insert(it.data.end(), text.begin(), text.end());
+        tx.push(it);
+    }
+
     void blob(uint8_t kind, const std::vector<uint8_t>& b) {
         Item it;
         it.kind = ITEM_BLOB;
@@ -165,6 +177,8 @@ struct Client {
             gone.insert(it.net);
             break;
         case ITEM_NODE: {
+            if (it.node == NODE_PLATE && plates && it.data.size() >= 2 && it.data.front() == 0)
+                plate[it.net] = {it.version, std::string(it.data.begin() + 1, it.data.end())};
             vehstate::State st;
             if (it.node == vehstate::NODE_VEHSTATE && vehstate::read(it.data, st)) veh[it.net] = {it.version, st};
             outfit::List whole;
@@ -192,6 +206,7 @@ struct Client {
             const auto& d = it.data;
             auto u16 = [&](size_t at) { return static_cast<uint16_t>(d[at] | d[at + 1] << 8); };
             if (it.blobKind == 10) vehicles = true;
+            if (it.blobKind == KIND_HELLO_PLATES && d.empty()) plates = true;
             if (it.blobKind == 16) {
                 combat = true;
                 pvpRule = d.empty() ? 0xFF : d[0];
@@ -700,6 +715,8 @@ int main(int argc, char** argv) {
     uint64_t start = nowMs(), lastMove = 0;
     int jumps = 0;
     bool modelSet = false;
+    int plateSent = 0;
+    const std::pair<uint16_t, std::string> firstPlate{1, "A 0001"};
     std::vector<uint32_t> jumpTimes;
     while (nowMs() - start < 15000) {
         uint64_t now = nowMs();
@@ -727,6 +744,7 @@ int main(int argc, char** argv) {
                 a.tx.rtoMode = a.tx.fastRetransmit = true;
                 a.blob(41, {static_cast<uint8_t>(NET_BATCH | NET_QUANT | NET_DELTA | NET_TOKEN)});
             }
+            a.blob(KIND_HELLO_PLATES, {});
             a.blob(10, {});
             a.blob(16, {});
             helloV[0] = true;
@@ -736,6 +754,7 @@ int main(int argc, char** argv) {
                 b.tx.rtoMode = b.tx.fastRetransmit = true;
                 b.blob(41, {static_cast<uint8_t>(NET_BATCH | NET_QUANT | NET_DELTA | NET_TOKEN)});
             }
+            b.blob(KIND_HELLO_PLATES, {});
             b.blob(10, {});
             b.blob(16, {});
             helloV[1] = true;
@@ -883,6 +902,16 @@ int main(int argc, char** argv) {
             b.sendState(a.car, st);
             vehSent = 2;
         }
+        // Under loss the plate handshake or the initial plate can arrive after VEHSTATE.
+        if (plateSent == 0 && a.car && a.plates) {
+            a.sendPlate(a.car, firstPlate.first, firstPlate.second);
+            plateSent = 1;
+        }
+        if (plateSent == 1 && b.plates && b.owners.count(a.car) && b.owners[a.car].first == b.id
+            && a.plate[a.car] == firstPlate && b.plate[a.car] == firstPlate) {
+            b.sendPlate(a.car, 2, "B 0002");
+            plateSent = 2;
+        }
         // OUTFIT: A says what it wears (40 items, two nodes) once it has an id, and 5 s in, a list of 3 (one node).
         static int outfitSent = 0;
         if (a.id >= 0 && outfitSent == 0 && now - start > 1500) {
@@ -899,6 +928,11 @@ int main(int argc, char** argv) {
         b.tick(now);
         if (now - start > 10000) {
             joiner.receive(now);
+            static bool asked = false;
+            if (joiner.id >= 0 && !asked) {
+                joiner.blob(KIND_HELLO_PLATES, {});
+                asked = true;
+            }
             joiner.tick(now);
         }
         Sleep(5);
@@ -908,6 +942,12 @@ int main(int argc, char** argv) {
     if (b.vehicles) {
         uint16_t car = a.car;
         check(a.vehicles, "both are told the server hands vehicles over");
+        if (a.plates || b.plates || joiner.plates) {
+            const std::pair<uint16_t, std::string> latest{2, "B 0002"};
+            check(a.plates && b.plates && joiner.plates, "all three clients negotiated vehicle plates");
+            check(a.plate[car] == latest && b.plate[car] == latest, "B inherits A's plate and changes it for both");
+            check(joiner.plate[car] == latest, "C joins after handover with the latest plate");
+        }
         bool takenRefused = false;
         for (auto& r : b.refused) takenRefused |= r.first == -1 && r.second == 1;
         check(takenRefused, "B is refused the wheel while A drives");
@@ -997,8 +1037,9 @@ int main(int argc, char** argv) {
     }
 
     if (g_phase0) {
-        const uint8_t want = NET_BATCH | NET_QUANT | NET_DELTA | NET_TOKEN;
-        check(a.netCaps == want && b.netCaps == want, "Phase 0: both negotiated NET_BATCH|NET_QUANT|NET_DELTA|NET_TOKEN");
+        // A legacy request still includes NET_DELTA. The server reserves that bit and never answers it.
+        const uint8_t want = NET_BATCH | NET_QUANT | NET_TOKEN;
+        check(a.netCaps == want && b.netCaps == want, "Phase 0: both negotiated NET_BATCH|NET_QUANT|NET_TOKEN without NET_DELTA");
         check(a.sessionToken != 0 && b.sessionToken != 0 && a.sessionToken != b.sessionToken,
               "Phase 0: distinct non-zero per-session tokens assigned");
         check(a.tokenRx > 0 && b.tokenRx > 0, "Phase 0: TOKEN_WRAP datagrams exchanged live");

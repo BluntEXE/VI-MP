@@ -726,7 +726,7 @@ void dress(uint16_t net, Copy& c, uint32_t want, uint64_t now) {
     if (!applyPreset(c.v, want)) {
         g_look = 0;
         logf("veh look: off: _APPLY_VEHICLE_PRESET_BY_HASH failed (guarded)");
-    }
+    } else platesync::afterPreset(net, now);
 }
 
 // Who gets in or out, for each copy: its doors are the animation's until 3 s after.
