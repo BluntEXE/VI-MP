@@ -163,14 +163,10 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                         _ => log(&format!("server.cfg: vimp_client_logs {d} is not on or off: keeping {}", if c.client_logs { "on" } else { "off" })),
                     }
                 }
-                // The game's own people are always shared (one game makes them where two players meet); there is no
-                // switch. Its traffic and parked cars are not shared for now, with no switch either.
-                if cfg.var("vimp_npc_sync").is_some_and(|s| !s.trim().is_empty()) {
-                    log("server.cfg: vimp_npc_sync is ignored: the game's own people are always shared");
-                }
-                for gone in ["vimp_traffic_sync", "vimp_parked_sync"] {
+                // The game's own people, traffic and parked cars are not shared for now; there is no switch.
+                for gone in ["vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
                     if cfg.var(gone).is_some_and(|s| !s.trim().is_empty()) {
-                        log(&format!("server.cfg: {gone} is ignored: the game's own traffic and parked cars are not shared in this version"));
+                        log(&format!("server.cfg: {gone} is ignored: the game's own people, traffic and parked cars are not shared in this version"));
                     }
                 }
                 // Handing people and cars over is not available for now. These settings do nothing.
