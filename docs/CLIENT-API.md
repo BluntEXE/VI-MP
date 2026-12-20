@@ -237,7 +237,22 @@ end)
 - On a game build other than 1.0.2.1 `GetGamePool` gives only the shared entities.
 - An id in an event is what that player's game says. On the server, check it before acting: that it is a vehicle, and that
   the player is near it.
-- `Entity(id).state` takes the network id on both sides, not the handle.
+- `Entity(id).state` takes the network id on both sides, not the handle. Use
+  `GetEntityStateBagNameFromHandle(entity)` to get the bag name for a local shared entity, or
+  `GetEntityHandleFromStateBagName(bagName)` to go from a state bag callback to the live local entity:
+
+```lua
+AddStateBagChangeHandler('garage:locked', nil, function(bagName, _, locked)
+    local vehicle = GetEntityHandleFromStateBagName(bagName)
+    if vehicle == 0 or not IsEntityAVehicle(vehicle) then return end
+    -- Use vehicle with gameplay natives; use bagName with GetStateBagValue.
+    TriggerEvent('garage:showLockChanged', vehicle, locked)
+end)
+```
+
+Only replicas present in this client's shared-entity registry resolve. A state callback can arrive before the
+copy has streamed in; 0 means not available yet. Resolve again after waiting rather than caching handles across
+stream-out, replacements or reconnects. A bare bag name does not identify an entity generation.
 
 ### Resource drawing
 

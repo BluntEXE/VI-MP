@@ -3471,6 +3471,101 @@ mod tests {
     }
 
     #[test]
+    fn state_bag_handle_resolvers_follow_the_live_entity_registry() {
+        use vimp_proto::{Msg, ENTITY_VEHICLE, VERSION};
+        let root = tmp("bag-handles");
+        let node = node_here();
+        let manifest = if node {
+            "fx_version 'cerulean'\nserver_scripts { 's.lua', 's.js' }\n"
+        } else {
+            "fx_version 'cerulean'\nserver_script 's.lua'\n"
+        };
+        let r = res(
+            &root,
+            "bags",
+            &[
+                ("fxmanifest.lua", manifest),
+                ("s.lua", r#"
+                    RegisterCommand('live', function()
+                        assert(GetEntityHandleFromStateBagName('entity:42') == 42)
+                        assert(GetEntityStateBagNameFromHandle(42) == 'entity:42')
+                        for _, bad in ipairs({false, {}, 'global', 'player:42', 'entity:042',
+                            'entity:42.0', 'entity:65578', 'entity:99999999999999999', 'entity:43'}) do
+                            assert(GetEntityHandleFromStateBagName(bad) == 0)
+                        end
+                        for _, bad in ipairs({false, {}, 0, -1, 42.5, 43, 65578, '42', '0x2a', 0 / 0, math.huge}) do
+                            assert(GetEntityStateBagNameFromHandle(bad) == nil)
+                        end
+                        assert(GetEntityHandleFromStateBagName(nil) == 0)
+                        assert(GetEntityStateBagNameFromHandle(nil) == nil)
+                        Entity(42).state:set('location', 'garage', false)
+                        assert(GetStateBagValue(GetEntityStateBagNameFromHandle(42), 'location') == 'garage')
+                        SetConvar('bag_lua', 'live')
+                    end)
+                    RegisterCommand('gone', function()
+                        assert(GetEntityHandleFromStateBagName('entity:42') == 0)
+                        assert(GetEntityStateBagNameFromHandle(42) == nil)
+                        assert(GetEntityFromStateBagName('entity:42') == 42)
+                        assert(Entity(42).state.location == nil)
+                        SetConvar('bag_lua', 'gone')
+                    end)
+                    RegisterCommand('reused', function()
+                        assert(GetEntityHandleFromStateBagName('entity:42') == 42)
+                        assert(GetEntityStateBagNameFromHandle(42) == 'entity:42')
+                        assert(Entity(42).state.location == nil)
+                        SetConvar('bag_lua', 'reused')
+                    end)
+                "#),
+                ("s.js", r#"
+                    RegisterCommand('jslive', () => {
+                        if (GetEntityHandleFromStateBagName('entity:42') === 42 &&
+                            GetEntityStateBagNameFromHandle(42) === 'entity:42' &&
+                            GetStateBagValue(GetEntityStateBagNameFromHandle(42), 'location') === 'garage') {
+                            SetConvar('bag_js', 'live');
+                        }
+                    });
+                    RegisterCommand('jsgone', () => {
+                        if (GetEntityHandleFromStateBagName('entity:42') === 0 &&
+                            GetEntityStateBagNameFromHandle(42) == null &&
+                            GetEntityFromStateBagName('entity:42') === 42) {
+                            SetConvar('bag_js', 'gone');
+                        }
+                    });
+                    RegisterCommand('jsreused', () => {
+                        if (GetEntityHandleFromStateBagName('entity:42') === 42 &&
+                            GetEntityStateBagNameFromHandle(42) === 'entity:42' &&
+                            GetEntityStateBagNameFromHandle('42') == null &&
+                            GetStateBagValue('entity:42', 'location') == null) {
+                            SetConvar('bag_js', 'reused');
+                        }
+                    });
+                "#),
+            ],
+        );
+        let mut core = crate::Core::new(crate::Config::default());
+        core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        let seed = core.entity_view(core.player_ids()[0]).unwrap();
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&r).unwrap();
+        rt.sync_entities(vec![EntityView { net: 42, kind: ENTITY_VEHICLE, ..seed }]);
+        for (phase, js_command) in [("live", "jslive"), ("gone", "jsgone"), ("reused", "jsreused")] {
+            if phase == "reused" {
+                rt.sync_entities(vec![EntityView { net: 42, kind: vimp_proto::ENTITY_PED, ..seed }]);
+            }
+            assert!(rt.command(phase, 0));
+            assert_eq!(rt.convar("bag_lua").as_deref(), Some(phase));
+            if node {
+                assert!(rt.command(js_command, 0));
+                assert_eq!(rt.convar("bag_js").as_deref(), Some(phase));
+            }
+            if phase == "live" {
+                rt.entity_removed(42);
+            }
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn kick_and_ban_need_their_ace_and_tempbanplayer_asks_for_a_ban() {
         let root = tmp("admin");
         let r = res(
@@ -4758,6 +4853,7 @@ mod tests {
         assert!(has("[csdemo] cs car 2 7 30 7 9D0E3347 C0B127649D0E3347 C0B127649D0E3347"), "{seen:#?}");
         assert!(has("[csdemo] cs state 0.1 0.5 7 2 True True lights True True False"), "{seen:#?}");
         assert!(has("[csdemo] cs moves 0.5 -0.125 0.25 3 4 0 5 True True 7 C0B12764 True 5"), "{seen:#?}");
+        assert!(has("[csdemo] cs bags entity:20 20 0 True"), "{seen:#?}");
         assert!(has("[csdemo] in parts"), "{seen:#?}");
         assert!(has("[csdemo] cs got ping hi 21"), "{seen:#?}");
         assert!(has("[csdemo] lua got pong hi 42"), "{seen:#?}");

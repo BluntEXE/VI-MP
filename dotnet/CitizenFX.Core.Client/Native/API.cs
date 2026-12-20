@@ -63,6 +63,8 @@ namespace CitizenFX.Core.Native
         public static bool NetworkIsSessionStarted() => Get<bool>("NetworkIsSessionStarted");
         public static int GetPlayerFromStateBagName(string bagName) => Get<int>("GetPlayerFromStateBagName", bagName);
         public static int GetEntityFromStateBagName(string bagName) => Get<int>("GetEntityFromStateBagName", bagName);
+        public static int GetEntityHandleFromStateBagName(string bagName) => Get<int>("GetEntityHandleFromStateBagName", bagName);
+        public static string GetEntityStateBagNameFromHandle(int entity) => Get<string>("GetEntityStateBagNameFromHandle", entity);
         public static int GetVehiclePedIsIn(int ped, bool lastVehicle) => Get<int>("GetVehiclePedIsIn", ped, lastVehicle);
         public static float? GetVehicleFuelLevel(int vehicle) => Get<float?>("GetVehicleFuelLevel", vehicle);
         public static bool TryGetVehicleFuelState(int vehicle, out float capacity, out float level, out float fraction)

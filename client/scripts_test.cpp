@@ -993,14 +993,48 @@ int networkTest() {
     env.pool = [](int type) { ++g_poolReads; return g_pools[type]; };
     env.askControl = [](int net) { g_asked.push_back(net); };
     scripts::init(env, ".");
+    // The third reference gets local handle 3, which is the network ID of a different vehicle.
     g_net = {{thing(0x10), 5, 5, false}, {thing(0x20), 9, 9, false}, {thing(0x30), 300, 5, true}, {thing(0x40), 301, 9, true},
-             {thing(0x50), 302, 0, true}, {thing(0x70), 303, 77, true}};
+             {thing(0x50), 302, 0, true}, {thing(0x70), 303, 77, true}, {thing(0x80), 3, 9, true}};
     g_pools[2] = {thing(0x30), thing(0x40), thing(0x50), thing(0x60)};
     g_pools[3] = {thing(0x10), thing(0x20)};
     startTestResource("net", R"lua(
         local mine, theirs, kept = NetToVeh(300), NetworkGetEntityFromNetworkId(301), NetworkGetEntityFromNetworkId('302')
         local cars = GetGamePool('CVehicle')
         local alone = cars[4]
+        local other = NetToVeh(3)
+        assert(mine == 3 and other ~= mine)
+        assert(GetEntityFromStateBagName('entity:3') == 3) -- legacy parser is still a network ID
+        assert(GetEntityHandleFromStateBagName('entity:3') == other)
+        assert(GetEntityHandleFromStateBagName('entity:300') == mine)
+        Entity(3).state:set('location', 'other', false)
+        Entity(300).state:set('location', 'mine', false)
+        assert(Entity(mine).state.location == 'other') -- documented network-ID semantics
+        assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
+        assert(GetStateBagValue(GetEntityStateBagNameFromHandle(mine), 'location') == 'mine')
+        assert(GetEntityStateBagNameFromHandle(other) == 'entity:3')
+        assert(GetEntityStateBagNameFromHandle(alone) == nil)
+        assert(GetEntityStateBagNameFromHandle(tostring(mine)) == nil)
+        for _, bad in ipairs({false, {}, 3, '', 'global', 'player:3', 'entity:03', 'entity:0', 'entity:3.0',
+            'entity:+3', 'entity:3\n', 'entity:3\0', 'entity:65539', 'entity:65535', 'entity:9999999999999999999'}) do
+            assert(GetEntityHandleFromStateBagName(bad) == 0)
+        end
+        assert(GetEntityHandleFromStateBagName(nil) == 0)
+        CreateThread(function()
+            while NetworkDoesNetworkIdExist(3) do Wait(0) end
+            assert(GetEntityFromStateBagName('entity:3') == 3)
+            assert(GetEntityHandleFromStateBagName('entity:3') == 0)
+            assert(GetEntityStateBagNameFromHandle(other) == nil)
+            assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
+            print('bag stream-out')
+            repeat Wait(0) until NetworkDoesNetworkIdExist(3)
+            local replacement = GetEntityHandleFromStateBagName('entity:3')
+            assert(replacement ~= 0 and replacement ~= mine and replacement ~= other)
+            assert(GetEntityStateBagNameFromHandle(other) == nil)
+            assert(GetEntityStateBagNameFromHandle(replacement) == 'entity:3')
+            assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
+            print('bag ID reused')
+        end)
         local fuel = GetVehicleFuelState(mine)
         assert(fuel.capacity == 60 and fuel.level == 15 and fuel.fraction == 0.25)
         assert(GetVehicleFuelState(NetToPed(5)) == nil and GetVehicleFuelLevel(NetToVeh(303)) == nil)
@@ -1062,10 +1096,16 @@ int networkTest() {
     scripts::tick();
     expectLines(g_shownLines, "handed over", 0);
     g_net[3].owner = 5;
+    g_net.pop_back();
     g_pools[2].resize(1);
     Sleep(2);
     scripts::tick();
     expectLines(g_shownLines, "handed over 301", 1);
+    expectLines(g_shownLines, "bag stream-out", 1);
+    g_net.push_back({thing(0x90), 3, 9, true});
+    Sleep(2);
+    scripts::tick();
+    expectLines(g_shownLines, "bag ID reused", 1);
     scripts::reset();
     std::printf(g_errors ? "network test failed: %d\n" : "network test passed\n", g_errors);
     return g_errors ? 1 : 0;

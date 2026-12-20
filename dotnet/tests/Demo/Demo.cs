@@ -46,6 +46,8 @@ namespace CsDemo
                 Vector3 turn = API.GetEntityRotation(car), go = API.GetEntityVelocity(car);
                 Debug.WriteLine($"cs state {API.GetVehicleEngineHealth(car)} {API.GetVehicleBodyHealth(car)} {API.GetVehicleDoorStatus(car, 1)} {API.GetVehicleDoorLockStatus(car)} {API.IsVehicleTyreBurst(car, 4, false)} {API.IsVehicleSirenOn(car)} lights {read} {lights} {high}");
                 Debug.WriteLine($"cs moves {turn.X} {turn.Y} {turn.Z} {go.X} {go.Y} {go.Z} {API.GetEntitySpeed(car)} {API.IsPedInAnyVehicle(ped)} {API.IsPedRagdoll(8)} {API.GetPedSourceOfDeath(8)} {API.GetPedCauseOfDeath(8):X8} {Function.Call<bool>(Hash.IS_VEHICLE_SIREN_ON, car)} {Function.Call<float>(Hash.GET_ENTITY_SPEED, car)}");
+                string bag = API.GetEntityStateBagNameFromHandle(car);
+                Debug.WriteLine($"cs bags {bag} {API.GetEntityHandleFromStateBagName(bag)} {API.GetEntityHandleFromStateBagName("entity:65535")} {API.GetEntityStateBagNameFromHandle(65535) == null}");
             }), false);
             Debug.Write("in ");
             Debug.Write("parts");
