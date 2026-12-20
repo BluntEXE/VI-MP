@@ -509,6 +509,20 @@ per 100 ms across resources. Retry `busy` later. Resolve the owner again if the 
 NPC sync pass checks for changes after a removal. The server resource remains responsible for authorization,
 distance, permitted categories and inventory. A client report alone is insufficient proof of ownership.
 
+### Vehicle fuel (client)
+
+`GetVehicleFuelState(vehicle)` reads the local game vehicle and returns
+`{capacity = litres, level = litres, fraction = 0..1}`, or `nil` for an invalid
+handle or unreadable tank. An empty tank with a known capacity returns level zero.
+`GetVehicleFuelLevel(vehicle)` returns just the litres, or `nil`.
+
+`SetVehicleFuelLevel(vehicle, litres)` and `SetVehicleFuelFraction(vehicle, fraction)`
+operate only on a local vehicle or the local client's owned network vehicle.
+They return `true` only when the readback agrees to within 0.00001 of a full tank.
+Invalid numbers, out-of-range values, missing tanks and remote or unowned network
+vehicles return `false`. No ownership request, fuel persistence or network replication
+is implied. The API reads the tank, not its damage/health value.
+
 ## playerConnecting
 
 As in FiveM: `name`, `setKickReason` and `deferrals`, with `source` the temporary id of the player.

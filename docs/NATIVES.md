@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **172** FiveM-compatible & VI:MP scripting API functions and **20** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **176** FiveM-compatible & VI:MP scripting API functions and **20** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 172 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 176 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 20 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,505 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 9 named by VI:MP |
 | Guide-named GTA VI natives | 552 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
@@ -60,6 +60,10 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `DeleteEntity` | Marks an entity as a mission entity and deletes it cleanly. |
 | `GetEntityModel` | Returns the full 64-bit model key of an entity. |
 | `GetGroundZFor_3dCoord` | Finds the ground Z elevation beneath a 3D world position. |
+| `GetVehicleFuelState` | Reads tank capacity, fuel level and fraction from a local vehicle. |
+| `GetVehicleFuelLevel` | Reads litres of fuel; a valid empty tank returns zero. |
+| `SetVehicleFuelLevel` | Sets litres in a locally controlled tank and verifies the result. |
+| `SetVehicleFuelFraction` | Sets a locally controlled tank to a fraction of its capacity. |
 | `GetVehiclePedIsIn` | Returns the vehicle a ped is currently inside (or last used). |
 | `IsPauseMenuActive` | Returns whether the GTA VI pause menu is currently open. |
 | `SetControlNormal` | Partial wrapper supporting control 249 (INPUT_PUSH_TO_TALK) for voice resources such as pma-voice. |
