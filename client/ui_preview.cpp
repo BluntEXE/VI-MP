@@ -20,10 +20,7 @@
 #include <string>
 #include <vector>
 
-void drawRect(float x, float y, float w, float h, uint32_t rgba);
-void drawText(const char* utf8, float x, float y, float size, uint32_t rgba, int align);
-int createTexture(const char* utf8Path);
-void drawImage(int texture, float x, float y, float w, float h, float opacity);
+#include "gamehost/renderer.h"
 
 #include "ui_kit.h"
 #include "consoleview.h"
@@ -36,11 +33,11 @@ std::vector<Gdiplus::Bitmap*> g_tex;
 Gdiplus::Color colour(uint32_t c) { return Gdiplus::Color(c & 0xFF, (c >> 24) & 0xFF, (c >> 16) & 0xFF, (c >> 8) & 0xFF); }
 }  // namespace
 
-void drawRect(float x, float y, float w, float h, uint32_t rgba) {
+void vimp::gamehost::GameRenderer::rect(float x, float y, float w, float h, uint32_t rgba) {
     Gdiplus::SolidBrush b(colour(rgba));
     g_out->FillRectangle(&b, x * g_w, y * g_h, w * g_w, h * g_h);
 }
-void drawText(const char* utf8, float x, float y, float size, uint32_t rgba, int) {
+void vimp::gamehost::GameRenderer::text(const char* utf8, float x, float y, float size, uint32_t rgba, int) {
     // ViceHook's face is Segoe UI SemiBold (kit::plainMeasure measures with it), drawn as typographic text.
     Gdiplus::FontFamily fam(L"Segoe UI Semibold");
     Gdiplus::Font f(fam.IsAvailable() ? &fam : Gdiplus::FontFamily::GenericSansSerif(), size * g_h, Gdiplus::FontStyleRegular,
@@ -50,11 +47,11 @@ void drawText(const char* utf8, float x, float y, float size, uint32_t rgba, int
     Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
     g_out->DrawString(w.c_str(), -1, &f, Gdiplus::PointF(x * g_w, y * g_h), &fmt, &b);
 }
-int createTexture(const char* utf8Path) {
+int vimp::gamehost::GameRenderer::loadTexture(const char* utf8Path) {
     g_tex.push_back(Gdiplus::Bitmap::FromFile(kit::wide(utf8Path).c_str()));
     return static_cast<int>(g_tex.size()) - 1;
 }
-void drawImage(int t, float x, float y, float w, float h, float opacity) {
+void vimp::gamehost::GameRenderer::image(int t, float x, float y, float w, float h, float opacity) {
     if (t < 0 || t >= static_cast<int>(g_tex.size())) return;
     Gdiplus::ColorMatrix m = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, opacity, 0}, {0, 0, 0, 0, 1}}};
     Gdiplus::ImageAttributes at;

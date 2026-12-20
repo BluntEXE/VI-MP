@@ -19,6 +19,7 @@
 #include "script_sandbox.h"
 #include "scripterror.h"
 #include "scripts.h"
+#include "gamehost/natives.h"
 #include "native_prompts.h"
 #include "voice.h"
 #include "filecache.h"
@@ -50,6 +51,7 @@ extern "C" {
 }
 
 #include "main.h"
+#include "gamehost/active_input.h"
 #include "prelude_lua.h"  // kPreludeLua: server/src/prelude.lua, made by CMake
 #include "prelude_compat_lua.h"  // kPreludeCompatLua: server/src/prelude_compat.lua
 #include "prelude_runtimes_lua.h"
@@ -2678,12 +2680,8 @@ int h_entity_pool(lua_State* L) {
 // Named wrapper also returns zero for an invalid entity.
 int h_entity_model(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
-    if (!e.valid()) { lua_pushinteger(L, 0); return 1; }
-    nativeInit(0x6DEF2C9A2589560Cull);
-    nativePush64(e.a);
-    nativePush64(e.b);
-    const uint64_t* r = nativeCall();
-    lua_pushinteger(L, r ? static_cast<lua_Integer>(r[0]) : 0);
+    const auto model = vimp::gamehost::game_natives().entity_model({e.a, e.b});
+    lua_pushinteger(L, static_cast<lua_Integer>(model));
     return 1;
 }
 // The joaat of the name of an entity's model (e.g. joaat("dinghy")), or nil if it cannot be read.
@@ -3561,11 +3559,11 @@ void tick() {
     }
     // In-game mode: a page with the keyboard keeps it from the game, as the page window in front did (the game reads
     // its keys with GetAsyncKeyState, which the message hook cannot hold back).
-    if (nui::keyboardTaken()) blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
+    if (nui::keyboardTaken()) vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboardAndPadNavigation);
     // SetGameKeyboardBlocked: ViceHook's block lapses each frame, so it is asked for every frame while one is set.
     for (auto& v : g_vms)
         if (v->blockKeys) {
-            blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
+            vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboardAndPadNavigation);
             break;
         }
     rollUsage(GetTickCount64());

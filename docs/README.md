@@ -53,6 +53,7 @@ Rules first: [../CONTRIBUTING.md](../CONTRIBUTING.md) for people, [../AGENTS.md]
 | Document | About |
 |---|---|
 | [BUILDING.md](BUILDING.md) | Build, install, test, package; the repository layout |
+| [GAMEHOST.md](GAMEHOST.md) | The in-process client host contract, backend capabilities and compatibility checks |
 | [MACOS-LAUNCHER.md](MACOS-LAUNCHER.md) | Build and verify the macOS launcher, native NUI helpers and preview artifacts |
 | [PROTOCOL.md](PROTOCOL.md) | Every message on the wire. Read it before touching `proto/` or any networking |
 | [SYNC-V2.md](SYNC-V2.md) | The design of the sync: why VI:MP copies players through natives |

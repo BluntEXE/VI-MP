@@ -15,6 +15,7 @@
 #include <windows.h>
 
 #include "server_endpoint.h"
+#include "gamehost/active_input.h"
 
 #include <cctype>
 #include <cmath>
@@ -33,6 +34,9 @@
 #include <vector>
 
 #include "natives.h"
+#include "gamehost/lifecycle.h"
+#include "gamehost/host.h"
+#include "gamehost/renderer.h"
 #include "trace.h"
 #include "wire.h"
 #include "globalblips.h"
@@ -4450,7 +4454,7 @@ bool waitModel(uint64_t model, const char* what, bool (*cancelled)() = nullptr, 
     }
     logf("%s: model 0x%016llX not loaded yet: asked for it", what, (unsigned long long)model);
     while (true) {
-        WAIT(0);
+        vimp::gamehost::yield_script(0);
         if (cancelled && cancelled()) return false;
         uint64_t now = nowMs();
         if (!guardedHasModel(model, in)) {
@@ -6553,7 +6557,7 @@ void traceSyncSnapshot(Ped me, uint64_t now) {
 }
 
 void line(float& y, const char* text, uint32_t rgba = 0xFFFFFFE6u) {
-    drawText(text, 0.012f, y, 0.017f, rgba, 0);
+    ::vimp::gamehost::GameRenderer::text(text, 0.012f, y, 0.017f, rgba, 0);
     y += 0.021f;
 }
 
@@ -6561,7 +6565,7 @@ void drawDebug(Ped me, uint64_t now) {
     if (GetAsyncKeyState(g_cfg.debugKey) & 1) g_debugShown = !g_debugShown;
     if (!g_cfg.debug || !g_debugShown) return;
     int rows = 10 + static_cast<int>(g_remotes.size()) * 2;
-    drawRect(0.005f, 0.04f, 0.50f, 0.021f * rows + 0.01f, 0x000000A8u);
+    ::vimp::gamehost::GameRenderer::rect(0.005f, 0.04f, 0.50f, 0.021f * rows + 0.01f, 0x000000A8u);
     float y = 0.045f;
     char b[320];
     snprintf(b, sizeof b, "VI:MP debug  | %s #%d on %s | ping %d ms | clock %s | move: %s", g_cfg.name.c_str(), g_myId,
@@ -6609,13 +6613,13 @@ void drawDebug(Ped me, uint64_t now) {
         line(y, b, 0xC0C0C0FFu);
         // In the world: where the pose says it should be (yellow +), and the ped's tag (white).
         float sx, sy;
-        if (have && worldToScreen(vec(p.pos[0], p.pos[1], p.pos[2] + 0.2f), sx, sy)) drawText("+", sx, sy, 0.03f, 0xFFFF40FFu, 1);
+        if (have && worldToScreen(vec(p.pos[0], p.pos[1], p.pos[2] + 0.2f), sx, sy)) ::vimp::gamehost::GameRenderer::text("+", sx, sy, 0.03f, 0xFFFF40FFu, 1);
     }
     // A tag over us: if it is not over our head, the projection is wrong.
     Vector3 head = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     head.z += g_cfg.tagHeight;
     float sx, sy;
-    if (worldToScreen(head, sx, sy)) drawText("YO", sx, sy, 0.022f, 0x40FFFFFFu, 1);
+    if (worldToScreen(head, sx, sy)) ::vimp::gamehost::GameRenderer::text("YO", sx, sy, 0.022f, 0x40FFFFFFu, 1);
 }
 
 #include "ui.h"
@@ -7084,7 +7088,7 @@ void scriptPropStep() {
     const uint64_t t0 = nowMs();
     int m = propModelState(p.item.model);
     while (m == 0 && nowMs() - t0 < 10000) {
-        WAIT(0);
+        vimp::gamehost::yield_script(0);
         m = propModelState(p.item.model);
     }
     if (m <= 0) {
@@ -7173,7 +7177,7 @@ void mapWorker() {
                      (unsigned long long)c.removed, (unsigned long long)c.failed, (unsigned long long)c.displaced);
             }
         }
-        WAIT(0);
+        vimp::gamehost::yield_script(0);
     }
 }
 
@@ -7256,7 +7260,7 @@ void playerModelStep() {
         bool back = false;
         for (int i = 0; i < 30 && !back; ++i) {
             back = PLAYER::PLAYER_PED_ID() == home;
-            if (!back) WAIT(50);
+            if (!back) vimp::gamehost::yield_script(50);
         }
         if (!back) {
             hideBody(home, true);
@@ -7287,7 +7291,7 @@ void playerModelStep() {
     bool moved = false;
     for (int i = 0; i < 30 && !moved; ++i) {
         moved = PLAYER::PLAYER_PED_ID() == np;
-        if (!moved) WAIT(50);
+        if (!moved) vimp::gamehost::yield_script(50);
     }
     if (!moved) {
         deleteBody(np);
@@ -7348,7 +7352,7 @@ void spawnWorker() {
         scriptPropStep();
         spawnJobStep();
         playerModelStep();
-        WAIT(0);
+        vimp::gamehost::yield_script(0);
     }
 }
 
@@ -7430,8 +7434,8 @@ void entsStep(Ped me, uint64_t now) {
         char b[96];
         snprintf(b, sizeof b, "%s #%u: %s", car ? "CAR" : rm.name.c_str(), id, rm.state.c_str());
         uint32_t col = rm.state == "made" ? 0x80FF80FFu : rm.state.rfind("hidden", 0) == 0 || rm.state.rfind("failed", 0) == 0 ? 0xFF8080FFu : 0xFFFF40FFu;
-        if (worldToScreen(vec(p.pos[0], p.pos[1], p.pos[2] + (car ? 1.6f : 1.2f)), sx, sy)) drawText(b, sx, sy, 0.02f, col, 1);
-        if (worldToScreen(vec(p.pos[0], p.pos[1], p.pos[2]), sx, sy)) drawText("+", sx, sy, 0.03f, col, 1);
+        if (worldToScreen(vec(p.pos[0], p.pos[1], p.pos[2] + (car ? 1.6f : 1.2f)), sx, sy)) ::vimp::gamehost::GameRenderer::text(b, sx, sy, 0.02f, col, 1);
+        if (worldToScreen(vec(p.pos[0], p.pos[1], p.pos[2]), sx, sy)) ::vimp::gamehost::GameRenderer::text("+", sx, sy, 0.03f, col, 1);
     }
 }
 
@@ -10594,6 +10598,10 @@ void scriptMain() {
         logf("log: the last session did not close cleanly, and its log was not found");
     }
     logf("VI:MP client up (ViceHook 0x%06X, game build stamp %u)", getHookVersion(), getGameVersion());
+    const auto& host = vimp::gamehost::host_info();
+    logf("gamehost: API %u.%u backend=%s compiled capabilities=0x%llX",
+         static_cast<unsigned>(host.api_major), static_cast<unsigned>(host.api_minor),
+         host.backend_name, static_cast<unsigned long long>(host.capabilities));
     if (getGameVersion() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
     native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); },
                          g_cfg.promptDebug);
@@ -10604,13 +10612,13 @@ void scriptMain() {
              iniString("menu_key", "F2").c_str());
         while (true) {
             tick();
-            WAIT(0);
+            vimp::gamehost::yield_script(0);
         }
     }
     if (!openSocket()) {
         while (true) {
-            drawText("VI:MP: could not open the network (see vimp.log)", 0.01f, 0.965f, 0.02f, 0xFF6060FFu, 0);
-            WAIT(0);
+            ::vimp::gamehost::GameRenderer::text("VI:MP: could not open the network (see vimp.log)", 0.01f, 0.965f, 0.02f, 0xFF6060FFu, 0);
+            vimp::gamehost::yield_script(0);
         }
     }
     // Pings from a thread of our own: a frame that stalls the script (spawnPed waits up to 300 frames)
@@ -10624,11 +10632,11 @@ void scriptMain() {
         }
     }).detach();
     integrity::start(g_self, &g_keepAlive);  // scans only once a server asks (HELLO_INTEGRITY)
-    scriptRegister(g_self, spawnWorker);  // the test car, the scripts' cars and the remotes' copies, on a fiber of their own
-    scriptRegister(g_self, mapWorker);    // the props of resources' map files (mapper.h)
+    vimp::gamehost::register_script(vimp::gamehost::script_lifecycle(), g_self, spawnWorker);  // the test car, the scripts' cars and the remotes' copies, on a fiber of their own
+    vimp::gamehost::register_script(vimp::gamehost::script_lifecycle(), g_self, mapWorker);    // the props of resources' map files (mapper.h)
     while (true) {
         tick();
-        WAIT(0);
+        vimp::gamehost::yield_script(0);
     }
 }
 
@@ -10638,7 +10646,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_self = module;
         DisableThreadLibraryCalls(module);
-        scriptRegister(module, scriptMain);
+        vimp::gamehost::register_script(vimp::gamehost::script_lifecycle(), module, scriptMain);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_keepAlive = false;
         // The BYE goes first, from fixed bytes: at process exit the other threads are gone, perhaps holding the lock
@@ -10654,7 +10662,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
                 sendto(g_sock, bye, sizeof bye, 0, reinterpret_cast<const sockaddr*>(&g_server), g_serverLen);
             }
         }
-        scriptUnregister(module);
+        vimp::gamehost::unregister_scripts(vimp::gamehost::script_lifecycle(), module);
         if (g_sock != INVALID_SOCKET) closesocket(g_sock);
         if (!reserved) gameHudRestore();
         if (!reserved) playerbones::shutdown();

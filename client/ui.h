@@ -585,7 +585,10 @@ std::string lineText(const kit::ChatLine& l) {
     return l.body;
 }
 
-void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
+void onKey(const vimp::gamehost::input::KeyEvent& event) {
+    const auto key = event.key;
+    const auto scan = event.scan;
+    const bool wasDown = event.wasDown, isUp = event.isUp;
     // In-game pages: a page holding the keyboard gets the keys, not us (the page window in front
     // used to keep them from the game's window).
     if (!isUp && nui::keyboardTaken()) return;
@@ -626,7 +629,7 @@ void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
             g_lastEdit = nowMs();
             g_dead = 0;
             g_chatOpenKey = key;
-            blockGameInput(VH_BLOCK_KEYBOARD);  // from this frame on, not the next draw
+            vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboard);  // from this frame on, not the next draw
         }
         return;
     }
@@ -745,7 +748,7 @@ void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
 void chatLoad() {
     std::string k = iniString("chat_key", "Enter");
     if (int vk = keyByName(k)) g_chatKey = vk;
-    keyboardHandlerRegister(onKey);  // always: the server may start its chat resource later
+    vimp::gamehost::input::Active::subscribe<onKey>();  // always: the server may start its chat resource later
     g_chatLines = std::clamp(std::atoi(iniString("chat_lines", "7").c_str()), 1, 30);
     g_chatLinesTyping = std::clamp(std::atoi(iniString("chat_lines_typing", "12").c_str()), 1, 40);
     logf("ui: chat key %s, %d lines (%d typing)", k.c_str(), g_chatLines, g_chatLinesTyping);
@@ -901,10 +904,10 @@ int draw(Ped me, bool meValid, uint64_t now) {
         if (!chatOn()) g_typing = false;
         // Closed when we leave the server or the world; the game gets no keys while it is open.
         if (g_myId < 0 || !meValid) g_typing = false;
-        else blockGameInput(VH_BLOCK_KEYBOARD);
+        else vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboard);
     } else if (g_chatClosingKey || g_chatHoldFrames > 0) {
         // The Enter that sent (or the Esc that closed) is still down, or just went up: the game must not see it.
-        blockGameInput(VH_BLOCK_KEYBOARD);
+        vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboard);
         // Missed the release (the window lost focus): let go once the key is up.
         if (g_chatClosingKey && !(GetAsyncKeyState(static_cast<int>(g_chatClosingKey)) & 0x8000) && !(GetKeyState(static_cast<int>(g_chatClosingKey)) & 0x8000)) {
             g_chatClosingKey = 0;

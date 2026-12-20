@@ -31,6 +31,8 @@ needs Windows, and anything that changes what players see needs a run in the gam
   `third_party\vicehook-patches` applied) and builds it in `vicehook` beside this repo (or `-Dest <folder>`).
   Reusing a checkout verifies both the Git revision and patch state. If a patch conflicts with local changes,
   the build stops without resetting or replacing that checkout.
+- The in-game client uses the internal [GameHost API](GAMEHOST.md) for host-specific services;
+  the current backend still requires the pinned ViceHook SDK.
 - libopus for the voice chat: `tools\fetch-opus.ps1`.
 - The example server, a submodule (`server-data`, from [VI-MP/server-data](https://github.com/VI-MP/server-data)):
   clone with `--recurse-submodules`, or run `git submodule update --init` once. The server's tests and
