@@ -23,7 +23,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | F1 | Standing still, turning on the spot | Done | | 100 |
-| F2 | Walking, jogging, running, sprinting and the changes between them | Untested | Walking is right. Running and sprinting copies were placed 4-8 m at the start and the end of each run in the 19-12 synctest (set off at a walk, then ran past the stop); now the copy's order is renewed when its player speeds up, it slows down while ahead, and it is sent back to the stop up to 8 m off. Not yet checked in the game | 80 |
+| F2 | Walking, jogging, running, sprinting and the changes between them | Untested | Walking works. In separate local run and sprint tests on 1.0.2.1 the copy kept its stride, braked and turned at both ends without large mid-run placements. It can still overshoot briefly at a stop. Direct changes between walking, jogging, running and sprinting still need a game test | 80 |
 | F3 | Sudden stops, 180° turns, strafing | Done | The copy stops within about 5 cm of its player and turns without snapping. The bounded target now also stops after a gap in poses (#336); packet-loss behavior needs a game check | 95 |
 | F4 | Stairs, slopes, rough ground | Partial | The height is taken as it arrives | 50 |
 | F5 | Crouching, stealth | Done | Seen in the game. Since 0.3.5-beta.6 a truck's cab or a punch no longer leaves the copy crouched, and running crouched stays crouched (#252, #263). A crouched walk no longer restarts its stride every 1.5 s (the crouched state is given again only when the copy stood up), and crouch fallbacks are checked separately for each spawned body (#336), not yet checked in the game | 95 |

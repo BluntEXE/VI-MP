@@ -16,6 +16,14 @@ observer and run `/synctest`. Exactly one `sync-shoot` bot joins and runs the sa
 `--list-lanes` for names, and leave `--lanes` off for the original fifteen lanes. To run the melee lane,
 include its partner (`--lanes melee,shoot`). `--count` and `--names` do not apply in sync test mode.
 
+For F2, run `--lanes run` and `--lanes sprint` separately. Watch both ends for at least a minute.
+Check that the legs keep moving at 4 and 6.5 m/s, that the copy brakes near the marker and that it turns
+before starting back. An on-foot bot moved more than 8 m by a new lineup sends `EVENT_TELEPORT` once.
+Keep that intentional reset separate from mid-leg movement. Check the per-second `placed` counts and
+the cumulative `snaps` in the client log as well as the large placements in `tools/synctest_report.py`.
+The `trimmed` count includes small corrections during a stride and while braking. Inspect the animation
+even when the position error is small.
+
 `tools/synctest_report.py <vimp.log>` turns the log of a game that watched the bots into one row per lane: how far
 each copy was from its pose, how far behind it was drawn, jumps played, getting out, shots shown, and how still each
 parked car stood (`--since`/`--until` pick a time window, `--lanes` some lanes, `--csv` writes the table). Run it

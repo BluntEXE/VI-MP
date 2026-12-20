@@ -1421,6 +1421,7 @@ struct Remote {
     uint64_t model = 0;
     float psTarget[2] = {}, psDir[2] = {}, psMbr = -1;  // walk_order=straight: the go-straight order now running (0 at: none)
     uint64_t psAt = 0;
+    uint64_t strideAt = 0, runningAt = 0;  // last stride correction and last ordinary running pose
     bool psStopping = false;  // stop_ahead: the go-to toward where its player stopped is on
     uint64_t psStopAt = 0;    // since when
     bool standPending = false;
@@ -3693,7 +3694,8 @@ bool keepStraight(Remote& rm, const float cur[3], float tx, float ty, float mbr,
         renew = true;
         why = 6;
     }
-    if (!renew && mbr > 0.2f && now - rm.psAt > 600 && ENTITY::GET_ENTITY_SPEED(rm.ped) < 0.3f) {
+    // Reading speed on the frame of a trim can report zero even during a stride.
+    if (!renew && mbr > 0.2f && now - rm.psAt > 600 && now != rm.strideAt && ENTITY::GET_ENTITY_SPEED(rm.ped) < 0.3f) {
         renew = true;
         ++rm.psDead;
         why = 5;
@@ -6057,9 +6059,36 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         ms.slowOrders = rm.follow.slowRetasks - ms.slowBase;
         if (o.task) ++ms.orders;
     }
-    if (o.place && o.trim) {  // trim: at most trim_max_m; the last argument 0, as GotTwoApples found keeps the tasks
+    const bool onFoot = rm.kind == ENTITY_PLAYER && !rm.aiming &&
+                        !(p.flags & (F_DUCK | F_SWIM | F_CLIMB | F_FALL | F_JUMP | F_VEHICLE));
+    const bool runner = onFoot && tg.gait >= gait::RUN;
+    if (!onFoot || o.place) rm.runningAt = 0;
+    else if (runner) rm.runningAt = now;
+    const float speedXY = std::hypot(p.vel[0], p.vel[1]);
+    const float strideDt = static_cast<float>(now - rm.strideAt) * 0.001f;
+    // On 1.0.2.1 the regular trim stops the running task. The flags below kept
+    // the stride in synctest. Never trim a stationary body along the run.
+    bool stride = false;
+    if (runner && !o.place && rm.psAt && std::fabs(dz) < 0.55f && !rm.psStopping) {
+        float step = gait::strideTrim(o.behind, strideDt);
+        if (speedXY > 1.0f && step != 0 && ENTITY::GET_ENTITY_SPEED(rm.ped) > 0.4f) {
+            stride = true;
+            o.placePos[0] = cur.x + step * p.vel[0] / speedXY;
+            o.placePos[1] = cur.y + step * p.vel[1] / speedXY;
+            o.placePos[2] = cur.z;
+        }
+    } else if (std::fabs(dz) < 0.55f && gait::braking(now, rm.runningAt, tg.gait, speedXY, o.err)) {
+        // The game can take another stride past a stop. Arrest it gradually
+        // at the destination without changing the body's height.
+        stride = follow::standConverge(curA, p.pos, std::min(0.03f, strideDt), o.placePos, 0.10f, 10.0f, 6.0f);
+    }
+    if (stride) {
+        rm.strideAt = now;
+        o.place = o.trim = o.caught = true;
+    }
+    if (o.place && o.trim) {
         ++rm.diagMove.trimmed;
-        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(o.placePos[0], o.placePos[1], o.placePos[2]), FALSE, FALSE, FALSE, 0.0f);
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(o.placePos[0], o.placePos[1], o.placePos[2]), stride, stride, FALSE, stride ? -1.0f : 0.0f);
     } else if (o.place && o.caught) {  // catch-up: a few cm, no black-box line (every frame while it lasts)
         ++rm.diagMove.caught;
         ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(o.placePos[0], o.placePos[1], o.placePos[2]), FALSE, FALSE, FALSE, -1.0f);
@@ -6152,7 +6181,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 bb(id, "stop-ahead", last.pos, d);
                 // At the pace it goes now (its player's pose is already slowing down: from that it crawled to the spot).
                 float own = ENTITY::GET_ENTITY_SPEED(rm.ped);
-                goStraightCells(rm.ped, last.pos[0], last.pos[1], last.pos[2], std::fmax(mbrForSpeed(own), 0.5f), -1, g_cfg.stopSlide, 40000.0f);
+                if (rm.runningAt && now - rm.runningAt < 350 && d < 1.5f)
+                    TASK::TASK_STAND_STILL(rm.ped, 600);
+                else
+                    goStraightCells(rm.ped, last.pos[0], last.pos[1], last.pos[2], std::fmax(mbrForSpeed(own), 0.5f), -1, g_cfg.stopSlide, 40000.0f);
                 rm.psAt = now;
             }
             stopping = d > 0.25f && now - rm.psStopAt < 2500;
@@ -6169,15 +6201,19 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             // 2 s of the speed), at a blend ratio from the speed it must make, a little more while behind (v + 0.6 x the
             // gap along the way, at most 1.4 v + 1). A new order only when it changes something (keepStraight).
             float gx = o.goal[0] - curA[0], gy = o.goal[1] - curA[1], gl = std::sqrt(gx * gx + gy * gy);
-            float horizon = gait::horizon(sp, g_cfg.runHorizon);
+            const uint8_t orderGait = g_cfg.inputGait && runner ? tg.gait : gait::STILL;
+            float horizon = gait::horizon(gait::orderSpeed(sp, orderGait), g_cfg.runHorizon);
             float tx = o.goal[0], ty = o.goal[1];
-            if (g_cfg.pathAim && sp > 0.5f) {
+            if (runner && g_cfg.pathAim) {
+                tx = p.pos[0] + p.vel[0] / sp * horizon;
+                ty = p.pos[1] + p.vel[1] / sp * horizon;
+            } else if (g_cfg.pathAim && sp > 0.5f) {
                 // path_aim: the point its player's path reaches a horizon on (not the way from the copy to a goal 1-5 m
                 // ahead, which put a copy a little off the path on a slant: 0.5 m off by the end of a 6 m walk).
                 tx = o.goal[0] + p.vel[0] / sp * horizon;
                 ty = o.goal[1] + p.vel[1] / sp * horizon;
             } else if (gl > 0.1f) { tx = curA[0] + gx / gl * horizon; ty = curA[1] + gy / gl * horizon; }
-            float mbr = straightMbr;
+            float mbr = gait::orderPace(straightMbr, orderGait);
             if (!keepStraight(rm, curA, tx, ty, mbr, now)) {
                 float to[3] = {tx, ty, o.goal[2]};
                 bb(id, "straight", to, mbr);
