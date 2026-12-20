@@ -2322,6 +2322,13 @@ int h_press_phone(lua_State* L) {
     lua_pushboolean(L, g_env.pressPhone && g_env.pressPhone());
     return 1;
 }
+// PressVimpGameKey: keys a game's own screen waits for (R leaves an ATM). Not Escape (the pause menu), not the mouse.
+int h_press_game_key(lua_State* L) {
+    const int vk = static_cast<int>(luaL_checkinteger(L, 1));
+    const bool allowed = (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') || (vk >= VK_LEFT && vk <= VK_DOWN) || vk == VK_RETURN;
+    lua_pushboolean(L, allowed && g_env.pressKey && g_env.pressKey(vk));
+    return 1;
+}
 int h_phone_pose(lua_State* L) {
     const char* why = g_env.phonePose ? g_env.phonePose(static_cast<int>(luaL_checkinteger(L, 1))) : "not supported by this client";
     lua_pushboolean(L, why == nullptr);
@@ -3293,7 +3300,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"vehicle_plate", h_vehicle_plate}, {"set_vehicle_plate", h_set_vehicle_plate},
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
-        {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"page_texture", h_page_texture}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
+        {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"colshape_create", h_colshape_create}, {"colshape_delete", h_colshape_delete}, {"colshape_kind", h_colshape_kind},
         {"colshape_data", h_colshape_data}, {"colshape_contains", h_colshape_contains}, {"colshape_detect", h_colshape_detect},

@@ -803,6 +803,9 @@ if not IS_SERVER then
 	-- VI:MP extension: the game sees its phone button (the arrow up) pressed for a moment, so the player takes out
 	-- the game's own phone as if they had pressed it. It toggles, as the button does. False when it cannot.
 	function PressVimpPhoneButton() return host.press_phone and host.press_phone() or false end
+	-- VI:MP extension: the game sees a key held for a moment (a letter, a digit, an arrow or Enter, as a Windows key
+	-- code), for a game screen that waits for it, such as R leaving an ATM. False when the client cannot.
+	function PressVimpGameKey(vk) return host.press_game_key and host.press_game_key(math.tointeger(vk) or 0) or false end
 	-- VI:MP extension: a rectangle of the pages (fractions of the screen) shown in every texture of the game of
 	-- texWidth x texHeight pixels, instead of over the screen. No arguments: over the screen again. perSecond: how
 	-- many new pictures a second go into a texture the game only reads (default 30, 0 none). -> ok, error

@@ -2101,6 +2101,21 @@
       "example": "SetVimpPageTexture(0.4, 0.2, 0.2, 0.6, 760, 1328)"
     },
     {
+      "name": "PressVimpGameKey",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vk", "type": "integer", "desc": "Windows virtual-key code: a letter (0x41-0x5A), a digit (0x30-0x39), an arrow (0x25-0x28) or Enter (0x0D)."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "False for any other key, or when no module of the game reads the keyboard through VI:MP's filter."}
+      ],
+      "summary": "The game sees a key held for a moment, as if the player pressed it.",
+      "notes": "For a game screen that waits for a key while a resource page holds the keyboard: R leaves the game's ATM after the page shown on its screen closes. Escape and the mouse are not allowed.",
+      "example": "PressVimpGameKey(0x52) -- R"
+    },
+    {
       "name": "SetVimpPhonePose",
       "category": "Game Helpers",
       "side": "client",

@@ -10621,6 +10621,7 @@ void scriptMain() {
         env.devtoolsOff = nuiDevtoolsOff;
         env.pauseMenu = []() { return pausekeep::menuUp(); };
         env.pressPhone = []() { return keyfilter::press(VK_UP, keyfilter::kPressMs); };
+        env.pressKey = [](int vk) { return keyfilter::press(vk, keyfilter::kPressMs); };
         env.phonePose = [](int state) { return pedactivity::localPhone(state); };
         env.blockPause = []() {
             if (pausekeep::menuUp()) return;

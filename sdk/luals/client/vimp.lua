@@ -404,6 +404,12 @@ NetworkSetVoiceChannel = function(...) end
 ---@return integer #Local player index from GTA VI's GET_PLAYER_INDEX.
 function PlayerId() end
 
+--- The game sees a key held for a moment, as if the player pressed it.
+--- For a game screen that waits for a key while a resource page holds the keyboard: R leaves the game's ATM after the page shown on its screen closes. Escape and the mouse are not allowed.
+---@param vk integer #Windows virtual-key code: a letter (0x41-0x5A), a digit (0x30-0x39), an arrow (0x25-0x28) or Enter (0x0D).
+---@return boolean #False for any other key, or when no module of the game reads the keyboard through VI:MP's filter.
+function PressVimpGameKey(vk) end
+
 --- Binds a keyboard key to a client command registered with RegisterCommand().
 --- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), INSERT (ViceHook reload), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
 ---@param commandString string #Command to execute (prefix '+' runs +cmd on press and -cmd on release).
