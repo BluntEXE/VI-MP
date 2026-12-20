@@ -77,7 +77,7 @@ bool hasPersonal();
 bool usable();
 // Opens WebView2 DevTools for active resource pages (`nui_devtools` in F8). False if no page window is running.
 bool openDevTools();
-// vimp.asi is unloaded while the game goes on (ViceHook's reload, the Insert key): the page window goes with it.
+// vimp.asi is unloaded while the game goes on (`reload` in ViceHook's console): the page window goes with it.
 // Without this the old window stayed over the game beside the new one's (12-13: two speedometers, the old one
 // shown on foot). Takes no lock and allocates nothing: it runs in DllMain.
 void shutdown();

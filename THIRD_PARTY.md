@@ -22,7 +22,7 @@ the following.
 
 | What | Licence | How |
 |---|---|---|
-| ViceHook (Ethan Aldrich; `larp-support` branch by ACDevkit), https://github.com/ACDevkit/vicehook | MIT | `vimp.asi` is a ViceHook plugin; build ViceHook yourself. The overlay patch in `third_party/vicehook-patches` (shows over the game when it is not in front, repaints only what changed) is applied to the ViceHook.dll we ship. |
+| ViceHook (Ethan Aldrich; `larp-support` branch by ACDevkit), https://github.com/ACDevkit/vicehook | MIT | `vimp.asi` is a ViceHook plugin; build ViceHook yourself. The patches in `third_party/vicehook-patches` (the overlay shows over the game when it is not in front and repaints only what changed; Insert no longer reloads the plugins) are applied to the ViceHook.dll we ship. |
 | mlua and its dependencies (crates.io) | MIT | The server's Lua host; fetched by cargo (`Cargo.lock`). Its `mlua-sys` is the copy in `third_party/mlua-sys`. |
 | wry and tao (Tauri Programme within The Commons Conservancy), with their dependencies (crates.io) | MIT or Apache-2.0 | The `vimp.exe` window (WebView2); fetched by cargo (`Cargo.lock`). |
 | embed-resource (nabijaczleweli) and its dependencies (crates.io) | MIT | Build tool that puts the icon into `vimp.exe`; fetched by cargo. |
