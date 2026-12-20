@@ -142,6 +142,10 @@ identifiers, names, resource names, addresses, config, trace contents or files. 
 Do not port-forward or publish the health listener via a reverse proxy; any process with access to that
 loopback network can read the aggregate snapshot.
 
+Before rollout, run `vimp-server check --json --health-port 17990` with the same `--bind` and `--cfg` options
+as startup. The `health` bind status, present only with that flag, reports loopback port conflicts (including
+the public TCP listener) and contributes to the exit status. The check does not start a health server.
+
 The snapshot's `schema: 1` includes server uptime and sample age in milliseconds, player count/capacity,
 entity count, configured tick rate, and peak tick lateness in microseconds over the last sampling window.
 With scripts enabled it adds total script time per second, longest script call, Lua memory, resource count

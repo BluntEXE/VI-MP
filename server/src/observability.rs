@@ -74,6 +74,11 @@ fn response(now: Instant, begun: Instant, tick_hz: u16, sample: Option<Sample>) 
     ))
 }
 
+/// Check the same listener used at runtime without accepting requests or starting a worker.
+pub fn probe_bind(port: u16) -> std::io::Result<SocketAddr> {
+    Http::local_observer(port).map(|(_, addr)| addr)
+}
+
 impl Observer {
     pub fn listen(port: u16, tick_hz: u16) -> std::io::Result<Self> {
         let (mut http, addr) = Http::local_observer(port)?;

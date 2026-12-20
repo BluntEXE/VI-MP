@@ -168,6 +168,53 @@ fn distinguishes_udp_and_tcp_bind_conflicts_and_releases_sockets() {
 }
 
 #[test]
+fn opt_in_health_bind_probe_detects_external_and_public_listener_collisions() {
+    let lua = Lua::new();
+    let f = Fixture::new("health");
+    let reserved = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = reserved.local_addr().unwrap();
+    let port = addr.port().to_string();
+    let public = addr.to_string();
+
+    let legacy = check(&lua, &f.0, &["--bind", "127.0.0.1:0"], 0);
+    assert!(matches!(legacy.get::<Value>("health").unwrap(), Value::Nil));
+
+    let busy = check(
+        &lua,
+        &f.0,
+        &["--bind", "127.0.0.1:0", "--health-port", &port],
+        1,
+    );
+    assert_eq!(status(&busy, "tcp"), "bindable");
+    assert_eq!(status(&busy, "health"), "address_in_use");
+    drop(reserved);
+
+    let collision = check(&lua, &f.0, &["--bind", &public, "--health-port", &port], 1);
+    assert_eq!(status(&collision, "tcp"), "bindable");
+    assert_eq!(status(&collision, "health"), "address_in_use");
+
+    let free = check(
+        &lua,
+        &f.0,
+        &["--bind", "127.0.0.1:0", "--health-port", &port],
+        0,
+    );
+    assert_eq!(status(&free, "health"), "bindable");
+    assert_eq!(
+        free.get::<Table>("health")
+            .unwrap()
+            .get::<String>("local_address")
+            .unwrap(),
+        public
+    );
+    assert!(
+        TcpListener::bind(addr).is_ok(),
+        "preflight never retains the listener"
+    );
+    assert_eq!(fs::read_dir(&f.0).unwrap().count(), 0);
+}
+
+#[test]
 fn malformed_cli_is_usage_not_a_report() {
     let out = Command::new(env!("CARGO_BIN_EXE_vimp-server"))
         .args(["check", "--json", "--cfg"])
