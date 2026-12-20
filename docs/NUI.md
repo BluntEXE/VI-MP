@@ -260,7 +260,7 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 | `DeleteEntity`, `DeleteVehicle` | The native takes a pointer; this hides it, as FiveM does |
 | `GetGroundZFor_3dCoord(x, y, z)` | Returns `found, z`, as in FiveM |
 | `GetVehiclePedIsIn(ped, last)` | On top of `GET_VEHICLE_PED_IS_USING` |
-| `GetEntityModel(e)` | The whole 64-bit key (the plain native keeps 32 bits) |
+| `GetEntityModel(e)` | The whole 64-bit key (also available through the raw native) |
 | `SetPlayerModel(player, model)` | GTA VI's own `SET_PLAYER_MODEL` does nothing in free roam. The client makes a ped of `model` (64-bit key: `"0x"` + 16 hex digits) where the player stands and moves the player's control into it; the body the game gave is kept hidden and comes back when its own model is asked for. Takes a few frames; on foot only. Returns true once asked. `GetPlayerModelChangeState()`: 0 none asked yet, 1 being made, 2 done, -1 the last one failed (the client log says why) |
 | `GiveWeaponToPed(ped, weapon, ammo)` | GTA VI keeps weapons as inventory items: `weapon` is the item's hash (joaat of its `WEAPONSPEC_*` name, or that name), not a GTA V weapon hash. Only the player's own ped. Returns `true`, or `false` and why |
 | `GetPlayerOutfitRefs()` | Read-only snapshot of the local player's base outfit asset references, not the current item/variant list. Returns an opaque ASCII string, or `nil, reason` (e.g. `busy`, `no outfit refs`, `unsupported build`). Requires `outfit_sync`; capture attempts are limited to once per 100 ms across resources. Call after the model finishes changing. Snapshots are tied to the build and model; store the string unchanged and do not infer that a snapshot restores the exact look. There is no script restore API yet. |

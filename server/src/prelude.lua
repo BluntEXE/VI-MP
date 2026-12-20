@@ -1100,7 +1100,7 @@ if not IS_SERVER then
 		return g ~= nil, g or 0.0
 	end
 	GetGroundZFor3dCoord = GetGroundZFor_3dCoord
-	-- A model is a 64-bit key in GTA VI; the plain native keeps 32 bits of it.
+	-- A model is a 64-bit key in GTA VI, not the joaat of its name.
 	function GetEntityModel(e) return host.entity_model(e) end
 	-- The joaat of the model's name (the game keeps it beside the 64-bit key), or nil: matches name lists such as
 	-- GetHashKey('dinghy'). Read-only.

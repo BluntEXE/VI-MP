@@ -70,7 +70,10 @@ namespace CitizenFX.Core
 
         public Model(int hash) => key = unchecked((uint)hash);
 
-        public int Hash => key is string s ? unchecked((int)Natives.Get<uint>("GetHashKey", s)) : unchecked((int)Convert.ToUInt64(key, CultureInfo.InvariantCulture));
+        public int Hash => key is string s ? unchecked((int)Natives.Get<uint>("GetHashKey", s)) : unchecked((int)Hash64);
+
+        // The actual GTA VI model key; Hash remains the legacy 32-bit view.
+        public ulong Hash64 => key is string s ? Natives.Get<ulong>("GetModelKey", s) : Convert.ToUInt64(key, CultureInfo.InvariantCulture);
 
         internal object Key => key ?? 0;
 
@@ -150,7 +153,7 @@ namespace CitizenFX.Core
 
         public bool IsAlive => !IsDead;
 
-        public Model Model => new Model(Natives.Get<uint>("GetEntityModel", Handle));
+        public Model Model => new Model(CitizenFX.Core.Native.API.GetEntityModelKey(Handle));
 
         public int NetworkId => Natives.Get<int>("NetworkGetNetworkIdFromEntity", Handle);
 

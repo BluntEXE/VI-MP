@@ -15,6 +15,7 @@ import sys
 import natives_vimp
 
 CODES = {"int": "i", "uint": "h", "float": "f", "bool": "b", "any": "a", "entity": "e", "vector3": "v"}
+RESULT_CODES = {**CODES, "uint64": "k"}
 
 
 def pascal(name):
@@ -34,7 +35,7 @@ def main():
         if name.startswith("_") and pascal(name) in confirmed:
             continue
         ret = v["ret"]
-        r = "-" if ret is None else ("a" if ret.startswith("cells") else CODES[ret])
+        r = "-" if ret is None else ("a" if ret.startswith("cells") else RESULT_CODES[ret])
         args = "".join(CODES[p] for p in v["params"])
         # Natives with no name at all are N_0x<hash>, as FiveM calls them (the hash is GTA VI's id).
         fivem = f"N_0x{int(name[3:], 16):016x}" if name.lower().startswith("_0x") else pascal(name)
@@ -45,7 +46,7 @@ def main():
         "// GTA VI NativeDB from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0,",
         f"// via ViceHook's {src.name}. Changed: FiveM-style names, one row per named native,",
         "// and the names VI:MP found itself (tools/natives_vimp_names.json).",
-        "// { FiveM name, id, result (- none, i int, h hash, f float, b bool, a any, e entity, v vector3), params }",
+        "// { FiveM name, id, result (- none, i int, h hash32, k model key64, f float, b bool, a any, e entity, v vector3), params }",
     ]
     for n, i, r, a, orig in rows:
         out.append(f'{{"{n}", 0x{i:016X}ull, \'{r}\', "{a}"}},  // {orig}')

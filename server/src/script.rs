@@ -4638,7 +4638,7 @@ mod tests {
         assert!(has("[csdemo] kvp csv"), "{seen:#?}");
         assert!(has("[csdemo] state hello"), "{seen:#?}");
         assert!(has("[csdemo] cs ped 1 True 175 -1.5 C0B12764 car 20 0"), "{seen:#?}");
-        assert!(has("[csdemo] cs car 2 7 30 7 9D0E3347 C0B127649D0E3347"), "{seen:#?}");
+        assert!(has("[csdemo] cs car 2 7 30 7 9D0E3347 C0B127649D0E3347 C0B127649D0E3347"), "{seen:#?}");
         assert!(has("[csdemo] cs state 0.1 0.5 7 2 True True lights True True False"), "{seen:#?}");
         assert!(has("[csdemo] cs moves 0.5 -0.125 0.25 3 4 0 5 True True 7 C0B12764 True 5"), "{seen:#?}");
         assert!(has("[csdemo] cs bags entity:20 20 0 True"), "{seen:#?}");
