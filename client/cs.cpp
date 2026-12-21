@@ -2,8 +2,13 @@
 
 #include <windows.h>
 
+#ifndef _WIN32
+#include <dlfcn.h>
+#endif
+
 #include <atomic>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <memory>
@@ -135,6 +140,7 @@ int __stdcall hostCall(const Buf* f, int32_t n, Buf* result) {
     }
 }
 
+#ifdef _WIN32
 std::vector<std::filesystem::path> dotnetRoots() {
     std::vector<std::filesystem::path> roots;
     if (!g_env.dotnet.empty()) roots.emplace_back(widen(g_env.dotnet));
@@ -239,6 +245,124 @@ std::string boot(const std::string& dir) {
     g_version = version;
     return {};
 }
+#else
+using LinuxErrorWriter = void (*)(const char* message);
+struct LinuxParameters {
+    size_t size;
+    const char* host_path;
+    const char* dotnet_root;
+};
+using LinuxInitFn = int32_t (*)(const char* runtime_config_path, const LinuxParameters* parameters, void** handle);
+using LinuxGetDelegateFn = int32_t (*)(void* handle, int32_t type, void** delegate);
+using LinuxCloseFn = int32_t (*)(void* handle);
+using LinuxSetErrorWriterFn = LinuxErrorWriter (*)(LinuxErrorWriter writer);
+using LinuxLoadFn = int (*)(const char* assembly_path, const char* type_name, const char* method_name,
+                            const char* delegate_type_name, void* reserved, void** delegate);
+
+std::string slashes(std::string s) {
+    for (char& c : s)
+        if (c == '\\') c = '/';
+    return s;
+}
+
+std::vector<std::filesystem::path> dotnetRoots() {
+    std::vector<std::filesystem::path> roots;
+    if (!g_env.dotnet.empty()) roots.emplace_back(slashes(g_env.dotnet));
+    for (const char* var : {"DOTNET_ROOT_X64", "DOTNET_ROOT"})
+        if (const char* v = std::getenv(var); v && *v) roots.emplace_back(v);
+    for (const char* fixed : {"/usr/share/dotnet", "/usr/lib/dotnet", "/opt/dotnet"}) roots.emplace_back(fixed);
+    return roots;
+}
+
+bool newer(const std::string& a, const std::string& b) {
+    auto parts = [](const std::string& v) {
+        std::vector<long> p;
+        size_t at = 0;
+        while (at < v.size() && p.size() < 3) {
+            p.push_back(std::strtol(v.c_str() + at, nullptr, 10));
+            size_t dot = v.find('.', at);
+            if (dot == std::string::npos) break;
+            at = dot + 1;
+        }
+        p.resize(3);
+        p.push_back(v.find('-') == std::string::npos ? 1 : 0);
+        return p;
+    };
+    return parts(a) > parts(b);
+}
+
+std::filesystem::path findHostfxr(std::filesystem::path& root) {
+    for (const auto& r : dotnetRoots()) {
+        std::error_code ec;
+        std::filesystem::path best;
+        std::string bestVersion;
+        for (const auto& d : std::filesystem::directory_iterator(r / "host" / "fxr", ec)) {
+            const std::string v = d.path().filename().string();
+            if (std::filesystem::exists(d.path() / "libhostfxr.so", ec) && (best.empty() || newer(v, bestVersion))) {
+                best = d.path() / "libhostfxr.so";
+                bestVersion = v;
+            }
+        }
+        if (!best.empty()) {
+            root = r;
+            return best;
+        }
+    }
+    return {};
+}
+
+std::string g_hostErrors;
+void hostError(const char* message) {
+    if (g_hostErrors.size() < 4000) g_hostErrors += std::string(message) + " ";
+}
+
+std::string boot(const std::string& dirText) {
+    std::filesystem::path root;
+    const std::filesystem::path fxr = findHostfxr(root);
+    if (fxr.empty()) return ".NET not found: install the .NET runtime (the dotnet-runtime package) or set DOTNET_ROOT";
+    void* lib = dlopen(fxr.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (!lib) return "cannot load " + fxr.string() + ": " + (dlerror() ? dlerror() : "");
+    auto init = reinterpret_cast<LinuxInitFn>(dlsym(lib, "hostfxr_initialize_for_runtime_config"));
+    auto getDelegate = reinterpret_cast<LinuxGetDelegateFn>(dlsym(lib, "hostfxr_get_runtime_delegate"));
+    auto close = reinterpret_cast<LinuxCloseFn>(dlsym(lib, "hostfxr_close"));
+    auto setErrors = reinterpret_cast<LinuxSetErrorWriterFn>(dlsym(lib, "hostfxr_set_error_writer"));
+    if (!init || !getDelegate || !close) return fxr.string() + " is too old: install a newer .NET runtime";
+    if (setErrors) setErrors(hostError);
+    const std::filesystem::path dir = slashes(dirText);
+    const std::string config = (dir / "CitizenFX.Core.Client.runtimeconfig.json").string();
+    const std::string assembly = (dir / "CitizenFX.Core.Client.dll").string();
+    if (!std::filesystem::exists(assembly)) return "the C# API is not there (" + assembly + ")";
+    const std::string rootText = root.string();
+    LinuxParameters params{sizeof(LinuxParameters), nullptr, rootText.c_str()};
+    void* ctx = nullptr;
+    const int32_t rc = init(config.c_str(), &params, &ctx);
+    if (rc < 0 || !ctx) {
+        if (ctx) close(ctx);
+        char code[16];
+        snprintf(code, sizeof code, "0x%08X", static_cast<unsigned>(rc));
+        return std::string("the .NET runtime did not start (") + code + "): " +
+               (g_hostErrors.empty() ? "install a newer .NET runtime (x64)" : g_hostErrors);
+    }
+    LinuxLoadFn load = nullptr;
+    getDelegate(ctx, hdt_load_assembly_and_get_function_pointer, reinterpret_cast<void**>(&load));
+    close(ctx);
+    if (!load) return "the .NET runtime gave no way to load the API";
+    InitFn initFn = nullptr;
+    const char* type = "Vimp.Host.Game, CitizenFX.Core.Client";
+    const char* unmanaged = reinterpret_cast<const char*>(-1);
+    if (load(assembly.c_str(), type, "Init", unmanaged, nullptr, reinterpret_cast<void**>(&initFn)) != 0 || !initFn ||
+        load(assembly.c_str(), type, "Dispatch", unmanaged, nullptr, reinterpret_cast<void**>(&g_dispatch)) != 0 || !g_dispatch)
+        return "the C# API in " + assembly + " does not match this build" + (g_hostErrors.empty() ? "" : ": " + g_hostErrors);
+    if (setErrors) setErrors(nullptr);
+    if (initFn(reinterpret_cast<void*>(&hostCall), reinterpret_cast<void*>(&put)) != 0) return "the C# API did not start";
+    std::string version;
+    const std::string hello = "hello";
+    Buf b{reinterpret_cast<const uint8_t*>(hello.data()), static_cast<int32_t>(hello.size())};
+    if (g_dispatch(&b, 1, &version) != 0) return "the C# API did not answer: " + version;
+    g_version = version;
+    return {};
+}
+#endif
 
 void serveOnGame(const Msg& m) {
     const std::string &res = field(m, 0), &op = field(m, 1), &a = field(m, 2), &b = field(m, 3);
