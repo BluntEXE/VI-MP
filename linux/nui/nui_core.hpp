@@ -37,6 +37,7 @@ enum : uint8_t {
     FROM_CALL = 10,
     FROM_HELLO = 11,
     FROM_LOG = 13,
+    FROM_CONSOLE = 22,  // fields: the resource, the level ("0" log, "1" warn, "2" error), the text. 17 is FROM_PIXELS here.
     FROM_PIXELS = 17,  // fields: a rectangle (x, y, w, h as four u32), then w*h*4 bytes of straight RGBA
 };
 

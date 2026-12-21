@@ -48,6 +48,8 @@ window.addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')
   window.webkit.messageHandlers.vimp.postMessage({t:'call',id:ipcId,res:target,name,body});
  }else if(d.__vimpOpenUrl===1&&typeof d.url==='string'){
   window.webkit.messageHandlers.vimp.postMessage({t:'open_url',url:d.url});
+ }else if(d.__vimpConsole===1&&typeof d.msg==='string'){
+  window.webkit.messageHandlers.vimp.postMessage({t:'console',res:owner.res,lv:d.lv===2?2:d.lv===1?1:0,msg:d.msg.slice(0,512)});
  }else if(d.__vimpLog===1&&typeof d.msg==='string'){
   const m={t:'log',res:owner.res,msg:d.msg.slice(0,512)};if(typeof d.stack==='string')m.stack=d.stack.slice(0,2048);
   window.webkit.messageHandlers.vimp.postMessage(m);
@@ -78,6 +80,10 @@ function sendLog(m,stack){try{var now=Date.now();if(now-logT>2000){logT=now;logN
  var o={__vimpLog:1,msg:String(m).slice(0,512)};if(stack!==undefined)o.stack=String(stack).slice(0,2048);P.postMessage(o,RO)}catch(e){}}
 window.addEventListener('error',function(e){sendLog((e.message||'error')+(e.filename?' @ '+e.filename+':'+e.lineno:''),e.error&&e.error.stack||'')});
 window.addEventListener('unhandledrejection',function(e){var r=e.reason;sendLog('unhandled rejection: '+(r&&r.stack||r&&r.message||r),r&&r.stack||'')});
+(function(){var cn=0,ct=Date.now();function say(lv,args){try{var now=Date.now();if(now-ct>2000){ct=now;cn=0}if(++cn>30)return;var a=[];
+ for(var i=0;i<args.length;i++){var x=args[i];a.push(typeof x==='string'?x:(x&&x.message)||(function(){try{return JSON.stringify(x)}catch(e){return String(x)}})())}
+ P.postMessage({__vimpConsole:1,lv:lv,msg:a.join(' ').slice(0,512)},RO)}catch(e){}}
+[['log',0],['info',0],['debug',0],['warn',1],['error',2]].forEach(function(p){var f=console[p[0]];console[p[0]]=function(){say(p[1],arguments);if(f)return f.apply(console,arguments)}})})();
 var CE=console.error;if(CE)console.error=function(){try{var a=[];for(var i=0;i<arguments.length;i++)a.push(typeof arguments[i]==='string'?arguments[i]:(arguments[i]&&arguments[i].message)||String(arguments[i]));sendLog(a.join(' '))}catch(e){}return CE.apply(console,arguments)};
 function rw(u){if(typeof u!=='string')return u;var m=u.match(/^nui:\/\/([A-Za-z0-9_-]+)\/(.*)$/i);
  return m?'vnui://cfx-nui-'+m[1].toLowerCase()+'/'+m[2]:u}

@@ -52,6 +52,7 @@ bool g_wantMouse = false, g_wantKeys = false, g_cursorShown = false;
 float g_px = -1, g_py = -1;
 float g_lastSentX = -1, g_lastSentY = -1;
 std::vector<nui::PageError> g_errors;
+static void (*g_said)(const std::string &, int, const std::string &) = nullptr;
 vimp_nui::FrameReader g_reader;
 
 void nonblocking(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); }
@@ -351,6 +352,16 @@ void poll(const std::function<void(const std::string &, const std::string &, con
         } else if (f.kind == vimp_nui::FROM_CALL) {
             const std::string id = field(3);
             call(field(0), field(1), field(2), static_cast<uint32_t>(std::strtoul(id.c_str(), nullptr, 10)));
+        } else if (f.kind == vimp_nui::FROM_CONSOLE) {
+            static uint64_t since = 0;
+            static int count[2] = {};
+            const uint64_t now = GetTickCount64();
+            if (now - since > 2000) {
+                since = now;
+                count[0] = count[1] = 0;
+            }
+            const int lv = std::atoi(field(1).c_str());
+            if (g_said && ++count[lv == 2] <= 60) g_said(field(0), lv, field(2));
         } else if (f.kind == vimp_nui::FROM_LOG) {
             if (g_errors.size() < 64) g_errors.push_back({field(0), field(1), field(2)});
         }
@@ -360,7 +371,6 @@ void poll(const std::function<void(const std::string &, const std::string &, con
     else if (!alive) fail("the helper has ended");
 }
 
-static void (*g_said)(const std::string &, int, const std::string &) = nullptr;
 void onConsole(void (*said)(const std::string &, int, const std::string &)) { g_said = said; }
 
 void flush() {}

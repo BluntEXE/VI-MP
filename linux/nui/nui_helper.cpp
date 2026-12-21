@@ -486,6 +486,8 @@ void onRootMessage(WebKitUserContentManager *, WebKitJavascriptResult *result, g
         const std::string res = prop(v, "res"), msg = prop(v, "msg"), stack = prop(v, "stack");
         if (stack.empty()) g_out.post(encode(FROM_LOG, {res, msg}));
         else g_out.post(encode(FROM_LOG, {res, msg, stack}));
+    } else if (t == "console") {
+        g_out.post(encode(FROM_CONSOLE, {prop(v, "res"), prop(v, "lv"), prop(v, "msg")}));
     } else if (t == "open_url") {
         openExternal(prop(v, "url"));
     }
