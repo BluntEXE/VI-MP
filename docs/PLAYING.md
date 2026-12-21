@@ -162,6 +162,12 @@ Each log is cut to its last 2 MB. It holds your player name and your folders' pa
 the button, opens the folder beside `config.ini`. If the game is not seen within 2 minutes of Connect, the launcher
 says so and points here.
 
+"cannot start ...: The requested operation requires elevation (os error 740)": the build chosen in Settings is a
+program that asks for administrator rights. Most often it is `AmericasLauncher.exe` in the game's folder, which is
+a launcher, not the build: choose the larp folder AmericasLauncher installed instead (Settings > Build). If it is
+the build itself, untick "Run this program as an administrator" in its Properties > Compatibility. VI:MP never
+asks for administrator rights.
+
 ## Remove VI:MP
 
 - Installed with the Setup: Settings > Apps > VI:MP.

@@ -1451,6 +1451,17 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
             Ok(ch) => ch,
             Err(e) => {
                 give_back("not started");
+                // ERROR_ELEVATION_REQUIRED: the program asks for administrator rights (its manifest, or "Run this
+                // program as an administrator" in its Properties). VI:MP does not elevate (docs/SECURITY.md).
+                if e.raw_os_error() == Some(740) {
+                    return fail(format!(
+                        "cannot start {}: it asks for administrator rights (os error 740). VI:MP starts the game layer \
+                         (larp, VODKA...), not a launcher: if this is a launcher, choose the layer's folder in Settings; \
+                         if it is the layer, untick \"Run this program as an administrator\" in its Properties > \
+                         Compatibility",
+                        larp_exe.display()
+                    ));
+                }
                 return fail(format!("cannot start {}: {e}", larp_exe.display()));
             }
         };

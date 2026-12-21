@@ -1338,6 +1338,8 @@ fn find_layers() -> Vec<crate::runtime::Runtime> {
         }
         known.insert(0, vb);
     }
+    // LarpCity / CNF builds that AmericasLauncher installed under %LOCALAPPDATA%.
+    known.extend(crate::runtime::americas_launcher_layers());
     let first = std::env::var_os("VIMP_LARP").map(PathBuf::from);
     crate::runtime::scan(first.as_deref(), &known, &dirs)
 }
