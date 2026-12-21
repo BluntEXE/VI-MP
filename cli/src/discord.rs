@@ -166,6 +166,20 @@ impl Mode {
 #[cfg(windows)]
 pub use win::Client;
 
+#[cfg(not(windows))]
+pub struct Client;
+
+#[cfg(not(windows))]
+impl Client {
+    pub fn connect(_app_id: &str) -> Result<Client, String> {
+        Err("Discord presence is not built on Linux".to_string())
+    }
+
+    pub fn set(&mut self, _activity: Option<&str>) -> Result<(), String> {
+        Err("Discord presence is not built on Linux".to_string())
+    }
+}
+
 #[cfg(windows)]
 mod win {
     use super::{frame, header, set_activity};
