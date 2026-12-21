@@ -1147,6 +1147,14 @@ fn main() {
             None
         }
     };
+    // A listed server asks the home router for its ports (UPnP, upnp.rs), so it can be reached without forwarding them
+    // by hand. Not one that listens on this PC only, and not over IPv6 (no NAT there).
+    let mut port_map = match bind.parse::<std::net::SocketAddr>() {
+        Ok(a) if opts.master.is_some() && a.is_ipv4() && !a.ip().is_loopback() => {
+            Some(vimp_server::upnp::PortMap::new(a, Instant::now()))
+        }
+        _ => None,
+    };
     // The console: lines typed into the server's window run as commands (RegisterCommand, source 0).
     let (con_tx, con_rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
@@ -1281,6 +1289,9 @@ fn main() {
             if let Some(l) = line {
                 log(&l);
             }
+        }
+        if let Some(l) = port_map.as_mut().and_then(|p| p.poll(now)) {
+            log(&l);
         }
         if let Some(s) = rt.as_mut() {
             let lines = s.mgr.poll(&mut s.rt, &mut core, now);
