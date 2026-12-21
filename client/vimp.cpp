@@ -6193,7 +6193,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         const float hx = last.pos[0] - curA[0], hy = last.pos[1] - curA[1];
         const float left = lastSp > 0.3f ? (hx * last.vel[0] + hy * last.vel[1]) / lastSp : std::hypot(hx, hy);
         const float way = left + gait::brakePath(lastSp);
-        if (!rm.brakeAt && rm.psAt && letsGo && gait::brakeNow(own, way)) {
+        if (!rm.brakeAt && rm.psAt && letsGo && gait::brakeNow(own, way, (last.flags & GAIT_MASK) == gait::STILL)) {
             rm.brakeAt = now;
             rm.brakeLow = lastSp;
             rm.psStopping = false;
@@ -6201,7 +6201,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             const float to[3] = {last.pos[0] + last.vel[0] * on, last.pos[1] + last.vel[1] * on, last.pos[2]};
             bb(id, "brake", to, own);
             goStraightCells(rm.ped, to[0], to[1], to[2], gait::blendFor(own), -1, g_cfg.stopSlide, 40000.0f);
-        } else if (rm.brakeAt && (gait::goesOn(lastSp, rm.brakeLow) || (own < 0.3f && lastSp < 0.3f) || now - rm.brakeAt > 2500)) {
+        } else if (rm.brakeAt && (gait::goesOn(lastSp, rm.brakeLow, last.flags & GAIT_MASK, slows) || (own < 0.3f && lastSp < 0.3f) || now - rm.brakeAt > 2500)) {
             rm.psAt = rm.brakeAt = 0;
         }
         if (rm.brakeAt) rm.brakeLow = std::min(rm.brakeLow, lastSp);
@@ -6281,13 +6281,15 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     float paceFor = o.behind >= 0.0f ? gait::catchPace(spNow, o.behind) : std::fmax(spNow + 0.6f * o.behind, 0.6f * spNow);
     float straightMbr = gait::blendFor(std::fmin(paceFor, catchCap));
     bool startsRun = false;  // a copy that stands (or nearly) while its player sets off into a run
+    float newestSp = 0.0f;
     if (!rm.samples.empty()) {
         const Pose& last = rm.samples.back().second;
-        startsRun = gait::startsRunning(ENTITY::GET_ENTITY_SPEED(rm.ped), spNow, std::hypot(last.vel[0], last.vel[1]), last.flags & GAIT_MASK);
+        newestSp = std::hypot(last.vel[0], last.vel[1]);
+        startsRun = gait::startsRunning(ENTITY::GET_ENTITY_SPEED(rm.ped), spNow, newestSp, last.flags & GAIT_MASK);
     }
     // Held at the top pace too until it runs: held at the pace of its player's first poses (1.1-1.3) some set off at a
     // walk for 1-2 s under a run's order, 5-8 m behind a sprint.
-    if (onFoot) straightMbr = startsRun ? 3.0f : gait::walkStart(straightMbr, ENTITY::GET_ENTITY_SPEED(rm.ped), spNow);
+    if (onFoot) straightMbr = startsRun ? 3.0f : gait::walkStart(straightMbr, ENTITY::GET_ENTITY_SPEED(rm.ped), spNow, newestSp);
     // aim_sync: an aiming copy keeps its weapon up; its walk and stand orders become aim orders.
     // The blend ratio held while it walks aiming is the one with the gap in it (straightMbr: more while behind, less while
     // ahead). With its player's speed alone the copy walked aiming at 1.0-1.1 m/s against 1.4, fell 5 m behind in a
@@ -6333,7 +6335,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         if (leaves) {
             const float way = gait::horizon(gait::orderSpeed(lastSp, startsRun ? gait::RUN : gait::STILL), g_cfg.runHorizon);
             const float to[3] = {last.pos[0] + last.vel[0] / lastSp * way, last.pos[1] + last.vel[1] / lastSp * way, last.pos[2]};
-            const float mbr = startsRun ? 3.0f : std::fmax(gait::blendFor(lastSp), gait::kWalkStart);
+            const float mbr = startsRun ? 3.0f : std::fmax(gait::blendFor(lastSp), gait::walkStartBlend(lastSp));
             if (!keepStraight(rm, curA, to[0], to[1], mbr, true, now)) {
                 bb(id, "leave", to, mbr);
                 goStraightCells(rm.ped, to[0], to[1], to[2], mbr, -1, 0.0f, 40000.0f);
