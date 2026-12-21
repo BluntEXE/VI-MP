@@ -530,6 +530,7 @@ void reset();
 }
 namespace vsync {  // vehsync.h
 void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& d);
+void onHit(uint16_t net, uint8_t windows, uint8_t tyres);
 void forget(uint16_t net);
 void reset();
 }
@@ -2227,6 +2228,7 @@ extern bool g_typing, g_menuOpen, g_consoleOpen;  // who has the keyboard (ui.h)
 bool g_srvVehicles = false;  // the server answered HELLO_VEHICLES
 bool g_srvParks = false;     // ... and said it takes KIND_PARK (a car we leave behind stays, kept by it)
 bool g_srvPushes = false;    // ... and said it takes KIND_PUSH (a car no one drives is ours while we push it)
+bool g_srvVehHits = false;   // the server answered HELLO_VEH_HITS: windows and tyres we break on a copy go to its owner
 struct VehInfo {
     uint16_t owner = 0, epoch = 0;   // owner 0: the server keeps it, still
     std::map<int8_t, uint16_t> seats;  // seat -> player
@@ -2611,6 +2613,15 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
         g_srvVehicles = true;
         g_srvParks = parks;
         g_srvPushes = pushes;
+        return true;
+    }
+    if (kind == KIND_HELLO_VEH_HITS) {
+        if (b.empty() && !g_srvVehHits) logf("veh hits: the server passes windows and tyres we break on a car to its owner");
+        if (b.empty()) g_srvVehHits = true;
+        return true;
+    }
+    if (kind == KIND_VEH_HIT) {
+        if (b.size() >= 4) vsync::onHit(rd16(b, 0), b[2], b[3]);
         return true;
     }
     if (kind == 11) {
@@ -3522,10 +3533,13 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_srvVehicles = false;               // until this server answers:
             g_srvParks = false;
             g_srvPushes = false;
+            g_srvVehHits = false;
             g_deferredVehicleGrants.clear();
             g_vehInfo.clear();
             g_netOwner.clear();
             sendBlob(10, {});                    // KIND_HELLO_VEHICLES: we take vehicles handed over
+            if (g_cfg.vehState && g_cfg.vehParts)
+                sendBlob(KIND_HELLO_VEH_HITS, {});  // we tell a car's owner what we break on it, and break what we are told
             deformationsync::hello();
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground

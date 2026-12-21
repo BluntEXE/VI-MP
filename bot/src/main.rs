@@ -77,6 +77,9 @@ struct Cfg {
     /// --synctest: one bot per lane (synctest.rs LANES), named sync-walk, sync-run..., that start when the `synctest`
     /// resource sends `synctest:go` (or at once in front of --center, facing --heading degrees).
     synctest: bool,
+    /// --hit-cars (with --synctest): the `car` lane's bot breaks a window (and every other time a tyre) of each
+    /// player's car within 60 m of it every 6 s, as a player who shoots it would (KIND_VEH_HIT, C12).
+    hit_cars: bool,
     suite: Option<Suite>,
     lanes: Vec<synctest::Kind>,
     heading: f32,
@@ -94,6 +97,7 @@ fn usage() -> ! {
          \x20        [--synctest [--lanes shoot,reload | --suite mixed|crowd|traffic|chase|interaction|dynamic --count N] [--center x,y,z --heading deg]]   (a row of bots, each walking, running, jumping, aiming,\n\
          \x20                       shooting, fighting, drawing a rifle, driving, steering or sounding a siren on its own\n\
          \x20                       lane; the synctest resource says /synctest; --list-lanes lists names)\n\
+         \x20        [--hit-cars]   (with --synctest: the car lane's bot breaks windows and tyres of players' cars near it)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
 \n                  [--replay vimp-rec-<name>.csv [--offset 1.5,0]]   (one bot that plays a recording, in a loop)\n\
          \x20        --scenario car --for <player> [--name botcar] [--path line|circle|park] [--speed 5] [--drive 30] [--car-model 0x..] [--wait 300]"
@@ -133,6 +137,7 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         drops: false,
         jumptest: false,
         synctest: false,
+        hit_cars: false,
         suite: None,
         lanes: Vec::new(),
         heading: 0.0,
@@ -167,6 +172,10 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         }
         if k == "--synctest" {
             c.synctest = true;
+            continue;
+        }
+        if k == "--hit-cars" {
+            c.hit_cars = true;
             continue;
         }
         if k == "--drops" {
@@ -541,6 +550,7 @@ fn main() {
                     if b.lane.takes_dents() {
                         b.cl.hello_vehicles();
                         b.cl.send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+                        b.cl.send_blob(blob::KIND_HELLO_VEH_HITS, &[]);
                     }
                 }
                 if c.synctest && !c.scripts {
@@ -615,6 +625,8 @@ fn main() {
                     }
                     blob::KIND_HELLO_PLATES if c.synctest => b.lane.plates_ready = true,
                     blob::KIND_HELLO_DEFORMATION if c.synctest => b.lane.dents_ready = true,
+                    blob::KIND_HELLO_VEH_HITS if c.synctest => b.lane.veh_hits_ready = true,
+                    blob::KIND_VEH_HIT if c.synctest => b.lane.on_veh_hit(&mut b.cl, &body),
                     blob::KIND_DEFORMATION if c.synctest => b.lane.dent_echo(&body),
                     blob::KIND_EVENT => {
                         if let Some((n, a)) = blob::read_event(&body) {
@@ -749,6 +761,9 @@ fn main() {
                     b.lane.go(&mut b.cl, id, layout(f), now);
                 }
                 b.lane.step(&mut b.cl, id, now);
+                if c.hit_cars {
+                    b.lane.hit_cars(&mut b.cl, now);
+                }
             } else if c.jumptest {
                 if !b.jt.placed() {
                     let human = b.cl.remotes.iter().find(|(&n, r)| {
