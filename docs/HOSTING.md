@@ -407,7 +407,8 @@ the new one, copy your `server` folder into it, start the new one). Under Pterod
 | `off` | Any version |
 | a version, such as `0.2.9` | That version or newer |
 
-A player with an older game is refused with a message to update. The launcher's "Play vX.Y.Z" in a server's
+The server gives this version in `/info.json` (`minClient`, left out with `off`), so `vimp play` tells the player
+before it opens the game. A player with an older game is refused with a message to update. The launcher's "Play vX.Y.Z" in a server's
 details lets them switch to the server's version.
 
 ## Pterodactyl and Linux
