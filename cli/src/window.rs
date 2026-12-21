@@ -2896,6 +2896,17 @@ impl Host {
                     parts.push(diag::Part::new(format!("mods-{n}"), p));
                 }
                 parts.push(diag::Part::new("mods-vimp.ini", rt.mods.join("vimp.ini")));
+                // The client's log of the last start (vimp.log, or vimp-<name>.log), for why a player saw the prologue.
+                let client = diag::newest(&rt.mods, "vimp", ".log", 8)
+                    .into_iter()
+                    .find(|p| {
+                        let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                        n == "vimp.log" || (n.starts_with("vimp-") && n != "vimp-switch.log")
+                    })
+                    .and_then(|p| std::fs::read(p).ok())
+                    .map(|b| String::from_utf8_lossy(&b).into_owned());
+                let launcher = std::fs::read(diag::launcher_log()).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+                summary.push_str(&format!("\n{}", diag::start_report(client.as_deref(), launcher.as_deref())));
             }
             Err(e) => summary.push_str(&format!("Build: none ({e})\n")),
         }
