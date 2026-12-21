@@ -20,7 +20,7 @@ constexpr uint8_t NODE_PLATE = 26;
 enum : uint8_t {
     HELLO = 1, MOVE = 2, BYE = 3, PING = 4, PONG = 5,
     WELCOME = 10, REFUSE = 11, SNAPSHOT = 12, CONNECTING = 16, REL = 20, ACK = 21,
-    REL_BATCH = 22, TOKEN_WRAP = 23, SNAPSHOT_QUANT = 24, GLOBAL_BLIPS = 25,
+    REL_BATCH = 22, TOKEN_WRAP = 23, SNAPSHOT_QUANT = 24, GLOBAL_BLIPS = 25, SNAPSHOT_PACKED = 26,
 };
 enum : uint8_t { SNAP_SPIN = 1, SNAP_ACK = 2 };
 enum : uint8_t {
@@ -29,7 +29,7 @@ enum : uint8_t {
 };
 enum : uint8_t {
     NET_BATCH = 1 << 0, NET_QUANT = 1 << 1, NET_DELTA = 1 << 2, NET_TOKEN = 1 << 3,
-    NET_PLAYER_BASELINE = 1 << 4,
+    NET_PLAYER_BASELINE = 1 << 4, NET_PACKED = 1 << 5,
 };
 enum : uint8_t { ITEM_ENTITY = 1, ITEM_GONE = 2, ITEM_NODE = 3, ITEM_EVENT = 4, ITEM_CLAIM = 5, ITEM_BLOB = 6, ITEM_PLAYER_BASELINE = 7 };
 enum : uint8_t { ENTITY_PLAYER = 1, ENTITY_VEHICLE = 2, ENTITY_PED = 3 };
@@ -235,6 +235,33 @@ struct QuantEntry {
     Pose pose;
 };
 
+// Rebuild the same full quantized packet. The previous row is local to this datagram.
+inline bool unpackSnapshot(const uint8_t* b, size_t n, std::vector<uint8_t>& out) {
+    if (n < 9 || b[8] > 1) return false;
+    const size_t header = b[8] ? 17 : 9;
+    if (n < header) return false;
+    out.assign(b, b + header);
+    out[2] = SNAPSHOT_QUANT;
+    Reader r{b + header, n - header};
+    uint8_t row[25]{};
+    for (unsigned i = 0; i < b[7]; ++i) {
+        const auto changed = r.get<uint32_t>();
+        if (!r.ok || (changed >> sizeof(row))) return false;
+        for (size_t j = 0; j < sizeof(row); ++j) {
+            if (changed & (1u << j)) row[j] = r.get<uint8_t>();
+        }
+        const auto mask = row[6];
+        if (!r.ok || (mask & ~(Q_ROT | Q_SPIN)) != (Q_POS | Q_HEADING | Q_VEL | Q_FLAGS)) return false;
+        const size_t tail = ((mask & Q_ROT) ? 4 : 0) + ((mask & Q_SPIN) ? 6 : 0);
+        if (r.n < tail) return false;
+        out.insert(out.end(), row, row + sizeof(row));
+        out.insert(out.end(), r.p, r.p + tail);
+        r.p += tail;
+        r.n -= tail;
+    }
+    return r.n == 0;
+}
+
 struct QuantDecoder {
     std::deque<std::pair<uint32_t, std::map<uint16_t, Pose>>> history;
     uint32_t lastSnapTick = 0;
@@ -265,7 +292,15 @@ struct QuantDecoder {
         out.clear();
         hasAck = false;
         ackUpto = ackMask = 0;
-        if (n < 9 || b[0] != 'V' || b[1] != 'M' || b[2] != SNAPSHOT_QUANT) return false;
+        if (n < 9 || b[0] != 'V' || b[1] != 'M') return false;
+        std::vector<uint8_t> expanded;
+        if (b[2] == SNAPSHOT_PACKED) {
+            if (!unpackSnapshot(b, n, expanded)) return false;
+            b = expanded.data();
+            n = expanded.size();
+        } else if (b[2] != SNAPSHOT_QUANT) {
+            return false;
+        }
         Reader r{b + 3, n - 3};
         tickOut = r.get<uint32_t>();
         uint8_t count = r.get<uint8_t>();

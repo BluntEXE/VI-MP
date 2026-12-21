@@ -174,13 +174,3 @@ Example on the same base (`687eba4`, x86_64 release simulation): the observer ne
 relay sent 35,534 modeled IPv4+UDP bytes at one sample/tick versus 114,974 at four, with respective nearest-pose
 p95 ages of 50 and 20 ms. The delayed observer received 64 far introductions before its first pose and 64 removals
 afterwards. These illustrate this synthetic workload, not a reason by themselves to change the production tick.
-
-### Instant relay in a dense crowd (Q9)
-
-Local A/B against 8aecec8, normal profile, phase 0, 64 players, 10 seconds, seed 1, 512 kbps budget.
-For this run only, replace the mixed paths on both sides with 3 m walking circles at 1.8 m/s around
-centres 5–19 m from the origin. The stock mixed paths do not reproduce this density.
-
-Mean download per client fell from 469 to 346 kbps. Playback error at the displayed timestamp stayed at
-11 mm (p95), but mean playback delay rose from 207 to 233 ms. Frames beyond the latest sample rose from
-0.9% to 1.6%. This is a simulation, not an in-game smoothness test.

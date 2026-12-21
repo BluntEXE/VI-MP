@@ -550,6 +550,16 @@ void phase0AndPolishChecks() {
               std::fabs(entries[0].pose.pos[0] - 12.345f) < 0.002f && std::fabs(entries[0].pose.heading - 90.0f) < 0.02f,
           "N3: SNAPSHOT_QUANT full quantized decode");
 
+    // Same two-entry fixture as the Rust encoder test.
+    const uint8_t packed[] = {'V', 'M', SNAPSHOT_PACKED, 8, 0, 0, 0, 2, 0,
+                              0x45, 0, 0, 0, 7, 42, 29, 1, 0, 0, 0, 8};
+    QuantDecoder packedDec;
+    check(packedDec.decode(packed, sizeof(packed), tickOut, hasAck, au, am, entries) &&
+              tickOut == 8 && !hasAck && entries.size() == 2 && entries[0].net == 7 &&
+              entries[1].net == 8 && entries[1].t == 42, "packed snapshot");
+    for (size_t n = 0; n < sizeof(packed); ++n)
+        check(!packedDec.decode(packed, n, tickOut, hasAck, au, am, entries), "truncated packed snapshot");
+
     Writer q2(SNAPSHOT_QUANT);
     q2.put<uint32_t>(11u);
     q2.put<uint8_t>(1);

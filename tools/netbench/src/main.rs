@@ -512,7 +512,7 @@ impl Run {
                     net_flags |= blob::NET_BATCH;
                 }
                 if self.opts.quant {
-                    net_flags |= blob::NET_QUANT;
+                    net_flags |= blob::NET_QUANT | blob::NET_PACKED;
                 }
                 if self.opts.session_token {
                     net_flags |= blob::NET_TOKEN;
