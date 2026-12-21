@@ -40,6 +40,11 @@ impl Timeline {
         }
     }
 
+    /// Keeps up to `n` poses from now on (64 unless asked): a long look back at a fast sender needs more.
+    pub fn keep(&mut self, n: usize) {
+        self.cap = n.max(2);
+    }
+
     pub fn len(&self) -> usize {
         self.samples.len()
     }
