@@ -227,6 +227,7 @@ inline void beat(uint64_t now) {
 
 }  // namespace crashwatch
 #else
+#include <dirent.h>
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <signal.h>
@@ -405,8 +406,7 @@ std::atomic<int> g_stackN{-1};
 int stackSignal() { return SIGRTMIN + 3; }
 void onStackRequest(int) { g_stackN.store(backtrace(g_stackBuf, 24)); }
 
-int scriptStack(uint64_t* out, int max) {
-    const int tid = g_scriptThread.load();
+int stackOf(int tid, uint64_t* out, int max) {
     if (!tid) return 0;
     g_stackN.store(-1);
     if (syscall(SYS_tgkill, getpid(), tid, stackSignal()) != 0) return 0;
@@ -417,6 +417,34 @@ int scriptStack(uint64_t* out, int max) {
     return n;
 }
 
+int scriptStack(uint64_t* out, int max) { return stackOf(g_scriptThread.load(), out, max); }
+
+// The first two reports of a stand also give every other title thread's stack (one at a time), to see who holds what.
+void otherStacks() {
+    static int reports = 0;
+    if (reports++ >= 2) return;
+    const int mine = static_cast<int>(syscall(SYS_gettid)), script = g_scriptThread.load();
+    DIR* d = opendir("/proc/self/task");
+    if (!d) return;
+    static char text[1200];
+    while (const dirent* e = readdir(d)) {
+        const int tid = atoi(e->d_name);
+        if (tid <= 0 || tid == mine || tid == script) continue;
+        char path[64], comm[32] = "?";
+        snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
+        if (FILE* f = fopen(path, "r")) {
+            if (fgets(comm, sizeof comm, f)) comm[strcspn(comm, "\n")] = 0;
+            fclose(f);
+        }
+        if (strncmp(comm, "title", 5) != 0) continue;
+        uint64_t frames[20];
+        const int n = stackOf(tid, frames, 20);
+        stackText(frames, n, text, sizeof text);
+        logf("hang: thread %d \"%s\" is at: %s", tid, comm, n ? text : "(not read)");
+    }
+    closedir(d);
+}
+
 void sayHang(const char* what, uint64_t standing) {
     uint64_t frames[20];
     int n = scriptStack(frames, 20);
@@ -424,6 +452,7 @@ void sayHang(const char* what, uint64_t standing) {
     stackText(frames, n, text, sizeof text);
     logf("hang: %s %.1f s (our step %s, game in front %d); the script thread is at: %s", what, standing / 1000.0,
          *g_step ? g_step : "-", gameInFront() ? 1 : 0, n ? text : "(not read)");
+    otherStacks();
 }
 
 // From scriptMain, before the loop: the crash handlers and the hang watch.
