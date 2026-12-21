@@ -108,5 +108,12 @@ inline const char* set(int handle, float factor) {
     }
     return error;
 }
+#else
+inline const char* init(uintptr_t, uint32_t) { return "not ported to Linux yet"; }
+inline const char* set(int handle, float factor) {
+    if (handle <= 0) return "invalid_handle";
+    if (!valid(factor)) return "invalid_scale";
+    return "unsupported";
+}
 #endif
 }  // namespace blip_scale

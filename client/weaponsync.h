@@ -174,10 +174,10 @@ int giveInternal(const Ped& p, uint32_t item, int32_t ammo) {
     std::memcpy(opts.raw + kOptMode, &mode, 4);
     std::memcpy(opts.raw + kOptAmmo, &ammo, 4);
     std::memcpy(out.raw + kOutTag, &kOutTagValue, 8);
-    auto lockEnter = reinterpret_cast<void (*)(void*)>(g_base + kGiveLockEnter.rva);
-    auto lockLeave = reinterpret_cast<void (*)(void*)>(g_base + kGiveLockLeave.rva);
-    auto parse = reinterpret_cast<bool (*)(void*, void*, void*)>(g_base + kGiveParse.rva);
-    auto give = reinterpret_cast<void (*)(void*, void*, int*, void*)>(g_base + kGiveCall.rva);
+    auto lockEnter = reinterpret_cast<void (__fastcall*)(void*)>(g_base + kGiveLockEnter.rva);
+    auto lockLeave = reinterpret_cast<void (__fastcall*)(void*)>(g_base + kGiveLockLeave.rva);
+    auto parse = reinterpret_cast<bool (__fastcall*)(void*, void*, void*)>(g_base + kGiveParse.rva);
+    auto give = reinterpret_cast<void (__fastcall*)(void*, void*, int*, void*)>(g_base + kGiveCall.rva);
     void* lock = reinterpret_cast<void*>(g_base + kGiveLock);
     int result = -1, other = -1;
     __try {
@@ -229,7 +229,7 @@ const char* internalWhy(int r) {
 // ---- guarded calls ----------------------------------------------------------------------------------------
 uint64_t call1(uint32_t rva, uint64_t a) {
     __try {
-        return reinterpret_cast<uint64_t (*)(uint64_t)>(g_base + rva)(a);
+        return reinterpret_cast<uint64_t (__fastcall*)(uint64_t)>(g_base + rva)(a);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
@@ -241,7 +241,7 @@ bool weaponExists(uint32_t hash) {
     uint64_t registry = 0, rec = 0;
     if (!readU64(g_base + kRegistry, registry) || !plausiblePtr(registry)) return false;
     __try {
-        rec = reinterpret_cast<uint64_t (*)(uint64_t, uint32_t)>(g_base + kItemDefFind.rva)(registry, hash);
+        rec = reinterpret_cast<uint64_t (__fastcall*)(uint64_t, uint32_t)>(g_base + kItemDefFind.rva)(registry, hash);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -280,7 +280,7 @@ template <typename F> bool eachItem(uint64_t inv, F f) {
 uint64_t askFindItem(uint64_t inv, uint32_t hash) {
     int32_t slot = -1, mode = -1;
     __try {
-        using Fn = uint64_t (*)(uint64_t, const uint32_t*, int32_t*, int32_t*);
+        using Fn = uint64_t (__fastcall*)(uint64_t, const uint32_t*, int32_t*, int32_t*);
         return reinterpret_cast<Fn>(g_base + kFindItem.rva)(inv + kQuery, &hash, &slot, &mode);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
@@ -310,7 +310,7 @@ bool addWeaponItem(uint64_t inv, uint32_t hash, uint32_t ammo) {
     std::memcpy(req + kGiveSlot, &kSlotNone, 4);
     uint32_t txn = 0;
     __try {
-        using Fn = void (*)(uint64_t, uint32_t*, const uint8_t*, const uint8_t*);
+        using Fn = void (__fastcall*)(uint64_t, uint32_t*, const uint8_t*, const uint8_t*);
         reinterpret_cast<Fn>(g_base + kAddWeapon.rva)(inv + kQuery, &txn, req, cb);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -328,7 +328,7 @@ int weaponsEnabled(uint32_t id) {
 
 bool enableWeapons(const Ped& p) {
     __try {
-        reinterpret_cast<void (*)(const Ped*, uint64_t)>(g_base + kSetWeaponsEnabled.rva)(&p, 1);
+        reinterpret_cast<void (__fastcall*)(const Ped*, uint64_t)>(g_base + kSetWeaponsEnabled.rva)(&p, 1);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -337,7 +337,7 @@ bool enableWeapons(const Ped& p) {
 
 uint8_t askEquip(uint64_t target, uint64_t key, uint8_t* req) {
     __try {
-        using Fn = uint8_t (*)(uint64_t, uint64_t, uint32_t, uint8_t*);
+        using Fn = uint8_t (__fastcall*)(uint64_t, uint64_t, uint32_t, uint8_t*);
         return reinterpret_cast<Fn>(g_base + kEquipRequest.rva)(target, key, 0, req);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
@@ -346,7 +346,7 @@ uint8_t askEquip(uint64_t target, uint64_t key, uint8_t* req) {
 
 bool askEquipWeapon(uint64_t ped, const uint32_t* key4) {
     __try {
-        using Fn = void (*)(uint64_t, const uint32_t*, int32_t, int32_t, uint8_t, uint8_t, int32_t);
+        using Fn = void (__fastcall*)(uint64_t, const uint32_t*, int32_t, int32_t, uint8_t, uint8_t, int32_t);
         reinterpret_cast<Fn>(g_base + kEquipWeapon.rva)(ped, key4, 0, 0, 0, 1, 0);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {

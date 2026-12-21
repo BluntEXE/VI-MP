@@ -1,6 +1,15 @@
 // Local pose preview. VI Emotes / VISE skeleton research, see docs/ENGINE-ADDRESSES.md.
 // Only the script thread resolves handles and talks to Lua.
 #pragma once
+#ifndef _WIN32
+namespace playerbones {
+inline void clear(const std::string&) {}
+inline void tick() {}
+inline unsigned scan(const std::string&, bonepreview::Scan&) { return 0; }
+inline bool preview(const std::string&, unsigned, const bonepreview::Batch&, unsigned&) { return false; }
+inline void shutdown() {}
+}  // namespace playerbones
+#else
 namespace playerbones {
 using namespace bonepreview;
 uintptr_t base = 0;
@@ -160,3 +169,4 @@ void shutdown() {
     if (original) MH_DisableHook(reinterpret_cast<void*>(base+evalRva));
 }
 }
+#endif

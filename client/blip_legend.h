@@ -140,6 +140,11 @@ inline const char* set(int handle, bool visible, Membership& membership) {
     using namespace detail;
     if (handle <= 0) return "invalid_handle";
     if (!base) return "unsupported";
+#ifndef _WIN32
+    (void)visible;
+    (void)membership;
+    return "unsupported";
+#else
     __try {
         reinterpret_cast<Lock>(base + kLock)(base + kGuard);
         __try {
@@ -172,5 +177,6 @@ inline const char* set(int handle, bool visible, Membership& membership) {
         base = 0;
         return "game_fault";
     }
+#endif
 }
 }  // namespace blip_legend

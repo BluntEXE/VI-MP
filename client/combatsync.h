@@ -111,7 +111,7 @@ bool hasPart(Ped p, const GameFn& f) {
     if (!lookupsOk()) return false;
     uint32_t id = pedId(p);
     if (!id || (id & 0x3E0000) != 0x60000) return false;
-    using Fn = uint64_t (*)(uint32_t);
+    using Fn = uint64_t (__fastcall*)(uint32_t);
     __try { return reinterpret_cast<Fn>(g_base + f.rva)(id) != 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool hasHealth(Ped p) { return hasPart(p, kHealthPart); }

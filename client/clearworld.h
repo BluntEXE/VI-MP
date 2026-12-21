@@ -75,7 +75,7 @@ bool guardedMakeRef(uintptr_t obj, Entity& out) {
     out = Entity{};
     uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
     if (!base || !obj) return false;
-    using Fn = void (*)(uintptr_t, Entity*, int);
+    using Fn = void (__fastcall*)(uintptr_t, Entity*, int);
     __try {
         reinterpret_cast<Fn>(base + kMakeRefRva)(obj, &out, 2);
         return out.valid();
