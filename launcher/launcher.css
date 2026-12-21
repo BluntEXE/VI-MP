@@ -149,6 +149,9 @@ footer > span:first-child, footer .end { flex-shrink: 1; min-width: 0; white-spa
 /* One line, always: the game's name and the fan notice give way first, ending in "…" (whole on hover). */
 footer > span.game, footer > span.end { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: normal; }
 footer > span.game { flex: 0 1 auto; } footer > span.end { flex: 0 10 auto; }
+/* Without a game folder, keep the setup instructions readable. The fan notice has a tooltip. */
+footer:has(#f-setup) > span.end { flex: 1 0 6em; }
+footer > span.game:has(#f-setup) { white-space: normal; text-wrap: balance; line-height: 1.15; }
 /* The window's grid must not grow to the footer's full text: the footer takes the window's width, its items shrink. */
 footer { min-width: 0; overflow: hidden; }
 footer .client { cursor: default; } footer .client.bad, footer .client.bad b { color: var(--danger); }
