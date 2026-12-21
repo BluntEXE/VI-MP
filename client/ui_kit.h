@@ -144,10 +144,10 @@ inline bool init() {
     for (UINT i = 0; i < n; ++i)
         if (wcscmp(enc[i].MimeType, L"image/png") == 0) g_png = enc[i].Clsid;
     // A folder of our own for the textures, one per load of the plugin: ViceHook keeps a texture id (and its
-    // decoded picture) per path for the whole game, so after its reload (Insert, or the move to the game's script
-    // thread a minute in) the same path would show what the earlier load drew there (12-16, beta.7: the badge's
-    // wordmark came out as an empty sand block). What an earlier game left goes away; another game still running
-    // (two instances) keeps its folders.
+    // decoded picture) per path for the whole game, so after its reload (`reload` in its console, or the move to the
+    // game's script thread a minute in) the same path would show what the earlier load drew there (12-16, beta.7:
+    // the badge's wordmark came out as an empty sand block). What an earlier game left goes away; another game still
+    // running (two instances) keeps its folders.
     wchar_t tmp[MAX_PATH] = {};
     GetTempPathW(MAX_PATH, tmp);
     g_tmp = std::wstring(tmp) + L"vimp-ui";

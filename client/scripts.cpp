@@ -3035,7 +3035,7 @@ int h_key_mapping(lua_State* L) {
     static const Taken kTaken[] = {
         {VK_F4, "ViceHook's key"}, {VK_F5, "VODKA's on-foot mode"}, {VK_F6, "VODKA's cursor lock"},
         {VK_F7, "VODKA's first person"}, {VK_F8, "VODKA's vehicle camera"}, {VK_F9, "the layer's performance panel"},
-        {VK_F10, "the layer's settings menu"}, {VK_INSERT, "ViceHook's plugin reload"}, {VK_OEM_3, "ViceHook's console"},
+        {VK_F10, "the layer's settings menu"}, {VK_OEM_3, "ViceHook's console"},
     };
     for (const Taken& t : kTaken)
         if (t.vk == vk)
