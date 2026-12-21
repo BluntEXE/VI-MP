@@ -4296,7 +4296,8 @@ void dropBlip(Remote& rm) {
     rm.blipPed = Ped{};
 }
 
-void resetCrouchBody(Remote& rm) {
+void forgetBodyPlayback(Remote& rm) {
+    anim::forgetPersistentTasks(rm.stance, rm.chute, rm.scenario);
     // These observations belong to the materialized body's skeleton, not the
     // player ID. In particular a fallback must not survive a model swap.
     rm.crouchBone = -2;
@@ -4336,7 +4337,7 @@ void deletePed(Remote& rm) {
     rm.phoneCopy = {};
     rm.spawned = false;
     rm.ped = Ped{};
-    resetCrouchBody(rm);
+    forgetBodyPlayback(rm);
 }
 
 // ---- stage 2: vehicles, weapons, health (remote side) ---------------------------------------
@@ -5719,7 +5720,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         rm.phoneCopy = {};
         rm.spawned = false;
         rm.ped = Ped{};
-        resetCrouchBody(rm);
+        forgetBodyPlayback(rm);
         rm.nextSpawnTry = now + 1000;
         return;
     }
