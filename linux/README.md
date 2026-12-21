@@ -18,6 +18,22 @@ Build and run (Linux, loopback server only):
 
 Not built or run here: Windows, MSVC, real Windows clients. See PARITY.md for the full list.
 
+Known issue, joining: about 1 join in 4 on a local server the game freezes for good a few seconds after the world
+loads (audio goes on, the picture stops). The mod's log shows `crash: ... that fault was handled` and then
+`hang: our pass has not run`. The game's own call that ends the story's prologue script (`TERMINATE_THREAD`) reads a
+half-initialised slot in the game's thread registry, and the recovered fault leaves the game's script lock held.
+Nothing in the mod can release that lock. Close the game and join again; it is not tied to the server or to which
+resources run. Two shared fixes that lower the odds (the clock and weather wait, and the wait before ending a game
+script) are not in this pull request: they change Windows too and go in their own. Measured with both: 6 clean
+joins of 8 on 12-21; both freezes were at `freeroam: end script`.
+
+Known issue, outfits: on a live roleplay server (12-21) the server's character creator changes our model and then
+calls `SetPlayerOutfit`, and the body ends up missing parts: no head, no arms or legs, or a see-through body with
+floating clothes. It also happens on a local server with a small resource that makes the same two calls, about 3 runs
+in 4. The first apply swaps some of the ped's own items for others. The game's item body lookup returns nothing for the
+items tried. The same run on Windows is not known and the report is upstream issue 511. `outfit_sync=0` shows the head,
+and then the server's outfit is not applied to us or to other players' copies.
+
 Gated native Linux port of the VI:MP client. Stage 0 proved a PengVIn ABI v1.4 mod can
 load and call one game native. Stage 1 adds a Linux build and a POSIX UDP protocol 2
 handshake against the real Rust `vimp-server`. Stage 2 adds a reusable headless protocol

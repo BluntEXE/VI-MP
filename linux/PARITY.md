@@ -240,8 +240,11 @@ real players. Nobody on another client has described what they saw of the Linux 
    weather, map reveal, latent events.
 3. The join freeze, about 1 join in 4 (README, "Known issue, joining"). It needs a report to PengVIn.
 4. Screenshots, once PengVIn gives mods a frame.
-5. Launcher window: Direct Connect seen working; Connect on a listed server and Resources Install not tried; Host Server's Save & Start needs a `vimp-server` beside `vimp` on Linux (the client archive has no server; the code names it without `.exe` since 12-21, not yet tried with the window). Then a first run of the `linux-client` CI job.
+5. Launcher window: Direct Connect and Connect on a listed server (Ultimate Roleplay, GB, 12-21: joined, voice, other players drawn, 36 to 42 ms) seen working; Resources Install not tried; Host Server's Save & Start needs a `vimp-server` beside `vimp` on Linux (the client archive has no server; the code names it without `.exe` since 12-21, not yet tried with the window). Then a first run of the `linux-client` CI job.
 6. Windows game layers under Wine or Proton. Earlier decision: not for now, ask the team and Wine players first.
+7. Outfits: after `SetPlayerModel` and `SetPlayerOutfit` our ped can lose body parts (live server, and 3 runs in 4 on a
+   local server with a two-call resource, 12-21). Upstream issue 511 holds the log findings: the first apply swaps 5 of
+   the ped's own items, and the item body lookup returns 0 for every item tried. Compare with Windows.
 
 ## Not yet known
 
