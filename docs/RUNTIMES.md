@@ -29,7 +29,11 @@ not with those of VODKA's own launcher. A VODKA it built from source uses its da
 A program with a name VI:MP does not know is told by what is inside it: one that reads `LARP_DATA_DIR` is larp,
 `DARNER_DATA_DIR` Darner, `VICTORY_DATA_DIR` VIctory (larp first, since larp forks may keep VIctory's names). So a
 new larp fork plays without a VI:MP release; the names in the table are only the quick way. VI:MP looks at up to 8
-programs in each place, skipping the game, `vimp*.exe` and installers.
+programs in each place, skipping the game, `vimp*.exe`, installers and `AmericasLauncher.exe` (it holds
+`LARP_DATA_DIR` because it starts LarpCity's larp, but it is the launcher: started by VI:MP, it asked for
+administrator rights and Windows refused it, os error 740). The quick setup also offers the larp folders
+AmericasLauncher installed (the `Cnf*Folder` paths of `%LOCALAPPDATA%\AmericasLauncher\config.json` and
+`%LOCALAPPDATA%\cnf-larp*`).
 
 All three programs start the game the same way: `<program> run <game> --console series-x --execute`.
 

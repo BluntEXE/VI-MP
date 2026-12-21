@@ -178,10 +178,40 @@ fn find_by_signature(dir: &Path, families: &[Family]) -> Option<(Family, PathBuf
     families.iter().find_map(|w| found.iter().find(|(f, _)| f == w).cloned())
 }
 
-/// Programs that are surely not a game layer: the game, VI:MP itself, installers and runtimes.
+/// Programs that are surely not a game layer: the game, VI:MP itself, installers, runtimes and the launchers that
+/// start a layer. AmericasLauncher holds `LARP_DATA_DIR` too (it starts LarpCity's larp), and players often put it
+/// in the game's folder: taken for the layer, VI:MP started the launcher, which asks for administrator rights, and
+/// Windows refused it (os error 740).
 fn not_a_layer(name: &str) -> bool {
-    const SKIP: [&str; 6] = ["game_scarlett_master", "vimp", "unins", "vc_redist", "dxsetup", "crashpad"];
+    const SKIP: [&str; 7] =
+        ["game_scarlett_master", "vimp", "unins", "vc_redist", "dxsetup", "crashpad", "americaslauncher"];
     SKIP.iter().any(|s| name.starts_with(s))
+}
+
+/// The folders AmericasLauncher installed a larp build in (LarpCity, CNF, larp-amd, GIMZZY): the ones its
+/// `config.json` names (`CnfFolder`...), then the `cnf-larp*` folders of %LOCALAPPDATA%. For the quick setup, and
+/// for the message to a player who chose AmericasLauncher itself.
+pub fn americas_launcher_layers() -> Vec<PathBuf> {
+    let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else { return Vec::new() };
+    let text = std::fs::read_to_string(local.join("AmericasLauncher").join("config.json")).unwrap_or_default();
+    let mut out: Vec<PathBuf> = ["CnfFolder", "CnfCommunityFolder", "CnfAmdFolder", "CnfGimzzyFolder"]
+        .iter()
+        .filter_map(|k| json_string(&text, k))
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .collect();
+    if let Ok(entries) = std::fs::read_dir(&local) {
+        out.extend(
+            entries
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().to_ascii_lowercase().starts_with("cnf-larp"))
+                .map(|e| e.path())
+                .filter(|p| p.is_dir()),
+        );
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|p| seen.insert(p.to_string_lossy().to_ascii_lowercase()));
+    out
 }
 
 /// The .exe files in `dir` that could be a layer's program, by name, at most a few (each one is read whole).
@@ -237,6 +267,15 @@ fn family_of_exe(exe: &Path) -> Option<Family> {
 /// (larp, then Darner, then VIctory Bogdy, then VIctory).
 pub fn detect(path: &Path, want: Option<Family>) -> Result<(Family, PathBuf, PathBuf), String> {
     if path.is_file() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with("americaslauncher") {
+            let found = americas_launcher_layers();
+            return Err(format!(
+                "{} is AmericasLauncher, the launcher, not the game layer: choose the larp folder it installed{}",
+                path.display(),
+                found.first().map(|p| format!(" ({})", p.display())).unwrap_or_default()
+            ));
+        }
         let f = family_of_exe(path).ok_or_else(|| format!(
                 "{} is not a game layer VI:MP knows: not larp (or a fork of it), VIctory, VIctory Bogdy or Darner \
                  (for another layer, `vimp config runtime custom` with runtime_command and runtime_mods)",
@@ -1087,6 +1126,22 @@ mod tests {
         let mut seen = std::collections::HashSet::new();
         assert!(BUILDS.iter().flat_map(|b| b.exes.iter()).all(|e| seen.insert(*e)));
         assert_eq!(Family::Larp.exe_names(), ["larp.exe", "vodka.exe", "minixs.exe"]);
+    }
+
+    #[test]
+    fn americas_launcher_is_not_the_layer() {
+        // AmericasLauncher starts LarpCity's larp, so it holds LARP_DATA_DIR too; in the game's folder it was
+        // taken for the layer and Windows refused to start it (os error 740).
+        let dir = tmp("americas");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AmericasLauncher.exe"), b"..LARP_DATA_DIR..").unwrap();
+        assert!(detect(&dir, None).is_err());
+        let err = detect(&dir.join("AmericasLauncher.exe"), None).unwrap_err();
+        assert!(err.contains("not the game layer"), "{err}");
+        // A larp beside it is still found.
+        std::fs::write(dir.join("larp.exe"), b"..LARP_DATA_DIR..").unwrap();
+        assert_eq!(detect(&dir, None).unwrap().2, dir.join("larp.exe"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
