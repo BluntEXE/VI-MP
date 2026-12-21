@@ -399,6 +399,11 @@ NetworkSetVoiceActive = function(...) end
 ---@type function
 NetworkSetVoiceChannel = function(...) end
 
+--- Pauses SetVimpPageTexture without forgetting the texture: the rectangle is drawn over the screen again and the texture keeps its last picture.
+--- For a screen that is always on, such as a television: while the player has a menu open, the rectangle left out of the pages would cut a hole in it. Resuming needs no new render of the texture. Only the resource that set the texture can pause it.
+---@param paused boolean #true while another page of the resource is in front; false to go on.
+function PauseVimpPageTexture(paused) end
+
 --- Returns the local player's client-side player index.
 --- Remote players use synthetic indices 1000 + serverId.
 ---@return integer #Local player index from GTA VI's GET_PLAYER_INDEX.

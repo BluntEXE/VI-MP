@@ -274,6 +274,19 @@ void gpu(Gpu& g, DXGI_FORMAT f, bool enhanced) {
         }
     }
     expect(s.frame(45, 80, false) == raw(0xFF000000u | (8 * 11 + 3) << 8), say("and nothing more without a new picture"));
+    // Paused while another page is in front: nothing left out of the pages, no new picture; resumed: the same texture.
+    nuisurf::Rect cut;
+    pagetex::pause(true);
+    expect(!pagetex::hole(kPageW, kPageH, cut), say("paused: nothing left out of the pages"));
+    Sleep(60);
+    page[80 * kPageW + 45] = 0xFF0000AAu;
+    give(nuisurf::Rect{40, 70, 50, 90});
+    expect(s.frame(45, 80, false) == raw(0xFF000000u | (8 * 11 + 3) << 8), say("paused: no new picture"));
+    pagetex::pause(false);
+    expect(pagetex::hole(kPageW, kPageH, cut), say("resumed: left out again"));
+    Sleep(60);
+    give(all);
+    expect(s.frame(45, 80, false) == raw(0xFF0000AAu), say("resumed: the new picture, in the texture it knew"));
     s.frame(45, 80);  // rendered again: back to the render target state for what follows
     Screen other(g, f, enhanced, kTexW, kTexH + 2);
     expect(other.frame(45, 80) == red, say("a texture of another size is left alone"));

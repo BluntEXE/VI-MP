@@ -66,6 +66,10 @@ bool set(const Ask& a, std::string& why);
 void setRate(uint32_t perSecond);
 // The texture is forgotten here (and its reference dropped): the script frees it after this.
 void clear();
+// Paused: the rectangle is drawn over the screen again and no new picture goes into the texture, which stays known,
+// so resuming needs no new render of it. For a screen that is always on (a television) while another page of the
+// resource is in front, where the left-out rectangle would cut a hole in that page.
+void pause(bool paused);
 // Textures written since set() (a script can tell that its screen shows the page).
 uint32_t copies();
 // One line on what happened since set() (GetVimpPageTextureInfo).

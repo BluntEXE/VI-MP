@@ -819,6 +819,9 @@ if not IS_SERVER then
 		if not host.phone_pose then return false, 'not supported by this client' end
 		return host.phone_pose(state)
 	end
+	-- VI:MP extension: true while another page of the resource is in front of a screen that is always on: the rectangle
+	-- is drawn over the screen again and the texture keeps its last picture. false: back in the texture.
+	function PauseVimpPageTexture(paused) if host.page_texture_pause then host.page_texture_pause(paused and true or false) end end
 	function GetVimpPageTextureInfo() return host.page_texture_info and host.page_texture_info() or '' end
 	function GetVimpPageTextureCopies() return host.page_texture_copies and host.page_texture_copies() or 0 end
 	function MumbleSetVolumeOverrideByServerId(id, v) voice.overrides[id] = v; changed() end

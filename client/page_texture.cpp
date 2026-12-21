@@ -61,6 +61,7 @@ namespace {
 // ---- the picture ------------------------------------------------------------------------------------------------
 std::atomic<bool> g_on{false};
 std::atomic<uint32_t> g_epoch{0}, g_copies{0};
+std::atomic<bool> g_paused{false};  // pause(): no hole, no new picture
 // What happened, for GetVimpPageTextureInfo: pictures taken, copies at a barrier and at a list's start, and why not.
 std::atomic<uint32_t> g_pictures{0}, g_inList{0}, g_startCopies{0}, g_noTexture{0}, g_noBarrier{0}, g_noUpload{0};
 SRWLOCK g_askLock = SRWLOCK_INIT;  // g_ask
@@ -228,38 +229,47 @@ struct Known {
     D3D12_BARRIER_ACCESS access = D3D12_BARRIER_ACCESS_COMMON;
     uint32_t version = 0;  // of the picture in it
 };
-Known g_known;  // under g_upLock
+// Locks. None is held while a method of the game's lists or device runs (VODKA may wait inside one for the game's
+// script thread, which takes these locks in set() and clear()): g_knownLock guards g_known for a few instructions,
+// g_upLock the upload buffers, and the script thread never takes g_upLock.
+SRWLOCK g_knownLock = SRWLOCK_INIT;
+Known g_known;  // under g_knownLock
 std::atomic<ID3D12Resource*> g_knownTex{nullptr};
 std::atomic<uint32_t> g_follows{0};  // later barriers of the kept texture
 
 // Any later barrier of the kept texture: its state or layout now, so that a copy at a list's start starts from it
 // (VODKA puts a script's render target back in the render target layout after reading it, and leaves it there).
-thread_local bool t_ours = false;  // our own barriers, recorded under g_upLock: not followed
+thread_local bool t_ours = false;  // our own barriers (a copy at a list's start): not followed
 void follow(ID3D12Resource* tex, bool enhanced, D3D12_RESOURCE_STATES state, D3D12_BARRIER_LAYOUT layout, D3D12_BARRIER_ACCESS access) {
     if (t_ours || tex != g_knownTex.load(std::memory_order_relaxed)) return;
     g_follows.fetch_add(1, std::memory_order_relaxed);
-    AcquireSRWLockExclusive(&g_upLock);
+    AcquireSRWLockExclusive(&g_knownLock);
     if (g_known.tex == tex && g_known.enhanced == enhanced) {
         g_known.state = state;
         g_known.layout = layout;
         g_known.access = access;
     }
-    ReleaseSRWLockExclusive(&g_upLock);
+    ReleaseSRWLockExclusive(&g_knownLock);
 }
 
+// Forgets the kept texture; its reference is dropped after the lock.
 void forget() {
-    if (g_known.tex) g_known.tex->Release();
+    AcquireSRWLockExclusive(&g_knownLock);
+    ID3D12Resource* old = g_known.tex;
     g_known = Known{};
     g_knownTex.store(nullptr, std::memory_order_relaxed);
+    ReleaseSRWLockExclusive(&g_knownLock);
+    if (old) old->Release();
 }
 void keep(ID3D12Resource* tex, const Known& k) {
-    if (g_known.tex != tex) {
-        forget();
-        tex->AddRef();
-    }
+    tex->AddRef();
+    AcquireSRWLockExclusive(&g_knownLock);
+    ID3D12Resource* old = g_known.tex;
     g_known = k;
     g_known.tex = tex;
     g_knownTex.store(tex, std::memory_order_relaxed);
+    ReleaseSRWLockExclusive(&g_knownLock);
+    if (old) old->Release();
 }
 
 // Records the copy into `tex`: before() takes it to the copy destination state, after() back.
@@ -271,8 +281,9 @@ void copyInto(ID3D12GraphicsCommandList* l, ID3D12Resource* tex, const D3D12_RES
     const D3D12_PLACED_SUBRESOURCE_FOOTPRINT foot = g_up.foot;
     Known k = left;
     k.version = upload ? g_up.version : 0;
-    keep(tex, k);
+    if (upload) upload->AddRef();  // held while the list records, past the lock
     ReleaseSRWLockExclusive(&g_upLock);
+    keep(tex, k);
     if (!upload) return;
     D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
     dst.pResource = tex;
@@ -283,6 +294,7 @@ void copyInto(ID3D12GraphicsCommandList* l, ID3D12Resource* tex, const D3D12_RES
     before();
     l->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
     after();
+    upload->Release();
     g_copies.fetch_add(1, std::memory_order_relaxed);
     g_inList.fetch_add(1, std::memory_order_relaxed);
 }
@@ -507,26 +519,38 @@ void refresh(ID3D12GraphicsCommandList* l) {
     const uint32_t version = g_version.load(std::memory_order_acquire);
     const uint64_t now = GetTickCount64();
     if (!version || now - g_lastRefresh.load(std::memory_order_relaxed) < g_gapMs || l->GetType() != D3D12_COMMAND_LIST_TYPE_DIRECT) return;
-    if (!TryAcquireSRWLockExclusive(&g_upLock)) return;
     LARGE_INTEGER t0, t1, f;
     QueryPerformanceCounter(&t0);
-    Known& k = g_known;
+    // What is kept, held by a reference of ours while the list records; no lock is held then.
+    AcquireSRWLockShared(&g_knownLock);
+    Known k = g_known;
+    if (k.tex) k.tex->AddRef();
+    ReleaseSRWLockShared(&g_knownLock);
     if (!k.tex || version == k.version) {
         if (!k.tex) g_noTexture++;
-        ReleaseSRWLockExclusive(&g_upLock);
+        else k.tex->Release();
         return;
     }
     const D3D12_RESOURCE_DESC d = k.tex->GetDesc();
+    if (!TryAcquireSRWLockExclusive(&g_upLock)) {
+        k.tex->Release();
+        return;
+    }
     ID3D12Resource* upload = uploadFor(k.tex, d);
+    const D3D12_PLACED_SUBRESOURCE_FOOTPRINT foot = g_up.foot;
+    const uint32_t upVersion = g_up.version;
+    if (upload) upload->AddRef();
+    ReleaseSRWLockExclusive(&g_upLock);
     if (!upload) {
         g_noUpload++;
-        ReleaseSRWLockExclusive(&g_upLock);
+        k.tex->Release();
         return;
     }
     ID3D12GraphicsCommandList7* l7 = nullptr;
     if (k.enhanced && (FAILED(l->QueryInterface(IID_PPV_ARGS(&l7))) || !l7)) {
         g_noBarrier++;
-        ReleaseSRWLockExclusive(&g_upLock);
+        upload->Release();
+        k.tex->Release();
         return;
     }
     D3D12_TEXTURE_COPY_LOCATION dst{}, src{};
@@ -534,7 +558,7 @@ void refresh(ID3D12GraphicsCommandList* l) {
     dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     src.pResource = upload;
     src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
-    src.PlacedFootprint = g_up.foot;
+    src.PlacedFootprint = foot;
     const auto turn = [&](bool toCopy) {
         if (l7) {
             D3D12_TEXTURE_BARRIER b{};
@@ -563,9 +587,12 @@ void refresh(ID3D12GraphicsCommandList* l) {
     turn(false);
     t_ours = false;
     if (l7) l7->Release();
-    k.version = g_up.version;
+    upload->Release();
+    AcquireSRWLockExclusive(&g_knownLock);
+    if (g_known.tex == k.tex) g_known.version = upVersion;
+    ReleaseSRWLockExclusive(&g_knownLock);
+    k.tex->Release();
     g_lastRefresh.store(now, std::memory_order_relaxed);
-    ReleaseSRWLockExclusive(&g_upLock);
     QueryPerformanceCounter(&t1);
     QueryPerformanceFrequency(&f);
     const uint64_t us = static_cast<uint64_t>((t1.QuadPart - t0.QuadPart) * 1000000 / f.QuadPart);
@@ -635,9 +662,7 @@ bool set(const Ask& a, std::string& why) {
     g_ask = a;
     ReleaseSRWLockExclusive(&g_askLock);
     if (same) return true;
-    AcquireSRWLockExclusive(&g_upLock);
     forget();
-    ReleaseSRWLockExclusive(&g_upLock);
     AcquireSRWLockExclusive(&g_pixLock);
     g_version.store(0, std::memory_order_release);
     ReleaseSRWLockExclusive(&g_pixLock);
@@ -648,11 +673,10 @@ bool set(const Ask& a, std::string& why) {
 }
 
 void clear() {
+    g_paused.store(false, std::memory_order_release);
     if (!g_on.exchange(false, std::memory_order_acq_rel)) return;
     g_epoch.fetch_add(1, std::memory_order_acq_rel);
-    AcquireSRWLockExclusive(&g_upLock);
     forget();  // the script frees its texture after this
-    ReleaseSRWLockExclusive(&g_upLock);
 }
 
 uint32_t copies() { return g_copies.load(std::memory_order_relaxed); }
@@ -660,9 +684,9 @@ void setRate(uint32_t perSecond) { g_gapMs = perSecond ? 1000 / (std::min)(perSe
 
 std::string info() {
     char b[512];
-    AcquireSRWLockShared(&g_upLock);
+    AcquireSRWLockShared(&g_knownLock);
     const Known k = g_known;
-    ReleaseSRWLockShared(&g_upLock);
+    ReleaseSRWLockShared(&g_knownLock);
     std::snprintf(b, sizeof b, "on %d pictures %u version %u | at barriers %u, at list starts %u | texture %s layout %d state %d version %u | "
                   "not copied: no texture %u, no Barrier %u, no upload %u | list-start copies took %llu us, longest %llu us, gap %llu ms, later barriers %u",
                   g_on.load() ? 1 : 0, g_pictures.load(), g_version.load(), g_inList.load(), g_startCopies.load(), k.tex ? "kept" : "none",
@@ -672,9 +696,12 @@ std::string info() {
     return b;
 }
 uint32_t epoch() { return g_epoch.load(std::memory_order_acquire); }
+void pause(bool paused) {
+    if (g_paused.exchange(paused, std::memory_order_acq_rel) != paused) g_epoch.fetch_add(1, std::memory_order_acq_rel);  // drawn again, all of it
+}
 
 bool hole(uint32_t w, uint32_t h, nuisurf::Rect& out) {
-    if (!g_on.load(std::memory_order_acquire)) return false;
+    if (!g_on.load(std::memory_order_acquire) || g_paused.load(std::memory_order_acquire)) return false;
     out = pixels(ask(), w, h);
     return !out.empty();
 }
