@@ -128,6 +128,7 @@ struct SRWLOCK {
 #define SRWLOCK_INIT {0}
 void AcquireSRWLockExclusive(SRWLOCK *lock);
 void ReleaseSRWLockExclusive(SRWLOCK *lock);
+BOOLEAN TryAcquireSRWLockExclusive(SRWLOCK *lock);
 
 // ---- processes and pipes ------------------------------------------------------------------------------------
 // A mod cannot start a program itself on PengVIn (only through the host's programs API, and only the helper). So

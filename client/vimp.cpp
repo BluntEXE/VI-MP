@@ -67,6 +67,7 @@
 #include "blip_legend.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
+#include "map_hooks.h"
 #include "blip_scale.h"
 #include "scripts.h"
 #ifdef _WIN32

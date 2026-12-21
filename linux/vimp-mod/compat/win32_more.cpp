@@ -269,6 +269,7 @@ void AcquireSRWLockExclusive(SRWLOCK *lock) {
     while (__sync_lock_test_and_set(&lock->state, 1)) sched_yield();
 }
 void ReleaseSRWLockExclusive(SRWLOCK *lock) { __sync_lock_release(&lock->state); }
+BOOLEAN TryAcquireSRWLockExclusive(SRWLOCK *lock) { return __sync_lock_test_and_set(&lock->state, 1) == 0; }
 
 BOOL CreatePipe(HANDLE *read, HANDLE *write, SECURITY_ATTRIBUTES *, DWORD) {
     int fds[2];

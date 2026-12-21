@@ -241,6 +241,17 @@ const char* detour(uintptr_t image, uint32_t build, uintptr_t rva, std::string_v
 #endif
 
 #ifndef _WIN32
+const char* hookFunction(uintptr_t image, uintptr_t rva, std::string_view expected, void* handler,
+                         std::atomic<void*>& original) noexcept {
+    return viaPengvin(image + rva, expected, handler, original);
+}
+#else
+const char* hookFunction(uintptr_t, uintptr_t, std::string_view, void*, std::atomic<void*>&) noexcept {
+    return "unsupported on Windows";
+}
+#endif
+
+#ifndef _WIN32
 namespace {
 void (*observer)() = nullptr;
 bool onScript(uintptr_t, uintptr_t, uint32_t) {
