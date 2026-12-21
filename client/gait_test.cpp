@@ -60,6 +60,7 @@ int main() {
     check(catchPace(5.0f, 0.5f) < 5.4f && catchPace(5.0f, 2.0f) > 7.2f, "a small gap is closed gently, 2 m at the top pace");
     check(walkCap(1.4f, 0.3f, 1.25f) < 1.8f && walkCap(1.4f, 1.0f, 1.25f) > 2.0f, "a walk well behind goes half as fast again");
     check(leaves(0.0f, 0.2f, 0.7f) && !leaves(0.0f, 0.4f, 0.2f) && !leaves(1.4f, 0.4f, 0.9f), "a standing copy leaves with the newest pose");
+    check(easesInPlace(0.0f, 0.0f) && !easesInPlace(0.0f, 0.4f) && !easesInPlace(0.2f, 0.0f), "eased to its spot only while its player stands");
     check(lettingGo(STILL, 3.8f, 0) && lettingGo(RUN, 4.0f, 6) && !lettingGo(RUN, 5.0f, 0), "a player lets go of the stick: its gait, or it slows down");
     check(!brakeNow(5.0f, 3.0f) && brakeNow(5.0f, 2.4f), "a copy brakes once its own way to stop is all that is left");
     check(!goesOn(4.0f, 3.6f) && goesOn(4.0f, 3.0f), "one uneven pose does not end a brake");

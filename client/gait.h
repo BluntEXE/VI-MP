@@ -91,6 +91,10 @@ inline float walkCap(float mps, float behindM, float walkCatchup) {
 inline bool leaves(float ownMps, float drawnMps, float newestMps) {
     return ownMps < 0.3f && drawnMps <= 0.5f && newestMps > 0.5f && newestMps > drawnMps + 0.1f;
 }
+// A standing copy is eased to its player's exact spot by moving it a little each frame, but only while its player stands
+// too. Eased as its player set off, a copy out of the camera's view (the game updates those about every 90 ms) took 0.7 s
+// to start instead of 0.1: 24 of 177 starts, 2 of 193 without it. In view it did not happen (0 of 176, 2026-12-21).
+inline bool easesInPlace(float drawnMps, float newestMps) { return drawnMps <= 0.05f && newestMps <= 0.05f; }
 // A copy that stands takes 0.5-1 s to get going, longer when it has to turn round first, and a new order starts that
 // again: asked every 0.6 s (a run) or every 0.2 s (a go-to its spot) some never left. How long an order that has not
 // moved the copy yet is left alone.
