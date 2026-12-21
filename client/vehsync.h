@@ -71,6 +71,7 @@ struct Copy {
     // What we last put on it (read from it first).
     vehstate::State have;
     bool haveRead = false, burnout = false;
+    bool partsSettled = false;  // its parts compared once since it was made: what breaks after that breaks live
     uint64_t partsAfter = 0;  // not before: it was just made or dressed
     uint64_t lightsAt = 0, lightsSaidAt = 0;
     uint8_t lightsWant = 0;
@@ -288,8 +289,9 @@ bool readParts(Vehicle v, uint8_t (&b)[vehstate::kParts]) {
     return false;
 }
 
-// What differs between `have` and `want` is put on `v`. Returns the calls made, -1 when one failed.
-int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t (&want)[vehstate::kParts]) {
+// What differs between `have` and `want` is put on `v`. Returns the calls made, -1 when one failed. `made`: the copy was
+// just made, so a door it lacks was lost before, elsewhere.
+int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t (&want)[vehstate::kParts], bool made) {
     __try {
         uint8_t have[vehstate::kParts];
         std::memcpy(have, have0, sizeof have);
@@ -312,8 +314,10 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
             bool broken = (want[vehstate::kDoorsBroken] & bit) != 0;
             if (broken && !(have[vehstate::kDoorsBroken] & bit)) {
                 // Its last argument FALSE: the door falls off onto the ground. TRUE deleted it, and the door was seen
-                // vanishing from the copy instead of falling (synctest 19-12, detach lane).
-                vh::invoke<void>(0x5E39287F699930DFull, v, i, FALSE);  // SET_VEHICLE_DOOR_BROKEN
+                // vanishing from the copy instead of falling (synctest 19-12, detach lane). A copy just made lacks it
+                // from the start (TRUE): a fallen door stays on the ground, and one fell each time such a car's copy was
+                // made again, as it came near (synctest 21-12, a heap of doors by the detach lane).
+                vh::invoke<void>(0x5E39287F699930DFull, v, i, made ? TRUE : FALSE);  // SET_VEHICLE_DOOR_BROKEN
                 ++calls;
             } else if (!broken && ((want[vehstate::kDoorsOpen] ^ have[vehstate::kDoorsOpen]) & bit)) {
                 if (want[vehstate::kDoorsOpen] & bit) vh::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN
@@ -838,7 +842,7 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
         }
         if (std::memcmp(to, c.have.parts, sizeof to) != 0) {
             const bool repaired = vehstate::needsRepair(c.have.parts, to);
-            int calls = putParts(c.v, c.have.parts, to);
+            int calls = putParts(c.v, c.have.parts, to, !c.partsSettled);
             if (calls < 0) {
                 g_partsBroken = true;
                 logf("veh state: parts off: a vehicle setter failed (guarded)");
@@ -848,10 +852,11 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
             std::memcpy(c.have.parts, to, sizeof to);
             if (calls && now - c.saidAt >= 1000) {
                 c.saidAt = now;
-                logf("veh state: vehicle %u applied (%d calls): %s%s", net, calls, partsText(want).c_str(),
-                     busy ? " (doors left: someone gets in or out)" : "");
+                logf("veh state: vehicle %u applied (%d calls): %s%s%s", net, calls, partsText(want).c_str(),
+                     busy ? " (doors left: someone gets in or out)" : "", c.partsSettled ? "" : " (made so)");
             }
         }
+        c.partsSettled = true;
     }
     if (g_cfg.vehBurnout && !g_burnoutBroken) {
         // A car no one drives (the server keeps it) burns nothing out, whatever its last driver said.

@@ -116,7 +116,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | D8 | Engine on and off | Untested | | 75 |
 | D9 | Radio station | Untested | | 75 |
 | D10 | Body and engine health, smoke, fire under the hood | Done | | 100 |
-| D11 | Dents, bumpers and panels falling off | Partial | Two players verified visible dents through streaming, driver changes and reconnects while the server retained the vehicle. Broken doors fall to the ground. Loose panels and detached bumpers still need separate state. | 60 |
+| D11 | Dents, bumpers and panels falling off | Partial | Two players verified visible dents through streaming, driver changes and reconnects while the server retained the vehicle. Broken doors fall to the ground; a copy made with a door already gone drops none (#500). Loose panels and detached bumpers still need separate state. | 60 |
 | D12 | Burst tyres, broken windows | Done | | 100 |
 | D13 | The car blows up | Done | | 100 |
 | D14 | A car on fire | Untested | The copy burns while its driver's car does | 70 |
