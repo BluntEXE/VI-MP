@@ -9441,7 +9441,28 @@ std::vector<Entity> entityPool(int type) {
             if (type == (n.vehicle ? 2 : 3)) out.push_back(n.entity);
         return out;
     }
-    for (uintptr_t p : poolEntries(type, 8192)) {
+    auto entries = poolEntries(type, 8192);
+    // The nearest first: they are the ones listed when the table of references has no room for all (refbudget.h).
+    const Ped me = PLAYER::PLAYER_PED_ID();
+    if (me.valid() && ENTITY::DOES_ENTITY_EXIST(me)) {
+        if (population::g.posAt == -1) population::findPos(me);
+        if (population::g.posAt >= 0) {
+            const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+            std::vector<std::pair<float, uintptr_t>> byDistance;
+            byDistance.reserve(entries.size());
+            for (uintptr_t p : entries) {
+                float x = 0, y = 0, z = 0, d = 1e30f;
+                if (population::entityPos(p, x, y, z)) {
+                    x -= at.x, y -= at.y, z -= at.z;
+                    d = x * x + y * y + z * z;
+                }
+                byDistance.emplace_back(d < 1e30f ? d : 1e30f, p);  // also when it is not a number
+            }
+            std::sort(byDistance.begin(), byDistance.end());
+            for (size_t i = 0; i < byDistance.size(); ++i) entries[i] = byDistance[i].second;
+        }
+    }
+    for (uintptr_t p : entries) {
         Entity e;
         if (clearworld::refOf(p, e)) out.push_back(e);
     }

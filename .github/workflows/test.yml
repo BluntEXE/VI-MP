@@ -122,6 +122,11 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/handheld_test" client/handheld_test.cpp
           "$RUNNER_TEMP/handheld_test"
 
+      - name: The game's table of references (offline)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/refbudget_test" client/refbudget_test.cpp
+          "$RUNNER_TEMP/refbudget_test"
+
       - name: Resource vehicle request lifecycle (offline)
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/scriptvehiclejobs_test" client/scriptvehiclejobs_test.cpp
