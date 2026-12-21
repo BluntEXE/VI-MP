@@ -181,6 +181,8 @@ pub const RESOURCE_COMMANDS: &[&str] = &["start", "stop", "restart", "ensure", "
 
 #[derive(Default, Clone)]
 pub struct PlayerInfo {
+    /// Last requested server voice mute for this connection, shared by all resources.
+    voice_muted: bool,
     pub name: String,
     pub pos: Option<[f32; 3]>,
     /// Measured round-trip time in whole milliseconds; 0 while unmeasured (GetPlayerPing).
@@ -995,9 +997,18 @@ impl Runtime {
         t.set(
             "voice_mute",
             lua.create_function(move |_, (id, muted): (u16, bool)| {
-                h.lock().unwrap().out.push(Out::VoiceMuted { id, muted });
+                let mut h = h.lock().unwrap();
+                if let Some(player) = h.players.get_mut(&id) {
+                    player.voice_muted = muted;
+                    h.out.push(Out::VoiceMuted { id, muted });
+                }
                 Ok(())
             })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "voice_is_muted",
+            lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().players.get(&id).is_some_and(|p| p.voice_muted)))?,
         )?;
         let h = host.clone();
         t.set(
@@ -1962,6 +1973,7 @@ impl Runtime {
         {
             let mut h = self.host.lock().unwrap();
             let info = PlayerInfo {
+                voice_muted: false,
                 name: name.to_string(),
                 pos: None,
                 ping: 0,
@@ -2000,7 +2012,7 @@ impl Runtime {
         {
             let mut h = self.host.lock().unwrap();
             let discord = old.and_then(|o| h.discord_of.remove(&o));
-            let info = PlayerInfo { name: name.to_string(), pos: None, ping: 0, endpoint: endpoint.to_string(), license: license.map(str::to_string), discord };
+            let info = PlayerInfo { voice_muted: false, name: name.to_string(), pos: None, ping: 0, endpoint: endpoint.to_string(), license: license.map(str::to_string), discord };
             h.players.insert(id, info);
         }
         // FiveM: playerJoining, source the new id, argument the old (temporary) one.
@@ -3009,6 +3021,42 @@ mod tests {
         // As player 7; player 9 is not in the game; a command nobody registered.
         assert!(p.iter().any(|l| l.contains("car for 7: sedan")), "{p:#?}");
         assert!(p.iter().any(|l| l.contains("ran true false false")), "{p:#?}");
+    }
+
+    #[test]
+    fn voice_mute_is_shared_across_resources_and_scoped_to_the_connection() {
+        let root = tmp("voice-mute");
+        let manifest = ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        let writer = res(&root, "writer", &[manifest, ("s.lua",
+            "RegisterCommand('quiet', function() MumbleSetPlayerMuted(7, true) end, true)")]);
+        let reader = res(&root, "reader", &[manifest, ("s.lua",
+            "RegisterCommand('observe', function() print('quiet', MumbleIsPlayerMuted('7')) end, true)\n\
+             RegisterCommand('speak', function() MumbleSetPlayerMuted(7, false) end, true)")]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&writer).unwrap();
+        rt.start(&reader).unwrap();
+        let observe = |rt: &mut Runtime, expected: bool| {
+            assert!(rt.command("observe", 0));
+            assert!(prints(rt).iter().any(|s| s.contains(&format!("quiet {expected}"))));
+        };
+        assert!(rt.command("quiet", 0));
+        assert!(!rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { .. })));
+        observe(&mut rt, false);
+        rt.player_joined(7, "Ana", "127.0.0.1:1", None);
+        assert!(rt.command("quiet", 0));
+        assert!(rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { id: 7, muted: true })));
+        observe(&mut rt, true);
+        assert!(rt.stop("writer"));
+        rt.start(&writer).unwrap();
+        observe(&mut rt, true);
+        assert!(rt.command("speak", 0));
+        assert!(rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { id: 7, muted: false })));
+        observe(&mut rt, false);
+        assert!(rt.command("quiet", 0));
+        rt.player_dropped(7, "left");
+        observe(&mut rt, false);
+        rt.player_joined(7, "Bo", "127.0.0.1:2", None);
+        observe(&mut rt, false);
     }
 
     #[test]
