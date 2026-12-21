@@ -97,7 +97,7 @@ bool applyClock(int h, int m, int s, bool setClock, bool frozen, uint16_t scale)
         g_step = "wsync: set clock";
         if (setClock) vh::invoke<void>(0x04D21127C5AD3A60ull, h, m, s, FALSE);  // SET_CLOCK_TIME
         g_step = "wsync: pause clock";
-        vh::invoke<void>(0x6D40C881B2E5A6F3ull, frozen ? TRUE : FALSE, FALSE);  // PAUSE_CLOCK
+        if (frozen || g_paused) vh::invoke<void>(0x6D40C881B2E5A6F3ull, frozen ? TRUE : FALSE, FALSE);  // PAUSE_CLOCK
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
