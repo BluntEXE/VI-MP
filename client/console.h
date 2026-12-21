@@ -502,7 +502,7 @@ void typed(const std::wstring& w) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_open) return;
     g_lastEdit = nowMs();
-    g_line.insert(kit::narrow(keep), kMaxChars);
+    (g_finding ? g_find : g_line).insert(kit::narrow(keep), kMaxChars);
 }
 #endif
 
