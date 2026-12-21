@@ -208,6 +208,7 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
 
     counts_by = collections.Counter(r["by"] for r in named_entries if r.get("by"))
     counts_src = collections.Counter(s for r in named_entries for s in r.get("src", []) + ([r["via"]] if r.get("via") else []))
+    via_keys = {r["via"] for r in named_entries if r.get("via")}
     named_entries.sort(key=lambda r: (r["ns"], r["n"]))
     unnamed_entries.sort(key=lambda r: (r["ns"], r["n"]))
 
@@ -238,7 +239,7 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
             for name, c in natives_vimp.load().get("contributors", {}).items()
         ],
         "sources": [
-            {"key": key, "name": s["name"], "url": s["url"], "licence": s["licence"], "what": s["what"], "count": counts_src.get(key, 0)}
+            {"key": key, "name": s["name"], "url": s["url"], "licence": s["licence"], "what": s["what"], "count": counts_src.get(key, 0), "via": key in via_keys}
             for key, s in natives_vimp.load().get("sources", {}).items()
         ],
     }
