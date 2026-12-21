@@ -724,13 +724,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .with_devtools(std::env::var_os("VIMP_NUI_DEVTOOLS").is_some())
         .with_url("http://nui.localhost/");
     // In-game mode: the window is off-screen, so Chromium must not count it as hidden (it would stop drawing and
-    // slow the pages' timers). wry's own defaults are kept.
+    // slow the pages' timers). wry's own defaults are kept. Media may start with sound without a click in its own
+    // frame, as in FiveM: the player clicks in a resource's page (a TV's remote), never in a YouTube player inside it,
+    // so Chromium's rule would let a video play only muted and pause it as soon as it is unmuted.
     let builder = if surface_mode {
         use wry::WebViewBuilderExtWindows;
         builder.with_additional_browser_args(
             "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
              --disable-backgrounding-occluded-windows --disable-renderer-backgrounding \
-             --disable-background-timer-throttling",
+             --disable-background-timer-throttling --autoplay-policy=no-user-gesture-required",
         )
     } else {
         builder
