@@ -34,7 +34,14 @@ impl Recorder {
     pub fn start(dir: &Path, file: &str, player: u16, name: &str, now: u64) -> Result<Recorder, String> {
         std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
         let path = dir.join(file);
-        let f = File::create(&path).map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+        // Reserve the normalized name atomically, including across server processes.
+        let f = File::options().write(true).create_new(true).open(&path).map_err(|e| {
+            if e.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("recordings/{file} already exists. Choose another recording name.")
+            } else {
+                format!("cannot write recordings/{file}: {e}")
+            }
+        })?;
         let mut out = BufWriter::new(f);
         writeln!(out, "{}", rec::header(player, name, now as u32)).map_err(|e| e.to_string())?;
         Ok(Recorder { path, out, start: now, seen: BTreeSet::new(), moves: 0, last_flush: now })

@@ -5306,8 +5306,18 @@ fn record_from_the_chat_is_of_who_typed_it_and_ends_when_they_leave() {
     let (ana, beto) = (w.add("Ana"), w.add("Beto"));
     let (ida, idb) = (w.id(ana), w.id(beto));
     assert!(run_from(&mut w.core, &words("record ../../x"), "Ana", ida)[0].contains("______x.vrec"));
+    // Different input can resolve to the same file. Neither an active nor a completed
+    // recording may be replaced, even by another player or through the console.
+    let collision = "recordings/______x.vrec already exists";
+    assert!(run_from(&mut w.core, &words("record ______x.vrec"), "Beto", idb)[0].contains(collision));
+    assert_eq!(w.core.recording_players(), vec![ida]);
     assert!(run_from(&mut w.core, &words("record"), "Ana", ida)[0].contains("is already being recorded"));
     assert!(run_from(&mut w.core, &words("record stop"), "Ana", ida)[0].starts_with(&format!("record: stopped player {ida}")));
+    let path = dir.join("______x.vrec");
+    let saved = std::fs::read(&path).unwrap();
+    assert!(!saved.is_empty());
+    assert!(run(&mut w.core, &words(&format!("record {idb} ______x")), "console")[0].contains(collision));
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
     assert_eq!(run(&mut w.core, &words("record stop"), "console"), vec!["nobody is being recorded"]);
     assert_eq!(run(&mut w.core, &words("record"), "console").len(), 1, "usage");
     assert!(run(&mut w.core, &words(&format!("record {idb} beto")), "console")[0].starts_with("record: Beto"));

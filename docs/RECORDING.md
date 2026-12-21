@@ -20,7 +20,9 @@ An admin can do the same in the game's chat: `/record` records yourself (`/recor
 
 The file goes in `recordings/` beside `server.cfg` (the working folder for a server started without one), named
 `<file>.vrec`, or `<name>-<unix time>.vrec` without a name. A recording ends by itself when the player leaves, and
-after an hour.
+after an hour. If the resulting file name already exists, the server refuses to start and asks for another
+name. This protects both active and completed recordings, including names that become identical after
+unsupported characters are replaced with underscores.
 
 What it keeps: the player's poses, state nodes and events, and the same of each vehicle the player gets into (from
 the moment they are in it; a car they are in when the recording starts counts too). Other entities that player's
