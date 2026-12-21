@@ -983,6 +983,11 @@ if not IS_SERVER then
 		local ok = host.set_vehicle_plate(vehicle, text)
 		return ok
 	end
+	-- The number on a police car, on this game only.
+	function GetVehicleSignText(vehicle) return host.vehicle_sign(tonumber(vehicle) or 0) end
+	function SetVehicleSignText(vehicle, text)
+		return host.vehicle_sign(tonumber(vehicle) or 0, type(text) == 'number' and tostring(text) or text or '')
+	end
 	-- A prop, frozen where it is asked unless `dynamic` (FiveM's 7th argument of CreateObject is doorFlag and is
 	-- ignored). The model is the game's 64-bit key, or the model's name ('prop_bench_01a'), turned into its key here.
 	-- Waits as CreateVehicle does; 0 if the game would not make it. Props are local to this game: isNetwork is ignored.

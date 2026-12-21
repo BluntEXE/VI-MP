@@ -1264,6 +1264,13 @@ int plateTest() {
         actual = have;
         return true;
     };
+    static std::string sign;
+    env.vehicleSign = [](Entity v, const std::string& text, std::string& actual) {
+        if (!v.valid()) return false;
+        if (!text.empty()) sign = text;
+        actual = sign;
+        return !sign.empty();
+    };
     scripts::init(env, ".");
     startTestResource("plates", R"lua(
         CreateThread(function()
@@ -1276,6 +1283,10 @@ int plateTest() {
                 assert(CreateVehicle(1, 0, 0, 0, 0, bad) == 0)
             end
             assert(GetVehicleNumberPlateText(car) == 'AB  1234')
+            assert(GetVehicleSignText(car) == nil and not SetVehicleSignText(0, '041'))
+            for _, bad in ipairs({'', {}, true}) do assert(SetVehicleSignText(car, bad) == false) end
+            assert(SetVehicleSignText(car, '041') == true and GetVehicleSignText(car) == '041')
+            assert(SetVehicleSignText(car, 7) == true and GetVehicleSignText(car) == '7')
             local second = CreateVehicle(1, vector3(0, 1, 2), 90, 'test')
             assert(second ~= 0 and GetVehicleNumberPlateText(second) == 'TEST')
             assert(CreateVehicle(1, 1, 2, 3, 0, true, true) ~= 0 and CreateVehicle(1, 1, 2, 3) ~= 0)

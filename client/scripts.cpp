@@ -2433,6 +2433,20 @@ int h_set_vehicle_plate(lua_State* L) {
     lua_pushboolean(L, pending);
     return 2;
 }
+// host.vehicle_sign(vehicle[, text]): without a text, the number on it or nil; with one, whether it was put on.
+int h_vehicle_sign(lua_State* L) {
+    const Entity v = entityOf(lua_tointeger(L, 1));
+    std::string actual;
+    if (lua_isnoneornil(L, 2)) {
+        if (g_env.vehicleSign && v.valid() && g_env.vehicleSign(v, {}, actual)) lua_pushlstring(L, actual.data(), actual.size());
+        else lua_pushnil(L);
+        return 1;
+    }
+    size_t n = 0;
+    const char* text = lua_type(L, 2) == LUA_TSTRING ? lua_tolstring(L, 2, &n) : "";
+    lua_pushboolean(L, g_env.vehicleSign && v.valid() && n && g_env.vehicleSign(v, std::string(text, n), actual));
+    return 1;
+}
 int h_spawn_vehicle(lua_State* L) {
     std::string plate;
     if (!lua_isnoneornil(L, 6) && !plateText(L, 6, plate)) { lua_pushnil(L); return 1; }
@@ -3240,6 +3254,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},
         {"reset_ped_body", h_reset_ped_body},
         {"vehicle_plate", h_vehicle_plate}, {"set_vehicle_plate", h_set_vehicle_plate},
+        {"vehicle_sign", h_vehicle_sign},
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
