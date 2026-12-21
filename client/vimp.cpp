@@ -478,6 +478,7 @@ void noteLeaving(Ped me, uint64_t now, const char* why);
 }
 namespace carry {
 void onNode(uint16_t carrier, const std::vector<uint8_t>& d);
+void forgetCarrier(uint16_t carrier);
 bool held(Entity p);
 void hello();
 constexpr uint8_t kNode = 12;  // NODE_CARRY (carry.h)
@@ -2942,6 +2943,7 @@ void onItem(const Item& it, uint64_t now) {
         g_netOwner.erase(it.net);
         platesync::forget(it.net);
         deformationsync::introduce(it.net, false);
+        carry::forgetCarrier(it.net);  // even when GONE and a new ENTITY arrive in the same frame
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
