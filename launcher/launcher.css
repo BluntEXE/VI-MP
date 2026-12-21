@@ -664,6 +664,7 @@ th.modeh { position: sticky; width: 180px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .btn2.primary { background: var(--flamingo); border-color: var(--flamingo); color: var(--night-0); }
 .btn2.primary:hover { background: var(--sand); border-color: var(--sand); }
+.btn2.busy#btn-quick { opacity: .7; pointer-events: none; }
 @media (max-width: 1439px) {
   .bar { flex-wrap: nowrap; }
   .bar .count { flex: 1 1 auto; }
@@ -675,6 +676,7 @@ th.modeh { position: sticky; width: 180px; }
   .sources a em { font-size: 12px; }
   .sources-row .tools { gap: 6px; margin-left: auto; }
   #btn-direct { padding: 0 10px; }
+  #btn-quick { padding: 0 10px; }
   #btn-add { width: 30px; padding: 0; justify-content: center; font-size: 0; }
   #btn-add::before { content: "+"; font-size: 18px; }
 }
@@ -810,10 +812,13 @@ tbody tr.gap td { background: transparent; }
    Enter hint; the side buttons take less padding. */
 .enter .connect { min-width: 0; }
 .enter .btn2 { padding: 0 12px; }
-.enter:has(#rm-one) .connect small { display: none; }
-/* Forget / Remove next to Connect: a square trash button (its words in the tooltip), so Connect keeps its word. */
-.enter #rm-one { width: 58px; padding: 0; justify-content: center; flex: none; }
-.enter #rm-one svg { width: 18px; height: 18px; }
+.enter:has(#rm-one) .connect small, .enter:has(#invite) .connect small { display: none; }
+/* Forget / Remove and Copy invite next to Connect: square icon buttons (their words in the tooltip), so Connect keeps
+   its word. */
+.enter #rm-one, .enter #invite { width: 58px; padding: 0; justify-content: center; flex: none; }
+.enter #rm-one svg, .enter #invite svg { width: 18px; height: 18px; }
+/* All four (Connect, Copy IP, Copy invite, Forget): Connect's word smaller, so "Verbinden" still fits. */
+.enter:has(#rm-one):has(#invite) .connect { font-size: 22px; padding: 0 12px; }
 .enter #rm-one:hover { background: var(--danger); border-color: var(--danger); color: var(--night-0); }
 @media (max-width: 1439px) { .enter:has(#rm-one) .connect { font-size: 26px; padding: 0 18px; } }
 
@@ -829,7 +834,7 @@ tbody tr.hasbg.sel td { background: rgba(255, 255, 255, .035); }
 tbody tr.hasbg:hover .rbg, tbody tr.hasbg.sel .rbg { opacity: .48; }
 
 /* The shared launcher inside a native macOS window. Only Windows-only controls change. */
-.macos .titlebar .win, .macos .titlebar .profile, .macos #btn-direct { display: none; }
+.macos .titlebar .win, .macos .titlebar .profile, .macos #btn-direct, .macos #btn-quick, .macos #invite { display: none; }
 .macos .titlebar nav a[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
 
 
