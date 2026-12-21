@@ -169,6 +169,9 @@ struct Env {
     // A convar the client itself sets (vimp_client_*, what it does on its own, e.g. player blips); "": not one.
     // GetConvar reads it before the server's.
     std::string (*clientConvar)(const std::string& name) = nullptr;
+    // GetVimpServerTime: the server's clock now (ms, as the server counts it), as this game estimates it; false until
+    // the first PONG. Null: never known (tests).
+    bool (*serverTime)(int64_t& ms) = nullptr;
     // IsPauseMenuActive: the game's pause menu is up (pausekeep.h sees the game ask to pause); null: never.
     bool (*pauseMenu)() = nullptr;
     // PressVimpPhoneButton: the game sees its phone button pressed for a moment (phone.h); false when it cannot.

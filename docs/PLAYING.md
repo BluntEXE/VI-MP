@@ -144,7 +144,11 @@ diagnostics**. It makes `vimp-diagnostics-<date>.zip` in the `diagnostics` folde
 in Explorer: send that file to whoever helps you (Discord, a GitHub issue). It holds:
 
 - `summary.txt`: VI:MP's version, Windows', the build and its folders, `vimp status`, whether the game's process
-  and the build's program run now, and which files it found.
+  and the build's program run now, and which files it found. Its "Start (the prologue)" part says why a player was
+  left in the story's prologue: a verdict first (the client did not load, the game was opened without Connect, story
+  mode, the game kept running the prologue after it was ended, the world never came up...), then what the last
+  Connect started from (a new game, the base save, the player's own save) and the client's `freeroam:` lines,
+  among them its `freeroam: start report:`, written 30 s after the world is up.
 - `vimp-launcher.log`: what the launcher did, one line each: every Connect, every line `vimp play` said, when the
   game's process was seen and when it closed, every notice. It starts over past 1 MB (the previous one is kept as
   `vimp-launcher.old.log`).

@@ -205,7 +205,8 @@ impl Kind {
     /// The gait bits of the pose flags and the MOTION state while it moves on foot.
     fn gait(self) -> (u8, u8) {
         match self {
-            Kind::Run | Kind::RunJump => (2, MOTION_RUN),
+            // The client sends anything over 4.8 m/s as a sprint (gait.h), this run too.
+            Kind::Run | Kind::RunJump => (3, MOTION_RUN),
             Kind::Sprint => (3, MOTION_SPRINT),
             _ => (1, MOTION_WALK),
         }
@@ -227,7 +228,8 @@ const CAR_GAP_EXTRA: f32 = 3.0;
 
 const WALK_SPEED: f32 = 1.4;
 const CROUCH_SPEED: f32 = 1.0;
-const RUN_SPEED: f32 = 4.0;
+/// A player in the game runs at 5.0 m/s and goes 5.5 with the sprint button held (20-12, 1.0.2.1).
+const RUN_SPEED: f32 = 5.0;
 const SPRINT_SPEED: f32 = 6.5;
 /// On foot, m/s per second: a player in the game takes about a second and a half to reach a sprint from standing,
 /// and stops in about a second. Not at once: a copy cannot start or stop at once either, and fell 8 m behind.

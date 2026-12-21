@@ -1946,7 +1946,7 @@ mod handover {
     fn a_distant_player_naming_a_seat_in_its_vehicle_node_gets_neither_the_seat_nor_the_car() {
         // Like sixm's corrected_passenger_pose_and_distant_driver_cannot_transfer_vehicle: B is 500 m away and says it
         // sits at the wheel (and in a rear seat). The server believes neither; once B stands next to it, it does.
-        let far = [0.0, 500.0];
+        let far = [0.0, 500.0, 501.0];
         let (mut w, ids, car) = setup(Conditions::PERFECT, 1, &far);
         let (a, b) = (ids[0], ids[1]);
         let (ida, idb) = (w.id(a), w.id(b));
@@ -1962,13 +1962,22 @@ mod handover {
         w.run(500, |w| tick(w, &ids, &far, car, 1.0, &[]));
         assert_eq!(w.core.seat_holder(car, 1), None);
         assert!(w.core.log.iter().any(|l| l.contains("more than") && l.contains("ignored")), "{:?}", w.core.log);
+        let c = ids[2];
+        assert_eq!(w.cl[c].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(0, 0), "current observer sees B on foot");
+        let late = w.add("late observer");
+        w.run(1500, |w| {
+            tick(w, &ids, &far, car, 1.0, &[]);
+            w.walk(late, at(501.0));
+        });
+        assert_eq!(w.cl[late].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(0, 0), "snapshot agrees with live relay");
         // B stands beside it: the same node counts.
-        let near = [0.0, 3.0];
+        let near = [0.0, 3.0, 4.0];
         w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(0, 0));
         w.run(300, |w| tick(w, &ids, &near, car, 1.0, &[]));
         w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, -1));
         w.run(1000, |w| tick(w, &ids, &near, car, 1.0, &[]));
         assert_eq!(w.core.seat_holder(car, -1), Some(idb));
+        assert_eq!(w.cl[c].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(car, -1), "valid re-entry still replicates");
         assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "{:?}", w.core.log);
     }
 

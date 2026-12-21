@@ -2648,6 +2648,19 @@
       "example": "local t0 = GetGameTimer()\nWait(250)\nprint('elapsed ms:', GetGameTimer() - t0)"
     },
     {
+      "name": "GetVimpServerTime",
+      "category": "Utilities",
+      "side": "shared",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "serverMs", "type": "integer|nil", "units": "ms", "desc": "The server's clock: milliseconds since vimp-server started. nil on a client that has not heard from the server yet."}
+      ],
+      "summary": "VI:MP extension: returns the shared server clock, the same on the server and on every connected client.",
+      "notes": "Unlike GetGameTimer(), which is each side's own uptime, this is one clock for everyone, the one the network stamps poses with. On the server it is exact. On a client it is an estimate from the pings (one a second; of the last 8 answers the one with the shortest round trip, assuming half of it each way), off by at most half that round trip and usually a few ms. It moves smoothly (at most 5 % faster or slower while it corrects) and only jumps when it was more than 250 ms off. Use it to schedule things at the same moment everywhere: send a server time, then wait until GetVimpServerTime() reaches it. Not defined in older clients and servers.",
+      "example": "-- server: start a countdown 3 s from now for everyone\nTriggerClientEvent('race:start', -1, GetVimpServerTime() + 3000)\n\n-- client\nRegisterNetEvent('race:start', function(at)\n    while (GetVimpServerTime() or at) < at do Wait(0) end\n    print('go!')\nend)"
+    },
+    {
       "name": "GetHashKey",
       "aliases": ["joaat"],
       "category": "Utilities",

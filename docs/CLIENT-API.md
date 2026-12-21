@@ -32,7 +32,28 @@ Client scripts are downloaded from whichever server a player joins, so `vimp.asi
 - **Opt-out switch:** setting `scripts=0` in `vimp.ini` disables downloading and running all server scripts.
 - **Native call safety:** `Citizen.InvokeNative` only allows native IDs present in `client/natives_fivem.inc`; untyped (`any`) numeric arguments are truncated to 32 bits and rejected if they address committed process memory; strings are copied into a guarded 4 MB arena. A few natives whose parameters in the table are wrong and hang the game are refused with a Lua error, by name and through `InvokeNative` alike: `SetAmmoInClip` (`client/scripts.cpp`, `kRefusedNatives`).
 
-All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `SetTimeout`, `ClearTimeout`, `promise.new`, `Citizen.Await`, `AddEventHandler`, `RemoveEventHandler`, `RegisterNetEvent`, `TriggerEvent`, `exports`, `GlobalState`, `Player`, `Entity`, `AddStateBagChangeHandler`, `GetConvar*`, `AddConvarChangeListener`, `RegisterCommand`, `ExecuteCommand`, `LoadResourceFile`, `GetCurrentResourceName`, `IsDuplicityVersion`, `IsVimp`, `GetGameName`, `GetGameTimer`, `GetHashKey`/`joaat`, `vector2/3/4`/`quat`, `msgpack`, `json`) are also available on the client.
+All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `SetTimeout`, `ClearTimeout`, `promise.new`, `Citizen.Await`, `AddEventHandler`, `RemoveEventHandler`, `RegisterNetEvent`, `TriggerEvent`, `exports`, `GlobalState`, `Player`, `Entity`, `AddStateBagChangeHandler`, `GetConvar*`, `AddConvarChangeListener`, `RegisterCommand`, `ExecuteCommand`, `LoadResourceFile`, `GetCurrentResourceName`, `IsDuplicityVersion`, `IsVimp`, `GetGameName`, `GetGameTimer`, `GetVimpServerTime`, `GetHashKey`/`joaat`, `vector2/3/4`/`quat`, `msgpack`, `json`) are also available on the client.
+
+### Shared server clock
+
+`GetVimpServerTime()` returns the server's clock in ms (see [SERVER-API.md](SERVER-API.md#resources--utilities-shared)),
+or `nil` until the game has heard from the server. It is the clock `vimp.asi` stamps and draws every pose with, so a
+script that schedules with it lines up with what the player sees of the others.
+
+- **How it is estimated:** the game pings the server once a second. Of the last 8 answers it takes the one with the
+  shortest round trip and assumes half of it was the way back. The error is at most half that round trip (the share
+  of it the two directions do not split evenly), usually a few ms; it is re-estimated every second, so the two PCs'
+  clocks drifting apart never builds up.
+- **How it moves:** smoothly. A new estimate is reached at no more than 5 % faster or slower than real time, so the
+  value never goes back; only an estimate more than 250 ms away (the first ones, a long pause) is taken at once.
+- **Units:** an integer, ms since `vimp-server` started, the same number the server's `GetVimpServerTime()` gives.
+
+```lua
+RegisterNetEvent('race:start', function(at)  -- `at`: a GetVimpServerTime() of the server's
+    while (GetVimpServerTime() or at) < at do Wait(0) end
+    print('go!')
+end)
+```
 
 ---
 
@@ -89,7 +110,7 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetPlayerPed(playerIdx)` | `playerIdx: integer` | `entity` | Ped handle (`0` if remote player is out of scope). |
 | `GetPlayerLanguage()` | — | `string \| nil` | Local launcher language at launch, including the language resolved by Automatic (e.g. `es` or `pt-BR`). A CLI launch without an explicit setting or an older launcher returns `nil`. Independent of the game's `GetCurrentLanguage()`. Older clients lack this function, so check it before calling. No remote lookup or network message. |
 | `GetPlayerName(playerIdx)` | `playerIdx: integer` | `string \| nil` | Display name. |
-| `NetworkIsPlayerActive(playerIdx)` / `NetworkIsPlayerConnected` | `playerIdx: integer` | `boolean` | True if local player or active remote player. |
+| `NetworkIsPlayerActive(playerIdx)` / `NetworkIsPlayerConnected` | `playerIdx: integer` | `boolean` | True for `PlayerId()` or an active remote index. An unresolved lookup (`-1`) returns false; use `PlayerId()` to test yourself. |
 | `NetworkIsSessionStarted()` | — | `boolean` | Always `true` once client scripts start. |
 | `IsPlayerDead(playerIdx)` | `playerIdx: integer` | `boolean` | Checks local player death (`IsEntityDead(GetPlayerPed(p))` for remote peds). |
 | `IsPauseMenuActive()` | — | `boolean` | **VI:MP wrapper:** detects Escape pause menu (GTA VI has no native for this). |

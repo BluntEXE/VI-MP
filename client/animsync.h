@@ -401,13 +401,14 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     bool inVeh = (flags & F_VEHICLE) != 0;
     bool native = (flags & F_JUMP) != 0;
     g_jump.vzAir = g_cfg.jumpVzAir;
+    const bool swimming = (flags & F_SWIM) != 0;
     bool inAir = false, ragdoll = false;
-    if (g_jump.needsAirCheck(vz) && !inVeh && me.valid()) airRead(me, inAir, ragdoll);  // jump_vz_air: only in the air
+    if (!swimming && g_jump.needsAirCheck(vz) && !inVeh && me.valid()) airRead(me, inAir, ragdoll);  // jump_vz_air: only in the air
     // Ragdolling (and getting up from it) moves the ped up at once: not a jump until settleMs after (anim.h).
     const bool ragNow = PED::IS_PED_RAGDOLL(me) != 0;
     if (ragNow) g_jump.unsettle(now);
     const int settledBefore = g_jump.settledOut;
-    jumped = g_jump.step(now, native, vz, !inVeh, (flags & F_CLIMB) != 0, inAir, ragdoll);
+    jumped = g_jump.step(now, native, vz, !inVeh, (flags & F_CLIMB) != 0, inAir, ragdoll, swimming);
     if (jumped)
         logf("jump: ours starts (%s, rising %.1f m/s)", native ? "IS_PED_JUMPING" : "rising fast", vz);
     else if (g_jump.settledOut != settledBefore && g_jump.settledOut <= 50)
@@ -430,7 +431,7 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     s.inVehicle = inVeh;
     s.ragdoll = ragNow;
     s.climbing = (flags & F_CLIMB) != 0;
-    s.swimming = (flags & F_SWIM) != 0;
+    s.swimming = swimming;
     s.jumping = g_jump.held;
     s.falling = PED::IS_PED_FALLING(me);
     s.gait = flags & GAIT_MASK;

@@ -756,11 +756,19 @@ fn main() {
                 last_flags = q.flags;
                 b.cl.send_move(id, q, now);
             } else if let Some(want) = &c.ghost {
+                // They left, or joined again under another net id: look for the name again.
+                if ghost_net.is_some_and(|n| name_of(&b.cl, n).as_deref() != Some(want.as_str())) {
+                    ghost_net = None;
+                }
                 if ghost_net.is_none() {
                     ghost_net = b.cl.remotes.keys().copied().find(|&n| name_of(&b.cl, n).as_deref() == Some(want.as_str()));
                     if let Some(n) = ghost_net {
                         println!("ghost of {want} (net {n}), {:.1} s behind", c.delay);
                     }
+                }
+                // The whole delay has to be kept: 64 poses are half a second at 128 Hz.
+                if let Some(r) = ghost_net.and_then(|n| b.cl.remotes.get_mut(&n)) {
+                    r.timeline.keep(64 + (c.delay * 140.0) as usize);
                 }
                 let show = b.cl.server_now(now).map(|t| t.wrapping_sub((c.delay * 1000.0) as u32));
                 let p = ghost_net.and_then(|n| b.cl.remotes.get(&n)).zip(show).and_then(|(r, t)| r.timeline.at(t));

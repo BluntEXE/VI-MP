@@ -1070,6 +1070,8 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     // The base save is opt-in, by flag or by the launcher's setting.
     let new_game = a.flag("--new-game") || !(a.flag("--base-save") || ctx.get("base_save").as_deref() == Some("on"));
     let mut base_save = false;
+    // Fresh asked, but the layer's data folder is not known: the game plays from the player's own save.
+    let mut own_save = false;
     let old: Vec<&str> = OLD_PLAY_OPTIONS.iter().copied().filter(|f| a.opt(f).is_some()).collect();
     if !old.is_empty() {
         println!("  {}: left out, the game takes these from {}'s own settings", old.join(", "), rt.label());
@@ -1187,7 +1189,7 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
                     Err(e) => return fail(e),
                 };
                 if !dry {
-                    if let Err(e) = fresh_data(Path::new(&from), &to) {
+                    if let Err(e) = fresh_data(Path::new(&from), &to, &rt.build_name()) {
                         return fail(e);
                     }
                 }
@@ -1210,7 +1212,10 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
                 env.insert(var, to.display().to_string());
             }
             // A custom layer: we do not know where it keeps its saves, so it plays from them.
-            _ => println!("  {}: no data folder VI:MP knows, so freeroam starts from your save", rt.label()),
+            _ => {
+                own_save = true;
+                println!("  {}: no data folder VI:MP knows, so freeroam starts from your save", rt.label())
+            }
         }
     }
     let get = |k: &str, env: &BTreeMap<String, String>| env.get(k).cloned().or_else(|| inherited(k)).unwrap_or_default();
@@ -1329,8 +1334,8 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
             "story"
         } else if base_save {
             "freeroam, VI:MP's base save"
-        } else if fresh {
-            "freeroam, new game"
+        } else if fresh && !own_save {
+            "freeroam, new game (the client cuts its prologue)"
         } else {
             "freeroam from your save"
         }
@@ -1622,7 +1627,8 @@ fn put_base_save(base: &Path, data: &Path) -> Result<Option<usize>, String> {
 /// The profile (and the legal screens it accepted) and the settings stay, so the game goes straight to a new game.
 /// The game autosaves into this folder while it runs (a SARC* slot in the middle of the prologue), and the next
 /// start would load that save instead of a new game: every start clears the save slots again.
-fn fresh_data(from: &Path, to: &Path) -> Result<(), String> {
+/// `build` names the layer for people ("larp", "VODKA") in the message for a data folder that is not there yet.
+fn fresh_data(from: &Path, to: &Path, build: &str) -> Result<(), String> {
     let mark = to.with_extension("made");
     if mark.exists() {
         let n = clear_saves(to).map_err(|e| format!("cannot clear the saves in {}: {e}", to.display()))?;
@@ -1639,7 +1645,7 @@ fn fresh_data(from: &Path, to: &Path) -> Result<(), String> {
         return Ok(());
     }
     if !from.is_dir() {
-        return Err(format!("no data folder to start from ({})", from.display()));
+        return Err(no_game_data(build, from));
     }
     // Once per player name, and it can take minutes (a big data folder, or one in OneDrive that is downloaded file by
     // file): said before and every 2 s while it goes, so the launcher shows it is working (cli/src/window.rs play).
@@ -1676,6 +1682,19 @@ fn fresh_data(from: &Path, to: &Path) -> Result<(), String> {
     std::fs::write(&mark, from.display().to_string()).map_err(|e| e.to_string())?;
     println!("  made {} (no save game) from {}", to.display(), from.display());
     Ok(())
+}
+
+/// What `fresh_data` says when the layer's data folder is not there: the layer makes it the first time the game is
+/// opened with it, so a new player who went straight to VI:MP has none. Said for people who do not know what a data
+/// folder is; the launcher finds it by `NO_GAME_DATA` and shows it in the player's language (cli/src/window.rs).
+pub(crate) const NO_GAME_DATA: &str = " has never been opened on this PC";
+
+fn no_game_data(build: &str, from: &Path) -> String {
+    format!(
+        "{build}{NO_GAME_DATA}, so there is no game data to start from yet. Open the game once with {build} by itself \
+         (its own launcher or shortcut), wait for the main menu, close it, then try again. (Looked in {})",
+        from.display()
+    )
 }
 
 /// Copies the layer's settings files (settings.ini, wherever they are under `from`: larp keeps one per title) over
@@ -2402,6 +2421,14 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_data_folder_says_what_to_do() {
+        let root = std::env::temp_dir().join(format!("vimp-nodata-{}-{}", std::process::id(), now_ms()));
+        let e = fresh_data(&root.join("never-opened"), &root.join("to"), "larp").unwrap_err();
+        assert!(e.starts_with(&format!("larp{NO_GAME_DATA}")), "{e}");
+        assert!(e.contains("main menu") && e.contains("never-opened"), "{e}");
+    }
+
+    #[test]
     fn fresh_data_drops_the_autosaves_on_every_start() {
         let root = std::env::temp_dir().join(format!("vimp-fresh-{}-{}", std::process::id(), now_ms()));
         let (from, to) = (root.join("larp-data"), root.join("vimp").join("p").join("data"));
@@ -2410,7 +2437,7 @@ mod tests {
         std::fs::write(slots(&from).join("Player~bb"), "profile").unwrap();
         std::fs::write(from.join("settings.ini"), "s").unwrap();
 
-        fresh_data(&from, &to).unwrap();
+        fresh_data(&from, &to, "larp").unwrap();
         assert!(slots(&to).join("Player~bb").is_file());
         assert!(!slots(&to).join("SARC0001~aa").exists());
 
@@ -2419,7 +2446,7 @@ mod tests {
         std::fs::write(slots(&to).join("SARC0015~cc").join("x"), "save").unwrap();
         std::fs::write(slots(&to).join("SARC0016~dd"), "save").unwrap();
         std::fs::write(to.join("data.inuse"), "1").unwrap();
-        fresh_data(&from, &to).unwrap();
+        fresh_data(&from, &to, "larp").unwrap();
         assert!(!slots(&to).join("SARC0015~cc").exists());
         assert!(!slots(&to).join("SARC0016~dd").exists());
         assert!(!to.join("data.inuse").exists());
@@ -2430,7 +2457,7 @@ mod tests {
         std::fs::write(from.join("ID").join("settings.ini"), "resolution = 1080p").unwrap();
         std::fs::write(from.join("settings.ini"), "s2").unwrap();
         std::fs::write(slots(&from).join("Player~bb"), "profile2").unwrap();
-        fresh_data(&from, &to).unwrap();
+        fresh_data(&from, &to, "larp").unwrap();
         assert_eq!(std::fs::read_to_string(to.join("ID").join("settings.ini")).unwrap(), "resolution = 1080p");
         assert_eq!(std::fs::read_to_string(to.join("settings.ini")).unwrap(), "s2");
         assert_eq!(std::fs::read_to_string(slots(&to).join("Player~bb")).unwrap(), "profile");
