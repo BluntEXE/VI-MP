@@ -145,6 +145,14 @@ void summary(uint64_t now) {
 // Every frame: a weather coming in moves on each frame; the rest once a second.
 void step(uint64_t now) {
     if (!g_cfg.worldSync || !g_w.have || g_broken || g_myId < 0) return;
+    static uint64_t readySince = 0;
+    Ped me = PLAYER::PLAYER_PED_ID();
+    if (!me.valid() || DLC::GET_IS_LOADING_SCREEN_ACTIVE() || !CAM::IS_SCREEN_FADED_IN()) {
+        readySince = 0;
+        return;
+    }
+    if (!readySince) readySince = now;
+    if (now - readySince < 3000) return;
     summary(now);
     if (g_blend.to) {
         float share = g_blend.ms ? static_cast<float>(now - g_blend.since) / g_blend.ms : 1.f;
