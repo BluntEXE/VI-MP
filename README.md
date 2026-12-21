@@ -163,6 +163,9 @@ Bugs and ideas go to [GitHub issues](https://github.com/VI-MP/VI-MP/issues). Sec
 [Discord](https://discord.gg/PAAVfqVw6M) · [Fluxer](https://fluxer.gg/d1mOVKb1) · [vimp.app](https://vimp.app) ·
 [Resource hub](https://resources.vimp.app)
 
+We use all donations exclusively to speed up development of VI:MP.
+[Support VI:MP on Ko-fi](https://ko-fi.com/vi_mp).
+
 ## License
 
 Copyright (C) 2026 VI:MP contributors.
