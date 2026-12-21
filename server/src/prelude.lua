@@ -688,7 +688,11 @@ if not IS_SERVER then
 		if p >= REMOTE then return host.player_name(p - REMOTE) end
 		return nil
 	end
-	function NetworkIsPlayerActive(p) return isMe(p) or (p >= REMOTE and host.player_name(p - REMOTE) ~= nil) end
+	function NetworkIsPlayerActive(p)
+		-- A failed server-id lookup returns -1; do not interpret it as the legacy self alias.
+		if type(p) ~= 'number' or math.tointeger(p) == nil or p < 0 then return false end
+		return p == PlayerId() or (p >= REMOTE and p - REMOTE ~= me() and host.player_name(p - REMOTE) ~= nil)
+	end
 	NetworkIsPlayerConnected = NetworkIsPlayerActive
 	function NetworkIsSessionStarted() return true end
 	function NetworkIsInSpectatorMode() return false end
