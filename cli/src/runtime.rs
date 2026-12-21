@@ -348,7 +348,13 @@ impl Runtime {
         let (mods, loader) = match family {
             // larp 1.3 and its forks load <root>\mods themselves (LARP_NO_MODS turns that off); an older one
             // needs ViceHook's loader, which loads the same folder.
-            Family::Larp => (by_exe, !file_has(&exe, "LARP_NO_MODS")),
+            // VODKA loads only the `mods` beside vodka.exe, also where its program is in target\release\ (built
+            // from source, as AmericasLauncher's sources\vodka): target\mods was never loaded, so the game played as
+            // without VI:MP, a new game with its prologue.
+            Family::Larp => {
+                let vodka = exe.file_stem().is_some_and(|n| n.eq_ignore_ascii_case("vodka"));
+                (if vodka { exe_dir.join("mods") } else { by_exe }, !file_has(&exe, "LARP_NO_MODS"))
+            }
             Family::Darner => {
                 let home = std::env::var_os("DARNER_HOME").map(PathBuf::from).filter(|p| p.is_dir());
                 let local = std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("darner"));
@@ -1046,6 +1052,16 @@ mod tests {
         assert!(rt.label().starts_with("VODKA · "));
         assert_eq!(Runtime::open(&vodka.join("vodka.exe"), None, None, None).unwrap().root, vodka);
         let _ = std::fs::remove_dir_all(&vodka);
+
+        // VODKA built from source (AmericasLauncher's sources\vodka): target\release\vodka.exe loads the mods beside it.
+        let src = tmp("vodka-target");
+        std::fs::create_dir_all(src.join("target").join("release")).unwrap();
+        std::fs::write(src.join("target").join("release").join("vodka.exe"), b"..LARP_NO_MODS..").unwrap();
+        let rt = Runtime::open(&src, None, None, None).unwrap();
+        assert_eq!(rt.family, Family::Larp);
+        assert_eq!(rt.exe, src.join("target").join("release").join("vodka.exe"));
+        assert_eq!(rt.mods, src.join("target").join("release").join("mods"));
+        let _ = std::fs::remove_dir_all(&src);
 
         // A larp fork with a name VI:MP does not know: found by its signature, beside the other programs.
         let fork = tmp("fork");
