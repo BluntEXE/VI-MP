@@ -163,7 +163,7 @@ loaded (given up after 10 s, 3 attempts 2 s apart), kept 8 s and released; 1.5 s
 is read back and the copy is dressed again while items are missing and each pass helps (at most 4 passes).
 
 VEHSTATE flags: bit 0 burnout, bit 1 headlights on, bit 2 high beams, bit 3 siren, bits 4 and 5 left and
-right indicators (a copy shows them; a client does not send them yet: no reader of a vehicle's indicators is known), bit 6 the sender could read the lights, bit 7 paint items follow (u32 PAINT1 item, u32 PAINT2 item).
+right indicators (a copy shows them; a client does not send them yet: no reader of a vehicle's indicators is known), bit 6 the sender could read the lights, bit 7 paint items follow (u32 PAINT1 item, u32 PAINT2 item; 0: not said, the copy keeps its own).
 Without bit 6 bits 1 and 2 say nothing and a copy's lights are left alone. A copy compares them with its own reading and sets what differs (`veh_lights`).
 After all of that (11 bytes, or 19 with paint) one more byte may follow, flags2, sent only when it is not 0 (an
 older reader stops before it): bit 0 the vehicle blew up (IS_ENTITY_DEAD in its driver's game, `veh_wreck`). Its
@@ -260,6 +260,13 @@ blob, takes part; an older client or server ignores the blob and everything stay
   changed hands 3 s ago or more (two players pushing the same car do not pass it back and forth on every touch). Else
   the PUSH is ignored. Our copy becomes our car, simulated by our game, so it moves as we push it. An older server
   never sets bit 1 and is sent no PUSH; an older client never sends one, and pushes the copy as before.
+- Crashing into a parked car (after 0.3.6, X2): asked for at the touch, the car came a round trip after the crash, which
+  was against a copy that does not give way. To a server whose HELLO_VEHICLES answer has bit 2, a client at the wheel
+  sends the same PUSH when its car, as it goes, hits the copy within 0.6 s (at 4 m/s or more, passing less than 2.2 m
+  from its middle), at most once a second for each vehicle; the touch is still asked for as above. The server takes a
+  PUSH from farther than 12 m when the car the pusher drives and owns closes in on the vehicle: within 12 m and 0.6 s
+  of the way it makes towards it, 45 m at most, from the poses it has. The other conditions are the same. So the car is
+  ours when we hit it, our game does the crash, and the others see the car thrown. An older server never sets bit 2.
 
 Blobs (`proto/src/blob.rs`) carry resource files, script events and other messages such as vehicle deformation.
 The lane is in order, so the receiver appends pieces until one has `more` 0. Strings inside a blob are a
@@ -274,7 +281,7 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 5 | STOP | resource name, the whole body (no length) | server: stop it and forget its files. A restart is STOP, the new FILEs, START |
 | 8 | CHAT | client: the line (UTF-8). Server: u16 sender's player id (0: the server), string name, string line | both ways: text chat (below) |
 | 9 | HELLO_CHAT | (none) | client: I show chat. Until then the server sends this client no CHAT |
-| 10 | HELLO_VEHICLES | client: (none). Server: (none), or (0.3.0) u8 flags, bit 0 it takes PARK, bit 1 (after 0.3.5-beta.7) it takes PUSH | both ways: I take part in vehicles handed over (below) |
+| 10 | HELLO_VEHICLES | client: (none). Server: (none), or (0.3.0) u8 flags, bit 0 it takes PARK, bit 1 (after 0.3.5-beta.7) it takes PUSH, bit 2 (after 0.3.6) it takes PUSH before a crash | both ways: I take part in vehicles handed over (below) |
 | 11 | OWNER | u16 vehicle, u16 owner, u16 epoch, u8 reason | server |
 | 12 | SEAT_REQUEST | u16 vehicle, i8 seat, u8 take (0 leave, 1 take, 2 jack) | client |
 | 13 | SEAT | u16 vehicle, i8 seat, u16 player, u8 result | server |
@@ -313,13 +320,15 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 57 | STREAM_CHANGED | 32-byte revision, or empty (nothing is streamed now) | server, to a client that said HELLO_STREAM_LIVE, when a resource with a `stream/` folder starts or stops. The client downloads the new list and files (`vimp stream-fetch`), gives the game the files of new names, tells the player in the chat which changed files need a new join, and says HELLO_STREAM again with the revision it took. From its second HELLO_STREAM on, the server only logs it: a game already in is never put out for its streamed files. |
 | 58 | DEVTOOLS_ASK | empty | client, from the F8 console's `nui_devtools` on a server with `vimp_nui_devtools` off: may I open DevTools on your pages? Only a server that sets `vimp_nui_devtools` is asked, and an older server ignores it. |
 | 59 | DEVTOOLS | u8: 1 the access lists allow `vimp.nui_devtools`, 0 not (or no scripts) | server, the answer to DEVTOOLS_ASK. |
-| 60 | PUSH | u16 vehicle | client, to a server whose HELLO_VEHICLES answer has bit 1: I push this vehicle no one drives; give it to me (above) |
+| 60 | PUSH | u16 vehicle | client, to a server whose HELLO_VEHICLES answer has bit 1: I push this vehicle no one drives (or, with bit 2, my car is about to hit it); give it to me (above) |
 | 61 | HELLO_SEAL | 32-byte X25519 public key (RFC 7748) | client, before HELLO_CACHE: the public half of a key it made for this session. The server answers at once with HELLO_SEAL and the public half of its own fresh key, and both work out the session key: HMAC-SHA256 under `VI:MP session 1` of the shared secret, the client's half and the server's half (proto/src/session.rs, client/sessionseal.h). The server then sends FILE_KEY_SEALED in place of FILE_KEY and FILE_SEALED in place of FILE, so neither the file key nor a file crosses the network in the clear. Both halves are new at every join: each player and each session has its own key. An older server ignores it and sends FILE_KEY; an older client never says it and is sent FILE_KEY, as before. |
 | 62 | FILE_KEY_SEALED | 48 bytes: the file key XORed with the ChaCha20 stream of (HMAC(session, `file key stream`), nonce 0, counter 1), then the first 16 bytes of HMAC(HMAC(session, `file key tag`), those 32 bytes) | server, in place of FILE_KEY to a client whose HELLO_SEAL it answered, before its first FILE_REF. A client whose session key does not open it takes no key (and its cached files do not open). |
 | 63 | FILE_SEALED | as FILE: string resource, string path, then the file sealed under the file key (proto/src/seal.rs) | server, in place of FILE to a client whose HELLO_SEAL it answered: a file it asked for with FILE_WANT. The bytes are those its FILE_REF hash is of, so the client opens them in memory and keeps them in its cache as they came. |
 | 64 | HELLO_PLATES | empty | client after WELCOME, server replies empty before the first PLATE node. Without an answer clients keep plate changes local. Legacy peers receive no plate nodes. |
 | 65 | HELLO_DEFORMATION | empty | Client after HELLO_VEHICLES, then server reply. |
 | 66 | DEFORMATION | u16 vehicle net, u16 owner epoch, u32 revision, VDF1 bytes | Both ways after HELLO_DEFORMATION. See [Vehicle deformation](#vehicle-deformation). |
+| 68 | HELLO_VEH_HITS | empty | Client after HELLO_VEHICLES ("I tell a car's owner what I break on my copy of it, and break on mine what I am told"), then server reply ("I pass VEH_HIT on"). See [Windows and tyres others break](#windows-and-tyres-others-break). |
+| 69 | VEH_HIT | u16 vehicle net, u8 windows broken, u8 tyres burst (bit = index 0..5, as in VEHSTATE) | Client to a server that answered HELLO_VEH_HITS: these broke on my copy of this vehicle and its owner's state did not say so. Server to the vehicle's owner, as it came, when that owner said HELLO_VEH_HITS: break them on yours. |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -375,6 +384,26 @@ denotes a clean vehicle. A missing snapshot means the shape is unknown.
 
 Before applying the shape, the receiving client checks the target's point groups and their buffer ranges.
 The server can check the record structure but cannot verify that an impact occurred.
+
+## Windows and tyres others break
+
+A shot breaks a window or a tyre on the copy of a car in the shooter's game only: the car's owner never knew, so the
+owner and everyone else kept seeing it whole (C12 in `docs/SYNC-STATUS.md`). A client that said HELLO_VEH_HITS and was
+answered looks at the copies within 150 m for 3 s after each of its shots (every 300 ms). A window or tyre broken on a
+copy that it did not put there itself and the owner's VEHSTATE does not have goes to the server in a VEH_HIT, once.
+The server passes it on to the vehicle's owner (`on_veh_hit`, server/src/lib.rs) only when:
+
+- the owner is another player (not the sender, not the server holding a parked car);
+- the owner said HELLO_VEH_HITS;
+- the sender is in the vehicle's routing bucket within `VEH_HIT_REACH` (150 m) of its last pose;
+- the sender has sent fewer than `VEH_HITS_PER_S` (8) VEH_HIT in the current second.
+
+The owner's game breaks them on the car itself (`SMASH_VEHICLE_WINDOW`, `SET_VEHICLE_TYRE_BURST`; client/vehsync.h
+`takeHits`) and reads and sends that car's VEHSTATE at any distance for the next 3 s, so every copy breaks them as it
+breaks a window the owner shot itself. A copy whose window breaks while it is in front of a player (5 s after it was
+made) smashes it (`SMASH_VEHICLE_WINDOW`, the glass falls); a window already gone when the copy is made is removed, as
+before. When neither side says HELLO_VEH_HITS (an older client or server), nothing is sent and a window shot on a copy
+stays broken in the shooter's game only, as before.
 
 ## The game's own people (NPCs)
 

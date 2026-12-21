@@ -6,7 +6,8 @@
 // thread of its own: VODKA (larp-hle, mouselook.rs) registers the mouse with RIDEV_INPUTSINK on an HWND_MESSAGE
 // window and reads each WM_INPUT with GetRawInputData, and polls the buttons with GetAsyncKeyState (gameinput/mnk.rs).
 // So the reads themselves are filtered: every import of user32's GetRawInputData and GetRawInputBuffer in the game's
-// and the layer's modules points at mouseblock.cpp, which takes a mouse report's motion, buttons and wheel out while
+// and the layer's modules points at mouseblock.cpp (found by name: another mod may have pointed it at its own hook
+// first, which the hook then calls), which takes a mouse report's motion, buttons and wheel out while
 // the mouse is the page's; the buttons' GetAsyncKeyState goes through phone.h's keyfilter, which already owns that
 // import. VI:MP never registers raw input itself: VODKA's thread hands the mouse back to the game window if another
 // component registers it.
@@ -152,6 +153,28 @@ inline std::string reason(bool pageHasCursor, const std::string& blockedBy) {
     return "";
 }
 
+// What a hook calls in place of an import entry of GetRawInputData or GetRawInputBuffer that holds `held`: user32's
+// own function `real` when the entry holds it, or holds an older vimp.asi's hook (`olderClient`, importhook.h: its
+// state is nobody's now); else what another mod put there before us (Kerosene points VODKA's GetRawInputData at a stub
+// of its own), so that mod goes on seeing the reads. 0: the entry is left alone (empty, or ours already).
+inline uintptr_t nextFor(uintptr_t held, uintptr_t real, uintptr_t hook, bool olderClient) {
+    if (!held || held == hook) return 0;
+    if (held == real || olderClient) return real;
+    return held;
+}
+
+// A module [lo, hi) whose import held another mod's hook: reads from its code go on to `next`.
+struct Chain {
+    uintptr_t lo = 0, hi = 0, next = 0;
+};
+
+// What a hook calls for a read whose return address is `caller`: the chain of the module it lies in, else `real`.
+inline uintptr_t nextOf(const Chain* chains, int n, uintptr_t caller, uintptr_t real) {
+    for (int i = 0; i < n; ++i)
+        if (caller >= chains[i].lo && caller < chains[i].hi) return chains[i].next;
+    return real;
+}
+
 // ---- mouseblock.cpp: the hooks ---------------------------------------------------------------------------------
 // True only while the game's raw mouse reader is filtered.
 bool filteringMouse();
@@ -164,7 +187,8 @@ void step(bool pageHasCursor, const std::string& blockedBy, uint64_t now);
 // GetAsyncKeyState for the game, from keyfilter::hook (phone.h): whether a mouse button the game asked about must read
 // "up". `caller` is the game's return address, for the log's first line about this route.
 bool hideButton(int vk, SHORT real, void* caller);
-// vimp.asi unloads while the game goes on: every import pointed at the hooks goes back to user32's.
+// vimp.asi unloads while the game goes on: every import pointed at the hooks goes back to what it held (user32's, or
+// another mod's hook).
 void restore();
 
 }  // namespace mouseblock

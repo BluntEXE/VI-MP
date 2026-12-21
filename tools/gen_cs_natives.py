@@ -15,6 +15,20 @@ IN_LUA = {
 PARAM = {"i": "int", "h": "InputArgument", "f": "float", "b": "bool", "a": "InputArgument", "e": "int", "v": "Vector3"}
 RESULT = {"-": "void", "k": "ulong", "i": "int", "h": "uint", "f": "float", "b": "bool", "a": "int", "e": "int", "v": "Vector3"}
 
+# Methods of the API class written by hand (API.cs and the shared part): a native named the same is not generated,
+# or the class would define it twice (PLAYER_ID, named by the community batch, is PlayerId, which API.cs has).
+HAND_WRITTEN = [os.path.join(OUT, "API.cs"), os.path.join(ROOT, "dotnet", "Shared", "Colshapes.cs")]
+HAND_METHOD = re.compile(r"public static [\w<>?\[\]., ]+? (\w+)\(")
+
+
+def hand_written():
+    names = set()
+    for path in HAND_WRITTEN:
+        with open(path, encoding="utf-8") as f:
+            names.update(HAND_METHOD.findall(f.read()))
+    return names
+
+
 ROW = re.compile(r'^\{"(\w+)", (0x[0-9A-F]+)ull, \'(.)\', "(\w*)"\},\s*//\s*(\w+)')
 
 
@@ -36,8 +50,13 @@ def main():
         "    public static partial class API",
         "    {",
     ]
+    hand = hand_written()
+    skipped = 0
     for name, nid, ret, params, db in natives:
         if name in IN_LUA:
+            continue
+        if name in hand:
+            skipped += 1
             continue
         rtype = RESULT[ret]
         args = ["p%d" % i for i in range(len(params))]
@@ -76,7 +95,7 @@ def main():
     for file, lines in (("API.g.cs", api), ("Hash.g.cs", hashes)):
         with open(os.path.join(OUT, file), "w", encoding="utf-8", newline="\n") as f:
             f.write("\n".join(lines))
-    print("%d natives, %d hashes" % (len(natives) - len(IN_LUA), len(seen)))
+    print("%d natives, %d hashes (%d written by hand)" % (len(natives) - len(IN_LUA) - skipped, len(seen), skipped))
 
 
 if __name__ == "__main__":

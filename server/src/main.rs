@@ -419,7 +419,7 @@ fn resource_root(o: &Opts, cfg_path: &std::path::Path) -> std::path::PathBuf {
 
 /// Reads the resources server.cfg starts, and starts their server scripts; the client side goes to
 /// `core`. None: no --cfg.
-fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>) -> Option<Scripts> {
+fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>, clock: Instant) -> Option<Scripts> {
     let (Some(cfg_path), Some(cfg)) = (&o.cfg_path, &o.cfg) else { return None };
     let cfg_path = std::path::Path::new(cfg_path);
     // The access lists' lines (add_ace, add_principal...) run as console commands once the runtime is up.
@@ -452,6 +452,7 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>)
     core.script_damage = true;
     core.script_chat = true;
     let mut rt = Runtime::new(loaded.convars.clone());
+    rt.share_clock(clock);
     // What the resources keep (server KVP, VimpDbQuery, oxmysql): vimp.db beside server.cfg, or vimp_db's file;
     // "off": in memory, nothing kept past this run.
     let want = loaded.convars.get("vimp_db").map(|c| c.0.trim().to_string()).unwrap_or_default();
@@ -1102,7 +1103,7 @@ fn main() {
     }
     let max = cfg_max;
     let mut public: Vec<(String, String)> = Vec::new();
-    let mut rt = load_resources(&opts, &mut core, &mut public);
+    let mut rt = load_resources(&opts, &mut core, &mut public, start);
     // load_server_icon: the picture the server lists show beside the name.
     // load_server_banner: the wide one a list shows over the server's details.
     let picture = |what: &str, path: Option<&std::path::PathBuf>, max: usize, check: fn(&[u8]) -> Result<(), String>| {
@@ -1215,6 +1216,7 @@ fn main() {
         if let Some(h) = &mut http {
             h.poll(|| vimp_server::http::Info {
                 version: env!("CARGO_PKG_VERSION").to_string(),
+                min_client: core.cfg.min_client.clone(),
                 max,
                 players: core.player_ids().into_iter().map(|id| (id, core.player_shown_name(id).unwrap_or("").to_string(), core.player_ping(id))).collect(),
                 resources: rt.as_ref().map(|s| s.rt.resource_names()).unwrap_or_default(),
@@ -1414,7 +1416,7 @@ mod resource_lifecycle_tests {
         fs::write(&file, "set vimp_db off\nensure guard\nensure child\nensure other\n").unwrap();
         let opts = Opts { json: false, resource_doctor: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, health_port: None, master: None };
         let mut core = Core::new(Config::default());
-        let mut s = load_resources(&opts, &mut core, &mut Vec::new()).unwrap();
+        let mut s = load_resources(&opts, &mut core, &mut Vec::new(), Instant::now()).unwrap();
         assert_eq!(s.mgr.started(), ["guard", "other"]);
         assert_eq!(core.client_resource_names(), ["guard", "other"]);
         assert_eq!(s.rt.convar("other_ran").as_deref(), Some("yes"));

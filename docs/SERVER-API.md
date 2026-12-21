@@ -195,7 +195,7 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `SetPlayerDisplayName(id, name)` | `id`, `name: string` (at most 32 bytes; `''` resets) | — | The name the others see on that player: name tag, player list, `players.json` (a roleplay character's name). `GetPlayerName`, identifiers, the log and bans keep the name the player connected with. |
 | `TempBanPlayer(id, reason)` | `id`, `reason: string` | — | Bans player for **10 minutes** (saved to `bans.json`). |
 | `MumbleSetPlayerMuted(id, muted)` | `id`, `muted: boolean` | — | Server-mutes player's Opus voice routing. |
-| `MumbleIsPlayerMuted(id)` | `id` | `boolean` | True if server-muted. |
+| `MumbleIsPlayerMuted(id)` | `id` | `boolean` | Reads the shared server voice mute for the current connection, including changes from other resources. False if disconnected; reusing the player ID does not carry the mute over. |
 | `SetPlayerChatMuted(id, muted)` | `id: integer`, `muted: boolean` | `boolean, error?` | VI:MP: queues a mute of ordinary chat until unmuted or disconnect. Returns false and an error for an invalid or disconnected player or invalid boolean. A queued request may later fail if the player leaves; the server logs that failure. Does not affect voice or custom resource communication. |
 | `VimpModeratePlayerChat(actor, id, muted)` | `actor: integer`, `id: integer`, `muted: boolean` | `boolean, error?` | VI:MP: queues the same operation with admin feedback and logging when it is applied; actor 0 is the console. The bundled admin resource uses this. |
 | `VimpAllowTeleport(playerId, ms)` | `playerId: integer`, `ms: integer` (1–60000) | `boolean, error?` | VI:MP: queues a grace period for movement reports and resets the player's sample. Call before requesting a resource-initiated teleport. A queued request may later fail if the player leaves; the server logs that failure. |
@@ -308,6 +308,24 @@ A refused query raises an error that names `vimp_db_strict`. `set vimp_db_strict
 ### Resources & utilities (shared)
 
 `GetCurrentResourceName()`, `GetResourceState(res)`, `GetResourcePath(res)`, `GetNumResources()`, `GetResourceByFindIndex(i)`, `GetNumResourceMetadata(res, key)` *(server)*, `GetResourceMetadata(res, key, i)` *(server)*, `IsDuplicityVersion()`, `IsVimp()` *(VI:MP extension — returns `true`)*, `GetGameName()` *(returns `'fivem'` by default)*, `GetGameTimer()` *(uptime in **ms**)*, `GetHashKey(s)` / `joaat(s)` *(32-bit JOAAT hash)*.
+
+`GetVimpServerTime()` *(VI:MP extension)* gives the **shared clock** in ms: the server's own clock, which every
+connected client also follows. `GetGameTimer()` is each side's own uptime, so a time sent from the server means
+nothing to a client's `GetGameTimer()`; a `GetVimpServerTime()` value means the same moment on both sides.
+
+| Side | Value | Accuracy |
+|---|---|---|
+| Server | ms since `vimp-server` started (the clock in `PONG`, `WELCOME` and pose times, [PROTOCOL.md](PROTOCOL.md)) | exact |
+| Client | the same clock, estimated from the pings; `nil` until the first answer | see [Shared server clock](CLIENT-API.md#shared-server-clock) |
+
+```lua
+-- server: everyone starts at the same moment, 3 s from now
+TriggerClientEvent('race:start', -1, GetVimpServerTime() + 3000)
+```
+
+It works the same from JavaScript (`GetVimpServerTime()`, a number, `null` when unknown) and C#
+(`API.GetVimpServerTime()`, a `long?`). Not defined on older servers and clients: guard with
+`if GetVimpServerTime then ... end`.
 
 On the server, the resource list includes both running resources and installed resources from the last discovery
 scan, sorted by name with zero-based indexes. `GetResourceState` returns `started`, `stopped`, or `missing` and

@@ -1338,6 +1338,8 @@ fn find_layers() -> Vec<crate::runtime::Runtime> {
         }
         known.insert(0, vb);
     }
+    // LarpCity / CNF builds that AmericasLauncher installed under %LOCALAPPDATA%.
+    known.extend(crate::runtime::americas_launcher_layers());
     let first = std::env::var_os("VIMP_LARP").map(PathBuf::from);
     crate::runtime::scan(first.as_deref(), &known, &dirs)
 }
@@ -1523,6 +1525,19 @@ impl Host {
     fn notice(&self, kind: &str, text: &str) {
         diag::log(&format!("notice ({kind}): {text}"));
         self.eval(format!("window.vimp.notice&&window.vimp.notice({{kind:{},text:{}}})", jstr(kind), jstr(text)));
+    }
+
+    /// A notice the page words itself: `key` in launcher/locales with `vars` filled in, `text` (English) when the
+    /// page does not know the key.
+    fn notice_key(&self, kind: &str, key: &str, vars: &[(&str, &str)], text: &str) {
+        diag::log(&format!("notice ({kind}, {key}): {text}"));
+        let vars = vars.iter().map(|(k, v)| format!("{}:{}", jstr(k), jstr(v))).collect::<Vec<_>>().join(",");
+        self.eval(format!(
+            "window.vimp.notice&&window.vimp.notice({{kind:{},key:{},vars:{{{vars}}},text:{}}})",
+            jstr(kind),
+            jstr(key),
+            jstr(text)
+        ));
     }
 
     /// Downloads the server's resources into the cache (rescache) before the game starts, with the progress in the
@@ -2683,7 +2698,11 @@ impl Host {
                 Ok(o) => {
                     diag::log(&format!("vimp play failed: {}", o.stderr.trim()));
                     let err = o.stderr.trim().trim_start_matches("vimp: ");
-                    me.notice("bad", if err.is_empty() { "vimp play failed" } else { err });
+                    match err.split_once(crate::NO_GAME_DATA) {
+                        // The game was never opened with this build: what to do, in the player's language.
+                        Some((build, _)) => me.notice_key("bad", "join.err.nodata", &[("build", build)], err),
+                        None => me.notice("bad", if err.is_empty() { "vimp play failed" } else { err }),
+                    }
                 }
                 Err(e) => me.notice("bad", &format!("cannot run vimp play: {e}")),
             }
@@ -2879,6 +2898,17 @@ impl Host {
                     parts.push(diag::Part::new(format!("mods-{n}"), p));
                 }
                 parts.push(diag::Part::new("mods-vimp.ini", rt.mods.join("vimp.ini")));
+                // The client's log of the last start (vimp.log, or vimp-<name>.log), for why a player saw the prologue.
+                let client = diag::newest(&rt.mods, "vimp", ".log", 8)
+                    .into_iter()
+                    .find(|p| {
+                        let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                        n == "vimp.log" || (n.starts_with("vimp-") && n != "vimp-switch.log")
+                    })
+                    .and_then(|p| std::fs::read(p).ok())
+                    .map(|b| String::from_utf8_lossy(&b).into_owned());
+                let launcher = std::fs::read(diag::launcher_log()).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+                summary.push_str(&format!("\n{}", diag::start_report(client.as_deref(), launcher.as_deref())));
             }
             Err(e) => summary.push_str(&format!("Build: none ({e})\n")),
         }

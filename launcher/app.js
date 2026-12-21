@@ -1520,7 +1520,7 @@
   // The phase: join.phase.<id>. The page's own steps say theirs; the host's (in English) are read.
   const joinMode = () => {
     const k = (() => {
-      if (st.join.error) return 'refused';
+      if (st.join.error) return st.join.action ? 'action' : 'refused';
       if (st.join.phase) return st.join.phase;
       const s = String(st.join.step || '').toLowerCase();
       if (s.includes('download') || s.includes('resource') || s.includes('loading')) return 'resources';
@@ -1561,13 +1561,16 @@
       <div class="enter"><div class="connect no"><span>${esc(step)}</span><small class="num">${pct}%</small></div></div>
       </aside>`;
   };
-  const endJoin = (err) => {
+  // `action`: the player has a step to do on this PC (the server did not refuse anything): the panel says so and
+  // stays longer, as it is read, until a click closes it.
+  const endJoin = (err, action) => {
     clearInterval(st.joinTick);
     st.joinTick = null;
     if (err) {
-      st.join = { ...(st.join || {}), active: true, error: true, sub: err, step: t('join.failed'), progress: 1 };
+      st.join = { ...(st.join || {}), active: true, error: true, action: !!action, sub: err, step: t(action ? 'join.failed.action' : 'join.failed'), progress: 1 };
       drawJoin();
-      setTimeout(() => { st.join = null; drawJoin(); }, 9000);
+      const mine = st.join;
+      setTimeout(() => { if (st.join === mine) { st.join = null; drawJoin(); } }, action ? 30000 : 9000);
       return;
     }
     if (st.join) {
@@ -1713,6 +1716,8 @@
       const s = tg.closest('#joinflow') ? st.join : st.servers.find((x) => x.id === st.sel);
       if (s) return openServerResources((s.resources || []).filter(Boolean), s.server || s.name || '');
     }
+    // A failed join's panel: a click closes it (it stays a while so its message can be read).
+    if (st.join && st.join.error && tg.closest('#joinflow')) { st.join = null; drawJoin(); return; }
     // A resource's window: ✕ or a click outside closes it, a thumbnail shows its picture; its buttons go on below.
     if (!$('#hubbox').hidden) {
       if (tg.closest('[data-hubclose]') || !tg.closest('.modal-card')) return closeHub();
@@ -2006,9 +2011,11 @@
       drawJoin();
     },
     notice(n) {
-      if (mac && n.key) n = { ...n, text: t(n.key) };
+      // A notice with a key is worded by the page, in the player's language; the host's English text is the fallback.
+      const worded = !!n.key && (mac || n.key in I18N.en);
+      if (worded) n = { ...n, text: t(n.key, n.vars) };
       if (st.join) {
-        if (n.kind === 'bad') return endJoin(n.text);
+        if (n.kind === 'bad') return endJoin(n.text, worded && !mac);
         if (n.kind === 'ok' && /game|starting/i.test(n.text || '')) {
           st.join.progress = Math.max(st.join.progress || 0, 0.94);
           st.join.log = [...(st.join.log || []), n.text];

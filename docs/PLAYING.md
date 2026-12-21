@@ -107,6 +107,8 @@ files beside `vimp.exe` and restarts. Your `config.ini`, the client's `vimp.ini`
 - **Version to play:** to join a server that runs another version, or to leave a beta at once: Settings > Updates >
   Version to play (or press the version in the footer), "Play vX.Y.Z" in a server's details, or
   `vimp update --list` and `vimp update --to stable|staging|X.Y.Z`.
+- **A server that wants a newer version:** `vimp play` says so before it opens the game. `vimp play <server>
+  --match-version` installs the server's version (stable or beta) and joins with it; other launchers can use it.
 
 A `vimp.exe` built from the repo (`target\release`) does not update itself. It downloads with Windows' own
 `curl.exe` (HTTPS, only from this repo's releases) and unzips with `tar.exe`; it checks the SHA-256 itself and
@@ -144,7 +146,11 @@ diagnostics**. It makes `vimp-diagnostics-<date>.zip` in the `diagnostics` folde
 in Explorer: send that file to whoever helps you (Discord, a GitHub issue). It holds:
 
 - `summary.txt`: VI:MP's version, Windows', the build and its folders, `vimp status`, whether the game's process
-  and the build's program run now, and which files it found.
+  and the build's program run now, and which files it found. Its "Start (the prologue)" part says why a player was
+  left in the story's prologue: a verdict first (the client did not load, the game was opened without Connect, story
+  mode, the game kept running the prologue after it was ended, the world never came up...), then what the last
+  Connect started from (a new game, the base save, the player's own save) and the client's `freeroam:` lines,
+  among them its `freeroam: start report:`, written 30 s after the world is up.
 - `vimp-launcher.log`: what the launcher did, one line each: every Connect, every line `vimp play` said, when the
   game's process was seen and when it closed, every notice. It starts over past 1 MB (the previous one is kept as
   `vimp-launcher.old.log`).
@@ -157,6 +163,12 @@ in Explorer: send that file to whoever helps you (Discord, a GitHub issue). It h
 Each log is cut to its last 2 MB. It holds your player name and your folders' paths. "Open the logs folder", under
 the button, opens the folder beside `config.ini`. If the game is not seen within 2 minutes of Connect, the launcher
 says so and points here.
+
+"cannot start ...: The requested operation requires elevation (os error 740)": the build chosen in Settings is a
+program that asks for administrator rights. Most often it is `AmericasLauncher.exe` in the game's folder, which is
+a launcher, not the build: choose the larp folder AmericasLauncher installed instead (Settings > Build). If it is
+the build itself, untick "Run this program as an administrator" in its Properties > Compatibility. VI:MP never
+asks for administrator rights.
 
 ## Remove VI:MP
 

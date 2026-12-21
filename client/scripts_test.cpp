@@ -320,7 +320,16 @@ int blipNameTest() {
         end
         mapError("invalid_icon", CreateMapCategory("shops", "Shops", {}))
         mapError("invalid_icon", SetMapCategoryIcon("shops", nil))
-        mapError("invalid_icon", SetMapCategoryIcon("shops", 0x100000000))
+        for _, key in ipairs({false, 0.5, "", "123", "0x", "0xZZ", "0xABCXYZ", "0x10000000000000000",
+                               "bad\0name", "a/b", string.rep("a", 129)}) do
+            mapError("invalid_icon", SetMapCategoryIcon("shops", key))
+            mapError("invalid_icon", CreateMapCategory("shops", "Shops", key))
+        end
+        for _, key in ipairs({0, -1, 0x100000000, 0x9F9F2856EB95939E, "0xEF408E04", "0X9F9F2856EB95939E",
+                               "app_icon_police_scanner"}) do
+            mapError("map_unavailable", SetMapCategoryIcon("shops", key))
+            mapError("map_unavailable", CreateMapCategory("shops", "Shops", key))
+        end
         mapError("invalid_highlight", SetMapCategoryHighlighted("shops", 1))
         mapError("map_unavailable", SetMapCategoryHighlighted("shops", true))
         mapError("map_unavailable", SetMapCategoryIcon("shops", 0xEF408E04))
@@ -1315,6 +1324,11 @@ int networkTest() {
     g_pools[2] = {thing(0x30), thing(0x40), thing(0x50), thing(0x60)};
     g_pools[3] = {thing(0x10), thing(0x20)};
     startTestResource("net", R"lua(
+        local missing = GetPlayerFromServerId(777)
+        assert(missing == -1 and not NetworkIsPlayerActive(missing) and not NetworkIsPlayerConnected(missing))
+        assert(NetworkIsPlayerActive(PlayerId()) and NetworkIsPlayerConnected(GetPlayerFromServerId(9)))
+        assert(not NetworkIsPlayerActive(1005) and not NetworkIsPlayerActive(0.5) and not NetworkIsPlayerActive(nil))
+        assert(GetPlayerServerId(-1) == 5) -- legacy self alias on getters is unchanged
         local mine, theirs, kept = NetToVeh(300), NetworkGetEntityFromNetworkId(301), NetworkGetEntityFromNetworkId('302')
         local cars = GetGamePool('CVehicle')
         local alone = cars[4]

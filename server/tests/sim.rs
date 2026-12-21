@@ -1946,7 +1946,7 @@ mod handover {
     fn a_distant_player_naming_a_seat_in_its_vehicle_node_gets_neither_the_seat_nor_the_car() {
         // Like sixm's corrected_passenger_pose_and_distant_driver_cannot_transfer_vehicle: B is 500 m away and says it
         // sits at the wheel (and in a rear seat). The server believes neither; once B stands next to it, it does.
-        let far = [0.0, 500.0];
+        let far = [0.0, 500.0, 501.0];
         let (mut w, ids, car) = setup(Conditions::PERFECT, 1, &far);
         let (a, b) = (ids[0], ids[1]);
         let (ida, idb) = (w.id(a), w.id(b));
@@ -1962,13 +1962,22 @@ mod handover {
         w.run(500, |w| tick(w, &ids, &far, car, 1.0, &[]));
         assert_eq!(w.core.seat_holder(car, 1), None);
         assert!(w.core.log.iter().any(|l| l.contains("more than") && l.contains("ignored")), "{:?}", w.core.log);
+        let c = ids[2];
+        assert_eq!(w.cl[c].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(0, 0), "current observer sees B on foot");
+        let late = w.add("late observer");
+        w.run(1500, |w| {
+            tick(w, &ids, &far, car, 1.0, &[]);
+            w.walk(late, at(501.0));
+        });
+        assert_eq!(w.cl[late].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(0, 0), "snapshot agrees with live relay");
         // B stands beside it: the same node counts.
-        let near = [0.0, 3.0];
+        let near = [0.0, 3.0, 4.0];
         w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(0, 0));
         w.run(300, |w| tick(w, &ids, &near, car, 1.0, &[]));
         w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, -1));
         w.run(1000, |w| tick(w, &ids, &near, car, 1.0, &[]));
         assert_eq!(w.core.seat_holder(car, -1), Some(idb));
+        assert_eq!(w.cl[c].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(car, -1), "valid re-entry still replicates");
         assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "{:?}", w.core.log);
     }
 
@@ -2231,6 +2240,113 @@ mod handover {
             w.run(1000, |w| tick(w, &ids, &xs, car, 2.0, &[b]));
             assert_eq!(w.core.vehicle_owner(car), Some((ida, 2)), "{:?}", w.core.log);
         }
+    }
+
+    /// X2: B drives at A's parked car. Its PUSH, sent 0.6 s before the crash (farther than PUSH_REACH), makes the car
+    /// B's before they touch. Standing still that far away, or driving away from it, it does not.
+    #[test]
+    fn a_parked_car_about_to_be_hit_is_the_drivers_before_the_crash() {
+        for (seed, loss) in [(51, 0.0), (52, 0.05)] {
+            let xs = [0.0, 40.0];
+            let (mut w, ids, car) = setup(Conditions::bad(loss), seed, &xs);
+            let (a, b) = (ids[0], ids[1]);
+            let (ida, idb) = (w.id(a), w.id(b));
+            w.cl[b].claim(9, ENTITY_VEHICLE);
+            // B's car at x, at vx m/s; A's car stands at 1.0 with no one in it.
+            let step = |w: &mut World, x: f32, vx: f32| {
+                if w.now % 50 != 0 {
+                    return;
+                }
+                tick(w, &ids, &[0.0, x], car, 1.0, &[b]);
+                if let Some(&n) = w.cl[b].mine.get(&9) {
+                    let l = w.local(b);
+                    w.cl[b].send_vehicle_move(n, Pose { vel: [vx, 0.0, 0.0], ..at(x) }, l);
+                }
+            };
+            w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(0, 0));
+            w.run(1500, |w| step(w, 40.0, 0.0));
+            let ram = w.cl[b].mine[&9];
+            w.cl[b].request_seat(ram, -1, true);
+            w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(ram, -1));
+            w.run(1000, |w| step(w, 40.0, 0.0));
+            assert_eq!(w.core.seat_holder(ram, -1), Some(idb));
+            assert_eq!(w.core.vehicle_owner(car), Some((ida, 0)));
+            // Standing 20 m from it, then driving away from there: still A's.
+            for vx in [0.0, 25.0] {
+                w.run(500, |w| step(w, 21.0, vx));
+                w.cl[b].send_blob(blob::KIND_PUSH, &blob::push(car));
+                w.run(700, |w| step(w, 21.0, vx));
+                assert_eq!(w.core.vehicle_owner(car), Some((ida, 0)), "{:?}", w.core.log);
+            }
+            // At it, 25 m/s from 40 m: asked for at 0.6 s from the touch (cars 4.5 m apart), it is B's by then.
+            let start = w.now;
+            let x = |now: u64| (40.0 - 25.0 * (now - start) as f32 / 1000.0).max(5.5);
+            let mut asked = false;
+            let mut before = None;
+            w.run(1400, |w| {
+                let at_x = x(w.now);
+                step(w, at_x, -25.0);
+                if !asked && at_x - 1.0 <= 4.5 + 0.6 * 25.0 {
+                    asked = true;
+                    w.cl[b].send_blob(blob::KIND_PUSH, &blob::push(car));
+                }
+                if before.is_none() && w.cl[b].driving.contains_key(&car) {
+                    before = Some(at_x - 5.5);
+                }
+            });
+            assert_eq!(w.core.vehicle_owner(car), Some((idb, 1)), "{:?}", w.core.log);
+            assert!(before.is_some_and(|m| m > 0.0), "B was told {before:?} m before the touch");
+            assert!(w.core.log.iter().any(|l| l.contains("is about to hit it")), "{:?}", w.core.log);
+        }
+    }
+
+    /// B breaks a window and a tyre on its copy of A's car (KIND_VEH_HIT): A, its owner, is told, so A's game breaks
+    /// them and its VEHSTATE takes them to everyone. Not from beyond VEH_HIT_REACH, not more than VEH_HITS_PER_S a
+    /// second, not A's own, and not to an owner that never said HELLO_VEH_HITS.
+    #[test]
+    fn a_window_broken_on_a_copy_reaches_the_cars_owner() {
+        let hits = |w: &World, i: usize| -> Vec<Vec<u8>> {
+            w.cl[i].blobs.iter().filter(|(k, _)| *k == blob::KIND_VEH_HIT).map(|(_, b)| b.clone()).collect()
+        };
+        for (seed, loss) in [(41, 0.0), (42, 0.10)] {
+            let xs = [0.0, 20.0];
+            let (mut w, ids, car) = setup(Conditions::bad(loss), seed, &xs);
+            let (a, b) = (ids[0], ids[1]);
+            w.cl[a].send_blob(blob::KIND_HELLO_VEH_HITS, &[]);
+            w.cl[b].send_blob(blob::KIND_HELLO_VEH_HITS, &[]);
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            for i in [a, b] {
+                assert!(w.cl[i].blobs.iter().any(|(k, body)| *k == blob::KIND_HELLO_VEH_HITS && body.is_empty()), "answered");
+            }
+            w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0b1, 0b10));
+            w.cl[a].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0b100, 0));  // its own: no one to tell
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(hits(&w, a), vec![blob::veh_hit(car, 0b1, 0b10)], "{:?}", w.core.log);
+            assert!(hits(&w, b).is_empty());
+            assert!(w.core.log.iter().any(|l| l.contains("broke windows 0x01 tyres 0x02")));
+            // Twelve at once: eight are passed.
+            for i in 0..12u8 {
+                w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 1 << (i % 8), 0));
+            }
+            w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(hits(&w, a).len(), 1 + vimp_server::VEH_HITS_PER_S as usize);
+            // B 300 m off: not believed.
+            let far = [0.0, 300.0];
+            w.run(1500, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0b1000, 0));
+            w.run(1000, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            assert_eq!(hits(&w, a).len(), 1 + vimp_server::VEH_HITS_PER_S as usize);
+        }
+        // An owner that never said HELLO_VEH_HITS (an older client) is told nothing.
+        let xs = [0.0, 20.0];
+        let (mut w, ids, car) = setup(Conditions::PERFECT, 43, &xs);
+        let (a, b) = (ids[0], ids[1]);
+        w.cl[b].send_blob(blob::KIND_HELLO_VEH_HITS, &[]);
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0b1, 0));
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert!(hits(&w, a).is_empty());
+        assert!(w.cl[a].blobs.iter().all(|(k, _)| *k != blob::KIND_HELLO_VEH_HITS));
     }
 
     /// A kept vehicle goes after vimp_vehicle_keep, for everyone.

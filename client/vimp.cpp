@@ -250,7 +250,7 @@ struct Settings {
     bool bodyPointsAll = true;               // body_points_all: every attach point is shown on a copy (0: the 7 the scripts show)
     bool inputGait = true;                   // input_gait: the sprint button and the speed raise the gait we send (gait.h)
     bool vaultDetect = true;                 // vault_detect: IS_PED_VAULTING counts as climbing (a wall jumped over)
-    bool runHorizon = true;                  // run_horizon: a running copy's go-straight order looks 3 s ahead (gait.h)
+    bool runHorizon = true;                  // run_horizon: a running copy's go-straight order looks 8 s ahead (gait.h)
     bool taskProbe = true;                   // task_probe: the first crouch tap and climb start the task probe for 20 s
     int climbFollow = 2;                     // climb_follow: anim (2, its animation plays), pose (1), 0 (animsync.h)
     bool crouchProbe = true;                 // crouch_probe: config flags that change on foot go to the log (nothing changed)
@@ -274,7 +274,6 @@ struct Settings {
     bool vehParts = true;                    // veh_parts=0: doors, tyres, windows and health are left alone
     bool vehLights = true;                   // veh_lights=0: headlights and high beams are not read or put on
     bool vehBurnout = true;                  // veh_burnout=0: a copy does not burn out
-    bool vehPaint = true;                    // veh_paint=0: custom paint item hashes are not synced (Kerosene)
     // The weapon in a copy's hand (weaponsync.h).
     // What a player carries and does with their hands (gear.h, gearsync.h); off until tested in game.
     bool bodyWeapons = true;                 // body_weapons=0 (with loadout_sync): carried weapons not shown on the body
@@ -531,6 +530,7 @@ void reset();
 }
 namespace vsync {  // vehsync.h
 void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& d);
+void onHit(uint16_t net, uint8_t windows, uint8_t tyres);
 void forget(uint16_t net);
 void reset();
 }
@@ -1215,7 +1215,6 @@ void loadSettings() {
     g_cfg.vehParts = iniString("veh_parts", "1") != "0";
     g_cfg.vehBurnout = iniString("veh_burnout", "1") != "0";
     g_cfg.vehLights = iniString("veh_lights", "1") != "0";
-    g_cfg.vehPaint = iniString("veh_paint", "1") != "0";
     g_cfg.bodyWeapons = iniString("body_weapons", "1") != "0";
     g_cfg.lookSync = iniString("look_sync", "1") != "0";
     g_cfg.pointKey = keyByName(iniString("point_key", "B"));
@@ -1342,10 +1341,10 @@ void loadSettings() {
     if (!iniString("duck_detect", "").empty() || !iniString("duck_height", "").empty())
         logf("duck options: duck_detect and duck_height in vimp.ini are no longer read: the crouch button, checked by the "
              "head, always tells a crouch");
-    logf("port options: pending_guard %s, veh_state %d, veh_look %d, veh_parts %d, veh_burnout %d, veh_lights %d, veh_paint %d, "
+    logf("port options: pending_guard %s, veh_state %d, veh_look %d, veh_parts %d, veh_burnout %d, veh_lights %d, "
          "outfit_sync %d, outfit_body %d, outfit_allow %d, outfit_mode %d",
          g_cfg.pendingGuard == 2 ? "watch" : g_cfg.pendingGuard ? "1" : "0", (int)g_cfg.vehState, (int)g_cfg.vehLook,
-         (int)g_cfg.vehParts, (int)g_cfg.vehBurnout, (int)g_cfg.vehLights, (int)g_cfg.vehPaint,
+         (int)g_cfg.vehParts, (int)g_cfg.vehBurnout, (int)g_cfg.vehLights,
          (int)g_cfg.outfitSync, g_cfg.outfitBody, (int)g_cfg.outfitAllow, g_cfg.outfitMode);
     logf("pvp options: copy_target %d, damage_sync %d, damage_by_me %d, hurt_apply %d, shot_sync %d, death_sync %d, aim_sync %d",
          (int)g_cfg.copyTarget, (int)g_cfg.damageSync, g_cfg.damageByMe, g_cfg.hurtApply, (int)g_cfg.shotSync, (int)g_cfg.deathSync, (int)g_cfg.aimSync);
@@ -1447,7 +1446,11 @@ struct Remote {
     uint64_t model = 0;
     float psTarget[2] = {}, psDir[2] = {}, psMbr = -1;  // walk_order=straight: the go-straight order now running (0 at: none)
     uint64_t psAt = 0;
-    uint64_t strideAt = 0, runningAt = 0;  // last stride correction and last ordinary running pose
+    uint64_t goToAt = 0;   // the last go-to its player's spot, and where (gait::goToRepeats); 0 once it stands or is placed
+    float goToPos[2]{};
+    uint64_t brakeAt = 0;  // since when it brakes to a stop with its player (gait::brakeNow); 0: it does not
+    float brakeLow = 0;    // the slowest its player went since
+    uint64_t runningAt = 0;  // last ordinary running pose
     bool psStopping = false;  // stop_ahead: the go-to toward where its player stopped is on
     uint64_t psStopAt = 0;    // since when
     bool standPending = false;
@@ -1556,6 +1559,7 @@ struct Remote {
     // the ground here and its pose's, and how many times it was put back at once.
     struct CarStats {
         int n = 0, snaps = 0, wheels = 0, still = 0, rotSet = 0;  // frames on all wheels, left alone, rotation written
+        int carried = 0;  // frames it was put at its pose: it did not move by itself
         double errSum = 0, errMax = 0, aglSum = 0, aglMax = 0, poseAglSum = 0, speedSum = 0;
         int spinN = 0;                        // frames its pose had a spin
         double yawSent = 0, yawShown = 0;     // how far its pose's spin turned it, and how far its copy turned (rad)
@@ -1591,6 +1595,10 @@ struct Remote {
     int carBoat = -1;                     // car_air: its model is a boat (-1 not asked)
     int carAirN = 0;                      // frames its height followed its pose (for the log)
     bool carPlaced = false;
+    // Carried (driveVehicle): where it was last seen moving to, or put, and since when it is there.
+    bool carCarried = false;
+    float carSpot[2]{};
+    uint64_t carSpotAt = 0;
     bool carStill = false;  // at rest at its pose: left to its own physics (driveVehicle; hysteresis)
     // Animation sync (animsync.h).
     anim::MotionNode motion;           // its NODE_MOTION (an older client sends none), as it came: getting in acts on it
@@ -1638,6 +1646,11 @@ struct Remote {
     int crouchBone = -2;
     int crouchWay = 0;
     bool crouchChecked = false;
+    // TASK_SET_CROUCH_MOVEMENT, the game's own crouched walk (animsync.h): 0 not yet seen, 1 lowers this body's head,
+    // 2 does not (the motion states below then); whether it is on, and when its head is checked.
+    int crouchTask = 0;
+    bool crouchTaskOn = false;
+    uint64_t crouchTaskCheckAt = 0, crouchTaskCheckUntil = 0;
     crouch::Verify crouchVerify;
     uint64_t crouchCheckUntil = 0;
     uint64_t crouchAt = 0, crouchCheckAt = 0;
@@ -1648,6 +1661,8 @@ struct Remote {
     bool meleeOn = false;
     uint64_t meleeAt = 0, meleeTasked = 0;
     uint64_t meleeHoldUntil = 0;       // melee_guarded: no fighting AI on this copy until then (it grabbed us)
+    bool meleeLeashed = false;         // fighting, but walking back to its pose (anim::meleeLeashed)
+    uint32_t meleeLeashes = 0;
     uint32_t moveCheck = 0;            // a move just given to the copy (melee action hash): whether it plays, at moveCheckAt
     uint64_t moveCheckAt = 0;
     anim::Controls controls;           // a vehicle: its driver's controls (NODE_CONTROLS)
@@ -1986,15 +2001,6 @@ void goStraightCells(Entity ped, float x, float y, float z, float speed, int32_t
     vh::invoke<void>(0xB0E190742894A84Bull, ped, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9]);
 }
 
-// A move blend ratio for a speed (m/s), piecewise between GTA VI's gait speeds (walk ~1.8, run ~4.2, sprint ~6.5 m/s
-// for a player's ped): 0-1 walking, 1-2 running, 2-3 sprinting (rp-beta6 probe 8, seen better in game on 13-12).
-float mbrForSpeed(float v) {
-    if (v <= 0.05f) return 0.0f;
-    if (v <= 1.8f) return std::fmax(0.3f, v / 1.8f);
-    if (v <= 4.2f) return 1.0f + (v - 1.8f) / 2.4f;
-    return std::fmin(3.0f, 2.0f + (v - 4.2f) / 2.3f);
-}
-
 void voiceFollowResources();  // below, with the voice
 void applyServerSync(uint64_t now) {
     if (now < g_syncReadAt) return;
@@ -2222,6 +2228,8 @@ extern bool g_typing, g_menuOpen, g_consoleOpen;  // who has the keyboard (ui.h)
 bool g_srvVehicles = false;  // the server answered HELLO_VEHICLES
 bool g_srvParks = false;     // ... and said it takes KIND_PARK (a car we leave behind stays, kept by it)
 bool g_srvPushes = false;    // ... and said it takes KIND_PUSH (a car no one drives is ours while we push it)
+bool g_srvRams = false;      // ... also from farther off, when our car is about to hit it (VEHICLES_RAM)
+bool g_srvVehHits = false;   // the server answered HELLO_VEH_HITS: windows and tyres we break on a copy go to its owner
 struct VehInfo {
     uint16_t owner = 0, epoch = 0;   // owner 0: the server keeps it, still
     std::map<int8_t, uint16_t> seats;  // seat -> player
@@ -2560,6 +2568,7 @@ void onNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& d);
 bool isChuting();
 bool chuteOpen();
 bool chute(Ped copy, int state);
+void forgetInjuredBody(uint16_t net);
 void injuredRemote(uint16_t net, Ped copy, bool injured);
 void drivebyRemote(uint16_t net, Ped copy, bool aiming, const float at[3], uint64_t now);
 bool isInjured();
@@ -2605,6 +2614,16 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
         g_srvVehicles = true;
         g_srvParks = parks;
         g_srvPushes = pushes;
+        g_srvRams = pushes && (b[0] & 4);  // VEHICLES_RAM (after 0.3.6)
+        return true;
+    }
+    if (kind == KIND_HELLO_VEH_HITS) {
+        if (b.empty() && !g_srvVehHits) logf("veh hits: the server passes windows and tyres we break on a car to its owner");
+        if (b.empty()) g_srvVehHits = true;
+        return true;
+    }
+    if (kind == KIND_VEH_HIT) {
+        if (b.size() >= 4) vsync::onHit(rd16(b, 0), b[2], b[3]);
         return true;
     }
     if (kind == 11) {
@@ -3516,10 +3535,14 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_srvVehicles = false;               // until this server answers:
             g_srvParks = false;
             g_srvPushes = false;
+            g_srvRams = false;
+            g_srvVehHits = false;
             g_deferredVehicleGrants.clear();
             g_vehInfo.clear();
             g_netOwner.clear();
             sendBlob(10, {});                    // KIND_HELLO_VEHICLES: we take vehicles handed over
+            if (g_cfg.vehState && g_cfg.vehParts)
+                sendBlob(KIND_HELLO_VEH_HITS, {});  // we tell a car's owner what we break on it, and break what we are told
             deformationsync::hello();
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground
@@ -3715,9 +3738,10 @@ int senderIntervalMs(const Remote& rm) {
 // walk_order=straight: a new go-straight order only when it changes something (each order restarts the stride): the
 // way turned past 20 deg, the copy is past half way to the last target, it is 1.5 m off the ordered line, 3 s passed,
 // or the order no longer moves the copy (a stop, a placing, a jump or a stance cleared
-// it): 0.6 s after it, the copy under 0.3 m/s while it should walk. Not GET_SCRIPT_TASK_STATUS: the probe logs never
-// showed what a running go-straight order answers (only 7, from copies that stood). True: keep the order running.
-bool keepStraight(Remote& rm, const float cur[3], float tx, float ty, float mbr, uint64_t now) {
+// it): 0.6 s after it (1.3 s when setting off), the copy under 0.3 m/s while it should walk. Not
+// GET_SCRIPT_TASK_STATUS: the probe logs never showed what a running go-straight order answers (only 7, from copies
+// that stood). True: keep the order running.
+bool keepStraight(Remote& rm, const float cur[3], float tx, float ty, float mbr, bool starting, uint64_t now) {
     float dx = tx - cur[0], dy = ty - cur[1], dl = std::sqrt(dx * dx + dy * dy);
     if (dl < 0.1f) return true;
     float nx = dx / dl, ny = dy / dl;
@@ -3738,13 +3762,12 @@ bool keepStraight(Remote& rm, const float cur[3], float tx, float ty, float mbr,
     // An order given at a walk while its player sets off (the first one goes at the first poses, 0.7 m/s) is not
     // sped up by the blend ratio held every frame: the copy walked on at 0.6-1.7 m/s for 2 s while its player ran
     // 4 m/s, fell 4.5 m behind and was placed (synctest 19-12, run and sprint lanes, at the start of every leg). A new
-    // order once the pace it needs is half a gait over the order's.
-    if (!renew && rm.psMbr >= 0.0f && mbr - rm.psMbr > 0.5f) {
+    // order once the pace it needs is half a gait over a walk's order (a run's takes any pace held).
+    if (!renew && gait::orderTooSlow(rm.psMbr, mbr)) {
         renew = true;
         why = 6;
     }
-    // Reading speed on the frame of a trim can report zero even during a stride.
-    if (!renew && mbr > 0.2f && now - rm.psAt > 600 && now != rm.strideAt && ENTITY::GET_ENTITY_SPEED(rm.ped) < 0.3f) {
+    if (!renew && mbr > 0.2f && gait::orderDead(ENTITY::GET_ENTITY_SPEED(rm.ped), now - rm.psAt, starting)) {
         renew = true;
         ++rm.psDead;
         why = 5;
@@ -3914,11 +3937,11 @@ std::string flagText(uint8_t f) {
     static const char* gait[] = {"still", "walk", "run", "sprint"};
     std::string s = gait[f & GAIT_MASK];
     if (f & F_JUMP) s += "+jump";
-    if (f & F_FALL) s += "+cae";
-    if (f & F_DUCK) s += "+agachado";
-    if (f & F_VEHICLE) s += "+vehiculo";
-    if (f & F_SWIM) s += "+nada";
-    if (f & F_CLIMB) s += "+trepa";
+    if (f & F_FALL) s += "+fall";
+    if (f & F_DUCK) s += "+crouch";
+    if (f & F_VEHICLE) s += "+vehicle";
+    if (f & F_SWIM) s += "+swim";
+    if (f & F_CLIMB) s += "+climb";
     return s;
 }
 
@@ -4276,12 +4299,16 @@ void dropBlip(Remote& rm) {
     rm.blipPed = Ped{};
 }
 
-void resetCrouchBody(Remote& rm) {
+void forgetBodyPlayback(Remote& rm) {
+    anim::forgetPersistentTasks(rm.stance, rm.chute, rm.scenario);
     // These observations belong to the materialized body's skeleton, not the
     // player ID. In particular a fallback must not survive a model swap.
     rm.crouchBone = -2;
     rm.crouchWay = 0;
     rm.crouchChecked = false;
+    rm.crouchTask = 0;
+    rm.crouchTaskOn = false;
+    rm.crouchTaskCheckAt = rm.crouchTaskCheckUntil = 0;
     rm.crouchVerify = {};
     rm.crouchState = 0;
     rm.crouchAt = rm.crouchCheckAt = rm.crouchCheckUntil = 0;
@@ -4313,7 +4340,7 @@ void deletePed(Remote& rm) {
     rm.phoneCopy = {};
     rm.spawned = false;
     rm.ped = Ped{};
-    resetCrouchBody(rm);
+    forgetBodyPlayback(rm);
 }
 
 // ---- stage 2: vehicles, weapons, health (remote side) ---------------------------------------
@@ -4329,9 +4356,12 @@ Vehicle vehicleFor(uint16_t net) {
     return Vehicle{};
 }
 
+bool guardedSpeedVec(Vehicle v, Vector3& out);
+
 pushask::In pushRead(uint16_t net, const Remote& rm, const Vector3& at) {
     pushask::In in;
     in.serverTakes = g_srvPushes;
+    in.serverRams = g_srvRams;
     const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
     in.dist = std::sqrt((c.x - at.x) * (c.x - at.x) + (c.y - at.y) * (c.y - at.y) + (c.z - at.z) * (c.z - at.z));
     auto vi = g_vehInfo.find(net);
@@ -4359,10 +4389,24 @@ void pushStep(Ped me, uint64_t now) {
         else weSit = true;
     }
     const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    Vector3 speed{};
+    const bool weDrive = g_srvRams && !(pusher == me) && guardedSpeedVec(pusher, speed);
     for (auto& [net, rm] : g_remotes) {
         if (rm.kind != ENTITY_VEHICLE || !rm.spawned || net >= 0xFF00 || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
         pushask::In in = pushRead(net, rm, at);
         in.weSit = weSit;
+        if (weDrive && in.dist <= 60.f) {
+            const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE), p = ENTITY::GET_ENTITY_COORDS(pusher, FALSE);
+            in.weDrive = true;
+            in.to[0] = c.x - p.x, in.to[1] = c.y - p.y, in.to[2] = c.z - p.z;
+            in.vel[0] = speed.x, in.vel[1] = speed.y, in.vel[2] = speed.z;
+            if (pushask::aboutToHit(k, in) && !pedInSeat(rm.ped, -1).valid() && asker.ram(k, net, in, now)) {
+                sendBlob(60, {static_cast<uint8_t>(net & 0xFF), static_cast<uint8_t>(net >> 8)});  // KIND_PUSH
+                if (asker.asks <= 30)
+                    logf("push: our car is about to hit vehicle %u (%s), %.0f m away, no one at its wheel: asked the server for it (%d so far)",
+                         net, vehInfoText(net).c_str(), in.dist, asker.asks);
+            }
+        }
         if (!pushask::worthTouch(k, in)) continue;
         if (pedInSeat(rm.ped, -1).valid()) continue;  // someone at its wheel here
         in.touching = vh::invoke<BOOL>(0xB3C37BDC65DCFB59ull, pusher, rm.ped) != 0;  // IS_ENTITY_TOUCHING_ENTITY
@@ -4701,6 +4745,8 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     }
     rm.carPlaced = false;  // put at its pose at once on the first frame (driveVehicle)
     rm.carPrevT = 0;
+    rm.carCarried = false;
+    rm.carSpotAt = 0;
     blend::reset(rm.blend);
     rm.carBoat = -1;
     rm.carAirSince = 0;
@@ -4944,6 +4990,37 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
             }
         }
     }
+    // A copy put down more than about 30 m from us does not move: the game takes the velocity written and leaves it
+    // there (it stood until it was 15 m off, car_snap, and jumped: a recorded drive seen from 33 m, 2026-12-21).
+    // ACTIVATE_PHYSICS, SET_ENTITY_DYNAMIC, a push or putting it down again at the same place do not free it; putting it
+    // at its pose, a little further on, did within a few frames. So such a copy is carried, put at its pose every frame,
+    // until it moves on from there by itself.
+    // Never within 20 m of us: there it moves, and one that does not is held by something, our own car maybe.
+    auto farFromUs = [&] {
+        Vector3 me = ENTITY::GET_ENTITY_COORDS(PLAYER::PLAYER_PED_ID(), FALSE);
+        return std::hypot(me.x - cur.x, me.y - cur.y) > 20.0f;
+    };
+    float moved = std::hypot(cur.x - rm.carSpot[0], cur.y - rm.carSpot[1]);
+    float step = poseHoriz * (rm.carPrevT ? static_cast<float>(now - rm.carPrevT) / 1000.0f : 0.0f);
+    if (still || snap || moved > (rm.carCarried ? std::max(0.03f, 0.5f * step) : 0.02f)) {
+        if (rm.carCarried) logf("car %u: carried no more (%s)", id, still ? "it stands" : snap ? "put back" : "it moves by itself");
+        rm.carCarried = false;
+        rm.carSpot[0] = cur.x;
+        rm.carSpot[1] = cur.y;
+        rm.carSpotAt = now;
+    } else if (!rm.carCarried && std::hypot(vx, vy) > 0.3f && now - rm.carSpotAt >= 100 && farFromUs()) {
+        rm.carCarried = true;
+        logf("car %u: does not move by itself: carried (%.2f m off)", id, errH);
+    }
+    if (rm.carCarried) {
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+        rm.carSpot[0] = p.pos[0];
+        rm.carSpot[1] = p.pos[1];
+        vx = p.vel[0];
+        vy = p.vel[1];
+        vz = p.vel[2];
+        ++rm.car.carried;
+    }
     if (!still) vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(vx, vy, vz));  // SET_ENTITY_VELOCITY
     // Its owner's spin shapes its angles between poses and past the newest (above); its angular velocity is never
     // written (in 0.2.9-beta.4 two players could not get out of their cars while it was written on the other's copy
@@ -4988,6 +5065,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
              "%d put back at once; %.1f m/s; on all wheels %d%%, left alone (still) %d%%, rotation written %d%%",
              id, cs.errSum / cs.n, cs.errMax, cs.aglSum / cs.n, cs.aglMax, cs.poseAglSum / cs.n, cs.snaps, speed,
              cs.wheels * 100 / cs.n, cs.still * 100 / cs.n, cs.rotSet * 100 / cs.n);
+        if (cs.carried) logf("car %u: carried %d%% of frames", id, cs.carried * 100 / cs.n);
         if (rm.carAirN)
             logf("car %u: height as its pose's %d frames (car_air=pose: %s)", id, rm.carAirN, rm.carBoat == 1 ? "a boat" : "off its wheels");
         // Turning with its spin: the copy should turn as far as its pose's spin did, with the rotation
@@ -5307,6 +5385,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
         // S11: adopt a matching local ambient ped within 2.5 m instead of double-spawning.
         Ped adopted;
         if (!g_job.state && npcsync::adoptAmbient(rm, adopted)) {
+            polishsync::forgetInjuredBody(id);
             rm.ped = adopted;
             rm.spawned = true;
             rm.spawnedModel = rm.model;
@@ -5374,6 +5453,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
              (unsigned long long)model, rm.spawnFails);
         return true;
     }
+    polishsync::forgetInjuredBody(id);
     rm.ped = ped;
     rm.spawned = true;
     rm.spawnedModel = model;
@@ -5660,7 +5740,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         rm.phoneCopy = {};
         rm.spawned = false;
         rm.ped = Ped{};
-        resetCrouchBody(rm);
+        forgetBodyPlayback(rm);
         rm.nextSpawnTry = now + 1000;
         return;
     }
@@ -6049,7 +6129,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
 
     // Stances (down, ducking, climbing) and punches: while one plays, no walk order and no placing.
     if (stanceRemote(id, rm, p, now)) return;
-    if (meleeRemote(id, rm, now)) return;
+    if (meleeRemote(id, rm, p.pos, now)) return;
 
     // Where it is and how fast it falls (for blend: the vertical speed stays the game's).
     float zVel = 0;
@@ -6114,31 +6194,45 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     const bool runner = onFoot && tg.gait >= gait::RUN;
     if (!onFoot || o.place) rm.runningAt = 0;
     else if (runner) rm.runningAt = now;
-    const float speedXY = std::hypot(p.vel[0], p.vel[1]);
-    const float strideDt = static_cast<float>(now - rm.strideAt) * 0.001f;
-    // On 1.0.2.1 the regular trim stops the running task. The flags below kept
-    // the stride in synctest. Never trim a stationary body along the run.
-    bool stride = false;
-    if (runner && !o.place && rm.psAt && std::fabs(dz) < 0.55f && !rm.psStopping) {
-        float step = gait::strideTrim(o.behind, strideDt);
-        if (speedXY > 1.0f && step != 0 && ENTITY::GET_ENTITY_SPEED(rm.ped) > 0.4f) {
-            stride = true;
-            o.placePos[0] = cur.x + step * p.vel[0] / speedXY;
-            o.placePos[1] = cur.y + step * p.vel[1] / speedXY;
-            o.placePos[2] = cur.z;
+    // A running copy is not moved along its way: its pace closes the gap (straightMbr). Each move cost the frame after
+    // it, and one frame in three stood still.
+    // It brakes when its player lets go of the stick: one order to where its player will stand, which the game stops at. Before, it waited until
+    // its player stood and was then held at the spot a few cm each frame: a ped moved each frame does not get on with its
+    // stop, so it ran on in place at 3-4 m/s for 1.4 s, went 1.9 m past (2.7 at most) and walked back.
+    if (onFoot && !rm.samples.empty()) {
+        const Pose& last = rm.samples.back().second;
+        const float lastSp = std::hypot(last.vel[0], last.vel[1]), own = ENTITY::GET_ENTITY_SPEED(rm.ped);
+        float slows = 0.0f;  // m/s2, over the last 0.1 s of its poses
+        for (size_t i = rm.samples.size(); i-- > 0;) {
+            const int32_t back = tdiff(rm.samples.back().first, rm.samples[i].first);
+            if (back < 100) continue;
+            if (back < 400) slows = (std::hypot(rm.samples[i].second.vel[0], rm.samples[i].second.vel[1]) - lastSp) * 1000.0f / static_cast<float>(back);
+            break;
         }
-    } else if (std::fabs(dz) < 0.55f && gait::braking(now, rm.runningAt, tg.gait, speedXY, o.err)) {
-        // The game can take another stride past a stop. Arrest it gradually
-        // at the destination without changing the body's height.
-        stride = follow::standConverge(curA, p.pos, std::min(0.03f, strideDt), o.placePos, 0.10f, 10.0f, 6.0f);
+        const bool letsGo = gait::lettingGo(last.flags & GAIT_MASK, lastSp, slows);
+        const float hx = last.pos[0] - curA[0], hy = last.pos[1] - curA[1];
+        const float left = lastSp > 0.3f ? (hx * last.vel[0] + hy * last.vel[1]) / lastSp : std::hypot(hx, hy);
+        const float way = left + gait::brakePath(lastSp);
+        if (!rm.brakeAt && rm.psAt && letsGo && gait::brakeNow(own, way, (last.flags & GAIT_MASK) == gait::STILL)) {
+            rm.brakeAt = now;
+            rm.brakeLow = lastSp;
+            rm.psStopping = false;
+            const float on = lastSp > 0.3f ? gait::brakePath(lastSp) / lastSp : 0.0f;
+            const float to[3] = {last.pos[0] + last.vel[0] * on, last.pos[1] + last.vel[1] * on, last.pos[2]};
+            bb(id, "brake", to, own);
+            goStraightCells(rm.ped, to[0], to[1], to[2], gait::blendFor(own), -1, g_cfg.stopSlide, 40000.0f);
+        } else if (rm.brakeAt && (gait::goesOn(lastSp, rm.brakeLow, last.flags & GAIT_MASK, slows) || (own < 0.3f && lastSp < 0.3f) || now - rm.brakeAt > 2500)) {
+            rm.psAt = rm.brakeAt = 0;
+        }
+        if (rm.brakeAt) rm.brakeLow = std::min(rm.brakeLow, lastSp);
+    } else {
+        rm.brakeAt = 0;
     }
-    if (stride) {
-        rm.strideAt = now;
-        o.place = o.trim = o.caught = true;
-    }
+    const bool brakes = rm.brakeAt != 0;
+    if (brakes && o.place && o.trim) o.place = o.trim = o.caught = false;  // moved, its brake would not go on
     if (o.place && o.trim) {
         ++rm.diagMove.trimmed;
-        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(o.placePos[0], o.placePos[1], o.placePos[2]), stride, stride, FALSE, stride ? -1.0f : 0.0f);
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(o.placePos[0], o.placePos[1], o.placePos[2]), FALSE, FALSE, FALSE, 0.0f);
     } else if (o.place && o.caught) {  // catch-up: a few cm, no black-box line (every frame while it lasts)
         ++rm.diagMove.caught;
         ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(o.placePos[0], o.placePos[1], o.placePos[2]), FALSE, FALSE, FALSE, -1.0f);
@@ -6200,13 +6294,22 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     // gap along the way, at most 1.4 v + 1), worked out every frame: given with each order and held between them.
     float spNow = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]);
     float catchCap = 1.4f * spNow + 1.0f;
-    if (spNow < 2.4f) catchCap = std::fmin(catchCap, g_cfg.walkCatchup * spNow);  // walk_catchup: a walk stays a walk
+    if (spNow < 2.4f) catchCap = std::fmin(catchCap, gait::walkCap(spNow, o.behind, g_cfg.walkCatchup));  // walk_catchup: a walk stays a walk
     // ...and less while it is ahead (down to 0.6 v): a copy past its pose kept its player's pace, and a runner that had
     // caught up ran on 2-4 m ahead at 5.5-6 m/s against 4, so it was 4-8 m past the end of the lane when its player
     // stopped, and was placed back 8 m (synctest 19-12, run, sprint and runjump lanes).
-    float paceFor = o.behind >= 0.0f ? spNow + 0.6f * o.behind : std::fmax(spNow + 0.6f * o.behind, 0.6f * spNow);
-    float straightMbr = gait::pace(mbrForSpeed(std::fmin(paceFor, catchCap)),
-                                   g_cfg.inputGait ? static_cast<uint8_t>(p.flags & GAIT_MASK) : 0);
+    float paceFor = o.behind >= 0.0f ? gait::catchPace(spNow, o.behind) : std::fmax(spNow + 0.6f * o.behind, 0.6f * spNow);
+    float straightMbr = gait::blendFor(std::fmin(paceFor, catchCap));
+    bool startsRun = false;  // a copy that stands (or nearly) while its player sets off into a run
+    float newestSp = 0.0f;
+    if (!rm.samples.empty()) {
+        const Pose& last = rm.samples.back().second;
+        newestSp = std::hypot(last.vel[0], last.vel[1]);
+        startsRun = gait::startsRunning(ENTITY::GET_ENTITY_SPEED(rm.ped), spNow, newestSp, last.flags & GAIT_MASK);
+    }
+    // Held at the top pace too until it runs: held at the pace of its player's first poses (1.1-1.3) some set off at a
+    // walk for 1-2 s under a run's order, 5-8 m behind a sprint.
+    if (onFoot) straightMbr = startsRun ? 3.0f : gait::walkStart(straightMbr, ENTITY::GET_ENTITY_SPEED(rm.ped), spNow, newestSp);
     // aim_sync: an aiming copy keeps its weapon up; its walk and stand orders become aim orders.
     // The blend ratio held while it walks aiming is the one with the gap in it (straightMbr: more while behind, less while
     // ahead). With its player's speed alone the copy walked aiming at 1.0-1.1 m/s against 1.4, fell 5 m behind in a
@@ -6215,7 +6318,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     // stop_ahead: its player's newest pose has stopped (drawn ~0.1 s later here): one go-straight order to that spot,
     // which the copy slows down for, and no other walk order until it stands or its player moves again.
     bool stopping = false;
-    if (g_cfg.stopAhead && !aimHolds && !rm.samples.empty()) {
+    if (g_cfg.stopAhead && !aimHolds && !brakes && !rm.samples.empty()) {
         const Pose& last = rm.samples.back().second;
         float lastSp = std::hypot(last.vel[0], last.vel[1]);
         float d = std::hypot(last.pos[0] - curA[0], last.pos[1] - curA[1]);
@@ -6234,7 +6337,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 if (rm.runningAt && now - rm.runningAt < 350 && d < 1.5f)
                     TASK::TASK_STAND_STILL(rm.ped, 600);
                 else
-                    goStraightCells(rm.ped, last.pos[0], last.pos[1], last.pos[2], std::fmax(mbrForSpeed(own), 0.5f), -1, g_cfg.stopSlide, 40000.0f);
+                    goStraightCells(rm.ped, last.pos[0], last.pos[1], last.pos[2], std::fmax(gait::blendFor(own), 0.5f), -1, g_cfg.stopSlide, 40000.0f);
                 rm.psAt = now;
             }
             stopping = d > 0.25f && now - rm.psStopAt < 2500;
@@ -6242,7 +6345,29 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             rm.psStopping = false;
         }
     }
-    if (o.task && !aimHolds && !stopping) {
+    // The first poses of a run, under 0.5 m/s, would get a go-to at a walk that the run's order then interrupts: none, and
+    // the turn to give orders is not used up, so the run's goes as soon as its way is known.
+    bool leaves = false;  // its player's newest pose moves off: one order at once, and none from the drawn pose until it moves
+    if (onFoot && !aimHolds && !stopping && !brakes && !o.place && !rm.samples.empty() && now - rm.lastJump > 1500) {
+        const Pose& last = rm.samples.back().second;
+        const float lastSp = std::hypot(last.vel[0], last.vel[1]);
+        leaves = gait::leaves(ENTITY::GET_ENTITY_SPEED(rm.ped), spNow, lastSp);
+        if (leaves) {
+            const float way = gait::horizon(gait::orderSpeed(lastSp, startsRun ? gait::RUN : gait::STILL), g_cfg.runHorizon);
+            const float to[3] = {last.pos[0] + last.vel[0] / lastSp * way, last.pos[1] + last.vel[1] / lastSp * way, last.pos[2]};
+            const float mbr = startsRun ? 3.0f : std::fmax(gait::blendFor(lastSp), gait::walkStartBlend(lastSp));
+            if (!keepStraight(rm, curA, to[0], to[1], mbr, true, now)) {
+                bb(id, "leave", to, mbr);
+                goStraightCells(rm.ped, to[0], to[1], to[2], mbr, -1, 0.0f, 40000.0f);
+            }
+        }
+    }
+    const bool holdStart = leaves || (onFoot && !rm.psAt && startsRun && spNow <= 0.5f);
+    if (o.task && holdStart) rm.follow.lastTask = 0, rm.follow.lastIssued = 0;
+    // Within 0.25 m of the spot the stop order is no longer waited for, but it still runs: the drawn pose, still slowing
+    // down, would get one far ahead over it, and the copy walked 0.9 m past and stood there.
+    const bool stopRuns = rm.psStopping && rm.psAt && now - rm.psStopAt < 2500;
+    if (o.task && !aimHolds && !stopping && !stopRuns && !holdStart && !brakes) {
         // The walk order's speed argument is the gait: 1 walk, 2 run, 3 sprint as in GTA V.
         float b = o.blend;
         float sp = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]);
@@ -6263,8 +6388,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 tx = o.goal[0] + p.vel[0] / sp * horizon;
                 ty = o.goal[1] + p.vel[1] / sp * horizon;
             } else if (gl > 0.1f) { tx = curA[0] + gx / gl * horizon; ty = curA[1] + gy / gl * horizon; }
-            float mbr = gait::orderPace(straightMbr, orderGait);
-            if (!keepStraight(rm, curA, tx, ty, mbr, now)) {
+            float mbr = gait::orderPace(straightMbr, orderGait, startsRun);
+            if (!keepStraight(rm, curA, tx, ty, mbr, startsRun || ENTITY::GET_ENTITY_SPEED(rm.ped) < gait::kStartShare * sp, now)) {
                 float to[3] = {tx, ty, o.goal[2]};
                 bb(id, "straight", to, mbr);
                 goStraightCells(rm.ped, tx, ty, o.goal[2], mbr, -1, 0.0f, 40000.0f);
@@ -6278,14 +6403,25 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                      std::hypot(last.pos[0] - curA[0], last.pos[1] - curA[1]), sp, rm.psStopping ? "on" : "off");
             }
             if (rm.psAt) ++rm.psReset[0];
+            const bool sameGoTo = !rm.psAt && rm.goToAt && gait::goToRepeats(now - rm.goToAt, std::hypot(o.goal[0] - rm.goToPos[0], o.goal[1] - rm.goToPos[1]));
             rm.psAt = 0;
-            bb(id, "goto", o.goal, b);
-            TASK::TASK_GO_TO_COORD_ANY_MEANS(rm.ped, vec(o.goal[0], o.goal[1], o.goal[2]), b, Entity{}, FALSE, 0, 0.0f);
+            if (!sameGoTo) {
+                rm.goToAt = now;
+                rm.goToPos[0] = o.goal[0]; rm.goToPos[1] = o.goal[1];
+                bb(id, "goto", o.goal, b);
+                // Near: straight there. The path-finding go-to does not move a copy for 1.2 s when the spot is 1-2 m off, and
+                // a run ordered within 0.3 s of one did not start (3 of 17 starts, 7 m behind).
+                if (std::hypot(o.goal[0] - curA[0], o.goal[1] - curA[1]) < 3.0f)
+                    goStraightCells(rm.ped, o.goal[0], o.goal[1], o.goal[2], std::fmin(b, 1.0f), -1, g_cfg.stopSlide, 40000.0f);
+                else
+                    TASK::TASK_GO_TO_COORD_ANY_MEANS(rm.ped, vec(o.goal[0], o.goal[1], o.goal[2]), b, Entity{}, FALSE, 0, 0.0f);
+            }
         }
     }
     if (o.place && !o.caught) {  // a placing may end the order: the next one goes at once
         if (rm.psAt) ++rm.psReset[1];
         rm.psAt = 0;
+        rm.goToAt = 0;
     }
     // How a copy whose player stopped is held (jump ways 19 and 20, for the jumptest; every other way: the endless
     // TASK_STAND_STILL as before). A standing copy did not take TASK_JUMP 2 of 3 times (12-15), and the projects whose
@@ -6294,12 +6430,13 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     // first, 20 the second (with TASK_STAND_STILL only when the blend ratio native is refused).
     // 21 (sixm): no task at all (the go-to arrives and ends); 22: its tasks cleared, nothing given.
     int holdWay = g_cfg.jumpMode >= 19 && g_cfg.jumpMode <= 22 ? g_cfg.jumpMode : 0;
-    if (o.stand && (aimHolds || stopping)) rm.standPending = !aimHolds;  // stop_ahead: not before it got there
+    if (o.stand && (aimHolds || stopping || brakes)) rm.standPending = !aimHolds;  // stop_ahead: not before it got there
     if (!rm.follow.standing) rm.standPending = false;
-    bool standNow = !aimHolds && !stopping && (o.stand || rm.standPending);
+    bool standNow = !aimHolds && !stopping && !brakes && (o.stand || rm.standPending);
     // No CLEAR and no TASK_STAND_STILL (jump ways 19-22 keep their own holds).
     const bool noHold = holdWay == 0;
     if (standNow) {
+        rm.goToAt = 0;
         // A go-straight order still running without stop_ahead having ended it: one short order to the stop spot
         // (it arrives and ends), else the copy would walk on to the far end of the order with nothing to stop it.
         const bool orderRuns = rm.psAt && !rm.psStopping;
@@ -6314,7 +6451,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         if (noHold) {
             if (orderRuns) {
                 float own = ENTITY::GET_ENTITY_SPEED(rm.ped);
-                goStraightCells(rm.ped, p.pos[0], p.pos[1], p.pos[2], std::fmax(mbrForSpeed(own), 0.5f), -1, g_cfg.stopSlide, 40000.0f);
+                goStraightCells(rm.ped, p.pos[0], p.pos[1], p.pos[2], std::fmax(gait::blendFor(own), 0.5f), -1, g_cfg.stopSlide, 40000.0f);
             }
             rm.standRenewAt = 0;
         } else if (holdWay != 21) {
@@ -6341,7 +6478,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     }
     // With no stand-still task the copy drifts a little: closed gently while it stands and does not
     // jump (a ped placed every frame plays no animation, so never within 1.5 s of a jump or while its order ends).
-    if (noHold && rm.follow.standing && !aimHolds && !stopping && !rm.psAt && now - rm.lastJump > 1500 && !rm.jumpAnim &&
+    const float newestMps = rm.samples.empty() ? spNow : std::hypot(rm.samples.back().second.vel[0], rm.samples.back().second.vel[1]);
+    if (noHold && gait::easesInPlace(spNow, newestMps) && rm.follow.standing && !aimHolds && !stopping && !rm.psAt && now - rm.lastJump > 1500 && !rm.jumpAnim &&
         ENTITY::GET_ENTITY_SPEED(rm.ped) < 0.3f) {
         float dt = std::min(0.1f, static_cast<float>(now - rm.standConvAt) / 1000.0f);
         float to[3];
@@ -6373,7 +6511,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     // Under a running go-straight order, its blend ratio held every frame (as VI-MP by elaaabozak
     // does): a copy that falls behind a runner speeds up at once, with no new order and no restarted stride. 13-12 logs
     // without it: copies ran at 71-73 % of their player and sprinted at 42-81 %, and were placed 8 m.
-    if (rm.psAt && spNow > 0.5f && !aimHolds && !rm.psStopping) {
+    if (!brakes && rm.psAt && spNow > 0.5f && !aimHolds && !rm.psStopping) {
         PED::SET_PED_MAX_MOVE_BLEND_RATIO(rm.ped, 3.0f);
         TASK::SET_PED_DESIRED_MOVE_BLEND_RATIO(rm.ped, straightMbr);
         ++rm.diagMove.blendN;
@@ -10620,6 +10758,14 @@ void scriptMain() {
         env.nuiFrame = true;
         env.devtoolsOff = nuiDevtoolsOff;
         env.pauseMenu = []() { return pausekeep::menuUp(); };
+        // The shared clock as we stamp and draw with it (g_shownClock: the quickest of the last 8 pongs, reached a
+        // little at a time, so a script never sees it jump back), in the server's own 64-bit ms.
+        env.serverTime = [](int64_t& ms) {
+            if (!g_clock.have) return false;
+            const double off = g_shownClock.have ? g_shownClock.offset : static_cast<double>(g_clock.offset);
+            ms = static_cast<int64_t>(nowMs()) + static_cast<int64_t>(std::llround(off));
+            return true;
+        };
         env.pressPhone = []() { return keyfilter::press(VK_UP, keyfilter::kPressMs); };
         env.blockPause = []() {
             if (pausekeep::menuUp()) return;

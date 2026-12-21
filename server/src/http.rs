@@ -27,6 +27,9 @@ use vimp_proto::sha256;
 #[derive(Debug, Default, Clone)]
 pub struct Info {
     pub version: String,
+    /// vimp_min_client_version: the oldest game let in ("minClient"), None when any is. `vimp play` reads it to
+    /// say so before it opens the game.
+    pub min_client: Option<String>,
     pub max: usize,
     /// (id, name)
     pub players: Vec<(u16, String, i64)>,
@@ -175,10 +178,11 @@ impl Info {
                 // also puts the picture here, in base64; nothing of VI:MP's reads it, so it is left out.)
                 let icon = self.banner.as_ref().map(|i| format!("\"bannerVersion\":\"{}\",", i.version)).unwrap_or_default()
                     + &self.icon.as_ref().map(|i| format!("\"iconVersion\":\"{}\",", i.version)).unwrap_or_default();
+                let min = self.min_client.as_ref().map(|v| format!("\"minClient\":{},", esc(v))).unwrap_or_default();
                 let fallback = if self.chat_fallback { "\"commandFallback\":true," } else { "" };
                 // FXServer's fields, then VI:MP's chat: the clients' /help lists these commands and sends them here.
                 Some(format!(
-                    "{{\"enhancedHostSupport\":false,{icon}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{{fallback}\"commands\":[{}]}}}}",
+                    "{{\"enhancedHostSupport\":false,{icon}{min}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{{fallback}\"commands\":[{}]}}}}",
                     res.join(","),
                     esc(&format!("VI:MP {}", self.version)),
                     vars.join(","),
@@ -525,6 +529,8 @@ mod tests {
         );
         let fallback = Info { chat_fallback: true, ..i.clone() };
         assert!(fallback.respond("/info.json").unwrap().contains(r#""vimpChat":{"commandFallback":true,"commands":["passive""#));
+        let min = Info { min_client: Some("0.4.0".into()), ..i.clone() };
+        assert!(min.respond("/info.json").unwrap().contains(r#","minClient":"0.4.0","resources":"#));
         assert_eq!(
             i.respond("/players.json?x=1").unwrap(),
             r#"[{"endpoint":"127.0.0.1","id":1,"identifiers":["vimp:Ana"],"name":"Ana","ping":42},{"endpoint":"127.0.0.1","id":2,"identifiers":["vimp:Eva \"the boss\""],"name":"Eva \"the boss\"","ping":0}]"#

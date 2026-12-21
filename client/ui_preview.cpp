@@ -8,7 +8,7 @@
 // 8 waiting on playerConnecting, 9 refused with a long reason, 10 the menu's debug page (more rows than fit: scrolled),
 // 11 voice as the corner loudspeaker (we talk, two others talk), 12 the loudspeaker quiet, 15 the connection-lost box
 // (counting down), 16 the same once disconnected, 17 the F8 console, 18 the same with a filter, 19 with a line picked,
-// 20 with an object open.
+// 20 with an object open, 21 downloading, 22 refused, 23 refused with a long reason and session history.
 //
 // VIMP_PREVIEW_THEME=<theme.json> draws it in a player's theme (personal.h), as the game would.
 #include <windows.h>
@@ -268,7 +268,15 @@ int wmain(int argc, wchar_t** argv) {
             }
             chatBox(v);
             if (scene == 14) fpsBadge(61);
-        } else if (scene == 11) {
+        } else if (scene == 22 || scene == 23) {
+            JoinScreenView v{5, "192.0.2.1:7788", "Alex", "CONNECTION REFUSED", "[QBCORE] - Duplicate Rockstar License Found", 1.f, 0, {}};
+            if (scene == 23) {
+                v.detail = "Your application is still under review. Please check your email for an invitation before joining again.\n"
+                           "Reference: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+                v.log = {"Connecting to 192.0.2.1:7788", "Sending handshake...", "Checking application status..."};
+            }
+            joinScreen(v);
+        } else if (scene == 21) {
             joinScreen({2, "Leonida Roleplay · 190.12.44.7:7788", "Alex", "DOWNLOADING RESOURCES", "sessionmanager/shared.lua", 0.54f, 3,
                         {"Connecting to 190.12.44.7:7788", "Sending handshake...", "Requesting resources...", "Downloading sessionmanager/fxmanifest.lua",
                          "Downloading sessionmanager/shared.lua", "Downloading hardcap/server.lua"}});

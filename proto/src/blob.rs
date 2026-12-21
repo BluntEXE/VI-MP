@@ -398,6 +398,19 @@ pub fn read_obj_state(b: &[u8]) -> Option<(u32, [f32; 3], u8, u8, u16)> {
 pub const VEHICLES_PARK: u8 = 1;
 /// Bit 1 (after 0.3.5-beta.7): it takes KIND_PUSH.
 pub const VEHICLES_PUSH: u8 = 2;
+/// Bit 2 (after 0.3.6): it takes KIND_PUSH from farther off when the car the player drives closes in on the vehicle
+/// (`push_reach`), so a parked car about to be hit is the driver's before the crash.
+pub const VEHICLES_RAM: u8 = 4;
+
+/// How far, in metres, a KIND_PUSH is taken from: PUSH_REACH_M, and RAM_REACH_S seconds of the way the pusher's car
+/// makes towards the vehicle (`closing`, m/s), at most RAM_REACH_MAX_M.
+pub const PUSH_REACH_M: f32 = 12.0;
+pub const RAM_REACH_S: f32 = 0.6;
+pub const RAM_REACH_MAX_M: f32 = 45.0;
+pub fn push_reach(closing: f32) -> f32 {
+    let closing = if closing.is_finite() { closing.max(0.0) } else { 0.0 };
+    (PUSH_REACH_M + RAM_REACH_S * closing).min(RAM_REACH_MAX_M)
+}
 
 /// Client to server (body: nothing): "what do your resources use?" (the F8 console's `resmon`). The server answers with
 /// one KIND_RESMON. Only a player the access lists allow `command.resmon` gets the numbers; the others get
@@ -440,6 +453,17 @@ pub const KIND_HELLO_PLATES: u8 = 64;
 pub const KIND_HELLO_DEFORMATION: u8 = 65;
 /// Both ways, reliable. Vehicle net, ownership epoch, shape revision and a VDF1 record.
 pub const KIND_DEFORMATION: u8 = 66;
+/// Empty both ways, after HELLO_VEHICLES (67 is taken by a pending feature). Client: "I tell the owner of a car what
+/// I break on my copy of it, and break on mine what others tell me". Server, in answer: "I pass KIND_VEH_HIT on".
+/// A client sends KIND_VEH_HIT only to a server that answered, and the server passes one only to an owner that said
+/// it; an older client or server never says it, and a window shot on a copy stays broken in the shooter's game only,
+/// as before.
+pub const KIND_HELLO_VEH_HITS: u8 = 68;
+/// Both ways (see `veh_hit`). Client to server: on our copy of someone else's vehicle these windows and tyres broke,
+/// and its owner's state did not say they were. The server passes it, as it came, to the vehicle's owner when the
+/// sender is in its routing bucket within VEH_HIT_REACH of it, at most VEH_HITS_PER_S a second from one sender.
+/// Server to client: break them on your vehicle (its next VEHSTATE takes them to everyone).
+pub const KIND_VEH_HIT: u8 = 69;
 
 /// One resource in a KIND_RESMON.
 #[derive(Debug, Clone, PartialEq)]
@@ -849,6 +873,25 @@ pub fn read_push(b: &[u8]) -> Option<u16> {
     read_park(b)
 }
 
+/// KIND_VEH_HIT: u16 the vehicle's net id, u8 the windows broken (bit = window index 0..7, as VEHSTATE's), u8 the
+/// tyres burst (bit = wheel index 0..7). Longer data is read as far as it is known.
+pub fn veh_hit(net: u16, windows: u8, tyres: u8) -> Vec<u8> {
+    let mut v = net.to_le_bytes().to_vec();
+    v.push(windows);
+    v.push(tyres);
+    v
+}
+
+/// None: too short, or nothing broken.
+pub fn read_veh_hit(b: &[u8]) -> Option<(u16, u8, u8)> {
+    let h: &[u8; 4] = b.get(..4)?.try_into().ok()?;
+    let (windows, tyres) = (h[2], h[3]);
+    if windows == 0 && tyres == 0 {
+        return None;
+    }
+    Some((u16::from_le_bytes([h[0], h[1]]), windows, tyres))
+}
+
 /// KIND_WORLD: u8 hour (0..23), u8 minute, u8 second, u8 flags (bit 0: the clock stands still; bit 1: no clock,
 /// each game keeps its own), u16 the real milliseconds a game minute lasts (the game's own: 2000; real time: 60000),
 /// u32 the weather (joaat of its id, as SET_WEATHER_TYPE takes it; 0: each game keeps its own), u16 the seconds a
@@ -1160,6 +1203,18 @@ mod tests {
         assert_eq!(read_hello_integrity(&[INTEGRITY_LAYER, 0xFF]) & INTEGRITY_LAYER, INTEGRITY_LAYER, "later bytes are not read");
         let upper = vec![IntegrityFile { place: PLACE_MODS, flags: 0, sha256: [0; 32], name: "Trainer.ASI".into() }];
         assert_eq!(read_integrity(&integrity(&upper)).unwrap()[0].name, "trainer.asi");
+    }
+
+    #[test]
+    fn veh_hit_round_trip() {
+        use super::*;
+        assert_eq!(read_veh_hit(&veh_hit(0x1234, 0b101, 0b10)), Some((0x1234, 0b101, 0b10)));
+        assert_eq!(read_veh_hit(&veh_hit(7, 0, 0)), None, "nothing broken");
+        assert_eq!(read_veh_hit(&[7, 0, 1]), None, "cut short");
+        let mut more = veh_hit(7, 1, 0);
+        more.push(0xFF);
+        assert_eq!(read_veh_hit(&more), Some((7, 1, 0)), "later bytes are not read");
+        assert!(KIND_HELLO_VEH_HITS > KIND_DEFORMATION && KIND_VEH_HIT > KIND_HELLO_VEH_HITS);
     }
 
     #[test]

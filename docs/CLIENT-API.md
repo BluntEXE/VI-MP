@@ -32,7 +32,28 @@ Client scripts are downloaded from whichever server a player joins, so `vimp.asi
 - **Opt-out switch:** setting `scripts=0` in `vimp.ini` disables downloading and running all server scripts.
 - **Native call safety:** `Citizen.InvokeNative` only allows native IDs present in `client/natives_fivem.inc`; untyped (`any`) numeric arguments are truncated to 32 bits and rejected if they address committed process memory; strings are copied into a guarded 4 MB arena. A few natives whose parameters in the table are wrong and hang the game are refused with a Lua error, by name and through `InvokeNative` alike: `SetAmmoInClip` (`client/scripts.cpp`, `kRefusedNatives`).
 
-All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `SetTimeout`, `ClearTimeout`, `promise.new`, `Citizen.Await`, `AddEventHandler`, `RemoveEventHandler`, `RegisterNetEvent`, `TriggerEvent`, `exports`, `GlobalState`, `Player`, `Entity`, `AddStateBagChangeHandler`, `GetConvar*`, `AddConvarChangeListener`, `RegisterCommand`, `ExecuteCommand`, `LoadResourceFile`, `GetCurrentResourceName`, `IsDuplicityVersion`, `IsVimp`, `GetGameName`, `GetGameTimer`, `GetHashKey`/`joaat`, `vector2/3/4`/`quat`, `msgpack`, `json`) are also available on the client.
+All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `SetTimeout`, `ClearTimeout`, `promise.new`, `Citizen.Await`, `AddEventHandler`, `RemoveEventHandler`, `RegisterNetEvent`, `TriggerEvent`, `exports`, `GlobalState`, `Player`, `Entity`, `AddStateBagChangeHandler`, `GetConvar*`, `AddConvarChangeListener`, `RegisterCommand`, `ExecuteCommand`, `LoadResourceFile`, `GetCurrentResourceName`, `IsDuplicityVersion`, `IsVimp`, `GetGameName`, `GetGameTimer`, `GetVimpServerTime`, `GetHashKey`/`joaat`, `vector2/3/4`/`quat`, `msgpack`, `json`) are also available on the client.
+
+### Shared server clock
+
+`GetVimpServerTime()` returns the server's clock in ms (see [SERVER-API.md](SERVER-API.md#resources--utilities-shared)),
+or `nil` until the game has heard from the server. It is the clock `vimp.asi` stamps and draws every pose with, so a
+script that schedules with it lines up with what the player sees of the others.
+
+- **How it is estimated:** the game pings the server once a second. Of the last 8 answers it takes the one with the
+  shortest round trip and assumes half of it was the way back. The error is at most half that round trip (the share
+  of it the two directions do not split evenly), usually a few ms; it is re-estimated every second, so the two PCs'
+  clocks drifting apart never builds up.
+- **How it moves:** smoothly. A new estimate is reached at no more than 5 % faster or slower than real time, so the
+  value never goes back; only an estimate more than 250 ms away (the first ones, a long pause) is taken at once.
+- **Units:** an integer, ms since `vimp-server` started, the same number the server's `GetVimpServerTime()` gives.
+
+```lua
+RegisterNetEvent('race:start', function(at)  -- `at`: a GetVimpServerTime() of the server's
+    while (GetVimpServerTime() or at) < at do Wait(0) end
+    print('go!')
+end)
+```
 
 ---
 
@@ -89,7 +110,7 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetPlayerPed(playerIdx)` | `playerIdx: integer` | `entity` | Ped handle (`0` if remote player is out of scope). |
 | `GetPlayerLanguage()` | — | `string \| nil` | Local launcher language at launch, including the language resolved by Automatic (e.g. `es` or `pt-BR`). A CLI launch without an explicit setting or an older launcher returns `nil`. Independent of the game's `GetCurrentLanguage()`. Older clients lack this function, so check it before calling. No remote lookup or network message. |
 | `GetPlayerName(playerIdx)` | `playerIdx: integer` | `string \| nil` | Display name. |
-| `NetworkIsPlayerActive(playerIdx)` / `NetworkIsPlayerConnected` | `playerIdx: integer` | `boolean` | True if local player or active remote player. |
+| `NetworkIsPlayerActive(playerIdx)` / `NetworkIsPlayerConnected` | `playerIdx: integer` | `boolean` | True for `PlayerId()` or an active remote index. An unresolved lookup (`-1`) returns false; use `PlayerId()` to test yourself. |
 | `NetworkIsSessionStarted()` | — | `boolean` | Always `true` once client scripts start. |
 | `IsPlayerDead(playerIdx)` | `playerIdx: integer` | `boolean` | Checks local player death (`IsEntityDead(GetPlayerPed(p))` for remote peds). |
 | `IsPauseMenuActive()` | — | `boolean` | **VI:MP wrapper:** detects Escape pause menu (GTA VI has no native for this). |
@@ -342,7 +363,7 @@ a change to allow for deferred sprites. Remove your blips as usual when stopping
 | `invalid_sprite` | The game's sprite has no usable dimensions. |
 | `invalid_visibility` | Expected a boolean. |
 | `invalid_highlight` | Pass a boolean for the tab highlight. |
-| `invalid_icon` | Expected a tab icon hash or a supported description icon, depending on the function. |
+| `invalid_icon` | Expected a tab picture key or native UI asset name, or a supported description icon for a blip. |
 | `not_tab` | Only custom top-level categories have a sidebar icon and highlight. |
 | `map_unavailable` | The map registry is not ready. |
 | `invalid_styles` | The game's style list is unavailable. |
@@ -354,9 +375,16 @@ a change to allow for deferred sprites. Remove your blips as usual when stopping
 Each call returns `true` when the local registry accepts the change, or `false, reason`. The map takes a snapshot when it opens. Close and reopen
 it to see edits. Register the layout once per resource, then assign blips as you create them.
 
-- `CreateMapCategory(id, label[, icon])` appends a tab. Use a 32-bit game icon hash or omit it for the default.
+- `CreateMapCategory(id, label[, icon])` appends a tab. Omit the icon for the default book.
 - `SetMapCategoryIcon(id, icon)` replaces the sidebar icon on a custom tab. Use zero to restore the
-  default book. These are native sidebar picture keys. A world sprite hash may produce an empty icon.
+  default book. Both functions accept a short stock picture key, a full 64-bit UI picture key
+  (Lua integer or hexadecimal string prefixed with `0x`), or a native UI asset name such as
+  `filter_opportunities` (up to 128 ASCII letters, digits and underscores, no leading digit).
+  Signed 32-bit integers are short keys. Use a full hex string to disambiguate them.
+  On game build 1.0.2.1, the sidebar also displays `app_icon_police_scanner`
+  (`0x9F9F2856EB95939E`), a UI image outside the stock filters.
+  The game must have the image available. Unknown names, world sprites and incompatible images
+  may leave the icon blank even when the call succeeds.
 - `SetMapCategoryHighlighted(id, boolean)` requests the native highlighted or plain tab appearance.
   This is independent of focus and does not change the icon or the visibility of Story.
 - `SetMapCategoryIconColor(id, rgbOrNil)` sets the icon tint for a tab created by this resource.
@@ -395,7 +423,8 @@ up to 128 rows, including headings. The client reserves up to 1,024 distinct cat
 | `category_limit`, `tab_limit`, `row_limit` | The category, tab or row budget is full. |
 | `map_storage` | The client could not store the change. |
 
-The client resolves these 32-bit keys to the corresponding stock pictures before hiding any tabs.
+The client resolves these 32-bit keys even when freeroam or story progress omits the corresponding GTA tab.
+Hiding a tab also leaves its icon available for custom tabs.
 
 | Tab | Picture key | Tab | Picture key |
 |---|---|---|---|
@@ -596,7 +625,7 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 |---|---|
 | `F4` | ViceHook menu |
 | `F5` – `F10` | Game layer (larp / VODKA modes, cursor lock, camera, performance panel, settings) |
-| `INSERT` / `` ` `` (`OEM_3`) | ViceHook plugin reload & native console |
+| `` ` `` (`OEM_3`) | ViceHook's native console (`reload` there reloads the plugins; Insert no longer does) |
 | `F2`, `F3`, `F8`, `F11`, `T`, `N` | Default VI:MP keys (configurable in `vimp.ini`; `F8` is hidden from the game layer) |
 
 ---
