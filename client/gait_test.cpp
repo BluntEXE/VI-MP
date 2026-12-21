@@ -57,16 +57,9 @@ int main() {
     check(startsRunning(0.0f, 0.8f, 2.4f, WALK), "faster than any walk: a run");
     check(!startsRunning(0.0f, 1.4f, 1.4f, WALK), "a walk is not ordered as a run");
     check(!startsRunning(4.8f, 5.0f, 5.0f, SPRINT), "a copy at speed is not setting off");
-    {
-        bool on = false;
-        check(pushSpeed(0.5f, 5.0f, 5.0f, on) == 0.0f && !on, "a small gap is the pace's to close");
-        check(pushSpeed(2.0f, 1.0f, 5.0f, on) == 0.0f && !on, "a copy that does not run yet is not slid along");
-        check(pushSpeed(1.0f, 5.0f, 5.0f, on) > 6.0f && on, "well behind: faster than its player");
-        check(pushSpeed(5.0f, 6.0f, 6.5f, on) == 9.0f && on, "but never by more than 2.5 m/s");
-        check(pushSpeed(0.5f, 7.0f, 5.0f, on) > 5.0f && on, "until the gap is closed");
-        check(pushSpeed(0.2f, 7.0f, 5.0f, on) == 0.0f && !on, "then its stride again");
-        check(pushSpeed(2.0f, 1.4f, 1.4f, on) == 0.0f, "a walk is never pushed");
-    }
+    check(catchPace(5.0f, 0.5f) < 5.4f && catchPace(5.0f, 2.0f) > 7.2f, "a small gap is closed gently, 2 m at the top pace");
+    check(walkCap(1.4f, 0.3f, 1.25f) < 1.8f && walkCap(1.4f, 1.0f, 1.25f) > 2.0f, "a walk well behind goes half as fast again");
+    check(leaves(0.0f, 0.2f, 0.7f) && !leaves(0.0f, 0.4f, 0.2f) && !leaves(1.4f, 0.4f, 0.9f), "a standing copy leaves with the newest pose");
     check(lettingGo(STILL, 3.8f, 0) && lettingGo(RUN, 4.0f, 6) && !lettingGo(RUN, 5.0f, 0), "a player lets go of the stick: its gait, or it slows down");
     check(!brakeNow(5.0f, 3.0f) && brakeNow(5.0f, 2.4f), "a copy brakes once its own way to stop is all that is left");
     check(!goesOn(4.0f, 3.6f) && goesOn(4.0f, 3.0f), "one uneven pose does not end a brake");

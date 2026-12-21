@@ -1449,7 +1449,6 @@ struct Remote {
     float goToPos[2]{};
     uint64_t brakeAt = 0;  // since when it brakes to a stop with its player (gait::brakeNow); 0: it does not
     float brakeLow = 0;    // the slowest its player went since
-    bool pushing = false;  // well behind its running player: given a speed until it has caught up (gait::pushSpeed)
     uint64_t runningAt = 0;  // last ordinary running pose
     bool psStopping = false;  // stop_ahead: the go-to toward where its player stopped is on
     uint64_t psStopAt = 0;    // since when
@@ -6250,11 +6249,11 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     // gap along the way, at most 1.4 v + 1), worked out every frame: given with each order and held between them.
     float spNow = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]);
     float catchCap = 1.4f * spNow + 1.0f;
-    if (spNow < 2.4f) catchCap = std::fmin(catchCap, g_cfg.walkCatchup * spNow);  // walk_catchup: a walk stays a walk
+    if (spNow < 2.4f) catchCap = std::fmin(catchCap, gait::walkCap(spNow, o.behind, g_cfg.walkCatchup));  // walk_catchup: a walk stays a walk
     // ...and less while it is ahead (down to 0.6 v): a copy past its pose kept its player's pace, and a runner that had
     // caught up ran on 2-4 m ahead at 5.5-6 m/s against 4, so it was 4-8 m past the end of the lane when its player
     // stopped, and was placed back 8 m (synctest 19-12, run, sprint and runjump lanes).
-    float paceFor = o.behind >= 0.0f ? spNow + 0.6f * o.behind : std::fmax(spNow + 0.6f * o.behind, 0.6f * spNow);
+    float paceFor = o.behind >= 0.0f ? gait::catchPace(spNow, o.behind) : std::fmax(spNow + 0.6f * o.behind, 0.6f * spNow);
     float straightMbr = gait::blendFor(std::fmin(paceFor, catchCap));
     bool startsRun = false;  // a copy that stands (or nearly) while its player sets off into a run
     if (!rm.samples.empty()) {
@@ -6301,9 +6300,27 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     }
     // The first poses of a run, under 0.5 m/s, would get a go-to at a walk that the run's order then interrupts: none, and
     // the turn to give orders is not used up, so the run's goes as soon as its way is known.
-    const bool holdStart = onFoot && !rm.psAt && startsRun && spNow <= 0.5f;
+    bool leaves = false;  // its player's newest pose moves off: one order at once, and none from the drawn pose until it moves
+    if (onFoot && !aimHolds && !stopping && !brakes && !o.place && !rm.samples.empty() && now - rm.lastJump > 1500) {
+        const Pose& last = rm.samples.back().second;
+        const float lastSp = std::hypot(last.vel[0], last.vel[1]);
+        leaves = gait::leaves(ENTITY::GET_ENTITY_SPEED(rm.ped), spNow, lastSp);
+        if (leaves) {
+            const float way = gait::horizon(gait::orderSpeed(lastSp, startsRun ? gait::RUN : gait::STILL), g_cfg.runHorizon);
+            const float to[3] = {last.pos[0] + last.vel[0] / lastSp * way, last.pos[1] + last.vel[1] / lastSp * way, last.pos[2]};
+            const float mbr = startsRun ? 3.0f : std::fmax(gait::blendFor(lastSp), gait::kWalkStart);
+            if (!keepStraight(rm, curA, to[0], to[1], mbr, true, now)) {
+                bb(id, "leave", to, mbr);
+                goStraightCells(rm.ped, to[0], to[1], to[2], mbr, -1, 0.0f, 40000.0f);
+            }
+        }
+    }
+    const bool holdStart = leaves || (onFoot && !rm.psAt && startsRun && spNow <= 0.5f);
     if (o.task && holdStart) rm.follow.lastTask = 0, rm.follow.lastIssued = 0;
-    if (o.task && !aimHolds && !stopping && !holdStart && !brakes) {
+    // Within 0.25 m of the spot the stop order is no longer waited for, but it still runs: the drawn pose, still slowing
+    // down, would get one far ahead over it, and the copy walked 0.9 m past and stood there.
+    const bool stopRuns = rm.psStopping && rm.psAt && now - rm.psStopAt < 2500;
+    if (o.task && !aimHolds && !stopping && !stopRuns && !holdStart && !brakes) {
         // The walk order's speed argument is the gait: 1 walk, 2 run, 3 sprint as in GTA V.
         float b = o.blend;
         float sp = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]);
@@ -6325,7 +6342,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 ty = o.goal[1] + p.vel[1] / sp * horizon;
             } else if (gl > 0.1f) { tx = curA[0] + gx / gl * horizon; ty = curA[1] + gy / gl * horizon; }
             float mbr = gait::orderPace(straightMbr, orderGait, startsRun);
-            if (!keepStraight(rm, curA, tx, ty, mbr, startsRun, now)) {
+            if (!keepStraight(rm, curA, tx, ty, mbr, startsRun || ENTITY::GET_ENTITY_SPEED(rm.ped) < gait::kStartShare * sp, now)) {
                 float to[3] = {tx, ty, o.goal[2]};
                 bb(id, "straight", to, mbr);
                 goStraightCells(rm.ped, tx, ty, o.goal[2], mbr, -1, 0.0f, 40000.0f);
@@ -6446,17 +6463,11 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     // Under a running go-straight order, its blend ratio held every frame (as VI-MP by elaaabozak
     // does): a copy that falls behind a runner speeds up at once, with no new order and no restarted stride. 13-12 logs
     // without it: copies ran at 71-73 % of their player and sprinted at 42-81 %, and were placed 8 m.
-    if (brakes) {
-        rm.pushing = false;
-    } else if (rm.psAt && spNow > 0.5f && !aimHolds && !rm.psStopping) {
+    if (!brakes && rm.psAt && spNow > 0.5f && !aimHolds && !rm.psStopping) {
         PED::SET_PED_MAX_MOVE_BLEND_RATIO(rm.ped, 3.0f);
         TASK::SET_PED_DESIRED_MOVE_BLEND_RATIO(rm.ped, straightMbr);
         ++rm.diagMove.blendN;
         rm.diagMove.blendSum += straightMbr;
-        const float push = runner && !o.place ? gait::pushSpeed(o.behind, ENTITY::GET_ENTITY_SPEED(rm.ped), spNow, rm.pushing) : 0.0f;
-        if (push > 0.0f) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0] / spNow * push, p.vel[1] / spNow * push, p.vel[2]));
-    } else {
-        rm.pushing = false;
     }
     // blend_gain: the pace fitted to its player's speed, held every frame (no new order, no restarted stride). Not under
     // a go-straight order, which holds its own (above).

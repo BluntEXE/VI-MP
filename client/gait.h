@@ -75,13 +75,21 @@ constexpr float kWalkStart = 0.9f;
 inline float walkStart(float blend, float ownMps, float drawnMps) {
     return drawnMps > 0.3f && ownMps < kStartShare * drawnMps ? std::fmax(blend, kWalkStart) : blend;
 }
-// A running copy well behind its player goes no faster than the game's own 7.2 m/s, so behind a sprint it took 5 s to
-// catch up 3 m. From kPushFromM behind until kPushToM it is given a speed (not a place: a move costs the frame after it),
-// a little over its player's: how fast it is to go, 0 for as its stride goes. Never before it runs: it would slide.
-constexpr float kPushFromM = 0.8f, kPushToM = 0.3f, kPushShare = 0.35f, kPushMostMps = 2.5f;
-inline float pushSpeed(float behindM, float ownMps, float playerMps, bool& pushing) {
-    pushing = playerMps > 2.4f && ownMps > kPushShare * playerMps && behindM > (pushing ? kPushToM : kPushFromM);
-    return pushing ? playerMps + std::fmin(kPushMostMps, 1.2f * behindM) : 0.0f;
+// The speed a copy is to go at to close a gap along its way (m, 0 and up): 0.6 m/s a metre, and for a run 0.8 more for
+// each metre over kCatchFromM: 2 m behind a run of 5.0 it was held at 6.2 while the game's top is 7.2. (No faster: a
+// velocity written on a running copy, up to 9 m/s, changed nothing: 7.2 at most in 232 measures, 2026-12-21.)
+constexpr float kCatchFromM = 0.6f, kWalkCatchFar = 1.5f;
+inline float catchPace(float mps, float behindM) {
+    return mps + 0.6f * behindM + (mps > kRunMps ? 0.8f * std::fmax(0.0f, behindM - kCatchFromM) : 0.0f);
+}
+// The most a walk speeds up to catch up: walk_catchup, and half as fast again when it is well behind.
+inline float walkCap(float mps, float behindM, float walkCatchup) {
+    return mps * (behindM > kCatchFromM ? std::fmax(walkCatchup, kWalkCatchFar) : walkCatchup);
+}
+// Its player's newest pose moves off while the one drawn still stands: the copy is told to go now. It takes 0.4-0.6 s to
+// get going, and waiting until the drawn pose moved made it 1.2 m late for a walk.
+inline bool leaves(float ownMps, float drawnMps, float newestMps) {
+    return ownMps < 0.3f && drawnMps <= 0.5f && newestMps > 0.5f && newestMps > drawnMps + 0.1f;
 }
 // A copy that stands takes 0.5-1 s to get going, longer when it has to turn round first, and a new order starts that
 // again: asked every 0.6 s (a run) or every 0.2 s (a go-to its spot) some never left. How long an order that has not
