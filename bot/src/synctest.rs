@@ -227,7 +227,8 @@ const CAR_GAP_EXTRA: f32 = 3.0;
 
 const WALK_SPEED: f32 = 1.4;
 const CROUCH_SPEED: f32 = 1.0;
-const RUN_SPEED: f32 = 4.0;
+/// A player in the game runs at about 5.7 m/s (17-12 logs); at 4.0 the lane was kinder to the copy than a real run.
+const RUN_SPEED: f32 = 5.7;
 const SPRINT_SPEED: f32 = 6.5;
 /// On foot, m/s per second: a player in the game takes about a second and a half to reach a sprint from standing,
 /// and stops in about a second. Not at once: a copy cannot start or stop at once either, and fell 8 m behind.
