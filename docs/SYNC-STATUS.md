@@ -74,7 +74,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | C9 | Throwing a grenade, molotov or sticky bomb | Partial | The explosion is seen; the thrown object now flies on its curve and rests where it lands, not yet checked in the game; the copy does not play the throw | 30 |
 | C10 | Rockets, RPGs, missiles | Partial | As C9: the rocket flies from where it was fired, not yet checked in the game | 30 |
 | C11 | Drive-by (shooting from a car) | Done | The copy leans out armed; its shots leave its muzzle | 90 |
-| C12 | Shooting a vehicle (tyres, windows, engine, tank) | Partial | Windows and tyres a player breaks on someone else's car now reach its owner, whose game breaks them (SMASH_VEHICLE_WINDOW) and shows them to everyone: in the 21-12 synctest the owner's game broke each window and tyre a bot hit and sent them (#PRNUM). The engine and the tank: only what the owner sees | 50 |
+| C12 | Shooting a vehicle (tyres, windows, engine, tank) | Partial | Windows and tyres a player breaks on someone else's car now reach its owner, whose game breaks them (SMASH_VEHICLE_WINDOW) and shows them to everyone: in the 21-12 synctest the owner's game broke each window and tyre a bot hit and sent them (#518). The engine and the tank: only what the owner sees | 50 |
 | C13 | Shooting or hitting a shared NPC | Done | | 100 |
 | C14 | Running a player over | Untested | Damage works; the car is now drawn in the present | 70 |
 | C15 | Weapons dropped and picked up | Done | | 100 |
