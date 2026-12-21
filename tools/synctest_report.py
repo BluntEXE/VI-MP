@@ -32,7 +32,7 @@ PREFIX = "sync-"
 TIME = re.compile(r"^\[(\d\d):(\d\d):(\d\d)\.(\d+)")
 LANE = r"\((sync-[a-z]+)\)"
 ENT = re.compile(
-    r"\] ent (\d+) " + LANE + r": made \| off ([\d.]+) m \(max ([\d.]+)\).*?\| sent ([\d.]+) m/s (\w+), shown (-?[\d.]+) m/s"
+    r"\] ent (\d+) " + LANE + r": made \| off ([\d.]+) m \(max ([\d.]+)\).*?\| sent ([\d.]+) m/s ([\w+]+), shown (-?[\d.]+) m/s"
     r" \| (\d+) of (\d+) frames past its newest pose.*?drawn (-?\d+) ms behind"
 )
 POSES = re.compile(r"\] sync: player \d+ " + LANE + r": ([\d.]+) poses/s every \d+ ms, (\d+) gaps lost poses")
@@ -131,11 +131,12 @@ def read(paths, since, until, only) -> dict[str, Lane]:
             for line in f:
                 if "sync-" not in line and "] car " not in line:
                     continue
-                t = minutes(line)
-                if t is not None and ((since is not None and t < since) or (until is not None and t > until)):
-                    continue
+                # Which car is whose, outside the window too: a bot sits in its car once, often before --since.
                 if m := IN_CAR.search(line):
                     car_lane[m.group(2)] = m.group(1)
+                    continue
+                t = minutes(line)
+                if t is not None and ((since is not None and t < since) or (until is not None and t > until)):
                     continue
                 if m := CAR.search(line):
                     owner = car_lane.get(m.group(1))
@@ -159,6 +160,10 @@ def read(paths, since, until, only) -> dict[str, Lane]:
                     continue
                 if m := ENT.search(line):
                     if ln := lane(m.group(2)):
+                        # Seated (the client writes "+vehicle", "+vehiculo" before): the car's own lines measure it; the
+                        # driver sits a metre from its pose on purpose.
+                        if "+veh" in m.group(6):
+                            continue
                         ln.seconds += 1
                         ln.off.append(float(m.group(3)))
                         ln.off_max = max(ln.off_max, float(m.group(4)))
