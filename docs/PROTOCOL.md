@@ -320,6 +320,8 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 64 | HELLO_PLATES | empty | client after WELCOME, server replies empty before the first PLATE node. Without an answer clients keep plate changes local. Legacy peers receive no plate nodes. |
 | 65 | HELLO_DEFORMATION | empty | Client after HELLO_VEHICLES, then server reply. |
 | 66 | DEFORMATION | u16 vehicle net, u16 owner epoch, u32 revision, VDF1 bytes | Both ways after HELLO_DEFORMATION. See [Vehicle deformation](#vehicle-deformation). |
+| 68 | HELLO_VEH_HITS | empty | Client after HELLO_VEHICLES ("I tell a car's owner what I break on my copy of it, and break on mine what I am told"), then server reply ("I pass VEH_HIT on"). See [Windows and tyres others break](#windows-and-tyres-others-break). |
+| 69 | VEH_HIT | u16 vehicle net, u8 windows broken, u8 tyres burst (bit = index 0..5, as in VEHSTATE) | Client to a server that answered HELLO_VEH_HITS: these broke on my copy of this vehicle and its owner's state did not say so. Server to the vehicle's owner, as it came, when that owner said HELLO_VEH_HITS: break them on yours. |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -375,6 +377,26 @@ denotes a clean vehicle. A missing snapshot means the shape is unknown.
 
 Before applying the shape, the receiving client checks the target's point groups and their buffer ranges.
 The server can check the record structure but cannot verify that an impact occurred.
+
+## Windows and tyres others break
+
+A shot breaks a window or a tyre on the copy of a car in the shooter's game only: the car's owner never knew, so the
+owner and everyone else kept seeing it whole (C12 in `docs/SYNC-STATUS.md`). A client that said HELLO_VEH_HITS and was
+answered looks at the copies within 150 m for 3 s after each of its shots (every 300 ms). A window or tyre broken on a
+copy that it did not put there itself and the owner's VEHSTATE does not have goes to the server in a VEH_HIT, once.
+The server passes it on to the vehicle's owner (`on_veh_hit`, server/src/lib.rs) only when:
+
+- the owner is another player (not the sender, not the server holding a parked car);
+- the owner said HELLO_VEH_HITS;
+- the sender is in the vehicle's routing bucket within `VEH_HIT_REACH` (150 m) of its last pose;
+- the sender has sent fewer than `VEH_HITS_PER_S` (8) VEH_HIT in the current second.
+
+The owner's game breaks them on the car itself (`SMASH_VEHICLE_WINDOW`, `SET_VEHICLE_TYRE_BURST`; client/vehsync.h
+`takeHits`) and reads and sends that car's VEHSTATE at any distance for the next 3 s, so every copy breaks them as it
+breaks a window the owner shot itself. A copy whose window breaks while it is in front of a player (5 s after it was
+made) smashes it (`SMASH_VEHICLE_WINDOW`, the glass falls); a window already gone when the copy is made is removed, as
+before. When neither side says HELLO_VEH_HITS (an older client or server), nothing is sent and a window shot on a copy
+stays broken in the shooter's game only, as before.
 
 ## The game's own people (NPCs)
 

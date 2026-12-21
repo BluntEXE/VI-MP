@@ -2242,6 +2242,55 @@ mod handover {
         }
     }
 
+    /// B breaks a window and a tyre on its copy of A's car (KIND_VEH_HIT): A, its owner, is told, so A's game breaks
+    /// them and its VEHSTATE takes them to everyone. Not from beyond VEH_HIT_REACH, not more than VEH_HITS_PER_S a
+    /// second, not A's own, and not to an owner that never said HELLO_VEH_HITS.
+    #[test]
+    fn a_window_broken_on_a_copy_reaches_the_cars_owner() {
+        let hits = |w: &World, i: usize| -> Vec<Vec<u8>> {
+            w.cl[i].blobs.iter().filter(|(k, _)| *k == blob::KIND_VEH_HIT).map(|(_, b)| b.clone()).collect()
+        };
+        for (seed, loss) in [(41, 0.0), (42, 0.10)] {
+            let xs = [0.0, 20.0];
+            let (mut w, ids, car) = setup(Conditions::bad(loss), seed, &xs);
+            let (a, b) = (ids[0], ids[1]);
+            w.cl[a].send_blob(blob::KIND_HELLO_VEH_HITS, &[]);
+            w.cl[b].send_blob(blob::KIND_HELLO_VEH_HITS, &[]);
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            for i in [a, b] {
+                assert!(w.cl[i].blobs.iter().any(|(k, body)| *k == blob::KIND_HELLO_VEH_HITS && body.is_empty()), "answered");
+            }
+            w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0b1, 0b10));
+            w.cl[a].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0b100, 0));  // its own: no one to tell
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(hits(&w, a), vec![blob::veh_hit(car, 0b1, 0b10)], "{:?}", w.core.log);
+            assert!(hits(&w, b).is_empty());
+            assert!(w.core.log.iter().any(|l| l.contains("broke windows 0x01 tyres 0x02")));
+            // Twelve at once: eight are passed.
+            for i in 0..12u8 {
+                w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 1 << (i % 8), 0));
+            }
+            w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(hits(&w, a).len(), 1 + vimp_server::VEH_HITS_PER_S as usize);
+            // B 300 m off: not believed.
+            let far = [0.0, 300.0];
+            w.run(1500, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0b1000, 0));
+            w.run(1000, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            assert_eq!(hits(&w, a).len(), 1 + vimp_server::VEH_HITS_PER_S as usize);
+        }
+        // An owner that never said HELLO_VEH_HITS (an older client) is told nothing.
+        let xs = [0.0, 20.0];
+        let (mut w, ids, car) = setup(Conditions::PERFECT, 43, &xs);
+        let (a, b) = (ids[0], ids[1]);
+        w.cl[b].send_blob(blob::KIND_HELLO_VEH_HITS, &[]);
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        w.cl[b].send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0b1, 0));
+        w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+        assert!(hits(&w, a).is_empty());
+        assert!(w.cl[a].blobs.iter().all(|(k, _)| *k != blob::KIND_HELLO_VEH_HITS));
+    }
+
     /// A kept vehicle goes after vimp_vehicle_keep, for everyone.
     #[test]
     fn a_kept_car_goes_after_vimp_vehicle_keep() {

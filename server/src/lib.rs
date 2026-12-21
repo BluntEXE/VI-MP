@@ -129,6 +129,11 @@ pub const AREA_EVERY_MS: u64 = 1_000;
 /// forth on every touch.
 pub const PUSH_REACH: f32 = 12.0;
 pub const PUSH_HOLD_MS: u64 = 3_000;
+/// A window or tyre a player breaks on their copy of someone else's vehicle (blob::KIND_VEH_HIT) is passed to its owner
+/// when the player is within VEH_HIT_REACH metres of its last pose (a shot from farther off is not believed), and at
+/// most VEH_HITS_PER_S of them a second from one player (a car has at most 8 windows and 8 tyres).
+pub const VEH_HIT_REACH: f32 = 150.0;
+pub const VEH_HITS_PER_S: u32 = 8;
 /// What a client may write to its own state bag (KIND_STATE): the key, the packed value, and how often (a token
 /// bucket: STATE_RATE a second, STATE_BURST at once). Each write is rebroadcast to every client.
 pub const STATE_MAX_KEY: usize = 128;
@@ -430,6 +435,11 @@ struct Player {
     /// It said it takes vehicles handed over and asks for seats (HELLO_VEHICLES): it is sent KIND_OWNER and
     /// KIND_SEAT, and vehicles may be handed to it. An older client keeps its vehicles and is handed none.
     vehicles: bool,
+    /// It said HELLO_VEH_HITS (after HELLO_VEHICLES): it tells the owner of a car what it breaks on its copy, and is
+    /// told what others break on its own. An older client is told nothing.
+    veh_hits: bool,
+    /// Its KIND_VEH_HIT in the current second: (when the second began, how many).
+    veh_hit_window: (u64, u32),
     plates: PlateSync,
     /// Negotiated only after HELLO_VEHICLES.
     deformation: Option<deformation::Sync>,
@@ -2457,6 +2467,8 @@ impl Core {
                 voice_ack_at: 0,
                 license,
                 vehicles: false,
+                veh_hits: false,
+                veh_hit_window: (0, 0),
                 plates: PlateSync::Legacy,
                 deformation: None,
                 session,
@@ -2820,6 +2832,15 @@ impl Core {
                     blob::KIND_PUSH if p.vehicles => {
                         if let Some(net) = blob::read_push(&body) {
                             self.on_push(id, net);
+                        }
+                    }
+                    blob::KIND_HELLO_VEH_HITS if p.vehicles && !p.veh_hits && body.is_empty() => {
+                        p.veh_hits = true;
+                        self.blob_to(id, blob::KIND_HELLO_VEH_HITS, &[]);
+                    }
+                    blob::KIND_VEH_HIT if p.veh_hits => {
+                        if let Some((net, windows, tyres)) = blob::read_veh_hit(&body) {
+                            self.on_veh_hit(id, net, windows, tyres);
                         }
                     }
                     blob::KIND_HELLO_WORLD if !p.world && self.cfg.world => {
@@ -3922,6 +3943,39 @@ impl Core {
             return;
         }
         self.hand_over(net, id, blob::OWNER_PUSHED);
+    }
+
+    /// `id` broke `windows` and `tyres` on its copy of vehicle `net` (KIND_VEH_HIT): passed to the vehicle's owner, whose
+    /// game breaks them and tells everyone in its next VEHSTATE. Only when the owner is another player who said
+    /// HELLO_VEH_HITS, the sender is in the vehicle's routing bucket within VEH_HIT_REACH of it, and it sent fewer than
+    /// VEH_HITS_PER_S this second. Else nothing: the window stays broken in the sender's game only, as before.
+    fn on_veh_hit(&mut self, id: u16, net: u16, windows: u8, tyres: u8) {
+        let now = self.now;
+        let Some(e) = self.entities.get(&net) else { return };
+        if e.kind != ENTITY_VEHICLE || e.owner == id || e.owner == 0 {
+            return;
+        }
+        let (owner, bucket) = (e.owner, e.bucket);
+        let Some((_, pose)) = e.pose else { return };
+        if !self.players.get(&owner).is_some_and(|o| o.veh_hits) {
+            return;
+        }
+        let Some(at) = self.player_pos(id) else { return };
+        let d2 = (at[0] - pose.pos[0]).powi(2) + (at[1] - pose.pos[1]).powi(2) + (at[2] - pose.pos[2]).powi(2);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.bucket != bucket || d2 > VEH_HIT_REACH * VEH_HIT_REACH {
+            return;
+        }
+        if now.saturating_sub(p.veh_hit_window.0) >= 1000 {
+            p.veh_hit_window = (now, 0);
+        }
+        if p.veh_hit_window.1 >= VEH_HITS_PER_S {
+            return;
+        }
+        p.veh_hit_window.1 += 1;
+        let name = self.who(id);
+        self.log.push(format!("vehicle {net}: {name} broke windows 0x{windows:02X} tyres 0x{tyres:02X} on it; its owner (id {owner}) is told"));
+        self.blob_to(owner, blob::KIND_VEH_HIT, &blob::veh_hit(net, windows, tyres));
     }
 
     /// A player asks for (or leaves) a seat: refused if the vehicle is unknown, the player is beyond

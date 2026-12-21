@@ -62,6 +62,9 @@ struct Client {
     // Vehicles the server hands over (blob kinds 10 HELLO_VEHICLES, 11 OWNER, 13 SEAT): only with a server that
     // answers; an older one ignores our HELLO_VEHICLES and the rest of the test runs as before.
     bool vehicles = false, plates = false;
+    // C12 (blob kinds 68 HELLO_VEH_HITS, 69 VEH_HIT): the server answered, and the hits it passed us.
+    bool vehHits = false;
+    std::vector<std::vector<uint8_t>> vehHitsIn;
     std::map<uint16_t, std::pair<uint16_t, std::string>> plate;
     int badTails = 0;  // snapshots whose spin tail did not read
     std::map<uint16_t, std::pair<uint16_t, uint16_t>> owners;  // net -> (owner, epoch)
@@ -206,6 +209,8 @@ struct Client {
             const auto& d = it.data;
             auto u16 = [&](size_t at) { return static_cast<uint16_t>(d[at] | d[at + 1] << 8); };
             if (it.blobKind == 10) vehicles = true;
+            if (it.blobKind == KIND_HELLO_VEH_HITS && d.empty()) vehHits = true;
+            if (it.blobKind == KIND_VEH_HIT) vehHitsIn.push_back(d);
             if (it.blobKind == KIND_HELLO_PLATES && d.empty()) plates = true;
             if (it.blobKind == 16) {
                 combat = true;
@@ -637,6 +642,13 @@ void vehStateChecks() {
     check(!vehstate::read(std::vector<uint8_t>(10), b), "veh state: short data refused");
     vehstate::State whole, hurt;
     check(vehstate::intact(whole) && !vehstate::intact(a), "veh state: intact");
+    // C12: broken here, not put there by us, not said by its owner, not told yet; only the six a VEHSTATE carries.
+    check(vehstate::brokenHere(0b0111, 0b0001, 0b0010, 0) == 0b0100, "C12: only what broke here is told");
+    check(vehstate::brokenHere(0b0100, 0, 0, 0b0100) == 0, "C12: told once");
+    check(vehstate::brokenHere(0b0001, 0b0001, 0, 0) == 0, "C12: a window its owner just repaired is not a hit");
+    check(vehstate::brokenHere(0xC0, 0, 0, 0) == 0, "C12: windows a VEHSTATE does not carry are not told");
+    check(!vehstate::smashLive(1500) && vehstate::smashLive(vehstate::kSmashAfterMs),
+          "C12: a copy just made has its windows removed, a live one smashed");
     vehstate::State lit, back;
     lit.flags = vehstate::kLightsKnown | vehstate::kLights | vehstate::kHighBeams;
     check(vehstate::data(lit)[6] == 0x46 && vehstate::read(vehstate::data(lit), back) && back == lit, "veh state: the lights bits");
@@ -761,6 +773,7 @@ int main(int argc, char** argv) {
             }
             a.blob(KIND_HELLO_PLATES, {});
             a.blob(10, {});
+            a.blob(KIND_HELLO_VEH_HITS, {});
             a.blob(16, {});
             helloV[0] = true;
         }
@@ -771,6 +784,7 @@ int main(int argc, char** argv) {
             }
             b.blob(KIND_HELLO_PLATES, {});
             b.blob(10, {});
+            b.blob(KIND_HELLO_VEH_HITS, {});
             b.blob(16, {});
             helloV[1] = true;
         }
@@ -783,6 +797,15 @@ int main(int argc, char** argv) {
             a.hit(static_cast<uint16_t>(b.id), 900, kPistol);
             if (joiner.id >= 0) a.hit(static_cast<uint16_t>(joiner.id), 30, kPistol);
             hitsSent = true;
+        }
+        // C12 (only with a server that answered): at 4 s, while A owns its car, B breaks window 0 and tyre 1 on its copy
+        // and tells the server; A "breaks" window 2 on its own car the same way (no one to tell).
+        static bool vehHitSent = false;
+        if (!vehHitSent && a.vehHits && b.vehHits && a.car && now - start > 4000) {
+            const uint8_t lo = static_cast<uint8_t>(a.car & 0xFF), hi = static_cast<uint8_t>(a.car >> 8);
+            b.blob(KIND_VEH_HIT, {lo, hi, 0x01, 0x02});
+            a.blob(KIND_VEH_HIT, {lo, hi, 0x04, 0x00});
+            vehHitSent = true;
         }
         // Vehicles handed over (only with a server that answered): at 5 s B asks for the wheel of A's car (A drives:
         // refused) and for seat 0 (given); at 8 s A gets out and B gets up and asks for the wheel (given: B drives it).
@@ -957,6 +980,14 @@ int main(int argc, char** argv) {
     if (b.vehicles) {
         uint16_t car = a.car;
         check(a.vehicles, "both are told the server hands vehicles over");
+        if (a.vehHits || b.vehHits) {
+            const std::vector<uint8_t> hit{static_cast<uint8_t>(car & 0xFF), static_cast<uint8_t>(car >> 8), 0x01, 0x02};
+            check(a.vehHits && b.vehHits, "C12: both are told the server passes vehicle hits on");
+            check(a.vehHitsIn.size() == 1 && a.vehHitsIn[0] == hit, "C12: A, the car's owner, is told what B broke on it");
+            check(b.vehHitsIn.empty(), "C12: B is told nothing, nor is A of its own");
+        } else {
+            printf("  (the server does not pass vehicle hits on: those checks skipped)\n");
+        }
         if (a.plates || b.plates || joiner.plates) {
             const std::pair<uint16_t, std::string> latest{2, "B 0002"};
             check(a.plates && b.plates && joiner.plates, "all three clients negotiated vehicle plates");
