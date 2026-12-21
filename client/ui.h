@@ -282,8 +282,6 @@ void drawJoinScreen(Ped me, bool meValid, uint64_t now) {
         j.phase = 5;
         j.headline = "CONNECTION REFUSED";
         j.detail = g_refused;
-        j.progress = 1.0f;
-        if (j.log.empty()) j.log = {"The server refused the connection"};
     } else if (g_myId < 0) {
         if (j.log.empty()) {
             j.log.push_back("Connecting to " + g_cfg.server);
