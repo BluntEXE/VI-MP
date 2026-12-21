@@ -464,9 +464,9 @@ end)
   See [server assignments](SERVER-API.md) and [engine checks](ENGINE-ADDRESSES.md).
 - The lists are read once for each frame and kept for every resource. Reading one is cheap, going through it 60 times a
   second is not: ask when it is needed, or a few times a second.
-- The nearest come first. The game has a fixed number of references for entities and closes when they run out, so a part
-  is left to it: in a crowded place `GetGamePool('CObject')` may leave out the farthest objects. To look for one model,
-  `DoesObjectOfTypeExistAtCoords` needs no reference.
+- The nearest come first (those attached to another entity last). The game has a fixed number of references for entities
+  and closes when they run out, so a part is left to it: in a crowded place `GetGamePool('CObject')` leaves out the
+  farthest objects. To look for one model, `DoesObjectOfTypeExistAtCoords` needs no reference.
 - On a game build other than 1.0.2.1 `GetGamePool` gives only the shared entities.
 - An id in an event is what that player's game says. On the server, check it before acting: that it is a vehicle, and that
   the player is near it.

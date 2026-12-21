@@ -8,12 +8,16 @@
 
 namespace refbudget {
 
-inline uint32_t kept(uint32_t capacity) { return capacity / 4; }
+// List: the objects GetGamePool lists for resources, many of them and far away. They leave half of the table, so that
+// the client's own work (people, traffic, the world sweep) still gets its references in a crowded place.
+enum class For { Client, List };
+
+inline uint32_t kept(uint32_t capacity, For who = For::Client) { return who == For::List ? capacity / 2 : capacity / 4; }
 
 // 0: none. Also for numbers that are no table's.
-inline uint32_t room(uint32_t capacity, uint32_t used) {
+inline uint32_t room(uint32_t capacity, uint32_t used, For who = For::Client) {
     if (!capacity || used > capacity) return 0;
-    const uint32_t left = capacity - used, keep = kept(capacity);
+    const uint32_t left = capacity - used, keep = kept(capacity, who);
     return left > keep ? left - keep : 0;
 }
 

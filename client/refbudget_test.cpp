@@ -13,6 +13,11 @@ int main() {
     assert(room(1000, 1000) == 0);
     assert(room(0xFFFFFFFFu, 0xFFFFFFFFu) == 0);
 
+    // The lists for resources stop at half, the client's own work goes on.
+    assert(room(1000, 499, refbudget::For::List) == 1);
+    assert(room(1000, 500, refbudget::For::List) == 0);
+    assert(room(1000, 500) == 250);
+
     // Asking for everything, over and over, never takes the game's part.
     uint32_t used = 300;
     for (int i = 0; i < 5000; ++i)

@@ -9434,6 +9434,17 @@ std::vector<scripts::Env::Networked> networkedEntities() {
     return out;
 }
 
+// Where an entity is, without a reference: x and y from the origin of a 32 m cell, z, then the cell (docs/
+// ENGINE-ADDRESSES.md). false: not readable, or no cell (attached to another entity). Only on build 1.0.2.1.
+bool cellPos(uintptr_t e, float& x, float& y, float& z) {
+    uint32_t cell = 0;
+    if (!readF32(e + 0x70, x) || !readF32(e + 0x74, y) || !readF32(e + 0x78, z) || !readU32(e + 0x7C, cell)) return false;
+    const auto cx = static_cast<int16_t>(cell & 0xFFFF), cy = static_cast<int16_t>(cell >> 16);
+    if (cx == INT16_MIN || cy == INT16_MIN) return false;
+    x += cx * 32.0f, y += cy * 32.0f;
+    return true;
+}
+
 std::vector<Entity> entityPool(int type) {
     std::vector<Entity> out;
     if (getGameVersion() != 1794606036u || clearworld::g_refBroken) {
@@ -9445,26 +9456,24 @@ std::vector<Entity> entityPool(int type) {
     // The nearest first: they are the ones listed when the table of references has no room for all (refbudget.h).
     const Ped me = PLAYER::PLAYER_PED_ID();
     if (me.valid() && ENTITY::DOES_ENTITY_EXIST(me)) {
-        if (population::g.posAt == -1) population::findPos(me);
-        if (population::g.posAt >= 0) {
-            const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
-            std::vector<std::pair<float, uintptr_t>> byDistance;
-            byDistance.reserve(entries.size());
-            for (uintptr_t p : entries) {
-                float x = 0, y = 0, z = 0, d = 1e30f;
-                if (population::entityPos(p, x, y, z)) {
-                    x -= at.x, y -= at.y, z -= at.z;
-                    d = x * x + y * y + z * z;
-                }
-                byDistance.emplace_back(d < 1e30f ? d : 1e30f, p);  // also when it is not a number
+        const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+        std::vector<std::pair<float, uintptr_t>> byDistance;
+        byDistance.reserve(entries.size());
+        for (uintptr_t p : entries) {
+            float x = 0, y = 0, z = 0, d = 1e30f;
+            if (cellPos(p, x, y, z)) {
+                x -= at.x, y -= at.y, z -= at.z;
+                d = x * x + y * y + z * z;
             }
-            std::sort(byDistance.begin(), byDistance.end());
-            for (size_t i = 0; i < byDistance.size(); ++i) entries[i] = byDistance[i].second;
+            byDistance.emplace_back(d < 1e30f ? d : 1e30f, p);  // also when it is not a number
         }
+        std::sort(byDistance.begin(), byDistance.end());
+        for (size_t i = 0; i < byDistance.size(); ++i) entries[i] = byDistance[i].second;
     }
+    const auto who = type == 2 || type == 3 ? refbudget::For::Client : refbudget::For::List;
     for (uintptr_t p : entries) {
         Entity e;
-        if (clearworld::refOf(p, e)) out.push_back(e);
+        if (clearworld::refOf(p, e, who)) out.push_back(e);
     }
     return out;
 }

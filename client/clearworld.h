@@ -84,15 +84,17 @@ bool refTable(uint32_t& capacity, uint32_t& used) {
            readU32(table + 0x10, used);
 }
 
-// Whether one more reference may be made. Said once each time the game's part is reached.
-bool refRoom() {
-    static bool said = false;
+// Whether one more reference may be made. Said once each time a limit is reached.
+bool refRoom(refbudget::For who) {
+    static bool saidOf[2] = {};
+    bool& said = saidOf[who == refbudget::For::List];
     uint32_t capacity = 0, used = 0;
     refTable(capacity, used);
-    const uint32_t room = refbudget::room(capacity, used);
+    const uint32_t room = refbudget::room(capacity, used, who);
     if (!room && !said) {
         said = true;
-        logf("references: %u of %u in use: no new ones for the game's own entities until some are free", used, capacity);
+        logf("references: %u of %u in use: no new ones for %s until some are free", used, capacity,
+             who == refbudget::For::List ? "the objects of GetGamePool" : "the game's own entities");
     } else if (said && room > capacity / 8) {
         said = false;
     }
@@ -100,7 +102,7 @@ bool refRoom() {
 }
 
 // The reference the entity has, else a new one while refRoom allows it.
-bool guardedMakeRef(uintptr_t obj, Entity& out) {
+bool guardedMakeRef(uintptr_t obj, Entity& out, refbudget::For who = refbudget::For::Client) {
     out = Entity{};
     uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
     if (!base || !obj) return false;
@@ -108,15 +110,15 @@ bool guardedMakeRef(uintptr_t obj, Entity& out) {
     __try {
         const auto make = reinterpret_cast<Fn>(base + kMakeRefRva);
         make(obj, &out, 0);  // only one it has
-        if (out.valid() || !refRoom()) return out.valid();
+        if (out.valid() || !refRoom(who)) return out.valid();
         make(obj, &out, 2);
         return out.valid();
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // A reference for a pool pointer, checked both ways; false: not usable.
-bool refOf(uintptr_t obj, Entity& out) {
-    if (!guardedMakeRef(obj, out)) return false;
+bool refOf(uintptr_t obj, Entity& out, refbudget::For who = refbudget::For::Client) {
+    if (!guardedMakeRef(obj, out, who)) return false;
     return resolveEntity(&out) == obj && ENTITY::DOES_ENTITY_EXIST(out);
 }
 
