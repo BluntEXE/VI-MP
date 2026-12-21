@@ -10585,21 +10585,33 @@ void tickBody() {
 
     g_step = "blips";
     pblips::step(now);
+    g_step = "newcars";
     newcars::step(now);
+    g_step = "vsync";
     vsync::step(me, now);
+    g_step = "platesync";
     platesync::step(now);
+    g_step = "boom";
     boom::step(me, now);
+    g_step = "wsync";
     wsync::step(now);
+    g_step = "objsync";
     objsync::step(me, now);
     g_step = "moved";
     movedsync::step(me, now);
     g_step = "props";
     propsync::step(me, now);
+    g_step = "pedactivity";
     pedactivity::step(me, now);
+    g_step = "speechlog";
     speechlog::step(me, now);
+    g_step = "trafficsync";
     trafficsync::step(me, now);
+    g_step = "crimesync";
     crimesync::step(me, now);
+    g_step = "polishsync";
     polishsync::step(me, now);
+    g_step = "deformationsync";
     deformationsync::step(now);
     // S34: F4 test scoreboard summary (logs a compact live snapshot of all sync subsystems when pressed).
     if (g_cfg.syncScoreboard && g_cfg.scoreboardKey) {
