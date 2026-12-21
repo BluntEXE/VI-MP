@@ -26,6 +26,8 @@
 namespace pagetex {
 
 constexpr uint32_t kMinSide = 16, kMaxSide = 4096;
+// Rectangles at once, each with textures of its own size (a phone, an ATM, the televisions near the player).
+constexpr int kSlots = 4;
 
 // What a script asked for: a rectangle in fractions of the page, and the size of the textures that get it.
 struct Ask {
@@ -60,24 +62,32 @@ inline void punch(uint8_t* dst, size_t pitch, const nuisurf::Rect& area, const n
 void scale(const uint8_t* page, size_t stride, const nuisurf::Rect& src, uint32_t* out, uint32_t tw, uint32_t th);
 
 // ---- the running part (page_texture.cpp) ----------------------------------------------------------------------
-// On the script thread. False and `why` when the game's lists cannot be hooked.
+// On the script thread. False and `why` when the game's lists cannot be hooked, or another slot has textures of that
+// size. `slot` is 0 to kSlots - 1; without it, slot 0.
+bool set(int slot, const Ask& a, std::string& why);
 bool set(const Ask& a, std::string& why);
 // Copies a second into a texture the game only reads (default 30; tuning while this is tried in the game).
+void setRate(int slot, uint32_t perSecond);
 void setRate(uint32_t perSecond);
 // The texture is forgotten here (and its reference dropped): the script frees it after this.
-void clear();
+void clear(int slot);
+void clear();  // every slot
 // Paused: the rectangle is drawn over the screen again and no new picture goes into the texture, which stays known,
 // so resuming needs no new render of it. For a screen that is always on (a television) while another page of the
 // resource is in front, where the left-out rectangle would cut a hole in that page.
-void pause(bool paused);
+void pause(int slot, bool paused);
+void pause(bool paused);  // every slot
 // Textures written since set() (a script can tell that its screen shows the page).
-uint32_t copies();
+uint32_t copies(int slot);
+uint32_t copies();  // slot 0
 // One line on what happened since set() (GetVimpPageTextureInfo).
 std::string info();
 
 // For whoever draws the pages (nui_frame.cpp, nui_surface.cpp), on its thread. A new epoch: the rectangle changed,
 // so the whole page is drawn again and picture() is called with all of it.
 uint32_t epoch();
+// The rectangles left out of the pages now (one a slot on and not paused), at most kSlots. hole(): the first.
+int holes(uint32_t w, uint32_t h, nuisurf::Rect* out);
 bool hole(uint32_t w, uint32_t h, nuisurf::Rect& out);
 void picture(const uint8_t* page, uint32_t w, uint32_t h, const nuisurf::Rect& dirty);
 

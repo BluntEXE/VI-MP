@@ -59,6 +59,11 @@ Citizen.ResultAsVector = function(...) end
 ---@type function
 Citizen.ReturnResultAnyway = function(...) end
 
+--- Puts one slot of SetVimpPageTexture back over the screen; the other slots go on.
+--- SetVimpPageTexture() with no arguments clears every slot. Only the resource that set the slots can clear them.
+---@param slot? integer #The slot to clear (1 to 4, default 1).
+function ClearVimpPageTexture(slot) end
+
 --- Allocates an audio submix handle for compatibility with FiveM voice resources (pma-voice).
 --- Parameter-tuning submix calls are no-ops; assigning any submix via MumbleSetSubmixForServerId activates VI:MP's radio filter.
 ---@param name? string #Submix name.
@@ -197,8 +202,9 @@ function GetVehiclePedIsIn(ped, lastVehicle) end
 
 --- Counts the page pictures copied into game textures, so a script can tell the page really shows.
 --- 0 on a client without the feature.
+---@param slot? integer #The slot (1 to 4, default 1).
 ---@return integer #Pictures copied into game textures since the rectangle was set.
-function GetVimpPageTextureCopies() end
+function GetVimpPageTextureCopies(slot) end
 
 --- Describes what SetVimpPageTexture is doing: pictures, copies, the kept texture and why a copy was skipped.
 --- Empty on a client without the feature.
@@ -402,7 +408,8 @@ NetworkSetVoiceChannel = function(...) end
 --- Pauses SetVimpPageTexture without forgetting the texture: the rectangle is drawn over the screen again and the texture keeps its last picture.
 --- For a screen that is always on, such as a television: while the player has a menu open, the rectangle left out of the pages would cut a hole in it. Resuming needs no new render of the texture. Only the resource that set the texture can pause it.
 ---@param paused boolean #true while another page of the resource is in front; false to go on.
-function PauseVimpPageTexture(paused) end
+---@param slot? integer #One slot (1 to 4); every slot when not given.
+function PauseVimpPageTexture(paused, slot) end
 
 --- Returns the local player's client-side player index.
 --- Remote players use synthetic indices 1000 + serverId.
@@ -555,6 +562,17 @@ function SetVehicleFuelFraction(vehicle, fraction) end
 ---@return boolean #True only after matching readback.
 function SetVehicleFuelLevel(vehicle, litres) end
 
+--- Gives one object a screen texture of its own (_SET_ENTITY_RENDER_TARGETS), which the game renders every frame.
+--- Script render targets (_ALLOCATE_RENDER_TARGET) are one texture for every object of a script; this one is the object's. With SetVimpPageTexture slots of the same sizes, each television shows its own page. Clear the slot before deleting the object: the game frees the texture with it.
+---@param entity integer #The object, such as a television made with CreateObject.
+---@param nameHash integer #Its screen target: _GET_RENDERTARGET_HASH_OF_ENTITY(entity, 0).
+---@param height integer #Texture height in pixels (16 to 4096). The game reads the height first.
+---@param width integer #Texture width in pixels (16 to 4096).
+---@param flagA? boolean #Passed to the game as is; false works.
+---@param flagB? boolean #Passed to the game as is; false works.
+---@return boolean #True when the game took the call.
+function SetVimpEntityScreen(entity, nameHash, height, width, flagA, flagB) end
+
 --- Shows a rectangle of the resource pages inside every game texture of the given size instead of over the screen.
 --- Meant for a render target a script allocated and put on an entity (a phone, a TV): the page is copied into it when the game renders it and at the start of the game's command lists while it only reads it. No arguments: the pages go back over the screen. One resource at a time; cleared when it stops.
 ---@param x? number #Left edge of the page rectangle, a fraction of the screen width.
@@ -564,9 +582,10 @@ function SetVehicleFuelLevel(vehicle, litres) end
 ---@param texWidth? integer #Width in pixels of the game textures to fill.
 ---@param texHeight? integer #Height in pixels of the game textures to fill.
 ---@param perSecond? integer #New pictures a second into a texture the game only reads (default 30, 0 none).
+---@param slot? integer #1 to 4 (default 1): rectangles at once, each with textures of a size no other slot has (a television each).
 ---@return boolean #True when the rectangle is now shown in the textures.
 ---@return string #Why not, when ok is false.
-function SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond) end
+function SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond, slot) end
 
 --- Puts the game's own phone in the local player's hand in one of the game's phone states, or away.
 --- Done in the client because the game's phone creation takes a 64-bit model key that Lua arguments would cut. Pair with SetVimpPageTexture to show a resource's phone on the game's phone screen.

@@ -809,10 +809,13 @@ if not IS_SERVER then
 	-- VI:MP extension: a rectangle of the pages (fractions of the screen) shown in every texture of the game of
 	-- texWidth x texHeight pixels, instead of over the screen. No arguments: over the screen again. perSecond: how
 	-- many new pictures a second go into a texture the game only reads (default 30, 0 none). -> ok, error
-	function SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond)
+	-- slot (1 to 4, default 1): rectangles at once, each with textures of a size of its own (a television each).
+	function SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond, slot)
 		if not host.page_texture then return false, 'not supported by this client' end
-		return host.page_texture(x, y, w, h, texWidth, texHeight, perSecond)
+		return host.page_texture(x, y, w, h, texWidth, texHeight, perSecond, slot)
 	end
+	-- VI:MP extension: one slot of SetVimpPageTexture back over the screen (SetVimpPageTexture() clears them all).
+	function ClearVimpPageTexture(slot) if host.page_texture_clear then host.page_texture_clear(slot) end end
 	-- VI:MP extension: the game's own phone in the player's hand, held as the game shows it (state 0, 4, 9, 13...),
 	-- or put away (-1). -> ok, error ('loading': ask again in a moment)
 	function SetVimpPhonePose(state)
@@ -821,9 +824,16 @@ if not IS_SERVER then
 	end
 	-- VI:MP extension: true while another page of the resource is in front of a screen that is always on: the rectangle
 	-- is drawn over the screen again and the texture keeps its last picture. false: back in the texture.
-	function PauseVimpPageTexture(paused) if host.page_texture_pause then host.page_texture_pause(paused and true or false) end end
+	function PauseVimpPageTexture(paused, slot) if host.page_texture_pause then host.page_texture_pause(paused and true or false, slot) end end
+	-- VI:MP extension: a screen texture of its own for one object (_SET_ENTITY_RENDER_TARGETS), `a` high and `b` wide,
+	-- for the screen target nameHash (_GET_RENDERTARGET_HASH_OF_ENTITY). With SetVimpPageTexture slots of those sizes,
+	-- each television shows its own page. -> ok
+	function SetVimpEntityScreen(entity, nameHash, a, b, flagA, flagB)
+		if not host.entity_screen then return false end
+		return host.entity_screen(entity, nameHash & 0xFFFFFFFF, a, b, flagA, flagB)
+	end
 	function GetVimpPageTextureInfo() return host.page_texture_info and host.page_texture_info() or '' end
-	function GetVimpPageTextureCopies() return host.page_texture_copies and host.page_texture_copies() or 0 end
+	function GetVimpPageTextureCopies(slot) return host.page_texture_copies and host.page_texture_copies(slot) or 0 end
 	function MumbleSetVolumeOverrideByServerId(id, v) voice.overrides[id] = v; changed() end
 	MumbleSetVolumeOverride = function(p, v) MumbleSetVolumeOverrideByServerId(GetPlayerServerId(p), v) end
 	-- Any effect a script puts on a speaker plays as a radio (band-limited) voice.

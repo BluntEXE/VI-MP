@@ -290,6 +290,20 @@ void gpu(Gpu& g, DXGI_FORMAT f, bool enhanced) {
     s.frame(45, 80);  // rendered again: back to the render target state for what follows
     Screen other(g, f, enhanced, kTexW, kTexH + 2);
     expect(other.frame(45, 80) == red, say("a texture of another size is left alone"));
+    // A second slot, with textures of that other size: each texture gets its own rectangle of the page.
+    const pagetex::Ask b{200.0f / kPageW, 0.0f, kTexW / static_cast<float>(kPageW), (kTexH + 2) / static_cast<float>(kPageH), kTexW, kTexH + 2};
+    expect(pagetex::set(1, b, why), say("a second slot"));
+    std::string taken;
+    expect(!pagetex::set(2, b, taken), say("a size another slot has is refused"));
+    nuisurf::Rect cut2[pagetex::kSlots];
+    expect(pagetex::holes(kPageW, kPageH, cut2) == 2, say("two rectangles left out of the pages"));
+    page[80 * kPageW + 45] = 0xFF2468ACu;
+    page[80 * kPageW + 200 + 45] = 0xFF13579Bu;
+    give(all);
+    expect(other.frame(45, 80) == raw(0xFF13579Bu), say("the second slot's textures get the second rectangle"));
+    expect(s.frame(45, 80) == raw(0xFF2468ACu), say("and the first slot's keep the first"));
+    pagetex::clear(1);
+    expect(pagetex::holes(kPageW, kPageH, cut2) == 1 && other.frame(45, 80) == red, say("the second slot cleared, the first goes on"));
     pagetex::clear();
     expect(s.frame(45, 80) == red, say("cleared: the game's picture again"));
     expect(g.dev->GetDeviceRemovedReason() == S_OK && g.errors() == 0, say("no Direct3D error"));

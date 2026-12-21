@@ -467,8 +467,8 @@ struct Shown {
         DIBSECTION d{};
         return slot < 3 && bmp[slot] && GetObjectW(bmp[slot], sizeof d, &d) ? static_cast<const uint8_t*>(d.dsBm.bmBits) : nullptr;
     }
-    // The picture of `slot` with `hole` cleared, its rectangle `d` made new. Null: no memory for it.
-    HDC cut(uint32_t slot, const Rect& d, const Rect& hole) {
+    // The picture of `slot` with the `n` holes cleared, its rectangle `d` made new. Null: no memory for it.
+    HDC cut(uint32_t slot, const Rect& d, const Rect* holes, int count) {
         if (!cutDc) {
             BITMAPINFO bi{};
             bi.bmiHeader.biSize = sizeof bi.bmiHeader;
@@ -487,7 +487,7 @@ struct Shown {
         GdiFlush();
         const size_t stride = static_cast<size_t>(w) * 4, at = static_cast<size_t>(d.left) * 4, n = static_cast<size_t>(d.right - d.left) * 4;
         for (int32_t y = d.top; y < d.bottom; ++y) std::memcpy(cutBits + static_cast<size_t>(y) * stride + at, from + static_cast<size_t>(y) * stride + at, n);
-        pagetex::punch(cutBits + static_cast<size_t>(d.top) * stride + at, stride, d, hole);
+        for (int i = 0; i < count; ++i) pagetex::punch(cutBits + static_cast<size_t>(d.top) * stride + at, stride, d, holes[i]);
         return cutDc;
     }
     void closeCut() {
@@ -852,9 +852,10 @@ DWORD WINAPI surfaceMain(void*) {
                 info.pptDst = &pos;
                 info.psize = &size;
                 info.hdcSrc = s.dc[slot];
-                if (Rect hole; pagetex::hole(s.w, s.h, hole)) {
+                Rect holes[pagetex::kSlots];
+                if (const int n = pagetex::holes(s.w, s.h, holes); n > 0) {
                     if (const uint8_t* bits = s.bits(static_cast<uint32_t>(slot))) pagetex::picture(bits, s.w, s.h, d);
-                    if (HDC cut = s.cut(static_cast<uint32_t>(slot), d, hole)) info.hdcSrc = cut;
+                    if (HDC cut = s.cut(static_cast<uint32_t>(slot), d, holes, n)) info.hdcSrc = cut;
                 }
                 info.pptSrc = &src;
                 info.pblend = &blend;

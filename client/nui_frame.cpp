@@ -1141,10 +1141,11 @@ void drawFrame(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
             sample->copyBegin = profileClock();
         }
         copyRows(pixels, r.w * 4, c.mapped, page);
-        nuisurf::Rect hole;
-        if (pagetex::hole(r.w, r.h, hole))
+        nuisurf::Rect holes[pagetex::kSlots];
+        const int n = pagetex::holes(r.w, r.h, holes);
+        for (int i = 0; i < n; ++i)
             pagetex::punch(c.mapped, page.pitch, nuisurf::Rect{static_cast<int32_t>(page.x), static_cast<int32_t>(page.y),
-                                                               static_cast<int32_t>(page.x + page.w), static_cast<int32_t>(page.y + page.h)}, hole);
+                                                               static_cast<int32_t>(page.x + page.w), static_cast<int32_t>(page.y + page.h)}, holes[i]);
         if (sample) sample->copyEnd = profileClock();
     }
     if (!cur.empty()) {
