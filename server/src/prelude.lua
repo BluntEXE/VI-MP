@@ -1310,6 +1310,10 @@ function GetCurrentResourceName() return RES end
 function IsDuplicityVersion() return IS_SERVER end
 function GetGameName() return host.get_convar('gamename') or 'fivem' end
 function GetGameTimer() return host.now() end
+-- VI:MP extension: the server's clock in ms, the same on the server and in every game connected to it (the clock the
+-- poses are stamped with). On the server it is exact; in a game it is the estimate from the pings (see
+-- docs/CLIENT-API.md), nil until the first answer. Not GetGameTimer: that one is each side's own uptime.
+function GetVimpServerTime() return host.server_time and host.server_time() or nil end
 function LoadResourceFile(res, path) return host.load_file(res, path) end
 
 -- ---- what a resource keeps on the server (vimp.db beside server.cfg; server/src/db.rs) --------------------------
