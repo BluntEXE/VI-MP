@@ -1648,6 +1648,11 @@ struct Remote {
     int crouchBone = -2;
     int crouchWay = 0;
     bool crouchChecked = false;
+    // TASK_SET_CROUCH_MOVEMENT, the game's own crouched walk (animsync.h): 0 not yet seen, 1 lowers this body's head,
+    // 2 does not (the motion states below then); whether it is on, and when its head is checked.
+    int crouchTask = 0;
+    bool crouchTaskOn = false;
+    uint64_t crouchTaskCheckAt = 0, crouchTaskCheckUntil = 0;
     crouch::Verify crouchVerify;
     uint64_t crouchCheckUntil = 0;
     uint64_t crouchAt = 0, crouchCheckAt = 0;
@@ -4284,6 +4289,9 @@ void resetCrouchBody(Remote& rm) {
     rm.crouchBone = -2;
     rm.crouchWay = 0;
     rm.crouchChecked = false;
+    rm.crouchTask = 0;
+    rm.crouchTaskOn = false;
+    rm.crouchTaskCheckAt = rm.crouchTaskCheckUntil = 0;
     rm.crouchVerify = {};
     rm.crouchState = 0;
     rm.crouchAt = rm.crouchCheckAt = rm.crouchCheckUntil = 0;
