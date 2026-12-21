@@ -48,6 +48,7 @@ struct State {
     float* fin = nullptr;
     uint8_t* cinDisable = nullptr;
     bool cinBroken = false;
+    bool allowIdleCam = false;
     uint64_t lastAbility = 0;
     bool abilityBroken = false, timeBroken = false, slow = false;
     int lines = 0, slotsSaid = -1;
@@ -107,12 +108,21 @@ bool guardedReset(int mask) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-bool guardedDisableCinematic() {
+bool guardedWriteCinematic(uint8_t value) {
     __try {
-        if (*g.cinDisable != 2) *g.cinDisable = 2;
+        if (*g.cinDisable != value) *g.cinDisable = value;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+
+void setIdleCamEnabled(bool enabled) {
+    g.allowIdleCam = enabled;
+    if (g.cinMem == 1 && !g.cinBroken && !guardedWriteCinematic(enabled ? 0 : 2)) {
+        g.cinBroken = true;
+    }
+}
+
+bool isIdleCamEnabled() { return g.allowIdleCam; }
 
 void say(const char* fmt, ...) {
     if (g.lines >= 60) return;
@@ -142,7 +152,7 @@ void step(Ped me, uint64_t now) {
         if (g.cinMem == 1) g.cinDisable = base + kCinDisable;
         say("cinematic director %s", g.cinMem == 1 ? "disabled (no crash slowmo / idle cam)" : "not patched (another build)");
     }
-    if (g.cinMem == 1 && !g.cinBroken && !guardedDisableCinematic()) {
+    if (g.cinMem == 1 && !g.cinBroken && !guardedWriteCinematic(g.allowIdleCam ? 0 : 2)) {
         g.cinBroken = true;
         say("cinematic director flag could not be written; left alone from now on");
     }
