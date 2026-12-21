@@ -2228,6 +2228,7 @@ extern bool g_typing, g_menuOpen, g_consoleOpen;  // who has the keyboard (ui.h)
 bool g_srvVehicles = false;  // the server answered HELLO_VEHICLES
 bool g_srvParks = false;     // ... and said it takes KIND_PARK (a car we leave behind stays, kept by it)
 bool g_srvPushes = false;    // ... and said it takes KIND_PUSH (a car no one drives is ours while we push it)
+bool g_srvRams = false;      // ... also from farther off, when our car is about to hit it (VEHICLES_RAM)
 bool g_srvVehHits = false;   // the server answered HELLO_VEH_HITS: windows and tyres we break on a copy go to its owner
 struct VehInfo {
     uint16_t owner = 0, epoch = 0;   // owner 0: the server keeps it, still
@@ -2613,6 +2614,7 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
         g_srvVehicles = true;
         g_srvParks = parks;
         g_srvPushes = pushes;
+        g_srvRams = pushes && (b[0] & 4);  // VEHICLES_RAM (after 0.3.6)
         return true;
     }
     if (kind == KIND_HELLO_VEH_HITS) {
@@ -3533,6 +3535,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_srvVehicles = false;               // until this server answers:
             g_srvParks = false;
             g_srvPushes = false;
+            g_srvRams = false;
             g_srvVehHits = false;
             g_deferredVehicleGrants.clear();
             g_vehInfo.clear();
@@ -4352,9 +4355,12 @@ Vehicle vehicleFor(uint16_t net) {
     return Vehicle{};
 }
 
+bool guardedSpeedVec(Vehicle v, Vector3& out);
+
 pushask::In pushRead(uint16_t net, const Remote& rm, const Vector3& at) {
     pushask::In in;
     in.serverTakes = g_srvPushes;
+    in.serverRams = g_srvRams;
     const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
     in.dist = std::sqrt((c.x - at.x) * (c.x - at.x) + (c.y - at.y) * (c.y - at.y) + (c.z - at.z) * (c.z - at.z));
     auto vi = g_vehInfo.find(net);
@@ -4382,10 +4388,24 @@ void pushStep(Ped me, uint64_t now) {
         else weSit = true;
     }
     const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    Vector3 speed{};
+    const bool weDrive = g_srvRams && !(pusher == me) && guardedSpeedVec(pusher, speed);
     for (auto& [net, rm] : g_remotes) {
         if (rm.kind != ENTITY_VEHICLE || !rm.spawned || net >= 0xFF00 || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
         pushask::In in = pushRead(net, rm, at);
         in.weSit = weSit;
+        if (weDrive && in.dist <= 60.f) {
+            const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE), p = ENTITY::GET_ENTITY_COORDS(pusher, FALSE);
+            in.weDrive = true;
+            in.to[0] = c.x - p.x, in.to[1] = c.y - p.y, in.to[2] = c.z - p.z;
+            in.vel[0] = speed.x, in.vel[1] = speed.y, in.vel[2] = speed.z;
+            if (pushask::aboutToHit(k, in) && !pedInSeat(rm.ped, -1).valid() && asker.ram(k, net, in, now)) {
+                sendBlob(60, {static_cast<uint8_t>(net & 0xFF), static_cast<uint8_t>(net >> 8)});  // KIND_PUSH
+                if (asker.asks <= 30)
+                    logf("push: our car is about to hit vehicle %u (%s), %.0f m away, no one at its wheel: asked the server for it (%d so far)",
+                         net, vehInfoText(net).c_str(), in.dist, asker.asks);
+            }
+        }
         if (!pushask::worthTouch(k, in)) continue;
         if (pedInSeat(rm.ped, -1).valid()) continue;  // someone at its wheel here
         in.touching = vh::invoke<BOOL>(0xB3C37BDC65DCFB59ull, pusher, rm.ped) != 0;  // IS_ENTITY_TOUCHING_ENTITY

@@ -2242,6 +2242,64 @@ mod handover {
         }
     }
 
+    /// X2: B drives at A's parked car. Its PUSH, sent 0.6 s before the crash (farther than PUSH_REACH), makes the car
+    /// B's before they touch. Standing still that far away, or driving away from it, it does not.
+    #[test]
+    fn a_parked_car_about_to_be_hit_is_the_drivers_before_the_crash() {
+        for (seed, loss) in [(51, 0.0), (52, 0.05)] {
+            let xs = [0.0, 40.0];
+            let (mut w, ids, car) = setup(Conditions::bad(loss), seed, &xs);
+            let (a, b) = (ids[0], ids[1]);
+            let (ida, idb) = (w.id(a), w.id(b));
+            w.cl[b].claim(9, ENTITY_VEHICLE);
+            // B's car at x, at vx m/s; A's car stands at 1.0 with no one in it.
+            let step = |w: &mut World, x: f32, vx: f32| {
+                if w.now % 50 != 0 {
+                    return;
+                }
+                tick(w, &ids, &[0.0, x], car, 1.0, &[b]);
+                if let Some(&n) = w.cl[b].mine.get(&9) {
+                    let l = w.local(b);
+                    w.cl[b].send_vehicle_move(n, Pose { vel: [vx, 0.0, 0.0], ..at(x) }, l);
+                }
+            };
+            w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(0, 0));
+            w.run(1500, |w| step(w, 40.0, 0.0));
+            let ram = w.cl[b].mine[&9];
+            w.cl[b].request_seat(ram, -1, true);
+            w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(ram, -1));
+            w.run(1000, |w| step(w, 40.0, 0.0));
+            assert_eq!(w.core.seat_holder(ram, -1), Some(idb));
+            assert_eq!(w.core.vehicle_owner(car), Some((ida, 0)));
+            // Standing 20 m from it, then driving away from there: still A's.
+            for vx in [0.0, 25.0] {
+                w.run(500, |w| step(w, 21.0, vx));
+                w.cl[b].send_blob(blob::KIND_PUSH, &blob::push(car));
+                w.run(700, |w| step(w, 21.0, vx));
+                assert_eq!(w.core.vehicle_owner(car), Some((ida, 0)), "{:?}", w.core.log);
+            }
+            // At it, 25 m/s from 40 m: asked for at 0.6 s from the touch (cars 4.5 m apart), it is B's by then.
+            let start = w.now;
+            let x = |now: u64| (40.0 - 25.0 * (now - start) as f32 / 1000.0).max(5.5);
+            let mut asked = false;
+            let mut before = None;
+            w.run(1400, |w| {
+                let at_x = x(w.now);
+                step(w, at_x, -25.0);
+                if !asked && at_x - 1.0 <= 4.5 + 0.6 * 25.0 {
+                    asked = true;
+                    w.cl[b].send_blob(blob::KIND_PUSH, &blob::push(car));
+                }
+                if before.is_none() && w.cl[b].driving.contains_key(&car) {
+                    before = Some(at_x - 5.5);
+                }
+            });
+            assert_eq!(w.core.vehicle_owner(car), Some((idb, 1)), "{:?}", w.core.log);
+            assert!(before.is_some_and(|m| m > 0.0), "B was told {before:?} m before the touch");
+            assert!(w.core.log.iter().any(|l| l.contains("is about to hit it")), "{:?}", w.core.log);
+        }
+    }
+
     /// B breaks a window and a tyre on its copy of A's car (KIND_VEH_HIT): A, its owner, is told, so A's game breaks
     /// them and its VEHSTATE takes them to everyone. Not from beyond VEH_HIT_REACH, not more than VEH_HITS_PER_S a
     /// second, not A's own, and not to an owner that never said HELLO_VEH_HITS.
