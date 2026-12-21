@@ -195,6 +195,11 @@ function GetVehicleFuelState(vehicle) end
 ---@return integer #Vehicle entity handle, or 0 if none.
 function GetVehiclePedIsIn(ped, lastVehicle) end
 
+--- Reads the number on a police car.
+---@param vehicle integer #Local vehicle handle.
+---@return string|nil #The number on the car, or nil if it has none.
+function GetVehicleSignText(vehicle) end
+
 --- Adds a GTA VI weapon item to the local player's inventory.
 --- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn.
 ---@param ped integer #Must be the local player's ped (PlayerPedId()).
@@ -533,6 +538,13 @@ function SetVehicleFuelFraction(vehicle, fraction) end
 ---@param litres number #0 to the current tank capacity.
 ---@return boolean #True only after matching readback.
 function SetVehicleFuelLevel(vehicle, litres) end
+
+--- Writes the number on a police car: roof, sides and plate.
+--- Call it before the vehicle gets a livery that shows the number: the game draws it once. Only in this game: send the text to every client with an event.
+---@param vehicle integer #Local vehicle handle.
+---@param text string #1 to 3 letters, digits or hyphens. Letters become uppercase.
+---@return boolean #True if the text was put on the vehicle.
+function SetVehicleSignText(vehicle, text) end
 
 --- Streams a large client-to-server event in rate-limited chunks.
 --- Prevents big client uploads from spiking latency or tripping burst limits.
