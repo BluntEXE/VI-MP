@@ -13,13 +13,21 @@
 
 #include "nui.h"
 #include "nui_frame.h"
+#include "nui_surface.h"
+#include "frame_capture.h"
 #include "shot.h"
 #include "script_guard.h"
 #include "kvp_namespace.h"
 #include "script_sandbox.h"
 #include "scripterror.h"
 #include "scripts.h"
+#include "plate.h"
 #include "native_prompts.h"
+#include "native_blip_names.h"
+#include "blip_legend.h"
+#include "map_categories.h"
+#include "map_tooltip.h"
+#include "blip_scale.h"
 #include "voice.h"
 #include "filecache.h"
 #include "sessionseal.h"
@@ -88,7 +96,16 @@ const NativeDef kNatives[] = {
 };
 constexpr size_t kNativeCount = sizeof kNatives / sizeof kNatives[0];
 
+struct BlipOptions {
+    blip_legend::Membership legend;
+    bool visible = false;
+    float scale = 0;
+    unsigned retries = 0;
+};
+
 struct Vm {
+    std::map<int, BlipOptions> blips;
+    bool pendingBlips = false;
     std::string name;
     lua_State* L = nullptr;
     std::map<std::string, std::string> kvp;
@@ -1006,13 +1023,67 @@ bool refusedNative(uint64_t id) {
     return false;
 }
 
+void forgetBlip(Vm* vm, int handle) {
+    auto it = vm->blips.find(handle);
+    if (it == vm->blips.end()) return;
+    map_categories::forget(vm, handle);
+    map_tooltip::forget(handle);
+    auto& membership = it->second.legend;
+    if (membership.added || membership.tagged) blip_legend::set(handle, false, membership);
+    vm->blips.erase(it);
+}
+
+// A blip can disappear in the game or be removed by another resource. The low
+// byte is a generation and can wrap. A new allocation owns the entire slot.
+void rememberBlip(Vm* owner, int handle) {
+    const int slot = handle & ~0xFF;
+    for (auto& vm : g_vms) {
+        auto it = vm->blips.lower_bound(slot);
+        if (it == vm->blips.end() || (it->first & ~0xFF) != slot) continue;
+        if (it->first == handle) {
+            map_categories::forget(vm.get(), handle);
+            map_tooltip::forget(handle);
+            vm->blips.erase(it);  // never edit the new instance
+        }
+        else forgetBlip(vm.get(), it->first);
+    }
+    owner->blips.try_emplace(handle);
+}
+
+// The engine can queue a sprite or style change. Reapply the instance options
+// for a bounded number of frames, then stop looking at the blips.
+void queueBlip(Vm* vm, BlipOptions& options) {
+    if (!options.visible && !options.scale) {
+        options.retries = 0;
+        return;
+    }
+    options.retries = 6;
+    vm->pendingBlips = true;
+}
+
+void refreshBlips(Vm* vm) {
+    if (!vm->pendingBlips) return;
+    vm->pendingBlips = false;
+    for (auto it = vm->blips.begin(); it != vm->blips.end();) {
+        auto& [handle, options] = *it++;
+        if (!options.retries) continue;
+        const char* legend = options.visible ? blip_legend::set(handle, true, options.legend) : nullptr;
+        const char* scale = options.scale ? blip_scale::set(handle, options.scale) : nullptr;
+        if ((legend && !strcmp(legend, "blip_missing")) || (scale && !strcmp(scale, "blip_missing"))) {
+            forgetBlip(vm, handle);
+            continue;
+        }
+        if (--options.retries) vm->pendingBlips = true;
+    }
+}
+
 // A native that gives its ped a task or ends one (its first argument is the ped, and it returns nothing).
 bool givesOrder(const NativeDef* d) {
     return d->ret == '-' && d->args[0] == 'e' &&
            (!strncmp(d->name, "Task", 4) || !strncmp(d->name, "ClearPedTasks", 13) || !strcmp(d->name, "StopAnimTask"));
 }
 
-int callTyped(lua_State* L, const NativeDef* d, int first) {
+int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) {
     // Before anything is pushed or allocated, so the Lua error jumps over nothing.
     if (refusedNative(d->id)) return luaL_error(L, "%s is not available: it hangs the game with these arguments", d->name);
     if (g_env.pedTakesOrders && givesOrder(d) && !g_env.pedTakesOrders(entityOf(lua_tointeger(L, first)))) return 0;
@@ -1115,7 +1186,35 @@ int callTyped(lua_State* L, const NativeDef* d, int first) {
         }
         }
     }
+    int removed = 0;
+    // Both handlers pass the first pointer to the same removal routine.
+    // Only retire a tracked handle if the game actually zeroed the slot.
+    if (owner && (d->id == 0xB8555AB50D3C3625ull || d->id == 0xC1E34A625065B4E0ull)
+            && nslots && slots[0].type == 'i' && lua_type(L, first) == LUA_TUSERDATA)
+        memcpy(&removed, slots[0].bytes, sizeof removed);
     const uint64_t* r = nativeCall();
+    if (removed > 0) {
+        int remaining;
+        memcpy(&remaining, slots[0].bytes, sizeof remaining);
+        if (!remaining)
+            for (auto& vm : g_vms) forgetBlip(vm.get(), removed);
+    }
+    if (owner) switch (d->id) {
+    case 0x09692FFDAAB262ACull:  // BlipAddForCoords
+    case 0x2591839EDC08B3D0ull:  // BlipAddForEntity
+    case 0x3D69D139C1A6C206ull:  // BlipAddForStyle
+        if (r && static_cast<int>(*r) > 0) rememberBlip(owner, static_cast<int>(*r));
+        break;
+    case 0xF812ADA38B08B2CDull:  // SetBlipSprite
+    case 0x665C250F429D2678ull:  // BlipAddStyle
+    case 0x67B53D6E12269B48ull:  // BlipSetStyle
+    case 0x40E921D099D2C9B5ull:  // BlipAddModifier
+    case 0xC2873E904FA62842ull: {  // BlipRemoveModifier
+        auto it = owner->blips.find(static_cast<int>(lua_tointeger(L, first)));
+        if (it != owner->blips.end()) queueBlip(owner, it->second);
+        break;
+    }
+    }
     char ret = d->ret;
     // ResultAsString() on a native whose result the table does not type.
     if (ret == 'a' && resultMarker(L, i) == 's') ret = 's';
@@ -1148,7 +1247,7 @@ int callTyped(lua_State* L, const NativeDef* d, int first) {
 
 int l_native(lua_State* L) {
     auto d = static_cast<const NativeDef*>(lua_touserdata(L, lua_upvalueindex(1)));
-    return callTyped(L, d, 1);
+    return callTyped(L, d, 1, static_cast<Vm*>(lua_touserdata(L, lua_upvalueindex(2))));
 }
 
 int l_building_door(lua_State* L) {
@@ -1244,7 +1343,7 @@ int l_invoke(lua_State* L) {
     uint64_t id = static_cast<uint64_t>(luaL_checkinteger(L, 1));
     const NativeDef* d = findNativeById(id);
     if (!d) return luaL_error(L, "InvokeNative: unknown native 0x%016llx", static_cast<unsigned long long>(id));
-    return callTyped(L, d, 2);
+    return callTyped(L, d, 2, static_cast<Vm*>(lua_touserdata(L, lua_upvalueindex(1))));
 }
 
 // ---- resources and the host functions --------------------------------------------------------------
@@ -1875,6 +1974,136 @@ int h_player_ped(lua_State* L) {
     return 1;
 }
 
+int blipResult(lua_State* L, const char* error) {
+    lua_pushboolean(L, !error);
+    if (!error) return 1;
+    lua_pushstring(L, error);
+    return 2;
+}
+
+std::string_view mapString(lua_State* L, int arg) {
+    if (lua_type(L, arg) != LUA_TSTRING) return {};
+    size_t n = 0;
+    const char* str = lua_tolstring(L, arg, &n);
+    return {str, n};
+}
+
+int l_map_edit(lua_State* L) {
+    using map_categories::Action;
+    auto* owner = vmOf(L);
+    map_categories::Request r{static_cast<Action>(lua_tointeger(L, lua_upvalueindex(2))), owner};
+    switch (r.action) {
+        case Action::Tab:
+        case Action::Icon: {
+            r.id = mapString(L, 1);
+            const int arg = r.action == Action::Icon ? 2 : 3;
+            if (r.action == Action::Tab) r.text = mapString(L, 2);
+            if (r.action == Action::Icon || !lua_isnoneornil(L, arg)) {
+                const auto icon = lua_tointeger(L, arg);
+                if (!lua_isinteger(L, arg) || icon < INT32_MIN || icon > UINT32_MAX)
+                    return blipResult(L, "invalid_icon");
+                r.icon = static_cast<uint32_t>(icon);
+            }
+            break;
+        }
+        case Action::Highlight:
+            if (!lua_isboolean(L, 2)) return blipResult(L, "invalid_highlight");
+            r.marked = lua_toboolean(L, 2) != 0;
+            r.id = mapString(L, 1);
+            break;
+        case Action::IconColor:
+        case Action::HighlightColor:
+            r.id = mapString(L, 1);
+            if (!lua_isnil(L, 2)) {
+                const auto color = lua_tointeger(L, 2);
+                if (!lua_isinteger(L, 2) || color < 0 || color > 0xFFFFFF)
+                    return blipResult(L, "invalid_color");
+                if (r.action == Action::IconColor) r.iconColor = static_cast<uint32_t>(color);
+                else r.highlightColor = static_cast<uint32_t>(color);
+            }
+            break;
+        case Action::Group:
+            r.parent = mapString(L, 1);
+            r.id = mapString(L, 2);
+            r.text = mapString(L, 3);
+            break;
+        case Action::Heading:
+            r.parent = mapString(L, 1);
+            r.text = mapString(L, 2);
+            break;
+        case Action::Assign: {
+            const auto handle = lua_tointeger(L, 1);
+            if (!lua_isinteger(L, 1) || handle <= 0 || handle > INT32_MAX)
+                return blipResult(L, "invalid_handle");
+            r.handle = static_cast<int>(handle);
+            if (!owner->blips.count(r.handle)) return blipResult(L, "not_owned");
+            r.parent = mapString(L, 2);
+            if (r.parent.empty() && !lua_isnil(L, 2)) return blipResult(L, "invalid_parent");
+            break;
+        }
+        case Action::Visibility:
+            if (!lua_isboolean(L, 2)) return blipResult(L, "invalid_visibility");
+            r.visible = lua_toboolean(L, 2) != 0;
+            r.id = mapString(L, 1);
+            break;
+        case Action::Remove:
+            r.id = mapString(L, 1);
+            break;
+    }
+    return blipResult(L, map_categories::edit(r));
+}
+
+int l_blip_description(lua_State* L) {
+    const auto id = lua_tointeger(L, 1);
+    if (!lua_isinteger(L, 1) || id <= 0 || id > INT32_MAX) return blipResult(L, "invalid_handle");
+    const auto handle = static_cast<int>(id);
+    if (!vmOf(L)->blips.count(handle)) return blipResult(L, "not_owned");
+    if (lua_type(L, 2) != LUA_TSTRING) return blipResult(L, "invalid_text");
+    auto icon = lua_isnoneornil(L, 3) ? std::string_view{"none"} : mapString(L, 3);
+    return blipResult(L, map_tooltip::set(handle, mapString(L, 2), icon));
+}
+
+int l_blip_legend(lua_State* L) {
+    Vm* vm = vmOf(L);
+    const auto id = lua_tointeger(L, 1);
+    if (id <= 0 || id > INT32_MAX || !lua_isinteger(L, 1)) return blipResult(L, "invalid_handle");
+    if (!lua_isboolean(L, 2)) return blipResult(L, "invalid_visibility");
+    const bool visible = lua_toboolean(L, 2) != 0;
+    auto it = vm->blips.find(static_cast<int>(id));
+    if (it == vm->blips.end()) return blipResult(L, "not_owned");
+    const char* error = blip_legend::set(it->first, visible, it->second.legend);
+    if (error && strcmp(error, "sprite_pending")) return blipResult(L, error);
+    it->second.visible = visible;
+    queueBlip(vm, it->second);
+    return blipResult(L, nullptr);
+}
+
+int l_blip_scale(lua_State* L) {
+    Vm* vm = vmOf(L);
+    const auto id = lua_tointeger(L, 1);
+    if (id <= 0 || id > INT32_MAX || !lua_isinteger(L, 1)) return blipResult(L, "invalid_handle");
+    float factor = static_cast<float>(lua_tonumber(L, 2));
+    if (lua_type(L, 2) != LUA_TNUMBER || !blip_scale::valid(factor)) return blipResult(L, "invalid_scale");
+    auto it = vm->blips.find(static_cast<int>(id));
+    if (it == vm->blips.end()) return blipResult(L, "not_owned");
+    const char* error = blip_scale::set(it->first, factor);
+    if (error && strcmp(error, "sprite_pending")) return blipResult(L, error);
+    it->second.scale = factor;
+    queueBlip(vm, it->second);
+    return blipResult(L, nullptr);
+}
+
+// SetBlipCustomName(handle, text) takes literal UTF-8. Never pass a Lua string as a game script object.
+int l_blip_custom_name(lua_State* L) {
+    Vm* vm = vmOf(L);
+    const auto handle = lua_tointeger(L, 1);
+    if (handle <= 0 || handle > INT32_MAX || !lua_isinteger(L, 1)) return blipResult(L, "invalid_handle");
+    if (!vm->blips.count(static_cast<int>(handle))) return blipResult(L, "not_owned");
+    size_t length = 0;
+    const char* text = lua_type(L, 2) == LUA_TSTRING ? lua_tolstring(L, 2, &length) : nullptr;
+    return blipResult(L, native_blip_names::set(static_cast<int>(handle), text, length));
+}
+
 // ---- the game's prompts (native_prompts.h) --------------------------------------------------------------
 // The UiPrompt* natives are the game's, by their GTA VI names. What the engine needs on top, VI:MP does
 // underneath: UiPromptRegisterEnd also puts the prompt in VI:MP's prompt group (so the game draws it),
@@ -1929,7 +2158,8 @@ int h_native(lua_State* L) {
         return 1;
     }
     lua_pushlightuserdata(L, const_cast<NativeDef*>(d));
-    lua_pushcclosure(L, l_native, 1);
+    lua_pushlightuserdata(L, vmOf(L));
+    lua_pushcclosure(L, l_native, 2);
     return 1;
 }
 
@@ -2131,13 +2361,16 @@ int h_nui_reply(lua_State* L) {
     nui::reply(static_cast<uint32_t>(luaL_checkinteger(L, 1)), std::string(s, n));
     return 0;
 }
-// TakeVimpScreenshot (the prelude): asks nui_frame.cpp for a picture of the game's frame; the answer comes back to
+// TakeVimpScreenshot (the prelude): asks the native capture queue for a picture of the game's frame; the answer comes back to
 // the resource that asked through __vimp_shot (tick, below).
 std::map<uint32_t, std::string> g_shots;  // picture id -> resource
 int h_screenshot(lua_State* L) {
     const double w = luaL_optnumber(L, 1, shot::kDefaultWidth), q = luaL_optnumber(L, 2, 0.92);
-    const uint32_t id = nuiframe::requestShot(static_cast<uint32_t>(std::clamp(w, 0.0, 100000.0)), shot::qualityOf(q));
-    g_shots[id] = vmOf(L)->name;
+    const uint32_t width = std::isfinite(w) && w > 0 ? static_cast<uint32_t>(std::min(w, double(shot::kMaxWidth))) : 0;
+    std::string why;
+    if (!nuisurf::ensureFrame(why) && why.empty()) why = "the game frame is unavailable";
+    const uint32_t id = capture::request(width, shot::qualityOf(q), std::move(why));
+    if (id) g_shots[id] = vmOf(L)->name;
     lua_pushinteger(L, id);
     return 1;
 }
@@ -2147,8 +2380,62 @@ int h_nui_has_page(lua_State* L) {
     return 1;
 }
 
+// Garage storage uses the same opaque VDF1 bytes as the built-in vehicle sync.
+int l_get_vehicle_deformation(lua_State* L) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    std::string bytes;
+    if (const char* reason = g_env.getDeformation ? g_env.getDeformation(v, bytes) : "not available") {
+        lua_pushnil(L);
+        lua_pushstring(L, reason);
+        return 2;
+    }
+    lua_pushlstring(L, bytes.data(), bytes.size());
+    return 1;
+}
+
+int l_set_vehicle_deformation(lua_State* L) {
+    const Entity v = entityOf(luaL_checkinteger(L, 1));
+    size_t size = 0;
+    luaL_checktype(L, 2, LUA_TSTRING);
+    const char* data = luaL_checklstring(L, 2, &size);
+    if (const char* error = g_env.setDeformation ? g_env.setDeformation(v, data, size) : "not available") {
+        lua_pushboolean(L, 0);
+        lua_pushstring(L, error);
+        return 2;
+    }
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 // ---- entities the game makes over a few frames (CreateVehicle), and what takes pointers ---------------
+bool plateText(lua_State* L, int index, std::string& text) {
+    if (lua_type(L, index) != LUA_TSTRING) return false;
+    size_t n;
+    const char* s = lua_tolstring(L, index, &n);
+    if (n > 8) return false;
+    text.assign(s, n);
+    return plate::normalize(text);
+}
+int h_vehicle_plate(lua_State* L) {
+    const Entity v = entityOf(lua_tointeger(L, 1));
+    std::string actual;
+    bool pending = false;
+    if (g_env.vehiclePlate && v.valid() && g_env.vehiclePlate(v, {}, actual, pending) && !actual.empty())
+        lua_pushlstring(L, actual.data(), actual.size());
+    else lua_pushnil(L);
+    return 1;
+}
+int h_set_vehicle_plate(lua_State* L) {
+    const Entity v = entityOf(lua_tointeger(L, 1));
+    std::string text, actual;
+    bool pending = false;
+    lua_pushboolean(L, g_env.vehiclePlate && v.valid() && plateText(L, 2, text) && g_env.vehiclePlate(v, text, actual, pending));
+    lua_pushboolean(L, pending);
+    return 2;
+}
 int h_spawn_vehicle(lua_State* L) {
+    std::string plate;
+    if (!lua_isnoneornil(L, 6) && !plateText(L, 6, plate)) { lua_pushnil(L); return 1; }
     if (!g_env.askVehicle) { lua_pushnil(L); return 1; }
     int t = g_env.askVehicle(vmOf(L)->name, static_cast<uint64_t>(luaL_checkinteger(L, 1)), static_cast<float>(luaL_checknumber(L, 2)),
                              static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4)),
@@ -2171,7 +2458,8 @@ int h_spawn_ped(lua_State* L) {
 // nil while it is being made, false if the game would not make it, else its handle.
 int h_spawn_result(lua_State* L) {
     Entity e{};
-    int r = g_env.vehicleResult ? g_env.vehicleResult(vmOf(L)->name, static_cast<int>(luaL_checkinteger(L, 1)), &e) : -1;
+    const bool consume = lua_isnoneornil(L, 2) || lua_toboolean(L, 2);
+    int r = g_env.vehicleResult ? g_env.vehicleResult(vmOf(L)->name, static_cast<int>(luaL_checkinteger(L, 1)), &e, consume) : -1;
     if (r == 0) lua_pushnil(L);
     else if (r < 0 || !e.valid()) lua_pushboolean(L, 0);
     else lua_pushinteger(L, handleOf(e));
@@ -2951,6 +3239,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"set_ped_body_shape", h_set_ped_body_shape}, {"get_ped_body_shape", h_get_ped_body_shape},
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},
         {"reset_ped_body", h_reset_ped_body},
+        {"vehicle_plate", h_vehicle_plate}, {"set_vehicle_plate", h_set_vehicle_plate},
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
@@ -3007,11 +3296,39 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         }
     }
     luaL_unref(L, LUA_REGISTRYINDEX, hostRef);
+    lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_blip_custom_name, 1);
+    lua_setglobal(L, "SetBlipCustomName");
+    lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_blip_description, 1);
+    lua_setglobal(L, "SetBlipDescription");
+    lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_blip_scale, 1);
+    lua_setglobal(L, "SetBlipIconScale");
+    lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_blip_legend, 1);
+    lua_setglobal(L, "SetBlipInLegend");
+    using map_categories::Action;
+    const std::pair<const char*, Action> mapActions[] = {
+        {"CreateMapCategory", Action::Tab}, {"CreateMapGroup", Action::Group},
+        {"SetMapCategoryIcon", Action::Icon}, {"SetMapCategoryHighlighted", Action::Highlight},
+        {"SetMapCategoryIconColor", Action::IconColor}, {"SetMapCategoryHighlightColor", Action::HighlightColor},
+        {"AddMapHeading", Action::Heading}, {"SetBlipMapGroup", Action::Assign},
+        {"SetMapCategoryVisible", Action::Visibility}, {"RemoveMapCategory", Action::Remove}
+    };
+    for (auto& action : mapActions) {
+        lua_pushlightuserdata(L, raw);
+        lua_pushinteger(L, static_cast<int>(action.second));
+        lua_pushcclosure(L, l_map_edit, 2);
+        lua_setglobal(L, action.first);
+    }
     const std::pair<const char*, lua_CFunction> clientFns[] = {
         {"GetSharedNpcs", l_shared_npcs}, {"GetSharedNpcOutfit", l_npc_outfit},
         {"RemoveSharedNpcOutfitPiece", l_remove_npc_piece},
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
         {"VimpBuildingDoor", l_building_door},
+        {"GetVehicleDeformationData", l_get_vehicle_deformation},
+        {"SetVehicleDeformationData", l_set_vehicle_deformation},
     };
     for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);
@@ -3020,7 +3337,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     }
     // Citizen.InvokeNative and its result markers.
     lua_getglobal(L, "Citizen");
-    lua_pushcfunction(L, l_invoke);
+    lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_invoke, 1);
     lua_setfield(L, -2, "InvokeNative");
     const std::pair<const char*, char*> markers[] = {{"ResultAsInteger", &kResInt}, {"ResultAsFloat", &kResFloat},
                                                      {"ResultAsString", &kResString}, {"ResultAsVector", &kResVector},
@@ -3138,6 +3456,8 @@ void stopResource(const std::string& nameIn) {
     if ((*it)->kvpDirty) kvpSave(it->get());
     nui::drop(name);
     deletePrompts(name);
+    map_categories::release(it->get());
+    while (!(*it)->blips.empty()) forgetBlip(it->get(), (*it)->blips.begin()->first);
     if (!(*it)->markers.empty()) {
         for (auto& m : (*it)->markers)
             if (g_env.removeMarker) g_env.removeMarker(m.second);
@@ -3146,6 +3466,15 @@ void stopResource(const std::string& nameIn) {
     }
     if ((*it)->js) js::stop(name);
     if ((*it)->cs) cs::stop(name);
+    // A restart creates a different VM with the same name. Drop its predecessor's callbacks and queued work.
+    for (auto shot = g_shots.begin(); shot != g_shots.end();) {
+        if (shot->second != name) {
+            ++shot;
+            continue;
+        }
+        capture::cancel(shot->first);
+        shot = g_shots.erase(shot);
+    }
     lua_close((*it)->L);
     g_vms.erase(it);
     if (g_env.clearBones) g_env.clearBones(name);
@@ -3492,7 +3821,7 @@ void tick() {
     if (g_latent)
         for (const auto& piece : g_latentOut.pump(GetTickCount64(), g_env.pending ? g_env.pending() : 0))
             if (g_env.sendBlob) g_env.sendBlob(KIND_LATENT, piece);
-    for (auto& a : nuiframe::takeShots()) {
+    for (auto& a : capture::takeResults()) {
         auto it = g_shots.find(a.id);
         if (it == g_shots.end()) continue;
         const std::string res = it->second;
@@ -3535,7 +3864,10 @@ void tick() {
     }
     colshapeEvents();
     std::vector<Vm*> vms;
-    for (auto& v : g_vms) vms.push_back(v.get());
+    for (auto& v : g_vms) {
+        refreshBlips(v.get());
+        vms.push_back(v.get());
+    }
     for (Vm* vm : vms) callIn(vm, "tick", "", "__vimp_tick", [](lua_State*) { return 0; });
     std::vector<std::string> rtRes;
     for (auto& v : g_vms)
@@ -3559,6 +3891,7 @@ void tick() {
             if ((vm = findVm(name)) != nullptr) charge(vm, t0);
         }
     }
+    nui::flush();  // what the scripts sent their pages leaves now, not at the next frame's poll
     // In-game mode: a page with the keyboard keeps it from the game, as the page window in front did (the game reads
     // its keys with GetAsyncKeyState, which the message hook cannot hold back).
     if (nui::keyboardTaken()) blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);

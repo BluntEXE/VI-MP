@@ -343,6 +343,12 @@ function GetResourceState(resourceName) end
 ---@return any #Unpacked Lua value, or nil if absent.
 function GetStateBagValue(bagName, key) end
 
+--- Reads the local vehicle plate or the last plate known to the server.
+--- A server resource may read a plate reported by the owner. Use a server-side assignment for a trusted value.
+---@param vehicle integer #Local vehicle handle on the client or vehicle network ID on the server.
+---@return string|nil #Plate text, or nil if the vehicle or its plate is unavailable.
+function GetVehicleNumberPlateText(vehicle) end
+
 --- Global replicated state bag table (bag name 'global').
 ---@type VimpStateBag
 GlobalState = {}
@@ -498,6 +504,13 @@ function SetStateBagValue(bagName, key, payload, len, replicated) end
 ---@param fn function #Callback function to run once the delay elapses.
 ---@return integer #Handle that can be passed to ClearTimeout().
 function SetTimeout(ms, fn) end
+
+--- Sets a locally controlled vehicle's plate or pins the text from a server resource.
+--- A client cannot change another owner's vehicle or override a server assignment. A server assignment survives ownership changes until a server resource replaces it or the vehicle is removed.
+---@param vehicle integer #Local vehicle handle on the client or vehicle network ID on the server.
+---@param text string #1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters.
+---@return boolean #True for a successful local write or a server request accepted for the current vehicle.
+function SetVehicleNumberPlateText(vehicle, text) end
 
 --- Checks whether a key is present in a state bag.
 --- Does not unpack the stored payload.

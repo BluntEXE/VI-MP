@@ -326,6 +326,37 @@ static Result run(const std::vector<Row>& rows, follow::Mode mode, bool rateWork
 // trim (vimp.ini trim_max_m / the server's vimp_trim_max_m): a moving copy that animates is trimmed toward its pose by
 // at most trimMaxM a frame, every frame, instead of the catch-up's part-of-the-gap slides once it is well behind
 // (GotTwoApples docs/research/loco2: a few cm with SET_ENTITY_COORDS_NO_OFFSET keep the run animation).
+// 20-12 synctest of 0.3.6-beta.5 (sync-run lane): 2-3 m behind for ~2 s at the start of every leg. A copy that is
+// still while its player already runs takes the top of its pace at once; a walk, or a copy already at speed, does not.
+static int startChecks() {
+    int bad = 0;
+    auto chk = [&](bool c, const char* what) { if (!c) { std::printf("  FAILED start: %s\n", what); ++bad; } };
+    follow::Params k;
+    k.blendGain = 2.0f;
+    follow::Target tg{};
+    tg.pos[0] = 10.0f; tg.vel[0] = 5.7f; tg.gait = 2;       // running east at 5.7 m/s
+    float cur[3] = {8.5f, 0.0f, 0.0f};                      // 1.5 m behind
+    float still[3] = {0, 0, 0}, atSpeed[3] = {5.2f, 0, 0};
+    auto base = [] { follow::State b; b.lastStep = 1000; b.lastTask = 1000; return b; };
+    follow::State s = base();
+    follow::Step o = follow::step(follow::LEAD, k, s, tg, cur, still, 1016);
+    chk(o.moveBlend >= 2.0f + k.blendMaxUp - 1e-4f, "a still copy behind a runner sets off at the top of its pace");
+    follow::State s2 = base();
+    o = follow::step(follow::LEAD, k, s2, tg, cur, atSpeed, 1016);
+    chk(o.moveBlend < 2.5f, "a copy already near its player's speed ramps as before");
+    follow::Target walk = tg;
+    walk.vel[0] = 1.5f; walk.gait = 1;
+    follow::State s3 = base();
+    o = follow::step(follow::LEAD, k, s3, walk, cur, still, 1016);
+    chk(o.moveBlend < 1.5f, "a walk is not turned into a jog");
+    float nearCur[3] = {9.8f, 0.0f, 0.0f};
+    follow::State s4 = base();
+    o = follow::step(follow::LEAD, k, s4, tg, nearCur, still, 1016);
+    chk(o.moveBlend < 2.5f, "a copy on its pose (0.2 m) is not pushed");
+    std::printf("follow_test: start checks %s\n", bad ? "FAILED" : "ok");
+    return bad;
+}
+
 static int trimChecks() {
     int bad = 0;
     auto chk = [&](bool c, const char* what) { if (!c) { std::printf("  FAILED trim: %s\n", what); ++bad; } };
@@ -373,6 +404,7 @@ int main(int argc, char** argv) {
     if (argc > 2) g_aheadMs = std::atof(argv[2]);       // follow_test <rec.csv> [ahead ms] [adapt]
     if (argc > 3) g_adapt = std::atoi(argv[3]) != 0;
     int trimBad = trimChecks();
+    int startBad = startChecks();
     auto rows = load(path);
     if (rows.size() < 10) {
         std::printf("follow_test: no recording at %s\n", path);
@@ -559,7 +591,7 @@ int main(int argc, char** argv) {
     catchupOk = catchupOk && snapOk;
     bool ok = catchupOk && blend.avg < task.avg && blend.avgRun < task.avgRun && blend.avg < 0.5 && blend.placed <= task.placed &&
               lead.avg < task.avg;
-    ok = ok && trimBad == 0;
+    ok = ok && trimBad == 0 && startBad == 0;
     {
         // A copy left with no stand-still task: the drift of a standing copy is closed gently.
         float cur[3] = {0, 0, 5}, pose[3] = {0.5f, 0, 5}, out[3];

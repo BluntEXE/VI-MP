@@ -168,6 +168,8 @@ pub enum Out {
     AllowTeleport { id: u16, ms: u64 },
     /// SetEntityRoutingBucket (network id).
     EntityBucket { net: u16, bucket: i32 },
+    /// SetVehicleNumberPlateText, for this lifetime of the vehicle only.
+    VehiclePlate { net: u16, generation: u64, plate: vimp_proto::Plate },
     /// `start`, `stop`, `restart`, `ensure` or `refresh` (`name` is None for refresh), already
     /// allowed by the access lists. main.rs runs it once the script that asked has returned: a
     /// resource may restart itself with ExecuteCommand, so its Lua state cannot be closed mid-call.
@@ -179,6 +181,8 @@ pub const RESOURCE_COMMANDS: &[&str] = &["start", "stop", "restart", "ensure", "
 
 #[derive(Default, Clone)]
 pub struct PlayerInfo {
+    /// Last requested server voice mute for this connection, shared by all resources.
+    voice_muted: bool,
     pub name: String,
     pub pos: Option<[f32; 3]>,
     /// Measured round-trip time in whole milliseconds; 0 while unmeasured (GetPlayerPing).
@@ -993,9 +997,18 @@ impl Runtime {
         t.set(
             "voice_mute",
             lua.create_function(move |_, (id, muted): (u16, bool)| {
-                h.lock().unwrap().out.push(Out::VoiceMuted { id, muted });
+                let mut h = h.lock().unwrap();
+                if let Some(player) = h.players.get_mut(&id) {
+                    player.voice_muted = muted;
+                    h.out.push(Out::VoiceMuted { id, muted });
+                }
                 Ok(())
             })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "voice_is_muted",
+            lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().players.get(&id).is_some_and(|p| p.voice_muted)))?,
         )?;
         let h = host.clone();
         t.set(
@@ -1199,6 +1212,26 @@ impl Runtime {
         t.set(
             "ped_death",
             lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).and_then(|e| e.death).map_or((0, 0), |(k, w)| (k, w as i32))))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "vehicle_plate",
+            lua.create_function(move |_, Net(net): Net| {
+                let plate = h.lock().unwrap().entities.get(net).and_then(|e| e.plate);
+                Ok(plate.map(|p| p.text().to_owned()))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "set_vehicle_plate",
+            lua.create_function(move |_, (Net(net), text): (Net, Value)| {
+                let Value::String(text) = text else { return Ok(false) };
+                let Some(plate) = text.to_str().ok().and_then(|s| vimp_proto::Plate::pinned(&s)) else { return Ok(false) };
+                let mut h = h.lock().unwrap();
+                let Some(generation) = h.entities.set_vehicle_plate(net, plate) else { return Ok(false) };
+                h.out.push(Out::VehiclePlate { net, generation, plate });
+                Ok(true)
+            })?,
         )?;
         let h = host.clone();
         t.set(
@@ -1940,6 +1973,7 @@ impl Runtime {
         {
             let mut h = self.host.lock().unwrap();
             let info = PlayerInfo {
+                voice_muted: false,
                 name: name.to_string(),
                 pos: None,
                 ping: 0,
@@ -1978,7 +2012,7 @@ impl Runtime {
         {
             let mut h = self.host.lock().unwrap();
             let discord = old.and_then(|o| h.discord_of.remove(&o));
-            let info = PlayerInfo { name: name.to_string(), pos: None, ping: 0, endpoint: endpoint.to_string(), license: license.map(str::to_string), discord };
+            let info = PlayerInfo { voice_muted: false, name: name.to_string(), pos: None, ping: 0, endpoint: endpoint.to_string(), license: license.map(str::to_string), discord };
             h.players.insert(id, info);
         }
         // FiveM: playerJoining, source the new id, argument the old (temporary) one.
@@ -2173,6 +2207,11 @@ impl Runtime {
 
     pub fn sync_entities(&mut self, rows: Vec<EntityView>) {
         self.host.lock().unwrap().entities.replace(rows);
+    }
+
+    /// A newly claimed vehicle can receive a plate in entityCreated, before the next tick.
+    pub fn sync_new_vehicle(&mut self, row: EntityView) {
+        self.host.lock().unwrap().entities.add_vehicle(row);
     }
 
     /// A player set a key of its own state bag (LocalPlayer.state:set(k, v, true)). Only its own bag.
@@ -2982,6 +3021,42 @@ mod tests {
         // As player 7; player 9 is not in the game; a command nobody registered.
         assert!(p.iter().any(|l| l.contains("car for 7: sedan")), "{p:#?}");
         assert!(p.iter().any(|l| l.contains("ran true false false")), "{p:#?}");
+    }
+
+    #[test]
+    fn voice_mute_is_shared_across_resources_and_scoped_to_the_connection() {
+        let root = tmp("voice-mute");
+        let manifest = ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        let writer = res(&root, "writer", &[manifest, ("s.lua",
+            "RegisterCommand('quiet', function() MumbleSetPlayerMuted(7, true) end, true)")]);
+        let reader = res(&root, "reader", &[manifest, ("s.lua",
+            "RegisterCommand('observe', function() print('quiet', MumbleIsPlayerMuted('7')) end, true)\n\
+             RegisterCommand('speak', function() MumbleSetPlayerMuted(7, false) end, true)")]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&writer).unwrap();
+        rt.start(&reader).unwrap();
+        let observe = |rt: &mut Runtime, expected: bool| {
+            assert!(rt.command("observe", 0));
+            assert!(prints(rt).iter().any(|s| s.contains(&format!("quiet {expected}"))));
+        };
+        assert!(rt.command("quiet", 0));
+        assert!(!rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { .. })));
+        observe(&mut rt, false);
+        rt.player_joined(7, "Ana", "127.0.0.1:1", None);
+        assert!(rt.command("quiet", 0));
+        assert!(rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { id: 7, muted: true })));
+        observe(&mut rt, true);
+        assert!(rt.stop("writer"));
+        rt.start(&writer).unwrap();
+        observe(&mut rt, true);
+        assert!(rt.command("speak", 0));
+        assert!(rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { id: 7, muted: false })));
+        observe(&mut rt, false);
+        assert!(rt.command("quiet", 0));
+        rt.player_dropped(7, "left");
+        observe(&mut rt, false);
+        rt.player_joined(7, "Bo", "127.0.0.1:2", None);
+        observe(&mut rt, false);
     }
 
     #[test]
@@ -4601,6 +4676,45 @@ mod tests {
         let rows: Vec<_> = prints(&mut rt).into_iter().filter(|s| s.starts_with("[pools] pool:")).collect();
         assert_eq!(rows, ["[pools] pool:|", "[pools] pool:7,8,30|20,21", "[pools] pool:8|21"]);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lua_vehicle_plates_validate_before_changing_the_snapshot_or_queueing() {
+        let root = tmp("plates");
+        let resource = res(&root, "plates", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'plates.lua'\n"),
+            ("plates.lua", r#"
+                AddEventHandler('check', function()
+                    assert(GetVehicleNumberPlateText(20) == 'OLD')
+                    assert(GetVehicleNumberPlateText(21) == nil)
+                    for _, id in ipairs({7, 30, 99, 0, -1, 20.5, 65556, math.huge, false, {}}) do
+                        assert(GetVehicleNumberPlateText(id) == nil)
+                        assert(SetVehicleNumberPlateText(id, 'BAD') == false)
+                    end
+                    assert(SetVehicleNumberPlateText(20, 'ab  1234') == true)
+                    assert(SetVehicleNumberPlateText(20, nil) == false)
+                    for _, text in ipairs({'', ' ', ' A', 'A ', 'A-B', '123456789', 'A\0B', 'A\tB', 'Ä', '\255', 12, false, {}}) do
+                        assert(SetVehicleNumberPlateText(20, text) == false)
+                    end
+                    assert(GetVehicleNumberPlateText(20) == 'AB  1234')
+                    print('ok')
+                end)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        rt.take_out();
+        let mut rows = parked_and_driven();
+        let car = rows.iter_mut().find(|e| e.net == 20).unwrap();
+        car.generation = 42;
+        car.plate = vimp_proto::read_plate(b"\0OLD");
+        rt.sync_entities(rows);
+        fire(&rt, "check");
+        assert_eq!(rt.take_out(), [
+            Out::VehiclePlate { net: 20, generation: 42, plate: vimp_proto::Plate::pinned("AB  1234").unwrap() },
+            Out::Print("[plates] ok".into()),
+        ]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

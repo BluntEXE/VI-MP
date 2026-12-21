@@ -20,6 +20,8 @@
 
 #include "main.h"
 #include "native_prompts.h"
+#include "blip_legend.h"
+#include "blip_scale.h"
 #include "scripts.h"
 #include "scriptvehiclejobs.h"
 #include "voice.h"
@@ -37,6 +39,7 @@ int g_nativeCalls = 0;
 uint64_t g_pushed[16];
 int g_pushedN = 0;
 int g_blipsAdded = 0, g_blipsRemoved = 0;
+int g_failedRemoval = 0;
 uint64_t g_lastRemoved = 0;
 int g_tasks = 0, g_deletes = 0;       // TASK_HANDS_UP and DELETE_ENTITY calls
 uint64_t g_taskPed[2] = {};           // whom the last TASK_HANDS_UP was for
@@ -94,10 +97,11 @@ VH_API uint64_t* nativeCall() {
         aimed.b = 7;
         memcpy(reinterpret_cast<void*>(g_pushed[1]), &aimed, sizeof aimed);
         g_cells[0] = 1;
-    } else if (g_nativeId == 0x2591839EDC08B3D0ull) {  // BLIP_ADD_FOR_ENTITY: a blip handle
+    } else if (g_nativeId == 0x2591839EDC08B3D0ull || g_nativeId == 0x09692FFDAAB262ACull) {
         g_cells[0] = 100 + static_cast<uint64_t>(++g_blipsAdded);
-    } else if (g_nativeId == 0xB8555AB50D3C3625ull && g_pushedN == 1) {  // REMOVE_BLIP(&blip): read and clear it
+    } else if ((g_nativeId == 0xB8555AB50D3C3625ull || g_nativeId == 0xC1E34A625065B4E0ull) && g_pushedN) {
         uint64_t* at = reinterpret_cast<uint64_t*>(g_pushed[0]);
+        if (!at || *at == static_cast<uint64_t>(g_failedRemoval)) return g_cells;
         g_lastRemoved = *at;
         *at = 0;
         ++g_blipsRemoved;
@@ -118,6 +122,7 @@ RelRecv g_rx;
 std::vector<uint8_t> g_blob;
 uint8_t g_blobKind = 0;
 int g_errors = 0;
+int g_shotBusy = 0;
 int g_shotAnswers = 0;  // TakeVimpScreenshot answers seen by the drawing test
 int g_blobs[32] = {};
 int g_rels = 0;
@@ -267,6 +272,149 @@ int languageTest() {
     SetEnvironmentVariableA("VIMP_LAUNCHER_LANGUAGE", "invalid/value");
     startTestResource("invalid", "assert(GetPlayerLanguage() == nil)");
     return g_errors ? 1 : 0;
+}
+
+bool blipFilterTest() {
+    using namespace blip_legend::detail;
+    uint32_t values[4] = {0x50E51B78};
+    Keys keys{4, 1, values};
+    blip_legend::Membership m;
+    if (filter(keys, true, m) || !m.tagged || filter(keys, true, m)
+        || keys.count != 2 || values[1] != kPersonalKey) return false;
+    values[keys.count++] = 123;
+    if (filter(keys, false, m) || m.tagged || filter(keys, false, m)
+        || keys.count != 2 || values[0] != 0x50E51B78 || values[1] != 123) return false;
+    // A pre-existing key belongs to the game. Neither toggle can remove it.
+    values[keys.count++] = kPersonalKey;
+    if (filter(keys, true, m) || m.tagged || filter(keys, false, m) || keys.count != 3) return false;
+    keys.count = keys.capacity + 1;
+    return filter(keys, true, m) != nullptr;
+}
+
+int blipNameTest() {
+    if (!blipFilterTest()) return 1;
+    const float limits[4] = {64, 1, 128, 1};
+    float icon[2] = {};
+    for (float scale : {1.5f, 1.5f, 1.0f}) {
+        if (!blip_scale::compute(96, 64, limits, scale, icon)
+            || std::abs(icon[0] - scale * 2 / 3) > 0.00001f || icon[1] != scale) return 1;
+    }
+    if (blip_scale::compute(0, 0, limits, 1, icon) || blip_scale::valid(0) || blip_scale::valid(4.01f)) return 1;
+    static bool completed = false;
+    static bool recycled = false;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "blip name checks passed")) completed = true;
+        if (std::strstr(line, "blip ownership checks passed")) recycled = true;
+    };
+    scripts::init(env, ".");
+    // No loaded game. Valid arguments reach the build guard, malformed ones never reach game code.
+    g_failedRemoval = 103;
+    startTestResource("blip_names", R"lua(
+        local pin = BlipAddForCoords(123, 1, 2, 3)
+        assert(pin == 101)
+        local function mapError(expected, ok, reason)
+            assert(ok == false and reason == expected, tostring(reason))
+        end
+        mapError("invalid_icon", CreateMapCategory("shops", "Shops", {}))
+        mapError("invalid_icon", SetMapCategoryIcon("shops", nil))
+        mapError("invalid_icon", SetMapCategoryIcon("shops", 0x100000000))
+        mapError("invalid_highlight", SetMapCategoryHighlighted("shops", 1))
+        mapError("map_unavailable", SetMapCategoryHighlighted("shops", true))
+        mapError("map_unavailable", SetMapCategoryIcon("shops", 0xEF408E04))
+        assert(SetMapCategoryIconColor and SetMapCategoryHighlightColor)
+        for _, setColor in ipairs({SetMapCategoryIconColor, SetMapCategoryHighlightColor}) do
+            mapError("invalid_color", setColor("shops"))
+            for _, value in ipairs({-1, 0x1000000, 0xFFFFFFFF, 0.5, "123", false}) do
+                mapError("invalid_color", setColor("shops", value))
+            end
+            mapError("map_unavailable", setColor("shops", 0))
+            mapError("map_unavailable", setColor("shops", 0xFFFFFF))
+            mapError("map_unavailable", setColor("shops", nil))
+        end
+        mapError("invalid_visibility", SetMapCategoryVisible("story", 1))
+        mapError("invalid_parent", SetBlipMapGroup(pin, false))
+        mapError("not_owned", SetBlipMapGroup(102, "shops"))
+        mapError("map_unavailable", CreateMapCategory("shops", "Shops"))
+        mapError("map_unavailable", CreateMapGroup("shops", "food", "Food"))
+        mapError("map_unavailable", AddMapHeading("shops", "Food"))
+        mapError("map_unavailable", SetBlipMapGroup(pin, nil))
+        mapError("map_unavailable", RemoveMapCategory("shops"))
+        mapError("invalid_handle", SetBlipDescription(0, "Opening hours"))
+        mapError("not_owned", SetBlipDescription(102, "Opening hours"))
+        mapError("invalid_text", SetBlipDescription(pin, false))
+        mapError("invalid_text", SetBlipDescription(pin, "~n~"))
+        mapError("invalid_icon", SetBlipDescription(pin, "Open", "other"))
+        mapError("unsupported", SetBlipDescription(pin, "Open", "cash"))
+        mapError("unsupported", SetBlipDescription(pin, ""))
+        local function fails(id, text, expected)
+            local ok, why = SetBlipCustomName(id, text)
+            assert(ok == false and why == expected, tostring(why))
+        end
+        for _,id in ipairs({0, -1, 1.5, 0x100000001, false, "42"}) do
+            fails(id, "Bank", "invalid_handle")
+        end
+        for _,text in ipairs({false, 42, {}, "", "  ", "~red~", '"', "a\0b", "\n",
+                              "\xC0\x80", "\xED\xA0\x80", "\u{2028}", "\u{2029}", string.rep("Ä", 33)}) do
+            fails(pin, text, "invalid_text")
+        end
+        fails(pin, "Café", "unsupported")
+        fails(pin, string.rep("Ä", 32), "unsupported")
+        local function rejects(fn, id, value, reason)
+            local ok, why = fn(id, value)
+            assert(ok == false and why == reason, tostring(why))
+        end
+        for _,id in ipairs({0, -1, 1.5, 0x100000001, false, "42"}) do
+            rejects(SetBlipIconScale, id, 1, "invalid_handle")
+            rejects(SetBlipInLegend, id, true, "invalid_handle")
+        end
+        for _,scale in ipairs({false, 0/0, math.huge, -1, 0, 0.09, 4.1, "2"}) do
+            rejects(SetBlipIconScale, pin, scale, "invalid_scale")
+        end
+        for _,value in ipairs({1, 0, "true", {}}) do
+            rejects(SetBlipInLegend, pin, value, "invalid_visibility")
+        end
+        rejects(SetBlipInLegend, pin, nil, "invalid_visibility")
+        rejects(SetBlipInLegend, pin, true, "unsupported")
+        rejects(SetBlipInLegend, pin, false, "unsupported")
+        rejects(SetBlipIconScale, pin, 0.1, "unsupported")
+        rejects(SetBlipIconScale, pin, 4, "unsupported")
+        RemoveBlip(Citizen.PointerValueIntInitialized(pin))
+        fails(pin, "Bank", "not_owned")
+        rejects(SetBlipInLegend, pin, true, "not_owned")
+        rejects(SetBlipIconScale, pin, 1, "not_owned")
+        local second = Citizen.InvokeNative(0x09692FFDAAB262AC, 123, 1, 2, 3)
+        assert(second == 102)
+        rejects(SetBlipInLegend, second, true, "unsupported")
+        Citizen.InvokeNative(0xC1E34A625065B4E0, Citizen.PointerValueIntInitialized(second), nil)
+        rejects(SetBlipInLegend, second, true, "not_owned")
+        local retained = BlipAddForCoords(123, 1, 2, 3)
+        RemoveBlip(Citizen.PointerValueIntInitialized(retained))
+        rejects(SetBlipIconScale, retained, 1, "unsupported")
+        AddEventHandler("test:recycled", function()
+            rejects(SetBlipInLegend, retained, true, "not_owned")
+            print("blip ownership checks passed")
+        end)
+        print("blip name checks passed")
+    )lua");
+    g_failedRemoval = 0;
+    g_blipsAdded = 2;  // simulate reuse of the exact same handle
+    startTestResource("other_resource", R"lua(
+        local ok, why = SetBlipIconScale(103, 1)
+        assert(not ok and why == "not_owned")
+        ok, why = SetBlipCustomName(103, "Bank")
+        assert(not ok and why == "not_owned")
+        ok, why = SetBlipInLegend(103, true)
+        assert(not ok and why == "not_owned")
+        assert(BlipAddForCoords(123, 1, 2, 3) == 103)
+        ok, why = SetBlipInLegend(103, true)
+        assert(not ok and why == "unsupported")
+        TriggerEvent("test:recycled")
+    )lua");
+    scripts::reset();
+    return completed && recycled && !g_errors ? 0 : 1;
 }
 
 int sessionTest() {
@@ -492,6 +640,7 @@ int drawingTest() {
         std::printf("%s\n", line);
         if (std::strstr(line, "script error")) ++g_errors;
         // TakeVimpScreenshot with no game frame drawn on: answered through its callback, with no picture.
+        if (std::strstr(line, "shot busy")) ++g_shotBusy;
         if (std::strstr(line, "shot answer: nil not drawn")) ++g_shotAnswers;
     };
     env.measureResourceText = [](const std::string& text, float size) { return static_cast<float>(text.size()) * size; };
@@ -542,6 +691,15 @@ int drawingTest() {
     scripts::reset();
     if (!cmds.empty()) ++g_errors;
 
+    // Stopping a resource must release all slots immediately, even before a tick.
+    startTestResource("camera", R"lua(
+        for i = 1, 8 do
+            assert(TakeVimpScreenshot(function() error("stale capture") end) > 0)
+        end
+        assert(TakeVimpScreenshot() == 0)
+    )lua");
+    scripts::onBlob(5, std::vector<uint8_t>{'c','a','m','e','r','a'});
+
     // Screenshots: no game here, so each one is answered with an error, once, to the resource that asked.
     startTestResource("camera", R"lua(
         local function answer(data, err)
@@ -549,11 +707,17 @@ int drawingTest() {
         end
         assert(TakeVimpScreenshot({ width = 640, quality = 0.8 }, answer) > 0)
         assert(TakeVimpScreenshot(answer) > 0)
-        TakeVimpScreenshot()  -- no callback: answered and forgotten
+        for i = 1, 6 do assert(TakeVimpScreenshot({ width = 0/0 }) > 0) end
+        local returned = false
+        assert(TakeVimpScreenshot(function(data, err)
+            assert(returned and data == nil and err:find("too many"))
+            print("shot busy")
+        end) == 0)
+        returned = true
     )lua");
     scripts::tick();
     scripts::tick();
-    if (g_shotAnswers != 2) {
+    if (g_shotAnswers != 2 || g_shotBusy != 1) {
         std::printf("screenshots: %d answers, 2 expected\n", g_shotAnswers);
         ++g_errors;
     }
@@ -593,7 +757,7 @@ int pauseTest() {
 // the game. The worker finishes one car before stop and another after it.
 int vehicleJobsTest() {
     static scriptvehiclejobs::Registry<Entity> requests;
-    static int ticket = 0, delivered = 0;
+    static int ticket = 0, delivered = 0, plateAttempts = 0;
     static std::vector<std::pair<std::string, Entity>> abandoned;
     scripts::Env env;
     env.log = [](const char* line) {
@@ -605,8 +769,8 @@ int vehicleJobsTest() {
         if (model != 0x10B562DEC1E138AAull || x != 1 || y != 2 || z != 3 || h != 4) ++g_errors;
         return requests.ask(++ticket, res) ? ticket : 0;
     };
-    env.vehicleResult = [](const std::string& res, int id, Entity* out) {
-        switch (requests.poll(id, res, *out)) {
+    env.vehicleResult = [](const std::string& res, int id, Entity* out, bool consume) {
+        switch (requests.poll(id, res, *out, consume)) {
         case scriptvehiclejobs::Poll::Pending: return 0;
         case scriptvehiclejobs::Poll::Ready: return 1;
         default: return -1;
@@ -614,6 +778,11 @@ int vehicleJobsTest() {
     };
     env.vehicleJobsResourceStopped = [](const std::string& res) {
         for (const auto& ref : requests.stop(res)) abandoned.emplace_back(res, ref);
+    };
+    env.vehiclePlate = [](Entity, const std::string&, std::string&, bool& pending) {
+        ++plateAttempts;
+        pending = true;
+        return false;
     };
     scripts::init(env, ".");
     startTestResource("invalid", R"lua(
@@ -658,8 +827,18 @@ int vehicleJobsTest() {
     if (abandoned.size() != 1 || abandoned.front().first != "garage" || !(abandoned.front().second == justReady)) ++g_errors;
     if (requests.complete(2, late, 2) || !requests.complete(3, someoneElses, 2)) ++g_errors;
     for (int i = 0; i < 5; ++i) scripts::tick();
+    startTestResource("dealer", R"lua(
+        CreateVehicle('0x10B562DEC1E138AA', 1, 2, 3, 4, 'TEST')
+        error('stopped dealer continued')
+    )lua");
+    scripts::tick();
+    if (ticket != 4 || !requests.complete(4, late, 3)) ++g_errors;
+    scripts::tick();
+    if (plateAttempts != 1) ++g_errors;
+    scripts::onBlob(5, std::vector<uint8_t>{'d', 'e', 'a', 'l', 'e', 'r'});
+    if (abandoned.size() != 2 || abandoned.back().first != "dealer" || !(abandoned.back().second == late)) ++g_errors;
     scripts::reset();
-    if (abandoned.size() != 1 || delivered != 1) ++g_errors;
+    if (abandoned.size() != 2 || delivered != 1) ++g_errors;
     std::printf(g_errors ? "vehicle jobs test failed: %d\n" : "vehicle jobs test passed\n", g_errors);
     return g_errors ? 1 : 0;
 }
@@ -683,7 +862,7 @@ int pedTest() {
         g_pedTicks = 0;
         return ++g_pedAsks;
     };
-    env.vehicleResult = [](const std::string& res, int ticket, Entity* out) {
+    env.vehicleResult = [](const std::string& res, int ticket, Entity* out, bool) {
         if (res != "shop") ++g_errors;
         if (++g_pedTicks < 3) return 0;
         if (ticket == 3) return -1;
@@ -1065,6 +1244,51 @@ std::vector<Entity> g_pools[5];
 std::vector<int> g_asked;
 int g_netReads = 0, g_poolReads = 0;
 
+int plateTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    static int spawns = 0, changes = 0;
+    static std::string have;
+    env.askVehicle = [](const std::string&, uint64_t, float, float, float, float) { return ++spawns; };
+    env.vehicleResult = [](const std::string&, int ticket, Entity* out, bool) { out->a = ticket; out->b = 1; return 1; };
+    env.vehiclePlate = [](Entity v, const std::string& text, std::string& actual, bool& pending) {
+        if (!v.valid()) return false;
+        if (!text.empty()) {
+            if (++changes == 1) { pending = true; return false; }
+            have = text;
+        }
+        actual = have;
+        return true;
+    };
+    scripts::init(env, ".");
+    startTestResource("plates", R"lua(
+        CreateThread(function()
+            assert(GetVehicleNumberPlateText(0) == nil and not SetVehicleNumberPlateText(0, 'BAD'))
+            local car = CreateVehicle(1, 0, 0, 0, 0, 'sn2026')
+            assert(car ~= 0 and GetVehicleNumberPlateText(car) == 'SN2026')
+            assert(SetVehicleNumberPlateText(car, 'ab  1234') and GetVehicleNumberPlateText(car) == 'AB  1234')
+            for _, bad in ipairs({'', ' ', ' A', 'A ', '012345678', 'SN-1', 'A' .. string.char(0) .. 'B', 123, {}}) do
+                assert(not SetVehicleNumberPlateText(car, bad))
+                assert(CreateVehicle(1, 0, 0, 0, 0, bad) == 0)
+            end
+            assert(GetVehicleNumberPlateText(car) == 'AB  1234')
+            local second = CreateVehicle(1, vector3(0, 1, 2), 90, 'test')
+            assert(second ~= 0 and GetVehicleNumberPlateText(second) == 'TEST')
+            assert(CreateVehicle(1, 1, 2, 3, 0, true, true) ~= 0 and CreateVehicle(1, 1, 2, 3) ~= 0)
+            print('plates ok')
+        end)
+    )lua");
+    for (int i = 0; i < 10; ++i) { scripts::tick(); Sleep(10); }
+    expectLines(g_shownLines, "plates ok", 1);
+    if (spawns != 4 || changes != 4) ++g_errors;
+    scripts::reset();
+    return g_errors ? 1 : 0;
+}
+
 int networkTest() {
     const auto thing = [](uint64_t n) {
         Entity e;
@@ -1091,6 +1315,11 @@ int networkTest() {
     g_pools[2] = {thing(0x30), thing(0x40), thing(0x50), thing(0x60)};
     g_pools[3] = {thing(0x10), thing(0x20)};
     startTestResource("net", R"lua(
+        local missing = GetPlayerFromServerId(777)
+        assert(missing == -1 and not NetworkIsPlayerActive(missing) and not NetworkIsPlayerConnected(missing))
+        assert(NetworkIsPlayerActive(PlayerId()) and NetworkIsPlayerConnected(GetPlayerFromServerId(9)))
+        assert(not NetworkIsPlayerActive(1005) and not NetworkIsPlayerActive(0.5) and not NetworkIsPlayerActive(nil))
+        assert(GetPlayerServerId(-1) == 5) -- legacy self alias on getters is unchanged
         local mine, theirs, kept = NetToVeh(300), NetworkGetEntityFromNetworkId(301), NetworkGetEntityFromNetworkId('302')
         local cars = GetGamePool('CVehicle')
         local alone = cars[4]
@@ -1210,6 +1439,7 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--npc-outfit-test") == 0) return npcOutfitTest();
     if (argc > 1 && std::strcmp(argv[1], "--session-test") == 0) return sessionTest();
+    if (argc > 1 && std::strcmp(argv[1], "--blip-name-test") == 0) return blipNameTest();
     if (argc > 1 && std::strcmp(argv[1], "--voice-api-test") == 0) return voiceApiTest();
     if (argc > 1 && std::strcmp(argv[1], "--profiler-test") == 0) return profilerTest();
     if (argc > 1 && std::strcmp(argv[1], "--language-test") == 0) return languageTest();
@@ -1222,6 +1452,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--outfit-test") == 0) return outfitReadTest();
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
     if (argc > 1 && std::strcmp(argv[1], "--marker-test") == 0) return markerTest();
+    if (argc > 1 && std::strcmp(argv[1], "--plate-test") == 0) return plateTest();
     if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();
     if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";

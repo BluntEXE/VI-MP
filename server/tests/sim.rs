@@ -461,6 +461,60 @@ fn a_vehicles_state_node_reaches_whoever_joins_later() {
 }
 
 #[test]
+fn plates_follow_individual_vehicles_across_late_negotiation_and_range() {
+    use vimp_proto::{blob::KIND_HELLO_PLATES, NODE_PLATE};
+    let mut w = World::new(Conditions::bad(0.10), 7);
+    let owner = w.add("Owner");
+    let old = w.add("Legacy");
+    w.cl[owner].send_blob(KIND_HELLO_PLATES, &[]);
+    for local in [1, 2] {
+        w.cl[owner].claim(local, ENTITY_VEHICLE);
+    }
+    w.run(2000, |w| w.walk(owner, at(0.0)));
+    assert!(w.cl[owner].blobs.contains(&(KIND_HELLO_PLATES, vec![])));
+    let (a, b) = (w.cl[owner].mine[&1], w.cl[owner].mine[&2]);
+    w.cl[owner].set_node(a, NODE_PLATE, b"\0A  0123Z".to_vec());
+    assert!(w.core.set_vehicle_plate(b, "unit 2"));
+    let drive = |w: &mut World| {
+        if w.now % 50 == 0 {
+            let t = w.local(owner);
+            w.cl[owner].send_vehicle_move(a, at(1.0), t);
+            w.cl[owner].send_vehicle_move(b, at(2.0), t);
+        }
+    };
+    w.run(1500, drive);
+    let late = w.add("Late");
+    w.run(1500, drive);
+    for car in [a, b] {
+        assert!(!w.cl[late].remotes[&car].nodes.contains_key(&NODE_PLATE));
+    }
+    w.cl[late].send_blob(KIND_HELLO_PLATES, &[]);
+    w.run(1500, drive);
+    for who in [owner, late] {
+        assert_eq!(w.cl[who].remotes[&a].nodes[&NODE_PLATE], (1, b"\0A  0123Z".to_vec()));
+        assert_eq!(w.cl[who].remotes[&b].nodes[&NODE_PLATE], (1, b"\x01UNIT 2".to_vec()));
+    }
+    w.run(1500, |w| {
+        drive(w);
+        w.walk(late, at(500.0));
+    });
+    assert!(!w.cl[late].remotes.contains_key(&a));
+    assert!(w.core.set_vehicle_plate(a, "renamed"));
+    w.run(1000, drive);
+    assert!(!w.cl[late].remotes.contains_key(&a));
+    w.run(2000, |w| {
+        drive(w);
+        w.walk(late, at(1.0));
+    });
+    assert_eq!(w.cl[late].remotes[&a].nodes[&NODE_PLATE], (2, b"\x01RENAMED".to_vec()));
+    assert_eq!(w.cl[late].remotes[&b].nodes[&NODE_PLATE], (1, b"\x01UNIT 2".to_vec()));
+    assert!(w.cl[old].blobs.iter().all(|(k, _)| *k != KIND_HELLO_PLATES));
+    for car in [a, b] {
+        assert!(!w.cl[old].remotes[&car].nodes.contains_key(&NODE_PLATE));
+    }
+}
+
+#[test]
 fn a_players_outfit_parts_reach_whoever_joins_later() {
     // A list of 30 items goes in two parts (nodes 9 and 10); a later one of 5 in one part, whose fold tells the
     // receiver the stored second part is stale. Every part is kept as any node.
@@ -1561,6 +1615,87 @@ mod handover {
         }
     }
 
+    // A Thrax-sized shape. Its ten reliable items must reassemble under loss.
+    fn bodywork(x: f32) -> Vec<u8> {
+        let mut v = b"VDF1".to_vec();
+        v.extend_from_slice(&1794606036u32.to_le_bytes());
+        v.extend_from_slice(&7u64.to_le_bytes());
+        v.extend_from_slice(&7u32.to_le_bytes());
+        v.extend_from_slice(&156u32.to_le_bytes());
+        for id in [0u16, 4, 5, 21, 22, 26, 29] {
+            v.extend_from_slice(&id.to_le_bytes());
+        }
+        v.extend_from_slice(&x.to_le_bytes().repeat(156 * 3));
+        v
+    }
+
+    fn shapes(client: &Client) -> Vec<Vec<u8>> {
+        client.blobs.iter().filter(|(k, _)| *k == blob::KIND_DEFORMATION).map(|(_, b)| b.clone()).collect()
+    }
+
+    #[test]
+    fn deformation_survives_loss_late_negotiation_scope_and_handover() {
+        let near = [0.0, 5.0];
+        let (mut w, ids, car) = setup(Conditions::bad(0.10), 195, &near);
+        let (a, b) = (ids[0], ids[1]);
+        w.cl[a].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.cl[a].set_node(car, NODE_APPEARANCE, appearance(7, 0));
+        let drive = |w: &mut World, xs: &[f32]| tick(w, &ids, xs, car, 1.0, &[]);
+        w.run(1500, |w| drive(w, &near));
+        let first = blob::deformation(car, 0, 1, &bodywork(0.25));
+        w.cl[a].send_blob(blob::KIND_DEFORMATION, &first);
+        w.run(2500, |w| drive(w, &near));
+        assert_eq!(shapes(&w.cl[a]), vec![first.clone()], "owner gets the accepted revision");
+        assert!(shapes(&w.cl[b]).is_empty(), "legacy viewer");
+        w.cl[b].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.run(2000, |w| drive(w, &near));
+        assert_eq!(shapes(&w.cl[b]), vec![first.clone()], "replay on late negotiation");
+        let far = [0.0, 5000.0];
+        w.run(1500, |w| drive(w, &far));
+        assert!(!w.cl[b].remotes.contains_key(&car));
+        let second = blob::deformation(car, 0, 2, &bodywork(0.5));
+        w.cl[a].send_blob(blob::KIND_DEFORMATION, &second);
+        w.run(2000, |w| drive(w, &far));
+        assert_eq!(shapes(&w.cl[b]), vec![first.clone()]);
+        w.run(2000, |w| drive(w, &near));
+        assert_eq!(shapes(&w.cl[b]), vec![first, second], "current shape on re-entry");
+        w.cl[b].request_seat_jack(car, -1);
+        w.run(2000, |w| drive(w, &near));
+        assert_eq!(w.core.vehicle_owner(car), Some((w.id(b), 1)));
+        assert_eq!(shapes(&w.cl[b]).last(), Some(&blob::deformation(car, 1, 2, &bodywork(0.5))));
+        w.cl[a].send_blob(blob::KIND_DEFORMATION, &blob::deformation(car, 0, 3, &bodywork(0.2)));
+        let third = blob::deformation(car, 1, 3, &bodywork(0.75));
+        w.cl[b].send_blob(blob::KIND_DEFORMATION, &third);
+        w.run(2500, |w| drive(w, &near));
+        assert_eq!(shapes(&w.cl[a]).last(), Some(&third));
+        assert_eq!(shapes(&w.cl[b]).last(), Some(&third));
+    }
+
+    #[test]
+    fn deformation_survives_the_last_player_leaving_without_scripts() {
+        let (mut w, ids, car) = setup(Conditions::PERFECT, 196, &[0.0]);
+        let a = ids[0];
+        w.cl[a].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.cl[a].set_node(car, NODE_APPEARANCE, appearance(7, 0));
+        w.run(500, |w| tick(w, &ids, &[0.0], car, 1.0, &[]));
+        w.cl[a].send_blob(blob::KIND_DEFORMATION, &blob::deformation(car, 0, 1, &bodywork(0.5)));
+        w.run(500, |w| tick(w, &ids, &[0.0], car, 1.0, &[]));
+        w.net.send(w.now, a + 1, SERVER, w.cl[a].bye());
+        w.dead[a] = true;
+        w.run(1000, |_| {});
+        assert!(w.core.player_ids().is_empty());
+        assert_eq!(w.core.vehicle_owner(car), Some((0, 1)));
+        let back = w.add("P0");
+        assert_ne!(w.id(back), w.id(a));
+        w.cl[back].hello_vehicles();
+        w.cl[back].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.run(1000, |w| w.walk(back, at(80.0)));
+        assert_eq!(shapes(&w.cl[back]), vec![blob::deformation(car, 1, 1, &bodywork(0.5))]);
+        w.run(2000, |w| tick(w, &[back], &[1.0], car, 1.0, &[]));
+        assert_eq!(w.core.vehicle_owner(car), Some((w.id(back), 2)));
+        assert_eq!(shapes(&w.cl[back]).last(), Some(&blob::deformation(car, 2, 1, &bodywork(0.5))));
+    }
+
     #[test]
     fn a_parked_car_a_player_drives_is_no_longer_traffic() {
         // A's game shares a parked car (NODE_TRAFFIC kind 2). B takes the wheel: from then on it is B's car, handed
@@ -1578,6 +1713,42 @@ mod handover {
         assert_eq!(w.core.vehicle_owner(car), Some((idb, 1)), "{:?}", w.core.log);
         assert_eq!(w.core.traffic.kind(car), vimp_server::traffic::TRAFFIC_PLAYER, "a player's car now");
         assert!(w.core.log.iter().any(|l| l.contains("a player's car now, no longer traffic")));
+    }
+
+    #[test]
+    fn a_vehicle_plate_and_its_revision_survive_a_driver_change() {
+        use vimp_proto::NODE_PLATE;
+        let xs = [0.0, 5.0];
+        let (mut w, ids, car) = setup(Conditions::bad(0.10), 2, &xs);
+        let (a, b) = (ids[0], ids[1]);
+        let (ida, idb) = (w.id(a), w.id(b));
+        let drive = |w: &mut World| tick(w, &ids, &xs, car, 1.0, &[]);
+        for i in [a, b] {
+            w.cl[i].send_blob(blob::KIND_HELLO_PLATES, &[]);
+        }
+        w.run(1500, drive);
+        w.cl[a].set_node(car, NODE_PLATE, b"\0FIRST".to_vec());
+        w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(0, 0));
+        w.run(1500, drive);
+        assert_eq!(w.cl[b].remotes[&car].nodes[&NODE_PLATE], (1, b"\0FIRST".to_vec()));
+        w.cl[b].request_seat(car, -1, true);
+        w.run(2000, drive);
+        assert_eq!(w.core.vehicle_owner(car), Some((idb, 1)));
+        // The simulated client drops its remote when it gets OWNER. The server sends the revision again.
+        assert_eq!(w.cl[b].remotes[&car].nodes[&NODE_PLATE], (1, b"\0FIRST".to_vec()));
+        w.cl[a].set_node(car, NODE_PLATE, b"\0OLD".to_vec()); // Revision 2, no longer the owner.
+        w.cl[b].set_node(car, NODE_PLATE, b"\0STALE".to_vec()); // Revision 1, already in use.
+        w.run(1500, drive);
+        assert_eq!(w.core.entity_view(car).unwrap().plate.unwrap().text(), "FIRST");
+        w.cl[b].set_node(car, NODE_PLATE, b"\0SECOND".to_vec());
+        w.run(1500, drive);
+        assert_eq!(w.cl[a].remotes[&car].nodes[&NODE_PLATE], (2, b"\0SECOND".to_vec()));
+        assert!(w.core.set_vehicle_plate(car, "fixed"));
+        w.cl[b].set_node(car, NODE_PLATE, b"\0RACE".to_vec());
+        w.run(1500, drive);
+        for i in [a, b] {
+            assert_eq!(w.cl[i].remotes[&car].nodes[&NODE_PLATE], (3, b"\x01FIXED".to_vec()));
+        }
     }
 
     #[test]
@@ -1775,7 +1946,7 @@ mod handover {
     fn a_distant_player_naming_a_seat_in_its_vehicle_node_gets_neither_the_seat_nor_the_car() {
         // Like sixm's corrected_passenger_pose_and_distant_driver_cannot_transfer_vehicle: B is 500 m away and says it
         // sits at the wheel (and in a rear seat). The server believes neither; once B stands next to it, it does.
-        let far = [0.0, 500.0];
+        let far = [0.0, 500.0, 501.0];
         let (mut w, ids, car) = setup(Conditions::PERFECT, 1, &far);
         let (a, b) = (ids[0], ids[1]);
         let (ida, idb) = (w.id(a), w.id(b));
@@ -1791,13 +1962,22 @@ mod handover {
         w.run(500, |w| tick(w, &ids, &far, car, 1.0, &[]));
         assert_eq!(w.core.seat_holder(car, 1), None);
         assert!(w.core.log.iter().any(|l| l.contains("more than") && l.contains("ignored")), "{:?}", w.core.log);
+        let c = ids[2];
+        assert_eq!(w.cl[c].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(0, 0), "current observer sees B on foot");
+        let late = w.add("late observer");
+        w.run(1500, |w| {
+            tick(w, &ids, &far, car, 1.0, &[]);
+            w.walk(late, at(501.0));
+        });
+        assert_eq!(w.cl[late].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(0, 0), "snapshot agrees with live relay");
         // B stands beside it: the same node counts.
-        let near = [0.0, 3.0];
+        let near = [0.0, 3.0, 4.0];
         w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(0, 0));
         w.run(300, |w| tick(w, &ids, &near, car, 1.0, &[]));
         w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, -1));
         w.run(1000, |w| tick(w, &ids, &near, car, 1.0, &[]));
         assert_eq!(w.core.seat_holder(car, -1), Some(idb));
+        assert_eq!(w.cl[c].remotes[&idb].nodes[&NODE_VEHICLE].1, vehicle(car, -1), "valid re-entry still replicates");
         assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "{:?}", w.core.log);
     }
 

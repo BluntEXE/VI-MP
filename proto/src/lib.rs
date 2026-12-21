@@ -208,6 +208,8 @@ pub const NODE_LOOK: u8 = 24;
 /// On a player, from its owner: wet and bloody clothes (client/grime.h): u8 wet 0..15, u8 flags (bit 0 bloody). The
 /// server passes it on as any node; an older client ignores it.
 pub const NODE_GRIME: u8 = 25;
+/// On a vehicle after HELLO_PLATES: u8 source (0 owner, 1 pinned by a server script), then 1..8 ASCII bytes.
+pub const NODE_PLATE: u8 = 26;
 
 // Event kinds (things that happen at a moment).
 pub const EVENT_JUMP: u8 = 1;
@@ -1509,6 +1511,53 @@ pub fn motion(state: u8, bits: u8, enter_net: u16, enter_seat: i8) -> Vec<u8> {
     v
 }
 
+/// A vehicle's plate, small enough to copy into a script's entity view without allocating a string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Plate {
+    pub pinned: bool,
+    bytes: [u8; 8],
+    len: u8,
+}
+
+impl Plate {
+    fn new(text: &[u8], pinned: bool) -> Option<Self> {
+        if !(1..=8).contains(&text.len()) || text.first() == Some(&b' ') || text.last() == Some(&b' ')
+            || !text.iter().all(|c| c.is_ascii_alphanumeric() || *c == b' ')
+        {
+            return None;
+        }
+        let mut bytes = [0; 8];
+        bytes[..text.len()].copy_from_slice(text);
+        bytes.make_ascii_uppercase();
+        Some(Self { pinned, bytes, len: text.len() as u8 })
+    }
+
+    /// Only server scripts may pin a plate. Accept their lowercase ASCII letters as uppercase.
+    pub fn pinned(text: &str) -> Option<Self> {
+        Self::new(text.as_bytes(), true)
+    }
+
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).expect("validated ASCII plate")
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut data = Vec::with_capacity(1 + self.len as usize);
+        data.push(u8::from(self.pinned));
+        data.extend_from_slice(self.text().as_bytes());
+        data
+    }
+}
+
+/// Wire text must already be uppercase. Reject padding, control bytes and unknown source flags.
+pub fn read_plate(data: &[u8]) -> Option<Plate> {
+    let (&source, text) = data.split_first()?;
+    if source > 1 || text.iter().any(u8::is_ascii_lowercase) {
+        return None;
+    }
+    Plate::new(text, source == 1)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VehState {
     pub doors_open: u8,
@@ -2302,6 +2351,25 @@ mod tests {
     }
 
     #[test]
+    fn vehicle_plates_use_exact_wire_text_and_only_two_sources() {
+        let owner = read_plate(b"\0A  0123Z").unwrap();
+        assert_eq!(owner.text(), "A  0123Z");
+        assert!(!owner.pinned);
+        assert_eq!(owner.encode(), b"\0A  0123Z");
+        let pin = Plate::pinned("s  1").unwrap();
+        assert_eq!(pin.encode(), b"\x01S  1");
+        assert_eq!(read_plate(&pin.encode()), Some(pin));
+        assert_eq!(read_plate(b"\x019").unwrap().text(), "9");
+        for invalid in ["", " ", " A", "A ", "A\tB", "A\n", "A\0B", "AB-1", "Ä", "123456789"] {
+            assert!(Plate::pinned(invalid).is_none());
+            assert!(read_plate(format!("\0{invalid}").as_bytes()).is_none());
+        }
+        for invalid in [&[][..], b"\0ab", b"\x01ab", b"\x02ABC", b"\0\xff"] {
+            assert!(read_plate(invalid).is_none());
+        }
+    }
+
+    #[test]
     fn every_message_round_trips() {
         let all = vec![
             Msg::Hello { version: VERSION, name: "Zoë".into() },
@@ -2318,6 +2386,8 @@ mod tests {
             Msg::Rel { seq: 4, item: Item::Event { net: 3, t: 99, event: EVENT_JUMP, data: vec![] } },
             Msg::Rel { seq: 5, item: Item::Claim { local: 1, kind: ENTITY_VEHICLE } },
             Msg::Rel { seq: 6, item: Item::Blob { kind: blob::KIND_EVENT, more: true, data: vec![1, 2, 3] } },
+            Msg::Rel { seq: 7, item: Item::Blob { kind: blob::KIND_HELLO_PLATES, more: false, data: vec![] } },
+            Msg::Rel { seq: 8, item: Item::Node { net: 4, node: NODE_PLATE, version: 1, data: b"\0VIMP 01".to_vec() } },
             Msg::Ack { upto: 10, mask: 0b101 },
             Msg::Voice { seq: 65535, flags: VF_PROXIMITY, range: 3.0, channels: vec![1, -1, 70000], players: vec![2, 9], data: vec![0xFC; 80] },
             Msg::VoiceState { channel: 5, listens: vec![5, 6] },

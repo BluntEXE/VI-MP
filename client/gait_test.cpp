@@ -14,6 +14,11 @@ static void check(bool ok, const char* what) {
 
 int main() {
     using namespace gait;
+    check(standingJumpGain(0) == 10 && standingJumpGain(3) * 3 == 1.5f, "bounded horizontal jump correction");
+    check(standingJumpVz(0.25f, -0.4f) > 0, "late takeoff can still rise as sender starts descending");
+    check(standingJumpVz(0.0f, 0.0f) == 0, "no lift at a matched apex");
+    check(standingJumpVz(-0.2f, -1.0f) < -1.0f, "high copy catches up on descent");
+    check(standingJumpVz(10, 10) == 5 && standingJumpVz(-10, -10) == -8, "bounded vertical corrections");
     check(fromInput(RUN, 5.4f, false, true) == SPRINT, "5.4 m/s said run (the staging log): a sprint");
     check(fromInput(RUN, 3.9f, true, true) == SPRINT, "sprint held at 3.9 m/s: a sprint");
     check(fromInput(RUN, 3.9f, false, true) == RUN, "3.9 m/s without the button: a run");

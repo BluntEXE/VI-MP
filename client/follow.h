@@ -159,6 +159,11 @@ struct Step {
     float err = 0;
 };
 
+// lead with blendGain, setting off into a run (see step): the copy's own speed under this share of its player's,
+// and more than this far behind, takes the top of its pace at once.
+constexpr float kStartShare = 0.5f;
+constexpr float kStartBehindM = 0.5f;
+
 inline Step step(Mode mode, const Params& k, State& s, const Target& t, const float cur[3], const float curVel[3],
                  uint64_t now) {
     Step o;
@@ -338,9 +343,14 @@ inline Step step(Mode mode, const Params& k, State& s, const Target& t, const fl
             // Its own speed against its player's, and a little more while it is behind.
             float miss = (speed - own) / speed + 0.25f * o.behind / std::fmax(speed, 1.0f);
             s.blendAdj += k.blendGain * miss * dt;
+            float g = t.gait ? static_cast<float>(t.gait) : (speed < 2.2f ? 1.0f : (speed < 4.5f ? 2.0f : 3.0f));
+            // Setting off into a run: a copy still close to a standstill while its player already runs takes the
+            // top of its pace at once, instead of ramping up to it over half a second. The game's ped picks up
+            // speed slower than a player (20-12 synctest of 0.3.6-beta.5, sync-run lane: 2-3 m behind for ~2 s at
+            // the start of every leg, never placed). A walk is left alone: a jog there would not look like a walk.
+            if (g >= 2.0f && own < speed * kStartShare && o.behind > kStartBehindM) s.blendAdj = k.blendMaxUp;
             if (s.blendAdj > k.blendMaxUp) s.blendAdj = k.blendMaxUp;
             if (s.blendAdj < -k.blendMaxDown) s.blendAdj = -k.blendMaxDown;
-            float g = t.gait ? static_cast<float>(t.gait) : (speed < 2.2f ? 1.0f : (speed < 4.5f ? 2.0f : 3.0f));
             float b = g + s.blendAdj;
             o.moveBlend = b < 1.0f ? 1.0f : (b > 3.0f ? 3.0f : b);
             if (o.task) o.blend = o.moveBlend;  // the order itself at that pace too

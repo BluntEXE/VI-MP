@@ -1,6 +1,6 @@
 // nui_frame.cpp: in-game resource pages drawn into the game's own frame (nui_frame.h says why and how).
 //
-// Threads: install() and disable() run on the pages' thread (nui_surface.cpp); the hooks run on whatever threads the
+// Threads: install() runs on the script or pages' thread, disable() on the pages' thread (nui_surface.cpp); the hooks run on whatever threads the
 // game presents and submits on. Everything the drawing owns (the Renderer) is touched only under g_drawLock, taken
 // with TryAcquire on the render thread (a second presenting thread skips its frame instead of waiting) and by
 // disable() once the hooks are gone and no hook is running.
@@ -16,22 +16,19 @@
 
 #include <d3d12.h>
 #include <dxgi1_4.h>
-#include <wincodec.h>
 
 #include "nui_frame.h"
 #include "nui_device_diag.h"
 #include "nui_frame_shaders.h"
 #include "nui_profile.h"
 #include "nui_surface.h"
+#include "frame_capture.h"
 #include "shot.h"
 #include "game_view.h"
 
 #include <atomic>
 #include <cstdio>
-#include <deque>
 #include <string>
-#include <thread>
-#include <vector>
 
 namespace nuiframe {
 namespace {
@@ -285,31 +282,6 @@ struct Renderer {
 Renderer g_r;
 SRWLOCK g_drawLock = SRWLOCK_INIT;
 
-// ---- screenshots and the live NUI view share a readback path (shot.h, game_view.h) -------------------------
-struct ShotReq {
-    uint32_t id = 0, maxWidth = 0;  // 0 is a live frame. Screenshot ids start at 1.
-    float quality = 0.92f;
-    uint64_t at = 0;  // GetTickCount64 when asked
-    gameview::Request view{};
-};
-SRWLOCK g_shotLock = SRWLOCK_INIT;
-std::deque<ShotReq> g_shotReqs;       // asked, not taken by a Present yet
-std::vector<ShotResult> g_shotDone;   // answered, not handed to the scripts yet
-std::atomic<uint32_t> g_shotNext{0};
-std::atomic<bool> g_shotWanted{false};
-
-void shotAnswer(uint32_t id, std::string data, std::string error) {
-    if (!id) return;
-    AcquireSRWLockExclusive(&g_shotLock);
-    g_shotDone.push_back(ShotResult{id, std::move(data), std::move(error)});
-    ReleaseSRWLockExclusive(&g_shotLock);
-}
-
-void shotFailed(const ShotReq& req, const std::string& why) {
-    if (req.id) shotAnswer(req.id, "", why);
-    else gameview::fail(req.view);
-}
-
 // Cached per size, used only while the live preview is requested. No retained reference to a swap-chain buffer.
 struct ViewScale {
     uint32_t w = 0, h = 0;
@@ -325,7 +297,7 @@ struct ViewScale {
 };
 
 // Under g_drawLock. A discarded copy must still finish. A failed Signal leaves no safe reuse point.
-enum class ShotPhase { Free, Copying, Discarding, Unfenced, Encoding, Publishing };
+enum class ShotPhase { Free, Copying, Discarding, Unfenced, Publishing };
 struct Shooter {
     ID3D12CommandAllocator* alloc = nullptr;
     ID3D12GraphicsCommandList* list = nullptr;
@@ -339,14 +311,13 @@ struct Shooter {
     ID3D12PipelineState* scalePso = nullptr;
     ViewScale scale;
     ShotPhase phase = ShotPhase::Free;
-    ShotReq req;
+    gameview::Request req;
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{};
     shot::Kind kind = shot::Kind::None;
     uint32_t w = 0, h = 0;
     uint64_t since = 0;
 };
 Shooter g_shooter;
-std::atomic<bool> g_readingShot{false};  // one mapped screenshot reader, even across a swap chain change
 
 // One reusable job. Present retains the mapped buffer even across a change of device.
 // The worker only touches memory: no driver, COM or loader calls while stop() drains it.
@@ -388,7 +359,7 @@ bool submitView(const Shooter& s, const uint8_t* p) {
     if (!TryAcquireSRWLockShared(&g_workLock)) return false;
     const bool ready = g_viewWork && g_on.load(std::memory_order_acquire);
     if (ready) {
-        g_viewJob = {p + s.fp.Offset, s.fp.Footprint.RowPitch, s.w, s.h, s.kind, s.filtered, s.readback, s.req.view};
+        g_viewJob = {p + s.fp.Offset, s.fp.Footprint.RowPitch, s.w, s.h, s.kind, s.filtered, s.readback, s.req};
         s.readback->AddRef();
         g_publishing.store(true, std::memory_order_release);
         SubmitThreadpoolWork(g_viewWork);
@@ -410,11 +381,10 @@ void stopViews() {
 }
 
 // With the device: released when nothing of ours uses it (`done`: the GPU finished with our lists), else forgotten,
-// like the rest of releaseDevice. A picture being copied is answered; one being encoded answers itself.
+// like the rest of releaseDevice. The publisher holds its own reference to the mapped buffer.
 void releaseShooter(bool done) {
     Shooter& s = g_shooter;
     // A replacement swap chain drops one live frame. The next Present can supply another.
-    if (s.phase == ShotPhase::Copying && s.req.id) shotFailed(s.req, "the game's frame went away before the picture was copied");
     if (done) {
         release(s.readback);
         release(s.spare);
@@ -725,86 +695,6 @@ bool openSection(Renderer& r, const nuisurf::FrameView& v, uint64_t now) {
     return true;
 }
 
-// ---- screenshots: the render thread's steps -------------------------------------------------------------------
-// The JPEG of `bgr` (w x h, 24-bit BGR rows) with WIC. On the encoding thread.
-bool jpeg(const std::vector<uint8_t>& bgr, uint32_t w, uint32_t h, float quality, std::vector<uint8_t>& out, std::string& why) {
-    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    IWICImagingFactory* f = nullptr;
-    IStream* st = nullptr;
-    IWICBitmapEncoder* enc = nullptr;
-    IWICBitmapFrameEncode* frame = nullptr;
-    IPropertyBag2* bag = nullptr;
-    HRESULT hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f));
-    const char* step = "CoCreateInstance (WIC)";
-    if (SUCCEEDED(hr)) step = "CreateStreamOnHGlobal", hr = CreateStreamOnHGlobal(nullptr, TRUE, &st);
-    if (SUCCEEDED(hr)) step = "CreateEncoder (JPEG)", hr = f->CreateEncoder(GUID_ContainerFormatJpeg, nullptr, &enc);
-    if (SUCCEEDED(hr)) step = "IWICBitmapEncoder::Initialize", hr = enc->Initialize(st, WICBitmapEncoderNoCache);
-    if (SUCCEEDED(hr)) step = "CreateNewFrame", hr = enc->CreateNewFrame(&frame, &bag);
-    if (SUCCEEDED(hr)) {
-        PROPBAG2 opt{};
-        opt.pstrName = const_cast<LPOLESTR>(L"ImageQuality");
-        VARIANT v{};
-        v.vt = VT_R4;
-        v.fltVal = quality;
-        bag->Write(1, &opt, &v);  // a quality it refuses leaves the encoder's own
-        step = "IWICBitmapFrameEncode::Initialize", hr = frame->Initialize(bag);
-    }
-    if (SUCCEEDED(hr)) step = "SetSize", hr = frame->SetSize(w, h);
-    WICPixelFormatGUID pf = GUID_WICPixelFormat24bppBGR;
-    if (SUCCEEDED(hr)) step = "SetPixelFormat", hr = frame->SetPixelFormat(&pf);
-    if (SUCCEEDED(hr) && pf != GUID_WICPixelFormat24bppBGR) step = "SetPixelFormat (not 24-bit BGR)", hr = E_FAIL;
-    if (SUCCEEDED(hr))
-        step = "WritePixels", hr = frame->WritePixels(h, w * 3, static_cast<UINT>(bgr.size()), const_cast<BYTE*>(bgr.data()));
-    if (SUCCEEDED(hr)) step = "IWICBitmapFrameEncode::Commit", hr = frame->Commit();
-    if (SUCCEEDED(hr)) step = "IWICBitmapEncoder::Commit", hr = enc->Commit();
-    STATSTG stat{};
-    if (SUCCEEDED(hr)) step = "IStream::Stat", hr = st->Stat(&stat, STATFLAG_NONAME);
-    if (SUCCEEDED(hr)) {
-        LARGE_INTEGER zero{};
-        step = "IStream::Seek", hr = st->Seek(zero, STREAM_SEEK_SET, nullptr);
-    }
-    if (SUCCEEDED(hr)) {
-        out.resize(static_cast<size_t>(stat.cbSize.QuadPart));
-        ULONG got = 0;
-        step = "IStream::Read", hr = st->Read(out.data(), static_cast<ULONG>(out.size()), &got);
-        if (SUCCEEDED(hr)) out.resize(got);
-    }
-    release(bag);
-    release(frame);
-    release(enc);
-    release(st);
-    release(f);
-    if (SUCCEEDED(co)) CoUninitialize();
-    if (FAILED(hr)) why = std::string(step) + " failed (" + hex(hr) + ")";
-    return SUCCEEDED(hr);
-}
-
-// An encoder owns a reference independently of the swap chain. Return the mapping
-// exactly once after shrinking. A late JPEG failure must not affect a newer reader.
-void returnShot(ID3D12Resource* buffer) {
-    buffer->Unmap(0, nullptr);
-    buffer->Release();
-    g_readingShot.store(false, std::memory_order_release);
-}
-
-void encodeShot(ID3D12Resource* buffer, const uint8_t* p, D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp, shot::Kind kind, uint32_t w, uint32_t h, ShotReq req) {
-    try {
-        const shot::Size size = shot::sizeFor(w, h, req.maxWidth);
-        std::vector<uint8_t> bgr = shot::shrink(kind, p + fp.Offset, fp.Footprint.RowPitch, w, h, size);
-        returnShot(buffer);
-        buffer = nullptr;
-        std::vector<uint8_t> file;
-        std::string why;
-        if (jpeg(bgr, size.w, size.h, req.quality, file, why))
-            shotAnswer(req.id, "data:image/jpeg;base64," + shot::base64(file.data(), file.size()), "");
-        else
-            shotAnswer(req.id, "", "the picture could not be encoded: " + why);
-    } catch (...) {
-        if (buffer) returnShot(buffer);
-        shotAnswer(req.id, "", "the picture could not be made (out of memory?)");
-    }
-}
-
 // Prefer a small GPU-filtered readback for SDR video. On allocation failure keep the CPU path until
 // the size or format changes. Screenshots still use the full source, as does linear FP16 for its conversion.
 bool prepareScale(Renderer& r, Shooter& s, const D3D12_RESOURCE_DESC& bd) {
@@ -904,19 +794,18 @@ void scaleView(Renderer& r, Shooter& s, ID3D12Resource* bb) {
 }
 
 // Copy on the game's queue, before the resource pages. Capture failures do not stop the page renderer.
-void takeShot(Renderer& r, const ShotReq& q) {
+void takeView(Renderer& r, const gameview::Request& request) {
     Shooter& s = g_shooter;
-    auto fail = [&](const std::string& why) { shotFailed(q, why); };
-    if (s.phase == ShotPhase::Unfenced) return fail("capture unavailable after a GPU fence failure");
+    auto fail = [&] { gameview::fail(request); };
+    if (s.phase == ShotPhase::Unfenced) return fail();
     ID3D12Resource* bb = nullptr;
-    if (FAILED(r.sc3->GetBuffer(r.sc3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&bb))) || !bb) return fail("the game's back buffer could not be read");
+    if (FAILED(r.sc3->GetBuffer(r.sc3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&bb))) || !bb) return fail();
     D3D12_RESOURCE_DESC bd = bb->GetDesc();
     const uint32_t cs = g_csChain.load(std::memory_order_acquire) == r.chain ? g_cs.load(std::memory_order_relaxed) : CS_UNKNOWN;
     const shot::Kind kind = shot::kindOf(static_cast<uint32_t>(bd.Format), cs);
     if (kind == shot::Kind::None) {
         bb->Release();
-        return fail(cs == CS_HDR10 ? "the game outputs HDR10: a picture of it would have the wrong colours"
-                                   : "the game's back buffer has DXGI format " + std::to_string(static_cast<int>(bd.Format)) + ", not one a picture is made of");
+        return fail();
     }
     if (!s.alloc) {
         if (FAILED(r.dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&s.alloc))) ||
@@ -926,16 +815,16 @@ void takeShot(Renderer& r, const ShotReq& q) {
             release(s.list);
             release(s.alloc);
             release(s.fence);
-            return fail("Direct3D could not make what a picture needs");
+            return fail();
         }
         s.list->Close();
     }
-    const bool scale = !q.id && prepareScale(r, s, bd);
+    const bool scale = prepareScale(r, s, bd);
     const auto read = scale ? s.scale.output->GetDesc() : bd;
     UINT64 total = 0;
     r.dev->GetCopyableFootprints(&read, 0, 1, 0, &s.fp, nullptr, nullptr, &total);
     if (!s.readback || s.size < total) {
-        release(s.readback);  // Free: no copy or encoding uses it
+        release(s.readback);  // Free: no copy or publisher uses it
         s.size = 0;
         D3D12_HEAP_PROPERTIES rb{D3D12_HEAP_TYPE_READBACK};
         D3D12_RESOURCE_DESC d{};
@@ -949,13 +838,13 @@ void takeShot(Renderer& r, const ShotReq& q) {
         d.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
         if (FAILED(r.dev->CreateCommittedResource(&rb, D3D12_HEAP_FLAG_NONE, &d, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&s.readback)))) {
             bb->Release();
-            return fail("no memory for the picture's copy (" + std::to_string(total >> 20) + " MiB)");
+            return fail();
         }
         s.size = total;
     }
     if (FAILED(s.alloc->Reset()) || FAILED(s.list->Reset(s.alloc, nullptr))) {
         bb->Release();
-        return fail("the picture's command list could not be reset");
+        return fail();
     }
     if (scale) scaleView(r, s, bb);
     auto* source = scale ? s.scale.output : bb;
@@ -973,16 +862,16 @@ void takeShot(Renderer& r, const ShotReq& q) {
     barrier(s.list, source, D3D12_RESOURCE_STATE_COPY_SOURCE, state);
     const HRESULT closed = s.list->Close();
     bb->Release();
-    if (FAILED(closed)) return fail("the picture's command list could not be closed");
+    if (FAILED(closed)) return fail();
     ID3D12CommandList* lists[] = {s.list};
     orig<EclFn>(P_ECL)(r.queue, 1, lists);
     if (FAILED(r.queue->Signal(s.fence, ++s.value))) {
         s.phase = ShotPhase::Unfenced; // The allocator, descriptors and buffer may all still be in use.
         nuisurf::note("game view: capture disabled after a GPU fence failure");
-        return fail("the picture's copy could not be fenced");
+        return fail();
     }
     s.phase = ShotPhase::Copying;
-    s.req = q;
+    s.req = request;
     s.filtered = scale;
     s.kind = scale ? shot::Kind::Rgba8 : kind;
     s.w = static_cast<uint32_t>(read.Width);
@@ -991,23 +880,18 @@ void takeShot(Renderer& r, const ShotReq& q) {
     s.since = GetTickCount64();
 }
 
-// Once a Present (the queue known): completed copies go to a worker. Prefer queued screenshots, otherwise
-// capture one live frame when requested. A slow GPU or worker drops live frames instead of queuing more.
-void shotStep(Renderer& r) {
+// Retire completed copies even when a screenshot has priority over the next live frame.
+void viewStep(Renderer& r, bool allowNewFrame) {
     Shooter& s = g_shooter;
     const bool viewReady = retireView();
     if (s.phase == ShotPhase::Publishing) {
         if (!viewReady) return;
         s.phase = ShotPhase::Free;
     }
-    if (s.phase == ShotPhase::Encoding) {
-        if (g_readingShot.load(std::memory_order_acquire)) return;
-        s.phase = ShotPhase::Free;
-    }
     if (s.phase == ShotPhase::Copying || s.phase == ShotPhase::Discarding) {
         if (s.fence->GetCompletedValue() < s.value) {
             if (s.phase == ShotPhase::Copying && GetTickCount64() - s.since > shot::kWaitMs) {
-                shotFailed(s.req, "the GPU did not copy the picture in 5 s");
+                gameview::fail(s.req);
                 s.phase = ShotPhase::Discarding;
             }
             return;
@@ -1018,87 +902,59 @@ void shotStep(Renderer& r) {
             return;
         }
         // A previous reader may still hold the spare or a buffer from a replaced device.
-        if (s.req.id ? g_readingShot.load(std::memory_order_acquire) : !viewReady) return;
+        if (!viewReady) return;
         void* p = nullptr;
         const D3D12_RANGE all{0, static_cast<SIZE_T>(s.bytes)};
         if (FAILED(s.readback->Map(0, &all, &p)) || !p) {
-            shotFailed(s.req, "the picture's copy could not be read");
+            gameview::fail(s.req);
             s.req = {};
             s.phase = ShotPhase::Free;
             return;
         }
-        if (!s.req.id) {
-            if (!submitView(s, static_cast<const uint8_t*>(p))) {
-                s.readback->Unmap(0, nullptr);
-                s.phase = ShotPhase::Free;
-                gameview::fail(s.req.view);
-                s.req = {};
-                return;
-            }
+        if (!submitView(s, static_cast<const uint8_t*>(p))) {
+            s.readback->Unmap(0, nullptr);
+            s.phase = ShotPhase::Free;
+            gameview::fail(s.req);
             s.req = {};
-            s.phase = ShotPhase::Publishing;
-            // The fence has passed. Reuse the GPU commands immediately if another
-            // frame is due, but let the worker finish reading its own buffer.
-            ShotReq next;
-            if (s.bytes <= gameview::kBytes - gameview::kHeader && !g_shotWanted.load(std::memory_order_acquire))
-                next.view = gameview::wanted();
-            if (next.view) {
-                if (s.size > gameview::kBytes - gameview::kHeader) {
-                    // A previous screenshot grew this buffer. Only the worker needs it now.
-                    release(s.readback);
-                    s.size = 0;
-                }
-                std::swap(s.readback, s.spare);
-                std::swap(s.size, s.spareSize);
-                s.phase = ShotPhase::Free;
-                takeShot(r, next);
-            }
             return;
         }
-        s.phase = ShotPhase::Encoding;
-        s.readback->AddRef();
-        g_readingShot.store(true, std::memory_order_release);
-        try {
-            std::thread(encodeShot, s.readback, static_cast<const uint8_t*>(p), s.fp, s.kind, s.w, s.h, s.req).detach();
-        } catch (...) {
-            returnShot(s.readback);
+        s.req = {};
+        s.phase = ShotPhase::Publishing;
+        // The fence has passed. Reuse the GPU commands immediately if another
+        // frame is due, but let the worker finish reading its own buffer.
+        if (!allowNewFrame || s.bytes > gameview::kBytes - gameview::kHeader) return;
+        if (auto next = gameview::wanted()) {
+            if (s.size > gameview::kBytes - gameview::kHeader) {
+                // A previous unscaled frame grew this buffer. Only the worker needs it now.
+                release(s.readback);
+                s.size = 0;
+            }
+            std::swap(s.readback, s.spare);
+            std::swap(s.size, s.spareSize);
             s.phase = ShotPhase::Free;
-            shotAnswer(s.req.id, "", "no thread to encode the picture");
+            takeView(r, next);
         }
         return;
     }
-    if (!g_shotWanted.load(std::memory_order_acquire)) {
-        ShotReq next;
-        if (viewReady) next.view = gameview::wanted();
-        if (next.view) {
-            takeShot(r, next);
-        } else if (s.phase == ShotPhase::Free && (s.readback || s.spare || s.scale.output) && GetTickCount64() - s.since > 3000) {
-            // Also return full-size screenshot and CPU fallback buffers after inactivity.
-            release(s.readback);
-            release(s.spare);
-            s.size = s.spareSize = 0;
-            s.scale.clear();
-            s.scale = {};
-        }
-        return;
+    if (viewReady && allowNewFrame) {
+        if (auto next = gameview::wanted()) return takeView(r, next);
     }
-    ShotReq q;
-    AcquireSRWLockExclusive(&g_shotLock);
-    if (!g_shotReqs.empty()) {
-        q = g_shotReqs.front();
-        g_shotReqs.pop_front();
+    if (s.phase == ShotPhase::Free && (s.readback || s.spare || s.scale.output) && GetTickCount64() - s.since > 3000) {
+        release(s.readback);
+        release(s.spare);
+        s.size = s.spareSize = 0;
+        s.scale.clear();
+        s.scale = {};
     }
-    g_shotWanted.store(!g_shotReqs.empty(), std::memory_order_release);
-    ReleaseSRWLockExclusive(&g_shotLock);
-    if (q.id) takeShot(r, q);
 }
 
-// Whether `sc` shows the game's window (the swap chain we draw on), looked at once per swap chain.
+// Whether `sc` shows the game's window. Check again on each capture in case the window changed.
 bool isGameChain(IDXGISwapChain* sc, HWND game) {
     DXGI_SWAP_CHAIN_DESC d{};
     if (FAILED(sc->GetDesc(&d)) || !d.OutputWindow) return false;
     if (!game) return true;  // the pages' thread has not found the window yet: the first chain that presents
-    return d.OutputWindow == game || GetAncestor(d.OutputWindow, GA_ROOT) == GetAncestor(game, GA_ROOT);
+    const HWND root = GetAncestor(game, GA_ROOT);
+    return d.OutputWindow == game || (root && GetAncestor(d.OutputWindow, GA_ROOT) == root);
 }
 
 // One Present of a swap chain: draw the page into its back buffer, on the game's queue, before the Present.
@@ -1107,6 +963,9 @@ void drawFrame(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
     nuisurf::frameView(r.fv);
     const nuisurf::FrameView& v = r.fv;
     const uintptr_t key = reinterpret_cast<uintptr_t>(sc);
+    // A resource can use the frame hook before a page exists. Leave the page pipeline uninitialized until needed.
+    const bool screenshot = capture::pending();
+    if (!v.gen && !sample && !screenshot && !r.deviceReady) return;
     if (key == r.rejected) return;
     if (key != r.chain) {
         if (!isGameChain(sc, v.game)) {
@@ -1129,10 +988,6 @@ void drawFrame(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
         r.dev = dev;
         r.chain = key;
         g_profileChain.store(key, std::memory_order_relaxed);
-        if (!makeDevice(r)) {
-            if (sample) sample->result = nuiprof::Result::Failed;
-            return;
-        }
         nuisurf::note("in-game pages: drawing into the game's Direct3D 12 frame");
     }
     if (sample) {
@@ -1140,7 +995,7 @@ void drawFrame(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
         sample->entered = profileClock();
         if (r.profileEpoch != epoch) { r.profileEpoch = epoch; r.profileSeq = 0; }
     }
-    if (!r.deviceReady) return;
+    if (v.gen && !r.deviceReady && !makeDevice(r)) return;
     const HRESULT removed = r.dev->GetDeviceRemovedReason();
     if (removed != S_OK) {
         g_gpuLoss.observe(nuigpu::Stage::DeviceReason, static_cast<uint32_t>(removed));
@@ -1167,7 +1022,15 @@ void drawFrame(IDXGISwapChain* sc, nuiprof::Sample* sample, uint32_t epoch) {
         nuisurf::note(std::string("in-game pages: the game's command queue is ") + foundName(how));
     }
     g_lastReady.store(GetTickCount64(), std::memory_order_release);
-    shotStep(r);  // before the page: it is not in the picture
+    // Offer the game buffer before compositing. The frame consumer owns its commands and their lifetime.
+    if (screenshot && v.game && IsWindow(v.game) && isGameChain(sc, v.game)) {
+        ID3D12Resource* buffer = nullptr;
+        r.sc3->GetBuffer(r.sc3->GetCurrentBackBufferIndex(), IID_PPV_ARGS(&buffer));
+        const uint32_t space = g_csChain.load(std::memory_order_acquire) == key ? g_cs.load(std::memory_order_relaxed) : CS_UNKNOWN;
+        capture::submit(r.dev, r.queue, buffer, space);
+        release(buffer);
+    }
+    if (r.deviceReady) viewStep(r, v.gen && !screenshot);
     if (!v.shown || !v.gen) {
         if (sample) sample->result = nuiprof::Result::NoPage;
         return;
@@ -1425,14 +1288,14 @@ HRESULT STDMETHODCALLTYPE present1Hook(IDXGISwapChain1* sc, UINT sync, UINT flag
     return hr;
 }
 
-// Before the game resizes its back buffers: every frame of ours that drew on them must be done (it holds no
-// reference to them past its Present).
+// Before a resize, retire the capture's source reference and finish any page drawing.
 void beforeResize(IDXGISwapChain* sc) {
     AcquireSRWLockExclusive(&g_drawLock);
     if (reinterpret_cast<uintptr_t>(sc) == g_r.chain) {
+        if (!capture::beforeResize(1000)) nuisurf::note("frame capture: GPU copy still pending at resize");
         // A live copy awaiting the next Present belongs to the old back buffer.
-        // Skip it even if the new output will have the same size. Keep requested screenshots.
-        if (g_shooter.phase == ShotPhase::Copying && !g_shooter.req.id)
+        // Skip it even if the new output will have the same size.
+        if (g_shooter.phase == ShotPhase::Copying)
             g_shooter.phase = ShotPhase::Discarding;
         if (!finishFrame(g_r, 1000))
             nuisurf::note("in-game pages: the GPU did not confirm the last frame before a resize");
@@ -1621,6 +1484,8 @@ bool install(std::string& why) {
     return true;
 }
 
+bool active() { return g_on.load(std::memory_order_acquire); }
+
 uint64_t lastReady() { return g_lastReady.load(std::memory_order_acquire); }
 
 uint32_t draws() { return g_draws.load(std::memory_order_relaxed); }
@@ -1708,43 +1573,6 @@ void stop() {
     unpatchAll();
     stopViews();
     quiet(200);
-}
-
-// ---- screenshots ------------------------------------------------------------------------------------------------
-uint32_t requestShot(uint32_t maxWidth, float quality) {
-    uint32_t id = g_shotNext.fetch_add(1, std::memory_order_relaxed) + 1;
-    if (!id) id = g_shotNext.fetch_add(1, std::memory_order_relaxed) + 1;
-    std::string why;
-    if (!g_on.load(std::memory_order_acquire)) {
-        shotAnswer(id, "", failed(why) ? "the pages are not drawn in the game's frame (" + why + "): no picture can be taken"
-                                       : "the game's frame is not drawn on yet (no page has been shown)");
-        return id;
-    }
-    AcquireSRWLockExclusive(&g_shotLock);
-    if (g_shotReqs.size() >= 8) {
-        ReleaseSRWLockExclusive(&g_shotLock);
-        shotAnswer(id, "", "too many pictures asked at once");
-        return id;
-    }
-    g_shotReqs.push_back(ShotReq{id, maxWidth, quality, GetTickCount64()});
-    g_shotWanted.store(true, std::memory_order_release);
-    ReleaseSRWLockExclusive(&g_shotLock);
-    return id;
-}
-
-std::vector<ShotResult> takeShots() {
-    std::vector<ShotResult> out;
-    const uint64_t now = GetTickCount64();
-    const bool on = g_on.load(std::memory_order_acquire);
-    AcquireSRWLockExclusive(&g_shotLock);
-    // A request no Present took (the drawing stopped, the game is minimised or loading) is answered after a while.
-    while (!g_shotReqs.empty() && (!on || now - g_shotReqs.front().at > shot::kWaitMs)) {
-        g_shotDone.push_back(ShotResult{g_shotReqs.front().id, "", on ? "no frame of the game came in 5 s" : "the pages stopped being drawn in the game's frame"});
-        g_shotReqs.pop_front();
-    }
-    out.swap(g_shotDone);
-    ReleaseSRWLockExclusive(&g_shotLock);
-    return out;
 }
 
 }  // namespace nuiframe

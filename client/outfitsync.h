@@ -694,16 +694,21 @@ struct LocalRefs {
     int state = 0;  // 0 none asked yet, 1 loading, 2 done, -1 the last one failed
 } g_localRefs;
 
+bool dressingLocal();     // SetPlayerOutfit's dressing, below
+void retireLocalDress();
+void endLocalDress();
+
 const char* wearLocalRefs(Ped me, const outfit::Refs& refs) {
     if (!on() || !me.valid() || !hasClothes(me) || !nativeExists(kIsLoaded) || !nativeExists(kApply) || !refStreamOk()) return "not available";
     if (refs.empty() || !refs.refs[0].plausible()) return "no outfit refs";
-    if (g_localRefs.state == 1 || g_localPiece.active) return "busy";
+    if (g_localRefs.state == 1 || g_localPiece.active || dressingLocal()) return "busy";
     LocalRefs job;
     job.owner = me;
     job.ref = refs.refs[0];
     job.started = GetTickCount64();
     if (!streamRef(job.ref, job.req)) return "load failed";
     job.state = 1;
+    retireLocalDress();
     g_localRefs = job;
     return nullptr;
 }
@@ -727,6 +732,7 @@ void stepLocalRefs(Ped me, uint64_t now) {
 void reset() {
     g_localPiece = {};
     g_localRefs = {};
+    endLocalDress();
     forgetAll();
     g_allowSeen.clear();  // the game keeps its list; its add skips what it has
     g_sentFold = 0;
@@ -819,6 +825,125 @@ void choose(Ped p, const outfit::List& l, outfit::List& put, int& left) {
     if (fit.empty()) return;
     left += static_cast<int>(put.size() - fit.size());
     put.swap(fit);
+}
+
+// SetPlayerOutfit and SetPlayerOutfitItem: our own ped dressed the way the copies are (work): an outfit of the pool with
+// the ped's own body, the items on top, requested and, once loaded, applied. A later pass puts on what had no slot
+// before the pass before it loaded. Asked again meanwhile: the newer list is the one that counts.
+struct LocalDress {
+    Ped owner{};
+    outfit::List list, put;
+    outfit::Dress job{};
+    uint32_t handle = 0;
+    uint64_t req[2] = {0, 0};
+    int refused = 0, left = 0;
+    bool active = false, holding = false;
+} g_localDress;
+std::vector<std::pair<uint32_t, uint64_t>> g_localWorn;  // outfits applied and replaced since: released later, as a copy's
+
+// The dressing under way stops; an outfit that is on is kept for a while, as a copy's.
+void retireLocalDress() {
+    auto& d = g_localDress;
+    if (d.holding) {
+        if (d.job.phase == outfit::Dress::APPLIED) g_localWorn.emplace_back(d.handle, d.job.at);
+        else nRelease(d.handle);
+    }
+    d = {};
+}
+
+void endLocalDress() {
+    if (g_localDress.holding) nRelease(g_localDress.handle);
+    for (const auto& w : g_localWorn) nRelease(w.first);
+    g_localWorn.clear();
+    g_localDress = {};
+}
+
+bool dressingLocal() { return g_localDress.active && !g_localDress.job.pass; }
+
+const char* dressLocal(Ped me, const outfit::List& list, uint64_t now) {
+    if (!on() || !g_body) return "not available";
+    if (!me.valid() || !hasClothes(me)) return "no clothing component";
+    if (g_localPiece.active || g_localRefs.state == 1) return "busy";
+    retireLocalDress();
+    LocalDress d;
+    d.owner = me;
+    d.list = list;
+    for (outfit::Item& it : d.list) it.variant = outfit::poolVariant(it.variant);
+    d.job = outfit::Dress(now);
+    d.active = true;
+    g_localDress = std::move(d);
+    return nullptr;
+}
+
+void stepLocalDress(Ped me, uint64_t now) {
+    for (size_t i = g_localWorn.size(); i-- > 0;)
+        if (now - g_localWorn[i].second >= outfit::Dress::kKeep) {
+            nRelease(g_localWorn[i].first);
+            g_localWorn.erase(g_localWorn.begin() + static_cast<ptrdiff_t>(i));
+        }
+    auto& d = g_localDress;
+    if (!d.active) return;
+    const auto release = [&] {
+        if (d.holding) nRelease(d.handle);
+        d.holding = false;
+    };
+    if (!me.valid() || me.a != d.owner.a || me.b != d.owner.b || !hasClothes(me)) {
+        release();
+        d = {};
+        logf("outfit: dressing us stopped: the body is another one now");
+        return;
+    }
+    switch (d.job.next(now)) {
+    case outfit::NOTHING: break;
+    case outfit::BUILD: {
+        choose(me, d.list, d.put, d.left);
+        outfit::List worn;
+        if (d.job.pass > 0 && wears(me, worn) && outfit::nothingToAdd(d.put, worn)) {
+            d.job.keep();
+            break;
+        }
+        const char* why = "the outfit could not be made or requested";
+        uint32_t h = 0;
+        bool ok = nCreate(h);
+        if (ok) {
+            d.handle = h;
+            d.holding = true;
+            d.refused = 0;
+            if (!nBody(me, h)) {
+                ok = false;
+                why = "the game could not read our body";
+            } else if (d.put.empty() && !d.list.empty()) {
+                ok = false;  // applied empty, it would strip us
+                why = "none of the items has a slot";
+            } else {
+                allow("us", d.put, now);
+                for (const outfit::Item& it : d.put)
+                    if (!nAddItem(h, it.key())) ++d.refused;
+                ok = request(h);
+            }
+            if (!ok) release();
+        }
+        d.job.built(ok, now, why);
+        break;
+    }
+    case outfit::POLL: d.job.polled(nRequestId(d.handle, d.req) && nIsLoaded(d.req)); break;
+    case outfit::APPLY: d.job.applied(nApply(me, d.req), now); break;
+    case outfit::VERIFY: {
+        outfit::List worn;
+        d.job.verified(wears(me, worn) ? outfit::missing(d.list, worn) : -1);
+        logf("outfit: us: pass %d: %d of %zu items not on (%d refused by the game, %d without a slot), wearing %zu", d.job.pass,
+             d.job.last, d.list.size(), d.refused, d.left, worn.size());
+        break;
+    }
+    case outfit::RELEASE:
+        release();
+        d.job.released(now);
+        break;
+    case outfit::DONE:
+        if (!d.job.pass) logf("outfit: us: not dressed after %d attempts (%s)", d.job.attempts, d.job.why);
+        d = {};
+        break;
+    }
 }
 
 // One step of the copy being dressed.
@@ -1033,6 +1158,7 @@ void work(uint16_t id, Remote& rm, Copy& c, uint64_t now) {
 void step(Ped me, uint64_t now) {
     stepLocalPiece(me, now);
     stepLocalRefs(me, now);
+    stepLocalDress(me, now);
     if (!on()) return;
     if (me.valid()) readMine(me, now);
     // Copies that are gone, or whose ped is another now.

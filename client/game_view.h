@@ -1,6 +1,8 @@
-// Local game view, from the screenshot worker to the NUI helper. See cli/src/game_view.rs.
+// Local game view, from the live frame worker to the NUI helper. See cli/src/game_view.rs.
 #pragma once
+#include <windows.h>
 #include "shot.h"
+#include <atomic>
 #include <chrono>
 #include <memory>
 

@@ -24,6 +24,11 @@ the cumulative `snaps` in the client log as well as the large placements in `too
 The `trimmed` count includes small corrections during a stride and while braking. Inspect the animation
 even when the position error is small.
 
+For F7, run `--lanes jump` alone and keep the bot in view. Check the `jump test:` lines for animation,
+rise and horizontal travel on at least 12 jumps. Compare the rise with the bot's 0.55 m arc and check both
+feet leave the ground without the copy running forward. Mark idle-camera intervals separately because the
+game may stop animating the ped off screen. Use `--lanes runjump` separately for moving takeoffs.
+
 `tools/synctest_report.py <vimp.log>` turns the log of a game that watched the bots into one row per lane: how far
 each copy was from its pose, how far behind it was drawn, jumps played, getting out, shots shown, and how still each
 parked car stood (`--since`/`--until` pick a time window, `--lanes` some lanes, `--csv` writes the table). Run it
@@ -105,6 +110,7 @@ communication is not covered.
 | D6 | always on | on | `veh polish:` | The driver honks: a short tap, then a long press. The others hear the copy's horn for as long as it is held (`ours: horn pressed` on the driver's side) |
 | D15 | always on | on | `veh polish:` | In a convertible: lower the roof, then raise it. The others see the copy's roof go down and up (`roof lowered`, `roof raised`); a player who comes later sees it as it is. The driver's log says the roof states read (`convertible roof state`): 1 and 3 while it moves are what to confirm |
 | D14 | always on | on | `veh polish:` | Set a car on fire (shoot its tank, or a molotov) with its driver in it, then let it burn out or put it out. The others see the copy burn as long as the car does (`on fire as its driver's`, `fire out as its driver's`), and see it blow up with it. Check that the flames look like a car fire, not a small one: the intensity (1.0) is not confirmed |
+| D1 (plate text) | HELLO_PLATES | on | `plates:` | A creates a Thrax with a plate and drives it. Compare the rendered text and getter on B. Change it on A, leave range on B, return and take the wheel. C joins late. All three should read the last value. Set another plate from the server, try changing it on B (false), then hand back to A. Check both parked and moving copies after preset application. Repeat with a second car of the same model and with a client without plate support. |
 | D17 | always on | on | `veh polish:` | Drive a clean car off-road until it is dirty, then wash it. The others see the copy as dirty and as clean |
 | D7 | always on | on | `veh polish:` | In a police car: siren on, then lights alone (sound off), then off. The others see and hear the copy's siren the same (`siren on with sound`, `on, lights alone`, `off`) |
 | S7 | always on | on | `veh polish:` | Switch radio station as driver; verify station synced |
@@ -159,7 +165,7 @@ communication is not covered.
 | S24–S26 | always on | on | `polish:` | Ride bike, boat, heli/plane with 2 players |
 | F10 | always on | on | `stance:` | Get knocked down (a car, a blow, a fall that ragdolls you): the copy falls too and gets up when you do, where you are (`goes down (ragdoll)`, `is down`, `gets up`) |
 | F9 | always on | on | `fall:` / `stance:` | Walk or run off a ledge or a roof (one storey, then higher): the copy falls from where you are and lands on its feet or rolls with you, not lying down (`falls: ...`, `its copy falls itself`, `lands (... s falling)`); if you ragdoll, it goes down with you. Your own log says `motion: ours falls` when your game tells the fall |
-| S27 | always on | on | `polish:` | Crash car; deformation/detached parts synced |
+| S27 / D11 | always on | on | `deformation:` / `polish:` | [Test dents across ownership changes and reconnects](#vehicle-deformation-d11). Check detached parts separately. |
 | S28 | always on | on | `polish:` | Held props / hair / overlays synced |
 | S29 | always on | on | `polish:` | Drop under 30 % health; the copy walks injured (native unchecked: a fault turns it off and logs it) |
 | F17 | `set vimp_ladder_sync off` to turn it off | `on` (`ladder_sync`) | `ladder:` | Climb a ladder up and down: the copy climbs it with the ladder animation, not walking in the air or jumping up it |
@@ -168,6 +174,23 @@ communication is not covered.
 | S31 | always on | on | `polish:` / `stance:` | Jump: the copy free falls (`TASK_SKY_DIVE`); open the chute: it opens its own (`TASK_PARACHUTE`); it lands and walks again |
 | F13 | always on | on | `cover:` | Take cover behind a wall and a car, move along it, aim and shoot from it, leave it: the copy takes cover where you did. `cover:` says whether your own cover ran task 413 and whether the copy's took |
 | L11 | always on | on | `voice: player N talks` | With the `voice` resource, two players face each other and one talks: the other sees the copy's mouth move while the voice is heard, and stop when it ends. Talk again with the copy respawned (die, rejoin). A `facial mood faulted` line means it turned itself off |
+
+### Vehicle deformation (D11)
+
+1. Connect A and B without a damage or garage resource. Drive a car so it has a network ID. Park a second
+   car of the same model nearby. Have A dent one corner of the first car. B should see the same corner change
+   and the second car stay intact. Leave both still and check that unchanged geometry stops sending.
+2. Move B out of streaming range. Have A dent a different corner. Bring B back and check both dents.
+   Repeat with B reconnecting and with a late joiner. A player in another routing bucket should receive no update.
+3. Give B the wheel. The dents should survive the handover. Have B add another dent and check it on A's screen.
+   Let both players disconnect after the update reaches the server. Keep the server running. Rejoin within the
+   vehicle retention window and return to the same car. Its shape should return without any script.
+4. Delete the vehicle and create a fresh one of the same model. No previous dent should carry over.
+   Check that a peer without `HELLO_DEFORMATION` can still drive and see the ordinary vehicle state.
+5. Test a garage separately. Save `GetVehicleDeformationData` before shutting down the server. After restarting,
+   restore those bytes once with `SetVehicleDeformationData` on a fresh vehicle of the same model and verify the
+   result on another client. Try a truncated record, a different model and a vehicle controlled by another player.
+   Each rejected write should leave the target unchanged.
 
 ## Phase 6 — Stability & Diagnostics (S32–S34)
 

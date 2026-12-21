@@ -23,16 +23,16 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | F1 | Standing still, turning on the spot | Done | | 100 |
-| F2 | Walking, jogging, running, sprinting and the changes between them | Untested | Walking works. In separate local run and sprint tests on 1.0.2.1 the copy kept its stride, braked and turned at both ends without large mid-run placements. It can still overshoot briefly at a stop. Direct changes between walking, jogging, running and sprinting still need a game test | 80 |
+| F2 | Walking, jogging, running, sprinting and the changes between them | Untested | Walking works. In separate local run and sprint tests on 1.0.2.1 the copy kept its stride, braked and turned at both ends without large mid-run placements. It can still overshoot briefly at a stop. A copy setting off into a run now takes its top pace at once, which halved the seconds spent over 1.5 m behind in a local sync-run test at 5.7 m/s. Direct changes between walking, jogging, running and sprinting still need a game test | 80 |
 | F3 | Sudden stops, 180° turns, strafing | Done | The copy stops within about 5 cm of its player and turns without snapping. The bounded target now also stops after a gap in poses (#336); packet-loss behavior needs a game check | 95 |
 | F4 | Stairs, slopes, rough ground | Partial | The height is taken as it arrives | 50 |
 | F5 | Crouching, stealth | Done | Seen in the game. Since 0.3.5-beta.6 a truck's cab or a punch no longer leaves the copy crouched, and running crouched stays crouched (#252, #263). A crouched walk no longer restarts its stride every 1.5 s (the crouched state is given again only when the copy stood up), and crouch fallbacks are checked separately for each spawned body (#336), not yet checked in the game | 95 |
 | F6 | Lying down, crawling (if the game has it) | Missing | | 0 |
-| F7 | Jumping (standing, running) | Partial | A running jump is right; a standing jump is now aimed at the spot its player took off from (it moved 1.6-3 m forward), not yet checked in the game. Getting out of a car or up from a ragdoll is no longer sent as a jump the copy then played (seen in the game with the mirror; #331). A standing jump that played rose 1.3-1.9 m (its own up speed was set back every frame); it now rises no faster than its player, not yet checked in the game | 80 |
+| F7 | Jumping (standing, running) | Partial | Standing jumps keep the animation and follow the change in height since takeoff. In 12 local jumps on 1.0.2.1 the copy rose 0.53 m on average for a 0.55 m jump and moved 0.27 m horizontally. Off camera, the game may skip the animation and the copy follows the height instead. Running jumps use the previous path. Getting out of a car or up from a ragdoll no longer sends a jump (#331) | 80 |
 | F8 | Vaulting a fence, climbing a wall, a ladder | Done | Walls and fences seen in the game; ladders not yet checked | 80 |
 | F9 | Falling, landing, rolling | Untested | The copy falls on its own with its player's speed and lands with the game's animation; when it has to be put back at its pose (falling 3 m off, landing 1.5 m off) it is drawn in its new pose in the same frame (#317) | 65 |
 | F10 | Ragdoll (run over, explosion, tripping) | Partial | The copy falls and gets up with its player; only short ragdolls checked. It now goes down where its player does and is thrown with its player's speed (#318), not yet checked in the game | 70 |
-| F11 | Swimming, diving, under water | Untested | The copy dives to its player's depth and floats back up | 75 |
+| F11 | Swimming, diving, under water | Untested | The copy dives to its player's depth and floats back up. Rising while the sender is swimming no longer generates a jump from vertical speed alone (detector tested; still needs a two-client swim and water-exit check) | 75 |
 | F12 | Free fall, parachute | Untested | Free fall and the open chute on the copy. A replacement body no longer inherits the previous body's chute task receipt; continuity across a model change still needs an in-game check | 85 |
 | F13 | Taking cover, moving in cover, blind fire | Untested | The copy takes cover where its player did and fires from it | 50 |
 | F14 | Walking hurt (low health) | Partial | The copy limps under 30 % health | 60 |
@@ -106,7 +106,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| D1 | Model, paint, parts, liveries | Done | | 100 |
+| D1 | Model, paint, parts, liveries, plate text | Done | Two players confirmed matching plates on a Thrax in range, after streaming out and back in, and on join. Plate rendering is verified on game build 1.0.2.1 | 100 |
 | D2 | Doors, hood and trunk open or shut | Done | | 100 |
 | D3 | Doors locked and unlocked | Untested | | 75 |
 | D4 | Headlights, high beams | Done | | 100 |
@@ -116,7 +116,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | D8 | Engine on and off | Untested | | 75 |
 | D9 | Radio station | Untested | | 75 |
 | D10 | Body and engine health, smoke, fire under the hood | Done | | 100 |
-| D11 | Dents, bumpers and panels falling off | Untested | A door broken off now falls to the ground instead of vanishing | 75 |
+| D11 | Dents, bumpers and panels falling off | Partial | Two players verified visible dents through streaming, driver changes and reconnects while the server retained the vehicle. Broken doors fall to the ground. Loose panels and detached bumpers still need separate state. | 60 |
 | D12 | Burst tyres, broken windows | Done | | 100 |
 | D13 | The car blows up | Done | | 100 |
 | D14 | A car on fire | Untested | The copy burns while its driver's car does | 70 |
