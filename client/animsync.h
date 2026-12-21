@@ -1007,6 +1007,56 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // The first check is after 700 ms. Two consistent measurements in this body
     // generation select MotionState_Crouch_*, then MotionState_Stealth_*, then
     // TASK_DUCK while still. An unreadable or ambiguous head cannot force fallback.
+    // First the game's own crouched walk, TASK_SET_CROUCH_MOVEMENT (0x19790927DA74AB5D, (ped, int, BOOL), 16 calls in the
+    // game's scripts: OpenRage and OnlyMoisties name it so, at OpenRage's "context+layout" confidence; the head check
+    // below is what shows it crouches a copy). Given once when its player crouches and once when it stands up, it keeps
+    // its walk orders and needs no renewal. The motion states below were renewed
+    // every 1.5 s (142 times in 6 minutes of the crouch lane on 21-12, their head check rarely saw it low), and at every
+    // turn of the lane the copy ran ahead at 2.5 m/s whatever pace it was given, 6 m past its player. Whether it lowers
+    // this body's head is checked as for them (two readings from 700 ms on); if not, it is taken back and they go on.
+    if (g_cfg.duckSync && rm.crouchTask != 2) {
+        const bool want = ducking && m <= anim::M_WALK && speed < 3.0f;
+        if (want != rm.crouchTaskOn) {
+            if (!pedOrdersOk(rm.ped)) return false;
+            if (want && rm.crouchTask == 0) {
+                rm.crouchHeadBefore = 0;
+                if (rm.crouchBone == -2) findHeadBone(rm.ped, rm.crouchBone, false);
+                guardedHeadOffset(rm.ped, rm.crouchBone, rm.crouchHeadBefore);
+                rm.crouchVerify = {};
+                rm.crouchTaskCheckAt = now + 700;
+                rm.crouchTaskCheckUntil = now + 1400;
+            }
+            if (!want) rm.crouchTaskCheckAt = 0;
+            bb(id, want ? "crouch-task" : "crouch-task-end");
+            vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, want ? 1 : 0, FALSE);  // TASK_SET_CROUCH_MOVEMENT
+            rm.crouchTaskOn = want;
+            logf("duck: player %u (%s) %s: TASK_SET_CROUCH_MOVEMENT", id, rm.name.c_str(), want ? "crouches" : "stands up");
+        }
+        if (rm.crouchTask == 0 && rm.crouchTaskCheckAt && now >= rm.crouchTaskCheckAt) {
+            rm.crouchTaskCheckAt = 0;
+            float after = 0;
+            const bool read = rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, after);
+            const auto evidence = rm.crouchVerify.step(read, rm.crouchHeadBefore, after);
+            if (evidence == crouch::Evidence::pending && now + 100 <= rm.crouchTaskCheckUntil) {
+                rm.crouchTaskCheckAt = now + 100;
+            } else if (evidence != crouch::Evidence::pending) {
+                const bool low = evidence == crouch::Evidence::lowered;
+                logf("duck: player %u (%s): TASK_SET_CROUCH_MOVEMENT %s its copy's head (%.2f m over it before, %.2f after)%s",
+                     id, rm.name.c_str(), low ? "lowered" : "did NOT lower", rm.crouchHeadBefore, after,
+                     low ? "" : ": the crouched motion states from here");
+                rm.crouchVerify = {};
+                if (low) {
+                    rm.crouchTask = 1;
+                } else {
+                    rm.crouchTask = 2;
+                    if (pedOrdersOk(rm.ped)) vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, 0, FALSE);  // taken back
+                    rm.crouchTaskOn = false;
+                    rm.crouchState = 0;
+                }
+            }
+        }
+        if (rm.crouchTask != 2) return false;
+    }
     if (g_cfg.duckSync && rm.crouchWay < 2) {
         if (rm.stance == 2) {  // the old way had it (a stance before the check gave up on it)
             clearTo(0, "stands up (crouched motion from here)");
