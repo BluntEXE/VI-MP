@@ -817,6 +817,10 @@ tbody tr.gap td { background: transparent; }
    its word. */
 .enter #rm-one, .enter #invite { width: 58px; padding: 0; justify-content: center; flex: none; }
 .enter #rm-one svg, .enter #invite svg { width: 18px; height: 18px; }
+/* A locked server's password goes on a line of its own above the buttons: beside Connect, Copy IP and Copy invite
+   it left Connect a sliver. */
+.enter:has(.pw) { flex-wrap: wrap; }
+.enter .field.pw { flex: 1 0 100%; height: 40px; }
 /* All four (Connect, Copy IP, Copy invite, Forget): Connect's word smaller, so "Verbinden" still fits. */
 .enter:has(#rm-one):has(#invite) .connect { font-size: 22px; padding: 0 12px; }
 .enter #rm-one:hover { background: var(--danger); border-color: var(--danger); color: var(--night-0); }
