@@ -6437,7 +6437,6 @@ namespace CitizenFX.Core.Native
         public static void PlaySound(int p0, Vector3 p1, bool p2, bool p3) => Run("PlaySound", p0, p1, p2, p3);
         public static void PlaySound(int p0, float p1X, float p1Y, float p1Z, bool p2, bool p3) => PlaySound(p0, new Vector3(p1X, p1Y, p1Z), p2, p3);
         public static int PlaySoundFromScriptedPedAmbientSpeech(int p0) => Get<int>("PlaySoundFromScriptedPedAmbientSpeech", p0);
-        public static int PlayerId() => Get<int>("PlayerId");
         public static int PlayerPedId() => Get<int>("PlayerPedId");
         public static void PointCamAtCoord(int p0, Vector3 p1) => Run("PointCamAtCoord", p0, p1);
         public static void PointCamAtCoord(int p0, float p1X, float p1Y, float p1Z) => PointCamAtCoord(p0, new Vector3(p1X, p1Y, p1Z));
