@@ -176,7 +176,27 @@ int WideCharToMultiByte(unsigned, DWORD, const wchar_t *in, int n, char *out, in
     return vhshim_wide_to_utf8(in, n, out, cap);
 }
 
-int MultiByteToWideChar(unsigned, DWORD, const char *in, int n, wchar_t *out, int cap) {
+static bool wellFormedUtf8(const unsigned char *p, size_t n) {
+    for (size_t i = 0; i < n;) {
+        const unsigned char c = p[i];
+        const size_t len = c < 0x80 ? 1 : (c >= 0xC2 && c <= 0xDF) ? 2 : (c >= 0xE0 && c <= 0xEF) ? 3 : (c >= 0xF0 && c <= 0xF4) ? 4 : 0;
+        if (!len || i + len > n)
+            return false;
+        for (size_t k = 1; k < len; ++k)
+            if ((p[i + k] & 0xC0) != 0x80)
+                return false;
+        if (len == 3 && ((c == 0xE0 && p[i + 1] < 0xA0) || (c == 0xED && p[i + 1] >= 0xA0)))
+            return false;
+        if (len == 4 && ((c == 0xF0 && p[i + 1] < 0x90) || (c == 0xF4 && p[i + 1] >= 0x90)))
+            return false;
+        i += len;
+    }
+    return true;
+}
+
+int MultiByteToWideChar(unsigned, DWORD flags, const char *in, int n, wchar_t *out, int cap) {
+    if ((flags & MB_ERR_INVALID_CHARS) && in && n > 0 && !wellFormedUtf8(reinterpret_cast<const unsigned char *>(in), size_t(n)))
+        return 0;
     return vhshim_utf8_to_wide(in, n, out, cap);
 }
 

@@ -38,6 +38,9 @@ struct Host {
     bool (*install_detour)(uintptr_t ctx, uintptr_t target, const uint8_t* expected, size_t expected_len,
                            uintptr_t detour, uintptr_t* out_trampoline) = nullptr;
     bool (*remove_detour)(uintptr_t ctx, uintptr_t target) = nullptr;
+    uintptr_t (*alloc_near_stub)(const uint8_t* code, size_t len) = nullptr;
+    uintptr_t ext_ctx = 0;
+    uint64_t (*register_script_observer)(uintptr_t ctx, bool (*cb)(uintptr_t, uintptr_t, uint32_t), uintptr_t user) = nullptr;
     std::atomic<uint64_t> calls{0};
     std::atomic<uint64_t> packfile_calls{0};
 };

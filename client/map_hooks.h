@@ -13,4 +13,7 @@ const char* redirect(uintptr_t image, uint32_t build, uintptr_t callRva, uintptr
 // Only the audited, position-independent map prologues. Pass raw bytes with an explicit length.
 const char* detour(uintptr_t image, uint32_t build, uintptr_t rva, std::string_view verifiedPrefix,
                    void* handler, std::atomic<void*>& original) noexcept;
+
+// Calls fn on every game script thread before it runs, where the host offers it; false where it does not.
+bool observeScripts(void (*fn)()) noexcept;
 }  // namespace map_hooks

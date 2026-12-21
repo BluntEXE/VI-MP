@@ -134,6 +134,7 @@ fn main() {
         .file("../../client/third_party/vise_vfs/stream_hook.cpp")
         .compile("vimp_stream");
     let mut main = build(&root);
+    main.std("c++20").flag("-fno-char8_t");
     main.include(out.join("gen")).include("../js").define("VIMP_CSHARP", None).define("VIMP_JS", None);
     for d in LUA_PUBLIC {
         main.define(d, None);
@@ -147,7 +148,9 @@ fn main() {
         .files(["../core/raster.cpp", "../core/text.cpp", "../core/ui_render.cpp", "../core/clipboard.cpp"])
         .files(["../../client/vimp.cpp", "../../client/trace.cpp", "../../client/native_prompts.cpp", "../../client/voice.cpp"])
         .files(["../../client/scripts.cpp", "../../client/script_sandbox.cpp"])
-        .files(["../../client/map_hooks.cpp", "../../client/map_tooltip.cpp", "../../client/native_blip_names.cpp"])
+        .files(["../../client/map_hooks.cpp", "../../client/map_tooltip.cpp", "../../client/native_blip_names.cpp",
+            "../../client/map_text.cpp", "../../client/map_tint.cpp", "../../client/map_heap.cpp", "../../client/map_categories.cpp",
+            "../../client/third_party/vise_map/map_rows.cpp"])
         .define("VIMP_RELAY_TRANSPORT", "1")
         .define("VIMP_COMMIT", "\"linux\"")
         .flag("-fPIC")

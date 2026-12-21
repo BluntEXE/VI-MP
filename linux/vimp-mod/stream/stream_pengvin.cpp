@@ -93,6 +93,9 @@ extern "C" void vimp_stream_start(const pengvin_host_api_t* api) {
         host.ctx = api->hooks.ctx;
         host.install_detour = api->hooks.install_detour;
         host.remove_detour = api->hooks.remove_detour;
+        host.alloc_near_stub = api->hooks.alloc_near_stub;
+        host.ext_ctx = api->memory_ext.ctx;
+        host.register_script_observer = api->memory_ext.register_script_observer;
     }
     const char* env = std::getenv("VIMP_STREAM_DIR");
     if (!env || !*env) return;

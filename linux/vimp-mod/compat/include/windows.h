@@ -36,6 +36,7 @@ typedef union {
 #define FALSE 0
 #define MAX_PATH 4096
 #define CP_UTF8 65001
+#define MB_ERR_INVALID_CHARS 0x8
 #define ERROR_SUCCESS 0
 #define INVALID_FILE_ATTRIBUTES ((DWORD) - 1)
 #define FILE_ATTRIBUTE_DIRECTORY 0x10

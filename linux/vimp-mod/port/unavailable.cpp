@@ -55,10 +55,4 @@ std::string profileJson() { return "{}"; }
 std::string gpuDiagnosticCommand(const std::string&) { return "not available on Linux"; }
 }  // namespace nuiframe
 
-namespace map_categories {
-const char* init(uintptr_t, uint32_t, Log) noexcept { return "not ported to Linux yet"; }
-const char* edit(const Request&) noexcept { return "unsupported"; }
-void forget(Owner, int) noexcept {}
-void release(Owner) noexcept {}
-}  // namespace map_categories
 

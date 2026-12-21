@@ -25,32 +25,10 @@ bool matches(uintptr_t image, uintptr_t offset, const char (&bytes)[N]) {
 
 } // namespace
 
-#ifndef _WIN32
-// MB_ERR_INVALID_CHARS: the conversion on Linux replaces bad bytes, so refuse them here first.
-static bool wellFormedUtf8(const unsigned char* p, size_t n) noexcept {
-    for (size_t i = 0; i < n;) {
-        const unsigned char c = p[i];
-        size_t len = c < 0x80 ? 1 : (c >= 0xC2 && c <= 0xDF) ? 2 : (c >= 0xE0 && c <= 0xEF) ? 3 : (c >= 0xF0 && c <= 0xF4) ? 4 : 0;
-        if (!len || i + len > n) return false;
-        for (size_t k = 1; k < len; ++k)
-            if ((p[i + k] & 0xC0) != 0x80) return false;
-        if (len == 3 && ((c == 0xE0 && p[i + 1] < 0xA0) || (c == 0xED && p[i + 1] >= 0xA0))) return false;
-        if (len == 4 && ((c == 0xF0 && p[i + 1] < 0x90) || (c == 0xF4 && p[i + 1] >= 0x90))) return false;
-        i += len;
-    }
-    return true;
-}
-#endif
-
 bool validText(const char* text, size_t n) noexcept {
     if (!text || !n || n > 64) return false;
     wchar_t chars[64];
-#ifdef _WIN32
     int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, static_cast<int>(n), chars, 64);
-#else
-    if (!wellFormedUtf8(reinterpret_cast<const unsigned char*>(text), n)) return false;
-    int count = MultiByteToWideChar(CP_UTF8, 0, text, static_cast<int>(n), chars, 64);
-#endif
     bool visible = false;
     for (int i = 0; i < count; ++i) {
         wchar_t c = chars[i];
