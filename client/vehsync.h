@@ -40,6 +40,7 @@ constexpr uint32_t kLightsVar = 0xC6A2C4F2, kHighBeamVar = 0xE3A0BAC9;
 constexpr uint64_t kGetPaintSlot = 0x5F92584040AFFA8Bull;  // (vehicle, slot) -> item
 constexpr uint64_t kFitModItem = 0xF8D9720AB9633C40ull;    // (vehicle, item, false)
 constexpr uint64_t kRemoveModItem = 0xBAF45734DD937C4Eull;  // (vehicle, item)
+constexpr uint64_t kGetItemSlot = 0xAC7E989CA0303B7Aull;    // (item) -> the slot it fits in
 constexpr uint32_t kPaint1 = 0xFDB508CBu, kPaint2 = 0x96853611u;
 constexpr uint32_t kSirenParts[] = {0x4FD248B1u, 0xE98F6CA0u, 0xECEABCD5u, 0x8B99F1D5u};
 
@@ -249,6 +250,27 @@ bool putPaint(Vehicle v, uint32_t slot, uint32_t item) {
         if (!item || cur == item) return true;
         if (cur) vh::invoke<void>(kRemoveModItem, v, static_cast<uint64_t>(cur));
         return fitMod(v, item);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// The slot an item fits in, 0 for something that is not a mod item.
+uint32_t modItemSlot(uint32_t item) {
+    __try {
+        const uint32_t slot = item ? vh::invoke<uint32_t>(kGetItemSlot, static_cast<uint64_t>(item)) : 0;
+        return slot == 0xFFFFFFFFu ? 0 : slot;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// As putPaint, and item 0 empties the slot. Only after hasModComp.
+bool putMod(Vehicle v, uint32_t slot, uint32_t item) {
+    if (item) return putPaint(v, slot, item);
+    __try {
+        if (const uint32_t cur = paintSlot(v, slot)) vh::invoke<void>(kRemoveModItem, v, static_cast<uint64_t>(cur));
+        return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -740,6 +762,7 @@ void dress(uint16_t net, Copy& c, uint32_t want, uint64_t now) {
         logf("veh look: off: _APPLY_VEHICLE_PRESET_BY_HASH failed (guarded)");
     } else {
         platesync::afterPreset(net, now);
+        modsync::afterPreset(net, now);
         deformationsync::invalidate(net, now);
     }
 }

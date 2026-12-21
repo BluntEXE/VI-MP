@@ -440,6 +440,8 @@ pub const KIND_HELLO_PLATES: u8 = 64;
 pub const KIND_HELLO_DEFORMATION: u8 = 65;
 /// Both ways, reliable. Vehicle net, ownership epoch, shape revision and a VDF1 record.
 pub const KIND_DEFORMATION: u8 = 66;
+/// Both ways, empty: this end knows NODE_VEH_MODS (the server answers before the first one it sends).
+pub const KIND_HELLO_VEH_MODS: u8 = 67;
 
 /// One resource in a KIND_RESMON.
 #[derive(Debug, Clone, PartialEq)]

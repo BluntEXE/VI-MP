@@ -515,6 +515,49 @@ fn plates_follow_individual_vehicles_across_late_negotiation_and_range() {
 }
 
 #[test]
+fn vehicle_mods_reach_the_others_a_late_player_and_the_next_driver() {
+    use vimp_proto::{blob::KIND_HELLO_VEH_MODS, VehMods, NODE_VEH_MODS};
+    let list = |items: &[u32], emptied: &[u32]| VehMods { items: items.to_vec(), emptied: emptied.to_vec() }.encode().unwrap();
+    let mut w = World::new(Conditions::bad(0.10), 7);
+    let owner = w.add("Owner");
+    let old = w.add("Legacy");
+    w.cl[owner].send_blob(KIND_HELLO_VEH_MODS, &[]);
+    w.cl[owner].claim(1, ENTITY_VEHICLE);
+    w.run(2000, |w| w.walk(owner, at(0.0)));
+    assert!(w.cl[owner].blobs.contains(&(KIND_HELLO_VEH_MODS, vec![])));
+    let car = w.cl[owner].mine[&1];
+    w.cl[owner].set_node(car, NODE_VEH_MODS, list(&[0xFDB508CB, 2], &[9]));
+    let drive = |w: &mut World| {
+        if w.now % 50 == 0 {
+            let t = w.local(owner);
+            w.cl[owner].send_vehicle_move(car, at(1.0), t);
+        }
+    };
+    w.run(1500, drive);
+    let late = w.add("Late");
+    w.cl[late].send_blob(KIND_HELLO_VEH_MODS, &[]);
+    w.run(2000, drive);
+    for who in [owner, late] {
+        assert_eq!(w.cl[who].remotes[&car].nodes[&NODE_VEH_MODS], (1, list(&[0xFDB508CB, 2], &[9])));
+    }
+    // A server script changes it while `late` is out of range.
+    w.run(1500, |w| {
+        drive(w);
+        w.walk(late, at(500.0));
+    });
+    assert!(!w.cl[late].remotes.contains_key(&car));
+    assert!(w.core.set_vehicle_mods(car, &VehMods { items: vec![5], emptied: vec![] }));
+    w.run(2500, |w| {
+        drive(w);
+        w.walk(late, at(1.0));
+    });
+    assert_eq!(w.cl[late].remotes[&car].nodes[&NODE_VEH_MODS], (2, list(&[5], &[])));
+    assert_eq!(w.cl[owner].remotes[&car].nodes[&NODE_VEH_MODS], (2, list(&[5], &[])));
+    assert!(w.cl[old].blobs.iter().all(|(k, _)| *k != KIND_HELLO_VEH_MODS));
+    assert!(!w.cl[old].remotes[&car].nodes.contains_key(&NODE_VEH_MODS), "an older client gets none");
+}
+
+#[test]
 fn a_players_outfit_parts_reach_whoever_joins_later() {
     // A list of 30 items goes in two parts (nodes 9 and 10); a later one of 5 in one part, whose fold tells the
     // receiver the stored second part is stale. Every part is kept as any node.

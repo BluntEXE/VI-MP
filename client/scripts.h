@@ -67,6 +67,11 @@ struct Env {
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
     // Empty text reads. A write succeeds only after reading the change back from the game.
     bool (*vehiclePlate)(Entity vehicle, const std::string& text, std::string& actual, bool& pending) = nullptr;
+    // The mod item in a vehicle's slot (0 empty; false: not readable), fitting one (item 0: empties the slot), and the
+    // slot an item fits in (0: not a mod item).
+    bool (*getVehicleMod)(Entity vehicle, uint32_t slot, uint32_t& item) = nullptr;
+    bool (*setVehicleMod)(Entity vehicle, uint32_t slot, uint32_t item) = nullptr;
+    uint32_t (*modItemSlot)(uint32_t item) = nullptr;
     // CreatePed: the same for a ped (vehicleResult answers its ticket too), which belongs to `resource`: deleted when
     // that stops (pedsResourceStopped, also when the player leaves the server). Heading in radians.
     int (*askPed)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;

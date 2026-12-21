@@ -1952,6 +1952,102 @@
       "example": "local ok = SetVehicleNumberPlateText(vehicle, 'VIMP 42')"
     },
     {
+      "name": "SetVehicleModItem",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."},
+        {"name": "item", "type": "integer", "desc": "The game's 32-bit mod item hash."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when it will be fitted; false when it is not a mod item or another player owns the vehicle."}
+      ],
+      "summary": "Fits a mod part (paint, rims, spoiler, neon...) and keeps it the same for every player.",
+      "notes": "The part shows a few frames later. Parts of a vehicle change at most once every 0.35 s; of several changes of one slot in between only the last is made.",
+      "example": "SetVehicleModItem(GetVehiclePedIsIn(PlayerPedId(), false), 0xCACA54A9)"
+    },
+    {
+      "name": "RemoveVehicleModItem",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."},
+        {"name": "slot", "type": "integer|string", "desc": "The slot's hash or name, such as 'neon_side'."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the slot will be emptied."}
+      ],
+      "summary": "Empties a mod slot for every player.",
+      "notes": "Some slots always hold a part (paint).",
+      "example": "RemoveVehicleModItem(vehicle, 'neon_side')"
+    },
+    {
+      "name": "GetVehicleModItem",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."},
+        {"name": "slot", "type": "integer|string", "desc": "The slot's hash or name."}
+      ],
+      "returns": [
+        {"name": "item", "type": "integer|nil", "desc": "The item in the slot, 0 when empty, nil when the vehicle cannot be read."}
+      ],
+      "summary": "Reads the mod item in a slot.",
+      "notes": "Gives a part as soon as it is set, and the real one again if the game refuses it.",
+      "example": "local item = GetVehicleModItem(vehicle, 'neon_side')"
+    },
+    {
+      "name": "GetModItemSlot",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "item", "type": "integer", "desc": "Mod item hash."}
+      ],
+      "returns": [
+        {"name": "slot", "type": "integer", "desc": "The slot it fits in, 0 when it is not a mod item."}
+      ],
+      "summary": "Tells the slot a mod item fits in.",
+      "notes": "Each item fits in one slot.",
+      "example": "local slot = GetModItemSlot(0xCACA54A9)"
+    },
+    {
+      "name": "SetVehicleModItems",
+      "category": "Game Helpers",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Vehicle network ID."},
+        {"name": "items", "type": "table", "desc": "Mod item hashes."},
+        {"name": "emptied", "type": "table", "optional": true, "desc": "Slots to empty, by hash or name."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "False for an unknown vehicle or an invalid list."}
+      ],
+      "summary": "Replaces the whole list of mod parts scripts fitted on a vehicle.",
+      "notes": "At most 49 items and slots in all. An empty list gives the vehicle back what it came with. The owner's scripts can change it after.",
+      "example": "SetVehicleModItems(vehicle, { 0xCACA54A9 })"
+    },
+    {
+      "name": "GetVehicleModItems",
+      "category": "Game Helpers",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Vehicle network ID."}
+      ],
+      "returns": [
+        {"name": "items", "type": "table", "desc": "The mod items scripts fitted."},
+        {"name": "emptied", "type": "table", "desc": "The slots they emptied."}
+      ],
+      "summary": "Reads the mod parts scripts fitted on a vehicle.",
+      "notes": "What the vehicle came with is not in it. An owner's report is untrusted: check what a player bought on the server.",
+      "example": "local items, emptied = GetVehicleModItems(vehicle)"
+    },
+    {
       "name": "GetVehicleFuelState",
       "category": "Game Helpers",
       "side": "client",

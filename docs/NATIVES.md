@@ -66,6 +66,12 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `GetGroundZFor_3dCoord` | Finds the ground Z elevation beneath a 3D world position. |
 | `GetVehicleNumberPlateText` | Reads the local vehicle plate or the last plate known to the server. |
 | `SetVehicleNumberPlateText` | Sets a locally controlled vehicle's plate or pins the text from a server resource. |
+| `SetVehicleModItem` | Fits a mod part (paint, rims, spoiler, neon...) and keeps it the same for every player. |
+| `RemoveVehicleModItem` | Empties a mod slot for every player. |
+| `GetVehicleModItem` | Reads the mod item in a slot. |
+| `GetModItemSlot` | Tells the slot a mod item fits in. |
+| `GetVehicleModItems` | Reads the mod parts scripts fitted on a vehicle. |
+| `SetVehicleModItems` | Replaces the whole list of mod parts scripts fitted on a vehicle. |
 | `GetVehicleFuelState` | Reads tank capacity, fuel level and fraction from a local vehicle. |
 | `GetVehicleFuelLevel` | Reads litres of fuel; a valid empty tank returns zero. |
 | `SetVehicleFuelLevel` | Sets litres in a locally controlled tank and verifies the result. |

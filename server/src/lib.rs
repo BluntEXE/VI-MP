@@ -29,6 +29,7 @@ pub mod manager;
 pub mod master;
 pub mod observability;
 mod plates;
+mod vehmods;
 pub mod profiler;
 pub mod pvp;
 pub mod ratelimit;
@@ -46,11 +47,12 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use plates::PlateSync;
+use vehmods::ModSync;
 use vimp_proto::{blob, latent, seal, session, sha256};
 use vimp_proto::{
     newer16, read_info_request, read_shot, read_vehicle, Item, Moved, Msg, Pose, RelRecv, RelSend, ServerInfo, DEFAULT_RANGE,
     DEFAULT_TICK_HZ, ENTITY_PED, ENTITY_PLAYER, ENTITY_VEHICLE, EVENT_SHOOT, MAX_RANGE, MAX_TICK_HZ, MIN_RANGE, MIN_TICK_HZ, NODE_IDENTITY,
-    NODE_HEALTH, NODE_PLATE, NODE_VEHICLE, NODE_WEAPON, RANGE_HYSTERESIS, VA_MUTED, VERSION, VF_PROXIMITY,
+    NODE_HEALTH, NODE_PLATE, NODE_VEHICLE, NODE_VEH_MODS, NODE_WEAPON, RANGE_HYSTERESIS, VA_MUTED, VERSION, VF_PROXIMITY,
 };
 
 pub const TICK_HZ: u16 = DEFAULT_TICK_HZ;
@@ -431,6 +433,7 @@ struct Player {
     /// KIND_SEAT, and vehicles may be handed to it. An older client keeps its vehicles and is handed none.
     vehicles: bool,
     plates: PlateSync,
+    mods: ModSync,
     /// Negotiated only after HELLO_VEHICLES.
     deformation: Option<deformation::Sync>,
     /// The session number its HELLO carried (a random number per start of the client): a HELLO from the same
@@ -515,6 +518,8 @@ impl Player {
 /// What happened, for the script runtime to take (`Core::take_script_in`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptIn {
+    /// A vehicle's owner changed the mod items on it, for the scripts' GetVehicleModItems.
+    VehicleMods { net: u16, mods: vimp_proto::VehMods },
     /// A weapon lies on the ground (drops.rs), for the scripts' weaponDropped.
     WeaponDropped { drop: u32, by: u16, weapon: u64, ammo: u16, pos: [f32; 3] },
     /// A weapon is off the ground, for the scripts' weaponPickedUp (`by`: who got it) and weaponDropGone
@@ -1712,6 +1717,7 @@ impl Core {
             e.bucket = bucket;
         }
         p.replay_plates(id, &self.entities);
+        p.replay_mods(id, &self.entities);
         true
     }
 
@@ -1723,6 +1729,7 @@ impl Core {
         if e.bucket != bucket {
             e.bucket = bucket;
             self.publish_plate(net);
+            self.publish_mods(net);
         }
         true
     }
@@ -2458,6 +2465,7 @@ impl Core {
                 license,
                 vehicles: false,
                 plates: PlateSync::Legacy,
+                mods: ModSync::Legacy,
                 deformation: None,
                 session,
                 replaced,
@@ -2553,6 +2561,10 @@ impl Core {
                 }
                 if node == NODE_PLATE {
                     self.on_plate(id, net, version, data);
+                    return;
+                }
+                if node == NODE_VEH_MODS {
+                    self.on_mods(id, net, version, data);
                     return;
                 }
                 let Some(e) = self.entities.get_mut(&net) else { return };
@@ -2798,6 +2810,9 @@ impl Core {
                     }
                     blob::KIND_HELLO_PLATES if p.plates == PlateSync::Legacy && body.is_empty() => {
                         p.hello_plates(id, &self.entities);
+                    }
+                    blob::KIND_HELLO_VEH_MODS if p.mods == ModSync::Legacy && body.is_empty() => {
+                        p.hello_mods(id, &self.entities);
                     }
                     blob::KIND_HELLO_VEHICLES if !p.vehicles => {
                         p.vehicles = true;
@@ -3717,6 +3732,7 @@ impl Core {
         // The new owner no longer enters scope. It needs the current revision even if it never saw the car.
         if let Some(p) = self.players.get_mut(&to) {
             p.send_plate(net, &self.entities[&net]);
+            p.send_mods(net, &self.entities[&net]);
         }
     }
 
@@ -4221,6 +4237,9 @@ impl Core {
             if p.plates == PlateSync::Waiting && p.tx.bulk_waiting() == 0 {
                 p.hello_plates(id, &self.entities);
             }
+            if p.mods == ModSync::Waiting && p.tx.bulk_waiting() == 0 {
+                p.hello_mods(id, &self.entities);
+            }
             let TickScratch { moved, scope_in, scope_out, prio_cands, prio_flat, prio_range, cand, .. } = &mut sc;
             moved.clear();
             scope_in.clear();
@@ -4284,7 +4303,7 @@ impl Core {
                         p.tx.push(Item::Entity { net, owner: e.owner, kind: e.kind, local: 0 });
                     }
                     for (&node, (version, data)) in &e.nodes {
-                        if node == NODE_PLATE && p.plates != PlateSync::Ready {
+                        if node == NODE_PLATE && p.plates != PlateSync::Ready || node == NODE_VEH_MODS && p.mods != ModSync::Ready {
                             continue;
                         }
                         p.tx.push(Item::Node { net, node, version: *version, data: data.clone() });

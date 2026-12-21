@@ -170,6 +170,8 @@ pub enum Out {
     EntityBucket { net: u16, bucket: i32 },
     /// SetVehicleNumberPlateText, for this lifetime of the vehicle only.
     VehiclePlate { net: u16, generation: u64, plate: vimp_proto::Plate },
+    /// SetVehicleModItems, likewise.
+    VehicleMods { net: u16, generation: u64, mods: vimp_proto::VehMods },
     /// `start`, `stop`, `restart`, `ensure` or `refresh` (`name` is None for refresh), already
     /// allowed by the access lists. main.rs runs it once the script that asked has returned: a
     /// resource may restart itself with ExecuteCommand, so its Lua state cannot be closed mid-call.
@@ -1235,6 +1237,32 @@ impl Runtime {
         )?;
         let h = host.clone();
         t.set(
+            "vehicle_mods",
+            lua.create_function(move |_, Net(net): Net| {
+                let h = h.lock().unwrap();
+                let mods = h.entities.vehicle_mods(net);
+                Ok((mods.map_or(vec![], |m| m.items.clone()), mods.map_or(vec![], |m| m.emptied.clone())))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "set_vehicle_mods",
+            lua.create_function(move |_, (Net(net), items, emptied): (Net, Vec<i64>, Vec<i64>)| {
+                // A hash may come as Lua has it: 32 bits, signed or not.
+                let hashes = |v: Vec<i64>| v.into_iter().map(|x| u32::try_from(x).ok().or_else(|| i32::try_from(x).ok().map(|x| x as u32))).collect::<Option<Vec<u32>>>();
+                let (Some(items), Some(emptied)) = (hashes(items), hashes(emptied)) else { return Ok(false) };
+                let mods = vimp_proto::VehMods { items, emptied };
+                if mods.encode().is_none() {
+                    return Ok(false);
+                }
+                let mut h = h.lock().unwrap();
+                let Some(generation) = h.entities.set_vehicle_mods(net, mods.clone()) else { return Ok(false) };
+                h.out.push(Out::VehicleMods { net, generation, mods });
+                Ok(true)
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
             "vehicle_damage",
             lua.create_function(move |_, Net(net): Net| {
                 let state = h.lock().unwrap().entities.get(net).and_then(|e| e.state);
@@ -2212,6 +2240,11 @@ impl Runtime {
     /// A newly claimed vehicle can receive a plate in entityCreated, before the next tick.
     pub fn sync_new_vehicle(&mut self, row: EntityView) {
         self.host.lock().unwrap().entities.add_vehicle(row);
+    }
+
+    /// A vehicle's owner changed its mod items.
+    pub fn vehicle_mods(&mut self, net: u16, mods: vimp_proto::VehMods) {
+        self.host.lock().unwrap().entities.set_vehicle_mods(net, mods);
     }
 
     /// A player set a key of its own state bag (LocalPlayer.state:set(k, v, true)). Only its own bag.
@@ -4714,6 +4747,52 @@ mod tests {
             Out::VehiclePlate { net: 20, generation: 42, plate: vimp_proto::Plate::pinned("AB  1234").unwrap() },
             Out::Print("[plates] ok".into()),
         ]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn lua_vehicle_mods_are_read_validated_and_queued() {
+        let root = tmp("vehmods");
+        let resource = res(&root, "mods", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'mods.lua'\n"),
+            ("mods.lua", r#"
+                AddEventHandler('check', function()
+                    local items, emptied = GetVehicleModItems(20)
+                    assert(#items == 2 and items[1] == 0xFDB508CB and items[2] == 5 and #emptied == 1 and emptied[1] == 9)
+                    assert(#GetVehicleModItems(21) == 0)
+                    for _, id in ipairs({7, 30, 99, 0, -1, 20.5, math.huge, false, {}}) do
+                        assert(#GetVehicleModItems(id) == 0)
+                        assert(SetVehicleModItems(id, {1}) == false)
+                    end
+                    for _, bad in ipairs({{0}, {4, 4}, {1.5}, {1 << 33}, {false}, 7, 'x', false}) do
+                        assert(SetVehicleModItems(20, bad) == false)
+                    end
+                    local many = {}
+                    for i = 1, 50 do many[i] = i end
+                    assert(SetVehicleModItems(20, many) == false)
+                    assert(SetVehicleModItems(20, {-38467381, 7}, {'neon_side'}) == true)
+                    items, emptied = GetVehicleModItems(20)
+                    assert(items[1] == 0xFDB508CB and items[2] == 7 and emptied[1] == joaat('neon_side') & 0xFFFFFFFF)
+                    assert(SetVehicleModItems(20) == true and #GetVehicleModItems(20) == 0)
+                    print('ok')
+                end)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        rt.take_out();
+        let mut rows = parked_and_driven();
+        rows.iter_mut().find(|e| e.net == 20).unwrap().generation = 42;
+        rt.sync_entities(rows.clone());
+        rt.vehicle_mods(20, vimp_proto::VehMods { items: vec![0xFDB508CB, 5], emptied: vec![9] });
+        rt.sync_entities(rows);
+        fire(&rt, "check");
+        let out = rt.take_out();
+        assert_eq!(out.len(), 3, "{out:?}");
+        assert!(matches!(&out[0], Out::VehicleMods { net: 20, generation: 42, mods } if mods.items == [0xFDB508CB, 7] && mods.emptied.len() == 1));
+        assert_eq!(out[1], Out::VehicleMods { net: 20, generation: 42, mods: Default::default() });
+        assert_eq!(out[2], Out::Print("[mods] ok".into()));
+        rt.sync_entities(vec![]);
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -983,6 +983,13 @@ if not IS_SERVER then
 		local ok = host.set_vehicle_plate(vehicle, text)
 		return ok
 	end
+	-- Mod parts, by the game's item hashes (client/modsync.h fits them and keeps every player's copy the same). A slot is
+	-- its hash or its name ('neon_side'); an item fits in one slot only, which GetModItemSlot tells.
+	local function modSlot(slot) return type(slot) == 'string' and host.joaat(slot) or slot end
+	function GetModItemSlot(item) return host.mod_item_slot(item) end
+	function GetVehicleModItem(vehicle, slot) return host.vehicle_mod(vehicle, modSlot(slot)) end
+	function SetVehicleModItem(vehicle, item) return host.set_vehicle_mod(vehicle, host.mod_item_slot(item), item) end
+	function RemoveVehicleModItem(vehicle, slot) return host.set_vehicle_mod(vehicle, modSlot(slot), 0) end
 	-- A prop, frozen where it is asked unless `dynamic` (FiveM's 7th argument of CreateObject is doorFlag and is
 	-- ignored). The model is the game's 64-bit key, or the model's name ('prop_bench_01a'), turned into its key here.
 	-- Waits as CreateVehicle does; 0 if the game would not make it. Props are local to this game: isNetwork is ignored.

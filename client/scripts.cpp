@@ -2433,6 +2433,33 @@ int h_set_vehicle_plate(lua_State* L) {
     lua_pushboolean(L, pending);
     return 2;
 }
+// A hash as a script has it: 32 bits, signed (GetHashKey) or not. false: not one.
+bool hashArg(lua_State* L, int index, uint32_t& hash) {
+    int whole = 0;
+    const lua_Integer x = lua_tointegerx(L, index, &whole);
+    if (!whole || lua_type(L, index) != LUA_TNUMBER || x < INT32_MIN || x > UINT32_MAX) return false;
+    hash = static_cast<uint32_t>(x);
+    return true;
+}
+int h_vehicle_mod(lua_State* L) {
+    const Entity v = entityOf(lua_tointeger(L, 1));
+    uint32_t slot = 0, item = 0;
+    if (g_env.getVehicleMod && v.valid() && hashArg(L, 2, slot) && slot && g_env.getVehicleMod(v, slot, item))
+        lua_pushinteger(L, item);
+    else lua_pushnil(L);
+    return 1;
+}
+int h_set_vehicle_mod(lua_State* L) {
+    const Entity v = entityOf(lua_tointeger(L, 1));
+    uint32_t slot = 0, item = 0;
+    lua_pushboolean(L, g_env.setVehicleMod && v.valid() && hashArg(L, 2, slot) && hashArg(L, 3, item) && g_env.setVehicleMod(v, slot, item));
+    return 1;
+}
+int h_mod_item_slot(lua_State* L) {
+    uint32_t item = 0;
+    lua_pushinteger(L, g_env.modItemSlot && hashArg(L, 1, item) ? g_env.modItemSlot(item) : 0);
+    return 1;
+}
 int h_spawn_vehicle(lua_State* L) {
     std::string plate;
     if (!lua_isnoneornil(L, 6) && !plateText(L, 6, plate)) { lua_pushnil(L); return 1; }
@@ -3240,6 +3267,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"get_ped_body_controls", h_get_ped_body_controls}, {"set_ped_body_scale", h_set_ped_body_scale},
         {"reset_ped_body", h_reset_ped_body},
         {"vehicle_plate", h_vehicle_plate}, {"set_vehicle_plate", h_set_vehicle_plate},
+        {"vehicle_mod", h_vehicle_mod}, {"set_vehicle_mod", h_set_vehicle_mod}, {"mod_item_slot", h_mod_item_slot},
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},

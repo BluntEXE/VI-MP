@@ -232,6 +232,10 @@ target_compile_options(localplate_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(platesync_test platesync_test.cpp)
 target_compile_options(platesync_test PRIVATE /W4 /EHsc /utf-8)
 
+# Mod parts between two owners, over a simulated game that takes a part late, refuses some and drops some.
+add_executable(modsync_test modsync_test.cpp)
+target_compile_options(modsync_test PRIVATE /W4 /EHsc /utf-8)
+
 # mapper_test: mapper.h (map files of resources: .rmp and IMZ, props made and removed by distance), no game.
 add_executable(mapper_test mapper_test.cpp)
 target_compile_options(mapper_test PRIVATE /W4 /EHsc /utf-8)

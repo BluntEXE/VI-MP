@@ -129,6 +129,12 @@ function GetGroundZFor3dCoord(x, y, z) end
 ---@return number #Ground elevation Z in meters (0.0 if not found).
 function GetGroundZFor_3dCoord(x, y, z) end
 
+--- Tells the slot a mod item fits in.
+--- Each item fits in one slot.
+---@param item integer #Mod item hash.
+---@return integer #The slot it fits in, 0 when it is not a mod item.
+function GetModItemSlot(item) end
+
 --- Returns the current mouse cursor position in game client-area pixels.
 ---@return integer #Cursor X coordinate inside the game client area.
 ---@return integer #Cursor Y coordinate inside the game client area.
@@ -187,6 +193,13 @@ function GetVehicleFuelLevel(vehicle) end
 ---@param vehicle integer #Local vehicle handle.
 ---@return table|nil #capacity and level in litres, fraction in 0..1; nil if unavailable.
 function GetVehicleFuelState(vehicle) end
+
+--- Reads the mod item in a slot.
+--- Gives a part as soon as it is set, and the real one again if the game refuses it.
+---@param vehicle integer #Local vehicle handle.
+---@param slot integer|string #The slot's hash or name.
+---@return integer|nil #The item in the slot, 0 when empty, nil when the vehicle cannot be read.
+function GetVehicleModItem(vehicle, slot) end
 
 --- Returns the vehicle a ped is currently inside (or last used).
 --- Built on top of IsPedInAnyVehicle, GetVehiclePedIsUsing, and GetPlayersLastVehicle.
@@ -427,6 +440,13 @@ function RegisterNuiCallbackType(name) end
 ---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
 function RegisterRawKeymap(name, onDown, onUp, vkCode) end
 
+--- Empties a mod slot for every player.
+--- Some slots always hold a part (paint).
+---@param vehicle integer #Local vehicle handle.
+---@param slot integer|string #The slot's hash or name, such as 'neon_side'.
+---@return boolean #True when the slot will be emptied.
+function RemoveVehicleModItem(vehicle, slot) end
+
 --- VI:MP extension: gives a ped its own body shape and size back.
 --- Whichever resource set them.
 ---@param ped integer #Any ped on this client: the player's own or another player's copy.
@@ -533,6 +553,13 @@ function SetVehicleFuelFraction(vehicle, fraction) end
 ---@param litres number #0 to the current tank capacity.
 ---@return boolean #True only after matching readback.
 function SetVehicleFuelLevel(vehicle, litres) end
+
+--- Fits a mod part (paint, rims, spoiler, neon...) and keeps it the same for every player.
+--- The part shows a few frames later. Parts of a vehicle change at most once every 0.35 s; of several changes of one slot in between only the last is made.
+---@param vehicle integer #Local vehicle handle.
+---@param item integer #The game's 32-bit mod item hash.
+---@return boolean #True when it will be fitted; false when it is not a mod item or another player owns the vehicle.
+function SetVehicleModItem(vehicle, item) end
 
 --- Streams a large client-to-server event in rate-limited chunks.
 --- Prevents big client uploads from spiking latency or tripping burst limits.

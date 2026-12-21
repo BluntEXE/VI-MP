@@ -618,6 +618,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("SetVehicleNumberPlateText: vehicle {net} no longer exists"));
                     }
                 }
+                Out::VehicleMods { net, generation, mods } => {
+                    if !core.entity_view(net).is_some_and(|e| e.generation == generation) || !core.set_vehicle_mods(net, &mods) {
+                        log(&format!("SetVehicleModItems: vehicle {net} no longer exists"));
+                    }
+                }
                 Out::AllowTeleport { id, ms } => {
                     if dropped.contains(&id) || !core.allow_player_teleport(id, ms) {
                         log(&format!("VimpAllowTeleport: player {id} disconnected before the request was applied"));
@@ -754,6 +759,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::PlayerScope { for_player, other, entered } => rt.player_scope(for_player, other, entered),
             ScriptIn::WeaponDropped { drop, by, weapon, ammo, pos } => rt.weapon_dropped(drop, by, weapon, ammo, pos),
             ScriptIn::WeaponDropGone { drop, by } => rt.weapon_drop_gone(drop, by),
+            ScriptIn::VehicleMods { net, mods } => rt.vehicle_mods(net, mods),
             ScriptIn::PlayerWeapon { id, weapon } => rt.player_weapon(id, weapon),
             ScriptIn::Model { net, owner, kind, model, was } => rt.entity_model(net, owner, kind, model, was),
             ScriptIn::EntityCreated { net, owner, kind, generation } => {

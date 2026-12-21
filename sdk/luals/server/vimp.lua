@@ -155,6 +155,13 @@ function GetResourceMetadata(resourceName, metadataKey, index) end
 ---@return table #Array of key strings stored in the bag.
 function GetStateBagKeys(bagName) end
 
+--- Reads the mod parts scripts fitted on a vehicle.
+--- What the vehicle came with is not in it. An owner's report is untrusted: check what a player bought on the server.
+---@param vehicle integer #Vehicle network ID.
+---@return table #The mod items scripts fitted.
+---@return table #The slots they emptied.
+function GetVehicleModItems(vehicle) end
+
 --- Checks ACE permission for the current execution context (active player source or current resource).
 --- Server-only.
 ---@param object string #ACE object string.
@@ -241,6 +248,14 @@ function SetEntityRoutingBucket(entity, bucket) end
 ---@param playerId integer|string #Player server ID.
 ---@param bucket integer #Routing bucket / dimension ID (default 0).
 function SetPlayerRoutingBucket(playerId, bucket) end
+
+--- Replaces the whole list of mod parts scripts fitted on a vehicle.
+--- At most 49 items and slots in all. An empty list gives the vehicle back what it came with. The owner's scripts can change it after.
+---@param vehicle integer #Vehicle network ID.
+---@param items table #Mod item hashes.
+---@param emptied? table #Slots to empty, by hash or name.
+---@return boolean #False for an unknown vehicle or an invalid list.
+function SetVehicleModItems(vehicle, items, emptied) end
 
 --- Starts iterating over server KVP keys matching a prefix.
 --- Server-only.

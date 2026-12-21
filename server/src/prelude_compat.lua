@@ -409,6 +409,25 @@ if IS_SERVER then
 	end
 	function GetVehicleNumberPlateText(vehicle) return host.vehicle_plate(tonumber(vehicle) or 0) end
 	function SetVehicleNumberPlateText(vehicle, text) return host.set_vehicle_plate(tonumber(vehicle) or 0, text) end
+	-- The mod items scripts fitted on a vehicle, by item hash; `emptied` are slots (hash or name) a script emptied.
+	-- Setting replaces the whole list. A hash comes as GetHashKey gives it or unsigned; a name is turned into one.
+	local function hashes(list)
+		if list == nil then return {} end
+		if type(list) ~= 'table' then return nil end
+		local out = {}
+		for i, x in ipairs(list) do
+			if type(x) == 'string' then x = host.joaat(x) end
+			x = math.tointeger(x)
+			if not x then return nil end
+			out[i] = x
+		end
+		return out
+	end
+	function GetVehicleModItems(vehicle) return host.vehicle_mods(tonumber(vehicle) or 0) end
+	function SetVehicleModItems(vehicle, items, emptied)
+		items, emptied = hashes(items), hashes(emptied)
+		return items ~= nil and emptied ~= nil and host.set_vehicle_mods(tonumber(vehicle) or 0, items, emptied)
+	end
 	function GetVehicleEngineHealth(vehicle) return (host.vehicle_damage(tonumber(vehicle) or 0)) end
 	function GetVehicleBodyHealth(vehicle) return (select(2, host.vehicle_damage(tonumber(vehicle) or 0))) end
 	function GetVehicleDoorStatus(vehicle, door)

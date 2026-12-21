@@ -171,6 +171,8 @@ pub fn world_mode_convars(mode: &str) -> (&'static str, &'static str) {
 #[derive(Debug, Default)]
 pub struct ScriptEntities {
     rows: BTreeMap<u16, EntityView>,
+    /// The mod items scripts fitted, only for the vehicles that have some.
+    mods: BTreeMap<u16, vimp_proto::VehMods>,
     seats: BTreeMap<(u16, i8), u16>,
     last_vehicle: BTreeMap<u16, u16>,
 }
@@ -195,11 +197,13 @@ impl ScriptEntities {
         }
         let rows = &self.rows;
         self.last_vehicle.retain(|ped, vehicle| rows.contains_key(ped) && rows.contains_key(vehicle));
+        self.mods.retain(|net, _| rows.contains_key(net));
     }
 
     /// Retire an entity before the next full mirror update. The next entity with this ID must not
     /// inherit a seat or a last vehicle from its previous lifetime.
     pub fn remove(&mut self, net: u16) {
+        self.mods.remove(&net);
         let Some(row) = self.rows.remove(&net) else { return };
         if row.kind == ENTITY_VEHICLE && self.seats.range((net, i8::MIN)..=(net, i8::MAX)).next().is_some() {
             // Inspect the rows only for an occupied vehicle: all occupants, even a duplicate
@@ -229,6 +233,17 @@ impl ScriptEntities {
         let vehicle = self.rows.get_mut(&net).filter(|e| e.kind == ENTITY_VEHICLE)?;
         vehicle.plate = Some(plate);
         Some(vehicle.generation)
+    }
+
+    pub(crate) fn vehicle_mods(&self, net: u16) -> Option<&vimp_proto::VehMods> {
+        self.mods.get(&net)
+    }
+
+    /// The owner's change, or a queued write made visible to the next script read. None: not a vehicle.
+    pub(crate) fn set_vehicle_mods(&mut self, net: u16, mods: vimp_proto::VehMods) -> Option<u64> {
+        let generation = self.rows.get(&net).filter(|e| e.kind == ENTITY_VEHICLE)?.generation;
+        self.mods.insert(net, mods);
+        Some(generation)
     }
 
     pub fn life(&mut self, net: u16, death: Option<(u16, u64)>) {

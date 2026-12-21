@@ -210,6 +210,8 @@ pub const NODE_LOOK: u8 = 24;
 pub const NODE_GRIME: u8 = 25;
 /// On a vehicle after HELLO_PLATES: u8 source (0 owner, 1 pinned by a server script), then 1..8 ASCII bytes.
 pub const NODE_PLATE: u8 = 26;
+/// On a vehicle after HELLO_VEH_MODS: the mod items scripts fitted on it ([`VehMods`]).
+pub const NODE_VEH_MODS: u8 = 27;
 
 // Event kinds (things that happen at a moment).
 pub const EVENT_JUMP: u8 = 1;
@@ -1558,6 +1560,47 @@ pub fn read_plate(data: &[u8]) -> Option<Plate> {
     Plate::new(text, source == 1)
 }
 
+/// The mod items scripts fitted on a vehicle, as the game's 32-bit item hashes. An item's slot is the game's to know
+/// (an item fits in one slot only), so it does not travel: of two items for one slot the later one counts. `emptied`
+/// are the slots a script emptied. Slots not named by either are as the vehicle came.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VehMods {
+    pub items: Vec<u32>,
+    pub emptied: Vec<u32>,
+}
+
+/// Items and emptied slots together: what fits in the 200 bytes a client puts in a node (`kMaxData`, client/wire.h).
+pub const MAX_VEH_MODS: usize = 49;
+
+impl VehMods {
+    fn valid(&self) -> bool {
+        let unique = |v: &[u32]| v.iter().enumerate().all(|(i, x)| *x != 0 && !v[..i].contains(x));
+        self.items.len() + self.emptied.len() <= MAX_VEH_MODS && unique(&self.items) && unique(&self.emptied)
+    }
+
+    /// u8 number of emptied slots, those slots, then the items (u32 each). None: too many, a zero or a repeat.
+    pub fn encode(&self) -> Option<Vec<u8>> {
+        if !self.valid() {
+            return None;
+        }
+        let mut data = vec![self.emptied.len() as u8];
+        for x in self.emptied.iter().chain(&self.items) {
+            data.extend_from_slice(&x.to_le_bytes());
+        }
+        Some(data)
+    }
+
+    pub fn read(data: &[u8]) -> Option<Self> {
+        let (&emptied, rest) = data.split_first()?;
+        if rest.len() % 4 != 0 || usize::from(emptied) * 4 > rest.len() {
+            return None;
+        }
+        let mut all: Vec<u32> = rest.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let items = all.split_off(usize::from(emptied));
+        Some(Self { items, emptied: all }).filter(Self::valid)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VehState {
     pub doors_open: u8,
@@ -2348,6 +2391,23 @@ mod tests {
 
     fn pose(x: f32) -> Pose {
         Pose { pos: [x, -5531.26, 7.01], heading: 90.0, vel: [1.0, 0.0, 0.0], flags: 1, rot: [2.0, -1.5], spin: None }
+    }
+
+    #[test]
+    fn vehicle_mods_round_trip_and_refuse_what_no_client_sends() {
+        for (items, emptied) in [(vec![], vec![]), (vec![0x7EB9D4DB, 2], vec![0xFDB508CB]), ((1..=46).collect(), vec![7, 8, 9])] {
+            let m = VehMods { items, emptied };
+            let d = m.encode().unwrap();
+            assert!(d.len() <= 200);
+            assert_eq!(VehMods::read(&d), Some(m));
+        }
+        assert_eq!(VehMods { items: vec![0x01020304], emptied: vec![5] }.encode().unwrap(), [1, 5, 0, 0, 0, 4, 3, 2, 1]);
+        for (items, emptied) in [((1..=50).collect(), vec![]), (vec![0], vec![]), (vec![4, 4], vec![]), (vec![], vec![4, 4])] {
+            assert_eq!(VehMods { items, emptied }.encode(), None);
+        }
+        for bad in [&[][..], &[1], &[2, 1, 0, 0, 0], &[0, 1, 0, 0], &[0, 0, 0, 0, 0], &[0, 1, 0, 0, 0, 1, 0, 0, 0]] {
+            assert_eq!(VehMods::read(bad), None);
+        }
     }
 
     #[test]

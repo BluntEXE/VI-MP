@@ -102,6 +102,7 @@ Nodes:
 | 24 | LOOK | u8 1 looking / 0 not; while looking f32 x, y, z (a spot 60 m along its camera) | a player, about itself, on foot and not aiming, while the spot is within 100 degrees of where it faces: at a start and a stop, and at most 5 times a second when the spot moves 2.5 m, and every 3 s (`look_sync`; the copy's head turns to it with `SET_IK_TARGET`, client/look.h). An older client ignores it |
 | 25 | GRIME | u8 wet (0 dry to 15 soaked), u8 flags (bit 0 bloody) | a player, about itself, while alive: when either changes, at most twice a second, and every 10 s (client/grime.h). The copy is wetted to match (`SET_PED_WETNESS_HEIGHT` 1.0, `_SET_PED_WETNESS_AMOUNT`) or dried (`CLEAR_PED_WETNESS`); it gets the game's blood damage pack when its player turns bloody and is washed (`CLEAR_PED_BLOOD_DAMAGE`) when its player is. An older client ignores it |
 | 26 | PLATE | u8 source (0 owner, 1 server), then 1–8 ASCII bytes, uppercase A–Z, 0–9 or internal spaces | a shared vehicle after HELLO_PLATES, on first observation or change |
+| 27 | VEH_MODS | u8 number of emptied slots, those slots, then the mod items (u32 hashes each, 49 at most, none 0 or repeated within its kind) | a shared vehicle after HELLO_VEH_MODS, when a script changed its parts |
 
 PLATE has its own wrapping u16 revision per vehicle, starting at 1. Only a negotiated owner in the vehicle's
 routing bucket may propose source 0, with exactly the next revision and subject to the existing NODE limits.
@@ -109,6 +110,13 @@ A server assignment sets source 1 and prevents subsequent owner writes for the l
 server echoes the accepted revision to the owner and sends it to negotiated observers in scope. A stale
 revision or pinned plate sends the current value back to the owner. Scope entry, handover and a late
 handshake replay the latest plate. No game handles, encoded glyphs or pointers travel over the network.
+
+VEH_MODS is the whole list of what scripts fitted on the vehicle, not what it came with (that is VEHSTATE's preset). An
+item fits in one slot only, which every game asks its own game for, so slots travel only when a script emptied them; of
+two items for one slot the later one counts. A slot that leaves the list gets back the part it had. Revisions work as
+PLATE's, but nothing is pinned: a server script and the owner may both replace the list, and the latest one wins. An
+owner whose revision came late gets the current list and sends its own change again on top of it. The owner tells a part
+only after its game took it.
 
 Event data: JUMP none; ENTER_VEHICLE u16 vehicle net, i8 seat; LEAVE_VEHICLE u16 vehicle net;
 SHOOT f32 x, y, z, then, after 0.3.5-beta.2, u8 count (the shots it stands for, this one included: an automatic weapon fires faster than the 8 SHOOT a second a game sends; a receiver that knows it fires the rest as bullets of 0 damage from the copy's muzzle, evenly over the time since that player's previous SHOOT; an older one reads the 12 bytes and plays one) (where the shot went: a standing copy fires its own weapon there, else a bullet of 0 damage, `shot_sync`, and keeps its weapon up at it for a moment, `aim_sync`; damage goes as HIT and HURT, see PvP); MELEE u8 phase (1 fights or changes
@@ -320,6 +328,7 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 64 | HELLO_PLATES | empty | client after WELCOME, server replies empty before the first PLATE node. Without an answer clients keep plate changes local. Legacy peers receive no plate nodes. |
 | 65 | HELLO_DEFORMATION | empty | Client after HELLO_VEHICLES, then server reply. |
 | 66 | DEFORMATION | u16 vehicle net, u16 owner epoch, u32 revision, VDF1 bytes | Both ways after HELLO_DEFORMATION. See [Vehicle deformation](#vehicle-deformation). |
+| 67 | HELLO_VEH_MODS | empty | client after WELCOME, server replies empty before the first VEH_MODS node. Without an answer the parts stay on the player's own game. Older clients get no such node. |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server

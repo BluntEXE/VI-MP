@@ -81,6 +81,7 @@
 #include "pads.h"
 #include "vehstate.h"
 #include "plate.h"
+#include "vehmods.h"
 #include "pushask.h"
 #include "arm.h"
 #include "gear.h"
@@ -520,6 +521,14 @@ namespace newcars {  // pendingguard.h
 bool room(const char* what);
 void made(Vehicle v);
 void beforeDelete(Vehicle v);
+}
+namespace modsync {  // modsync.h
+void afterPreset(uint16_t net, uint64_t now);
+void ready();
+void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& data);
+void forget(uint16_t net);
+void gone(uint16_t net);
+void reset();
 }
 namespace platesync {  // platesync.h
 void afterPreset(uint16_t net, uint64_t now);
@@ -2595,6 +2604,10 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
         if (b.empty()) platesync::ready();
         return true;
     }
+    if (kind == KIND_HELLO_VEH_MODS) {
+        if (b.empty()) modsync::ready();
+        return true;
+    }
     if (kind == 10) {
         bool parks = !b.empty() && (b[0] & 1);  // VEHICLES_PARK; an older server sends nothing
         bool pushes = !b.empty() && (b[0] & 2);  // VEHICLES_PUSH (after 0.3.5-beta.7)
@@ -2853,6 +2866,7 @@ void onItem(const Item& it, uint64_t now) {
         deformationsync::introduce(it.net, it.entityKind == ENTITY_VEHICLE);
         vsync::forget(it.net);
         platesync::forget(it.net);
+        modsync::forget(it.net);
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
@@ -2915,6 +2929,7 @@ void onItem(const Item& it, uint64_t now) {
         g_vehInfo.erase(it.net);
         g_netOwner.erase(it.net);
         platesync::forget(it.net);
+        modsync::gone(it.net);
         deformationsync::introduce(it.net, false);
         pedactivity::forget(it.net);
         trafficsync::forget(it.net);
@@ -2948,6 +2963,10 @@ void onItem(const Item& it, uint64_t now) {
     case ITEM_NODE: {
         if (it.node == NODE_PLATE) {
             platesync::onNode(it.net, it.version, it.data);
+            break;
+        }
+        if (it.node == NODE_VEH_MODS) {
+            modsync::onNode(it.net, it.version, it.data);
             break;
         }
         if (it.node == vehstate::NODE_VEHSTATE) {
@@ -3492,7 +3511,9 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             if (g_cfg.netSessionToken) g_netWant |= NET_TOKEN;
             if (g_netWant != 0) sendBlob(41, {g_netWant});
             platesync::reset();
+            modsync::reset();
             sendBlob(KIND_HELLO_PLATES, {});     // before resource downloads
+            sendBlob(KIND_HELLO_VEH_MODS, {});
             sendBlob(55, streamRevision());      // KIND_HELLO_STREAM: the streamed files the launcher got (none: empty)
             sendBlob(56, {});                    // KIND_HELLO_STREAM_LIVE: tell us when they change (STREAM_CHANGED)
             if (g_cfg.scripts) {
@@ -9335,6 +9356,17 @@ uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
     return 0;
 }
 #include "platesync.h"
+// What modsync.h asks of the game (vehsync.h has the calls and their guards).
+namespace modgame {
+bool on() { return vsync::on() && vsync::g_paint == 1; }
+bool exists(Vehicle v) { return v.valid() && ENTITY::DOES_ENTITY_EXIST(v); }
+bool ready(Vehicle v) { return exists(v) && vsync::hasModComp(v); }
+uint64_t model(Vehicle v) { return exists(v) ? modelOf(v) : 0; }
+uint32_t slotOf(uint32_t item) { return vsync::modItemSlot(item); }
+uint32_t read(Vehicle v, uint32_t slot) { return vsync::paintSlot(v, slot); }
+bool put(Vehicle v, uint32_t slot, uint32_t item) { return vsync::putMod(v, slot, item); }
+}  // namespace modgame
+#include "modsync.h"
 #include "dentrestore.h"
 #include "deformationsync.h"
 std::vector<scripts::Env::Networked> networkedEntities() {
@@ -9420,6 +9452,7 @@ void netDisconnect(uint64_t now) {
     g_quantDec.reset();
     vsync::reset();
     platesync::reset();
+    modsync::reset();
     objsync::reset();
     pedactivity::reset();
     trafficsync::reset();
@@ -9867,6 +9900,7 @@ void tickBody() {
         g_quantDec.reset();
         vsync::reset();
         platesync::reset();
+        modsync::reset();
         objsync::reset();
         pedactivity::reset();
         trafficsync::reset();
@@ -10142,6 +10176,7 @@ void tickBody() {
     newcars::step(now);
     vsync::step(me, now);
     platesync::step(now);
+    modsync::step(now);
     boom::step(me, now);
     wsync::step(now);
     objsync::step(me, now);
@@ -10413,6 +10448,9 @@ void scriptMain() {
         env.playPedAnim = scriptPedAnim;
         env.vehicleResult = scriptCarResult;
         env.vehiclePlate = platesync::script;
+        env.getVehicleMod = modsync::get;
+        env.setVehicleMod = modsync::set;
+        env.modItemSlot = modsync::slotOf;
         env.getDeformation = deformationgeo::capture;
         env.setDeformation = deformationsync::set;
         env.askObject = askScriptProp;

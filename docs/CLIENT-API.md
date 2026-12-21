@@ -104,6 +104,10 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `CreateVehicle(model, x, y, z [, heading [, plate]])` | `model: int\|string` (**64-bit model key**), coords (**meters**, or `vector3`), `heading` (**degrees**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread** — yields until GTA VI finishes async vehicle creation. An optional plate string goes after the heading, including in the vector form. The FiveM networking boolean is still ignored. Invalid text returns 0 before creation. If the plate visual is late, waits up to about three more seconds. A model without a usable plate still returns its handle. Check with the getter. Stopping the resource cancels requests that have not returned a handle. Abandoned ready results expire after 30 s. A returned vehicle is managed by the caller as before. |
 | `GetVehicleNumberPlateText(vehicle)` | local vehicle handle | `string` or `nil` | Reads the rendered vehicle's text without padding. Unavailable for invalid handles, a missing plate or unsupported builds. |
 | `SetVehicleNumberPlateText(vehicle, text)` | local vehicle handle, 1–8 ASCII letters, digits or internal spaces | `boolean` | Uppercases letters. True after local readback. For a shared vehicle only its network owner can propose a change, and a server assignment takes priority. |
+| `SetVehicleModItem(vehicle, item)` | local vehicle handle, `item: integer` (the game's mod item hash) | `boolean` | Fits a mod part (paint, rims, spoiler, neon...) and keeps it the same for every player, later ones included. True: it will be fitted, within a few frames; false: not a mod item, or a shared vehicle whose network owner is another player. See [Mod parts](#mod-parts). |
+| `RemoveVehicleModItem(vehicle, slot)` | local vehicle handle, `slot: integer\|string` | `boolean` | Empties a slot. Some always hold a part (paint). |
+| `GetVehicleModItem(vehicle, slot)` | local vehicle handle, `slot: integer\|string` (its hash, or a name such as `'neon_side'`) | `integer` or `nil` | The item in the slot, `0` when empty, `nil` when the vehicle cannot be read (yet). |
+| `GetModItemSlot(item)` | `item: integer` | `integer` | The slot an item fits in, `0` when it is not a mod item. |
 | `CreatePed(pedType, model, x, y, z [, heading, isNetwork, scriptHost])` | `model: int\|string` (**64-bit model key**, or a name such as `'player_story000_01'`), coords (**meters**, or `vector3`), `heading` (**radians**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game: the other players do not see the ped (`isNetwork`, `scriptHost` and `pedType` are ignored). At most **32** a resource and 64 in all. Deleted when the resource stops or the player leaves. See [Peds](#peds). |
 | `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | a ped `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). Blends, flag, rate and locks are not used. See [Peds](#peds). |
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
@@ -239,6 +243,30 @@ points as physics settles, so a later capture may differ from the original.
 
 A successful capture with no deformation points is a 24-byte VDF1 record. Applying that record restores
 the model's rest geometry. A failed capture returns `nil`. Keep the previous save when that happens.
+
+### Mod parts
+
+GTA VI has no mod types and indexes: a part is an item, known by its 32-bit hash, and fits in one slot (`paint1_colour`,
+`rims`, `neon_side`...), whose name's `GetHashKey` is its hash. `GetModItemSlot` tells an item's slot.
+
+- A part shows one or two frames later, and more than a second later on a computer out of video memory. Do not call one
+  refused because it is not there at once; `GetVehicleModItem` gives the new part as soon as it is set, and the real one
+  again if the game refuses it (after three tries, about 6 seconds).
+- The game closes when the parts of a car change every two or three frames, so VI:MP changes a car's parts together, at
+  least 0.35 s apart. Of several changes of one slot in between only the last is made: a menu may call it on every key.
+- Some parts do not go together and the game takes one off for the other (a front bumper and a splitter, a rear bumper and a
+  diffuser, a livery and stripes). Some need another one first (the paint of a spoiler needs a spoiler). The list the
+  others get says what the car really has.
+- It works on a car nobody has driven yet: the parts are told when it is first shared. For a shared car only its network
+  owner can; from anywhere else use `SetVehicleModItems` on the server. An older server keeps the parts on this game.
+- Go far from your car and the server lets go of it: when it comes back it has another network id (and, if the game took it
+  away meanwhile, another handle). Its parts are told again by themselves; a script does nothing.
+
+```lua
+local veh = GetVehiclePedIsIn(PlayerPedId(), false)
+SetVehicleModItem(veh, 0xCACA54A9)          -- a primary colour
+print(GetVehicleModItem(veh, GetModItemSlot(0xCACA54A9)))
+```
 
 ### Peds
 

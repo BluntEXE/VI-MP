@@ -1244,6 +1244,54 @@ std::vector<Entity> g_pools[5];
 std::vector<int> g_asked;
 int g_netReads = 0, g_poolReads = 0;
 
+// The mod part functions: what a script may pass, and what the client is asked for.
+int modTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    static int spawns = 0;
+    static uint32_t rims = 70, paint = 0;
+    env.askVehicle = [](const std::string&, uint64_t, float, float, float, float) { return ++spawns; };
+    env.vehicleResult = [](const std::string&, int ticket, Entity* out, bool) { out->a = ticket; out->b = 1; return 1; };
+    env.modItemSlot = [](uint32_t item) -> uint32_t { return item == 0xFDB508CBu ? 8u : item == 70 || item == 71 ? 7u : 0u; };
+    // The first vehicle is ours, the second another player's.
+    env.getVehicleMod = [](Entity v, uint32_t slot, uint32_t& item) {
+        item = slot == 7 ? rims : slot == 8 ? paint : 0;
+        return v.a == 1;
+    };
+    env.setVehicleMod = [](Entity v, uint32_t slot, uint32_t item) {
+        if (v.a != 1 || !slot) return false;
+        if (slot == 7) rims = item;
+        if (slot == 8) paint = item;
+        return true;
+    };
+    scripts::init(env, ".");
+    startTestResource("mods", R"lua(
+        CreateThread(function()
+            local car, other = CreateVehicle(1, 1, 2, 3), CreateVehicle(1, 1, 2, 3)
+            assert(GetModItemSlot(71) == 7 and GetModItemSlot(-38467381) == 8 and GetModItemSlot(1) == 0)
+            for _, bad in ipairs({1.5, 'x', false, {}, 1 << 33}) do
+                assert(GetModItemSlot(bad) == 0 and not SetVehicleModItem(car, bad))
+            end
+            assert(GetVehicleModItem(car, 7) == 70 and GetVehicleModItem(car, 6) == 0)
+            assert(GetVehicleModItem(other, 7) == nil and GetVehicleModItem(car, 0) == nil and GetVehicleModItem(0, 7) == nil)
+            assert(SetVehicleModItem(car, 71) and GetVehicleModItem(car, 7) == 71)
+            assert(not SetVehicleModItem(car, 1) and not SetVehicleModItem(other, 71) and not SetVehicleModItem(0, 71))
+            assert(SetVehicleModItem(car, -38467381) and GetVehicleModItem(car, 8) == 0xFDB508CB)
+            assert(RemoveVehicleModItem(car, 7) and GetVehicleModItem(car, 7) == 0 and not RemoveVehicleModItem(car, 0))
+            assert(RemoveVehicleModItem(car, 'neon_side'))
+            print('mods ok')
+        end)
+    )lua");
+    for (int i = 0; i < 10; ++i) { scripts::tick(); Sleep(10); }
+    expectLines(g_shownLines, "mods ok", 1);
+    scripts::reset();
+    return g_errors ? 1 : 0;
+}
+
 int plateTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -1453,6 +1501,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
     if (argc > 1 && std::strcmp(argv[1], "--marker-test") == 0) return markerTest();
     if (argc > 1 && std::strcmp(argv[1], "--plate-test") == 0) return plateTest();
+    if (argc > 1 && std::strcmp(argv[1], "--mod-test") == 0) return modTest();
     if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();
     if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
