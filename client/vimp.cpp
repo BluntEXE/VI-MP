@@ -1118,7 +1118,7 @@ void loadSettings() {
     g_cfg.meleeNpc = iniString("melee_npc", "1") != "0";
     g_cfg.respawnMs = std::clamp(std::atoi(iniString("respawn_ms", "400").c_str()), 0, 1500);
     g_cfg.copyHealthFloor = std::clamp(std::atoi(iniString("copy_health_floor", "100").c_str()), 0, 200);
-    g_cfg.personalDir = iniString("personal_dir", "");
+    g_cfg.personalDir = iniText("personal_dir", "");  // UTF-8: see personalPath()
     g_cfg.personalPages = iniString("personal_pages", "1") != "0";
     g_cfg.theme = iniString("theme", "");
     g_cfg.emptyWorld = iniString("empty_world", "1") != "0";
@@ -9526,10 +9526,24 @@ void netDisconnect(uint64_t now) {
 }
 
 // ---- the player's own pages and theme (personal.h) -----------------------------------------------------------
+// The player's own resources folder (personal_dir) as a path, never throwing. It is read as UTF-8 (iniText) and
+// converted without std::filesystem::u8path: read as ANSI, a Windows user with a non-Latin name (a Cyrillic one)
+// gave code-page bytes, u8path threw on them, and the exception ended our script right after the options were logged:
+// no connection, the game went on in story mode and vimp.log stopped there.
+std::filesystem::path personalPath() {
+    const std::string& s = g_cfg.personalDir;
+    if (s.empty()) return {};
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (n <= 0) return {};
+    std::wstring w(static_cast<size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return std::filesystem::path(w);
+}
+
 // The theme: once, before anything is drawn. Only colours; what it holds otherwise is left for later versions.
 void loadTheme() {
     if (g_cfg.personalDir.empty()) return;
-    personal::Found f = personal::scan(std::filesystem::u8path(g_cfg.personalDir), false);
+    personal::Found f = personal::scan(personalPath(), false);
     int k = personal::pickTheme(f.themes, g_cfg.theme);
     if (k < 0) {
         if (!g_cfg.theme.empty() && g_cfg.theme != "none" && g_cfg.theme != "off" && g_cfg.theme != "0")
@@ -9574,7 +9588,7 @@ void personalStep(Ped me, uint64_t now) {
     if (g_myId < 0) g_personal.said = false;
     if (want && !g_personal.shown) {
         g_personal.shown = true;
-        personal::Found f = personal::scan(std::filesystem::u8path(g_cfg.personalDir), true);
+        personal::Found f = personal::scan(personalPath(), true);
         for (auto& why : f.skipped) logf("personal: left out %s", why.c_str());
         for (auto& p : f.pages) {
             nui::personalPage(p.meta.name, p.meta.page, p.files);
