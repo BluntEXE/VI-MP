@@ -284,5 +284,5 @@ ensure admin
 #add_ace group.admin vimp.nui_devtools allow
 
 # ---------------------------------------------------------------- Server console (not cfg lines)
-# start/stop/restart/ensure <resource>, refresh, say <text>, kick <id> [reason],
-# ban <id|identifier> [minutes] [reason], unban <identifier|#n>, banlist (bans.json beside this file).
+# start/stop/restart/ensure <resource>, refresh, say <text>, kick <id|uid:n> [reason],
+# ban <id|uid:n|identifier> [minutes] [reason], unban <identifier|#n>, banlist (bans.json beside this file).

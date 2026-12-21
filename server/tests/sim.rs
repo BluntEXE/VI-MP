@@ -5259,3 +5259,50 @@ fn scoped_player_baseline_survives_the_first_snapshot_being_dropped_with_legacy_
     assert_eq!(timeline.len(), 2, "a delayed pre-baseline pose and a repeated introduction do not change history");
     assert_eq!(timeline.nth(1), Some((40, at(12.0))));
 }
+
+/// Player numbers (uids.rs): the first license seen is uid:1, the next new one uid:2; a player who comes back keeps
+/// theirs, also after a restart (player-ids.txt). kick and ban take uid:<n>, and ban takes one of someone who is gone.
+#[test]
+fn each_license_keeps_its_number_on_the_server() {
+    use vimp_server::{admin, uids::Uids};
+    let dir = std::env::temp_dir().join(format!("vimp-sim-uids-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(vimp_server::uids::FILE);
+    let welcome = |core: &mut Core| match core.take_out().iter().find_map(|o| Msg::decode(&o.1)) {
+        Some(Msg::Welcome { id, .. }) => id,
+        m => panic!("{m:?}"),
+    };
+    let (ana, bea) = ("0123456789abcdef0123", "fedcba9876543210fedc");
+    let mut core = Core::new(Config::default());
+    core.set_uids(Uids::load(&file).unwrap());
+    core.on_datagram(addr(1), &Msg::hello_with_key("Ana", ana), 0);
+    let a = welcome(&mut core);
+    core.on_datagram(addr(2), &Msg::hello_with_key("Bea", bea), 10);
+    let b = welcome(&mut core);
+    // No key, no license: no number.
+    core.on_datagram(addr(3), &Msg::Hello { version: vimp_proto::VERSION, name: "Eva".into() }.encode(), 20);
+    let e = welcome(&mut core);
+    assert_eq!((core.player_uid(a), core.player_uid(b), core.player_uid(e)), (Some(1), Some(2), None));
+    assert_eq!(core.player_by_uid(2), Some(b));
+    assert!(core.log.iter().any(|l| l.contains("Bea is uid:2")), "{:?}", core.log);
+
+    // kick takes uid:<n> of someone who is on.
+    let said = admin::run(&mut core, &["kick".into(), "uid:2".into()], "console");
+    assert!(said[0].contains("kicked Bea"), "{said:?}");
+    assert_eq!(core.player_by_uid(2), None);
+    assert!(admin::run(&mut core, &["kick".into(), "uid:9".into()], "console")[0].contains("no player"));
+
+    // After a restart, from the file: Bea comes back under another session id and the same number.
+    let mut core = Core::new(Config::default());
+    core.set_uids(Uids::load(&file).unwrap());
+    core.on_datagram(addr(5), &Msg::hello_with_key("Bea", bea), 0);
+    let b2 = welcome(&mut core);
+    assert_eq!(core.player_uid(b2), Some(2));
+    // Ana is not on: ban uid:1 bans her license, and she is refused when she comes.
+    let said = admin::run(&mut core, &["ban".into(), "uid:1".into(), "griefing".into()], "console");
+    assert!(said[0].starts_with("banned"), "{said:?}");
+    core.on_datagram(addr(6), &Msg::hello_with_key("Ana", ana), 100);
+    assert!(matches!(core.take_out().iter().find_map(|o| Msg::decode(&o.1)), Some(Msg::Refuse { .. })));
+    let _ = std::fs::remove_dir_all(&dir);
+}

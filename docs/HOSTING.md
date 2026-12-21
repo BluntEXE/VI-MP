@@ -259,9 +259,16 @@ the last second and its memory. Admins see the same in the game: F8, then `resmo
 `profiler view`: it writes a page with the calls of each tick ([profiler](CONSOLE.md#profiler)).
 
 **Kick and ban.** In the console, or in the chat with a slash for players who have the ACE:
-`kick <id> [reason]`, `ban <id|identifier> [minutes] [reason]` (no minutes or 0: for good),
+`kick <id|uid:n> [reason]`, `ban <id|uid:n|identifier> [minutes] [reason]` (no minutes or 0: for good),
 `unban <identifier|#n>`, `banlist`. A ban covers the player's install (`license:`) and network address (`ip:`).
 Bans are kept in `bans.json` beside `server.cfg`.
+
+**Player numbers.** A player's id (the `#3` of `kick 3`) changes every time they join. Each player also gets a number
+that stays theirs on this server: the first player ever is `uid:1`, the next new one `uid:2`, and so on, kept by their
+install's license in `player-ids.txt` beside `server.cfg` (a number is never given twice). A player types `/id` to see
+both; `kick` and `ban` take `uid:<n>` too, and `ban uid:<n>` works for someone who is not on (it bans their license).
+Scripts read it as the `uid:` identifier. A game that sends no install key has no number. Keep `player-ids.txt` with
+the rest when you move or update the server: a new one gives the numbers again from 1.
 
 **Chat moderation.** With the `admin` resource running, `/mute <id|name>` blocks ordinary chat and
 `/unmute <id|name>` restores it. Mutes do not affect commands or voice and are cleared on disconnect.
@@ -441,6 +448,7 @@ Everything that matters is beside `server.cfg`:
 | `resources.key` | The key your resources are sealed with (private) |
 | `bans.json` | Bans |
 | `server-keys.txt` | Licenses linked to players' per-server keys ([SERVER-KEYS.md](SERVER-KEYS.md)) |
+| `player-ids.txt` | The number each player keeps on this server (`uid:<n>`) |
 | `vimp.db` | What resources saved (KVP, database) |
 
 ## When something goes wrong

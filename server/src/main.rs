@@ -697,6 +697,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::Joined { id, name, old } => {
                 let ep = core.player_addr(id).map(|a| a.to_string()).unwrap_or_default();
                 let lic = core.player_license(id).map(str::to_string);
+                rt.set_player_uid(id, core.player_uid(id));
                 rt.player_joined_from(old, id, &name, &ep, lic.as_deref());
             }
             ScriptIn::Dropped { id, reason } => rt.player_dropped(id, &reason),
@@ -1075,6 +1076,23 @@ fn main() {
             Ok(b) => core.set_bans(b),
             Err(e) => {
                 log(&format!("bans: {e}"));
+                std::process::exit(1)
+            }
+        }
+    }
+    // player-ids.txt beside server.cfg (the number each license keeps here, uids.rs). As with bans, one that cannot be
+    // read stops the server: numbers given again from 1 would name other players.
+    if let Some(p) = &opts.cfg_path {
+        let path = std::path::Path::new(p).parent().unwrap_or(std::path::Path::new(".")).join(vimp_server::uids::FILE);
+        match vimp_server::uids::Uids::load(&path) {
+            Ok(u) => {
+                if !u.is_empty() {
+                    log(&format!("player ids: {} player(s) have a number here ({})", u.len(), path.display()));
+                }
+                core.set_uids(u);
+            }
+            Err(e) => {
+                log(&format!("player ids: {e}"));
                 std::process::exit(1)
             }
         }
