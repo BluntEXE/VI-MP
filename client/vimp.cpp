@@ -6334,11 +6334,22 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 bb(id, "stop-ahead", last.pos, d);
                 // At the pace it goes now (its player's pose is already slowing down: from that it crawled to the spot).
                 float own = ENTITY::GET_ENTITY_SPEED(rm.ped);
-                if (rm.runningAt && now - rm.runningAt < 350 && d < 1.5f)
+                const float stopMbr = rm.runningAt && now - rm.runningAt < 350 && d < 1.5f ? 0.0f : std::fmax(gait::blendFor(own), 0.5f);
+                if (stopMbr == 0.0f)
                     TASK::TASK_STAND_STILL(rm.ped, 600);
                 else
-                    goStraightCells(rm.ped, last.pos[0], last.pos[1], last.pos[2], std::fmax(gait::blendFor(own), 0.5f), -1, g_cfg.stopSlide, 40000.0f);
+                    goStraightCells(rm.ped, last.pos[0], last.pos[1], last.pos[2], stopMbr, -1, g_cfg.stopSlide, 40000.0f);
+                // Kept as the order keepStraight weighs: with the run's pace and way left from before, the walk to the
+                // spot was taken for a run order and kept when its player ran off again. The copy walked on at 1 m/s
+                // for 1.5-2 s, 6 m behind, and was placed (turns test 21-12, a run after a hard stop).
                 rm.psAt = now;
+                rm.psMbr = stopMbr;
+                rm.psTarget[0] = last.pos[0];
+                rm.psTarget[1] = last.pos[1];
+                if (d > 0.01f) {
+                    rm.psDir[0] = (last.pos[0] - curA[0]) / d;
+                    rm.psDir[1] = (last.pos[1] - curA[1]) / d;
+                }
             }
             stopping = d > 0.25f && now - rm.psStopAt < 2500;
         } else if (lastSp >= 0.3f) {
