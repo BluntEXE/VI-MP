@@ -14,7 +14,7 @@ VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scri
 | CFX / VI:MP scripting API | 184 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 20 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,514 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 19 named by VI:MP |
-| Community-named GTA VI natives | 361 | Named by contributors outside VI:MP (credited below), also callable as `N_0x<hash>` |
+| Community-named GTA VI natives | 361 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
 | Guide-named GTA VI natives | 551 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
 | Unnamed GTA VI natives | 4,403 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
 
@@ -145,7 +145,7 @@ Every game native in `docs/natives-named.json` and [vimp.app/natives](https://vi
 - **Verified (`verified`):** Behavior verified by hand in game.
 - **Corroborated (`corroborated`):** Guide name corroborated by layout/sort order.
 - **Inferred (`inferred`):** Name inferred from layout bracket and signature.
-- **Community (`community`):** Named by a contributor outside VI:MP, who tested it in game; credited by name on its page. Also callable as `N_0x<hash>`.
+- **Community (`community`):** A name from a community database outside VI:MP, brought by a contributor; not tested in game, so check it before you rely on it. Its page credits both and gives the database's own confidence. Also callable as `N_0x<hash>`.
 - **Guide (`guide`):** Community guide name (`_...`) without binary verification yet.
 - **Conflict (`conflict`):** Guide name that conflicts with layout order — test carefully.
 - **Unnamed (`unnamed`):** Known hash and cell signature only (`N_0x<hash>`).
@@ -154,6 +154,10 @@ Every game native in `docs/natives-named.json` and [vimp.app/natives](https://vi
 
 GTA VI NativeDB from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0, via ViceHook. VI:MP scripting layer and docs are GPL-3.0-or-later.
 
-- **361** native names by [Schrubbdiwupp](https://discord.com/users/271359742511808512): natives-batch1 (2026-12-20, TARS & Schrubbi): names for natives of build 1.0.2.1 the NativeDB left unnamed, each taken from a reference entry with the exact native hash and tested in the game by its author.
+- **361** native names brought by [Schrubbdiwupp](https://discord.com/users/271359742511808512): natives-batch1 (2026-12-20, TARS & Schrubbi): compiled the batch, matching the names collected in NotHGM/gta6-hash-database (from OpenRage and OnlyMoisties) against VI:MP's catalog, sorting them and adding each one's call count in the story scripts. Not tested in game.
+- **360** of them from [NotHGM/gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) (MIT): the index the names were collected from (data/natives/natives.tsv)
+- **360** of them from [OpenRage](https://github.com/ragetools/openrage) (MIT): native names of build 1.0.2.1 (natives-gta6-merged.json)
+- **339** of them from [OnlyMoisties](https://github.com/OnlyMoisties/gta6-native-db) (none stated: names and hashes only): native names of the PS5 build 01.002.001
+- **2** of them from [RAGEngineer](https://github.com/RAGEngineer/GTAVI-Native-Database) (MIT): native names by namespace
 
 No game files, binary RVAs, or disassembled game code are included in these catalogs.

@@ -182,6 +182,12 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
             if v.get("by"):
                 rec["by"] = v["by"]
                 rec["a"] = [f"N_0x{int(v['unnamed_alias'][3:], 16):016x}"]
+                if v.get("from"):
+                    rec["src"] = v["from"]
+                if v.get("via"):
+                    rec["via"] = v["via"]
+                if v.get("source_confidence"):
+                    rec["sc"] = v["source_confidence"]
             if lua_name in client_wrappers:
                 rec["wrap"] = True
             if lua_name in overrides:
@@ -201,6 +207,7 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
         )
 
     counts_by = collections.Counter(r["by"] for r in named_entries if r.get("by"))
+    counts_src = collections.Counter(s for r in named_entries for s in r.get("src", []) + ([r["via"]] if r.get("via") else []))
     named_entries.sort(key=lambda r: (r["ns"], r["n"]))
     unnamed_entries.sort(key=lambda r: (r["ns"], r["n"]))
 
@@ -229,6 +236,10 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
         "contributors": [
             {"name": name, "url": c["url"], "what": c["what"], "count": counts_by.get(name, 0)}
             for name, c in natives_vimp.load().get("contributors", {}).items()
+        ],
+        "sources": [
+            {"key": key, "name": s["name"], "url": s["url"], "licence": s["licence"], "what": s["what"], "count": counts_src.get(key, 0)}
+            for key, s in natives_vimp.load().get("sources", {}).items()
         ],
     }
 
@@ -263,7 +274,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         f"| CFX / VI:MP scripting API | {c['cfx']} | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |",
         f"| Built-in events | {c['events']} | Server & client lifecycle, player, combat, entity, and NUI events |",
         f"| Confirmed GTA VI natives | {c['confirmed']:,} | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including {c['vimp']} named by VI:MP |",
-        f"| Community-named GTA VI natives | {c['community']:,} | Named by contributors outside VI:MP (credited below), also callable as `N_0x<hash>` |",
+        f"| Community-named GTA VI natives | {c['community']:,} | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |",
         f"| Guide-named GTA VI natives | {c['guide']:,} | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |",
         f"| Unnamed GTA VI natives | {c['unnamed']:,} | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |",
         "",
@@ -323,7 +334,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "- **Verified (`verified`):** Behavior verified by hand in game.",
         "- **Corroborated (`corroborated`):** Guide name corroborated by layout/sort order.",
         "- **Inferred (`inferred`):** Name inferred from layout bracket and signature.",
-        "- **Community (`community`):** Named by a contributor outside VI:MP, who tested it in game; credited by name on its page. Also callable as `N_0x<hash>`.",
+        "- **Community (`community`):** A name from a community database outside VI:MP, brought by a contributor; not tested in game, so check it before you rely on it. Its page credits both and gives the database's own confidence. Also callable as `N_0x<hash>`.",
         "- **Guide (`guide`):** Community guide name (`_...`) without binary verification yet.",
         "- **Conflict (`conflict`):** Guide name that conflicts with layout order — test carefully.",
         "- **Unnamed (`unnamed`):** Known hash and cell signature only (`N_0x<hash>`).",
@@ -334,7 +345,9 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "",
     ]
     for ct in meta.get("contributors", []):
-        lines.append(f"- **{ct['count']}** native names by [{ct['name']}]({ct['url']}): {ct['what']}")
+        lines.append(f"- **{ct['count']}** native names brought by [{ct['name']}]({ct['url']}): {ct['what']}")
+    for s in meta.get("sources", []):
+        lines.append(f"- **{s['count']}** of them from [{s['name']}]({s['url']}) ({s['licence']}): {s['what']}")
     lines += [
         "",
         "No game files, binary RVAs, or disassembled game code are included in these catalogs.",
