@@ -1070,6 +1070,8 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     // The base save is opt-in, by flag or by the launcher's setting.
     let new_game = a.flag("--new-game") || !(a.flag("--base-save") || ctx.get("base_save").as_deref() == Some("on"));
     let mut base_save = false;
+    // Fresh asked, but the layer's data folder is not known: the game plays from the player's own save.
+    let mut own_save = false;
     let old: Vec<&str> = OLD_PLAY_OPTIONS.iter().copied().filter(|f| a.opt(f).is_some()).collect();
     if !old.is_empty() {
         println!("  {}: left out, the game takes these from {}'s own settings", old.join(", "), rt.label());
@@ -1210,7 +1212,10 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
                 env.insert(var, to.display().to_string());
             }
             // A custom layer: we do not know where it keeps its saves, so it plays from them.
-            _ => println!("  {}: no data folder VI:MP knows, so freeroam starts from your save", rt.label()),
+            _ => {
+                own_save = true;
+                println!("  {}: no data folder VI:MP knows, so freeroam starts from your save", rt.label())
+            }
         }
     }
     let get = |k: &str, env: &BTreeMap<String, String>| env.get(k).cloned().or_else(|| inherited(k)).unwrap_or_default();
@@ -1329,8 +1334,8 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
             "story"
         } else if base_save {
             "freeroam, VI:MP's base save"
-        } else if fresh {
-            "freeroam, new game"
+        } else if fresh && !own_save {
+            "freeroam, new game (the client cuts its prologue)"
         } else {
             "freeroam from your save"
         }
