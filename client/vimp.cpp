@@ -1655,6 +1655,8 @@ struct Remote {
     bool meleeOn = false;
     uint64_t meleeAt = 0, meleeTasked = 0;
     uint64_t meleeHoldUntil = 0;       // melee_guarded: no fighting AI on this copy until then (it grabbed us)
+    bool meleeLeashed = false;         // fighting, but walking back to its pose (anim::meleeLeashed)
+    uint32_t meleeLeashes = 0;
     uint32_t moveCheck = 0;            // a move just given to the copy (melee action hash): whether it plays, at moveCheckAt
     uint64_t moveCheckAt = 0;
     anim::Controls controls;           // a vehicle: its driver's controls (NODE_CONTROLS)
@@ -6084,7 +6086,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
 
     // Stances (down, ducking, climbing) and punches: while one plays, no walk order and no placing.
     if (stanceRemote(id, rm, p, now)) return;
-    if (meleeRemote(id, rm, now)) return;
+    if (meleeRemote(id, rm, p.pos, now)) return;
 
     // Where it is and how fast it falls (for blend: the vertical speed stays the game's).
     float zVel = 0;

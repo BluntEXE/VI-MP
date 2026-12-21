@@ -158,6 +158,14 @@ enum Act : uint8_t {
 constexpr float kParkedMovesMps = 1.0f;
 inline bool parkedCarDriven(bool hasDriver, float speedMps) { return hasDriver || speedMps >= kParkedMovesMps; }
 
+// A copy fighting with the game's fighting AI (TASK_COMBAT_PED) is moved by that AI, not by its pose: in the synctest of
+// 2026-12-21 the melee bot stood still 3 m from its target and its copy wandered up to 8 m away (6 m at the 95th
+// percentile), the other way. Leashed: past kMeleeLeashM from its pose it walks back to it with the normal following,
+// and fights again once within kMeleeBackM. Its player moves itself to whom it fights, so a real fight stays inside.
+constexpr float kMeleeLeashM = 1.5f;
+constexpr float kMeleeBackM = 0.6f;
+inline bool meleeLeashed(bool leashed, float offPoseM) { return leashed ? offPoseM > kMeleeBackM : offPoseM > kMeleeLeashM; }
+
 constexpr float kBailMps = 4.0f;
 constexpr int kLeaveBailFlags = 4160;
 inline int leaveFlags(float carSpeedMps, int usual) { return carSpeedMps > kBailMps ? kLeaveBailFlags : usual; }

@@ -421,7 +421,16 @@ void parkedCarTests() {
     CHECK(parkedCarDriven(false, 1.0f));
     CHECK(parkedCarDriven(true, 0.0f));    // its driver just got in
 }
+// A fighting copy walks back to its pose past the leash, and fights again only once it is close.
+void meleeLeashTests() {
+    CHECK(!meleeLeashed(false, 1.0f));
+    CHECK(!meleeLeashed(false, kMeleeLeashM));
+    CHECK(meleeLeashed(false, 1.6f));
+    CHECK(meleeLeashed(true, 1.0f));   // walking back: not yet
+    CHECK(!meleeLeashed(true, 0.5f));  // back: fights again
+}
 int main() {
+    meleeLeashTests();
     parkedCarTests();
     downTests();
     leaveFlagTests();

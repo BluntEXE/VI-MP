@@ -1342,7 +1342,10 @@ void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t
         rm.follow.standing = false;
         logf("melee: player %u (%s) tasks cleared: it follows its pose again", id, rm.name.c_str());
     }
-    if (!rm.meleeOn) rm.meleeTasked = 0;
+    if (!rm.meleeOn) {
+        rm.meleeTasked = 0;
+        rm.meleeLeashed = false;
+    }
 }
 
 // melee_guarded (off by default; a server turns it on with vimp_melee_guarded on): a copy fighting us gets the game's
@@ -1422,13 +1425,14 @@ void meleeGuard(Ped me, uint64_t now) {
 
 // While a remote fights a player we know: TASK_COMBAT_PED at that player, renewed every 2 s at most; no walk order
 // meanwhile. It is the game's own fighting, which may hurt for real (see melee_at_us and the guard above).
-bool meleeRemote(uint16_t id, Remote& rm, uint64_t now) {
+bool meleeRemote(uint16_t id, Remote& rm, const float pose[3], uint64_t now) {
     meleeMoveCheck(id, rm, now);
     if (!rm.meleeOn || !rm.melee.target) return false;
     if (now - rm.meleeAt > 8000) {  // no news for 8 s: its end was lost (or it left)
         rm.meleeOn = false;
         if (rm.meleeTasked && pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
         rm.meleeTasked = 0;
+        rm.meleeLeashed = false;
         rm.follow.lastIssued = 0;
         logf("melee: player %u (%s) no news for 8 s: stops fighting here", id, rm.name.c_str());
         return false;
@@ -1466,6 +1470,27 @@ bool meleeRemote(uint16_t id, Remote& rm, uint64_t now) {
                  id, rm.name.c_str());
         }
         return false;
+    }
+    // The fighting AI moves the copy where it likes: leashed to its pose (anim::meleeLeashed). Past the leash it walks
+    // back with the normal following (this returns false), and gets the fighting AI again once back.
+    {
+        Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        float off = std::hypot(c.x - pose[0], c.y - pose[1]);
+        bool was = rm.meleeLeashed;
+        rm.meleeLeashed = anim::meleeLeashed(was, off);
+        if (rm.meleeLeashed) {
+            if (!was) {
+                if (rm.meleeTasked && pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
+                rm.meleeTasked = 0;
+                rm.follow.lastIssued = 0;
+                rm.follow.lastTask = 0;
+                rm.follow.standing = false;
+                if (++rm.meleeLeashes <= 20)
+                    logf("melee: player %u (%s) copy %.1f m from its pose while fighting: walks back to it (%u so far)", id,
+                         rm.name.c_str(), off, rm.meleeLeashes);
+            }
+            return false;
+        }
     }
     if (rm.meleeTasked && now - rm.meleeTasked < 2000) return true;
     if (!pedOrdersOk(rm.ped)) return false;
