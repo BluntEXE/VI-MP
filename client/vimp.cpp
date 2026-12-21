@@ -490,6 +490,12 @@ namespace grimesync {  // grimesync.h, after lookat.h
 bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
 void hello();
 }  // namespace grimesync
+namespace typingsync {  // typingsync.h, after grimesync.h; ui.h's name tags read typingNow
+bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
+bool typingNow(uint16_t id, uint64_t now);
+void step(uint64_t now);
+void hello();
+}  // namespace typingsync
 namespace npcsync {
 bool full();
 float radius();
@@ -3007,6 +3013,7 @@ void onItem(const Item& it, uint64_t now) {
         if (gearsync::onNode(it.net, it.node, it.data)) break;  // LOADOUT, GADGET, POINT (gear.h)
         if (lookat::onNode(it.net, it.node, it.data)) break;    // LOOK (look.h)
         if (grimesync::onNode(it.net, it.node, it.data)) break; // GRIME (grime.h)
+        if (typingsync::onNode(it.net, it.node, it.data)) break; // TYPING (typing.h)
         if (it.node == anim::NODE_CONTROLS) g_controlsVersion[it.net] = it.version;
         auto f = g_remotes.find(it.net);
         if (f == g_remotes.end()) break;
@@ -3558,6 +3565,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             gearsync::hello();
             lookat::hello();
             grimesync::hello();
+            typingsync::hello();
             if (!g_clock.have) {
                 g_clock.offset = static_cast<int64_t>(serverMs) - static_cast<int64_t>(now);
                 g_clock.have = true;
@@ -9505,6 +9513,7 @@ const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int duration
 
 #include "lookat.h"
 #include "grimesync.h"
+#include "typingsync.h"
 #include "slowmo.h"
 #include "actionprobe.h"
 #include "phone.h"
@@ -9942,6 +9951,7 @@ void tickBody() {
     gearsync::step(me, g_heldItem, now);
     lookat::step(me, now);
     grimesync::step(me, now);
+    typingsync::step(now);
     slowmo::step(me, now);
     inputFrame(me, now);
     actionprobe::step(me, now);

@@ -220,7 +220,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | I4 | Carrying or dragging another player | Partial | Carrying works for bodies | 40 |
 | I5 | Spectating a player | Partial | Through scripts | 40 |
 | I6 | Proximity voice, in the car, by radio | Done | | 100 |
-| I7 | Chat bubbles, names, map blips | Done | | 100 |
+| I7 | Chat bubbles, names, map blips | Done | A player with the chat open to type shows three moving dots on their name tag (NODE_TYPING), not yet checked in the game | 100 |
 
 ## Death, respawn, joining and leaving
 
