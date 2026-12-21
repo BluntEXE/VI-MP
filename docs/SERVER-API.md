@@ -309,6 +309,24 @@ A refused query raises an error that names `vimp_db_strict`. `set vimp_db_strict
 
 `GetCurrentResourceName()`, `GetResourceState(res)`, `GetResourcePath(res)`, `GetNumResources()`, `GetResourceByFindIndex(i)`, `GetNumResourceMetadata(res, key)` *(server)*, `GetResourceMetadata(res, key, i)` *(server)*, `IsDuplicityVersion()`, `IsVimp()` *(VI:MP extension — returns `true`)*, `GetGameName()` *(returns `'fivem'` by default)*, `GetGameTimer()` *(uptime in **ms**)*, `GetHashKey(s)` / `joaat(s)` *(32-bit JOAAT hash)*.
 
+`GetVimpServerTime()` *(VI:MP extension)* gives the **shared clock** in ms: the server's own clock, which every
+connected client also follows. `GetGameTimer()` is each side's own uptime, so a time sent from the server means
+nothing to a client's `GetGameTimer()`; a `GetVimpServerTime()` value means the same moment on both sides.
+
+| Side | Value | Accuracy |
+|---|---|---|
+| Server | ms since `vimp-server` started (the clock in `PONG`, `WELCOME` and pose times, [PROTOCOL.md](PROTOCOL.md)) | exact |
+| Client | the same clock, estimated from the pings; `nil` until the first answer | see [Shared server clock](CLIENT-API.md#shared-server-clock) |
+
+```lua
+-- server: everyone starts at the same moment, 3 s from now
+TriggerClientEvent('race:start', -1, GetVimpServerTime() + 3000)
+```
+
+It works the same from JavaScript (`GetVimpServerTime()`, a number, `null` when unknown) and C#
+(`API.GetVimpServerTime()`, a `long?`). Not defined on older servers and clients: guard with
+`if GetVimpServerTime then ... end`.
+
 On the server, the resource list includes both running resources and installed resources from the last discovery
 scan, sorted by name with zero-based indexes. `GetResourceState` returns `started`, `stopped`, or `missing` and
 `GetResourcePath` also resolves installed stopped resources. Starting an installed resource can discover it before

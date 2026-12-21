@@ -1545,6 +1545,13 @@ void kvpSave(Vm* vm) {
 int h_resource_name(lua_State* L) { lua_pushstring(L, vmOf(L)->name.c_str()); return 1; }
 int h_is_server(lua_State* L) { lua_pushboolean(L, 0); return 1; }
 int h_now(lua_State* L) { lua_pushinteger(L, static_cast<lua_Integer>(GetTickCount64() - g_start)); return 1; }
+// GetVimpServerTime(): the server's clock, nil until the game has heard from it.
+int h_server_time(lua_State* L) {
+    int64_t ms = 0;
+    if (g_env.serverTime && g_env.serverTime(ms)) lua_pushinteger(L, static_cast<lua_Integer>(ms));
+    else lua_pushnil(L);
+    return 1;
+}
 int h_prof_on(lua_State* L) { lua_pushboolean(L, g_prof.on()); return 1; }
 int h_prof_enter(lua_State* L) {
     const char* name = luaL_checkstring(L, 1);
@@ -3212,7 +3219,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_setglobal(L, "json");
     // __host
     const std::pair<const char*, lua_CFunction> fns[] = {
-        {"resource_name", h_resource_name}, {"is_server", h_is_server}, {"now", h_now}, {"print", h_print},
+        {"resource_name", h_resource_name}, {"is_server", h_is_server}, {"now", h_now}, {"server_time", h_server_time}, {"print", h_print},
         {"error", h_error}, {"trigger_local", h_trigger_local}, {"trigger_server", h_trigger_server},
         {"cancel_event", h_cancel_event}, {"was_canceled", h_was_canceled},
         {"trigger_server_latent", h_trigger_server_latent},

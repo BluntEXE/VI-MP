@@ -425,6 +425,9 @@ pub struct Runtime {
     host: Arc<Mutex<Host>>,
     vms: Arc<Mutex<Vec<Vm>>>,
     start: Instant,
+    /// The shared clock's zero (GetVimpServerTime): the instant the core counts its ms from, the clock every game
+    /// estimates from PING/PONG. Set with `share_clock` before resources start; until then the runtime's own start.
+    clock: Instant,
     /// What the resources keep (server KVP, VimpDbQuery and oxmysql): in memory until `set_db` gives a file.
     db: Arc<Mutex<Db>>,
     js: Arc<Bridge>,
@@ -583,6 +586,7 @@ impl Runtime {
             host: Arc::new(Mutex::new(host)),
             vms: Arc::new(Mutex::new(Vec::new())),
             start: Instant::now(),
+            clock: Instant::now(),
             db: Arc::new(Mutex::new(db)),
             js: Arc::new(Bridge::node()),
             js_timer_profiling: false,
@@ -590,6 +594,12 @@ impl Runtime {
             cs: Arc::new(Bridge::dotnet()),
             http: Arc::new(Fetcher::new()),
         }
+    }
+
+    /// GetVimpServerTime counts from `start`: the instant the core's clock (PONG, WELCOME, the poses' times) counts
+    /// from. Before any resource starts.
+    pub fn share_clock(&mut self, start: Instant) {
+        self.clock = start;
     }
 
     /// The resources keep their data in `db` from now on (vimp.db beside server.cfg): before any resource starts.
@@ -684,6 +694,7 @@ impl Runtime {
         let host = self.host.clone();
         let vms = self.vms.clone();
         let start = self.start;
+        let clock = self.clock;
         let res = res.to_string();
 
         let r = res.clone();
@@ -691,6 +702,7 @@ impl Runtime {
         t.set("is_server", lua.create_function(|_, ()| Ok(true))?)?;
         self.db_functions(lua, &t, &res)?;
         t.set("now", lua.create_function(move |_, ()| Ok(start.elapsed().as_millis() as i64))?)?;
+        t.set("server_time", lua.create_function(move |_, ()| Ok(clock.elapsed().as_millis() as i64))?)?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
             "print",
@@ -2639,6 +2651,38 @@ mod tests {
         rt.start(&r).unwrap();
         assert_eq!(prints(&mut rt), vec!["[town] 1 map true", "[town] 2 p2 nil"]);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_server_time_is_the_cores_clock() {
+        let root = tmp("server_time");
+        let script = "local t = GetVimpServerTime()\nprint(math.type(t), t >= 5000, t < 600000, GetGameTimer() < t)";
+        let r = res(&root, "clock", &[("fxmanifest.lua", "server_script 's.lua'"), ("s.lua", script)]);
+        let mut rt = Runtime::new(HashMap::new());
+        // The core started 5 s before the scripts: GetVimpServerTime counts from it, GetGameTimer from the runtime.
+        rt.share_clock(Instant::now() - std::time::Duration::from_secs(5));
+        rt.start(&r).unwrap();
+        assert_eq!(prints(&mut rt), vec!["[clock] integer true true true"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_server_time_is_available_to_javascript() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("server_time_js");
+        let r = res(&root, "clockjs", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"),
+            ("s.js", "const t = GetVimpServerTime(); console.log('server time ' + (Number.isInteger(t) && t >= 5000));"),
+        ]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.share_clock(Instant::now() - std::time::Duration::from_secs(5));
+        rt.start(&r).unwrap();
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |logs, _| logs.iter().any(|l| l.contains("server time ")));
+        assert!(seen.iter().any(|l: &String| l.contains("server time true")), "{seen:?}");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -10623,6 +10623,14 @@ void scriptMain() {
         env.nuiFrame = true;
         env.devtoolsOff = nuiDevtoolsOff;
         env.pauseMenu = []() { return pausekeep::menuUp(); };
+        // The shared clock as we stamp and draw with it (g_shownClock: the quickest of the last 8 pongs, reached a
+        // little at a time, so a script never sees it jump back), in the server's own 64-bit ms.
+        env.serverTime = [](int64_t& ms) {
+            if (!g_clock.have) return false;
+            const double off = g_shownClock.have ? g_shownClock.offset : static_cast<double>(g_clock.offset);
+            ms = static_cast<int64_t>(nowMs()) + static_cast<int64_t>(std::llround(off));
+            return true;
+        };
         env.pressPhone = []() { return keyfilter::press(VK_UP, keyfilter::kPressMs); };
         env.blockPause = []() {
             if (pausekeep::menuUp()) return;

@@ -44,6 +44,13 @@ namespace CitizenFX.Core.Native
         public static uint GetEntityModel(int entity) => Get<uint>("GetEntityModel", entity);
         public static ulong GetEntityModelKey(int entity) => Get<ulong>("GetEntityModel", entity);
         public static int GetGameTimer() => Get<int>("GetGameTimer");
+        /// <summary>VI:MP extension: the server's clock in ms, the same moment on the server and every client. Here, the
+        /// game's estimate from the pings; null until the server first answers.</summary>
+        public static long? GetVimpServerTime()
+        {
+            List<object> r = Resource.Current.Call("GetVimpServerTime");
+            return r.Count > 0 && r[0] != null ? Convert.ToInt64(r[0]) : null;
+        }
         public static void ProfilerEnterScope(string scopeName) => Run("ProfilerEnterScope", scopeName);
         public static void ProfilerExitScope() => Run("ProfilerExitScope");
         public static bool ProfilerIsRecording() => Get<bool>("ProfilerIsRecording");
