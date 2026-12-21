@@ -4,6 +4,9 @@ tools/gen_fivem_natives.py and tools/gen_docs_catalog.py so both see the same na
 - "corrections": natives the NativeDB names wrongly. Each gets its right name, or goes back to unnamed
   (_0x<hash>) when "name" is null. Only add one with evidence, written in "how".
 - "natives": names for natives the NativeDB leaves unnamed.
+- "community": names a contributor (in "contributors") gave to natives the NativeDB leaves unnamed. They are marked
+  confidence "community" with "by" (the contributor), and keep their unnamed name as "unnamed_alias", so scripts that
+  call them as N_0x<hash> still work.
 """
 import json
 import pathlib
@@ -54,5 +57,22 @@ def apply(natives, src_name, ours=None):
             entry["namespace"] = v["namespace"]
         entry["confidence"] = "vimp"
         entry["vimp_how"] = v.get("how", "")
+        natives[v["name"]] = entry
+    contributors = ours.get("contributors", {})
+    for nid, v in ours.get("community", {}).items():
+        if v["by"] not in contributors:
+            raise SystemExit(f"natives_vimp_names.json: community {nid}: {v['by']} is not in contributors")
+        unnamed = f"_0x{int(nid, 16):016X}"
+        old = next((k for k in natives if k.upper() == unnamed.upper()), None)
+        if old is None:
+            raise SystemExit(f"natives_vimp_names.json: community {nid} is not an unnamed native in {src_name}")
+        if v["name"] in natives:
+            raise SystemExit(f"natives_vimp_names.json: community {nid}: {v['name']} is already another native")
+        entry = dict(natives.pop(old))
+        if "namespace" in v:
+            entry["namespace"] = v["namespace"]
+        entry["confidence"] = "community"
+        entry["by"] = v["by"]
+        entry["unnamed_alias"] = old
         natives[v["name"]] = entry
     return natives

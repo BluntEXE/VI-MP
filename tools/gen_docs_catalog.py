@@ -31,6 +31,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 CONF_TIER = {
     "vimp": "vimp",
+    "community": "community",
     "verified-high": "verified",
     "verified-medium": "verified",
     "verified-descriptive": "verified",
@@ -130,7 +131,7 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
 
     named_entries = []
     unnamed_entries = []
-    ns_stats = collections.defaultdict(lambda: {"named": 0, "confirmed": 0, "guide": 0, "vimp": 0, "unnamed": 0})
+    ns_stats = collections.defaultdict(lambda: {"named": 0, "confirmed": 0, "guide": 0, "vimp": 0, "community": 0, "unnamed": 0})
     counts = collections.Counter()
 
     for raw_name, v in db_natives.items():
@@ -158,6 +159,9 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
                 ns_stats[ns]["vimp"] += 1
                 counts["vimp"] += 1
                 counts["confirmed"] += 1
+            elif conf == "community":
+                ns_stats[ns]["community"] += 1
+                counts["community"] += 1
             elif is_guide:
                 ns_stats[ns]["guide"] += 1
                 counts["guide"] += 1
@@ -175,6 +179,9 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
                 "p": params,
                 "c": conf,
             }
+            if v.get("by"):
+                rec["by"] = v["by"]
+                rec["a"] = [f"N_0x{int(v['unnamed_alias'][3:], 16):016x}"]
             if lua_name in client_wrappers:
                 rec["wrap"] = True
             if lua_name in overrides:
@@ -193,6 +200,7 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
             file=sys.stderr,
         )
 
+    counts_by = collections.Counter(r["by"] for r in named_entries if r.get("by"))
     named_entries.sort(key=lambda r: (r["ns"], r["n"]))
     unnamed_entries.sort(key=lambda r: (r["ns"], r["n"]))
 
@@ -212,11 +220,16 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
             "confirmed": counts["confirmed"],
             "guide": counts["guide"],
             "vimp": counts["vimp"],
+            "community": counts["community"],
             "unnamed": counts["unnamed"],
             "total_game": counts["named"] + counts["unnamed"],
             "namespaces": len(namespaces_list),
         },
         "attribution": "GTA VI NativeDB from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0, via ViceHook. VI:MP scripting layer and docs are GPL-3.0-or-later.",
+        "contributors": [
+            {"name": name, "url": c["url"], "what": c["what"], "count": counts_by.get(name, 0)}
+            for name, c in natives_vimp.load().get("contributors", {}).items()
+        ],
     }
 
     named_payload = {
@@ -250,6 +263,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         f"| CFX / VI:MP scripting API | {c['cfx']} | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |",
         f"| Built-in events | {c['events']} | Server & client lifecycle, player, combat, entity, and NUI events |",
         f"| Confirmed GTA VI natives | {c['confirmed']:,} | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including {c['vimp']} named by VI:MP |",
+        f"| Community-named GTA VI natives | {c['community']:,} | Named by contributors outside VI:MP (credited below), also callable as `N_0x<hash>` |",
         f"| Guide-named GTA VI natives | {c['guide']:,} | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |",
         f"| Unnamed GTA VI natives | {c['unnamed']:,} | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |",
         "",
@@ -309,6 +323,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "- **Verified (`verified`):** Behavior verified by hand in game.",
         "- **Corroborated (`corroborated`):** Guide name corroborated by layout/sort order.",
         "- **Inferred (`inferred`):** Name inferred from layout bracket and signature.",
+        "- **Community (`community`):** Named by a contributor outside VI:MP, who tested it in game; credited by name. Also callable as `N_0x<hash>`.",
         "- **Guide (`guide`):** Community guide name (`_...`) without binary verification yet.",
         "- **Conflict (`conflict`):** Guide name that conflicts with layout order — test carefully.",
         "- **Unnamed (`unnamed`):** Known hash and cell signature only (`N_0x<hash>`).",
@@ -316,6 +331,11 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "## Attribution & licence",
         "",
         meta["attribution"],
+        "",
+    ]
+    for ct in meta.get("contributors", []):
+        lines.append(f"- **{ct['count']}** native names by [{ct['name']}]({ct['url']}): {ct['what']}")
+    lines += [
         "",
         "No game files, binary RVAs, or disassembled game code are included in these catalogs.",
         "",
