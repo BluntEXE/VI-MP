@@ -155,8 +155,8 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| N1 | Pedestrians walking near a player | Done | Up to 24 | 100 |
-| N2 | Two players on the same street, both games made people | Untested | One game makes the people where two players meet (the lower id); the other removes its own and shows those copies, so nobody sees them twice | 70 |
+| N1 | Pedestrians walking near a player | Off | Not shared for now (2026-12-20): each game deletes the game's own people, so every player sees players only. The code stays: up to 24 | 75 |
+| N2 | Two players on the same street, both games made people | Off | No people are shared for now, and each game deletes its own. When it comes back: one game makes the people where two players meet (the lower id); the other removes its own and shows those copies | 70 |
 | N3 | The owner walks away or leaves | Off | | 75 |
 | N4 | An NPC in a scenario (sitting, smoking, on the phone) | Off | | 75 |
 | N5 | An NPC reacts to a player (flinch, hands up, flee, cower) | Off | | 75 |
@@ -175,13 +175,13 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| T1 | Moving traffic near a player | Untested | Up to 12 cars within 150 m; the driver rides along when it is among the people shared. Its poses carry its velocity, pitch and roll (they went as 0, so its copies were steered at 0 m/s, #361) | 75 |
-| T2 | Parked cars | Untested | Up to 16. A parked car that gets a driver or moves is driven traffic from then on: a car the game had just made, its driver in a moment later, drove off sent once a second at 0 m/s and its copies jumped 7-16 m every second (#361) | 75 |
+| T1 | Moving traffic near a player | Off | Not shared for now (2026-12-20): each game keeps a world of players and their cars, and the game's own cars are deleted wherever they appear. The code stays: up to 12 cars within 150 m, poses with velocity, pitch and roll (#361) | 75 |
+| T2 | Parked cars | Off | Not shared for now (2026-12-20), with the moving traffic. The code stays: up to 16, a parked car that gets a driver or moves is driven traffic from then on (#361) | 75 |
 | T3 | A player takes a car from the traffic (pulls the NPC driver out) | Partial | Shown once: the car becomes that player's, no longer traffic | 50 |
 | T4 | Traffic reacts to a player (horn, swerve, brake, crash) | Partial | Seen through the cars' poses | 50 |
 | T5 | Traffic lights | Missing | | 0 |
 | T6 | Police, ambulances, fire trucks answering a call | Off | | 75 |
-| T7 | The traffic of two games overlaps | Untested | One game makes the cars where two players meet (the lower id); the other removes its own and shows those copies | 70 |
+| T7 | The traffic of two games overlaps | Off | No traffic is shared for now, and each game deletes its own. When it comes back: one game makes the cars where two players meet (the lower id); the other removes its own and shows those copies | 70 |
 
 ## The world
 

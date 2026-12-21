@@ -1825,6 +1825,7 @@ mod handover {
         use vimp_proto::{VehState, NODE_MOTION, NODE_NPC_REACT, NODE_VEHSTATE};
         let xs = [0.0, 200.0];
         let (mut w, ids, car) = setup(Conditions::PERFECT, 5, &xs);
+        w.core.cfg.npc_sync = true;  // off as the server ships for now; this reads a shared person's reaction
         let (a, ida) = (ids[0], w.id(ids[0]));
         let see = |w: &World, net: u16| w.core.entity_view(net).unwrap();
         let drive = |w: &mut World| {
@@ -3997,10 +3998,10 @@ fn utc_dates_and_file_safe_names() {
 
 /// People shared (HELLO_NPCS): a client that says so is answered with the most it may share, may claim that many
 /// ENTITY_PED entities (apart from its vehicles), and the others see them; one that did not say so claims none.
-/// `npc_sync` is on as the server ships; off (tests only): no answer, no people.
+/// `npc_sync` is off as the server ships for now (no answer, no people); on (tests only): shared.
 #[test]
 fn people_are_shared_after_hello_npcs_within_their_own_limit() {
-    assert!(Config::default().npc_sync, "the game's own people are shared by default");
+    assert!(!Config::default().npc_sync, "the game's own people are not shared for now");
     use vimp_proto::{blob, Item, ENTITY_PED};
     fn items(core: &mut Core, to: SocketAddr) -> Vec<Item> {
         core.take_out()
@@ -5232,13 +5233,13 @@ fn a_game_that_never_reports_is_put_out_but_not_on_the_server_s_own_machine() {
     assert!(not_taken(&r).is_some_and(|s| s.contains("cannot be read")), "{:?}", r.core.log);
 }
 
-/// As the server ships: the game's own people, traffic and parked cars are shared (HELLO_NPCS and HELLO_TRAFFIC are
-/// answered; one game makes them where two players meet). Handing them over stays off.
+/// As the server ships for now: the game's own people, traffic and parked cars are not shared (HELLO_NPCS and
+/// HELLO_TRAFFIC get no answer); players' vehicles still are. Handing over stays off.
 #[test]
-fn ambient_people_and_traffic_are_shared_by_default() {
+fn ambient_people_and_traffic_are_not_shared_by_default() {
     use vimp_proto::{blob, Item};
     let cfg = Config::default();
-    assert!(cfg.npc_sync && !cfg.npc_handover && cfg.traffic_sync && cfg.parked_sync && !cfg.traffic_handover);
+    assert!(!cfg.npc_sync && !cfg.npc_handover && !cfg.traffic_sync && !cfg.parked_sync && !cfg.traffic_handover);
     let mut core = Core::new(cfg);
     core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 1), 0);
     let _ = core.take_out();
@@ -5259,8 +5260,8 @@ fn ambient_people_and_traffic_are_shared_by_default() {
         })
         .collect();
     assert!(answered.contains(&blob::KIND_HELLO_VEHICLES), "players' vehicles are still shared");
-    assert!(answered.contains(&blob::KIND_HELLO_NPCS), "the game's own people are shared (one game makes them where two players meet)");
-    assert!(answered.contains(&blob::KIND_HELLO_TRAFFIC), "and the game's own traffic and parked cars");
+    assert!(!answered.contains(&blob::KIND_HELLO_NPCS), "the game's own people are not shared");
+    assert!(!answered.contains(&blob::KIND_HELLO_TRAFFIC), "the game's own traffic and parked cars are not shared");
 }
 
 #[test]

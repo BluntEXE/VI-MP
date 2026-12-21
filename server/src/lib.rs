@@ -190,9 +190,9 @@ pub struct Config {
     /// 10 ms: at most ~100 a second per client, and no wait at all with a few players. 0: each at once.
     pub relay_batch_ms: u64,
     /// Players whose game says HELLO_NPCS share the game's own people near them (ENTITY_PED claims) and see the
-    /// others'. Always on, no server.cfg setting: where two players meet, the client of the lower id makes the people
-    /// and the other removes its own (client/npcowner.h), so nobody sees them twice. An older client never says
-    /// HELLO_NPCS. Off (tests only): no answer to HELLO_NPCS, so no one shares any.
+    /// others'. Off for now, no server.cfg setting (2026-12-20, with the traffic: each game keeps a world of players
+    /// only): no answer to HELLO_NPCS, so no one shares any. true (tests only) is the old behaviour: where two players
+    /// meet, the client of the lower id makes the people and the other removes its own (client/npcowner.h).
     pub npc_sync: bool,
     /// vimp_npc_max: the most people one player shares at once (1..=MAX_NPC_CLAIMS, default 24); apart from the
     /// MAX_CLAIMS vehicles.
@@ -252,9 +252,11 @@ pub struct Config {
     /// S10 (vimp_npc_handover, off by default): hand over shared NPCs to the nearest capable player when their
     /// owner disconnects or releases them instead of deleting them.
     pub npc_handover: bool,
-    /// S13–S15: shared traffic and parked cars, always on (no server.cfg setting): where two players meet, the client
-    /// of the lower id makes the cars and the other removes its own (client/npcowner.h). S16, handing a car over when
-    /// its owner leaves, stays off for now.
+    /// S13–S15: shared traffic and parked cars, off for now (no server.cfg setting; 2026-12-20: a police car one player
+    /// saw stood in the other's game too, and the shared cars brought more trouble than they solved). Off, HELLO_TRAFFIC
+    /// gets no answer, so no client shares the game's own cars. true (tests only) is the old behaviour: where two
+    /// players meet, the client of the lower id makes the cars and the other removes its own (client/npcowner.h).
+    /// S16, handing a car over when its owner leaves, stays off.
     pub traffic_sync: bool,
     pub parked_sync: bool,
     pub traffic_handover: bool,
@@ -300,7 +302,7 @@ impl Default for Config {
             recv_batch: 64,
             min_client: None,
             server_keys: true,
-            npc_sync: true,
+            npc_sync: false,
             npc_max: DEFAULT_NPC_CLAIMS,
             npc_damage: true,
             vehicle_keep_ms: DEFAULT_VEHICLE_KEEP_MS,
@@ -314,8 +316,8 @@ impl Default for Config {
             max_dgram_bytes: vimp_proto::SNAPSHOT_MAX_BYTES,
             net_budget_kbps: 512,
             npc_handover: false,
-            traffic_sync: true,
-            parked_sync: true,
+            traffic_sync: false,
+            parked_sync: false,
             traffic_handover: false,
             traffic_max: traffic::DEFAULT_TRAFFIC_MAX,
             parked_max: traffic::DEFAULT_PARKED_MAX,

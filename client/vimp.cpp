@@ -328,7 +328,9 @@ struct Settings {
     // made (a pointer new in its ped pool) is deleted at once, wherever it is, before it is seen walking about.
     // The server's vimp_world_sweep_new sets it for everyone.
     // npcsync.h, with a server that says HELLO_NPCS: the game's own people near us are shared, and the others' shown.
-    bool npcSync = true;  // no setting; where two players meet one game makes the people (npcowner.h)
+    // Off for now, no setting (2026-12-20, with the traffic): we never say HELLO_NPCS, show no one's people, and the
+    // world sweep takes the game's own away. true brings back the sharing (one game makes the people, npcowner.h).
+    bool npcSync = false;
     bool npcDamage = true;                   // npc_damage=0: copies of shared people stay invincible, as before
     bool npcOutfit = true;                   // npc_outfit=0: shared people's clothes are not sent or put on, as before
     bool npcOutfitFallback = true;           // npc_outfit_fallback=0: a person's copy left half undressed stays so, as before
@@ -364,10 +366,14 @@ struct Settings {
     std::string theme;                       // theme: a theme's name, none, or empty: the one installed last
     // Phase 1-6 sync plan: every feature is always on (objects, NPCs, traffic, crime, vehicle and player polish), each
     // negotiated with the server in its HELLO_*. Only these tune it.
-    // S13-S15 shared ambient traffic and parked cars, no setting: where two players meet one game makes the cars
-    // (trafficsync.h, npcowner.h), so the same parked car is not shown twice.
-    bool trafficSync = true;
-    bool parkedSync = true;
+    // S13-S15 shared ambient traffic and parked cars: off for now, no setting (2026-12-20: sharing the game's own cars
+    // brought more trouble than it solved; a police car one player saw stood in the other's game too). We never say
+    // HELLO_TRAFFIC (nor HELLO_NPCS, above), so even a server that still shares them shares none of ours and sends us
+    // none; every game keeps its world to players and their cars, and the world sweep (clearworld.h) takes the game's
+    // own people and cars away. The code
+    // stays (trafficsync.h, npcowner.h): true again here and on the server brings it back.
+    bool trafficSync = false;
+    bool parkedSync = false;
     int trafficMax = 12;                     // S13: traffic_max
     int parkedMax = 16;                      // S14: parked_max
     float trafficRadius = 150.0f;            // S13: traffic_radius
