@@ -1543,6 +1543,10 @@
     const modeLine = [m[0], st.join.language].filter(Boolean).join(' · ') || joinMode();
     const res = st.join.resources || [];
     const photo = st.join.photo ? `background-image:url('${esc(st.join.photo)}')` : '';
+    // The panel is drawn again on every step of the download, several times a second: where the player scrolled it
+    // stays, or each new line would throw them back to the top.
+    const was = el.querySelector('.body-pane');
+    const top = was ? was.scrollTop : 0;
     el.innerHTML = `<div class="join-backdrop" aria-hidden="true"></div>
       <aside class="detail join-panel">
       <div class="photo" style="${photo}"><div class="over"><div class="mode">${esc(modeLine)}</div><h2 class="${titleFit(name)}" title="${esc(name)}">${esc(name)}</h2></div></div>
@@ -1560,6 +1564,7 @@
       </div>
       <div class="enter"><div class="connect no"><span>${esc(step)}</span><small class="num">${pct}%</small></div></div>
       </aside>`;
+    if (top) { const pane = el.querySelector('.body-pane'); if (pane) pane.scrollTop = top; }
   };
   // `action`: the player has a step to do on this PC (the server did not refuse anything): the panel says so and
   // stays longer, as it is read, until a click closes it.
