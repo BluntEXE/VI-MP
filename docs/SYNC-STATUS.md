@@ -143,7 +143,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | X1 | Two cars driven by players crash | Partial | Each game hits the other's copy, now drawn in the present | 50 |
-| X2 | A car hits another player's parked car | Missing | The parked car does not move in its owner's game | 0 |
+| X2 | A car hits another player's parked car | Untested | The car goes to the driver about to hit it 0.6 s before the crash (blob PUSH from farther off; #526), so their game does the crash and the others see it thrown. With bots it came 380 ms before the touch at 200 ms of ping, 220 ms after it before. Not yet checked in the game | 50 |
 | X3 | A car hits a player on foot | Partial | Damage works; the point of contact is off | 50 |
 | X4 | A car hits a shared NPC | Partial | Damage works; the ragdoll in part | 60 |
 | X5 | A player pushes another | Partial | | 40 |

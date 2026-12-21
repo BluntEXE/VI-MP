@@ -13,6 +13,7 @@
 mod activities;
 mod jumptest;
 
+mod ramtest;
 mod scenario;
 use vimp_bot::{synctest, suite::Suite};
 
@@ -100,7 +101,8 @@ fn usage() -> ! {
          \x20        [--hit-cars]   (with --synctest: the car lane's bot breaks windows and tyres of players' cars near it)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
 \n                  [--replay vimp-rec-<name>.csv [--offset 1.5,0]]   (one bot that plays a recording, in a loop)\n\
-         \x20        --scenario car --for <player> [--name botcar] [--path line|circle|park] [--speed 5] [--drive 30] [--car-model 0x..] [--wait 300]"
+         \x20        --scenario car --for <player> [--name botcar] [--path line|circle|park] [--speed 5] [--drive 30] [--car-model 0x..] [--wait 300]\n\
+         \x20        --scenario ram   (pairs of bots: one drives into the other's parked car; says when the car became the driver's)"
     );
     std::process::exit(2)
 }
@@ -357,8 +359,9 @@ fn gait(vel: [f32; 3]) -> u8 {
 fn scenario_args() -> Option<scenario::Scenario> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let i = args.iter().position(|a| a == "--scenario")?;
-    if args.get(i + 1).map(String::as_str) != Some("car") {
-        eprintln!("--scenario: only \"car\" is known");
+    let ram = args.get(i + 1).map(String::as_str) == Some("ram");
+    if !ram && args.get(i + 1).map(String::as_str) != Some("car") {
+        eprintln!("--scenario: only \"car\" and \"ram\" are known");
         std::process::exit(2)
     }
     let mut s = scenario::Scenario {
@@ -388,6 +391,9 @@ fn scenario_args() -> Option<scenario::Scenario> {
             "--model" => s.ped_model = u64::from_str_radix(v.trim_start_matches("0x"), 16).unwrap_or_else(|_| usage()),
             _ => usage(),
         }
+    }
+    if ram {
+        std::process::exit(ramtest::run(s.server, s.car_model, s.ped_model));
     }
     if s.target.is_empty() {
         eprintln!("--scenario car needs --for <player name>");

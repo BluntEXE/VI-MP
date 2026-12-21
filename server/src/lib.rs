@@ -125,9 +125,9 @@ pub const AREA_LEAVE: f32 = 100.0;
 pub const AREA_DWELL_MS: u64 = 5_000;
 pub const AREA_EVERY_MS: u64 = 1_000;
 /// A player who pushes a vehicle no one drives (blob::KIND_PUSH) is given it when within PUSH_REACH metres of its last
-/// pose, and it last changed hands at least PUSH_HOLD_MS ago: two players pushing the same car do not pass it back and
-/// forth on every touch.
-pub const PUSH_REACH: f32 = 12.0;
+/// pose (farther when the car they drive closes in on it fast: blob::push_reach), and it last changed hands at least
+/// PUSH_HOLD_MS ago: two players pushing the same car do not pass it back and forth on every touch.
+pub const PUSH_REACH: f32 = blob::PUSH_REACH_M;
 pub const PUSH_HOLD_MS: u64 = 3_000;
 /// A window or tyre a player breaks on their copy of someone else's vehicle (blob::KIND_VEH_HIT) is passed to its owner
 /// when the player is within VEH_HIT_REACH metres of its last pose (a shot from farther off is not believed), and at
@@ -2813,7 +2813,7 @@ impl Core {
                     }
                     blob::KIND_HELLO_VEHICLES if !p.vehicles => {
                         p.vehicles = true;
-                        self.blob_to(id, blob::KIND_HELLO_VEHICLES, &[blob::VEHICLES_PARK | blob::VEHICLES_PUSH]);
+                        self.blob_to(id, blob::KIND_HELLO_VEHICLES, &[blob::VEHICLES_PARK | blob::VEHICLES_PUSH | blob::VEHICLES_RAM]);
                         // What it sees now, as it is (it learns of the others as they come into range).
                         let seen: Vec<u16> = self.players[&id].sees.iter().copied().collect();
                         for net in seen {
@@ -3918,7 +3918,7 @@ impl Core {
     }
 
     /// `id` pushes vehicle `net` (KIND_PUSH): it is theirs when no one drives it, it is someone else's (or the
-    /// server's), they are within PUSH_REACH of it in its bucket, it did not change hands in the last PUSH_HOLD_MS and
+    /// server's), they are within PUSH_REACH of it in its bucket (or the car they drive is about to hit it: `ramming`), it did not change hands in the last PUSH_HOLD_MS and
     /// is not waiting for a new owner's first pose, and (shared traffic or parked cars) they share traffic. Else
     /// nothing: the pusher's game keeps pushing a copy, as before.
     fn on_push(&mut self, id: u16, net: u16) {
@@ -3940,9 +3940,24 @@ impl Core {
         let Some(at) = self.player_pos(id) else { return };
         let d2 = (at[0] - pose.pos[0]).powi(2) + (at[1] - pose.pos[1]).powi(2) + (at[2] - pose.pos[2]).powi(2);
         if d2 > PUSH_REACH * PUSH_REACH {
-            return;
+            let Some((dist, closing)) = self.ramming(id, bucket, &pose) else { return };
+            let who = self.who(id);
+            self.log.push(format!("vehicle {net}: {who} is about to hit it ({dist:.0} m away, closing at {closing:.0} m/s)"));
         }
         self.hand_over(net, id, blob::OWNER_PUSHED);
+    }
+
+    /// The car `id` drives and simulates closes in on a vehicle at `pose` fast enough to hit it before a hand-over asked
+    /// for at the touch would arrive (blob::push_reach): how far it is and how fast it closes in, from the poses we have.
+    fn ramming(&self, id: u16, bucket: i32, pose: &Pose) -> Option<(f32, f32)> {
+        let car = self.entities.values().find(|e| {
+            e.kind == ENTITY_VEHICLE && e.owner == id && e.bucket == bucket && e.seats.get(&-1).is_some_and(|s| s.0 == id)
+        })?;
+        let (_, at) = car.pose?;
+        let d: [f32; 3] = std::array::from_fn(|k| pose.pos[k] - at.pos[k]);
+        let dist = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let closing = (0..3).map(|k| d[k] * (at.vel[k] - pose.vel[k])).sum::<f32>() / dist.max(0.1);
+        (dist <= blob::push_reach(closing)).then_some((dist, closing))
     }
 
     /// `id` broke `windows` and `tyres` on its copy of vehicle `net` (KIND_VEH_HIT): passed to the vehicle's owner, whose
