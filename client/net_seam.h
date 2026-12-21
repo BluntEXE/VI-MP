@@ -21,6 +21,10 @@ void netClose();
 // the whole answer, headers included, up to 32 KB. true: the connection was made (the answer may still be empty).
 // Blocking: call it from a worker thread only.
 bool netHttpGet(const std::string& host, const std::string& port, const std::string& path, std::string* body);
+#ifdef VIMP_RELAY_TRANSPORT
+// The numeric host:port a server name resolves to, asked of the helper (the game has no DNS). Empty when it fails.
+std::string netResolveEndpoint(const std::string& host, const std::string& port);
+#endif
 // Linux only (the game has no network): runs `program` (the vimp launcher) with the network and returns what it printed
 // (25 s at most). false: it could not be started. Blocking, worker thread.
 // Its error output is in `out` too.

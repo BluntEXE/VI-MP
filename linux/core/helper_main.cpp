@@ -17,12 +17,17 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <netdb.h>
+#include <sys/socket.h>
+
 #include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
+
+#include "udp_socket.hpp"
 
 using namespace vimp_linux;
 
@@ -34,6 +39,20 @@ int main(int argc, char** argv) {
         std::getline(std::cin, password);
         const std::string line = sf::fetch(argv[2], argv[3], argv[4], password, argv[5]);
         std::printf("%s\n", line.c_str());
+        return 0;
+    }
+    if (argc == 4 && std::string(argv[1]) == "--resolve") {
+        UdpSocket probe;
+        std::string error;
+        if (!probe.open(argv[2], static_cast<uint16_t>(std::atoi(argv[3])), error)) return 1;
+        sockaddr_storage peer{};
+        socklen_t length = sizeof peer;
+        if (getpeername(probe.fd(), reinterpret_cast<sockaddr*>(&peer), &length) != 0) return 1;
+        char host[NI_MAXHOST]{}, service[NI_MAXSERV]{};
+        if (getnameinfo(reinterpret_cast<const sockaddr*>(&peer), length, host, sizeof host, service, sizeof service,
+                        NI_NUMERICHOST | NI_NUMERICSERV) != 0)
+            return 1;
+        std::printf(peer.ss_family == AF_INET6 ? "[%s]:%s\n" : "%s:%s\n", host, service);
         return 0;
     }
     if (argc == 5 && std::string(argv[1]) == "--http") {

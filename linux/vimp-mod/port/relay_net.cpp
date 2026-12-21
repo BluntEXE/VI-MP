@@ -221,6 +221,13 @@ bool netHttpGet(const std::string &host, const std::string &port, const std::str
     return runHelper({"--http", host, port, path}, "", 6000, &out) && vimp_linux::decodeHttpReply(out, body);
 }
 
+std::string netResolveEndpoint(const std::string &host, const std::string &port) {
+    std::string out;
+    if (!runHelper({"--resolve", host, port}, "", 4000, &out)) return {};
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
+    return out;
+}
+
 std::string netStreamFetch(const std::string &host, const std::string &port, const std::string &server,
                            const std::string &password) {
     std::string out;

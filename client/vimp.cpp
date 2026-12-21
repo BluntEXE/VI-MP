@@ -10581,7 +10581,12 @@ void scriptMain() {
             in_addr v4{};
             if (inet_pton(AF_INET, host.c_str(), &v4) == 1) return host + a.substr(colon);
             if (inet_pton(AF_INET6, host.c_str(), &v6) == 1) return "[" + host + "]" + a.substr(colon);
-            return {};
+            static std::string named, resolved;
+            if (named != a) {
+                named = a;
+                resolved = netResolveEndpoint(host, a.substr(colon + 1));
+            }
+            return resolved;
 #else
             if (g_myId < 0 || g_sock == INVALID_SOCKET) return {};
             return server_endpoint::numeric(g_server, g_serverLen);
