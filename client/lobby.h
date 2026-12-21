@@ -126,7 +126,11 @@ void refresh() {
         std::vector<serverlist::Server> list;
         if (host.empty())
             error = "vimp.exe was not found: open VI:MP once (Connect or `vimp install`)";
+#ifdef VIMP_RELAY_TRANSPORT
+        else if (!netRunProgram(iniString("nui_host", ""), {"servers", "--public", "--tsv"}, &out))
+#else
         else if (!capture(serverlist::listCommand(host), out))
+#endif
             error = "vimp.exe did not start";
         else {
             list = serverlist::parse(out);
@@ -231,6 +235,21 @@ void press(const serverlist::Server& s, uint64_t now) {
         int code = -1;
         DWORD error = ERROR_SUCCESS;
         HANDLE process = nullptr;
+#ifdef VIMP_RELAY_TRANSPORT
+        const std::string vimp = iniString("nui_host", "");
+        const std::vector<std::string> play = {"play", addr, "--larp", kit::narrow(layerExe()), "--after-pid",
+                                               std::to_string(GetCurrentProcessId())};
+        std::vector<std::string> dry = play;
+        dry.push_back("--dry-run");
+        if (!netRunProgram(vimp, dry, &out))
+            why = "vimp.exe did not start";
+        else {
+            for (const std::string& l : serverlist::split(out, '\n'))
+                if (l.rfind("vimp: ", 0) == 0) why = l.substr(6);
+            if (!why.empty() && why.back() == '\r') why.pop_back();
+            if (why.empty() && !netStartDetached(vimp, play, g_dir + "vimp-switch.log")) why = "vimp.exe did not start";
+        }
+#else
         if (!capture(cmd + L" --dry-run", out, &code))
             why = "vimp.exe did not start";
         else if (code != 0) {
@@ -242,9 +261,14 @@ void press(const serverlist::Server& s, uint64_t now) {
         } else if (!(process = startDetached(cmd, g_dir + "vimp-switch.log", error))) {
             why = "Could not start vimp.exe (Windows error " + std::to_string(error) + ")";
         }
-        if (process) {
-            logf("lobby: %s picked: launcher started; check vimp-switch.log for its next steps", addr.c_str());
-            g_switchProcess.store(process);
+#endif
+        if (why.empty()) {
+            if (process) {
+                logf("lobby: %s picked: launcher started; check vimp-switch.log for its next steps", addr.c_str());
+                g_switchProcess.store(process);
+            } else {
+                logf("lobby: %s picked: vimp.exe starts the game again on it, this one closes", addr.c_str());
+            }
             g_quitAt = GetTickCount64() + 1500;
         } else {
             logf("lobby: cannot start the game on %s: %s", addr.c_str(), why.c_str());
@@ -268,9 +292,13 @@ void step(bool worldUp, uint64_t now) {
     if (quitAt && now >= quitAt) {
         HANDLE process = g_switchProcess.exchange(nullptr);
         g_quitAt = 0;
+#ifdef VIMP_RELAY_TRANSPORT
+        const DWORD state = WAIT_TIMEOUT;
+#else
         const DWORD state = process ? WaitForSingleObject(process, 0) : WAIT_FAILED;
+#endif
         if (state == WAIT_TIMEOUT) {
-            CloseHandle(process);
+            if (process) CloseHandle(process);
             logf("%s", crashlog::switchCloseMessage);
             markServerSwitchIntent();
             if (!TerminateProcess(GetCurrentProcess(), 0)) {
