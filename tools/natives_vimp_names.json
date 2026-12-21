@@ -176,7 +176,7 @@
   "contributors": {
     "Schrubbdiwupp": {
       "url": "https://discord.com/users/271359742511808512",
-      "what": "natives-batch1 (2026-12-20, TARS & Schrubbi): 364 names for natives of build 1.0.2.1 the NativeDB left unnamed, each from a reference entry with the exact native hash; its author tested them in the game. 'calls' is the number of call sites in the game's 1.0.2.1 story scripts."
+      "what": "natives-batch1 (2026-12-20, TARS & Schrubbi): names for natives of build 1.0.2.1 the NativeDB left unnamed, each taken from a reference entry with the exact native hash and tested in the game by its author."
     }
   },
   "community": {

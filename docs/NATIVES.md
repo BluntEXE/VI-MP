@@ -145,7 +145,7 @@ Every game native in `docs/natives-named.json` and [vimp.app/natives](https://vi
 - **Verified (`verified`):** Behavior verified by hand in game.
 - **Corroborated (`corroborated`):** Guide name corroborated by layout/sort order.
 - **Inferred (`inferred`):** Name inferred from layout bracket and signature.
-- **Community (`community`):** Named by a contributor outside VI:MP, who tested it in game; credited by name. Also callable as `N_0x<hash>`.
+- **Community (`community`):** Named by a contributor outside VI:MP, who tested it in game; credited by name on its page. Also callable as `N_0x<hash>`.
 - **Guide (`guide`):** Community guide name (`_...`) without binary verification yet.
 - **Conflict (`conflict`):** Guide name that conflicts with layout order — test carefully.
 - **Unnamed (`unnamed`):** Known hash and cell signature only (`N_0x<hash>`).
@@ -154,6 +154,6 @@ Every game native in `docs/natives-named.json` and [vimp.app/natives](https://vi
 
 GTA VI NativeDB from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0, via ViceHook. VI:MP scripting layer and docs are GPL-3.0-or-later.
 
-- **361** native names by [Schrubbdiwupp](https://discord.com/users/271359742511808512): natives-batch1 (2026-12-20, TARS & Schrubbi): 364 names for natives of build 1.0.2.1 the NativeDB left unnamed, each from a reference entry with the exact native hash; its author tested them in the game. 'calls' is the number of call sites in the game's 1.0.2.1 story scripts.
+- **361** native names by [Schrubbdiwupp](https://discord.com/users/271359742511808512): natives-batch1 (2026-12-20, TARS & Schrubbi): names for natives of build 1.0.2.1 the NativeDB left unnamed, each taken from a reference entry with the exact native hash and tested in the game by its author.
 
 No game files, binary RVAs, or disassembled game code are included in these catalogs.

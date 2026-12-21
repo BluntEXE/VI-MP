@@ -323,7 +323,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "- **Verified (`verified`):** Behavior verified by hand in game.",
         "- **Corroborated (`corroborated`):** Guide name corroborated by layout/sort order.",
         "- **Inferred (`inferred`):** Name inferred from layout bracket and signature.",
-        "- **Community (`community`):** Named by a contributor outside VI:MP, who tested it in game; credited by name. Also callable as `N_0x<hash>`.",
+        "- **Community (`community`):** Named by a contributor outside VI:MP, who tested it in game; credited by name on its page. Also callable as `N_0x<hash>`.",
         "- **Guide (`guide`):** Community guide name (`_...`) without binary verification yet.",
         "- **Conflict (`conflict`):** Guide name that conflicts with layout order — test carefully.",
         "- **Unnamed (`unnamed`):** Known hash and cell signature only (`N_0x<hash>`).",
