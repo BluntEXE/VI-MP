@@ -30,12 +30,24 @@ constexpr uint32_t kSetScale = 0x3E957B0;
 constexpr uint8_t kSetScaleBytes[16] = {0x48, 0x83, 0xEC, 0x18, 0xC5, 0xF8, 0x29, 0x34, 0x24,
                                         0x80, 0x3D, 0xB8, 0x2A, 0xA6, 0x05, 0x00};
 
+// camCinematicDirector::Update (game+0x5069700) starts with `cmp byte ptr [game+0x99FD464], 0; jne ret`.
+// Setting that byte to 2 (not 1, which enters an alternate path at game+0xDDD0ED) skips the cinematic director
+// completely, preventing both vehicle crash slow-motion cutaways (which otherwise re-write scales[0] every frame
+// via camManager at game+0xF52140) and AFK idle camera orbits.
+constexpr uint32_t kCinUpdate = 0x5069700;
+constexpr uint32_t kCinDisable = 0x99FD464;
+constexpr uint8_t kCinUpdateBytes[13] = {0x80, 0x3D, 0x5D, 0x3D, 0x99, 0x04, 0x00,
+                                         0x0F, 0x85, 0xD2, 0x01, 0x00, 0x00};
+
 constexpr int kButtonCount = 3;
 
 struct State {
-    int mem = 0;  // 0 not looked at, 1 the bytes match, -1 another build
+    int mem = 0;     // 0 not looked at, 1 the bytes match, -1 another build
+    int cinMem = 0;  // 0 not looked at, 1 camCinematicDirector bytes match, -1 another build
     float* scales = nullptr;
     float* fin = nullptr;
+    uint8_t* cinDisable = nullptr;
+    bool cinBroken = false;
     uint64_t lastAbility = 0;
     bool abilityBroken = false, timeBroken = false, slow = false;
     int lines = 0, slotsSaid = -1;
@@ -95,6 +107,13 @@ bool guardedReset(int mask) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+bool guardedDisableCinematic() {
+    __try {
+        if (*g.cinDisable != 2) *g.cinDisable = 2;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 void say(const char* fmt, ...) {
     if (g.lines >= 60) return;
     char b[300];
@@ -116,6 +135,16 @@ void step(Ped me, uint64_t now) {
             g.fin = reinterpret_cast<float*>(base + kFinal);
         }
         say("block_slowmo on: special abilities disabled%s", g.mem == 1 ? ", the world's speed held at 1" : " (another build: the time scales are not read)");
+    }
+    if (!g.cinMem) {
+        auto* base = static_cast<uint8_t*>(getGameBase());
+        g.cinMem = base && std::memcmp(base + kCinUpdate, kCinUpdateBytes, sizeof kCinUpdateBytes) == 0 ? 1 : -1;
+        if (g.cinMem == 1) g.cinDisable = base + kCinDisable;
+        say("cinematic director %s", g.cinMem == 1 ? "disabled (no crash slowmo / idle cam)" : "not patched (another build)");
+    }
+    if (g.cinMem == 1 && !g.cinBroken && !guardedDisableCinematic()) {
+        g.cinBroken = true;
+        say("cinematic director flag could not be written; left alone from now on");
     }
     if (!g.buttonsBroken) {
         if (!g.buttons[0])
