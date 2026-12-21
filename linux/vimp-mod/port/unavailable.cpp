@@ -62,13 +62,3 @@ void forget(Owner, int) noexcept {}
 void release(Owner) noexcept {}
 }  // namespace map_categories
 
-namespace map_tooltip {
-const char* init(uintptr_t, uint32_t, Log) noexcept { return "not ported to Linux yet"; }
-const char* set(int, std::string_view, std::string_view) noexcept { return "unsupported"; }
-void forget(int) noexcept {}
-}  // namespace map_tooltip
-
-namespace native_blip_names {
-const char* init(uintptr_t, uint32_t) { return "not ported to Linux yet"; }
-const char* set(int, const char*, size_t) { return "unsupported"; }
-}  // namespace native_blip_names

@@ -25,10 +25,32 @@ bool matches(uintptr_t image, uintptr_t offset, const char (&bytes)[N]) {
 
 } // namespace
 
+#ifndef _WIN32
+// MB_ERR_INVALID_CHARS: the conversion on Linux replaces bad bytes, so refuse them here first.
+static bool wellFormedUtf8(const unsigned char* p, size_t n) noexcept {
+    for (size_t i = 0; i < n;) {
+        const unsigned char c = p[i];
+        size_t len = c < 0x80 ? 1 : (c >= 0xC2 && c <= 0xDF) ? 2 : (c >= 0xE0 && c <= 0xEF) ? 3 : (c >= 0xF0 && c <= 0xF4) ? 4 : 0;
+        if (!len || i + len > n) return false;
+        for (size_t k = 1; k < len; ++k)
+            if ((p[i + k] & 0xC0) != 0x80) return false;
+        if (len == 3 && ((c == 0xE0 && p[i + 1] < 0xA0) || (c == 0xED && p[i + 1] >= 0xA0))) return false;
+        if (len == 4 && ((c == 0xF0 && p[i + 1] < 0x90) || (c == 0xF4 && p[i + 1] >= 0x90))) return false;
+        i += len;
+    }
+    return true;
+}
+#endif
+
 bool validText(const char* text, size_t n) noexcept {
     if (!text || !n || n > 64) return false;
     wchar_t chars[64];
+#ifdef _WIN32
     int count = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text, static_cast<int>(n), chars, 64);
+#else
+    if (!wellFormedUtf8(reinterpret_cast<const unsigned char*>(text), n)) return false;
+    int count = MultiByteToWideChar(CP_UTF8, 0, text, static_cast<int>(n), chars, 64);
+#endif
     bool visible = false;
     for (int i = 0; i < count; ++i) {
         wchar_t c = chars[i];
@@ -41,13 +63,14 @@ bool validText(const char* text, size_t n) noexcept {
 namespace {
 // No Lua calls under the game's lock. Apply copies the text even when the game queues the update.
 const char* submit(int handle, const char* text) {
-    using Lock = void (*)(void*);
-    using Lookup = void* (*)(int);
-    using Make = void* (*)(void*, const char*, bool);
-    using Apply = void (*)(void*, const void*);
-    using Free = void (*)(void*);
+    using Lock = void(__fastcall*)(void*);
+    using Lookup = void*(__fastcall*)(int);
+    using Make = void*(__fastcall*)(void*, const char*, bool);
+    using Apply = void(__fastcall*)(void*, const void*);
+    using Free = void(__fastcall*)(void*);
     alignas(16) unsigned char label[16] = {};
     void* guard = reinterpret_cast<void*>(base + kGuard);
+#ifdef _WIN32
     const char* error = "blip_missing";
     __try {
         reinterpret_cast<Lock>(base + kLock)(guard);
@@ -69,6 +92,33 @@ const char* submit(int handle, const char* text) {
         base = 0;
         return "game_fault";
     }
+#else
+    const char* volatile error = "blip_missing";
+    volatile bool locked = false, madeLabel = false;
+    __try {
+        reinterpret_cast<Lock>(base + kLock)(guard);
+        locked = true;
+        void* blip = reinterpret_cast<Lookup>(base + kLookup)(handle);
+        if (blip && *reinterpret_cast<const int*>(static_cast<unsigned char*>(blip) + 0x140) == handle) {
+            reinterpret_cast<Make>(base + kMake)(label, text, true);
+            madeLabel = true;
+            reinterpret_cast<Apply>(base + kApply)(blip, label);
+            error = nullptr;
+            reinterpret_cast<Free>(base + kFree)(label);
+            madeLabel = false;
+        }
+        reinterpret_cast<Lock>(base + kUnlock)(guard);
+        locked = false;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        // Without __finally: give back what the game was holding, or its next call waits on the lock for good.
+        __try {
+            if (madeLabel) reinterpret_cast<Free>(base + kFree)(label);
+            if (locked) reinterpret_cast<Lock>(base + kUnlock)(guard);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {}
+        base = 0;
+        return "game_fault";
+    }
+#endif
     return error;
 }
 }  // namespace

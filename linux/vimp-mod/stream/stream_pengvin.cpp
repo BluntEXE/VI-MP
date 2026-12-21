@@ -85,6 +85,15 @@ void addTo(std::string& list, const std::string& name) {
 }  // namespace
 
 extern "C" void vimp_stream_start(const pengvin_host_api_t* api) {
+    {
+        auto& host = vise_vfs::pengvin::host();
+        host.base = api->title_base;
+        host.image_size = api->title_image_size;
+        host.timestamp = api->title_timestamp;
+        host.ctx = api->hooks.ctx;
+        host.install_detour = api->hooks.install_detour;
+        host.remove_detour = api->hooks.remove_detour;
+    }
     const char* env = std::getenv("VIMP_STREAM_DIR");
     if (!env || !*env) return;
     try {
@@ -102,14 +111,6 @@ extern "C" void vimp_stream_start(const pengvin_host_api_t* api) {
                 root.string() + (st.skipped_long_paths ? ", " + std::to_string(st.skipped_long_paths) + " with too long a path left out" : "") +
                 (st.skipped_symlinks ? ", " + std::to_string(st.skipped_symlinks) + " links left out" : ""));
         if (!st.file_count) return;
-
-        auto& host = vise_vfs::pengvin::host();
-        host.base = api->title_base;
-        host.image_size = api->title_image_size;
-        host.timestamp = api->title_timestamp;
-        host.ctx = api->hooks.ctx;
-        host.install_detour = api->hooks.install_detour;
-        host.remove_detour = api->hooks.remove_detour;
 
         g_hook->register_addons_at_next_mount();
         std::string detail;

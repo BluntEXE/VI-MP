@@ -10,15 +10,22 @@
 #include <cstring>
 #include <map>
 #include <mutex>
+#ifndef _WIN32
+#include <cstring>
+#define strnlen_s(s, n) strnlen(s, n)
+#endif
 
 namespace map_tooltip {
 namespace {
-using Caption = void (*)(void*, const char*, uint32_t);
+using Caption = void(__fastcall*)(void*, const char*, uint32_t);
 using Resolve = const char* (*)(const char*, uint32_t);
 std::atomic<void*> original{};
 std::atomic<bool> ready{}, active{};
 Resolve resolve = nullptr;
 Log writeLine = nullptr;
+#ifndef _WIN32
+uintptr_t siteReturn = 0;
+#endif
 struct Detail {
     char text[65]{};
     bool cash = false;
@@ -65,8 +72,11 @@ bool compose(char (&out)[400], const char* literal, uint32_t key, const Detail& 
     }
 }
 
-void caption(void* cursor, const char* label, uint32_t key) noexcept {
+void __fastcall caption(void* cursor, const char* label, uint32_t key) noexcept {
     const auto next = reinterpret_cast<Caption>(original.load());
+#ifndef _WIN32
+    if (reinterpret_cast<uintptr_t>(__builtin_return_address(0)) != siteReturn) return next(cursor, label, key);
+#endif
     if (active.load(std::memory_order_relaxed) && ready.load(std::memory_order_relaxed)) {
         const int id = selected(cursor, label, key);
         Detail detail;
@@ -94,6 +104,9 @@ const char* init(uintptr_t image, uint32_t build, Log log) noexcept {
         return "caption check failed at 0x232B930";
     resolve = reinterpret_cast<Resolve>(image + 0x232B930);
     writeLine = log;
+#ifndef _WIN32
+    siteReturn = image + 0x2325047 + 5;
+#endif
     if (auto error = map_hooks::redirect(image, build, 0x2325047, 0x23259A0,
                                           reinterpret_cast<void*>(caption), original)) return error;
     ready.store(true);
