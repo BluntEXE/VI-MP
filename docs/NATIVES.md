@@ -13,9 +13,10 @@ VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scri
 |---|---:|---|
 | CFX / VI:MP scripting API | 184 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 20 | Server & client lifecycle, player, combat, entity, and NUI events |
-| Confirmed GTA VI natives | 1,505 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 9 named by VI:MP |
-| Guide-named GTA VI natives | 552 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
-| Unnamed GTA VI natives | 4,772 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
+| Confirmed GTA VI natives | 1,514 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 19 named by VI:MP |
+| Community-named GTA VI natives | 361 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
+| Guide-named GTA VI natives | 551 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
+| Unnamed GTA VI natives | 4,403 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
 
 ## How GTA VI natives work in VI:MP
 
@@ -81,60 +82,60 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 
 | Namespace | Named | Confirmed | Guide (`_`) | Unnamed (`N_0x`) | Total |
 |---|---:|---:|---:|---:|---:|
-| `PED` | 383 | 262 | 121 | 337 | 720 |
-| `TASK` | 248 | 205 | 43 | 159 | 407 |
-| `VEHICLE` | 212 | 196 | 16 | 233 | 445 |
-| `ENTITY` | 167 | 133 | 34 | 141 | 308 |
-| `GRAPHICS` | 87 | 63 | 24 | 70 | 157 |
-| `PLAYER` | 79 | 59 | 20 | 403 | 482 |
-| `MISC` | 77 | 57 | 20 | 103 | 180 |
-| `CAM` | 71 | 65 | 6 | 67 | 138 |
-| `WEAPON` | 69 | 43 | 26 | 28 | 97 |
-| `AUDIO` | 64 | 53 | 11 | 161 | 225 |
-| `HUD` | 56 | 19 | 37 | 11 | 67 |
-| `OBJECT` | 44 | 36 | 8 | 60 | 104 |
-| `PATHFIND` | 43 | 28 | 15 | 27 | 70 |
-| `STREAMING` | 43 | 40 | 3 | 33 | 76 |
-| `ITEMDATABASE` | 40 | 4 | 36 | 17 | 57 |
-| `NETWORK` | 38 | 35 | 3 | 41 | 79 |
-| `SCRIPT` | 28 | 26 | 2 | 11 | 39 |
-| `INTERIOR` | 21 | 20 | 1 | 5 | 26 |
-| `INVENTORY` | 21 | 3 | 18 | 5 | 26 |
-| `MAP` | 20 | 6 | 14 | 6 | 26 |
-| `VOLUME` | 19 | 11 | 8 | 5 | 24 |
+| `PED` | 422 | 262 | 121 | 310 | 732 |
+| `VEHICLE` | 317 | 196 | 16 | 184 | 501 |
+| `TASK` | 273 | 205 | 43 | 138 | 411 |
+| `ENTITY` | 180 | 133 | 34 | 133 | 313 |
+| `GRAPHICS` | 106 | 63 | 24 | 64 | 170 |
+| `PLAYER` | 103 | 59 | 20 | 384 | 487 |
+| `MISC` | 89 | 57 | 20 | 98 | 187 |
+| `AUDIO` | 86 | 53 | 11 | 152 | 238 |
+| `CAM` | 83 | 65 | 6 | 59 | 142 |
+| `WEAPON` | 81 | 43 | 26 | 23 | 104 |
+| `HUD` | 67 | 19 | 37 | 9 | 76 |
+| `STREAMING` | 58 | 40 | 3 | 32 | 90 |
+| `OBJECT` | 57 | 45 | 7 | 54 | 111 |
+| `NETWORK` | 48 | 35 | 3 | 34 | 82 |
+| `PATHFIND` | 43 | 28 | 15 | 23 | 66 |
+| `ITEMDATABASE` | 41 | 4 | 36 | 17 | 58 |
+| `SCRIPT` | 32 | 26 | 2 | 11 | 43 |
+| `INTERIOR` | 24 | 20 | 1 | 4 | 28 |
+| `MAP` | 24 | 6 | 14 | 6 | 30 |
+| `INVENTORY` | 23 | 3 | 18 | 5 | 28 |
+| `VOLUME` | 20 | 11 | 8 | 5 | 25 |
+| `STATS` | 19 | 11 | 2 | 2 | 21 |
+| `PAD` | 17 | 16 | 0 | 0 | 17 |
 | `PERSCHAR` | 17 | 2 | 15 | 0 | 17 |
 | `CLOCK` | 16 | 15 | 1 | 3 | 19 |
+| `EVENT` | 16 | 8 | 6 | 0 | 16 |
 | `FIRE` | 16 | 13 | 3 | 1 | 17 |
 | `LAW` | 16 | 4 | 12 | 0 | 16 |
-| `PAD` | 16 | 16 | 0 | 0 | 16 |
-| `EVENT` | 14 | 8 | 6 | 0 | 14 |
-| `STATS` | 13 | 11 | 2 | 2 | 15 |
+| `DECORATOR` | 13 | 11 | 1 | 4 | 17 |
 | `AITRANSPORT` | 12 | 7 | 5 | 0 | 12 |
-| `DECORATOR` | 12 | 11 | 1 | 4 | 16 |
-| `DATABINDING` | 10 | 1 | 9 | 0 | 10 |
-| `COLLECTABLE` | 8 | 0 | 8 | 0 | 8 |
+| `DATABINDING` | 12 | 1 | 9 | 0 | 12 |
+| `COLLECTABLE` | 9 | 0 | 8 | 0 | 9 |
+| `POPULATION` | 8 | 4 | 3 | 2 | 10 |
 | `DEBUG` | 7 | 7 | 0 | 0 | 7 |
 | `ITEMSET` | 7 | 6 | 1 | 0 | 7 |
-| `POPULATION` | 7 | 4 | 3 | 2 | 9 |
+| `SHAPETEST` | 7 | 6 | 0 | 5 | 12 |
+| `PHYSICS` | 6 | 5 | 0 | 0 | 6 |
 | `PROPSET` | 6 | 0 | 6 | 0 | 6 |
-| `SHAPETEST` | 6 | 6 | 0 | 5 | 11 |
-| `PHYSICS` | 5 | 5 | 0 | 0 | 5 |
+| `UNLOCK` | 5 | 2 | 2 | 1 | 6 |
+| `ANIMSCENE` | 4 | 1 | 1 | 0 | 4 |
 | `DATAFILE` | 4 | 1 | 3 | 0 | 4 |
 | `FLOCK` | 4 | 3 | 1 | 0 | 4 |
 | `IK` | 4 | 0 | 4 | 0 | 4 |
 | `TXD` | 4 | 4 | 0 | 0 | 4 |
-| `UNLOCK` | 4 | 2 | 2 | 1 | 5 |
 | `WATER` | 4 | 4 | 0 | 0 | 4 |
+| `SYSTEM` | 3 | 2 | 0 | 1 | 4 |
 | `UIEVENTS` | 3 | 3 | 0 | 0 | 3 |
-| `ANIMSCENE` | 2 | 1 | 1 | 0 | 2 |
+| `UILOG` | 3 | 0 | 2 | 0 | 3 |
 | `ATTRIBUTE` | 2 | 2 | 0 | 0 | 2 |
-| `SYSTEM` | 2 | 2 | 0 | 2 | 4 |
-| `UILOG` | 2 | 0 | 2 | 0 | 2 |
+| `DLC` | 2 | 1 | 0 | 0 | 2 |
 | `AICOVERPOINT` | 1 | 1 | 0 | 0 | 1 |
-| `DLC` | 1 | 1 | 0 | 0 | 1 |
 | `LOCALIZATION` | 1 | 1 | 0 | 0 | 1 |
 | `UIAPPS` | 1 | 0 | 1 | 0 | 1 |
-| `_UNNAMED` | 0 | 0 | 0 | 2829 | 2829 |
+| `_UNNAMED` | 0 | 0 | 0 | 2639 | 2639 |
 
 ## Confidence levels
 
@@ -144,6 +145,7 @@ Every game native in `docs/natives-named.json` and [vimp.app/natives](https://vi
 - **Verified (`verified`):** Behavior verified by hand in game.
 - **Corroborated (`corroborated`):** Guide name corroborated by layout/sort order.
 - **Inferred (`inferred`):** Name inferred from layout bracket and signature.
+- **Community (`community`):** A name from a community database outside VI:MP, brought by a contributor; not tested in game, so check it before you rely on it. Its page credits both and gives the database's own confidence. Also callable as `N_0x<hash>`.
 - **Guide (`guide`):** Community guide name (`_...`) without binary verification yet.
 - **Conflict (`conflict`):** Guide name that conflicts with layout order — test carefully.
 - **Unnamed (`unnamed`):** Known hash and cell signature only (`N_0x<hash>`).
@@ -151,5 +153,11 @@ Every game native in `docs/natives-named.json` and [vimp.app/natives](https://vi
 ## Attribution & licence
 
 GTA VI NativeDB from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0, via ViceHook. VI:MP scripting layer and docs are GPL-3.0-or-later.
+
+- **361** native names brought by [Schrubbdiwupp](https://discord.com/users/271359742511808512): natives-batch1 (2026-12-20, TARS & Schrubbi): compiled the batch, matching the names collected in NotHGM/gta6-hash-database (from OpenRage and OnlyMoisties) against VI:MP's catalog, sorting them and adding each one's call count in the story scripts. Not tested in game.
+- **360** of them from [NotHGM/gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) (MIT): the index the names were collected from (data/natives/natives.tsv)
+- **360** of them from [OpenRage](https://github.com/ragetools/openrage) (MIT): native names of build 1.0.2.1 (natives-gta6-merged.json)
+- **339** of them from [OnlyMoisties](https://github.com/OnlyMoisties/gta6-native-db) (none stated: names and hashes only): native names of the PS5 build 01.002.001
+- **2** of them from [RAGEngineer](https://github.com/RAGEngineer/GTAVI-Native-Database) (MIT): native names by namespace
 
 No game files, binary RVAs, or disassembled game code are included in these catalogs.

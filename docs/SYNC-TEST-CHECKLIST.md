@@ -33,7 +33,8 @@ game may stop animating the ped off screen. Use `--lanes runjump` separately for
 each copy was from its pose, how far behind it was drawn, jumps played, getting out, shots shown, and how still each
 parked car stood (`--since`/`--until` pick a time window, `--lanes` some lanes, `--csv` writes the table). Run it
 before and after a change to compare. A server with `vimp_client_logs on` keeps every player's log, so the runs of
-other players are read the same way. Its last column only says where to look.
+other players are read the same way. Its last column only says where to look. A bot's seconds in its seat count in
+the car columns, not in the on-foot ones (the driver sits a metre from its pose on purpose).
 
 | ID | Lane | What the observer must verify |
 | --- | --- | --- |

@@ -1646,6 +1646,11 @@ struct Remote {
     int crouchBone = -2;
     int crouchWay = 0;
     bool crouchChecked = false;
+    // TASK_SET_CROUCH_MOVEMENT, the game's own crouched walk (animsync.h): 0 not yet seen, 1 lowers this body's head,
+    // 2 does not (the motion states below then); whether it is on, and when its head is checked.
+    int crouchTask = 0;
+    bool crouchTaskOn = false;
+    uint64_t crouchTaskCheckAt = 0, crouchTaskCheckUntil = 0;
     crouch::Verify crouchVerify;
     uint64_t crouchCheckUntil = 0;
     uint64_t crouchAt = 0, crouchCheckAt = 0;
@@ -1656,6 +1661,8 @@ struct Remote {
     bool meleeOn = false;
     uint64_t meleeAt = 0, meleeTasked = 0;
     uint64_t meleeHoldUntil = 0;       // melee_guarded: no fighting AI on this copy until then (it grabbed us)
+    bool meleeLeashed = false;         // fighting, but walking back to its pose (anim::meleeLeashed)
+    uint32_t meleeLeashes = 0;
     uint32_t moveCheck = 0;            // a move just given to the copy (melee action hash): whether it plays, at moveCheckAt
     uint64_t moveCheckAt = 0;
     anim::Controls controls;           // a vehicle: its driver's controls (NODE_CONTROLS)
@@ -3927,11 +3934,11 @@ std::string flagText(uint8_t f) {
     static const char* gait[] = {"still", "walk", "run", "sprint"};
     std::string s = gait[f & GAIT_MASK];
     if (f & F_JUMP) s += "+jump";
-    if (f & F_FALL) s += "+cae";
-    if (f & F_DUCK) s += "+agachado";
-    if (f & F_VEHICLE) s += "+vehiculo";
-    if (f & F_SWIM) s += "+nada";
-    if (f & F_CLIMB) s += "+trepa";
+    if (f & F_FALL) s += "+fall";
+    if (f & F_DUCK) s += "+crouch";
+    if (f & F_VEHICLE) s += "+vehicle";
+    if (f & F_SWIM) s += "+swim";
+    if (f & F_CLIMB) s += "+climb";
     return s;
 }
 
@@ -4295,6 +4302,9 @@ void resetCrouchBody(Remote& rm) {
     rm.crouchBone = -2;
     rm.crouchWay = 0;
     rm.crouchChecked = false;
+    rm.crouchTask = 0;
+    rm.crouchTaskOn = false;
+    rm.crouchTaskCheckAt = rm.crouchTaskCheckUntil = 0;
     rm.crouchVerify = {};
     rm.crouchState = 0;
     rm.crouchAt = rm.crouchCheckAt = rm.crouchCheckUntil = 0;
@@ -6098,7 +6108,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
 
     // Stances (down, ducking, climbing) and punches: while one plays, no walk order and no placing.
     if (stanceRemote(id, rm, p, now)) return;
-    if (meleeRemote(id, rm, now)) return;
+    if (meleeRemote(id, rm, p.pos, now)) return;
 
     // Where it is and how fast it falls (for blend: the vertical speed stays the game's).
     float zVel = 0;
