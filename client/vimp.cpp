@@ -1561,6 +1561,7 @@ struct Remote {
     // the ground here and its pose's, and how many times it was put back at once.
     struct CarStats {
         int n = 0, snaps = 0, wheels = 0, still = 0, rotSet = 0;  // frames on all wheels, left alone, rotation written
+        int carried = 0;  // frames it was put at its pose: it did not move by itself
         double errSum = 0, errMax = 0, aglSum = 0, aglMax = 0, poseAglSum = 0, speedSum = 0;
         int spinN = 0;                        // frames its pose had a spin
         double yawSent = 0, yawShown = 0;     // how far its pose's spin turned it, and how far its copy turned (rad)
@@ -1596,6 +1597,10 @@ struct Remote {
     int carBoat = -1;                     // car_air: its model is a boat (-1 not asked)
     int carAirN = 0;                      // frames its height followed its pose (for the log)
     bool carPlaced = false;
+    // Carried (driveVehicle): where it was last seen moving to, or put, and since when it is there.
+    bool carCarried = false;
+    float carSpot[2]{};
+    uint64_t carSpotAt = 0;
     bool carStill = false;  // at rest at its pose: left to its own physics (driveVehicle; hysteresis)
     // Animation sync (animsync.h).
     anim::MotionNode motion;           // its NODE_MOTION (an older client sends none), as it came: getting in acts on it
@@ -4698,6 +4703,8 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     }
     rm.carPlaced = false;  // put at its pose at once on the first frame (driveVehicle)
     rm.carPrevT = 0;
+    rm.carCarried = false;
+    rm.carSpotAt = 0;
     blend::reset(rm.blend);
     rm.carBoat = -1;
     rm.carAirSince = 0;
@@ -4941,6 +4948,37 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
             }
         }
     }
+    // A copy put down more than about 30 m from us does not move: the game takes the velocity written and leaves it
+    // there (it stood until it was 15 m off, car_snap, and jumped: a recorded drive seen from 33 m, 2026-12-21).
+    // ACTIVATE_PHYSICS, SET_ENTITY_DYNAMIC, a push or putting it down again at the same place do not free it; putting it
+    // at its pose, a little further on, did within a few frames. So such a copy is carried, put at its pose every frame,
+    // until it moves on from there by itself.
+    // Never within 20 m of us: there it moves, and one that does not is held by something, our own car maybe.
+    auto farFromUs = [&] {
+        Vector3 me = ENTITY::GET_ENTITY_COORDS(PLAYER::PLAYER_PED_ID(), FALSE);
+        return std::hypot(me.x - cur.x, me.y - cur.y) > 20.0f;
+    };
+    float moved = std::hypot(cur.x - rm.carSpot[0], cur.y - rm.carSpot[1]);
+    float step = poseHoriz * (rm.carPrevT ? static_cast<float>(now - rm.carPrevT) / 1000.0f : 0.0f);
+    if (still || snap || moved > (rm.carCarried ? std::max(0.03f, 0.5f * step) : 0.02f)) {
+        if (rm.carCarried) logf("car %u: carried no more (%s)", id, still ? "it stands" : snap ? "put back" : "it moves by itself");
+        rm.carCarried = false;
+        rm.carSpot[0] = cur.x;
+        rm.carSpot[1] = cur.y;
+        rm.carSpotAt = now;
+    } else if (!rm.carCarried && std::hypot(vx, vy) > 0.3f && now - rm.carSpotAt >= 100 && farFromUs()) {
+        rm.carCarried = true;
+        logf("car %u: does not move by itself: carried (%.2f m off)", id, errH);
+    }
+    if (rm.carCarried) {
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+        rm.carSpot[0] = p.pos[0];
+        rm.carSpot[1] = p.pos[1];
+        vx = p.vel[0];
+        vy = p.vel[1];
+        vz = p.vel[2];
+        ++rm.car.carried;
+    }
     if (!still) vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(vx, vy, vz));  // SET_ENTITY_VELOCITY
     // Its owner's spin shapes its angles between poses and past the newest (above); its angular velocity is never
     // written (in 0.2.9-beta.4 two players could not get out of their cars while it was written on the other's copy
@@ -4985,6 +5023,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
              "%d put back at once; %.1f m/s; on all wheels %d%%, left alone (still) %d%%, rotation written %d%%",
              id, cs.errSum / cs.n, cs.errMax, cs.aglSum / cs.n, cs.aglMax, cs.poseAglSum / cs.n, cs.snaps, speed,
              cs.wheels * 100 / cs.n, cs.still * 100 / cs.n, cs.rotSet * 100 / cs.n);
+        if (cs.carried) logf("car %u: carried %d%% of frames", id, cs.carried * 100 / cs.n);
         if (rm.carAirN)
             logf("car %u: height as its pose's %d frames (car_air=pose: %s)", id, rm.carAirN, rm.carBoat == 1 ? "a boat" : "off its wheels");
         // Turning with its spin: the copy should turn as far as its pose's spin did, with the rotation
