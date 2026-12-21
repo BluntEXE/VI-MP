@@ -107,6 +107,8 @@ files beside `vimp.exe` and restarts. Your `config.ini`, the client's `vimp.ini`
 - **Version to play:** to join a server that runs another version, or to leave a beta at once: Settings > Updates >
   Version to play (or press the version in the footer), "Play vX.Y.Z" in a server's details, or
   `vimp update --list` and `vimp update --to stable|staging|X.Y.Z`.
+- **A server that wants a newer version:** `vimp play` says so before it opens the game. `vimp play <server>
+  --match-version` installs the server's version (stable or beta) and joins with it; other launchers can use it.
 
 A `vimp.exe` built from the repo (`target\release`) does not update itself. It downloads with Windows' own
 `curl.exe` (HTTPS, only from this repo's releases) and unzips with `tar.exe`; it checks the SHA-256 itself and

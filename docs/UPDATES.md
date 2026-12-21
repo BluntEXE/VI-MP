@@ -44,6 +44,10 @@ this one or not, and VI:MP restarts on it.
   running version is dropped when the window or `vimp update` starts, and only then: the window that
   installs the pick still runs as the version it was until it restarts, and must not take the new pin
   away).
+- **The server's version**: `vimp play` reads the oldest game a server lets in (`minClient` in its `/info.json`,
+  from `vimp_min_client_version`) and stops before the game opens when this one is older. With `--match-version` it
+  installs the server's version and joins: by its channel when it is the newest there, else pinned. A server that
+  says no `minClient` (`off`, or older than this) is joined as always.
 - Releases older than 0.2.2 (`OLDEST_PICK` in `cli/src/update.rs`) cannot be picked: they have no updater,
   so VI:MP could not come back from them.
 - The game's client (vimp.asi, ViceHook.dll in the layer's mods) follows on the next Connect, as after any

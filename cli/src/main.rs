@@ -97,6 +97,8 @@ play options:
   --runtime F          auto (default), larp, victory, darner or custom
   --name NAME          your name over your head (default: config name, else this PC's name)
   --password P         the server's password, for a locked server
+  --match-version      if the server does not let this version in, install the server's (stable or beta) and
+                       play with it, as `vimp update --to` does. Without it, play says so and starts nothing
   --after-pid N        wait for that process (the game that asked for this start) to close first
   --known-server       this PC played on the server before per-server keys (the launcher knows): a game with
                        server_keys=1 says its install's key there too, to keep its license (docs/SERVER-KEYS.md)
@@ -722,7 +724,10 @@ fn cmd_status(ctx: &Ctx, a: &mut Args) -> ExitCode {
     let installed = asi != "missing" && vh != "missing" && (loader == "not needed" || loader != "missing" && loader != "foreign");
     if json {
         println!(
-            "{{\"larp\":{},\"runtime\":\"{}\",\"mods\":{},\"installed\":{installed},\"vimp_asi\":\"{asi}\",\"vicehook\":\"{vh}\",\"loader\":\"{loader}\",\"ini\":{}}}",
+            "{{\"version\":{},\"channel\":\"{}\",\"pinned\":{},\"larp\":{},\"runtime\":\"{}\",\"mods\":{},\"installed\":{installed},\"vimp_asi\":\"{asi}\",\"vicehook\":\"{vh}\",\"loader\":\"{loader}\",\"ini\":{}}}",
+            jstr(&update::current()),
+            update::channel(ctx.get("update_channel")),
+            pinned(ctx).is_some(),
             jstr(&rt.root.display().to_string()),
             rt.family.word(),
             jstr(&mods.display().to_string()),
@@ -1037,6 +1042,41 @@ fn quote(s: &str) -> String {
 /// those from the layer's own settings now: they are taken and left out, so an old shortcut still starts.
 const OLD_PLAY_OPTIONS: [&str; 7] = ["--resolution", "--fps", "--upscaler", "--quality", "--fg", "--fg-gen", "--controls"];
 
+/// The version of a server that does not let this VI:MP in (it is older than its vimp_min_client_version), as
+/// (its version, the oldest it lets in). None: it lets it in, does not answer over HTTP, or says no least version
+/// (it takes any, or it is older than this check, and so not newer than this VI:MP).
+fn too_old_for(info: &str, cur: &str) -> Option<(String, String)> {
+    let j = update::Json::parse(info.trim())?;
+    let min = j.str("minClient")?;
+    let version = j.str("server").and_then(|s| s.strip_prefix("VI:MP ")).unwrap_or(min);
+    // Both go in a message and one is installed: only what reads as a version counts.
+    vimp_proto::version_cmp(version, "0.0.0")?;
+    (vimp_proto::version_cmp(cur, min)? == std::cmp::Ordering::Less).then(|| (version.to_string(), min.to_string()))
+}
+
+/// `vimp play --match-version`: installs the server's version over this one, then runs the same command with it.
+fn play_with(version: &str) -> ExitCode {
+    if update::dev_build(&exe_dir()) {
+        return fail(format!("the server wants VI:MP {version}, and this vimp.exe was built from the repo, so it does not switch versions"));
+    }
+    println!("The server runs VI:MP {version}: switching to it.");
+    let done = cmd_pick(&mut Ctx::load(), Some(version.to_string()), false, false, true);
+    if done != ExitCode::SUCCESS {
+        return done;
+    }
+    // The new vimp.exe is in this one's place. Without the flag: it switches once at most.
+    let mut args: Vec<_> = std::env::args_os().skip(1).collect();
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    if let Some(i) = args[..end].iter().position(|a| a == "--match-version") {
+        args.remove(i);
+    }
+    let exe = exe_dir().join(if cfg!(windows) { "vimp.exe" } else { "vimp" });
+    match Command::new(exe).args(args).status() {
+        Ok(s) => ExitCode::from(s.code().unwrap_or(1).clamp(0, 255) as u8),
+        Err(e) => fail(format!("VI:MP {version} is installed, but it does not start: {e}")),
+    }
+}
+
 fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     // The flags, by the layers' common names (DATA_DIR...); each becomes the layer's own variable below.
     let mut flags: Vec<(String, String)> = Vec::new();
@@ -1105,6 +1145,7 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         vimp.push(("VIMP_PASSWORD".into(), p.clone()));
     }
     let known_server = a.flag("--known-server");
+    let match_version = a.flag("--match-version");
     // The game's own -skipToIIS, always: VI:MP players go straight to the multiplayer, never through the logos and
     // intro movies. larp and its forks (VODKA too) hand what follows `--` to the game; a game build that does not
     // know the switch just plays them. No option turns it off (--no-skip-intro is an old flag, taken and left out).
@@ -1130,6 +1171,24 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         Ok(g) => g,
         Err(e) => return fail(e),
     };
+
+    // A server that would refuse this version: said now, not after minutes of loading. Asked twice: a lost answer
+    // must not open the game for nothing. A game that already closed for this start (--after-pid) goes on, and the
+    // server's own refusal is shown in it: a message here would have nowhere to be seen.
+    let info = resolve(&server).and_then(|sa| (0..2).find_map(|_| rescache::get(&sa, "/info.json", None, 64 * 1024).ok()));
+    let too_old = info.filter(|(status, _)| *status == 200).and_then(|(_, body)| too_old_for(&String::from_utf8_lossy(&body), &update::current()));
+    if let Some((version, min)) = too_old {
+        if dry {
+            println!("  the server lets in VI:MP {min} or newer (this is {})", update::current());
+        } else if match_version {
+            return play_with(&version);
+        } else if after_pid.is_none() {
+            return fail(format!(
+                "This server needs VI:MP {min} or newer and you have {}. Install VI:MP {version} to join.",
+                update::current()
+            ));
+        }
+    }
 
     // The environment: what we were given (a launcher's LARP_*), then the flags, then VI:MP's. The common names
     // (DATA_DIR...) become the layer's (LARP_DATA_DIR, DARNER_DATA_DIR, VICTORY_DATA_DIR); a flag the layer has
@@ -1872,8 +1931,9 @@ fn drop_stale_pin_at(ctx: &mut Ctx, cur: &str) -> bool {
     }
 }
 
-/// `vimp update --to` and `--list`.
-fn cmd_pick(ctx: &mut Ctx, to: Option<String>, check: bool, force: bool) -> ExitCode {
+/// `vimp update --to` and `--list`. `for_server`: `to` is a server's version, picked by its channel when it is the
+/// newest there (update::pick_for).
+fn cmd_pick(ctx: &mut Ctx, to: Option<String>, check: bool, force: bool, for_server: bool) -> ExitCode {
     let cur = update::current();
     println!("VI:MP {cur}: asking GitHub ({}) for its releases...", update::REPO);
     let list = match update::releases() {
@@ -1903,6 +1963,7 @@ fn cmd_pick(ctx: &mut Ctx, to: Option<String>, check: bool, force: bool) -> Exit
         return ExitCode::SUCCESS;
     };
     let want = match update::want(&to) {
+        Ok(_) if for_server => update::pick_for(&list, &to),
         Ok(w) => w,
         Err(e) => return fail(e),
     };
@@ -1964,11 +2025,15 @@ fn cmd_update(ctx: &mut Ctx, a: &mut Args) -> ExitCode {
                 exe_dir().display()
             ));
         }
-        return cmd_pick(ctx, to, check, force);
+        return cmd_pick(ctx, to, check, force, false);
     }
     drop_stale_pin(ctx);
     if !force {
         if let Some(pin) = pinned(ctx) {
+            if check {
+                println!("VI:MP {pin} is the version you picked: it stays until you pick Stable, Staging or another one.");
+                return ExitCode::SUCCESS;
+            }
             println!(
                 "Pinned to {pin} (picked with --to or in the window): `vimp update --to stable` or `--to staging` moves on."
             );
@@ -1991,18 +2056,20 @@ fn cmd_update(ctx: &mut Ctx, a: &mut Args) -> ExitCode {
             dir.display()
         ));
     }
-    println!("VI:MP {cur}: asking GitHub ({}) for the latest {channel} release...", update::REPO);
+    // --check says only its answer: other launchers show it as it is.
+    if !check {
+        println!("VI:MP {cur}: asking GitHub ({}) for the latest {channel} release...", update::REPO);
+    }
     let rel = match update::latest(channel) {
         Ok(r) => r,
         Err(e) => return fail(e),
     };
     if !update::newer(&rel.tag, &cur) && !force {
-        println!("{} is the latest {channel} release: up to date.", rel.tag);
+        println!("VI:MP {cur} is up to date (latest {channel} release: {}).", rel.tag);
         return ExitCode::SUCCESS;
     }
     if check {
-        let how = if channel == "beta" { "vimp update --beta" } else { "vimp update" };
-        println!("{} is out{}: {}\nRun `{how}` to install it.", rel.tag, if rel.prerelease { " (beta)" } else { "" }, rel.page);
+        println!("VI:MP {} is out{} (you have {cur}): {}", rel.tag, if rel.prerelease { ", a beta" } else { "" }, rel.page);
         return ExitCode::SUCCESS;
     }
     let mut shown = 0;
@@ -2259,6 +2326,22 @@ mod tests {
 
     fn cfg(text: &str) -> Ctx {
         Ctx { cfg: Ini::parse(text), cfg_path: PathBuf::new() }
+    }
+
+    #[test]
+    fn a_server_that_wants_a_newer_version_is_known_before_the_game() {
+        let info = |min: &str| format!(r#"{{"minClient":"{min}","resources":[],"server":"VI:MP 0.3.7-beta.2","version":0}}"#);
+        let too = |i: &str, cur: &str| too_old_for(i, cur);
+        assert_eq!(too(&info("0.3.7-beta.2"), "0.3.6"), Some(("0.3.7-beta.2".into(), "0.3.7-beta.2".into())));
+        // A lower floor: the server's own version is the one to install, the floor the one that counts.
+        assert_eq!(too(&info("0.3.6"), "0.3.5"), Some(("0.3.7-beta.2".into(), "0.3.6".into())));
+        assert_eq!(too(&info("0.3.6"), "0.3.6"), None);
+        assert_eq!(too(&info("0.3.6"), "0.4.0"), None);
+        // No floor (off, or an older server), nonsense, or no JSON: play as before.
+        assert_eq!(too(r#"{"server":"VI:MP 9.0.0"}"#, "0.3.6"), None);
+        assert_eq!(too(&info("newest"), "0.3.6"), None);
+        assert_eq!(too(r#"{"minClient":"9.0.0","server":"VI:MP --list"}"#, "0.3.6"), None);
+        assert_eq!(too("<html>", "0.3.6"), None);
     }
 
     // The bug: 0.3.0 installs 0.2.8 (picked, so pinned), then still runs as 0.3.0 until it restarts. Whatever it
