@@ -149,4 +149,18 @@ inline float standingJumpGain(float distance) {
     return distance > 0.15f ? 1.5f / distance : 10.0f;
 }
 
+// The copy's jump rises sooner after its order than its player does after IS_PED_JUMPING: ordered at once it was over
+// before its player reached the top (12 cm of 17).
+constexpr uint32_t kStandingJumpDelayMs = 120;
+// From the first frame of the jump animation the way forward is held (standingJumpGain); the height is matched only
+// from here on, so that the take-off keeps its own rise.
+constexpr uint64_t kStandingJumpLiftMs = 80;
+inline bool standingJumpLifts(uint64_t sinceAnimMs) { return sinceAnimMs >= kStandingJumpLiftMs; }
+// A standing jump still in the air when jump_hold_ms ends is held until it lands or its player moves off, 1.4 s at
+// most: let go in the air it walked on, up to 0.8 m from its spot.
+constexpr uint64_t kStandingJumpMaxMs = 1400;
+inline bool standingJumpHeld(bool animated, bool landed, float senderMps, uint64_t sinceJumpMs) {
+    return animated && !landed && senderMps < 0.5f && sinceJumpMs < kStandingJumpMaxMs;
+}
+
 }  // namespace gait

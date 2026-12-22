@@ -14,6 +14,10 @@ static void check(bool ok, const char* what) {
 
 int main() {
     using namespace gait;
+    check(!standingJumpLifts(0) && !standingJumpLifts(79) && standingJumpLifts(80), "the take-off keeps its own rise");
+    check(standingJumpHeld(true, false, 0, 900) && standingJumpHeld(true, false, 0, 1399), "a standing jump is held until it lands");
+    check(!standingJumpHeld(true, true, 0, 900) && !standingJumpHeld(false, false, 0, 900), "let go: landed, or it never jumped");
+    check(!standingJumpHeld(true, false, 1.5f, 900) && !standingJumpHeld(true, false, 0, 1400), "let go: its player walks, or too long");
     check(standingJumpGain(0) == 10 && standingJumpGain(3) * 3 == 1.5f, "bounded horizontal jump correction");
     check(standingJumpVz(0.25f, -0.4f) > 0, "late takeoff can still rise as sender starts descending");
     check(standingJumpVz(0.0f, 0.0f) == 0, "no lift at a matched apex");
