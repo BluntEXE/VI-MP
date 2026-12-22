@@ -67,6 +67,8 @@ struct Env {
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
     // Empty text reads. A write succeeds only after reading the change back from the game.
     bool (*vehiclePlate)(Entity vehicle, const std::string& text, std::string& actual, bool& pending) = nullptr;
+    // SetVehicleSignText / GetVehicleSignText (signtext.h): an empty text reads.
+    bool (*vehicleSign)(Entity vehicle, const std::string& text, std::string& actual) = nullptr;
     // CreatePed: the same for a ped (vehicleResult answers its ticket too), which belongs to `resource`: deleted when
     // that stops (pedsResourceStopped, also when the player leaves the server). Heading in radians.
     int (*askPed)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;
@@ -169,6 +171,9 @@ struct Env {
     // A convar the client itself sets (vimp_client_*, what it does on its own, e.g. player blips); "": not one.
     // GetConvar reads it before the server's.
     std::string (*clientConvar)(const std::string& name) = nullptr;
+    // GetVimpServerTime: the server's clock now (ms, as the server counts it), as this game estimates it; false until
+    // the first PONG. Null: never known (tests).
+    bool (*serverTime)(int64_t& ms) = nullptr;
     // IsPauseMenuActive: the game's pause menu is up (pausekeep.h sees the game ask to pause); null: never.
     bool (*pauseMenu)() = nullptr;
     // PressVimpPhoneButton: the game sees its phone button pressed for a moment (phone.h); false when it cannot.
@@ -245,6 +250,13 @@ struct JoinProgress {
 JoinProgress joinProgress();
 // Still receiving or starting server resources (after WELCOME).
 bool joinBusy();
+// The server's loading screen (loadscreen.h): its page shows. vimp.cpp draws none of VI:MP's own interface over it,
+// keeps the game's keys from the game, and closes it (loadscreenClose) when loadscreen::decide says.
+bool loadscreenUp();
+bool loadscreenManual();
+// A message to its page (the connection's steps).
+void loadscreenMessage(const std::string& json);
+void loadscreenClose(const char* why);
 // How long ago (ms) a resource script last set the game's clock or weather (SetClockTime, PauseClock,
 // SetWeatherType, ...); UINT64_MAX if none did. The server's clock (worldsync.h) waits while one does.
 uint64_t worldTouchedAgoMs();

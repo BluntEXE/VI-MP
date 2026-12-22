@@ -48,7 +48,8 @@ fn usage() -> ! {
          (sv_masterUrl changes where to).
          Console: start/stop/restart/ensure <resource>, refresh (set vimp_autoreload 1 in the cfg to
          restart a resource when its files change), say <text>, kick <id> [reason], ban <id|identifier>
-         [minutes] [reason], unban <identifier|#n>, banlist (bans.json beside the cfg), the ACE commands and
+         [minutes] [reason], unban <identifier|#n>, banlist (bans.json beside the cfg), record <id> [file] | record stop
+         (what a player's game sends into recordings/, for vimp-bot --replay), the ACE commands and
          RegisterCommand's."
     );
     std::process::exit(2)
@@ -163,11 +164,10 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                         _ => log(&format!("server.cfg: vimp_client_logs {d} is not on or off: keeping {}", if c.client_logs { "on" } else { "off" })),
                     }
                 }
-                // The game's own people, traffic and parked cars are always shared (one game makes them where two
-                // players meet); there is no switch.
-                for always in ["vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
-                    if cfg.var(always).is_some_and(|s| !s.trim().is_empty()) {
-                        log(&format!("server.cfg: {always} is ignored: the game's own people, traffic and parked cars are always shared"));
+                // The game's own people, traffic and parked cars are not shared for now; there is no switch.
+                for gone in ["vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
+                    if cfg.var(gone).is_some_and(|s| !s.trim().is_empty()) {
+                        log(&format!("server.cfg: {gone} is ignored: the game's own people, traffic and parked cars are not shared in this version"));
                     }
                 }
                 // Handing people and cars over is not available for now. These settings do nothing.
@@ -418,7 +418,7 @@ fn resource_root(o: &Opts, cfg_path: &std::path::Path) -> std::path::PathBuf {
 
 /// Reads the resources server.cfg starts, and starts their server scripts; the client side goes to
 /// `core`. None: no --cfg.
-fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>) -> Option<Scripts> {
+fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>, clock: Instant) -> Option<Scripts> {
     let (Some(cfg_path), Some(cfg)) = (&o.cfg_path, &o.cfg) else { return None };
     let cfg_path = std::path::Path::new(cfg_path);
     // The access lists' lines (add_ace, add_principal...) run as console commands once the runtime is up.
@@ -451,6 +451,7 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>)
     core.script_damage = true;
     core.script_chat = true;
     let mut rt = Runtime::new(loaded.convars.clone());
+    rt.share_clock(clock);
     // What the resources keep (server KVP, VimpDbQuery, oxmysql): vimp.db beside server.cfg, or vimp_db's file;
     // "off": in memory, nothing kept past this run.
     let want = loaded.convars.get("vimp_db").map(|c| c.0.trim().to_string()).unwrap_or_default();
@@ -558,7 +559,7 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                 }
                 Out::Admin { words, by, src, allowed } => {
                     let lines = match allowed {
-                        true => admin::run(core, &words, &by),
+                        true => admin::run_from(core, &words, &by, src),
                         false => vec![format!("Access denied for command {}.", words[0].to_ascii_lowercase())],
                     };
                     for line in lines {
@@ -696,6 +697,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::Joined { id, name, old } => {
                 let ep = core.player_addr(id).map(|a| a.to_string()).unwrap_or_default();
                 let lic = core.player_license(id).map(str::to_string);
+                rt.set_player_uid(id, core.player_uid(id));
                 rt.player_joined_from(old, id, &name, &ep, lic.as_deref());
             }
             ScriptIn::Dropped { id, reason } => rt.player_dropped(id, &reason),
@@ -1066,6 +1068,10 @@ fn main() {
             core.set_file_key(k);
         }
     }
+    // `record` writes into recordings/ beside server.cfg (the working folder without one).
+    if let Some(p) = &opts.cfg_path {
+        core.set_record_dir(std::path::Path::new(p).parent().unwrap_or(std::path::Path::new(".")).join("recordings"));
+    }
     // bans.json beside server.cfg. One that cannot be read stops the server: an empty list written
     // over it would lose every ban.
     if let Some(p) = &opts.cfg_path {
@@ -1074,6 +1080,23 @@ fn main() {
             Ok(b) => core.set_bans(b),
             Err(e) => {
                 log(&format!("bans: {e}"));
+                std::process::exit(1)
+            }
+        }
+    }
+    // player-ids.txt beside server.cfg (the number each license keeps here, uids.rs). As with bans, one that cannot be
+    // read stops the server: numbers given again from 1 would name other players.
+    if let Some(p) = &opts.cfg_path {
+        let path = std::path::Path::new(p).parent().unwrap_or(std::path::Path::new(".")).join(vimp_server::uids::FILE);
+        match vimp_server::uids::Uids::load(&path) {
+            Ok(u) => {
+                if !u.is_empty() {
+                    log(&format!("player ids: {} player(s) have a number here ({})", u.len(), path.display()));
+                }
+                core.set_uids(u);
+            }
+            Err(e) => {
+                log(&format!("player ids: {e}"));
                 std::process::exit(1)
             }
         }
@@ -1097,7 +1120,7 @@ fn main() {
     }
     let max = cfg_max;
     let mut public: Vec<(String, String)> = Vec::new();
-    let mut rt = load_resources(&opts, &mut core, &mut public);
+    let mut rt = load_resources(&opts, &mut core, &mut public, start);
     // load_server_icon: the picture the server lists show beside the name.
     // load_server_banner: the wide one a list shows over the server's details.
     let picture = |what: &str, path: Option<&std::path::PathBuf>, max: usize, check: fn(&[u8]) -> Result<(), String>| {
@@ -1145,6 +1168,14 @@ fn main() {
             log("masterlist: off (set sv_master 1 in server.cfg to be listed)");
             None
         }
+    };
+    // A listed server asks the home router for its ports (UPnP, upnp.rs), so it can be reached without forwarding them
+    // by hand. Not one that listens on this PC only, and not over IPv6 (no NAT there).
+    let mut port_map = match bind.parse::<std::net::SocketAddr>() {
+        Ok(a) if opts.master.is_some() && a.is_ipv4() && !a.ip().is_loopback() => {
+            Some(vimp_server::upnp::PortMap::new(a, Instant::now()))
+        }
+        _ => None,
     };
     // The console: lines typed into the server's window run as commands (RegisterCommand, source 0).
     let (con_tx, con_rx) = std::sync::mpsc::channel::<String>();
@@ -1210,7 +1241,9 @@ fn main() {
         if let Some(h) = &mut http {
             h.poll(|| vimp_server::http::Info {
                 version: env!("CARGO_PKG_VERSION").to_string(),
+                min_client: core.cfg.min_client.clone(),
                 max,
+                hostname: core.cfg.name.clone(),
                 players: core.player_ids().into_iter().map(|id| (id, core.player_shown_name(id).unwrap_or("").to_string(), core.player_ping(id))).collect(),
                 resources: rt.as_ref().map(|s| s.rt.resource_names()).unwrap_or_default(),
                 vars: rt.as_ref().map_or_else(|| public.clone(), |s| s.rt.browser_vars(&public)),
@@ -1279,6 +1312,9 @@ fn main() {
             if let Some(l) = line {
                 log(&l);
             }
+        }
+        if let Some(l) = port_map.as_mut().and_then(|p| p.poll(now)) {
+            log(&l);
         }
         if let Some(s) = rt.as_mut() {
             let lines = s.mgr.poll(&mut s.rt, &mut core, now);
@@ -1409,7 +1445,7 @@ mod resource_lifecycle_tests {
         fs::write(&file, "set vimp_db off\nensure guard\nensure child\nensure other\n").unwrap();
         let opts = Opts { json: false, resource_doctor: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, health_port: None, master: None };
         let mut core = Core::new(Config::default());
-        let mut s = load_resources(&opts, &mut core, &mut Vec::new()).unwrap();
+        let mut s = load_resources(&opts, &mut core, &mut Vec::new(), Instant::now()).unwrap();
         assert_eq!(s.mgr.started(), ["guard", "other"]);
         assert_eq!(core.client_resource_names(), ["guard", "other"]);
         assert_eq!(s.rt.convar("other_ran").as_deref(), Some("yes"));

@@ -611,17 +611,18 @@ if IS_SERVER then
 	-- bans keep going by the name the player connected with.
 	function SetPlayerDisplayName(id, name) host.set_player_shown_name(tonumber(id) or 0, tostring(name or '')) end
 	-- Voice: a muted player's voice reaches no one (docs/VOICE.md).
-	local muted = {}
 	function MumbleSetPlayerMuted(id, m)
 		id = tonumber(id) or 0
-		muted[id] = m and true or nil
 		host.voice_mute(id, m and true or false)
 	end
 	-- VI:MP: the PvP commands of a player (the pvp resource): '/passive', '/pvp', '/team 2', '/pvp status'.
 	function VimpPvpCommand(id, line) host.pvp_command(tonumber(id) or 0, tostring(line or '')) end
 	-- VI:MP: every player on everyone's map, not only those in range (the playerblips resource's Config.Global).
 	function VimpSetGlobalBlips(on) host.global_blips(on and true or false) end
-	function MumbleIsPlayerMuted(id) return muted[tonumber(id) or 0] == true end
+	function MumbleIsPlayerMuted(id)
+		local n = math.tointeger(tonumber(id) or 0)
+		return n ~= nil and n > 0 and n <= 65535 and host.voice_is_muted(n)
+	end
 	local function chat_mute(id, m, actor)
 		local n = (type(id) == 'number' or type(id) == 'string') and tonumber(id)
 		id = n and math.tointeger(n)
@@ -687,7 +688,11 @@ if not IS_SERVER then
 		if p >= REMOTE then return host.player_name(p - REMOTE) end
 		return nil
 	end
-	function NetworkIsPlayerActive(p) return isMe(p) or (p >= REMOTE and host.player_name(p - REMOTE) ~= nil) end
+	function NetworkIsPlayerActive(p)
+		-- A failed server-id lookup returns -1; do not interpret it as the legacy self alias.
+		if type(p) ~= 'number' or math.tointeger(p) == nil or p < 0 then return false end
+		return p == PlayerId() or (p >= REMOTE and p - REMOTE ~= me() and host.player_name(p - REMOTE) ~= nil)
+	end
 	NetworkIsPlayerConnected = NetworkIsPlayerActive
 	function NetworkIsSessionStarted() return true end
 	function NetworkIsInSpectatorMode() return false end
@@ -866,6 +871,20 @@ if not IS_SERVER then
 			host.nui_message(json.encode(msg))
 		end
 	end
+	-- The server's loading screen (a resource with `loadscreen`, client/loadscreen.h), as in FiveM: a message to its
+	-- page, and closing it (with `loadscreen_manual_shutdown 'yes'` only this closes it, or a time limit).
+	function SendLoadingScreenMessage(msg)
+		if not host.loadscreen_message then return false end
+		host.loadscreen_message(type(msg) == 'string' and msg or json.encode(msg))
+		return true
+	end
+	function ShutdownLoadingScreenNui()
+		if host.loadscreen_close then host.loadscreen_close() end
+	end
+	-- Whether it still shows (VI:MP's own; FiveM's GetIsLoadingScreenActive is the game's).
+	function VimpIsLoadingScreenShown()
+		return host.loadscreen_up and host.loadscreen_up() or false
+	end
 	function RegisterNUICallback(name, cb)
 		local k = tostring(name)
 		nuiCallbacks[k] = cb
@@ -977,6 +996,11 @@ if not IS_SERVER then
 	function SetVehicleNumberPlateText(vehicle, text)
 		local ok = host.set_vehicle_plate(vehicle, text)
 		return ok
+	end
+	-- The number on a police car, on this game only.
+	function GetVehicleSignText(vehicle) return host.vehicle_sign(tonumber(vehicle) or 0) end
+	function SetVehicleSignText(vehicle, text)
+		return host.vehicle_sign(tonumber(vehicle) or 0, type(text) == 'number' and tostring(text) or text or '')
 	end
 	-- A prop, frozen where it is asked unless `dynamic` (FiveM's 7th argument of CreateObject is doorFlag and is
 	-- ignored). The model is the game's 64-bit key, or the model's name ('prop_bench_01a'), turned into its key here.
@@ -1305,6 +1329,10 @@ function GetCurrentResourceName() return RES end
 function IsDuplicityVersion() return IS_SERVER end
 function GetGameName() return host.get_convar('gamename') or 'fivem' end
 function GetGameTimer() return host.now() end
+-- VI:MP extension: the server's clock in ms, the same on the server and in every game connected to it (the clock the
+-- poses are stamped with). On the server it is exact; in a game it is the estimate from the pings (see
+-- docs/CLIENT-API.md), nil until the first answer. Not GetGameTimer: that one is each side's own uptime.
+function GetVimpServerTime() return host.server_time and host.server_time() or nil end
 function LoadResourceFile(res, path) return host.load_file(res, path) end
 
 -- ---- what a resource keeps on the server (vimp.db beside server.cfg; server/src/db.rs) --------------------------

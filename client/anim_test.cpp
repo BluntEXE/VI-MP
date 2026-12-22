@@ -67,6 +67,22 @@ static void motionTests() {
     CHECK(readMotion(motionData(surface), surfaceBack) && !(surfaceBack.bits & MB_UNDER) && surfaceBack != dive);
 }
 
+static void persistentTaskTests() {
+    for (uint8_t phase : {1, 2}) {
+        uint8_t stance = 4, chute = phase;
+        uint32_t scenario = 0;
+        forgetPersistentTasks(stance, chute, scenario);
+        CHECK(stance == 0 && chute == 0); // same authoritative phase must start on the replacement
+    }
+    uint8_t stance = 5, chute = 0;
+    uint32_t scenario = 0x12345678;
+    forgetPersistentTasks(stance, chute, scenario);
+    CHECK(stance == 0 && scenario == 0); // do not enter the already-playing branch
+    stance = 6; // a ladder is not owned by the persistent-task reset
+    forgetPersistentTasks(stance, chute, scenario);
+    CHECK(stance == 6 && chute == 0 && scenario == 0);
+}
+
 static void jumpTests() {
     JumpDetector j;
     // Standing: nothing.
@@ -100,6 +116,18 @@ static void jumpTests() {
     CHECK(!a.step(1100, false, 1.8f, true, false, true, true));    // thrown up ragdolling
     CHECK(!a.step(1200, false, 1.0f, true, false, true, false));   // in the air but slow
     CHECK(a.step(1300, false, 1.8f, true, false, true, false) && a.bySpeed == 1);
+    // Swimming wins the MOTION node, but EVENT_JUMP and the pose flag are determined separately.
+    JumpDetector swimmer;
+    swimmer.vzAir = 1.2f;
+    CHECK(!swimmer.step(1000, false, 3.2f, true, false, false, false, true)); // fast ascent
+    CHECK(!swimmer.step(1050, false, 1.8f, true, false, true, false, true));  // surface, in-air flag
+    CHECK(!swimmer.held && swimmer.bySpeed == 0);
+    CHECK(swimmer.step(1100, false, 3.2f, true, false)); // genuine land rise immediately after swimming
+    JumpDetector waterEdge;
+    CHECK(waterEdge.step(1000, true, 3.2f, true, false, false, false, true)); // native takeoff at water's edge
+    CHECK(waterEdge.byNative == 1 && waterEdge.bySpeed == 0 && waterEdge.held);
+    CHECK(!waterEdge.step(1200, false, 3.2f, true, false, false, false, true) && waterEdge.held);
+    CHECK(!waterEdge.step(1300, false, 3.2f, true, false, false, false, true) && !waterEdge.held);
     JumpDetector off;  // default: off, as before
     CHECK(!off.step(1000, false, 1.8f, true, false, true, false));
     // Out of a car: the first frames on foot rise fast (10.8 m/s in a game), which is no jump for settleMs.
@@ -409,13 +437,29 @@ void parkedCarTests() {
     CHECK(parkedCarDriven(false, 1.0f));
     CHECK(parkedCarDriven(true, 0.0f));    // its driver just got in
 }
+// A fighting copy walks back to its pose past the leash, and fights again only once it is close.
+void meleeLeashTests() {
+    CHECK(!meleeLeashed(false, 1.0f));
+    CHECK(!meleeLeashed(false, kMeleeLeashM));
+    CHECK(meleeLeashed(false, 1.6f));
+    CHECK(meleeLeashed(true, 1.0f));   // walking back: not yet
+    CHECK(!meleeLeashed(true, 0.5f));  // back: fights again
+    // The fighting AI only plays its player's moves; one whose moves never come gets it after a while.
+    CHECK(meleeAiFights(true, true, 0));
+    CHECK(meleeAiFights(false, true, 0));
+    CHECK(!meleeAiFights(true, false, 60000));
+    CHECK(!meleeAiFights(false, false, kMeleeAiAfterMs - 1));
+    CHECK(meleeAiFights(false, false, kMeleeAiAfterMs));
+}
 int main() {
+    meleeLeashTests();
     parkedCarTests();
     downTests();
     leaveFlagTests();
     leaveSignalTests();
     timelineTests();
     motionTests();
+    persistentTaskTests();
     jumpTests();
     boardTests();
     seatTests();

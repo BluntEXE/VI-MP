@@ -86,6 +86,10 @@ VH_API uint64_t* nativeCall() {
         float fraction;
         memcpy(&fraction, &g_pushed[2], sizeof fraction);
         g_fuelLevel = 60.0f * fraction;
+    } else if (g_nativeId == 0xD77EC09603574DC0ull && g_pushedN) {  // GET_WATER_HEIGHT: writes, whatever it was given
+        const float height = 1.5f;
+        memcpy(reinterpret_cast<void*>(g_pushed[g_pushedN - 1]), &height, sizeof height);
+        g_cells[0] = 1;
     } else if (g_nativeId == 0x865806EF0D154CE6ull) {  // TASK_HANDS_UP
         ++g_tasks;
         memcpy(g_taskPed, g_pushed, sizeof g_taskPed);
@@ -320,7 +324,16 @@ int blipNameTest() {
         end
         mapError("invalid_icon", CreateMapCategory("shops", "Shops", {}))
         mapError("invalid_icon", SetMapCategoryIcon("shops", nil))
-        mapError("invalid_icon", SetMapCategoryIcon("shops", 0x100000000))
+        for _, key in ipairs({false, 0.5, "", "123", "0x", "0xZZ", "0xABCXYZ", "0x10000000000000000",
+                               "bad\0name", "a/b", string.rep("a", 129)}) do
+            mapError("invalid_icon", SetMapCategoryIcon("shops", key))
+            mapError("invalid_icon", CreateMapCategory("shops", "Shops", key))
+        end
+        for _, key in ipairs({0, -1, 0x100000000, 0x9F9F2856EB95939E, "0xEF408E04", "0X9F9F2856EB95939E",
+                               "app_icon_police_scanner"}) do
+            mapError("map_unavailable", SetMapCategoryIcon("shops", key))
+            mapError("map_unavailable", CreateMapCategory("shops", "Shops", key))
+        end
         mapError("invalid_highlight", SetMapCategoryHighlighted("shops", 1))
         mapError("map_unavailable", SetMapCategoryHighlighted("shops", true))
         mapError("map_unavailable", SetMapCategoryIcon("shops", 0xEF408E04))
@@ -437,6 +450,14 @@ int sessionTest() {
     startTestResource("session_test", R"lua(
         assert(GetCurrentServerEndpoint() == nil)
         assert(GetGameBuildNumber() == 1794606036)
+        -- With a pointer, without one (the game would write to address 0), and with a number in its place.
+        local at = vector3(1.0, 2.0, 3.0)
+        for _, given in ipairs({{at, Citizen.PointerValueFloat()}, {at}, {1.0, 2.0, 3.0}, {at, 0}, {at, 5.0}}) do
+            local found, height = GetWaterHeight(table.unpack(given))
+            assert(found == true and height == 1.5)
+        end
+        local found, height = Citizen.InvokeNative(0xD77EC09603574DC0, at)
+        assert(found == true and height == 1.5)
         RegisterCommand('checkpeer', function(_, args)
             assert(GetCurrentServerEndpoint() == args[1])
             assert(GetGameBuildNumber() == 1794606036)
@@ -1264,6 +1285,13 @@ int plateTest() {
         actual = have;
         return true;
     };
+    static std::string sign;
+    env.vehicleSign = [](Entity v, const std::string& text, std::string& actual) {
+        if (!v.valid()) return false;
+        if (!text.empty()) sign = text;
+        actual = sign;
+        return !sign.empty();
+    };
     scripts::init(env, ".");
     startTestResource("plates", R"lua(
         CreateThread(function()
@@ -1276,6 +1304,10 @@ int plateTest() {
                 assert(CreateVehicle(1, 0, 0, 0, 0, bad) == 0)
             end
             assert(GetVehicleNumberPlateText(car) == 'AB  1234')
+            assert(GetVehicleSignText(car) == nil and not SetVehicleSignText(0, '041'))
+            for _, bad in ipairs({'', {}, true}) do assert(SetVehicleSignText(car, bad) == false) end
+            assert(SetVehicleSignText(car, '041') == true and GetVehicleSignText(car) == '041')
+            assert(SetVehicleSignText(car, 7) == true and GetVehicleSignText(car) == '7')
             local second = CreateVehicle(1, vector3(0, 1, 2), 90, 'test')
             assert(second ~= 0 and GetVehicleNumberPlateText(second) == 'TEST')
             assert(CreateVehicle(1, 1, 2, 3, 0, true, true) ~= 0 and CreateVehicle(1, 1, 2, 3) ~= 0)
@@ -1315,6 +1347,11 @@ int networkTest() {
     g_pools[2] = {thing(0x30), thing(0x40), thing(0x50), thing(0x60)};
     g_pools[3] = {thing(0x10), thing(0x20)};
     startTestResource("net", R"lua(
+        local missing = GetPlayerFromServerId(777)
+        assert(missing == -1 and not NetworkIsPlayerActive(missing) and not NetworkIsPlayerConnected(missing))
+        assert(NetworkIsPlayerActive(PlayerId()) and NetworkIsPlayerConnected(GetPlayerFromServerId(9)))
+        assert(not NetworkIsPlayerActive(1005) and not NetworkIsPlayerActive(0.5) and not NetworkIsPlayerActive(nil))
+        assert(GetPlayerServerId(-1) == 5) -- legacy self alias on getters is unchanged
         local mine, theirs, kept = NetToVeh(300), NetworkGetEntityFromNetworkId(301), NetworkGetEntityFromNetworkId('302')
         local cars = GetGamePool('CVehicle')
         local alone = cars[4]

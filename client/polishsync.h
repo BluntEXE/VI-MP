@@ -96,9 +96,13 @@ inline void reset() {
     g.remoteProps.clear();
 }
 
+// Injured locomotion is applied to a body, not a network ID. A replacement
+// under the same ID needs its own application even when MOTION is unchanged.
+inline void forgetInjuredBody(uint16_t net) { g.remoteInjured.erase(net); }
+
 inline void forget(uint16_t net) {
     endThrown(false, net);
-    g.remoteInjured.erase(net);
+    forgetInjuredBody(net);
     g.remoteDriveby.erase(net);
     g.remoteAircraft.erase(net);
     g.remoteDamage.erase(net);

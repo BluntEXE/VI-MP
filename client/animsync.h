@@ -401,13 +401,14 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     bool inVeh = (flags & F_VEHICLE) != 0;
     bool native = (flags & F_JUMP) != 0;
     g_jump.vzAir = g_cfg.jumpVzAir;
+    const bool swimming = (flags & F_SWIM) != 0;
     bool inAir = false, ragdoll = false;
-    if (g_jump.needsAirCheck(vz) && !inVeh && me.valid()) airRead(me, inAir, ragdoll);  // jump_vz_air: only in the air
+    if (!swimming && g_jump.needsAirCheck(vz) && !inVeh && me.valid()) airRead(me, inAir, ragdoll);  // jump_vz_air: only in the air
     // Ragdolling (and getting up from it) moves the ped up at once: not a jump until settleMs after (anim.h).
     const bool ragNow = PED::IS_PED_RAGDOLL(me) != 0;
     if (ragNow) g_jump.unsettle(now);
     const int settledBefore = g_jump.settledOut;
-    jumped = g_jump.step(now, native, vz, !inVeh, (flags & F_CLIMB) != 0, inAir, ragdoll);
+    jumped = g_jump.step(now, native, vz, !inVeh, (flags & F_CLIMB) != 0, inAir, ragdoll, swimming);
     if (jumped)
         logf("jump: ours starts (%s, rising %.1f m/s)", native ? "IS_PED_JUMPING" : "rising fast", vz);
     else if (g_jump.settledOut != settledBefore && g_jump.settledOut <= 50)
@@ -430,7 +431,7 @@ uint8_t ourMotion(Ped me, uint8_t flags, float vz, uint64_t now, bool& jumped) {
     s.inVehicle = inVeh;
     s.ragdoll = ragNow;
     s.climbing = (flags & F_CLIMB) != 0;
-    s.swimming = (flags & F_SWIM) != 0;
+    s.swimming = swimming;
     s.jumping = g_jump.held;
     s.falling = PED::IS_PED_FALLING(me);
     s.gait = flags & GAIT_MASK;
@@ -1006,6 +1007,56 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // The first check is after 700 ms. Two consistent measurements in this body
     // generation select MotionState_Crouch_*, then MotionState_Stealth_*, then
     // TASK_DUCK while still. An unreadable or ambiguous head cannot force fallback.
+    // First the game's own crouched walk, TASK_SET_CROUCH_MOVEMENT (0x19790927DA74AB5D, (ped, int, BOOL), 16 calls in the
+    // game's scripts: OpenRage and OnlyMoisties name it so, at OpenRage's "context+layout" confidence; the head check
+    // below is what shows it crouches a copy). Given once when its player crouches and once when it stands up, it keeps
+    // its walk orders and needs no renewal. The motion states below were renewed
+    // every 1.5 s (142 times in 6 minutes of the crouch lane on 21-12, their head check rarely saw it low), and at every
+    // turn of the lane the copy ran ahead at 2.5 m/s whatever pace it was given, 6 m past its player. Whether it lowers
+    // this body's head is checked as for them (two readings from 700 ms on); if not, it is taken back and they go on.
+    if (g_cfg.duckSync && rm.crouchTask != 2) {
+        const bool want = ducking && m <= anim::M_WALK && speed < 3.0f;
+        if (want != rm.crouchTaskOn) {
+            if (!pedOrdersOk(rm.ped)) return false;
+            if (want && rm.crouchTask == 0) {
+                rm.crouchHeadBefore = 0;
+                if (rm.crouchBone == -2) findHeadBone(rm.ped, rm.crouchBone, false);
+                guardedHeadOffset(rm.ped, rm.crouchBone, rm.crouchHeadBefore);
+                rm.crouchVerify = {};
+                rm.crouchTaskCheckAt = now + 700;
+                rm.crouchTaskCheckUntil = now + 1400;
+            }
+            if (!want) rm.crouchTaskCheckAt = 0;
+            bb(id, want ? "crouch-task" : "crouch-task-end");
+            vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, want ? 1 : 0, FALSE);  // TASK_SET_CROUCH_MOVEMENT
+            rm.crouchTaskOn = want;
+            logf("duck: player %u (%s) %s: TASK_SET_CROUCH_MOVEMENT", id, rm.name.c_str(), want ? "crouches" : "stands up");
+        }
+        if (rm.crouchTask == 0 && rm.crouchTaskCheckAt && now >= rm.crouchTaskCheckAt) {
+            rm.crouchTaskCheckAt = 0;
+            float after = 0;
+            const bool read = rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, after);
+            const auto evidence = rm.crouchVerify.step(read, rm.crouchHeadBefore, after);
+            if (evidence == crouch::Evidence::pending && now + 100 <= rm.crouchTaskCheckUntil) {
+                rm.crouchTaskCheckAt = now + 100;
+            } else if (evidence != crouch::Evidence::pending) {
+                const bool low = evidence == crouch::Evidence::lowered;
+                logf("duck: player %u (%s): TASK_SET_CROUCH_MOVEMENT %s its copy's head (%.2f m over it before, %.2f after)%s",
+                     id, rm.name.c_str(), low ? "lowered" : "did NOT lower", rm.crouchHeadBefore, after,
+                     low ? "" : ": the crouched motion states from here");
+                rm.crouchVerify = {};
+                if (low) {
+                    rm.crouchTask = 1;
+                } else {
+                    rm.crouchTask = 2;
+                    if (pedOrdersOk(rm.ped)) vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, 0, FALSE);  // taken back
+                    rm.crouchTaskOn = false;
+                    rm.crouchState = 0;
+                }
+            }
+        }
+        if (rm.crouchTask != 2) return false;
+    }
     if (g_cfg.duckSync && rm.crouchWay < 2) {
         if (rm.stance == 2) {  // the old way had it (a stance before the check gave up on it)
             clearTo(0, "stands up (crouched motion from here)");
@@ -1186,13 +1237,12 @@ uint32_t meleeMove(Ped p) {
     return move;
 }
 
-// A copy told to play a move: _SET_PED_MELEE_ACTION (0xC8E38BF83B750BDF; true when the game has that hash, which in
-// a fight is almost always), then, a little later, IS_PED_PERFORMING_MELEE_ACTION says whether it really plays it.
-// In the 17-12 test only 2 of 14 moves played this way (perhaps a move must fit what the ped does at that moment;
-// not checked): the lines below gather which ones do. A copy that does not play it goes on as before.
+// A copy told to play a move: _SET_PED_MELEE_ACTION (0xC8E38BF83B750BDF), every frame until IS_PED_PERFORMING_MELEE_ACTION
+// says it plays. Told while the ped is between moves, it plays a frame later; during another move it is ignored to that
+// move's end (21-12 test), so another move is cut first, and the fighting AI is taken away once the move plays: the move
+// goes on to its end and the AI adds none of its own.
 constexpr uint64_t kSetPedMeleeAction = 0xC8E38BF83B750BDFull, kIsPedPerformingMeleeAction = 0x0667F0282335E6E2ull;
-constexpr uint64_t kMoveCheckMs = 150;
-struct MoveStats { int tried = 0, refused = 0, played = 0, notPlayed = 0, lines = 0; bool broken = false; } g_moveStats;
+struct MoveStats { int tried = 0, played = 0, notPlayed = 0, lines = 0; bool broken = false; } g_moveStats;
 
 bool guardedSetMove(Ped p, uint32_t move, bool& took) {
     __try {
@@ -1207,47 +1257,71 @@ bool guardedPlaysMove(Ped p, uint32_t move, bool& plays) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-void moveLine(uint16_t id, const Remote& rm, uint32_t move, const char* what) {
+void moveLine(uint16_t id, const Remote& rm, uint32_t move, const char* what, uint64_t ms) {
     MoveStats& s = g_moveStats;
     if (s.lines >= 300) return;
     ++s.lines;
-    logf("melee: player %u (%s) move 0x%08X: %s (%d tried: %d played, %d taken but not played, %d refused)", id, rm.name.c_str(),
-         move, what, s.tried, s.played, s.notPlayed, s.refused);
+    logf("melee: player %u (%s) move 0x%08X: %s after %u ms (%d tried: %d played, %d not)", id, rm.name.c_str(), move, what,
+         static_cast<unsigned>(ms), s.tried, s.played, s.notPlayed);
 }
 
-void meleeMoveRemote(uint16_t id, Remote& rm, uint32_t move, uint64_t now) {
-    if (g_moveStats.broken || !move || !rm.spawned || !ENTITY::DOES_ENTITY_EXIST(rm.ped) || !pedOrdersOk(rm.ped)) return;
-    bool took = false;
-    if (!guardedSetMove(rm.ped, move, took)) {
-        g_moveStats.broken = true;
-        logf("melee: _SET_PED_MELEE_ACTION failed (guarded): the others' moves are not played for this session");
-        return;
-    }
+void meleeMoveRemote(Remote& rm, uint32_t move, uint64_t now) {
+    if (!move) return;
+    rm.movesHeard = true;
+    // melee_at_us=0: a copy fighting us only faces us.
+    if (g_moveStats.broken || (rm.melee.target == g_myId && !g_cfg.meleeAtUs && !g_cfg.meleeGuarded)) return;
+    if (rm.moveWant) ++g_moveStats.notPlayed;
     ++g_moveStats.tried;
-    if (!took) {
-        ++g_moveStats.refused;
-        rm.moveCheck = 0;
-        moveLine(id, rm, move, "refused (its copy is not fighting here)");
-        return;
-    }
-    rm.moveCheck = move;
-    rm.moveCheckAt = now + kMoveCheckMs;
+    rm.moveWant = move;
+    rm.moveAt = now;
+    rm.moveAsks = 0;
 }
 
-// Every frame for each remote: whether the move given a moment ago plays.
-void meleeMoveCheck(uint16_t id, Remote& rm, uint64_t now) {
-    if (!rm.moveCheck || now < rm.moveCheckAt) return;
-    uint32_t move = rm.moveCheck;
-    rm.moveCheck = 0;
+// Every frame for each remote: tells its copy the move wanted until it plays.
+void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
+    if (!rm.moveWant && !rm.movePlaying) return;
+    if (!rm.spawned || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) {
+        rm.moveWant = rm.movePlaying = 0;
+        return;
+    }
+    uint32_t cur = meleeMove(rm.ped);
+    if (cur != rm.movePlaying) rm.movePlaying = 0;
+    if (!rm.moveWant) return;
     bool plays = false;
-    if (!ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
-    if (!guardedPlaysMove(rm.ped, move, plays)) {
+    if (!guardedPlaysMove(rm.ped, rm.moveWant, plays)) {
         g_moveStats.broken = true;
+        rm.moveWant = 0;
         logf("melee: IS_PED_PERFORMING_MELEE_ACTION failed (guarded): the others' moves are not played for this session");
         return;
     }
-    ++(plays ? g_moveStats.played : g_moveStats.notPlayed);
-    moveLine(id, rm, move, plays ? "its copy plays it" : "taken, but its copy does not play it");
+    if (plays) {
+        ++g_moveStats.played;
+        moveLine(id, rm, rm.moveWant, "its copy plays it", now - rm.moveAt);
+        rm.movePlaying = rm.moveWant;
+        rm.moveWant = 0;
+        if (pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);  // the move still plays to its end
+        rm.meleeTasked = 0;
+        return;
+    }
+    if (now - rm.moveAt > anim::kMeleeMoveWaitMs) {
+        ++g_moveStats.notPlayed;
+        moveLine(id, rm, rm.moveWant, "its copy does not play it", now - rm.moveAt);
+        rm.moveWant = 0;
+        return;
+    }
+    if (!pedOrdersOk(rm.ped)) return;
+    if (!rm.moveAsks && cur) {  // in another move: cut (meleeRemote gives it the fight again)
+        TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
+        rm.meleeTasked = 0;
+        rm.movePlaying = 0;
+    }
+    ++rm.moveAsks;
+    bool took = false;
+    if (!guardedSetMove(rm.ped, rm.moveWant, took)) {
+        g_moveStats.broken = true;
+        rm.moveWant = 0;
+        logf("melee: _SET_PED_MELEE_ACTION failed (guarded): the others' moves are not played for this session");
+    }
 }
 
 bool guardedMelee(Ped me, bool& in, Entity& target) {
@@ -1318,7 +1392,7 @@ void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t
     if (!anim::readMelee(d, m)) return;
     if (rm.meleeOn && m.phase && m.target == rm.melee.target) {  // the same fight, said again (every 4 s) or a move
         rm.meleeAt = now;
-        meleeMoveRemote(id, rm, m.action, now);
+        meleeMoveRemote(rm, m.action, now);
         return;
     }
     rm.meleeFacedSaid = false;
@@ -1329,7 +1403,9 @@ void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t
     rm.melee = m;
     rm.meleeOn = m.phase != 0;
     rm.meleeAt = now;
-    if (rm.meleeOn) meleeMoveRemote(id, rm, m.action, now);
+    if (rm.meleeOn && !was) rm.meleeSince = now;
+    if (rm.meleeOn) meleeMoveRemote(rm, m.action, now);
+    else rm.moveWant = 0;
     if (was && !rm.meleeOn && rm.meleeTasked) {
         if (pedOrdersOk(rm.ped)) {
             bb(id, "melee-end");
@@ -1341,7 +1417,10 @@ void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t
         rm.follow.standing = false;
         logf("melee: player %u (%s) tasks cleared: it follows its pose again", id, rm.name.c_str());
     }
-    if (!rm.meleeOn) rm.meleeTasked = 0;
+    if (!rm.meleeOn) {
+        rm.meleeTasked = 0;
+        rm.meleeLeashed = false;
+    }
 }
 
 // melee_guarded (off by default; a server turns it on with vimp_melee_guarded on): a copy fighting us gets the game's
@@ -1421,13 +1500,17 @@ void meleeGuard(Ped me, uint64_t now) {
 
 // While a remote fights a player we know: TASK_COMBAT_PED at that player, renewed every 2 s at most; no walk order
 // meanwhile. It is the game's own fighting, which may hurt for real (see melee_at_us and the guard above).
-bool meleeRemote(uint16_t id, Remote& rm, uint64_t now) {
-    meleeMoveCheck(id, rm, now);
-    if (!rm.meleeOn || !rm.melee.target) return false;
+bool meleeRemote(uint16_t id, Remote& rm, const float pose[3], uint64_t now) {
+    meleeMoveFrame(id, rm, now);
+    // A player's fight often ends with the blow still in the air (0.5-1 s each, 21-12): the copy's move goes on to its end.
+    if (!rm.meleeOn) return rm.movePlaying != 0;
+    if (!rm.melee.target) return false;
     if (now - rm.meleeAt > 8000) {  // no news for 8 s: its end was lost (or it left)
         rm.meleeOn = false;
+        rm.moveWant = 0;
         if (rm.meleeTasked && pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
         rm.meleeTasked = 0;
+        rm.meleeLeashed = false;
         rm.follow.lastIssued = 0;
         logf("melee: player %u (%s) no news for 8 s: stops fighting here", id, rm.name.c_str());
         return false;
@@ -1463,6 +1546,39 @@ bool meleeRemote(uint16_t id, Remote& rm, uint64_t now) {
             rm.meleeFacedSaid = true;
             logf("melee: player %u (%s) fights us: its copy faces us, no fighting AI here (melee_at_us=0); its hits come as HURT",
                  id, rm.name.c_str());
+        }
+        return false;
+    }
+    if (rm.movePlaying && !rm.moveWant) return true;  // its player's move, to its end
+    // The fighting AI moves the copy where it likes: leashed to its pose (anim::meleeLeashed). Past the leash it walks
+    // back with the normal following (this returns false), and gets the fighting AI again once back.
+    {
+        Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        float off = std::hypot(c.x - pose[0], c.y - pose[1]);
+        bool was = rm.meleeLeashed;
+        rm.meleeLeashed = anim::meleeLeashed(was, off) && !(rm.moveWant && off < anim::kMeleeMoveLeashM);
+        if (rm.meleeLeashed) {
+            if (!was) {
+                if (rm.meleeTasked && pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
+                rm.meleeTasked = 0;
+                rm.follow.lastIssued = 0;
+                rm.follow.lastTask = 0;
+                rm.follow.standing = false;
+                if (++rm.meleeLeashes <= 20)
+                    logf("melee: player %u (%s) copy %.1f m from its pose while fighting: walks back to it (%u so far)", id,
+                         rm.name.c_str(), off, rm.meleeLeashes);
+            }
+            return false;
+        }
+    }
+    // Between its player's moves it follows its pose, with no fighting AI (anim::meleeAiFights).
+    if (!g_moveStats.broken && !anim::meleeAiFights(rm.movesHeard, rm.moveWant != 0, now - rm.meleeSince)) {
+        if (rm.meleeTasked) {
+            if (pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
+            rm.meleeTasked = 0;
+            rm.follow.lastIssued = 0;
+            rm.follow.lastTask = 0;
+            rm.follow.standing = false;
         }
         return false;
     }

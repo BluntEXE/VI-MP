@@ -49,8 +49,16 @@ inline uint8_t motionOf(const MotionIn& s) {
     return static_cast<uint8_t>(s.gait < 0 ? 0 : s.gait > 3 ? 3 : s.gait);
 }
 
+// Persistent tasks belong to the materialized ped. Preserve the remote's desired
+// MOTION / ACTIVITY nodes: they tell the next body whether it still needs a task.
+inline void forgetPersistentTasks(uint8_t& stance, uint8_t& chute, uint32_t& scenario) {
+    if (stance == 4 || stance == 5) stance = 0; // chute / scenario
+    chute = 0;
+    scenario = 0;
+}
+
 // ---- jump detector ----------------------------------------------------------------------------
-// A jump is IS_PED_JUMPING, or rising faster than `vz` m/s on foot (not climbing, not in a vehicle). The flag is
+// A jump is IS_PED_JUMPING, or rising faster than `vz` m/s on foot (not swimming, climbing or in a vehicle). The flag is
 // held `holdMs` after the last frame that said so, so the 20 Hz pose carries it; a new jump (the rising edge) only
 // `rearmMs` after the last one started.
 // Rising fast is not a jump for `settleMs` after the ped was in a vehicle, ragdolling or teleported (unsettle):
@@ -80,10 +88,14 @@ struct JumpDetector {
 
     // true: a jump starts now (send EVENT_JUMP). `held` says whether the pose's jump flag is up.
     // `inAir` and `ragdoll` are read by the caller only when they matter (see needsAirCheck).
-    bool step(uint64_t now, bool nativeJumping, float verticalSpeed, bool onFoot, bool climbing, bool inAir = false, bool ragdoll = false) {
+    bool step(uint64_t now, bool nativeJumping, float verticalSpeed, bool onFoot, bool climbing, bool inAir = false, bool ragdoll = false,
+              bool swimming = false) {
         if (!onFoot) unsettle(now);
-        bool fast = vz > 0 && onFoot && !climbing && verticalSpeed > vz;
-        if (!fast && vzAir > 0 && onFoot && !climbing && inAir && !ragdoll && verticalSpeed > vzAir) fast = true;
+        // Surfacing can exceed either threshold. A swim is not a velocity-inferred jump;
+        // a real native jump at the water edge still counts and keeps its normal hold.
+        const bool inferFromRise = onFoot && !climbing && !swimming;
+        bool fast = vz > 0 && inferFromRise && verticalSpeed > vz;
+        if (!fast && vzAir > 0 && inferFromRise && inAir && !ragdoll && verticalSpeed > vzAir) fast = true;
         if (fast && !settled(now)) {
             fast = false;
             if (!held && !(nativeJumping && onFoot)) ++settledOut;
@@ -153,6 +165,24 @@ enum Act : uint8_t {
 // moving, it is driven traffic from then on.
 constexpr float kParkedMovesMps = 1.0f;
 inline bool parkedCarDriven(bool hasDriver, float speedMps) { return hasDriver || speedMps >= kParkedMovesMps; }
+
+// A copy fighting with the game's fighting AI (TASK_COMBAT_PED) is moved by that AI, not by its pose: in the synctest of
+// 2026-12-21 the melee bot stood still 3 m from its target and its copy wandered up to 8 m away (6 m at the 95th
+// percentile), the other way. Leashed: past kMeleeLeashM from its pose it walks back to it with the normal following,
+// and fights again once within kMeleeBackM. Its player moves itself to whom it fights, so a real fight stays inside.
+constexpr float kMeleeLeashM = 1.5f;
+constexpr float kMeleeBackM = 0.6f;
+inline bool meleeLeashed(bool leashed, float offPoseM) { return leashed ? offPoseM > kMeleeBackM : offPoseM > kMeleeLeashM; }
+
+// A player's own moves on its copy. The fighting AI picks moves of its own, and while it plays one it ignores the move
+// it is told (21-12: 40 % of them played). So the AI only fights here to play a move its player made: a player whose
+// moves come gets no AI between them. One whose moves never came (an older client) gets the AI after kMeleeAiAfterMs.
+constexpr uint64_t kMeleeAiAfterMs = 1500;
+constexpr uint64_t kMeleeMoveWaitMs = 900;  // a move that has not started by then is dropped
+constexpr float kMeleeMoveLeashM = 3.0f;    // told a move, a copy fights again from this far instead of walking back first
+inline bool meleeAiFights(bool movesHeard, bool moveWanted, uint64_t sinceFightMs) {
+    return moveWanted || (!movesHeard && sinceFightMs >= kMeleeAiAfterMs);
+}
 
 constexpr float kBailMps = 4.0f;
 constexpr int kLeaveBailFlags = 4160;
