@@ -45,6 +45,7 @@
 #include "taskgate.h"
 #include "player_spawn.h"
 #include "netlost.h"
+#include "boomshield.h"
 #include "burst.h"
 #include "roster.h"
 #include "gamehud.h"
@@ -355,7 +356,6 @@ struct Settings {
     int carCopiesMax = 96;                   // car_copies_max: the most car copies made at once; the farthest stay uncreated
     bool carPark = true;                     // car_park=0: a car of ours left behind goes from the others' games, as before
     bool explosionSync = true;               // explosion_sync=0: explosions are neither told nor shown, as before (boom.h)
-    float explosionDamage = 0.0f;            // explosion_damage: how much another game's explosion harms here (0: none)
     bool vehWreck = true;                    // veh_wreck=0: a car that blew up stays whole in the others' games, as before
     bool worldSync = true;                   // world_sync=0: the server's clock and weather are not taken (worldsync.h)
     int passengerSeats = 1;                  // passenger_seats=model (1): no more people than the model's seats; max (0): as beta.3
@@ -1144,7 +1144,6 @@ void loadSettings() {
     g_cfg.carPark = iniString("car_park", "1") != "0";
     g_cfg.carCopiesMax = std::clamp(std::atoi(iniString("car_copies_max", "96").c_str()), 1, 500);
     g_cfg.explosionSync = iniString("explosion_sync", "1") != "0";
-    g_cfg.explosionDamage = std::max(0.0f, std::min(1.0f, static_cast<float>(std::atof(iniString("explosion_damage", "0").c_str()))));
     g_cfg.vehWreck = iniString("veh_wreck", "1") != "0";
     g_cfg.worldSync = iniString("world_sync", "1") != "0";
     // Phase 1-6 sync plan: always on (see Cfg); only the limits below are read.
@@ -9563,6 +9562,32 @@ bool cellPos(uintptr_t e, float& x, float& y, float& z) {
     if (cx == INT16_MIN || cy == INT16_MIN) return false;
     x += cx * 32.0f, y += cy * 32.0f;
     return true;
+}
+
+// The people and cars within `radius` m of `at`, us and the ones between games always among them.
+std::vector<Entity> entitiesNear(Vector3 at, float radius) {
+    std::vector<Entity> out;
+    const auto add = [&](Entity e) {
+        for (const Entity& o : out)
+            if (o.a == e.a && o.b == e.b) return;
+        out.push_back(e);
+    };
+    const auto within = [&](float x, float y, float z) {
+        x -= at.x, y -= at.y, z -= at.z;
+        return x * x + y * y + z * z <= radius * radius;
+    };
+    for (const auto& n : networkedEntities()) {
+        const Vector3 c = ENTITY::GET_ENTITY_COORDS(n.entity, FALSE);
+        if (within(c.x, c.y, c.z)) add(n.entity);
+    }
+    if (getGameVersion() != 1794606036u || clearworld::g_refBroken) return out;
+    for (int type : {2, 3})
+        for (uintptr_t p : poolEntries(type, 8192)) {
+            float x = 0, y = 0, z = 0;
+            Entity e;
+            if (cellPos(p, x, y, z) && within(x, y, z) && clearworld::refOf(p, e)) add(e);
+        }
+    return out;
 }
 
 std::vector<Entity> entityPool(int type) {

@@ -469,11 +469,9 @@ melee_react=1
 ; weapon). When you die, the weapon you last held (not fists or a melee weapon) is dropped where you fell; the game
 ; gives no way to take it out of your own inventory, so you keep it too.
 ; explosion_sync=1: explosions in your game (grenades, rockets, cars blowing up) are shown in the others' games, and
-; theirs in yours (fire, sound and shake). explosion_damage (0 to 1, 0 by default) is how much another game's
-; explosion harms here: hits between players already go by the game that had it. 0: neither told nor
-; shown.
+; theirs in yours (fire, sound and shake). Another game's explosion harms nobody here: hits between players already go
+; by the game that had it. 0: neither told nor shown.
 explosion_sync=1
-explosion_damage=0
 ; world_sync=1: the time and weather the server says (a server with vimp_world on), the same for everyone; a change of
 ; weather comes in over the server's vimp_weather_blend seconds. A resource that sets them itself (vimp-timeweather, a
 ; trainer) wins while it does. 0: your game keeps its own.
