@@ -738,10 +738,25 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 core.send_blob(from as i32, blob::KIND_RESMON, &body);
             }
             ScriptIn::WeaponDamage { from, target, damage, weapon } => {
-                if rt.weapon_damage_event(from, target, damage, weapon) {
+                if core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     core.hurt_canceled();
                 } else {
                     core.deliver_hurt(from, target, damage, weapon);
+                }
+            }
+            ScriptIn::Explosion { from, t, data } => {
+                if rt.explosion_event(from, &data) {
+                    core.explosion_canceled(from, &data);
+                } else {
+                    core.tell_explosion(from, t, data);
+                }
+            }
+            ScriptIn::VehicleDamage { from, net, generation, windows, tyres } => {
+                let Some(e) = core.entity_view(net).filter(|e| e.generation == generation) else { continue };
+                if core.hit_of_canceled_explosion(from, net) || rt.vehicle_damage_event(from, &e, windows, tyres) {
+                    core.hurt_canceled();
+                } else {
+                    core.deliver_veh_hit(from, net, generation, windows, tyres);
                 }
             }
             ScriptIn::CommandFallback { from, line } => {

@@ -610,6 +610,12 @@ pub enum ScriptIn {
     /// A hit that passed the caps and the PvP rule, for the scripts' weaponDamageEvent (FiveM: cancelable).
     /// Delivered with `Core::deliver_hurt` unless a handler cancelled it.
     WeaponDamage { from: u16, target: u16, damage: u16, weapon: u64 },
+    /// An explosion a player's game had, for the scripts' explosionEvent (FiveM: cancelable). Told to the others with
+    /// `Core::tell_explosion` unless a handler cancelled it (`Core::explosion_canceled`).
+    Explosion { from: u16, t: u32, data: Vec<u8> },
+    /// What a player broke on their copy of someone else's vehicle, for vehicleDamageEvent (cancelable). Else
+    /// `Core::deliver_veh_hit`.
+    VehicleDamage { from: u16, net: u16, generation: u64, windows: u8, tyres: u8 },
     /// A chat line that is not a command, for the scripts' chatMessage (FiveM: cancelable). Sent to the players
     /// with `Core::deliver_chat` unless a handler cancelled it.
     Chat { from: u16, name: String, line: String },
@@ -1014,7 +1020,8 @@ pub struct Core {
     pub pvp: pvp::Pvp,
     /// What became of shots and hits.
     pub combat: combat::CombatStats,
-    /// Scripts run: a hit goes to them first (ScriptIn::WeaponDamage) and is delivered by the caller.
+    /// Scripts run: hits and explosions go to them first (ScriptIn::WeaponDamage, VehicleDamage, Explosion) and
+    /// are delivered by the caller.
     pub script_damage: bool,
     /// A resource does listen to weaponDamageEvent: which hits it would let through is not known beforehand.
     pub damage_judged: bool,
@@ -2764,7 +2771,7 @@ impl Core {
 
     /// `id`'s explosion, to who sees them: each is told whether it may harm them (EXPLOSION_HARMS), as a hit of `id`
     /// would. Where scripts judge each hit, that is not known here: no.
-    fn tell_explosion(&mut self, id: u16, t: u32, mut data: Vec<u8>) {
+    pub fn tell_explosion(&mut self, id: u16, t: u32, mut data: Vec<u8>) {
         if let Some(f) = data.get_mut(16) {
             *f &= !vimp_proto::EXPLOSION_HARMS; // ours to say, not a game's
         }
@@ -2781,6 +2788,19 @@ impl Core {
                 p.tx.push(Item::Event { net: id, t, event: vimp_proto::EVENT_EXPLOSION, data });
             }
         }
+    }
+
+    /// A script cancelled `id`'s explosion: no one is told of it, and the hits it makes go with it.
+    pub fn explosion_canceled(&mut self, id: u16, data: &[u8]) {
+        if let Some((at, _, _)) = vimp_proto::read_explosion(data) {
+            self.explosions.cancel(self.now, id, at);
+        }
+    }
+
+    /// Whether a hit of player `from` on entity `net` (a player or a vehicle) is a cancelled explosion's.
+    pub fn hit_of_canceled_explosion(&self, from: u16, net: u16) -> bool {
+        let at = if self.players.contains_key(&net) { self.player_pos(net) } else { self.entities.get(&net).and_then(|e| e.pose).map(|(_, p)| p.pos) };
+        at.is_some_and(|at| self.explosions.was_canceled(self.now, from, at))
     }
 
     /// The players that see `net` now, ascending (not its owner: it never sees its own).
@@ -2904,7 +2924,11 @@ impl Core {
                         if net != id || !fair || !self.explosions.take(now, at, from) {
                             return;
                         }
-                        self.tell_explosion(id, t, data);
+                        if self.script_damage {
+                            self.script_in.push(ScriptIn::Explosion { from: id, t, data });
+                        } else {
+                            self.tell_explosion(id, t, data);
+                        }
                         return;
                     }
                     if event == vimp_proto::EVENT_PROJECTILE {
@@ -3686,7 +3710,7 @@ impl Core {
         self.log.push(format!("death: {line}"));
     }
 
-    /// A hit a weaponDamageEvent handler cancelled.
+    /// A hit a script cancelled, or whose explosion it did.
     pub fn hurt_canceled(&mut self) {
         self.combat.hits_canceled += 1;
     }
@@ -4541,9 +4565,9 @@ impl Core {
         if e.kind != ENTITY_VEHICLE || e.owner == id || e.owner == 0 {
             return;
         }
-        let (owner, bucket) = (e.owner, e.bucket);
+        let bucket = e.bucket;
         let Some((_, pose)) = e.pose else { return };
-        if !self.players.get(&owner).is_some_and(|o| o.veh_hits) {
+        if !self.players.get(&e.owner).is_some_and(|o| o.veh_hits) {
             return;
         }
         let Some(at) = self.player_pos(id) else { return };
@@ -4559,6 +4583,18 @@ impl Core {
             return;
         }
         p.veh_hit_window.1 += 1;
+        let generation = self.entities.get(&net).map_or(0, |e| e.generation);
+        if self.script_damage {
+            self.script_in.push(ScriptIn::VehicleDamage { from: id, net, generation, windows, tyres });
+        } else {
+            self.deliver_veh_hit(id, net, generation, windows, tyres);
+        }
+    }
+
+    /// Windows and tyres the scripts let `id` break on someone else's vehicle (or any, with no scripts): to its owner.
+    pub fn deliver_veh_hit(&mut self, id: u16, net: u16, generation: u64, windows: u8, tyres: u8) {
+        let owner = self.entities.get(&net).filter(|e| e.kind == ENTITY_VEHICLE && e.generation == generation).map(|e| e.owner);
+        let Some(owner) = owner.filter(|o| *o != id && self.players.get(o).is_some_and(|p| p.veh_hits)) else { return };
         let name = self.who(id);
         self.log.push(format!("vehicle {net}: {name} broke windows 0x{windows:02X} tyres 0x{tyres:02X} on it; its owner (id {owner}) is told"));
         self.blob_to(owner, blob::KIND_VEH_HIT, &blob::veh_hit(net, windows, tyres));
