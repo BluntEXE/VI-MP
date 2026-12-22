@@ -434,6 +434,12 @@ function RegisterRawKeymap(name, onDown, onUp, vkCode) end
 ---@return string|nil #Why not: 'no ped' or 'unsupported'.
 function ResetPedBody(ped) end
 
+--- Sends a message to the server's loading screen page (the resource with `loadscreen` in its fxmanifest).
+--- The page shows from the first moment of the join (docs/NUI.md). Received in JS via window.addEventListener('message', ...).
+---@param message table|string #A Lua table (sent as JSON) or a raw JSON string.
+---@return boolean #false on a client without loading screens.
+function SendLoadingScreenMessage(message) end
+
 --- Sends a JSON message to the resource's NUI web page (WebView2).
 --- Received in JS via window.addEventListener('message', (e) => ...). Messages sent before the page finishes loading are queued automatically.
 ---@param message table|string #SendNUIMessage encodes a Lua table as JSON; SendNuiMessage also accepts a raw JSON string.
@@ -534,6 +540,10 @@ function SetVehicleFuelFraction(vehicle, fraction) end
 ---@return boolean #True only after matching readback.
 function SetVehicleFuelLevel(vehicle, litres) end
 
+--- Closes the server's loading screen page.
+--- With `loadscreen_manual_shutdown 'yes'` only this closes it (or VI:MP, three minutes after the player is in). ShutdownLoadingScreen() is the game's own native and does not touch the page.
+function ShutdownLoadingScreenNui() end
+
 --- Streams a large client-to-server event in rate-limited chunks.
 --- Prevents big client uploads from spiking latency or tripping burst limits.
 ---@param eventName string #Server event name.
@@ -561,6 +571,11 @@ function TriggerServerEvent(eventName, ...) end
 ---@param payload string #Pre-packed msgpack payload bytes.
 ---@param len integer #Payload length.
 function TriggerServerEventInternal(eventName, payload, len) end
+
+--- Whether the server's loading screen page still covers the game.
+--- VI:MP's own. FiveM's GetIsLoadingScreenActive() is the game's native.
+---@return boolean #Whether the server's loading screen still shows.
+function VimpIsLoadingScreenShown() end
 
 --- Client runtime catalogue seed. Game-native names: ScriptHook VI NativeDB
 --- (CC BY 4.0, https://github.com/modpapi/scripthook-vi), via ViceHook.
