@@ -109,7 +109,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | D1 | Model, paint, parts, liveries, plate text | Done | Two players confirmed matching plates on a Thrax in range, after streaming out and back in, and on join. Plate rendering is verified on game build 1.0.2.1 | 100 |
 | D2 | Doors, hood and trunk open or shut | Done | | 100 |
 | D3 | Doors locked and unlocked | Untested | | 75 |
-| D4 | Headlights, high beams | Done | | 100 |
+| D4 | Headlights, high beams | Done | The game dips a copy's high beams about 1 s after they come on; they are put back on in the same frame (seen with a bot's parked car, 22-12) | 100 |
 | D5 | Indicators, hazard lights | Untested | The copy lights the right side since 0.3.5-beta.3 | 75 |
 | D6 | Horn | Untested | The copy sounds its horn while its driver presses it | 70 |
 | D7 | Siren lights and sound | Untested | The copy's siren as its driver's: off, lights alone, lights and sound | 75 |
