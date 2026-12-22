@@ -316,7 +316,7 @@ can find on each side. Some are stubs. For example, the server's `GetPlayerToken
 |---|---|
 | ACE, resource metadata, raw state bags, convars with change listeners, registered commands | Done |
 | Players | `GetPlayerIdentifierByType`, `DoesPlayerExist`, `GetPlayerPing`, `GetPlayerLastMsg` and `TempBanPlayer` work on the server. `SetPlayerName` and `GetPlayerTimeOnline` are not exposed. |
-| Resources | `SaveResourceFile` works on the server. `StartResource` and `StopResource` are not exposed as script functions, and `ScheduleResourceTick` is a no-op. |
+| Resources | `SaveResourceFile`, `StartResource` and `StopResource` work on the server; the last two act once the calling handler has returned. `ScheduleResourceTick` is a no-op. |
 | HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` and `PerformHttpRequestAwait`: done (the system's `curl`, off the server's loop). `SetHttpHandler`: possible |
 | Entities on the server | `GetEntityHealth`, `GetVehiclePedIsIn` and `GetAllVehicles` already work with the server's synchronized entities. Other functions depend on which data VI:MP syncs. |
 | Buckets and culling | Server scripts can get and set a player or entity's routing bucket. There is no per-player `SetPlayerCullingRadius` API. |
@@ -369,7 +369,6 @@ the console commands `restart`, `ensure`, `start`, `stop` and `refresh` (also th
 
 | Missing | Note |
 |---|---|
-| `StartResource`, `StopResource` | The console commands exist; synchronous results for those script functions are still missing |
 | `provide` | A resource alias |
 | `dependency` constraints (`/server:5000`, `/onesync`, `/gameBuild:...`) | Accept them and answer yes where it makes sense |
 | `server_only`, `lua54`, `game`, `fx_version`, `this_is_a_map` | Accept without complaining. `game 'gta5'` must not prevent loading |
