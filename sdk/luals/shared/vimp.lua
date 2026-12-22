@@ -232,9 +232,10 @@ function GetEntityModel(entity) end
 ---@return string|nil #The canonical bag name, or nil when the entity is not tracked or not shared.
 function GetEntityStateBagNameFromHandle(entity) end
 
---- Documented with FormatStackTrace; this alias has no separate typed signature.
----@type function
-GetGameBuildNumber = function(...) end
+--- Returns the build stamp of the loaded GTA VI executable.
+--- The stamp is not a GTA V build number or a semantic version.
+---@return integer #Unsigned PE timestamp, or 0 on the server or when the timestamp is unavailable.
+function GetGameBuildNumber() end
 
 --- Returns the game compatibility identifier ('fivem' by default).
 --- Use IsVimp() to distinguish VI:MP from FiveM.

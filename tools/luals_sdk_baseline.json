@@ -9,7 +9,6 @@
   "DeleteColshape",
   "DeleteWorldMarker",
   "DoesColshapeExist",
-  "GetCurrentServerEndpoint",
   "GetEntitiesInRadius",
   "GetEntityHeading",
   "GetEntityHealth",
