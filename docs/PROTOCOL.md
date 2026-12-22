@@ -164,9 +164,10 @@ gets the list; nothing on the server changed for it, and a 0.2.x server passes a
 0.2.x client ignores the nodes. A copy is dressed in the list only if its model is its player's (a copy made as
 `fallback_model` is not), one copy at a time: an outfit is made, given the copy's own body and filled with the items
 that have a slot (`outfit_body`), their bodies added to the game's list of allowed bodies (`outfit_allow`), requested,
-applied once
-loaded (given up after 10 s, 3 attempts 2 s apart), kept 8 s and released; 1.5 s after the apply what the copy wears
-is read back and the copy is dressed again while items are missing and each pass helps (at most 4 passes).
+applied once loaded (given up after 10 s, 3 attempts 2 s apart), kept 8 s and released; 1.5 s after the apply what the
+copy wears is read back and the copy is dressed again while items are missing and each pass helps (at most 4 passes).
+The next copy starts as soon as one is read back, not when its outfit is released (at most 6 kept at once): copies
+never dressed before those that change clothes, the nearest first, and a longer wait counts as being nearer.
 
 VEHSTATE flags: bit 0 burnout, bit 1 headlights on, bit 2 high beams, bit 3 siren, bits 4 and 5 left and
 right indicators (a copy shows them; a client does not send them yet: no reader of a vehicle's indicators is known), bit 6 the sender could read the lights, bit 7 paint items follow (u32 PAINT1 item, u32 PAINT2 item; 0: not said, the copy keeps its own).

@@ -45,7 +45,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | L1 | Model (character, an NPC model set by a script) | Done | | 100 |
-| L2 | Clothes, changing clothes | Done | A resource's outfit pieces reach every player, in their own styles (#240) | 90 |
+| L2 | Clothes, changing clothes | Done | A resource's outfit pieces reach every player, in their own styles (#240); on a full server a copy no longer waits 8 s for each one dressed before it, nearest first (#0000) | 90 |
 | L3 | Hats, glasses, masks, props in the hand, hair | Partial | Hats and glasses travel with the outfit. What a script puts in a hand, on a body or on a car (`CreateObject` with `isNetwork`, then `AttachEntityToEntity`) is attached to the same bone in the other games, goes with its holder and comes off when let go (#566); tested with bots, not yet checked in the game. What the game itself puts in a hand does not travel | 55 |
 | L4 | Tattoos, hair colour, face, body shape | Partial | Body shape and height through a resource, on any ped (`SetPedBodyShape`, #299), not yet checked in the game; tattoos, hair colour and face are not shared; a beard of an NPC model put on with `SetPlayerOutfitPiece` travels with the outfit (seen on a mirror copy, not with two players) | 20 |
 | L5 | Weapon in the hand, switching weapons | Done | A new weapon is sent once it has lasted 200 ms, so a passenger's game flipping it every frame is not seen | 100 |
