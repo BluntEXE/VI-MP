@@ -1,8 +1,8 @@
 # Builds the release folder and zip from built binaries:
-#   tools\package-release.ps1 -Version 0.2.5 -ViceHook C:\vicehook [-Out dist]
-# Expects target\release\{vimp,vimp-server,vimp-bot}.exe, build\client\Release\vimp.asi, a ViceHook build
-# with the overlay patch (third_party\vicehook-patches) in <ViceHook>\build\Release\ViceHook.dll, its loader
-# (target ViceHookLoader) in <ViceHook>\build\Release\xinput1_4.dll, and libopus in third_party\opus.
+#   tools\package-release.ps1 -Version 0.2.5 [-ViceHook <folder>] [-Out dist]
+# Expects target\release\{vimp,vimp-server,vimp-bot}.exe, build\client\Release\vimp.asi, ViceHook
+# (tools\build-vicehook.ps1; -ViceHook is third_party\vicehook unless given) with its loader, xinput1_4.dll, and
+# libopus in third_party\opus.
 # Writes <Out>\VI-MP-v<Version>-windows-x64\ and its .zip, and prints the
 # SHA-256 of the zip and of every file in it (also saved as <Out>\SHA256SUMS.txt).
 # The auto-updater (cli/src/update.rs) needs exactly this: one *-windows-x64.zip with vimp.exe inside one folder.
@@ -15,10 +15,11 @@
 # the Linux ones in the release workflow. It must not end with -windows-x64.zip either.
 param(
   [Parameter(Mandatory)][string]$Version,
-  [Parameter(Mandatory)][string]$ViceHook,
+  [string]$ViceHook = '',
   [string]$Out = 'dist'
 )
 $ErrorActionPreference = 'Stop'
+if (-not $ViceHook) { $ViceHook = Join-Path (Split-Path -Parent $PSScriptRoot) 'third_party\vicehook' }
 $root = Split-Path -Parent $PSScriptRoot
 if (-not [IO.Path]::IsPathRooted($Out)) { $Out = Join-Path $root $Out }
 $name = "VI-MP-v$Version-windows-x64"

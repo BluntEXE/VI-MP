@@ -127,9 +127,8 @@ Quick start (Windows, with Rust, Visual Studio 2022 Build Tools and CMake):
 ```bat
 git clone --recurse-submodules https://github.com/VI-MP/VI-MP
 cd VI-MP
-powershell -ExecutionPolicy Bypass -File tools\fetch-vicehook.ps1 -Dest C:\vicehook
 powershell -ExecutionPolicy Bypass -File tools\fetch-opus.ps1
-tools\build.cmd C:\vicehook
+tools\build.cmd
 tools\test-bots.cmd
 ```
 

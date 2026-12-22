@@ -1,5 +1,5 @@
-# vimp.asi: build against a built ViceHook (larp-support branch of ACDevkit/vicehook).
-#   cmake -S client -B build/client -A x64 -DVICEHOOK_DIR=C:/vicehook
+# vimp.asi: build against ViceHook (third_party/vicehook), built first with tools/build-vicehook.ps1.
+#   cmake -S client -B build/client -A x64
 #   cmake --build build/client --config Release
 cmake_minimum_required(VERSION 3.21)
 project(vimp C CXX RC)
@@ -44,7 +44,7 @@ else()
 endif()
 configure_file(version.rc.in "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc" @ONLY)
 
-set(VICEHOOK_DIR "" CACHE PATH "ViceHook source folder (with sdk/inc and build/Release/ViceHook.lib)")
+set(VICEHOOK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/vicehook" CACHE PATH "ViceHook source folder (with sdk/inc and build/Release/ViceHook.lib)")
 if(NOT EXISTS "${VICEHOOK_DIR}/sdk/inc/main.h")
   message(FATAL_ERROR "set -DVICEHOOK_DIR to the ViceHook source folder")
 endif()

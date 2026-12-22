@@ -25,12 +25,9 @@ needs Windows, and anything that changes what players see needs a run in the gam
 ## What you need
 
 - Rust (cargo) and Visual Studio 2022 Build Tools with CMake (MSVC).
-- ViceHook from the `larp-support` branch of [ACDevkit/vicehook](https://github.com/ACDevkit/vicehook) (MIT).
-  The pinned [overlay fix](https://github.com/ACDevkit/vicehook/commit/ca2620d665cec897908921f0de695bd77e7951a2) creates the overlay without a window owner, so painting it does not couple its input queue to the game thread. The VI:MP patch for background drawing still applies.
-  `tools\fetch-vicehook.ps1` gets it the way a release does (the commit `release.yml` pins, with
-  `third_party\vicehook-patches` applied) and builds it in `vicehook` beside this repo (or `-Dest <folder>`).
-  Reusing a checkout verifies both the Git revision and patch state. If a patch conflicts with local changes,
-  the build stops without resetting or replacing that checkout.
+- ViceHook, the base that joins `vimp.asi` to the game, is in [`third_party/vicehook`](../third_party/vicehook/VIMP.md)
+  (MIT, from [ACDevkit/vicehook](https://github.com/ACDevkit/vicehook)): nothing to download. `tools\build.cmd` builds it,
+  and so does `tools\build-vicehook.ps1` alone. Its CMake fetches MinHook 1.3.3.
 - libopus for the voice chat: `tools\fetch-opus.ps1`.
 - The example server, a submodule (`server-data`, from [VI-MP/server-data](https://github.com/VI-MP/server-data)):
   clone with `--recurse-submodules`, or run `git submodule update --init` once. The server's tests and
@@ -52,17 +49,17 @@ needs Windows, and anything that changes what players see needs a run in the gam
 ## Build and install
 
 ```
-powershell -ExecutionPolicy Bypass -File tools\fetch-vicehook.ps1 -Dest C:\vicehook
 powershell -ExecutionPolicy Bypass -File tools\fetch-opus.ps1
-tools\build.cmd C:\vicehook
-tools\install.cmd C:\larp C:\vicehook
+tools\build.cmd
+tools\install.cmd C:\larp
 ```
 
 ```text
-  tools\build.cmd <ViceHook folder>
+  tools\build.cmd
      |
      +-- cargo build --release ........ target\release\vimp.exe, vimp-server.exe, vimp-bot.exe
      +-- cargo test --release
+     +-- tools\build-vicehook.ps1 ..... third_party\vicehook\build\Release\ViceHook.dll
      +-- cmake client\ (x64) .......... build\client\Release\vimp.asi
 ```
 
@@ -159,7 +156,7 @@ Releases are built by `.github/workflows/release.yml` when the version changes o
 git submodule update --init
 powershell -ExecutionPolicy Bypass -File tools\fetch-node.ps1
 powershell -ExecutionPolicy Bypass -File tools\fetch-dotnet.ps1
-powershell -ExecutionPolicy Bypass -File tools\package-release.ps1 -Version <version> -ViceHook <ViceHook folder>
+powershell -ExecutionPolicy Bypass -File tools\package-release.ps1 -Version <version>
 ```
 
 The installer is built from that folder with Inno Setup ([INSTALLER.md](INSTALLER.md)).
@@ -176,13 +173,13 @@ VI-MP/
 |-- bot/            vimp-bot, test players
 |-- packaging/      what the release zip adds: server.cfg.example, README-RELEASE.txt
 |-- examples/       other ways to run the server (Pterodactyl)
-|-- tools/          build, install, fetch ViceHook, libopus and V8, package a release, test scripts
+|-- tools/          build, install, fetch libopus and V8, package a release, test scripts
 |-- server-data/    the example server and its default resources (submodule: VI-MP/server-data)
 |-- testdata/       test configs and recordings
 |-- docs/           hosting, protocol, resources, FiveM compatibility, UI, voice, security, updates, releases
 |-- design/         identity sources and screenshots
 |-- assets/fonts/   Barlow, Barlow Condensed, Mr Dafoe
-`-- third_party/    CfxLua, mlua-sys, ViceHook patches, licences
+`-- third_party/    CfxLua, mlua-sys, ViceHook, licences
 ```
 
 The website, the public server list and the resource hub are separate repositories:

@@ -165,8 +165,8 @@ VI:MP does not inject code into a running process. It drops files where the game
 `vimp.asi` and `ViceHook.dll` in the layer's `mods` folder, which larp and VODKA load themselves, and for layers
 without a loader, ViceHook's `xinput1_4.dll` beside the layer's program, which Windows loads in place of its own
 (a "proxy DLL"; ViceHook's loader then loads ViceHook, which loads `vimp.asi`). There is no `CreateRemoteThread`,
-`WriteProcessMemory` or `VirtualAllocEx` anywhere in VI:MP. Inside the game, ViceHook (ACDevkit/vicehook, built from
-source at a pinned commit in the release workflow) hooks game functions, and `vimp.asi` patches one import of the
+`WriteProcessMemory` or `VirtualAllocEx` anywhere in VI:MP. Inside the game, ViceHook (`third_party/vicehook`, built from
+source in the release workflow) hooks game functions, and `vimp.asi` patches one import of the
 game (`GetAsyncKeyState`, `client/phone.h`) so the game does not see the keys that would open its phone
 (`phone_key` in `vimp.ini`).
 
@@ -398,10 +398,10 @@ Releases are built by GitHub Actions from this repository (`.github/workflows/re
 
 ## Build it yourself
 
-Everything shipped is built from this repository plus ViceHook (at the commit pinned in
-`.github/workflows/release.yml`, with `third_party/vicehook-patches`) and libopus 1.5.2 (`tools/fetch-opus.ps1`
-checks its SHA-256). See [BUILDING.md](BUILDING.md): `tools\build.cmd <ViceHook folder>`, then
-`tools\package-release.ps1 -Version <version> -ViceHook <ViceHook folder>` makes the same zip, its
+Everything shipped is built from this repository (ViceHook too: `third_party/vicehook`) plus MinHook 1.3.3, which
+ViceHook's CMake fetches, and libopus 1.5.2 (`tools/fetch-opus.ps1`
+checks its SHA-256). See [BUILDING.md](BUILDING.md): `tools\build.cmd`, then
+`tools\package-release.ps1 -Version <version>` makes the same zip, its
 `SHA256SUMS.txt`, and `client.sha256`. A `vimp.exe` built from the repository (`target\release`) never updates
 itself and does not require `client.sha256` while you develop.
 
@@ -414,10 +414,10 @@ gains. Fixes go into the next beta and stable release; the release notes credit 
 
 - **Supported versions:** only the latest stable release (and the current beta, if there is one) gets security
   fixes. Update before reporting if you can.
-- **In scope:** VI:MP's own code: the launcher and `vimp.exe`, `vimp.asi`, `vimp-server`, the updater and the
+- **In scope:** VI:MP's own code: the launcher and `vimp.exe`, `vimp.asi`, ViceHook as VI:MP ships it, `vimp-server`, the updater and the
   release workflow. That includes a malicious server attacking the players who join it (through scripts, pages,
   files or network messages), and a malicious player attacking a server. Bugs in the game, larp or other game
-  layers, ViceHook or WebView2 belong to those projects.
+  layers or WebView2 belong to those projects.
 - **Response:** VI:MP is a small volunteer project, so this is best effort: we aim to acknowledge a report within
   7 days and to say what we plan to do once we have reproduced it. Please give us a reasonable time to ship a fix
   before publishing details.

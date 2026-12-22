@@ -121,7 +121,7 @@ Source: [VIper](https://github.com/viper-community/viper) (GPL-3.0), `crates/vip
 | `MOVIE_DRAW_UNREGISTER` | `0x0102D8E0` | `void (component)` | `56 57 48 83 EC 28 48 89 CE 48 8D 0D 98 9D 4C 06 E8 4B 72 FD FE 8B 3D B1` |
 | `GFX_VALUE_RELEASE` | `0x00EAEC00` | `void (Value*, u64 data)`; drops the reference of a managed value read back | `56 57 48 83 EC 28 B8 8F 00 00 00 23 41 18 44 8D 40 F8 41 83 F8 03 0F 83` |
 | `LOCK_ENTER` | `0x00004B40` | `void (lock)`; recursive lock | `41 57 41 56 56 57 55 53 48 83 EC 28 8B 69 1C 48 8B 19 65 48 8B 04 25 58` |
-| `LOCK_LEAVE` | `0x04D9DAB0` | `void (lock)` | `48 8B 01 FF 49 10 75 2A 49 B8 00 00 00 00 FF FF FF FF 44 8D 48 FF 48 89` |
+| `LOCK_LEAVE` | `0x04D9DAB0` | `void (lock)`; the lock: owner in the high half of its first word, depth at `+0x10`. Our ViceHook also uses this pair to give back the natives' own lock after one faults (`third_party/vicehook/src/native_lock.h`; it finds that lock at start and logs it) | `48 8B 01 FF 49 10 75 2A 49 B8 00 00 00 00 FF FF FF FF 44 8D 48 FF 48 89` |
 | `MOVIE_MGR_READ` | `0x0059D4A0` | `MovieMgr* ()`; `mov rax, [rip+X]; ret`, X = `MOVIE_MGR` (only for the game's own movies) | `48 8B 05 01 D7 3F 09 C3` |
 | `MOVIE_VIEW_REQUEST` | `0x0059D4B0` | `View* (mgr, const ViewParams*)`; a view of one of the game's own movies (not needed for name tags) | `56 57 48 83 EC 38 48 89 D7 48 8D 54 24 28 49 89 F8 E8 7A 08 00 00 B9 00` |
 

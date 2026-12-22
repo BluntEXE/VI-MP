@@ -6,7 +6,7 @@ The data is ViceHook's data/natives-<build>.json: the GTA VI NativeDB from Scrip
 ourselves get their name from tools/natives_vimp_names.json (each with how it was found), which also
 corrects the names the NativeDB has wrong; the rest stay N_0x<hash>, as FiveM calls them.
 
-    python tools/gen_fivem_natives.py C:/vicehook
+    python tools/gen_fivem_natives.py
 """
 import json
 import pathlib
@@ -23,7 +23,7 @@ def pascal(name):
 
 
 def main():
-    vh = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "C:/vicehook")
+    vh = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent.parent / "third_party" / "vicehook")
     src = sorted((vh / "data").glob("natives-*.json"))[-1]
     db = json.loads(src.read_text(encoding="utf-8"))
     natives_vimp.apply(db["natives"], src.name)
