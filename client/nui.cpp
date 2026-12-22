@@ -231,6 +231,23 @@ bool takeField(const char*& p, size_t& n, std::string& out) {
     return true;
 }
 
+// Writes what waits in g_out, as much as the socket takes now. False: the helper is gone (closeAll was called).
+bool sendQueued() {
+    while (g_outOff < g_out.size()) {
+        size_t rem = g_out.size() - g_outOff;
+        int sent = send(g_sock, g_out.data() + g_outOff, static_cast<int>(std::min<size_t>(rem, 1 << 20)), 0);
+        if (sent > 0) {
+            g_outOff += static_cast<size_t>(sent);
+            continue;
+        }
+        if (WSAGetLastError() == WSAEWOULDBLOCK) break;
+        closeAll("the page window went away (send)");
+        return false;
+    }
+    compact(g_out, g_outOff);
+    return true;
+}
+
 std::string sanitizeLog(const std::string& s) {
     std::string out;
     out.reserve(std::min<size_t>(s.size(), 512));
@@ -387,18 +404,7 @@ void poll(const std::function<void(const std::string&, const std::string&, const
         g_listen = INVALID_SOCKET;
         log("the page window connected");
     }
-    while (g_outOff < g_out.size()) {
-        size_t rem = g_out.size() - g_outOff;
-        int sent = send(g_sock, g_out.data() + g_outOff, static_cast<int>(std::min<size_t>(rem, 1 << 20)), 0);
-        if (sent > 0) {
-            g_outOff += static_cast<size_t>(sent);
-            continue;
-        }
-        if (WSAGetLastError() == WSAEWOULDBLOCK) break;
-        closeAll("the page window went away (send)");
-        return;
-    }
-    compact(g_out, g_outOff);
+    if (!sendQueued()) return;
     char buf[16384];
     while (true) {
         int got = recv(g_sock, buf, sizeof buf, 0);
@@ -486,6 +492,10 @@ void poll(const std::function<void(const std::string&, const std::string&, const
 
 std::vector<PageError> takeErrors() { return std::exchange(g_errors, {}); }
 
+void flush() {
+    if (g_proc && !g_failed && g_sock != INVALID_SOCKET) sendQueued();
+}
+
 void personalPage(const std::string& name, const std::string& path, const std::map<std::string, std::string>& files) {
     start();
     if (g_failed) return;
@@ -519,9 +529,10 @@ bool openDevTools() {
     return true;
 }
 
-void reset() {
+void reset(const std::string& keep) {
     std::set<std::string> pages = g_pages;
-    for (auto& r : pages) drop(r);
+    for (auto& r : pages)
+        if (r != keep) drop(r);
     g_keepInputByRes.clear();
     g_errors.clear();
 }

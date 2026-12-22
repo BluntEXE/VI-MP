@@ -36,8 +36,8 @@ The migrated production callers are the three built-in script registrations,
 module teardown and game-thread yields (`lifecycle.h`), the three UI key handlers,
 keyboard/pad frame blocks and optional merged controller reading (`input.h` /
 `active_input.h`), the built-in HUD and standalone preview (`renderer.h`), named
-and core entity-model reads and 41 existing native-availability probes (`natives.h`),
-all nine existing entity creation calls (`spawn.h`), and 22 game/backend version
+and core entity-model reads and every existing native-availability probe (`natives.h`),
+all nine existing entity creation calls (`spawn.h`), and the game/backend version
 queries (`runtime.h`). The renderer is link-time selected; the input provider is
 compile-time selected. Both use the shipped ViceHook implementation in-game.
 
@@ -61,10 +61,11 @@ argument encoding, return cells or the public scripting API. This is source
 isolation, not replacement of the underlying SDK or permission to call arbitrary
 new natives. Generated SDK wrappers and legacy access remain.
 
-Phase 3 moves 320 of 930 previously direct qualified native-wrapper call sites
-into four typed domains, measured by the lexical inventory. This leaves 610
-outside adapters (including 394 entity and 101 task sites), plus 338 existing
-`vh::invoke` sites and 26 low-level `getGameBase` references. Counts are not
+Phase 3 moves direct qualified native-wrapper call sites into four typed domains:
+320 of the 930 there were when it was written. With `develop` as of 2026-12-22
+merged in, the lexical inventory counts 693 outside adapters (including 457 entity
+and 113 task sites), plus 394 `vh::invoke` sites and 37 low-level `getGameBase`
+references. Counts are not
 native catalogue coverage or a measure of in-game correctness. `--inventory-json`
 reports exact source locations and distinguishes owned, unmigrated and legacy
 references; do not infer gameplay support from static counts.

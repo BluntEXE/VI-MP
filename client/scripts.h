@@ -59,10 +59,16 @@ struct Env {
     bool (*keysTaken)() = nullptr;
     // CreateVehicle: asks the game for a vehicle (made over a few frames, off the script's pass); a ticket, 0
     // refused. Its result: 0 still being made, 1 made (in `out`), -1 failed/canceled.
-    // The resource owns the request until it first takes the result, not the delivered vehicle.
+    // The resource owns the request until it consumes the result, including while its plate loads.
     int (*askVehicle)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;
-    int (*vehicleResult)(const std::string& resource, int ticket, Entity* out) = nullptr;
+    int (*vehicleResult)(const std::string& resource, int ticket, Entity* out, bool consume) = nullptr;
+    const char* (*getDeformation)(Entity vehicle, std::string& out) = nullptr;
+    const char* (*setDeformation)(Entity vehicle, const char* data, size_t size) = nullptr;
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
+    // Empty text reads. A write succeeds only after reading the change back from the game.
+    bool (*vehiclePlate)(Entity vehicle, const std::string& text, std::string& actual, bool& pending) = nullptr;
+    // SetVehicleSignText / GetVehicleSignText (signtext.h): an empty text reads.
+    bool (*vehicleSign)(Entity vehicle, const std::string& text, std::string& actual) = nullptr;
     // CreatePed: the same for a ped (vehicleResult answers its ticket too), which belongs to `resource`: deleted when
     // that stops (pedsResourceStopped, also when the player leaves the server). Heading in radians.
     int (*askPed)(const std::string& resource, uint64_t model, float x, float y, float z, float heading) = nullptr;
@@ -74,9 +80,19 @@ struct Env {
     // Whether a ped may be given a task now. False only for a ped CreatePed made that the game keeps simplified (far
     // away): its task natives would close the game.
     bool (*pedTakesOrders)(Entity ped) = nullptr;
-    // CreateObject: the same for a prop (made frozen where it is asked; `dynamic` false keeps it frozen).
-    int (*askObject)(uint64_t model, float x, float y, float z, bool dynamic) = nullptr;
+    // CreateObject: the same for a prop (made frozen where it is asked; `dynamic` false keeps it frozen;
+    // `shared`: the other players see it too, propsync.h).
+    int (*askObject)(uint64_t model, float x, float y, float z, bool dynamic, bool shared) = nullptr;
     int (*objectResult)(int ticket, Entity* out) = nullptr;
+    // A script attached one entity to another (AttachEntityToEntity), told once the game did it, with its arguments.
+    struct Attach {
+        Entity what{}, to{};
+        int bone = 0;
+        float off[3] = {}, rot[3] = {};
+        uint8_t bits = 0;  // the four booleans, the first in bit 0
+        int order = 0;
+    };
+    void (*attached)(const Attach& a) = nullptr;
     // A resource's map file (its `map` entries in fxmanifest.lua, client/mapper.h): its props are placed by distance
     // until the resource stops. False, with `why`, when the file holds nothing to place.
     bool (*mapLoad)(const std::string& res, const std::string& path, const std::string& text, std::string* why) = nullptr;
@@ -165,6 +181,9 @@ struct Env {
     // A convar the client itself sets (vimp_client_*, what it does on its own, e.g. player blips); "": not one.
     // GetConvar reads it before the server's.
     std::string (*clientConvar)(const std::string& name) = nullptr;
+    // GetVimpServerTime: the server's clock now (ms, as the server counts it), as this game estimates it; false until
+    // the first PONG. Null: never known (tests).
+    bool (*serverTime)(int64_t& ms) = nullptr;
     // IsPauseMenuActive: the game's pause menu is up (pausekeep.h sees the game ask to pause); null: never.
     bool (*pauseMenu)() = nullptr;
     // PressVimpPhoneButton: the game sees its phone button pressed for a moment (phone.h); false when it cannot.
@@ -241,6 +260,13 @@ struct JoinProgress {
 JoinProgress joinProgress();
 // Still receiving or starting server resources (after WELCOME).
 bool joinBusy();
+// The server's loading screen (loadscreen.h): its page shows. vimp.cpp draws none of VI:MP's own interface over it,
+// keeps the game's keys from the game, and closes it (loadscreenClose) when loadscreen::decide says.
+bool loadscreenUp();
+bool loadscreenManual();
+// A message to its page (the connection's steps).
+void loadscreenMessage(const std::string& json);
+void loadscreenClose(const char* why);
 // How long ago (ms) a resource script last set the game's clock or weather (SetClockTime, PauseClock,
 // SetWeatherType, ...); UINT64_MAX if none did. The server's clock (worldsync.h) waits while one does.
 uint64_t worldTouchedAgoMs();

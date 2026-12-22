@@ -122,6 +122,32 @@ inline bool isMouseMsg(UINT m) {
            (m >= WM_XBUTTONDOWN && m <= WM_XBUTTONDBLCLK);
 }
 
+// The window's own frame. A press on the title bar, a border or a frame button makes Windows run a message loop of its
+// own on the window's thread (move, size, menu) that ends with the button's release. A message hook sees that release
+// too: taken for a page, the loop never ends and the game stands still until its window loses the focus.
+struct FrameLoop {
+    bool pressed = false;  // a button went down on the frame and has not come up yet
+
+    // Whether this message is Windows' and no page may take it. `modal`: the thread is in such a loop now.
+    bool owns(UINT m, WPARAM wp, bool modal) {
+        if (m == WM_NCLBUTTONDOWN || m == WM_NCLBUTTONDBLCLK || m == WM_NCRBUTTONDOWN) {
+            pressed = true;
+            return true;
+        }
+        if (isKeyMsg(m) || isCharMsg(m)) return modal;
+        if (!isMouseMsg(m)) return false;
+        const bool mine = pressed || modal;
+        if (m == WM_LBUTTONUP || m == WM_RBUTTONUP) {
+            pressed = false;
+            return mine;
+        }
+        // The release never came here (the focus went away meanwhile): the next move without a button says so.
+        const bool down = m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN;
+        if (down || (m == WM_MOUSEMOVE && !(wp & (MK_LBUTTON | MK_RBUTTON)))) pressed = false;
+        return pressed || modal;
+    }
+};
+
 // The routing of one message. `held`: the key (vk) went to the page down and has not come up yet, so its up goes
 // to the page too, whatever the focus is now. The game reads its keyboard with GetAsyncKeyState, not with these
 // messages (phone.h), so taking them only keeps them from ViceHook's key handlers (chat, console, F-keys), as in
@@ -338,11 +364,15 @@ inline void drawArrow(uint32_t* px, int w, int h) {
 }
 
 // ---- the running part (nui_surface.cpp) -------------------------------------------------------------------
-// Called by nui.cpp on the script thread, except stop() (DllMain) and the three for nui_frame.cpp below.
+// Called on the script thread, except stop() (DllMain) and the three for nui_frame.cpp below.
 
 // true (frame, the default) draws the pages into the game's frame, false (overlay) in the layered
 // window. Before the first open().
 void setDrawInFrame(bool frame);
+
+// On the script thread, when a resource asks for a game frame. The same Present hook can run before
+// the first page opens, without starting a browser, a surface thread or an input hook.
+bool ensureFrame(std::string& why);
 
 // FROM_SURFACE: the helper made a picture section (a new one for each size). The first call starts the thread
 // that shows it and the hook that takes the game's input.

@@ -15,6 +15,9 @@
 //   keeps them: with every story script ended they are still there.
 // - The story's missions and the side jobs go from the pause map too: its Story list, their icons, and the purple
 //   icons of the side characters (Shirley's errands). See hideMissions().
+// - Says in vimp.log how the start went, so a player who is left in the prologue can send why: a "freeroam: start
+//   report:" line 30 s after the world is up (was the prologue seen, ended, did it stay ended, the spawn), and a line
+//   when the world is not up a minute after our ped exists (nothing is ended until it is). See report().
 #pragma once
 
 #include "freeroam_handoff.h"
@@ -53,7 +56,15 @@ struct State {
     bool missionFault = false;
     std::vector<Vector3> storyAt;      // where the story's mission blips are: a script that starts next to one is a mission's
     int missions = 0;
+    // the start report (report())
+    uint64_t pedSince = 0, upAt = 0;
+    bool reported = false, notUpSaid = false, spawnFailed = false;
+    int prologueEnded = 0, prologueKept = 0;  // F024C932 ended, and still there with the same thread after it
+    uint64_t prologueFirst = 0;               // when it was first ended (0: never)
+    std::vector<int> endedIds;                // the threads ended at the last pass
 } g;
+
+constexpr uint32_t kPrologue = 0xF024C932u;
 
 std::vector<float> floats(const std::string& s) {
     std::vector<float> out;
@@ -72,7 +83,11 @@ std::vector<float> floats(const std::string& s) {
 void load() {
     g.loaded = true;
     g.on = iniString("freeroam", "0") == "1";
-    if (!g.on) return;
+    if (!g.on) {
+        // Said for the diagnostics: a story game (vimp play --story) ends nothing, so a new game plays its prologue.
+        logf("freeroam: off (story mode): the story's scripts are left alone, a new game plays its prologue");
+        return;
+    }
     g.wanted = iniString("freeroam_wanted", "0") == "1";
     auto peds = floats(iniString("freeroam_peds", ""));
     auto cars = floats(iniString("freeroam_cars", ""));
@@ -81,7 +96,7 @@ void load() {
     // Always ended: F024C932, the prologue (a new game starts it; the story starts it again whenever it ends), and
     // 02FF4AE9, the story's script of a game past the prologue (a save, VI:MP's base save). freeroam_kill adds to
     // them (a vimp.ini written by an older version names only the prologue).
-    g.kill = {0xF024C932u, 0x02FF4AE9u};
+    g.kill = {kPrologue, 0x02FF4AE9u};
     std::string kill = iniString("freeroam_kill", "");
     for (const char* p = kill.c_str(); *p;) {
         char* end = nullptr;
@@ -157,12 +172,21 @@ void scanScripts(Ped me, uint64_t now) {
     bool pass = g.killMs <= 0 || now - g.lastKillPass >= static_cast<uint64_t>(g.killMs);
     if (pass) g.lastKillPass = now;
     bool intruder = false;
+    std::vector<int> ended;
     for (auto& [id, h] : now_list) {
         if (std::find(g.kill.begin(), g.kill.end(), h) != g.kill.end()) {
             intruder = true;
             if (!g.intruderSince) g.intruderSince = g.lastIntruderStart = now;
             if (!pass) continue;
+            // The same thread, ended at the last pass and still listed: TERMINATE_THREAD did not take in this game.
+            if (h == kPrologue && std::find(g.endedIds.begin(), g.endedIds.end(), id) != g.endedIds.end() && g.prologueKept++ == 0)
+                logf("freeroam: the prologue (thread %d) is still running after it was ended: this game does not let it go", id);
             SCRIPT::TERMINATE_THREAD(id);
+            ended.push_back(id);
+            if (h == kPrologue) {
+                if (!g.prologueFirst) g.prologueFirst = now;
+                ++g.prologueEnded;
+            }
             g.lastKill = now;
             g.lastIntruderRan = now - g.intruderSince;
             // The story starts it again about once a second: log the first time, then every 100.
@@ -175,6 +199,7 @@ void scanScripts(Ped me, uint64_t now) {
         v.erase(std::remove_if(v.begin(), v.end(), [](auto& t) { return std::find(g.kill.begin(), g.kill.end(), t.second) != g.kill.end(); }), v.end());
         return v;
     };
+    if (pass) g.endedIds = ended;
     if (!intruder || pass) g.intruderSince = 0;
     if (quiet(now_list) != quiet(g.threads)) {
         std::string added, gone;
@@ -208,7 +233,7 @@ void place(Ped me, uint64_t now) {
     // alternating with the game's own teleport.
     if (now - g.lastTry < 1500) return;
     if (g.tries >= 8) {
-        g.placed = true;
+        g.placed = g.spawnFailed = true;
         logf("freeroam: could not move to the spawn point (still %.0f m away)", std::sqrt(dx * dx + dy * dy));
         return;
     }
@@ -387,6 +412,30 @@ void hideStoryBlips() {
     }
 }
 
+// The start report, for a player who is left in the prologue: one line 30 s after the world is up, which
+// Settings > Save diagnostics also puts in its summary (cli/src/diag.rs start_report).
+void report(Ped me, uint64_t now) {
+    if (g.reported || now - g.upAt < 30000) return;
+    g.reported = true;
+    std::string prologue;
+    char b[200];
+    if (!g.prologueEnded) {
+        prologue = "never seen (this game did not start it: a save past it, or a game whose prologue is another script)";
+    } else {
+        snprintf(b, sizeof b, "ended %d times, first %llu ms after the world was up%s", g.prologueEnded,
+                 (unsigned long long)(g.prologueFirst - g.upAt),
+                 g.prologueKept ? ", BUT it kept running after it was ended" : ", it stays ended");
+        prologue = b;
+    }
+    const char* spawn = g.placed ? (g.spawnFailed ? "could not move there" : "at the server's spawn point")
+                        : (g.haveLocalSpawn || g.serverSpawn) ? "still moving there"
+                        : g.answered ? "the server has none (the player stays where the game put them)"
+                                     : "the server did not answer";
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    logf("freeroam: start report: prologue (%08X) %s; spawn: %s; at %.0f %.0f %.0f; %zu scripts running, %d ended in all",
+         kPrologue, prologue.c_str(), spawn, at.x, at.y, at.z, g.threads.size(), g.killed);
+}
+
 // Every frame, from tick().
 void step(Ped me, uint64_t now) {
     if (!g.loaded) load();
@@ -407,13 +456,27 @@ void step(Ped me, uint64_t now) {
         vimp::gamehost::set_vehicle_density_this_frame(g.cars, g.cars, g.cars);
     }
     // The world is up: our ped exists, no loading screen, the screen faded in, for 3 s.
-    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
+    bool loading = DLC::GET_IS_LOADING_SCREEN_ACTIVE(), fadedIn = vimp::gamehost::GameCamera::is_screen_faded_in();
+    bool up = me.valid() && !loading && fadedIn;
+    if (me.valid() && !g.pedSince) g.pedSince = now;
     if (!up) {
         g.readySince = 0;
+        // Nothing of the story is ended before the world is up: say it when that takes long (a game held in a
+        // loading screen or a faded-out cut scene would play its prologue).
+        if (g.pedSince && !g.upAt && !g.notUpSaid && now - g.pedSince >= 60000) {
+            g.notUpSaid = true;
+            logf("freeroam: the world is not up 60 s after our ped exists (loading screen %s, screen faded in %s): "
+                 "the story's scripts are not ended until it is",
+                 loading ? "on" : "off", fadedIn ? "yes" : "no");
+        }
         return;
     }
     if (!g.readySince) g.readySince = now;
     if (now - g.readySince < 3000) return;
+    if (!g.upAt) {
+        g.upAt = now;
+        if (g.notUpSaid) logf("freeroam: the world is up %llu s after our ped existed", (unsigned long long)((now - g.pedSince) / 1000));
+    }
     static uint64_t lastWanted = 0;
     scanScripts(me, now);
     if (!g.wanted && now - lastWanted >= 1000) {
@@ -427,7 +490,7 @@ void step(Ped me, uint64_t now) {
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
         ENTITY::FREEZE_ENTITY_POSITION(me, FALSE);
         logf("freeroam: script cameras off, player tasks cleared");
-        g.placed = false;
+        g.placed = g.spawnFailed = false;
         g.tries = 0;
     });
     if (!g.placed && (g.haveLocalSpawn || g.serverSpawn)) place(me, now);
@@ -436,6 +499,7 @@ void step(Ped me, uint64_t now) {
         hideStoryBlips();  // first: it notes where the missions are before hideMissions() takes their blips
         hideMissions();
     }
+    report(me, now);
 }
 
 // For the log of a cancelled enter (vimp.cpp enterWatch): what the story's script did around then.

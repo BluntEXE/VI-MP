@@ -282,10 +282,6 @@ function GetPlayerFromStateBagName(bagName) end
 ---@type function
 GetPlayerGuid = function(...) end
 
---- Documented with FormatStackTrace; this alias has no separate typed signature.
----@type function
-GetPlayerLastMsg = function(...) end
-
 --- Returns a player's display name.
 --- On the client, pass PlayerId() / -1 for yourself or an index from GetActivePlayers() / GetPlayerFromServerId().
 ---@param player integer|string #Server: player server ID. Client: local player index (-1, PlayerId(), or GetPlayerFromServerId(id)).
@@ -342,6 +338,17 @@ function GetResourceState(resourceName) end
 ---@param key string #Key name inside the bag.
 ---@return any #Unpacked Lua value, or nil if absent.
 function GetStateBagValue(bagName, key) end
+
+--- Reads the local vehicle plate or the last plate known to the server.
+--- A server resource may read a plate reported by the owner. Use a server-side assignment for a trusted value.
+---@param vehicle integer #Local vehicle handle on the client or vehicle network ID on the server.
+---@return string|nil #Plate text, or nil if the vehicle or its plate is unavailable.
+function GetVehicleNumberPlateText(vehicle) end
+
+--- VI:MP extension: returns the shared server clock, the same on the server and on every connected client.
+--- Unlike GetGameTimer(), which is each side's own uptime, this is one clock for everyone, the one the network stamps poses with. On the server it is exact. On a client it is an estimate from the pings (one a second; of the last 8 answers the one with the shortest round trip, assuming half of it each way), off by at most half that round trip and usually a few ms. It moves smoothly (at most 5 % faster or slower while it corrects) and only jumps when it was more than 250 ms off. Use it to schedule things at the same moment everywhere: send a server time, then wait until GetVimpServerTime() reaches it. Not defined in older clients and servers.
+---@return integer|nil #The server's clock: milliseconds since vimp-server started. nil on a client that has not heard from the server yet.
+function GetVimpServerTime() end
 
 --- Global replicated state bag table (bag name 'global').
 ---@type VimpStateBag
@@ -498,6 +505,13 @@ function SetStateBagValue(bagName, key, payload, len, replicated) end
 ---@param fn function #Callback function to run once the delay elapses.
 ---@return integer #Handle that can be passed to ClearTimeout().
 function SetTimeout(ms, fn) end
+
+--- Sets a locally controlled vehicle's plate or pins the text from a server resource.
+--- A client cannot change another owner's vehicle or override a server assignment. A server assignment survives ownership changes until a server resource replaces it or the vehicle is removed.
+---@param vehicle integer #Local vehicle handle on the client or vehicle network ID on the server.
+---@param text string #1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters.
+---@return boolean #True for a successful local write or a server request accepted for the current vehicle.
+function SetVehicleNumberPlateText(vehicle, text) end
 
 --- Checks whether a key is present in a state bag.
 --- Does not unpack the stored payload.

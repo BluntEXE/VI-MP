@@ -150,6 +150,7 @@ void tag(uint16_t id, const Remote& rm, Vector3 mePos, const Cam& cam, uint64_t 
     v.k = 0.75f + 0.25f * std::clamp(1.0f - (dist - 5.0f) / 60.0f, 0.0f, 1.0f);
     v.fade = std::clamp((s.tagRange - dist) / (s.tagRange * 0.4f), 0.0f, 1.0f);
     v.talking = g_voiceOn && g_voice.talking(id, now);
+    v.typing = typingsync::typingNow(id, now);
     kit::tag(v);
 }
 
@@ -239,6 +240,9 @@ uint64_t g_joinHideAfter = 0;
 // game: resources a server starts or restarts while one plays download behind the game and start when they are
 // whole (scripts.cpp), and a fade (death, a cutscene) is not a join. Only a refusal shows it again.
 bool g_joinScreenDone = false;
+// The server's loading screen shows (scripts::loadscreenUp, loadscreen.h): nothing of ours is drawn over it but the
+// connection-lost box, and the chat does not open. Set by tick before draw.
+bool g_loadscreen = false;
 
 bool worldReady(Ped me, bool meValid) {
     return meValid && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
@@ -282,8 +286,6 @@ void drawJoinScreen(Ped me, bool meValid, uint64_t now) {
         j.phase = 5;
         j.headline = "CONNECTION REFUSED";
         j.detail = g_refused;
-        j.progress = 1.0f;
-        if (j.log.empty()) j.log = {"The server refused the connection"};
     } else if (g_myId < 0) {
         if (j.log.empty()) {
             j.log.push_back("Connecting to " + g_cfg.server);
@@ -615,7 +617,7 @@ void onKey(const vimp::gamehost::input::KeyEvent& event) {
         if (key == g_chatOpenKey) g_chatOpenKey = 0;
         return;
     }
-    if (!chatOn() || g_menuOpen || g_consoleOpen) return;
+    if (!chatOn() || g_menuOpen || g_consoleOpen || g_loadscreen) return;
     if (!g_typing) {
         // Only once in the world and joined, and only on a fresh press (not the key repeating), and not the
         // Enter that just sent a line (still held).
@@ -933,8 +935,9 @@ int draw(Ped me, bool meValid, uint64_t now) {
         lv.frac = g_lost.frac(now, count);
         kit::lostBox(lv);
     }
-    if (joinScreenOpen(me, meValid, now)) drawJoinScreen(me, meValid, now);
-    else if (!g_pauseHud || g_link != 1) badge(now);  // a link that is not well shows under the menu too
+    if (joinScreenOpen(me, meValid, now)) {
+        if (!g_loadscreen) drawJoinScreen(me, meValid, now);
+    } else if (!g_loadscreen && (!g_pauseHud || g_link != 1)) badge(now);  // a link that is not well shows under the menu too
     else liftOverMap(now);  // keeps its glide where it was
     return shown;
 }

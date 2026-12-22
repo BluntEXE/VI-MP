@@ -10,6 +10,7 @@ For server-side scripting, events, console commands, and `server.cfg`, see [SERV
 - [Client scripting runtime & security sandbox](#client-scripting-runtime--security-sandbox)
 - [Calling GTA VI game natives](#calling-gta-vi-game-natives)
 - [Client Lua API](#client-lua-api)
+- [Game frame capture](#game-frame-capture)
 - [Native UI prompts (`UiPrompt*`)](#native-ui-prompts-uiprompt)
 - [NUI resource web pages (WebView2)](#nui-resource-web-pages-webview2)
 - [Voice chat (Mumble-compatible Opus)](#voice-chat-mumble-compatible-opus)
@@ -31,7 +32,28 @@ Client scripts are downloaded from whichever server a player joins, so `vimp.asi
 - **Opt-out switch:** setting `scripts=0` in `vimp.ini` disables downloading and running all server scripts.
 - **Native call safety:** `Citizen.InvokeNative` only allows native IDs present in `client/natives_fivem.inc`; untyped (`any`) numeric arguments are truncated to 32 bits and rejected if they address committed process memory; strings are copied into a guarded 4 MB arena. A few natives whose parameters in the table are wrong and hang the game are refused with a Lua error, by name and through `InvokeNative` alike: `SetAmmoInClip` (`client/scripts.cpp`, `kRefusedNatives`).
 
-All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `SetTimeout`, `ClearTimeout`, `promise.new`, `Citizen.Await`, `AddEventHandler`, `RemoveEventHandler`, `RegisterNetEvent`, `TriggerEvent`, `exports`, `GlobalState`, `Player`, `Entity`, `AddStateBagChangeHandler`, `GetConvar*`, `AddConvarChangeListener`, `RegisterCommand`, `ExecuteCommand`, `LoadResourceFile`, `GetCurrentResourceName`, `IsDuplicityVersion`, `IsVimp`, `GetGameName`, `GetGameTimer`, `GetHashKey`/`joaat`, `vector2/3/4`/`quat`, `msgpack`, `json`) are also available on the client.
+All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `SetTimeout`, `ClearTimeout`, `promise.new`, `Citizen.Await`, `AddEventHandler`, `RemoveEventHandler`, `RegisterNetEvent`, `TriggerEvent`, `exports`, `GlobalState`, `Player`, `Entity`, `AddStateBagChangeHandler`, `GetConvar*`, `AddConvarChangeListener`, `RegisterCommand`, `ExecuteCommand`, `LoadResourceFile`, `GetCurrentResourceName`, `IsDuplicityVersion`, `IsVimp`, `GetGameName`, `GetGameTimer`, `GetVimpServerTime`, `GetHashKey`/`joaat`, `vector2/3/4`/`quat`, `msgpack`, `json`) are also available on the client.
+
+### Shared server clock
+
+`GetVimpServerTime()` returns the server's clock in ms (see [SERVER-API.md](SERVER-API.md#resources--utilities-shared)),
+or `nil` until the game has heard from the server. It is the clock `vimp.asi` stamps and draws every pose with, so a
+script that schedules with it lines up with what the player sees of the others.
+
+- **How it is estimated:** the game pings the server once a second. Of the last 8 answers it takes the one with the
+  shortest round trip and assumes half of it was the way back. The error is at most half that round trip (the share
+  of it the two directions do not split evenly), usually a few ms; it is re-estimated every second, so the two PCs'
+  clocks drifting apart never builds up.
+- **How it moves:** smoothly. A new estimate is reached at no more than 5 % faster or slower than real time, so the
+  value never goes back; only an estimate more than 250 ms away (the first ones, a long pause) is taken at once.
+- **Units:** an integer, ms since `vimp-server` started, the same number the server's `GetVimpServerTime()` gives.
+
+```lua
+RegisterNetEvent('race:start', function(at)  -- `at`: a GetVimpServerTime() of the server's
+    while (GetVimpServerTime() or at) < at do Wait(0) end
+    print('go!')
+end)
+```
 
 ---
 
@@ -88,7 +110,7 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetPlayerPed(playerIdx)` | `playerIdx: integer` | `entity` | Ped handle (`0` if remote player is out of scope). |
 | `GetPlayerLanguage()` | — | `string \| nil` | Local launcher language at launch, including the language resolved by Automatic (e.g. `es` or `pt-BR`). A CLI launch without an explicit setting or an older launcher returns `nil`. Independent of the game's `GetCurrentLanguage()`. Older clients lack this function, so check it before calling. No remote lookup or network message. |
 | `GetPlayerName(playerIdx)` | `playerIdx: integer` | `string \| nil` | Display name. |
-| `NetworkIsPlayerActive(playerIdx)` / `NetworkIsPlayerConnected` | `playerIdx: integer` | `boolean` | True if local player or active remote player. |
+| `NetworkIsPlayerActive(playerIdx)` / `NetworkIsPlayerConnected` | `playerIdx: integer` | `boolean` | True for `PlayerId()` or an active remote index. An unresolved lookup (`-1`) returns false; use `PlayerId()` to test yourself. |
 | `NetworkIsSessionStarted()` | — | `boolean` | Always `true` once client scripts start. |
 | `IsPlayerDead(playerIdx)` | `playerIdx: integer` | `boolean` | Checks local player death (`IsEntityDead(GetPlayerPed(p))` for remote peds). |
 | `IsPauseMenuActive()` | — | `boolean` | **VI:MP wrapper:** detects Escape pause menu (GTA VI has no native for this). |
@@ -100,19 +122,23 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 
 | Function | Arguments & units | Returns | Notes |
 |---|---|---|---|
-| `CreateVehicle(model, x, y, z [, heading])` | `model: int\|string` (**64-bit model key**), coords (**meters**, or `vector3`), `heading` (**degrees**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread** — yields until GTA VI finishes async vehicle creation. Stopping the resource cancels requests that have not returned a handle. Abandoned ready results expire after 30 s. A returned vehicle is managed by the caller as before. |
+| `CreateVehicle(model, x, y, z [, heading [, plate]])` | `model: int\|string` (**64-bit model key**), coords (**meters**, or `vector3`), `heading` (**degrees**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread** — yields until GTA VI finishes async vehicle creation. An optional plate string goes after the heading, including in the vector form. The FiveM networking boolean is still ignored. Invalid text returns 0 before creation. If the plate visual is late, waits up to about three more seconds. A model without a usable plate still returns its handle. Check with the getter. Stopping the resource cancels requests that have not returned a handle. Abandoned ready results expire after 30 s. A returned vehicle is managed by the caller as before. |
+| `GetVehicleNumberPlateText(vehicle)` | local vehicle handle | `string` or `nil` | Reads the rendered vehicle's text without padding. Unavailable for invalid handles, a missing plate or unsupported builds. |
+| `SetVehicleNumberPlateText(vehicle, text)` | local vehicle handle, 1–8 ASCII letters, digits or internal spaces | `boolean` | Uppercases letters. True after local readback. For a shared vehicle only its network owner can propose a change, and a server assignment takes priority. |
+| `GetVehicleSignText(vehicle)` | local vehicle handle | `string` or `nil` | The number on a police car, the game's own cars included. `nil` without one, or on an unsupported build. |
+| `SetVehicleSignText(vehicle, text)` | local vehicle handle, 1–3 letters, digits or `-` | `boolean` | Puts it on the roof, the sides and the plate (the plate starts with it and keeps its own ending). The game draws it once, with the first livery that shows it: call this first, then fit the livery (such as `0x7D06B144` on `lowline`) at least 400 ms later. Another text shows on a new vehicle. Works on any vehicle, another player's too, and only in this game: send the text to each client with an event. Up to 150 texts at once. |
 | `CreatePed(pedType, model, x, y, z [, heading, isNetwork, scriptHost])` | `model: int\|string` (**64-bit model key**, or a name such as `'player_story000_01'`), coords (**meters**, or `vector3`), `heading` (**radians**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game: the other players do not see the ped (`isNetwork`, `scriptHost` and `pedType` are ignored). At most **32** a resource and 64 in all. Deleted when the resource stops or the player leaves. See [Peds](#peds). |
 | `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | a ped `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). Blends, flag, rate and locks are not used. See [Peds](#peds). |
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
-| `CreateObject(model, x, y, z [, isNetwork, netMissionEntity, dynamic])`, `CreateObjectNoOffset` | `model: int\|string` (**64-bit model key**, or a name such as `'prop_bench_01a'`), coords (**meters**, or `vector3`), `dynamic` (default `false`: frozen) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game (`isNetwork` is ignored). `GetModelKey(name)` gives a name's key. Map files: docs/MAPS.md. |
+| `CreateObject(model, x, y, z [, isNetwork, netMissionEntity, dynamic])`, `CreateObjectNoOffset` | `model: int\|string` (**64-bit model key**, or a name such as `'prop_bench_01a'`), coords (**meters**, or `vector3`), `dynamic` (default `false`: frozen) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. With `isNetwork` `true` the other players see it too, solid and where it is as it moves, until it is deleted or this player leaves; without it, it is in this game only. Attached to a player, a person or a vehicle (`AttachEntityToEntity`), it is attached there in the other games too. At most 64 shared a player. `GetModelKey(name)` gives a name's key. Map files: docs/MAPS.md. |
 | `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. |
 | `CreateWorldMarker(type, x, y, z [, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha])` | `type: int\|string` (marker type hash or name; `0x0C5B4035` is the race chevron), coords (meters), rotations (**degrees**, default `0`), scales (`0.01..500`, default `1`), `colour: string\|int` (game colour name such as `'COLOR_RED'`, or its hash; default `COLOR_RED`), `alpha` (`0..255`, default `255`) | `handle: integer \| false, reason?: string` | **VI:MP extension:** the game's own world marker, drawn until `DeleteWorldMarker` or the resource stops (also on rejoin and disconnect). Reasons: `unsupported`, `not ready`, `bad argument`, `too many` (32 per resource, 48 in all; the game allows 64 shared with its races), `refused`. A marker cannot be moved: delete it and make a new one. Wraps unnamed native `0x3EE3A8EDB00C611A`; the object layout is from another mod's comment and not yet confirmed. |
 | `DeleteWorldMarker(handle)` | `handle` from `CreateWorldMarker` | `boolean` | **VI:MP extension:** removes one of this resource's markers (`0xAD5DE3C4D6CD6A2C`). |
 | `SetPlayerModel(player, model)` | `player`, `model` (**64-bit hex key** `'0x...'` or int) | `started: boolean` | **On foot only.** Spawns target ped and transfers control over several frames. Poll with `GetPlayerModelChangeState()`. |
 | `GetPlayerModelChangeState()` | — | `integer` | **VI:MP extension:** `0` idle, `1` in progress, `2` done, `-1` failed (check `vimp.log`). |
-| `SetPlayerOutfitPiece(hash, variant?, remove?)` | nonzero uint32 item, uint32 variant (default 0), boolean remove (default false) | `ok, reason?` | Local player only. Loads one piece and puts it on; the rest of the outfit is left alone. On by default; a player turns it off with `outfit_edit=0` or `outfit_piece=0` in vimp.ini (it also needs `outfit_sync` and `outfit_body`, on by default): then `disabled`. True means accepted. Check GetPlayerOutfit after streaming. A second request can return busy. Removal requires one worn match by hash. |
+| `SetPlayerOutfitPiece(hash, variant?, remove?)` | nonzero uint32 item, uint32 variant (default 0), boolean remove (default false) | `ok, reason?` | Local player only. Loads one piece and puts it on; the rest of the outfit is left alone. On by default; a player turns it off with `outfit_edit=0` or `outfit_piece=0` in vimp.ini (it also needs `outfit_sync` and `outfit_body`, on by default): then `disabled`. True means accepted. Check GetPlayerOutfit after streaming. A second request can return busy. Removal requires one worn match by hash. Also takes the pieces of a person's model the game's catalog does not list (the beards, heads and eyes NPCs wear), and catalog items with no slot of their own (the barber's beards, the makeup) on a body whose catalog has them. `unknown item` means the game has no such piece for this body: the catalog's beards and makeup have none on an NPC model's body. |
 | `SetPlayerOutfitItem(hash, variant?)` | unsigned 32-bit integers, variant defaults to zero | `ok: bool, reason?: string` | On by default with outfit sync and body support; `outfit_edit=0` in the client's vimp.ini turns it off. Replaces one occupied non-body slot inferred from the item. Captures the current body and keeps unrelated item variants. True means the game accepted a build request. Check the appearance after streaming. Wait at least 1.5 seconds between requests. |
-| `SetPlayerOutfit(items, variants?)` | `items: (int\|string)[]` (max **64** MetaPed item hashes), `variants: int[]` (the style of each item, at the same place) | `ok: bool, reason?: string` | **VI:MP extension:** dresses local ped in GTA VI MetaPed items (unlisted items come off; without `variants` each in its plain style) and syncs to others within 1–2 s. |
+| `SetPlayerOutfit(items, variants?)` | `items: (int\|string)[]` (max **64** MetaPed item hashes), `variants: int[]` (the style of each item, at the same place) | `ok: bool, reason?: string` | **VI:MP extension:** dresses local ped in GTA VI MetaPed items (unlisted items come off; without `variants` each in its plain style) and syncs to others within 1–2 s. Items the outfit leaves off (beards, heads and eyes outside the catalog; catalog beards and makeup, which have no slot) go on one by one about 2 s later, on the player and on the copies the others see, when the game has the piece for that body. |
 | `GetPlayerOutfit()` | — | `{hash, variant, category}[]` | **VI:MP extension:** last read MetaPed items worn by local ped (updated 1 Hz). |
 | `GetSharedNpcs()` | — | table keyed by network ID | Lua. Local ped handles for shared NPCs in scope, including remote copies. Iterate with `pairs`. Handles can change. |
 | `GetSharedNpcOutfit(netId)` | nonzero uint16 | `{hash, variant, category}[]` or `nil, reason` | Lua. Reads the current outfit on the client that owns the NPC. Other clients get `not owner`. An empty or unreadable capture returns `capture failed`. |
@@ -128,8 +154,114 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetLoadedVehicleModels()` | — | `{ { key, nameHash, count }, ... }` | Every vehicle model in the game's vehicle pool now, once each: 64-bit `key`, name joaat `nameHash`, `count` vehicles using it. Read-only. |
 | `GetGroundZFor_3dCoord(x, y, z)` / `GetGroundZFor3dCoord` | `x, y, z` (**meters**, or `vector3`; `z` default `1000.0`) | `found: bool, groundZ: number` (**meters**) | Probes ground elevation below `(x, y, z)`. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: entity`, `last?: boolean` | `entity` (`0` if none) | Current vehicle or local player's last vehicle. |
+| `GetVehicleDeformationData(vehicle)` | Vehicle handle | Binary Lua string or `nil, reason` | Capture the current body shape in [VDF1](PROTOCOL.md#vehicle-deformation). |
+| `SetVehicleDeformationData(vehicle, data)` | Vehicle handle, binary string from the getter | `true` or `false, reason` | Restore the shape on a local vehicle or one this client controls. See [Vehicle deformation](#vehicle-deformation). |
 | `VimpBuildingDoor(entity [, mode [, expectedDoorId [, ratio]]])` | `entity: entity`, `mode?: 'read' \| 'unlock' \| 'lock' \| 'clear' \| 'move'` (default `'read'`), `expectedDoorId?: integer` (64-bit door ID filter, `0` = any), `ratio?: number` (target open ratio for `'move'`, default `0.0`) | `doorId: integer, locked: boolean, openRatio: number` (or nothing if entity is not a building door) | **VI:MP extension:** inspects or controls a GTA VI building door purely via game natives (`GetDoorFromEntity`, `RequestSetDoorFlags`, `ClearDoorFlagsRequest`, `IsLockedDoor`, `GetDoorOpenRatio`, `SetDoorOpenRatio`, `CloseDoor`). Local to this client. |
-| `TakeVimpScreenshot([options,] cb)` | `options.width` (most **pixels** wide, default `1280`, never wider than the game), `options.quality` (JPEG, `0..1`, default `0.92`); `cb(data, err)` | `integer` (the request's number) | **VI:MP extension:** a picture of the game's frame **without the resource pages on it** (a phone's camera app). `data` is `"data:image/jpeg;base64,..."`; on failure it is `nil` and `err` says why. Works only while the pages are drawn in the game's frame (not in the overlay window fallback), and not when the game outputs HDR10. The copy is made at the next frame and encoded on a thread of its own; `cb` runs a few frames later, or with an error after 5 s. A picture is a few hundred KB: send it to the server with `TriggerLatentServerEvent`. |
+| `TakeVimpScreenshot([options,] cb)` | Maximum width, JPEG quality and callback | Integer request ID | [Game frame capture](#game-frame-capture) in Lua, JavaScript and C#. |
+
+### Game frame capture
+
+Use `TakeVimpScreenshot` in a **client resource** for a phone camera, an ID photo or a vehicle listing.
+It reads the game's Direct3D 12 back buffer before VI:MP draws resource pages and their cursor.
+It works without a `ui_page`, WebView2 or a browser extension. The game HUD and anything already rendered
+into the buffer can appear in the picture. The client never falls back to copying the desktop.
+
+| Runtime | Call | Immediate return |
+|---|---|---|
+| Lua | `TakeVimpScreenshot([options,] callback)` | `integer` |
+| [Client JavaScript](JAVASCRIPT.md#client-javascript-v8-in-the-game) | `TakeVimpScreenshot([options,] callback)` | `number` |
+| [Client C#](CSHARP.md#client-c) | `CitizenFX.Core.Native.API.TakeVimpScreenshot(Action<string, string> callback, int width = 1280, double quality = 0.92)` | `uint` |
+
+Use a Lua table or a JS object for `options`. Pass the callback alone to use both defaults.
+C# accepts the callback first and requires a non-null delegate. These calls belong in the resource's client
+scripts. They are unavailable in browser pages and server scripts.
+
+| Parameter | Meaning |
+|---|---|
+| `width` | Maximum width in pixels, default `1280`. Use a positive integer. The client limits the requested width to 64–3840, preserves aspect ratio and never enlarges the frame. Zero or negative values use the default. |
+| `quality` | JPEG quality, a number greater than 0 and at most 1. The default and fallback for out-of-range values is `0.92`. |
+| `callback(data, error)` | Called once on the resource's script thread while it is running. On success, `data` is a string starting with `data:image/jpeg;base64,` and `error` is empty (`nil` in Lua, `null` in JS and C#). On failure, `data` is `nil` or `null` and `error` is a descriptive string. |
+
+The return value identifies the request. A positive ID means a result is pending, including possible errors.
+Zero means rejection and the callback still receives an error. The client accepts up to eight outstanding
+requests across all resources and processes one image at a time. Ask for the next shot from the callback
+when taking several. Stopping or restarting the resource discards outstanding callbacks and their images.
+
+**Lua** — take a photo on the client's `photo` command.
+
+```lua
+RegisterCommand('photo', function()
+    local id = TakeVimpScreenshot({ width = 960, quality = 0.85 }, function(data, err)
+        if not data then print(err) return end
+        print(('Photo ready (%d characters)'):format(#data))
+    end)
+    print('Photo request ' .. id)
+end, false)
+```
+
+**JavaScript** — use the same command in a V8 client script.
+
+```js
+RegisterCommand('photo', () => {
+    const id = TakeVimpScreenshot({ width: 960, quality: 0.85 }, (data, error) => {
+        if (error) return console.log(error);
+        console.log(`Photo ready (${data.length} characters)`);
+    });
+    console.log(`Photo request ${id}`);
+}, false);
+```
+
+**C#** — compile against the updated client assembly and enable C# only for a trusted server.
+
+```csharp
+using CitizenFX.Core;
+using CitizenFX.Core.Native;
+
+public class CameraResource : BaseScript
+{
+    [Command("photo")]
+    private void Photo()
+    {
+        uint id = API.TakeVimpScreenshot((data, error) =>
+        {
+            if (error != null) { Debug.WriteLine(error); return; }
+            Debug.WriteLine($"Photo ready ({data.Length} characters)");
+        }, width: 960, quality: 0.85);
+        Debug.WriteLine($"Photo request {id}");
+    }
+}
+```
+
+The first request can initialize the shared graphics hooks. At a subsequent Present the client submits a
+GPU copy. A worker waits for the fence, reads and scales the pixels and encodes the JPEG. The callback
+runs on a script tick. A request still unfinished after five seconds gets a timeout on the next tick.
+Other errors include a full queue, unavailable hooks (including overlay fallback), unsupported formats,
+detected HDR10, a readback over 256 MiB or an encoding failure. A color space selected before the hooks
+were installed may go undetected. Check colors on the target display.
+
+The API keeps the image local. A resource controls what happens to it next. Tell players before sharing
+photos and avoid logging the data URI. For more details see [Security](SECURITY.md#mod-loading-into-the-game).
+
+### Vehicle deformation
+
+VI:MP synchronizes dents on shared vehicles automatically. No resource needs to poll the getter or relay
+updates. While the server retains the vehicle, a returning player gets its latest accepted shape when
+the vehicle comes into scope. The usual [vehicle retention rules](PROTOCOL.md#vehicle-deformation) apply.
+
+Use the two client functions above when a garage must keep the shape across a server restart or vehicle
+deletion. Capture it before removing the vehicle, store the bytes under the garage's persistent vehicle ID
+and apply them once to the replacement vehicle after it loads. A vehicle created locally can receive its
+shape before it gets a network ID. For a shared vehicle check `NetworkHasControlOfEntity` first. A successful
+setter reports local application. Network delivery happens separately.
+
+The string can contain zero bytes. Keep it intact or encode it reversibly for text-only storage. Check the
+player's authority over the stored vehicle on the server. Use the same game build and 64-bit model key
+when restoring. The client also checks that the target has matching point groups. The shape only describes
+body geometry. Save health, broken parts and other vehicle state separately. The game can move individual
+points as physics settles, so a later capture may differ from the original.
+
+A successful capture with no deformation points is a 24-byte VDF1 record. Applying that record restores
+the model's rest geometry. A failed capture returns `nil`. Keep the previous save when that happens.
 
 ### Peds
 
@@ -199,6 +331,110 @@ end
   `bad value`, `bad control id`, `too many controls`, `too many peds` (128 held at once), `unsupported` (not the game
   build VI:MP knows: nothing is read or written).
 
+### Map blips (client Lua)
+
+Start with a handle from `BlipAddForCoords`, `BlipAddForEntity` or `BlipAddForStyle` in this
+resource. Set the sprite and modifiers first. These extensions are local to the current client.
+Check for each function if the resource also runs on earlier clients.
+
+- `SetBlipCustomName(handle, text)` supplies a literal UTF-8 name for map selection and the legend.
+  The game decides whether a given style can be selected. A name alone does not insert a row.
+- `SetBlipDescription(handle, text[, icon])` adds a detail line to the pause-map cursor caption.
+  Supply a selectable blip with a display name. The optional icon is `"none"` (default) or `"cash"`.
+  The description follows the name's text limits. An empty string clears it. The list still uses
+  the original single-line name. Removing the blip or stopping its resource releases the detail.
+- `SetBlipIconScale(handle, factor)` scales the sprite on this blip. `1.0` restores its native size.
+  Repeating a value does not compound it. This is separate from the game's area scale.
+- `SetBlipInLegend(handle, visible)` requests an entry in the pause map's Personal list when
+  enabled and adds the key needed to draw and select the marker there. Pass `false` to undo this resource's
+  registration without deleting the blip. Existing game entries and the original style remain.
+  The game decides the order and can still show the blip under other filters.
+
+Each call returns `true` when accepted, or `false, reason`. The game can defer changes.
+Call once after setup. The client reapplies scale and legend options for up to six ticks after
+a change to allow for deferred sprites. Remove your blips as usual when stopping the resource.
+
+| Reason | Meaning |
+|---|---|
+| `invalid_handle` | Expected a positive integer in the signed 32-bit range. |
+| `invalid_text` | Use 1–64 bytes of UTF-8. Empty or space-only text, control characters, line and paragraph separators, double quotes and tildes are rejected. |
+| `unsupported` | The build or function checks failed, or a previous game call faulted. |
+| `blip_missing` | No script blip was found for this handle. |
+| `not_owned` | The handle was not created by this Lua resource. |
+| `invalid_scale` | Expected a finite number from 0.1 to 4.0 inclusive. |
+| `invalid_sprite` | The game's sprite has no usable dimensions. |
+| `invalid_visibility` | Expected a boolean. |
+| `invalid_highlight` | Pass a boolean for the tab highlight. |
+| `invalid_icon` | Expected a tab picture key or native UI asset name, or a supported description icon for a blip. |
+| `not_tab` | Only custom top-level categories have a sidebar icon and highlight. |
+| `map_unavailable` | The map registry is not ready. |
+| `invalid_styles` | The game's style list is unavailable. |
+| `registration_failed`, `removal_failed` | The requested list change could not be verified. |
+| `game_fault` | A game call faulted. Further requests are disabled for the session. |
+
+### Pause-map categories (client Lua)
+
+Each call returns `true` when the local registry accepts the change, or `false, reason`. The map takes a snapshot when it opens. Close and reopen
+it to see edits. Register the layout once per resource, then assign blips as you create them.
+
+- `CreateMapCategory(id, label[, icon])` appends a tab. Omit the icon for the default book.
+- `SetMapCategoryIcon(id, icon)` replaces the sidebar icon on a custom tab. Use zero to restore the
+  default book. Both functions accept a short stock picture key, a full 64-bit UI picture key
+  (Lua integer or hexadecimal string prefixed with `0x`), or a native UI asset name such as
+  `filter_opportunities` (up to 128 ASCII letters, digits and underscores, no leading digit).
+  Signed 32-bit integers are short keys. Use a full hex string to disambiguate them.
+  On game build 1.0.2.1, the sidebar also displays `app_icon_police_scanner`
+  (`0x9F9F2856EB95939E`), a UI image outside the stock filters.
+  The game must have the image available. Unknown names, world sprites and incompatible images
+  may leave the icon blank even when the call succeeds.
+- `SetMapCategoryHighlighted(id, boolean)` requests the native highlighted or plain tab appearance.
+  This is independent of focus and does not change the icon or the visibility of Story.
+- `SetMapCategoryIconColor(id, rgbOrNil)` sets the icon tint for a tab created by this resource.
+- `SetMapCategoryHighlightColor(id, rgbOrNil)` sets the highlight tint for that tab. Enable the highlight
+  separately with `SetMapCategoryHighlighted`. Both color setters accept an integer `0xRRGGBB` (including
+  `0x000000` for black) or an explicit `nil` to restore the respective game default. Invalid values return
+  `false, "invalid_color"`. Built-in tabs and groups do not accept color overrides.
+  If the optional native color integration could not start, these setters return
+  `false, "color_unavailable"`. Reopen the map to apply the changes. Two tabs
+  may share an icon and use different tints. The game still supplies opacity
+  and the selection background.
+- `CreateMapGroup(tabId, id, label)` adds a selectable group to a custom tab. The tab includes its visible
+  groups' blips. Focusing a group previews its blips. Groups cannot contain other groups.
+- `AddMapHeading(parentId, label)` inserts a section heading in a custom tab or group. Rows follow insertion
+  order. Empty tabs, groups and sections are skipped.
+- `SetBlipMapGroup(handle, parentId)` moves a blip to one custom tab or group. Pass `nil` explicitly to
+  unassign it. Each blip can have one custom parent. The Personal list and minimap are independent.
+- `SetMapCategoryVisible(id, boolean)` shows or hides a custom tab or group. For the built-in IDs
+  `personal`, `story`, `robberies`, `activities`, `vehicles`, `weapons`, `clothing` and `food`, `true` clears
+  only your resource's hide request. Keep at least one populated tab visible.
+- `RemoveMapCategory(id)` removes a custom tab or group and its contents. The blips themselves remain.
+  Stopping the resource releases its categories and hide requests.
+
+Custom IDs are case-sensitive and unique within the resource. Use 1–48 ASCII letters, digits, dots,
+underscores or hyphens. Built-in IDs are reserved. Labels follow the blip text rules above. Across all
+resources, up to 128 custom categories can exist, of which at most 7 can be tabs. Each tab or group holds
+up to 128 rows, including headings. The client reserves up to 1,024 distinct category and heading labels per session.
+
+| Reason | Meaning |
+|---|---|
+| `invalid_id`, `duplicate_id` | The ID is reserved, malformed or already in use in this resource. |
+| `unknown_parent`, `unknown_category` | The requested parent or category does not exist in this resource. |
+| `invalid_parent` | The assignment needs a nonempty ID or an explicit nil. |
+| `invalid_label` | The label is invalid or the client could not allocate a text key. |
+| `group_depth` | Only a tab can contain a group. |
+| `category_limit`, `tab_limit`, `row_limit` | The category, tab or row budget is full. |
+| `map_storage` | The client could not store the change. |
+
+The client resolves these 32-bit keys even when freeroam or story progress omits the corresponding GTA tab.
+Hiding a tab also leaves its icon available for custom tabs.
+
+| Tab | Picture key | Tab | Picture key |
+|---|---|---|---|
+| Personal | `0xA273BAB9` | Vehicles | `0x429DEDB6` |
+| Story | `0x0968CE4A` | Weapons | `0xBBC532C0` |
+| Robberies | `0xEF408E04` | Clothing | `0xEC66FD5B` |
+| Activities | `0xD8EFC63C` | Food | `0xBA160184` |
+
 ### Network ids and entity lists
 
 An entity's handle is this game's own number: another player's game has another one for the same car. Its **network id** is
@@ -232,8 +468,15 @@ end)
 
 - Shared entities are the players, the vehicles someone drives or drove, and the traffic, parked cars and NPCs that VI:MP
   shares. A vehicle from `CreateVehicle` has no id until someone drives it. Objects never have one.
+- Plates use the same network id as the car. When the vehicle is first shared, the owner reports its current plate,
+  including a plate set before driving. A local write does not confirm server acceptance. An older server keeps the
+  change local. The visual adapter currently checks game build 1.0.2.1 and the engine entry points before use.
+  See [server assignments](SERVER-API.md) and [engine checks](ENGINE-ADDRESSES.md).
 - The lists are read once for each frame and kept for every resource. Reading one is cheap, going through it 60 times a
   second is not: ask when it is needed, or a few times a second.
+- The nearest come first (those attached to another entity last). The game has a fixed number of references for entities
+  and closes when they run out, so a part is left to it: in a crowded place `GetGamePool('CObject')` leaves out the
+  farthest objects. To look for one model, `DoesObjectOfTypeExistAtCoords` needs no reference.
 - On a game build other than 1.0.2.1 `GetGamePool` gives only the shared entities.
 - An id in an event is what that player's game says. On the server, check it before acting: that it is a vehicle, and that
   the player is near it.
@@ -339,6 +582,17 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 | `GetNuiCursorPosition()` | — | `x: int, y: int` (**px**) | Cursor position in game client-area pixels. |
 | `SetCursorLocation(x, y)` | `x, y: number` (**normalized `0.0..1.0`**) | `boolean` | Moves cursor while game or NUI is foreground. |
 
+### The server's loading screen
+
+A resource with `loadscreen 'html/index.html'` in its `fxmanifest.lua` (and `loadscreen_manual_shutdown 'yes'` when
+only its script closes it) is shown from the first moment of the join until the player is in ([NUI.md](NUI.md#the-servers-loading-screen)).
+
+| Function | Arguments & units | Returns | Notes |
+|---|---|---|---|
+| `SendLoadingScreenMessage(msg)` | Lua table (JSON-encoded) or raw JSON string | `boolean` | To the loading screen's page, as a `message` event. |
+| `ShutdownLoadingScreenNui()` | — | — | Closes the loading screen. |
+| `VimpIsLoadingScreenShown()` | — | `boolean` | Whether it still shows. |
+
 ### JavaScript globals injected into every NUI page
 
 - `GetParentResourceName()` → current resource name string.
@@ -387,7 +641,7 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 |---|---|
 | `F4` | ViceHook menu |
 | `F5` – `F10` | Game layer (larp / VODKA modes, cursor lock, camera, performance panel, settings) |
-| `INSERT` / `` ` `` (`OEM_3`) | ViceHook plugin reload & native console |
+| `` ` `` (`OEM_3`) | ViceHook's native console (`reload` there reloads the plugins; Insert no longer does) |
 | `F2`, `F3`, `F8`, `F11`, `T`, `N` | Default VI:MP keys (configurable in `vimp.ini`; `F8` is hidden from the game layer) |
 
 ---
