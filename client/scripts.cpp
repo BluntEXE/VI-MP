@@ -1022,6 +1022,21 @@ bool setsWorld(const char* name) {
 constexpr uint64_t kScenarioInPlaceHash = 0xEDD6EAB0ADB4ABC9ull, kScenarioAtPosition = 0xCB50C32EB2E09E03ull;
 ScenarioAsk g_scenarioAsk;
 
+// Natives that write a float where their last argument points. Without a pointer there the game writes to address 0 and
+// closes (GET_WATER_HEIGHT, 2026-12-22), and FiveM's GTA V natives are called without one: the host gives its own, and
+// the height comes back as the second result.
+constexpr uint64_t kWritesHeight[] = {
+    0xD77EC09603574DC0ull,  // GET_WATER_HEIGHT
+    0x5D9D3FC0230C96F5ull,  // GET_WATER_HEIGHT_NO_WAVES
+    0xE1CEBD1DD4CBAE05ull,  // TEST_VERTICAL_PROBE_AGAINST_ALL_WATER
+};
+
+bool writesHeight(uint64_t id) {
+    for (uint64_t w : kWritesHeight)
+        if (w == id) return true;
+    return false;
+}
+
 // Natives a resource may not call, whatever runtime it uses: their parameters in this table are wrong and calling
 // them hangs the game. SET_AMMO_IN_CLIP takes no weapon hash in GTA VI: given one, its handler faults while it holds a
 // lock of the game's, and the game freezes and aborts 30 s later (0.3.5-beta.8, seen when another player reloaded).
@@ -1156,6 +1171,14 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         }
         default: {  // 'a': see above
             uint64_t c = 0;
+            if (writesHeight(d->id) && !luaL_testudata(L, i, kPointerMeta)) {
+                Slot& sl = slots[nslots++];  // the only pointer these take
+                memset(sl.bytes, 0, sizeof sl.bytes);
+                sl.type = 'f';
+                nativePush64(reinterpret_cast<uint64_t>(sl.bytes));
+                ++i;
+                break;
+            }
             switch (lua_type(L, i)) {
             case LUA_TSTRING: {
                 size_t n;
