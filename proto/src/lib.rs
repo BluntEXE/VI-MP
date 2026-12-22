@@ -218,6 +218,9 @@ pub const NODE_TYPING: u8 = 27;
 /// On a player, from its owner: it stands on a moving vehicle (`ride`; client/ride.h). The server passes it on as any
 /// node; an older client ignores it.
 pub const NODE_RIDE: u8 = 28;
+/// On a player, from its owner: the room of an interior it is in (`indoors`; client/indoors.h). The server passes it on
+/// as any node; an older client ignores it.
+pub const NODE_INDOORS: u8 = 29;
 
 pub const GRIME_BLOODY: u8 = 1;
 pub const GRIME_ON_FIRE: u8 = 2;
@@ -252,9 +255,26 @@ pub fn read_ride(b: &[u8]) -> Option<(u16, [f32; 3], f32)> {
     Some((net, [f(0)?, f(1)?, f(2)?], f(3)?))
 }
 
+/// NODE_INDOORS: `u32` the room's key (a hash of the map's data, the same in every game), 0 outside.
+pub fn indoors(room: u32) -> Vec<u8> {
+    room.to_le_bytes().to_vec()
+}
+
+pub fn read_indoors(b: &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?))
+}
+
 #[cfg(test)]
 mod ride_tests {
     use super::*;
+
+    /// The bytes client/indoors_test.cpp checks too.
+    #[test]
+    fn indoors_bytes() {
+        assert_eq!(indoors(0xF1E2_D3C4), [0xC4, 0xD3, 0xE2, 0xF1]);
+        assert_eq!(read_indoors(&indoors(0xF1E2_D3C4)), Some(0xF1E2_D3C4));
+        assert_eq!(read_indoors(&[1, 2, 3]), None);
+    }
 
     /// The bytes client/ride_test.cpp checks too.
     #[test]
