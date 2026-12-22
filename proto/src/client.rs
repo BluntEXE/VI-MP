@@ -296,6 +296,9 @@ impl Client {
             }
             Item::Gone { net } => {
                 self.remotes.remove(&net);
+                // One of mine: a script of the server's deleted it.
+                self.mine.retain(|_, n| *n != net);
+                self.driving.remove(&net);
             }
             Item::Node { net, node, version, data } => {
                 let r = self.remotes.entry(net).or_default();
