@@ -14,6 +14,8 @@ mod actions;
 mod props;
 #[path = "scenarios/ride.rs"]
 mod ride;
+#[path = "scenarios/stun.rs"]
+mod stun;
 #[path = "scenarios/snapshot_budget.rs"]
 mod snapshot_budget;
 

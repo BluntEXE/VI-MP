@@ -57,12 +57,13 @@ struct Track {
     bool noPartSaid = false;  // a shared person's copy without a health part: counted once
     float shotAt[3] = {0, 0, 0};  // where its player's last shot went (lastShot): who a hit came from (C5)
     combat::HitReact react;
+    stun::Fire stunFire;  // our shots at it with the stun gun (C17)
 };
 std::map<uint16_t, Track> g_tracks;
 
 Track& track(uint16_t id, Ped ped) {
     Track& t = g_tracks[id];
-    if (t.ped != ped) t = Track{ped, {}, -1, 0, {}, false, {0, 0, 0}, {}};
+    if (t.ped != ped) t = Track{ped, {}, -1, 0, {}, false, {0, 0, 0}, {}, {}};
     return t;
 }
 combat::Blame g_blame;
@@ -254,6 +255,69 @@ int armourTakes(Ped me, int dmg, uint16_t from) {
     return left;
 }
 
+// ---- the stun gun (C17, stun.h) ------------------------------------------------------------------------------------
+// IS_PED_BEING_STUNNED (ped, int): 0, any stun. Down as a copy is put down (animsync.h): TASK_KNOCKED_OUT until told, then
+// its duration set to 0 and the tasks cleared. Guarded: a fault ends stuns here, and a hurt stays a hurt.
+stun::Down g_stun;
+Ped g_stunPed{};
+bool g_stunBroken = false;
+
+void stunBroke(const char* what) {
+    if (!g_stunBroken) logf("stun: %s faulted (guarded): the stun gun knocks no one down from now on", what);
+    g_stunBroken = true;
+}
+bool readStunned(Ped p, bool& on) {
+    __try {
+        on = vh::invoke<BOOL>(0x4BEC7117B045331Cull, p, 0) != FALSE;  // IS_PED_BEING_STUNNED
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool stunOrder(Ped me, bool down) {
+    __try {
+        if (down) {
+            TASK::TASK_KNOCKED_OUT(me, -1, TRUE);
+        } else {
+            vh::invoke<void>(0x1E908484004ADF5Cull, me, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
+            TASK::CLEAR_PED_TASKS(me, FALSE, FALSE);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// Each frame: our own ped, stunned by another player.
+void stunStep(Ped me, uint64_t now) {
+    if (!g_stun.hitAt && !g_stun.downAt) return;
+    bool able = me.valid() && me == g_stunPed && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE);
+    bool down = false;
+    if (able && !g_stunBroken && !readStunned(me, down)) stunBroke("IS_PED_BEING_STUNNED");
+    if (able) down = down || PED::IS_PED_RAGDOLL(me) != FALSE;
+    uint32_t left = g_stun.left;
+    stun::Do what = g_stun.step(able, down, now);
+    if (g_stun.left != left) logf("stun: the game put us down by itself (%u so far)", g_stun.left);
+    if (what == stun::Do::None) return;
+    if (what == stun::Do::PutDown && g_stunBroken) {
+        g_stun = stun::Down{};
+        return;
+    }
+    if (!stunOrder(me, what == stun::Do::PutDown)) stunBroke(what == stun::Do::PutDown ? "putting us down" : "getting us up");
+    else logf("stun: %s", what == stun::Do::PutDown ? "we go down" : "we get up");
+}
+// One copy each frame: whether to tell its player that our stun gun reached it. `fired`: we fired it this frame.
+bool stunTell(stun::Fire& f, Ped copy, bool fired, bool hitTold, uint64_t now) {
+    if (g_stunBroken || (!fired && !f.shotAt)) return false;
+    bool on = false;
+    if (!readStunned(copy, on)) {
+        stunBroke("IS_PED_BEING_STUNNED");
+        return false;
+    }
+    if (fired && !g_blame.shots.empty()) {
+        Vector3 c = ENTITY::GET_ENTITY_COORDS(copy, FALSE);
+        const float at[3] = {c.x, c.y, c.z};
+        const combat::Blame::Shot& s = g_blame.shots.back();
+        f.shot(stun::offLine(s.from, s.to, at), on, now);
+    }
+    return f.step(on, hitTold, now);
+}
+
 void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     if (b.size() < 12) return;
     uint16_t from, dmg;
@@ -283,6 +347,10 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     uint32_t w32 = static_cast<uint32_t>(weapon & 0xFFFFFFFFull);
     bool blow = w32 && combat::isMelee(arm::normalize(w32));
     if (blow) blowFelt(me, by, dmg);
+    if (stun::isStunGun(weapon) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) && g_stun.hit(now)) {
+        g_stunPed = me;
+        logf("stun: player %u's stun gun reached us", from);
+    }
     if (often(g_n.hurts))
         logf("combat: hurt by player %u (%s): %u damage, weapon 0x%llX%s, health %d before (%u so far)", from,
              f != g_remotes.end() ? f->second.name.c_str() : "?", dmg, (unsigned long long)weapon,
@@ -523,6 +591,7 @@ void step(Ped me, uint64_t now) {
             if (often(++g_n.hurtSet)) logf("combat: the game did not take a hurt: our health set to %d (%u so far)", want, g_n.hurtSet);
         }
     }
+    stunStep(me, now);
     if (g_myId) reactStep(now);
     bool report = g_cfg.damageSync && pvpOn();
     bool npcReport = g_cfg.damageSync && npcsync::damage();  // hits on shared people's copies (npcsync.h)
@@ -548,6 +617,8 @@ void step(Ped me, uint64_t now) {
     cfg.floor = g_cfg.copyHealthFloor;
     cfg.byMe = g_cfg.damageByMe;
     cfg.meleeBlame = g_cfg.meleeBlame;
+    // Our stun gun fired this frame (noteMe has just put the shot last).
+    const bool stunFired = report && stun::isStunGun(g_blame.weapon) && !g_blame.shots.empty() && g_blame.shots.back().t == now;
     for (auto& [id, rm] : g_remotes) {
         bool npc = rm.kind == ENTITY_PED;
         if (id == kMirrorId || (rm.kind != ENTITY_PLAYER && !(npc && npcReport)) || !rm.spawned || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
@@ -609,6 +680,18 @@ void step(Ped me, uint64_t now) {
                  g_cfg.damageByMe, g_n.unconfirmed);
         if (o.unheld && often(++g_n.unheld))
             logf("combat: player %u (%s): its health %d did not hold on the copy (%u so far)", id, rm.name.c_str(), owner, g_n.unheld);
+        if (!npc && report && stunTell(t.stunFire, rm.ped, stunFired && !ownerDead, o.damage > 0, now)) {
+            // It took no health to tell of: a HIT of 1 with the stun gun's hash.
+            std::vector<uint8_t> body(12);
+            uint16_t target = id, dmg = 1;
+            uint64_t w = stun::kStunGun;
+            std::memcpy(body.data(), &target, 2);
+            std::memcpy(body.data() + 2, &dmg, 2);
+            std::memcpy(body.data() + 4, &w, 8);
+            sendBlob(KIND_HIT, body);
+            static uint32_t told = 0;
+            if (often(++told)) logf("stun: our stun gun reached player %u (%s): told (%u so far)", id, rm.name.c_str(), told);
+        }
         if (o.damage > 0 && npc) {
             // A shared person: to its owner through the server (NPC_HIT, the body of a HIT).
             std::vector<uint8_t> body(12);
