@@ -986,6 +986,21 @@
       "example": "print('endpoint:', GetPlayerEndpoint(source))"
     },
     {
+      "name": "GetPlayerLastMsg",
+      "category": "Players",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "playerId", "type": "integer|string", "desc": "Player server ID or temporary ID during playerConnecting."}
+      ],
+      "returns": [
+        {"name": "elapsed", "type": "integer", "units": "ms", "desc": "Milliseconds since the last packet, or 2147483647 for an unknown or invalid ID."}
+      ],
+      "summary": "Returns the time since the server last heard from this player.",
+      "notes": "A temporary ID tracks HELLO retries. The joined ID starts at admission and remains valid during playerDropped.",
+      "example": "local elapsed = GetPlayerLastMsg(source)"
+    },
+    {
       "name": "GetPlayerPing",
       "category": "Players",
       "side": "server",
@@ -1556,6 +1571,44 @@
       "example": "SendNUIMessage({ action = 'open', title = 'Garage' })"
     },
     {
+      "name": "SendLoadingScreenMessage",
+      "aliases": [],
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "message", "type": "table|string", "desc": "A Lua table (sent as JSON) or a raw JSON string."}
+      ],
+      "returns": [{"type": "boolean", "desc": "false on a client without loading screens."}],
+      "summary": "Sends a message to the server's loading screen page (the resource with `loadscreen` in its fxmanifest).",
+      "notes": "The page shows from the first moment of the join (docs/NUI.md). Received in JS via window.addEventListener('message', ...).",
+      "example": "SendLoadingScreenMessage({ type = 'state', progress = 0.5 })"
+    },
+    {
+      "name": "ShutdownLoadingScreenNui",
+      "aliases": [],
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [],
+      "returns": [],
+      "summary": "Closes the server's loading screen page.",
+      "notes": "With `loadscreen_manual_shutdown 'yes'` only this closes it (or VI:MP, three minutes after the player is in). ShutdownLoadingScreen() is the game's own native and does not touch the page.",
+      "example": "ShutdownLoadingScreenNui()"
+    },
+    {
+      "name": "VimpIsLoadingScreenShown",
+      "aliases": [],
+      "category": "NUI",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [{"type": "boolean", "desc": "Whether the server's loading screen still shows."}],
+      "summary": "Whether the server's loading screen page still covers the game.",
+      "notes": "VI:MP's own. FiveM's GetIsLoadingScreenActive() is the game's native.",
+      "example": "if VimpIsLoadingScreenShown() then ShutdownLoadingScreenNui() end"
+    },
+    {
       "name": "RegisterNUICallback",
       "aliases": ["RegisterNuiCallback"],
       "category": "NUI",
@@ -1952,6 +2005,36 @@
       "example": "local ok = SetVehicleNumberPlateText(vehicle, 'VIMP 42')"
     },
     {
+      "name": "GetVehicleSignText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."}
+      ],
+      "returns": [
+        {"name": "text", "type": "string|nil", "desc": "The number on the car, or nil if it has none."}
+      ],
+      "summary": "Reads the number on a police car.",
+      "example": "local number = GetVehicleSignText(vehicle)"
+    },
+    {
+      "name": "SetVehicleSignText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."},
+        {"name": "text", "type": "string", "desc": "1 to 3 letters, digits or hyphens. Letters become uppercase."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True if the text was put on the vehicle."}
+      ],
+      "summary": "Writes the number on a police car: roof, sides and plate.",
+      "notes": "Call it before the vehicle gets a livery that shows the number: the game draws it once. Only in this game: send the text to every client with an event.",
+      "example": "SetVehicleSignText(vehicle, '041')"
+    },
+    {
       "name": "GetVehicleFuelState",
       "category": "Game Helpers",
       "side": "client",
@@ -2263,7 +2346,7 @@
       ],
       "returns": [],
       "summary": "Binds a keyboard key to a client command registered with RegisterCommand().",
-      "notes": "Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), INSERT (ViceHook reload), and OEM_3/` (ViceHook console) because the game layer also receives those keys.",
+      "notes": "Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), and OEM_3/` (ViceHook console) because the game layer also receives those keys.",
       "example": "RegisterCommand('+radio', function() print('down') end)\nRegisterCommand('-radio', function() print('up') end)\nRegisterKeyMapping('+radio', 'Radio PTT', 'keyboard', 'LMENU')"
     },
     {
@@ -2777,6 +2860,19 @@
       "example": "local t0 = GetGameTimer()\nWait(250)\nprint('elapsed ms:', GetGameTimer() - t0)"
     },
     {
+      "name": "GetVimpServerTime",
+      "category": "Utilities",
+      "side": "shared",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "serverMs", "type": "integer|nil", "units": "ms", "desc": "The server's clock: milliseconds since vimp-server started. nil on a client that has not heard from the server yet."}
+      ],
+      "summary": "VI:MP extension: returns the shared server clock, the same on the server and on every connected client.",
+      "notes": "Unlike GetGameTimer(), which is each side's own uptime, this is one clock for everyone, the one the network stamps poses with. On the server it is exact. On a client it is an estimate from the pings (one a second; of the last 8 answers the one with the shortest round trip, assuming half of it each way), off by at most half that round trip and usually a few ms. It moves smoothly (at most 5 % faster or slower while it corrects) and only jumps when it was more than 250 ms off. Use it to schedule things at the same moment everywhere: send a server time, then wait until GetVimpServerTime() reaches it. Not defined in older clients and servers.",
+      "example": "-- server: start a countdown 3 s from now for everyone\nTriggerClientEvent('race:start', -1, GetVimpServerTime() + 3000)\n\n-- client\nRegisterNetEvent('race:start', function(at)\n    while (GetVimpServerTime() or at) < at do Wait(0) end\n    print('go!')\nend)"
+    },
+    {
       "name": "GetHashKey",
       "aliases": ["joaat"],
       "category": "Utilities",
@@ -2844,7 +2940,7 @@
     },
     {
       "name": "FormatStackTrace",
-      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "GetGameBuildNumber", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetPlayerLastMsg", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
+      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "GetGameBuildNumber", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
       "category": "Utilities",
       "side": "shared",
       "origin": "stub",

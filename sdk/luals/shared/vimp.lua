@@ -282,10 +282,6 @@ function GetPlayerFromStateBagName(bagName) end
 ---@type function
 GetPlayerGuid = function(...) end
 
---- Documented with FormatStackTrace; this alias has no separate typed signature.
----@type function
-GetPlayerLastMsg = function(...) end
-
 --- Returns a player's display name.
 --- On the client, pass PlayerId() / -1 for yourself or an index from GetActivePlayers() / GetPlayerFromServerId().
 ---@param player integer|string #Server: player server ID. Client: local player index (-1, PlayerId(), or GetPlayerFromServerId(id)).
@@ -348,6 +344,11 @@ function GetStateBagValue(bagName, key) end
 ---@param vehicle integer #Local vehicle handle on the client or vehicle network ID on the server.
 ---@return string|nil #Plate text, or nil if the vehicle or its plate is unavailable.
 function GetVehicleNumberPlateText(vehicle) end
+
+--- VI:MP extension: returns the shared server clock, the same on the server and on every connected client.
+--- Unlike GetGameTimer(), which is each side's own uptime, this is one clock for everyone, the one the network stamps poses with. On the server it is exact. On a client it is an estimate from the pings (one a second; of the last 8 answers the one with the shortest round trip, assuming half of it each way), off by at most half that round trip and usually a few ms. It moves smoothly (at most 5 % faster or slower while it corrects) and only jumps when it was more than 250 ms off. Use it to schedule things at the same moment everywhere: send a server time, then wait until GetVimpServerTime() reaches it. Not defined in older clients and servers.
+---@return integer|nil #The server's clock: milliseconds since vimp-server started. nil on a client that has not heard from the server yet.
+function GetVimpServerTime() end
 
 --- Global replicated state bag table (bag name 'global').
 ---@type VimpStateBag

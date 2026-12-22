@@ -21,6 +21,7 @@ use crate::entities::{self, EntityView};
 use crate::bridge::Bridge;
 use crate::colshapes::Colshapes;
 use crate::luaval;
+use crate::LastSeen;
 use crate::profiler::{self, Profiler};
 use crate::resources::{Manifest, Resource, Val};
 
@@ -164,6 +165,8 @@ pub enum Out {
     GlobalBlips { on: bool },
     /// SetPlayerRoutingBucket.
     PlayerBucket { id: u16, bucket: i32 },
+    /// VimpSpectate: player `id` watches `target` (0: no one).
+    Spectate { id: u16, target: u16 },
     /// VimpAllowTeleport.
     AllowTeleport { id: u16, ms: u64 },
     /// SetEntityRoutingBucket (network id).
@@ -181,10 +184,13 @@ pub const RESOURCE_COMMANDS: &[&str] = &["start", "stop", "restart", "ensure", "
 
 #[derive(Default, Clone)]
 pub struct PlayerInfo {
+    /// Last requested server voice mute for this connection, shared by all resources.
+    voice_muted: bool,
     pub name: String,
     pub pos: Option<[f32; 3]>,
     /// Measured round-trip time in whole milliseconds; 0 while unmeasured (GetPlayerPing).
     pub ping: i64,
+    last_seen: LastSeen,
     pub endpoint: String,
     pub license: Option<String>,
     /// The Discord id a pass proved (docs/DISCORD.md), for the `discord:` identifier.
@@ -311,9 +317,12 @@ struct Host {
     discord_wait: HashMap<u16, DiscordWait>,
     /// The Discord id each connection proved, by its temporary id, until it joins.
     discord_of: HashMap<u16, String>,
+    /// The number each joined player keeps on this server (uids.rs), for the `uid:` identifier.
+    uids: HashMap<u16, u32>,
 }
 
 struct DiscordWait {
+    last_seen: LastSeen,
     name: String,
     endpoint: String,
     license: Option<String>,
@@ -423,6 +432,9 @@ pub struct Runtime {
     host: Arc<Mutex<Host>>,
     vms: Arc<Mutex<Vec<Vm>>>,
     start: Instant,
+    /// The shared clock's zero (GetVimpServerTime): the instant the core counts its ms from, the clock every game
+    /// estimates from PING/PONG. Set with `share_clock` before resources start; until then the runtime's own start.
+    clock: Instant,
     /// What the resources keep (server KVP, VimpDbQuery and oxmysql): in memory until `set_db` gives a file.
     db: Arc<Mutex<Db>>,
     js: Arc<Bridge>,
@@ -581,6 +593,7 @@ impl Runtime {
             host: Arc::new(Mutex::new(host)),
             vms: Arc::new(Mutex::new(Vec::new())),
             start: Instant::now(),
+            clock: Instant::now(),
             db: Arc::new(Mutex::new(db)),
             js: Arc::new(Bridge::node()),
             js_timer_profiling: false,
@@ -588,6 +601,12 @@ impl Runtime {
             cs: Arc::new(Bridge::dotnet()),
             http: Arc::new(Fetcher::new()),
         }
+    }
+
+    /// GetVimpServerTime counts from `start`: the instant the core's clock (PONG, WELCOME, the poses' times) counts
+    /// from. Before any resource starts.
+    pub fn share_clock(&mut self, start: Instant) {
+        self.clock = start;
     }
 
     /// The resources keep their data in `db` from now on (vimp.db beside server.cfg): before any resource starts.
@@ -682,6 +701,7 @@ impl Runtime {
         let host = self.host.clone();
         let vms = self.vms.clone();
         let start = self.start;
+        let clock = self.clock;
         let res = res.to_string();
 
         let r = res.clone();
@@ -689,6 +709,7 @@ impl Runtime {
         t.set("is_server", lua.create_function(|_, ()| Ok(true))?)?;
         self.db_functions(lua, &t, &res)?;
         t.set("now", lua.create_function(move |_, ()| Ok(start.elapsed().as_millis() as i64))?)?;
+        t.set("server_time", lua.create_function(move |_, ()| Ok(clock.elapsed().as_millis() as i64))?)?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
             "print",
@@ -972,6 +993,16 @@ impl Runtime {
         )?;
         let h = host.clone();
         t.set(
+            "player_last_msg",
+            lua.create_function(move |_, Net(id): Net| {
+                let now = clock.elapsed().as_millis() as u64;
+                Ok(h.lock().unwrap().who(id).map_or(i32::MAX, |p| {
+                    i32::try_from(p.last_seen.elapsed(now)).unwrap_or(i32::MAX)
+                }))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
             "player_endpoint",
             lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().who(id).map(|p| p.endpoint.clone())))?,
         )?;
@@ -995,9 +1026,18 @@ impl Runtime {
         t.set(
             "voice_mute",
             lua.create_function(move |_, (id, muted): (u16, bool)| {
-                h.lock().unwrap().out.push(Out::VoiceMuted { id, muted });
+                let mut h = h.lock().unwrap();
+                if let Some(player) = h.players.get_mut(&id) {
+                    player.voice_muted = muted;
+                    h.out.push(Out::VoiceMuted { id, muted });
+                }
                 Ok(())
             })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "voice_is_muted",
+            lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().players.get(&id).is_some_and(|p| p.voice_muted)))?,
         )?;
         let h = host.clone();
         t.set(
@@ -1031,6 +1071,8 @@ impl Runtime {
             "player_license",
             lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().who(id).and_then(|p| p.license.clone())))?,
         )?;
+        let h = host.clone();
+        t.set("player_uid", lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().uids.get(&id).copied()))?)?;
         let h = host.clone();
         t.set(
             "player_discord",
@@ -1137,6 +1179,14 @@ impl Runtime {
             "set_player_bucket",
             lua.create_function(move |_, (id, bucket): (u16, i32)| {
                 h.lock().unwrap().out.push(Out::PlayerBucket { id, bucket });
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "spectate",
+            lua.create_function(move |_, (id, target): (u16, u16)| {
+                h.lock().unwrap().out.push(Out::Spectate { id, target });
                 Ok(())
             })?,
         )?;
@@ -1916,13 +1966,21 @@ impl Runtime {
     /// A player said HELLO (FiveM: playerConnecting, source its temporary id): runs the handlers
     /// and says what they decided, or that they are still at it (Out::Connect).
     pub fn player_connecting(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
-        self.connecting_as(id, name, endpoint, license, None)
+        self.player_connecting_with(id, name, endpoint, license, None)
     }
 
     /// The same, with the Discord pass its HELLO carried: playerConnecting waits (DISCORD_WAIT at most) for
     /// resources.vimp.app to say whose it is, so the handlers already see the `discord:` identifier.
     pub fn player_connecting_with(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, pass: Option<String>) {
-        let Some(pass) = pass else { return self.player_connecting(id, name, endpoint, license) };
+        let last_seen = LastSeen::new(self.clock.elapsed().as_millis() as u64);
+        self.player_connecting_with_activity(id, name, endpoint, license, pass, last_seen)
+    }
+
+    /// Keep tracking HELLO retries while the pass is checked and the scripts defer admission.
+    pub fn player_connecting_with_activity(
+        &mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, pass: Option<String>, last_seen: LastSeen,
+    ) {
+        let Some(pass) = pass else { return self.connecting_as(id, name, endpoint, license, None, last_seen) };
         let req = crate::fetch::Request {
             url: redeem_url(),
             method: "POST".into(),
@@ -1934,11 +1992,11 @@ impl Runtime {
         };
         let token = self.http.submit("", req);
         if token > 0 {
-            let w = DiscordWait { name: name.into(), endpoint: endpoint.into(), license: license.map(str::to_string), since: Instant::now(), token };
+            let w = DiscordWait { last_seen, name: name.into(), endpoint: endpoint.into(), license: license.map(str::to_string), since: Instant::now(), token };
             self.host.lock().unwrap().discord_wait.insert(id, w);
         } else {
             self.host.lock().unwrap().out.push(Out::Print(format!("{name}: the Discord pass could not be checked (too many requests waiting)")));
-            self.player_connecting(id, name, endpoint, license)
+            self.connecting_as(id, name, endpoint, license, None, last_seen)
         }
     }
 
@@ -1955,16 +2013,18 @@ impl Runtime {
                 None => h.out.push(Out::Print(format!("{} ({id}): Discord pass not accepted ({why})", w.name))),
             }
         }
-        self.connecting_as(id, &w.name, &w.endpoint, w.license.as_deref(), discord)
+        self.connecting_as(id, &w.name, &w.endpoint, w.license.as_deref(), discord, w.last_seen)
     }
 
-    fn connecting_as(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, discord: Option<String>) {
+    fn connecting_as(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, discord: Option<String>, last_seen: LastSeen) {
         {
             let mut h = self.host.lock().unwrap();
             let info = PlayerInfo {
+                voice_muted: false,
                 name: name.to_string(),
                 pos: None,
                 ping: 0,
+                last_seen,
                 endpoint: endpoint.to_string(),
                 license: license.map(str::to_string),
                 discord,
@@ -1991,16 +2051,36 @@ impl Runtime {
         h.discord_of.remove(&id);
     }
 
+    /// The number player `id` keeps on this server (uids.rs), before player_joined_from: playerJoining sees it.
+    pub fn set_player_uid(&mut self, id: u16, uid: Option<u32>) {
+        let mut h = self.host.lock().unwrap();
+        match uid {
+            Some(n) => h.uids.insert(id, n),
+            None => h.uids.remove(&id),
+        };
+    }
+
     pub fn player_joined(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
         self.player_joined_from(None, id, name, endpoint, license)
     }
 
     /// `old`: the temporary id it was connecting with.
     pub fn player_joined_from(&mut self, old: Option<u16>, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
+        let last_seen = LastSeen::new(self.clock.elapsed().as_millis() as u64);
+        self.player_joined_with_activity(old, id, name, endpoint, license, last_seen)
+    }
+
+    /// Attach the joined connection's receive time before the playerJoining handlers run.
+    pub fn player_joined_with_activity(
+        &mut self, old: Option<u16>, id: u16, name: &str, endpoint: &str, license: Option<&str>, last_seen: LastSeen,
+    ) {
         {
             let mut h = self.host.lock().unwrap();
             let discord = old.and_then(|o| h.discord_of.remove(&o));
-            let info = PlayerInfo { name: name.to_string(), pos: None, ping: 0, endpoint: endpoint.to_string(), license: license.map(str::to_string), discord };
+            let info = PlayerInfo {
+                voice_muted: false, name: name.to_string(), pos: None, ping: 0, last_seen,
+                endpoint: endpoint.to_string(), license: license.map(str::to_string), discord,
+            };
             h.players.insert(id, info);
         }
         // FiveM: playerJoining, source the new id, argument the old (temporary) one.
@@ -2009,7 +2089,11 @@ impl Runtime {
 
     pub fn player_dropped(&mut self, id: u16, reason: &str) {
         Self::dispatch(&self.host, &self.vms, "playerDropped", &luaval_args(reason), Some(id), false, None);
-        self.host.lock().unwrap().players.remove(&id);
+        {
+            let mut h = self.host.lock().unwrap();
+            h.players.remove(&id);
+            h.uids.remove(&id);
+        }
         self.clear_bag(&format!("player:{id}"));
     }
 
@@ -2630,6 +2714,38 @@ mod tests {
     }
 
     #[test]
+    fn the_server_time_is_the_cores_clock() {
+        let root = tmp("server_time");
+        let script = "local t = GetVimpServerTime()\nprint(math.type(t), t >= 5000, t < 600000, GetGameTimer() < t)";
+        let r = res(&root, "clock", &[("fxmanifest.lua", "server_script 's.lua'"), ("s.lua", script)]);
+        let mut rt = Runtime::new(HashMap::new());
+        // The core started 5 s before the scripts: GetVimpServerTime counts from it, GetGameTimer from the runtime.
+        rt.share_clock(Instant::now() - std::time::Duration::from_secs(5));
+        rt.start(&r).unwrap();
+        assert_eq!(prints(&mut rt), vec!["[clock] integer true true true"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_server_time_is_available_to_javascript() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("server_time_js");
+        let r = res(&root, "clockjs", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"),
+            ("s.js", "const t = GetVimpServerTime(); console.log('server time ' + (Number.isInteger(t) && t >= 5000));"),
+        ]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.share_clock(Instant::now() - std::time::Duration::from_secs(5));
+        rt.start(&r).unwrap();
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |logs, _| logs.iter().any(|l| l.contains("server time ")));
+        assert!(seen.iter().any(|l: &String| l.contains("server time true")), "{seen:?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn perform_http_request_answers_by_callback_and_await() {
         use std::io::{BufRead, Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2698,6 +2814,22 @@ mod tests {
         let d = std::env::temp_dir().join(format!("vimp-script-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn a_resource_makes_a_player_watch_another() {
+        let root = tmp("spectate");
+        let resource = res(&root, "watch", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", "RegisterCommand('watch', function() VimpSpectate(7, '8') VimpSpectate(7, nil) end, false)"),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert!(rt.command("watch", 0));
+        let out = rt.take_out();
+        let at = out.iter().position(|o| *o == Out::Spectate { id: 7, target: 8 }).expect("asked");
+        assert!(out[at + 1..].contains(&Out::Spectate { id: 7, target: 0 }), "and ended");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -3009,6 +3141,64 @@ mod tests {
         // As player 7; player 9 is not in the game; a command nobody registered.
         assert!(p.iter().any(|l| l.contains("car for 7: sedan")), "{p:#?}");
         assert!(p.iter().any(|l| l.contains("ran true false false")), "{p:#?}");
+    }
+
+    #[test]
+    fn voice_mute_is_shared_across_resources_and_scoped_to_the_connection() {
+        let root = tmp("voice-mute");
+        let manifest = ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        let writer = res(&root, "writer", &[manifest, ("s.lua",
+            "RegisterCommand('quiet', function() MumbleSetPlayerMuted(7, true) end, true)")]);
+        let reader = res(&root, "reader", &[manifest, ("s.lua",
+            "RegisterCommand('observe', function() print('quiet', MumbleIsPlayerMuted('7')) end, true)\n\
+             RegisterCommand('speak', function() MumbleSetPlayerMuted(7, false) end, true)")]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&writer).unwrap();
+        rt.start(&reader).unwrap();
+        let observe = |rt: &mut Runtime, expected: bool| {
+            assert!(rt.command("observe", 0));
+            assert!(prints(rt).iter().any(|s| s.contains(&format!("quiet {expected}"))));
+        };
+        assert!(rt.command("quiet", 0));
+        assert!(!rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { .. })));
+        observe(&mut rt, false);
+        rt.player_joined(7, "Ana", "127.0.0.1:1", None);
+        assert!(rt.command("quiet", 0));
+        assert!(rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { id: 7, muted: true })));
+        observe(&mut rt, true);
+        assert!(rt.stop("writer"));
+        rt.start(&writer).unwrap();
+        observe(&mut rt, true);
+        assert!(rt.command("speak", 0));
+        assert!(rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { id: 7, muted: false })));
+        observe(&mut rt, false);
+        assert!(rt.command("quiet", 0));
+        rt.player_dropped(7, "left");
+        observe(&mut rt, false);
+        rt.player_joined(7, "Bo", "127.0.0.1:2", None);
+        observe(&mut rt, false);
+    }
+
+    #[test]
+    fn last_seen_stays_with_its_connection_when_the_id_is_reused() {
+        use vimp_proto::{Msg, VERSION};
+        let mut core = crate::Core::new(crate::Config::default());
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        let hello = Msg::Hello { version: VERSION, name: "Ana".into() }.encode();
+        core.on_datagram(addr, &hello, 100);
+        core.on_datagram(addr, &Msg::Ping { t: 0 }.encode(), 200);
+        core.drop_player(1, "left");
+        core.next_id = 0; // Force the allocator to wrap.
+        core.on_datagram(addr, &hello, 900);
+        let mut joins = core.take_script_in().into_iter().filter_map(|event| match event {
+            crate::ScriptIn::Joined { id: 1, last_seen, .. } => Some(last_seen),
+            _ => None,
+        });
+        let first = joins.next().unwrap();
+        let second = joins.next().unwrap();
+        assert_eq!(first.elapsed(1000), 800);
+        assert_eq!(second.elapsed(1000), 100);
+        assert_eq!(second.elapsed(899), 0);
     }
 
     #[test]

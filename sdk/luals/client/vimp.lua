@@ -200,6 +200,11 @@ function GetVehicleFuelState(vehicle) end
 ---@return integer #Vehicle entity handle, or 0 if none.
 function GetVehiclePedIsIn(ped, lastVehicle) end
 
+--- Reads the number on a police car.
+---@param vehicle integer #Local vehicle handle.
+---@return string|nil #The number on the car, or nil if it has none.
+function GetVehicleSignText(vehicle) end
+
 --- Counts the page pictures copied into game textures, so a script can tell the page really shows.
 --- 0 on a client without the feature.
 ---@param slot? integer #The slot (1 to 4, default 1).
@@ -423,7 +428,7 @@ function PlayerId() end
 function PressVimpGameKey(vk) end
 
 --- Binds a keyboard key to a client command registered with RegisterCommand().
---- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), INSERT (ViceHook reload), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
+--- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
 ---@param commandString string #Command to execute (prefix '+' runs +cmd on press and -cmd on release).
 ---@param description string #Human-readable key description.
 ---@param defaultMapper string #Input mapper ('keyboard'; pad and mouse not yet supported).
@@ -461,6 +466,12 @@ function RegisterRawKeymap(name, onDown, onUp, vkCode) end
 ---@return boolean #True once the shape and the size are back.
 ---@return string|nil #Why not: 'no ped' or 'unsupported'.
 function ResetPedBody(ped) end
+
+--- Sends a message to the server's loading screen page (the resource with `loadscreen` in its fxmanifest).
+--- The page shows from the first moment of the join (docs/NUI.md). Received in JS via window.addEventListener('message', ...).
+---@param message table|string #A Lua table (sent as JSON) or a raw JSON string.
+---@return boolean #false on a client without loading screens.
+function SendLoadingScreenMessage(message) end
 
 --- Sends a JSON message to the resource's NUI web page (WebView2).
 --- Received in JS via window.addEventListener('message', (e) => ...). Messages sent before the page finishes loading are queued automatically.
@@ -562,6 +573,13 @@ function SetVehicleFuelFraction(vehicle, fraction) end
 ---@return boolean #True only after matching readback.
 function SetVehicleFuelLevel(vehicle, litres) end
 
+--- Writes the number on a police car: roof, sides and plate.
+--- Call it before the vehicle gets a livery that shows the number: the game draws it once. Only in this game: send the text to every client with an event.
+---@param vehicle integer #Local vehicle handle.
+---@param text string #1 to 3 letters, digits or hyphens. Letters become uppercase.
+---@return boolean #True if the text was put on the vehicle.
+function SetVehicleSignText(vehicle, text) end
+
 --- Gives one object a screen texture of its own (_SET_ENTITY_RENDER_TARGETS), which the game renders every frame.
 --- Script render targets (_ALLOCATE_RENDER_TARGET) are one texture for every object of a script; this one is the object's. With SetVimpPageTexture slots of the same sizes, each television shows its own page. Clear the slot before deleting the object: the game frees the texture with it.
 ---@param entity integer #The object, such as a television made with CreateObject.
@@ -594,6 +612,10 @@ function SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond, slot) en
 ---@return string #Why not; 'loading' means the phone model is still loading: ask again in a moment.
 function SetVimpPhonePose(state) end
 
+--- Closes the server's loading screen page.
+--- With `loadscreen_manual_shutdown 'yes'` only this closes it (or VI:MP, three minutes after the player is in). ShutdownLoadingScreen() is the game's own native and does not touch the page.
+function ShutdownLoadingScreenNui() end
+
 --- Streams a large client-to-server event in rate-limited chunks.
 --- Prevents big client uploads from spiking latency or tripping burst limits.
 ---@param eventName string #Server event name.
@@ -621,6 +643,11 @@ function TriggerServerEvent(eventName, ...) end
 ---@param payload string #Pre-packed msgpack payload bytes.
 ---@param len integer #Payload length.
 function TriggerServerEventInternal(eventName, payload, len) end
+
+--- Whether the server's loading screen page still covers the game.
+--- VI:MP's own. FiveM's GetIsLoadingScreenActive() is the game's native.
+---@return boolean #Whether the server's loading screen still shows.
+function VimpIsLoadingScreenShown() end
 
 --- Client runtime catalogue seed. Game-native names: ScriptHook VI NativeDB
 --- (CC BY 4.0, https://github.com/modpapi/scripthook-vi), via ViceHook.
