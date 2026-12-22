@@ -949,6 +949,12 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (rm.stance == 3) {
         uint64_t held = now - rm.stanceAt;
         bool climbing = (m == anim::M_CLIMB || held < 600) && held < 3000;
+        // Placed at the wall in the same frame, the copy did not find it and never climbed (0 of 14 with a car in front,
+        // in view of the camera): the order goes 40 ms after the placing (13 of 13 climbed, at 40 or at 100 ms).
+        if (!rm.climbGiven && held >= 40) {
+            rm.climbGiven = true;
+            TASK::TASK_CLIMB(rm.ped, FALSE);
+        }
         if (g_cfg.climbFollow == 2 && rm.climbTook < 0 && held >= 250) {
             bool c = PED::IS_PED_CLIMBING(rm.ped) || PED::IS_PED_VAULTING(rm.ped);
             rm.climbTook = c ? 1 : 0;
@@ -993,9 +999,11 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0, 0, 0));
         }
         ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
-        TASK::TASK_CLIMB(rm.ped, FALSE);
+        rm.climbGiven = g_cfg.climbFollow != 2;
+        if (rm.climbGiven) TASK::TASK_CLIMB(rm.ped, FALSE);
+        else TASK::TASK_STAND_STILL(rm.ped, 100);
         rm.climbTook = -1;
-        clearTo(3, g_cfg.climbFollow == 2 ? "climbs: placed at take-off, TASK_CLIMB" :
+        clearTo(3, g_cfg.climbFollow == 2 ? "climbs: placed at take-off, TASK_CLIMB next" :
                    g_cfg.climbFollow == 1 ? "climbs: TASK_CLIMB, put at its pose while it climbs" : "climbs: TASK_CLIMB");
         return true;
     }
