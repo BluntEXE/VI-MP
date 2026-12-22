@@ -609,6 +609,12 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("VimpSpectate: player {id} cannot watch {target}: one of them is not here, or they are the same"));
                     }
                 }
+                Out::PlayerCullingRadius { id, metres } => {
+                    core.set_player_culling_radius(id, metres);
+                }
+                Out::EntityCullingRadius { net, metres } => {
+                    core.set_entity_distance_culling_radius(net, metres);
+                }
                 Out::PlayerBucket { id, bucket } => {
                     if !core.set_player_routing_bucket(id, bucket) {
                         log(&format!("SetPlayerRoutingBucket: no player {id}"));
