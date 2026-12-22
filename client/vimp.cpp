@@ -91,6 +91,7 @@
 #include "bodyshape.h"
 #include "combat.h"
 #include "speclists.h"
+#include "stun.h"
 #include "aim.h"
 #include "reloadsync.h"
 #include <io.h>

@@ -335,6 +335,10 @@ target_compile_options(typing_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(ride_test ride_test.cpp)
 target_compile_options(ride_test PRIVATE /W4 /EHsc /utf-8)
 
+# stun_test: the stun gun (stun.h), no game.
+add_executable(stun_test stun_test.cpp)
+target_compile_options(stun_test PRIVATE /W4 /EHsc /utf-8)
+
 # shot_test: a screenshot's parts with no Direct3D (shot.h: size, pixels, shrinking, base64), no game.
 add_executable(shot_test shot_test.cpp)
 add_executable(frame_capture_test frame_capture_test.cpp ${FRAME_CAPTURE_SOURCES})

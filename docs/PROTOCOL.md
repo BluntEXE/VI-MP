@@ -495,6 +495,12 @@ blobs: shots stay shown, nothing is hurt. Health and damage are in the game's ow
   on its ped or car, or that one of its shots passed by; elaaabozak's VI-MP filter; since 0.2.7, with `melee_blame=1`,
   also one on a copy within reach while its ped fights in melee). A blow with bare fists goes with the unarmed hash
   0xA2719263 (not 0), so the victim's game takes it as a blow (`melee_react`: a cry and a small push).
+- The stun gun (C17; `client/stun.h`) needs no message of its own. Its shot can take no health, or 1 point, which is not
+  told as damage: the shooter's game then sends, once per shot, a HIT of damage 1 with the stun gun's hash
+  (`weaponspec_special_stungun_default`) when the shot's line met the copy, or the game says the copy is being stunned.
+  A HURT with that hash puts its victim down for 4 s when they are on foot and their own game did not do it already;
+  not again while down nor for 3 s after. The others see it by the MOTION node (ragdoll). An older victim's game takes
+  the 1 health and nothing else. A script can cancel it, as any hit, in `weaponDamageEvent`.
 - The server drops a HIT on oneself, on a player that did not say HELLO_COMBAT, with damage 0, between players
   more than 1000 m apart, or past 20 a second (burst 30); damage over 250 is cut to 250. Then the PvP rule: with
   `vimp_pvp off` no hit goes; a passive player can't hurt or be hurt; on a `teams` server teammates can't. With
