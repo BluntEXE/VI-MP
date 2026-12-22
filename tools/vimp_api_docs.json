@@ -1940,6 +1940,22 @@
       "example": "DeleteVehicle(veh)"
     },
     {
+      "name": "DeleteEntity",
+      "aliases": ["DeleteVehicle"],
+      "category": "Entities",
+      "side": "server",
+      "origin": "wrapper",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Vehicle network id."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "False for a player's ped or an entity that does not exist."}
+      ],
+      "summary": "Deletes a vehicle for everyone, its owner's game included.",
+      "notes": "A client from before this keeps the vehicle for its own player, and no one else sees it.",
+      "example": "AddEventHandler('entityCreated', function(entity, owner, kind)\n    if kind == 2 and tooMany(owner) then DeleteEntity(entity) end\nend)"
+    },
+    {
       "name": "GetEntityModel",
       "category": "Game Helpers",
       "side": "client",

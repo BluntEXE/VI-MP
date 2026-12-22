@@ -624,6 +624,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("SetVehicleNumberPlateText: vehicle {net} no longer exists"));
                     }
                 }
+                Out::DeleteEntity { net, generation } => {
+                    if !core.delete_entity(net, generation) {
+                        log(&format!("DeleteEntity: entity {net} no longer exists"));
+                    }
+                }
                 Out::AllowTeleport { id, ms } => {
                     if dropped.contains(&id) || !core.allow_player_teleport(id, ms) {
                         log(&format!("VimpAllowTeleport: player {id} disconnected before the request was applied"));

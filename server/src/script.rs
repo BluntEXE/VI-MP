@@ -173,6 +173,8 @@ pub enum Out {
     EntityBucket { net: u16, bucket: i32 },
     /// SetVehicleNumberPlateText, for this lifetime of the vehicle only.
     VehiclePlate { net: u16, generation: u64, plate: vimp_proto::Plate },
+    /// DeleteEntity: a vehicle (or a shared person) away for everyone, its owner too.
+    DeleteEntity { net: u16, generation: u64 },
     /// `start`, `stop`, `restart`, `ensure` or `refresh` (`name` is None for refresh), already
     /// allowed by the access lists. main.rs runs it once the script that asked has returned: a
     /// resource may restart itself with ExecuteCommand, so its Lua state cannot be closed mid-call.
@@ -1284,6 +1286,18 @@ impl Runtime {
                 let mut h = h.lock().unwrap();
                 let Some(generation) = h.entities.set_vehicle_plate(net, plate) else { return Ok(false) };
                 h.out.push(Out::VehiclePlate { net, generation, plate });
+                Ok(true)
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "delete_entity",
+            lua.create_function(move |_, Net(net): Net| {
+                let mut h = h.lock().unwrap();
+                let Some(e) = h.entities.get(net).filter(|e| e.kind != vimp_proto::ENTITY_PLAYER) else { return Ok(false) };
+                let generation = e.generation;
+                h.entities.remove(net);  // gone for the next line of the same handler too
+                h.out.push(Out::DeleteEntity { net, generation });
                 Ok(true)
             })?,
         )?;
