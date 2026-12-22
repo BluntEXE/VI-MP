@@ -691,8 +691,8 @@ choice of key was made before HELLO.
   jitter, duplicates); the server with simulated clients. The server tests cover the late joiner, the
   newest node, events in order and on time, range, claimed vehicles, and a real recording replayed
   and measured.
-- `wire_test.exe`: the C++ side (`client/wire.h`) against a running server, with datagrams dropped
-  both ways.
+- `wire_test`: the C++ side (`client/wire.h`) against a running server, with datagrams dropped
+  both ways. `tools/test-client.sh --server target/release/vimp-server` runs it on Linux, as every pull request does.
 
 ## Protocol Extensions (Sync Plan Phases 0–5, backwards-compatible)
 

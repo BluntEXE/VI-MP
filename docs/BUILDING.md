@@ -81,9 +81,13 @@ cargo test --release
   they fail with missing files, not with a clear message.
 - On Linux, test the crates that build there: `cargo test --release -p vimp-proto -p vimp-server -p vimp-bot`.
 - The wire format exists twice, in `proto/` (Rust) and `client/wire.h` (C++). A change to one needs the other, and
-  both have tests (`cargo test -p vimp-proto`, and `wire_test` in the client's CMake project).
-- A pull request runs `.github/workflows/test.yml`: the Linux tests above, `client/integrity_test.cpp` built with
-  g++ (the report of the game's files, which has one row per game layer), and the launcher's tests on Windows
+  both have tests (`cargo test -p vimp-proto`, and `wire_test`, below).
+- **The client's tests that need no game** (how a copy walks, follows, crouches, aims, takes hits...):
+  `tools/test-client.sh` builds every `client/*_test.cpp` that does not need Windows with g++ and runs them, a new
+  one too, without adding it anywhere. With `--server target/release/vimp-server` it also runs `wire_test`: the
+  client's protocol code against that server, with 30 % of the datagrams lost each way.
+- A pull request runs `.github/workflows/test.yml`: the Linux tests above, `tools/test-client.sh` with the server,
+  and the launcher's tests on Windows
   (`cargo test -p vimp`, how it finds each layer). The release workflow runs `cargo test` on Windows before it
   publishes. Nothing runs the game: say in the pull request what you tested there. The same tests run on each push to
   `develop`, and only those runs save the CI caches (Rust's built dependencies, the ViceHook SDK): a pull request
