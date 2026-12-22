@@ -462,6 +462,10 @@ em.beta.pin { background: var(--warn); }
 .vermatch b { color: var(--warn); font-family: var(--display); font-weight: 700; font-size: 16px; letter-spacing: .04em; text-transform: uppercase; }
 .vermatch span, .vermatch .note { color: var(--mist-2); font-size: 12px; }
 .vermatch .ver-confirm { border: 0; border-top: 1px solid rgba(255, 154, 77, .3); background: none; }
+/* A server older than ours: it lets us in, so nothing to warn about. */
+.vermatch.fine { border-color: var(--line, rgba(255, 255, 255, .14)); border-left-color: var(--mist-2); background: none; }
+.vermatch.fine b { color: inherit; }
+.vermatch.fine .ver-confirm { border-top-color: rgba(255, 255, 255, .14); }
 
 /* ---- resources (resources.vimp.app) ---- */
 main.only-res { grid-template-columns: 1fr; }

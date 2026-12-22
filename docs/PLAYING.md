@@ -104,7 +104,9 @@ files beside `vimp.exe` and restarts. Your `config.ini`, the client's `vimp.ini`
 - **Mode:** `vimp config auto_update auto|notify|off` installs on its own, only tells you, or never checks.
   "Check for updates" in the footer asks at any time; `vimp update --check` and `vimp update` do the same from a
   terminal.
-- **Version to play:** to join a server that runs another version, or to leave a beta at once: Settings > Updates >
+- **An older server:** your version can join it: a server lets in its own version or newer, unless its owner changed
+  `vimp_min_client_version` ([HOSTING.md](HOSTING.md#7-versions-and-updates)).
+- **Version to play:** to play the exact version a server runs, or to leave a beta at once: Settings > Updates >
   Version to play (or press the version in the footer), "Play vX.Y.Z" in a server's details, or
   `vimp update --list` and `vimp update --to stable|staging|X.Y.Z`.
 - **A server that wants a newer version:** `vimp play` says so before it opens the game. `vimp play <server>

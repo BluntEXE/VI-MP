@@ -24,7 +24,7 @@
 //                    fetch the masterlist (on opening the tab, every minute while open, and on Refresh) and ask
 //                    its servers; meanwhile state.servers has none of them and publicList.count is the last count
 //   vimp:// links:   window.vimp.link({ addr }) a link named that server (cli/src/link.rs): a public server with no
-//                    password, room and the same version is joined at once; any other is shown with its Connect button.
+//                    password, room and a version no newer than ours is joined at once; any other is shown with its Connect button.
 //                    The page answers { cmd: 'link_seen' }; the host repeats it until then
 //                    { cmd: 'refresh' } | { cmd: 'ready' } | { cmd: 'settings', language, name, larp, runtime, game, base_save, auto_update, update_channel, <in-game keys> }
 //                    { cmd: 'profile', name, remove } | { cmd: 'browse', what: 'larp'|'game'|'resources' }
@@ -582,7 +582,7 @@
         <div class="stats">
           <div><small>${esc(t('stat.players'))}</small><b>${(alive(s) || (reported(s) && s.slots)) ? `${s.players}<em>/${s.slots}</em>` : '–'}</b></div>
           <div><small>${esc(t('stat.ping'))}</small><b class="${pingClass(s.ping)}">${alive(s) ? `${s.ping}<em> ${esc(t('unit.ms'))}</em>` : '–'}</b></div>
-          <div><small>${esc(t('stat.version'))}</small><b class="${s.otherVersion ? 'warn' : ''}" style="font-size:20px">${s.version ? esc(s.version) : '–'}</b></div>
+          <div><small>${esc(t('stat.version'))}</small><b class="${needsNewer(s) ? 'warn' : ''}" style="font-size:20px">${s.version ? esc(s.version) : '–'}</b></div>
         </div>
         <p>${esc(s.description || (mac ? t('mac.source') : t(alive(s) ? 'detail.nodesc' : 'detail.noanswer')))}</p>
         ${mac ? macPlayProblem(s) : s.otherVersion && s.version ? serverVersion(s) : ''}
@@ -1481,7 +1481,13 @@
       ${c ? verConfirm(c) : `<div class="hint">${esc(what)}${resume} ${esc(t('ver.hint'))}</div>`}</div>`;
   }
   function drawVersionRow() { const el = $('#ver-row'); if (el) el.innerHTML = versionRow(); }
-  // In a server's details: it runs another version than yours, and a button to play that one.
+  // A server lets in its own version or newer (vimp_min_client_version), so only one newer than ours is a problem.
+  function needsNewer(s) {
+    const mine = (st.versions || {}).current || st.info.clientVersion || '';
+    return !!s.otherVersion && (!mine || cmpVer(s.version, mine) > 0);
+  }
+  // In a server's details: it runs another version than yours, and a button to play that one. A server older than
+  // yours takes you as you are: the box says so, without the warning's colours.
   function serverVersion(s) {
     const v = st.versions;
     if (!v && !st.verAsked) askVersions();
@@ -1494,7 +1500,9 @@
       : v.dev ? note('vm.dev')
       : known ? `<div class="btn2 sm" id="srv-ver" data-v="${esc(s.version)}">${th('vm.play', { version: s.version })}</div>`
       : note('vm.unknown');
-    return `<div class="vermatch"><div class="vm-row"><div><b>${th('vm.runs', { version: s.version })}</b><span>${th('upd.you', { current: mine }).replace(/\.$/, '')}</span></div>${act}</div>${c ? verConfirm(c) : ''}</div>`;
+    const newer = needsNewer(s);
+    const you = newer ? th('upd.you', { current: mine }).replace(/\.$/, '') : th('vm.older', { current: mine });
+    return `<div class="vermatch${newer ? '' : ' fine'}"><div class="vm-row"><div><b>${th('vm.runs', { version: s.version })}</b><span>${you}</span></div>${act}</div>${c ? verConfirm(c) : ''}</div>`;
   }
   function drawUpdate() {
     const u = st.update || {}, bar = $('#updbar');
@@ -1676,7 +1684,7 @@
       setSource(s.public ? 'public' : s.manual ? 'added' : (s.local || s.lan) && s.from !== 'recent' ? 'local' : s.fav ? 'favorites' : 'recent');
       // A public server (the masterlist's: vimp.app's Join) that needs nothing from the player: join at once,
       // as its Connect button would. Its ping can come a moment after the list: wait for it (10 s at most).
-      const auto = s.public && !s.locked && !s.otherVersion && !(st.join && st.join.active);
+      const auto = s.public && !s.locked && !needsNewer(s) && !(st.join && st.join.active);
       if (auto && !alive(s) && Date.now() - l.at < 10000) return;
       st.link = null;
       if (auto && alive(s) && s.players < s.slots) return connect();
