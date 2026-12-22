@@ -699,9 +699,10 @@ server.
 
 ## Cinematic camera contexts (`client/slowmo.h`)
 
-Suppresses vehicle crash slow-motion cutaways (`0x8EDAEADB`) and AFK idle camera orbits (`0x37B019E7`) without
-disabling `camCinematicDirector::Update`, so the player's manual driving cinematic camera (`0x5B5279AC`) continues
-to work normally. Addresses are for build `1794606036` (1.0.2.1); status *seen* on 2026-12-22 under VODKA.
+Suppresses all built-in `camCinematicDirector` contexts (AFK idle `0x37B019E7`, in-vehicle cinematic camera
+`0x5B5279AC`, vehicle crash slow-motion cutaway `0x8EDAEADB`, kill/headshot slow-motion cutaways, etc.), while
+allowing `SetIdleCamEnabled(true)` to selectively restore only `0x37B019E7`. Addresses are for build `1794606036`
+(1.0.2.1); status *seen* on 2026-12-22 under VODKA.
 
 | RVA | Name in the client | What it is |
 |---|---|---|
