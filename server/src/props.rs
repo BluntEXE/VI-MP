@@ -150,8 +150,8 @@ impl Props {
 
     /// What player `id` at `at` in `bucket` must be told now: props that came within `r_in` metres, and those past
     /// `r_out` or of another bucket. `holder` says where what holds a prop is; `knows_held`: this player's game can
-    /// show one that is held.
-    pub fn look(&mut self, id: u16, (at, bucket): Place, r_in: f32, r_out: f32, knows_held: bool, holder: impl Fn(u16) -> Option<Place>) -> Vec<Tell> {
+    /// show one that is held. `watched`: where the player they watch is (VimpSpectate).
+    pub fn look(&mut self, id: u16, (at, bucket): Place, watched: Option<[f32; 3]>, r_in: f32, r_out: f32, knows_held: bool, holder: impl Fn(u16) -> Option<Place>) -> Vec<Tell> {
         let seen = self.shown.entry(id).or_default();
         let mut out = Vec::new();
         for (&key, s) in &self.all {
@@ -164,7 +164,8 @@ impl Props {
                 Some(h) if knows_held => holder(h.net),
                 Some(_) => None,
             };
-            let near = place.is_some_and(|(p, b)| b == bucket && dist(at, p) <= if has { r_out } else { r_in });
+            let r = if has { r_out } else { r_in };
+            let near = place.is_some_and(|(p, b)| b == bucket && (dist(at, p) <= r || watched.is_some_and(|w| dist(w, p) <= r)));
             if near && !has {
                 seen.insert(key);
                 out.push(Tell::Show(key, s.prop));
@@ -188,7 +189,7 @@ mod tests {
     const HERE: Option<[f32; 3]> = Some([0.0; 3]);
 
     fn look(p: &mut Props, id: u16, at: [f32; 3], bucket: i32) -> Vec<Tell> {
-        p.look(id, (at, bucket), 200.0, 230.0, true, |_| None)
+        p.look(id, (at, bucket), None, 200.0, 230.0, true, |_| None)
     }
 
     #[test]
@@ -234,15 +235,15 @@ mod tests {
         let there = |x: f32, b: i32| move |net: u16| (net == 1).then_some(([x, 0.0, 0.0], b));
         assert_eq!(p.set(1, HERE, 0, held, there(REACH_M + 1.0, 0)(1), 0), Verdict::Refused("too far from its player"));
         assert_eq!(p.set(1, HERE, 0, held, there(0.0, 0)(1), 0), Verdict::New);
-        assert!(p.look(2, ([0.0; 3], 0), 200.0, 230.0, false, there(0.0, 0)).is_empty(), "an older game is not shown it");
-        assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 0), 200.0, 230.0, true, there(500.0, 0)), [Tell::Show((1, 5), held)], "it went with its holder");
-        assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 0), 200.0, 230.0, true, there(500.0, 7)), [Tell::Hide((1, 5))], "its holder's routing bucket");
-        assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 7), 200.0, 230.0, true, there(500.0, 7)).len(), 1);
-        assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 7), 200.0, 230.0, true, |_| None), [Tell::Hide((1, 5))], "its holder is gone");
+        assert!(p.look(2, ([0.0; 3], 0), None, 200.0, 230.0, false, there(0.0, 0)).is_empty(), "an older game is not shown it");
+        assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 0), None, 200.0, 230.0, true, there(500.0, 0)), [Tell::Show((1, 5), held)], "it went with its holder");
+        assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 0), None, 200.0, 230.0, true, there(500.0, 7)), [Tell::Hide((1, 5))], "its holder's routing bucket");
+        assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 7), None, 200.0, 230.0, true, there(500.0, 7)).len(), 1);
+        assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 7), None, 200.0, 230.0, true, |_| None), [Tell::Hide((1, 5))], "its holder is gone");
         // Let go, an older game sees it; held again, it is gone there.
         assert_eq!(p.set(1, HERE, 0, prop(5, 9.0), None, 0), Verdict::Moved);
-        assert_eq!(p.look(3, ([0.0; 3], 0), 200.0, 230.0, false, |_| None), [Tell::Show((1, 5), prop(5, 9.0))]);
+        assert_eq!(p.look(3, ([0.0; 3], 0), None, 200.0, 230.0, false, |_| None), [Tell::Show((1, 5), prop(5, 9.0))]);
         p.set(1, HERE, 0, held, there(0.0, 0)(1), 0);
-        assert_eq!(p.look(3, ([0.0; 3], 0), 200.0, 230.0, false, there(0.0, 0)), [Tell::Hide((1, 5))]);
+        assert_eq!(p.look(3, ([0.0; 3], 0), None, 200.0, 230.0, false, there(0.0, 0)), [Tell::Hide((1, 5))]);
     }
 }

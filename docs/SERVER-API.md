@@ -189,6 +189,7 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `NetworkGetEntityFromNetworkId(netId)` / `NetworkGetNetworkIdFromEntity(ent)` | `id: integer` | `integer` | Identity mapping on server. |
 | `SetPlayerRoutingBucket(id, bucket)` | `id`, `bucket: integer` (default `0`) | — | Isolates player into dimension `bucket`. Proximity voice stays in it too; voice channels and targeted players do not (`docs/VOICE.md`). |
 | `GetPlayerRoutingBucket(id)` | `id` | `integer` | Current routing bucket. |
+| `VimpSpectate(id, target)` | `id`, `target: player id` (`nil` or `0` ends it) | — | VI:MP: player `id` is also shown what is around player `target`, wherever that is, at the rate of someone who stands there, and hears the proximity voices there; they keep what is around themselves. It ends when `target` leaves. Both have to be in the same routing bucket. It only decides what the server sends: the camera is the client script's (`SetFocusEntity`, a camera attached to `GetPlayerPed(GetPlayerFromServerId(target))`). Only a server script can ask for it: check who may (`IsPlayerAceAllowed`) before you do. |
 | `SetEntityRoutingBucket(netId, bucket)` | `netId: integer`, `bucket: integer` | — | Isolates synced entity into `bucket`. |
 | `GetEntityRoutingBucket(netId)` | `netId: integer` | `integer` | Entity's current routing bucket. |
 | `DropPlayer(id, reason)` | `id`, `reason: string` | — | Kicks player immediately. |

@@ -164,6 +164,8 @@ pub enum Out {
     GlobalBlips { on: bool },
     /// SetPlayerRoutingBucket.
     PlayerBucket { id: u16, bucket: i32 },
+    /// VimpSpectate: player `id` watches `target` (0: no one).
+    Spectate { id: u16, target: u16 },
     /// VimpAllowTeleport.
     AllowTeleport { id: u16, ms: u64 },
     /// SetEntityRoutingBucket (network id).
@@ -1164,6 +1166,14 @@ impl Runtime {
             "set_player_bucket",
             lua.create_function(move |_, (id, bucket): (u16, i32)| {
                 h.lock().unwrap().out.push(Out::PlayerBucket { id, bucket });
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "spectate",
+            lua.create_function(move |_, (id, target): (u16, u16)| {
+                h.lock().unwrap().out.push(Out::Spectate { id, target });
                 Ok(())
             })?,
         )?;
@@ -2771,6 +2781,22 @@ mod tests {
         let d = std::env::temp_dir().join(format!("vimp-script-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn a_resource_makes_a_player_watch_another() {
+        let root = tmp("spectate");
+        let resource = res(&root, "watch", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", "RegisterCommand('watch', function() VimpSpectate(7, '8') VimpSpectate(7, nil) end, false)"),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert!(rt.command("watch", 0));
+        let out = rt.take_out();
+        let at = out.iter().position(|o| *o == Out::Spectate { id: 7, target: 8 }).expect("asked");
+        assert!(out[at + 1..].contains(&Out::Spectate { id: 7, target: 0 }), "and ended");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

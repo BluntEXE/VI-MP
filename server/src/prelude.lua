@@ -619,6 +619,8 @@ if IS_SERVER then
 	function VimpPvpCommand(id, line) host.pvp_command(tonumber(id) or 0, tostring(line or '')) end
 	-- VI:MP: every player on everyone's map, not only those in range (the playerblips resource's Config.Global).
 	function VimpSetGlobalBlips(on) host.global_blips(on and true or false) end
+	-- VI:MP: `id` is also shown what is around player `target`, however far that is; nil or 0 ends it.
+	function VimpSpectate(id, target) host.spectate(tonumber(id) or 0, tonumber(target) or 0) end
 	function MumbleIsPlayerMuted(id)
 		local n = math.tointeger(tonumber(id) or 0)
 		return n ~= nil and n > 0 and n <= 65535 and host.voice_is_muted(n)
