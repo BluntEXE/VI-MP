@@ -1505,6 +1505,8 @@ struct Remote {
     uint64_t lastReport = 0;
     int delayMs = -1;          // -1: g_cfg.delayMs (the mirror uses its own)
     uint64_t lastJump = 0;
+    uint64_t runJumpAt = 0;    // jump way 23 moving: when its player's jump came, until it is told to jump (0: none waits)
+    float runJumpLow = 0;      // ...and its player's lowest newest pose since
     bool jumpDelayed = false;  // jump way 23 standing: its first order waits kStandingJumpDelayMs
     int jumpVariant = -1;      // the way of jumping tried last (jump test), -1: none pending
     float jumpZ = 0;           // the ped's height when told to jump
@@ -5961,6 +5963,18 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             logf("player %u (%s) %s a vehicle", id, rm.name.c_str(), ev.kind == EVENT_ENTER_VEHICLE ? "gets into" : "gets out of");
     }
     if (jumpNow && g_cfg.jumpMode == -2) jumpNow = false;  // jump_mode=off: remote jumps are not played at all
+    // A moving copy waits for its player to leave the ground (gait::runJumpDue), running on meanwhile.
+    if ((p.flags & F_VEHICLE) || (rm.runJumpAt && gait::runJumpStale(now - rm.runJumpAt))) rm.runJumpAt = 0;
+    const float newestZ = rm.samples.empty() ? p.pos[2] : rm.samples.back().second.pos[2];
+    if (jumpNow && !rm.runJumpAt && g_cfg.jumpMode == 23 && speed >= 0.5f && now - rm.lastJump > 500) {
+        rm.runJumpAt = now;
+        rm.runJumpLow = newestZ;
+    }
+    if (rm.runJumpAt) {
+        rm.runJumpLow = std::fmin(rm.runJumpLow, newestZ);
+        jumpNow = gait::runJumpDue(newestZ - rm.runJumpLow, now - rm.runJumpAt);
+        if (jumpNow) rm.runJumpAt = 0;
+    }
     if (jumpNow && now - rm.lastJump > 500 && !(p.flags & F_VEHICLE)) {
         static const int kTry[] = {6, 7, 8, 9, 5, 15};  // jump_mode=test: the candidates in turn
         int way = g_cfg.jumpMode >= 0 ? g_cfg.jumpMode : kTry[g_jumpTurn++ % 6];
@@ -6169,6 +6183,15 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 float gain = gait::standingJumpGain(std::hypot(dx, dy));
                 vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(dx * gain, dy * gain, vz));  // SET_ENTITY_VELOCITY
             }
+        }
+        // 23 moving: the game's running jump rises 0.11 or 0.18 m, by the foot it leaves from, whatever its player's did.
+        // The copy takes its player's height over its own take-off, as the standing one; the way forward stays the game's.
+        if (rm.jumpWay == 23 && rm.jumpSpeed >= 0.5f && rm.jumpAnim && !rm.jumpLanded && !rm.jumpFollowing &&
+            !PED::IS_PED_CLIMBING(rm.ped)) {
+            Vector3 own{};
+            const float gap = (p.pos[2] - rm.runJumpLow) - (cur.z - rm.jumpZ);
+            if (guardedPedVelocity(rm.ped, own))
+                vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(own.x, own.y, gait::standingJumpVz(gap, p.vel[2])));  // SET_ENTITY_VELOCITY
         }
         if (rm.jumpWay == 5 || rm.jumpWay == 8 || rm.jumpWay == 9 || follow16) {
             // jump_place=coords: SET_ENTITY_COORDS every frame (with it the game crashed ~60 % of the runs; with

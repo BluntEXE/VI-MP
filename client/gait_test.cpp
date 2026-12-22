@@ -18,6 +18,9 @@ int main() {
     check(standingJumpHeld(true, false, 0, 900) && standingJumpHeld(true, false, 0, 1399), "a standing jump is held until it lands");
     check(!standingJumpHeld(true, true, 0, 900) && !standingJumpHeld(false, false, 0, 900), "let go: landed, or it never jumped");
     check(!standingJumpHeld(true, false, 1.5f, 900) && !standingJumpHeld(true, false, 0, 1400), "let go: its player walks, or too long");
+    check(!runJumpDue(0, 0) && !runJumpDue(0.02f, 449), "a running copy waits for its player to leave the ground");
+    check(runJumpDue(0.021f, 0) && runJumpDue(-0.5f, 450), "it jumps when its player rises, or after 450 ms");
+    check(!runJumpStale(500) && runJumpStale(700), "a jump it could not play in time is not played late");
     check(standingJumpGain(0) == 10 && standingJumpGain(3) * 3 == 1.5f, "bounded horizontal jump correction");
     check(standingJumpVz(0.25f, -0.4f) > 0, "late takeoff can still rise as sender starts descending");
     check(standingJumpVz(0.0f, 0.0f) == 0, "no lift at a matched apex");
