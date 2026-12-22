@@ -87,7 +87,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| V1 | Walking to a car and getting in (driver, passenger) | Done | | 100 |
+| V1 | Walking to a car and getting in (driver, passenger) | Done | A copy still at the door when its player drives off is put in its seat; it ran after the car for up to 6 s | 100 |
 | V2 | Two players race for the same seat | Done | The server ignores a claim on a seat someone else holds (#244) | 100 |
 | V3 | Pulling a driver out (jacking) | Done | Since 0.3.5-beta.7 the owner can get back into a jacked car once the thief gets out (#274) | 100 |
 | V4 | Getting out, jumping out of a moving car | Partial | Getting out works. A copy whose car still goes faster than 4 m/s jumps out (#316): seen in the game with the mirror at 11.8 m/s, but the copy took 4.3 s to be out, and it then jumped once (fixed, #331). The copy now starts getting out when its player presses the leave key, not once its player is out (about 1 s earlier, #332): seen in the game with the mirror (it starts the same millisecond as the key, out 1.3-1.4 s later, no jump after); with the driver's door against a palm tree getting out took 3.5 s, so the signal now holds 5 s instead of 3 (#357) | 70 |

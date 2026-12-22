@@ -140,10 +140,15 @@ struct BoardIn {
     int8_t enterSeat = 0;
     bool vehExists = false;  // a copy of the vehicle it gets into (or sits in) exists here
     float dist = 1e9f;       // from its ped to that vehicle
+    bool drivesOff = false;  // that vehicle goes faster than kDrivesOffMps
     bool inTarget = false;   // its ped sits in that vehicle's seat here
     bool inAny = false;      // its ped is in some vehicle here
     bool leaving = false;    // the MOTION node: its player started to get out (MB_LEAVING), still seated there
 };
+
+// A copy still at the door while its player sits in the car and it drives off is seated at once: it ran after the car, up
+// to enterMs, and in it was nobody.
+constexpr float kDrivesOffMps = 2.0f;
 
 enum Act : uint8_t {
     A_NONE = 0,
@@ -266,6 +271,7 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
             return o;
         }
         const char* giveUp = !in.vehExists ? "the vehicle is gone" : in.dist > k.farM ? "too far from the vehicle"
+                           : in.drivesOff && in.seatedNet == s.veh ? "its car drives off"
                            : now - s.since >= k.enterMs ? "took too long" : nullptr;
         if (giveUp) {
             s.phase = P_NONE;

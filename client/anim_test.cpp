@@ -201,6 +201,21 @@ static void boardTests() {
         o = boardStep(k, t, e, 7001);
         CHECK(o.act == A_CANCEL && t.phase == P_NONE);
     }
+    {  // Its player sits and drives off: seated at once. Not for a car that moves before its player is in.
+        BoardState s;
+        BoardIn in = entering(7, 0, 4.f);
+        boardStep(k, s, in, 1000);
+        in.drivesOff = true;
+        CHECK(boardStep(k, s, in, 1500).act == A_NONE && s.phase == P_BOARDING);
+        in.entering = false;
+        in.seatedNet = 7;
+        in.seatedSeat = 0;
+        in.drivesOff = false;
+        CHECK(boardStep(k, s, in, 2000).act == A_NONE);
+        in.drivesOff = true;
+        BoardOut o = boardStep(k, s, in, 2500);
+        CHECK(o.act == A_SEAT && o.seat == 0 && s.phase == P_NONE);
+    }
     {  // Walks away from the car, or the car is gone.
         BoardState s;
         BoardIn in = entering(7, -1, 4.f);

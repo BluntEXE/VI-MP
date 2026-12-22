@@ -186,6 +186,7 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     Vehicle v = vehicleFor(target);
     in.vehExists = v.valid() && ENTITY::DOES_ENTITY_EXIST(v);
     in.dist = in.vehExists ? distTo(rm.ped, v) : 1e9f;
+    in.drivesOff = in.vehExists && ENTITY::GET_ENTITY_SPEED(v) > anim::kDrivesOffMps;
     in.inAny = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE);
     in.inTarget = in.vehExists && PED::IS_PED_IN_VEHICLE(rm.ped, v, FALSE, FALSE, FALSE);
     if (rm.board.phase == anim::P_NONE && !in.entering && !(in.inAny && (!rm.vehNet || in.leaving))) {  // the usual case
@@ -250,6 +251,13 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     }
     case anim::A_SEAT: {
         Vehicle sv = vehicleFor(rm.vehNet);
+        // Someone else sits there here: left to the usual seating, which waits for the seat.
+        Entity sitting = sv.valid() ? pedInSeat(sv, rm.seat) : Entity{};
+        if (sitting.valid() && sitting != rm.ped) {
+            logf("enter anim: player %u (%s) gave up the animation (%s): seat %d of vehicle %u is taken here", id, rm.name.c_str(), o.why,
+                 rm.seat, rm.vehNet);
+            return false;
+        }
         if (sv.valid() && canOrder) {
             bb(id, "enter-seat-now", nullptr, static_cast<float>(rm.seat));
             PED::SET_PED_INTO_VEHICLE(rm.ped, sv, rm.seat);
