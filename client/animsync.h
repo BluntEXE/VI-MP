@@ -1265,11 +1265,12 @@ void moveLine(uint16_t id, const Remote& rm, uint32_t move, const char* what, ui
          static_cast<unsigned>(ms), s.tried, s.played, s.notPlayed);
 }
 
+std::unordered_set<uint32_t> g_grabMoves;  // moves that grabbed us here: not played at us again this session
+
 void meleeMoveRemote(Remote& rm, uint32_t move, uint64_t now) {
     if (!move) return;
     rm.movesHeard = true;
-    // melee_at_us=0: a copy fighting us only faces us.
-    if (g_moveStats.broken || (rm.melee.target == g_myId && !g_cfg.meleeAtUs && !g_cfg.meleeGuarded)) return;
+    if (g_moveStats.broken || (rm.melee.target == g_myId && (now < rm.meleeHoldUntil || g_grabMoves.count(move)))) return;
     if (rm.moveWant) ++g_moveStats.notPlayed;
     ++g_moveStats.tried;
     rm.moveWant = move;
@@ -1423,17 +1424,12 @@ void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t
     }
 }
 
-// melee_guarded (off by default; a server turns it on with vimp_melee_guarded on): a copy fighting us gets the game's
-// fighting AI, as melee_at_us=1, so we see its blows, with two guards for what went wrong on 12-12 (a copy's AI grabbed
-// a player and killed him for real):
-// - while one fights us, our ped cannot be damaged by the civilians' group (SET_ENTITY_CAN_BE_DAMAGED_BY_RELATIONSHIP_
-//   GROUP), the group copies are put in; its player's real blows still come as HURT, which this does not touch. It is
-//   lifted 2.5 s after the last such fight (civilians can hurt us again).
-// - if we are grabbed meanwhile (GET_PED_IS_BEING_GRAPPLED), every copy fighting us is stopped at once and gets no
-//   fighting AI for 5 s (it faces us, as melee_at_us=0).
-// copy_hit_guard still gives back what a copy's blow takes. "melee: guard" lines say when it is on and what it did.
+// While a copy fires its own weapon (aimsync.h) our ped cannot be damaged by the civilians' group (SET_ENTITY_CAN_BE_
+// DAMAGED_BY_RELATIONSHIP_GROUP), the group copies are put in; its player's real hits still come as HURT, which this does
+// not touch. It is lifted 2.5 s after the last shot (civilians can hurt us again). Not for blows: the game's fighting AI
+// does not strike one it cannot damage (21-12: 0 of 24 moves played with this on, 30 of 30 without).
 constexpr uint32_t kCivGroup = 0xE884F9B9u;  // joaat "CIV", the group copies are put in (combatsync.h kCivilians)
-struct MeleeGuard { bool on = false; Ped who{}; uint64_t until = 0; bool broken = false; int grabs = 0, lines = 0; } g_meleeGuard;
+struct MeleeGuard { bool on = false; Ped who{}; uint64_t until = 0; bool broken = false; int lines = 0; } g_meleeGuard;
 
 bool guardedImmune(Ped me, bool immune) {
     __try {
@@ -1450,13 +1446,18 @@ bool guardedGrabbed(Ped me, bool& out) {
 
 void meleeGuard(Ped me, uint64_t now);
 
-// Whether a copy fighting us may get the fighting AI now, guarded. Renews the guard (on at once).
-bool meleeGuardFor(Remote& rm, uint64_t now) {
-    if (!g_cfg.meleeGuarded || g_meleeGuard.broken || now < rm.meleeHoldUntil) return false;
-    g_meleeGuard.until = now + 2500;
-    meleeGuard(PLAYER::PLAYER_PED_ID(), now);
-    return g_meleeGuard.on;
+// A copy fighting us plays the moves its player makes, and only those (on 12-12 a copy left to the fighting AI grabbed a
+// player and killed him for real). Not with little health, and not for 5 s after it grabbed us.
+bool meleeStrikesUs(Remote& rm, uint64_t now) {
+    uint32_t move = rm.moveWant ? rm.moveWant : rm.movePlaying;
+    if (!move || now < rm.meleeHoldUntil || !anim::meleeAtUsSafe(ENTITY::GET_ENTITY_HEALTH(PLAYER::PLAYER_PED_ID()))) return false;
+    rm.strikeMove = move;
+    rm.strikeAt = now;
+    return true;
 }
+
+// A move goes on, and can turn into a grab, after its player's fight ended (21-12: 1.1 s after it began).
+bool meleeStruckUs(const Remote& rm, uint64_t now) { return rm.strikeAt && now - rm.strikeAt < 3000; }
 
 void meleeGuard(Ped me, uint64_t now) {
     MeleeGuard& g = g_meleeGuard;
@@ -1473,28 +1474,42 @@ void meleeGuard(Ped me, uint64_t now) {
         g.who = me;
         if (g.lines < 20) {
             ++g.lines;
-            logf("melee: guard %s", want ? "on: a copy fights us or fires its own weapon; its blows and bullets cannot hurt us here"
+            logf("melee: guard %s", want ? "on: a copy fires its own weapon; its bullets cannot hurt us here"
                                         : "off: civilians can hurt us again");
         }
     }
-    if (!g.on) return;
+}
+
+// Every frame: the copies striking us are stopped at once when one grabs us (that move is not played at us again) or our
+// health is low.
+void meleeWatch(Ped me, uint64_t now) {
+    static bool broken = false;
+    static int grabs = 0;
+    bool any = false;
+    for (auto& [id, rm] : g_remotes) any = any || meleeStruckUs(rm, now);
+    if (!any || !me.valid()) return;
     bool grabbed = false;
-    if (!guardedGrabbed(me, grabbed)) {
-        g.broken = true;
-        logf("melee: guard: GET_PED_IS_BEING_GRAPPLED failed (guarded): copies fighting us only face us");
-        grabbed = true;  // stop them now
+    if (!broken && !guardedGrabbed(me, grabbed)) {
+        broken = true;
+        logf("melee: GET_PED_IS_BEING_GRAPPLED failed (guarded): copies fighting us only face us");
     }
-    if (!grabbed) return;
+    bool low = !anim::meleeAtUsSafe(ENTITY::GET_ENTITY_HEALTH(me));
+    if (!broken && !grabbed && !low) return;
     for (auto& [id, rm] : g_remotes) {
-        if (!rm.meleeTasked || rm.melee.target != g_myId || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
+        if (!meleeStruckUs(rm, now) || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
+        if (grabbed) {
+            g_grabMoves.insert(rm.strikeMove);
+            logf("melee: we are grabbed while player %u (%s)'s copy fights us: it is stopped, it only faces us for 5 s (%d so far)", id,
+                 rm.name.c_str(), ++grabs);
+        }
+        rm.moveWant = rm.movePlaying = 0;
+        rm.strikeAt = 0;
+        if (grabbed || broken) rm.meleeHoldUntil = now + 5000;
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
         rm.meleeTasked = 0;
-        rm.meleeHoldUntil = now + 5000;
         rm.follow.lastIssued = 0;
         rm.follow.lastTask = 0;
         rm.follow.standing = false;
-        logf("melee: guard: we are grabbed while player %u (%s)'s copy fights us: it is stopped, no fighting AI for 5 s (%d so far)",
-             id, rm.name.c_str(), ++g.grabs);
     }
 }
 
@@ -1532,11 +1547,10 @@ bool meleeRemote(uint16_t id, Remote& rm, const float pose[3], uint64_t now) {
     // person is shielded from them meanwhile (the real hits come as NPC_HURT and its owner's health, as before).
     if (person) npcsync::shield(rm.melee.target, now + 2500);
     if (!target.valid() || !ENTITY::DOES_ENTITY_EXIST(target)) return false;
-    // melee_at_us=0 (default): a copy fighting us is not given the game's fighting AI. In a session of 12-12 (11:33)
-    // such an AI grabbed a player and killed him for real, while its player was only holding him; copy_hit_guard
-    // gives health back but cannot undo a death. Their real blows still come as HURT. The copy faces us and goes on
-    // following its pose. A fight between two copies is still played (it hurts no one real). 1: the AI, as before.
-    if (rm.melee.target == g_myId && !g_cfg.meleeAtUs && !meleeGuardFor(rm, now)) {
+    // melee_at_us=0 (default): a copy fighting us gets the game's fighting AI only for a move its player made
+    // (meleeStrikesUs); otherwise it faces us and goes on following its pose. Their real blows come as HURT. A fight
+    // between two copies is still played (it hurts no one real). 1: the AI all along, as before.
+    if (rm.melee.target == g_myId && !g_cfg.meleeAtUs && !meleeStrikesUs(rm, now)) {
         if (rm.meleeTasked && pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
         rm.meleeTasked = 0;
         Vector3 a = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE), b = ENTITY::GET_ENTITY_COORDS(target, FALSE);
@@ -1544,7 +1558,7 @@ bool meleeRemote(uint16_t id, Remote& rm, const float pose[3], uint64_t now) {
             ENTITY::SET_ENTITY_HEADING(rm.ped, std::atan2(-(b.x - a.x), b.y - a.y));  // radians in this build
         if (!rm.meleeFacedSaid) {
             rm.meleeFacedSaid = true;
-            logf("melee: player %u (%s) fights us: its copy faces us, no fighting AI here (melee_at_us=0); its hits come as HURT",
+            logf("melee: player %u (%s) fights us: its copy faces us and plays only their moves (melee_at_us=0); its hits come as HURT",
                  id, rm.name.c_str());
         }
         return false;

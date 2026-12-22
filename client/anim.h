@@ -184,6 +184,11 @@ inline bool meleeAiFights(bool movesHeard, bool moveWanted, uint64_t sinceFightM
     return moveWanted || (!movesHeard && sinceFightMs >= kMeleeAiAfterMs);
 }
 
+// A copy's blow at us takes real health here (10 of 170, 21-12), given back a frame later (copy_hit_guard); a death
+// cannot be. So with this much health or less the copy fighting us only faces us.
+constexpr int kMeleeSafeHealth = 60;
+inline bool meleeAtUsSafe(int health) { return health > kMeleeSafeHealth; }
+
 constexpr float kBailMps = 4.0f;
 constexpr int kLeaveBailFlags = 4160;
 inline int leaveFlags(float carSpeedMps, int usual) { return carSpeedMps > kBailMps ? kLeaveBailFlags : usual; }

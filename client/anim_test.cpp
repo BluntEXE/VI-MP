@@ -450,6 +450,9 @@ void meleeLeashTests() {
     CHECK(!meleeAiFights(true, false, 60000));
     CHECK(!meleeAiFights(false, false, kMeleeAiAfterMs - 1));
     CHECK(meleeAiFights(false, false, kMeleeAiAfterMs));
+    CHECK(meleeAtUsSafe(kMeleeSafeHealth + 1));
+    CHECK(!meleeAtUsSafe(kMeleeSafeHealth));
+    CHECK(!meleeAtUsSafe(0));
 }
 int main() {
     meleeLeashTests();
