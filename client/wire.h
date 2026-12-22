@@ -35,6 +35,8 @@ enum : uint8_t { ITEM_ENTITY = 1, ITEM_GONE = 2, ITEM_NODE = 3, ITEM_EVENT = 4, 
 enum : uint8_t { ENTITY_PLAYER = 1, ENTITY_VEHICLE = 2, ENTITY_PED = 3 };
 // Reliable blobs, not the small legacy NODE_VEH_DAMAGE. See proto/src/blob.rs.
 constexpr uint8_t KIND_HELLO_DEFORMATION = 65, KIND_DEFORMATION = 66;
+// C12: windows and tyres broken on a copy go to the car's owner (proto/src/blob.rs).
+constexpr uint8_t KIND_HELLO_VEH_HITS = 68, KIND_VEH_HIT = 69;
 constexpr size_t kMaxDeformation = 8 + 24 + 256 * 2 + 2048 * 12;
 
 inline std::vector<uint8_t> deformation(uint16_t net, uint16_t epoch, uint32_t revision, const std::string& shape) {
@@ -86,7 +88,7 @@ struct Pose {
     float heading = 0;
     float vel[3] = {0, 0, 0};
     uint8_t flags = 0;
-    float rot[2] = {0, 0};  // pitch, roll (degrees): a vehicle on a slope
+    float rot[2] = {0, 0};  // pitch, roll (radians, as the game gives them): a vehicle on a slope
     // How fast pitch, roll and heading turn (rad/s), as the vehicle's owner measured them. Not in the 37 bytes of
     // pose(): spin() writes it after a vehicle MOVE's epoch, and a snapshot carries it in its tail. hasSpin false: a
     // ped, or from an older client.

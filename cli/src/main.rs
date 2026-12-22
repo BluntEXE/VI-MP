@@ -31,6 +31,7 @@ mod hostcfg;
 mod hub;
 mod ini;
 mod link;
+mod loadscreen;
 mod locales;
 mod masterlist;
 mod modguard;
@@ -1517,6 +1518,17 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
                     }
                 }
                 Err(e) => return fail(format!("streamed files: {e}")),
+            }
+            // The server's loading screen: the game shows it from the start of the join (loadscreen.rs). Without it
+            // the game shows VI:MP's own join screen, so a server that does not answer only loses that.
+            env.remove("VIMP_LOADSCREEN_DIR");
+            match loadscreen::fetch(&addr, &server, password.as_deref(), &loadscreen::base()) {
+                Ok(Some(dir)) => {
+                    println!("  loading screen: ready");
+                    env.insert("VIMP_LOADSCREEN_DIR".into(), dir.display().to_string());
+                }
+                Ok(None) => {}
+                Err(e) => println!("  loading screen: none ({e})"),
             }
         }
     }
