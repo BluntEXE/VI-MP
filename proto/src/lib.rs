@@ -237,6 +237,21 @@ pub fn read_fuel(b: &[u8]) -> Option<f32> {
     Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]) as f32 / 65535.0)
 }
 
+/// On a player, about itself: the animation a resource plays on it (`emote`; client/emote.h). The server passes it on as
+/// any node; an older client ignores it.
+pub const NODE_EMOTE: u8 = 32;
+
+/// NODE_EMOTE: `u32` the dictionary, `u32` the clip, `u32` when it began (the server's clock, ms), `u32` how long (ms; 0:
+/// until stopped). None: empty.
+pub fn emote(e: Option<(u32, u32, u32, u32)>) -> Vec<u8> {
+    e.map_or_else(Vec::new, |(d, c, at, ms)| [d, c, at, ms].iter().flat_map(|v| v.to_le_bytes()).collect())
+}
+
+pub fn read_emote(b: &[u8]) -> Option<(u32, u32, u32, u32)> {
+    let v = |i: usize| Some(u32::from_le_bytes(b.get(i * 4..i * 4 + 4)?.try_into().ok()?));
+    Some((v(0)?, v(1)?, v(2)?, v(3)?)).filter(|e| e.0 != 0 && e.1 != 0)
+}
+
 /// NODE_TOW: `u16` the trailer's net id, 0 none.
 pub fn tow(trailer: u16) -> Vec<u8> {
     trailer.to_le_bytes().to_vec()
@@ -305,6 +320,14 @@ mod ride_tests {
     fn tow_bytes() {
         assert_eq!(tow(0x0102), [2, 1]);
         assert_eq!((read_tow(&[2, 1]), read_tow(&[2])), (Some(0x0102), None));
+    }
+
+    /// The bytes client/emote_test.cpp checks too.
+    #[test]
+    fn emote_bytes() {
+        let e = (0x0102_0304, 5, 6, 0x0100);
+        assert_eq!(emote(Some(e)), [4, 3, 2, 1, 5, 0, 0, 0, 6, 0, 0, 0, 0, 1, 0, 0]);
+        assert_eq!((read_emote(&emote(Some(e))), read_emote(&emote(None)), read_emote(&[1; 15])), (Some(e), None, None));
     }
 
     /// The bytes client/fuel_test.cpp checks too.
