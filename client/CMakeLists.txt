@@ -236,6 +236,10 @@ target_compile_options(localplate_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(platesync_test platesync_test.cpp)
 target_compile_options(platesync_test PRIVATE /W4 /EHsc /utf-8)
 
+# signtext_test: signtext.h (the number on a police car) over a made-up item list, no game.
+add_executable(signtext_test signtext_test.cpp)
+target_compile_options(signtext_test PRIVATE /W4 /EHsc /utf-8)
+
 # mapper_test: mapper.h (map files of resources: .rmp and IMZ, props made and removed by distance), no game.
 add_executable(mapper_test mapper_test.cpp)
 target_compile_options(mapper_test PRIVATE /W4 /EHsc /utf-8)

@@ -5659,6 +5659,7 @@ namespace {
 #include "worldsync.h"
 #include "vehsync.h"
 #include "localplate.h"
+#include "signtext.h"
 #include "dentsample.h"
 #include "weaponsync.h"
 #include "outfitsync.h"
@@ -9619,6 +9620,7 @@ void netDisconnect(uint64_t now) {
     g_quantDec.reset();
     vsync::reset();
     platesync::reset();
+    signtext::reset();
     objsync::reset();
     pedactivity::reset();
     trafficsync::reset();
@@ -10081,6 +10083,7 @@ void tickBody() {
         g_quantDec.reset();
         vsync::reset();
         platesync::reset();
+        signtext::reset();
         objsync::reset();
         pedactivity::reset();
         trafficsync::reset();
@@ -10642,6 +10645,7 @@ void scriptMain() {
         env.playPedAnim = scriptPedAnim;
         env.vehicleResult = scriptCarResult;
         env.vehiclePlate = platesync::script;
+        env.vehicleSign = signtext::script;
         env.getDeformation = deformationgeo::capture;
         env.setDeformation = deformationsync::set;
         env.askObject = askScriptProp;
