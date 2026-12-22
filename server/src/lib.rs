@@ -4342,6 +4342,9 @@ impl Core {
         let Some((_, pose)) = e.pose else { return };
         let bucket = e.bucket;
         let traffic = self.traffic.kind(net) != traffic::TRAFFIC_PLAYER;
+        if self.towed_by_another(id, net) {
+            return;
+        }
         let Some(p) = self.players.get(&id) else { return };
         if p.bucket != bucket || (traffic && !p.traffic) {
             return;
@@ -4354,6 +4357,15 @@ impl Core {
             self.log.push(format!("vehicle {net}: {who} is about to hit it ({dist:.0} m away, closing at {closing:.0} m/s)"));
         }
         self.hand_over(net, id, blob::OWNER_PUSHED);
+    }
+
+    /// Vehicle `net` is on the hitch of a truck another player than `id` drives (its NODE_TOW): it goes with that truck.
+    fn towed_by_another(&self, id: u16, net: u16) -> bool {
+        self.entities.values().any(|e| {
+            e.kind == ENTITY_VEHICLE
+                && e.seats.get(&-1).is_some_and(|s| s.0 != id)
+                && e.nodes.get(&vimp_proto::NODE_TOW).and_then(|(_, d)| vimp_proto::read_tow(d)) == Some(net)
+        })
     }
 
     /// The car `id` drives and simulates closes in on a vehicle at `pose` fast enough to hit it before a hand-over asked

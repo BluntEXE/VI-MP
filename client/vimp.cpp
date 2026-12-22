@@ -515,6 +515,11 @@ bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
 void step(Ped me, uint64_t now);
 void hello();
 }  // namespace indoorsync
+namespace towsync {  // towsync.h, after ridesync.h
+bool onNode(uint16_t truck, uint8_t node, uint16_t version, const std::vector<uint8_t>& d);
+void step(Ped me, uint64_t now);
+void hello();
+}  // namespace towsync
 namespace npcsync {
 bool full();
 float radius();
@@ -3056,6 +3061,7 @@ void onItem(const Item& it, uint64_t now) {
         if (typingsync::onNode(it.net, it.node, it.data)) break; // TYPING (typing.h)
         if (ridesync::onNode(it.net, it.node, it.data)) break;   // RIDE (ride.h)
         if (indoorsync::onNode(it.net, it.node, it.data)) break; // INDOORS (indoors.h)
+        if (towsync::onNode(it.net, it.node, it.version, it.data)) break;    // TOW (tow.h)
         if (it.node == anim::NODE_CONTROLS) g_controlsVersion[it.net] = it.version;
         auto f = g_remotes.find(it.net);
         if (f == g_remotes.end()) break;
@@ -3614,6 +3620,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             typingsync::hello();
             ridesync::hello();
             indoorsync::hello();
+            towsync::hello();
             if (!g_clock.have) {
                 g_clock.offset = static_cast<int64_t>(serverMs) - static_cast<int64_t>(now);
                 g_clock.have = true;
@@ -8245,6 +8252,21 @@ void feedMirrorVehicle(uint16_t local, uint64_t model, Pose p, uint64_t now) {
     rm.lastSeen = now;
 }
 
+// `veh` is ours from now on, shared with everyone: the car we got into, or the trailer it tows (towsync.h). Its local number.
+uint16_t shareVehicle(Vehicle veh, uint64_t now, bool connected) {
+    trafficsync::takenByUs(veh);  // one we shared as traffic: that share goes, or it shows twice
+    const uint16_t local = g_nextLocal;
+    g_nextLocal = static_cast<uint16_t>(g_nextLocal % 250 + 1);  // the mirror uses the low 8 bits
+    MyVehicle& mv = g_myVehicles[local];
+    mv.veh = veh;
+    mv.model = vehicleModelOf(veh);
+    mv.lastNear = now;
+    // Ours now: CLEAR_AREA (a remote's copy appearing beside it, population.h) leaves mission entities be.
+    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(veh, TRUE, TRUE);
+    if (connected) claimAnew(local);
+    return local;
+}
+
 // 20 times a second: which vehicle we are in and our vehicles' poses, our weapon and aim, shots,
 // health. Nodes go when they change; events when they happen. The mirror gets the same.
 void sendStage2(Ped me, uint64_t now) {
@@ -8298,23 +8320,8 @@ void sendStage2(Ped me, uint64_t now) {
                 for (auto& [l, mv] : g_myVehicles)
                     if (mv.veh == veh) local = l;
                 if (!local) {
-                    trafficsync::takenByUs(veh);  // one we shared as traffic: that share goes, or it shows twice
-                    local = g_nextLocal;
-                    g_nextLocal = static_cast<uint16_t>(g_nextLocal % 250 + 1);  // the mirror uses the low 8 bits
-                    MyVehicle& mv = g_myVehicles[local];
-                    mv.veh = veh;
-                    mv.model = vehicleModelOf(veh);
-                    mv.lastNear = now;
-                    // Ours now: CLEAR_AREA (a remote's copy appearing beside it, population.h) leaves mission entities be.
-                    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(veh, TRUE, TRUE);
-                    logf("our vehicle %u: model 0x%016llX, seat %d", local, (unsigned long long)mv.model, seat);
-                    if (connected) {
-                        Item c;
-                        c.kind = ITEM_CLAIM;
-                        c.local = local;
-                        c.entityKind = ENTITY_VEHICLE;
-                        g_relSend.push(c);
-                    }
+                    local = shareVehicle(veh, now, connected);
+                    logf("our vehicle %u: model 0x%016llX, seat %d", local, (unsigned long long)g_myVehicles[local].model, seat);
                 }
                 vnet = g_myVehicles[local].net;
                 mnet = mirrorVehNet(local);
@@ -9742,6 +9749,7 @@ const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int duration
 #include "typingsync.h"
 #include "ridesync.h"
 #include "indoorsync.h"
+#include "towsync.h"
 #include "slowmo.h"
 #include "actionprobe.h"
 #include "phone.h"
@@ -10198,6 +10206,7 @@ void tickBody() {
     typingsync::step(now);
     ridesync::step(me, now);
     indoorsync::step(me, now);
+    towsync::step(me, now);
     slowmo::step(me, now);
     inputFrame(me, now);
     actionprobe::step(me, now);
