@@ -30,14 +30,21 @@ constexpr uint32_t kSetScale = 0x3E957B0;
 constexpr uint8_t kSetScaleBytes[16] = {0x48, 0x83, 0xEC, 0x18, 0xC5, 0xF8, 0x29, 0x34, 0x24,
                                         0x80, 0x3D, 0xB8, 0x2A, 0xA6, 0x05, 0x00};
 
-// camCinematicDirector::Update (game+0x5069700) starts with `cmp byte ptr [game+0x99FD464], 0; jne ret`.
-// Setting that byte to 2 (not 1, which enters an alternate path at game+0xDDD0ED) skips the cinematic director
-// completely, preventing both vehicle crash slow-motion cutaways (which otherwise re-write scales[0] every frame
-// via camManager at game+0xF52140) and AFK idle camera orbits.
-constexpr uint32_t kCinUpdate = 0x5069700;
-constexpr uint32_t kCinDisable = 0x99FD464;
-constexpr uint8_t kCinUpdateBytes[13] = {0x80, 0x3D, 0x5D, 0x3D, 0x99, 0x04, 0x00,
-                                         0x0F, 0x85, 0xD2, 0x01, 0x00, 0x00};
+// camCinematicDirector singleton (game+0x98C1478, returned by game+0x4E761D0) holds an array of
+// camCinematicContext* at +0x280 (count at +0x27C). Each context's metadata hash is at *(u32*)(*(void**)ctx),
+// and camBaseCinematicContext::Update (game+0x5069930) reads its active-condition byte from *(u8**)(ctx + 0x28).
+// Redirecting ctx+0x28 to a static zero byte suppresses only the unwanted contexts (AFK idle camera 0x37B019E7
+// and vehicle crash slow-motion cutaway 0x8EDAEADB) while keeping camCinematicDirector::Update and the player's
+// manual driving cinematic camera (0x5B5279AC) working normally.
+constexpr uint32_t kGetCinDir = 0x4E761D0;
+constexpr uint32_t kCinDirPtr = 0x98C1478;
+constexpr uint32_t kCtxUpdate = 0x5069930;
+constexpr uint8_t kGetCinDirBytes[8] = {0x48, 0x8B, 0x05, 0xA1, 0xB2, 0xA4, 0x04, 0xC3};
+constexpr uint8_t kCtxUpdateBytes[16] = {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28,
+                                         0x48, 0x89, 0xCE, 0x8A, 0x49, 0x34, 0x89, 0xD5};
+constexpr uint32_t kIdleCtxHash = 0x37B019E7u;
+constexpr uint32_t kCrashCtxHash = 0x8EDAEADBu;
+static const uint8_t kCinNeverActive = 0;
 
 constexpr int kButtonCount = 3;
 
@@ -46,7 +53,12 @@ struct State {
     int cinMem = 0;  // 0 not looked at, 1 camCinematicDirector bytes match, -1 another build
     float* scales = nullptr;
     float* fin = nullptr;
-    uint8_t* cinDisable = nullptr;
+    uint8_t** cinDirSlot = nullptr;
+    uint8_t* idleCtx = nullptr;
+    uint8_t* crashCtx = nullptr;
+    const uint8_t* savedIdleCond = nullptr;
+    const uint8_t* savedCrashCond = nullptr;
+    bool cinLogged = false;
     bool cinBroken = false;
     bool allowIdleCam = false;
     uint64_t lastAbility = 0;
@@ -108,16 +120,46 @@ bool guardedReset(int mask) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-bool guardedWriteCinematic(uint8_t value) {
+bool guardedSyncCinematicContexts(bool allowIdle) {
     __try {
-        if (*g.cinDisable != value) *g.cinDisable = value;
+        if (!g.idleCtx || !g.crashCtx) {
+            uint8_t* dir = g.cinDirSlot ? *g.cinDirSlot : nullptr;
+            if (!dir) return true;
+            uint32_t count = *reinterpret_cast<uint32_t*>(dir + 0x27C);
+            uint8_t** arr = *reinterpret_cast<uint8_t***>(dir + 0x280);
+            if (!arr || count == 0 || count > 64) return true;
+            for (uint32_t i = 0; i < count; ++i) {
+                uint8_t* ctx = arr[i];
+                if (!ctx) continue;
+                uint8_t* meta = *reinterpret_cast<uint8_t**>(ctx);
+                if (!meta) continue;
+                uint32_t hash = *reinterpret_cast<uint32_t*>(meta);
+                auto** condSlot = reinterpret_cast<const uint8_t**>(ctx + 0x28);
+                if (hash == kIdleCtxHash && !g.idleCtx) {
+                    g.idleCtx = ctx;
+                    g.savedIdleCond = *condSlot;
+                } else if (hash == kCrashCtxHash && !g.crashCtx) {
+                    g.crashCtx = ctx;
+                    g.savedCrashCond = *condSlot;
+                }
+            }
+        }
+        if (g.crashCtx && g.savedCrashCond) {
+            auto** slot = reinterpret_cast<const uint8_t**>(g.crashCtx + 0x28);
+            if (*slot != &kCinNeverActive) *slot = &kCinNeverActive;
+        }
+        if (g.idleCtx && g.savedIdleCond) {
+            auto** slot = reinterpret_cast<const uint8_t**>(g.idleCtx + 0x28);
+            const uint8_t* target = allowIdle ? g.savedIdleCond : &kCinNeverActive;
+            if (*slot != target) *slot = target;
+        }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 void setIdleCamEnabled(bool enabled) {
     g.allowIdleCam = enabled;
-    if (g.cinMem == 1 && !g.cinBroken && !guardedWriteCinematic(enabled ? 0 : 2)) {
+    if (g.cinMem == 1 && !g.cinBroken && !guardedSyncCinematicContexts(enabled)) {
         g.cinBroken = true;
     }
 }
@@ -148,13 +190,21 @@ void step(Ped me, uint64_t now) {
     }
     if (!g.cinMem) {
         auto* base = static_cast<uint8_t*>(getGameBase());
-        g.cinMem = base && std::memcmp(base + kCinUpdate, kCinUpdateBytes, sizeof kCinUpdateBytes) == 0 ? 1 : -1;
-        if (g.cinMem == 1) g.cinDisable = base + kCinDisable;
-        say("cinematic director %s", g.cinMem == 1 ? "disabled (no crash slowmo / idle cam)" : "not patched (another build)");
+        bool ok = base && std::memcmp(base + kGetCinDir, kGetCinDirBytes, sizeof kGetCinDirBytes) == 0 &&
+                  std::memcmp(base + kCtxUpdate, kCtxUpdateBytes, sizeof kCtxUpdateBytes) == 0;
+        g.cinMem = ok ? 1 : -1;
+        if (g.cinMem == 1) g.cinDirSlot = reinterpret_cast<uint8_t**>(base + kCinDirPtr);
+        else say("cinematic contexts not patched (another build)");
     }
-    if (g.cinMem == 1 && !g.cinBroken && !guardedWriteCinematic(g.allowIdleCam ? 0 : 2)) {
-        g.cinBroken = true;
-        say("cinematic director flag could not be written; left alone from now on");
+    if (g.cinMem == 1 && !g.cinBroken) {
+        if (!guardedSyncCinematicContexts(g.allowIdleCam)) {
+            g.cinBroken = true;
+            say("cinematic contexts could not be updated; left alone from now on");
+        } else if (!g.cinLogged && (g.idleCtx || g.crashCtx)) {
+            g.cinLogged = true;
+            say("cinematic contexts patched: crash=%s idle=%s (player driving cinematic cam kept active)",
+                g.crashCtx ? "disabled" : "not-found", g.idleCtx ? (g.allowIdleCam ? "enabled" : "disabled") : "not-found");
+        }
     }
     if (!g.buttonsBroken) {
         if (!g.buttons[0])

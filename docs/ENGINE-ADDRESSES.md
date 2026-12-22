@@ -696,3 +696,20 @@ another item, another livery nor `SET_VEHICLE_FIXED` changes what is drawn, and 
 emptied. While the item is on, the game also writes the text at the start of the plate and keeps it there. The client
 writes only strings that hold the item's text, reads each one back, and puts the game's texts back when it leaves a
 server.
+
+## Cinematic camera contexts (`client/slowmo.h`)
+
+Suppresses vehicle crash slow-motion cutaways (`0x8EDAEADB`) and AFK idle camera orbits (`0x37B019E7`) without
+disabling `camCinematicDirector::Update`, so the player's manual driving cinematic camera (`0x5B5279AC`) continues
+to work normally. Addresses are for build `1794606036` (1.0.2.1); status *seen* on 2026-12-22 under VODKA.
+
+| RVA | Name in the client | What it is |
+|---|---|---|
+| `0x04E761D0` | `kGetCinDir` | `camCinematicDirector* ()`: loads `qword ptr [game+0x98C1478]` (8-byte signature checked) |
+| `0x098C1478` | `kCinDirPtr` | Global pointer to `camCinematicDirector` (`+0x27C` u32 context count, `+0x280` `camCinematicContext**` array) |
+| `0x05069930` | `kCtxUpdate` | `camBaseCinematicContext::Update` (16-byte signature checked); reads active-condition byte from `*(u8**)(ctx + 0x28)` |
+
+Each context entry's metadata pointer is at `*(void**)ctx` (32-bit hash at `meta + 0x00`) and its condition-result
+pointer is at `ctx + 0x28`. Redirecting `ctx + 0x28` to a static zero byte keeps `ctx + 0x18` intact so any already
+active context tears down cleanly, and `SetIdleCamEnabled(true)` restores the original `ctx + 0x28` pointer for
+`0x37B019E7`. Any signature mismatch or SEH fault leaves the cinematic contexts untouched.
