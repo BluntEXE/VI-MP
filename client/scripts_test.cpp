@@ -1321,6 +1321,49 @@ int plateTest() {
     return g_errors ? 1 : 0;
 }
 
+// RemoveWeaponFromPed / RemoveAllPedWeapons: the names and hashes reach the client, and each answer becomes true or
+// false and why.
+int weaponRemoveTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.askVehicle = [](const std::string&, uint64_t, float, float, float, float) { return 1; };
+    env.vehicleResult = [](const std::string&, int ticket, Entity* out, bool) { out->a = ticket; out->b = 1; return 1; };
+    static std::vector<uint32_t> asked;
+    env.removeWeapon = [](Entity ped, uint32_t item) {
+        if (!ped.valid()) return -2;
+        asked.push_back(item);
+        if (item == 0xA0F6D6A7u) return 1;  // joaat("WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT"): carried
+        if (item == 0x29E48687u) return 0;  // not carried
+        if (item == 0) return 0;            // RemoveAllPedWeapons with nothing to take
+        return -1;
+    };
+    scripts::init(env, ".");
+    startTestResource("weapons", R"lua(
+        CreateThread(function()
+            local me = CreateVehicle(1, 0, 0, 0, 0)  -- any valid entity: the client checks it is our ped
+            assert(me ~= 0)
+            assert(RemoveWeaponFromPed(me, 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT') == true)
+            local ok, why = RemoveWeaponFromPed(me, 0x29E48687)
+            assert(ok == false and why == 'not carried')
+            ok, why = RemoveWeaponFromPed(me, 0x1234)
+            assert(ok == false and why == 'refused')
+            ok, why = RemoveWeaponFromPed(me, 0)
+            assert(ok == false and why == 'not allowed')
+            assert(RemoveAllPedWeapons(me, true) == true)
+            print('weapon removal ok')
+        end)
+    )lua");
+    for (int i = 0; i < 10; ++i) { scripts::tick(); Sleep(10); }
+    expectLines(g_shownLines, "weapon removal ok", 1);
+    if (asked != std::vector<uint32_t>{0xA0F6D6A7u, 0x29E48687u, 0x1234u, 0u}) ++g_errors;
+    scripts::reset();
+    return g_errors ? 1 : 0;
+}
+
 int networkTest() {
     const auto thing = [](uint64_t n) {
         Entity e;
@@ -1545,6 +1588,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--plate-test") == 0) return plateTest();
     if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();
     if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
+    if (argc > 1 && std::strcmp(argv[1], "--weapon-remove-test") == 0) return weaponRemoveTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;

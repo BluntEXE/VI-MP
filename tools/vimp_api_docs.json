@@ -1758,6 +1758,39 @@
       "example": "local ok, err = GiveWeaponToPed(PlayerPedId(), 'WEAPONSPEC_PISTOL', 120)"
     },
     {
+      "name": "RemoveWeaponFromPed",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Must be the local player's ped (PlayerPedId())."},
+        {"name": "weapon", "type": "string|integer", "desc": "GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game was asked to take the weapon out, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason ('not carried', 'refused', 'not allowed') when ok is false."}
+      ],
+      "summary": "Takes a GTA VI weapon item out of the local player's inventory.",
+      "notes": "Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.",
+      "example": "local ok, err = RemoveWeaponFromPed(PlayerPedId(), 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT')"
+    },
+    {
+      "name": "RemoveAllPedWeapons",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Must be the local player's ped (PlayerPedId())."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game was asked to take every weapon out (or there was none), false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason ('refused', 'not allowed') when ok is false."}
+      ],
+      "summary": "Takes every GTA VI weapon item but the hands out of the local player's inventory.",
+      "notes": "FiveM's second argument is not used.",
+      "example": "RemoveAllPedWeapons(PlayerPedId())"
+    },
+    {
       "name": "SetPlayerModel",
       "category": "Game Helpers",
       "side": "client",
