@@ -10726,6 +10726,9 @@ void tickBody() {
     // The F8 console and resmon on top of everything (console.h).
     g_step = "console";
     console::frame(now);
+    // The pass ends here: a hang from now on is the game not giving us the next one (12-22: 50 of 61 hangs on a full
+    // server said "our step console", which looked like the console's fault).
+    g_step = "none: our pass had ended";
 }
 
 // ---- world markers (CreateWorldMarker / DeleteWorldMarker) ---------------------------------------------------------
