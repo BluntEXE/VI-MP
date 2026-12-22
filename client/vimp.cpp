@@ -494,6 +494,10 @@ namespace lookat {  // lookat.h, after gearsync.h
 bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
 void hello();
 }  // namespace lookat
+namespace movedsync {  // movedsync.h, after trafficsync.h
+bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now);
+void reset();
+}  // namespace movedsync
 namespace grimesync {  // grimesync.h, after lookat.h
 bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
 void hello();
@@ -3154,6 +3158,8 @@ void onItem(const Item& it, uint64_t now) {
             }
             else if (objsync::onBlob(it.blobKind, body)) {
             }
+            else if (movedsync::onBlob(it.blobKind, body, now)) {
+            }
             else if (propsync::onBlob(it.blobKind, body, now)) {
             }
             else if (trafficsync::onBlob(it.blobKind, body)) {
@@ -3608,6 +3614,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             wsync::reset();
             wsync::hello();                      // KIND_HELLO_WORLD: the server's clock and weather
             objsync::hello();                    // KIND_HELLO_OBJECTS (S4)
+            movedsync::reset();                  // ... which says OBJ_MOVED too (W6)
             propsync::hello();                   // KIND_HELLO_PROPS: props of scripts, for everyone (W13)
             pedactivity::reset();                // S5
             trafficsync::hello();                // KIND_HELLO_TRAFFIC (S13-S16)
@@ -9609,10 +9616,12 @@ void gameHudRestore() {
 // is one of those; 0 with shared: its CLAIM has no answer yet. Defined after trafficsync.h.
 uint16_t sharedVehicleNet(Vehicle v, bool& shared);
 #include "npcsync.h"
+#include "moved.h"
 #include "objsync.h"
 #include "pedactivity.h"
 #include "speechlog.h"
 #include "trafficsync.h"
+#include "movedsync.h"
 uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
     shared = false;
     if (!v.valid()) return 0;
@@ -9781,6 +9790,7 @@ void netDisconnect(uint64_t now) {
     platesync::reset();
     signtext::reset();
     objsync::reset();
+    movedsync::reset();
     pedactivity::reset();
     trafficsync::reset();
     crimesync::reset();
@@ -10248,6 +10258,7 @@ void tickBody() {
         platesync::reset();
         signtext::reset();
         objsync::reset();
+        movedsync::reset();
         propsync::reset();
         pedactivity::reset();
         trafficsync::reset();
@@ -10527,6 +10538,8 @@ void tickBody() {
     boom::step(me, now);
     wsync::step(now);
     objsync::step(me, now);
+    g_step = "moved";
+    movedsync::step(me, now);
     g_step = "props";
     propsync::step(me, now);
     pedactivity::step(me, now);

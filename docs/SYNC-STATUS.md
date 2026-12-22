@@ -148,7 +148,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | X4 | A car hits a shared NPC | Partial | Damage works; the ragdoll in part | 60 |
 | X5 | A player pushes another | Partial | | 40 |
 | X6 | A player standing on another player's car | Untested | As F17: the copy goes with the car it stands on (#567). Not yet checked in the game | 55 |
-| X7 | A car pushes a loose object (a cone, a dumpster) | Partial | Only whether it is broken travels | 40 |
+| X7 | A car pushes a loose object (a cone, a dumpster) | Untested | It goes where the driver's game has it (W6, #572). Measured with bots; not yet checked in the game. What the game's own cars push is not shared | 50 |
 | X8 | An explosion throws cars and people | Partial | Explosion damage is off by default | 40 |
 
 ## People made by a player's game (NPCs)
@@ -192,7 +192,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | W3 | Particle effects from scripts (smoke, sparks, flares) | Missing | | 0 |
 | W4 | Breakable objects (street lights, hydrants, fences, glass) | Untested | Only what the game says is broken; broken again when it streams back in | 75 |
 | W5 | Water from a broken hydrant, gas leaks | Untested | | 75 |
-| W6 | Loose objects knocked over (dumpsters, cones, boxes) | Missing | Only whether they are broken | 0 |
+| W6 | Loose objects knocked over (dumpsters, cones, boxes) | Untested | One a player knocks over or pushes moves in every game near it and stays there, also for who joins later (blob OBJ_MOVED, #572). Measured with bots; not yet checked in the game. What a shot or an explosion throws from afar is not shared | 50 |
 | W7 | Doors (houses, shops, gates, garages) open, shut or locked | Missing | Not built: per rage.tools, the game's door registry faulted when scanned and the door natives were not run | 0 |
 | W8 | Pickups (money, health, ammo, weapons on the map) | Partial | Only dropped weapons | 40 |
 | W9 | Time of day and weather | Done | Set by the server | 100 |

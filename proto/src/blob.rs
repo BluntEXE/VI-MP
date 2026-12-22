@@ -361,6 +361,8 @@ pub const OBJ_FRAG: u8 = 1 << 2;
 /// is (HAS_OBJECT_BEEN_BROKEN). A client without it (before this) read GET_OBJECT_FRAGMENT_DAMAGE_HEALTH, which is 0
 /// for every object that does not break, and reported those as broken: the server ignores its OBJ_STATE.
 pub const OBJECTS_TRUE_BROKEN: u8 = 1 << 0;
+/// `HELLO_OBJECTS`, both ways (the server's answer had no flags before this): it knows KIND_OBJ_MOVED.
+pub const OBJECTS_MOVES: u8 = 1 << 1;
 
 /// Encodes `KIND_OBJ_STATE`: `u32 model`, `f32 x, y, z`, `u8 state`, `u8 frag_idx`, `u16 flags`.
 pub fn obj_state(model: u32, pos: [f32; 3], state: u8, frag_idx: u8, flags: u16) -> Vec<u8> {
@@ -477,6 +479,59 @@ pub const KIND_PROP_SET: u8 = 73;
 /// `u16 id`): take it away (gone, out of your range, or its player left); with the receiver as the owner: refused, it
 /// may ask again later.
 pub const KIND_PROP_GONE: u8 = 74;
+
+/// W6, X7, both ways (`obj_moved`), only between a client and a server that both said OBJECTS_MOVES: a loose object of
+/// the map that a player moved is there now. Empty, from the server: put them all back (the player changed routing
+/// bucket); those of the new one follow.
+pub const KIND_OBJ_MOVED: u8 = 75;
+
+/// A loose object of the map that a player moved: its model and where it stands on the map name it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ObjMoved {
+    pub model: u32,
+    pub home: [f32; 3],
+    /// It came to rest there.
+    pub rest: bool,
+    pub pos: [f32; 3],
+    /// Radians, rotation order 2.
+    pub rot: [f32; 3],
+}
+
+/// KIND_OBJ_MOVED: `u32 model`, `f32 x, y, z` its home, `u8` 1 at rest, `f32 x, y, z`, `f32` rotation `x, y, z`.
+pub fn obj_moved(m: &ObjMoved) -> Vec<u8> {
+    let mut v = Vec::with_capacity(41);
+    v.extend_from_slice(&m.model.to_le_bytes());
+    m.home.iter().for_each(|c| v.extend_from_slice(&c.to_le_bytes()));
+    v.push(m.rest as u8);
+    m.pos.iter().chain(&m.rot).for_each(|c| v.extend_from_slice(&c.to_le_bytes()));
+    v
+}
+
+pub fn read_obj_moved(b: &[u8]) -> Option<ObjMoved> {
+    if b.len() < 41 {
+        return None;
+    }
+    let f = |i: usize| f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let v = |i: usize| [f(i), f(i + 4), f(i + 8)];
+    let m = ObjMoved { model: u32::from_le_bytes([b[0], b[1], b[2], b[3]]), home: v(4), rest: b[16] & 1 != 0, pos: v(17), rot: v(29) };
+    (m.model != 0 && m.home.iter().chain(&m.pos).chain(&m.rot).all(|c| c.is_finite())).then_some(m)
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::*;
+
+    /// The bytes client/moved_test.cpp checks too.
+    #[test]
+    fn obj_moved_bytes() {
+        let m = ObjMoved { model: 0x0102_0304, home: [1.0, 0.0, 0.0], rest: true, pos: [0.0, -2.0, 0.0], rot: [0.0, 0.0, 0.5] };
+        let b = obj_moved(&m);
+        assert_eq!((b.len(), b[0], b[3], b[16]), (41, 4, 1, 1));
+        assert_eq!(read_obj_moved(&b), Some(m));
+        assert_eq!(read_obj_moved(&b[..40]), None);
+        assert_eq!(read_obj_moved(&obj_moved(&ObjMoved { pos: [f32::NAN, 0.0, 0.0], ..m })), None);
+    }
+}
 
 /// The owner made it invisible.
 pub const PROP_HIDDEN: u8 = 1 << 0;

@@ -20,6 +20,7 @@ pub mod entities;
 pub mod features;
 pub mod fetch;
 pub mod drops;
+pub mod moved;
 pub mod props;
 pub mod http;
 pub mod ident;
@@ -512,6 +513,8 @@ struct Player {
     /// S4: its HELLO_OBJECTS said `OBJECTS_TRUE_BROKEN`: its OBJ_STATE is believed. An older game's is not (it
     /// reported objects that do not break as broken, and other games broke them).
     objects_true: bool,
+    /// ... and `OBJECTS_MOVES`: it is sent KIND_OBJ_MOVED.
+    objects_moves: bool,
     /// S13-S16: announced `KIND_HELLO_TRAFFIC`.
     traffic: bool,
     /// S17-S21: announced `KIND_HELLO_CRIME`.
@@ -1019,6 +1022,8 @@ pub struct Core {
     token_rng: u64,
     /// S4: broken / looted world objects persisted for late joiners.
     pub world_objects: world_objects::WorldObjects,
+    /// W6, X7: loose objects of the map that players moved.
+    pub moved: moved::Moved,
     /// `record`: the players being recorded (recorder.rs), and the folder the files go in.
     recorders: BTreeMap<u16, recorder::Recorder>,
     record_dir: std::path::PathBuf,
@@ -1138,6 +1143,7 @@ impl Core {
             spoof_dropped: 0,
             token_rng: 0xA076_1D64_78BD_642F,
             world_objects: world_objects::WorldObjects::default(),
+            moved: Default::default(),
             recorders: BTreeMap::new(),
             record_dir: std::path::PathBuf::from("recordings"),
             objects_logged: (0, 0, 0),
@@ -1843,7 +1849,43 @@ impl Core {
             e.bucket = bucket;
         }
         p.replay_plates(id, &self.entities);
+        if p.objects_moves {
+            self.blob_to(id, blob::KIND_OBJ_MOVED, &[]);
+            self.show_moved(id);
+        }
         true
+    }
+
+    /// Where the loose objects players moved are in player `id`'s routing bucket.
+    fn show_moved(&mut self, id: u16) {
+        let Some(p) = self.players.get(&id).filter(|p| p.objects_moves) else { return };
+        for m in self.moved.of(p.bucket) {
+            self.blob_to(id, blob::KIND_OBJ_MOVED, &blob::obj_moved(&m));
+        }
+    }
+
+    /// `id` says where a loose object of the map it moves is (`moved`).
+    fn on_obj_moved(&mut self, id: u16, m: blob::ObjMoved) {
+        let Some(bucket) = self.player_bucket(id) else { return };
+        match self.moved.report(id, self.player_pos(id), bucket, m, self.now) {
+            moved::Verdict::Tell(m) => self.tell_moved(id, bucket, m),
+            moved::Verdict::Theirs(m) => self.blob_to(id, blob::KIND_OBJ_MOVED, &blob::obj_moved(&m)),
+            moved::Verdict::Refused => {}
+        }
+    }
+
+    /// To the others of the bucket: those within range while it moves, all once it rests.
+    fn tell_moved(&mut self, by: u16, bucket: i32, m: blob::ObjMoved) {
+        let near = |i: u16| self.player_pos(i).is_some_and(|p| combat::dist(p, m.pos) <= self.cfg.range_in);
+        let to: Vec<u16> = self
+            .players
+            .iter()
+            .filter(|(&i, p)| i != by && p.objects_moves && p.bucket == bucket && (m.rest || near(i)))
+            .map(|(&i, _)| i)
+            .collect();
+        for i in to {
+            self.blob_to(i, blob::KIND_OBJ_MOVED, &blob::obj_moved(&m));
+        }
     }
 
     pub fn set_entity_routing_bucket(&mut self, net: u16, bucket: i32) -> bool {
@@ -2621,6 +2663,7 @@ impl Core {
                 prio: entities::PriorityScheduler::default(),
                 objects: false,
                 objects_true: false,
+                objects_moves: false,
                 traffic: false,
                 crime: false,
             },
@@ -3012,11 +3055,13 @@ impl Core {
                     blob::KIND_HELLO_OBJECTS if !p.objects => {
                         p.objects = true;
                         p.objects_true = body.first().is_some_and(|f| f & blob::OBJECTS_TRUE_BROKEN != 0);
+                        p.objects_moves = body.first().is_some_and(|f| f & blob::OBJECTS_MOVES != 0);
                         if !p.objects_true {
                             let who = format!("{} (id {id})", p.name);
                             self.log.push(format!("objects: {who} runs an older game, which reports objects that are not broken: it is shown broken objects, its own reports are ignored"));
                         }
-                        self.blob_to(id, blob::KIND_HELLO_OBJECTS, &[]);
+                        self.blob_to(id, blob::KIND_HELLO_OBJECTS, &[blob::OBJECTS_MOVES]);
+                        self.show_moved(id);
                         let all: Vec<_> = self.world_objects.all().copied().collect();
                         for rec in all {
                             self.blob_to(id, blob::KIND_OBJ_STATE, &blob::obj_state(rec.model, rec.pos, rec.state, rec.frag_idx, rec.flags));
@@ -3035,6 +3080,11 @@ impl Core {
                                     self.blob_to(i, blob::KIND_OBJ_STATE, &wire);
                                 }
                             }
+                        }
+                    }
+                    blob::KIND_OBJ_MOVED if p.objects_moves => {
+                        if let Some(m) = blob::read_obj_moved(&body) {
+                            self.on_obj_moved(id, m);
                         }
                     }
                     blob::KIND_SEAT_REQUEST if p.vehicles => {
@@ -3911,6 +3961,9 @@ impl Core {
         }
         self.far_seats.remove(&id);
         self.world_objects.forget(id);
+        for (bucket, m) in self.moved.forget(id) {
+            self.tell_moved(id, bucket, m);
+        }
         self.rate_next.retain(|&(to, net), _| to != id && net != id);
         if let Some(l) = self.record_stop(id) {
             self.log.push(l);
