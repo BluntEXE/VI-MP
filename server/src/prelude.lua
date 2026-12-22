@@ -278,12 +278,14 @@ end
 local handlers, netSafe, nextKey = {}, {}, 0
 local invoking = nil
 local FALLBACK_EVENT = '__cfx_internal:commandFallback'
+local DAMAGE_EVENT = 'weaponDamageEvent'
 
 function AddEventHandler(name, fn)
 	nextKey = nextKey + 1
 	handlers[name] = handlers[name] or {}
 	handlers[name][#handlers[name] + 1] = { key = nextKey, fn = fn }
 	if IS_SERVER and name == FALLBACK_EVENT then host.command_fallback_registered(true) end
+	if IS_SERVER and name == DAMAGE_EVENT then host.damage_event_registered(true) end
 	return { key = nextKey, name = name }
 end
 function RemoveEventHandler(h)
@@ -293,6 +295,7 @@ function RemoveEventHandler(h)
 		if e.key == h.key then
 			table.remove(list, i)
 			if IS_SERVER and h.name == FALLBACK_EVENT and #list == 0 then host.command_fallback_registered(false) end
+			if IS_SERVER and h.name == DAMAGE_EVENT and #list == 0 then host.damage_event_registered(false) end
 			return
 		end
 	end

@@ -16,6 +16,8 @@ mod props;
 mod ride;
 #[path = "scenarios/stun.rs"]
 mod stun;
+#[path = "scenarios/blast.rs"]
+mod blast;
 #[path = "scenarios/spectate.rs"]
 mod spectate;
 #[path = "scenarios/tow.rs"]
@@ -4367,7 +4369,7 @@ fn an_explosion_reaches_the_others_once() {
         w.walk(b, at(5.0));
     });
     let got: Vec<_> = w.cl[b].events.iter().filter(|e| e.2 == EVENT_EXPLOSION).filter_map(|e| read_explosion(&e.3)).collect();
-    assert_eq!(got, vec![([10.0, 0.0, 0.0], 7, 1)]);
+    assert_eq!(got, vec![([10.0, 0.0, 0.0], 7, 1 | vimp_proto::EXPLOSION_HARMS)]);
     assert!(!w.cl[a].events.iter().any(|e| e.2 == EVENT_EXPLOSION), "Bea's report of the same one is not passed on");
     assert_eq!((w.core.explosions.told, w.core.explosions.same, w.core.explosions.refused), (1, 1, 1));
 }

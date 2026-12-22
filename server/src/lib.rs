@@ -1016,6 +1016,8 @@ pub struct Core {
     pub combat: combat::CombatStats,
     /// Scripts run: a hit goes to them first (ScriptIn::WeaponDamage) and is delivered by the caller.
     pub script_damage: bool,
+    /// A resource does listen to weaponDamageEvent: which hits it would let through is not known beforehand.
+    pub damage_judged: bool,
     /// Scripts run: a chat line goes to them first (ScriptIn::Chat) and is sent to the players by the caller.
     pub script_chat: bool,
     /// The optional parts on (features.rs): all of them until main.rs says what the resources give.
@@ -1149,6 +1151,7 @@ impl Core {
             pvp: pvp::Pvp::new(cfg_pvp),
             combat: combat::CombatStats::default(),
             script_damage: false,
+            damage_judged: false,
             script_chat: false,
             features: features::Features::ALL,
             script_commands: HashSet::new(),
@@ -2759,6 +2762,27 @@ impl Core {
         }
     }
 
+    /// `id`'s explosion, to who sees them: each is told whether it may harm them (EXPLOSION_HARMS), as a hit of `id`
+    /// would. Where scripts judge each hit, that is not known here: no.
+    fn tell_explosion(&mut self, id: u16, t: u32, mut data: Vec<u8>) {
+        if let Some(f) = data.get_mut(16) {
+            *f &= !vimp_proto::EXPLOSION_HARMS; // ours to say, not a game's
+        }
+        self.rec_event(id, id, t, vimp_proto::EVENT_EXPLOSION, &data);
+        let by = self.pvp_key(id);
+        for to in self.seers_of(id) {
+            let key = self.pvp_key(to);
+            let harms = !self.damage_judged && self.pvp.could_damage(&by, &key, self.now);
+            let mut data = data.clone();
+            if harms {
+                data[16] |= vimp_proto::EXPLOSION_HARMS;
+            }
+            if let Some(p) = self.players.get_mut(&to) {
+                p.tx.push(Item::Event { net: id, t, event: vimp_proto::EVENT_EXPLOSION, data });
+            }
+        }
+    }
+
     /// The players that see `net` now, ascending (not its owner: it never sees its own).
     fn seers_of(&self, net: u16) -> Vec<u16> {
         // The cached seers can still contain players who have changed buckets since the previous tick.
@@ -2880,6 +2904,8 @@ impl Core {
                         if net != id || !fair || !self.explosions.take(now, at, from) {
                             return;
                         }
+                        self.tell_explosion(id, t, data);
+                        return;
                     }
                     if event == vimp_proto::EVENT_PROJECTILE {
                         let now = self.now;

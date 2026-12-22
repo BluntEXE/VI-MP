@@ -317,6 +317,9 @@ pub const EVENT_SCENARIO: u8 = 6;
 /// On a player, from its owner: an explosion its game had near it (see `explosion`). The others' games show it (fire,
 /// sound, shake) where it was. An older client ignores the kind; an older server passes it on as any event.
 pub const EVENT_EXPLOSION: u8 = 7;
+/// EXPLOSION flags, from the server only: its player may harm the one who is told (the PvP rule, passive players, teams),
+/// whose game then lets it throw and dent the vehicles it owns.
+pub const EXPLOSION_HARMS: u8 = 2;
 /// S22: Weapon reload event: u64 weapon_hash.
 pub const EVENT_RELOAD: u8 = 8;
 /// S30: Thrown grenade / projectile event: u32 weapon_hash, f32 x, y, z, f32 vx, vy, vz.
@@ -1577,7 +1580,7 @@ pub fn read_shot(d: &[u8]) -> Option<[f32; 3]> {
 }
 
 /// EXPLOSION event data: f32 x, y, z where it was, i32 the game's explosion type (-1: not known), u8 flags (bit 0:
-/// a vehicle blew up there).
+/// a vehicle blew up there; bit 1, set by the server for each who is told: EXPLOSION_HARMS).
 pub fn explosion(at: [f32; 3], kind: i32, flags: u8) -> Vec<u8> {
     let mut v: Vec<u8> = at.iter().flat_map(|v| v.to_le_bytes()).collect();
     v.extend_from_slice(&kind.to_le_bytes());

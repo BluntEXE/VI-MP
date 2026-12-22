@@ -299,6 +299,8 @@ struct Host {
     /// command -> (resource, restricted)
     commands: HashMap<String, (String, bool)>,
     command_fallback_handlers: HashSet<String>,
+    /// The resources that listen to weaponDamageEvent.
+    damage_handlers: HashSet<String>,
     /// The access entries RegisterCommand added: (resource, principal, object), taken away when
     /// the resource stops. Entries that were there before (server.cfg's) are not listed.
     command_aces: Vec<(String, String, String)>,
@@ -805,6 +807,19 @@ impl Runtime {
                 p.leave(depth);
                 let packed = packed?;
                 lua.create_string(&*packed.as_bytes())
+            })?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
+            "damage_event_registered",
+            lua.create_function(move |_, present: bool| {
+                let mut h = h.lock().unwrap();
+                if present {
+                    h.damage_handlers.insert(r.clone());
+                } else {
+                    h.damage_handlers.remove(&r);
+                }
+                Ok(())
             })?,
         )?;
         let (h, r) = (host.clone(), res.clone());
@@ -1813,6 +1828,7 @@ impl Runtime {
             h.usage.remove(name);
             h.commands.retain(|_, (r, _)| r != name);
             h.command_fallback_handlers.remove(name);
+            h.damage_handlers.remove(name);
             h.colshapes.resource_stopped(name);
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut h.command_aces).into_iter().partition(|(r, _, _)| r == name);
             h.command_aces = rest;
@@ -2149,6 +2165,11 @@ impl Runtime {
         let args = weapon_damage_args(from, target, damage, weapon);
         Self::dispatch(&self.host, &self.vms, "weaponDamageEvent", &args, Some(from), false, None);
         self.host.lock().unwrap().was_canceled
+    }
+
+    /// Whether a resource listens to weaponDamageEvent, and so may cancel a hit.
+    pub fn judges_damage(&self) -> bool {
+        !self.host.lock().unwrap().damage_handlers.is_empty()
     }
 
     pub fn has_command_fallback(&self) -> bool {
@@ -2814,6 +2835,28 @@ mod tests {
         let d = std::env::temp_dir().join(format!("vimp-script-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn it_is_known_whether_a_resource_judges_damage() {
+        let root = tmp("judges");
+        let resource = res(&root, "judge", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                local h
+                RegisterCommand('listen', function() h = AddEventHandler('weaponDamageEvent', function() end) end, false)
+                RegisterCommand('unlisten', function() RemoveEventHandler(h) end, false)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert!(!rt.judges_damage());
+        assert!(rt.command("listen", 0) && rt.judges_damage());
+        assert!(rt.command("unlisten", 0) && !rt.judges_damage());
+        assert!(rt.command("listen", 0) && rt.judges_damage());
+        rt.stop("judge");
+        assert!(!rt.judges_damage(), "it stopped");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
