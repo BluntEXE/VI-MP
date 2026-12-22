@@ -1502,7 +1502,9 @@ void meleeGuard(Ped me, uint64_t now) {
 // meanwhile. It is the game's own fighting, which may hurt for real (see melee_at_us and the guard above).
 bool meleeRemote(uint16_t id, Remote& rm, const float pose[3], uint64_t now) {
     meleeMoveFrame(id, rm, now);
-    if (!rm.meleeOn || !rm.melee.target) return false;
+    // A player's fight often ends with the blow still in the air (0.5-1 s each, 21-12): the copy's move goes on to its end.
+    if (!rm.meleeOn) return rm.movePlaying != 0;
+    if (!rm.melee.target) return false;
     if (now - rm.meleeAt > 8000) {  // no news for 8 s: its end was lost (or it left)
         rm.meleeOn = false;
         rm.moveWant = 0;
