@@ -1,13 +1,11 @@
 @echo off
-rem tools\build.cmd: builds vimp-server, vimp-bot, ViceHook and vimp.asi.
+rem tools\build.cmd: builds vimp-server, vimp-bot and vimp.asi.
 setlocal
 set "ROOT=%~dp0.."
 pushd "%ROOT%" || exit /b 1
 cargo build --release || goto :fail
 cargo test --release -q || goto :fail
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\build-vicehook.ps1 || goto :fail
-rem The folder is named here because an older build tree may remember another one.
-cmake -S client -B build\client -A x64 -DVICEHOOK_DIR="%CD%\third_party\vicehook" || goto :fail
+cmake -S client -B build\client -A x64 || goto :fail
 rem /MP: cl.exe compiles a project's files side by side; --parallel builds lua54 and opus side by side.
 set "CL=/MP"
 cmake --build build\client --config Release --parallel || goto :fail

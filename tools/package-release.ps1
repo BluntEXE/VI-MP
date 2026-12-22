@@ -1,8 +1,7 @@
 # Builds the release folder and zip from built binaries:
-#   tools\package-release.ps1 -Version 0.2.5 [-ViceHook <folder>] [-Out dist]
-# Expects target\release\{vimp,vimp-server,vimp-bot}.exe, build\client\Release\vimp.asi, ViceHook
-# (tools\build-vicehook.ps1; -ViceHook is third_party\vicehook unless given) with its loader, xinput1_4.dll, and
-# libopus in third_party\opus.
+#   tools\package-release.ps1 -Version 0.2.5 [-Out dist]
+# Expects target\release\{vimp,vimp-server,vimp-bot}.exe, build\client\Release\vimp.asi with its
+# loader (loader\xinput1_4.dll) and compat\ViceHook.dll, and libopus in third_party\opus.
 # Writes <Out>\VI-MP-v<Version>-windows-x64\ and its .zip, and prints the
 # SHA-256 of the zip and of every file in it (also saved as <Out>\SHA256SUMS.txt).
 # The auto-updater (cli/src/update.rs) needs exactly this: one *-windows-x64.zip with vimp.exe inside one folder.
@@ -15,11 +14,9 @@
 # the Linux ones in the release workflow. It must not end with -windows-x64.zip either.
 param(
   [Parameter(Mandatory)][string]$Version,
-  [string]$ViceHook = '',
   [string]$Out = 'dist'
 )
 $ErrorActionPreference = 'Stop'
-if (-not $ViceHook) { $ViceHook = Join-Path (Split-Path -Parent $PSScriptRoot) 'third_party\vicehook' }
 $root = Split-Path -Parent $PSScriptRoot
 if (-not [IO.Path]::IsPathRooted($Out)) { $Out = Join-Path $root $Out }
 $name = "VI-MP-v$Version-windows-x64"
@@ -45,10 +42,12 @@ Copy-Need "$root\packaging\server.cfg.example" $dir
 Copy-Need "$root\target\release\vimp-bot.exe" $dir
 Copy-Need "$root\build\client\Release\vimp.asi" $dir
 Copy-Need "$root\build\client\Release\vimp_stream.dll" $dir
-Copy-Need "$ViceHook\build\Release\ViceHook.dll" $dir
-# ViceHook's loader, in its own folder: an xinput1_4.dll beside vimp.exe would be loaded by anything started from
+# Not ViceHook: a small file of ours that loads vimp.asi. VI:MP's launchers up to 0.3.x (Windows and macOS) and
+# others refuse a release without a ViceHook.dll; this one's launcher does not install it (client/host/compat_vicehook.cpp).
+Copy-Need "$root\build\client\Release\compat\ViceHook.dll" $dir
+# VI:MP's loader, in its own folder: an xinput1_4.dll beside vimp.exe would be loaded by anything started from
 # there. vimp.exe copies it beside the program of a layer that loads no mods by itself (docs/RUNTIMES.md).
-Copy-Need "$ViceHook\build\Release\xinput1_4.dll" "$dir\loader"
+Copy-Need "$root\build\client\Release\loader\xinput1_4.dll" "$dir\loader"
 # The base save freeroam starts from (past the prologue, so the pause map opens): cli/src/main.rs put_base_save.
 if (-not (Get-ChildItem "$root\assets\base-save" -Directory -Filter 'SARC*' -ErrorAction SilentlyContinue)) { throw "missing: $root\assets\base-save\SARC*" }
 Copy-Item "$root\assets\base-save" "$dir\base-save" -Recurse
@@ -77,12 +76,8 @@ Write-Crlf "$root\LICENSE" "$dir\LICENSE"
 Write-Crlf "$root\THIRD_PARTY.md" "$dir\THIRD_PARTY.md"
 
 # Licences of what is inside
-Write-Crlf "$ViceHook\LICENSE" "$dir\licenses\LICENSE-ViceHook.txt"
-Write-Crlf "$ViceHook\NOTICE.md" "$dir\licenses\NOTICE-ViceHook.md"
-$minhook = Get-ChildItem "$ViceHook\build\_deps" -Recurse -Filter LICENSE.txt -ErrorAction SilentlyContinue |
-  Where-Object { $_.FullName -match 'minhook' } | Select-Object -First 1
-if (-not $minhook) { throw "MinHook's LICENSE.txt not found under $ViceHook\build\_deps" }
-Write-Crlf $minhook.FullName "$dir\licenses\LICENSE-MinHook.txt"
+Write-Crlf "$root\client\host\LICENSE-ViceHook" "$dir\licenses\LICENSE-ViceHook.txt"
+Write-Crlf "$root\client\host\NOTICE.md" "$dir\licenses\NOTICE-ViceHook.md"
 Write-Crlf "$root\third_party\opus\COPYING" "$dir\licenses\LICENSE-opus.txt"
 Write-Crlf "$root\third_party\node\LICENSE" "$rt\licenses\LICENSE-Node.js.txt"
 Write-Crlf "$root\third_party\dotnet\LICENSE.txt" "$rt\licenses\LICENSE-dotnet.txt"
