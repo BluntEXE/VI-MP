@@ -48,7 +48,8 @@ fn usage() -> ! {
          (sv_masterUrl changes where to).
          Console: start/stop/restart/ensure <resource>, refresh (set vimp_autoreload 1 in the cfg to
          restart a resource when its files change), say <text>, kick <id> [reason], ban <id|identifier>
-         [minutes] [reason], unban <identifier|#n>, banlist (bans.json beside the cfg), the ACE commands and
+         [minutes] [reason], unban <identifier|#n>, banlist (bans.json beside the cfg), record <id> [file] | record stop
+         (what a player's game sends into recordings/, for vimp-bot --replay), the ACE commands and
          RegisterCommand's."
     );
     std::process::exit(2)
@@ -163,11 +164,10 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                         _ => log(&format!("server.cfg: vimp_client_logs {d} is not on or off: keeping {}", if c.client_logs { "on" } else { "off" })),
                     }
                 }
-                // The game's own people, traffic and parked cars are always shared (one game makes them where two
-                // players meet); there is no switch.
-                for always in ["vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
-                    if cfg.var(always).is_some_and(|s| !s.trim().is_empty()) {
-                        log(&format!("server.cfg: {always} is ignored: the game's own people, traffic and parked cars are always shared"));
+                // The game's own people, traffic and parked cars are not shared for now; there is no switch.
+                for gone in ["vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
+                    if cfg.var(gone).is_some_and(|s| !s.trim().is_empty()) {
+                        log(&format!("server.cfg: {gone} is ignored: the game's own people, traffic and parked cars are not shared in this version"));
                     }
                 }
                 // Handing people and cars over is not available for now. These settings do nothing.
@@ -418,7 +418,7 @@ fn resource_root(o: &Opts, cfg_path: &std::path::Path) -> std::path::PathBuf {
 
 /// Reads the resources server.cfg starts, and starts their server scripts; the client side goes to
 /// `core`. None: no --cfg.
-fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>) -> Option<Scripts> {
+fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>, clock: Instant) -> Option<Scripts> {
     let (Some(cfg_path), Some(cfg)) = (&o.cfg_path, &o.cfg) else { return None };
     let cfg_path = std::path::Path::new(cfg_path);
     // The access lists' lines (add_ace, add_principal...) run as console commands once the runtime is up.
@@ -451,6 +451,7 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>)
     core.script_damage = true;
     core.script_chat = true;
     let mut rt = Runtime::new(loaded.convars.clone());
+    rt.share_clock(clock);
     // What the resources keep (server KVP, VimpDbQuery, oxmysql): vimp.db beside server.cfg, or vimp_db's file;
     // "off": in memory, nothing kept past this run.
     let want = loaded.convars.get("vimp_db").map(|c| c.0.trim().to_string()).unwrap_or_default();
@@ -558,7 +559,7 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                 }
                 Out::Admin { words, by, src, allowed } => {
                     let lines = match allowed {
-                        true => admin::run(core, &words, &by),
+                        true => admin::run_from(core, &words, &by, src),
                         false => vec![format!("Access denied for command {}.", words[0].to_ascii_lowercase())],
                     };
                     for line in lines {
@@ -603,6 +604,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                 }
                 Out::Pvp { id, line } => core.pvp_command(id, &line),
                 Out::GlobalBlips { on } => core.set_global_blips(on),
+                Out::Spectate { id, target } => {
+                    if !core.spectate(id, (target != 0).then_some(target)) {
+                        log(&format!("VimpSpectate: player {id} cannot watch {target}: one of them is not here, or they are the same"));
+                    }
+                }
                 Out::PlayerBucket { id, bucket } => {
                     if !core.set_player_routing_bucket(id, bucket) {
                         log(&format!("SetPlayerRoutingBucket: no player {id}"));
@@ -616,6 +622,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                 Out::VehiclePlate { net, generation, plate } => {
                     if !core.entity_view(net).is_some_and(|e| e.generation == generation) || !core.set_vehicle_plate(net, plate.text()) {
                         log(&format!("SetVehicleNumberPlateText: vehicle {net} no longer exists"));
+                    }
+                }
+                Out::DeleteEntity { net, generation } => {
+                    if !core.delete_entity(net, generation) {
+                        log(&format!("DeleteEntity: entity {net} no longer exists"));
                     }
                 }
                 Out::AllowTeleport { id, ms } => {
@@ -689,14 +700,15 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
     for i in ins {
         let rt = &mut s.rt;
         match i {
-            ScriptIn::Connecting { id, name, endpoint, license, discord_pass } => {
-                rt.player_connecting_with(id, &name, &endpoint, license.as_deref(), discord_pass)
+            ScriptIn::Connecting { id, name, endpoint, license, discord_pass, last_seen } => {
+                rt.player_connecting_with_activity(id, &name, &endpoint, license.as_deref(), discord_pass, last_seen)
             }
             ScriptIn::ConnectingGone { id } => rt.connecting_gone(id),
-            ScriptIn::Joined { id, name, old } => {
+            ScriptIn::Joined { id, name, old, last_seen } => {
                 let ep = core.player_addr(id).map(|a| a.to_string()).unwrap_or_default();
                 let lic = core.player_license(id).map(str::to_string);
-                rt.player_joined_from(old, id, &name, &ep, lic.as_deref());
+                rt.set_player_uid(id, core.player_uid(id));
+                rt.player_joined_with_activity(old, id, &name, &ep, lic.as_deref(), last_seen);
             }
             ScriptIn::Dropped { id, reason } => rt.player_dropped(id, &reason),
             ScriptIn::ScriptsReady { id } => {
@@ -731,12 +743,38 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 core.send_blob(from as i32, blob::KIND_RESMON, &body);
             }
             ScriptIn::WeaponDamage { from, target, damage, weapon } => {
-                if rt.weapon_damage_event(from, target, damage, weapon) {
+                if core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     core.hurt_canceled();
                 } else {
                     core.deliver_hurt(from, target, damage, weapon);
                 }
             }
+            ScriptIn::Explosion { from, t, data } => {
+                if rt.explosion_event(from, &data) {
+                    core.explosion_canceled(from, &data);
+                } else {
+                    core.tell_explosion(from, t, data);
+                }
+            }
+            ScriptIn::VehicleDamage { from, net, generation, windows, tyres } => {
+                let Some(e) = core.entity_view(net).filter(|e| e.generation == generation) else { continue };
+                if core.hit_of_canceled_explosion(from, net) || rt.vehicle_damage_event(from, &e, windows, tyres) {
+                    core.hurt_canceled();
+                } else {
+                    core.deliver_veh_hit(from, net, generation, windows, tyres);
+                }
+            }
+            ScriptIn::PropSet { from, prop } => {
+                if dropped.contains(&from) {
+                    continue;
+                }
+                match core.foreign_holder(from, &prop) {
+                    Some(target) if rt.prop_attach_event(from, &prop, &target) => core.prop_refused(from, prop.id),
+                    _ => core.prop_set(from, prop),
+                }
+            }
+            ScriptIn::PropGone { from, id } if !dropped.contains(&from) => core.prop_gone((from, id)),
+            ScriptIn::PropGone { .. } => {}
             ScriptIn::CommandFallback { from, line } => {
                 if !dropped.contains(&from) && !core.reject_muted_chat(from) {
                     // A stale command list can route a known command here. Use the live, ACE-checked registry first.
@@ -1066,6 +1104,10 @@ fn main() {
             core.set_file_key(k);
         }
     }
+    // `record` writes into recordings/ beside server.cfg (the working folder without one).
+    if let Some(p) = &opts.cfg_path {
+        core.set_record_dir(std::path::Path::new(p).parent().unwrap_or(std::path::Path::new(".")).join("recordings"));
+    }
     // bans.json beside server.cfg. One that cannot be read stops the server: an empty list written
     // over it would lose every ban.
     if let Some(p) = &opts.cfg_path {
@@ -1074,6 +1116,23 @@ fn main() {
             Ok(b) => core.set_bans(b),
             Err(e) => {
                 log(&format!("bans: {e}"));
+                std::process::exit(1)
+            }
+        }
+    }
+    // player-ids.txt beside server.cfg (the number each license keeps here, uids.rs). As with bans, one that cannot be
+    // read stops the server: numbers given again from 1 would name other players.
+    if let Some(p) = &opts.cfg_path {
+        let path = std::path::Path::new(p).parent().unwrap_or(std::path::Path::new(".")).join(vimp_server::uids::FILE);
+        match vimp_server::uids::Uids::load(&path) {
+            Ok(u) => {
+                if !u.is_empty() {
+                    log(&format!("player ids: {} player(s) have a number here ({})", u.len(), path.display()));
+                }
+                core.set_uids(u);
+            }
+            Err(e) => {
+                log(&format!("player ids: {e}"));
                 std::process::exit(1)
             }
         }
@@ -1097,7 +1156,7 @@ fn main() {
     }
     let max = cfg_max;
     let mut public: Vec<(String, String)> = Vec::new();
-    let mut rt = load_resources(&opts, &mut core, &mut public);
+    let mut rt = load_resources(&opts, &mut core, &mut public, start);
     // load_server_icon: the picture the server lists show beside the name.
     // load_server_banner: the wide one a list shows over the server's details.
     let picture = |what: &str, path: Option<&std::path::PathBuf>, max: usize, check: fn(&[u8]) -> Result<(), String>| {
@@ -1145,6 +1204,14 @@ fn main() {
             log("masterlist: off (set sv_master 1 in server.cfg to be listed)");
             None
         }
+    };
+    // A listed server asks the home router for its ports (UPnP, upnp.rs), so it can be reached without forwarding them
+    // by hand. Not one that listens on this PC only, and not over IPv6 (no NAT there).
+    let mut port_map = match bind.parse::<std::net::SocketAddr>() {
+        Ok(a) if opts.master.is_some() && a.is_ipv4() && !a.ip().is_loopback() => {
+            Some(vimp_server::upnp::PortMap::new(a, Instant::now()))
+        }
+        _ => None,
     };
     // The console: lines typed into the server's window run as commands (RegisterCommand, source 0).
     let (con_tx, con_rx) = std::sync::mpsc::channel::<String>();
@@ -1210,7 +1277,9 @@ fn main() {
         if let Some(h) = &mut http {
             h.poll(|| vimp_server::http::Info {
                 version: env!("CARGO_PKG_VERSION").to_string(),
+                min_client: core.cfg.min_client.clone(),
                 max,
+                hostname: core.cfg.name.clone(),
                 players: core.player_ids().into_iter().map(|id| (id, core.player_shown_name(id).unwrap_or("").to_string(), core.player_ping(id))).collect(),
                 resources: rt.as_ref().map(|s| s.rt.resource_names()).unwrap_or_default(),
                 vars: rt.as_ref().map_or_else(|| public.clone(), |s| s.rt.browser_vars(&public)),
@@ -1280,6 +1349,9 @@ fn main() {
                 log(&l);
             }
         }
+        if let Some(l) = port_map.as_mut().and_then(|p| p.poll(now)) {
+            log(&l);
+        }
         if let Some(s) = rt.as_mut() {
             let lines = s.mgr.poll(&mut s.rt, &mut core, now);
             for l in &lines {
@@ -1302,6 +1374,7 @@ fn main() {
                 s.rt.tick();
                 handle_out(s, &mut core);
                 core.set_script_commands(s.rt.command_names());
+                core.damage_judged = s.rt.judges_damage();
             }
             core.step(ms());
             if let Some(o) = observer.as_mut() {
@@ -1375,6 +1448,111 @@ mod resource_lifecycle_tests {
         fs::write(dir.join("c.lua"), "-- client file").unwrap();
     }
 
+    fn last_msg_probe(root: &Path, script: &str) -> Scripts {
+        resource(root, "probe", "", script);
+        let probe = resources::Resource::load("probe", &root.join("resources/probe")).unwrap();
+        let mut rt = Runtime::new(Default::default());
+        rt.share_clock(Instant::now() - Duration::from_secs(5));
+        rt.start(&probe).unwrap();
+        Scripts { rt, mgr: Manager::new(root.to_path_buf(), vec![probe]) }
+    }
+
+    #[test]
+    fn get_player_last_msg_tracks_the_connection_between_ticks() {
+        use vimp_proto::Msg;
+        let root = std::env::temp_dir().join(format!("vimp-last-msg-{}", std::process::id()));
+        let mut s = last_msg_probe(&root, r#"
+            -- Bound the lookup by two reads of the same clock, without sleeping or assuming a tick rate.
+            local function receivedAt(id, stamp)
+                local before = GetVimpServerTime()
+                local age = GetPlayerLastMsg(id)
+                return math.type(age) == 'integer' and before <= stamp + age and stamp + age <= GetVimpServerTime()
+            end
+            local function check(key, ok) SetConvar(key, tostring(ok)) end
+            local queue
+            AddEventHandler('playerConnecting', function(_, _, deferrals)
+                deferrals.defer()
+                queue = deferrals
+                check('connecting', receivedAt(source, 100))
+            end)
+            RegisterCommand('admit', function()
+                check('waiting', receivedAt('65000', 600))
+                queue.done()
+                check('retired', GetPlayerName(65000) == nil and GetPlayerLastMsg(65000) == 2147483647)
+            end, false)
+            AddEventHandler('playerJoining', function() check('joined', receivedAt(source, 1000)) end)
+            RegisterCommand('probe', function()
+                check('active', receivedAt('1', 1400) and receivedAt(1, 1400))
+                for _, id in ipairs({ 65000, 0, 'bad', -1, 1.5, 65537 }) do
+                    if GetPlayerLastMsg(id) ~= 2147483647 then return end
+                end
+                check('missing', GetPlayerLastMsg(nil) == 2147483647)
+            end, false)
+            AddEventHandler('playerDropped', function() check('dropped', receivedAt(source, 1400)) end)
+            RegisterCommand('gone', function() check('removed', GetPlayerLastMsg(1) == 2147483647) end, false)
+        "#);
+        let mut core = Core::new(Config::default());
+        core.ask_before_joining(true);
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        let hello = Msg::Hello { version: VERSION, name: "Ana".into() }.encode();
+        core.on_datagram(addr, &hello, 100);
+        handle_in(Some(&mut s), &mut core);
+        core.on_datagram(addr, &hello, 600);
+        core.step(1000); // Admission and the last HELLO have different timestamps.
+        assert!(s.rt.command("admit", 0));
+        handle_out(&mut s, &mut core);
+        handle_in(Some(&mut s), &mut core);
+        core.on_datagram(addr, &Msg::Ping { t: 99 }.encode(), 1400);
+        assert!(s.rt.command("probe", 0));
+        core.drop_player(1, "left");
+        handle_in(Some(&mut s), &mut core);
+        assert!(s.rt.command("gone", 0));
+        for key in ["connecting", "waiting", "retired", "joined", "active", "missing", "dropped", "removed"] {
+            assert_eq!(s.rt.convar(key).as_deref(), Some("true"), "{key}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn get_player_last_msg_survives_disconnect_before_dispatch() {
+        use vimp_proto::Msg;
+        let root = std::env::temp_dir().join(format!("vimp-last-msg-batch-{}", std::process::id()));
+        let mut s = last_msg_probe(&root, r#"
+            local function record(event, stamp)
+                local before = GetVimpServerTime()
+                local received = stamp + GetPlayerLastMsg(source)
+                SetConvar(event, tostring(before <= received and received <= GetVimpServerTime()))
+            end
+            AddEventHandler('playerConnecting', function(_, _, deferrals)
+                deferrals.defer()
+                record('playerConnecting', 100)
+            end)
+            AddEventHandler('playerJoining', function() record('playerJoining', 1400) end)
+            AddEventHandler('playerDropped', function() record('playerDropped', 1400) end)
+            RegisterCommand('gone', function()
+                SetConvar('removed', tostring(GetPlayerLastMsg(65000) == 2147483647 and GetPlayerLastMsg(1) == 2147483647))
+            end, false)
+        "#);
+        let mut core = Core::new(Config::default());
+        let addr = "127.0.0.1:10002".parse().unwrap();
+        let hello = Msg::Hello { version: VERSION, name: "Ana".into() }.encode();
+        // A pending connection tracks only HELLO. An admitted player also updates on BYE.
+        core.ask_before_joining(true);
+        core.on_datagram(addr, &hello, 100);
+        core.on_datagram(addr, &Msg::Bye.encode(), 200);
+        handle_in(Some(&mut s), &mut core);
+        handle_out(&mut s, &mut core);
+        core.ask_before_joining(false);
+        core.on_datagram(addr, &hello, 1000);
+        core.on_datagram(addr, &Msg::Bye.encode(), 1400);
+        handle_in(Some(&mut s), &mut core);
+        assert!(s.rt.command("gone", 0));
+        for event in ["playerConnecting", "playerJoining", "playerDropped", "removed"] {
+            assert_eq!(s.rt.convar(event).as_deref(), Some("true"), "{event}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn resource_starting_veto_covers_cfg_console_dependencies_and_restart() {
         let root = std::env::temp_dir().join(format!("vimp-starting-veto-{}", std::process::id()));
@@ -1409,7 +1587,7 @@ mod resource_lifecycle_tests {
         fs::write(&file, "set vimp_db off\nensure guard\nensure child\nensure other\n").unwrap();
         let opts = Opts { json: false, resource_doctor: false, cfg: Some(ServerCfg::load(&file).unwrap()), cfg_path: Some(file.to_str().unwrap().into()), resources: None, health_port: None, master: None };
         let mut core = Core::new(Config::default());
-        let mut s = load_resources(&opts, &mut core, &mut Vec::new()).unwrap();
+        let mut s = load_resources(&opts, &mut core, &mut Vec::new(), Instant::now()).unwrap();
         assert_eq!(s.mgr.started(), ["guard", "other"]);
         assert_eq!(core.client_resource_names(), ["guard", "other"]);
         assert_eq!(s.rt.convar("other_ran").as_deref(), Some("yes"));

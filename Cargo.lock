@@ -2249,7 +2249,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vimp"
-version = "0.3.6-beta.5"
+version = "0.3.8-beta.1"
 dependencies = [
  "embed-resource",
  "tao",
@@ -2262,27 +2262,29 @@ dependencies = [
 
 [[package]]
 name = "vimp-bot"
-version = "0.3.6-beta.5"
+version = "0.3.8-beta.1"
 dependencies = [
  "embed-resource",
  "vimp-proto",
+ "vimp-server",
 ]
 
 [[package]]
 name = "vimp-netbench"
 version = "0.0.0"
 dependencies = [
+ "vimp-bot",
  "vimp-proto",
  "vimp-server",
 ]
 
 [[package]]
 name = "vimp-proto"
-version = "0.3.6-beta.5"
+version = "0.3.8-beta.1"
 
 [[package]]
 name = "vimp-server"
-version = "0.3.6-beta.5"
+version = "0.3.8-beta.1"
 dependencies = [
  "embed-resource",
  "mlua",
