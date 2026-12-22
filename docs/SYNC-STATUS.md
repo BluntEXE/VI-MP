@@ -79,7 +79,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | C14 | Running a player over | Untested | Damage works; the car is now drawn in the present | 70 |
 | C15 | Weapons dropped and picked up | Done | | 100 |
 | C16 | Body armour, broken armour | Untested | Armour takes another player's hits before health; a broken vest is not shown | 70 |
-| C17 | Tasers, weapons that knock down | Untested | A stun gun that reaches a player puts them down for 4 s in their own game, and everyone sees it, also when it took no health; not again for 3 s after (#PRNUM). Measured with bots; not yet checked in the game. Other weapons that knock down: only what the victim's own game does with the damage | 50 |
+| C17 | Tasers, weapons that knock down | Untested | A stun gun that reaches a player puts them down for 4 s in their own game, and everyone sees it, also when it took no health; not again for 3 s after (#568). Measured with bots; not yet checked in the game. Other weapons that knock down: only what the victim's own game does with the damage | 50 |
 | C18 | Friendly fire, passive mode, teams | Done | | 100 |
 | C19 | Bullet impacts on the world (marks, glass) | Partial | The copy's harmless bullet makes them | 60 |
 
