@@ -1505,6 +1505,7 @@ struct Remote {
     uint64_t lastReport = 0;
     int delayMs = -1;          // -1: g_cfg.delayMs (the mirror uses its own)
     uint64_t lastJump = 0;
+    bool jumpDelayed = false;  // jump way 23 standing: its first order waits kStandingJumpDelayMs
     int jumpVariant = -1;      // the way of jumping tried last (jump test), -1: none pending
     float jumpZ = 0;           // the ped's height when told to jump
     float jumpX = 0, jumpY = 0;  // and where it stood
@@ -4820,6 +4821,20 @@ bool guardedSpeedVec(Vehicle v, Vector3& out) {
     }
 }
 
+// A person's own velocity (GET_ENTITY_SPEED_VECTOR, world space), guarded apart from the vehicles'.
+bool guardedPedVelocity(Ped ped, Vector3& out) {
+    static bool faulted = false;
+    if (faulted) return false;
+    __try {
+        out = vh::invoke<Vector3>(0x95BE623A0D24F67Eull, ped, FALSE);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        faulted = true;
+        logf("jump: GET_ENTITY_SPEED_VECTOR faulted on a ped");
+        return false;
+    }
+}
+
 bool guardedGroundZ(float x, float y, float z, float& gz) {
     static int state = 0;  // 0: untried, 1: ok, -1: faulted
     if (state < 0) return false;
@@ -5981,7 +5996,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 // state makes the moving jump play, carrying the copy forward: "it jumps forward, like a walking jump,
                 // not up" (12-16 test). Not tested in game yet: with no jump in 120 ms, 23's retries (walk + TASK_JUMP)
                 // follow as before.
-                if (rm.jumpPlacedNow) {
+                // 23 waits a little for its player's own rise (gait.h), which covers the placing too.
+                if (variant == 23) {
+                    rm.jumpForceAt = now + gait::kStandingJumpDelayMs;
+                } else if (rm.jumpPlacedNow) {
                     rm.jumpForceAt = now + 50;
                 } else if (rm.jumpGame) {
                     vh::invoke<void>(0xD55E176AFBCE32A7ull, rm.ped);
@@ -6010,6 +6028,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             rm.follow.lastIssued = 0;  // and a new one right after it (else the old one would seem to still run)
         }
         rm.jumpVariant = variant;
+        rm.jumpDelayed = variant == 23 && speed < 0.5f;
         rm.jumpWay = way;
         rm.jumpZ = cur.z;
         rm.jumpX = cur.x;
@@ -6090,7 +6109,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         rm.follow.lastIssued = 0;
     }
     bool movingLanded = rm.jumpLanded && rm.jumpSpeed >= 0.5f;
-    if (!movingLanded && now - rm.lastJump < (rm.jumpWay >= 15 ? static_cast<uint64_t>(g_cfg.jumpHoldMs) : 1200ull)) {  // let the jump play
+    const bool airHeld = rm.jumpWay == 23 && rm.jumpSpeed < 0.5f && !rm.jumpFollowing &&
+                         gait::standingJumpHeld(rm.jumpAnim, rm.jumpLanded, speed, now - rm.lastJump);
+    if (airHeld ||
+        (!movingLanded && now - rm.lastJump < (rm.jumpWay >= 15 ? static_cast<uint64_t>(g_cfg.jumpHoldMs) : 1200ull))) {  // let the jump play
         // 16: TASK_JUMP (15), which plays the jump animation when it takes (jumptest 12-15: 6 of 9 jumps), but a copy
         // standing still often does not move at all (2 of 3); then, from 150 ms on with no jump animation, it is put on
         // its player's arc as 5 does (5: 0.23-0.31 m of 0.55 risen, never an animation).
@@ -6107,7 +6129,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
         // 23 standing, no jump yet 120 ms after the order (after walks it took 3-5 of 10, jumptest 16-12): the walk motion
         // state and TASK_JUMP again, twice at most, 120 ms apart, before it follows the height at 400 ms.
         if (rm.jumpWay == 23 && rm.jumpSpeed < 0.5f && !rm.jumpAnim && !rm.jumpFollowing && rm.jumpRetries < 2 &&
-            !rm.jumpForceAt && !rm.delayedJumpAt && now - rm.lastJump >= 120u * (rm.jumpRetries + 1u)) {
+            !rm.jumpForceAt && !rm.delayedJumpAt &&
+            now - rm.lastJump >= 120u * (rm.jumpRetries + 1u) + (rm.jumpDelayed ? gait::kStandingJumpDelayMs : 0u)) {
             ++rm.jumpRetries;
             ++g_jumpRetries;
             TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
@@ -6129,9 +6152,13 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             // The animation winds up later than the network jump. Matching only the lower
             // vertical speed cut the push short as soon as the sender reached the apex.
             // Keep the task alive and track relative height, not absolute ground coordinates.
-            if (!rm.jumpLanded && now - rm.jumpAnimAt >= 80) {
+            // The way forward is held from its first frame (the walk motion state carried it 0.3 m in those 80 ms), with
+            // the rise the take-off gives it left alone until the height is matched.
+            const bool lifts = gait::standingJumpLifts(now - rm.jumpAnimAt);
+            Vector3 own{};
+            if (!rm.jumpLanded && (lifts || guardedPedVelocity(rm.ped, own))) {
                 float gap = (p.pos[2] - rm.jumpSenderZ) - (cur.z - rm.jumpZ);
-                float vz = gait::standingJumpVz(gap, p.vel[2]);
+                float vz = lifts ? gait::standingJumpVz(gap, p.vel[2]) : own.z;
                 // A jump started from walk still carries the ped forward. Ease it back
                 // towards takeoff in the air instead of snapping it back on landing.
                 float dx = rm.jumpToX - cur.x, dy = rm.jumpToY - cur.y;
