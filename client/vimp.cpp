@@ -9903,6 +9903,7 @@ void personalStep(Ped me, uint64_t now) {
     }
     st.hour = CLOCK::GET_CLOCK_HOURS();
     st.minute = CLOCK::GET_CLOCK_MINUTES();
+    st.weatherHash = MISC::GET_PREV_WEATHER_TYPE_HASH_NAME();
     st.voiceOn = g_voiceOn;
     st.talking = g_voiceOn && voice::talkingFn && voice::talkingFn(g_myId);
     st.voiceMode = voice::modeName(g_cfg.voiceMode);
