@@ -18,6 +18,8 @@ mod ride;
 mod stun;
 #[path = "scenarios/tow.rs"]
 mod tow;
+#[path = "scenarios/moved.rs"]
+mod moved;
 #[path = "scenarios/snapshot_budget.rs"]
 mod snapshot_budget;
 

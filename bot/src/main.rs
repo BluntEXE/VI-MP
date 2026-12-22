@@ -20,6 +20,7 @@ mod ramtest;
 mod ridetest;
 mod stuntest;
 mod towtest;
+mod objectstest;
 mod scenario;
 use vimp_bot::{synctest, suite::Suite};
 
@@ -400,10 +401,11 @@ fn scenario_args() -> Option<scenario::Scenario> {
     let ram = args.get(i + 1).map(String::as_str) == Some("ram");
     let props = args.get(i + 1).map(String::as_str) == Some("props");
     let ride = args.get(i + 1).map(String::as_str) == Some("ride");
+    let objects = args.get(i + 1).map(String::as_str) == Some("objects");
     let tow = args.get(i + 1).map(String::as_str) == Some("tow");
     let stun = args.get(i + 1).map(String::as_str) == Some("stun");
-    if !ram && !props && !ride && !stun && !tow && args.get(i + 1).map(String::as_str) != Some("car") {
-        eprintln!("--scenario: only \"car\", \"ram\", \"props\", \"ride\", \"stun\" and \"tow\" are known");
+    if !ram && !props && !ride && !stun && !tow && !objects && args.get(i + 1).map(String::as_str) != Some("car") {
+        eprintln!("--scenario: only \"car\", \"ram\", \"props\", \"ride\", \"stun\", \"tow\" and \"objects\" are known");
         std::process::exit(2)
     }
     let mut s = scenario::Scenario {
@@ -433,6 +435,9 @@ fn scenario_args() -> Option<scenario::Scenario> {
             "--model" => s.ped_model = u64::from_str_radix(v.trim_start_matches("0x"), 16).unwrap_or_else(|_| usage()),
             _ => usage(),
         }
+    }
+    if objects {
+        std::process::exit(objectstest::run(s.server, s.ped_model));
     }
     if tow {
         std::process::exit(towtest::run(s.server, s.car_model, s.ped_model));
