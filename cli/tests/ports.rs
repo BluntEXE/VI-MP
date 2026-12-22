@@ -153,7 +153,11 @@ fn every_port_is_found_and_started_on_connect() {
         let mods = root.join(p.mods);
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::copy(stub(&work, p.holds), &exe).unwrap();
+        let suspect_home = work.join("Suspect Home");
         if p.prefix == "SUSPECT_" {
+            std::fs::create_dir_all(suspect_home.join("data")).unwrap();
+            std::fs::write(suspect_home.join("data/suspect.toml"), b"[graphics]").unwrap();
+            std::fs::write(root.join("suspect-install.json"), br#"{"settings":"suspect.toml","version":"2.0.0"}"#).unwrap();
             for d in ["dlss", "streamline", "fsr"] {
                 std::fs::create_dir_all(root.join(d)).unwrap();
                 std::fs::write(root.join(d).join("stand-in.txt"), b"x").unwrap();
@@ -177,6 +181,7 @@ fn every_port_is_found_and_started_on_connect() {
             .env("LOCALAPPDATA", work.join("local"))
             .env("APPDATA", work.join("roaming"))
             .env("PORTS_TEST_MODS", &mods)
+            .env("VICTORY_SUSPECT_HOME", &suspect_home)
             .env_remove("VIMP_LARP")
             .env_remove("VIMP_GAME")
             .output()
@@ -206,6 +211,7 @@ fn every_port_is_found_and_started_on_connect() {
         check(env_is(&format!("{}DATA_DIR", p.prefix)).is_some_and(|d| Path::new(&d).join("settings.ini").is_file()), "a data folder of its own, with the layer's settings");
         check(env_is(&format!("{}CACHE_DIR", p.prefix)).is_some(), "the layer's cache, which the client's file report reads");
         if p.prefix == "SUSPECT_" {
+            check(args.windows(2).any(|w| w[0] == "--config" && Path::new(w[1]) == suspect_home.join("data/suspect.toml")), "SUSPECT 2 launcher settings");
             for (key, path) in [
                 ("SUSPECT_GAME_DIR", game.parent().unwrap().to_path_buf()),
                 ("SUSPECT_MODS_DIR", mods.clone()),

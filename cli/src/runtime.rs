@@ -583,6 +583,39 @@ impl Runtime {
             .filter(|p| p.is_absolute())
     }
 
+    /// Order only actual installed folders. Never treat a tag from config.json as a path.
+    pub fn suspect_versions(home: &Path) -> Vec<PathBuf> {
+        let config = std::fs::read_to_string(home.join("launcher/config.json")).unwrap_or_default();
+        let selected = json_string(&config, "selected").unwrap_or_default();
+        let mut versions: Vec<_> = std::fs::read_dir(home.join("versions"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|dir| dir.join("victory-suspect.exe").is_file())
+            .collect();
+        versions.sort_by_key(|dir| !dir.file_name().is_some_and(|tag| tag == selected.as_str()));
+        versions
+    }
+
+    /// The launcher's per-engine note takes priority over the folder name. The first
+    /// 2.0.0-beta still used settings.ini, including when both generations are installed.
+    fn suspect_toml(&self) -> bool {
+        if self.family != Family::Suspect {
+            return false;
+        }
+        let Some(dir) = self.exe.parent() else { return false };
+        let note = std::fs::read_to_string(dir.join("suspect-install.json")).unwrap_or_default();
+        match json_string(&note, "settings").as_deref() {
+            Some("suspect.toml") => return true,
+            Some("settings.ini") => return false,
+            _ => {}
+        }
+        let tag = json_string(&note, "version").unwrap_or_else(|| dir.file_name().unwrap_or_default().to_string_lossy().into_owned());
+        let version = tag.trim_start_matches('v').split("-local-").next().unwrap_or_default();
+        version.starts_with("2.") && version != "2.0.0-beta"
+    }
+
     fn suspect_cache(home: &Path) -> PathBuf {
         std::fs::read_to_string(home.join("cache-folder.txt"))
             .ok()
@@ -627,7 +660,10 @@ impl Runtime {
                 .or_else(|| self.americas_vodka_dir("cache"))
                 .or_else(|| self.vodka_launcher_dir("cacheDir", "cache"))
                 .or_else(|| local().map(|l| l.join("larp").join("cache"))),
-            Family::Suspect => Self::suspect_home().map(|h| Self::suspect_cache(&h)),
+            Family::Suspect => Self::suspect_home().map(|h| {
+                let cache = Self::suspect_cache(&h);
+                if self.suspect_toml() { cache.with_file_name("suspect-cache-2") } else { cache }
+            }),
             Family::Victory => local().map(|l| l.join("victory").join("cache")),
             Family::Bogdy => Some(self.root.join("cache"))
                 .filter(|d| d.is_dir())
@@ -734,6 +770,12 @@ impl Runtime {
             return (PathBuf::from(words.first().cloned().unwrap_or_default()), args.join(" "));
         }
         let mut args = format!("run \"{}\" --console series-{} --execute", game.display(), if console == "s" { "s" } else { "x" });
+        let mut options = extra.iter().take_while(|s| s.as_str() != "--");
+        if self.suspect_toml() && !options.any(|s| s == "--config" || s.starts_with("--config=")) {
+            if let Some(file) = Self::suspect_home().map(|h| h.join("data/suspect.toml")).filter(|p| p.is_file()) {
+                args.push_str(&format!(" --config \"{}\"", file.display()));
+            }
+        }
         for e in extra {
             args.push(' ');
             args.push_str(&q(e));
@@ -1113,6 +1155,22 @@ mod tests {
         let selected = bin.join("suspect-cache");
         std::fs::write(&choice, selected.to_str().unwrap()).unwrap();
         assert_eq!(Runtime::suspect_cache(&home), selected);
+        assert!(!rt.suspect_toml());
+        let versions = home.join("versions");
+        for name in ["v1.2.0", "v2.0.0-beta", "v2.0.0", "v2.0.1"] {
+            let folder = versions.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("victory-suspect.exe"), b"stub").unwrap();
+            let installed = Runtime::open(&folder, None, None, None).unwrap();
+            assert_eq!(installed.suspect_toml(), matches!(name, "v2.0.0" | "v2.0.1"));
+        }
+        std::fs::create_dir_all(home.join("launcher")).unwrap();
+        std::fs::write(home.join("launcher/config.json"), r#"{"selected":"v2.0.0"}"#).unwrap();
+        let ordered = Runtime::suspect_versions(&home);
+        assert_eq!(ordered.len(), 4);
+        assert_eq!(ordered[0], versions.join("v2.0.0"));
+        std::fs::write(ordered[0].join("suspect-install.json"), r#"{"settings":"settings.ini"}"#).unwrap();
+        assert!(!Runtime::open(&ordered[0], None, None, None).unwrap().suspect_toml());
         let _ = std::fs::remove_dir_all(home);
     }
 

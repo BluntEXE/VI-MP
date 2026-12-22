@@ -1339,9 +1339,7 @@ fn find_layers() -> Vec<crate::runtime::Runtime> {
         known.insert(0, vb);
     }
     if let Some(home) = crate::runtime::Runtime::suspect_home() {
-        if let Ok(entries) = std::fs::read_dir(home.join("versions")) {
-            known.extend(entries.flatten().map(|e| e.path()).filter(|p| p.join("victory-suspect.exe").is_file()));
-        }
+        known.extend(crate::runtime::Runtime::suspect_versions(&home));
     }
     // LarpCity / CNF builds that AmericasLauncher installed under %LOCALAPPDATA%.
     known.extend(crate::runtime::americas_launcher_layers());

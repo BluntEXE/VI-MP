@@ -45,10 +45,18 @@ For manual setup, browse to `victory-suspect.exe` in `%LOCALAPPDATA%\VIctorySusp
 The configuration program `VIctory-Suspect-Launcher.exe` is not the engine. From the command line the family
 name is `suspect`.
 
-VI:MP reads the game folder from `launcher\config.json` and uses the launcher's `data` and `suspect-cache`
-defaults, including a valid `cache-folder.txt` override. `VICTORY_SUSPECT_HOME` selects a custom installation.
-As with other builds, freeroam uses its own player data. VI:MP installs the client in the engine's local `mods`
-folder and leaves the launcher's shared story mods alone. Keep the engine folder free of story plugins for multiplayer.
+VI:MP reads the game folder and preferred installed version from `launcher\config.json`.
+Set `VICTORY_SUSPECT_HOME` to an absolute path for a custom installation. The launcher's
+`suspect-install.json` identifies which settings format each engine uses.
+
+- **2.0.0** uses `suspect-cache-2` and passes `data\suspect.toml` with `--config` if present.
+  An explicit engine `--config` takes precedence. Run the SUSPECT launcher first to save your settings.
+- **1.2.0 and the original 2.0.0-beta** keep their `settings.ini` and `suspect-cache`.
+  Both cache generations respect the parent directory chosen in `cache-folder.txt`.
+
+Freeroam still uses separate player data. VI:MP puts its client in the engine's own `mods`
+folder. The engine can also load plugins from other folders. Turn off SUSPECT Menu (VISE)
+in the launcher and remove story-only mods from the load paths before playing multiplayer.
 
 ## Picking one
 
