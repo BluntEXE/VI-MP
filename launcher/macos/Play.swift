@@ -1,8 +1,9 @@
 import Foundation
 
 enum MacPlay {
-    static let parts = ["ViceHook.dll", "vimp.asi", "vimp.exe"]
-    static let optionalParts = ["vimp_stream.dll"]
+    static let parts = ["vimp.asi", "vimp.exe"]
+    /// ViceHook.dll: only a client up to 0.3.x needs it.
+    static let optionalParts = ["ViceHook.dll", "vimp_stream.dll"]
     static let playerName = "VI-MP Mac"
 
     enum Failure: Error { case missingRuntime, missingGame, missingClient, badAddress, unsafeData }
