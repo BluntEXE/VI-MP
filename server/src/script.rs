@@ -2205,6 +2205,21 @@ impl Runtime {
         self.judged("vehicleDamageEvent", from, &f)
     }
 
+    /// A player's script attached a shared prop to `target`, someone else's (a player, a vehicle): propAttachEvent, as
+    /// `explosion_event`.
+    pub fn prop_attach_event(&mut self, from: u16, prop: &vimp_proto::blob::Prop, target: &EntityView) -> bool {
+        let mut f = at_fields(target.pos.unwrap_or(prop.pos));
+        f.extend([
+            ("propId", Packed::Uint(prop.id.into())),
+            ("model", Packed::Text(format!("0x{:016X}", prop.model))),
+            ("target", Packed::Uint(target.net.into())),
+            ("targetType", Packed::Uint(if target.kind == vimp_proto::ENTITY_VEHICLE { 2 } else { 1 })),
+            ("owner", Packed::Uint(target.owner.into())),
+            ("bone", Packed::Int(prop.held.map_or(0, |h| h.bone).into())),
+        ]);
+        self.judged("propAttachEvent", from, &f)
+    }
+
     /// Runs the handlers of `name` with the sender and a table; whether one called CancelEvent.
     fn judged(&mut self, name: &str, from: u16, fields: &[(&str, Packed)]) -> bool {
         Self::dispatch(&self.host, &self.vms, name, &sender_and_table(from, fields), Some(from), false, None);

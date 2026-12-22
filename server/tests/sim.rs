@@ -3086,6 +3086,11 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
                     w.core.deliver_hurt(from, target, damage, weapon);
                 }
             }
+            ScriptIn::PropSet { from, prop } => match w.core.foreign_holder(from, &prop) {
+                Some(target) if rt.prop_attach_event(from, &prop, &target) => w.core.prop_refused(from, prop.id),
+                _ => w.core.prop_set(from, prop),
+            },
+            ScriptIn::PropGone { from, id } => w.core.prop_gone((from, id)),
             ScriptIn::Explosion { from, t, data } => {
                 if rt.explosion_event(from, &data) {
                     w.core.explosion_canceled(from, &data);
