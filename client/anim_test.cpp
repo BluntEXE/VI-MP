@@ -384,13 +384,36 @@ static void timelineTests() {
     CHECK(motionTime(t, true, 777, 999) == 555);
 }
 
-// A copy told to get out of a car that still goes fast jumps out; slower, the usual flags (leave_flags).
-void leaveFlagTests() {
-    CHECK(leaveFlags(0.0f, 1) == 1);
-    CHECK(leaveFlags(3.9f, 1) == 1);
-    CHECK(leaveFlags(4.0f, 0) == 0);  // at the limit: still the usual way
-    CHECK(leaveFlags(4.1f, 1) == kLeaveBailFlags);
-    CHECK(leaveFlags(25.0f, 0) == 4160);
+// A copy whose player is out of a car that goes fast is taken out at once; slower, it gets out with the animation.
+void bailTests() {
+    CHECK(!carFast(0.0f) && !carFast(4.0f) && carFast(4.1f));
+    BoardParams k;
+    BoardState s;
+    BoardIn in;
+    in.inAny = in.fast = in.vehExists = true;
+    in.seatedNet = 7;
+    CHECK(boardStep(k, s, in, 1000).act == A_NONE);
+    in.leaving = true;  // the key: it rides on until its player is out
+    CHECK(boardStep(k, s, in, 1100).act == A_NONE && s.phase == P_NONE);
+    in.leaving = false;
+    in.seatedNet = 0;
+    in.drawnSeated = true;  // out by its VEHICLE node, drawn in the car still
+    CHECK(boardStep(k, s, in, 1300).act == A_NONE && boardStep(k, s, in, 1300).hold);
+    in.drawnSeated = false;
+    BoardOut o = boardStep(k, s, in, 1400);
+    CHECK(o.act == A_BAIL && !o.hold && s.phase == P_NONE);
+    CHECK(boardStep(k, s, in, 1420).act == A_NONE);  // once
+    CHECK(boardStep(k, s, in, 1600).act == A_LEAVE);  // it did not take: told to get out
+    in.inAny = in.fast = false;
+    BoardState t;
+    t.bailAt = 1400;
+    CHECK(boardStep(k, t, in, 1420).act == A_NONE && t.bailAt == 0);
+    // Told to get out while the car was slow, and the car went off before it was: taken out too.
+    BoardState u;
+    in.inAny = true;
+    CHECK(boardStep(k, u, in, 2000).act == A_LEAVE && u.phase == P_LEAVING);
+    in.fast = true;
+    CHECK(boardStep(k, u, in, 2300).act == A_BAIL && u.phase == P_NONE);
 }
 
 // MB_LEAVING goes on when the leave key goes down while we sit, for the game, and off once out or after holdMs.
@@ -455,7 +478,7 @@ int main() {
     meleeLeashTests();
     parkedCarTests();
     downTests();
-    leaveFlagTests();
+    bailTests();
     leaveSignalTests();
     timelineTests();
     motionTests();

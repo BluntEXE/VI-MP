@@ -1521,7 +1521,9 @@ struct Remote {
     bool hiddenNoCar = false;  // in a vehicle we have no copy of: hidden, not walking in the air (seatPed)
     // Going down: since when its player is in a ragdoll, whether the copy went down (-1 not checked), and when it got up
     // (while down: when it was last put at its pose)
-    uint64_t ragdollSince = 0, upAt = 0;
+    uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
+    Vehicle bailedFrom{};    // ...and that car
+    uint64_t downAgain = 0;  // while down: when to look whether being put at its pose stood it up
     // Falling (stance 8): -1 not checked yet, 1 the copy falls itself, 0 it is not in the air; when it was last placed
     int8_t fallTook = -1;
     uint64_t fallPlacedAt = 0;

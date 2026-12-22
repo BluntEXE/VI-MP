@@ -169,9 +169,16 @@ bool playerAt(Ped p) {
 }
 int g_noJack = 0;  // copies seated at once, or stopped jacking, for the log
 
+void forcePedUpdate(Ped p);  // below
+
 // Once a frame for a remote player: true while its getting in or out plays (no walk order, no placing, no seating).
 bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     static const anim::BoardParams k;
+    // Just out of a moving car: the car goes on past it. Told each frame that the two do not collide; before, the copy
+    // was picked up by the bonnet and carried along (2 of 4 on 2026-12-22).
+    static const bool haveNoHit = nativeExists(0x7DDC3C721FC840F9ull) != FALSE;  // SET_ENTITY_NO_COLLISION_ENTITY
+    if (haveNoHit && rm.bailedAt && now - rm.bailedAt < 1000 && rm.bailedFrom.valid() && ENTITY::DOES_ENTITY_EXIST(rm.bailedFrom))
+        vh::invoke<void>(0x7DDC3C721FC840F9ull, rm.ped, rm.bailedFrom, TRUE);
     anim::BoardIn in;
     in.enabled = g_cfg.enterAnim;
     in.seatedNet = rm.vehNet;
@@ -187,6 +194,12 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     in.vehExists = v.valid() && ENTITY::DOES_ENTITY_EXIST(v);
     in.dist = in.vehExists ? distTo(rm.ped, v) : 1e9f;
     in.inAny = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE);
+    if (in.inAny) {
+        Vehicle mine = vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
+        in.fast = mine.valid() && anim::carFast(ENTITY::GET_ENTITY_SPEED(mine));
+        Pose drawn;
+        in.drawnSeated = in.fast && !rm.vehNet && poseAt(rm, renderTime(rm, now), drawn) && (drawn.flags & F_VEHICLE);
+    }
     in.inTarget = in.vehExists && PED::IS_PED_IN_VEHICLE(rm.ped, v, FALSE, FALSE, FALSE);
     if (rm.board.phase == anim::P_NONE && !in.entering && !(in.inAny && (!rm.vehNet || in.leaving))) {  // the usual case
         if (!rm.vehNet) rm.board.refused = 0;
@@ -278,13 +291,35 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
                  cur.valid() ? guardWhy : "no vehicle");
             return false;
         }
-        // Its car still moving fast (its player jumped out, or the car rolls on): it jumps out too.
         const float carSpeed = ENTITY::GET_ENTITY_SPEED(cur);
-        const int flags = anim::leaveFlags(carSpeed, g_cfg.leaveFlags);
+        const int flags = g_cfg.leaveFlags;
         bb(id, "leave-vehicle", nullptr, static_cast<float>(flags));
         TASK::TASK_LEAVE_VEHICLE(rm.ped, cur, flags, Entity{}, 0, 0);
         logf("leave anim: player %u (%s) TASK_LEAVE_VEHICLE flags %d (car at %.1f m/s)", id, rm.name.c_str(), flags, carSpeed);
         return true;
+    }
+    case anim::A_BAIL: {
+        // Its player jumped out: it is put where its player is, with its player's speed. Its player's ragdoll then puts
+        // it down (stanceRemote).
+        Pose p;
+        if (!canOrder || !poseAt(rm, renderTime(rm, now), p)) return false;
+        bb(id, "bail");
+        Vehicle from = vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
+        if (haveNoHit && from.valid()) vh::invoke<void>(0x7DDC3C721FC840F9ull, rm.ped, from, TRUE);
+        TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+        ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+        ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
+        forcePedUpdate(rm.ped);
+        rm.bailedAt = now;
+        rm.bailedFrom = from;
+        rm.leaving = 0;
+        rm.follow.lastIssued = 0;
+        rm.follow.lastTask = 0;
+        rm.follow.standing = false;
+        logf("leave anim: player %u (%s) jumped out of a moving car: its copy taken out to its pose (%s)", id, rm.name.c_str(),
+             PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) ? "still in it this frame" : "out");
+        return false;
     }
     case anim::A_LEAVE_FAIL:
         logf("leave anim: player %u (%s) still in after 4 s (flags %d): the old way (TASK_LEAVE_ANY_VEHICLE)", id, rm.name.c_str(),
@@ -590,7 +625,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     }
     // After 0.3.4 a fall alone no longer puts the copy down (it falls and lands itself, below; before, a fall over 1 s
     // knocked it out); its player's ragdoll still does.
-    bool downNow = rm.ragdollSince && now - rm.ragdollSince >= 250;
+    // Just out of a moving car it goes down at once: waiting to tell a stumble, it would stand there first.
+    bool downNow = rm.ragdollSince && (now - rm.ragdollSince >= 250 || (rm.bailedAt && now - rm.bailedAt < 1000));
     auto clearTo = [&](uint8_t st, const char* why) {
         logf("stance: player %u (%s) %s", id, rm.name.c_str(), why);
         rm.stance = st;
@@ -780,10 +816,21 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             if (off > 2.5f && now - rm.upAt >= 1000) {
                 rm.upAt = now;
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+                // Being put there can end its ragdoll: it then stood there while its player lay (2 of 4 on 2026-12-22).
+                rm.downAgain = now + 100;
+            }
+            if (rm.downAgain && now >= rm.downAgain) {
+                rm.downAgain = 0;
+                if (!PED::IS_PED_RAGDOLL(rm.ped) && pedOrdersOk(rm.ped)) {
+                    TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
+                    TASK::TASK_KNOCKED_OUT(rm.ped, -1, TRUE);
+                    logf("stance: player %u (%s): its copy stood up when put at its pose: down again", id, rm.name.c_str());
+                }
             }
             return true;
         }
         rm.downTook = -1;
+        rm.downAgain = 0;
         rm.upAt = now;
         if (pedOrdersOk(rm.ped)) {
             bb(id, "get-up");
