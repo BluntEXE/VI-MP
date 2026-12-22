@@ -3080,10 +3080,17 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
             }
             ScriptIn::Dropped { id, reason } => rt.player_dropped(id, &reason),
             ScriptIn::WeaponDamage { from, target, damage, weapon } => {
-                if rt.weapon_damage_event(from, target, damage, weapon) {
+                if w.core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     w.core.hurt_canceled();
                 } else {
                     w.core.deliver_hurt(from, target, damage, weapon);
+                }
+            }
+            ScriptIn::Explosion { from, t, data } => {
+                if rt.explosion_event(from, &data) {
+                    w.core.explosion_canceled(from, &data);
+                } else {
+                    w.core.tell_explosion(from, t, data);
                 }
             }
             _ => {}
@@ -3478,6 +3485,38 @@ mod pvp {
         assert_eq!(hurts(&w.cl[b]), vec![(ida, 40, PISTOL), (ida, 60, PISTOL)], "{log:?}");
         assert_eq!(w.core.combat.hits_canceled, 1);
         assert!(log.iter().any(|l| l.contains(&format!("damage {ida} -> {idb} 120 {PISTOL}"))), "{log:?}");
+    }
+
+    /// explosionEvent: a cancelled explosion reaches no one, nor does the hit it made; the next one and its hit do.
+    #[test]
+    fn a_canceled_explosion_event_is_not_told_nor_its_hit() {
+        use vimp_proto::{explosion, read_explosion, EVENT_EXPLOSION};
+        use vimp_server::{resources::Resource, script::Runtime};
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/guard/resources/guardtest");
+        for seed in 1..=8 {
+            let mut rt = Runtime::new(Default::default());
+            rt.start(&Resource::load("guardtest", &dir).unwrap()).unwrap();
+            let (mut w, a, b) = two(Config::default(), 0.20, seed);
+            w.core.script_damage = true;
+            let (ida, idb) = (w.id(a), w.id(b));
+            let mut log = Vec::new();
+            for (kind, damage) in [(4, 60), (0, 50)] {
+                let l = w.local(a);
+                w.cl[a].event(ida, EVENT_EXPLOSION, explosion([6.0, 0.0, 0.0], kind, 0), l);
+                for ms in [200, 3_000] {
+                    w.run(ms, |w| {
+                        w.walk(a, at(0.0));
+                        w.walk(b, at(5.0));
+                        pump(w, &mut rt, &mut log);
+                    });
+                    if ms == 200 {
+                        w.cl[a].send_blob(blob::KIND_HIT, &blob::hit(idb, damage, 1));
+                    }
+                }
+            }
+            let told: Vec<i32> = w.cl[b].events.iter().filter(|e| e.2 == EVENT_EXPLOSION).filter_map(|e| read_explosion(&e.3)).map(|e| e.1).collect();
+            assert_eq!((told, hurts(&w.cl[b])), (vec![0], vec![(ida, 50, 1)]), "seed {seed}: {log:?}");
+        }
     }
 
     /// SHOOT events past the caps (a target that is not a number, or farther than a sniper reaches) are not relayed.

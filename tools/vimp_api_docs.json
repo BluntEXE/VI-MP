@@ -2907,6 +2907,32 @@
       "example": "AddEventHandler('weaponDamageEvent', function(attacker, data)\n    if isInSafeZone(attacker) then CancelEvent() end\nend)"
     },
     {
+      "name": "explosionEvent",
+      "side": "server",
+      "source": "player ID whose game had it (integer)",
+      "cancelable": true,
+      "params": [
+        {"name": "sender", "type": "integer", "desc": "Player server ID whose game had the explosion."},
+        {"name": "data", "type": "table", "desc": "{ posX, posY, posZ, explosionType = -1 if not known, vehicle = boolean, damageScale, cameraShake, isAudible, isInvisible }."}
+      ],
+      "summary": "Fired before the other players are told of an explosion; cancelable to keep it, and the hits it makes, from them.",
+      "notes": "The sender's own game has already shown it. Past 8 a second from one player (burst 16) it is dropped before the event.",
+      "example": "AddEventHandler('explosionEvent', function(sender, ev)\n    if isInSafeZone(vector3(ev.posX, ev.posY, ev.posZ)) then CancelEvent() end\nend)"
+    },
+    {
+      "name": "vehicleDamageEvent",
+      "side": "server",
+      "source": "player ID (integer)",
+      "cancelable": true,
+      "params": [
+        {"name": "sender", "type": "integer", "desc": "Player server ID who broke them."},
+        {"name": "data", "type": "table", "desc": "{ hitGlobalId = vehicleNetId, owner = playerId, model = '0x...', posX, posY, posZ, windows = bits, tyres = bits }."}
+      ],
+      "summary": "Fired before windows or tyres a player broke on someone else's vehicle are broken for everyone; cancelable.",
+      "notes": "VI:MP only. Damage a player does to a vehicle of their own does not raise it.",
+      "example": "AddEventHandler('vehicleDamageEvent', function(sender, ev)\n    if ev.tyres ~= 0 then CancelEvent() end\nend)"
+    },
+    {
       "name": "playerEnteredScope",
       "side": "server",
       "source": "nil",

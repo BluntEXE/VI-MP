@@ -190,7 +190,8 @@ whether an explosion is within 250 m (IS_EXPLOSION_IN_SPHERE), finds where by ha
 down to 2 m, asks its type there, and tells it once (the same spot again within 1.5 s is the same one; one it made
 itself for someone else's, or a copy it blew up, is not told). The server takes it from the entity's owner only,
 within 400 m of the sender, at most 8 a second (burst 16), and drops one within 4 m of one it told less than 1.5 s
-before (two games that both had it). A receiver shows it at once with ADD_EXPLOSION at full
+before (two games that both had it). With resources running, their `explosionEvent` can cancel it: it is then told to
+no one, and hits of its sender within 1.5 s and 12 m of it are dropped too. A receiver shows it at once with ADD_EXPLOSION at full
 strength (with less damage the game draws less fire, and none at 0), and makes the people and cars within 30 m of it
 explosion proof for half a second: it harms nobody there, hits between players already go as HIT/HURT. An older
 server passes the event on as any other; an older client ignores it.
