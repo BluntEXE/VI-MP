@@ -120,6 +120,8 @@ bool hasDamage(Ped p) { return hasPart(p, kPedParts[kDamagePart]); }
 // Our own ped's health, given or set.
 void setHealth(Ped p, int h, Entity killer) { ENTITY::SET_ENTITY_HEALTH(p, std::max(0, h), killer, TRUE, TRUE); }
 
+constexpr uint64_t kOnlyDamagedByPlayer = 0xCF6A2BCFB8CA6797ull;  // SET_ENTITY_ONLY_DAMAGED_BY_PLAYER(entity, bool)
+
 // ---- D1: copies that can be aimed at and hurt --------------------------------------------------------------------
 // copy_target=1. As the copy is made (trySpawn), and again for every copy when the server tells its rule.
 // A shared person's copy (npcsync.h) too: it can be hurt while the server passes hits on people (npc_damage), and
@@ -136,6 +138,10 @@ void tame(uint16_t id, Remote& rm) {
         ENTITY::SET_ENTITY_INVINCIBLE(rm.ped, FALSE);
         ENTITY::SET_ENTITY_CAN_BE_DAMAGED(rm.ped, TRUE);
         ENTITY::SET_ENTITY_PROOFS(rm.ped, 0, FALSE);
+        // Only what our own player does hurts it (shots, blows, explosions and the car it drives: each still counts,
+        // 22-12). The others' shots and blows are shown here with real ones: a "0 damage" bullet took the weapon's own
+        // damage and, at the head, the life of a copy whose player was alive. That player's health comes in the stream.
+        if (!npc) vh::invoke<void>(kOnlyDamagedByPlayer, rm.ped, TRUE);
     } else {
         ENTITY::SET_ENTITY_INVINCIBLE(rm.ped, TRUE);
     }
