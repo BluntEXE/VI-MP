@@ -331,6 +331,10 @@ target_compile_options(grime_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(typing_test typing_test.cpp)
 target_compile_options(typing_test PRIVATE /W4 /EHsc /utf-8)
 
+# ride_test: standing on something that moves (ride.h), no game.
+add_executable(ride_test ride_test.cpp)
+target_compile_options(ride_test PRIVATE /W4 /EHsc /utf-8)
+
 # shot_test: a screenshot's parts with no Direct3D (shot.h: size, pixels, shrinking, base64), no game.
 add_executable(shot_test shot_test.cpp)
 add_executable(frame_capture_test frame_capture_test.cpp ${FRAME_CAPTURE_SOURCES})

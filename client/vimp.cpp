@@ -503,6 +503,12 @@ bool typingNow(uint16_t id, uint64_t now);
 void step(uint64_t now);
 void hello();
 }  // namespace typingsync
+namespace ridesync {  // ridesync.h, after typingsync.h
+bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
+bool follow(uint16_t id, Ped ped, bool inVehicle, uint64_t now);
+void step(Ped me, uint64_t now);
+void hello();
+}  // namespace ridesync
 namespace npcsync {
 bool full();
 float radius();
@@ -3042,6 +3048,7 @@ void onItem(const Item& it, uint64_t now) {
         if (lookat::onNode(it.net, it.node, it.data)) break;    // LOOK (look.h)
         if (grimesync::onNode(it.net, it.node, it.data)) break; // GRIME (grime.h)
         if (typingsync::onNode(it.net, it.node, it.data)) break; // TYPING (typing.h)
+        if (ridesync::onNode(it.net, it.node, it.data)) break;   // RIDE (ride.h)
         if (it.node == anim::NODE_CONTROLS) g_controlsVersion[it.net] = it.version;
         auto f = g_remotes.find(it.net);
         if (f == g_remotes.end()) break;
@@ -3598,6 +3605,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             lookat::hello();
             grimesync::hello();
             typingsync::hello();
+            ridesync::hello();
             if (!g_clock.have) {
                 g_clock.offset = static_cast<int64_t>(serverMs) - static_cast<int64_t>(now);
                 g_clock.have = true;
@@ -5852,6 +5860,11 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     pedactivity::phoneRemote(id, rm, now);
     applyWeapon(id, rm);
     if (rm.haveMotionShown) polishsync::injuredRemote(id, rm.ped, (rm.motionShown.bits & anim::MB_INJURED) != 0);
+    // On a car's roof or a pickup's bed: what it stands on takes it along (ride.h).
+    if (rm.kind == ENTITY_PLAYER && ridesync::follow(id, rm.ped, rm.vehNet != 0, now)) {
+        playSeatedEvents(id, rm, now);
+        return;
+    }
     if (boardRemote(id, rm, now)) return;  // getting in or out with the animation: left alone
     if (seatPed(id, rm, now)) {  // in a vehicle: the vehicle carries it
         playSeatedEvents(id, rm, now);
@@ -9717,6 +9730,7 @@ const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int duration
 #include "lookat.h"
 #include "grimesync.h"
 #include "typingsync.h"
+#include "ridesync.h"
 #include "slowmo.h"
 #include "actionprobe.h"
 #include "phone.h"
@@ -10171,6 +10185,7 @@ void tickBody() {
     lookat::step(me, now);
     grimesync::step(me, now);
     typingsync::step(now);
+    ridesync::step(me, now);
     slowmo::step(me, now);
     inputFrame(me, now);
     actionprobe::step(me, now);

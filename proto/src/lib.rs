@@ -214,6 +214,44 @@ pub const NODE_PLATE: u8 = 26;
 /// On a player, from its owner: the chat is open to type (client/typing.h): u8 1 / 0, on each change and every 5 s
 /// while 1. The server passes it on as any node; an older client ignores it.
 pub const NODE_TYPING: u8 = 27;
+/// On a player, from its owner: it stands on a moving vehicle (`ride`; client/ride.h). The server passes it on as any
+/// node; an older client ignores it.
+pub const NODE_RIDE: u8 = 28;
+
+/// NODE_RIDE: `u16` the vehicle (0: on none, and nothing more), `f32` x, y, z from its middle (right, ahead, up), `f32`
+/// the player's heading less the vehicle's (radians).
+pub fn ride(net: u16, off: [f32; 3], turn: f32) -> Vec<u8> {
+    let mut v = net.to_le_bytes().to_vec();
+    if net != 0 {
+        for c in off.iter().chain([&turn]) {
+            v.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    v
+}
+
+pub fn read_ride(b: &[u8]) -> Option<(u16, [f32; 3], f32)> {
+    let net = u16::from_le_bytes([*b.first()?, *b.get(1)?]);
+    if net == 0 {
+        return Some((0, [0.0; 3], 0.0));
+    }
+    let f = |i: usize| Some(f32::from_le_bytes(b.get(2 + i * 4..6 + i * 4)?.try_into().ok()?));
+    Some((net, [f(0)?, f(1)?, f(2)?], f(3)?))
+}
+
+#[cfg(test)]
+mod ride_tests {
+    use super::*;
+
+    /// The bytes client/ride_test.cpp checks too.
+    #[test]
+    fn ride_bytes() {
+        let b = ride(0x0102, [0.0, 1.0, 0.0], -2.0);
+        assert_eq!((b.len(), &b[..2], &b[8..10], b[17]), (18, &[2, 1][..], &[0x80, 0x3F][..], 0xC0));
+        assert_eq!(read_ride(&b), Some((0x0102, [0.0, 1.0, 0.0], -2.0)));
+        assert_eq!((read_ride(&b[..17]), ride(0, [1.0; 3], 1.0).len(), read_ride(&[0, 0])), (None, 2, Some((0, [0.0; 3], 0.0))));
+    }
+}
 
 // Event kinds (things that happen at a moment).
 pub const EVENT_JUMP: u8 = 1;
