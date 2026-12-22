@@ -1405,28 +1405,30 @@ if IS_SERVER then
 		return ok, why
 	end
 
-	local httpDispatch = {}
-	function __vimp_http(token, status, body, headers, errorData)
-		local cb = httpDispatch[token]
-		if not cb then return end
-		httpDispatch[token] = nil
-		spawn(cb, nil, status, body, headers, errorData)
+	-- HTTP requests from scripts. The host answers with the token it gave when the request was made.
+	local waiting = {}
+	function __vimp_http(token, status, body, headers, err)
+		local answer = waiting[token]
+		waiting[token] = nil
+		if answer then spawn(answer, nil, status, body, headers, err) end
 	end
 	function PerformHttpRequest(url, cb, method, data, headers, options)
-		local followLocation = true
-		if type(options) == 'table' and options.followLocation ~= nil then followLocation = options.followLocation and true or false end
-		local id = host.http_request(tostring(url), tostring(method or 'GET'), tostring(data or ''), type(headers) == 'table' and headers or nil, followLocation)
-		if id ~= -1 then
-			httpDispatch[id] = cb
-		elseif cb then
-			cb(0, nil, {}, 'Failure handling HTTP request')
+		local follow = not (type(options) == 'table' and options.followLocation == false)
+		if type(headers) ~= 'table' then headers = nil end
+		local token = host.http_request(tostring(url), tostring(method or 'GET'), tostring(data or ''), headers, follow)
+		if token == -1 then
+			if cb then cb(0, nil, {}, 'Failure handling HTTP request') end
+			return
 		end
+		waiting[token] = cb
 	end
-	function PerformHttpRequestAwait(url, method, data, headers, options)
-		local p = promise.new()
-		PerformHttpRequest(url, function(...) p:resolve(table.pack(...)) end, method, data, headers, options)
-		local r = Citizen.Await(p)
-		return table.unpack(r, 1, r.n)
+	-- The same, for a thread: it waits, and returns what the callback would get.
+	function PerformHttpRequestAwait(url, ...)
+		local done = promise.new()
+		local function answered(...) done:resolve(table.pack(...)) end
+		PerformHttpRequest(url, answered, ...)
+		local got = Citizen.Await(done)
+		return table.unpack(got, 1, got.n)
 	end
 end
 function GetResourceState(res) return host.resource_state(res) end
