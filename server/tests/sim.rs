@@ -20,6 +20,8 @@ mod stun;
 mod blast;
 #[path = "scenarios/emote.rs"]
 mod emote;
+#[path = "scenarios/fuel.rs"]
+mod fuel;
 #[path = "scenarios/spectate.rs"]
 mod spectate;
 #[path = "scenarios/tow.rs"]

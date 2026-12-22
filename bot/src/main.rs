@@ -20,6 +20,7 @@ mod ramtest;
 mod ridetest;
 mod blasttest;
 mod emotetest;
+mod fueltest;
 mod stuntest;
 mod towtest;
 mod objectstest;
@@ -407,9 +408,10 @@ fn scenario_args() -> Option<scenario::Scenario> {
     let tow = args.get(i + 1).map(String::as_str) == Some("tow");
     let stun = args.get(i + 1).map(String::as_str) == Some("stun");
     let blast = args.get(i + 1).map(String::as_str) == Some("blast");
+    let fuel = args.get(i + 1).map(String::as_str) == Some("fuel");
     let emote = args.get(i + 1).map(String::as_str) == Some("emote");
-    if !ram && !props && !ride && !stun && !blast && !emote && !tow && !objects && args.get(i + 1).map(String::as_str) != Some("car") {
-        eprintln!("--scenario: only \"car\", \"ram\", \"props\", \"ride\", \"stun\", \"blast\", \"emote\", \"tow\" and \"objects\" are known");
+    if !ram && !props && !ride && !stun && !blast && !emote && !fuel && !tow && !objects && args.get(i + 1).map(String::as_str) != Some("car") {
+        eprintln!("--scenario: only \"car\", \"ram\", \"props\", \"ride\", \"stun\", \"blast\", \"emote\", \"fuel\", \"tow\" and \"objects\" are known");
         std::process::exit(2)
     }
     let mut s = scenario::Scenario {
@@ -448,6 +450,9 @@ fn scenario_args() -> Option<scenario::Scenario> {
     }
     if emote {
         std::process::exit(emotetest::run(s.server, s.ped_model));
+    }
+    if fuel {
+        std::process::exit(fueltest::run(s.server, s.car_model, s.ped_model));
     }
     if blast {
         std::process::exit(blasttest::run(s.server, s.car_model, s.ped_model));

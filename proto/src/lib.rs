@@ -224,6 +224,18 @@ pub const NODE_INDOORS: u8 = 29;
 /// On a vehicle, from its owner: the trailer it tows (`tow`; client/tow.h). The server passes it on as any node, and lets
 /// no one push that trailer away while the truck has a driver; an older client ignores it.
 pub const NODE_TOW: u8 = 30;
+/// On a vehicle, from its owner: how full its petrol tank is (`fuel`; client/fuel.h). The server passes it on as any node;
+/// an older client ignores it.
+pub const NODE_FUEL: u8 = 31;
+
+/// NODE_FUEL: `u16` 0 empty .. 65535 full.
+pub fn fuel(full: f32) -> Vec<u8> {
+    ((full.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes().to_vec()
+}
+
+pub fn read_fuel(b: &[u8]) -> Option<f32> {
+    Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]) as f32 / 65535.0)
+}
 
 /// On a player, about itself: the animation a resource plays on it (`emote`; client/emote.h). The server passes it on as
 /// any node; an older client ignores it.
@@ -316,6 +328,13 @@ mod ride_tests {
         let e = (0x0102_0304, 5, 6, 0x0100);
         assert_eq!(emote(Some(e)), [4, 3, 2, 1, 5, 0, 0, 0, 6, 0, 0, 0, 0, 1, 0, 0]);
         assert_eq!((read_emote(&emote(Some(e))), read_emote(&emote(None)), read_emote(&[1; 15])), (Some(e), None, None));
+    }
+
+    /// The bytes client/fuel_test.cpp checks too.
+    #[test]
+    fn fuel_bytes() {
+        assert_eq!((fuel(0.0), fuel(0.25), fuel(2.0)), (vec![0, 0], vec![0, 0x40], vec![0xFF, 0xFF]));
+        assert_eq!((read_fuel(&[0xFF, 0xFF]), read_fuel(&[1])), (Some(1.0), None));
     }
 
     /// The bytes client/ride_test.cpp checks too.
