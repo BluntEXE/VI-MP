@@ -1543,6 +1543,8 @@ struct Remote {
     int16_t health = 0;
     bool dead = false, haveHealth = false;
     uint64_t lastShot = 0;
+    Ped throwPed{};            // the copy that was told to throw what it holds
+    uint64_t throwAt = 0;      // ... then (throwsync.h throwHolds; 0: none going)
     Ped reloadPed{};          // only the copy that accepted the reload may hold its aim
     uint64_t reloadAt = 0;     // its player's reload was played on it then (aim.h reloadHolds; 0: none going)
     int8_t reloadTook = -1;    // 400 ms on: whether its copy reloads (the log)
