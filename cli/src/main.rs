@@ -309,7 +309,7 @@ enum OldHost {
 }
 
 /// Ours when it came with a vimp.asi of an install the manifest does not list (an older VI:MP's `play` or `install`)
-/// and no other plugin is there to need it. One the manifest lists goes, or goes back, with that manifest.
+/// that still needed it, and no other plugin is there to need it. One the manifest lists goes, or goes back, with that manifest.
 fn old_host(rt: &Runtime, guard: &modguard::Guard) -> OldHost {
     let (dll, asi) = (rt.mods.join(OLD_HOST), rt.mods.join("vimp.asi"));
     if !dll.is_file() {
@@ -319,7 +319,9 @@ fn old_host(rt: &Runtime, guard: &modguard::Guard) -> OldHost {
         let n = e.file_name().to_string_lossy().to_ascii_lowercase();
         n.ends_with(".asi") && n != "vimp.asi"
     });
-    if asi.is_file() && !guard.records(&asi) && !guard.records(&dll) && !others {
+    // The name of its overlay's window: a vimp.asi with the host inside never came with a ViceHook.dll.
+    let needed_it = asi.is_file() && !runtime::file_has(&asi, "VimpOverlay");
+    if needed_it && !guard.records(&asi) && !guard.records(&dll) && !others {
         OldHost::Ours
     } else {
         OldHost::Theirs
@@ -2582,9 +2584,13 @@ mod tests {
     fn another_mods_vicehook_is_set_aside_and_put_back() {
         let nobody = |_: &modguard::Session| false;
         let everybody = |_: &modguard::Session| true;
-        // With no vimp.asi of an earlier install; and with one, but beside another plugin that may need it.
-        for (name, files) in [("foreign", &["ViceHook.dll"][..]), ("shared", &["ViceHook.dll", "trainer.asi", "vimp.asi"][..])] {
+        // With no vimp.asi of an earlier install; with one, but beside another plugin that may need it; and put
+        // there after this version was installed.
+        for (name, files) in [("foreign", &["ViceHook.dll"][..]), ("shared", &["ViceHook.dll", "trainer.asi", "vimp.asi"][..]), ("later", &["ViceHook.dll"][..])] {
             let b = Bench::new(name);
+            if name == "later" {
+                b.put("vimp.asi", "VimpOverlay"); // of this version: it did not bring that ViceHook.dll
+            }
             files.iter().for_each(|f| b.put(f, "theirs"));
             assert_eq!(old_host(&b.larp, &b.guard), OldHost::Theirs, "{name}");
             assert!(!stays_installed(&b.ctx, &b.larp, &b.guard), "{name}");
