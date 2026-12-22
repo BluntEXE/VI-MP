@@ -163,11 +163,10 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                         _ => log(&format!("server.cfg: vimp_client_logs {d} is not on or off: keeping {}", if c.client_logs { "on" } else { "off" })),
                     }
                 }
-                // The game's own people, traffic and parked cars are always shared (one game makes them where two
-                // players meet); there is no switch.
-                for always in ["vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
-                    if cfg.var(always).is_some_and(|s| !s.trim().is_empty()) {
-                        log(&format!("server.cfg: {always} is ignored: the game's own people, traffic and parked cars are always shared"));
+                // The game's own people, traffic and parked cars are not shared for now; there is no switch.
+                for gone in ["vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
+                    if cfg.var(gone).is_some_and(|s| !s.trim().is_empty()) {
+                        log(&format!("server.cfg: {gone} is ignored: the game's own people, traffic and parked cars are not shared in this version"));
                     }
                 }
                 // Handing people and cars over is not available for now. These settings do nothing.
@@ -697,6 +696,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::Joined { id, name, old } => {
                 let ep = core.player_addr(id).map(|a| a.to_string()).unwrap_or_default();
                 let lic = core.player_license(id).map(str::to_string);
+                rt.set_player_uid(id, core.player_uid(id));
                 rt.player_joined_from(old, id, &name, &ep, lic.as_deref());
             }
             ScriptIn::Dropped { id, reason } => rt.player_dropped(id, &reason),
@@ -1075,6 +1075,23 @@ fn main() {
             Ok(b) => core.set_bans(b),
             Err(e) => {
                 log(&format!("bans: {e}"));
+                std::process::exit(1)
+            }
+        }
+    }
+    // player-ids.txt beside server.cfg (the number each license keeps here, uids.rs). As with bans, one that cannot be
+    // read stops the server: numbers given again from 1 would name other players.
+    if let Some(p) = &opts.cfg_path {
+        let path = std::path::Path::new(p).parent().unwrap_or(std::path::Path::new(".")).join(vimp_server::uids::FILE);
+        match vimp_server::uids::Uids::load(&path) {
+            Ok(u) => {
+                if !u.is_empty() {
+                    log(&format!("player ids: {} player(s) have a number here ({})", u.len(), path.display()));
+                }
+                core.set_uids(u);
+            }
+            Err(e) => {
+                log(&format!("player ids: {e}"));
                 std::process::exit(1)
             }
         }
