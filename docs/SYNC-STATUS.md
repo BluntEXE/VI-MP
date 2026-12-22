@@ -52,7 +52,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | L6 | Weapons carried on the body | Untested | | 90 |
 | L7 | Flashlight on, fishing rod, binoculars | Untested | | 90 |
 | L8 | Pointing | Untested | | 90 |
-| L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | Scenarios started by a resource are seen; those the game offers now go with their type (#326). A replacement body can restart the current scenario without a new activity node; model changes during a scenario still need an in-game check | 60 |
+| L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | An animation a resource plays on its player (`TaskPlayAnim`) is played by every copy and ends with it (node EMOTE, #PRNUM); measured with bots, not yet checked in the game. Scenarios started by a resource are seen; those the game offers now go with their type (#326). A replacement body can restart the current scenario without a new activity node; model changes during a scenario still need an in-game check | 65 |
 | L10 | Phone in the hand, calls, camera | Untested | Experimental build-only on-foot replica; 0 cases visually certified. No phone screen or call audio transmitted. | 0 |
 | L11 | Talking on voice chat | Untested | Voice works; the copy of a player who talks gets the game's talking face (`moodtalking`) | 80 |
 | L12 | Head and eyes looking at a point | Done | The copy's head follows its player's camera | 90 |

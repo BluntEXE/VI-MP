@@ -1056,7 +1056,8 @@ if not IS_SERVER then
 			Wait(0)
 		end
 	end
-	-- An animation on a ped CreatePed made (no other), on its whole body, once RequestAnimDict has loaded the dictionary.
+	-- An animation on the player's own ped (the other players see it) or on one CreatePed made, no other, on its whole
+	-- body, once RequestAnimDict has loaded the dictionary.
 	-- duration in ms; -1: until ClearPedTasks or StopAnimTask, a clip that does not loop then holding its last frame.
 	-- Blends, flag, rate and locks are not used. True, or false and why.
 	if host.play_ped_anim then

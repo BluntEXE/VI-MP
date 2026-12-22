@@ -697,6 +697,30 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         clearTo(5, why);
         return true;
     }
+    // An animation a resource plays on its player (emote.h): the same one where it stands, put back at its pose when half
+    // a metre off (the clip itself may carry it about), until its player's ends or moves off.
+    if (rm.stance == 10 || rm.stance == 0) {
+        const bool stands = m <= anim::M_WALK && !rm.dead, orders = pedOrdersOk(rm.ped);
+        const emote::Do what = emotesync::copy(id, rm, rm.stance == 10, orders && stands && speed < 0.5f, orders && stands && speed < 2.0f, now);
+        if (what == emote::Do::Play && rm.stance == 0) {
+            bb(id, "emote");
+            clearTo(10, "plays an animation of a resource");
+        }
+        if (what == emote::Do::Stop || what == emote::Do::Over) {
+            bb(id, "emote-end");
+            clearTo(0, "its animation is over");
+            return false;
+        }
+        if (rm.stance == 10) {
+            const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+            const float dx = c.x - p.pos[0], dy = c.y - p.pos[1], dz = c.z - p.pos[2];
+            if (orders && dx * dx + dy * dy + dz * dz > 0.25f) {
+                ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+                ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+            }
+            return true;
+        }
+    }
     // Ladders (ladder_sync, after 0.3.3-beta.10): its player is on a ladder (MB_LADDER). The copy is put where its
     // player got on, facing the same way, and given TASK_CLIMB_LADDER: the game's ladder task finds the ladder nearest
     // the ped (its own search, read from the exe: game+0x44EB3A0) and climbs it with the ladder animation. 300 ms on,
