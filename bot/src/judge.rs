@@ -542,6 +542,8 @@ impl Check {
             }
         }
         self.want(off * 20 <= n, || format!("{off} of {n} steps do not match their speed"));
+        // As the game gives headings; a little over, for a quantized one.
+        self.want(me.poses.values().all(|p| (0.0..std::f32::consts::TAU + 0.01).contains(&p.heading)), || "a heading not from 0 to 2 pi".into());
         self.want(me.poses.values().all(|p| p.pos.iter().chain(&p.vel).all(|v| v.is_finite())), || "a pose that is not a number".into());
 
         let known = |s: &u8| *s <= MOTION_PARACHUTE;

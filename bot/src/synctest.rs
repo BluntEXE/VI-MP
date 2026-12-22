@@ -795,8 +795,15 @@ fn foot_script(kind: Kind, elapsed: u64, length: f32, gap: f32) -> FootSample {
 }
 
 /// GTA heading (radians, 0 = north (+y), counter-clockwise) of a direction.
-fn heading_of(dx: f32, dy: f32) -> f32 {
-    (-dx).atan2(dy)
+pub fn heading_of(dx: f32, dy: f32) -> f32 {
+    as_the_game((-dx).atan2(dy))
+}
+
+/// The same angle from 0 to 2 pi, as the game gives headings: a negative one may be read as another way.
+pub fn as_the_game(heading: f32) -> f32 {
+    let h = heading.rem_euclid(std::f32::consts::TAU);
+    // Just under 0 it rounds up to the whole turn.
+    if h < std::f32::consts::TAU { h } else { 0.0 }
 }
 
 /// Where the lanes are: the player's spot, the way they face and the lanes' size.
@@ -1614,8 +1621,7 @@ impl Lane {
                 Kind::Turn => {
                     // Hold each direction for a second while the pose stays at the same position.
                     let quarter = (now.saturating_sub(self.since) / 1_000) % 4;
-                    let (sin, cos) = (lane_h + quarter as f32 * std::f32::consts::FRAC_PI_2).sin_cos();
-                    self.heading = sin.atan2(cos);
+                    self.heading = as_the_game(lane_h + quarter as f32 * std::f32::consts::FRAC_PI_2);
                 }
                 Kind::Melee => {
                     if now >= self.melee_at && self.partner != 0 {
@@ -1854,10 +1860,7 @@ impl Lane {
             w[2] += p[2];
             w
         };
-        let turn = |yaw: f32| {
-            let (sin, cos) = (lane_h + yaw).sin_cos();
-            sin.atan2(cos)
-        };
+        let turn = |yaw: f32| as_the_game(lane_h + yaw);
         // How fast, from where the script was one send before; a jump of the script (a teleport) has no speed.
         let before = stunts::act(k, elapsed.saturating_sub(50), f.length, f.gap);
         let speed = |a: [f32; 3], b: [f32; 3]| {
@@ -2102,6 +2105,17 @@ mod tests {
 
     fn field() -> Field {
         Field::new([100.0, -50.0, 7.0], 0.0, LENGTH_M, GAP_M)
+    }
+
+    /// From 0 to 2 pi, whichever way the lanes go.
+    #[test]
+    fn headings_are_the_games() {
+        assert_eq!((as_the_game(-1.0e-9), as_the_game(-0.0)), (0.0, 0.0));
+        for i in -8..=8 {
+            let a = i as f32 * 0.7;
+            let h = heading_of(-a.sin(), a.cos());
+            assert!((0.0..std::f32::consts::TAU).contains(&h) && (h.sin() - a.sin()).abs() < 1e-5 && (h.cos() - a.cos()).abs() < 1e-5);
+        }
     }
 
     #[test]

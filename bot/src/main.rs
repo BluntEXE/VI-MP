@@ -872,7 +872,7 @@ fn main() {
                     // GTA heading: 0 = north (+y), counter-clockwise; radians, as this game build reads it
                     // (--degrees: degrees, as the bot sent before).
                     let heading = if vel[0].abs() + vel[1].abs() > 0.01 {
-                        let r = (-vel[0]).atan2(vel[1]);
+                        let r = synctest::heading_of(vel[0], vel[1]);
                         if c.degrees { r.to_degrees().rem_euclid(360.0) } else { r }
                     } else {
                         0.0
