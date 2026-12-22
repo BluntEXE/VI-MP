@@ -110,7 +110,7 @@ pub fn round_ms(k: Kind) -> u64 {
         Kind::Throw => 5_000,
         Kind::Fall => 6_000,
         Kind::Ragdoll => 10_000,
-        Kind::Climb => 8_000,
+        Kind::Climb => 9_000,
         Kind::Cover => 10_000,
         Kind::Swim => 24_000,
         Kind::Chute => 14_000,
@@ -278,32 +278,33 @@ pub fn act(k: Kind, elapsed: u64, length: f32, gap: f32) -> Act {
         Kind::Climb => {
             // Up on the roof of its own car, parked across the lane, stands there, walks to the edge and drops off.
             a.car = Some(parked_across(CLIMB_CAR_M));
-            let s = t.saturating_sub(4_500) as f32 / 1_000.0;
+            let s = t.saturating_sub(6_000) as f32 / 1_000.0;
             let down = ROOF_M - 0.5 * GRAVITY * s * s;
-            let edge = CLIMB_CAR_M - 0.7;
+            // Past the side of the car: falling any nearer, its copy falls onto the roof.
+            let edge = CLIMB_CAR_M - CAR_SIDE_M;
             match t {
-                1_000..2_200 => {
-                    a.up = ROOF_M * ease(t, 1_000, 2_200);
-                    a.along = CLIMB_CAR_M * ease(t, 1_000, 2_200);
+                // As long as the game's own climb takes.
+                1_000..3_500 => {
+                    a.up = ROOF_M * ease(t, 1_000, 3_500);
+                    a.along = CLIMB_CAR_M * ease(t, 1_000, 3_500);
                     (a.flags, a.motion) = (F_CLIMB, MOTION_CLIMB);
                 }
-                2_200..4_500 => {
-                    (a.up, a.along) = (ROOF_M, CLIMB_CAR_M + (edge - CLIMB_CAR_M) * ease(t, 3_500, 4_500));
-                    if t >= 3_000 {
+                3_500..6_000 => {
+                    (a.up, a.along) = (ROOF_M, CLIMB_CAR_M + (edge - CLIMB_CAR_M) * ease(t, 4_800, 6_000));
+                    if t >= 4_300 {
                         a.yaw = PI;
                     }
-                    if t >= 3_500 {
+                    if t >= 4_800 {
                         walk(&mut a);
                     }
                 }
-                4_500.. => {
-                    // Clear of the car's side by the time it is down.
-                    a.along = edge - 0.8 * ease(t, 4_500, 5_000) - (edge - 0.8) * ease(t, 6_000, 7_000);
-                    a.yaw = if t < 7_300 { PI } else { 0.0 };
+                6_000.. => {
+                    a.along = edge - 0.5 * ease(t, 6_000, 6_500) - (edge - 0.5) * ease(t, 7_300, 7_900);
+                    a.yaw = if t < 8_200 { PI } else { 0.0 };
                     if down > 0.0 {
                         a.up = down;
                         (a.flags, a.motion) = (F_FALL, MOTION_FALL);
-                    } else if (6_000..7_000).contains(&t) {
+                    } else if (7_300..7_900).contains(&t) {
                         walk(&mut a);
                     }
                 }
@@ -446,6 +447,8 @@ pub const CHUTE_M: f32 = 60.0;
 /// the default car as measured in the game (2026-12-22). Another `--car-model` may have it higher or lower.
 pub const CLIMB_CAR_M: f32 = 2.0;
 pub const ROOF_M: f32 = 1.7;
+/// climb: how far from the middle of the car it steps off, a little more than half a car's width.
+const CAR_SIDE_M: f32 = 1.15;
 /// How close the two of a fight and of a grab stand.
 pub const FIGHT_M: f32 = 1.1;
 pub const GRAB_M: f32 = 0.6;

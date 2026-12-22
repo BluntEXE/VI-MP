@@ -1894,6 +1894,9 @@ impl Lane {
                 let out = if act.seated { 0.0 } else { 1.4 };
                 pos = [p.pos[0] + p.heading.cos() * out, p.pos[1] + p.heading.sin() * out, p.pos[2] + CAR_BELOW_PED];
                 (vel, self.heading) = (p.vel, p.heading);
+            } else if let Some(at) = self.script.at.filter(|_| self.partner != 0) {
+                // Until then where it is, not for a moment in its own lane.
+                pos = at;
             }
         }
         if k == Kind::Gunner && ride != 0 && self.script.ride == 0 {
