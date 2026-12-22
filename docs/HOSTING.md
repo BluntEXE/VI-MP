@@ -146,7 +146,7 @@ The server uses **one port number for two protocols**:
 | Protocol | Port | What for |
 |---|---|---|
 | UDP | 7788 | The game itself, voice chat, and the launcher's ping and player count |
-| TCP | 7788 (the same number) | FiveM-style `info.json`, `players.json` and `dynamic.json`, the resources' client files the launcher downloads before joining (`/vimp/files.json`, `/vimp/file/<sha256>`), the streamed files (`/vimp/stream.json`, `/vimp/stream/<sha256>`, docs/MAPS.md), and the masterlist's check that the server is reachable |
+| TCP | 7788 (the same number) | FiveM-style `info.json`, `players.json` and `dynamic.json`, the resources' client files the launcher downloads before joining (`/vimp/files.json`, `/vimp/file/<sha256>`), the streamed files (`/vimp/stream.json`, `/vimp/stream/<sha256>`, docs/MAPS.md), the loading screen (`/vimp/loadscreen.json`, `/vimp/loadscreen/<sha256>`, docs/NUI.md), and the masterlist's check that the server is reachable |
 
 Open **both**. With only UDP, players can still join, but the launcher cannot download the resources ahead (the
 game then gets them over the game connection, which is slower) and the server never appears in the Public tab.
@@ -363,6 +363,10 @@ so the cache folder and the HTTP port do not give your scripts away.
 - **Keep it private**: whoever has it can open the sealed files. Do not put it in a public repository.
 - **Losing or replacing it is not fatal**, but every player's cache for your server becomes useless and they
   download everything again.
+
+The loading screen's page (a resource with `loadscreen`, such as the default `vimp-loadscreen`) is the exception: its
+files (HTML, CSS, pictures, fonts, not its scripts) go unsealed, because the player sees it before joining. Put
+nothing in them you would not show to everyone who connects.
 
 A player who joined can still read the client scripts from the game's memory, as in any game that runs server
 scripts: keep secrets in server scripts, which never leave your machine.

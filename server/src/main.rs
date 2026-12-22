@@ -1212,6 +1212,7 @@ fn main() {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 min_client: core.cfg.min_client.clone(),
                 max,
+                hostname: core.cfg.name.clone(),
                 players: core.player_ids().into_iter().map(|id| (id, core.player_shown_name(id).unwrap_or("").to_string(), core.player_ping(id))).collect(),
                 resources: rt.as_ref().map(|s| s.rt.resource_names()).unwrap_or_default(),
                 vars: rt.as_ref().map_or_else(|| public.clone(), |s| s.rt.browser_vars(&public)),

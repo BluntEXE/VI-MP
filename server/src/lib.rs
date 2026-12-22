@@ -668,6 +668,51 @@ pub struct FileIndex {
     /// `/vimp/files.json`: {"files":[{"resource","path","sha256","size"}]}, in start order.
     pub list: String,
     pub by_hash: HashMap<[u8; 32], Arc<Vec<u8>>>,
+    /// The server's loading screen: the first started resource with `loadscreen` (manager::LOADSCREEN_FILE).
+    pub loadscreen: Option<Loadscreen>,
+}
+
+/// A loading screen's page and the files it is made of, for `/vimp/loadscreen.json` and `/vimp/loadscreen/<sha256>`:
+/// the launcher puts them beside the game, which shows the page from the start of the join, before the server lets
+/// the player in and so before it has the key the other files are sealed with. These go as they are: they are what
+/// every player is shown anyway. The resource's scripts are not among them (they come sealed, as any other).
+#[derive(Debug, Default)]
+pub struct Loadscreen {
+    pub resource: String,
+    pub page: String,
+    /// `loadscreen_manual_shutdown 'yes'`: only its script closes it.
+    pub manual: bool,
+    /// `"files":[{"path","sha256","size"}]`, the inside of the list.
+    pub files: String,
+    pub by_hash: HashMap<[u8; 32], Arc<Vec<u8>>>,
+}
+
+impl Loadscreen {
+    /// The loading screen of a started resource, None when it is none.
+    fn of(cr: &ClientResource) -> Option<Loadscreen> {
+        let (_, _, marker) = cr.files.iter().find(|f| f.1 == manager::LOADSCREEN_FILE)?;
+        let text = String::from_utf8_lossy(marker);
+        let mut lines = text.lines();
+        let page = lines.next()?.trim().to_string();
+        let manual = lines.any(|l| l.trim() == "manual");
+        let mut by_hash = HashMap::new();
+        let mut items = Vec::new();
+        for (_, path, bytes) in &cr.files {
+            let script = cr.scripts.iter().any(|s| s == path) || path.ends_with(".lua") || manager::is_net_dll(path);
+            if script || path.starts_with("__vimp_") {
+                continue;
+            }
+            let sha = sha256::sha256(bytes);
+            by_hash.entry(sha).or_insert_with(|| bytes.clone());
+            items.push(format!(
+                "{{\"path\":{},\"sha256\":\"{}\",\"size\":{}}}",
+                http::esc(path),
+                sha256::hex(&sha),
+                bytes.len()
+            ));
+        }
+        Some(Loadscreen { resource: cr.name.clone(), page, manual, files: items.join(","), by_hash })
+    }
 }
 
 impl FileIndex {
@@ -686,7 +731,8 @@ impl FileIndex {
                 ));
             }
         }
-        FileIndex { list: format!("{{\"files\":[{}]}}", items.join(",")), by_hash }
+        let loadscreen = res.iter().find_map(Loadscreen::of);
+        FileIndex { list: format!("{{\"files\":[{}]}}", items.join(",")), by_hash, loadscreen }
     }
 }
 

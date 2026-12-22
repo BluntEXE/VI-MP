@@ -871,6 +871,20 @@ if not IS_SERVER then
 			host.nui_message(json.encode(msg))
 		end
 	end
+	-- The server's loading screen (a resource with `loadscreen`, client/loadscreen.h), as in FiveM: a message to its
+	-- page, and closing it (with `loadscreen_manual_shutdown 'yes'` only this closes it, or a time limit).
+	function SendLoadingScreenMessage(msg)
+		if not host.loadscreen_message then return false end
+		host.loadscreen_message(type(msg) == 'string' and msg or json.encode(msg))
+		return true
+	end
+	function ShutdownLoadingScreenNui()
+		if host.loadscreen_close then host.loadscreen_close() end
+	end
+	-- Whether it still shows (VI:MP's own; FiveM's GetIsLoadingScreenActive is the game's).
+	function VimpIsLoadingScreenShown()
+		return host.loadscreen_up and host.loadscreen_up() or false
+	end
 	function RegisterNUICallback(name, cb)
 		local k = tostring(name)
 		nuiCallbacks[k] = cb

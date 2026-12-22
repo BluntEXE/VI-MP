@@ -17,6 +17,7 @@
 #include "frame_capture.h"
 #include "shot.h"
 #include "script_guard.h"
+#include "loadscreen.h"
 #include "kvp_namespace.h"
 #include "script_sandbox.h"
 #include "scripterror.h"
@@ -85,6 +86,16 @@ constexpr int kFromServer = 65535;
 // The file that holds a resource's ui_page path (server/src/manager.rs, UI_PAGE_FILE).
 const char* const kUiPageFile = "__vimp_ui_page";  // `source` of an event from the server, as in FiveM
 const char* const kMapsFile = "__vimp_maps";  // the paths of its `map` files, one a line (server/src/manager.rs)
+// It is the server's loading screen: its page, and `manual` (server/src/manager.rs, LOADSCREEN_FILE; loadscreen.h).
+const char* const kLoadscreenFile = "__vimp_loadscreen";
+
+// The loading screen: which resource's page it is, whether only its script closes it, whether it shows, and whether it
+// already closed (it does not come back in this game: a later START of the resource is a restart, not a join).
+struct LoadscreenState {
+    std::string res;
+    bool manual = false, up = false, done = false;
+    uint64_t openedAt = 0;
+} g_ls;
 
 struct NativeDef {
     const char* name;
@@ -2353,6 +2364,20 @@ int h_nui_message(lua_State* L) {
     nui::message(vmOf(L)->name, luaL_checkstring(L, 1));
     return 0;
 }
+// The server's loading screen (loadscreen.h), FiveM's SendLoadingScreenMessage and ShutdownLoadingScreenNui.
+int h_loadscreen_message(lua_State* L) {
+    loadscreenMessage(luaL_checkstring(L, 1));
+    return 0;
+}
+int h_loadscreen_close(lua_State* L) {
+    (void)L;
+    loadscreenClose("its script closed it");
+    return 0;
+}
+int h_loadscreen_up(lua_State* L) {
+    lua_pushboolean(L, g_ls.up);
+    return 1;
+}
 int h_nui_focus(lua_State* L) {
     nui::focus(vmOf(L)->name, lua_toboolean(L, 1) != 0, lua_toboolean(L, 2) != 0);
     return 0;
@@ -3182,6 +3207,20 @@ bool csFile(const std::string& res, const std::string& name, std::string& out) {
 
 void stopResource(const std::string& name);
 
+// Shows the loading screen's page (loadscreen.h): from the launcher's folder as the game starts, or as its resource
+// starts when the player came without it.
+void openLoadscreen(const std::string& res, const std::string& page, const std::map<std::string, std::string>& files,
+                    bool manual, const std::string& message, const char* how) {
+    nui::page(res, page, files);
+    if (!message.empty()) nui::message(res, message);
+    g_ls.res = res;
+    g_ls.manual = manual;
+    g_ls.up = true;
+    g_ls.openedAt = GetTickCount64();
+    logLine("loadscreen: " + res + " (" + page + ", " + std::to_string(files.size()) + " files) shows, " + how +
+            (manual ? "; its script closes it" : "; it closes once the player is in"));
+}
+
 bool startResource(const std::string& name, const std::vector<std::string>& scriptsList) {
     if (!script_guard::validResourceName(name)) return false;
     // A START of a resource that runs replaces it (the server's restart): the old state is closed
@@ -3191,8 +3230,26 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     // Its page first (the prelude asks whether there is one), so that what its scripts send it waits in line.
     {
         auto& files = g_files[name];
+        // The server's loading screen: the page the launcher brought stays (it is the same resource); without it, the
+        // page shows now, unless it was already closed in this game.
+        bool lsShown = false;
+        auto ls = files.find(kLoadscreenFile);
+        if (ls != files.end()) {
+            std::string page;
+            bool manual = false;
+            if (!loadscreen::parseMarker(ls->second, page, manual)) {
+                logLine("scripts: " + name + ": loadscreen refused");
+            } else if (g_ls.up && g_ls.res == name) {
+                g_ls.manual = manual;
+                lsShown = true;
+                logLine("loadscreen: " + name + " started; its page stays");
+            } else if (!g_ls.up && !g_ls.done) {
+                openLoadscreen(name, page, files, manual, std::string(), "as its resource started (no folder from the launcher)");
+                lsShown = true;
+            }
+        }
         auto pg = files.find(kUiPageFile);
-        if (pg != files.end()) {
+        if (pg != files.end() && !lsShown) {
             std::string page = script_guard::normalizedPagePath(pg->second);
             if (script_guard::validResourceFile(page)) nui::page(name, page, files);
             else logLine("scripts: " + name + ": ui_page refused");
@@ -3255,6 +3312,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
         {"launcher_language", h_launcher_language},
         {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
+        {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
         {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_keep_input", h_nui_keep_input},
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
@@ -3481,6 +3539,11 @@ void stopResource(const std::string& nameIn) {
     if (g_env.mapUnload) g_env.mapUnload(name);
     if ((*it)->kvpDirty) kvpSave(it->get());
     nui::drop(name);
+    if (g_ls.up && g_ls.res == name) {
+        g_ls.up = false;
+        g_ls.done = true;
+        logLine("loadscreen: closed (its resource stopped)");
+    }
     deletePrompts(name);
     map_categories::release(it->get());
     while (!(*it)->blips.empty()) forgetBlip(it->get(), (*it)->blips.begin()->first);
@@ -3635,6 +3698,15 @@ void init(const Env& env, const std::string& dataDir) {
     wchar_t buf[1024];
     DWORD got = GetEnvironmentVariableW(L"VIMP_CACHE_DIR", buf, sizeof buf / sizeof buf[0]);
     g_cacheDir = got > 0 && got < sizeof buf / sizeof buf[0] ? std::filesystem::path(std::wstring(buf, got)) : std::filesystem::path();
+    // The server's loading screen, which the launcher downloaded (cli/src/loadscreen.rs): shown now, before we are let in.
+    got = GetEnvironmentVariableW(L"VIMP_LOADSCREEN_DIR", buf, sizeof buf / sizeof buf[0]);
+    if (g_enabled && got > 0 && got < sizeof buf / sizeof buf[0]) {
+        loadscreen::Folder f;
+        std::string why;
+        if (loadscreen::readFolder(std::filesystem::path(std::wstring(buf, got)), f, why))
+            openLoadscreen(f.res, f.page, f.files, f.manual, f.message, "from the launcher's folder");
+        else logLine("loadscreen: the launcher's folder is not usable: " + why);
+    }
 }
 
 bool caching() { return g_enabled && !g_cacheDir.empty(); }
@@ -3948,7 +4020,7 @@ void reset() {
     g_drawFrame.clear();
     g_keys.clear();  // none of them belongs to a resource that runs now
     g_commands.clear();
-    nui::reset();
+    nui::reset(g_ls.up ? g_ls.res : std::string());
     g_files.clear();
     g_fileBudget = {};
     g_convars.clear();
@@ -4105,6 +4177,21 @@ uint64_t worldTouchedAgoMs() {
 }
 
 ScenarioAsk lastScenarioAsk() { return g_scenarioAsk; }
+
+bool loadscreenUp() { return g_ls.up; }
+bool loadscreenManual() { return g_ls.manual; }
+void loadscreenMessage(const std::string& json) {
+    if (g_ls.up) nui::message(g_ls.res, json);
+}
+void loadscreenClose(const char* why) {
+    if (!g_ls.up) return;
+    nui::drop(g_ls.res);
+    g_ls.up = false;
+    g_ls.done = true;
+    char line[256];
+    std::snprintf(line, sizeof line, "loadscreen: closed (%s) after %.1f s", why, (GetTickCount64() - g_ls.openedAt) / 1000.0);
+    logLine(line);
+}
 
 bool joinBusy() {
     if (!g_enabled) return false;
