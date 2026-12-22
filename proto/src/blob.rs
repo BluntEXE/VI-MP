@@ -361,6 +361,8 @@ pub const OBJ_FRAG: u8 = 1 << 2;
 /// is (HAS_OBJECT_BEEN_BROKEN). A client without it (before this) read GET_OBJECT_FRAGMENT_DAMAGE_HEALTH, which is 0
 /// for every object that does not break, and reported those as broken: the server ignores its OBJ_STATE.
 pub const OBJECTS_TRUE_BROKEN: u8 = 1 << 0;
+/// `HELLO_OBJECTS`, both ways (the server's answer had no flags before this): it knows KIND_OBJ_MOVED.
+pub const OBJECTS_MOVES: u8 = 1 << 1;
 
 /// Encodes `KIND_OBJ_STATE`: `u32 model`, `f32 x, y, z`, `u8 state`, `u8 frag_idx`, `u16 flags`.
 pub fn obj_state(model: u32, pos: [f32; 3], state: u8, frag_idx: u8, flags: u16) -> Vec<u8> {
@@ -398,6 +400,19 @@ pub fn read_obj_state(b: &[u8]) -> Option<(u32, [f32; 3], u8, u8, u16)> {
 pub const VEHICLES_PARK: u8 = 1;
 /// Bit 1 (after 0.3.5-beta.7): it takes KIND_PUSH.
 pub const VEHICLES_PUSH: u8 = 2;
+/// Bit 2 (after 0.3.6): it takes KIND_PUSH from farther off when the car the player drives closes in on the vehicle
+/// (`push_reach`), so a parked car about to be hit is the driver's before the crash.
+pub const VEHICLES_RAM: u8 = 4;
+
+/// How far, in metres, a KIND_PUSH is taken from: PUSH_REACH_M, and RAM_REACH_S seconds of the way the pusher's car
+/// makes towards the vehicle (`closing`, m/s), at most RAM_REACH_MAX_M.
+pub const PUSH_REACH_M: f32 = 12.0;
+pub const RAM_REACH_S: f32 = 0.6;
+pub const RAM_REACH_MAX_M: f32 = 45.0;
+pub fn push_reach(closing: f32) -> f32 {
+    let closing = if closing.is_finite() { closing.max(0.0) } else { 0.0 };
+    (PUSH_REACH_M + RAM_REACH_S * closing).min(RAM_REACH_MAX_M)
+}
 
 /// Client to server (body: nothing): "what do your resources use?" (the F8 console's `resmon`). The server answers with
 /// one KIND_RESMON. Only a player the access lists allow `command.resmon` gets the numbers; the others get
@@ -442,6 +457,210 @@ pub const KIND_HELLO_DEFORMATION: u8 = 65;
 pub const KIND_DEFORMATION: u8 = 66;
 /// Both ways, empty: this end knows NODE_VEH_MODS (the server answers before the first one it sends).
 pub const KIND_HELLO_VEH_MODS: u8 = 67;
+/// Empty both ways, after HELLO_VEHICLES (67 is taken by a pending feature). Client: "I tell the owner of a car what
+/// I break on my copy of it, and break on mine what others tell me". Server, in answer: "I pass KIND_VEH_HIT on".
+/// A client sends KIND_VEH_HIT only to a server that answered, and the server passes one only to an owner that said
+/// it; an older client or server never says it, and a window shot on a copy stays broken in the shooter's game only,
+/// as before.
+pub const KIND_HELLO_VEH_HITS: u8 = 68;
+/// Both ways (see `veh_hit`). Client to server: on our copy of someone else's vehicle these windows and tyres broke,
+/// and its owner's state did not say they were. The server passes it, as it came, to the vehicle's owner when the
+/// sender is in its routing bucket within VEH_HIT_REACH of it, at most VEH_HITS_PER_S a second from one sender.
+/// Server to client: break them on your vehicle (its next VEHSTATE takes them to everyone).
+pub const KIND_VEH_HIT: u8 = 69;
+
+/// W13, props a script made for everyone (`CreateObject` with isNetwork true). 70 and 71 are taken by pending features.
+/// Client to server, after WELCOME (empty): "I share the props my scripts make for everyone, and show the others'".
+/// Server, in answer: `u8` how many props one player may share. Only then does a client send KIND_PROP_SET and
+/// KIND_PROP_GONE, and the server sends them only to a client that said this. Without it a prop stays in its own game.
+pub const KIND_HELLO_PROPS: u8 = 72;
+/// Client to server (`prop_set`): this prop of mine is there, new or moved. Server to client (`prop_shown`): this prop
+/// of that player's is near you, or moved.
+pub const KIND_PROP_SET: u8 = 73;
+/// Client to server (`u16 id`): this prop of mine is no more, or it is held by something. Server to client (`u16 owner`,
+/// `u16 id`): take it away (gone, out of your range, or its player left); with the receiver as the owner: refused, it
+/// may ask again later.
+pub const KIND_PROP_GONE: u8 = 74;
+
+/// W6, X7, both ways (`obj_moved`), only between a client and a server that both said OBJECTS_MOVES: a loose object of
+/// the map that a player moved is there now. Empty, from the server: put them all back (the player changed routing
+/// bucket); those of the new one follow.
+pub const KIND_OBJ_MOVED: u8 = 75;
+
+/// A loose object of the map that a player moved: its model and where it stands on the map name it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ObjMoved {
+    pub model: u32,
+    pub home: [f32; 3],
+    /// It came to rest there.
+    pub rest: bool,
+    pub pos: [f32; 3],
+    /// Radians, rotation order 2.
+    pub rot: [f32; 3],
+}
+
+/// KIND_OBJ_MOVED: `u32 model`, `f32 x, y, z` its home, `u8` 1 at rest, `f32 x, y, z`, `f32` rotation `x, y, z`.
+pub fn obj_moved(m: &ObjMoved) -> Vec<u8> {
+    let mut v = Vec::with_capacity(41);
+    v.extend_from_slice(&m.model.to_le_bytes());
+    m.home.iter().for_each(|c| v.extend_from_slice(&c.to_le_bytes()));
+    v.push(m.rest as u8);
+    m.pos.iter().chain(&m.rot).for_each(|c| v.extend_from_slice(&c.to_le_bytes()));
+    v
+}
+
+pub fn read_obj_moved(b: &[u8]) -> Option<ObjMoved> {
+    if b.len() < 41 {
+        return None;
+    }
+    let f = |i: usize| f32::from_le_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    let v = |i: usize| [f(i), f(i + 4), f(i + 8)];
+    let m = ObjMoved { model: u32::from_le_bytes([b[0], b[1], b[2], b[3]]), home: v(4), rest: b[16] & 1 != 0, pos: v(17), rot: v(29) };
+    (m.model != 0 && m.home.iter().chain(&m.pos).chain(&m.rot).all(|c| c.is_finite())).then_some(m)
+}
+
+#[cfg(test)]
+mod moved_tests {
+    use super::*;
+
+    /// The bytes client/moved_test.cpp checks too.
+    #[test]
+    fn obj_moved_bytes() {
+        let m = ObjMoved { model: 0x0102_0304, home: [1.0, 0.0, 0.0], rest: true, pos: [0.0, -2.0, 0.0], rot: [0.0, 0.0, 0.5] };
+        let b = obj_moved(&m);
+        assert_eq!((b.len(), b[0], b[3], b[16]), (41, 4, 1, 1));
+        assert_eq!(read_obj_moved(&b), Some(m));
+        assert_eq!(read_obj_moved(&b[..40]), None);
+        assert_eq!(read_obj_moved(&obj_moved(&ObjMoved { pos: [f32::NAN, 0.0, 0.0], ..m })), None);
+    }
+}
+
+/// The owner made it invisible.
+pub const PROP_HIDDEN: u8 = 1 << 0;
+/// The owner took its collision off.
+pub const PROP_NO_COLLISION: u8 = 1 << 1;
+
+/// In the message only: a `Held` follows (`Prop::held` says it).
+const PROP_HELD: u8 = 1 << 2;
+
+/// In HELLO_PROPS (the client's first byte, the server's second): this side knows held props. An older side is never
+/// sent one: to it, a prop that is held is gone.
+pub const PROPS_KNOWS_HELD: u8 = 1 << 0;
+
+/// What holds a prop (L3): the arguments its script gave to ATTACH_ENTITY_TO_ENTITY, as they were, so the other games
+/// attach theirs the same way.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Held {
+    /// The network id of the player, person or vehicle.
+    pub net: u16,
+    /// Bone index on it (0: none in particular).
+    pub bone: i32,
+    pub off: [f32; 3],
+    pub rot: [f32; 3],
+    /// The four booleans, the first in bit 0.
+    pub bits: u8,
+    /// The order of the rotation.
+    pub order: u8,
+}
+
+/// A shared prop: `id` is its owner's own number for it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Prop {
+    pub id: u16,
+    pub flags: u8,
+    /// The game's 64-bit model key.
+    pub model: u64,
+    pub pos: [f32; 3],
+    /// Radians, as GET_ENTITY_ROTATION gives them (order 2).
+    pub rot: [f32; 3],
+    /// Something holds it: where it is then goes with that, and `pos` and `rot` are where it was when told.
+    pub held: Option<Held>,
+}
+
+/// Encodes KIND_PROP_SET from a client: `u16 id`, `u8 flags`, `u64 model`, `f32 x, y, z`, `f32` rotation x, y, z; when
+/// held also `u16 net`, `i32 bone`, `f32` offset x, y, z, `f32` rotation x, y, z, `u8` booleans, `u8` order.
+pub fn prop_set(p: &Prop) -> Vec<u8> {
+    let mut v = Vec::with_capacity(67);
+    v.extend_from_slice(&p.id.to_le_bytes());
+    v.push(if p.held.is_some() { p.flags | PROP_HELD } else { p.flags & !PROP_HELD });
+    v.extend_from_slice(&p.model.to_le_bytes());
+    for c in p.pos.iter().chain(&p.rot) {
+        v.extend_from_slice(&c.to_le_bytes());
+    }
+    if let Some(h) = &p.held {
+        v.extend_from_slice(&h.net.to_le_bytes());
+        v.extend_from_slice(&h.bone.to_le_bytes());
+        for c in h.off.iter().chain(&h.rot) {
+            v.extend_from_slice(&c.to_le_bytes());
+        }
+        v.extend([h.bits, h.order]);
+    }
+    v
+}
+
+/// Decodes KIND_PROP_SET from a client. None: cut short, no model, or a number that is none.
+pub fn read_prop_set(b: &[u8]) -> Option<Prop> {
+    if b.len() < 35 {
+        return None;
+    }
+    let three = |at: usize| [0, 4, 8].map(|i| f32::from_le_bytes(b[at + i..at + i + 4].try_into().unwrap()));
+    let held = if b[2] & PROP_HELD == 0 {
+        None
+    } else if b.len() < 67 {
+        return None;
+    } else {
+        let h = Held {
+            net: u16::from_le_bytes([b[35], b[36]]),
+            bone: i32::from_le_bytes(b[37..41].try_into().ok()?),
+            off: three(41),
+            rot: three(53),
+            bits: b[65],
+            order: b[66],
+        };
+        if h.net == 0 || !h.off.iter().chain(&h.rot).all(|c| c.is_finite()) {
+            return None;
+        }
+        Some(h)
+    };
+    let p = Prop {
+        id: u16::from_le_bytes([b[0], b[1]]),
+        flags: b[2] & !PROP_HELD,
+        model: u64::from_le_bytes(b[3..11].try_into().ok()?),
+        pos: three(11),
+        rot: three(23),
+        held,
+    };
+    (p.model != 0 && p.pos.iter().chain(&p.rot).all(|c| c.is_finite())).then_some(p)
+}
+
+/// KIND_PROP_SET from the server: `u16 owner`, then as `prop_set`.
+pub fn prop_shown(owner: u16, p: &Prop) -> Vec<u8> {
+    let mut v = owner.to_le_bytes().to_vec();
+    v.extend(prop_set(p));
+    v
+}
+
+pub fn read_prop_shown(b: &[u8]) -> Option<(u16, Prop)> {
+    Some((u16::from_le_bytes([*b.first()?, *b.get(1)?]), read_prop_set(&b[2..])?))
+}
+
+/// KIND_PROP_GONE from a client.
+pub fn prop_gone(id: u16) -> Vec<u8> {
+    id.to_le_bytes().to_vec()
+}
+
+pub fn read_prop_gone(b: &[u8]) -> Option<u16> {
+    Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]))
+}
+
+/// KIND_PROP_GONE from the server.
+pub fn prop_hidden(owner: u16, id: u16) -> Vec<u8> {
+    [owner.to_le_bytes(), id.to_le_bytes()].concat()
+}
+
+pub fn read_prop_hidden(b: &[u8]) -> Option<(u16, u16)> {
+    Some((read_prop_gone(b)?, read_prop_gone(b.get(2..)?)?))
+}
 
 /// One resource in a KIND_RESMON.
 #[derive(Debug, Clone, PartialEq)]
@@ -851,6 +1070,25 @@ pub fn read_push(b: &[u8]) -> Option<u16> {
     read_park(b)
 }
 
+/// KIND_VEH_HIT: u16 the vehicle's net id, u8 the windows broken (bit = window index 0..7, as VEHSTATE's), u8 the
+/// tyres burst (bit = wheel index 0..7). Longer data is read as far as it is known.
+pub fn veh_hit(net: u16, windows: u8, tyres: u8) -> Vec<u8> {
+    let mut v = net.to_le_bytes().to_vec();
+    v.push(windows);
+    v.push(tyres);
+    v
+}
+
+/// None: too short, or nothing broken.
+pub fn read_veh_hit(b: &[u8]) -> Option<(u16, u8, u8)> {
+    let h: &[u8; 4] = b.get(..4)?.try_into().ok()?;
+    let (windows, tyres) = (h[2], h[3]);
+    if windows == 0 && tyres == 0 {
+        return None;
+    }
+    Some((u16::from_le_bytes([h[0], h[1]]), windows, tyres))
+}
+
 /// KIND_WORLD: u8 hour (0..23), u8 minute, u8 second, u8 flags (bit 0: the clock stands still; bit 1: no clock,
 /// each game keeps its own), u16 the real milliseconds a game minute lasts (the game's own: 2000; real time: 60000),
 /// u32 the weather (joaat of its id, as SET_WEATHER_TYPE takes it; 0: each game keeps its own), u16 the seconds a
@@ -1137,6 +1375,32 @@ pub fn clean_chat(body: &[u8]) -> Option<String> {
 #[cfg(test)]
 mod tests {
 
+    /// The same bytes as client/propshare_test.cpp.
+    #[test]
+    fn prop_set_bytes() {
+        let p = Prop { id: 0x0102, flags: PROP_NO_COLLISION, model: 0x1122_3344_5566_7788, pos: [1.0, 0.0, 0.0], rot: [0.0, 0.0, -2.0], held: None };
+        let b = prop_set(&p);
+        assert_eq!((b.len(), &b[..4], b[10], &b[13..15], &b[33..]), (35, &[2, 1, 2, 0x88][..], 0x11, &[0x80, 0x3F][..], &[0, 0xC0][..]));
+        assert_eq!(read_prop_set(&b), Some(p));
+        assert_eq!(read_prop_shown(&prop_shown(5, &p)), Some((5, p)));
+        assert_eq!(read_prop_set(&b[..34]), None);
+        assert_eq!(read_prop_set(&prop_set(&Prop { model: 0, ..p })), None);
+        assert_eq!(read_prop_set(&prop_set(&Prop { pos: [f32::NAN; 3], ..p })), None);
+        // Held: the same bytes, the bit, and what holds it.
+        let h = Held { net: 0x0304, bone: -2, off: [1.0, 0.0, 0.0], rot: [0.0, 0.0, -2.0], bits: 5, order: 2 };
+        let q = Prop { held: Some(h), ..p };
+        let hb = prop_set(&q);
+        assert_eq!((hb.len(), hb[2], &hb[3..35]), (67, 2 | 4, &b[3..]));
+        assert_eq!((&hb[35..41], &hb[43..45], &hb[63..]), (&[4, 3, 0xFE, 0xFF, 0xFF, 0xFF][..], &[0x80, 0x3F][..], &[0, 0xC0, 5, 2][..]));
+        assert_eq!(read_prop_set(&hb), Some(q));
+        assert_eq!(read_prop_shown(&prop_shown(5, &q)), Some((5, q)));
+        assert_eq!(read_prop_set(&hb[..66]), None);
+        assert_eq!(read_prop_set(&prop_set(&Prop { held: Some(Held { net: 0, ..h }), ..p })), None);
+        assert_eq!(read_prop_gone(&prop_gone(0x0107)), Some(0x0107));
+        assert_eq!(read_prop_hidden(&prop_hidden(5, 0x0107)), Some((5, 0x0107)));
+        assert_eq!((read_prop_gone(&[1]), read_prop_hidden(&[1, 0, 2])), (None, None));
+    }
+
     #[test]
     fn integrity_round_trip() {
         use super::*;
@@ -1162,6 +1426,18 @@ mod tests {
         assert_eq!(read_hello_integrity(&[INTEGRITY_LAYER, 0xFF]) & INTEGRITY_LAYER, INTEGRITY_LAYER, "later bytes are not read");
         let upper = vec![IntegrityFile { place: PLACE_MODS, flags: 0, sha256: [0; 32], name: "Trainer.ASI".into() }];
         assert_eq!(read_integrity(&integrity(&upper)).unwrap()[0].name, "trainer.asi");
+    }
+
+    #[test]
+    fn veh_hit_round_trip() {
+        use super::*;
+        assert_eq!(read_veh_hit(&veh_hit(0x1234, 0b101, 0b10)), Some((0x1234, 0b101, 0b10)));
+        assert_eq!(read_veh_hit(&veh_hit(7, 0, 0)), None, "nothing broken");
+        assert_eq!(read_veh_hit(&[7, 0, 1]), None, "cut short");
+        let mut more = veh_hit(7, 1, 0);
+        more.push(0xFF);
+        assert_eq!(read_veh_hit(&more), Some((7, 1, 0)), "later bytes are not read");
+        assert!(KIND_HELLO_VEH_HITS > KIND_DEFORMATION && KIND_VEH_HIT > KIND_HELLO_VEH_HITS);
     }
 
     #[test]

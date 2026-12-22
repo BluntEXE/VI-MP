@@ -134,6 +134,21 @@ inline bool needsRepair(const uint8_t (&have)[kParts], const uint8_t (&want)[kPa
     return want[kBody] == 250 && want[kEngine] == 250 && (have[kBody] <= 242 || have[kEngine] <= 242);
 }
 
+// C12: windows and tyres we break on a copy of someone else's vehicle (KIND_VEH_HIT, after HELLO_VEH_HITS). Only the six
+// a VEHSTATE carries.
+constexpr uint8_t kHitMask = 0x3F;
+
+// What to tell the copy's owner: broken here (`real`, read from the copy), not put there by us (`have`), not said
+// by its owner (`want`) and not told already (`told`). A bit its owner just repaired is still in `have`: not a hit.
+inline uint8_t brokenHere(uint8_t real, uint8_t have, uint8_t want, uint8_t told) {
+    return static_cast<uint8_t>(real & ~have & ~want & ~told & kHitMask);
+}
+
+// A window broken while the copy is in front of us breaks (SMASH_VEHICLE_WINDOW: glass falls); one already gone when
+// the copy is made is removed (REMOVE_VEHICLE_WINDOW), as before.
+constexpr uint64_t kSmashAfterMs = 5000;
+inline bool smashLive(uint64_t copyAgeMs) { return copyAgeMs >= kSmashAfterMs; }
+
 // The paint item in a slot from what the game's reader (0x5F92584040AFFA8B) answered, 0: none or not known. It answers 0
 // for an empty slot or a vehicle without mods, -1 for a vehicle it cannot resolve, and leaves the slot itself in the
 // result when it does not run.
