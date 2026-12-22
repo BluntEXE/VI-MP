@@ -5915,6 +5915,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     // its pose it is still put there.
     if (id != kMirrorId) {
         const char* why = taskgate::block([&](taskgate::Cond c) { return taskGateAsk(rm.ped, c); }, now - rm.lastJump < 1500);
+        // A copy knocked down by its player's ragdoll is down because of an order of ours (stanceRemote), which only another
+        // order ends: held back with the rest, it lay there until the game let go of it, seconds after its player got up.
+        if (why && (rm.stance == 1 || rm.upAt) && !ENTITY::IS_ENTITY_DEAD(rm.ped) && stanceRemote(id, rm, p, now)) return;
         if (why) {
             static uint32_t gated = 0;
             if (++gated <= 8 || (gated & (gated - 1)) == 0)

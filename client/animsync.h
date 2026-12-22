@@ -853,11 +853,18 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         clearTo(8, air ? "falls (in the air already): left to fall and land" : "falls: put at its pose with its player's speed");
         return true;
     }
-    // Got up 1.5 s ago and still in a ragdoll (the get-up did not take): stood up at once.
-    if (rm.stance == 0 && rm.upAt && !downNow && now - rm.upAt >= 1500) {
-        if (now - rm.upAt < 5000 && PED::IS_PED_RAGDOLL(rm.ped) && pedOrdersOk(rm.ped)) {
+    // Up again: once it is out of the ragdoll (1.5 s at most) its tasks are cleared at once. Without this it often stood
+    // there with no task at all and took no walk order until it was placed: 5 s, 6 m behind its player.
+    if (rm.stance == 0 && rm.upAt && !downNow && now > rm.upAt) {
+        const bool lies = PED::IS_PED_RAGDOLL(rm.ped) != FALSE;
+        if (lies && now - rm.upAt < 1500) return true;
+        if (now - rm.upAt < 5000 && pedOrdersOk(rm.ped)) {
+            bb(id, "up");
             TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
-            logf("stance: player %u (%s): its copy still lay 1.5 s after getting up: stood up at once", id, rm.name.c_str());
+            rm.psAt = 0;
+            rm.follow.lastIssued = 0;
+            rm.follow.lastTask = 0;
+            if (lies) logf("stance: player %u (%s): its copy still lay 1.5 s after getting up: stood up at once", id, rm.name.c_str());
         }
         rm.upAt = 0;
     }
