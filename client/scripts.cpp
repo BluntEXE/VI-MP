@@ -2172,6 +2172,16 @@ int l_prompt_set_text(lua_State* L) {
     return callTyped(L, upNative(L), 1);
 }
 
+// DeleteScenarioPoint(scenarioPoint): _DELETE_SCENARIO_POINT takes a pointer to a 16-byte Entity handle.
+int l_delete_scenario_point(lua_State* L) {
+    Entity ref = entityOf(luaL_optinteger(L, 1, 0));
+    if (!ref.valid()) return 0;
+    nativeInit(0xB0A5FD7C7E6B7201ull);  // _DELETE_SCENARIO_POINT
+    nativePush64(reinterpret_cast<uintptr_t>(&ref));
+    nativeCall();
+    return 0;
+}
+
 void deletePrompts(const std::string& owner) {
     for (int p : native_prompts::untrackOwner(owner)) {
         nativeInit(kPromptDelete);
@@ -2187,6 +2197,7 @@ int h_native(lua_State* L) {
     lua_CFunction wrap = name == "UiPromptRegisterEnd" ? l_prompt_register_end
                          : name == "UiPromptDelete"    ? l_prompt_delete
                          : name == "UiPromptSetText"   ? l_prompt_set_text
+                         : name == "DeleteScenarioPoint" ? l_delete_scenario_point
                                                        : nullptr;
     if (wrap) {
         lua_pushlightuserdata(L, const_cast<NativeDef*>(d));
