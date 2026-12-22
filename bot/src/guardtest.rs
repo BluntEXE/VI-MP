@@ -1,14 +1,16 @@
-//! `--scenario guard`: a server script cancels explosions and hits (explosionEvent, vehicleDamageEvent), measured with
+//! `--scenario guard`: a server script cancels explosions and hits (explosionEvent, vehicleDamageEvent, propAttachEvent), measured with
 //! bots over the network, no game. The server runs `--cfg testdata/guard/server.cfg`.
 //!
 //! One makes an explosion by another and their car, then sends the hits its game reads off the copies. First one the
 //! resource cancels: the other must be told of nothing. Then one it lets through: of everything. Then a burst tyre alone,
-//! which the resource cancels too.
+//! which the resource cancels too. Last, props: one on the maker and one on the other's car are shown; one that stood by
+//! them goes away when it is stuck on the other, which the resource cancels.
 
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use crate::ramtest::Bot;
+use vimp_proto::blob::{Held, Prop};
 use vimp_proto::{appearance, blob, explosion, Pose, ENTITY_VEHICLE, EVENT_EXPLOSION, NODE_APPEARANCE};
 
 const HARM_MS: u64 = 200;
@@ -17,6 +19,19 @@ const STEP_MS: u64 = 2_500;
 
 /// How long after each was sent the other was told, ms: the explosion, the hit, the broken window.
 type Got = [u64; 3];
+
+/// The props of someone else `x` shows now, and what holds each.
+fn props(x: &Bot) -> std::collections::BTreeMap<u16, u16> {
+    let mut m = std::collections::BTreeMap::new();
+    for (kind, body) in &x.cl.blobs {
+        if let (blob::KIND_PROP_SET, Some((_, p))) = (*kind, blob::read_prop_shown(body)) {
+            m.insert(p.id, p.held.map_or(0, |h| h.net));
+        } else if let (blob::KIND_PROP_GONE, Some((_, id))) = (*kind, blob::read_prop_hidden(body)) {
+            m.remove(&id);
+        }
+    }
+    m
+}
 
 fn round(i: usize, ping: u64, server: SocketAddr, model: u64, ped: u64) -> Result<Got, String> {
     let start = Instant::now();
@@ -45,6 +60,7 @@ fn round(i: usize, ping: u64, server: SocketAddr, model: u64, ped: u64) -> Resul
                 x.cl.send_blob(blob::KIND_HELLO_COMBAT, &[]);
                 x.cl.hello_vehicles();
                 x.cl.send_blob(blob::KIND_HELLO_VEH_HITS, &[]);
+                x.cl.send_blob(blob::KIND_HELLO_PROPS, &[blob::PROPS_KNOWS_HELD]);
             }
             b[1].cl.claim(1, ENTITY_VEHICLE);
         }
@@ -58,7 +74,7 @@ fn round(i: usize, ping: u64, server: SocketAddr, model: u64, ped: u64) -> Resul
             b[1].cl.send_move(two, pose(6.0), now);
             b[1].cl.send_vehicle_move(car, pose(8.0), now);
         }
-        let ready = b.iter().all(|x| [blob::KIND_HELLO_COMBAT, blob::KIND_HELLO_VEH_HITS].iter().all(|k| x.cl.blobs.iter().any(|m| m.0 == *k)))
+        let ready = b.iter().all(|x| [blob::KIND_HELLO_COMBAT, blob::KIND_HELLO_VEH_HITS, blob::KIND_HELLO_PROPS].iter().all(|k| x.cl.blobs.iter().any(|m| m.0 == *k)))
             && b[0].cl.remotes.get(&car).is_some_and(|r| r.timeline.last_t().is_some());
         if ready && go.is_none() {
             go = Some(now + 1_000);
@@ -69,6 +85,10 @@ fn round(i: usize, ping: u64, server: SocketAddr, model: u64, ped: u64) -> Resul
             x.cl.send_blob(blob::KIND_HIT, &blob::hit(two, 60, 1));
             x.cl.send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 1, 0));
         };
+        let prop = |x: &mut Bot, id: u16, net: u16| {
+            let held = (net != 0).then_some(Held { net, bone: 0, off: [0.0; 3], rot: [0.0; 3], bits: 0, order: 2 });
+            x.cl.send_blob(blob::KIND_PROP_SET, &blob::prop_set(&Prop { id, flags: 0, model: 0xABCD, pos: [1.0, y, 20.0], rot: [0.0; 3], held }));
+        };
         let due = |n: u64, extra: u64| now >= go + n * STEP_MS + extra;
         match step {
             0 => boom(&mut b[0], 4),
@@ -76,7 +96,17 @@ fn round(i: usize, ping: u64, server: SocketAddr, model: u64, ped: u64) -> Resul
             2 if due(1, 0) => boom(&mut b[0], 0),
             3 if due(1, HARM_MS) => hits(&mut b[0]),
             4 if due(2, 0) => b[0].cl.send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(car, 0, 1)),
-            5 if due(3, 0) => {
+            5 if due(3, 0) => [(1, one), (2, car), (3, 0)].into_iter().for_each(|(id, on)| prop(&mut b[0], id, on)),
+            6 if due(4, 0) => {
+                if props(&b[1]) != [(1, one), (2, car), (3, 0)].into() {
+                    return Err(format!("the props let through are not all there: {:?}", props(&b[1])));
+                }
+                prop(&mut b[0], 3, two);
+            }
+            7 if due(5, 0) => {
+                if props(&b[1]) != [(1, one), (2, car)].into() || !b[0].cl.blobs.iter().any(|m| m.0 == blob::KIND_PROP_GONE) {
+                    return Err(format!("the prop stuck on the other was not refused: {:?}", props(&b[1])));
+                }
                 for x in &mut b {
                     let bye = x.cl.bye();
                     let _ = x.sock.send_to(&bye, server);
@@ -115,7 +145,7 @@ pub fn run(server: SocketAddr, model: u64, ped: u64) -> i32 {
     for (ping, t) in rounds {
         match t.join().unwrap_or_else(|_| Err("the round stopped".into())) {
             Ok([a, b, c]) => println!(
-                "guard: ping {ping:>3} ms: nothing of the cancelled explosion, its hits or the burst tyre came; of the one let through, the explosion after {a} ms, its hit after {b}, the broken window after {c}"
+                "guard: ping {ping:>3} ms: nothing of the cancelled explosion, its hits, the burst tyre or the prop stuck on a player came; of the one let through, the explosion after {a} ms, its hit after {b}, the broken window after {c}"
             ),
             Err(e) => {
                 bad += 1;

@@ -616,6 +616,10 @@ pub enum ScriptIn {
     /// What a player broke on their copy of someone else's vehicle, for vehicleDamageEvent (cancelable). Else
     /// `Core::deliver_veh_hit`.
     VehicleDamage { from: u16, net: u16, generation: u64, windows: u8, tyres: u8 },
+    /// A player's shared prop, new or changed, and one that is no more: in the order they came, as propAttachEvent
+    /// (cancelable) may refuse one (`Core::foreign_holder`). Then `Core::prop_set` or `Core::prop_refused`; `Core::prop_gone`.
+    PropSet { from: u16, prop: blob::Prop },
+    PropGone { from: u16, id: u16 },
     /// A chat line that is not a command, for the scripts' chatMessage (FiveM: cancelable). Sent to the players
     /// with `Core::deliver_chat` unless a handler cancelled it.
     Chat { from: u16, name: String, line: String },
@@ -1020,7 +1024,7 @@ pub struct Core {
     pub pvp: pvp::Pvp,
     /// What became of shots and hits.
     pub combat: combat::CombatStats,
-    /// Scripts run: hits and explosions go to them first (ScriptIn::WeaponDamage, VehicleDamage, Explosion) and
+    /// Scripts run: hits, explosions and props go to them first (ScriptIn::WeaponDamage, VehicleDamage, Explosion, PropSet) and
     /// are delivered by the caller.
     pub script_damage: bool,
     /// A resource does listen to weaponDamageEvent: which hits it would let through is not known beforehand.
@@ -3340,12 +3344,23 @@ impl Core {
                     }
                     blob::KIND_PROP_SET if p.props => {
                         if let Some(prop) = blob::read_prop_set(&body) {
-                            self.on_prop_set(id, prop);
+                            if !self.props.may_say(id, self.now) {
+                                return; // too many messages: not answered
+                            }
+                            if self.script_damage {
+                                self.script_in.push(ScriptIn::PropSet { from: id, prop });
+                            } else {
+                                self.prop_set(id, prop);
+                            }
                         }
                     }
                     blob::KIND_PROP_GONE if p.props => {
                         if let Some(prop) = blob::read_prop_gone(&body) {
-                            self.prop_gone((id, prop));
+                            if self.script_damage {
+                                self.script_in.push(ScriptIn::PropGone { from: id, id: prop });
+                            } else {
+                                self.prop_gone((id, prop));
+                            }
                         }
                     }
                     blob::KIND_HELLO_DROPS if !p.drops && self.cfg.weapon_drops => {
@@ -3488,13 +3503,16 @@ impl Core {
     }
 
     /// Player `id` made a prop for everyone, or it moved (W13): kept, and shown to the players near it.
-    fn on_prop_set(&mut self, id: u16, prop: blob::Prop) {
+    pub fn prop_set(&mut self, id: u16, prop: blob::Prop) {
+        if !self.players.contains_key(&id) {
+            return; // left meanwhile, and its props with it
+        }
         let at = self.player_pos(id);
         let bucket = self.bucket_of(id);
         let key = (id, prop.id);
         let name = self.players.get(&id).map(|p| p.name.clone()).unwrap_or_default();
         let holder = prop.held.and_then(|h| self.place_of(h.net));
-        match self.props.set(id, at, bucket, prop, holder, self.now) {
+        match self.props.set(id, at, bucket, prop, holder) {
             props::Verdict::New => {
                 let [x, y, z] = prop.pos;
                 self.log.push(format!("props: {name} (id {id}) shares prop #{} (model 0x{:X}) at {x:.1} {y:.1} {z:.1}", prop.id, prop.model));
@@ -3514,12 +3532,31 @@ impl Core {
             }
             // Its game is told, to ask again later. In the log it is a number in the line a minute.
             props::Verdict::Refused(_) => self.blob_to(id, blob::KIND_PROP_GONE, &blob::prop_hidden(id, prop.id)),
-            props::Verdict::Flood => {}
         }
     }
 
+    /// What player `id` attaches its prop to with this, when that is someone else's: another player, or a vehicle
+    /// that is not `id`'s. None: nothing new for a script to judge, or refused anyway.
+    pub fn foreign_holder(&self, id: u16, prop: &blob::Prop) -> Option<entities::EntityView> {
+        let held = prop.held?;
+        let target = self.entity_view(held.net).filter(|e| e.owner != id)?;
+        if self.props.get((id, prop.id)).is_some_and(|s| s.prop.held == prop.held) {
+            return None;
+        }
+        let verdict = self.props.judge(id, self.player_pos(id), prop, self.place_of(held.net));
+        (!matches!(verdict, props::Verdict::Refused(_))).then_some(target)
+    }
+
+    /// A script would not have `id`'s prop attached there: away for who saw it where it was, and its game is told, which
+    /// asks again after a while.
+    pub fn prop_refused(&mut self, id: u16, prop: u16) {
+        self.props.stats.refused += 1;
+        self.prop_gone((id, prop));
+        self.blob_to(id, blob::KIND_PROP_GONE, &blob::prop_hidden(id, prop));
+    }
+
     /// A prop is no more, its game says: those who were shown it are told.
-    fn prop_gone(&mut self, key: props::Key) {
+    pub fn prop_gone(&mut self, key: props::Key) {
         if self.props.get(key).is_none() {
             return;
         }

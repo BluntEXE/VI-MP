@@ -446,7 +446,9 @@ The server (`server/src/props.rs`) keeps up to 64 props of a player and 4096 in 
 player when told, and takes 40 messages a second from one (burst 400: what waited through an outage comes at once). It
 shows each to the players in the routing bucket it was made in, by the same ranges as players, looked at four times a
 second, so who comes later sees it where it is. It is taken away when its game says so or its player leaves. One it
-refuses is answered with PROP_GONE to its own game, which asks again after 5 s.
+refuses is answered with PROP_GONE to its own game, which asks again after 5 s. With resources running, their
+`propAttachEvent` can refuse one attached to another player or someone else's vehicle, answered the same way and taken
+away from those who saw it.
 
 A held prop is where its holder is, in its holder's routing bucket, and the 300 m are measured to the holder. Only
 clients that said they know held props are sent one: to a 0.3.7-beta.2 client it is gone while it is held.
