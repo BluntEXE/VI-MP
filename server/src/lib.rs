@@ -39,6 +39,7 @@ pub mod script;
 pub mod stream;
 pub mod sync;
 pub mod traffic;
+pub mod uids;
 pub mod world;
 pub mod world_objects;
 
@@ -191,9 +192,9 @@ pub struct Config {
     /// 10 ms: at most ~100 a second per client, and no wait at all with a few players. 0: each at once.
     pub relay_batch_ms: u64,
     /// Players whose game says HELLO_NPCS share the game's own people near them (ENTITY_PED claims) and see the
-    /// others'. Always on, no server.cfg setting: where two players meet, the client of the lower id makes the people
-    /// and the other removes its own (client/npcowner.h), so nobody sees them twice. An older client never says
-    /// HELLO_NPCS. Off (tests only): no answer to HELLO_NPCS, so no one shares any.
+    /// others'. Off for now, no server.cfg setting (2026-12-20, with the traffic: each game keeps a world of players
+    /// only): no answer to HELLO_NPCS, so no one shares any. true (tests only) is the old behaviour: where two players
+    /// meet, the client of the lower id makes the people and the other removes its own (client/npcowner.h).
     pub npc_sync: bool,
     /// vimp_npc_max: the most people one player shares at once (1..=MAX_NPC_CLAIMS, default 24); apart from the
     /// MAX_CLAIMS vehicles.
@@ -253,9 +254,11 @@ pub struct Config {
     /// S10 (vimp_npc_handover, off by default): hand over shared NPCs to the nearest capable player when their
     /// owner disconnects or releases them instead of deleting them.
     pub npc_handover: bool,
-    /// S13–S15: shared traffic and parked cars, always on (no server.cfg setting): where two players meet, the client
-    /// of the lower id makes the cars and the other removes its own (client/npcowner.h). S16, handing a car over when
-    /// its owner leaves, stays off for now.
+    /// S13–S15: shared traffic and parked cars, off for now (no server.cfg setting; 2026-12-20: a police car one player
+    /// saw stood in the other's game too, and the shared cars brought more trouble than they solved). Off, HELLO_TRAFFIC
+    /// gets no answer, so no client shares the game's own cars. true (tests only) is the old behaviour: where two
+    /// players meet, the client of the lower id makes the cars and the other removes its own (client/npcowner.h).
+    /// S16, handing a car over when its owner leaves, stays off.
     pub traffic_sync: bool,
     pub parked_sync: bool,
     pub traffic_handover: bool,
@@ -301,7 +304,7 @@ impl Default for Config {
             recv_batch: 64,
             min_client: None,
             server_keys: true,
-            npc_sync: true,
+            npc_sync: false,
             npc_max: DEFAULT_NPC_CLAIMS,
             npc_damage: true,
             vehicle_keep_ms: DEFAULT_VEHICLE_KEEP_MS,
@@ -315,8 +318,8 @@ impl Default for Config {
             max_dgram_bytes: vimp_proto::SNAPSHOT_MAX_BYTES,
             net_budget_kbps: 512,
             npc_handover: false,
-            traffic_sync: true,
-            parked_sync: true,
+            traffic_sync: false,
+            parked_sync: false,
             traffic_handover: false,
             traffic_max: traffic::DEFAULT_TRAFFIC_MAX,
             parked_max: traffic::DEFAULT_PARKED_MAX,
@@ -433,6 +436,8 @@ struct Player {
     voice_ack_at: u64,
     /// What goes after `license:` in its identifiers, if its HELLO had an install's key.
     license: Option<String>,
+    /// The number its license keeps on this server (uids.rs); None without a license.
+    uid: Option<u32>,
     /// It said it takes vehicles handed over and asks for seats (HELLO_VEHICLES): it is sent KIND_OWNER and
     /// KIND_SEAT, and vehicles may be handed to it. An older client keeps its vehicles and is handed none.
     vehicles: bool,
@@ -878,6 +883,8 @@ pub struct Core {
     bans: bans::Bans,
     /// Per-server keys and the licenses they are linked to (keys.rs).
     links: keys::Links,
+    /// player-ids.txt beside server.cfg (uids.rs): the number each license keeps here.
+    uids: uids::Uids,
     /// What HELLO_KEYS will tell a game that is joining, by its address (sent after WELCOME).
     key_states: HashMap<SocketAddr, u8>,
     /// The client version of a HELLO, until its player is in (`enter`).
@@ -1018,6 +1025,7 @@ impl Core {
             unix_at_zero: 0,
             bans: bans::Bans::default(),
             links: keys::Links::default(),
+            uids: uids::Uids::default(),
             key_states: HashMap::new(),
             client_versions: HashMap::new(),
             official: HashMap::new(),
@@ -1166,6 +1174,38 @@ impl Core {
 
     pub fn links(&self) -> &keys::Links {
         &self.links
+    }
+
+    /// player-ids.txt beside server.cfg (uids.rs).
+    pub fn set_uids(&mut self, uids: uids::Uids) {
+        self.uids = uids;
+    }
+
+    pub fn uids(&self) -> &uids::Uids {
+        &self.uids
+    }
+
+    /// The number a joining license keeps here, given now if it is new (logged, with a file that cannot be written).
+    fn assign_uid(&mut self, license: Option<&str>, name: &str) -> Option<u32> {
+        let now = self.unix_time();
+        let (n, new, saved) = self.uids.assign(license?, now)?;
+        if new {
+            self.log.push(format!("player ids: {name} is uid:{n} on this server from now on"));
+        }
+        if let Err(e) = saved {
+            self.log.push(format!("player ids: {e} (uid:{n} lasts until the server stops)"));
+        }
+        Some(n)
+    }
+
+    /// The number a player keeps on this server (uids.rs), joined only.
+    pub fn player_uid(&self, id: u16) -> Option<u32> {
+        self.players.get(&id).and_then(|p| p.uid)
+    }
+
+    /// The player on now whose number is `uid`.
+    pub fn player_by_uid(&self, uid: u32) -> Option<u16> {
+        self.players.iter().find(|(_, p)| p.uid == Some(uid)).map(|(&id, _)| id)
     }
 
     pub fn links_mut(&mut self) -> &mut keys::Links {
@@ -2419,6 +2459,7 @@ impl Core {
         }
         let (id, generation) = self.free_id();
         self.log.push(format!("join: {name} (id {id}) from {from}"));
+        let uid = self.assign_uid(license.as_deref(), &name);
         let mut nodes = BTreeMap::new();
         // The name, as a node of the player's entity: whoever sees it gets it with the rest.
         nodes.insert(NODE_IDENTITY, (1, name.as_bytes().to_vec()));
@@ -2473,6 +2514,7 @@ impl Core {
                 chat_muted: false,
                 voice_ack_at: 0,
                 license,
+                uid,
                 vehicles: false,
                 veh_hits: false,
                 veh_hit_window: (0, 0),
@@ -3384,6 +3426,16 @@ impl Core {
             return;
         }
         self.log.push(format!("chat: {name}: {line}"));
+        // "/id": who the player is here (a resource's own /id goes to it instead).
+        if word.as_deref() == Some("id") && !self.script_commands.contains("id") {
+            let uid = self.players.get(&id).and_then(|p| p.uid);
+            let line = match uid {
+                Some(n) => format!("You are #{id} {name} in this session; your ID on this server is uid:{n}, the same every time you join."),
+                None => format!("You are #{id} {name} in this session. Your game sends no install key, so you have no ID kept on this server."),
+            };
+            self.chat_to(id, 0, "", &line);
+            return;
+        }
         // "/kick 3", "/ban ..", "/players": a command of the server's or of a resource, not a line
         // for the others.
         if word.is_some_and(|w| admin::COMMANDS.contains(&w.as_str()) || self.script_commands.contains(&w)) {
@@ -3464,6 +3516,8 @@ impl Core {
     pub fn chat_commands(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         out.extend(admin::COMMANDS.iter().map(|c| c.to_string()));
+        // Answered by on_chat (uids.rs); the client runs its own /id with an older server.
+        out.push("id".into());
         let mut scripts: Vec<String> = self.script_commands.iter().filter(|c| !out.contains(c)).cloned().collect();
         scripts.sort();
         out.extend(scripts);

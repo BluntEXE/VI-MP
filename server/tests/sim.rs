@@ -1825,6 +1825,7 @@ mod handover {
         use vimp_proto::{VehState, NODE_MOTION, NODE_NPC_REACT, NODE_VEHSTATE};
         let xs = [0.0, 200.0];
         let (mut w, ids, car) = setup(Conditions::PERFECT, 5, &xs);
+        w.core.cfg.npc_sync = true;  // off as the server ships for now; this reads a shared person's reaction
         let (a, ida) = (ids[0], w.id(ids[0]));
         let see = |w: &World, net: u16| w.core.entity_view(net).unwrap();
         let drive = |w: &mut World| {
@@ -3997,10 +3998,10 @@ fn utc_dates_and_file_safe_names() {
 
 /// People shared (HELLO_NPCS): a client that says so is answered with the most it may share, may claim that many
 /// ENTITY_PED entities (apart from its vehicles), and the others see them; one that did not say so claims none.
-/// `npc_sync` is on as the server ships; off (tests only): no answer, no people.
+/// `npc_sync` is off as the server ships for now (no answer, no people); on (tests only): shared.
 #[test]
 fn people_are_shared_after_hello_npcs_within_their_own_limit() {
-    assert!(Config::default().npc_sync, "the game's own people are shared by default");
+    assert!(!Config::default().npc_sync, "the game's own people are not shared for now");
     use vimp_proto::{blob, Item, ENTITY_PED};
     fn items(core: &mut Core, to: SocketAddr) -> Vec<Item> {
         core.take_out()
@@ -5232,13 +5233,13 @@ fn a_game_that_never_reports_is_put_out_but_not_on_the_server_s_own_machine() {
     assert!(not_taken(&r).is_some_and(|s| s.contains("cannot be read")), "{:?}", r.core.log);
 }
 
-/// As the server ships: the game's own people, traffic and parked cars are shared (HELLO_NPCS and HELLO_TRAFFIC are
-/// answered; one game makes them where two players meet). Handing them over stays off.
+/// As the server ships for now: the game's own people, traffic and parked cars are not shared (HELLO_NPCS and
+/// HELLO_TRAFFIC get no answer); players' vehicles still are. Handing over stays off.
 #[test]
-fn ambient_people_and_traffic_are_shared_by_default() {
+fn ambient_people_and_traffic_are_not_shared_by_default() {
     use vimp_proto::{blob, Item};
     let cfg = Config::default();
-    assert!(cfg.npc_sync && !cfg.npc_handover && cfg.traffic_sync && cfg.parked_sync && !cfg.traffic_handover);
+    assert!(!cfg.npc_sync && !cfg.npc_handover && !cfg.traffic_sync && !cfg.parked_sync && !cfg.traffic_handover);
     let mut core = Core::new(cfg);
     core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 1), 0);
     let _ = core.take_out();
@@ -5259,8 +5260,8 @@ fn ambient_people_and_traffic_are_shared_by_default() {
         })
         .collect();
     assert!(answered.contains(&blob::KIND_HELLO_VEHICLES), "players' vehicles are still shared");
-    assert!(answered.contains(&blob::KIND_HELLO_NPCS), "the game's own people are shared (one game makes them where two players meet)");
-    assert!(answered.contains(&blob::KIND_HELLO_TRAFFIC), "and the game's own traffic and parked cars");
+    assert!(!answered.contains(&blob::KIND_HELLO_NPCS), "the game's own people are not shared");
+    assert!(!answered.contains(&blob::KIND_HELLO_TRAFFIC), "the game's own traffic and parked cars are not shared");
 }
 
 #[test]
@@ -5316,6 +5317,53 @@ fn scoped_player_baseline_survives_the_first_snapshot_being_dropped_with_legacy_
     let timeline = &observer.remotes[&source].timeline;
     assert_eq!(timeline.len(), 2, "a delayed pre-baseline pose and a repeated introduction do not change history");
     assert_eq!(timeline.nth(1), Some((40, at(12.0))));
+}
+
+/// Player numbers (uids.rs): the first license seen is uid:1, the next new one uid:2; a player who comes back keeps
+/// theirs, also after a restart (player-ids.txt). kick and ban take uid:<n>, and ban takes one of someone who is gone.
+#[test]
+fn each_license_keeps_its_number_on_the_server() {
+    use vimp_server::{admin, uids::Uids};
+    let dir = std::env::temp_dir().join(format!("vimp-sim-uids-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(vimp_server::uids::FILE);
+    let welcome = |core: &mut Core| match core.take_out().iter().find_map(|o| Msg::decode(&o.1)) {
+        Some(Msg::Welcome { id, .. }) => id,
+        m => panic!("{m:?}"),
+    };
+    let (ana, bea) = ("0123456789abcdef0123", "fedcba9876543210fedc");
+    let mut core = Core::new(Config::default());
+    core.set_uids(Uids::load(&file).unwrap());
+    core.on_datagram(addr(1), &Msg::hello_with_key("Ana", ana), 0);
+    let a = welcome(&mut core);
+    core.on_datagram(addr(2), &Msg::hello_with_key("Bea", bea), 10);
+    let b = welcome(&mut core);
+    // No key, no license: no number.
+    core.on_datagram(addr(3), &Msg::Hello { version: vimp_proto::VERSION, name: "Eva".into() }.encode(), 20);
+    let e = welcome(&mut core);
+    assert_eq!((core.player_uid(a), core.player_uid(b), core.player_uid(e)), (Some(1), Some(2), None));
+    assert_eq!(core.player_by_uid(2), Some(b));
+    assert!(core.log.iter().any(|l| l.contains("Bea is uid:2")), "{:?}", core.log);
+
+    // kick takes uid:<n> of someone who is on.
+    let said = admin::run(&mut core, &["kick".into(), "uid:2".into()], "console");
+    assert!(said[0].contains("kicked Bea"), "{said:?}");
+    assert_eq!(core.player_by_uid(2), None);
+    assert!(admin::run(&mut core, &["kick".into(), "uid:9".into()], "console")[0].contains("no player"));
+
+    // After a restart, from the file: Bea comes back under another session id and the same number.
+    let mut core = Core::new(Config::default());
+    core.set_uids(Uids::load(&file).unwrap());
+    core.on_datagram(addr(5), &Msg::hello_with_key("Bea", bea), 0);
+    let b2 = welcome(&mut core);
+    assert_eq!(core.player_uid(b2), Some(2));
+    // Ana is not on: ban uid:1 bans her license, and she is refused when she comes.
+    let said = admin::run(&mut core, &["ban".into(), "uid:1".into(), "griefing".into()], "console");
+    assert!(said[0].starts_with("banned"), "{said:?}");
+    core.on_datagram(addr(6), &Msg::hello_with_key("Ana", ana), 100);
+    assert!(matches!(core.take_out().iter().find_map(|o| Msg::decode(&o.1)), Some(Msg::Refuse { .. })));
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// `record` writes what a player's game sends (on foot, getting into its car, driving it, getting out) and a client

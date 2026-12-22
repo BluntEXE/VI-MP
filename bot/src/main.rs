@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use vimp_proto::client::Client;
 use vimp_proto::{
     appearance, health, rec, replay, weapon, Pose, DEFAULT_PORT, NODE_APPEARANCE, NODE_HEALTH, NODE_IDENTITY,
-    NODE_WEAPON,
+    NODE_TYPING, NODE_WEAPON,
 };
 
 /// a_m_m_aa_bigshot_beachpop_mixed_high_00 (gta6-coop's default; Jason and
@@ -338,6 +338,8 @@ struct Bot {
     last_show: u64,
     /// The showcase turn this bot last chatted in.
     said: usize,
+    /// --showcase: it shows the others it is typing (NODE_TYPING) before its line.
+    typing: bool,
     /// --activities: what this bot is doing, once there is a centre.
     acts: Option<activities::Acts>,
     /// --drops: what lies on the ground (id -> place, who dropped it), what this bot asked for, its last drop turn.
@@ -455,6 +457,7 @@ fn main() {
                 shown: (i16::MIN, false, u64::MAX, false),
                 last_show: 0,
                 said: usize::MAX,
+                typing: false,
                 acts: None,
                 ground: Default::default(),
                 asked: Default::default(),
@@ -743,7 +746,14 @@ fn main() {
                     "gg, that was close",
                 ];
                 let turn = (t / 6) as usize;
-                if t % 6 == 3 && turn % c.count.max(1) == k % c.count.max(1) && b.said != turn {
+                let mine = turn % c.count.max(1) == k % c.count.max(1);
+                // Typing for two seconds before its line (the name tag's dots, NODE_TYPING), done when it is sent.
+                let typing = mine && (1..3).contains(&(t % 6)) && b.said != turn;
+                if typing != b.typing {
+                    b.typing = typing;
+                    b.cl.set_node(id, NODE_TYPING, vec![u8::from(typing)]);
+                }
+                if t % 6 == 3 && mine && b.said != turn {
                     b.said = turn;
                     b.cl.send_blob(blob::KIND_CHAT, LINES[turn % LINES.len()].as_bytes());
                 }

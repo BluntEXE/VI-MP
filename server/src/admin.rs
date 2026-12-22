@@ -15,7 +15,10 @@ pub fn run(core: &mut Core, words: &[String], by: &str) -> Vec<String> {
 /// `run` for player `src` (0: the console or a resource), who `record` with no player means.
 pub fn run_from(core: &mut Core, words: &[String], by: &str, src: u16) -> Vec<String> {
     let args = &words[1.min(words.len())..];
-    let player = |core: &Core, a: &String| a.parse::<u16>().ok().filter(|&id| core.known_name(id).is_some());
+    // A player's id in this session, or `uid:<n>`, the number it keeps here (uids.rs), while it is on.
+    let player = |core: &Core, a: &String| {
+        a.parse::<u16>().ok().filter(|&id| core.known_name(id).is_some()).or_else(|| crate::uids::parse(a).and_then(|n| core.player_by_uid(n)))
+    };
     match words.first().map(|w| w.to_ascii_lowercase()).as_deref() {
         // vimp_world: the clock and weather every game shows.
         Some("worldtime") => {
@@ -81,19 +84,27 @@ pub fn run_from(core: &mut Core, words: &[String], by: &str, src: u16) -> Vec<St
             }
         }
         Some("kick") => {
-            let Some(first) = args.first() else { return vec!["usage: kick <id> [reason]".into()] };
+            let Some(first) = args.first() else { return vec!["usage: kick <id|uid:n> [reason]".into()] };
             let Some(id) = player(core, first) else { return vec![format!("no player {first}")] };
             let name = core.known_name(id).unwrap_or_default().to_string();
             core.kick(id, &args[1..].join(" "));
             vec![format!("kicked {name} (id {id})")]
         }
         Some("ban") => {
-            let Some(target) = args.first() else { return vec!["usage: ban <id|identifier> [minutes] [reason]  (0 minutes: permanent)".into()] };
+            let Some(target) = args.first() else { return vec!["usage: ban <id|uid:n|identifier> [minutes] [reason]  (0 minutes: permanent)".into()] };
             // The word after the target is the minutes when it is a whole number.
             let minutes = args.get(1).and_then(|m| m.parse::<u64>().ok());
             let reason = args[(1 + usize::from(minutes.is_some())).min(args.len())..].join(" ");
             let done = match player(core, target) {
                 Some(id) => core.ban_player(id, minutes, &reason, by),
+                // uid:<n> of someone who is not on: their license.
+                None if crate::uids::parse(target).is_some() => {
+                    let license = crate::uids::parse(target).and_then(|n| core.uids().license_of(n)).map(|l| format!("license:{l}"));
+                    match license {
+                        Some(l) => core.ban_identifier(&l, minutes, &reason, by),
+                        None => None,
+                    }
+                }
                 None if target.contains(':') => core.ban_identifier(target, minutes, &reason, by),
                 None => None,
             };

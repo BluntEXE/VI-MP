@@ -211,6 +211,9 @@ pub const NODE_LOOK: u8 = 24;
 pub const NODE_GRIME: u8 = 25;
 /// On a vehicle after HELLO_PLATES: u8 source (0 owner, 1 pinned by a server script), then 1..8 ASCII bytes.
 pub const NODE_PLATE: u8 = 26;
+/// On a player, from its owner: the chat is open to type (client/typing.h): u8 1 / 0, on each change and every 5 s
+/// while 1. The server passes it on as any node; an older client ignores it.
+pub const NODE_TYPING: u8 = 27;
 
 // Event kinds (things that happen at a moment).
 pub const EVENT_JUMP: u8 = 1;

@@ -41,7 +41,13 @@ VI:MP is not code-signed yet, so Windows SmartScreen may say "Windows protected 
    it cannot (an open game holds an older copy, for example), it says why before the game starts.
 3. Pick a server in the list (public servers, the ones you added, the ones on this PC and on your local network,
    with players and ping), or type `IP:port` in "Direct connect". If it is locked, type its password.
+   **Quick join** picks one for you: a public server that answers, has room, runs your version and has no
+   password, with players and a ping under 160 ms first, then the most players, then the lowest ping.
 4. Press Connect (or Enter, or double click): you land in freeroam.
+
+To bring a friend, select the server and press the link button next to Copy IP: it copies the server's invite
+link, `https://vimp.app/join/<address>`, which opens VI:MP on that server (the same page Discord's Join button
+opens). An address that only works on your PC or your local network has no invite link.
 
 The client stays in the layer's `mods` after that (install once). Next time you can open the game the way you
 always do (VODKA's launcher, AmericasLauncher, larp): VI:MP loads offline, says "Offline · F2 servers" bottom left,
