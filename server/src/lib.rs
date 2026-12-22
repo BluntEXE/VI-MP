@@ -66,6 +66,13 @@ pub const REPLACED_KEPT: usize = 4;
 /// How long a kicked player's PINGs are answered with REFUSE again, in case the first was lost.
 pub const KICKED_MEMORY_MS: u64 = 30_000;
 
+/// A VEHICLE node of a player who is too far from the car it names, waiting for a pose near it.
+struct FarSeat {
+    version: u16,
+    data: Vec<u8>,
+    until: u64,
+}
+
 /// A player just put out: its REFUSE, and the session it was for.
 struct Kicked {
     session: Option<u64>,
@@ -107,6 +114,10 @@ pub const HANDOVER_MS: u64 = 2_000;
 pub const OWNER_REACH: f32 = 150.0;
 /// The farthest (metres) a player may be from a vehicle to be given one of its seats.
 pub const SEAT_REACH: f32 = 12.0;
+/// A player who says it sits in a car farther than SEAT_REACH has this long for a pose near it to arrive, before the
+/// seat is ignored: a script that puts it into a far car says the seat and the new place at once, and the poses may be
+/// lost or come after.
+pub const FAR_SEAT_WAIT_MS: u64 = 600;
 /// A seat given on request is held this long for the player's VEHICLE node to say they sit there.
 pub const SEAT_HOLD_MS: u64 = 10_000;
 /// After a jack, how long the player pulled out may still name that seat in its VEHICLE node (its game takes a
@@ -954,6 +965,8 @@ pub struct Core {
     /// one since may still be listed: check `sees`). Ascending.
     seers: HashMap<u16, Vec<u16>>,
     kicked: HashMap<SocketAddr, Kicked>,
+    /// By player (see `far_seat_waits`).
+    far_seats: BTreeMap<u16, FarSeat>,
     /// New players are asked about before they join (see `deferral`).
     ask: bool,
     pending: BTreeMap<u16, deferral::Pending>,
@@ -1105,6 +1118,7 @@ impl Core {
             clock: world::Clock::default(),
             world_told_at: 0,
             explosions: world::Explosions::default(),
+            far_seats: BTreeMap::new(),
             explosions_logged: (0, 0, 0),
             explosions_log_at: 0,
             spoof_dropped: 0,
@@ -2668,7 +2682,7 @@ impl Core {
                     return;
                 }
                 let player_vehicle = node == NODE_VEHICLE && net == id && e.kind == ENTITY_PLAYER;
-                if player_vehicle && self.names_a_held_seat(id, &data) {
+                if player_vehicle && (self.names_a_held_seat(id, &data) || self.far_seat_waits(id, version, &data)) {
                     return;
                 }
                 if player_vehicle {
@@ -3772,6 +3786,7 @@ impl Core {
         self.flood.forget(id);
         self.sync.forget(id);
         self.drops.forget(id);
+        self.far_seats.remove(&id);
         self.world_objects.forget(id);
         self.rate_next.retain(|&(to, net), _| to != id && net != id);
         if let Some(l) = self.record_stop(id) {
@@ -4088,6 +4103,35 @@ impl Core {
         let (who, holder) = (self.who(id), self.who(h));
         self.log.push(format!("vehicle {vnet}: {who} says it sits in seat {seat}, held by {holder}: ignored"));
         true
+    }
+
+    /// Player `id` names a seat it is too far from, for now: kept until a pose of it near the car comes (`far_seats_step`)
+    /// or FAR_SEAT_WAIT_MS pass. Then `on_vehicle_node` decides as always.
+    fn far_seat_waits(&mut self, id: u16, version: u16, data: &[u8]) -> bool {
+        let kept = self.far_seats.remove(&id).filter(|k| k.version == version);
+        let Some((vnet, seat)) = read_vehicle(data) else { return false };
+        let Some(e) = self.entities.get(&vnet) else { return false };
+        if e.owner == id || e.seats.get(&seat).is_some_and(|h| h.0 == id) || self.within_seat_reach(id, vnet) != Some(false) {
+            return false;
+        }
+        let until = kept.map_or(self.now + FAR_SEAT_WAIT_MS, |k| k.until);
+        if self.now >= until {
+            return false;
+        }
+        self.far_seats.insert(id, FarSeat { version, data: data.to_vec(), until });
+        true
+    }
+
+    fn far_seats_step(&mut self, now: u64) {
+        let ready = |k: &FarSeat, id: u16| {
+            let car = read_vehicle(&k.data).map_or(0, |v| v.0);
+            now >= k.until || self.within_seat_reach(id, car) != Some(false)
+        };
+        let due: Vec<(u16, u16, Vec<u8>)> =
+            self.far_seats.iter().filter(|(id, k)| ready(k, **id)).map(|(id, k)| (*id, k.version, k.data.clone())).collect();
+        for (id, version, data) in due {
+            self.on_item(id, Item::Node { net: id, node: NODE_VEHICLE, version, data });
+        }
     }
 
     /// Whether player `id`'s last pose is within SEAT_REACH of vehicle `net`'s last pose, and in its routing bucket
@@ -4479,6 +4523,7 @@ impl Core {
                 self.log.push(format!("flood: {unauth} replies to addresses outside a session refused in the last {} s", ratelimit::FLOOD_LOG_MS / 1000));
             }
         }
+        self.far_seats_step(now);
         self.vehicles_step(now);
         self.area_step(now);
         self.combat_log(now);
