@@ -200,7 +200,7 @@ trust ([SECURITY.md](SECURITY.md)).
    the API beside it when it is found):
 
    ```
-   cmake -S client -B build\client -A x64 -DVICEHOOK_DIR=<ViceHook folder> -DVIMP_CSHARP=ON
+   cmake -S client -B build\client -A x64 -DVIMP_CSHARP=ON
    cmake --build build\client --config Release
    ```
 

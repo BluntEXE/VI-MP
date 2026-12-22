@@ -661,7 +661,7 @@ It is always on; an older client or server takes no part.
   game images they prepare and load as unsigned DLLs (`larp-image-<hash>.dll`). A client that places files so says
   LAYER in its HELLO_INTEGRITY. The client of 0.3.3 does not: its place 2 is only the folder of the layer's
   program, so the layer's other files come as place 3, and the server of 0.3.3 put every player out for them.
-- The server takes: `vimp.asi`, `ViceHook.dll` and `xinput1_4.dll` whose SHA-256 is the one of the release the
+- The server takes: `vimp.asi`, `xinput1_4.dll` and, from clients up to 0.3.x, `ViceHook.dll` whose SHA-256 is the one of the release the
   client's HELLO names (that release's `SHA256SUMS.txt` on GitHub, asked once and kept 30 minutes; or
   `client-hashes/<version>.txt` beside server.cfg; or the `client.sha256` of the release folder the server runs
   from, for its own version); the modules of the layer's own folders; signed modules from elsewhere; and whatever

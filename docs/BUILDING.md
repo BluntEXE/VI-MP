@@ -25,9 +25,8 @@ needs Windows, and anything that changes what players see needs a run in the gam
 ## What you need
 
 - Rust (cargo) and Visual Studio 2022 Build Tools with CMake (MSVC).
-- ViceHook, the base that joins `vimp.asi` to the game, is in [`third_party/vicehook`](../third_party/vicehook/VIMP.md)
-  (MIT, from [ACDevkit/vicehook](https://github.com/ACDevkit/vicehook)): nothing to download. `tools\build.cmd` builds it,
-  and so does `tools\build-vicehook.ps1` alone. Its CMake fetches MinHook 1.3.3.
+- What joins `vimp.asi` to the game is part of the client, in [`client/host`](../client/host/host.h): nothing to
+  download. The client's CMake fetches MinHook 1.3.3, which it uses to hook the game.
 - The in-game client uses the internal [GameHost API](GAMEHOST.md) for host-specific services.
 - libopus for the voice chat: `tools\fetch-opus.ps1`.
 - The example server, a submodule (`server-data`, from [VI-MP/server-data](https://github.com/VI-MP/server-data)):
@@ -60,12 +59,11 @@ tools\install.cmd C:\larp
      |
      +-- cargo build --release ........ target\release\vimp.exe, vimp-server.exe, vimp-bot.exe
      +-- cargo test --release
-     +-- tools\build-vicehook.ps1 ..... third_party\vicehook\build\Release\ViceHook.dll
-     +-- cmake client\ (x64) .......... build\client\Release\vimp.asi
+     +-- cmake client\ (x64) .......... build\client\Release\vimp.asi (and loader\xinput1_4.dll)
 ```
 
-`install.cmd` copies `ViceHook.dll`, `vimp.asi` and `vimp.ini` into `<larp>\mods\`. To take VI:MP out, delete those
-three files. A `vimp.exe` built from the repo does the same by itself when its window opens
+`install.cmd` copies `vimp.asi` and `vimp.ini` into `<larp>\mods\`. To take VI:MP out, delete those
+two files. A `vimp.exe` built from the repo does the same by itself when its window opens
 (`target\release\vimp.exe`: double click, or `vimp window` from a terminal).
 
 ## Tests
@@ -90,7 +88,7 @@ cargo test --release
   and the launcher's tests on Windows
   (`cargo test -p vimp`, how it finds each layer). The release workflow runs `cargo test` on Windows before it
   publishes. Nothing runs the game: say in the pull request what you tested there. The same tests run on each push to
-  `develop`, and only those runs save the CI caches (Rust's built dependencies, the ViceHook SDK): a pull request
+  `develop`, and only those runs save the CI caches (Rust's built dependencies): a pull request
   reads them from `develop` but never writes its own.
 - For changes to the client or its script runtimes, the Windows CI job builds JavaScript and C# support and runs
   portable client tests. It checks all changes in a push or pull request and builds the client and `scripts_test`
@@ -167,7 +165,7 @@ The installer is built from that folder with Inno Setup ([INSTALLER.md](INSTALLE
 
 ```text
 VI-MP/
-|-- client/         vimp.asi, the in-game client (C++, a ViceHook plugin), vimp.ini.example
+|-- client/         vimp.asi, the in-game client (C++; host/ joins it to the game), vimp.ini.example
 |-- server/         vimp-server, the dedicated server (Rust; Lua resources through mlua)
 |-- proto/          the wire protocol both sides share
 |-- cli/            vimp.exe: the launcher window and the `vimp` command line
@@ -181,7 +179,7 @@ VI-MP/
 |-- docs/           hosting, protocol, resources, FiveM compatibility, UI, voice, security, updates, releases
 |-- design/         identity sources and screenshots
 |-- assets/fonts/   Barlow, Barlow Condensed, Mr Dafoe
-`-- third_party/    CfxLua, mlua-sys, ViceHook, licences
+`-- third_party/    CfxLua, mlua-sys, licences
 ```
 
 The website, the public server list and the resource hub are separate repositories:

@@ -7,7 +7,7 @@ that is not listed here. (Still to be moved in: the addresses of `client/native_
 and `client/pendingguard.h`, which carry their own notes today.)
 
 - **Build:** Xbox Series `game_scarlett_master.exe` 1.0.2.1. PE timestamp `0x6AF783D4` (1794606036, the number in
-  ViceHook's `natives-1794606036.json`), `SizeOfImage` `0x0B06D000`, preferred base `0x140000000`.
+  `client/host/data/natives-1794606036.json`), `SizeOfImage` `0x0B06D000`, preferred base `0x140000000`.
 - **RVA:** every address below is relative to the image base of the running game (`GetModuleHandle(nullptr)`).
 - **Status column:** *source* = taken from the project named, not yet run by us; *seen* = VI:MP ran it in the game
   (say in which version).
@@ -121,7 +121,7 @@ Source: [VIper](https://github.com/viper-community/viper) (GPL-3.0), `crates/vip
 | `MOVIE_DRAW_UNREGISTER` | `0x0102D8E0` | `void (component)` | `56 57 48 83 EC 28 48 89 CE 48 8D 0D 98 9D 4C 06 E8 4B 72 FD FE 8B 3D B1` |
 | `GFX_VALUE_RELEASE` | `0x00EAEC00` | `void (Value*, u64 data)`; drops the reference of a managed value read back | `56 57 48 83 EC 28 B8 8F 00 00 00 23 41 18 44 8D 40 F8 41 83 F8 03 0F 83` |
 | `LOCK_ENTER` | `0x00004B40` | `void (lock)`; recursive lock | `41 57 41 56 56 57 55 53 48 83 EC 28 8B 69 1C 48 8B 19 65 48 8B 04 25 58` |
-| `LOCK_LEAVE` | `0x04D9DAB0` | `void (lock)`; the lock: owner in the high half of its first word, depth at `+0x10`. Our ViceHook also uses this pair to give back the natives' own lock after one faults (`third_party/vicehook/src/native_lock.h`; it finds that lock at start and logs it) | `48 8B 01 FF 49 10 75 2A 49 B8 00 00 00 00 FF FF FF FF 44 8D 48 FF 48 89` |
+| `LOCK_LEAVE` | `0x04D9DAB0` | `void (lock)`; the lock: owner in the high half of its first word, depth at `+0x10`. The client's host also uses this pair to give back the natives' own lock after one faults (`client/host/native_lock.h`; it finds that lock at start and logs it) | `48 8B 01 FF 49 10 75 2A 49 B8 00 00 00 00 FF FF FF FF 44 8D 48 FF 48 89` |
 | `MOVIE_MGR_READ` | `0x0059D4A0` | `MovieMgr* ()`; `mov rax, [rip+X]; ret`, X = `MOVIE_MGR` (only for the game's own movies) | `48 8B 05 01 D7 3F 09 C3` |
 | `MOVIE_VIEW_REQUEST` | `0x0059D4B0` | `View* (mgr, const ViewParams*)`; a view of one of the game's own movies (not needed for name tags) | `56 57 48 83 EC 38 48 89 D7 48 8D 54 24 28 49 89 F8 E8 7A 08 00 00 B9 00` |
 
@@ -229,7 +229,7 @@ projects and are taken from their GPL-3.0 sources; VI:MP is GPL-3.0-or-later. Co
 
 `GET_SCREEN_COORD_FROM_WORLD_COORD` (`0x3374F13934AF2850`, handler at game+`0x3C0C570`) answers in build
 1794606036: `BOOL (Vector3 world, float* x, float* y)`, the vector in two cells and one float in the low half
-of each out cell. Seen in the game on 2026-12-15 through ViceHook's console: a point 5 m in front of the camera
+of each out cell. Seen in the game on 2026-12-15 through the native console: a point 5 m in front of the camera
 gives `0.49997, 0.49931`; a point behind it gives false and `-1, -1`. `client/screenproj.h` uses it to place the
 name tags and keeps the calibrated camera reading as the fallback.
 
@@ -308,7 +308,7 @@ the feature disabled. No hook or recurring work is required.
 
 The Lua host tracks the first pointer argument to the removal natives
 `0xB8555AB50D3C3625` and `0xC1E34A625065B4E0` only when the game clears it.
-ViceHook lists the second native as unnamed. On 1.0.2.1 the first handler
+The NativeDB lists the second native as unnamed. On 1.0.2.1 the first handler
 at `0x44C2080` calls `0x5E53300` and the second at `0x44C2030` forwards
 to `0x44F1FF0`, which calls the same routine with its first argument.
 This was checked statically. The client never invokes those addresses directly.
@@ -662,7 +662,7 @@ text over the network, after a vehicle left and re-entered streaming range, and 
 | `0x03D3B2B0` | `kApply` | Refresh the drawable with the tagged owner and plate data. |
 
 On the script thread the client checks the timestamp, the first 16 bytes at each RVA and the availability of
-`GET_VEHICLE_PLATE_TYPE` (`0x326D86CE4371B078`, `Hash (Entity)` in ViceHook). The handle must name a live
+`GET_VEHICLE_PLATE_TYPE` (`0x326D86CE4371B078`, `Hash (Entity)` in the NativeDB). The handle must name a live
 vehicle and `vehicleObject` must resolve a vehicle id. Plate type 3 has no plate. A missing visual, plate
 or font (`data + 0x88`, metadata at `font + 0x10`) can mean the vehicle is still loading.
 

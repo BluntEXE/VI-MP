@@ -59,7 +59,7 @@ end)
 
 ## Calling GTA VI game natives
 
-`vimp.asi` exposes **6,829** GTA VI natives (Xbox Series build `1.0.2.1`) via ViceHook:
+`vimp.asi` exposes **6,829** GTA VI natives (Xbox Series build `1.0.2.1`):
 
 ```lua
 local ped = PlayerPedId()
@@ -635,13 +635,12 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 - **`GetGamepadButtons()`** (VI:MP): the controller's buttons as XInput's `wButtons` bits (`XINPUT_GAMEPAD_*`: d-pad up `0x1`, down `0x2`, left `0x4`, right `0x8`, Start `0x10`, Back `0x20`, LB `0x100`, RB `0x200`, A `0x1000`, B `0x2000`, X `0x4000`, Y `0x8000`), or `nil` when no controller is connected or the game is not in front. Every pad ViceHook reads, merged (XInput pads, and under larp the SDL ones, PlayStation pads included), never blocked: it works while a page holds the keyboard, when the game's d-pad, A and B are blocked and `IsControlPressed` sees nothing. Poll it each frame to drive a menu with the pad. `pad=` in `vimp.ini` does not apply to it.
 - **`SetGameMouseBlocked(on)`** (VI:MP): while `true` the game reads no mouse: the camera does not turn, and clicks and the wheel do not reach it, from the next frame until `false` or the resource stops. The page's own cursor keeps moving. A page that holds the cursor *without* `SetNuiFocusKeepInput` gets this without asking; call it for a page that keeps the game's input (`SetNuiFocusKeepInput(true)` + `SetNuiFocus(false, true)`, with `SetGameKeyboardBlocked(true)` for the keys) or for a resource that drags or aims with the mouse itself. VI:MP filters what the game reads: its raw mouse (`GetRawInputData`, `GetRawInputBuffer`) and its button polls (`GetAsyncKeyState`), in the game's and the layer's modules; `vimp.log` says which of these the game used and what was held back ([NUI.md](NUI.md#in-game-mode-always-on), point 4). Guard the call (`if SetGameMouseBlocked then ... end`) for older clients.
 
-### Keys reserved by ViceHook / game layers (avoid binding these in resources)
+### Keys reserved by VI:MP / game layers (avoid binding these in resources)
 
 | Key | Used by |
 |---|---|
-| `F4` | ViceHook menu |
 | `F5` – `F10` | Game layer (larp / VODKA modes, cursor lock, camera, performance panel, settings) |
-| `` ` `` (`OEM_3`) | ViceHook's native console (`reload` there reloads the plugins; Insert no longer does) |
+| `` ` `` (`OEM_3`) | The native console |
 | `F2`, `F3`, `F8`, `F11`, `T`, `N` | Default VI:MP keys (configurable in `vimp.ini`; `F8` is hidden from the game layer) |
 
 ---

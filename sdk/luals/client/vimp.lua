@@ -400,7 +400,7 @@ NetworkSetVoiceChannel = function(...) end
 function PlayerId() end
 
 --- Binds a keyboard key to a client command registered with RegisterCommand().
---- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
+--- Avoid F5-F10 (game layer / VODKA), and OEM_3/` (the native console) because the game layer also receives those keys.
 ---@param commandString string #Command to execute (prefix '+' runs +cmd on press and -cmd on release).
 ---@param description string #Human-readable key description.
 ---@param defaultMapper string #Input mapper ('keyboard'; pad and mouse not yet supported).
@@ -590,7 +590,7 @@ function TriggerServerEventInternal(eventName, payload, len) end
 function VimpIsLoadingScreenShown() end
 
 --- Client runtime catalogue seed. Game-native names: ScriptHook VI NativeDB
---- (CC BY 4.0, https://github.com/modpapi/scripthook-vi), via ViceHook.
+--- (CC BY 4.0, https://github.com/modpapi/scripthook-vi).
 --- Adapted here to VI:MP Lua ABI and editor annotations.
 
 --- Client native from the runtime catalogue (corroborated).

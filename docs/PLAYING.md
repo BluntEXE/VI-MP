@@ -36,8 +36,8 @@ VI:MP is not code-signed yet, so Windows SmartScreen may say "Windows protected 
 
 1. Open VI:MP. The first time, a quick setup asks which build you play with (larp, VIctory or Darner), its folder,
    the game exe if the build does not know it, and your player name. Later: Settings > Run quick setup.
-2. The window puts `ViceHook.dll` and `vimp.asi` into the layer's `mods\` folder (and `vimp.ini` the first time),
-   and does it again before each Connect when they are missing or another version. The footer shows their state. If
+2. The window puts `vimp.asi` into the layer's `mods\` folder (and `vimp.ini` the first time),
+   and does it again before each Connect when it is missing or another version. The footer shows its state. If
    it cannot (an open game holds an older copy, for example), it says why before the game starts.
 3. Pick a server in the list (public servers, the ones you added, the ones on this PC and on your local network,
    with players and ping), or type `IP:port` in "Direct connect". If it is locked, type its password.

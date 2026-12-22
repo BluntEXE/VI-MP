@@ -1,7 +1,7 @@
 # The VI:MP in-game interface
 
 Code: `client/ui.h` (included by `vimp.cpp`; turns players into simple views) and `client/ui_kit.h` (the drawing:
-colours, typeface and shapes of the identity, see `docs/IDENTITY.md`). ViceHook only draws rectangles, text in Segoe
+colours, typeface and shapes of the identity, see `docs/IDENTITY.md`). The overlay only draws rectangles, text in Segoe
 UI, and images, so `ui_kit.h` draws each string in Barlow Condensed into a texture.
 
 ## What it shows
@@ -25,7 +25,7 @@ UI, and images, so `ui_kit.h` draws each string in Barlow Condensed into a textu
 - **Chat**, bottom left above the badge: the last 7 lines for 14 s each, the server's own lines (joins, leaves) in
   italics. T opens the entry line, Enter sends, Esc closes; while it is open the game gets no keyboard. Lines are
   typed with the game window's keyboard layout, accents with dead keys included (´ then a gives á). What players type
-  is drawn in ViceHook's own Segoe UI, not as textures: every texture stays until the game closes, and a chat would
+  is drawn in the overlay's own Segoe UI, not as textures: every texture stays until the game closes, and a chat would
   run out of them. Each line also goes to `vimp.log` as `chat: ...`.
   Each line sits on a plate with an edge in the sender's colour, long
   lines wrap, `/me` lines read "* Name waves", and the answers of our commands carry a small tag (HELP, TP, POS).
@@ -72,7 +72,7 @@ the weapon, passenger and point keys). A key set by hand that the launcher does 
 | Key | Default | What it does |
 |---|---|---|
 | `tag_range` | 150 | metres up to which tags show |
-| `players_key` | F3 | key for the list (F4 to F10 belong to larp and ViceHook; F11 is the debug panel) |
+| `players_key` | F3 | key for the list (F4 to F10 belong to larp; F11 is the debug panel) |
 | `ui_scale` | 1 | everything bigger or smaller (0.5 to 3) |
 | `chat_key` | Enter | the key that opens the chat (Enter: the main one or the keypad's) |
 | `voice_key` | N | push to talk |
