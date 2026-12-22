@@ -338,6 +338,7 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 72 | HELLO_PROPS | client: u8 what it knows (bit 0: held props; 0.3.7-beta.2 sends nothing); server: u8 how many props one player may share, u8 what it knows (as the client's; missing in 0.3.7-beta.2) | client after WELCOME, then server reply. See [Props of scripts](#props-of-scripts). |
 | 73 | PROP_SET | from the server first u16 owner; u16 id, u8 flags (1 hidden, 2 no collision), u64 model, f32 x, y, z, f32 rotation x, y, z (radians, order 2); with flag 4 (held) also u16 network id of the holder, i32 bone, f32 offset x, y, z, f32 rotation x, y, z, u8 booleans, u8 rotation order | Client: this prop of mine is there, new or moved. Server: this prop of that player's is near you, or moved. |
 | 74 | PROP_GONE | from the server first u16 owner; u16 id | Client: this prop of mine is no more, or something the others do not have holds it. Server: take it away; with the receiver as the owner: refused, it may ask again later. |
+| 75 | OBJ_MOVED | u32 model, f32 x, y, z its home (where it stands on the map), u8 1 at rest / 0 moving, f32 x, y, z, f32 rotation x, y, z (radians, order 2) | Both ways, between sides that both said `OBJECTS_MOVES` in HELLO_OBJECTS: a loose object of the map that a player moved. Empty, from the server: put them all back. See [Loose objects](#loose-objects). |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -445,6 +446,28 @@ solid there while held, so it does not push who holds it.
 The others' games make one that nothing holds as a frozen, solid prop that glides to each new place in 120 ms; one moved more than 5 m at
 once is placed. When either side never says HELLO_PROPS (an older client or server) nothing is sent, and the prop is in
 its own game only, as before.
+
+## Loose objects
+
+A cone, a box or a dumpster that a player knocks over or pushes (W6, X7; `client/moved.h`, `server/src/moved.rs`). Every
+game has the same object at the same place of the map and nobody owns it, so it is named by its model and that place, its
+home. HELLO_OBJECTS carries `OBJECTS_MOVES` (2) both ways; without it from either side nothing is sent, and the object
+moves in one game only, as before.
+
+A client looks at the objects within 40 m. One that stood for 1 s and then moves 25 cm, or 5 cm while it turns 0.35 rad,
+is told by the game of the player who may have moved it: within 3 m of it on foot or 8 m at the wheel, with no other
+player nearer. It says where it is ten times a second, 20 messages a second for all, and once more when it has been still
+for half a second. Not told: what a script made, what someone holds, what the game's own people and cars move, and what a
+shot or an explosion throws from farther off.
+
+The server takes 40 messages a second from one player (burst 200), no farther than 150 m from them and 500 m from its
+home. While one player moves an object, and for 1.5 s after their last word, another who says something of it is told where
+it is instead. It passes a move to the players in range in the same routing bucket, and the rest to all of the bucket. It
+keeps the last place of 1024 objects for who joins or comes into the bucket (who is first sent an empty one). What a
+player was moving when they left rests where it was.
+
+The others put the object of that model within 1 m of that home there, gliding as a prop does, again whenever the game
+makes it anew, and leave it to their own game once it rests or nothing was said of it for 2 s.
 
 ## The game's own people (NPCs)
 
@@ -772,7 +795,7 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
 | Kind | Name | Body | Direction |
 |---|---|---|---|
 | 41 | `HELLO_NET` | `u8 flags` (`NET_BATCH`, `NET_QUANT`, `NET_DELTA` (reserved: never answered), `NET_TOKEN`, `NET_PLAYER_BASELINE`), optional `u32 token` (server -> client) | both ways |
-| 42 | `HELLO_OBJECTS` | client: optional `u8 flags` (`OBJECTS_TRUE_BROKEN` = 1: it reports an object as broken only when `HAS_OBJECT_BEEN_BROKEN` says so); server: empty | both ways (S4). A client that sends no flags (before this) read `GET_OBJECT_FRAGMENT_DAMAGE_HEALTH`, which is 0 for every object that does not break, and reported those as broken: the server sends it the broken objects as before but ignores its `OBJ_STATE` |
+| 42 | `HELLO_OBJECTS` | client: optional `u8 flags` (`OBJECTS_TRUE_BROKEN` = 1: it reports an object as broken only when `HAS_OBJECT_BEEN_BROKEN` says so); server: `u8 flags`, empty in an older one | both ways (S4). A client that sends no flags (before this) read `GET_OBJECT_FRAGMENT_DAMAGE_HEALTH`, which is 0 for every object that does not break, and reported those as broken: the server sends it the broken objects as before but ignores its `OBJ_STATE`. `OBJECTS_MOVES` = 2, from the client and in the server's answer: `OBJ_MOVED` is known |
 | 43 | `OBJ_STATE` | `u32 model`, `f32 x, y, z`, `u8 state` (`OBJ_BROKEN`, `OBJ_LOOTED`, `OBJ_FRAG`), `u8 frag_idx`, `u16 flags` | both ways (S4) |
 | 44 | `NPC_RELEASE` | `u16 net` | client -> server (`vimp_npc_handover`, S10) |
 | 45 | `HELLO_TRAFFIC` | client: empty; server: `u8 max_traffic`, `u8 max_parked`, `u8 flags` (bit 0 handover, bit 1 parked) | both ways (S13–S16). Not sent or answered for now: clients from 0.3.6 never send it and servers from 0.3.6 do not answer it, so the game's own cars are not shared (servers from 0.3.5-beta.1 to 0.3.6-beta.5 answered it always). Where two players meet, one game makes the cars, as for people ("The game's own people"), with `traffic_radius` + 25 m as the keep range; the others drop theirs (GONE) and remove them with the people in them who are not players. A traffic or parked car a player drives is that player's car from then on: the server forgets its traffic kind (handed over and kept like any player's car), clients forget it on its KIND_OWNER, and a game that gets into a car it shares as traffic sends GONE for it before claiming it as its own |
