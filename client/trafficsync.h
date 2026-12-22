@@ -244,7 +244,7 @@ inline bool onOwner(uint16_t net, uint16_t owner) {
 
 inline bool guardedIsMissionVeh(Entity ref, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(0xB24B442EEC7E6F09ull, ref) != 0;
+        out = gta::invoke<BOOL>(0xB24B442EEC7E6F09ull, ref) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -361,7 +361,7 @@ inline void step(Ped me, uint64_t now) {
             if (rm.kind == ENTITY_VEHICLE && rm.spawned && ENTITY::DOES_ENTITY_EXIST(rm.ped))
                 if (uintptr_t p = resolveEntity(&rm.ped)) skip.insert(p);
         if (pedread::read(me, pedread::State::in_any_vehicle)) {
-            Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+            Entity v = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
             if (v.valid())
                 if (uintptr_t p = resolveEntity(&v)) skip.insert(p);
         }
@@ -458,7 +458,7 @@ inline void step(Ped me, uint64_t now) {
         p.heading = ENTITY::GET_ENTITY_HEADING(sv.ref);
         // Its pitch, roll and velocity, as a player's car is sent (vimp.cpp): sent as 0 before, its copies were
         // steered to it at 0 m/s, left alone between poses and pulled after them.
-        Vector3 r = vh::invoke<Vector3>(0x3CD34B701F635079ull, sv.ref, 2);  // GET_ENTITY_ROTATION
+        Vector3 r = gta::invoke<Vector3>(0x3CD34B701F635079ull, sv.ref, 2);  // GET_ENTITY_ROTATION
         p.rot[0] = r.x;
         p.rot[1] = r.y;
         if (sv.prevT && now > sv.prevT) {

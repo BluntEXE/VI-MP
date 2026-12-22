@@ -65,21 +65,21 @@ void theirs(float x, float y, float z, uint64_t now) {
 
 bool askSphere(int type, Vector3 at, float r, bool& yes) {
     __try {
-        yes = vh::invoke<BOOL>(0x27D3446F29D227B9ull, type, at, r) != FALSE;  // IS_EXPLOSION_IN_SPHERE
+        yes = gta::invoke<BOOL>(0x27D3446F29D227B9ull, type, at, r) != FALSE;  // IS_EXPLOSION_IN_SPHERE
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool askArea(Vector3 lo, Vector3 hi, bool& yes) {
     __try {
-        yes = vh::invoke<BOOL>(0xEC5DA52C7C6E45BCull, -1, lo, hi) != FALSE;  // IS_EXPLOSION_IN_AREA
+        yes = gta::invoke<BOOL>(0xEC5DA52C7C6E45BCull, -1, lo, hi) != FALSE;  // IS_EXPLOSION_IN_AREA
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool addExplosion(Vector3 at, int type) {
     __try {
-        vh::invoke<void>(0x6256DACF8290A709ull, at, type, 1.0f, TRUE, FALSE, 1.0f);  // ADD_EXPLOSION
+        gta::invoke<void>(0x6256DACF8290A709ull, at, type, 1.0f, TRUE, FALSE, 1.0f);  // ADD_EXPLOSION
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -90,7 +90,7 @@ blast::Blasts g_blasts;  // the others' explosions shown lately: which HURT is o
 // The entity's explosion proof, on or off, its others left as they are. `was`: whether it had it.
 bool setProof(Entity e, bool on, bool& was) {
     __try {
-        const int proofs = vh::invoke<int>(0x05EF7715930F2528ull, e);  // GET_ENTITY_PROOFS
+        const int proofs = gta::invoke<int>(0x05EF7715930F2528ull, e);  // GET_ENTITY_PROOFS
         was = (proofs & boomshield::kExplosionProof) != 0;
         if (was != on) ENTITY::SET_ENTITY_PROOFS(e, proofs ^ boomshield::kExplosionProof, FALSE);
         return true;

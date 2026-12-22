@@ -2,7 +2,7 @@
 //
 //   ui_preview <background.jpg> <out.png> [width height] [scene]
 //
-// It stands in for ViceHook's overlay: rectangles, Segoe UI text and images, painted with GDI+ in the same
+// It stands in for the host's overlay: rectangles, Segoe UI text and images, painted with GDI+ in the same
 // order. Scenes: 0 everything (every part with sample players), 1 joining, 2 no answer, 4 the settings menu,
 // 5 voice (we talk, two others talk), 6 the menu's voice rows, 7 voice problems (no reply, silent microphone),
 // 8 waiting on playerConnecting, 9 refused with a long reason, 10 the menu's debug page (more rows than fit: scrolled),
@@ -38,7 +38,7 @@ void vimp::gamehost::GameRenderer::rect(float x, float y, float w, float h, uint
     g_out->FillRectangle(&b, x * g_w, y * g_h, w * g_w, h * g_h);
 }
 void vimp::gamehost::GameRenderer::text(const char* utf8, float x, float y, float size, uint32_t rgba, int) {
-    // ViceHook's face is Segoe UI SemiBold (kit::plainMeasure measures with it), drawn as typographic text.
+    // the host's face is Segoe UI SemiBold (kit::plainMeasure measures with it), drawn as typographic text.
     Gdiplus::FontFamily fam(L"Segoe UI Semibold");
     Gdiplus::Font f(fam.IsAvailable() ? &fam : Gdiplus::FontFamily::GenericSansSerif(), size * g_h, Gdiplus::FontStyleRegular,
                     Gdiplus::UnitPixel);

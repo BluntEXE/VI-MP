@@ -14,7 +14,7 @@
 // GPL-3.0-or-later, Copyright (c) the ReVIvedMP contributors; and from viper (https://github.com/viper-community/viper,
 // commit e13baa4), crates/viper-rt/src/engine.rs (`outfit_items`, `outfit_request`) with the addresses, offsets and
 // native hashes of crates/viper-layout/src/game.rs, GPL-3.0-or-later, Copyright (c) the viper contributors.
-// Changed: written in C++ for VI:MP's client; natives are called by hash through ViceHook, the game's functions only
+// Changed: written in C++ for VI:MP's client; natives are called by hash through the host, the game's functions only
 // after their first bytes match the dump, every call and read guarded; the list is not written into the outfit
 // directly and the outfit's asset references are not used (see outfit.h); the copy must pass the ped guard and have
 // its clothes part before it is captured or dressed (ReVIved's A126 crash). `outfit_allow` from the same file (A115),
@@ -182,7 +182,7 @@ bool on() {
         logf("outfit: off: outfit_sync=0");
         return false;
     }
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_base) {
         logf("outfit: off: no game image");
         return false;
@@ -240,39 +240,39 @@ bool on() {
 struct Cells { uint64_t a, b; };
 
 bool nCreate(uint32_t& h) {
-    __try { h = vh::invoke<uint32_t>(kCreate); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { h = gta::invoke<uint32_t>(kCreate); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     return (h & 0xFFFF) != 0xFFFF;
 }
 void nRelease(uint32_t h) {
-    __try { vh::invoke<void>(kRelease, h); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    __try { gta::invoke<void>(kRelease, h); } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 bool nCapture(Ped p, uint32_t h) {
-    __try { return vh::invoke<bool>(kCapture, p, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kCapture, p, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool nAddItem(uint32_t h, uint64_t key) {
-    __try { return vh::invoke<bool>(kAddItem, h, key); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kAddItem, h, key); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool nRequestId(uint32_t h, uint64_t out[2]) {
     Cells c{};
-    __try { c = vh::invoke<Cells>(kRequestId, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { c = gta::invoke<Cells>(kRequestId, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     out[0] = c.a;
     out[1] = c.b & 0xFFFFFFFFull;
     return true;
 }
 bool nIsLoaded(const uint64_t r[2]) {
-    __try { return vh::invoke<bool>(kIsLoaded, r[0], r[1]); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kIsLoaded, r[0], r[1]); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool nBody(Ped p, uint32_t h) {
-    __try { return vh::invoke<bool>(kBody, p, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kBody, p, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 uint32_t nSlot(uint32_t item) {
-    __try { return vh::invoke<uint32_t>(kSlot, item); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    __try { return gta::invoke<uint32_t>(kSlot, item); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 bool nFits(Ped p, uint32_t item) {
-    __try { return vh::invoke<bool>(kFits, p, item); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kFits, p, item); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool nApply(Ped p, const uint64_t r[2]) {
-    __try { return vh::invoke<bool>(kApply, p, r[0], r[1], false); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kApply, p, r[0], r[1], false); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool request(uint32_t h) {
     alignas(16) uint64_t done[4] = {0, 0, 0, 0}, failed[4] = {0, 0, 0, 0};
@@ -695,7 +695,7 @@ struct LocalPiece {
 
 bool removeLocalPiece(Ped p, uint32_t item) {
     __try {
-        vh::invoke<void>(ometa::kTakeOffNative, p, item);
+        gta::invoke<void>(ometa::kTakeOffNative, p, item);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -705,7 +705,7 @@ bool wearLocalPiece(Ped p, const uint8_t* key) {
     memcpy(&lo, key, 8);
     memcpy(&hi, key + 8, 4);
     __try {
-        return vh::invoke<bool>(ometa::kWearNative, p, lo, hi, true);
+        return gta::invoke<bool>(ometa::kWearNative, p, lo, hi, true);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 

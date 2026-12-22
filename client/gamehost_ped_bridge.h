@@ -1,6 +1,6 @@
 #pragma once
 
-#include <types.h> // SDK Ped and Vehicle in legacy consumers
+#include "host/types.h"  // Ped, Vehicle, Vector3
 #include "gamehost/ped.h"
 
 // Keep SDK conversion outside callers' SEH frames. These wrappers do not

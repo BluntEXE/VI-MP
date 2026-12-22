@@ -150,7 +150,7 @@ struct FrameLoop {
 
 // The routing of one message. `held`: the key (vk) went to the page down and has not come up yet, so its up goes
 // to the page too, whatever the focus is now. The game reads its keyboard with GetAsyncKeyState, not with these
-// messages (phone.h), so taking them only keeps them from ViceHook's key handlers (chat, console, F-keys), as in
+// messages (phone.h), so taking them only keeps them from the host's key handlers (chat, console, F-keys), as in
 // the window mode where the game's window got no key while a page had the keyboard; blockGameInput keeps the keys
 // from the game itself (scripts.cpp). keepInput changes that block, not this.
 inline Route route(UINT msg, WPARAM wp, const Focus& f, bool held) {

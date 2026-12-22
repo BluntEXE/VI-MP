@@ -78,7 +78,7 @@ struct Sweep {
 // The game's table of references; false: not readable.
 bool refTable(uint32_t& capacity, uint32_t& used) {
     capacity = used = 0;
-    const uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    const uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     uint64_t table = 0;
     return base && readU64(base + kRefTableRva, table) && plausiblePtr(table) && readU32(table + 0xC, capacity) &&
            readU32(table + 0x10, used);
@@ -104,7 +104,7 @@ bool refRoom(refbudget::For who) {
 // The reference the entity has, else a new one while refRoom allows it.
 bool guardedMakeRef(uintptr_t obj, Entity& out, refbudget::For who = refbudget::For::Client) {
     out = Entity{};
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base || !obj) return false;
     using Fn = void (*)(uintptr_t, Entity*, int);
     __try {
@@ -124,7 +124,7 @@ bool refOf(uintptr_t obj, Entity& out, refbudget::For who = refbudget::For::Clie
 
 bool guardedBool(uint64_t hash, Entity e, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(hash, e) != 0;
+        out = gta::invoke<BOOL>(hash, e) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -151,7 +151,7 @@ std::unordered_set<uintptr_t> keptPointers(Ped me, int& n, std::unordered_set<ui
     auto addWithCar = [&](Ped p) {
         add(p);
         if (p.valid() && pedread::read(p, pedread::State::in_any_vehicle))
-            add(vh::invoke<Entity>(0xE5D157829F6B52FEull, p, FALSE));  // GET_VEHICLE_PED_IS_USING
+            add(gta::invoke<Entity>(0xE5D157829F6B52FEull, p, FALSE));  // GET_VEHICLE_PED_IS_USING
     };
     addWithCar(me);
     for (auto& [l, mv] : g_myVehicles) add(mv.veh);
@@ -288,7 +288,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
                 }
                 // In a car we keep (a remote's copy, or shared traffic): stays.
                 if (pedread::read(t.ref, pedread::State::in_any_vehicle)) {
-                    Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, t.ref, FALSE);
+                    Entity v = gta::invoke<Entity>(0xE5D157829F6B52FEull, t.ref, FALSE);
                     uintptr_t vp = v.valid() ? resolveEntity(&v) : 0;
                     if (vp && (keep.count(vp) || trafficsync::shares(vp))) {
                         ++j.skipRemote;
@@ -328,7 +328,7 @@ bool guardedDelete(Entity ref, bool vehicle) {
     __try {
         ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ref, TRUE, TRUE);
         Entity r = ref;  // the DELETE_* natives take the address of a reference and clear it
-        if (vehicle) vh::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&r));  // DELETE_VEHICLE
+        if (vehicle) gta::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&r));  // DELETE_VEHICLE
         else PED::DELETE_PED(reinterpret_cast<Any>(&r));
         if (ENTITY::DOES_ENTITY_EXIST(ref)) {
             r = ref;
@@ -405,7 +405,7 @@ void newPedsStep(Ped me, uint64_t now) {
                 continue;
             }
             if (pedread::read(ref, pedread::State::in_any_vehicle)) {
-                Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, ref, FALSE);  // GET_VEHICLE_PED_IS_USING
+                Entity v = gta::invoke<Entity>(0xE5D157829F6B52FEull, ref, FALSE);  // GET_VEHICLE_PED_IS_USING
                 uintptr_t vp = v.valid() ? resolveEntity(&v) : 0;
                 if (vp && (keep.count(vp) || trafficsync::shares(vp))) {
                     ++g_new.kept;

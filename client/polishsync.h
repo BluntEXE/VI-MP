@@ -17,7 +17,7 @@ constexpr uint8_t NODE_VEH_DAMAGE = 19;
 constexpr uint8_t NODE_PED_PROPS = 20;
 constexpr uint8_t EVENT_PROJECTILE = 9;
 
-// Verified ViceHook native hashes (sdk/inc/natives.h).
+// Verified native hashes (client/host/natives.h).
 constexpr uint64_t kIsPedReloading = 0x739BA6AEDB4EFF39ull;         // IS_PED_RELOADING
 constexpr uint64_t kTaskReloadWeapon = 0xA94632D29D2D6E90ull;       // TASK_RELOAD_WEAPON
 constexpr uint64_t kGuidAtAttachPoint = 0xA71ADD9A96D61DDEull;      // GET_PED_WEAPON_GUID_AT_ATTACH_POINT (gearsync.h)
@@ -119,8 +119,8 @@ inline bool guardedReload(Ped copy, uint32_t weapon) {
     if (!weapon) return false;
     __try {
         alignas(16) uint8_t guid[32] = {};
-        if (vh::invoke<BOOL>(kGuidAtAttachPoint, copy, guid, 0, FALSE)) vh::invoke<BOOL>(kSetAmmoInClip, copy, guid, 0);
-        vh::invoke<void>(kTaskReloadWeapon, copy, TRUE);
+        if (gta::invoke<BOOL>(kGuidAtAttachPoint, copy, guid, 0, FALSE)) gta::invoke<BOOL>(kSetAmmoInClip, copy, guid, 0);
+        gta::invoke<void>(kTaskReloadWeapon, copy, TRUE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -205,10 +205,10 @@ inline bool guardedDriveby(Ped me, bool& out);
 inline bool chute(Ped copy, int state) {
     __try {
         if (state == 1) {
-            vh::invoke<void>(kSkyDive, copy, TRUE);
+            gta::invoke<void>(kSkyDive, copy, TRUE);
         } else if (state == 2) {
-            vh::invoke<void>(kTaskParachute, copy, TRUE, FALSE);
-            vh::invoke<void>(kForceOpenParachute, copy);
+            gta::invoke<void>(kTaskParachute, copy, TRUE, FALSE);
+            gta::invoke<void>(kForceOpenParachute, copy);
         }
         ++g.chuteRx;
         return true;
@@ -220,7 +220,7 @@ inline bool chute(Ped copy, int state) {
 
 inline bool guardedLocoInjured(Ped copy, bool on) {
     __try {
-        vh::invoke<void>(kLocoInjured, copy, on ? TRUE : FALSE, 1.0f);
+        gta::invoke<void>(kLocoInjured, copy, on ? TRUE : FALSE, 1.0f);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -248,7 +248,7 @@ inline bool guardedDriveBy(Ped copy, const float at[3]) {
     __try {
         // No target ped or vehicle, the point it aims at, 300 m, 0 % accuracy (its shots are the SHOOT events'),
         // the game's own firing pattern.
-        vh::invoke<void>(kTaskDriveBy, copy, Entity{}, Entity{}, vec(at[0], at[1], at[2]), 300.0f, 0, FALSE, 0u);
+        gta::invoke<void>(kTaskDriveBy, copy, Entity{}, Entity{}, vec(at[0], at[1], at[2]), 300.0f, 0, FALSE, 0u);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -303,13 +303,13 @@ inline int guardedMaxHealth(Ped me) {
     __try { return ENTITY::GET_ENTITY_MAX_HEALTH(me, FALSE); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 inline bool guardedReloading(Ped me, bool& out) {
-    __try { out = vh::invoke<BOOL>(kIsPedReloading, me) != 0; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { out = gta::invoke<BOOL>(kIsPedReloading, me) != 0; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 inline bool guardedDriveby(Ped me, bool& out) {
-    __try { out = vh::invoke<BOOL>(kIsPedDoingDriveby, me) != 0; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { out = gta::invoke<BOOL>(kIsPedDoingDriveby, me) != 0; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 inline bool guardedLaunched(Ped me, Entity& out) {
-    __try { out = vh::invoke<Entity>(kProjectileLaunchedBy, me); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { out = gta::invoke<Entity>(kProjectileLaunchedBy, me); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 inline bool guardedDeleteProjectile(Entity e) {
@@ -480,8 +480,8 @@ inline void throwStep(uint64_t now) {
 }
 inline bool guardedChute(Ped me, int& st, bool& ff) {
     __try {
-        st = vh::invoke<int>(kGetParachuteState, me);
-        ff = vh::invoke<BOOL>(kIsParachuteFreeFall, me) != 0;
+        st = gta::invoke<int>(kGetParachuteState, me);
+        ff = gta::invoke<BOOL>(kIsParachuteFreeFall, me) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

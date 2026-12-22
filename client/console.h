@@ -16,7 +16,7 @@
 // - F8 is also VODKA's vehicle camera: the layer does not see console_key (keyfilter, phone.h), whatever is open.
 //
 // Included by vimp.cpp after phone.h; console::frame runs after settings::frame, console::step on the tick (the
-// commands need the game's thread), console::onKey on ViceHook's input thread.
+// commands need the game's thread), console::onKey on the host's input thread.
 #pragma once
 #include "concore.h"
 #include "consoleview.h"
@@ -371,7 +371,7 @@ void run(const std::string& raw, uint64_t now) {
     warn("no command " + cmd + " here or on this server: help lists them");
 }
 
-// ---- keys (ViceHook's input thread) --------------------------------------------------------------------------
+// ---- keys (the host's input thread) --------------------------------------------------------------------------
 void close(DWORD key) {
     g_open = false;
     ui::g_consoleOpen = false;

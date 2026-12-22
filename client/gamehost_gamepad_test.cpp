@@ -1,6 +1,6 @@
-// No game or controller required: test the conversion used by the ViceHook
+// No game or controller required: test the conversion used by the host
 // adapter, and the same focus-gated GameInput entry point as the Lua client.
-#include "gamehost/vicehook_gamepad.h"
+#include "gamehost/host_gamepad.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -10,9 +10,9 @@ using namespace vimp::gamehost::input;
 // On Windows also instantiate the conversion with the exact SDK type.
 #ifdef _WIN32
 } // namespace
-#include <main.h>
+#include "host/host.h"
 namespace {
-using Raw = VhPad;
+using Raw = vimp::host::PadState;
 #else
 struct Raw {
     std::uint16_t buttons;
@@ -34,7 +34,7 @@ struct Fixture {
     static bool gamepadSupported() { return read != nullptr; }
     static std::optional<GamepadState> readGamepad() {
         ++calls;
-        return detail::sampleViceHookPad<Raw>(read);
+        return detail::samplePad<Raw>(read);
     }
 };
 using Input = GameInput<Fixture>;

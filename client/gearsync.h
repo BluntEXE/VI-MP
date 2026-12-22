@@ -19,7 +19,7 @@ namespace gearsync {
 // ---- guarded calls (no C++ objects in these frames: __try needs none) ----------------------------------------------
 int callBoolPed(uint64_t h, Ped p) {  // 1 true, 0 false, -1 faulted
     __try {
-        return vh::invoke<BOOL>(h, p) ? 1 : 0;
+        return gta::invoke<BOOL>(h, p) ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
@@ -28,7 +28,7 @@ int callBoolPed(uint64_t h, Ped p) {  // 1 true, 0 false, -1 faulted
 bool weaponObject(Ped p, Entity& out) {
     out = Entity{};
     __try {
-        out = vh::invoke<Entity>(gear::kWeaponEntity, p, 0);
+        out = gta::invoke<Entity>(gear::kWeaponEntity, p, 0);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -37,7 +37,7 @@ bool weaponObject(Ped p, Entity& out) {
 
 int lightRead(Entity o) {
     __try {
-        return vh::invoke<BOOL>(gear::kLightOn, o) ? 1 : 0;
+        return gta::invoke<BOOL>(gear::kLightOn, o) ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
@@ -45,7 +45,7 @@ int lightRead(Entity o) {
 
 bool lightWrite(Entity o, bool on) {
     __try {
-        vh::invoke<void>(gear::kSetLight, o, on ? TRUE : FALSE);
+        gta::invoke<void>(gear::kSetLight, o, on ? TRUE : FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -54,7 +54,7 @@ bool lightWrite(Entity o, bool on) {
 
 uint32_t itemState(Ped p) {
     __try {
-        return vh::invoke<uint32_t>(gear::kItemState, p);
+        return gta::invoke<uint32_t>(gear::kItemState, p);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
@@ -62,7 +62,7 @@ uint32_t itemState(Ped p) {
 
 int itemRunning(Ped p) {
     __try {
-        return vh::invoke<BOOL>(gear::kItemRunning, p, FALSE) ? 1 : 0;
+        return gta::invoke<BOOL>(gear::kItemRunning, p, FALSE) ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
@@ -70,7 +70,7 @@ int itemRunning(Ped p) {
 
 bool setItemState(Ped p, uint32_t state) {
     __try {
-        vh::invoke<void>(gear::kSetItemState, p, static_cast<Hash>(state), gear::kItemBlend);
+        gta::invoke<void>(gear::kSetItemState, p, static_cast<Hash>(state), gear::kItemBlend);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -83,7 +83,7 @@ bool setItemState(Ped p, uint32_t state) {
 bool guardedGuidAt(Ped p, int point, bool which, bool& has) {
     __try {
         alignas(16) uint8_t guid[32] = {};
-        has = vh::invoke<BOOL>(0xA71ADD9A96D61DDEull, p, guid, point, which ? TRUE : FALSE) != 0;
+        has = gta::invoke<BOOL>(0xA71ADD9A96D61DDEull, p, guid, point, which ? TRUE : FALSE) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -142,7 +142,7 @@ void attachReport(Ped me, uint64_t now) {
 
 bool showAttachPoint(Ped p, int point) {
     __try {
-        vh::invoke<void>(0xA3F368F3981DE533ull, p, point, TRUE);  // _SET_PED_WEAPON_ATTACH_POINT_VISIBILITY
+        gta::invoke<void>(0xA3F368F3981DE533ull, p, point, TRUE);  // _SET_PED_WEAPON_ATTACH_POINT_VISIBILITY
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -151,7 +151,7 @@ bool showAttachPoint(Ped p, int point) {
 
 bool requestDict(Hash dict) {
     __try {
-        vh::invoke<void>(gear::kRequestDict, dict);
+        gta::invoke<void>(gear::kRequestDict, dict);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -160,7 +160,7 @@ bool requestDict(Hash dict) {
 
 bool dictLoaded(Hash dict) {
     __try {
-        return vh::invoke<BOOL>(gear::kDictLoaded, dict) != 0;
+        return gta::invoke<BOOL>(gear::kDictLoaded, dict) != 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -168,7 +168,7 @@ bool dictLoaded(Hash dict) {
 
 bool playScripted(Ped p, uint8_t* block) {
     __try {
-        vh::invoke<void>(gear::kPlayScripted, p, reinterpret_cast<Any>(block));
+        gta::invoke<void>(gear::kPlayScripted, p, reinterpret_cast<Any>(block));
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -177,7 +177,7 @@ bool playScripted(Ped p, uint8_t* block) {
 
 int playingAnim(Ped p, Hash dict, Hash clip) {
     __try {
-        return vh::invoke<BOOL>(gear::kPlayingAnim, p, dict, clip, 1) ? 1 : 0;
+        return gta::invoke<BOOL>(gear::kPlayingAnim, p, dict, clip, 1) ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
@@ -185,7 +185,7 @@ int playingAnim(Ped p, Hash dict, Hash clip) {
 
 bool stopAnim(Ped p, Hash dict, Hash clip) {
     __try {
-        vh::invoke<void>(gear::kStopAnim, p, dict, clip, gear::kPointBlendOut);
+        gta::invoke<void>(gear::kStopAnim, p, dict, clip, gear::kPointBlendOut);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -196,7 +196,7 @@ bool stopAnim(Ped p, Hash dict, Hash clip) {
 // out -1): the pointing arm reaches toward the spot, for this frame.
 bool armAt(Ped p, float x, float y, float z) {
     __try {
-        vh::invoke<void>(gear::kIkTarget, p, gear::kIkArmRight, Entity{}, -1, vec(x, y, z), 0, -1, -1);
+        gta::invoke<void>(gear::kIkTarget, p, gear::kIkArmRight, Entity{}, -1, vec(x, y, z), 0, -1, -1);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -426,9 +426,9 @@ void pointOurs(Ped me, uint64_t now, bool connected) {
     bool key = pointOn() && gameInFront() && !ui::g_typing && !ui::g_menuOpen && (GetAsyncKeyState(g_cfg.pointKey) & 0x8000) != 0;
     // Pressed while nothing else had the keyboard, held since.
     g_keyHeld = key && (g_keyHeld || (!ui::g_typing && !ui::g_menuOpen));
-    int player = vh::invoke<int>(0x26A8372BB81C7A4Full);  // GET_PLAYER_INDEX
+    int player = gta::invoke<int>(0x26A8372BB81C7A4Full);  // GET_PLAYER_INDEX
     bool may = g_keyHeld && me.valid() && !ENTITY::IS_ENTITY_DEAD(me) && !pedread::read(me, pedread::State::in_any_vehicle) &&
-               !pedread::read(me, pedread::State::ragdoll) && !vh::invoke<BOOL>(0xB41E31626C906982ull, player);  // IS_PLAYER_FREE_AIMING
+               !pedread::read(me, pedread::State::ragdoll) && !gta::invoke<BOOL>(0xB41E31626C906982ull, player);  // IS_PLAYER_FREE_AIMING
     float at[3] = {};
     if (may) aimPoint(at);
     if (!g_myPoint.on && !may && !g_myPoint.started && !g_pointSent.sentOn) return;

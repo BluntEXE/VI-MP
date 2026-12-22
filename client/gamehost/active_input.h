@@ -1,7 +1,7 @@
 // The active game input provider is selected at build time.
 #pragma once
-#include "vicehook_input.h"
+#include "host_input.h"
 
 namespace vimp::gamehost::input {
-using Active = GameInput<ViceHookInput>;
+using Active = GameInput<HostInput>;
 }

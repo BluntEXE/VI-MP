@@ -1,5 +1,5 @@
 // VI:MP's 2D HUD drawing interface. The linked target provides the implementation:
-// ViceHook in the game, GDI+ in ui_preview, or a recorder in a host contract test.
+// the host in the game, GDI+ in ui_preview, or a recorder in a host contract test.
 #pragma once
 #include <cstdint>
 

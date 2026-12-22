@@ -30,7 +30,7 @@ void ours(Ped me, uint64_t now) {
     float at[3] = {};
     if (g_cfg.lookSync && entity_view::exists(me) && !ENTITY::IS_ENTITY_DEAD(me) &&
         !pedread::read(me, pedread::State::in_any_vehicle) && !pedread::read(me, pedread::State::ragdoll) &&
-        !vh::invoke<BOOL>(0xB41E31626C906982ull, vh::invoke<int>(0x26A8372BB81C7A4Full))) {  // IS_PLAYER_FREE_AIMING(GET_PLAYER_INDEX)
+        !gta::invoke<BOOL>(0xB41E31626C906982ull, gta::invoke<int>(0x26A8372BB81C7A4Full))) {  // IS_PLAYER_FREE_AIMING(GET_PLAYER_INDEX)
         aimPoint(at);
         Vector3 c = entity_view::coords(me, FALSE);
         float pos[3] = {c.x, c.y, c.z};

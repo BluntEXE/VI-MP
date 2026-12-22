@@ -60,7 +60,7 @@ extern "C" {
 #include "lgrit_lib.h"  // CfxLua's vectors: lua_tovector, lua_pushvector
 }
 
-#include <types.h>  // ViceHook value types used by the existing bindings
+#include "host/types.h"  // Ped, Vehicle, Vector3
 #include "gamehost/script_cells.h"
 #include "gamehost/active_input.h"
 #include "prelude_lua.h"  // kPreludeLua: server/src/prelude.lua, made by CMake
@@ -3131,13 +3131,13 @@ int h_key_mapping(lua_State* L) {
         logLine("[" + vmOf(L)->name + "] RegisterKeyMapping: unknown key " + key + " for " + cmd);
         return 0;
     }
-    // Keys the game layer or ViceHook take for themselves, whatever a resource binds: the key does both. 13-12: the
+    // Keys the game layer or the host take for themselves, whatever a resource binds: the key does both. 13-12: the
     // staff panel on F6 also toggled VODKA's cursor lock, so every other panel left the cursor on screen once closed.
     struct Taken { int vk; const char* what; };
     static const Taken kTaken[] = {
-        {VK_F4, "ViceHook's key"}, {VK_F5, "VODKA's on-foot mode"}, {VK_F6, "VODKA's cursor lock"},
+        {VK_F5, "VODKA's on-foot mode"}, {VK_F6, "VODKA's cursor lock"},
         {VK_F7, "VODKA's first person"}, {VK_F8, "VODKA's vehicle camera"}, {VK_F9, "the layer's performance panel"},
-        {VK_F10, "the layer's settings menu"}, {VK_OEM_3, "ViceHook's console"},
+        {VK_F10, "the layer's settings menu"}, {VK_OEM_3, "VI:MP's native console"},
     };
     for (const Taken& t : kTaken)
         if (t.vk == vk)
@@ -4049,7 +4049,7 @@ void tick() {
     // In-game mode: a page with the keyboard keeps it from the game, as the page window in front did (the game reads
     // its keys with GetAsyncKeyState, which the message hook cannot hold back).
     if (nui::keyboardTaken()) vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboardAndPadNavigation);
-    // SetGameKeyboardBlocked: ViceHook's block lapses each frame, so it is asked for every frame while one is set.
+    // SetGameKeyboardBlocked: The host's block lapses each frame, so it is asked for every frame while one is set.
     for (auto& v : g_vms)
         if (v->blockKeys) {
             vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboardAndPadNavigation);

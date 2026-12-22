@@ -109,7 +109,7 @@ void say(const char* fmt, ...) {
 void step(Ped me, uint64_t now) {
     if (!ENTITY::DOES_ENTITY_EXIST(me)) return;
     if (!g.mem) {
-        auto* base = static_cast<uint8_t*>(getGameBase());
+        auto* base = static_cast<uint8_t*>(vimp::host::gameBase());
         g.mem = base && std::memcmp(base + kSetScale, kSetScaleBytes, sizeof kSetScaleBytes) == 0 ? 1 : -1;
         if (g.mem == 1) {
             g.scales = reinterpret_cast<float*>(base + kScales);

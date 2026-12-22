@@ -1,7 +1,7 @@
 // Link the real GameHost camera binding against the pinned SDK and record its calls.
 // No game or display is opened. These are the two IDs in the pinned SDK's CAM wrappers.
 #include "gamehost/camera.h"
-#include <main.h>
+#include "host/host.h"
 
 #include <array>
 #include <cstdio>
@@ -15,9 +15,9 @@ std::array<std::uint64_t, 16> result{};
 unsigned calls = 0;
 }
 
-VH_API void nativeInit(std::uint64_t id) { ids.push_back(id); args.clear(); }
-VH_API void nativePush64(std::uint64_t cell) { args.push_back(cell); }
-VH_API std::uint64_t* nativeCall() { ++calls; return result.data(); }
+void vimp::host::beginNative(std::uint64_t id) { ids.push_back(id); args.clear(); }
+void vimp::host::pushCell(std::uint64_t cell) { args.push_back(cell); }
+std::uint64_t* vimp::host::runNative() { ++calls; return result.data(); }
 
 int main() {
     using vimp::gamehost::GameCamera;

@@ -59,7 +59,7 @@ bool weaponTask(Ped ped, uint32_t mode, const float at[3], int32_t durationMs, u
     alignas(16) uint8_t block[aim::kBlockSize];
     aim::params(block, mode, at, durationMs, pattern);
     __try {
-        vh::invoke<void>(kTaskShootWithWeapon, ped, static_cast<Any>(reinterpret_cast<uintptr_t>(block)));
+        gta::invoke<void>(kTaskShootWithWeapon, ped, static_cast<Any>(reinterpret_cast<uintptr_t>(block)));
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -70,7 +70,7 @@ bool walkAimTask(Ped ped, const float goal[3], const float at[3], float blend) {
     if (!g_haveWalkAim) return false;
     __try {
         // Cells 7 to 10: stop radius 0.5, then 0s (no firing), as ReVIved-MP's runner measured it.
-        vh::invoke<void>(kGoToWhileAiming, ped, vec(goal[0], goal[1], goal[2]), vec(at[0], at[1], at[2]), blend, 0.5f, 0, 0,
+        gta::invoke<void>(kGoToWhileAiming, ped, vec(goal[0], goal[1], goal[2]), vec(at[0], at[1], at[2]), blend, 0.5f, 0, 0,
                          static_cast<Hash>(0), Entity{});
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -98,7 +98,7 @@ int gunTaskActive(Ped ped) {
 // Whether a copy reloads: IS_PED_RELOADING (0x739BA6AEDB4EFF39, as polishsync.h reads ours). false: faulted.
 bool guardedReloading(Ped ped, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(0x739BA6AEDB4EFF39ull, ped) != 0;
+        out = gta::invoke<BOOL>(0x739BA6AEDB4EFF39ull, ped) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -106,12 +106,12 @@ bool guardedReloading(Ped ped, bool& out) {
 // 0: no weapon object; 1: `out` is its muzzle bone; 2: `out` is its origin (no muzzle bone). `obj` is the object.
 int muzzleRead(Ped ped, float out[3], Entity* obj) {
     __try {
-        Entity o = vh::invoke<Entity>(kWeaponEntity, ped, 0);
+        Entity o = gta::invoke<Entity>(kWeaponEntity, ped, 0);
         if (!o.valid() || !ENTITY::DOES_ENTITY_EXIST(o)) return 0;
         *obj = o;
-        int bone = vh::invoke<int>(kBoneIndexByName, o, static_cast<int>(aim::kGunMuzzle));
+        int bone = gta::invoke<int>(kBoneIndexByName, o, static_cast<int>(aim::kGunMuzzle));
         if (bone >= 0) {
-            Vector3 b = vh::invoke<Vector3>(kBonePosition, o, bone);
+            Vector3 b = gta::invoke<Vector3>(kBonePosition, o, bone);
             if (std::isfinite(b.x) && std::isfinite(b.y) && std::isfinite(b.z) && (b.x != 0 || b.y != 0 || b.z != 0)) {
                 out[0] = b.x; out[1] = b.y; out[2] = b.z;
                 return 1;
@@ -152,7 +152,7 @@ bool muzzle(Ped ped, const float copy[3], const float to[3], float from[3], Enti
 
 bool throwable(uint32_t weapon) {
     __try {
-        return weapon && vh::invoke<BOOL>(kIsWeaponThrowable, weapon) != 0;
+        return weapon && gta::invoke<BOOL>(kIsWeaponThrowable, weapon) != 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }

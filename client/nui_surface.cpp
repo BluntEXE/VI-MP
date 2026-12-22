@@ -8,7 +8,7 @@
 // newest picture of the helper's section in a layered window on the game's client area: WS_EX_LAYERED |
 // WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, so it never takes the foreground nor a click (the game window keeps both),
 // unowned (an owner window on another thread ties the two threads' input, issue #83) and kept right above the
-// game in the window order, as ViceHook's overlay keeps itself. UpdateLayeredWindowIndirect gets the slot's own
+// game in the window order, as the host's overlay keeps itself. UpdateLayeredWindowIndirect gets the slot's own
 // bitmap (a DIB section made on the shared section: no copy on our side) and only the rectangle that changed.
 //
 // The input: a WH_GETMESSAGE hook on the game window's thread sees each message the game takes out of its queue.
@@ -459,7 +459,7 @@ void hookGame(HWND game) {
     if (!tid || tid == g_hookThread) return;
     unhook();
     // No module: the thread is this process's and so is the hook procedure. Naming our module would make Windows
-    // hold a reference to it, so when ViceHook reloads its plugins the old vimp.asi never unloads (no
+    // hold a reference to it, so when the host reloads its plugins the old vimp.asi never unloads (no
     // DLL_PROCESS_DETACH): two copies would stay connected to the server and keep taking turns.
     g_hook = SetWindowsHookExW(WH_GETMESSAGE, getMessageHook, nullptr, tid);
     if (g_hook) {

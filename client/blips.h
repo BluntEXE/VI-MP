@@ -36,7 +36,7 @@ uint32_t g_coordAdded = 0, g_coordFailed = 0;
 bool guardedAdd(Ped ped, int& out) {
     out = 0;
     __try {
-        out = vh::invoke<int>(kAddForEntity, kStyleBuddy, ped, kEntityBlip, 0, Vector3{}, TRUE);  // BLIP_ADD_FOR_ENTITY
+        out = gta::invoke<int>(kAddForEntity, kStyleBuddy, ped, kEntityBlip, 0, Vector3{}, TRUE);  // BLIP_ADD_FOR_ENTITY
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -44,7 +44,7 @@ bool guardedAdd(Ped ped, int& out) {
 bool guardedExists(int blip, bool& out) {
     out = false;
     __try {
-        out = vh::invoke<BOOL>(kDoesBlipExist, blip) != 0;  // DOES_BLIP_EXIST
+        out = gta::invoke<BOOL>(kDoesBlipExist, blip) != 0;  // DOES_BLIP_EXIST
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

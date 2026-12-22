@@ -74,7 +74,7 @@ void pedGuardInit(Ped me) {
         logf("ped guard: off (ped_guard=0)");
         return;
     }
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base) { g_pedGuard = 0; logf("ped guard: off (no game image)"); return; }
     for (const GameFn& f : kPedParts)
         if (!headMatches(base, f)) {
@@ -107,7 +107,7 @@ void pedGuardInit(Ped me) {
 // true: the ped can take orders (or the guard is off). `why` gets what it lacks.
 bool pedOrdersOk(Ped p, const char** why = nullptr) {
     if (g_pedGuard != 1) return true;
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     uint32_t id = pedId(p);
     if (!id) { if (why) *why = "it does not resolve"; return false; }
     if ((id & 0x3E0000) != 0x60000) { if (why) *why = "its id is no ped id"; return false; }
@@ -178,7 +178,7 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     // was picked up by the bonnet and carried along (2 of 4 on 2026-12-22).
     static const bool haveNoHit = vimp::gamehost::has_native({0x7DDC3C721FC840F9ull});  // SET_ENTITY_NO_COLLISION_ENTITY
     if (haveNoHit && rm.bailedAt && now - rm.bailedAt < 1000 && rm.bailedFrom.valid() && ENTITY::DOES_ENTITY_EXIST(rm.bailedFrom))
-        vh::invoke<void>(0x7DDC3C721FC840F9ull, rm.ped, rm.bailedFrom, TRUE);
+        gta::invoke<void>(0x7DDC3C721FC840F9ull, rm.ped, rm.bailedFrom, TRUE);
     anim::BoardIn in;
     in.enabled = g_cfg.enterAnim;
     in.seatedNet = rm.vehNet;
@@ -196,7 +196,7 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     in.drivesOff = in.vehExists && ENTITY::GET_ENTITY_SPEED(v) > anim::kDrivesOffMps;
     in.inAny = pedread::read(rm.ped, pedread::State::in_any_vehicle);
     if (in.inAny) {
-        Vehicle mine = vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
+        Vehicle mine = gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
         in.fast = mine.valid() && anim::carFast(ENTITY::GET_ENTITY_SPEED(mine));
         Pose drawn;
         in.drawnSeated = in.fast && !rm.vehNet && poseAt(rm, renderTime(rm, now), drawn) && (drawn.flags & F_VEHICLE);
@@ -209,8 +209,8 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
     }
     // enter_no_jack: a copy walking in that starts to pull a player out is stopped and seated at once.
     if (g_cfg.enterNoJack && rm.board.phase == anim::P_BOARDING && in.vehExists && !in.inTarget &&
-        vh::invoke<bool>(0xE2049E25B51B006Eull, rm.ped)) {  // IS_PED_JACKING
-        Entity victim = vh::invoke<Entity>(0x6042CBD2AB795862ull, rm.ped);  // GET_JACK_TARGET
+        gta::invoke<bool>(0xE2049E25B51B006Eull, rm.ped)) {  // IS_PED_JACKING
+        Entity victim = gta::invoke<Entity>(0x6042CBD2AB795862ull, rm.ped);  // GET_JACK_TARGET
         if (playerAt(victim) && rm.board.seat >= 0) {
             TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
             PED::SET_PED_INTO_VEHICLE(rm.ped, v, rm.board.seat);
@@ -291,7 +291,7 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
         logf("enter anim: player %u (%s) stops getting into vehicle %u (%s)", id, rm.name.c_str(), o.veh, o.why);
         return false;
     case anim::A_LEAVE: {
-        Vehicle cur = vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
+        Vehicle cur = gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
         if (!canOrder || !cur.valid()) {
             rm.board.phase = anim::P_NONE;
             rm.board.leaveGaveUp = true;
@@ -312,8 +312,8 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
         Pose p;
         if (!canOrder || !poseAt(rm, renderTime(rm, now), p)) return false;
         bb(id, "bail");
-        Vehicle from = vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
-        if (haveNoHit && from.valid()) vh::invoke<void>(0x7DDC3C721FC840F9ull, rm.ped, from, TRUE);
+        Vehicle from = gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
+        if (haveNoHit && from.valid()) gta::invoke<void>(0x7DDC3C721FC840F9ull, rm.ped, from, TRUE);
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
         ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
         ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
@@ -385,7 +385,7 @@ bool haveAirNative() {
 void airRead(Ped me, bool& inAir, bool& ragdoll) {
     if (!haveAirNative()) return;
     __try {
-        inAir = vh::invoke<BOOL>(0xB68DFF497791C813ull, me) != 0;
+        inAir = gta::invoke<BOOL>(0xB68DFF497791C813ull, me) != 0;
         ragdoll = pedread::read(me, pedread::State::ragdoll) != 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         inAir = false;
@@ -609,7 +609,7 @@ constexpr uint32_t kCrouchIdle = 0x43FB099Eu, kCrouchWalk = 0x08C31A98u, kStealt
 // the new spot in the pose it had where it was. FORCE_PED_AI_AND_ANIMATION_UPDATE(ped, FALSE, FALSE) (rage.tools,
 // corroborated): its handler (game+0x4BC9FF0) calls game+0x4BEC7B0, which only queues the ped for this frame's AI update
 // and flags its animation for one (game+0x123D500); no task is cleared, the ped is not moved.
-void forcePedUpdate(Ped p) { vh::invoke<void>(0xEDB7D5E5DDF7BC7Full, p, FALSE, FALSE); }
+void forcePedUpdate(Ped p) { gta::invoke<void>(0xEDB7D5E5DDF7BC7Full, p, FALSE, FALSE); }
 
 // Whether a copy is in the air or falling itself: IS_ENTITY_IN_AIR, and IS_PED_FALLING (the ped's own flag, read from
 // the exe: game+0x2144E40 tests bit 0x40 at +0xE5B).
@@ -766,7 +766,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             bool moving = speed >= 0.3f || std::fabs(p.vel[2]) >= 0.3f;
             uint32_t st = moving ? kDiveSwim : kDiveIdle;
             if ((st != rm.diveState || now - rm.diveAt >= 1500) && pedOrdersOk(rm.ped)) {
-                vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, st, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+                gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, st, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
                 rm.diveState = st;
                 rm.diveAt = now;
             }
@@ -791,7 +791,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         bool swimming = m == anim::M_SWIM;
         if (swimming && pedOrdersOk(rm.ped)) {
             bb(id, "dive-end");
-            vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, kTreadWater, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+            gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, kTreadWater, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
         }
         rm.diveState = 0;
         rm.diveCheckAt = 0;
@@ -806,7 +806,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
         bool moving = speed >= 0.3f || std::fabs(p.vel[2]) >= 0.3f;
         rm.diveState = moving ? kDiveSwim : kDiveIdle;
-        vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, rm.diveState, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+        gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, rm.diveState, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
         rm.diveAt = now;
         rm.diveCheckAt = now + 700;
         clearTo(7, moving ? "dives: MotionState_Diving_Swim" : "dives: MotionState_Diving_Idle");
@@ -847,7 +847,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         rm.upAt = now;
         if (pedOrdersOk(rm.ped)) {
             bb(id, "get-up");
-            vh::invoke<void>(0x1E908484004ADF5Cull, rm.ped, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
+            gta::invoke<void>(0x1E908484004ADF5Cull, rm.ped, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
             TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
             PED::SET_PED_CAN_RAGDOLL(rm.ped, FALSE);
         }
@@ -1103,7 +1103,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             }
             if (!want) rm.crouchTaskCheckAt = 0;
             bb(id, want ? "crouch-task" : "crouch-task-end");
-            vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, want ? 1 : 0, FALSE);  // TASK_SET_CROUCH_MOVEMENT
+            gta::invoke<void>(0x19790927DA74AB5Dull, rm.ped, want ? 1 : 0, FALSE);  // TASK_SET_CROUCH_MOVEMENT
             rm.crouchTaskOn = want;
             logf("duck: player %u (%s) %s: TASK_SET_CROUCH_MOVEMENT", id, rm.name.c_str(), want ? "crouches" : "stands up");
         }
@@ -1124,7 +1124,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                     rm.crouchTask = 1;
                 } else {
                     rm.crouchTask = 2;
-                    if (pedOrdersOk(rm.ped)) vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, 0, FALSE);  // taken back
+                    if (pedOrdersOk(rm.ped)) gta::invoke<void>(0x19790927DA74AB5Dull, rm.ped, 0, FALSE);  // taken back
                     rm.crouchTaskOn = false;
                     rm.crouchState = 0;
                 }
@@ -1170,7 +1170,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             uint32_t give = st ? st : (moving ? 0xD827C3DBu : 0x9072A713u);  // up again: MotionState_Walk / _Idle
             if (st || rm.crouchState) {
                 bb(id, st ? "crouch-motion" : "crouch-end");
-                vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, give, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+                gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, give, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
             }
             if (!st && rm.crouchState) {
                 rm.crouchCheckAt = 0;
@@ -1288,7 +1288,7 @@ bool guardedMeleeMove(uintptr_t base, uint32_t id, uint32_t& move) {
 }
 
 uint32_t meleeMove(Ped p) {
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (g_meleeMoves < 0) {
         g_meleeMoves = 0;
         if (!base) { logf("melee: moves: off (no game image)"); return 0; }
@@ -1321,13 +1321,13 @@ struct MoveStats { int tried = 0, played = 0, notPlayed = 0, lines = 0; bool bro
 
 bool guardedSetMove(Ped p, uint32_t move, bool& took) {
     __try {
-        took = vh::invoke<BOOL>(kSetPedMeleeAction, p, static_cast<Hash>(move)) != 0;
+        took = gta::invoke<BOOL>(kSetPedMeleeAction, p, static_cast<Hash>(move)) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedPlaysMove(Ped p, uint32_t move, bool& plays) {
     __try {
-        plays = vh::invoke<BOOL>(kIsPedPerformingMeleeAction, p, 0, static_cast<Hash>(move)) != 0;
+        plays = gta::invoke<BOOL>(kIsPedPerformingMeleeAction, p, 0, static_cast<Hash>(move)) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -1711,7 +1711,7 @@ struct CtlVal { float v; uint32_t tag; };
 bool carFnsReady() {
     if (g_carFns >= 0) return g_carFns == 1;
     g_carFns = 0;
-    g_carBase = reinterpret_cast<uintptr_t>(getGameBase());
+    g_carBase = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_carBase) { logf("car controls: off (no game image)"); return false; }
     for (const GameFn& f : kCarFns)
         if (!headMatches(g_carBase, f)) {
@@ -1797,7 +1797,7 @@ void carControlsOurs(Ped me, uint64_t now) {
     // 10 a second, or the server's vimp_controls_hz.
     if (!g_cfg.carControlsSend || g_myId < 0 || !syncrates::due(next, now, g_rates.everyMs(syncrates::kControls))) return;
     if (!pedread::read(me, pedread::State::in_any_vehicle)) return;
-    Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+    Vehicle v = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
     if (!v.valid() || pedInSeat(v, -1) != me) return;
     uint16_t net = 0;
     for (auto& [l, mv] : g_myVehicles)
@@ -1908,11 +1908,11 @@ bool jackGuard(Ped me, uint64_t now) {
         logf("jack: seat %d of vehicle %u is #%u's: we ask the server to take it (the game pulls them out)", seat, jnet, who);
         return true;
     }
-    int max = vh::invoke<int>(0xEA19D1F9563AA0E3ull, v);  // GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS
+    int max = gta::invoke<int>(0xEA19D1F9563AA0E3ull, v);  // GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS
     if (max < 0 || max > 15) max = 3;
     std::vector<bool> occupied(static_cast<size_t>(max + 1));
     for (int s = -1; s < max; ++s) {
-        BOOL free = vh::invoke<BOOL>(0x355B131B1FAD3E4Eull, v, s);  // IS_VEHICLE_SEAT_FREE
+        BOOL free = gta::invoke<BOOL>(0x355B131B1FAD3E4Eull, v, s);  // IS_VEHICLE_SEAT_FREE
         occupied[static_cast<size_t>(s + 1)] = !free || pedInSeat(v, s).valid();
     }
     int to = anim::firstFreeSeat(occupied);

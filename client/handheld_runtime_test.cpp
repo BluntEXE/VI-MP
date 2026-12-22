@@ -54,7 +54,7 @@ struct Game {
 
 namespace vimp::gamehost {
 const RuntimeInfo& runtime_info() noexcept {
-    static constexpr RuntimeInfo mock{+[]() -> std::uint32_t { return game.build; }, nullptr};
+    static constexpr RuntimeInfo mock{+[]() -> std::uint32_t { return game.build; }};
     return mock;
 }
 } // namespace vimp::gamehost
@@ -78,7 +78,7 @@ void pushNode(uint16_t id, uint8_t node, const std::vector<uint8_t>& data) {
     game.lastNode = data;
 }
 
-namespace vh {
+namespace gta {
 template <typename R, typename... A> R invoke(uint64_t hash, A... args) {
     auto a = std::make_tuple(args...);
     if constexpr (sizeof...(A) == 1 && std::is_same_v<R, int>) {

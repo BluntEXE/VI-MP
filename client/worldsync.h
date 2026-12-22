@@ -44,7 +44,7 @@ void hello() {
 
 void unpause() {
     if (!g_paused) return;
-    __try { vh::invoke<void>(0x6D40C881B2E5A6F3ull, FALSE, FALSE); } __except (EXCEPTION_EXECUTE_HANDLER) {}  // PAUSE_CLOCK
+    __try { gta::invoke<void>(0x6D40C881B2E5A6F3ull, FALSE, FALSE); } __except (EXCEPTION_EXECUTE_HANDLER) {}  // PAUSE_CLOCK
     g_paused = false;
 }
 
@@ -89,33 +89,33 @@ double minuteNow(uint64_t now) {
 bool applyClock(int h, int m, int s, bool setClock, bool frozen, uint16_t scale) {
     __try {
         if (scale && scale != g_scaleSet && vimp::gamehost::has_native({0xB7253097FB1124C7ull})) {
-            vh::invoke<void>(0xB7253097FB1124C7ull, static_cast<int>(scale));  // _SET_MILLISECONDS_PER_GAME_MINUTE
+            gta::invoke<void>(0xB7253097FB1124C7ull, static_cast<int>(scale));  // _SET_MILLISECONDS_PER_GAME_MINUTE
             g_scaleSet = scale;
         }
-        if (setClock) vh::invoke<void>(0x04D21127C5AD3A60ull, h, m, s, FALSE);  // SET_CLOCK_TIME
-        vh::invoke<void>(0x6D40C881B2E5A6F3ull, frozen ? TRUE : FALSE, FALSE);  // PAUSE_CLOCK
+        if (setClock) gta::invoke<void>(0x04D21127C5AD3A60ull, h, m, s, FALSE);  // SET_CLOCK_TIME
+        gta::invoke<void>(0x6D40C881B2E5A6F3ull, frozen ? TRUE : FALSE, FALSE);  // PAUSE_CLOCK
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool sayWeather(uint32_t weather) {
     __try {
-        vh::invoke<void>(0x01F6A4A5A6E8B0E5ull, weather, TRUE, FALSE, TRUE, 0.0f, FALSE, FALSE);  // SET_WEATHER_TYPE
+        gta::invoke<void>(0x01F6A4A5A6E8B0E5ull, weather, TRUE, FALSE, TRUE, 0.0f, FALSE, FALSE);  // SET_WEATHER_TYPE
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool blendWeather(uint32_t from, uint32_t to, float share) {
     __try {
-        vh::invoke<void>(kSetCurrWeatherState, from, to, share, TRUE);  // SET_CURR_WEATHER_STATE
+        gta::invoke<void>(kSetCurrWeatherState, from, to, share, TRUE);  // SET_CURR_WEATHER_STATE
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool clockNow(int& h, int& m) {
     __try {
-        h = vh::invoke<int>(0x3D4E6E6637D30DF7ull);  // GET_CLOCK_HOURS
-        m = vh::invoke<int>(0x47DC2440B1E9DDCEull);  // GET_CLOCK_MINUTES
+        h = gta::invoke<int>(0x3D4E6E6637D30DF7ull);  // GET_CLOCK_HOURS
+        m = gta::invoke<int>(0x47DC2440B1E9DDCEull);  // GET_CLOCK_MINUTES
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

@@ -1,4 +1,4 @@
-// Exercise the real plate reader and writer without a game process or the ViceHook SDK.
+// Exercise the real plate reader and writer without a game process or the host SDK.
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -45,7 +45,13 @@ unsigned version = 1794606036u;
 bool haveNative = true;
 int signatures = 0;
 const GameFn* mismatch = nullptr;
-void* getGameBase() { return storage; }
+}  // namespace test
+
+namespace vimp::host {
+uint8_t* gameBase() { return test::storage; }
+}
+
+namespace test {
 bool headMatches(uintptr_t base, const GameFn& f) {
     ++signatures;
     return base == address(storage) && &f != mismatch;
@@ -188,7 +194,7 @@ int exercise() {
 
 // The two GameHost services the header asks for, answered here instead of by the game.
 const vimp::gamehost::RuntimeInfo& vimp::gamehost::runtime_info() noexcept {
-    static const RuntimeInfo info{[]() -> std::uint32_t { return test::version; }, nullptr};
+    static const RuntimeInfo info{[]() -> std::uint32_t { return test::version; }};
     return info;
 }
 bool vimp::gamehost::has_native(NativeId id) { return test::haveNative && id.value == 0x326D86CE4371B078ull; }

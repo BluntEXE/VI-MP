@@ -114,7 +114,7 @@ struct RateLog {
 bool on() {
     if (g_on >= 0) return g_on == 1;
     g_on = 0;
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_base) {
         logf("weapon: off: no game image");
         return false;
@@ -429,7 +429,7 @@ void putAway(Ped p) {
     guardedSetWeapon(p, arm::kUnarmed);
     if (!g_hide) return;
     __try {
-        vh::invoke<void>(kHidePedWeapons, p, 2, TRUE);
+        gta::invoke<void>(kHidePedWeapons, p, 2, TRUE);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
     }
 }
@@ -444,7 +444,7 @@ void putAway(Ped p) {
 // SET_PED_INFINITE_AMMO (0x293DE5FCF74F740B) reaches the same game+0x1DB4130 for one kind of weapon.
 bool guardedEndlessAmmo(Ped p) {
     __try {
-        vh::invoke<void>(0xB97496400434A90Cull, p, TRUE);
+        gta::invoke<void>(0xB97496400434A90Cull, p, TRUE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;

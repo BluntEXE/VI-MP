@@ -145,14 +145,14 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
 
 bool guardedDropWeapon(Ped me, Entity& out) {
     __try {
-        out = vh::invoke<Entity>(kMakePedDropWeapon, me, FALSE, 0, TRUE, TRUE);  // MAKE_PED_DROP_WEAPON
+        out = gta::invoke<Entity>(kMakePedDropWeapon, me, FALSE, 0, TRUE, TRUE);  // MAKE_PED_DROP_WEAPON
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool guardedHasWeapon(Ped me, uint32_t item, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(kHasPedGotWeapon, me, item, 0, FALSE) != 0;  // HAS_PED_GOT_WEAPON
+        out = gta::invoke<BOOL>(kHasPedGotWeapon, me, item, 0, FALSE) != 0;  // HAS_PED_GOT_WEAPON
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -162,7 +162,7 @@ void deleteObject(Entity e) {
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(e, TRUE, TRUE);
     Entity ref = e;
     __try {
-        vh::invoke<void>(kDeleteEntity, reinterpret_cast<Any>(&ref));  // DELETE_ENTITY
+        gta::invoke<void>(kDeleteEntity, reinterpret_cast<Any>(&ref));  // DELETE_ENTITY
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 

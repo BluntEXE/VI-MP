@@ -89,7 +89,7 @@ uintptr_t evaluate(void* state, float* frame, uint8_t* records, uintptr_t defaul
 }
 bool install() {
     if (original) return true;
-    base = reinterpret_cast<uintptr_t>(getGameBase());
+    base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base || ::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) return false;
     struct Check { uintptr_t offset; uint8_t bytes[10]; };
     static constexpr Check checks[] = {

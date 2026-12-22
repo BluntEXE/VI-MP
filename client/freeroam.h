@@ -286,7 +286,7 @@ constexpr Hash kCategoryMissions = 0xBD255B9F, kCategorySideJobs = 0x86E92294;
 
 int guardedPlacesKnown() {
     __try {
-        const uint8_t* base = reinterpret_cast<const uint8_t*>(getGameBase());
+        const uint8_t* base = reinterpret_cast<const uint8_t*>(vimp::host::gameBase());
         return std::memcmp(base + kPlacesSizeSite, kPlacesSizeSiteBytes, sizeof kPlacesSizeSiteBytes) == 0 &&
                        std::memcmp(base + kPlacesGroupsSite, kPlacesGroupsSiteBytes, sizeof kPlacesGroupsSiteBytes) == 0
                    ? 1 : 0;
@@ -297,7 +297,7 @@ int guardedPlacesKnown() {
 int guardedMissionsOff() {
     int off = 0;
     __try {
-        uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+        uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
         uint32_t size = *reinterpret_cast<uint32_t*>(base + kPlacesSize);
         uintptr_t groups = *reinterpret_cast<uintptr_t*>(base + kPlacesGroups);
         if (!size || !groups) return 0;  // before the game fills it
@@ -346,7 +346,7 @@ void hideMissions() {
 // 1: the pool is where this build has it. 0: another build, nothing is read.
 int guardedBlipPoolKnown() {
     __try {
-        const uint8_t* site = reinterpret_cast<const uint8_t*>(reinterpret_cast<uintptr_t>(getGameBase()) + kBlipPoolSite);
+        const uint8_t* site = reinterpret_cast<const uint8_t*>(reinterpret_cast<uintptr_t>(vimp::host::gameBase()) + kBlipPoolSite);
         return std::memcmp(site, kBlipPoolSiteBytes, sizeof kBlipPoolSiteBytes) == 0 ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
@@ -362,7 +362,7 @@ void addStoryAt(const Vector3& at) {
 int guardedHideStoryBlips() {
     int hidden = 0;
     __try {
-        uintptr_t pool = *reinterpret_cast<uintptr_t*>(reinterpret_cast<uintptr_t>(getGameBase()) + kBlipPool);
+        uintptr_t pool = *reinterpret_cast<uintptr_t*>(reinterpret_cast<uintptr_t>(vimp::host::gameBase()) + kBlipPool);
         if (!pool) return 0;  // before the map is up
         uintptr_t storage = *reinterpret_cast<uintptr_t*>(pool);
         uint32_t size = *reinterpret_cast<uint32_t*>(pool + 8), capacity = *reinterpret_cast<uint32_t*>(pool + 12);
@@ -385,9 +385,9 @@ int guardedHideStoryBlips() {
                 marked = marked || style[k] == kModifierMission;
                 already = already || style[k] == kModifierHidden;
             }
-            if (type == kStyleMission) addStoryAt(vh::invoke<Vector3>(0x684259FCDFE3CE68ull, static_cast<int>(id)));  // GET_BLIP_COORDS
+            if (type == kStyleMission) addStoryAt(gta::invoke<Vector3>(0x684259FCDFE3CE68ull, static_cast<int>(id)));  // GET_BLIP_COORDS
             if ((story || marked) && !already)
-                if (vh::invoke<BOOL>(0x40E921D099D2C9B5ull, static_cast<int>(id), kModifierHidden)) ++hidden;  // BLIP_ADD_MODIFIER
+                if (gta::invoke<BOOL>(0x40E921D099D2C9B5ull, static_cast<int>(id), kModifierHidden)) ++hidden;  // BLIP_ADD_MODIFIER
         }
         return hidden;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }

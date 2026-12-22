@@ -59,7 +59,7 @@ bool callSetFloatParam(uintptr_t store, uint32_t id, float v) {
 bool supported() {
     if (g_state >= 0) return g_state == 1;
     g_state = 0;
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_base || ::vimp::gamehost::runtime_info().game_build_stamp() != kBuild) {
         logf("body shape: off: only game build 1.0.2.1 is known");
         return false;

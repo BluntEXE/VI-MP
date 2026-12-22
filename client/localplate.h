@@ -168,7 +168,7 @@ bool knownBuild() {
 
 bool supported(uintptr_t& base) {
     __try {
-        base = reinterpret_cast<uintptr_t>(getGameBase());
+        base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
         if (!base || !knownBuild()) {
             logf("plate: disabled, need build 1.0.2.1 and GET_VEHICLE_PLATE_TYPE");
             return false;

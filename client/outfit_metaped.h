@@ -51,7 +51,7 @@ using BuildFn = uint8_t(__fastcall*)(uint32_t, uint8_t, const Delegate*, const D
 bool ready() {
     if (g_on >= 0) return g_on == 1;
     g_on = 0;
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_base) {
         logf("outfit metaped: off: no game image");
         return false;

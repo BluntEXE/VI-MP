@@ -18,7 +18,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "main.h"
+#include "host/host.h"
 #include "native_prompts.h"
 #include "blip_legend.h"
 #include "blip_scale.h"
@@ -31,7 +31,7 @@
 
 using namespace wire;
 
-// ---- native stubs (what ViceHook.dll gives in the game) ----
+// ---- native stubs (what the host gives in the game) ----
 namespace {
 uint64_t g_nativeId = 0;
 uint64_t g_cells[16];
@@ -49,15 +49,15 @@ uint64_t g_goneEntity = 0;            // DOES_ENTITY_EXIST says no to this one (
 std::vector<uint64_t> g_modelArgs;    // IS_MODEL_A_VEHICLE sees one hash cell per call
 }  // namespace
 
-VH_API void nativeInit(uint64_t id) {
+void vimp::host::beginNative(uint64_t id) {
     g_nativeId = id;
     g_pushedN = 0;
     ++g_nativeCalls;
 }
-VH_API void nativePush64(uint64_t v) {
+void vimp::host::pushCell(uint64_t v) {
     if (g_pushedN < 16) g_pushed[g_pushedN++] = v;
 }
-VH_API uint64_t* nativeCall() {
+uint64_t* vimp::host::runNative() {
     memset(g_cells, 0, sizeof g_cells);
     if (g_nativeId == 0x6471F11FF69D8A77ull) {  // PLAYER_PED_ID
         g_cells[0] = 0x1111;
@@ -117,9 +117,10 @@ VH_API uint64_t* nativeCall() {
     }
     return g_cells;
 }
-VH_API BOOL nativeExists(uint64_t) { return TRUE; }
-// SetGameKeyboardBlocked asks ViceHook to block the game's keys each frame; nothing to block here.
-VH_API void blockGameInput(uint32_t) {}
+BOOL vimp::host::hasNative(uint64_t) { return TRUE; }
+// SetGameKeyboardBlocked asks the host to block the game's keys each frame; nothing to block here.
+void vimp::host::blockInput(uint32_t) {}
+BOOL vimp::host::readPads(PadState*) { return FALSE; }
 
 namespace {
 

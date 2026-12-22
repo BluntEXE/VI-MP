@@ -93,7 +93,7 @@ int main() {
                                   Capability::entity_spawning, Capability::native_availability,
                                   Capability::entity_observation, Capability::vehicle_services,
                                   Capability::ped_observation, Capability::camera_presentation}) {
-        check(supports(linked, capability), "linked ViceHook service is disclosed");
+        check(supports(linked, capability), "linked the host service is disclosed");
     }
     using Input = GameInput<FakeInput>;
     Input::subscribe<on_key>();

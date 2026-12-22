@@ -51,13 +51,13 @@ bool guardedTask(Entity p, int i, bool& out) {
 }
 bool guardedRead1(uint64_t hash, Entity p, int& out) {
     __try {
-        out = vh::invoke<int>(hash, p);
+        out = gta::invoke<int>(hash, p);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedRead2(uint64_t hash, Entity p, int arg, int& out) {
     __try {
-        out = vh::invoke<int>(hash, p, arg);
+        out = gta::invoke<int>(hash, p, arg);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -65,7 +65,7 @@ bool guardedWeapon(Entity p, uint32_t& out) {
     __try {
         // This build's GET_CURRENT_PED_WEAPON takes (ped, out, int, BOOL), as currentWeapon() in vimp.cpp calls it.
         alignas(16) uint64_t h[4] = {0, 0, 0, 0};
-        if (!vh::invoke<BOOL>(0x465FE2ABC5781BB4ull, p, reinterpret_cast<Any>(h), 0, TRUE)) return false;
+        if (!gta::invoke<BOOL>(0x465FE2ABC5781BB4ull, p, reinterpret_cast<Any>(h), 0, TRUE)) return false;
         out = static_cast<uint32_t>(h[0]);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -78,18 +78,18 @@ bool guardedInCar(Entity p, bool& out) {
 }
 bool guardedMeleeTarget(Entity p, bool& out) {
     __try {
-        Entity t = vh::invoke<Entity>(0xED6802C6E75C1611ull, p);  // GET_MELEE_TARGET_FOR_PED
+        Entity t = gta::invoke<Entity>(0xED6802C6E75C1611ull, p);  // GET_MELEE_TARGET_FOR_PED
         out = t.valid();
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-// Names as rage.tools gives them, where ViceHook's differ (each handler read in the exe, 2026-12-18):
-// - 0x72CA8A3B6BECD283 (ViceHook: IS_PED_RUNNING_MELEE_TASK) is _IS_PED_RUNNING_BEHAVIOUR: bit 0 of byte +0x5A1 of
+// Names as rage.tools gives them, where the NativeDB's differ (each handler read in the exe, 2026-12-18):
+// - 0x72CA8A3B6BECD283 (NativeDB: IS_PED_RUNNING_MELEE_TASK) is _IS_PED_RUNNING_BEHAVIOUR: bit 0 of byte +0x5A1 of
 //   the ped's behaviour component, not only melee.
-// - 0x4A3A181499F79EF6 (ViceHook: IS_PED_DUCKING) is _IS_PED_EFFECT_ACTIVE: any value above 0 in a float array of
+// - 0x4A3A181499F79EF6 (NativeDB: IS_PED_DUCKING) is _IS_PED_EFFECT_ACTIVE: any value above 0 in a float array of
 //   the ped (+0x240), not a crouch (crouch.h).
-// - 0x294D59B6750719B8 (ViceHook: GET_PED_CROUCH_MOVEMENT) is not read here: rage.tools names it
+// - 0x294D59B6750719B8 (NativeDB: GET_PED_CROUCH_MOVEMENT) is not read here: rage.tools names it
 //   _GET_PED_CURRENT_FORMATION_INDEX, it takes the ped as its second argument and says nothing about an action.
 struct Flag { const char* name; const char* native; uint64_t hash; int args; };  // args 2: (ped, 0)
 const Flag kFlags[] = {

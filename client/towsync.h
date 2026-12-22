@@ -29,14 +29,14 @@ void fault(const char* what) {
 bool trailerOf(Vehicle truck, Vehicle& trailer) {
     __try {
         Entity out{};
-        trailer = vh::invoke<BOOL>(kTrailerOf, truck, &out) ? out : Entity{};
+        trailer = gta::invoke<BOOL>(kTrailerOf, truck, &out) ? out : Entity{};
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool hook(Vehicle truck, Vehicle trailer, bool on) {
     __try {
-        if (on) vh::invoke<void>(kHook, truck, trailer, tow::kHookM);
-        else vh::invoke<void>(kUnhook, truck);
+        if (on) gta::invoke<void>(kHook, truck, trailer, tow::kHookM);
+        else gta::invoke<void>(kUnhook, truck);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -57,7 +57,7 @@ void ask(uint16_t net) {
 // The truck we drive.
 void ours(Ped me, uint64_t now) {
     Vehicle truck{};
-    if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) truck = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+    if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) truck = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
     MyVehicle* mt = truck.valid() && pedInSeat(truck, -1) == me ? oursBy(truck) : nullptr;
     if (!mt) return g_driver.left();
     tow::In in;
@@ -129,7 +129,7 @@ void step(Ped me, uint64_t now) {
         const Vehicle truck = vehicleFor(truckNet), trailer = vehicleFor(trailerNet);
         if (!truck.valid() || !trailer.valid() || !ENTITY::DOES_ENTITY_EXIST(truck) || !ENTITY::DOES_ENTITY_EXIST(trailer)) continue;
         if (mine && oursByNet(trailerNet)) continue;  // both ours: the game's own hitch
-        vh::invoke<void>(kNoHit, truck, trailer, TRUE);
+        gta::invoke<void>(kNoHit, truck, trailer, TRUE);
         Vehicle on{};
         if (!look || mine) continue;
         if (!trailerOf(truck, on)) return fault("GET_VEHICLE_TRAILER_VEHICLE");

@@ -85,7 +85,7 @@ struct State {
 };
 State g;
 
-uint8_t* base() { return static_cast<uint8_t*>(getGameBase()); }
+uint8_t* base() { return static_cast<uint8_t*>(vimp::host::gameBase()); }
 
 bool guardedSame(const uint8_t* at, const uint8_t* want, size_t n) {
     __try {
@@ -236,14 +236,14 @@ bool idAt(uint64_t table, uint32_t i, uint32_t& id) {
 
 bool shouldUpdate() {
     __try {
-        vh::invoke<void>(kShouldUpdate, 1, kMap);
+        gta::invoke<void>(kShouldUpdate, 1, kMap);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool reveal(uint32_t id) {
     __try {
-        vh::invoke<void>(kRevealVolume, id, kMap);
+        gta::invoke<void>(kRevealVolume, id, kMap);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

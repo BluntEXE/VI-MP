@@ -112,10 +112,10 @@ void count(Ped me, const char* when) {
     logf("population: %d people, %d vehicles within 150 m (pools %d, %d) (%s)", peds, vehs, pedsAll, vehsAll, when);
 }
 
-// VI's own switches for traffic; guarded (verified in ViceHook sdk/inc/natives.h).
+// VI's own switches for traffic; guarded (verified in client/host/natives.h).
 bool guardedRoads(bool disable) {
     __try {
-        vh::invoke<void>(0x577DA37A39233D5Cull, disable ? TRUE : FALSE, disable ? TRUE : FALSE);  // DISABLE_AMBIENT_ROAD_POPULATION
+        gta::invoke<void>(0x577DA37A39233D5Cull, disable ? TRUE : FALSE, disable ? TRUE : FALSE);  // DISABLE_AMBIENT_ROAD_POPULATION
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -131,13 +131,13 @@ struct Empty {
 
 bool guardedPopSphere(int& id) {
     __try {
-        id = vh::invoke<int>(kInsertPopSphere, Vector3{}, 30000.0f, 0.0f, 0.0f, FALSE, FALSE);
+        id = gta::invoke<int>(kInsertPopSphere, Vector3{}, 30000.0f, 0.0f, 0.0f, FALSE, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedRemovePopSphere(int id) {
     __try {
-        vh::invoke<void>(kRemovePopSphere, id, FALSE);
+        gta::invoke<void>(kRemovePopSphere, id, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -146,7 +146,7 @@ bool guardedGenerators(bool on) {
     lo.x = lo.y = -30000.0f, lo.z = -2000.0f;
     hi.x = hi.y = 30000.0f, hi.z = 5000.0f;
     __try {
-        vh::invoke<void>(kGeneratorsInArea, lo, hi, on ? TRUE : FALSE, FALSE);
+        gta::invoke<void>(kGeneratorsInArea, lo, hi, on ? TRUE : FALSE, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -203,7 +203,7 @@ void emptyWorld() {
 
 bool guardedVehicleRange() {
     __try {
-        vh::invoke<void>(0xFA3FF61B2CBDA50Cull, 0.0f);  // SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME
+        gta::invoke<void>(0xFA3FF61B2CBDA50Cull, 0.0f);  // SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -211,7 +211,7 @@ bool guardedVehicleRange() {
 void clearAround(Ped me) {
     // The car we sit in is ours to keep.
     if (pedread::read(me, pedread::State::in_any_vehicle)) {
-        Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+        Vehicle v = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
         if (v.valid()) ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
     }
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
@@ -240,7 +240,7 @@ void step(Ped me, uint64_t now) {
         float d = npcsync::active() ? g_cfg.npcDensity : 0.0f;
         PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
         PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
-        vh::invoke<void>(0x1DF591DA54F2AAC0ull, d);  // _SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME (rage.tools)
+        gta::invoke<void>(0x1DF591DA54F2AAC0ull, d);  // _SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME (rage.tools)
     }
     // Sharing people or traffic: no population sphere (world_sweep and densities handle unshared entities).
     if ((npcsync::active() || trafficsync::active()) && g_empty.sphere >= 0) {
@@ -276,9 +276,9 @@ void step(Ped me, uint64_t now) {
     }
     if (!g.started) {
         g.started = true;
-        vh::invoke<void>(0x817D5675EEA93911ull, FALSE);  // SET_RANDOM_TRAINS
-        vh::invoke<void>(0xB1C924780BB2BB92ull, FALSE);  // SET_RANDOM_BOATS
-        vh::invoke<void>(0xFDB2AC92EFD1974Dull, FALSE);  // SET_CREATE_RANDOM_COPS
+        gta::invoke<void>(0x817D5675EEA93911ull, FALSE);  // SET_RANDOM_TRAINS
+        gta::invoke<void>(0xB1C924780BB2BB92ull, FALSE);  // SET_RANDOM_BOATS
+        gta::invoke<void>(0xFDB2AC92EFD1974Dull, FALSE);  // SET_CREATE_RANDOM_COPS
         logf("population: players only (people %s, cars %s; players_only=0 for the game's own)",
              ourPeds ? "off" : "as freeroam_peds says", ourCars ? "off" : "as freeroam_cars says");
     }

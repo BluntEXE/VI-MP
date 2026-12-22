@@ -283,9 +283,9 @@ void step(Ped me, uint64_t now) {
         guardedDoorOpen(g.car, 1, d1);
         char t[240];
         snprintf(t, sizeof t, "wheel %s, rel %d, copy in car %d being jacked %d | us seat %d jacking %d entering %d | doors open %d %d", who.c_str(),
-                 copy.valid() ? vh::invoke<int>(0xF1508EDE145A52C5ull, me, copy) : -1,
+                 copy.valid() ? gta::invoke<int>(0xF1508EDE145A52C5ull, me, copy) : -1,
                  copy.valid() ? (int)pedread::in_vehicle(copy, g.car) : -1,
-                 copy.valid() ? (int)vh::invoke<BOOL>(0x20E676EC65B6801Dull, copy) : -1, s, (int)vh::invoke<BOOL>(0xE2049E25B51B006Eull, me),
+                 copy.valid() ? (int)gta::invoke<BOOL>(0x20E676EC65B6801Dull, copy) : -1, s, (int)gta::invoke<BOOL>(0xE2049E25B51B006Eull, me),
                  (int)entering, (int)d0, (int)d1);
         if (g.traceWas != t) {
             g.traceWas = t;
@@ -304,7 +304,7 @@ void step(Ped me, uint64_t now) {
         }
     }
     // A pull of the driver: IS_PED_JACKING, counted; the copy off the wheel 1 s while we sit fails the try (PULLED).
-    bool jacking = in && vh::invoke<bool>(0xE2049E25B51B006Eull, me);
+    bool jacking = in && gta::invoke<bool>(0xE2049E25B51B006Eull, me);
     if (jacking && !g.jackSince) ++g.jackSeen;
     g.jackSince = jacking ? (g.jackSince ? g.jackSince : now) : 0;
     bool copyAtWheel = g.traceWas.rfind("wheel copy", 0) == 0;

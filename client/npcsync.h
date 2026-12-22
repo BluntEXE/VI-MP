@@ -188,16 +188,16 @@ void applyReact(Remote& rm) {
     __try {
         if (reactKind == REACT_FLEE) {
             Vector3 at = ENTITY::GET_ENTITY_COORDS(p, FALSE);
-            vh::invoke<void>(0x40B49B1BA7BD7DB7ull, p, at, 0, 5000);  // TASK_FLEE_COORD
+            gta::invoke<void>(0x40B49B1BA7BD7DB7ull, p, at, 0, 5000);  // TASK_FLEE_COORD
             ++g.reactApplied;
         } else if (reactKind == REACT_COWER) {
-            vh::invoke<void>(0x716F71EAC14E0161ull, p, 4000, Entity{}, 0);  // TASK_COWER
+            gta::invoke<void>(0x716F71EAC14E0161ull, p, 4000, Entity{}, 0);  // TASK_COWER
             ++g.reactApplied;
         } else if (reactKind == REACT_HANDS_UP) {
-            vh::invoke<void>(0x865806EF0D154CE6ull, p, 4000, Entity{}, -1, 0);  // TASK_HANDS_UP
+            gta::invoke<void>(0x865806EF0D154CE6ull, p, 4000, Entity{}, -1, 0);  // TASK_HANDS_UP
             ++g.reactApplied;
         } else if (reactKind == REACT_KNOCKDOWN) {
-            vh::invoke<void>(0xA95AB1D54ED7C88Full, p, TRUE);  // SET_PED_CAN_RAGDOLL
+            gta::invoke<void>(0xA95AB1D54ED7C88Full, p, TRUE);  // SET_PED_CAN_RAGDOLL
             ++g.reactApplied;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -266,8 +266,8 @@ bool guardedMission(Entity e, bool& mission, bool& player);
 
 inline bool guardedReactCheck(Ped ref, uint8_t& rk) {
     __try {
-        if (vh::invoke<BOOL>(0xA7E3A4AAB81B1688ull, ref)) rk = REACT_KNOCKDOWN;       // IS_PED_RAGDOLL
-        else if (vh::invoke<BOOL>(0xC7E07B7D44331FF4ull, ref)) rk = REACT_FLEE;       // IS_PED_FLEEING
+        if (gta::invoke<BOOL>(0xA7E3A4AAB81B1688ull, ref)) rk = REACT_KNOCKDOWN;       // IS_PED_RAGDOLL
+        else if (gta::invoke<BOOL>(0xC7E07B7D44331FF4ull, ref)) rk = REACT_FLEE;       // IS_PED_FLEEING
         else rk = REACT_NONE;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -275,7 +275,7 @@ inline bool guardedReactCheck(Ped ref, uint8_t& rk) {
 
 inline bool guardedVehOfPed(Ped ref, Vehicle& v) {
     __try {
-        v = vh::invoke<Entity>(0xE5D157829F6B52FEull, ref, FALSE);  // GET_VEHICLE_PED_IS_USING
+        v = gta::invoke<Entity>(0xE5D157829F6B52FEull, ref, FALSE);  // GET_VEHICLE_PED_IS_USING
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -293,7 +293,7 @@ inline bool ridesUnshared(Ped ref) {
 
 inline bool guardedPedShooting(Ped ref, bool& shooting) {
     __try {
-        shooting = vh::invoke<BOOL>(0x32F80E5ECB9E97D7ull, ref) != 0;  // IS_PED_SHOOTING
+        shooting = gta::invoke<BOOL>(0x32F80E5ECB9E97D7ull, ref) != 0;  // IS_PED_SHOOTING
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -359,8 +359,8 @@ bool onEntity(uint16_t net, uint16_t local) {
 
 bool guardedMission(Entity e, bool& mission, bool& player) {
     __try {
-        mission = vh::invoke<BOOL>(0xB24B442EEC7E6F09ull, e) != 0;  // IS_ENTITY_A_MISSION_ENTITY
-        player = vh::invoke<BOOL>(0x73934974EDACB3CBull, e) != 0;   // IS_PED_A_PLAYER
+        mission = gta::invoke<BOOL>(0xB24B442EEC7E6F09ull, e) != 0;  // IS_ENTITY_A_MISSION_ENTITY
+        player = gta::invoke<BOOL>(0x73934974EDACB3CBull, e) != 0;   // IS_PED_A_PLAYER
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -708,7 +708,7 @@ void step(Ped me, uint64_t now) {
 constexpr uint64_t kFlinch = 0xD4EBCC4AF61C873Aull;  // _TOGGLE_PLAYER_PED_FLINCH(ped, Vector3 direction, float)
 bool guardedFlinch(Ped p, Vector3 dir, float strength) {
     __try {
-        vh::invoke<void>(kFlinch, p, dir, strength);
+        gta::invoke<void>(kFlinch, p, dir, strength);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

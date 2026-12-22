@@ -6,9 +6,10 @@ offline fake. It is not a public DLL ABI, an API for loading third-party
 plugins, a new wire protocol, or a replacement for the resource scripting API.
 
 The default path remains the existing launcher, the existing game runtime,
-ViceHook and the VI:MP client. The new boundary is **inside** that client.
-It does not make the game run without ViceHook, change a player's installation,
-or make a Windows renderer work on macOS.
+and the VI:MP client. The boundary is **inside** that client, over VI:MP's own
+host ([`client/host/`](../client/host/host.h)): the part of `vimp.asi` that finds the game, runs
+its scripts on the game's thread, calls natives, reads the keys and draws the overlay.
+It does not change a player's installation, or make a Windows renderer work on macOS.
 
 ## Using the boundary
 
@@ -25,7 +26,7 @@ or make a Windows renderer work on macOS.
   means the host operation was dispatched, **not** that a game script ran.
   Teardown uses the same module owner. Do not add independent calls to both the
   adapter and the host for the same registration.
-- Keep SDK-specific signatures in the backend. Preserve callback order, thread
+- Keep the host's own signatures in the backend. Preserve callback order, thread
   affinity and lifetimes when moving a caller. Do not invoke game operations
   from arbitrary network or browser callbacks.
 - Resource authors should continue using the existing
@@ -37,13 +38,13 @@ module teardown and game-thread yields (`lifecycle.h`), the three UI key handler
 keyboard/pad frame blocks and optional merged controller reading (`input.h` /
 `active_input.h`), the built-in HUD and standalone preview (`renderer.h`), named
 and core entity-model reads and every existing native-availability probe (`natives.h`),
-all nine existing entity creation calls (`spawn.h`), and the game/backend version
-queries (`runtime.h`). The renderer is link-time selected; the input provider is
-compile-time selected. Both use the shipped ViceHook implementation in-game.
+all nine existing entity creation calls (`spawn.h`), and the game build
+query (`runtime.h`). The renderer is link-time selected; the input provider is
+compile-time selected. Both use `client/host` in-game.
 
-The optional `gamepadSupported()` probe checks the documented export; a connected
-pad at rest is not the same as absence, disconnection or loss of focus. Version
-queries are independent and uncached; unknown values never become a known build.
+The optional `gamepadSupported()` probe says whether the host reads pads; a connected
+pad at rest is not the same as absence, disconnection or loss of focus. The build
+query is uncached; unknown values never become a known build.
 Entity creation retains caller-owned cancellation and validation. The adapter
 forwards the complete model key and opaque entity identity and reports what the
 backend returned, not a guarantee that the entity is live.
@@ -53,18 +54,17 @@ in-frame submissions. It does not sample the screen or claim that a page rendere
 on Windows or macOS. The HTML engine and compositors themselves are unchanged.
 
 The dependency guard (`tools/check_gamehost_boundary.py`) audits first-party
-production source against the pinned public SDK. All 20 ordinary SDK service
-names used by the existing client now route through first-party adapters when
-called directly; the existing resource marshaller uses the private
+production source against `client/host/host.h`. All its services used by the client
+route through the adapters when called directly; the existing resource marshaller uses the private
 `vimp::gamehost::detail::ScriptCells` transport without changing resource validation,
 argument encoding, return cells or the public scripting API. This is source
-isolation, not replacement of the underlying SDK or permission to call arbitrary
-new natives. Generated SDK wrappers and legacy access remain.
+isolation, not permission to call arbitrary
+new natives. Generated native wrappers and legacy access remain.
 
 Phase 3 moves direct qualified native-wrapper call sites into four typed domains:
 320 of the 930 there were when it was written. With `develop` as of 2026-12-22
 merged in, the lexical inventory counts 695 outside adapters (including 461 entity
-and 113 task sites), plus 394 `vh::invoke` sites and 37 low-level `getGameBase`
+and 113 task sites), plus 394 `gta::invoke` sites and 37 low-level `gameBase`
 references. Counts are not
 native catalogue coverage or a measure of in-game correctness. `--inventory-json`
 reports exact source locations and distinguishes owned, unmigrated and legacy
@@ -93,8 +93,8 @@ C++ semantic analyser.
 | `input_blocking` | Suppress the documented input groups for a frame; not capture of unrelated apps. |
 | `overlay_drawing` | Immediate 2D primitives; not Chromium, WebView2, NUI composition or an FPS guarantee. |
 | `entity_model` | A typed entity-model read; not a generic native invoker. |
-| `runtime_info` | Game build stamp and host SDK version; not a statement that the build is supported. |
-| `gamepad_query` | Compiled query interface; the optional export and connected device are checked separately. |
+| `runtime_info` | Game build stamp; not a statement that the build is supported. |
+| `gamepad_query` | Compiled query interface; the connected device is checked separately. |
 | `entity_spawning` | Existing object, ped and vehicle creation on the script fiber; not network ownership or a liveness guarantee. |
 | `native_availability` | Existence check for an already declared native ID; not permission, safe invocation or gameplay verification. |
 | `entity_observation` | Migrated existence, coordinate, heading and speed queries; not a simulation. |
@@ -129,7 +129,7 @@ are design references, **not** runtime or source dependencies.
 Run the portable metadata, fake script-owner, input and typed model-read checks from the repository root:
 
 ```sh
-c++ -std=c++17 -Wall -Wextra -Werror client/gamehost_contract_test.cpp client/gamehost/host_vicehook.cpp -o /tmp/gamehost_contract_test
+c++ -std=c++17 -Wall -Wextra -Werror client/gamehost_contract_test.cpp client/gamehost/host.cpp -o /tmp/gamehost_contract_test
 /tmp/gamehost_contract_test
 for name in gamepad runtime presentation; do
   c++ -std=c++17 -Wall -Wextra -Werror "client/gamehost_${name}_test.cpp" -o "/tmp/gamehost_${name}_test"
@@ -141,13 +141,13 @@ python3 tools/check_gamehost_boundary.py
 python3 tools/check_gamehost_boundary.py --inventory-json
 ```
 
-The Windows CI job also links `gamehost_vicehook_adapter_test` to the production
-adapters and recording stubs using the pinned SDK declarations. The separate ped and camera
-contract tests compare their production adapters with recording SDK calls. It checks dispatch
+The Windows CI job also links `gamehost_adapter_test` to the production
+adapters and recording stubs of the host. The separate ped and camera
+contract tests compare their production adapters with recording host calls. It checks dispatch
 order, payloads, masks, return values, opaque identity and absence cases. The F2/F8
 preview smoke test renders two synthetic scenes and checks dimensions, non-flat
 panel content and distinct frames. Neither test starts the game or measures HTML
-NUI visibility. Also compile the normal Windows client with the pinned host SDK. Before
+NUI visibility. Also compile the normal Windows client (`vimp`). Before
 claiming live parity, compare the existing launcher flow against the changed
 client in a private test session:
 

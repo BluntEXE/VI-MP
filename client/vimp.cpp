@@ -1,8 +1,8 @@
-// vimp.asi: the VI:MP client, a ViceHook plugin.
+// vimp.asi: the VI:MP client, on VI:MP's own base in the game (client/host).
 //
 // Connects to a vimp-server over UDP, sends the local player's pose 20 times a
 // second, and shows every other player the server reports as a ped of its own
-// in this game (a "remote"): created with ViceHook's spawnPed, made passive,
+// in this game (a "remote"): created with the host's spawnPed, made passive,
 // and moved towards the interpolated pose. A name tag is drawn over each one,
 // and a status line in the corner.
 //
@@ -34,7 +34,8 @@
 #include <unordered_set>
 #include <vector>
 
-#include "natives.h"
+#include "host/host.h"
+#include "host/natives.h"
 #include "gamehost_ped_bridge.h"
 #include "gamehost/lifecycle.h"
 #include "gamehost/runtime.h"
@@ -259,7 +260,7 @@ struct Settings {
 #endif
     bool debug = false;                      // debug=1: the panel and world marks
     bool promptDebug = false;                // prompt_debug=1: the game prompts' state and labels in vimp.log
-    int debugKey = VK_F11;                   // debug_key=F11 shows and hides them (larp has F5-F10; ViceHook F4)
+    int debugKey = VK_F11;                   // debug_key=F11 shows and hides them (larp has F5-F10)
     // Animation sync (animsync.h, anim.h).
     int orderBudget = 16;                    // order_budget: walk and stand orders a frame across all copies
     bool pedGuard = true;                    // ped_guard=0: orders to remote peds without checking they can take them
@@ -2067,7 +2068,7 @@ void goStraightCells(Entity ped, float x, float y, float z, float speed, int32_t
     std::memcpy(s + 0x20, &heading, 4);
     uint64_t c[10];
     std::memcpy(c, s, sizeof c);
-    vh::invoke<void>(0xB0E190742894A84Bull, ped, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9]);
+    gta::invoke<void>(0xB0E190742894A84Bull, ped, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], c[8], c[9]);
 }
 
 void voiceFollowResources();  // below, with the voice
@@ -2330,7 +2331,7 @@ void noteEnterStop(const char* by) {
 // A car's doors, read and opened, guarded (these natives are untried in this build).
 bool guardedLockStatus(Vehicle v, int& out) {
     __try {
-        out = vh::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
+        out = gta::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -2338,8 +2339,8 @@ bool guardedLockStatus(Vehicle v, int& out) {
 // back; the game's own way when a car's doors are locked. Every car we make or copy is opened for everyone.
 bool guardedUnlock(Vehicle v) {
     __try {
-        vh::invoke<void>(0xF8A2AA2669087595ull, v, 1);       // SET_VEHICLE_DOORS_LOCKED, 1: unlocked
-        vh::invoke<void>(0x56B70723DC7E6882ull, v, FALSE);   // SET_VEHICLE_DOORS_LOCKED_FOR_ALL_PLAYERS
+        gta::invoke<void>(0xF8A2AA2669087595ull, v, 1);       // SET_VEHICLE_DOORS_LOCKED, 1: unlocked
+        gta::invoke<void>(0x56B70723DC7E6882ull, v, FALSE);   // SET_VEHICLE_DOORS_LOCKED_FOR_ALL_PLAYERS
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -2504,7 +2505,7 @@ void onOwner(uint16_t net, uint16_t owner, uint16_t epoch, uint8_t reason, uint6
                     // their copy (below) and we get out of it: one car for everyone, the one the server says.
                     logf("our vehicle %u was entity %u, which #%u drives now: it is theirs, we get out", local, net, owner);
                     Ped me = pedread::local_ped();
-                    if (pedread::in_vehicle(me, mv.veh)) vh::invoke<void>(0xC090DDB8AFB2AB20ull, me, 0, 0);  // TASK_LEAVE_ANY_VEHICLE
+                    if (pedread::in_vehicle(me, mv.veh)) gta::invoke<void>(0xC090DDB8AFB2AB20ull, me, 0, 0);  // TASK_LEAVE_ANY_VEHICLE
                 }
             }
         }
@@ -2723,8 +2724,8 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
 
 bool guardedEntering(Ped me, Vehicle& v, int& seat) {
     __try {
-        v = vh::invoke<Entity>(0x27C85A0306D96E51ull, me, FALSE);  // GET_VEHICLE_PED_IS_ENTERING
-        seat = vh::invoke<int>(0x29BE432D90B37A53ull, me);        // GET_SEAT_PED_IS_TRYING_TO_ENTER
+        v = gta::invoke<Entity>(0x27C85A0306D96E51ull, me, FALSE);  // GET_VEHICLE_PED_IS_ENTERING
+        seat = gta::invoke<int>(0x29BE432D90B37A53ull, me);        // GET_SEAT_PED_IS_TRYING_TO_ENTER
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -2736,16 +2737,16 @@ bool guardedEntering(Ped me, Vehicle& v, int& seat) {
 // sit, then out ("seat: got out ...") or still in 4 s later ("seat: leave cancelled? ...").
 bool guardedPedFlags(Ped me, bool& locked, bool& ragdoll, bool& jumping, bool& climbing) {
     __try {
-        locked = vh::invoke<BOOL>(0x201A0973BB2D72A2ull, me) != 0;    // IS_PED_TRYING_TO_ENTER_A_LOCKED_VEHICLE
-        ragdoll = vh::invoke<BOOL>(0xA7E3A4AAB81B1688ull, me) != 0;   // IS_PED_RAGDOLL
-        jumping = vh::invoke<BOOL>(0xFF5F4068312543A6ull, me) != 0;   // IS_PED_JUMPING
-        climbing = vh::invoke<BOOL>(0xB74019DCAC1734B0ull, me) != 0;  // IS_PED_CLIMBING
+        locked = gta::invoke<BOOL>(0x201A0973BB2D72A2ull, me) != 0;    // IS_PED_TRYING_TO_ENTER_A_LOCKED_VEHICLE
+        ragdoll = gta::invoke<BOOL>(0xA7E3A4AAB81B1688ull, me) != 0;   // IS_PED_RAGDOLL
+        jumping = gta::invoke<BOOL>(0xFF5F4068312543A6ull, me) != 0;   // IS_PED_JUMPING
+        climbing = gta::invoke<BOOL>(0xB74019DCAC1734B0ull, me) != 0;  // IS_PED_CLIMBING
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedDoorOpen(Vehicle v, int door, bool& open) {
     __try {
-        open = vh::invoke<BOOL>(0xC3856EF8851E6EEBull, v, door) != 0;  // IS_VEHICLE_DOOR_FULLY_OPEN
+        open = gta::invoke<BOOL>(0xC3856EF8851E6EEBull, v, door) != 0;  // IS_VEHICLE_DOOR_FULLY_OPEN
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -2829,7 +2830,7 @@ void enterWatch(Ped me, uint64_t now, Vehicle v, int seat, bool inCar) {
     }
     // Getting out: a front or back door of ours fully open while we sit.
     if (inCar) {
-        Vehicle cur = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+        Vehicle cur = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
         // The leave key as Windows has it, so a leave that never starts (no door opens) shows too (12-13).
         static bool exitKey = false;
         bool ek = (GetAsyncKeyState('F') & 0x8000) || (GetAsyncKeyState('E') & 0x8000);
@@ -3430,10 +3431,10 @@ bool g_lipsBroken = false;
 bool setLips(Ped p, bool talking) {
     __try {
         if (talking) {
-            vh::invoke<void>(kSetFacialMood, p, kMoodTalking, kLipsPriority);
+            gta::invoke<void>(kSetFacialMood, p, kMoodTalking, kLipsPriority);
         } else {
-            vh::invoke<void>(kSetFacialMood, p, kMoodNormal, kLipsPriority);
-            vh::invoke<void>(kClearFacialMood, p);
+            gta::invoke<void>(kSetFacialMood, p, kMoodNormal, kLipsPriority);
+            gta::invoke<void>(kClearFacialMood, p);
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -4031,7 +4032,7 @@ uint8_t stateFlags(Ped me) {
     else if (TASK::IS_PED_WALKING(me)) f |= 1;
     if (pedread::read(me, pedread::State::jumping)) f |= F_JUMP;
     if (pedread::read(me, pedread::State::falling) || pedread::read(me, pedread::State::ragdoll)) f |= F_FALL;
-    // F_DUCK is set by duckWatch. ViceHook's IS_PED_DUCKING (0x4A3A181499F79EF6) is _IS_PED_EFFECT_ACTIVE in
+    // F_DUCK is set by duckWatch. The host's IS_PED_DUCKING (0x4A3A181499F79EF6) is _IS_PED_EFFECT_ACTIVE in
     // rage.tools, not a crouch, so it is not read here.
     if (pedread::read(me, pedread::State::in_any_vehicle)) f |= F_VEHICLE;
     if (pedread::read(me, pedread::State::swimming)) f |= F_SWIM;
@@ -4112,7 +4113,7 @@ bool guardedHeadOffset(Ped p, int bone, float& out) {
 }
 bool guardedConfigFlag(Ped p, int i, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(0x376D4AEC811ACEE7ull, p, i) != 0;  // GET_PED_CONFIG_FLAG
+        out = gta::invoke<BOOL>(0x376D4AEC811ACEE7ull, p, i) != 0;  // GET_PED_CONFIG_FLAG
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -4263,7 +4264,7 @@ bool badModel(uint64_t m) { return std::find(g_badModels.begin(), g_badModels.en
 uint64_t guarded(uint64_t id, Entity a, bool withArg, bool& ok) {
     __try {
         ok = true;
-        return withArg ? vh::invoke<uint64_t>(id, a) : 0;
+        return withArg ? gta::invoke<uint64_t>(id, a) : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         ok = false;
         return 0;
@@ -4313,7 +4314,7 @@ void probe(Ped me, uint64_t now) {
         for (auto& n : ids) (vimp::gamehost::has_native({n.id}) ? have : missing) += std::string(" ") + n.name;
         logf("probe: natives found:%s", have.c_str());
         if (!missing.empty()) logf("probe: natives NOT in this build:%s", missing.c_str());
-        Entity second = vh::invoke<Entity>(0xDA47D31E9BE29968ull);
+        Entity second = gta::invoke<Entity>(0xDA47D31E9BE29968ull);
         probePerschar(me);
         logf("probe: our model 0x%016llX; the other protagonist %s, model 0x%016llX", (unsigned long long)modelOf(me),
              second.valid() ? "exists" : "absent", second.valid() ? (unsigned long long)modelOf(second) : 0ull);
@@ -4325,7 +4326,7 @@ void probe(Ped me, uint64_t now) {
     }
     if (now - last < 500) return;
     last = now;
-    Entity veh = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);
+    Entity veh = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);
     logf("probe: speed %.2f health %d flags %s | walk %d run %d sprint %d jump %d climb %d fall %d ragdoll %d effect %d swim %d veh %d (model 0x%016llX) shoot %d melee %d",
          entity_view::speed(me), ENTITY::GET_ENTITY_HEALTH(me), flagText(stateFlags(me)).c_str(),
          (int)TASK::IS_PED_WALKING(me), (int)TASK::IS_PED_RUNNING(me), (int)TASK::IS_PED_SPRINTING(me),
@@ -4394,7 +4395,7 @@ void feedMirror(uint64_t now, Pose p, uint64_t model) {
 bool guardedRemoveBlip(int blip) {
     alignas(16) int64_t cell[8] = {blip};
     __try {
-        vh::invoke<void>(0xB8555AB50D3C3625ull, reinterpret_cast<Any>(cell));  // REMOVE_BLIP
+        gta::invoke<void>(0xB8555AB50D3C3625ull, reinterpret_cast<Any>(cell));  // REMOVE_BLIP
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -4433,7 +4434,7 @@ void deletePed(Remote& rm) {
         Entity ref = rm.ped;  // the DELETE_* natives take the address of a reference and clear it
         if (rm.kind == ENTITY_VEHICLE) {
             newcars::beforeDelete(rm.ped);
-            vh::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&ref));  // DELETE_VEHICLE
+            gta::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&ref));  // DELETE_VEHICLE
         }
         else PED::DELETE_PED(reinterpret_cast<Any>(&ref));
         if (entity_view::exists(rm.ped)) {
@@ -4451,7 +4452,7 @@ void deletePed(Remote& rm) {
 }
 
 // ---- stage 2: vehicles, weapons, health (remote side) ---------------------------------------
-Entity pedInSeat(Vehicle v, int seat) { return vh::invoke<Entity>(0x8F49AC9944BF22DDull, v, seat); }  // GET_PED_IN_VEHICLE_SEAT
+Entity pedInSeat(Vehicle v, int seat) { return gta::invoke<Entity>(0x8F49AC9944BF22DDull, v, seat); }  // GET_PED_IN_VEHICLE_SEAT
 
 // This game's handle of vehicle `net`: a remote's copy we made, or one of our own.
 Vehicle vehicleFor(uint16_t net) {
@@ -4491,7 +4492,7 @@ void pushStep(Ped me, uint64_t now) {
     Entity pusher = me;
     bool weSit = false;
     if (pedread::read(me, pedread::State::in_any_vehicle)) {
-        Vehicle cur = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+        Vehicle cur = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
         if (cur.valid() && pedInSeat(cur, -1) == me) pusher = cur;
         else weSit = true;
     }
@@ -4516,7 +4517,7 @@ void pushStep(Ped me, uint64_t now) {
         }
         if (!pushask::worthTouch(k, in)) continue;
         if (pedInSeat(rm.ped, -1).valid()) continue;  // someone at its wheel here
-        in.touching = vh::invoke<BOOL>(0xB3C37BDC65DCFB59ull, pusher, rm.ped) != 0;  // IS_ENTITY_TOUCHING_ENTITY
+        in.touching = gta::invoke<BOOL>(0xB3C37BDC65DCFB59ull, pusher, rm.ped) != 0;  // IS_ENTITY_TOUCHING_ENTITY
         if (!asker.step(k, net, in, now)) continue;
         sendBlob(60, {static_cast<uint8_t>(net & 0xFF), static_cast<uint8_t>(net >> 8)});  // KIND_PUSH
         if (asker.asks <= 30)
@@ -4544,7 +4545,7 @@ void askControl(int net) {
 // CLEAR_AREA (VI: position, radius, flags), guarded: the flags are a guess.
 bool clearArea(const float at[3], float radius) {
     __try {
-        vh::invoke<void>(0x15882A4EC477D569ull, vec(at[0], at[1], at[2]), radius, 0);
+        gta::invoke<void>(0x15882A4EC477D569ull, vec(at[0], at[1], at[2]), radius, 0);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -4589,7 +4590,7 @@ void setState(uint16_t id, Remote& rm, const std::string& st, uint64_t now) {
 }
 
 // Someone where a remote car's copy would appear: the game's create task then waits for the spot and never ends
-// (two tries of 12 s each, 15:07 on 2026-12-10, with us 0.9 m away; ViceHook gives up after 300 ticks and our
+// (two tries of 12 s each, 15:07 on 2026-12-10, with us 0.9 m away; the host gives up after 300 ticks and our
 // script stands still meanwhile). Its own driver does not count.
 const char* spotTaken(uint16_t id, const float at[3]) {
     auto near3 = [&](const Vector3& c) {
@@ -4609,19 +4610,19 @@ const char* spotTaken(uint16_t id, const float at[3]) {
     return nullptr;
 }
 
-// ViceHook's spawnVehicle and spawnPed give up after 300 frames (10 s at 30 fps) and the model may still be streaming
+// the host's spawnVehicle and spawnPed give up after 300 frames (10 s at 30 fps) and the model may still be streaming
 // in then (ronda 2, 2026-12-10: larp refused tens of millions of streaming requests a minute with --stream-budget 1536,
 // and /car failed while a car whose model was already in made in 140 ms). So the model is asked for first
 // (REQUEST_MODEL) and the create waits until HAS_MODEL_LOADED, up to 60 s, a log line a second. On the worker's fiber.
 bool guardedHasModel(uint64_t model, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(0x622A2E49ED7C4747ull, model) != 0;  // HAS_MODEL_LOADED
+        out = gta::invoke<BOOL>(0x622A2E49ED7C4747ull, model) != 0;  // HAS_MODEL_LOADED
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedRequestModel(uint64_t model) {
     __try {
-        vh::invoke<void>(0x9DB903CF05D701C5ull, model, FALSE);  // REQUEST_MODEL
+        gta::invoke<void>(0x9DB903CF05D701C5ull, model, FALSE);  // REQUEST_MODEL
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -4862,7 +4863,7 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     setState(id, rm, "made", after);
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
     ENTITY::SET_ENTITY_INVINCIBLE(v, TRUE);
-    vh::invoke<void>(0x3465D18749B305EBull, v, TRUE, TRUE, FALSE);  // SET_VEHICLE_ENGINE_ON
+    gta::invoke<void>(0x3465D18749B305EBull, v, TRUE, TRUE, FALSE);  // SET_VEHICLE_ENGINE_ON
     logf("vehicle %u (owner %u): 0x%016llX created in %llu ms", id, rm.owner, (unsigned long long)model,
          (unsigned long long)(after - now));
     return true;
@@ -4892,7 +4893,7 @@ bool guardedSpeedVec(Vehicle v, Vector3& out) {
     static int state = 0;  // 0: untried, 1: ok, -1: faulted
     if (state < 0) return false;
     __try {
-        out = vh::invoke<Vector3>(0x95BE623A0D24F67Eull, v, FALSE);  // GET_ENTITY_SPEED_VECTOR (world space)
+        out = gta::invoke<Vector3>(0x95BE623A0D24F67Eull, v, FALSE);  // GET_ENTITY_SPEED_VECTOR (world space)
         if (state == 0) {
             state = 1;
             logf("vehicle: GET_ENTITY_SPEED_VECTOR ok (using physics velocity)");
@@ -4912,7 +4913,7 @@ bool guardedPedVelocity(Ped ped, Vector3& out) {
     static bool faulted = false;
     if (faulted) return false;
     __try {
-        out = vh::invoke<Vector3>(0x95BE623A0D24F67Eull, ped, FALSE);
+        out = gta::invoke<Vector3>(0x95BE623A0D24F67Eull, ped, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         faulted = true;
@@ -4926,7 +4927,7 @@ bool guardedGroundZ(float x, float y, float z, float& gz) {
     if (state < 0) return false;
     __try {
         alignas(16) Vector3 normal{};  // written with an aligned store: off by 4, 8 or 12 bytes it faults
-        BOOL ok = vh::invoke<BOOL>(0x9CE61954D5D63565ull, vec(x, y, z), &gz, &normal);  // GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD
+        BOOL ok = gta::invoke<BOOL>(0x9CE61954D5D63565ull, vec(x, y, z), &gz, &normal);  // GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD
         if (state == 0) {
             state = 1;
             logf("vehicle: GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD ok");
@@ -4988,12 +4989,12 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
     // body, not its wheels, put each time exactly at the driver's car's height (its wheels start in the road) and
     // its pitch, roll and heading written every frame against its springs: the thud. Now it is put 0.3 m above its
     // pose and drops onto its wheels, and its rotation is written only when it is off by more than 2 degrees.
-    bool wheels = vh::invoke<BOOL>(0xD69AB11FF2A2EE6Aull, rm.ped) != 0;  // IS_VEHICLE_ON_ALL_WHEELS
+    bool wheels = gta::invoke<BOOL>(0xD69AB11FF2A2EE6Aull, rm.ped) != 0;  // IS_VEHICLE_ON_ALL_WHEELS
     float curAgl = ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(rm.ped, FALSE);
     if (wheels && curAgl >= 0.20f && curAgl <= 1.5f) {
         rm.carRideH = rm.carRideH > 0.0f ? rm.carRideH * 0.9f + curAgl * 0.1f : curAgl;
     }
-    if (rm.carBoat < 0) rm.carBoat = vh::invoke<BOOL>(0xA48BC4EA86630383ull, static_cast<uint32_t>(modelOf(rm.ped))) ? 1 : 0;  // IS_THIS_MODEL_A_BOAT
+    if (rm.carBoat < 0) rm.carBoat = gta::invoke<BOOL>(0xA48BC4EA86630383ull, static_cast<uint32_t>(modelOf(rm.ped))) ? 1 : 0;  // IS_THIS_MODEL_A_BOAT
     bool isBoat = rm.carBoat == 1;
     // Near ground and not rising/falling steeply: keep wheels on our terrain rather than snapping into it or
     // driving suspension downward into bump-stops.
@@ -5028,7 +5029,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
     bool rampTilt = std::fabs(p.rot[0]) >= 0.04f || std::fabs(p.rot[1]) >= 0.04f;
     Vector3 rRot{};
     const float rotScale = 1.0f;  // SET_ENTITY_ROTATION takes radians in this build
-    rRot = vh::invoke<Vector3>(0x3CD34B701F635079ull, rm.ped, 2);  // GET_ENTITY_ROTATION
+    rRot = gta::invoke<Vector3>(0x3CD34B701F635079ull, rm.ped, 2);  // GET_ENTITY_ROTATION
     // At rest on its wheels (it stood still last frame and stands now): its pitch and roll are our ground's, only its
     // heading is its driver's car's. A parked car's pose tilted as on its driver's slope (the park lane: 0.064 / -0.011
     // rad) was written every frame against its springs on our flatter ground: it rocked and crept forward, never
@@ -5060,14 +5061,14 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
     if (rotOff) {
         bool localTilted = std::fabs(rRot.x) >= 0.04f || std::fabs(rRot.y) >= 0.04f;
         if (resting) {
-            vh::invoke<void>(0x0121BBE16337CEB2ull, rm.ped, vec(rRot.x, rRot.y, p.heading * rotScale), 2, TRUE);  // SET_ENTITY_ROTATION
+            gta::invoke<void>(0x0121BBE16337CEB2ull, rm.ped, vec(rRot.x, rRot.y, p.heading * rotScale), 2, TRUE);  // SET_ENTITY_ROTATION
         } else if (grounded && !snap && !pitchRollLarge && !rampTilt && !localTilted) {
             setHeadingRad(p.heading);
         } else {
             // Preserve local suspension tilt on bumps when pose is flat; apply pose ramp/stunt pitch & roll otherwise.
             float setPitch = (grounded && !snap && !pitchRollLarge && !rampTilt) ? rRot.x : p.rot[0] * rotScale;
             float setRoll = (grounded && !snap && !pitchRollLarge && !rampTilt) ? rRot.y : p.rot[1] * rotScale;
-            vh::invoke<void>(0x0121BBE16337CEB2ull, rm.ped, vec(setPitch, setRoll, p.heading * rotScale), 2,
+            gta::invoke<void>(0x0121BBE16337CEB2ull, rm.ped, vec(setPitch, setRoll, p.heading * rotScale), 2,
                              TRUE);  // SET_ENTITY_ROTATION
         }
         ++rm.car.rotSet;
@@ -5142,12 +5143,12 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
         vz = p.vel[2];
         ++rm.car.carried;
     }
-    if (!still) vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(vx, vy, vz));  // SET_ENTITY_VELOCITY
+    if (!still) gta::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(vx, vy, vz));  // SET_ENTITY_VELOCITY
     // Its owner's spin shapes its angles between poses and past the newest (above); its angular velocity is never
     // written (in 0.2.9-beta.4 two players could not get out of their cars while it was written on the other's copy
-    // near them, and ViceHook has SET_ENTITY_ANGULAR_VELOCITY as inferred, not checked).
+    // near them, and the host has SET_ENTITY_ANGULAR_VELOCITY as inferred, not checked).
     {
-        Vector3 rn = vh::invoke<Vector3>(0x3CD34B701F635079ull, rm.ped, 2);  // GET_ENTITY_ROTATION
+        Vector3 rn = gta::invoke<Vector3>(0x3CD34B701F635079ull, rm.ped, 2);  // GET_ENTITY_ROTATION
         float yawNow = rn.z / rotScale;
         // The measure: how far its pose's spin turned it this second, and how far its copy turned.
         if (p.hasSpin) {
@@ -5176,7 +5177,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now) {
     if (!rm.carSince) rm.carSince = now;
     if (now - rm.carSince >= 1000 && cs.n) {
         {
-            Vector3 r = vh::invoke<Vector3>(0x3CD34B701F635079ull, rm.ped, 2);  // GET_ENTITY_ROTATION
+            Vector3 r = gta::invoke<Vector3>(0x3CD34B701F635079ull, rm.ped, 2);  // GET_ENTITY_ROTATION
             logf("car %u: rot sent p/r/y %.3f/%.3f/%.3f vs shown %.3f/%.3f/%.3f (heading %.3f)", id, p.rot[0],
                  p.rot[1], p.heading, r.x, r.y, r.z, entity_view::heading(rm.ped));
         }
@@ -5241,7 +5242,7 @@ bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
         }
         rm.keptIn = false;
         if (!rm.leaving) {
-            vh::invoke<void>(0xC090DDB8AFB2AB20ull, rm.ped, 0, 0);  // TASK_LEAVE_ANY_VEHICLE
+            gta::invoke<void>(0xC090DDB8AFB2AB20ull, rm.ped, 0, 0);  // TASK_LEAVE_ANY_VEHICLE
             rm.leaving = now;
         }
         return now - rm.leaving < 2500;
@@ -5275,7 +5276,7 @@ bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
         if (in.valid()) {
             if (first) logf("player %u (%s): seat %d of vehicle %u is taken", id, rm.name.c_str(), rm.seat, rm.vehNet);
         } else {
-            vh::invoke<void>(0x61E3F9C208A4F29Dull, rm.ped, v, static_cast<int>(rm.seat));  // SET_PED_INTO_VEHICLE
+            gta::invoke<void>(0x61E3F9C208A4F29Dull, rm.ped, v, static_cast<int>(rm.seat));  // SET_PED_INTO_VEHICLE
             logf("player %u (%s): put in vehicle %u, seat %d", id, rm.name.c_str(), rm.vehNet, rm.seat);
         }
     }
@@ -5289,7 +5290,7 @@ bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
 // only put in hand (works if the ped has it; weaponsync.h gives it first); guarded, as the arguments are a guess.
 bool guardedSetWeapon(Ped ped, uint64_t weapon) {
     __try {
-        vh::invoke<void>(0xAB6883F352096D4Dull, ped, weapon, TRUE, 0, FALSE, FALSE, 0);  // SET_CURRENT_PED_WEAPON
+        gta::invoke<void>(0xAB6883F352096D4Dull, ped, weapon, TRUE, 0, FALSE, FALSE, 0);  // SET_CURRENT_PED_WEAPON
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -5307,7 +5308,7 @@ bool plausiblePtr(uint64_t v) { return v > 0x10000 && v < 0x7FFFFFFFFFFFull && (
 // GET_ENTITY_MODEL does it in this build (disassembled 2026-12-10): entity +0x20 -> dynamic data, its +0x5C (u32)
 // -> model index -> this lookup -> model info, whose +0x60 is the 64-bit key.
 uint64_t modelInfoOf(uint32_t index) {
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base) return 0;
     using Fn = uint64_t (*)(uint32_t);
     __try { return reinterpret_cast<Fn>(base + 0x4E929D0)(index); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -5322,7 +5323,7 @@ bool readU32(uintptr_t a, uint32_t& v) {
 std::vector<PoolModel> poolModels(int type, int maxSlots, int& used, int& valid) {
     std::vector<PoolModel> out;
     used = valid = 0;
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     uint64_t pool = 0, entries = 0, flagsPtr = 0;
     uint32_t item = 0, usedCount = 0, mask = 0;
     if (!base || !readU64(base + 0xABBE7C0 + 8 * (type & 0x1F), pool) || !pool) return out;
@@ -5364,7 +5365,7 @@ std::vector<PoolModel> poolModels(int type, int maxSlots, int& used, int& valid)
 // The entities in a pool (2 vehicles, 3 peds), as the game's own pointers (population.h counts the ones near us).
 std::vector<uintptr_t> poolEntries(int type, int maxSlots) {
     std::vector<uintptr_t> out;
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     uint64_t pool = 0, entries = 0, flagsPtr = 0;
     uint32_t item = 0, usedCount = 0, mask = 0;
     if (!base || !readU64(base + 0xABBE7C0 + 8 * (type & 0x1F), pool) || !pool) return out;
@@ -5389,7 +5390,7 @@ bool readF32(uintptr_t a, float& v) {
 // Where the model key sits: resolve our own ped (fwEntity* from its 16-byte handle: +0xC51680, what GET_ENTITY_MODEL uses)
 // and look for a known key up to three pointer steps away. Logs every path found (tests only).
 uintptr_t resolveEntity(const void* handle) {
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base) return 0;
     using Fn = uintptr_t (*)(const void*);
     __try { return reinterpret_cast<Fn>(base + 0xC51680)(handle); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -5422,7 +5423,7 @@ uint32_t modelNameHashOf(Entity ent) {
 // vehicle model, the key read from the entity itself.
 uint64_t vehicleModelOf(Vehicle veh, bool reportFallback = true) {
     uint64_t byNative = modelOf(veh);
-    if (byNative && vh::invoke<BOOL>(0xD21824F5CAB09D98ull, byNative)) return byNative;  // IS_MODEL_A_VEHICLE
+    if (byNative && gta::invoke<BOOL>(0xD21824F5CAB09D98ull, byNative)) return byNative;  // IS_MODEL_A_VEHICLE
     uint64_t byReader = modelKeyOf(veh);
     if (reportFallback)
         logf("vehicle model: GET_ENTITY_MODEL gave 0x%016llX (not a vehicle model), the entity reader 0x%016llX",
@@ -5630,7 +5631,7 @@ int g_jumpRetries = 0;  // jump way 23's retries (the jump test line)
 
 void doJump(Ped ped, int way, const Pose& p) {
     if (way == 4) {
-        vh::invoke<void>(0x91692E90E3664484ull, ped, vec(p.vel[0], p.vel[1], 5.5f));  // SET_ENTITY_VELOCITY
+        gta::invoke<void>(0x91692E90E3664484ull, ped, vec(p.vel[0], p.vel[1], 5.5f));  // SET_ENTITY_VELOCITY
         return;
     }
     if (way == 5) return;  // drive() places it on the sender's arc while the jump lasts
@@ -5646,7 +5647,7 @@ void doJump(Ped ped, int way, const Pose& p) {
         return;
     }
     if (way >= 2) TASK::CLEAR_PED_TASKS_IMMEDIATELY(ped, FALSE, FALSE);
-    if (way == 3) vh::invoke<void>(0xFB1F984EF51BF79Eull, ped, TRUE, FALSE, FALSE);
+    if (way == 3) gta::invoke<void>(0xFB1F984EF51BF79Eull, ped, TRUE, FALSE, FALSE);
     else TASK::TASK_JUMP(ped, way == 1 || way == 3 ? TRUE : FALSE);
 }
 
@@ -5785,7 +5786,7 @@ int taskGateAsk(Ped ped, taskgate::Cond c) {
         case taskgate::FALLING: return pedread::read(ped, pedread::State::falling) ? taskgate::kYes : taskgate::kNo;
         default:
             if (!haveGettingUp) return taskgate::kNo;
-            return vh::invoke<BOOL>(0x0D0FF113D58B1E2Aull, ped) ? taskgate::kYes : taskgate::kNo;
+            return gta::invoke<BOOL>(0x0D0FF113D58B1E2Aull, ped) ? taskgate::kYes : taskgate::kNo;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return taskgate::kUnreadable;
@@ -6114,9 +6115,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 } else if (rm.jumpPlacedNow) {
                     rm.jumpForceAt = now + 50;
                 } else if (rm.jumpGame) {
-                    vh::invoke<void>(0xD55E176AFBCE32A7ull, rm.ped);
+                    gta::invoke<void>(0xD55E176AFBCE32A7ull, rm.ped);
                 } else {
-                    vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, 0xD827C3DBu, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
+                    gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, 0xD827C3DBu, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE
                     rm.delayedJumpAt = now + 1;
                 }
             } else {
@@ -6165,9 +6166,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     if (rm.jumpForceAt && now >= rm.jumpForceAt) {
         rm.jumpForceAt = 0;
         if (rm.jumpGame) {
-            vh::invoke<void>(0xD55E176AFBCE32A7ull, rm.ped);  // jump way 24: the game's own jump task (above)
+            gta::invoke<void>(0xD55E176AFBCE32A7ull, rm.ped);  // jump way 24: the game's own jump task (above)
         } else {
-            vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, 0xD827C3DBu, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE walk
+            gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, 0xD827C3DBu, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE walk
             rm.delayedJumpAt = now + 1;
         }
     } else if (rm.delayedJumpAt && now >= rm.delayedJumpAt) {
@@ -6193,7 +6194,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             // copy may take the standing one. Not tested in game: "moved" in the jump test line tells.
             if (rm.jumpStill) TASK::SET_PED_DESIRED_MOVE_BLEND_RATIO(rm.ped, 0.0f);
         } else if (rm.jumpWay == 10 || rm.jumpWay == 14) TASK::TASK_JUMP(rm.ped, TRUE);
-        else if (rm.jumpWay == 11) vh::invoke<void>(0xFB1F984EF51BF79Eull, rm.ped, TRUE, FALSE, FALSE);
+        else if (rm.jumpWay == 11) gta::invoke<void>(0xFB1F984EF51BF79Eull, rm.ped, TRUE, FALSE, FALSE);
         else {
             Vector3 to = vec(p.pos[0] + p.vel[0], p.pos[1] + p.vel[1], p.pos[2]);
             TASK::_TASK_JUMP_2(rm.ped, to, Entity{});
@@ -6246,7 +6247,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             ++rm.jumpRetries;
             ++g_jumpRetries;
             TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
-            vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, 0xD827C3DBu, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE walk
+            gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, 0xD827C3DBu, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE walk
             rm.delayedJumpAt = now + 1;
         }
         if (rm.jumpWay == 23 && rm.jumpSpeed < 0.5f && !rm.jumpFollowing && rm.jumpAnim) {
@@ -6255,7 +6256,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 rm.jumpLanded = true;
                 rm.jumpLandedAt = now;
                 TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
-                vh::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, 0x9072A713u, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE idle
+                gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, 0x9072A713u, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE idle
                 // Left with no task: TASK_STAND_STILL would block the next TASK_JUMP.
                 // It stands now: no second stand order (CLEAR_PED_TASKS + TASK_STAND_STILL) once the hold ends. Given
                 // under 0.7 s before the next jump, that jump played no animation (jumptest 16-12, 3 of 5 after walks).
@@ -6275,7 +6276,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 // towards takeoff in the air instead of snapping it back on landing.
                 float dx = rm.jumpToX - cur.x, dy = rm.jumpToY - cur.y;
                 float gain = gait::standingJumpGain(std::hypot(dx, dy));
-                vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(dx * gain, dy * gain, vz));  // SET_ENTITY_VELOCITY
+                gta::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(dx * gain, dy * gain, vz));  // SET_ENTITY_VELOCITY
             }
         }
         // 23 moving: the game's running jump rises 0.11 or 0.18 m, by the foot it leaves from, whatever its player's did.
@@ -6285,7 +6286,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             Vector3 own{};
             const float gap = (p.pos[2] - rm.runJumpLow) - (cur.z - rm.jumpZ);
             if (guardedPedVelocity(rm.ped, own))
-                vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(own.x, own.y, gait::standingJumpVz(gap, p.vel[2])));  // SET_ENTITY_VELOCITY
+                gta::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(own.x, own.y, gait::standingJumpVz(gap, p.vel[2])));  // SET_ENTITY_VELOCITY
         }
         if (rm.jumpWay == 5 || rm.jumpWay == 8 || rm.jumpWay == 9 || follow16) {
             // jump_place=coords: SET_ENTITY_COORDS every frame (with it the game crashed ~60 % of the runs; with
@@ -6830,7 +6831,7 @@ screenproj::Health g_nativeProj;
 // False: the call raised an exception.
 bool guardedScreenCoord(Vector3 w, uint64_t& cx, uint64_t& cy, bool& on) {
     __try {
-        on = vh::invoke<BOOL>(screenproj::kScreenCoord, w, reinterpret_cast<Any>(&cx), reinterpret_cast<Any>(&cy)) != 0;
+        on = gta::invoke<BOOL>(screenproj::kScreenCoord, w, reinterpret_cast<Any>(&cx), reinterpret_cast<Any>(&cy)) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -7097,7 +7098,7 @@ void carStep(Ped me) {
     if (!g_carAsk || !newcars::room("test car")) return;
     uint64_t model = g_carAsk;
     g_carAsk = 0;
-    if (!vh::invoke<BOOL>(0xD21824F5CAB09D98ull, model)) {  // IS_MODEL_A_VEHICLE
+    if (!gta::invoke<BOOL>(0xD21824F5CAB09D98ull, model)) {  // IS_MODEL_A_VEHICLE
         ui::notice("test car", "that is no vehicle model", kit::kDanger);
         return;
     }
@@ -7127,7 +7128,7 @@ void carStep(Ped me) {
     newcars::made(v);
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
     openDoors(v, "car command");
-    vh::invoke<void>(0x61E3F9C208A4F29Dull, me, v, -1);  // SET_PED_INTO_VEHICLE, driver
+    gta::invoke<void>(0x61E3F9C208A4F29Dull, me, v, -1);  // SET_PED_INTO_VEHICLE, driver
     logf("car command: 0x%016llX made in %llu ms, we drive it", (unsigned long long)model, (unsigned long long)(nowMs() - t0));
 }
 
@@ -7205,8 +7206,8 @@ int askScriptPed(const std::string& res, uint64_t model, float x, float y, float
 
 bool guardedPedModel(uint64_t model, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(0xF848F103C6D37271ull, model) != 0 &&  // IS_MODEL_VALID
-              vh::invoke<BOOL>(0x292E82253C0F6216ull, model) != 0;    // IS_MODEL_A_PED
+        out = gta::invoke<BOOL>(0xF848F103C6D37271ull, model) != 0 &&  // IS_MODEL_VALID
+              gta::invoke<BOOL>(0x292E82253C0F6216ull, model) != 0;    // IS_MODEL_A_PED
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -7268,7 +7269,7 @@ bool scriptPedTakesOrders(Entity ped) {
 // player took it in the meantime, or if its occupancy cannot be confirmed.
 bool abandonedVehicleEmpty(Vehicle v) {
     __try {
-        int passengers = vh::invoke<int>(0xEA19D1F9563AA0E3ull, v);  // GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS
+        int passengers = gta::invoke<int>(0xEA19D1F9563AA0E3ull, v);  // GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS
         if (passengers < 0 || passengers > 32) return false;
         for (int seat = -1; seat < passengers; ++seat)
             if (pedInSeat(v, seat).valid()) return false;
@@ -7284,7 +7285,7 @@ void deleteAbandonedScriptVehicle(Vehicle v) {
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
     newcars::beforeDelete(v);
     Entity ref = v;
-    vh::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&ref));  // DELETE_VEHICLE
+    gta::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&ref));  // DELETE_VEHICLE
     if (entity_view::exists(v)) {
         ref = v;
         ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&ref));
@@ -7310,7 +7311,7 @@ void scriptCarStep() {
         g_scriptPedsDone[c.ticket] = c;
         while (g_scriptPedsDone.size() > 32) g_scriptPedsDone.erase(g_scriptPedsDone.begin());
     } else if (g_scriptVehicleJobs.wanted(c.ticket)) {
-        if (!vh::invoke<BOOL>(0xD21824F5CAB09D98ull, c.model)) {  // IS_MODEL_A_VEHICLE
+        if (!gta::invoke<BOOL>(0xD21824F5CAB09D98ull, c.model)) {  // IS_MODEL_A_VEHICLE
             logf("script car %d: 0x%016llX is no vehicle model", c.ticket, (unsigned long long)c.model);
             g_scriptVehicleJobs.failed(c.ticket);
         } else if (spawnGameEntity(vimp::gamehost::SpawnKind::vehicle, c.model, c.pos, c.heading, &c.out) && c.out.valid()) {
@@ -7340,7 +7341,7 @@ constexpr uint64_t kRemoveModelHide = 0x8909DEC5C0C7567Aull;                    
 
 bool guardedModelValid(uint64_t model, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(0xF848F103C6D37271ull, model) != 0;  // IS_MODEL_VALID
+        out = gta::invoke<BOOL>(0xF848F103C6D37271ull, model) != 0;  // IS_MODEL_VALID
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -7351,8 +7352,8 @@ bool guardedSpawnObject(uint64_t model, Vector3 pos, Object* out) {
 }
 bool guardedModelHide(uint64_t native, Vector3 pos, float radius, uint64_t model) {
     __try {
-        if (native == kCreateModelHideExcludingScriptObjects) vh::invoke<void>(native, pos, radius, model, TRUE);
-        else vh::invoke<void>(native, pos, radius, model, FALSE);
+        if (native == kCreateModelHideExcludingScriptObjects) gta::invoke<void>(native, pos, radius, model, TRUE);
+        else gta::invoke<void>(native, pos, radius, model, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -7603,7 +7604,7 @@ int playerModelState() { return g_modelAsk.state ? 1 : g_modelLast; }
 
 bool guardedChangePlayerPed(int player, Ped* ped) {
     __try {
-        vh::invoke<uint64_t>(kChangePlayerPed, player, *ped, TRUE, FALSE, FALSE);
+        gta::invoke<uint64_t>(kChangePlayerPed, player, *ped, TRUE, FALSE, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -7785,7 +7786,7 @@ std::string entityLine(uint16_t id, Remote& rm, const Vector3& mine, uint64_t no
 
 std::string announceLine(Ped me) {
     if (!pedread::read(me, pedread::State::in_any_vehicle)) return "me #" + std::to_string(g_myId) + ": on foot";
-    Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+    Vehicle v = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
     for (auto& [local, mv] : g_myVehicles)
         if (mv.veh == v) {
             char b[320];
@@ -8227,7 +8228,7 @@ bool readCurrentWeapon(Ped me, uint32_t& hash) {
     if (!me.valid()) return false;
     alignas(16) uint64_t out[4] = {0, 0, 0, 0};
     __try {
-        if (!vh::invoke<BOOL>(0x465FE2ABC5781BB4ull, me, reinterpret_cast<Any>(out), 0, TRUE)) return false;
+        if (!gta::invoke<BOOL>(0x465FE2ABC5781BB4ull, me, reinterpret_cast<Any>(out), 0, TRUE)) return false;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
@@ -8329,7 +8330,7 @@ void sendStage2(Ped me, uint64_t now) {
     int seat = 0;
     bool inVeh = false;
     if (pedread::read(me, pedread::State::in_any_vehicle)) {
-        Vehicle veh = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+        Vehicle veh = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
         if (veh.valid()) {
             inVeh = true;
             seat = -2;
@@ -8445,7 +8446,7 @@ void sendStage2(Ped me, uint64_t now) {
         vp.pos[1] = at.y;
         vp.pos[2] = at.z;
         vp.heading = entity_view::heading(mv.veh);
-        Vector3 r = vh::invoke<Vector3>(0x3CD34B701F635079ull, mv.veh, 2);  // GET_ENTITY_ROTATION
+        Vector3 r = gta::invoke<Vector3>(0x3CD34B701F635079ull, mv.veh, 2);  // GET_ENTITY_ROTATION
         vp.rot[0] = r.x;
         vp.rot[1] = r.y;
         if (now - mv.rotSaid >= 1000 && mv.net) {
@@ -8453,7 +8454,7 @@ void sendStage2(Ped me, uint64_t now) {
             // On all wheels here too: is IS_VEHICLE_ON_ALL_WHEELS true for a car on its wheels in this build?
             logf("our car %u: rot sent p/r/y %.3f/%.3f/%.3f (GET_ENTITY_ROTATION z %.3f), %.2f m above the ground, on all wheels %d",
                  mv.net, r.x, r.y, vp.heading, r.z, ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(mv.veh, FALSE),
-                 vh::invoke<BOOL>(0xD69AB11FF2A2EE6Aull, mv.veh) != 0);
+                 gta::invoke<BOOL>(0xD69AB11FF2A2EE6Aull, mv.veh) != 0);
         }
         float ang[3] = {vp.rot[0], vp.rot[1], vp.heading};
         if (mv.prevT && now > mv.prevT) {
@@ -8476,7 +8477,7 @@ void sendStage2(Ped me, uint64_t now) {
         std::memcpy(mv.prevAng, ang, sizeof mv.prevAng);
         mv.haveAng = true;
         mv.prevT = now;
-        if (inVeh && mv.veh == vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE)) vp.flags = F_VEHICLE;
+        if (inVeh && mv.veh == gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE)) vp.flags = F_VEHICLE;
         if (connected && mv.net) {
             if (!mv.modelSent) {
                 std::vector<uint8_t> d(16, 0);
@@ -8538,12 +8539,12 @@ void sendStage2(Ped me, uint64_t now) {
         flipsLogAt = now;
     }
     g_heldItem = weapon;
-    int player = vh::invoke<int>(0x26A8372BB81C7A4Full);                   // GET_PLAYER_INDEX
+    int player = gta::invoke<int>(0x26A8372BB81C7A4Full);                   // GET_PLAYER_INDEX
     // IS_PLAYER_FREE_AIMING, held through its drops of a frame or two (aim.h, OwnAim). Binoculars at the eyes count
     // as aiming too (gadget_sync, gearsync.h), so the copy raises them.
     bool aiming = false;
     if (weapon)
-        aiming = g_ownAim.step(vh::invoke<BOOL>(0xB41E31626C906982ull, player) != 0 || gearsync::binocularsUp(me, weapon), now);
+        aiming = g_ownAim.step(gta::invoke<BOOL>(0xB41E31626C906982ull, player) != 0 || gearsync::binocularsUp(me, weapon), now);
     else g_ownAim.drop();
     // While aiming, the aim point goes too (21 bytes), 10 times a second (vimp_aim_hz; 5 before #320, when a
     // fast sweep was seen in steps of 200 ms): the copy turns to face it.
@@ -8880,7 +8881,7 @@ void sweepStep(Ped me, uint64_t now) {
             return;
         }
         alignas(16) uint8_t hit[32] = {}, end[32] = {}, normal[32] = {}, ent[32] = {};
-        int st = static_cast<int>(vh::invoke<uint64_t>(0xAEF704E212175383ull, g_sw.handle, (uint64_t)(uintptr_t)hit,
+        int st = static_cast<int>(gta::invoke<uint64_t>(0xAEF704E212175383ull, g_sw.handle, (uint64_t)(uintptr_t)hit,
                                                        (uint64_t)(uintptr_t)end, (uint64_t)(uintptr_t)normal, (uint64_t)(uintptr_t)ent, 0ull));
         if (st == 1) return;
         g_sw.handle = 0;
@@ -8902,7 +8903,7 @@ void sweepStep(Ped me, uint64_t now) {
     }
     if (g_sw.phase == 2) {  // press F (larp: enter_vehicle = F, E), wait, see whether we are in
         if (pedread::read(me, pedread::State::in_any_vehicle)) {
-            Vehicle veh = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+            Vehicle veh = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
             uint64_t model = veh.valid() ? modelOf(veh) : 0;
             logf("autotest: sweep: in a vehicle, model 0x%016llX, at %.1f %.1f %.1f", (unsigned long long)model, at.x, at.y, at.z);
             if (FILE* f = _fsopen((g_dir + "vimp-car-model.txt").c_str(), "a", _SH_DENYNO)) {
@@ -8988,7 +8989,7 @@ void enterTestStep(Ped me, uint64_t now) {
             }
             return;
         }
-        g_at.car = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+        g_at.car = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
         logf("entertest: in the car; getting out in 3 s");
         g_et.phase = 2;
         g_et.until = now + 3000;
@@ -9092,7 +9093,7 @@ void topCamStep(Ped me, uint64_t now) {
     if (now - lastCheck > 1000 && !g_at.done) {
         lastCheck = now;
         Vector3 me3 = entity_view::coords(me, FALSE);
-        Vector3 fc = vh::invoke<Vector3>(0x13D4BE90ACAD1FDAull);  // GET_FINAL_RENDERED_CAM_COORD
+        Vector3 fc = gta::invoke<Vector3>(0x13D4BE90ACAD1FDAull);  // GET_FINAL_RENDERED_CAM_COORD
         BOOL act = CAM::IS_CAM_ACTIVE(cam), ren = CAM::IS_CAM_RENDERING(cam);
         bool now_r = fc.z - me3.z > g_cfg.topCam * 0.6f;
         if (now_r != rendering || now - wayAt < 3500)
@@ -9314,7 +9315,7 @@ void autotestStep(Ped me, uint64_t now) {
                 g_at.car = Vehicle{};
                 for (auto& v : vehs) {
                     logf("autotest: car: calling IS_MODEL_A_VEHICLE 0x%016llX", (unsigned long long)v.key);
-                    BOOL isVeh = vh::invoke<BOOL>(0xD21824F5CAB09D98ull, v.key);
+                    BOOL isVeh = gta::invoke<BOOL>(0xD21824F5CAB09D98ull, v.key);
                     logf("autotest: car: it returned %d; calling spawnVehicle", isVeh);
                     if (!isVeh) continue;
                     Vector3 pos = vec(at.x + g_at.fwd[0] * 6.0f, at.y + g_at.fwd[1] * 6.0f, at.z + 0.5f);
@@ -9353,7 +9354,7 @@ void autotestStep(Ped me, uint64_t now) {
                 Vector3 c = entity_view::coords(g_at.car, FALSE);
                 float away = std::hypot(c.x - at.x, c.y - at.y);
                 logf("autotest: car 0x%016llX at %.1f %.1f %.1f (%.0f m away), getting in",
-                     (unsigned long long)vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, g_at.car), c.x, c.y, c.z, away);
+                     (unsigned long long)gta::invoke<uint64_t>(0x6DEF2C9A2589560Cull, g_at.car), c.x, c.y, c.z, away);
                 if (away > 15.0f) {
                     PLAYER::START_PLAYER_TELEPORT(::vimp::gamehost::ped::local_player_index(), vec(c.x + 3.0f, c.y, c.z + 0.5f), 0.0f, TRUE, TRUE, TRUE, FALSE, FALSE, FALSE);
                     logf("autotest: car: teleporting beside it");
@@ -9378,7 +9379,7 @@ void autotestStep(Ped me, uint64_t now) {
                 alignas(16) uint8_t hit[32] = {}, end[32] = {}, normal[32] = {}, ent[32] = {};
                 if (g_at.rayDir == 0 && !g_at.rayLogged) logf("autotest: car: calling GET_SHAPE_TEST_RESULT");
                 g_at.rayLogged = true;
-                int st = static_cast<int>(vh::invoke<uint64_t>(0xAEF704E212175383ull, g_at.rayHandle, (uint64_t)(uintptr_t)hit,
+                int st = static_cast<int>(gta::invoke<uint64_t>(0xAEF704E212175383ull, g_at.rayHandle, (uint64_t)(uintptr_t)hit,
                                                                (uint64_t)(uintptr_t)end, (uint64_t)(uintptr_t)normal, (uint64_t)(uintptr_t)ent, 0ull));
                 Vehicle hv;
                 std::memcpy(&hv, ent, sizeof hv);
@@ -9612,7 +9613,7 @@ uintptr_t g_gameHudGetter = 0;
 
 int guardedGameHud(uint8_t packsOff) {
     __try {
-        uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+        uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
         uintptr_t holder = *reinterpret_cast<uintptr_t*>(base + gamehud::kProfileHolder);
         if (!holder) return 0;
         uintptr_t settings = *reinterpret_cast<uintptr_t*>(holder + 8);
@@ -9938,7 +9939,7 @@ void personalStep(Ped me, uint64_t now) {
         st.x = at.x, st.y = at.y, st.z = at.z;
         st.heading = personal::headingDegrees(entity_view::heading(me));  // radians in this build
         st.camHeading = personal::headingDegrees(camYawRad());
-        Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+        Vehicle v = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
         st.inVehicle = v.valid() && pedread::read(me, pedread::State::in_any_vehicle);
         if (st.inVehicle) {
             Entity d = pedInSeat(v, -1);
@@ -10761,13 +10762,13 @@ constexpr uint64_t kCreate = 0x3EE3A8EDB00C611Aull, kRemove = 0xAD5DE3C4D6CD6A2C
 // Guarded game calls: POD only (no destructors in a function with __try).
 bool guardedCreate(Obj* o, int& id) {
     __try {
-        id = vh::invoke<int>(kCreate, static_cast<void*>(o));
+        id = gta::invoke<int>(kCreate, static_cast<void*>(o));
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedRemove(int id, int& out) {
     __try {
-        out = vh::invoke<int>(kRemove, id);
+        out = gta::invoke<int>(kRemove, id);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -11132,26 +11133,26 @@ void scriptMain() {
     } else if (g_prevUnclean) {
         logf("log: the last session did not close cleanly, and its log was not found");
     }
-    logf("VI:MP client up (ViceHook 0x%06X, game build stamp %u)", ::vimp::gamehost::runtime_info().backend_version(), ::vimp::gamehost::runtime_info().game_build_stamp());
+    logf("VI:MP client up (game build stamp %u)", ::vimp::gamehost::runtime_info().game_build_stamp());
     const auto& host = vimp::gamehost::host_info();
     logf("gamehost: API %u.%u backend=%s compiled capabilities=0x%llX",
          static_cast<unsigned>(host.api_major), static_cast<unsigned>(host.api_minor),
          host.backend_name, static_cast<unsigned long long>(host.capabilities));
     if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
-    native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(), [](const char* line) { logf("%s", line); },
+    native_prompts::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(), [](const char* line) { logf("%s", line); },
                          g_cfg.promptDebug);
-    if (const char* reason = native_blip_names::init(reinterpret_cast<uintptr_t>(getGameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
+    if (const char* reason = native_blip_names::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
         logf("blips: custom labels unavailable, check %s", reason);
     else
         logf("blips: custom labels ready");
-    if (const char* reason = blip_legend::init(reinterpret_cast<uintptr_t>(getGameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
+    if (const char* reason = blip_legend::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
         logf("blips: map legend unavailable, check %s", reason);
-    if (const char* reason = blip_scale::init(reinterpret_cast<uintptr_t>(getGameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
+    if (const char* reason = blip_scale::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
         logf("blips: icon scale unavailable, check %s", reason);
-    if (const char* reason = map_tooltip::init(reinterpret_cast<uintptr_t>(getGameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(),
+    if (const char* reason = map_tooltip::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(),
                                               [](const char* line) { logf("[map-caption] %s", line); }))
         logf("[map-caption] disabled: %s", reason);
-    if (const char* reason = map_categories::init(reinterpret_cast<uintptr_t>(getGameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(),
+    if (const char* reason = map_categories::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(),
                                                  [](const char* line) { logf("[map-tabs] %s", line); }))
         logf("[map-tabs] disabled: %s", reason);
     // A game opened from the layer's own launcher, not by `vimp play`: offline until a server is picked (lobby.h).
@@ -11196,6 +11197,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         g_self = module;
         DisableThreadLibraryCalls(module);
         vimp::gamehost::register_script(vimp::gamehost::script_lifecycle(), module, scriptMain);
+        vimp::host::start(module);  // finds the game on a thread of its own, then runs scriptMain in it
     } else if (reason == DLL_PROCESS_DETACH) {
         g_keepAlive = false;
         // The BYE goes first, from fixed bytes: at process exit the other threads are gone, perhaps holding the lock
@@ -11219,7 +11221,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)
         if (!reserved) mouseblock::restore();  // and GetRawInputData's and GetRawInputBuffer's
-        if (!reserved) nui::shutdown();  // and the page window goes (ViceHook's reload: else two of each page)
+        if (!reserved) nui::shutdown();  // and the page window goes
         if (!reserved) syscursor::restore();  // after the pages: the cursor's functions at user32
         // Delete only this writer's marker, while it still owns the log file.
         if (g_ownLogMarker) DeleteFileA(g_sessionMark.c_str());

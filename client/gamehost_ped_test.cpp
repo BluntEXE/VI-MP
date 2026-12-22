@@ -1,7 +1,7 @@
 // Compare actual adapter dispatch with the release-pinned SDK, with a recording
 // native boundary instead of a game. No entity creation, GPU or account.
 #include "gamehost_ped_bridge.h"
-#include <natives.h>
+#include "host/natives.h"
 #include <array>
 #include <cstdio>
 #include <vector>
@@ -22,9 +22,9 @@ void expect(bool ok, const char* name) {
     if (!ok) { std::fprintf(stderr, "FAIL: %s\n", name); ++failures; }
 }
 }
-VH_API void nativeInit(std::uint64_t id) { calls.push_back({id, {}, 0}); }
-VH_API void nativePush64(std::uint64_t n) { calls.back().args.push_back(n); }
-VH_API std::uint64_t* nativeCall() { ++calls.back().completes; return result.data(); }
+void vimp::host::beginNative(std::uint64_t id) { calls.push_back({id, {}, 0}); }
+void vimp::host::pushCell(std::uint64_t n) { calls.back().args.push_back(n); }
+std::uint64_t* vimp::host::runNative() { ++calls.back().completes; return result.data(); }
 
 int main() {
     using pedread::State;
