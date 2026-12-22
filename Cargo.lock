@@ -2266,6 +2266,7 @@ version = "0.3.7-beta.1"
 dependencies = [
  "embed-resource",
  "vimp-proto",
+ "vimp-server",
 ]
 
 [[package]]

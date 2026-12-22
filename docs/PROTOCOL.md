@@ -20,8 +20,8 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
   and assumes the way there took half of it. Every pose and event carries the moment it happened on
   this clock. A receiver plays them all on one timeline, `delay_ms` (120) behind; the game client goes further
   behind for a sender whose poses come later than that (`adaptive_delay`, below).
-- **Pose**: 37 bytes. Position x, y, z (f32, game metres); heading (f32, degrees); velocity x, y, z
-  (f32, m/s); flags (u8); pitch and roll (f32, degrees: a vehicle on a slope, 0 for a ped). Flags bits 0-1 are the gait: 0 still, 1 walk, 2 run, 3 sprint. The other
+- **Pose**: 37 bytes. Position x, y, z (f32, game metres); heading (f32, radians, as the game gives it: 0 to 2 pi; vimp-bot up to 0.3.7-beta.1 also sent negative ones); velocity x, y, z
+  (f32, m/s); flags (u8); pitch and roll (f32, radians: a vehicle on a slope, 0 for a ped). Flags bits 0-1 are the gait: 0 still, 1 walk, 2 run, 3 sprint. The other
   bits: 2 jumping, 3 falling or ragdoll, 4 ducking, 5 in a vehicle, 6 swimming, 7 climbing.
 - **Spin**: 6 bytes, a vehicle's only and not part of the pose's 37: how fast its pitch, roll and heading turn, as
   three i16 in thousandths of a radian a second (at most ±32.767 rad/s). Its owner measures it from its last two
@@ -185,8 +185,9 @@ whether an explosion is within 250 m (IS_EXPLOSION_IN_SPHERE), finds where by ha
 down to 2 m, asks its type there, and tells it once (the same spot again within 1.5 s is the same one; one it made
 itself for someone else's, or a copy it blew up, is not told). The server takes it from the entity's owner only,
 within 400 m of the sender, at most 8 a second (burst 16), and drops one within 4 m of one it told less than 1.5 s
-before (two games that both had it). A receiver shows it at once with ADD_EXPLOSION, with its damage scaled by
-`explosion_damage` (0 by default: fire, sound and shake; hits between players already go as HIT/HURT). An older
+before (two games that both had it). A receiver shows it at once with ADD_EXPLOSION at full
+strength (with less damage the game draws less fire, and none at 0), and makes the people and cars within 30 m of it
+explosion proof for half a second: it harms nobody there, hits between players already go as HIT/HURT. An older
 server passes the event on as any other; an older client ignores it.
 
 The world's clock and weather (0.3.0; on by default: the server's `vimp_world`, the client's `world_sync`). The clock (`vimp_time`) is a time of day that runs at `vimp_time_scale` real ms a game minute (2000,
@@ -235,7 +236,8 @@ blob, takes part; an older client or server ignores the blob and everything stay
   A seat asked for is held 10 s for the player's VEHICLE node to say they sit there; the VEHICLE node
   also fills and frees seats. Asking for the wheel of a vehicle with no driver hands it over.
   A VEHICLE node that names a seat the player was not given by a request is believed only within 12 m of the vehicle's
-  last pose; the wheel is never handed over from farther than that.
+  last pose; the wheel is never handed over from farther than that. A node that comes before the player's poses near the
+  vehicle (a script put them into a far one) waits up to 0.6 s for one, and only then counts as on foot.
 - A change of routing bucket takes effect immediately for observers of vehicle seats and vehicle/NPC ownership;
   the server does not use the previous scope tick to notify observers in a different bucket. The old and new
   owners still receive the handover itself, and an occupant and vehicle owner still receive their seat update.
@@ -691,8 +693,8 @@ choice of key was made before HELLO.
   jitter, duplicates); the server with simulated clients. The server tests cover the late joiner, the
   newest node, events in order and on time, range, claimed vehicles, and a real recording replayed
   and measured.
-- `wire_test.exe`: the C++ side (`client/wire.h`) against a running server, with datagrams dropped
-  both ways.
+- `wire_test`: the C++ side (`client/wire.h`) against a running server, with datagrams dropped
+  both ways. `tools/test-client.sh --server target/release/vimp-server` runs it on Linux, as every pull request does.
 
 ## Protocol Extensions (Sync Plan Phases 0–5, backwards-compatible)
 
@@ -705,6 +707,11 @@ All extensions below are negotiated via capability blobs or added as new node/ev
 | 22 | `REL_BATCH` | `u32 ack_upto`, `u32 ack_mask`, `u8 count`, `count × (u32 seq, item)` | `NET_BATCH` (bit 0) |
 | 23 | `TOKEN_WRAP` | `u32 session_token`, then inner message type byte + body | `NET_TOKEN` (bit 3) |
 | 24 | `SNAPSHOT_QUANT` | `u32 seq`, `u8 count`, `u8 flags` (bit 0: `u32 ack_upto, u32 ack_mask`; bit 1: `u32 base_seq`, delta snapshots only), then `count × (u16 net, u32 t, u8 mask, quantized fields)` | `NET_QUANT` (bit 1) |
+
+**Angles in `SNAPSHOT_QUANT`.** Heading is a u16 in steps of 360/65536 and pitch and roll are i16 hundredths, all of a
+radian (the format was drawn up for degrees; the steps are 0.3 and 0.6 degrees). A negative heading is sent as the same
+direction from 0 to 2 pi. Pitch and roll are left out only when both would be sent as 0. Up to 0.3.7-beta.1 the server
+turned a negative heading round by 360, which faces another way, and left out tilts under 0.05.
 
 **Range of `SNAPSHOT_QUANT` positions.** An absolute position is three `i24` in millimetres, so a coordinate is exact
 within +-8,388.607 m and clamped to it beyond (the entity is drawn at the edge). `testdata/rec-larp1.csv`, the one real recording we have, runs from x -2,182 to -2,154 m and
