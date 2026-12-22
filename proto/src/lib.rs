@@ -224,6 +224,18 @@ pub const NODE_INDOORS: u8 = 29;
 /// On a vehicle, from its owner: the trailer it tows (`tow`; client/tow.h). The server passes it on as any node, and lets
 /// no one push that trailer away while the truck has a driver; an older client ignores it.
 pub const NODE_TOW: u8 = 30;
+/// On a vehicle, from its owner: how full its petrol tank is (`fuel`; client/fuel.h). The server passes it on as any node;
+/// an older client ignores it.
+pub const NODE_FUEL: u8 = 31;
+
+/// NODE_FUEL: `u16` 0 empty .. 65535 full.
+pub fn fuel(full: f32) -> Vec<u8> {
+    ((full.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes().to_vec()
+}
+
+pub fn read_fuel(b: &[u8]) -> Option<f32> {
+    Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]) as f32 / 65535.0)
+}
 
 /// NODE_TOW: `u16` the trailer's net id, 0 none.
 pub fn tow(trailer: u16) -> Vec<u8> {
@@ -293,6 +305,13 @@ mod ride_tests {
     fn tow_bytes() {
         assert_eq!(tow(0x0102), [2, 1]);
         assert_eq!((read_tow(&[2, 1]), read_tow(&[2])), (Some(0x0102), None));
+    }
+
+    /// The bytes client/fuel_test.cpp checks too.
+    #[test]
+    fn fuel_bytes() {
+        assert_eq!((fuel(0.0), fuel(0.25), fuel(2.0)), (vec![0, 0], vec![0, 0x40], vec![0xFF, 0xFF]));
+        assert_eq!((read_fuel(&[0xFF, 0xFF]), read_fuel(&[1])), (Some(1.0), None));
     }
 
     /// The bytes client/ride_test.cpp checks too.

@@ -18,6 +18,8 @@ mod ride;
 mod stun;
 #[path = "scenarios/blast.rs"]
 mod blast;
+#[path = "scenarios/fuel.rs"]
+mod fuel;
 #[path = "scenarios/spectate.rs"]
 mod spectate;
 #[path = "scenarios/tow.rs"]

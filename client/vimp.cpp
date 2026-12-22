@@ -525,6 +525,12 @@ bool onNode(uint16_t truck, uint8_t node, uint16_t version, const std::vector<ui
 void step(Ped me, uint64_t now);
 void hello();
 }  // namespace towsync
+namespace fuelsync {  // fuelsync.h, after towsync.h
+bool onNode(uint16_t net, uint8_t node, uint16_t version, const std::vector<uint8_t>& d, uint64_t now);
+void onEntity(uint16_t net);
+void step(uint64_t now);
+void hello();
+}  // namespace fuelsync
 namespace npcsync {
 bool full();
 float radius();
@@ -2930,6 +2936,7 @@ void onItem(const Item& it, uint64_t now) {
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
         g_controlsVersion.erase(it.net);  // its nodes follow
+        fuelsync::onEntity(it.net);
         if (it.owner == g_myId && it.local) {
             // By kind, not by number: a person's CLAIM numbers (0x1000 and up) cover a traffic car's (0x5000 and
             // up), and npcsync took every car's answer for a person it had dropped and sent GONE for it, so no
@@ -3067,6 +3074,7 @@ void onItem(const Item& it, uint64_t now) {
         if (ridesync::onNode(it.net, it.node, it.data)) break;   // RIDE (ride.h)
         if (indoorsync::onNode(it.net, it.node, it.data)) break; // INDOORS (indoors.h)
         if (towsync::onNode(it.net, it.node, it.version, it.data)) break;    // TOW (tow.h)
+        if (fuelsync::onNode(it.net, it.node, it.version, it.data, now)) break;  // FUEL (fuel.h)
         if (it.node == anim::NODE_CONTROLS) g_controlsVersion[it.net] = it.version;
         auto f = g_remotes.find(it.net);
         if (f == g_remotes.end()) break;
@@ -3629,6 +3637,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             ridesync::hello();
             indoorsync::hello();
             towsync::hello();
+            fuelsync::hello();
             if (!g_clock.have) {
                 g_clock.offset = static_cast<int64_t>(serverMs) - static_cast<int64_t>(now);
                 g_clock.have = true;
@@ -9767,6 +9776,7 @@ const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int duration
 #include "ridesync.h"
 #include "indoorsync.h"
 #include "towsync.h"
+#include "fuelsync.h"
 #include "slowmo.h"
 #include "actionprobe.h"
 #include "phone.h"
@@ -10225,6 +10235,7 @@ void tickBody() {
     ridesync::step(me, now);
     indoorsync::step(me, now);
     towsync::step(me, now);
+    fuelsync::step(now);
     slowmo::step(me, now);
     inputFrame(me, now);
     actionprobe::step(me, now);
