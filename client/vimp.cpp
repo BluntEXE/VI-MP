@@ -1457,6 +1457,7 @@ struct Remote {
     uint64_t model = 0;
     float psTarget[2] = {}, psDir[2] = {}, psMbr = -1;  // walk_order=straight: the go-straight order now running (0 at: none)
     uint64_t psAt = 0;
+    uint64_t stoodAt = 0;  // when its player's newest pose last stood (gait::tooSoonToTell)
     uint64_t goToAt = 0;   // the last go-to its player's spot, and where (gait::goToRepeats); 0 once it stands or is placed
     float goToPos[2]{};
     uint64_t brakeAt = 0;  // since when it brakes to a stop with its player (gait::brakeNow); 0: it does not
@@ -6376,15 +6377,22 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     float paceFor = o.behind >= 0.0f ? gait::catchPace(spNow, o.behind) : std::fmax(spNow + 0.6f * o.behind, 0.6f * spNow);
     float straightMbr = gait::blendFor(std::fmin(paceFor, catchCap));
     bool startsRun = false;  // a copy that stands (or nearly) while its player sets off into a run
-    float newestSp = 0.0f;
+    float newestSp = 0.0f, ownWay = 0.0f;  // ownWay: how fast the copy goes its player's way
     if (!rm.samples.empty()) {
         const Pose& last = rm.samples.back().second;
         newestSp = std::hypot(last.vel[0], last.vel[1]);
-        startsRun = gait::startsRunning(ENTITY::GET_ENTITY_SPEED(rm.ped), spNow, newestSp, last.flags & GAIT_MASK);
+        ownWay = ENTITY::GET_ENTITY_SPEED(rm.ped);
+        Vector3 v{};
+        if (ownWay > 0.3f && guardedPedVelocity(rm.ped, v)) {
+            const float own[2] = {v.x, v.y};
+            ownWay = gait::ownAlong(own, last.vel);
+        }
+        if (newestSp <= gait::kStoodMps) rm.stoodAt = now;
+        startsRun = gait::startsRunning(ownWay, spNow, newestSp, last.flags & GAIT_MASK);
     }
     // Held at the top pace too until it runs: held at the pace of its player's first poses (1.1-1.3) some set off at a
     // walk for 1-2 s under a run's order, 5-8 m behind a sprint.
-    if (onFoot) straightMbr = startsRun ? 3.0f : gait::walkStart(straightMbr, ENTITY::GET_ENTITY_SPEED(rm.ped), spNow, newestSp);
+    if (onFoot) straightMbr = startsRun ? 3.0f : gait::walkStart(straightMbr, ownWay, spNow, newestSp);
     // aim_sync: an aiming copy keeps its weapon up; its walk and stand orders become aim orders.
     // The blend ratio held while it walks aiming is the one with the gap in it (straightMbr: more while behind, less while
     // ahead). With its player's speed alone the copy walked aiming at 1.0-1.1 m/s against 1.4, fell 5 m behind in a
@@ -6433,12 +6441,13 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     }
     // The first poses of a run, under 0.5 m/s, would get a go-to at a walk that the run's order then interrupts: none, and
     // the turn to give orders is not used up, so the run's goes as soon as its way is known.
+    const bool tooSoon = onFoot && !rm.psAt && gait::tooSoonToTell(newestSp, now - rm.stoodAt, startsRun);
     bool leaves = false;  // its player's newest pose moves off: one order at once, and none from the drawn pose until it moves
     if (onFoot && !aimHolds && !stopping && !brakes && !o.place && !rm.samples.empty() && now - rm.lastJump > 1500) {
         const Pose& last = rm.samples.back().second;
         const float lastSp = std::hypot(last.vel[0], last.vel[1]);
         leaves = gait::leaves(ENTITY::GET_ENTITY_SPEED(rm.ped), spNow, lastSp);
-        if (leaves) {
+        if (leaves && !tooSoon) {
             const float way = gait::horizon(gait::orderSpeed(lastSp, startsRun ? gait::RUN : gait::STILL), g_cfg.runHorizon);
             const float to[3] = {last.pos[0] + last.vel[0] / lastSp * way, last.pos[1] + last.vel[1] / lastSp * way, last.pos[2]};
             const float mbr = startsRun ? 3.0f : std::fmax(gait::blendFor(lastSp), gait::walkStartBlend(lastSp));
@@ -6448,7 +6457,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             }
         }
     }
-    const bool holdStart = leaves || (onFoot && !rm.psAt && startsRun && spNow <= 0.5f);
+    const bool holdStart = leaves || tooSoon || (onFoot && !rm.psAt && startsRun && spNow <= 0.5f);
     if (o.task && holdStart) rm.follow.lastTask = 0, rm.follow.lastIssued = 0;
     // Within 0.25 m of the spot the stop order is no longer waited for, but it still runs: the drawn pose, still slowing
     // down, would get one far ahead over it, and the copy walked 0.9 m past and stood there.
@@ -6475,7 +6484,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
                 ty = o.goal[1] + p.vel[1] / sp * horizon;
             } else if (gl > 0.1f) { tx = curA[0] + gx / gl * horizon; ty = curA[1] + gy / gl * horizon; }
             float mbr = gait::orderPace(straightMbr, orderGait, startsRun);
-            if (!keepStraight(rm, curA, tx, ty, mbr, startsRun || ENTITY::GET_ENTITY_SPEED(rm.ped) < gait::kStartShare * sp, now)) {
+            if (!keepStraight(rm, curA, tx, ty, mbr, startsRun || ownWay < gait::kStartShare * sp, now)) {
                 float to[3] = {tx, ty, o.goal[2]};
                 bb(id, "straight", to, mbr);
                 goStraightCells(rm.ped, tx, ty, o.goal[2], mbr, -1, 0.0f, 40000.0f);

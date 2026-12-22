@@ -79,6 +79,14 @@ int main() {
     check(orderDead(0.0f, 700, false) && !orderDead(1.0f, 5000, false), "an order that no longer moves a copy is given again");
     check(goToRepeats(200, 0.05f) && !goToRepeats(200, 1.0f) && !goToRepeats(1400, 0.05f), "a go-to its spot is not asked again at once");
     check(walkStart(0.35f, 0.0f, 0.5f, 0.8f) == kWalkStart && walkStart(0.7f, 1.3f, 1.4f, 1.4f) == 0.7f, "a walk sets off at a walk's pace, then goes at its own");
+    {
+        const float back[2] = {0.0f, -1.0f}, with[2] = {0.0f, 1.0f}, still[2] = {0.0f, 0.0f}, north[2] = {0.0f, 3.4f};
+        check(ownAlong(back, north) == 0.0f && ownAlong(with, north) == 1.0f, "a copy that walks the other way has not set off");
+        check(ownAlong(back, still) == 1.0f, "its player stands: its own speed");
+        check(walkStart(0.57f, ownAlong(back, north), 1.1f, 1.3f) == kBriskStart, "it sets off at a walk's pace too");
+    }
+    check(tooSoonToTell(0.6f, 100, false) && !tooSoonToTell(1.1f, 100, false), "a walk's first order waits for its pace");
+    check(!tooSoonToTell(0.6f, 100, true) && !tooSoonToTell(0.6f, 300, false) && !tooSoonToTell(0.0f, 0, false), "not a run's, not a slow walk's for long, none while its player stands");
     check(walkStart(0.3f, 0.0f, 0.1f, 0.1f) == 0.3f, "a copy whose player stands is not sent off");
     check(walkStart(0.35f, 0.0f, 0.5f, 1.2f) == kBriskStart && kBriskStart >= kRunOrder && walkStartBlend(0.8f) == kWalkStart, "a brisk walk sets off with the game's quick start, a slow one does not");
     check(orderTooSlow(0.6f, 1.9f) && !orderTooSlow(1.9f, 3.0f) && !orderTooSlow(-1.0f, 3.0f), "only a walk's order is given again for more pace");
