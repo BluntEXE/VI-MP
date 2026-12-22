@@ -152,6 +152,15 @@ inline float standingJumpGain(float distance) {
 // The copy's jump rises sooner after its order than its player does after IS_PED_JUMPING: ordered at once it was over
 // before its player reached the top (12 cm of 17).
 constexpr uint32_t kStandingJumpDelayMs = 120;
+// A running player leaves the ground only about 0.35 s after IS_PED_JUMPING (it takes its last step first), and the copy
+// rises at once when told: it was down again while its player was at the top. So a moving copy runs on, and is told to
+// jump when its player's newest pose has risen this much over the lowest one since the event, or after this long.
+constexpr float kRunJumpRiseM = 0.02f;
+constexpr uint64_t kRunJumpWaitMs = 450;
+// Not looked at for this long meanwhile (its copy climbed, fell or lay): that jump is over, it is not played late.
+constexpr uint64_t kRunJumpStaleMs = kRunJumpWaitMs + 200;
+inline bool runJumpStale(uint64_t sinceMs) { return sinceMs > kRunJumpStaleMs; }
+inline bool runJumpDue(float riseM, uint64_t sinceMs) { return riseM > kRunJumpRiseM || sinceMs >= kRunJumpWaitMs; }
 // From the first frame of the jump animation the way forward is held (standingJumpGain); the height is matched only
 // from here on, so that the take-off keeps its own rise.
 constexpr uint64_t kStandingJumpLiftMs = 80;
