@@ -149,7 +149,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | X5 | A player pushes another | Partial | | 40 |
 | X6 | A player standing on another player's car | Untested | As F17: the copy goes with the car it stands on (#567). Not yet checked in the game | 55 |
 | X7 | A car pushes a loose object (a cone, a dumpster) | Untested | It goes where the driver's game has it (W6, #572). Measured with bots; not yet checked in the game. What the game's own cars push is not shared | 50 |
-| X8 | An explosion throws cars and people | Partial | Explosion damage is off by default | 40 |
+| X8 | An explosion throws cars and people | Untested | Another player's explosion throws a player on foot when its hurt comes, and the cars of who it may harm (PvP, passive, teams) are thrown and dented by their own game; the others see both by their poses (#576). Measured with bots; not yet checked in the game. Not covered: a parked car no player's game moves, shared people, and cars on a server whose scripts listen to `weaponDamageEvent` | 50 |
 
 ## People made by a player's game (NPCs)
 

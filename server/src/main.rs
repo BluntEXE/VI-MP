@@ -1343,6 +1343,7 @@ fn main() {
                 s.rt.tick();
                 handle_out(s, &mut core);
                 core.set_script_commands(s.rt.command_names());
+                core.damage_judged = s.rt.judges_damage();
             }
             core.step(ms());
             if let Some(o) = observer.as_mut() {
