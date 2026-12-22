@@ -20,7 +20,7 @@ from [FIVEM-NATIVES.md](FIVEM-NATIVES.md), which `tools/compat_report.py` genera
 | FiveM's own functions | [Counts by side](FIVEM-NATIVES.md) | Entity functions depend on which data is synced |
 | State bags | Player, global, entity | Fully possible |
 | Resources | `fxmanifest` (run as Lua), `server.cfg`, hot `restart`/`ensure`/`start`/`stop`/`refresh` | Possible. Missing: cached download |
-| NUI | WebView2 window over the game: `ui_page`, messages, callbacks, focus | Done for menus and HUDs. No DUI, no exclusive fullscreen |
+| NUI | WebView2 window over the game: `ui_page`, `loadscreen`, messages, callbacks, focus | Done for menus, HUDs and loading screens. No DUI, no exclusive fullscreen |
 | Voice | Functions that only keep state | Possible with our own voice. It will not be real Mumble |
 | Entities and OneSync | Players synced by hand | Partial. There is no game netcode: each thing is synced separately |
 | ACE permissions | Done | Complete |

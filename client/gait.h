@@ -71,18 +71,34 @@ inline bool startsRunning(float ownMps, float drawnMps, float newestMps, uint8_t
 }
 // A walk sets off at a walk's pace at least: ordered at its player's first poses (0.4 m/s, blend 0.35) the copy stood for
 // up to 2 s and was 4 m behind a walk that catches up 0.3 m a second.
-constexpr float kWalkStart = 0.9f;
-inline float walkStart(float blend, float ownMps, float drawnMps) {
-    return drawnMps > 0.3f && ownMps < kStartShare * drawnMps ? std::fmax(blend, kWalkStart) : blend;
+// Under blend 1.55 the game sets off slowly: over 1.05 m/s after 1.5 s, and the copy of a 1.75 m/s walk was 2 m behind.
+// From 1.55 up it takes 0.9 s (a person 0.4), so a walk that is over 1 m/s sets off at 1.6. A slower one does not: its
+// copy went 1.9 m ahead of a 0.8 m/s walk (measured in the game, 2026-12-21).
+constexpr float kWalkStart = 0.9f, kBriskStart = 1.6f, kBriskMps = 1.0f;
+inline float walkStartBlend(float newestMps) { return newestMps > kBriskMps ? kBriskStart : kWalkStart; }
+inline float walkStart(float blend, float ownMps, float drawnMps, float newestMps) {
+    return drawnMps > 0.3f && ownMps < kStartShare * drawnMps ? std::fmax(blend, walkStartBlend(newestMps)) : blend;
 }
-// A running copy well behind its player goes no faster than the game's own 7.2 m/s, so behind a sprint it took 5 s to
-// catch up 3 m. From kPushFromM behind until kPushToM it is given a speed (not a place: a move costs the frame after it),
-// a little over its player's: how fast it is to go, 0 for as its stride goes. Never before it runs: it would slide.
-constexpr float kPushFromM = 0.8f, kPushToM = 0.3f, kPushShare = 0.35f, kPushMostMps = 2.5f;
-inline float pushSpeed(float behindM, float ownMps, float playerMps, bool& pushing) {
-    pushing = playerMps > 2.4f && ownMps > kPushShare * playerMps && behindM > (pushing ? kPushToM : kPushFromM);
-    return pushing ? playerMps + std::fmin(kPushMostMps, 1.2f * behindM) : 0.0f;
+// The speed a copy is to go at to close a gap along its way (m, 0 and up): 0.6 m/s a metre, and for a run 0.8 more for
+// each metre over kCatchFromM: 2 m behind a run of 5.0 it was held at 6.2 while the game's top is 7.2. (No faster: a
+// velocity written on a running copy, up to 9 m/s, changed nothing: 7.2 at most in 232 measures, 2026-12-21.)
+constexpr float kCatchFromM = 0.6f, kWalkCatchFar = 1.5f;
+inline float catchPace(float mps, float behindM) {
+    return mps + 0.6f * behindM + (mps > kRunMps ? 0.8f * std::fmax(0.0f, behindM - kCatchFromM) : 0.0f);
 }
+// The most a walk speeds up to catch up: walk_catchup, and half as fast again when it is well behind.
+inline float walkCap(float mps, float behindM, float walkCatchup) {
+    return mps * (behindM > kCatchFromM ? std::fmax(walkCatchup, kWalkCatchFar) : walkCatchup);
+}
+// Its player's newest pose moves off while the one drawn still stands: the copy is told to go now. It takes 0.4-0.6 s to
+// get going, and waiting until the drawn pose moved made it 1.2 m late for a walk.
+inline bool leaves(float ownMps, float drawnMps, float newestMps) {
+    return ownMps < 0.3f && drawnMps <= 0.5f && newestMps > 0.5f && newestMps > drawnMps + 0.1f;
+}
+// A standing copy is eased to its player's exact spot by moving it a little each frame, but only while its player stands
+// too. Eased as its player set off, a copy out of the camera's view (the game updates those about every 90 ms) took 0.7 s
+// to start instead of 0.1: 24 of 177 starts, 2 of 193 without it. In view it did not happen (0 of 176, 2026-12-21).
+inline bool easesInPlace(float drawnMps, float newestMps) { return drawnMps <= 0.05f && newestMps <= 0.05f; }
 // A copy that stands takes 0.5-1 s to get going, longer when it has to turn round first, and a new order starts that
 // again: asked every 0.6 s (a run) or every 0.2 s (a go-to its spot) some never left. How long an order that has not
 // moved the copy yet is left alone.
@@ -107,9 +123,19 @@ inline bool lettingGo(uint8_t newestGait, float newestMps, float brakeMps2) {
 }
 inline float brakePath(float mps) { return 0.08f * mps * mps; }  // measured on a player: 1.9 m from 4.8 m/s, 0.8 from 2.9
 // wayM: from the copy to where its player will stand (its newest pose and brakePath from there).
-inline bool brakeNow(float ownMps, float wayM) { return ownMps > 2.4f && wayM <= brakePath(ownMps) + 0.1f * ownMps; }
+// A walk brakes as soon as its player lets go: a walking copy takes as long to stop as its player, and one that waited
+// went 1.1 m past the spot (1.4 at most) and walked back; braked at once it stands 0.14 m short of it. Only when the
+// stick is let go (released), not when a run slows down to a walk: that player goes on.
+constexpr float kWalkBrakeMps = 1.0f, kRunBrakeMps = 2.4f;
+inline bool brakeNow(float ownMps, float wayM, bool released) {
+    return ownMps > kRunBrakeMps ? wayM <= brakePath(ownMps) + 0.1f * ownMps : released && ownMps > kWalkBrakeMps;
+}
 // Its player goes on after all: over the slowest it went since. (Any single pose that slows less is not that.)
-inline bool goesOn(float newestMps, float slowestMps) { return newestMps > slowestMps + 0.8f; }
+// Or it slowed down to a walk and walks on at a steady pace (slowsMps2 under 1): that copy stopped with its brake and
+// stood 2.5 s, until the brake timed out, 4 m behind. (With no brake at all for it, the copy went 1.5 m ahead.)
+inline bool goesOn(float newestMps, float slowestMps, uint8_t newestGait, float slowsMps2) {
+    return newestMps > slowestMps + 0.8f || (newestGait != STILL && newestMps > kBriskMps && slowsMps2 < 1.0f);
+}
 
 // Close a standing jump's height error over about 100 ms. Limit the correction
 // after missed poses and don't keep injecting upward speed at the apex.

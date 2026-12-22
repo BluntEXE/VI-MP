@@ -363,7 +363,7 @@ a change to allow for deferred sprites. Remove your blips as usual when stopping
 | `invalid_sprite` | The game's sprite has no usable dimensions. |
 | `invalid_visibility` | Expected a boolean. |
 | `invalid_highlight` | Pass a boolean for the tab highlight. |
-| `invalid_icon` | Expected a tab icon hash or a supported description icon, depending on the function. |
+| `invalid_icon` | Expected a tab picture key or native UI asset name, or a supported description icon for a blip. |
 | `not_tab` | Only custom top-level categories have a sidebar icon and highlight. |
 | `map_unavailable` | The map registry is not ready. |
 | `invalid_styles` | The game's style list is unavailable. |
@@ -375,9 +375,16 @@ a change to allow for deferred sprites. Remove your blips as usual when stopping
 Each call returns `true` when the local registry accepts the change, or `false, reason`. The map takes a snapshot when it opens. Close and reopen
 it to see edits. Register the layout once per resource, then assign blips as you create them.
 
-- `CreateMapCategory(id, label[, icon])` appends a tab. Use a 32-bit game icon hash or omit it for the default.
+- `CreateMapCategory(id, label[, icon])` appends a tab. Omit the icon for the default book.
 - `SetMapCategoryIcon(id, icon)` replaces the sidebar icon on a custom tab. Use zero to restore the
-  default book. These are native sidebar picture keys. A world sprite hash may produce an empty icon.
+  default book. Both functions accept a short stock picture key, a full 64-bit UI picture key
+  (Lua integer or hexadecimal string prefixed with `0x`), or a native UI asset name such as
+  `filter_opportunities` (up to 128 ASCII letters, digits and underscores, no leading digit).
+  Signed 32-bit integers are short keys. Use a full hex string to disambiguate them.
+  On game build 1.0.2.1, the sidebar also displays `app_icon_police_scanner`
+  (`0x9F9F2856EB95939E`), a UI image outside the stock filters.
+  The game must have the image available. Unknown names, world sprites and incompatible images
+  may leave the icon blank even when the call succeeds.
 - `SetMapCategoryHighlighted(id, boolean)` requests the native highlighted or plain tab appearance.
   This is independent of focus and does not change the icon or the visibility of Story.
 - `SetMapCategoryIconColor(id, rgbOrNil)` sets the icon tint for a tab created by this resource.
@@ -416,7 +423,8 @@ up to 128 rows, including headings. The client reserves up to 1,024 distinct cat
 | `category_limit`, `tab_limit`, `row_limit` | The category, tab or row budget is full. |
 | `map_storage` | The client could not store the change. |
 
-The client resolves these 32-bit keys to the corresponding stock pictures before hiding any tabs.
+The client resolves these 32-bit keys even when freeroam or story progress omits the corresponding GTA tab.
+Hiding a tab also leaves its icon available for custom tabs.
 
 | Tab | Picture key | Tab | Picture key |
 |---|---|---|---|
@@ -568,6 +576,17 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 | `IsNuiFocusKeepingInput()` | — | `boolean` | True if keep-input is active. |
 | `GetNuiCursorPosition()` | — | `x: int, y: int` (**px**) | Cursor position in game client-area pixels. |
 | `SetCursorLocation(x, y)` | `x, y: number` (**normalized `0.0..1.0`**) | `boolean` | Moves cursor while game or NUI is foreground. |
+
+### The server's loading screen
+
+A resource with `loadscreen 'html/index.html'` in its `fxmanifest.lua` (and `loadscreen_manual_shutdown 'yes'` when
+only its script closes it) is shown from the first moment of the join until the player is in ([NUI.md](NUI.md#the-servers-loading-screen)).
+
+| Function | Arguments & units | Returns | Notes |
+|---|---|---|---|
+| `SendLoadingScreenMessage(msg)` | Lua table (JSON-encoded) or raw JSON string | `boolean` | To the loading screen's page, as a `message` event. |
+| `ShutdownLoadingScreenNui()` | — | — | Closes the loading screen. |
+| `VimpIsLoadingScreenShown()` | — | `boolean` | Whether it still shows. |
 
 ### JavaScript globals injected into every NUI page
 

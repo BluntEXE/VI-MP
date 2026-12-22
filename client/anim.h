@@ -49,6 +49,14 @@ inline uint8_t motionOf(const MotionIn& s) {
     return static_cast<uint8_t>(s.gait < 0 ? 0 : s.gait > 3 ? 3 : s.gait);
 }
 
+// Persistent tasks belong to the materialized ped. Preserve the remote's desired
+// MOTION / ACTIVITY nodes: they tell the next body whether it still needs a task.
+inline void forgetPersistentTasks(uint8_t& stance, uint8_t& chute, uint32_t& scenario) {
+    if (stance == 4 || stance == 5) stance = 0; // chute / scenario
+    chute = 0;
+    scenario = 0;
+}
+
 // ---- jump detector ----------------------------------------------------------------------------
 // A jump is IS_PED_JUMPING, or rising faster than `vz` m/s on foot (not swimming, climbing or in a vehicle). The flag is
 // held `holdMs` after the last frame that said so, so the 20 Hz pose carries it; a new jump (the rising edge) only
@@ -157,6 +165,14 @@ enum Act : uint8_t {
 // moving, it is driven traffic from then on.
 constexpr float kParkedMovesMps = 1.0f;
 inline bool parkedCarDriven(bool hasDriver, float speedMps) { return hasDriver || speedMps >= kParkedMovesMps; }
+
+// A copy fighting with the game's fighting AI (TASK_COMBAT_PED) is moved by that AI, not by its pose: in the synctest of
+// 2026-12-21 the melee bot stood still 3 m from its target and its copy wandered up to 8 m away (6 m at the 95th
+// percentile), the other way. Leashed: past kMeleeLeashM from its pose it walks back to it with the normal following,
+// and fights again once within kMeleeBackM. Its player moves itself to whom it fights, so a real fight stays inside.
+constexpr float kMeleeLeashM = 1.5f;
+constexpr float kMeleeBackM = 0.6f;
+inline bool meleeLeashed(bool leashed, float offPoseM) { return leashed ? offPoseM > kMeleeBackM : offPoseM > kMeleeLeashM; }
 
 constexpr float kBailMps = 4.0f;
 constexpr int kLeaveBailFlags = 4160;

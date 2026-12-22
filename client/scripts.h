@@ -248,6 +248,13 @@ struct JoinProgress {
 JoinProgress joinProgress();
 // Still receiving or starting server resources (after WELCOME).
 bool joinBusy();
+// The server's loading screen (loadscreen.h): its page shows. vimp.cpp draws none of VI:MP's own interface over it,
+// keeps the game's keys from the game, and closes it (loadscreenClose) when loadscreen::decide says.
+bool loadscreenUp();
+bool loadscreenManual();
+// A message to its page (the connection's steps).
+void loadscreenMessage(const std::string& json);
+void loadscreenClose(const char* why);
 // How long ago (ms) a resource script last set the game's clock or weather (SetClockTime, PauseClock,
 // SetWeatherType, ...); UINT64_MAX if none did. The server's clock (worldsync.h) waits while one does.
 uint64_t worldTouchedAgoMs();

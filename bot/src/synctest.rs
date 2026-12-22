@@ -784,6 +784,8 @@ struct Car {
 
 pub struct Lane {
     pub kind: Kind,
+    quiet: bool,
+    plate_number: usize,
     index: usize,
     lane_count: usize,
     foot_lanes: usize,
@@ -826,6 +828,13 @@ pub struct Lane {
     /// `synctest:dent`: a VDF1 shape captured in a player's game; the `car` lane takes that model and those dents.
     dent: Option<Vec<u8>>,
     dent_sent: bool,
+    /// The server answered HELLO_VEH_HITS (only the `car` lane asks, after HELLO_VEHICLES): it is told what players break
+    /// on their copies of its car, and with --hit-cars it breaks windows and tyres on players' cars near it.
+    pub veh_hits_ready: bool,
+    /// Windows and tyres players broke on its car (KIND_VEH_HIT): its VEHSTATE says them until the car goes.
+    hits: (u8, u8),
+    hit_cars_at: u64,
+    hit_count: u32,
     dent_revision: u32,
     /// When it last sent its dents, and whether the server sent them back (accepted).
     dent_at: u64,
@@ -869,9 +878,20 @@ impl Lane {
         Self::selected(LANES[index], index, LANES.len(), LANES.iter().filter(|lane| !lane.has_car()).count(), car_model)
     }
 
+    /// A suite positions each bot with its own field, but plate numbers refer
+    /// to the whole group, not the index within a one-lane field.
+    pub fn solo(kind: Kind, index: usize, model: u64, quiet: bool) -> Lane {
+        let mut lane = Self::selected(kind, 0, 1, usize::from(!kind.has_car()), model);
+        lane.plate_number = index + 1;
+        lane.quiet = quiet;
+        lane
+    }
+
     pub fn selected(kind: Kind, index: usize, lane_count: usize, foot_lanes: usize, car_model: u64) -> Lane {
         Lane {
             kind,
+            quiet: false,
+            plate_number: index + 1,
             index,
             lane_count,
             foot_lanes,
@@ -904,6 +924,10 @@ impl Lane {
             dents_ready: false,
             dent: None,
             dent_sent: false,
+            veh_hits_ready: false,
+            hits: (0, 0),
+            hit_cars_at: 0,
+            hit_count: 0,
             dent_revision: 0,
             dent_at: 0,
             dent_ok: false,
@@ -912,7 +936,7 @@ impl Lane {
 
     /// Its car's plate: SYNC and the lane's number, so a copy shows which bot it belongs to.
     pub fn plate_text(&self) -> String {
-        format!("SYNC {:02}", self.index + 1)
+        format!("SYNC {:02}", self.plate_number)
     }
 
     /// Only the `car` lane copies a player's dents (one car is enough to look at, and it drives).
@@ -950,13 +974,58 @@ impl Lane {
         }
     }
 
+    /// C12: a KIND_VEH_HIT for its car (a player broke these on their copy): broken on its own, as a player's game does
+    /// (SMASH_VEHICLE_WINDOW, SET_VEHICLE_TYRE_BURST), so its VEHSTATE takes them to everyone.
+    pub fn on_veh_hit(&mut self, cl: &mut Client, body: &[u8]) {
+        let Some((net, windows, tyres)) = blob::read_veh_hit(body) else { return };
+        if Some(net) != self.car.net {
+            self.say(&format!("hit: vehicle {net} is not its car"));
+            return;
+        }
+        self.hits = (self.hits.0 | windows, self.hits.1 | tyres);
+        let mut parts = PARTS_INTACT;
+        parts[3] = self.hits.0;
+        parts[2] = self.hits.1;
+        let state = VehicleStimulus { parts, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, label: None };
+        cl.set_node(net, NODE_VEHSTATE, state.encode());
+        self.say(&format!("hit: a player broke windows 0x{windows:02X} tyres 0x{tyres:02X} on its car: its VEHSTATE says windows 0x{:02X} tyres 0x{:02X}", self.hits.0, self.hits.1));
+    }
+
+    /// C12, with --hit-cars: every 6 s, a window (and every other time a tyre) of each player's car within 60 m of its
+    /// car, told to the server as a player's game tells what it shot (KIND_VEH_HIT): the owner's game breaks it.
+    pub fn hit_cars(&mut self, cl: &mut Client, now: u64) {
+        if !self.veh_hits_ready || !self.takes_dents() || self.field.is_none() || now.saturating_sub(self.hit_cars_at) < 6000 {
+            return;
+        }
+        self.hit_cars_at = now;
+        let at = self.car_pos();
+        let near: Vec<(u16, u16)> = cl
+            .remotes
+            .iter()
+            .filter(|(net, r)| r.kind == ENTITY_VEHICLE && r.owner != 0 && Some(**net) != self.car.net)
+            .filter_map(|(net, r)| {
+                let (_, p) = r.timeline.nth(r.timeline.len().checked_sub(1)?)?;
+                let d2 = (p.pos[0] - at[0]).powi(2) + (p.pos[1] - at[1]).powi(2) + (p.pos[2] - at[2]).powi(2);
+                (d2 <= 60.0 * 60.0).then_some((*net, r.owner))
+            })
+            .collect();
+        for (net, owner) in near {
+            let n = self.hit_count;
+            self.hit_count += 1;
+            let windows = 1u8 << (n % 4);
+            let tyres = if n % 2 == 1 { 1u8 << ((n / 2) % 4) } else { 0 };
+            cl.send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(net, windows, tyres));
+            self.say(&format!("hit-cars: vehicle {net} (owner {owner}): windows 0x{windows:02X} tyres 0x{tyres:02X}"));
+        }
+    }
+
     pub fn placed(&self) -> bool {
         self.field.is_some()
     }
 
 
     fn say(&self, what: &str) {
-        println!("synctest: {} {what}", self.kind.name());
+        if !self.quiet { println!("synctest: {} {what}", self.kind.name()); }
     }
 
     /// Lets its car go (GONE): the server removes it for everyone. A new one is claimed at the next step.
@@ -965,6 +1034,7 @@ impl Lane {
             cl.release(CAR_LOCAL);
             self.claimed = false;
             self.car.net = None;
+            self.hits = (0, 0);
             self.car.model_set = false;
             self.plate_sent = false;
             self.dent_sent = false;
@@ -1250,7 +1320,7 @@ impl Lane {
                             if let Some(t) = cl.server_now(now).filter(|_| cl.id.is_some()) {
                                 cl.event(id, EVENT_SHOOT, shot(target), now);
                                 if let Some(line) = vimp_proto::action_trace::record("emit", id, t, 0) {
-                                    println!("{line}");
+                                    if !self.quiet { println!("{line}"); }
                                 }
                                 self.say(&format!("stimulus: shot {slot}"));
                             }

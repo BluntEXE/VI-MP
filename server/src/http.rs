@@ -9,6 +9,10 @@
 //! the next requests on it, several ahead (pipelined), so a far server costs one round trip per connection, not one
 //! or two per file. Any other answer closes its connection, as before.
 //!
+//! `/vimp/loadscreen.json` and `/vimp/loadscreen/<sha256>`: the server's loading screen (a resource with FiveM's
+//! `loadscreen`), its page and files as they are, and what the page is told of the server before the player is in.
+//! 404 when no started resource is one. They need the password too.
+//!
 //! `/icon.png` and `/banner.png`: the pictures `load_server_icon` and `load_server_banner` name, for the server
 //! lists. info.json says only which ones they are (`"iconVersion"`, `"bannerVersion"`: the start of the file's
 //! SHA-256), so a list asks for a picture once and again only when that changes.
@@ -34,6 +38,8 @@ pub struct Info {
     /// say so before it opens the game.
     pub min_client: Option<String>,
     pub max: usize,
+    /// The server's name (sv_hostname, `set` or `sets`), for the loading screen.
+    pub hostname: String,
     /// (id, name)
     pub players: Vec<(u16, String, i64)>,
     pub resources: Vec<String>,
@@ -208,6 +214,20 @@ impl Info {
                 Some(format!("[{}]", p.join(",")))
             }
             "/vimp/files.json" => Some(self.files.list.clone()),
+            "/vimp/loadscreen.json" => self.files.loadscreen.as_ref().map(|ls| {
+                format!(
+                    "{{\"resource\":{},\"page\":{},\"manual\":{},\"server\":{{\"hostname\":{},\"desc\":{},\"tags\":{},\"players\":{},\"max\":{}}},\"files\":[{}]}}",
+                    esc(&ls.resource),
+                    esc(&ls.page),
+                    ls.manual,
+                    esc(self.var("sv_hostname").or(Some(self.hostname.as_str()).filter(|h| !h.is_empty())).unwrap_or("VI:MP")),
+                    esc(self.var("sv_projectDesc").unwrap_or("")),
+                    esc(self.var("tags").unwrap_or("")),
+                    self.players.len(),
+                    self.max,
+                    ls.files
+                )
+            }),
             // 404 while nothing is streamed: the launcher then starts the game with no streamed files.
             "/vimp/stream.json" if self.stream.revision.is_some() => Some(self.stream.list.clone()),
             "/dynamic.json" => Some(format!(
@@ -436,6 +456,11 @@ fn answer(p: Pending, info_now: &mut Option<Info>, info: &impl Fn() -> Info) {
                 return keep_sending(s, bare.to_string(), rest, i.files.clone(), password);
             }
             let file = sha256::from_hex(hex).and_then(|h| i.files.by_hash.get(&h).cloned());
+            return send_file(s, file, "application/octet-stream");
+        }
+        if let Some(hex) = bare.strip_prefix("/vimp/loadscreen/") {
+            let i = info_now.get_or_insert_with(info);
+            let file = sha256::from_hex(hex).and_then(|h| i.files.loadscreen.as_ref().and_then(|ls| ls.by_hash.get(&h).cloned()));
             return send_file(s, file, "application/octet-stream");
         }
         if let Some(hex) = bare.strip_prefix("/vimp/stream/") {
@@ -792,6 +817,43 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         panic!("no answer");
+    }
+
+    #[test]
+    fn loadscreen_files_go_as_they_are() {
+        let page = b"<p>loading</p>".to_vec();
+        let cr = crate::ClientResource {
+            name: "ls".into(),
+            files: vec![
+                ("ls".into(), "c.lua".into(), b"print(1)".to_vec().into()),
+                ("ls".into(), "html/index.html".into(), page.clone().into()),
+                ("ls".into(), crate::manager::LOADSCREEN_FILE.into(), b"html/index.html\nmanual".to_vec().into()),
+            ],
+            scripts: vec!["c.lua".into()],
+            // Sealed in the cache: the loading screen's own list is of the bytes as they are.
+            cached: vec![([1; 32], Arc::new(vec![9])), ([2; 32], Arc::new(vec![9])), ([3; 32], Arc::new(vec![9]))],
+            ..Default::default()
+        };
+        let files = Arc::new(FileIndex::of(&[cr]));
+        let hex = sha256::hex(&sha256::sha256(&page));
+        let info = Info {
+            files: files.clone(),
+            max: 32,
+            players: vec![(1, "a".into(), 0)],
+            vars: vec![("sv_hostname".into(), "My \"server\"".into()), ("tags".into(), "rp".into())],
+            ..Default::default()
+        };
+        assert_eq!(
+            info.respond("/vimp/loadscreen.json").unwrap(),
+            format!(
+                r#"{{"resource":"ls","page":"html/index.html","manual":true,"server":{{"hostname":"My \"server\"","desc":"","tags":"rp","players":1,"max":32}},"files":[{{"path":"html/index.html","sha256":"{hex}","size":14}}]}}"#
+            )
+        );
+        assert!(files.loadscreen.as_ref().unwrap().by_hash.contains_key(&sha256::sha256(&page)));
+        // The script is not among them.
+        assert!(!files.loadscreen.as_ref().unwrap().by_hash.contains_key(&sha256::sha256(b"print(1)")));
+        // No loading screen: 404.
+        assert!(Info::default().respond("/vimp/loadscreen.json").is_none());
     }
 
     #[test]
