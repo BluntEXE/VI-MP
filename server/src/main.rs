@@ -881,6 +881,73 @@ impl ClientLogs {
     }
 }
 
+/// What players see when the server stops without a reason of its own.
+const QUIT_REASON: &str = "The server is shutting down.";
+/// Between putting the players out and stopping the resources.
+const QUIT_DRAIN: Duration = Duration::from_millis(1000);
+
+/// Ctrl+C in the window, and a service manager's stop (SIGTERM on Linux), ask for a `quit` instead of ending the
+/// process at once. A second one ends it at once, as before.
+mod stop_signal {
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    static TIMES: AtomicU8 = AtomicU8::new(0);
+
+    /// Whether a stop was asked since the last call.
+    pub fn take() -> bool {
+        ASKED.swap(false, Ordering::SeqCst)
+    }
+
+    /// True for the first signal; false once the server was already asked, so it ends now.
+    fn hit() -> bool {
+        ASKED.store(true, Ordering::SeqCst);
+        TIMES.fetch_add(1, Ordering::SeqCst) == 0
+    }
+
+    #[cfg(unix)]
+    pub fn install() {
+        extern "C" fn on(_sig: i32) {
+            if !super::stop_signal::hit() {
+                unsafe { _exit(130) }
+            }
+        }
+        extern "C" {
+            fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+            fn _exit(code: i32) -> !;
+        }
+        const SIGINT: i32 = 2;
+        const SIGTERM: i32 = 15;
+        unsafe {
+            signal(SIGINT, on);
+            signal(SIGTERM, on);
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn install() {
+        // Ctrl+C and Ctrl+Break are answered (TRUE); a second one, and closing the window, are left to Windows,
+        // which ends the process.
+        extern "system" fn on(kind: u32) -> i32 {
+            const CTRL_BREAK_EVENT: u32 = 1;
+            if kind <= CTRL_BREAK_EVENT && super::stop_signal::hit() {
+                1
+            } else {
+                0
+            }
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
+        }
+        unsafe {
+            SetConsoleCtrlHandler(Some(on), 1);
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn install() {}
+}
+
 fn log(s: &str) {
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
     let line = format!("[{:02}:{:02}:{:02}] {s}", (t / 3600) % 24, (t / 60) % 60, t % 60);
@@ -1223,6 +1290,10 @@ fn main() {
     });
     let period = Duration::from_micros(1_000_000 / tick_hz.max(1) as u64);
     let mut next_tick = Instant::now() + period;
+    // `quit`, Ctrl+C or a service manager's stop (SIGTERM): the players are put out with a reason, and the resources
+    // stop QUIT_DRAIN later, once their playerDropped handlers have run and the refusals have gone out.
+    stop_signal::install();
+    let mut quit_at: Option<Instant> = None;
     let mut next_stats = Instant::now() + STATS_EVERY;
     let (mut pkts_in, mut pkts_out, mut bytes_out) = (0u64, 0u64, 0u64);
     let mut buf = [0u8; 1500];
@@ -1336,6 +1407,42 @@ fn main() {
             handle_out(s, &mut core);
         }
         let now = Instant::now();
+        let asked = core.take_quit().or_else(|| stop_signal::take().then(String::new));
+        if let (Some(reason), None) = (asked, quit_at) {
+            let reason = if reason.is_empty() { QUIT_REASON.to_string() } else { reason };
+            let n = core.put_out_all(&reason);
+            log(&format!("quit: {n} player(s) put out ({reason}); the resources stop in {} ms", QUIT_DRAIN.as_millis()));
+            quit_at = Some(now + QUIT_DRAIN);
+            handle_in(rt.as_mut(), &mut core);
+        }
+        if let Some(at) = quit_at {
+            // Anyone who comes in meanwhile is put out too.
+            if core.put_out_all(QUIT_REASON) > 0 {
+                handle_in(rt.as_mut(), &mut core);
+            }
+            if now >= at {
+                if let Some(s) = rt.as_mut() {
+                    // Last started first, as their dependencies need them; a dependent may already have gone with one.
+                    for name in s.rt.resource_names().into_iter().rev() {
+                        if s.rt.resource_names().contains(&name) {
+                            for l in s.mgr.run(&mut s.rt, &mut core, "stop", Some(&name)) {
+                                log(&l);
+                            }
+                            handle_out(s, &mut core);
+                        }
+                    }
+                }
+                for (to, b) in core.take_out() {
+                    let _ = sock.send_to(&b, to);
+                }
+                for line in core.log.drain(..) {
+                    log(&line);
+                }
+                log("quit: the server stopped");
+                drop(rt);
+                std::process::exit(0);
+            }
+        }
         if let Some(m) = master.as_mut() {
             let line = m.poll(now, || vimp_server::master::Heartbeat {
                 name: server_name.clone(),

@@ -1012,6 +1012,8 @@ pub struct Core {
     /// one since may still be listed: check `sees`). Ascending.
     seers: HashMap<u16, Vec<u16>>,
     kicked: HashMap<SocketAddr, Kicked>,
+    /// `quit [reason]` was asked for (admin.rs): main.rs puts everyone out and stops the server.
+    quit: Option<String>,
     /// By player (see `far_seat_waits`).
     far_seats: BTreeMap<u16, FarSeat>,
     /// New players are asked about before they join (see `deferral`).
@@ -1155,6 +1157,7 @@ impl Core {
             grid_min: spatial::GRID_MIN_ENTITIES,
             seers: HashMap::new(),
             kicked: HashMap::new(),
+            quit: None,
             ask: false,
             pending: BTreeMap::new(),
             next_temp: deferral::TEMP_IDS,
@@ -1344,6 +1347,23 @@ impl Core {
             r => ("kicked from the server", format!("Kicked: {r}")),
         };
         self.put_out(id, short, &full, &full)
+    }
+
+    /// Asks main.rs to stop the server (`quit`): every player is put out with `reason`, then the resources stop.
+    pub fn request_quit(&mut self, reason: &str) {
+        self.quit = Some(reason.trim().to_string());
+    }
+
+    /// The `quit` asked for since the last call, with its reason (empty: none given).
+    pub fn take_quit(&mut self) -> Option<String> {
+        self.quit.take()
+    }
+
+    /// Puts every player out, joined or still connecting, with `reason` on their screen. How many.
+    pub fn put_out_all(&mut self, reason: &str) -> usize {
+        let ids: Vec<u16> = self.players.keys().chain(self.pending.keys()).copied().collect();
+        let why = format!("server stopping: {reason}");
+        ids.into_iter().filter(|&id| self.put_out(id, "the server is shutting down", reason, &why)).count()
     }
 
     /// Game files (integrity.rs): the releases to look up, for the caller to answer with `set_official`.

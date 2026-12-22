@@ -2960,6 +2960,33 @@ fn latent_events_arrive_whole_at_their_rate_and_do_not_hold_back_the_others() {
     assert_eq!(w.core.take_script_in(), vec![ScriptIn::Event { from: ida, name: "up".into(), args: up }]);
 }
 
+/// `quit` is asked for once; everyone, joined or not, is put out with the reason on their screen (main.rs then stops
+/// the resources and the process).
+#[test]
+fn quit_puts_everyone_out_with_its_reason() {
+    use vimp_server::{admin, ScriptIn};
+    let words = |s: &str| s.split(' ').map(str::to_string).collect::<Vec<_>>();
+    let mut w = World::new(Conditions::bad(0.10), 43);
+    let ana = w.add("Ana");
+    let bo = w.add("Bo");
+    let (ida, idb) = (w.id(ana), w.id(bo));
+    assert_eq!(admin::run(&mut w.core, &words("quit back in 5 minutes"), "console"), vec!["stopping the server: back in 5 minutes"]);
+    assert_eq!(w.core.take_quit().as_deref(), Some("back in 5 minutes"));
+    assert_eq!(w.core.take_quit(), None, "asked once");
+    w.core.take_script_in();
+    assert_eq!(w.core.put_out_all("back in 5 minutes"), 2);
+    let dropped: Vec<u16> =
+        w.core.take_script_in().into_iter().filter_map(|i| if let ScriptIn::Dropped { id, .. } = i { Some(id) } else { None }).collect();
+    assert_eq!(dropped, vec![ida, idb], "the resources hear each one leave (playerDropped)");
+    w.run(2_000, |_| {});
+    for c in [ana, bo] {
+        assert_eq!(w.cl[c].refused.as_deref(), Some("back in 5 minutes"));
+    }
+    assert!(w.core.player_names().is_empty());
+    assert_eq!(admin::run(&mut w.core, &words("quit"), "console"), vec!["stopping the server"]);
+    assert_eq!(w.core.take_quit().as_deref(), Some(""));
+}
+
 /// A banned player does not get in and is told why and until when; one whose ban is over does. A kick
 /// puts a player out with the reason on its screen, and a chat line "/ban" is a command, not chat.
 #[test]
