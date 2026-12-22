@@ -56,17 +56,17 @@
 //!   throw    throws a grenade down its lane; it goes off where it landed 1.5 s later
 //!   fall     is put 6 m up and falls (a teleport, then the falling motion)
 //!   ragdoll  runs, is knocked down and slides, gets up and walks back
-//!   climb    climbs 2 m up, stands there and drops off (in the open there is nothing under it)
-//!   cover    runs to a cover, shoots from it and runs back (in the open the game has no cover to find)
-//!   swim     swims to and fro (on dry ground: watch the message, or place the lanes over water)
+//!   climb    climbs on the roof of its own car, parked across the lane, stands there and drops off
+//!   cover    runs to its own car, parked across the lane, takes cover behind it, shoots over it and runs back
+//!   swim     swims to and fro (the resource places it in the water, `Config.water`; on dry ground only its messages count)
 //!   chute    is put 60 m up, falls free, opens its parachute and lands
 //!   drift    laps past the far end with the tail out, the wheel turned against it and the handbrake pulled for a while
 //!   driveby, gunner  laps in one car: driveby drives and shoots out of its window, gunner sits beside and shoots too
 //!            (driveby can be alone; gunner needs it)
 //!   jumpout  gets in, drives off, jumps out at speed and rolls, then walks to its car and brings it back
 //!
-//! `synctest:go` [player, x, y, z, heading (degrees), length, gap] places the lanes in front of a player standing at
-//! x, y, z facing that way and starts them over; `synctest:stop` stops every bot where it is. All of it is what a
+//! `synctest:go` [player, x, y, z, heading (degrees), length, gap, alone] places the lanes in front of a player
+//! standing at x, y, z facing that way and starts them over (`alone` 1: a place for this lane only, straight ahead); `synctest:stop` stops every bot where it is. All of it is what a
 //! player's game sends: poses at 20 a second with the gait flags, the MOTION node, EVENT_JUMP, the WEAPON node with
 //! the point aimed at, the LOADOUT node (what it carries), EVENT_SHOOT, EVENT_MELEE, a car of its own (CLAIM),
 //! EVENT_ENTER_VEHICLE / EVENT_LEAVE_VEHICLE, the VEHICLE node, the car's CONTROLS and its VEHSTATE (lights, siren,
@@ -255,7 +255,8 @@ impl Kind {
         }
     }
     pub fn has_car(self) -> bool {
-        matches!(self, Kind::Car | Kind::CarRide | Kind::Park | Kind::Drift | Kind::DriveBy | Kind::JumpOut) || self.parked()
+        matches!(self, Kind::Car | Kind::CarRide | Kind::Park | Kind::Drift | Kind::DriveBy | Kind::JumpOut | Kind::Climb | Kind::Cover)
+            || self.parked()
     }
     /// It follows a script (stunts.rs).
     pub fn is_stunt(self) -> bool {
@@ -807,6 +808,8 @@ pub struct Field {
     pub right: [f32; 2],
     pub length: f32,
     pub gap: f32,
+    /// The place is this lane's own (`swim`, in the water): straight ahead, wherever the others' lanes are.
+    pub alone: bool,
 }
 
 impl Field {
@@ -820,12 +823,16 @@ impl Field {
             right: [fwd[1], -fwd[0]],
             length: if length >= 5.0 { length } else { LENGTH_M },
             gap: if gap >= 1.5 { gap } else { GAP_M },
+            alone: false,
         }
     }
 
     /// How far to the player's right lane `i` runs (negative: to the left). The people's lanes are centred on the
     /// player; the car lanes come after them on the right.
     fn lane_x(&self, i: usize, people: usize, total: usize) -> f32 {
+        if self.alone {
+            return 0.0;
+        }
         if people == 0 {
             return (i as f32 - (total as f32 - 1.0) / 2.0) * (self.gap + CAR_GAP_EXTRA);
         }
@@ -836,6 +843,13 @@ impl Field {
             let last = (people as f32 - 1.0 - mid) * self.gap;
             last + (i - people + 1) as f32 * (self.gap + CAR_GAP_EXTRA)
         }
+    }
+
+    /// In front of the middle of the row: from there every lane of a long row is near enough for all its poses (the
+    /// server sends fewer of who is far). The player who starts the lanes stands before the people's lanes instead.
+    pub fn middle(&self, people: usize, total: usize) -> [f32; 3] {
+        let x = (self.lane_x(0, people, total) + self.lane_x(total.saturating_sub(1), people, total)) / 2.0;
+        self.at(x, -START_M)
     }
 
     /// The point `along` metres down lane `i` (0: its near end), at the player's height.
@@ -2021,7 +2035,9 @@ impl Lane {
             Cue::Boom => {
                 let mut at = self.at(f, far);
                 at[2] -= 1.0;
-                cl.event(id, EVENT_EXPLOSION, explosion(at, -1, 0), now);
+                // Above the ground, not at its level; the game's type 0 is a grenade's blast (client/boom.h).
+                at[2] += 0.2;
+                cl.event(id, EVENT_EXPLOSION, explosion(at, 0, 0), now);
             }
             Cue::Teleport => {
                 cl.event(id, EVENT_TELEPORT, pos.iter().flat_map(|v| v.to_le_bytes()).collect(), now);
@@ -2039,7 +2055,8 @@ pub fn field_from(nums: &[f64]) -> Option<Field> {
     let heading = nums.get(4).copied().unwrap_or(0.0) as f32;
     let length = nums.get(5).copied().unwrap_or(0.0) as f32;
     let gap = nums.get(6).copied().unwrap_or(0.0) as f32;
-    Some(Field::new([nums[1] as f32, nums[2] as f32, nums[3] as f32], heading.to_radians(), length, gap))
+    let field = Field::new([nums[1] as f32, nums[2] as f32, nums[3] as f32], heading.to_radians(), length, gap);
+    Some(Field { alone: nums.get(7).is_some_and(|&v| v != 0.0), ..field })
 }
 
 fn lineup_teleport(prev: [f32; 3], pos: [f32; 3]) -> bool {
@@ -2444,6 +2461,9 @@ mod tests {
         assert_eq!(f.gap, 4.0);
         // 90 degrees: facing west.
         assert!((f.fwd[0] + 1.0).abs() < 1e-4 && f.fwd[1].abs() < 1e-4);
+        assert!(!f.alone && f.lane_x(3, 10, 12) != 0.0);
+        let sea = field_from(&[3.0, 1.0, 2.0, 3.0, 90.0, 30.0, 4.0, 1.0]).unwrap();
+        assert_eq!((sea.lane_x(3, 10, 12), sea.lane_x(11, 10, 12), sea.lane_x(1, 0, 4)), (0.0, 0.0, 0.0));
         let d = field_from(&[3.0, 1.0, 2.0, 3.0]).unwrap();
         assert_eq!((d.length, d.gap), (LENGTH_M, GAP_M));
         assert!(field_from(&[3.0]).is_none());

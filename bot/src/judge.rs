@@ -247,7 +247,10 @@ impl Watch {
                 c.holds(me, &[PISTOL, RIFLE, KNIFE, 0]);
                 let order: Vec<u64> = me.held().iter().map(|h| h.1).collect();
                 let next = |w: u64| match w { PISTOL => RIFLE, RIFLE => KNIFE, KNIFE => 0, _ => PISTOL };
-                c.want(order.windows(2).all(|w| next(w[0]) == w[1]), || "changes weapons out of order".into());
+                // Only the newest state matters: one lost until the next replaced it is never seen.
+                let clean = c.clean;
+                let follows = |a: u64, b: u64| next(a) == b || (!clean && next(next(a)) == b);
+                c.want(order.windows(2).all(|w| follows(w[0], w[1])), || "changes weapons out of order".into());
             }
             Kind::Duel => {
                 c.shoots(me, 9, PISTOL);
@@ -339,7 +342,8 @@ impl Watch {
                 c.want((4.0..6.0).contains(&v), || format!("comes down at {v:.1} m/s under the parachute"));
             }
             Kind::Climb => {
-                c.airborne(me, F_CLIMB, MOTION_CLIMB, 2.0, 7.0);
+                c.airborne(me, F_CLIMB, MOTION_CLIMB, stunts::ROOF_M, 6.0);
+                c.stands_by(me, self.car_of(k), MOTION_IDLE, 0.3);
                 c.want(me.states().contains(&MOTION_FALL), || "never drops off".into());
             }
             Kind::Ragdoll => {
@@ -349,6 +353,7 @@ impl Watch {
             }
             Kind::Cover => {
                 c.want(me.states().contains(&MOTION_COVER), || "never takes cover".into());
+                c.stands_by(me, self.car_of(k), MOTION_COVER, 1.7);
                 c.shoots(me, 12, PISTOL);
             }
             Kind::Swim => {
@@ -618,6 +623,16 @@ impl Check {
         self.want(v > fastest * 0.5 && v <= fastest, || format!("comes down at {v:.1} m/s"));
     }
 
+    /// Its parked car is where it needs it: some time in `motion` it is within `near` metres of the car's middle.
+    fn stands_by(&mut self, me: &Seen, car: Option<(u16, &Seen)>, motion: u8, near: f32) {
+        let Some((_, car)) = car else { return self.want(false, || "its car was never seen".into()) };
+        self.want(car.top_speed() < 0.1, || "its parked car moves".into());
+        let Some(at) = car.poses.values().next_back() else { return self.want(false, || "its car has no place".into()) };
+        let there = me.poses.iter().filter(|p| me.motion_at(*p.0) == Some(motion));
+        let least = there.map(|p| flat(p.1, at)).fold(f32::MAX, f32::min);
+        self.want(least < near, || format!("{least:.1} m from its car at the nearest"));
+    }
+
     /// It sits in `car`, in `seat`, and its poses go with it.
     fn seated(&mut self, me: &Seen, car: Option<(u16, &Seen)>, seat: i8) {
         let Some((net, _)) = car else { return self.want(false, || "its car was never seen".into()) };
@@ -626,7 +641,8 @@ impl Check {
         self.want(sits.iter().all(|v| v.1 .0 == 0 || v.1 == (net, seat)), || "sits in another car or seat".into());
         self.want(me.states().contains(&MOTION_VEHICLE), || "the motion of sitting in a car never comes".into());
         self.want(me.bits() & MB_ENTERING != 0, || "never seen getting in".into());
-        self.want(me.count(EVENT_ENTER_VEHICLE) > 0, || "gets in without the event".into());
+        // On a bad network it may have got in just before it was first seen: MB_ENTERING, a state, still says it.
+        self.want(me.count(EVENT_ENTER_VEHICLE) > 0 || !self.clean, || "gets in without the event".into());
         self.want(me.poses.values().any(|p| p.flags & F_VEHICLE != 0), || "the vehicle flag never comes".into());
     }
 

@@ -107,7 +107,7 @@ pub fn round_ms(k: Kind) -> u64 {
         Kind::Duel | Kind::Victim => 12_000,
         Kind::Brawl | Kind::Rival => 10_000,
         Kind::Grab | Kind::Held => 12_000,
-        Kind::Throw => 8_000,
+        Kind::Throw => 5_000,
         Kind::Fall => 6_000,
         Kind::Ragdoll => 10_000,
         Kind::Climb => 8_000,
@@ -273,33 +273,44 @@ pub fn act(k: Kind, elapsed: u64, length: f32, gap: f32) -> Act {
             }
         }
         Kind::Climb => {
-            // Up something 2 m high, stands on it, and off again.
-            let s = t.saturating_sub(4_000) as f32 / 1_000.0;
-            let down = 2.0 - 0.5 * GRAVITY * s * s;
+            // Up on the roof of its own car, parked across the lane, stands there, walks to the edge and drops off.
+            a.car = Some(parked_across(CLIMB_CAR_M));
+            let s = t.saturating_sub(4_500) as f32 / 1_000.0;
+            let down = ROOF_M - 0.5 * GRAVITY * s * s;
+            let edge = CLIMB_CAR_M - 0.7;
             match t {
                 1_000..2_200 => {
-                    a.up = 2.0 * ease(t, 1_000, 2_200);
-                    a.along = 0.8 * ease(t, 1_000, 2_200);
+                    a.up = ROOF_M * ease(t, 1_000, 2_200);
+                    a.along = CLIMB_CAR_M * ease(t, 1_000, 2_200);
                     (a.flags, a.motion) = (F_CLIMB, MOTION_CLIMB);
                 }
-                2_200..4_000 => (a.up, a.along) = (2.0, 0.8),
-                4_000.. if down > 0.0 => {
-                    (a.up, a.along) = (down, 0.8);
-                    (a.flags, a.motion) = (F_FALL, MOTION_FALL);
-                }
-                4_000.. => {
-                    a.along = 0.8 * (1.0 - ease(t, 5_000, 6_500));
-                    if (5_000..6_500).contains(&t) {
-                        walk(&mut a);
+                2_200..4_500 => {
+                    (a.up, a.along) = (ROOF_M, CLIMB_CAR_M + (edge - CLIMB_CAR_M) * ease(t, 3_500, 4_500));
+                    if t >= 3_000 {
                         a.yaw = PI;
+                    }
+                    if t >= 3_500 {
+                        walk(&mut a);
+                    }
+                }
+                4_500.. => {
+                    // Clear of the car's side by the time it is down.
+                    a.along = edge - 0.8 * ease(t, 4_500, 5_000) - (edge - 0.8) * ease(t, 6_000, 7_000);
+                    a.yaw = if t < 7_300 { PI } else { 0.0 };
+                    if down > 0.0 {
+                        a.up = down;
+                        (a.flags, a.motion) = (F_FALL, MOTION_FALL);
+                    } else if (6_000..7_000).contains(&t) {
+                        walk(&mut a);
                     }
                 }
                 _ => {}
             }
         }
         Kind::Cover => {
-            // Runs to cover, shoots out of it, runs back.
+            // Runs to its own car, parked across the lane, takes cover behind it, shoots over it, runs back.
             let far = length.min(10.0);
+            a.car = Some(parked_across(far + 1.5));
             a.held = PISTOL;
             a.along = far * there_and_back(t, [500, 3_500, 6_500, 9_500]);
             match t {
@@ -428,12 +439,21 @@ pub const OUT_M: f32 = 15.0;
 const GRAVITY: f32 = 9.8;
 pub const FALL_M: f32 = 6.0;
 pub const CHUTE_M: f32 = 60.0;
+/// climb: the middle of the car it climbs, down the lane, and how high it stands on it: about a car's roof. The real
+/// height is the model's (`--car-model`), which the bot does not know.
+pub const CLIMB_CAR_M: f32 = 2.0;
+pub const ROOF_M: f32 = 1.4;
 /// How close the two of a fight and of a grab stand.
 pub const FIGHT_M: f32 = 1.1;
 pub const GRAB_M: f32 = 0.6;
 
 fn victim_along(length: f32) -> f32 {
     length.min(12.0)
+}
+
+/// A car standing across the lane, its middle `along` metres down it, the handbrake on.
+fn parked_across(along: f32) -> Ride {
+    Ride { along, yaw: FRAC_PI_2, handbrake: 1.0, ..Ride::default() }
 }
 
 /// At its car's door while it gets in, then in its seat.

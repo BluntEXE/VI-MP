@@ -23,7 +23,7 @@ pub struct Checker {
 }
 
 impl Checker {
-    /// It stands at `at`, where the player who runs /synctest would.
+    /// It stands at `at`: before the middle of the row (`Field::middle`).
     pub fn new(at: [f32; 3]) -> std::io::Result<Checker> {
         let sock = UdpSocket::bind("0.0.0.0:0")?;
         sock.set_nonblocking(true)?;

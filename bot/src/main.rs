@@ -497,7 +497,10 @@ fn main() {
     let mut next_send = Instant::now();
     let mut next_status = 0u64;
     let mut buf = [0u8; 1500];
-    let mut checker = c.check.then(|| check::Checker::new(c.center.unwrap_or_default()).expect("socket"));
+    let mut checker = c.check.then(|| {
+        let f = synctest::Field::new(c.center.unwrap_or_default(), c.heading.to_radians(), synctest::LENGTH_M, synctest::GAP_M);
+        check::Checker::new(f.middle(foot_lanes, c.count)).expect("socket")
+    });
     println!("{} bot(s) -> {}", c.count, c.server);
     loop {
         let now = ms();

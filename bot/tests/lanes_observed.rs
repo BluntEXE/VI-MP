@@ -171,7 +171,8 @@ impl Show {
                         w.look(&mut self.cl[i], l);
                     }
                     if now % 50 == 0 && self.playing {
-                        let pose = Pose { pos: self.field.origin, ..Pose::default() };
+                        let foot = self.lanes.iter().filter(|l| !l.kind.has_car()).count();
+                        let pose = Pose { pos: self.field.middle(foot, bots), ..Pose::default() };
                         self.cl[i].send_move(id, pose, l);
                     }
                 } else if now % 50 == 0 {
@@ -233,7 +234,13 @@ impl Show {
             // The last moments may still be on their way.
             let until = self.watch[w].last.saturating_sub(2_500);
             let got: Vec<_> = seen.events.iter().filter(|e| e.0 <= until).cloned().collect();
-            assert_eq!(got, self.said[i].events(id, until), "{what}: {name}: events");
+            let mut said = self.said[i].events(id, until);
+            if self.net.cond.loss > 0.0 {
+                // What it did before the observer was told it exists is not told later: its state says the rest.
+                let known = seen.nodes.values().flatten().map(|n| n.0).min().unwrap_or(0);
+                said.retain(|e| e.0 >= known || got.contains(e));
+            }
+            assert_eq!(got, said, "{what}: {name}: events");
             for ((net, t), sent) in &self.said[i].poses {
                 let Some(p) = self.watch[w].seen.get(net).and_then(|s| s.poses.get(t)) else { continue };
                 let turned = |s: &Pose| (p.heading - s.heading).sin().abs() < 0.01 && (p.heading - s.heading).cos() > 0.0;
@@ -333,7 +340,9 @@ fn a_late_joiner_sees_the_same() {
         s.run(20_000);
         for (i, lane) in s.lanes.iter().enumerate() {
             let (id, name) = (s.cl[i].id.unwrap(), lane.kind.name());
-            let old = s.watch[beto].seen[&id].events.iter().find(|e| e.0 < joined);
+            // One said just before may still be on its way to the server when Beto comes in.
+            let on_its_way = if cond.loss > 0.0 { 500 } else { 0 };
+            let old = s.watch[beto].seen[&id].events.iter().find(|e| e.0 + on_its_way < joined);
             assert!(old.is_none(), "{what}: {name}: Beto is told of {old:?}, before joining at {joined}");
             // From a while after joining on, both have the same events.
             let (from, until) = (joined + 5_000, s.watch[ana].last - 2_500);
