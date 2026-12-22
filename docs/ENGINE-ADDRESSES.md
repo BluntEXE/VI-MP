@@ -12,6 +12,51 @@ and `client/pendingguard.h`, which carry their own notes today.)
 - **Status column:** *source* = taken from the project named, not yet run by us; *seen* = VI:MP ran it in the game
   (say in which version).
 
+## Vehicle tuning
+
+`client/vehicle_shop.h` reads the vehicle's current shop on the game script thread. The calling
+conventions and component layout come from [ACDevkit's mod shop research](https://kerosene.gg/research/vehicles/mod-shop-and-parts/)
+and [vehmods.cpp](https://github.com/ACDevkit/Kerosene/blob/317a47d02d49ac0213890f505a673fddfa875d18/src/vehmods.cpp).
+All entries below require the build stamp above and matching 16-byte function signatures. The signatures
+were checked against the local 1.0.2.1 image. Slot enumeration and ordinary fits have been
+observed on the Banshee and Thrax. A local Banshee refit (kit 0x03033181, preset 0) reproduced
+153 fitted items and the slot readings after two passes. The first pass requested 61 removals
+and 66 additions on a 148-item target. The second removed one extra item. This is a local
+readback test, independent of replication.
+
+| RVA | Use and check | Status |
+| --- | --- | --- |
+| 0x00C51680 | Existing script reference lookup. Require a live vehicle and the vehicle ECS type at +0x9C. | seen, pendingguard |
+| 0x04E68150 | Existing appearance component lookup by ECS ID. Kit +0x2E0, preset +0x2E4, fitted count +0x304, definition pointers +0x308, hash at definition +0x20. Check pointers, limit count to 2048 and repeat the identity and fitted read after enumeration. | source for fitted items |
+| 0x03816DB0 | Enumerate slots (u32 ECS ID, output list pointer). At most 2048 slots. | source |
+| 0x03817190 | Enumerate slot options (u32 ECS ID, u32 slot, output list pointer). At most 131072 items per snapshot. | source |
+| 0x0AB83EB8, 0x0AB83EC0 | Optional part catalogue pointer and record base. Count +0x14 (max 262144), offset array +0x18. Check the first fitted record pointer against this array. Read each record's standalone flag at +0x19 and hash at +0x20. Reject metadata on invalid pointers or non-boolean flags. | [ViceHook vehicle parts research](https://github.com/0x000NULL/vicehook/blob/a91d04538361aacdb3ab553ce732d128ee76a3dd/docs/research/vehicle-parts.md), read only |
+| 0x04D9C130 | Release the game-owned data pointer of a completed query. Lists have u32 capacity, u32 count and a pointer to u32 hashes. Reject over-capacity results. | source |
+| 0x01244DC0 | Read a fitted item (u32 output pointer, u32 ECS ID, u32 slot). | source |
+
+Single-slot removal and fitting use the existing vehicle natives in `vehsync.h` (0xBAF45734DD937C4E and
+0xF8D9720AB9633C40, including the final false argument on fit). No raw item definitions are accepted
+from scripts. No writes to component memory or preset changes are needed.
+
+The local refit path follows [ViceHook vehicle parts](https://github.com/0x000NULL/vicehook/blob/a91d04538361aacdb3ab553ce732d128ee76a3dd/src/vehparts.cpp).
+The native handlers at 0x04A7E390 and 0x04A8CF40 reference the lock at 0x0AAD44E0. The installed
+component has addition and removal queue pointers at +0x288 and +0x290. A null queue is empty.
+The count at queue +0xC must be at most 4096. Check this before submitting a restore and again
+under the lock. Check the captured model, kit, preset, part hashes and all target definition pointers.
+
+| RVA | Use | First 16 bytes, build 1794606036 |
+| --- | --- | --- |
+| 0x00004B40 | Enter the native lock | `41 57 41 56 56 57 55 53 48 83 EC 28 8B 69 1C 48` |
+| 0x04D9DAB0 | Leave the native lock | `48 8B 01 FF 49 10 75 2A 49 B8 00 00 00 00 FF FF` |
+| 0x03D1E200 | Remove (component, item hash, 0) | `41 57 41 56 56 57 55 53 48 83 EC 68 48 89 CE 48` |
+| 0x03D1E560 | Install (component, definition, 0, expand) | `41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 58` |
+
+Only the refit path temporarily marks a linked definition as standalone at +0x19. The game
+requires this to remove a part or replace a linked part already in the slot. Compute expansion
+from the original flag first. Check page writability before changing a zero flag and restore
+every change in a finally block after each call, before releasing the lock. No page permissions
+are changed. An engine exception disables further tuning requests for the process.
+
 ## Vehicle deformation
 
 The source is the 1.0.2.1 image above, traced from native 0x22F74E670A7452D6 (capture) and

@@ -627,7 +627,7 @@ void applyBody(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
 }
 
 constexpr uint64_t kSetIndicator = 0x1561A233A564614Aull;  // SET_VEHICLE_INDICATOR_LIGHTS (vehicle, left side, on)
-void applyPolish(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
+void applyPolish(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now, bool body) {
     if (g_polishBroken || now - c.since < 1500) return;
     __try {
         // The horn sounds on the copy while its driver presses it. SET_HORN_ENABLED, used before, only allows a horn
@@ -639,7 +639,7 @@ void applyPolish(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now)
             c.horn = wantHorn;
             ++g_polishApplied;
         }
-        applyBody(c, net, st, now);
+        if (body) applyBody(c, net, st, now);
         // SET_VEHICLE_INDICATOR_LIGHTS (vehicle, side, on) sets one side at a time: side TRUE the left, FALSE the right
         // (its handler, game+0x4A938A0 -> game+0x4A9D340, picks one of two light ids by the first bool and sets it to
         // the second; GTA V's order). It was called with (left, right), which lit the left one for the hazards and
@@ -740,6 +740,10 @@ void takeHits(uint64_t now) {
     std::vector<HitIn> in;
     in.swap(g_hitsIn);
     for (const HitIn& h : in) {
+        if (tuningsync::blocked(h.net, now) || deformationsync::restoring(h.net)) {
+            g_hitsIn.push_back(h);
+            continue;
+        }
         const MyVehicle* mine = nullptr;
         for (auto& [l, mv] : g_myVehicles)
             if (mv.net == h.net && ENTITY::DOES_ENTITY_EXIST(mv.veh)) mine = &mv;
@@ -781,6 +785,18 @@ void reportHits(Ped me, uint16_t net, Copy& c, const vehstate::State& want, uint
     logf("veh hits: vehicle %u: we broke windows 0x%02X tyres 0x%02X on our copy: its owner is told", net, w, t);
 }
 
+void dress(uint16_t net, Copy& c, uint32_t want, uint64_t now);
+
+Copy& copyFor(uint16_t net, Vehicle vehicle, uint64_t now) {
+    Copy& c = g_copies[net];
+    if (!(c.v == vehicle)) {
+        c = Copy{};
+        c.v = vehicle;
+        c.since = now;
+    }
+    return c;
+}
+
 // The vehicles whose pose we report: the one we are in, and those of ours within 30 m (the one just left). Sent
 // when it changes, and every 15 s while it is not intact.
 void ours(Ped me, uint64_t now) {
@@ -794,12 +810,19 @@ void ours(Ped me, uint64_t now) {
         bool hit = hk != g_known.end() && hk->second.hitAt && now - hk->second.hitAt < 3000;  // sent wherever we are
         if (dx * dx + dy * dy + dz * dz > 30.f * 30.f && !hit && !PED::IS_PED_IN_VEHICLE(me, mv.veh, FALSE, FALSE, FALSE)) continue;
         Known& k = g_known[mv.net];
+        const bool fitting = tuningsync::blocked(mv.net, now);
+        const bool restoring = fitting || deformationsync::restoring(mv.net);
+        if (restoring && !k.any) continue;
+        // Taking the wheel removes the car from g_remotes. Finish the previous
+        // driver's base preset here if it had not yet run on the copy.
+        if (mv.handed && fitting && g_look == 1 && k.st.preset)
+            dress(mv.net, copyFor(mv.net, mv.veh, now), k.st.preset, now);
         vehstate::State st = k.st;  // what a part that is off or unreadable keeps
         uint32_t preset = 0;
         // A car handed to us keeps the preset it came with: our copy of it may not have taken it.
-        if (readPreset(mv.veh, preset) && preset && !(mv.handed && st.preset)) st.preset = preset;
+        if (!restoring && readPreset(mv.veh, preset) && preset && !(mv.handed && st.preset)) st.preset = preset;
         uint8_t parts[vehstate::kParts];
-        if (readParts(mv.veh, parts)) std::memcpy(st.parts, parts, sizeof st.parts);
+        if (!restoring && readParts(mv.veh, parts)) std::memcpy(st.parts, parts, sizeof st.parts);
         bool burning = false;
         if (g_cfg.vehBurnout && !g_burnoutBroken) {
             if (!askBurnout(mv.veh, burning)) burnoutFailed();
@@ -808,7 +831,7 @@ void ours(Ped me, uint64_t now) {
         bool lit = false, high = false;
         if (readLights(mv.veh, lit, high))
             st.flags |= vehstate::kLightsKnown | (lit ? vehstate::kLights : 0) | (high ? vehstate::kHighBeams : 0);
-        if (g_paint == 1) {
+        if (!restoring && g_paint == 1) {
             uint32_t pri = 0, sec = 0;
             if (readPaint(mv.veh, pri, sec)) {
                 st.paintPri = pri;
@@ -818,8 +841,15 @@ void ours(Ped me, uint64_t now) {
         st.flags2 = 0;
         st.radioStation = 0;
         bool dead = false;
-        if (g_cfg.vehWreck && !g_wreckBroken && isWreck(mv.veh, dead) && dead) st.flags2 |= vehstate::kWrecked;
+        if (!restoring && g_cfg.vehWreck && !g_wreckBroken && isWreck(mv.veh, dead) && dead) st.flags2 |= vehstate::kWrecked;
         readPolish(mv.veh, me, st);
+        if (restoring) {
+            // Keep the last known body while still reporting lights, horn and locks.
+            constexpr uint8_t body = vehstate::kWrecked | vehstate::kBodyKnown;
+            st.flags2 = static_cast<uint8_t>((st.flags2 & ~body) | (k.st.flags2 & body));
+            st.dirt = k.st.dirt;
+            st.flags3 = k.st.flags3;
+        }
         if (!(k.read == mv.veh)) {
             k.read = mv.veh;
             logf("veh state: ours (vehicle %u) first reading: %s, preset 0x%08X", mv.net, partsText(st).c_str(), st.preset);
@@ -872,6 +902,7 @@ void dress(uint16_t net, Copy& c, uint32_t want, uint64_t now) {
         logf("veh look: off: _APPLY_VEHICLE_PRESET_BY_HASH failed (guarded)");
     } else {
         platesync::afterPreset(net, now);
+        tuningsync::invalidate(net, now);
         deformationsync::invalidate(net, now);
     }
 }
@@ -1000,6 +1031,7 @@ void repairAndBreak(uint16_t net, Copy& c, const vehstate::State& want, uint64_t
                 c.smashCheckAt = now + 1000;
             }
             if (repaired) {
+                tuningsync::invalidate(net, now);
                 deformationsync::invalidate(net, now);
                 c.toldWindows = c.toldTyres = 0;  // whole again
             }
@@ -1063,12 +1095,7 @@ void lightUp(uint16_t net, Copy& c, uint8_t flags, uint64_t now) {
 void copies(Ped me, uint64_t now) {
     for (auto& [net, rm] : g_remotes) {
         if (rm.kind != ENTITY_VEHICLE || !rm.spawned || net >= 0xFF00 || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
-        Copy& c = g_copies[net];
-        if (!(c.v == rm.ped)) {
-            c = Copy{};
-            c.v = rm.ped;
-            c.since = now;
-        }
+        copyFor(net, rm.ped, now);
     }
     // A copy that became ours (handed over) stops burning out with us at its wheel.
     for (auto& [net, c] : g_copies) {
@@ -1108,8 +1135,18 @@ void copies(Ped me, uint64_t now) {
         if (k == g_known.end() || !k->second.any) continue;
         if (g_look == 1) dress(net, c, k->second.st.preset, now);
         const vehstate::State& st = k->second.st;
-        paintUp(net, c, st.paintPri, st.paintSec, now);
-        if ((st.flags & vehstate::kSiren) && now - c.since >= 1500 && !c.sirenParts && hasModComp(c.v)) {
+        // A full equipment snapshot already contains the paint layers and police kit.
+        // Preserve the old fallback when a peer has no usable snapshot.
+        if (tuningsync::blocked(net, now) || deformationsync::restoring(net)) {
+            if (!c.wrecked) {
+                lightUp(net, c, st.flags, now);
+                applyPolish(c, net, st, now, false);
+            }
+            continue;
+        }
+        const bool full = tuningsync::equipped(net);
+        if (!full) paintUp(net, c, st.paintPri, st.paintSec, now);
+        if (!full && (st.flags & vehstate::kSiren) && now - c.since >= 1500 && !c.sirenParts && hasModComp(c.v)) {
             applySiren(c.v);
             c.sirenParts = true;
         }
@@ -1131,7 +1168,7 @@ void copies(Ped me, uint64_t now) {
         repairAndBreak(net, c, k->second.st, now);
         reportHits(me, net, c, k->second.st, now);
         lightUp(net, c, k->second.st.flags, now);
-        applyPolish(c, net, k->second.st, now);
+        applyPolish(c, net, k->second.st, now, true);
     }
     if (now - g_polishLogAt >= 60000) {
         if (g_polishLogAt && (g_polishApplied || g_polishErrors))

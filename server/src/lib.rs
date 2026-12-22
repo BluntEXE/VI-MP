@@ -39,8 +39,10 @@ pub mod script;
 pub mod stream;
 pub mod sync;
 pub mod traffic;
+mod tuning;
 pub mod uids;
 pub mod upnp;
+mod vehicle_snapshot;
 pub mod world;
 pub mod world_objects;
 
@@ -448,8 +450,10 @@ struct Player {
     /// Its KIND_VEH_HIT in the current second: (when the second began, how many).
     veh_hit_window: (u64, u32),
     plates: PlateSync,
-    /// Negotiated only after HELLO_VEHICLES.
-    deformation: Option<deformation::Sync>,
+    /// Negotiated independently after HELLO_VEHICLES.
+    tuning: Option<vehicle_snapshot::Sync>,
+    deformation: Option<vehicle_snapshot::Sync>,
+    vehicle_cursor: u16,
     /// The session number its HELLO carried (a random number per start of the client): a HELLO from the same
     /// address with another one is a client that started over. None: an older client.
     session: Option<u64>,
@@ -823,6 +827,7 @@ struct Entity {
     /// Vehicles: one more at every hand-over. A MOVE that carries another epoch is from an earlier owner.
     epoch: u16,
     /// Survives ownership changes and parking for the lifetime of this vehicle and model.
+    tuning: Option<Box<tuning::Snapshot>>,
     deformation: Option<deformation::Snapshot>,
     /// Handed over then, and no pose yet from the new owner (HANDOVER_MS).
     handed_at: Option<u64>,
@@ -857,6 +862,7 @@ impl Entity {
             seq_known: false,
             nodes,
             epoch: 0,
+            tuning: None,
             deformation: None,
             handed_at: None,
             last_hand_at: None,
@@ -2566,7 +2572,9 @@ impl Core {
                 veh_hits: false,
                 veh_hit_window: (0, 0),
                 plates: PlateSync::Legacy,
+                tuning: None,
                 deformation: None,
+                vehicle_cursor: 0,
                 session,
                 replaced,
                 combat: false,
@@ -2688,6 +2696,7 @@ impl Core {
                     let was = e.nodes.get(&node).and_then(|(_, d)| vimp_proto::read_appearance(d)).map_or(0, |a| a.0);
                     let model = vimp_proto::read_appearance(&data).map(|a| a.0);
                     if model != Some(was) {
+                        e.tuning = None;
                         e.deformation = None;
                     }
                     model.filter(|m| *m != was).map(|m| (e.kind, m, was))
@@ -2918,6 +2927,10 @@ impl Core {
                             self.vehicle_state_to(id, net);
                         }
                     }
+                    blob::KIND_HELLO_TUNING if body.is_empty() && p.vehicles && p.tuning.is_none() => {
+                        p.hello_tuning(id, &self.entities);
+                    }
+                    blob::KIND_TUNING => self.on_tuning(id, &body),
                     blob::KIND_HELLO_DEFORMATION if body.is_empty() && p.vehicles && p.deformation.is_none() => {
                         p.hello_deformation(id, &self.entities);
                     }
@@ -3625,9 +3638,7 @@ impl Core {
         }
         self.traffic.remove(net);
         for p in self.players.values_mut() {
-            if let Some(sync) = &mut p.deformation {
-                sync.pending.remove(&net);
-            }
+            vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
             if p.sees.remove(&net) {
                 p.tx.push(Item::Gone { net });
             }
@@ -3793,14 +3804,14 @@ impl Core {
             self.seat_news(net, s, 0);
         }
         // Its vehicles go to the nearest player who can take them, else the server keeps them where they are,
-        // while someone could take them later. A stored shape also survives a solo reconnect,
+        // while someone could take them later. Stored equipment and shapes also survive a solo reconnect,
         // subject to the same parking lifetime and count limit as other server-held vehicles.
         let anyone = self.players.values().any(|p| p.vehicles);
         let owned: Vec<u16> = self.entities.iter().filter(|(_, e)| e.owner == id).map(|(&n, _)| n).collect();
         for net in owned {
             let e = &self.entities[&net];
             match e.pose {
-                Some((_, pose)) if e.kind == ENTITY_VEHICLE && (anyone || e.deformation.is_some()) => {
+                Some((_, pose)) if e.kind == ENTITY_VEHICLE && (anyone || e.has_vehicle_snapshot()) => {
                     let to = self.nearest_capable(pose.pos, &[], net).unwrap_or(0);
                     self.hand_over(net, to, blob::OWNER_LEFT);
                 }
@@ -3841,13 +3852,13 @@ impl Core {
     /// but those in `skip`.
     fn nearest_capable(&self, pos: [f32; 3], skip: &[u16], net: u16) -> Option<u16> {
         let bucket = self.bucket_of(net);
-        let dented = self.entities.get(&net).filter(|e| e.deformation.is_some());
+        let stored = self.entities.get(&net).filter(|e| e.has_vehicle_snapshot());
         let mut best: Option<(f32, u16)> = None;
         for (&id, p) in &self.players {
             if !p.vehicles || p.bucket != bucket || skip.contains(&id) {
                 continue;
             }
-            if dented.is_some_and(|e| e.owner != id && !p.sees.contains(&net)) {
+            if stored.is_some_and(|e| e.owner != id && !p.sees.contains(&net)) {
                 continue;
             }
             let Some(at) = self.player_pos(id) else { continue };
@@ -3961,9 +3972,7 @@ impl Core {
         let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
             p.sees.remove(&net);
-            if e.deformation.is_some() {
-                p.queue_deformation(net);
-            }
+            p.queue_vehicle_snapshots(net, e);
         }
         let line = format!("vehicle {net}: {} -> {} (epoch {epoch}: {})", self.who(from), self.who(to), owner_reason(reason));
         self.log.push(line);
@@ -4363,7 +4372,7 @@ impl Core {
                     continue;
                 }
                 // On reconnect wait for the copy's ENTITY, model and pose before promoting it.
-                if e.deformation.is_some() && !p.sees.contains(&net) {
+                if e.has_vehicle_snapshot() && !p.sees.contains(&net) {
                     continue;
                 }
                 let Some(at) = self.player_pos(id) else { continue };
@@ -4602,9 +4611,7 @@ impl Core {
                         p.tx.push(Item::Node { net, node, version: *version, data: data.clone() });
                     }
                     if p.vehicles && e.kind == ENTITY_VEHICLE {
-                        if e.deformation.is_some() {
-                            p.queue_deformation(net);
-                        }
+                        p.queue_vehicle_snapshots(net, e);
                         let mut bodies = vec![(blob::KIND_OWNER, blob::owner(net, e.owner, e.epoch, 0))];
                         for (&s, &(h, _, _)) in &e.seats {
                             bodies.push((blob::KIND_SEAT, blob::seat(net, s, h, blob::SEAT_OK)));
@@ -4619,9 +4626,7 @@ impl Core {
             }
             for &net in p.sees.difference(&sees) {
                 p.tx.push(Item::Gone { net });
-                if let Some(sync) = &mut p.deformation {
-                    sync.pending.remove(&net);
-                }
+                vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
                 self.rate_next.remove(&(id, net));
                 p.prio.forget(net);
                 if self.entities.get(&net).is_some_and(|e| e.kind == ENTITY_PLAYER) {
@@ -4629,7 +4634,7 @@ impl Core {
                 }
             }
             p.sees_spare = std::mem::replace(&mut p.sees, sees);
-            p.send_deformations(id, &self.entities);
+            p.send_vehicle_snapshots(id, &self.entities);
             if !prio_cands.is_empty() {
                 let entry_bytes = if (p.net_caps & blob::NET_QUANT) != 0 { 24 } else { 43 };
                 let budget_bytes = if self.cfg.net_budget_kbps > 0 {

@@ -35,6 +35,7 @@
 #include "natives.h"
 #include "trace.h"
 #include "wire.h"
+#include "tuning_replica.h"
 #include "globalblips.h"
 #include "follow.h"
 #include "interp.h"
@@ -548,7 +549,20 @@ void onHit(uint16_t net, uint8_t windows, uint8_t tyres);
 void forget(uint16_t net);
 void reset();
 }
+namespace tuningsync {
+void hello();
+void reset();
+void introduce(uint16_t net, bool vehicle);
+void handover(uint16_t net, uint16_t epoch, uint64_t now);
+void invalidate(uint16_t net, uint64_t now);
+void appearance(uint16_t net, uint64_t model);
+void receive(uint8_t kind, const std::vector<uint8_t>& body);
+void leaving(uint16_t net, uint64_t now);
+bool blocked(uint16_t net, uint64_t now);
+bool equipped(uint16_t net);
+}
 namespace deformationsync {
+bool restoring(uint16_t net);
 void hello();
 void reset();
 void introduce(uint16_t net, bool vehicle);
@@ -2650,6 +2664,7 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
             uint16_t net = rd16(b, 0), owner = rd16(b, 2), epoch = rd16(b, 4);
             g_deferredVehicleGrants.erase(net);  // reliable OWNER supersedes even if a specialized handler takes it
             g_netOwner[net] = owner;
+            tuningsync::handover(net, epoch, now);
             deformationsync::handover(net, epoch, now);
             // S10 / S16: check NPC and shared-traffic ownership handover first.
             if (npcsync::onOwner(net, owner)) return true;
@@ -2889,6 +2904,7 @@ void onItem(const Item& it, uint64_t now) {
     switch (it.kind) {
     case ITEM_ENTITY: {
         g_netOwner[it.net] = it.owner;
+        tuningsync::introduce(it.net, it.entityKind == ENTITY_VEHICLE);
         deformationsync::introduce(it.net, it.entityKind == ENTITY_VEHICLE);
         vsync::forget(it.net);
         platesync::forget(it.net);
@@ -2954,6 +2970,7 @@ void onItem(const Item& it, uint64_t now) {
         g_vehInfo.erase(it.net);
         g_netOwner.erase(it.net);
         platesync::forget(it.net);
+        tuningsync::introduce(it.net, false);
         deformationsync::introduce(it.net, false);
         carry::forgetCarrier(it.net);  // even when GONE and a new ENTITY arrive in the same frame
         pedactivity::forget(it.net);
@@ -3040,7 +3057,10 @@ void onItem(const Item& it, uint64_t now) {
         } else if (it.node == NODE_APPEARANCE && it.data.size() >= 8) {
             uint64_t model;
             std::memcpy(&model, it.data.data(), 8);
-            if (rm.kind == ENTITY_VEHICLE) deformationsync::appearance(it.net, model);
+            if (rm.kind == ENTITY_VEHICLE) {
+                tuningsync::appearance(it.net, model);
+                deformationsync::appearance(it.net, model);
+            }
             logf("entity %u (%s): model 0x%016llX", it.net, rm.name.c_str(), (unsigned long long)model);
             // A new model on a ped already made: make it again.
             if (rm.spawned && model != rm.spawnedModel && !(badModel(model) && rm.spawnedModel == g_cfg.model)) {
@@ -3064,8 +3084,10 @@ void onItem(const Item& it, uint64_t now) {
             g_blobKind = it.blobKind;
         }
         // Keep one overflow byte until the final fragment so a suffix cannot become a fresh record.
-        if (it.blobKind == KIND_DEFORMATION || it.blobKind == KIND_HELLO_DEFORMATION) {
-            const size_t limit = it.blobKind == KIND_DEFORMATION ? kMaxDeformation : 0;
+        if (it.blobKind == KIND_DEFORMATION || it.blobKind == KIND_HELLO_DEFORMATION ||
+            it.blobKind == KIND_TUNING || it.blobKind == KIND_HELLO_TUNING) {
+            const size_t limit = it.blobKind == KIND_DEFORMATION ? kMaxDeformation :
+                                 it.blobKind == KIND_TUNING ? kMaxTuning : 0;
             if (g_blob.size() <= limit)
                 g_blob.insert(g_blob.end(), it.data.begin(), it.data.begin() + std::min(it.data.size(), limit + 1 - g_blob.size()));
         } else g_blob.insert(g_blob.end(), it.data.begin(), it.data.end());
@@ -3074,6 +3096,8 @@ void onItem(const Item& it, uint64_t now) {
             body.swap(g_blob);
             g_blobKind = 0;
             if (it.blobKind == 8) ui::onChat(body);  // KIND_CHAT
+            else if (it.blobKind == KIND_HELLO_TUNING || it.blobKind == KIND_TUNING)
+                tuningsync::receive(it.blobKind, body);
             else if (it.blobKind == KIND_HELLO_DEFORMATION || it.blobKind == KIND_DEFORMATION)
                 deformationsync::receive(it.blobKind, body);
             else if (it.blobKind == roster::KIND_PLAYERS) ui::onRoster(body);
@@ -3564,6 +3588,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             sendBlob(10, {});                    // KIND_HELLO_VEHICLES: we take vehicles handed over
             if (g_cfg.vehState && g_cfg.vehParts)
                 sendBlob(KIND_HELLO_VEH_HITS, {});  // we tell a car's owner what we break on it, and break what we are told
+            tuningsync::hello();
             deformationsync::hello();
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground
@@ -8232,7 +8257,11 @@ void sendStage2(Ped me, uint64_t now) {
     int32_t packed = vnet ? (static_cast<int32_t>(vnet) << 8 | static_cast<uint8_t>(static_cast<int8_t>(seat))) : 0;
     if (connected && packed != g_sentVeh) {
         int32_t old = g_sentVeh;
-        if (old > 0 && (old >> 8) != vnet) deformationsync::leaving(static_cast<uint16_t>(old >> 8), now);
+        if (old > 0 && (old >> 8) != vnet) {
+            const auto net = static_cast<uint16_t>(old >> 8);
+            tuningsync::leaving(net, now);
+            deformationsync::leaving(net, now);
+        }
         pushNode(static_cast<uint16_t>(g_myId), NODE_VEHICLE, vehicleData(vnet, seat));
         if (old > 0 && (packed == 0 || (old >> 8) != vnet)) {
             uint16_t was = static_cast<uint16_t>(old >> 8);
@@ -9537,6 +9566,8 @@ uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
 #include "platesync.h"
 #include "dentrestore.h"
 #include "deformationsync.h"
+#include "vehicle_shop.h"
+#include "tuningsync.h"
 std::vector<scripts::Env::Networked> networkedEntities() {
     std::vector<scripts::Env::Networked> out;
     if (g_myId < 0) return out;
@@ -9657,6 +9688,7 @@ void netDisconnect(uint64_t now) {
     trafficsync::reset();
     crimesync::reset();
     polishsync::reset();
+    tuningsync::reset();
     deformationsync::reset();
     g_controlsVersion.clear();
     scripts::reset();
@@ -10120,6 +10152,7 @@ void tickBody() {
         trafficsync::reset();
         crimesync::reset();
         polishsync::reset();
+        tuningsync::reset();
         deformationsync::reset();
         g_controlsVersion.clear();
     }
@@ -10388,6 +10421,8 @@ void tickBody() {
     g_step = "blips";
     pblips::step(now);
     newcars::step(now);
+    tuningsync::step(now);
+    deformationsync::step(now);
     vsync::step(me, now);
     platesync::step(now);
     boom::step(me, now);
@@ -10398,7 +10433,6 @@ void tickBody() {
     trafficsync::step(me, now);
     crimesync::step(me, now);
     polishsync::step(me, now);
-    deformationsync::step(now);
     // S34: F4 test scoreboard summary (logs a compact live snapshot of all sync subsystems when pressed).
     if (g_cfg.syncScoreboard && g_cfg.scoreboardKey) {
         static bool f4Down = false;
@@ -10679,6 +10713,10 @@ void scriptMain() {
         env.vehicleSign = signtext::script;
         env.getDeformation = deformationgeo::capture;
         env.setDeformation = deformationsync::set;
+        env.getTuning = vehicle_shop::get;
+        env.restoreTuning = vehicle_shop::restore;
+        env.getTuningSlot = vehicle_shop::getSlot;
+        env.setTuningPart = vehicle_shop::setPart;
         env.askObject = askScriptProp;
         env.objectResult = scriptPropResult;
         env.mapLoad = loadMap;

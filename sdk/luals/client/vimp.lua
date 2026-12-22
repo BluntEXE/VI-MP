@@ -5,6 +5,13 @@
 ---@type function
 AddAudioSubmixOutput = function(...) end
 
+--- Captures settled equipment for RestoreVehicleTuning.
+--- The resource can hold eight captures. Editing the returned table leaves the capture unchanged.
+---@param vehicle integer #Local vehicle handle.
+---@return integer|nil #Token for this resource instance on this client or nil on failure.
+---@return table|string #A GetVehicleTuning snapshot on success or an error message on failure.
+function CaptureVehicleTuning(vehicle) end
+
 --- Invokes a GTA VI game native directly by its 64-bit hash.
 --- Security sandbox: only IDs present in client/natives_fivem.inc are allowed (unknown IDs raise a Lua error). Plain numbers passed to untyped ('any') arguments are checked against committed process memory and truncated to 32 bits; strings are copied into a guarded arena. Use Citizen.PointerValueInt/Float/Vector and Citizen.ResultAsString() where needed.
 ---@param hash integer #64-bit GTA VI native ID from the client native table.
@@ -199,6 +206,20 @@ function GetVehiclePedIsIn(ped, lastVehicle) end
 ---@param vehicle integer #Local vehicle handle.
 ---@return string|nil #The number on the car, or nil if it has none.
 function GetVehicleSignText(vehicle) end
+
+--- Reads the vehicle's fitted parts and available tuning options.
+--- Each slot has a hash, current item and options. Check pending before comparing installed parts.
+---@param vehicle integer #Local vehicle handle.
+---@return table|nil #Model key as a hex string, kit, preset, installed hashes, pending flag, slots and optional linkedOnly hashes.
+---@return string|nil #Reason if the read failed.
+function GetVehicleTuning(vehicle) end
+
+--- Reads one tuning slot without enumerating its options.
+---@param vehicle integer #Local vehicle handle.
+---@param slot integer #Nonzero 32-bit slot hash from GetVehicleTuning.
+---@return integer|nil #Fitted item hash, 0 for an empty slot or nil on failure.
+---@return string|nil #Reason if the read failed.
+function GetVehicleTuningSlot(vehicle, slot) end
 
 --- Adds a GTA VI weapon item to the local player's inventory.
 --- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn.
@@ -432,12 +453,25 @@ function RegisterNuiCallbackType(name) end
 ---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
 function RegisterRawKeymap(name, onDown, onUp, vkCode) end
 
+--- Frees a tuning capture without changing the vehicle.
+---@param token integer #Token from CaptureVehicleTuning in this resource instance.
+---@return boolean #True if the capture existed and was released.
+function ReleaseVehicleTuning(token) end
+
 --- VI:MP extension: gives a ped its own body shape and size back.
 --- Whichever resource set them.
 ---@param ped integer #Any ped on this client: the player's own or another player's copy.
 ---@return boolean #True once the shape and the size are back.
 ---@return string|nil #Why not: 'no ped' or 'unsupported'.
 function ResetPedBody(ped) end
+
+--- Requests removal of extra parts and installation of missing captured parts.
+--- The game may fit only some of the parts. Verify the installed hashes with GetVehicleTuning after pending clears.
+---@param vehicle integer #Locally controlled vehicle with the captured model, kit and preset.
+---@param token integer #Token from CaptureVehicleTuning in this resource instance.
+---@return boolean|nil #True if the equipment already matched or the refit was submitted.
+---@return string|nil #Reason if the request failed.
+function RestoreVehicleTuning(vehicle, token) end
 
 --- Sends a message to the server's loading screen page (the resource with `loadscreen` in its fxmanifest).
 --- The page shows from the first moment of the join (docs/NUI.md). Received in JS via window.addEventListener('message', ...).
@@ -551,6 +585,15 @@ function SetVehicleFuelLevel(vehicle, litres) end
 ---@param text string #1 to 3 letters, digits or hyphens. Letters become uppercase.
 ---@return boolean #True if the text was put on the vehicle.
 function SetVehicleSignText(vehicle, text) end
+
+--- Requests a change to one vehicle tuning slot.
+--- Fitting is asynchronous and can change other slots. Check GetVehicleTuning after pending clears.
+---@param vehicle integer #Locally controlled vehicle handle.
+---@param slot integer #Nonzero 32-bit slot hash from GetVehicleTuning.
+---@param item integer #Offered 32-bit item hash or 0 to remove the current part.
+---@return boolean|nil #True if the slot already matched or the client submitted the request.
+---@return string|nil #Reason if the request failed.
+function SetVehicleTuningPart(vehicle, slot, item) end
 
 --- Closes the server's loading screen page.
 --- With `loadscreen_manual_shutdown 'yes'` only this closes it (or VI:MP, three minutes after the player is in). ShutdownLoadingScreen() is the game's own native and does not touch the page.

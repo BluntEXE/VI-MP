@@ -330,6 +330,8 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 66 | DEFORMATION | u16 vehicle net, u16 owner epoch, u32 revision, VDF1 bytes | Both ways after HELLO_DEFORMATION. See [Vehicle deformation](#vehicle-deformation). |
 | 68 | HELLO_VEH_HITS | empty | Client after HELLO_VEHICLES ("I tell a car's owner what I break on my copy of it, and break on mine what I am told"), then server reply ("I pass VEH_HIT on"). See [Windows and tyres others break](#windows-and-tyres-others-break). |
 | 69 | VEH_HIT | u16 vehicle net, u8 windows broken, u8 tyres burst (bit = index 0..5, as in VEHSTATE) | Client to a server that answered HELLO_VEH_HITS: these broke on my copy of this vehicle and its owner's state did not say so. Server to the vehicle's owner, as it came, when that owner said HELLO_VEH_HITS: break them on yours. |
+| 70 | HELLO_TUNING | empty | Client after HELLO_VEHICLES, then server reply. |
+| 71 | TUNING | u16 net, u16 epoch, u32 revision, u64 model, u32 kit, u32 preset, u16 count, count u32 fitted hashes | Both ways after HELLO_TUNING. See [Vehicle tuning](#vehicle-tuning). |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -345,6 +347,34 @@ an EVENT. No piece is queued while 128 reliable items wait to be acked, so later
 back. A sender works on 8 transfers at once (8 MB between them) and keeps at most 32 MB waiting per peer; one
 event is at most 4 MB. A piece that does not follow the one before drops its transfer. A peer that never said
 HELLO_LATENT (0.2.x) gets the event as an ordinary EVENT at once, as it did before.
+
+## Vehicle tuning
+
+A client sends an empty HELLO_TUNING after HELLO_VEHICLES. It waits for the server's empty
+reply before publishing or processing equipment. Legacy peers keep the existing VEHSTATE
+preset and paint path. No Lua resource or script event participates in replication.
+
+A TUNING body is 26 bytes plus 4 bytes per item, little endian, 30 to 8218 bytes in total.
+Net ID, revision and model are nonzero. Kit and preset may be zero. The 1 to 2048 unique,
+nonzero hashes include the fitted layers of presets and parts without display names. Preserve
+their order when sending and fitting. Compare membership to detect changes. The first
+revision is 1, the successor of 0xffffffff is 1. The epoch comes from OWNER.
+
+The server validates ownership, epoch, vehicle type, bucket, both poses, the 150 m reach,
+APPEARANCE model, exact size, hashes and next revision. The budget is 8 submissions per
+second per sender with a burst of 16. The owner gets the accepted state back. A revision
+conflict queues the current state for that owner. The server keeps the latest equipment on
+the vehicle and queues IDs for eligible recipients. Scope entry, late negotiation and a new
+owner replay it. Tuning precedes queued geometry for the same vehicle. Both use the ordinary
+reliable lane. They share the parked vehicle lifetime described below. A model change discards
+both records. No tuning record survives server shutdown.
+
+The receiver resolves the current vehicle again, waits for the base configuration, checks
+the difference against its local mod kit, and applies removals before additions. The client
+uses two stable readings of the fitted list and up to three submissions per revision. Pending
+work delays geometry and part damage. An incompatible kit or a failed refit is logged and
+releases the damage path. Legacy paint is suppressed while full equipment is in use. Tokens
+from the local Lua API, raw definition pointers, shop labels and option lists never go on the wire.
 
 ## Vehicle deformation
 

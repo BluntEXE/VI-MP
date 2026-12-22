@@ -106,7 +106,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| D1 | Model, paint, parts, liveries, plate text | Done | Two players confirmed matching plates on a Thrax in range, after streaming out and back in, and on join. Plate rendering is verified on game build 1.0.2.1 | 100 |
+| D1 | Model, paint, parts, liveries, plate text | Done | Two players saw tuning changes immediately in range and the correct parts after streaming back in. Thrax plates matched in range, on re-entry and on join on build 1.0.2.1 | 100 |
 | D2 | Doors, hood and trunk open or shut | Done | | 100 |
 | D3 | Doors locked and unlocked | Untested | | 75 |
 | D4 | Headlights, high beams | Done | | 100 |
