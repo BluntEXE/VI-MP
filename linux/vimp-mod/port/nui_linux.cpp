@@ -381,7 +381,9 @@ std::vector<PageError> takeErrors() {
     return out;
 }
 
-void reset() {
-    for (const std::string &res : std::vector<std::string>(g_pages.begin(), g_pages.end())) drop(res);
+void reset(const std::string &keep) {
+    for (const std::string &res : std::vector<std::string>(g_pages.begin(), g_pages.end()))
+        if (res != keep) drop(res);
+    g_errors.clear();
 }
 }  // namespace nui

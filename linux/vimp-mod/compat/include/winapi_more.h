@@ -233,6 +233,12 @@ using HINSTANCE = void *;
 #define WM_SYSKEYUP 0x0105
 #define WM_SYSCHAR 0x0106
 #define WM_SYSDEADCHAR 0x0107
+// The window frame (nui_surface.h, FrameLoop).
+#define WM_NCLBUTTONDOWN 0x00A1
+#define WM_NCLBUTTONDBLCLK 0x00A3
+#define WM_NCRBUTTONDOWN 0x00A4
+#define MK_LBUTTON 0x0001
+#define MK_RBUTTON 0x0002
 #define WM_MOUSEMOVE 0x0200
 #define WM_LBUTTONDOWN 0x0201
 #define WM_LBUTTONUP 0x0202
