@@ -90,6 +90,11 @@ VH_API uint64_t* nativeCall() {
         const float height = 1.5f;
         memcpy(reinterpret_cast<void*>(g_pushed[g_pushedN - 1]), &height, sizeof height);
         g_cells[0] = 1;
+    } else if (g_nativeId == 0x9CE61954D5D63565ull && g_pushedN >= 2 && !(g_pushed[g_pushedN - 1] & 15)) {
+        // GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD: the game faults on a normal that is not 16-byte aligned; no ground here.
+        const float height = 5.5f;
+        memcpy(reinterpret_cast<void*>(g_pushed[g_pushedN - 2]), &height, sizeof height);
+        g_cells[0] = 1;
     } else if (g_nativeId == 0x865806EF0D154CE6ull) {  // TASK_HANDS_UP
         ++g_tasks;
         memcpy(g_taskPed, g_pushed, sizeof g_taskPed);
@@ -458,6 +463,8 @@ int sessionTest() {
         end
         local found, height = Citizen.InvokeNative(0xD77EC09603574DC0, at)
         assert(found == true and height == 1.5)
+        local ground, z = GetGroundZFor_3dCoord(1.0, 2.0, 30.0)
+        assert(ground == true and z == 5.5)
         RegisterCommand('checkpeer', function(_, args)
             assert(GetCurrentServerEndpoint() == args[1])
             assert(GetGameBuildNumber() == 1794606036)

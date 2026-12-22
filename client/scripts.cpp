@@ -3111,7 +3111,7 @@ int h_loaded_vehicle_models(lua_State* L) {
 // GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD from (x, y, z): the ground's height under it, or nil.
 int h_ground_z(lua_State* L) {
     float z = 0;
-    Vector3 normal{};
+    alignas(16) Vector3 normal{};  // the game writes it with an aligned store: 4, 8 or 12 bytes off it faults
     vimp::gamehost::detail::ScriptCells ground(0x9CE61954D5D63565ull);
     ground.push_vec3(static_cast<float>(luaL_checknumber(L, 1)), static_cast<float>(luaL_checknumber(L, 2)), static_cast<float>(luaL_checknumber(L, 3)));
     ground.push(reinterpret_cast<uint64_t>(&z));

@@ -4924,7 +4924,7 @@ bool guardedGroundZ(float x, float y, float z, float& gz) {
     static int state = 0;  // 0: untried, 1: ok, -1: faulted
     if (state < 0) return false;
     __try {
-        Vector3 normal{};
+        alignas(16) Vector3 normal{};  // written with an aligned store: off by 4, 8 or 12 bytes it faults
         BOOL ok = vh::invoke<BOOL>(0x9CE61954D5D63565ull, vec(x, y, z), &gz, &normal);  // GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD
         if (state == 0) {
             state = 1;
