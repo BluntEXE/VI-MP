@@ -6389,6 +6389,13 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     const bool onFoot = rm.kind == ENTITY_PLAYER && !rm.aiming &&
                         !(p.flags & (F_DUCK | F_SWIM | F_CLIMB | F_FALL | F_JUMP | F_VEHICLE));
     const bool runner = onFoot && tg.gait >= gait::RUN;
+    if (runner && o.place && !o.trim && !o.caught && !rm.samples.empty()) {  // gait.h, placesAtNewest
+        const Pose& last = rm.samples.back().second;
+        const float apart = std::hypot(last.pos[0] - p.pos[0], last.pos[1] - p.pos[1]);
+        if (!(last.flags & (F_DUCK | F_SWIM | F_CLIMB | F_FALL | F_JUMP | F_VEHICLE)) &&
+            gait::placesAtNewest(std::hypot(p.vel[0], p.vel[1]), std::hypot(last.vel[0], last.vel[1]), apart))
+            for (int i = 0; i < 3; ++i) o.placePos[i] = last.pos[i];
+    }
     if (!onFoot || o.place) rm.runningAt = 0;
     else if (runner) rm.runningAt = now;
     // A running copy is not moved along its way: its pace closes the gap (straightMbr). Each move cost the frame after
@@ -6396,9 +6403,16 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     // It brakes when its player lets go of the stick: one order to where its player will stand, which the game stops at. Before, it waited until
     // its player stood and was then held at the spot a few cm each frame: a ped moved each frame does not get on with its
     // stop, so it ran on in place at 3-4 m/s for 1.4 s, went 1.9 m past (2.7 at most) and walked back.
+    bool mayStop = false;  // it slows down, not yet known to be a stop (gait.h, easedPace)
     if (onFoot && !rm.samples.empty()) {
         const Pose& last = rm.samples.back().second;
         const float lastSp = std::hypot(last.vel[0], last.vel[1]), own = entity_view::speed(rm.ped);
+        gait::Peaks peaks;
+        for (size_t i = rm.samples.size(); i-- > 0;) {
+            const int32_t back = tdiff(rm.samples.back().first, rm.samples[i].first);
+            if (back > gait::kBeforeMs) break;
+            peaks.add(back, std::hypot(rm.samples[i].second.vel[0], rm.samples[i].second.vel[1]));
+        }
         float slows = 0.0f;  // m/s2, over the last 0.1 s of its poses
         for (size_t i = rm.samples.size(); i-- > 0;) {
             const int32_t back = tdiff(rm.samples.back().first, rm.samples[i].first);
@@ -6406,10 +6420,11 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
             if (back < 400) slows = (std::hypot(rm.samples[i].second.vel[0], rm.samples[i].second.vel[1]) - lastSp) * 1000.0f / static_cast<float>(back);
             break;
         }
-        const bool letsGo = gait::lettingGo(last.flags & GAIT_MASK, lastSp, slows);
+        const bool letsGo = gait::lettingGo(last.flags & GAIT_MASK, lastSp, slows, gait::slowsDown(peaks, lastSp));
         const float hx = last.pos[0] - curA[0], hy = last.pos[1] - curA[1];
         const float left = lastSp > 0.3f ? (hx * last.vel[0] + hy * last.vel[1]) / lastSp : std::hypot(hx, hy);
         const float way = left + gait::brakePath(lastSp);
+        mayStop = !rm.brakeAt && rm.psAt && !letsGo && slows > 3.0f && gait::brakeNow(own, way, false);
         if (!rm.brakeAt && rm.psAt && letsGo && gait::brakeNow(own, way, (last.flags & GAIT_MASK) == gait::STILL)) {
             rm.brakeAt = now;
             rm.brakeLow = lastSp;
@@ -6496,6 +6511,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now) {
     // caught up ran on 2-4 m ahead at 5.5-6 m/s against 4, so it was 4-8 m past the end of the lane when its player
     // stopped, and was placed back 8 m (synctest 19-12, run, sprint and runjump lanes).
     float paceFor = o.behind >= 0.0f ? gait::catchPace(spNow, o.behind) : std::fmax(spNow + 0.6f * o.behind, 0.6f * spNow);
+    if (mayStop) paceFor = gait::easedPace(paceFor, spNow, std::hypot(rm.samples.back().second.vel[0], rm.samples.back().second.vel[1]));
     float straightMbr = gait::blendFor(std::fmin(paceFor, catchCap));
     bool startsRun = false;  // a copy that stands (or nearly) while its player sets off into a run
     float newestSp = 0.0f, ownWay = 0.0f;  // ownWay: how fast the copy goes its player's way
@@ -10769,6 +10785,9 @@ void tickBody() {
     // The F8 console and resmon on top of everything (console.h).
     g_step = "console";
     console::frame(now);
+    // The pass ends here: a hang from now on is the game not giving us the next one (12-22: 50 of 61 hangs on a full
+    // server said "our step console", which looked like the console's fault).
+    g_step = "none: our pass had ended";
 }
 
 // ---- world markers (CreateWorldMarker / DeleteWorldMarker) ---------------------------------------------------------
