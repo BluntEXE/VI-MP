@@ -15,7 +15,7 @@
   "source.favorites": "Favorites",
   "source.recent": "Recent",
   "join.step1": "Preparing client",
-  "join.step1.sub": "Verifying vimp.asi and ViceHook…",
+  "join.step1.sub": "Verifying vimp.asi…",
   "join.step2": "Installing mods",
   "join.step2.sub": "Copying the client into the game layer…",
   "join.step3": "Starting game",

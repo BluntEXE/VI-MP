@@ -592,7 +592,7 @@ fn manual_addr(host: &str, port: &str) -> Result<String, String> {
 ///
 /// The masterlist's servers are only listed (and asked) while the Public tab is open (`public_open`); else
 /// only how many there were last time is sent, for the tab.
-/// One of the client's files (vimp.asi, ViceHook, its loader) in a word, as client_state says it: ready, missing
+/// One of the client's files (vimp.asi, its loader) in a word, as client_state says it: ready, missing
 /// (Connect installs it), other (Connect updates it), changed (not from this release) or absent (not beside
 /// vimp.exe either, so Connect cannot install it).
 fn client_part(word: &str, fixable: bool) -> &'static str {
@@ -843,12 +843,12 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
         Err(_) => None,
     };
     // The client in the layer's mods, as Connect will find it. clientParts says it in a word per file for the
-    // footer's one short line (client_part); client and vicehook keep the long English, for its tooltip.
+    // footer's one short line (client_part); client keeps the long English, for its tooltip.
     let mut parts: Vec<String> = Vec::new();
-    let (client, vicehook) = match &rt {
+    let client = match &rt {
         Ok(rt) => {
             let st = crate::client_state(ctx, rt);
-            for (i, label) in ["ViceHook", "vimp.asi", "loader"].iter().enumerate().take(st.len()) {
+            for (i, label) in ["vimp.asi", "loader"].iter().enumerate().take(st.len()) {
                 let (_, w, fixable) = st[i];
                 parts.push(format!("{{\"name\":{},\"state\":{}}}", jstr(label), jstr(client_part(w, fixable))));
             }
@@ -862,22 +862,21 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
                     (w, _) => w.into(),
                 }
             };
-            // ViceHook's loader, when the layer needs one, is part of ViceHook's line.
-            let vh = if st.len() > 2 { format!("{} · loader {}", word(0), word(2)) } else { word(0) };
-            (Some(format!("vimp.asi {}", word(1))), Some(vh))
+            // The loader, when the layer needs one, is part of the same line.
+            let loader = if rt.loader { format!(" · loader {}", word(1)) } else { String::new() };
+            Some(format!("vimp.asi {}{loader}", word(0)))
         }
-        Err(_) => (None, None),
+        Err(_) => None,
     };
     let opt = |o: Option<String>| o.map(|s| jstr(&s)).unwrap_or_else(|| "null".into());
     format!(
-        "{{\"profile\":{},\"profiles\":[{}],\"settings\":{},\"host\":{},\"hosting\":{hosting},\"game\":{},\"client\":{},\"vicehook\":{},\"clientParts\":[{}],\"publicList\":{public_json},\"clientVersion\":{},\"setup\":{},\"servers\":[{}]}}",
+        "{{\"profile\":{},\"profiles\":[{}],\"settings\":{},\"host\":{},\"hosting\":{hosting},\"game\":{},\"client\":{},\"clientParts\":[{}],\"publicList\":{public_json},\"clientVersion\":{},\"setup\":{},\"servers\":[{}]}}",
         jstr(&profile),
         profiles(ctx).iter().map(|p| jstr(p)).collect::<Vec<_>>().join(","),
         settings_json(ctx),
         host_json(ctx),
         opt(game),
         opt(client),
-        opt(vicehook),
         parts.join(","),
         jstr(&update::current()),
         needs_setup(ctx, rt.is_ok()),
