@@ -199,7 +199,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | W10 | Blood, bullet holes, tyre marks | Partial | Bullet impacts only | 40 |
 | W11 | A player's sounds (whistle, shout, alarm) | Partial | First step: a player's game logs each line its ped says (its speech context, #327), to learn from real play which ones to send | 20 |
 | W12 | Shops, ATMs, robbed tills | Untested | | 75 |
-| W13 | Entities made by scripts (props, cars, people from resources) | Untested | Cars and people. The props of a resource's map file are placed by every game, from the same file (#176); a prop a script makes with `CreateObject` and `isNetwork` true is now in every game near it, moves with it and goes with it (#PRNUM): with bots it was there 0.05 s after at 40 ms of ping and 0.2 s after at 200 ms, for who came later too. One attached to a hand is not shown to the others. Not yet checked in the game | 70 |
+| W13 | Entities made by scripts (props, cars, people from resources) | Untested | Cars and people. The props of a resource's map file are placed by every game, from the same file (#176); a prop a script makes with `CreateObject` and `isNetwork` true is now in every game near it, moves with it and goes with it (#563): with bots it was there 0.05 s after at 40 ms of ping and 0.2 s after at 200 ms, and within 0.3 s for who joined later. One attached to a hand is not shown to the others. Not yet checked in the game | 70 |
 
 ## Wanted level and police
 
