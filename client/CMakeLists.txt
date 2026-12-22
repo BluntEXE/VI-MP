@@ -425,6 +425,10 @@ target_link_libraries(pads_test PRIVATE xinput)
 add_executable(arm_test arm_test.cpp)
 target_compile_options(arm_test PRIVATE /W4 /EHsc /utf-8)
 
+# refbudget_test: how many references for the game's entities may still be made (refbudget.h), no game.
+add_executable(refbudget_test refbudget_test.cpp)
+target_compile_options(refbudget_test PRIVATE /W4 /EHsc /utf-8)
+
 # gear_test: what a player carries and does with their hands (gear.h: the loadout, gadget use, pointing), no game.
 add_executable(gear_test gear_test.cpp)
 target_compile_options(gear_test PRIVATE /W4 /EHsc /utf-8)

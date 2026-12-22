@@ -9,7 +9,9 @@
 // makes a reference of a pointer with one function, 0x2A6520(entity, Entity* out, int mode), read from the dump
 // (build 1.0.2.1): GET_VEHICLE_PED_IS_USING's handler (0x4BF5050) finds the vehicle's pointer and ends in
 // `jmp 0x2A6520` with mode 2 (an existing reference if the entity has one: 0x512AEA0; else a new one: 0x445690).
-// 434 calls and 69 jumps to it in .text. Every reference made is checked both ways before use: the game's own
+// 434 calls and 69 jumps to it in .text. Any mode but 1 and 2 gives only an existing one. A new one takes a place in
+// a table of fixed size (the pointer to it at +0x98F84A0, read by the maker at 0xD3BB32: +0xC its size, +0x10 the
+// places used); with none left the maker runs into an int3 and the game closes. refbudget.h leaves the game its part. Every reference made is checked both ways before use: the game's own
 // resolver (+0xC51680, what GET_ENTITY_MODEL uses) must give the same pointer back, and DOES_ENTITY_EXIST must say
 // yes. Before anything, our own ped: its pointer made into a reference must equal PLAYER_PED_ID(), or nothing is
 // touched. GET_PED_NEARBY_PEDS / _VEHICLES write into a script array whose layout with 16-byte references is not
@@ -31,12 +33,14 @@
 // them, cars only when freeroam_cars does not. No chat lines and no line per entity: "world sweep:" every 60 s with
 // what it deleted (and the first failures). A clearworld typed in the chat takes over from a sweep under way.
 #pragma once
+#include "refbudget.h"
 
 namespace clearworld {
 
 constexpr float kRadius = 150.0f;
 constexpr int kPerFrame = 4;
 constexpr size_t kMakeRefRva = 0x2A6520;
+constexpr size_t kRefTableRva = 0x98F84A0;
 
 struct Target {
     Entity ref;
@@ -71,20 +75,50 @@ struct Sweep {
     bool startSaid = false;
 } g_sweep;
 
-bool guardedMakeRef(uintptr_t obj, Entity& out) {
+// The game's table of references; false: not readable.
+bool refTable(uint32_t& capacity, uint32_t& used) {
+    capacity = used = 0;
+    const uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uint64_t table = 0;
+    return base && readU64(base + kRefTableRva, table) && plausiblePtr(table) && readU32(table + 0xC, capacity) &&
+           readU32(table + 0x10, used);
+}
+
+// Whether one more reference may be made. Said once each time a limit is reached.
+bool refRoom(refbudget::For who) {
+    static bool saidOf[2] = {};
+    bool& said = saidOf[who == refbudget::For::List];
+    uint32_t capacity = 0, used = 0;
+    refTable(capacity, used);
+    const uint32_t room = refbudget::room(capacity, used, who);
+    if (!room && !said) {
+        said = true;
+        logf("references: %u of %u in use: no new ones for %s until some are free", used, capacity,
+             who == refbudget::For::List ? "the objects of GetGamePool" : "the game's own entities");
+    } else if (said && room > capacity / 8) {
+        said = false;
+    }
+    return room > 0;
+}
+
+// The reference the entity has, else a new one while refRoom allows it.
+bool guardedMakeRef(uintptr_t obj, Entity& out, refbudget::For who = refbudget::For::Client) {
     out = Entity{};
     uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
     if (!base || !obj) return false;
     using Fn = void (*)(uintptr_t, Entity*, int);
     __try {
-        reinterpret_cast<Fn>(base + kMakeRefRva)(obj, &out, 2);
+        const auto make = reinterpret_cast<Fn>(base + kMakeRefRva);
+        make(obj, &out, 0);  // only one it has
+        if (out.valid() || !refRoom(who)) return out.valid();
+        make(obj, &out, 2);
         return out.valid();
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // A reference for a pool pointer, checked both ways; false: not usable.
-bool refOf(uintptr_t obj, Entity& out) {
-    if (!guardedMakeRef(obj, out)) return false;
+bool refOf(uintptr_t obj, Entity& out, refbudget::For who = refbudget::For::Client) {
+    if (!guardedMakeRef(obj, out, who)) return false;
     return resolveEntity(&out) == obj && ENTITY::DOES_ENTITY_EXIST(out);
 }
 
