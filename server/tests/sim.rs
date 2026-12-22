@@ -2695,6 +2695,8 @@ fn an_older_client_without_a_session_number_is_welcomed_again() {
     core.on_datagram(addr(1), &hello, 200);
     assert_eq!(welcomes(&mut core, addr(1)), vec![(w[0].0, None)]);
     assert!(!core.log.iter().any(|l| l.contains("reconnecting")));
+    core.step(200 + vimp_server::TIMEOUT_MS);
+    assert_eq!(core.player_ids(), vec![w[0].0], "a legacy HELLO still counts as activity");
     // A HELLO with a key and the old layout still gives the key (a 0.2.x server reads the same bytes).
     let keyed = Msg::hello_with_session("Ana", "0123456789abcdef0123", "pw", 7);
     assert_eq!(Msg::hello_key(&keyed).as_deref(), Some("0123456789abcdef0123"));
@@ -2780,12 +2782,20 @@ fn a_late_hello_of_an_earlier_start_is_ignored() {
     core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 3), 2000);
     core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 4), 3000);
     let last = welcomes(&mut core, addr(1)).last().unwrap().0;
+    let retry_at = 3050;
+    core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 4), retry_at);
+    assert_eq!(welcomes(&mut core, addr(1)), vec![(last, Some(4))]);
     for n in [1u64, 2, 3] {
         core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", n), 3100);
     }
     assert!(welcomes(&mut core, addr(1)).is_empty());
     assert_eq!(core.log.iter().filter(|l| l.contains("reconnecting")).count(), 3);
-    let _ = last;
+    // Only the current session's retry counts toward its timeout.
+    let deadline = retry_at + vimp_server::TIMEOUT_MS;
+    core.step(deadline);
+    assert_eq!(core.player_ids(), vec![last]);
+    core.step(deadline + 1);
+    assert!(core.player_ids().is_empty(), "a replaced session kept the current one alive");
 
     for (seed, loss) in [(61, 0.0), (62, 0.10)] {
         let mut w = World::new(Conditions::bad(loss), seed);
@@ -3053,9 +3063,13 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
     rt.tick();
     for i in w.core.take_script_in() {
         match i {
-            ScriptIn::Connecting { id, name, endpoint, license, .. } => rt.player_connecting(id, &name, &endpoint, license.as_deref()),
+            ScriptIn::Connecting { id, name, endpoint, license, last_seen, .. } => {
+                rt.player_connecting_with_activity(id, &name, &endpoint, license.as_deref(), None, last_seen)
+            }
             ScriptIn::ConnectingGone { id } => rt.connecting_gone(id),
-            ScriptIn::Joined { id, name, old } => rt.player_joined_from(old, id, &name, "127.0.0.1:1", None),
+            ScriptIn::Joined { id, name, old, last_seen } => {
+                rt.player_joined_with_activity(old, id, &name, "127.0.0.1:1", None, last_seen)
+            }
             ScriptIn::Dropped { id, reason } => rt.player_dropped(id, &reason),
             ScriptIn::WeaponDamage { from, target, damage, weapon } => {
                 if rt.weapon_damage_event(from, target, damage, weapon) {

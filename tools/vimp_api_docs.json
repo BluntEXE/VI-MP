@@ -986,6 +986,21 @@
       "example": "print('endpoint:', GetPlayerEndpoint(source))"
     },
     {
+      "name": "GetPlayerLastMsg",
+      "category": "Players",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "playerId", "type": "integer|string", "desc": "Player server ID or temporary ID during playerConnecting."}
+      ],
+      "returns": [
+        {"name": "elapsed", "type": "integer", "units": "ms", "desc": "Milliseconds since the last packet, or 2147483647 for an unknown or invalid ID."}
+      ],
+      "summary": "Returns the time since the server last heard from this player.",
+      "notes": "A temporary ID tracks HELLO retries. The joined ID starts at admission and remains valid during playerDropped.",
+      "example": "local elapsed = GetPlayerLastMsg(source)"
+    },
+    {
       "name": "GetPlayerPing",
       "category": "Players",
       "side": "server",
@@ -2796,7 +2811,7 @@
     },
     {
       "name": "FormatStackTrace",
-      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "GetGameBuildNumber", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetPlayerLastMsg", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
+      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "GetGameBuildNumber", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
       "category": "Utilities",
       "side": "shared",
       "origin": "stub",

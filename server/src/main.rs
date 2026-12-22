@@ -695,15 +695,15 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
     for i in ins {
         let rt = &mut s.rt;
         match i {
-            ScriptIn::Connecting { id, name, endpoint, license, discord_pass } => {
-                rt.player_connecting_with(id, &name, &endpoint, license.as_deref(), discord_pass)
+            ScriptIn::Connecting { id, name, endpoint, license, discord_pass, last_seen } => {
+                rt.player_connecting_with_activity(id, &name, &endpoint, license.as_deref(), discord_pass, last_seen)
             }
             ScriptIn::ConnectingGone { id } => rt.connecting_gone(id),
-            ScriptIn::Joined { id, name, old } => {
+            ScriptIn::Joined { id, name, old, last_seen } => {
                 let ep = core.player_addr(id).map(|a| a.to_string()).unwrap_or_default();
                 let lic = core.player_license(id).map(str::to_string);
                 rt.set_player_uid(id, core.player_uid(id));
-                rt.player_joined_from(old, id, &name, &ep, lic.as_deref());
+                rt.player_joined_with_activity(old, id, &name, &ep, lic.as_deref(), last_seen);
             }
             ScriptIn::Dropped { id, reason } => rt.player_dropped(id, &reason),
             ScriptIn::ScriptsReady { id } => {
@@ -1414,6 +1414,111 @@ mod resource_lifecycle_tests {
         fs::write(dir.join("fxmanifest.lua"), format!("fx_version 'cerulean'\nserver_script 's.lua'\nclient_script 'c.lua'\n{extra}")).unwrap();
         fs::write(dir.join("s.lua"), script).unwrap();
         fs::write(dir.join("c.lua"), "-- client file").unwrap();
+    }
+
+    fn last_msg_probe(root: &Path, script: &str) -> Scripts {
+        resource(root, "probe", "", script);
+        let probe = resources::Resource::load("probe", &root.join("resources/probe")).unwrap();
+        let mut rt = Runtime::new(Default::default());
+        rt.share_clock(Instant::now() - Duration::from_secs(5));
+        rt.start(&probe).unwrap();
+        Scripts { rt, mgr: Manager::new(root.to_path_buf(), vec![probe]) }
+    }
+
+    #[test]
+    fn get_player_last_msg_tracks_the_connection_between_ticks() {
+        use vimp_proto::Msg;
+        let root = std::env::temp_dir().join(format!("vimp-last-msg-{}", std::process::id()));
+        let mut s = last_msg_probe(&root, r#"
+            -- Bound the lookup by two reads of the same clock, without sleeping or assuming a tick rate.
+            local function receivedAt(id, stamp)
+                local before = GetVimpServerTime()
+                local age = GetPlayerLastMsg(id)
+                return math.type(age) == 'integer' and before <= stamp + age and stamp + age <= GetVimpServerTime()
+            end
+            local function check(key, ok) SetConvar(key, tostring(ok)) end
+            local queue
+            AddEventHandler('playerConnecting', function(_, _, deferrals)
+                deferrals.defer()
+                queue = deferrals
+                check('connecting', receivedAt(source, 100))
+            end)
+            RegisterCommand('admit', function()
+                check('waiting', receivedAt('65000', 600))
+                queue.done()
+                check('retired', GetPlayerName(65000) == nil and GetPlayerLastMsg(65000) == 2147483647)
+            end, false)
+            AddEventHandler('playerJoining', function() check('joined', receivedAt(source, 1000)) end)
+            RegisterCommand('probe', function()
+                check('active', receivedAt('1', 1400) and receivedAt(1, 1400))
+                for _, id in ipairs({ 65000, 0, 'bad', -1, 1.5, 65537 }) do
+                    if GetPlayerLastMsg(id) ~= 2147483647 then return end
+                end
+                check('missing', GetPlayerLastMsg(nil) == 2147483647)
+            end, false)
+            AddEventHandler('playerDropped', function() check('dropped', receivedAt(source, 1400)) end)
+            RegisterCommand('gone', function() check('removed', GetPlayerLastMsg(1) == 2147483647) end, false)
+        "#);
+        let mut core = Core::new(Config::default());
+        core.ask_before_joining(true);
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        let hello = Msg::Hello { version: VERSION, name: "Ana".into() }.encode();
+        core.on_datagram(addr, &hello, 100);
+        handle_in(Some(&mut s), &mut core);
+        core.on_datagram(addr, &hello, 600);
+        core.step(1000); // Admission and the last HELLO have different timestamps.
+        assert!(s.rt.command("admit", 0));
+        handle_out(&mut s, &mut core);
+        handle_in(Some(&mut s), &mut core);
+        core.on_datagram(addr, &Msg::Ping { t: 99 }.encode(), 1400);
+        assert!(s.rt.command("probe", 0));
+        core.drop_player(1, "left");
+        handle_in(Some(&mut s), &mut core);
+        assert!(s.rt.command("gone", 0));
+        for key in ["connecting", "waiting", "retired", "joined", "active", "missing", "dropped", "removed"] {
+            assert_eq!(s.rt.convar(key).as_deref(), Some("true"), "{key}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn get_player_last_msg_survives_disconnect_before_dispatch() {
+        use vimp_proto::Msg;
+        let root = std::env::temp_dir().join(format!("vimp-last-msg-batch-{}", std::process::id()));
+        let mut s = last_msg_probe(&root, r#"
+            local function record(event, stamp)
+                local before = GetVimpServerTime()
+                local received = stamp + GetPlayerLastMsg(source)
+                SetConvar(event, tostring(before <= received and received <= GetVimpServerTime()))
+            end
+            AddEventHandler('playerConnecting', function(_, _, deferrals)
+                deferrals.defer()
+                record('playerConnecting', 100)
+            end)
+            AddEventHandler('playerJoining', function() record('playerJoining', 1400) end)
+            AddEventHandler('playerDropped', function() record('playerDropped', 1400) end)
+            RegisterCommand('gone', function()
+                SetConvar('removed', tostring(GetPlayerLastMsg(65000) == 2147483647 and GetPlayerLastMsg(1) == 2147483647))
+            end, false)
+        "#);
+        let mut core = Core::new(Config::default());
+        let addr = "127.0.0.1:10002".parse().unwrap();
+        let hello = Msg::Hello { version: VERSION, name: "Ana".into() }.encode();
+        // A pending connection tracks only HELLO. An admitted player also updates on BYE.
+        core.ask_before_joining(true);
+        core.on_datagram(addr, &hello, 100);
+        core.on_datagram(addr, &Msg::Bye.encode(), 200);
+        handle_in(Some(&mut s), &mut core);
+        handle_out(&mut s, &mut core);
+        core.ask_before_joining(false);
+        core.on_datagram(addr, &hello, 1000);
+        core.on_datagram(addr, &Msg::Bye.encode(), 1400);
+        handle_in(Some(&mut s), &mut core);
+        assert!(s.rt.command("gone", 0));
+        for event in ["playerConnecting", "playerJoining", "playerDropped", "removed"] {
+            assert_eq!(s.rt.convar(event).as_deref(), Some("true"), "{event}");
+        }
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

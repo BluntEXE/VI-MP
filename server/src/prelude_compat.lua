@@ -337,7 +337,7 @@ if IS_SERVER then
 	function GetPlayerToken() return nil end
 	function GetPlayerTokens() return {} end
 	function GetPlayerGuid() return nil end
-	function GetPlayerLastMsg() return 0 end
+	function GetPlayerLastMsg(id) return host.player_last_msg(tonumber(id) or 0) end
 	function GetHostId() return nil end
 	GetPlayerEP = GetPlayerEndpoint
 	RconPrint = Citizen.Trace

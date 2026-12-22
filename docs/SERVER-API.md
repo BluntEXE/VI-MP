@@ -155,6 +155,7 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `GetNumPlayerIdentifiers(id)` | `id` | `integer` | Identifier count. |
 | `GetPlayerIdentifierByType(id, kind)` | `id`, `kind: 'license' \| 'license2' \| 'vimp' \| 'discord' \| 'ip' \| 'uid'` | `string \| nil` | Preferred way to fetch `license:...`. |
 | `GetPlayerEndpoint(id)` / `GetPlayerEP(id)` | `id` | `string \| nil` | Remote UDP address (`ip:port`). |
+| `GetPlayerLastMsg(id)` | `id: integer \| string` | `integer` (ms) | Time since the server last heard from this player. A temporary ID tracks HELLO retries, and the joined ID starts at admission. Returns `2147483647` for an unknown or invalid ID. |
 | `GetPlayerPed(id)` | `id` | `integer` | On server, equals the player's entity/server ID. |
 | `DoesEntityExist(ent)` | `ent: integer` | `boolean` | True for connected players or tracked vehicles/NPCs. |
 | `GetEntityCoords(ent)` | `ent: integer` | `vector3` (**meters**) | Last reported world position, or `vector3(0, 0, 0)`. |
