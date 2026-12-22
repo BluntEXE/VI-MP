@@ -1751,6 +1751,7 @@ struct MyVehicle {
     float prevAng[3] = {0, 0, 0};  // pitch, roll, heading at prevT: its spin is measured from them
     bool haveAng = false;
     uint64_t parkAsked = 0;  // when we told the server we leave it parked (KIND_PARK); 0: not yet
+    bool deleted = false;    // a script of the server's deleted it (GONE for one of ours): goes at the next step
 };
 std::map<uint16_t, MyVehicle> g_myVehicles;  // by our own number for it (the CLAIM's local)
 // The mirror's copy of our vehicle `local`.
@@ -3003,6 +3004,9 @@ void onItem(const Item& it, uint64_t now) {
     case ITEM_GONE: {
         // On re-entry the server sends occupied seats only; an old occupant may have left while out of scope.
         g_deferredVehicleGrants.erase(it.net);
+        if (auto o = g_netOwner.find(it.net); o != g_netOwner.end() && static_cast<int>(o->second) == g_myId)
+            for (auto& [local, mv] : g_myVehicles)
+                if (mv.net == it.net) mv.deleted = true;
         g_vehInfo.erase(it.net);
         g_netOwner.erase(it.net);
         platesync::forget(it.net);
@@ -7257,11 +7261,17 @@ bool abandonedVehicleEmpty(Vehicle v) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+void deleteCar(Vehicle v);
+
 void deleteAbandonedScriptVehicle(Vehicle v) {
     if (!v.valid() || !ENTITY::DOES_ENTITY_EXIST(v)) return;
     for (const auto& [_, mv] : g_myVehicles)
         if (mv.veh == v) return;
     if (!abandonedVehicleEmpty(v)) return;
+    deleteCar(v);
+}
+
+void deleteCar(Vehicle v) {
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
     newcars::beforeDelete(v);
     Entity ref = v;
@@ -8391,6 +8401,13 @@ void sendStage2(Ped me, uint64_t now) {
         uint16_t local = it->first;
         MyVehicle& mv = it->second;
         bool exists = ENTITY::DOES_ENTITY_EXIST(mv.veh);
+        if (mv.deleted) {  // the server and the others have let it go already
+            logf("our vehicle %u (entity %u): deleted by the server", local, mv.net);
+            if (exists) deleteCar(mv.veh);
+            if (auto mr = g_remotes.find(mirrorVehNet(local)); mr != g_remotes.end()) mr->second.left = true;
+            it = g_myVehicles.erase(it);
+            continue;
+        }
         Vector3 at = exists ? ENTITY::GET_ENTITY_COORDS(mv.veh, FALSE) : Vector3{};
         float ddx = at.x - mine.x, ddy = at.y - mine.y;
         if (exists && ddx * ddx + ddy * ddy < 150.f * 150.f) mv.lastNear = now;

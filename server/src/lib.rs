@@ -3890,6 +3890,19 @@ impl Core {
         }
     }
 
+    /// A script's DeleteEntity: away for everyone, and its owner's game is told to delete it (GONE; one before this
+    /// keeps it for its player alone). Not a player's, nor one that took the number since.
+    pub fn delete_entity(&mut self, net: u16, generation: u64) -> bool {
+        let Some(e) = self.entities.get(&net).filter(|e| e.kind != ENTITY_PLAYER && e.generation == generation) else { return false };
+        let owner = e.owner;
+        self.log.push(format!("entity {net}: deleted by a script (it was {}'s)", self.who(owner)));
+        self.remove_entity(net);
+        if let Some(p) = self.players.get_mut(&owner) {
+            p.tx.push(Item::Gone { net });
+        }
+        true
+    }
+
     fn remove_entity(&mut self, net: u16) {
         if self.entities.remove(&net).is_some() {
             self.script_in.push(ScriptIn::EntityRemoved { net });

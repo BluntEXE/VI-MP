@@ -158,6 +158,7 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `GetPlayerLastMsg(id)` | `id: integer \| string` | `integer` (ms) | Time since the server last heard from this player. A temporary ID tracks HELLO retries, and the joined ID starts at admission. Returns `2147483647` for an unknown or invalid ID. |
 | `GetPlayerPed(id)` | `id` | `integer` | On server, equals the player's entity/server ID. |
 | `DoesEntityExist(ent)` | `ent: integer` | `boolean` | True for connected players or tracked vehicles/NPCs. |
+| `DeleteEntity(ent)` / `DeleteVehicle(veh)` | `ent: integer` (vehicle network id) | `boolean` | Deletes a vehicle for everyone, its owner's game included; usable inside `entityCreated`. `false` for a player's ped or an entity that does not exist. The next read of it in the same handler finds nothing. A client from before this keeps the vehicle for its own player, and no one else sees it. Props made with `CreateObject` are not entities of the server. |
 | `GetEntityCoords(ent)` | `ent: integer` | `vector3` (**meters**) | Last reported world position, or `vector3(0, 0, 0)`. |
 | `GetEntityType(ent)` | `ent: integer` | `integer` | `1` a person (a player or an NPC), `2` a vehicle, `0` nothing. |
 | `IsPedAPlayer(ped)` | `ped: integer` | `boolean` | True for a player, false for an NPC. |
