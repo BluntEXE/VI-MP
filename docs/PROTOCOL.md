@@ -193,6 +193,15 @@ strength (with less damage the game draws less fire, and none at 0), and makes t
 explosion proof for half a second: it harms nobody there, hits between players already go as HIT/HURT. An older
 server passes the event on as any other; an older client ignores it.
 
+What an explosion throws (X8; `client/blast.h`, `client/boom.h`): flags bit 1 (EXPLOSION_HARMS) is the server's, set for
+each player it tells when a hit of the sender's would be let through to them (the PvP rule, passive players, teams), and
+cleared when a game sends it. It is never set while a script listens to `weaponDamageEvent`: what that script would say
+is not known. With it, the vehicles the receiver's game owns are not made explosion proof: the game throws and dents
+them, and the others see it by their MOVEs and VEHSTATE. A player on foot is thrown when a HURT of 15 or more comes from
+the sender within 1 s of the explosion and 12 m of it: down for 1.8 s, with a speed away from it that grows with the
+damage (3 to 9 m/s), told as any ragdoll. An older client does not read the bit and an older server does not set it:
+nothing is thrown, as before.
+
 The world's clock and weather (0.3.0; on by default: the server's `vimp_world`, the client's `world_sync`). The clock (`vimp_time`) is a time of day that runs at `vimp_time_scale` real ms a game minute (2000,
 the game's own; 0 stands still), the real time (`real`: the server's UTC clock plus `vimp_time_utc_offset` hours; sent
 as 60000 ms a minute), or none (`off`, flags bit 1). Changing the scale while the clock is `real` or `off` retains that

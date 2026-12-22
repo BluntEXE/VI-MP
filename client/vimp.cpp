@@ -114,6 +114,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "combat.h"
 #include "speclists.h"
 #include "stun.h"
+#include "blast.h"
 #include "aim.h"
 #include "reloadsync.h"
 #include <io.h>
@@ -9739,6 +9740,13 @@ std::vector<Entity> entitiesNear(Vector3 at, float radius) {
             if (cellPos(p, x, y, z) && within(x, y, z) && clearworld::refOf(p, e)) add(e);
         }
     return out;
+}
+
+// A vehicle our game moves for everyone: one of ours, or shared traffic of ours.
+bool ourVehicle(const Entity& e) {
+    for (const auto& [local, mv] : g_myVehicles)
+        if (mv.net && mv.veh.a == e.a && mv.veh.b == e.b) return true;
+    return trafficsync::ours(e);
 }
 
 std::vector<Entity> entityPool(int type) {

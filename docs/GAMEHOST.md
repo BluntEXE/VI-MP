@@ -63,7 +63,7 @@ new natives. Generated SDK wrappers and legacy access remain.
 
 Phase 3 moves direct qualified native-wrapper call sites into four typed domains:
 320 of the 930 there were when it was written. With `develop` as of 2026-12-22
-merged in, the lexical inventory counts 693 outside adapters (including 457 entity
+merged in, the lexical inventory counts 695 outside adapters (including 461 entity
 and 113 task sites), plus 394 `vh::invoke` sites and 37 low-level `getGameBase`
 references. Counts are not
 native catalogue coverage or a measure of in-game correctness. `--inventory-json`
