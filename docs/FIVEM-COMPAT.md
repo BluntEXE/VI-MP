@@ -168,14 +168,15 @@ with `(playerId, forPlayerId)` when visibility changes. See [SERVER-API.md](SERV
 arguments and scope conditions.
 
 For unknown player chat commands, `__cfx_internal:commandFallback` is server-origin only and can consume the
-line (see [Resources](RESOURCES.md#unknown-slash-commands)).
+line (see [Resources](RESOURCES.md#unknown-slash-commands)). For a line typed in the server's console that no
+command takes, the server raises `rconCommand(name, args)`; there is no RCON service, so only the console raises it.
+`RegisterConsoleListener` and `GetConsoleBuffer` give resources the console, with secret convar values hidden.
 
 **Possible and clear.**
 
 | Missing | Note |
 |---|---|
 | `presentCard` in `playerConnecting` | VI:MP shows plain-text `fallbackText` (or the card's TextBlocks), not forms, and never calls its callback |
-| `rconCommand` | Legacy remote-console event; VI:MP does not run an RCON service |
 
 **Depends on sync.** `entityCreating`, `entityRemoved`, `onPlayerBucketChange` and `onEntityBucketChange` need
 the server's entity registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person,

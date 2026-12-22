@@ -881,7 +881,17 @@ impl ClientLogs {
     }
 }
 
+/// The console's lines for the resources (RegisterConsoleListener, GetConsoleBuffer), until the loop hands them over.
+static TO_SCRIPTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+const TO_SCRIPTS_MAX: usize = 2000;
+
 fn log(s: &str) {
+    if let Ok(mut q) = TO_SCRIPTS.lock() {
+        if q.len() >= TO_SCRIPTS_MAX {
+            q.remove(0);
+        }
+        q.push(s.to_string());
+    }
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
     let line = format!("[{:02}:{:02}:{:02}] {s}", (t / 3600) % 24, (t / 60) % 60, t % 60);
     println!("{line}");
@@ -1330,10 +1340,20 @@ fn main() {
                 }
                 continue;
             }
-            if !s.rt.command(line, 0) {
+            if !s.rt.command(line, 0) && !s.rt.rcon_command(line) {
                 log(&format!("unknown command: {line}"));
             }
             handle_out(s, &mut core);
+        }
+        if let Some(s) = rt.as_mut() {
+            let lines = std::mem::take(&mut *TO_SCRIPTS.lock().unwrap());
+            if !lines.is_empty() {
+                s.rt.console_lines(lines, true);
+                handle_out(s, &mut core);
+                // What the listeners printed is kept for GetConsoleBuffer, but not given to them again.
+                let echo = std::mem::take(&mut *TO_SCRIPTS.lock().unwrap());
+                s.rt.console_lines(echo, false);
+            }
         }
         let now = Instant::now();
         if let Some(m) = master.as_mut() {

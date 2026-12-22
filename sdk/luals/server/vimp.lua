@@ -64,6 +64,11 @@ function GetAllPeds() end
 ---@return table #Array of server network IDs for all synced vehicles (kind == 2).
 function GetAllVehicles() end
 
+--- Returns what the server's console printed lately.
+--- Secret convar values are hidden as in RegisterConsoleListener.
+---@return string #The console's last lines (1000 at most, 256 KiB), one per newline.
+function GetConsoleBuffer() end
+
 --- Returns the last known world coordinates of a player or synced entity on the server.
 --- On the client, GetEntityCoords resolves directly to GTA VI's GET_ENTITY_COORDS game native.
 ---@param entity integer #Server entity network ID or player ID.
@@ -221,6 +226,11 @@ function NetworkGetEntityFromNetworkId(netId) end
 ---@param entity integer #Server entity handle.
 ---@return integer #On the server, network IDs equal the entity handle.
 function NetworkGetNetworkIdFromEntity(entity) end
+
+--- Calls listener with every line the server's console prints, from the next server tick on.
+--- Values of convars whose name says they are secret (password, key, token, secret, connection, webhook, license) are replaced by ***. What the listeners print is not given back to them.
+---@param listener function #Callback(channel, message): 'script:<resource>' or 'server', and the line ending with a newline.
+function RegisterConsoleListener(listener) end
 
 --- Writes a file inside a started server resource directory.
 --- Server-only. Creates parent subdirectories automatically. With vimp_autoreload 1, writing inside a resource's own folder triggers a hot restart — use KVP/SQLite or a separate data resource instead.
