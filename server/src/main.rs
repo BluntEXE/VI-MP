@@ -764,6 +764,17 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                     core.deliver_veh_hit(from, net, generation, windows, tyres);
                 }
             }
+            ScriptIn::PropSet { from, prop } => {
+                if dropped.contains(&from) {
+                    continue;
+                }
+                match core.foreign_holder(from, &prop) {
+                    Some(target) if rt.prop_attach_event(from, &prop, &target) => core.prop_refused(from, prop.id),
+                    _ => core.prop_set(from, prop),
+                }
+            }
+            ScriptIn::PropGone { from, id } if !dropped.contains(&from) => core.prop_gone((from, id)),
+            ScriptIn::PropGone { .. } => {}
             ScriptIn::CommandFallback { from, line } => {
                 if !dropped.contains(&from) && !core.reject_muted_chat(from) {
                     // A stale command list can route a known command here. Use the live, ACE-checked registry first.

@@ -45,8 +45,6 @@ pub enum Verdict {
     New,
     Moved,
     Refused(&'static str),
-    /// Too many messages: not answered.
-    Flood,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -86,10 +84,17 @@ impl Props {
         self.all.get(&key)
     }
 
+    /// Whether player `by` may say one more thing of its props now ([`RATE`]).
+    pub fn may_say(&mut self, by: u16, now: u64) -> bool {
+        let ok = self.limits.entry(by).or_insert_with(|| Bucket::new(BURST)).take(now, RATE, BURST);
+        self.stats.refused += u64::from(!ok);
+        ok
+    }
+
     /// Player `by` (last seen at `at`, if known; in routing bucket `bucket`) says where its prop is.
     /// `holder`: where what holds it is, when something does and that is known.
-    pub fn set(&mut self, by: u16, at: Option<[f32; 3]>, bucket: i32, prop: Prop, holder: Option<Place>, now: u64) -> Verdict {
-        let verdict = self.judge(by, at, &prop, holder, now);
+    pub fn set(&mut self, by: u16, at: Option<[f32; 3]>, bucket: i32, prop: Prop, holder: Option<Place>) -> Verdict {
+        let verdict = self.judge(by, at, &prop, holder);
         match verdict {
             Verdict::New => {
                 self.all.insert((by, prop.id), Shared { prop, bucket });
@@ -101,15 +106,13 @@ impl Props {
                 }
                 self.stats.moved += 1;
             }
-            Verdict::Refused(_) | Verdict::Flood => self.stats.refused += 1,
+            Verdict::Refused(_) => self.stats.refused += 1,
         }
         verdict
     }
 
-    fn judge(&mut self, by: u16, at: Option<[f32; 3]>, prop: &Prop, holder: Option<Place>, now: u64) -> Verdict {
-        if !self.limits.entry(by).or_insert_with(|| Bucket::new(BURST)).take(now, RATE, BURST) {
-            return Verdict::Flood;
-        }
+    /// What `set` would make of it.
+    pub fn judge(&self, by: u16, at: Option<[f32; 3]>, prop: &Prop, holder: Option<Place>) -> Verdict {
         if at.is_some_and(|p| dist(p, holder.map_or(prop.pos, |h| h.0)) > REACH_M) {
             return Verdict::Refused("too far from its player");
         }
@@ -195,26 +198,26 @@ mod tests {
     #[test]
     fn what_is_refused() {
         let mut p = Props::default();
-        assert_eq!(p.set(1, HERE, 0, prop(1, REACH_M + 1.0), None, 0), Verdict::Refused("too far from its player"));
-        assert_eq!(p.set(1, HERE, 0, prop(1, 0.0), None, 0), Verdict::New);
-        assert_eq!(p.set(1, HERE, 0, prop(1, 2.0), None, 0), Verdict::Moved);
-        assert_eq!(p.set(1, HERE, 0, Prop { model: 7, ..prop(1, 2.0) }, None, 0), Verdict::Refused("another model"));
+        assert_eq!(p.set(1, HERE, 0, prop(1, REACH_M + 1.0), None), Verdict::Refused("too far from its player"));
+        assert_eq!(p.set(1, HERE, 0, prop(1, 0.0), None), Verdict::New);
+        assert_eq!(p.set(1, HERE, 0, prop(1, 2.0), None), Verdict::Moved);
+        assert_eq!(p.set(1, HERE, 0, Prop { model: 7, ..prop(1, 2.0) }, None), Verdict::Refused("another model"));
         for i in 2..=MAX_PER_PLAYER as u16 {
-            assert_eq!(p.set(1, HERE, 0, prop(i, 0.0), None, i as u64 * 100), Verdict::New);
+            assert_eq!(p.set(1, HERE, 0, prop(i, 0.0), None), Verdict::New);
         }
-        assert_eq!(p.set(1, HERE, 0, prop(999, 0.0), None, 60_000), Verdict::Refused("too many props of one player"));
-        assert_eq!(p.set(2, HERE, 0, prop(1, 0.0), None, 60_000), Verdict::New, "another player has their own numbers");
+        assert_eq!(p.set(1, HERE, 0, prop(999, 0.0), None), Verdict::Refused("too many props of one player"));
+        assert_eq!(p.set(2, HERE, 0, prop(1, 0.0), None), Verdict::New, "another player has their own numbers");
         assert_eq!(p.len(), MAX_PER_PLAYER + 1);
         // A flood: the burst, then nothing until time passes.
-        let said = (0..2 * BURST as usize).filter(|_| p.set(2, HERE, 0, prop(1, 1.0), None, 60_000) == Verdict::Moved).count();
+        let said = (0..2 * BURST as usize).filter(|_| p.may_say(2, 60_000)).count();
         assert!((BURST as usize - 2..=BURST as usize).contains(&said), "{said}");
-        assert_eq!(p.set(2, HERE, 0, prop(1, 1.0), None, 61_000), Verdict::Moved);
+        assert!(p.may_say(2, 61_000));
     }
 
     #[test]
     fn who_is_told_what() {
         let mut p = Props::default();
-        p.set(1, HERE, 0, prop(5, 0.0), None, 0);
+        p.set(1, HERE, 0, prop(5, 0.0), None);
         assert!(look(&mut p, 1, [0.0; 3], 0).is_empty(), "its owner has the real one");
         assert_eq!(look(&mut p, 2, [0.0; 3], 0), [Tell::Show((1, 5), prop(5, 0.0))]);
         assert!(look(&mut p, 2, [220.0, 0.0, 0.0], 0).is_empty(), "between the two ranges nothing changes");
@@ -233,17 +236,17 @@ mod tests {
         let mut p = Props::default();
         let held = Prop { held: Some(Held { net: 1, bone: 3, off: [0.0; 3], rot: [0.0; 3], bits: 0, order: 2 }), ..prop(5, 0.0) };
         let there = |x: f32, b: i32| move |net: u16| (net == 1).then_some(([x, 0.0, 0.0], b));
-        assert_eq!(p.set(1, HERE, 0, held, there(REACH_M + 1.0, 0)(1), 0), Verdict::Refused("too far from its player"));
-        assert_eq!(p.set(1, HERE, 0, held, there(0.0, 0)(1), 0), Verdict::New);
+        assert_eq!(p.set(1, HERE, 0, held, there(REACH_M + 1.0, 0)(1)), Verdict::Refused("too far from its player"));
+        assert_eq!(p.set(1, HERE, 0, held, there(0.0, 0)(1)), Verdict::New);
         assert!(p.look(2, ([0.0; 3], 0), None, 200.0, 230.0, false, there(0.0, 0)).is_empty(), "an older game is not shown it");
         assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 0), None, 200.0, 230.0, true, there(500.0, 0)), [Tell::Show((1, 5), held)], "it went with its holder");
         assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 0), None, 200.0, 230.0, true, there(500.0, 7)), [Tell::Hide((1, 5))], "its holder's routing bucket");
         assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 7), None, 200.0, 230.0, true, there(500.0, 7)).len(), 1);
         assert_eq!(p.look(2, ([500.0, 0.0, 0.0], 7), None, 200.0, 230.0, true, |_| None), [Tell::Hide((1, 5))], "its holder is gone");
         // Let go, an older game sees it; held again, it is gone there.
-        assert_eq!(p.set(1, HERE, 0, prop(5, 9.0), None, 0), Verdict::Moved);
+        assert_eq!(p.set(1, HERE, 0, prop(5, 9.0), None), Verdict::Moved);
         assert_eq!(p.look(3, ([0.0; 3], 0), None, 200.0, 230.0, false, |_| None), [Tell::Show((1, 5), prop(5, 9.0))]);
-        p.set(1, HERE, 0, held, there(0.0, 0)(1), 0);
+        p.set(1, HERE, 0, held, there(0.0, 0)(1));
         assert_eq!(p.look(3, ([0.0; 3], 0), None, 200.0, 230.0, false, there(0.0, 0)), [Tell::Hide((1, 5))]);
     }
 }

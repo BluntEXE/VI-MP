@@ -2933,6 +2933,19 @@
       "example": "AddEventHandler('vehicleDamageEvent', function(sender, ev)\n    if ev.tyres ~= 0 then CancelEvent() end\nend)"
     },
     {
+      "name": "propAttachEvent",
+      "side": "server",
+      "source": "player ID (integer)",
+      "cancelable": true,
+      "params": [
+        {"name": "sender", "type": "integer", "desc": "Player server ID whose script attaches the prop."},
+        {"name": "data", "type": "table", "desc": "{ propId, model = '0x...', target = netId, targetType = 1 (player) or 2 (vehicle), owner = playerId, bone, posX, posY, posZ }."}
+      ],
+      "summary": "Fired before a shared prop is attached to another player, or to a vehicle that is not the sender's, for everyone; cancelable.",
+      "notes": "VI:MP only. The sender's own game has already attached it. Cancelled, it is asked again about every 5 seconds while it stays attached.",
+      "example": "AddEventHandler('propAttachEvent', function(sender, ev)\n    if ev.targetType == 1 then CancelEvent() end\nend)"
+    },
+    {
       "name": "playerEnteredScope",
       "side": "server",
       "source": "nil",
