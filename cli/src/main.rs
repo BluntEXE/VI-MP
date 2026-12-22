@@ -215,7 +215,11 @@ impl Ctx {
         let d = exe_dir();
         self.find(
             "vicehook",
-            &[d.join("ViceHook.dll"), d.join("mods").join("ViceHook.dll"), d.join(r"..\..\..\vicehook\build\Release\ViceHook.dll")],
+            &[
+                d.join("ViceHook.dll"),
+                d.join("mods").join("ViceHook.dll"),
+                d.join(r"..\..\third_party\vicehook\build\Release\ViceHook.dll"),
+            ],
         )
     }
 
@@ -225,15 +229,14 @@ impl Ctx {
     }
 
     /// ViceHook's loader (xinput1_4.dll), for a layer with no mods loader of its own: in `loader\` beside
-    /// vimp.exe (a release), or ViceHook's build.
+    /// vimp.exe (a release), or the repo's build of ViceHook.
     fn loader(&self) -> Option<PathBuf> {
         let d = exe_dir();
         self.find(
             "loader",
             &[
                 d.join("loader").join("xinput1_4.dll"),
-                d.join(r"..\..\..\vicehook\build\Release\xinput1_4.dll"),
-                d.join(r"..\..\..\vicehook\build\loader\Release\xinput1_4.dll"),
+                d.join(r"..\..\third_party\vicehook\build\Release\xinput1_4.dll"),
             ],
         )
     }

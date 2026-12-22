@@ -36,9 +36,6 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # ACDevkit/vicehook, branch larp-support; third_party/vicehook-patches is applied on top.
-  VICEHOOK_REPO: https://github.com/ACDevkit/vicehook
-  VICEHOOK_COMMIT: ca2620d665cec897908921f0de695bd77e7951a2
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -278,36 +275,26 @@ jobs:
         with:
           dotnet-version: '10.0.x'
 
-      # The built SDK and loader are the same until the pinned commit or a patch changes. Kept: what vimp.asi and the
-      # packing read (sdk/inc, build/Release, the licences). Saved only by runs on develop and main, the release's own.
+      # The built SDK and loader are the same until third_party/vicehook changes. Kept: what vimp.asi and the
+      # packing read (build/Release, MinHook's headers and licence). Saved only by runs on develop and main, the
+      # release's own.
       - name: Cache ViceHook
         id: vicehook-cache
         uses: actions/cache@v4
         with:
           path: |
-            ${{ runner.temp }}/vicehook/sdk
-            ${{ runner.temp }}/vicehook/build/Release
-            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
-            ${{ runner.temp }}/vicehook/build/_deps/**/LICENSE.txt
-            ${{ runner.temp }}/vicehook/LICENSE
-            ${{ runner.temp }}/vicehook/NOTICE.md
-          key: vicehook-release-${{ env.VICEHOOK_COMMIT }}-${{ hashFiles('third_party/vicehook-patches/*.patch') }}
+            third_party/vicehook/build/Release
+            third_party/vicehook/build/_deps/minhook-src/include
+            third_party/vicehook/build/_deps/**/LICENSE.txt
+          key: vicehook-release-${{ hashFiles('third_party/vicehook/**') }}
 
-      - name: Build ViceHook and its loader (with VI:MP's overlay patch)
+      - name: Build ViceHook and its loader
         run: |
-          $vh = Join-Path $env:RUNNER_TEMP 'vicehook'
+          $vh = Join-Path $env:GITHUB_WORKSPACE 'third_party/vicehook'
           "VICEHOOK_DIR=$vh" >> $env:GITHUB_ENV
           if ('${{ steps.vicehook-cache.outputs.cache-hit }}' -eq 'true') {
             Write-Host 'ViceHook restored from the cache'
             exit 0
-          }
-          git -c init.defaultBranch=main init -q $vh
-          git -C $vh config core.autocrlf false
-          git -C $vh fetch -q --depth 1 $env:VICEHOOK_REPO $env:VICEHOOK_COMMIT
-          git -C $vh checkout -q FETCH_HEAD
-          Get-ChildItem third_party/vicehook-patches/*.patch | Sort-Object Name | ForEach-Object {
-            git -C $vh apply --whitespace=nowarn $_.FullName
-            if ($LASTEXITCODE) { throw "patch $($_.Name) does not apply" }
           }
           cmake -S $vh -B "$vh/build" -A x64
           if ($LASTEXITCODE) { throw 'ViceHook configure failed' }

@@ -16,7 +16,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 FIVEM = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else str(ROOT.parent / "cfx-ref" / "fivem"))
-VH = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else str(ROOT.parent / "vicehook"))
+VH = pathlib.Path(sys.argv[2] if len(sys.argv) > 2 else str(ROOT / "third_party" / "vicehook"))
 
 # The game natives that FiveM resources call the most (hand-picked from ESX, QBCore, ox and
 # pma-voice client code), to see at a glance what a typical resource would find.

@@ -15,7 +15,7 @@ Outputs:
   - (optional) --web <dir>      Copies JSON catalogs into <dir>/public/data/
 
 Usage:
-    python tools/gen_docs_catalog.py [--vicehook ../vicehook] [--web ../cf-workers-repos/web-res]
+    python tools/gen_docs_catalog.py [--vicehook third_party/vicehook] [--web ../cf-workers-repos/web-res]
 """
 import argparse
 import collections
@@ -359,7 +359,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--vicehook", default=str(ROOT.parent / "vicehook"), help="Path to ViceHook checkout containing data/natives-*.json")
+    ap.add_argument("--vicehook", default=str(ROOT / "third_party" / "vicehook"), help="Path to the ViceHook folder with data/natives-*.json")
     ap.add_argument("--web", default="", help="Optional path to VI-MP/web checkout to copy public/data/*.json into")
     args = ap.parse_args()
 

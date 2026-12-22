@@ -163,9 +163,6 @@ jobs:
           shared-key: tests-windows
           save-if: ${{ github.event_name == 'push' }}
 
-      - name: ViceHook patch reuse (offline)
-        run: ./tools/test-vicehook-patches.ps1
-
       - name: cargo test
         run: cargo test --release --locked -p vimp -p vimp-proto
 
@@ -176,9 +173,6 @@ jobs:
     name: player sync client (Windows, no game)
     runs-on: windows-latest
     timeout-minutes: 40
-    env:
-      VICEHOOK_REPO: https://github.com/ACDevkit/vicehook
-      VICEHOOK_COMMIT: ca2620d665cec897908921f0de695bd77e7951a2
     defaults:
       run:
         shell: pwsh
@@ -191,7 +185,7 @@ jobs:
         id: scope
         run: |
           $paths = @(
-            'client/', 'proto/', 'dotnet/', 'third_party/cfxlua/', 'third_party/vicehook-patches/',
+            'client/', 'proto/', 'dotnet/', 'third_party/cfxlua/', 'third_party/vicehook/',
             'server/src/script.rs', 'server/src/prelude.lua', 'server/src/prelude_compat.lua',
             'server/src/prelude_runtimes.lua', 'server/src/js_api.js', 'server/src/js_host.js',
             'tools/fetch-opus.ps1', 'tools/fetch-v8.ps1', '.github/workflows/test.yml', '.github/workflows/release.yml'
@@ -216,18 +210,17 @@ jobs:
         if: steps.scope.outputs.changed == 'true'
         run: ./tools/fetch-opus.ps1
 
-      # The built SDK is the same until the pinned commit or a patch changes: what the client needs from it (sdk/inc
-      # and build/Release) is kept in the cache, saved by the runs on develop.
+      # The build is the same until third_party/vicehook changes: what the client needs from it (build/Release
+      # and MinHook's headers) is kept in the cache, saved by the runs on develop.
       - name: Restore the ViceHook SDK
         id: vicehook-cache
         if: steps.scope.outputs.changed == 'true'
         uses: actions/cache/restore@v4
         with:
           path: |
-            ${{ runner.temp }}/vicehook/sdk
-            ${{ runner.temp }}/vicehook/build/Release
-            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
-          key: vicehook-tests-${{ env.VICEHOOK_COMMIT }}-${{ hashFiles('third_party/vicehook-patches/*.patch') }}
+            third_party/vicehook/build/Release
+            third_party/vicehook/build/_deps/minhook-src/include
+          key: vicehook-tests-${{ hashFiles('third_party/vicehook/**') }}
 
       # Match the release build, so the optional scripting runtimes cannot break a release unnoticed.
       - name: Set up the .NET SDK
@@ -249,40 +242,32 @@ jobs:
             throw 'The server C# host was not built'
           }
 
-      - name: Build the pinned ViceHook SDK
+      - name: Build ViceHook
         if: steps.scope.outputs.changed == 'true'
         run: |
-          $vh = Join-Path $env:RUNNER_TEMP 'vicehook'
+          $vh = Join-Path $env:GITHUB_WORKSPACE 'third_party/vicehook'
           "VICEHOOK_DIR=$vh" >> $env:GITHUB_ENV
           if ('${{ steps.vicehook-cache.outputs.cache-hit }}' -eq 'true') {
             Write-Host 'ViceHook SDK restored from the cache'
             exit 0
           }
-          git -c init.defaultBranch=main init -q $vh
-          git -C $vh config core.autocrlf false
-          git -C $vh fetch -q --depth 1 $env:VICEHOOK_REPO $env:VICEHOOK_COMMIT
-          if ($LASTEXITCODE) { throw 'ViceHook fetch failed' }
-          git -C $vh checkout -q FETCH_HEAD
-          if ($LASTEXITCODE) { throw 'ViceHook checkout failed' }
-          Get-ChildItem third_party/vicehook-patches/*.patch | Sort-Object Name | ForEach-Object {
-            git -C $vh apply --whitespace=nowarn $_.FullName
-            if ($LASTEXITCODE) { throw "ViceHook patch $($_.Name) failed" }
-          }
           cmake -S $vh -B "$vh/build" -A x64
           if ($LASTEXITCODE) { throw 'ViceHook configure failed' }
-          cmake --build "$vh/build" --config Release --parallel --target ViceHook overlaytest nativelocktest
+          cmake --build "$vh/build" --config Release --parallel --target ViceHook overlaytest nativelocktest selftest
           if ($LASTEXITCODE) { throw 'ViceHook build failed' }
           & "$vh/build/Release/nativelocktest.exe"
           if ($LASTEXITCODE) { throw 'ViceHook nativelocktest failed' }
+          # Without a game: the console's argument parser, the name table and the tracer.
+          & "$vh/build/Release/selftest.exe"
+          if ($LASTEXITCODE) { throw 'ViceHook selftest failed' }
 
       - name: Save the ViceHook SDK
         if: steps.scope.outputs.changed == 'true' && github.event_name == 'push' && steps.vicehook-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
-            ${{ runner.temp }}/vicehook/sdk
-            ${{ runner.temp }}/vicehook/build/Release
-            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
+            third_party/vicehook/build/Release
+            third_party/vicehook/build/_deps/minhook-src/include
           key: ${{ steps.vicehook-cache.outputs.cache-primary-key }}
 
       - name: Compile the client with JavaScript and C# and run portable sync tests
