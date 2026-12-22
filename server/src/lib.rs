@@ -39,6 +39,7 @@ pub mod stream;
 pub mod sync;
 pub mod traffic;
 pub mod uids;
+pub mod upnp;
 pub mod world;
 pub mod world_objects;
 

@@ -154,9 +154,14 @@ game then gets them over the game connection, which is slower) and the server ne
 1. **Firewall.** The first time `vimp-server.exe` listens on `0.0.0.0`, Windows asks to allow it: allow it on
    private and public networks. If you missed the prompt, add an inbound rule for UDP and TCP 7788 in Windows
    Defender Firewall. On a VPS, open the port in the provider's firewall (security group) too.
-2. **Router (home connection).** Forward UDP 7788 and TCP 7788 to the LAN address of the PC that hosts. If your
-   provider uses CGNAT (your router's WAN address is not your public address), forwarding will not work: use a
-   VPS, or a VPN such as Tailscale, ZeroTier or Radmin VPN and give players its address.
+2. **Router (home connection).** A server listed in the Public tab (`set sv_master 1`) asks the router to forward
+   UDP and TCP 7788 to this PC by itself (UPnP), keeps it while it runs, and says in its window what came of it:
+   `upnp: the router (...) forwards UDP and TCP 7788 to this PC (...); public address ...`, or why not. Many home
+   routers have UPnP on; if yours does not answer (`upnp: no router answered`), turn UPnP on in the router or
+   forward UDP 7788 and TCP 7788 to the LAN address of the PC that hosts by hand. If your provider uses CGNAT (the
+   router's public address is not yours; the server says `CGNAT` when the router tells it), no forwarding works:
+   use a VPS, or a VPN such as Tailscale, ZeroTier or Radmin VPN and give players its address. A server that is
+   not listed opens nothing in the router.
 3. **Check it.** From another network, a friend types your public address in **Direct connect** (`IP:7788`, or just
    the IP for 7788). On your own network, the launcher's **Local** tab finds it by itself.
 
