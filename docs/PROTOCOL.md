@@ -662,8 +662,8 @@ choice of key was made before HELLO.
   there is none (the server takes an empty password as none). The server repeats it in WELCOME. A HELLO from
   a player's address with the same number (a lost WELCOME, a repeated or late HELLO) gets the WELCOME again; with
   another number the old session goes ("reconnecting") and a new one begins. The server remembers the last 4 numbers an
-  address replaced: a HELLO with one of them (a late copy from an earlier start) is ignored, with no WELCOME and
-  no drop. A client takes no WELCOME that
+  address replaced. A late HELLO with one of those numbers is ignored. It triggers no WELCOME or drop and
+  does not refresh the current session's timeout. A client takes no WELCOME that
   repeats another number (one for an earlier start, late). An older client sends none and is answered as
   before; an older server reads the key and the password where they always were and nothing after them (a
   client with no password then hears "wrong password" from an older locked server, not "needs a password").

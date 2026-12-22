@@ -542,7 +542,7 @@ is implied. The API reads the tank, not its damage/health value.
 ## playerConnecting
 
 As in FiveM: `name`, `setKickReason` and `deferrals`, with `source` the temporary id of the player.
-GetPlayerName, GetPlayerIdentifiers, GetPlayerEndpoint, IsPlayerAceAllowed, DropPlayer and TempBanPlayer take that
+GetPlayerName, GetPlayerIdentifiers, GetPlayerEndpoint, GetPlayerLastMsg, IsPlayerAceAllowed, DropPlayer and TempBanPlayer take that
 id; GetPlayers does not list it. `playerJoining` then gets it as its argument.
 
 ```lua

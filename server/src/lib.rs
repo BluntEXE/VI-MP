@@ -46,6 +46,7 @@ pub mod world_objects;
 
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use plates::PlateSync;
@@ -362,6 +363,32 @@ struct TickScratch {
     prio_range: HashMap<u16, (usize, usize)>,
 }
 
+/// One connection's receive time on the server clock. Scripts can run between ticks, including
+/// on the very packet that ended a long silence. Share just the timestamp with the script host.
+#[derive(Clone, Debug, Default)]
+pub struct LastSeen(Arc<AtomicU64>);
+
+impl PartialEq for LastSeen {
+    fn eq(&self, other: &Self) -> bool {
+        // Queued events refer to the same connection even when its timestamp changes.
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl LastSeen {
+    fn new(now: u64) -> Self {
+        Self(Arc::new(AtomicU64::new(now)))
+    }
+
+    fn touch(&self, now: u64) {
+        self.0.store(now, Ordering::Relaxed);
+    }
+
+    fn elapsed(&self, now: u64) -> u64 {
+        now.saturating_sub(self.0.load(Ordering::Relaxed))
+    }
+}
+
 struct Player {
     addr: SocketAddr,
     /// The version its HELLO said ("0.3.3-beta.2"); None: a client from before it said one.
@@ -382,7 +409,7 @@ struct Player {
     name: String,
     /// The name a script gave it to be shown by (SetPlayerDisplayName); None: `name`, what HELLO said.
     shown: Option<String>,
-    last_seen: u64,
+    last_seen: LastSeen,
     /// Last player pose used by the movement check, measured with the server clock.
     move_sample: Option<([f32; 3], u64)>,
     /// Player poses are not reported as suspicious before this server time.
@@ -538,11 +565,11 @@ pub enum ScriptIn {
     /// (`by` 0: it lay too long, or made room for a newer one).
     WeaponDropGone { drop: u32, by: u16 },
     /// A player said HELLO and waits to be let in (FiveM: playerConnecting). `id` is temporary.
-    Connecting { id: u16, name: String, endpoint: String, license: Option<String>, discord_pass: Option<String> },
+    Connecting { id: u16, name: String, endpoint: String, license: Option<String>, discord_pass: Option<String>, last_seen: LastSeen },
     /// A connecting player will not join: it was refused, left or took too long.
     ConnectingGone { id: u16 },
     /// A player joined (FiveM: playerJoining). `old`: the id it was connecting with.
-    Joined { id: u16, name: String, old: Option<u16> },
+    Joined { id: u16, name: String, old: Option<u16>, last_seen: LastSeen },
     /// A player left (FiveM: playerDropped).
     Dropped { id: u16, reason: String },
     /// A player's vimp.asi runs scripts: send it the replicated convars and state, then
@@ -1924,8 +1951,11 @@ impl Core {
         let key = Msg::hello_key(b);
         self.hello_pass = Msg::hello_discord_pass(b);
         let id = self.by_addr.get(&from).copied();
+        let mut late_hello = false;
         if let Some(p) = id.and_then(|id| self.players.get_mut(&id)) {
-            if p.session_token != 0 && !matches!(m, Msg::Hello { .. }) {
+            if matches!(m, Msg::Hello { .. }) {
+                late_hello = Msg::hello_session(b).is_some_and(|n| p.replaced.contains(&n));
+            } else if p.session_token != 0 {
                 if pkt_token == Some(p.session_token) {
                     p.token_active = true;
                 } else if p.token_active || pkt_token.is_some() {
@@ -1933,7 +1963,10 @@ impl Core {
                     return;
                 }
             }
-            p.last_seen = now;
+            // A HELLO from a replaced session is not activity on the current connection.
+            if !late_hello {
+                p.last_seen.touch(now);
+            }
         }
         // A player put out a moment ago: say it again, in case the first REFUSE was lost.
         if id.is_none() {
@@ -2003,10 +2036,7 @@ impl Core {
                 }
                 self.join(from, name, key, Msg::hello_server_key(b), Msg::hello_session(b), replaced, now)
             }
-            // A late HELLO of an earlier start (one this session replaced): not ours to answer.
-            (Msg::Hello { .. }, Some(id))
-                if Msg::hello_session(b).is_some_and(|n| self.players[&id].replaced.contains(&n)) =>
-            {
+            (Msg::Hello { .. }, Some(_)) if late_hello => {
                 self.log.push(format!("{from}: a late HELLO of an earlier start, ignored"));
             }
             // Another start of the client from the same address (its reliable lanes begin again at 1): what this
@@ -2516,6 +2546,8 @@ impl Core {
         tx.fast_retransmit = true;
         tx.bulk_bps = u64::from(self.cfg.bulk_kbps) * 125;
         tx.bulk_window = self.cfg.bulk_window.max(8);
+        // The player can leave before the runtime drains this batch. Queue the clock with the join.
+        let last_seen = LastSeen::new(now);
         self.players.insert(
             id,
             Player {
@@ -2530,7 +2562,7 @@ impl Core {
                 integrity_said: Vec::new(),
                 name: name.clone(),
                 shown: None,
-                last_seen: now,
+                last_seen: last_seen.clone(),
                 move_sample: None,
                 move_grace_until: 0,
                 tx,
@@ -2598,7 +2630,7 @@ impl Core {
         let key = self.pvp_key(id);
         self.pvp.join(&key, now);
         self.roster_news();
-        self.script_in.push(ScriptIn::Joined { id, name, old });
+        self.script_in.push(ScriptIn::Joined { id, name, old, last_seen });
         self.by_addr.insert(from, id);
         self.welcome(from, id, now);
         // Per-server keys: how this server knows the game (its HELLO ended with a server key).
@@ -4460,7 +4492,7 @@ impl Core {
         self.poll(now);
         self.tick = self.tick.wrapping_add(1);
         let gone: Vec<u16> =
-            self.players.iter().filter(|(_, p)| now.saturating_sub(p.last_seen) > TIMEOUT_MS).map(|(&id, _)| id).collect();
+            self.players.iter().filter(|(_, p)| p.last_seen.elapsed(now) > TIMEOUT_MS).map(|(&id, _)| id).collect();
         for id in gone {
             self.drop_player(id, "timed out");
         }

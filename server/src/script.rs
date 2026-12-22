@@ -21,6 +21,7 @@ use crate::entities::{self, EntityView};
 use crate::bridge::Bridge;
 use crate::colshapes::Colshapes;
 use crate::luaval;
+use crate::LastSeen;
 use crate::profiler::{self, Profiler};
 use crate::resources::{Manifest, Resource, Val};
 
@@ -187,6 +188,7 @@ pub struct PlayerInfo {
     pub pos: Option<[f32; 3]>,
     /// Measured round-trip time in whole milliseconds; 0 while unmeasured (GetPlayerPing).
     pub ping: i64,
+    last_seen: LastSeen,
     pub endpoint: String,
     pub license: Option<String>,
     /// The Discord id a pass proved (docs/DISCORD.md), for the `discord:` identifier.
@@ -318,6 +320,7 @@ struct Host {
 }
 
 struct DiscordWait {
+    last_seen: LastSeen,
     name: String,
     endpoint: String,
     license: Option<String>,
@@ -985,6 +988,16 @@ impl Runtime {
         t.set(
             "player_ping",
             lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().players.get(&id).map_or(0, |p| p.ping)))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "player_last_msg",
+            lua.create_function(move |_, Net(id): Net| {
+                let now = clock.elapsed().as_millis() as u64;
+                Ok(h.lock().unwrap().who(id).map_or(i32::MAX, |p| {
+                    i32::try_from(p.last_seen.elapsed(now)).unwrap_or(i32::MAX)
+                }))
+            })?,
         )?;
         let h = host.clone();
         t.set(
@@ -1943,13 +1956,21 @@ impl Runtime {
     /// A player said HELLO (FiveM: playerConnecting, source its temporary id): runs the handlers
     /// and says what they decided, or that they are still at it (Out::Connect).
     pub fn player_connecting(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
-        self.connecting_as(id, name, endpoint, license, None)
+        self.player_connecting_with(id, name, endpoint, license, None)
     }
 
     /// The same, with the Discord pass its HELLO carried: playerConnecting waits (DISCORD_WAIT at most) for
     /// resources.vimp.app to say whose it is, so the handlers already see the `discord:` identifier.
     pub fn player_connecting_with(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, pass: Option<String>) {
-        let Some(pass) = pass else { return self.player_connecting(id, name, endpoint, license) };
+        let last_seen = LastSeen::new(self.clock.elapsed().as_millis() as u64);
+        self.player_connecting_with_activity(id, name, endpoint, license, pass, last_seen)
+    }
+
+    /// Keep tracking HELLO retries while the pass is checked and the scripts defer admission.
+    pub fn player_connecting_with_activity(
+        &mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, pass: Option<String>, last_seen: LastSeen,
+    ) {
+        let Some(pass) = pass else { return self.connecting_as(id, name, endpoint, license, None, last_seen) };
         let req = crate::fetch::Request {
             url: redeem_url(),
             method: "POST".into(),
@@ -1961,11 +1982,11 @@ impl Runtime {
         };
         let token = self.http.submit("", req);
         if token > 0 {
-            let w = DiscordWait { name: name.into(), endpoint: endpoint.into(), license: license.map(str::to_string), since: Instant::now(), token };
+            let w = DiscordWait { last_seen, name: name.into(), endpoint: endpoint.into(), license: license.map(str::to_string), since: Instant::now(), token };
             self.host.lock().unwrap().discord_wait.insert(id, w);
         } else {
             self.host.lock().unwrap().out.push(Out::Print(format!("{name}: the Discord pass could not be checked (too many requests waiting)")));
-            self.player_connecting(id, name, endpoint, license)
+            self.connecting_as(id, name, endpoint, license, None, last_seen)
         }
     }
 
@@ -1982,10 +2003,10 @@ impl Runtime {
                 None => h.out.push(Out::Print(format!("{} ({id}): Discord pass not accepted ({why})", w.name))),
             }
         }
-        self.connecting_as(id, &w.name, &w.endpoint, w.license.as_deref(), discord)
+        self.connecting_as(id, &w.name, &w.endpoint, w.license.as_deref(), discord, w.last_seen)
     }
 
-    fn connecting_as(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, discord: Option<String>) {
+    fn connecting_as(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, discord: Option<String>, last_seen: LastSeen) {
         {
             let mut h = self.host.lock().unwrap();
             let info = PlayerInfo {
@@ -1993,6 +2014,7 @@ impl Runtime {
                 name: name.to_string(),
                 pos: None,
                 ping: 0,
+                last_seen,
                 endpoint: endpoint.to_string(),
                 license: license.map(str::to_string),
                 discord,
@@ -2034,10 +2056,21 @@ impl Runtime {
 
     /// `old`: the temporary id it was connecting with.
     pub fn player_joined_from(&mut self, old: Option<u16>, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
+        let last_seen = LastSeen::new(self.clock.elapsed().as_millis() as u64);
+        self.player_joined_with_activity(old, id, name, endpoint, license, last_seen)
+    }
+
+    /// Attach the joined connection's receive time before the playerJoining handlers run.
+    pub fn player_joined_with_activity(
+        &mut self, old: Option<u16>, id: u16, name: &str, endpoint: &str, license: Option<&str>, last_seen: LastSeen,
+    ) {
         {
             let mut h = self.host.lock().unwrap();
             let discord = old.and_then(|o| h.discord_of.remove(&o));
-            let info = PlayerInfo { voice_muted: false, name: name.to_string(), pos: None, ping: 0, endpoint: endpoint.to_string(), license: license.map(str::to_string), discord };
+            let info = PlayerInfo {
+                voice_muted: false, name: name.to_string(), pos: None, ping: 0, last_seen,
+                endpoint: endpoint.to_string(), license: license.map(str::to_string), discord,
+            };
             h.players.insert(id, info);
         }
         // FiveM: playerJoining, source the new id, argument the old (temporary) one.
@@ -3118,6 +3151,28 @@ mod tests {
         observe(&mut rt, false);
         rt.player_joined(7, "Bo", "127.0.0.1:2", None);
         observe(&mut rt, false);
+    }
+
+    #[test]
+    fn last_seen_stays_with_its_connection_when_the_id_is_reused() {
+        use vimp_proto::{Msg, VERSION};
+        let mut core = crate::Core::new(crate::Config::default());
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        let hello = Msg::Hello { version: VERSION, name: "Ana".into() }.encode();
+        core.on_datagram(addr, &hello, 100);
+        core.on_datagram(addr, &Msg::Ping { t: 0 }.encode(), 200);
+        core.drop_player(1, "left");
+        core.next_id = 0; // Force the allocator to wrap.
+        core.on_datagram(addr, &hello, 900);
+        let mut joins = core.take_script_in().into_iter().filter_map(|event| match event {
+            crate::ScriptIn::Joined { id: 1, last_seen, .. } => Some(last_seen),
+            _ => None,
+        });
+        let first = joins.next().unwrap();
+        let second = joins.next().unwrap();
+        assert_eq!(first.elapsed(1000), 800);
+        assert_eq!(second.elapsed(1000), 100);
+        assert_eq!(second.elapsed(899), 0);
     }
 
     #[test]

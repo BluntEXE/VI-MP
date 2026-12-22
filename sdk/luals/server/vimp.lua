@@ -114,6 +114,12 @@ function GetPlayerIdentifierByType(playerId, kind) end
 ---@return table #Array of identifier strings: license:<key>, license2:<key>, vimp:<name>, ip:<addr>.
 function GetPlayerIdentifiers(playerId) end
 
+--- Returns the time since the server last heard from this player.
+--- A temporary ID tracks HELLO retries. The joined ID starts at admission and remains valid during playerDropped.
+---@param playerId integer|string #Player server ID or temporary ID during playerConnecting.
+---@return integer #Milliseconds since the last packet, or 2147483647 for an unknown or invalid ID.
+function GetPlayerLastMsg(playerId) end
+
 --- Returns a player's ping in milliseconds (stub returning 0).
 --- Server-side RTT export to Lua is not wired yet; clients measure RTT directly via /ping.
 ---@param playerId integer|string #Player server ID.
