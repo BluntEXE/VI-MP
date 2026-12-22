@@ -488,6 +488,8 @@ struct Player {
     state_writes: combat::Bucket,
     /// It said it shares the game's own people (HELLO_NPCS) and was answered: it may claim ENTITY_PED entities.
     npcs: bool,
+    /// I5: the player they watch (VimpSpectate): they are also shown what is around that one.
+    watches: Option<u16>,
     /// Routing bucket (FiveM: SetPlayerRoutingBucket); only entities in the same bucket are visible.
     bucket: i32,
     /// Dead, as its HEALTH node last said.
@@ -1888,6 +1890,36 @@ impl Core {
         }
     }
 
+    /// I5, VimpSpectate: `id` is also shown what is around player `target`, wherever that is, until told otherwise
+    /// (None) or `target` leaves. Only a script of the server decides it: a game that could ask would see the whole map.
+    /// false: one of the two is not here, or they are the same.
+    pub fn spectate(&mut self, id: u16, target: Option<u16>) -> bool {
+        if target.is_some_and(|t| t == id || !self.players.contains_key(&t)) {
+            return false;
+        }
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        if p.watches != target {
+            p.watches = target;
+            let line = match target {
+                Some(t) => format!("spectate: {} watches {}", self.who(id), self.who(t)),
+                None => format!("spectate: {} watches no one now", self.who(id)),
+            };
+            self.log.push(line);
+        }
+        true
+    }
+
+    pub fn spectated(&self, id: u16) -> Option<u16> {
+        self.players.get(&id)?.watches
+    }
+
+    /// Where the player `id` watches is, when that one is in their routing bucket.
+    fn watched_pose(&self, id: u16) -> Option<Pose> {
+        let p = self.players.get(&id)?;
+        let e = self.entities.get(&p.watches?)?;
+        (e.bucket == p.bucket).then(|| e.pose.map(|(_, pose)| pose)).flatten()
+    }
+
     pub fn set_entity_routing_bucket(&mut self, net: u16, bucket: i32) -> bool {
         let Some(e) = self.entities.get_mut(&net) else { return false };
         if e.kind == ENTITY_PLAYER {
@@ -2295,7 +2327,8 @@ impl Core {
     fn rate_goes(&mut self, to: u16, net: u16, _kind: u8, t: u32, pose: &Pose) -> bool {
         let Some(me) = self.entities.get(&to) else { return true };
         let Some((_, my)) = me.pose else { return true };
-        let mut every = entities::rate_interval_ms(my.dist2(pose));
+        let from = self.watched_pose(to).map_or(f32::INFINITY, |w| w.dist2(pose));
+        let mut every = entities::rate_interval_ms(my.dist2(pose).min(from));
         // What it aims at (its WEAPON node: aiming, and the point within 12 m of this one) comes in full.
         if every > 0 && me.nodes.get(&NODE_WEAPON).and_then(|(_, d)| sync::aim_point(d)).is_some_and(|a| {
             let d = [a[0] - pose.pos[0], a[1] - pose.pos[1], a[2] - pose.pos[2]];
@@ -2429,8 +2462,8 @@ impl Core {
                 && r.bucket == bucket
                 && match (here, self.player_pos(rid)) {
                     (Some(a), Some(b)) => {
-                        let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-                        d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= range * range
+                        let within = |b: [f32; 3]| combat::dist(a, b) <= range;
+                        within(b) || self.watched_pose(rid).is_some_and(|w| within(w.pos))
                     }
                     _ => false,
                 };
@@ -2664,6 +2697,7 @@ impl Core {
                 objects: false,
                 objects_true: false,
                 objects_moves: false,
+                watches: None,
                 traffic: false,
                 crime: false,
             },
@@ -3427,7 +3461,8 @@ impl Core {
         let (bucket, knows_held) = (p.bucket, p.props_held);
         let entities = &self.entities;
         let place = |net: u16| entities.get(&net).and_then(|e| e.pose.map(|(_, p)| (p.pos, e.bucket)));
-        for tell in self.props.look(id, (at, bucket), self.cfg.range_in, self.cfg.range_out, knows_held, place) {
+        let watched = self.watched_pose(id).map(|w| w.pos);
+        for tell in self.props.look(id, (at, bucket), watched, self.cfg.range_in, self.cfg.range_out, knows_held, place) {
             match tell {
                 props::Tell::Show(k, prop) => self.blob_to(id, blob::KIND_PROP_SET, &blob::prop_shown(k.0, &prop)),
                 props::Tell::Hide(k) => self.blob_to(id, blob::KIND_PROP_GONE, &blob::prop_hidden(k.0, k.1)),
@@ -3963,6 +3998,10 @@ impl Core {
         self.world_objects.forget(id);
         for (bucket, m) in self.moved.forget(id) {
             self.tell_moved(id, bucket, m);
+        }
+        let watchers: Vec<u16> = self.players.iter().filter(|(_, p)| p.watches == Some(id)).map(|(&i, _)| i).collect();
+        for w in watchers {
+            self.spectate(w, None);
         }
         self.rate_next.retain(|&(to, net), _| to != id && net != id);
         if let Some(l) = self.record_stop(id) {
@@ -4762,6 +4801,7 @@ impl Core {
         for k in 0..sc.ids.len() {
             let id = sc.ids[k];
             let me = self.entities.get(&id).and_then(|e| e.pose).map(|p| p.1);
+            let watched = self.watched_pose(id);
             let my_bucket = self.players.get(&id).map(|p| p.bucket).unwrap_or(entities::DEFAULT_BUCKET);
             let p = self.players.get_mut(&id).unwrap();
             if p.plates == PlateSync::Waiting && p.tx.bulk_waiting() == 0 {
@@ -4780,7 +4820,14 @@ impl Core {
             // would give), or all of them (no pose yet: it sees everyone; or too few for a grid to pay).
             cand.clear();
             match (me, grid_on) {
-                (Some(m), true) => self.grid.near(m.pos, rout, cand),
+                (Some(m), true) => {
+                    self.grid.near(m.pos, rout, cand);
+                    if let Some(w) = watched {
+                        self.grid.near(w.pos, rout, cand);
+                        cand.sort_unstable();
+                        cand.dedup();
+                    }
+                }
                 _ => cand.extend(self.entities.keys().copied()),
             }
             for &net in cand.iter() {
@@ -4793,12 +4840,14 @@ impl Core {
                     continue;
                 }
                 // A player with no pose yet sees everyone; then within range, with hysteresis.
-                let keep = me.is_none_or(|me| me.dist2(&pose) <= if p.sees.contains(&net) { rout } else { rin });
+                // How near it is to them, or to the player they watch.
+                let near = me.map(|me| me.dist2(&pose).min(watched.map_or(f32::INFINITY, |w| w.dist2(&pose))));
+                let keep = near.is_none_or(|d| d <= if p.sees.contains(&net) { rout } else { rin });
                 if !keep {
                     continue;
                 }
                 sees.insert(net);
-                let dist_sq = me.map(|m| m.dist2(&pose)).unwrap_or(0.0);
+                let dist_sq = near.unwrap_or(0.0);
                 // relay_instant: this tick's newest pose already reached the players who saw the entity.
                 let relayed = e.relayed && e.fresh_since_tick && p.sees.contains(&net);
                 // The poses that came since the last tick before the newest, oldest first (the receiver puts each in

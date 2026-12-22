@@ -218,7 +218,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | I2 | Giving an item or money | Missing | Scripts can | 0 |
 | I3 | Getting into the same car | Done | | 100 |
 | I4 | Carrying or dragging another player | Partial | Carrying works for bodies | 40 |
-| I5 | Spectating a player | Partial | Through scripts | 40 |
+| I5 | Spectating a player | Partial | A server script says who watches whom (`VimpSpectate`, #573): the server sends the watcher what is around that player, however far, at full rate. Measured on a simulated network; not yet checked in the game. The camera is left to scripts, and there is no resource for it yet | 50 |
 | I6 | Proximity voice, in the car, by radio | Done | | 100 |
 | I7 | Chat bubbles, names, map blips | Done | A player with the chat open to type shows three moving dots on their name tag (NODE_TYPING), not yet checked in the game | 100 |
 

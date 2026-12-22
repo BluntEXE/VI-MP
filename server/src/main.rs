@@ -604,6 +604,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                 }
                 Out::Pvp { id, line } => core.pvp_command(id, &line),
                 Out::GlobalBlips { on } => core.set_global_blips(on),
+                Out::Spectate { id, target } => {
+                    if !core.spectate(id, (target != 0).then_some(target)) {
+                        log(&format!("VimpSpectate: player {id} cannot watch {target}: one of them is not here, or they are the same"));
+                    }
+                }
                 Out::PlayerBucket { id, bucket } => {
                     if !core.set_player_routing_bucket(id, bucket) {
                         log(&format!("SetPlayerRoutingBucket: no player {id}"));
