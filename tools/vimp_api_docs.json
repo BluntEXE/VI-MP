@@ -1990,6 +1990,36 @@
       "example": "local ok = SetVehicleNumberPlateText(vehicle, 'VIMP 42')"
     },
     {
+      "name": "GetVehicleSignText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."}
+      ],
+      "returns": [
+        {"name": "text", "type": "string|nil", "desc": "The number on the car, or nil if it has none."}
+      ],
+      "summary": "Reads the number on a police car.",
+      "example": "local number = GetVehicleSignText(vehicle)"
+    },
+    {
+      "name": "SetVehicleSignText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."},
+        {"name": "text", "type": "string", "desc": "1 to 3 letters, digits or hyphens. Letters become uppercase."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True if the text was put on the vehicle."}
+      ],
+      "summary": "Writes the number on a police car: roof, sides and plate.",
+      "notes": "Call it before the vehicle gets a livery that shows the number: the game draws it once. Only in this game: send the text to every client with an event.",
+      "example": "SetVehicleSignText(vehicle, '041')"
+    },
+    {
       "name": "GetVehicleFuelState",
       "category": "Game Helpers",
       "side": "client",

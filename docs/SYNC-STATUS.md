@@ -47,7 +47,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | L1 | Model (character, an NPC model set by a script) | Done | | 100 |
 | L2 | Clothes, changing clothes | Done | A resource's outfit pieces reach every player, in their own styles (#240) | 90 |
 | L3 | Hats, glasses, masks, props in the hand, hair | Partial | Hats and glasses travel with the outfit; props in the hand do not | 40 |
-| L4 | Tattoos, hair colour, face, body shape | Partial | Body shape and height through a resource, on any ped (`SetPedBodyShape`, #299), not yet checked in the game; tattoos, hair colour and face are not shared | 20 |
+| L4 | Tattoos, hair colour, face, body shape | Partial | Body shape and height through a resource, on any ped (`SetPedBodyShape`, #299), not yet checked in the game; tattoos, hair colour and face are not shared; a beard of an NPC model put on with `SetPlayerOutfitPiece` travels with the outfit (seen on a mirror copy, not with two players) | 20 |
 | L5 | Weapon in the hand, switching weapons | Done | A new weapon is sent once it has lasted 200 ms, so a passenger's game flipping it every frame is not seen | 100 |
 | L6 | Weapons carried on the body | Untested | | 90 |
 | L7 | Flashlight on, fishing rod, binoculars | Untested | | 90 |

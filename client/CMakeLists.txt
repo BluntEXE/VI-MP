@@ -236,6 +236,10 @@ target_compile_options(localplate_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(platesync_test platesync_test.cpp)
 target_compile_options(platesync_test PRIVATE /W4 /EHsc /utf-8)
 
+# signtext_test: signtext.h (the number on a police car) over a made-up item list, no game.
+add_executable(signtext_test signtext_test.cpp)
+target_compile_options(signtext_test PRIVATE /W4 /EHsc /utf-8)
+
 # mapper_test: mapper.h (map files of resources: .rmp and IMZ, props made and removed by distance), no game.
 add_executable(mapper_test mapper_test.cpp)
 target_compile_options(mapper_test PRIVATE /W4 /EHsc /utf-8)
@@ -424,6 +428,10 @@ target_link_libraries(pads_test PRIVATE xinput)
 # arm_test: arming a copy of another player (arm.h: give, wait, draw, put away), no game.
 add_executable(arm_test arm_test.cpp)
 target_compile_options(arm_test PRIVATE /W4 /EHsc /utf-8)
+
+# refbudget_test: how many references for the game's entities may still be made (refbudget.h), no game.
+add_executable(refbudget_test refbudget_test.cpp)
+target_compile_options(refbudget_test PRIVATE /W4 /EHsc /utf-8)
 
 # gear_test: what a player carries and does with their hands (gear.h: the loadout, gadget use, pointing), no game.
 add_executable(gear_test gear_test.cpp)

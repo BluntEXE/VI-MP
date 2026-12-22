@@ -122,6 +122,11 @@ jobs:
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/handheld_test" client/handheld_test.cpp
           "$RUNNER_TEMP/handheld_test"
 
+      - name: The game's table of references (offline)
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/refbudget_test" client/refbudget_test.cpp
+          "$RUNNER_TEMP/refbudget_test"
+
       - name: Resource vehicle request lifecycle (offline)
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -o "$RUNNER_TEMP/scriptvehiclejobs_test" client/scriptvehiclejobs_test.cpp
@@ -315,7 +320,7 @@ jobs:
         run: |
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'burst_test', 'combat_test', 'crashlog_test', 'deformation_test', 'freeroam_handoff_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'interp_test', 'jitter_test', 'loadscreen_test', 'localplate_test', 'map_catalog_test', 'mapper_test', 'nui_profile_test', 'nui_surface_generation_test', 'platesync_test', 'profiler_test', 'scriptpeds_test', 'syscursor_test', 'voice_local_test')
+          $tests = @('aim_test', 'burst_test', 'combat_test', 'crashlog_test', 'deformation_test', 'freeroam_handoff_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'interp_test', 'jitter_test', 'loadscreen_test', 'localplate_test', 'map_catalog_test', 'mapper_test', 'nui_profile_test', 'nui_surface_generation_test', 'platesync_test', 'profiler_test', 'scriptpeds_test', 'signtext_test', 'syscursor_test', 'voice_local_test')
           # Both targets build the same C# client project after linking; keep those builds separate.
           cmake --build build/client --config Release --parallel --target vimp
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
