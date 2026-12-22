@@ -408,6 +408,10 @@ target_compile_options(fuel_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(blast_test blast_test.cpp)
 target_compile_options(blast_test PRIVATE /W4 /EHsc /utf-8)
 
+# emote_test: an animation a resource plays on its player (emote.h), no game.
+add_executable(emote_test emote_test.cpp)
+target_compile_options(emote_test PRIVATE /W4 /EHsc /utf-8)
+
 # stun_test: the stun gun (stun.h), no game.
 add_executable(stun_test stun_test.cpp)
 target_compile_options(stun_test PRIVATE /W4 /EHsc /utf-8)
