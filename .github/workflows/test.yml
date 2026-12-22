@@ -74,6 +74,17 @@ jobs:
           python3 testdata/status-suite/tests/synctest_loopback.py target/release/vimp-server target/release/vimp-bot
           python3 testdata/status-suite/tests/synctest_world_loopback.py target/release/vimp-server target/release/vimp-bot
 
+      # One bot per thing a player does (running, fights, shots from a car...) on a real server, and one more client that
+      # says whether each arrives as it should. The same runs in memory over bad networks in cargo test above.
+      - name: Every synctest lane, watched (private loopback)
+        run: |
+          target/release/vimp-server --bind 127.0.0.1:27790 --max 64 > "$RUNNER_TEMP/lanes-server.txt" 2>&1 &
+          sleep 2
+          target/release/vimp-bot --server 127.0.0.1:27790 --synctest --check > "$RUNNER_TEMP/lanes.txt" 2>&1 || failed=1
+          kill %1
+          grep '^check:' "$RUNNER_TEMP/lanes.txt"
+          test -z "$failed"
+
       # Every client/*_test.cpp that needs neither Windows nor the game (gait, follow, animations, crouch, weapons,
       # combat, outfits...), found by the script, and the client's own protocol code (wire.h) against this server.
       - name: The client's tests, and its protocol against the server

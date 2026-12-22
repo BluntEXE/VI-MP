@@ -79,6 +79,8 @@ cargo test --release
 
 - **The submodule comes first.** The server's script tests read the example server in `server-data/`; without it
   they fail with missing files, not with a clear message.
+- `bot/tests/lanes_observed.rs` plays every `--synctest` lane against the server in memory and judges what another
+  player receives; `vimp-bot --synctest --check` does it over real sockets (docs/SYNC-TEST-CHECKLIST.md).
 - On Linux, test the crates that build there: `cargo test --release -p vimp-proto -p vimp-server -p vimp-bot`.
 - The wire format exists twice, in `proto/` (Rust) and `client/wire.h` (C++). A change to one needs the other, and
   both have tests (`cargo test -p vimp-proto`, and `wire_test`, below).

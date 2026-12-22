@@ -11,6 +11,7 @@
 //! a player, for the `synctest` resource (synctest.rs).
 
 mod activities;
+mod check;
 mod jumptest;
 
 mod ramtest;
@@ -82,6 +83,8 @@ struct Cfg {
     /// --hit-cars (with --synctest): the `car` lane's bot breaks a window (and every other time a tyre) of each
     /// player's car within 60 m of it every 6 s, as a player who shoots it would (KIND_VEH_HIT, C12).
     hit_cars: bool,
+    /// --check (with --synctest): a client of its own watches the lanes and says PASS or FAIL for each (check.rs).
+    check: bool,
     suite: Option<Suite>,
     lanes: Vec<synctest::Kind>,
     heading: f32,
@@ -99,6 +102,8 @@ fn usage() -> ! {
          \x20        [--synctest [--lanes shoot,reload | --suite mixed|crowd|traffic|chase|interaction|dynamic --count N] [--center x,y,z --heading deg]]   (a row of bots, each walking, running, jumping, aiming,\n\
          \x20                       shooting, fighting, drawing a rifle, driving, steering or sounding a siren on its own\n\
          \x20                       lane; the synctest resource says /synctest; --list-lanes lists names)\n\
+         \x20        [--check]   (with --synctest: all lanes, or those of --lanes, watched for a minute by one more client that says\n\
+         \x20                       PASS or FAIL for each and exits 1 if any fails; no game or resource needed)\n\
          \x20        [--hit-cars]   (with --synctest: the car lane's bot breaks windows and tyres of players' cars near it)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
 \n\
@@ -141,6 +146,7 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         drops: false,
         jumptest: false,
         synctest: false,
+        check: false,
         hit_cars: false,
         suite: None,
         lanes: Vec::new(),
@@ -176,6 +182,10 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         }
         if k == "--synctest" {
             c.synctest = true;
+            continue;
+        }
+        if k == "--check" {
+            c.check = true;
             continue;
         }
         if k == "--hit-cars" {
@@ -274,6 +284,13 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
             _ => usage(),
         }
     }
+    if c.check {
+        if !c.synctest || c.suite.is_some() || c.seconds.is_some() {
+            eprintln!("--check goes with --synctest, without --suite or --seconds");
+            usage();
+        }
+        c.center = c.center.or(Some([0.0, 0.0, 30.0]));
+    }
     if let Some(suite) = c.suite {
         if !c.synctest || !c.server.ip().is_loopback() || !count_given || !(2..=200).contains(&c.count)
             || lanes_given || names_given || c.activities || c.jumptest || c.ghost.is_some() || c.replay.is_some()
@@ -295,7 +312,7 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
             usage();
         }
         if !lanes_given {
-            c.lanes = synctest::LANES.to_vec();
+            c.lanes = if c.check { synctest::available_lanes().collect() } else { synctest::LANES.to_vec() };
         }
         c.count = c.lanes.len();
         c.names = c.lanes.iter().copied().map(synctest::bot_name).collect();
@@ -480,6 +497,7 @@ fn main() {
     let mut next_send = Instant::now();
     let mut next_status = 0u64;
     let mut buf = [0u8; 1500];
+    let mut checker = c.check.then(|| check::Checker::new(c.center.unwrap_or_default()).expect("socket"));
     println!("{} bot(s) -> {}", c.count, c.server);
     loop {
         let now = ms();
@@ -494,6 +512,15 @@ fn main() {
             }
             println!("done: bye sent");
             return;
+        }
+        if let Some(judge) = &mut checker {
+            let playing = bots.iter().all(|b| b.lane.placed());
+            if let Some(code) = judge.step(c.server, &ms, playing, &c.lanes) {
+                for b in &mut bots {
+                    let _ = b.sock.send_to(&b.cl.bye(), c.server);
+                }
+                std::process::exit(code)
+            }
         }
         let n_bots = bots.len();
         if c.activities && now >= next_status {
@@ -557,6 +584,7 @@ fn main() {
                 if c.synctest {
                     // Its car's plate, and on the `car` lane a player's dents (HELLO_DEFORMATION needs HELLO_VEHICLES).
                     b.cl.send_blob(blob::KIND_HELLO_PLATES, &[]);
+                    b.lane.hello(&mut b.cl);
                     if b.lane.takes_dents() {
                         b.cl.hello_vehicles();
                         b.cl.send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
@@ -636,6 +664,7 @@ fn main() {
                     blob::KIND_HELLO_PLATES if c.synctest => b.lane.plates_ready = true,
                     blob::KIND_HELLO_DEFORMATION if c.synctest => b.lane.dents_ready = true,
                     blob::KIND_HELLO_VEH_HITS if c.synctest => b.lane.veh_hits_ready = true,
+                    _ if c.synctest && b.lane.on_blob(kind, &body) => {}
                     blob::KIND_VEH_HIT if c.synctest => b.lane.on_veh_hit(&mut b.cl, &body),
                     blob::KIND_DEFORMATION if c.synctest => b.lane.dent_echo(&body),
                     blob::KIND_EVENT => {
@@ -762,16 +791,10 @@ fn main() {
                 cl.remotes.get(&net).and_then(|r| r.nodes.get(&NODE_IDENTITY)).map(|n| String::from_utf8_lossy(&n.1).into_owned())
             };
             if c.synctest {
-                if b.lane.kind == synctest::Kind::Melee && b.lane.partner == 0 {
-                    let want = if c.suite.is_some() {
-                        c.names[bi - 1].clone() // The preceding lane is its paired partner.
-                    } else {
-                        synctest::bot_name(synctest::Kind::Shoot)
-                    };
-                    if let Some(&n) = b.cl.remotes.keys().find(|&&n| name_of(&b.cl, n).as_deref() == Some(want.as_str())) {
-                        b.lane.partner = n;
-                        println!("{}: fights {want} (#{n})", b.cl.name);
-                    }
+                // In a suite the preceding lane is its paired partner.
+                let paired = (c.suite.is_some() && b.lane.kind == synctest::Kind::Melee).then(|| c.names[bi - 1].as_str());
+                if let Some(want) = b.lane.find_partner(&b.cl, paired) {
+                    println!("{}: its partner is {want} (#{})", b.cl.name, b.lane.partner);
                 }
                 if let (Some(ctr), false) = (c.center, b.lane.placed()) {
                     let f = synctest::Field::new(ctr, c.heading.to_radians(), synctest::LENGTH_M, synctest::GAP_M);
