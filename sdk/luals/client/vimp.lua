@@ -106,6 +106,12 @@ function DeleteVehicle(entity) end
 ---@param disable boolean #Disable flag.
 function DisableControlAction(padIndex, control, disable) end
 
+--- Hides a key from the IsRawKey* functions until the next frame, and says whether it is held.
+--- Only scripts are affected: the game still gets the key (SetGameKeyboardBlocked blocks the whole keyboard). The IsDisabledRawKey* functions still see it.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is held.
+function DisableRawKeyThisFrame(vkCode) end
+
 --- Returns all active player indices known to the client.
 --- Only includes remote players currently in scope (within vimp_range, default 300 m).
 ---@return table #Array of client player indices including the local player.
@@ -209,6 +215,26 @@ function GetVehicleSignText(vehicle) end
 ---@return string|nil #Failure reason ('unknown weapon', 'refused', 'not allowed') when ok is false.
 function GiveWeaponToPed(ped, weapon, ammo) end
 
+--- As IsRawKeyDown, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is held.
+function IsDisabledRawKeyDown(vkCode) end
+
+--- As IsRawKeyPressed, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key went down this frame.
+function IsDisabledRawKeyPressed(vkCode) end
+
+--- As IsRawKeyReleased, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key was let go this frame.
+function IsDisabledRawKeyReleased(vkCode) end
+
+--- As IsRawKeyUp, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is not held.
+function IsDisabledRawKeyUp(vkCode) end
+
 --- Returns whether NUI keep-input mode is currently enabled.
 ---@return boolean #True if SetNuiFocusKeepInput(true) is active.
 function IsNuiFocusKeepingInput() end
@@ -227,6 +253,30 @@ function IsPauseMenuActive() end
 ---@param playerIndex integer #Client player index (-1 or PlayerId() for local player).
 ---@return boolean #True if the local player is dead; currently returns false for remote indices.
 function IsPlayerDead(playerIndex) end
+
+--- Whether a key is held, while the game has the keyboard.
+--- Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is held.
+function IsRawKeyDown(vkCode) end
+
+--- Whether a key went down this frame, while the game has the keyboard.
+--- Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key went down this frame.
+function IsRawKeyPressed(vkCode) end
+
+--- Whether a key was let go this frame, while the game has the keyboard.
+--- Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key was let go this frame.
+function IsRawKeyReleased(vkCode) end
+
+--- Whether a key is not held, while the game has the keyboard.
+--- A key DisableRawKeyThisFrame hid this frame is up here. An index out of range gives false.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is not held.
+function IsRawKeyUp(vkCode) end
 
 --- Shorthand for Player(-1) on the client, exposing LocalPlayer.state.
 ---@type VimpStateOwner
@@ -264,6 +314,17 @@ function MumbleClearVoiceTargetChannels(targetId) end
 --- Documented with MumbleClearVoiceTargetChannels; this alias has no separate typed signature.
 ---@type function
 MumbleClearVoiceTargetPlayers = function(...) end
+
+--- Does nothing: VI:MP's voice channels need no making.
+--- Kept so FiveM voice resources that call it run.
+---@param channel integer #Voice channel number.
+function MumbleCreateChannel(channel) end
+
+--- Whether a voice channel exists.
+--- VI:MP's channels are numbers that need no making, so every one from 0 up exists.
+---@param channel integer #Voice channel number.
+---@return boolean #True for every channel from 0 up.
+function MumbleDoesChannelExist(channel) end
 
 --- Returns the current script-configured proximity voice distance.
 ---@return number #Current talker proximity distance in meters (default 3.0 when script-driven).

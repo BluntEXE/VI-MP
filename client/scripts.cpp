@@ -30,6 +30,7 @@
 #include "map_tooltip.h"
 #include "blip_scale.h"
 #include "voice.h"
+#include "rawkeys.h"
 #include "filecache.h"
 #include "sessionseal.h"
 #include "cs.h"
@@ -3172,6 +3173,27 @@ bool gameFocused();
 // GetGamepadButtons (VI:MP): the pad's XINPUT_GAMEPAD_* buttons (A is cross, B circle), or nil with no pad, the game
 // not in front, or a ViceHook without getPadState. ViceHook's merged pads (XInput, and larp's SDL pads), never blocked:
 // while a page holds the keyboard, blockGameInput hides the d-pad, A and B from every other reader of the pad.
+// FiveM's IsRawKey* functions (rawkeys.h): read once a frame by the tick, from a script's first ask on.
+rawkeys::State g_raw;
+bool g_rawFocused = false;  // whether keys counted at the latest tick
+bool asyncHeld(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+// raw_key(vk, ask, evenDisabled): ask 0 down, 1 pressed, 2 released, 3 up.
+int h_raw_key(lua_State* L) {
+    const int64_t vk = lua_isinteger(L, 1) ? lua_tointeger(L, 1) : 0;
+    const lua_Integer a = luaL_checkinteger(L, 2);
+    rawkeys::start(g_raw, g_rawFocused, asyncHeld);
+    lua_pushboolean(L, a >= 0 && a <= 3 && rawkeys::ask(g_raw, vk, static_cast<rawkeys::Ask>(a), lua_toboolean(L, 3) != 0));
+    return 1;
+}
+
+int h_raw_key_disable(lua_State* L) {
+    const int64_t vk = lua_isinteger(L, 1) ? lua_tointeger(L, 1) : 0;
+    rawkeys::start(g_raw, g_rawFocused, asyncHeld);
+    lua_pushboolean(L, rawkeys::disable(g_raw, vk));
+    return 1;
+}
+
 int h_pad_buttons(lua_State* L) {
     using PadFn = BOOL (*)(VhPad*);  // looked up: getPadState is newer than ViceHook 0.3.2 (sdk/inc/main.h)
     static const PadFn get = reinterpret_cast<PadFn>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "getPadState"));
@@ -3383,7 +3405,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"resources", h_resources}, {"joaat", h_joaat}, {"my_server_id", h_my_server_id},
         {"server_endpoint", h_server_endpoint}, {"game_build", h_game_build},
         {"voice", h_voice}, {"voice_ptt", h_voice_ptt}, {"voice_talking", h_voice_talking}, {"voice_state", h_voice_state},
-        {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
+        {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap},
+        {"raw_key", h_raw_key}, {"raw_key_disable", h_raw_key_disable}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
         {"launcher_language", h_launcher_language},
         {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
@@ -4017,6 +4040,8 @@ void tick() {
                                        : gameFocused() || (nui::focused() && nui::keepingInput() && nui::helperFocused())) &&
                             !(g_env.keysTaken && g_env.keysTaken()),
                         wasFocused);
+    g_rawFocused = focused;
+    rawkeys::frame(g_raw, focused, asyncHeld);
     for (size_t i = 0; i < g_keys.size(); ++i) {
         KeyMap k = g_keys[i];
         bool down = keyheld::down((GetAsyncKeyState(k.vk) & 0x8000) != 0, focused, g_keys[i].stale);
