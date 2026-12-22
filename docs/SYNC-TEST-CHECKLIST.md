@@ -50,6 +50,7 @@ before and after a change to compare. A server with `vimp_client_logs on` keeps 
 other players are read the same way. Its last column only says where to look. A bot's seconds in its seat count in
 the car columns, not in the on-foot ones (the driver sits a metre from its pose on purpose).
 
+| F17, X6 | none: `vimp-bot --scenario ride --server <ip:port>` | No game needed: one bot drives at 20 m/s, one stands and walks on the bed, one watches, with 0 to 200 ms of ping; it ends with `ride: ok`. In a game: one player stands on the bed or the roof of a car another one drives. A third player, and the driver, see them stay in their place, turning with it, and step off where they really do. `vimp.log` says `ride: we stand on vehicle N; sent` in one and `ride: player N stands on vehicle N` in the others. |
 | ID | Lane | What the observer must verify |
 | --- | --- | --- |
 | F1 | `turn` | The copy changes heading in place without translating or changing gait. |

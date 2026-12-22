@@ -38,7 +38,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | F14 | Walking hurt (low health) | Partial | The copy limps under 30 % health | 60 |
 | F15 | Teleports (scripts, respawn, `/tp`) | Untested | The copy is placed there without drawing the way, with its AI and animation brought up to date in the same frame (`FORCE_PED_AI_AND_ANIMATION_UPDATE`, #315) | 85 |
 | F16 | Going in and out of an interior | Missing | | 0 |
-| F17 | Walking on something that moves (a train roof, a boat deck, a pickup's bed) | Missing | | 0 |
+| F17 | Walking on something that moves (a train roof, a boat deck, a pickup's bed) | Untested | On a shared vehicle a player's game says on which and where, and the others hold the copy there (node RIDE, #567). With bots at 20 m/s and 40 ms of ping: 2.5 m off their place before, at most 0.25 m now, and only while walking on it. The copy slides rather than steps while its player walks on it. Trains are not shared. Not yet checked in the game | 50 |
 
 ## Look, gear and small actions
 
@@ -147,7 +147,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | X3 | A car hits a player on foot | Partial | Damage works; the point of contact is off | 50 |
 | X4 | A car hits a shared NPC | Partial | Damage works; the ragdoll in part | 60 |
 | X5 | A player pushes another | Partial | | 40 |
-| X6 | A player standing on another player's car | Missing | | 0 |
+| X6 | A player standing on another player's car | Untested | As F17: the copy goes with the car it stands on (#567). Not yet checked in the game | 55 |
 | X7 | A car pushes a loose object (a cone, a dumpster) | Partial | Only whether it is broken travels | 40 |
 | X8 | An explosion throws cars and people | Partial | Explosion damage is off by default | 40 |
 
