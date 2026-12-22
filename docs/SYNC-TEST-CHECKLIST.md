@@ -83,8 +83,8 @@ the car columns, not in the on-foot ones (the driver sits a metre from its pose 
 | C7 | `grab`, `held` | One drags the other 3 m and throws them down. The protocol has no grab: they are two players who move together, so the copies are not expected to hold each other. |
 | C9 | `throw` | A grenade every 5 s, and its blast (fire, sound) 12 m down the lane 1.5 s after the throw. It lasts under a second: `explosions: #N's at ... shown` in `vimp.log` says when. The grenade itself is not drawn: the bot does not know its model. |
 | C1 | `swap` | Pistol, rifle, knife, empty hands, 1.5 s each, each in hand in time. |
-| V5 | `drift` | Laps of 8 m radius, past the far end of the lanes and clear of their cars, with the nose 0.5 rad further in than the path, wheels turned against it, 4 s of handbrake. |
-| C11, V7, V8 | `driveby`, `gunner` | Laps of 12 m radius, beyond `drift`'s. The driver gets in on the left and the gunner on the right, without walking round the car. Both shoot out of it while it moves, each from its own seat, and stay in it. |
+| V5 | `drift` | Laps of 8 m radius, to the left of the first lane and beyond `driveby`, with the nose 0.5 rad further in than the path, wheels turned against it, 4 s of handbrake. |
+| C11, V7, V8 | `driveby`, `gunner` | Laps of 12 m radius, just to the left of the first lane. The driver gets in on the left and the gunner on the right, without walking round the car. Both shoot out of it while it moves, each from its own seat, and stay in it. |
 | V4, V9 | `jumpout` | Jumps out at speed and rolls; its car rolls on and stops; it walks there and gets in again. |
 
 For parts tests, use a known four-door fixture with the expected hood, trunk, tyre and glass slots

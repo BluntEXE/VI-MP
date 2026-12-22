@@ -845,10 +845,10 @@ impl Field {
         }
     }
 
-    /// In front of the middle of the row: from there every lane of a long row is near enough for all its poses (the
+    /// In front of the middle of the row, the circles beside it too: from there every lane of a long row is near enough for all its poses (the
     /// server sends fewer of who is far). The player who starts the lanes stands before the people's lanes instead.
     pub fn middle(&self, people: usize, total: usize) -> [f32; 3] {
-        let x = (self.lane_x(0, people, total) + self.lane_x(total.saturating_sub(1), people, total)) / 2.0;
+        let x = (self.lane_x(0, people, total) - stunts::BESIDE_M + self.lane_x(total.saturating_sub(1), people, total)) / 2.0;
         self.at(x, -START_M)
     }
 
@@ -1306,7 +1306,10 @@ impl Lane {
     }
 
     fn lane_x(&self, f: Field) -> f32 {
-        f.lane_x(self.index, self.foot_lanes, self.lane_count)
+        match stunts::beside_the_lanes(self.kind) {
+            Some(x) if !f.alone => f.lane_x(0, self.foot_lanes, self.lane_count) + x,
+            _ => f.lane_x(self.index, self.foot_lanes, self.lane_count),
+        }
     }
 
     fn at(&self, f: Field, along: f32) -> [f32; 3] {

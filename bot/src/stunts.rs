@@ -142,10 +142,10 @@ const DRIFT_LAPS: f32 = 2.0;
 const DRIFT_SLIP: f32 = 0.5;
 pub const DRIVEBY_RADIUS: f32 = 12.0;
 const DRIVEBY_LAPS: f32 = 2.0;
-/// How far past the lane's far end the middle of each circle is. They reach over the lanes to their left, so the nearest
-/// point stays 6 m clear of the cars that drive to that end, and the two circles as far from each other.
-const DRIFT_PAST_M: f32 = DRIFT_RADIUS + 6.0;
-const DRIVEBY_PAST_M: f32 = DRIFT_PAST_M + DRIFT_RADIUS + 6.0 + DRIVEBY_RADIUS;
+/// How far down the lanes the middle of each circle is.
+const CIRCLE_M: f32 = 15.0;
+/// How far apart the circles, and the nearest one and the first lane, stay.
+const CLEAR_M: f32 = 6.0;
 
 /// A car going round to the left of a point `middle` metres down its lane, `turned` radians from its start, its nose
 /// `slip` further in than its path.
@@ -157,6 +157,19 @@ fn circle(middle: f32, radius: f32, turned: f32, slip: f32) -> Ride {
         ..Ride::default()
     }
 }
+
+/// Where the lanes that go round run: this far to the right of the first lane (so, to its left). Past the lanes' far end
+/// there is grass and signs at the airport; on this side the runway is free.
+pub fn beside_the_lanes(k: Kind) -> Option<f32> {
+    match k {
+        Kind::DriveBy => Some(-CLEAR_M),
+        Kind::Drift => Some(-CLEAR_M - 2.0 * DRIVEBY_RADIUS - CLEAR_M),
+        _ => None,
+    }
+}
+
+/// How far to the left of the first lane the circles reach.
+pub const BESIDE_M: f32 = 2.0 * (CLEAR_M + DRIVEBY_RADIUS + DRIFT_RADIUS);
 
 /// The driver's door, or the passenger's, of a car: where who gets in or out stands.
 pub fn door(c: &Ride, right: bool) -> (f32, f32) {
@@ -351,7 +364,7 @@ pub fn act(k: Kind, elapsed: u64, length: f32, gap: f32) -> Act {
             // Laps with the tail out: the nose further in than the path, the wheel turned against it.
             let u = if elapsed < intro { 0.0 } else { ease(t, 0, round_ms(k)) };
             let on = (u * (1.0 - u) * 4.0).min(1.0);
-            let mut c = circle(length + DRIFT_PAST_M, DRIFT_RADIUS, u * DRIFT_LAPS * TAU, DRIFT_SLIP * on);
+            let mut c = circle(CIRCLE_M, DRIFT_RADIUS, u * DRIFT_LAPS * TAU, DRIFT_SLIP * on);
             (c.steer, c.throttle, c.handbrake) = (0.6 * on, on, if (6_000..10_000).contains(&t) { 1.0 } else { 0.0 });
             seat(&mut a, c, elapsed, false);
         }
@@ -359,13 +372,13 @@ pub fn act(k: Kind, elapsed: u64, length: f32, gap: f32) -> Act {
             // Laps shooting out of the window at the middle of the circle.
             let u = if elapsed < intro { 0.0 } else { ease(t, 0, round_ms(k)) };
             let on = (u * (1.0 - u) * 4.0).min(1.0);
-            let mut c = circle(length + DRIVEBY_PAST_M, DRIVEBY_RADIUS, u * DRIVEBY_LAPS * TAU, 0.0);
+            let mut c = circle(CIRCLE_M, DRIVEBY_RADIUS, u * DRIVEBY_LAPS * TAU, 0.0);
             (c.steer, c.throttle) = (-0.4 * on, on);
             seat(&mut a, c, elapsed, false);
             if a.seated {
                 a.held = PISTOL;
                 if elapsed >= intro && (3_000..17_000).contains(&t) {
-                    a.aim = Some([length + DRIVEBY_PAST_M, -DRIVEBY_RADIUS, 0.0]);
+                    a.aim = Some([CIRCLE_M, -DRIVEBY_RADIUS, 0.0]);
                 }
             }
         }
@@ -531,20 +544,19 @@ mod tests {
 
     /// No script jumps: between two sends it moves no faster than what it does allows, except where it says it teleports,
     /// also over the end of a round.
-    /// The circles keep clear of the lanes they reach over and of each other: a car (5 m long, drawn up to a few metres
-    /// off) on one never meets one on another.
+    /// The circles keep clear of the lanes and of each other: a car (5 m long, drawn up to a few metres off) on one never
+    /// meets one on another.
     #[test]
     fn circles_are_clear_of_the_other_cars() {
-        for (length, gap) in [(25.0, 3.0), (10.0, 1.8)] {
-            let alongs = |k: Kind| {
-                let cars = (0..intro_ms(k) + round_ms(k)).step_by(50).filter_map(move |t| act(k, t, length, gap).car);
-                cars.fold((f32::MAX, f32::MIN), |(lo, hi), c| (lo.min(c.along), hi.max(c.along)))
-            };
-            let (drift, driveby) = (alongs(Kind::Drift), alongs(Kind::DriveBy));
-            assert!(alongs(Kind::JumpOut).1 <= length.max(12.0) + 0.01);
-            assert!(drift.0 >= length + 5.9, "drift comes back to {:.1} m", drift.0);
-            assert!(driveby.0 >= drift.1 + 5.9, "driveby at {:.1} m, drift at {:.1} m", driveby.0, drift.1);
-        }
+        let sides = |k: Kind| {
+            let at = beside_the_lanes(k).unwrap();
+            let cars = (0..intro_ms(k) + round_ms(k)).step_by(50).filter_map(move |t| act(k, t, 25.0, 3.0).car);
+            cars.fold((f32::MAX, f32::MIN), |(lo, hi), c| (lo.min(at + c.side), hi.max(at + c.side)))
+        };
+        let (drift, driveby) = (sides(Kind::Drift), sides(Kind::DriveBy));
+        assert!(driveby.1 <= -5.9, "driveby reaches {:.1} m", driveby.1);
+        assert!(drift.1 <= driveby.0 - 5.9, "drift reaches {:.1} m, driveby {:.1} m", drift.1, driveby.0);
+        assert!(drift.0 >= -BESIDE_M - 0.1, "drift goes out to {:.1} m", drift.0);
     }
 
     #[test]
