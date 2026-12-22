@@ -21,7 +21,7 @@ constexpr GameFn kRestoreChecks[] = {
 bool available() {
     static const bool verified = [] {
         const auto base = reinterpret_cast<uintptr_t>(getGameBase());
-        if (!base || getGameVersion() != kBuild) {
+        if (!base || ::vimp::gamehost::runtime_info().game_build_stamp() != kBuild) {
             logf("deformation: unsupported game build");
             return false;
         }

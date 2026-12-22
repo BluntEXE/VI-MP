@@ -5,6 +5,9 @@
 #include <cstring>
 #include <string>
 
+#include "gamehost/natives.h"
+#include "gamehost/runtime.h"
+
 #ifdef _MSC_VER
 #include <windows.h>
 static void fault() { RaiseException(EXCEPTION_ACCESS_VIOLATION, 0, 0, nullptr); }
@@ -43,8 +46,6 @@ bool haveNative = true;
 int signatures = 0;
 const GameFn* mismatch = nullptr;
 void* getGameBase() { return storage; }
-unsigned getGameVersion() { return version; }
-bool nativeExists(uint64_t hash) { return haveNative && hash == 0x326D86CE4371B078ull; }
 bool headMatches(uintptr_t base, const GameFn& f) {
     ++signatures;
     return base == address(storage) && &f != mismatch;
@@ -184,5 +185,12 @@ int exercise() {
 }
 
 }  // namespace test
+
+// The two GameHost services the header asks for, answered here instead of by the game.
+const vimp::gamehost::RuntimeInfo& vimp::gamehost::runtime_info() noexcept {
+    static const RuntimeInfo info{[]() -> std::uint32_t { return test::version; }, nullptr};
+    return info;
+}
+bool vimp::gamehost::has_native(NativeId id) { return test::haveNative && id.value == 0x326D86CE4371B078ull; }
 
 int main() { return test::exercise(); }

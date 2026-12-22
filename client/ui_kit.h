@@ -9,9 +9,10 @@
 // It knows nothing about the game: ui.h turns players into the plain *View structs below, and
 // ui_preview.cpp draws the same structs on a picture, without the game.
 //
-// Include at file scope, after the declarations of drawRect, drawText, drawImage and createTexture.
+// The game and the standalone preview supply their own implementations of GameRenderer.
 // Everything is in pixels of the game window; `U` is one pixel of the 1080p design.
 #pragma once
+#include "gamehost/renderer.h"
 #include <objidl.h>
 namespace Gdiplus { using std::max; using std::min; }
 #pragma warning(push)
@@ -68,7 +69,7 @@ inline float u(float v) { return std::round(v * U); }
 
 inline void rect(float x, float y, float w, float h, uint32_t rgb, float a = 1.0f) {
     if (w <= 0 || h <= 0 || a <= 0.003f) return;
-    drawRect(x / W, y / H, w / W, h / H, rgba(rgb, a));
+    ::vimp::gamehost::GameRenderer::rect(x / W, y / H, w / W, h / H, rgba(rgb, a));
 }
 
 // ---- GDI+ and the fonts -------------------------------------------------------------------------------
@@ -194,7 +195,7 @@ inline int publish(Gdiplus::Bitmap& bmp) {
     if (bmp.Save(path.c_str(), &g_png, nullptr) != Gdiplus::Ok) return -1;
     ++g_textures;
     ++g_made;
-    return createTexture(narrow(path).c_str());
+    return ::vimp::gamehost::GameRenderer::loadTexture(narrow(path).c_str());
 }
 
 inline bool mayRender() { return g_made < kPerFrame && g_textures < kMaxTextures; }
@@ -297,10 +298,10 @@ inline float text(const std::string& s, float x, float y, float size, Font f, ui
     y = std::round(y);
     const Tex* t = g_ready ? textTex(s, f, px, track, rgb, shadow) : nullptr;
     if (t && t->id >= 0) {
-        drawImage(t->id, (left - t->pad) / W, y / H, static_cast<float>(t->w) / W, static_cast<float>(t->h) / H, a);
+        ::vimp::gamehost::GameRenderer::image(t->id, (left - t->pad) / W, y / H, static_cast<float>(t->w) / W, static_cast<float>(t->h) / H, a);
     } else {
         // Not rendered yet (or GDI+ is missing): ViceHook's own text, about the same size.
-        drawText(s.c_str(), left / W, (y + px * 0.08f) / H, px * 0.82f / H, rgba(rgb, a), 0);
+        ::vimp::gamehost::GameRenderer::text(s.c_str(), left / W, (y + px * 0.08f) / H, px * 0.82f / H, rgba(rgb, a), 0);
     }
     return adv;
 }
@@ -340,7 +341,7 @@ inline void slant(float x, float y, float w, float h, uint32_t rgb, float a = 1.
     int iw = static_cast<int>(std::round(w)), ih = static_cast<int>(std::round(h));
     int id = shapeTex(0, iw, ih, rgb);
     x = std::round(x); y = std::round(y);
-    if (id >= 0) drawImage(id, x / W, y / H, static_cast<float>(iw) / W, static_cast<float>(ih) / H, a);
+    if (id >= 0) ::vimp::gamehost::GameRenderer::image(id, x / W, y / H, static_cast<float>(iw) / W, static_cast<float>(ih) / H, a);
     else rect(x, y, static_cast<float>(iw), static_cast<float>(ih), rgb, a);
 }
 
@@ -351,7 +352,7 @@ inline void plate(float x, float y, float w, float h, uint32_t rgb, float a) {
     int id = shapeTex(1, static_cast<int>(l), static_cast<int>(h), rgb);
     if (id < 0) { rect(x, y, w, h, rgb, a); return; }
     rect(x, y, w - l, h, rgb, a);
-    drawImage(id, (x + w - l) / W, y / H, l / W, h / H, a);
+    ::vimp::gamehost::GameRenderer::image(id, (x + w - l) / W, y / H, l / W, h / H, a);
 }
 
 // The brand's stripe: three slanted bands, flamingo, sunset and aqua (5 : 2 : 1).
@@ -411,7 +412,7 @@ inline float logo(float x, float y, float size, uint32_t rgb, bool mono, float a
         it = g_logos.emplace(k, t).first;
     }
     const Tex& t = it->second;
-    if (t.id >= 0) drawImage(t.id, (std::round(x) - t.pad) / W, std::round(y) / H, static_cast<float>(t.w) / W, static_cast<float>(t.h) / H, a);
+    if (t.id >= 0) ::vimp::gamehost::GameRenderer::image(t.id, (std::round(x) - t.pad) / W, std::round(y) / H, static_cast<float>(t.w) / W, static_cast<float>(t.h) / H, a);
     return t.adv;
 }
 
@@ -952,7 +953,7 @@ inline uint64_t plainWarm() {
     float px = std::max(6.0f, std::round(std::round(u(21)) * 0.86f));
     static const char* kSample = "Hola \xC3\xA1\xC3\xA9\xC3\xAD\xC3\xB3\xC3\xBA \xC3\xB1 \xC3\xA7 \xC2\xBF? \xC2\xA1! \xE2\x82\xAC";
     plainMeasure(kSample, px);
-    drawText(kSample, 0.0f, 0.0f, px / H, rgba(0x000000, 1.0f / 255.0f), 0);
+    ::vimp::gamehost::GameRenderer::text(kSample, 0.0f, 0.0f, px / H, rgba(0x000000, 1.0f / 255.0f), 0);
     return GetTickCount64() - t0;
 }
 
@@ -960,8 +961,8 @@ inline uint64_t plainWarm() {
 inline float plain(const std::string& s, float x, float y, float size, uint32_t rgb, float a = 1.0f) {
     if (s.empty()) return 0;
     float px = std::max(6.0f, std::round(size));
-    drawText(s.c_str(), (x + 1) / W, (y + 1) / H, px / H, rgba(0x000000, 0.75f * a), 0);
-    drawText(s.c_str(), x / W, y / H, px / H, rgba(rgb, a), 0);
+    ::vimp::gamehost::GameRenderer::text(s.c_str(), (x + 1) / W, (y + 1) / H, px / H, rgba(0x000000, 0.75f * a), 0);
+    ::vimp::gamehost::GameRenderer::text(s.c_str(), x / W, y / H, px / H, rgba(rgb, a), 0);
     return plainMeasure(s, px);
 }
 

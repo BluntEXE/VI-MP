@@ -150,7 +150,7 @@ std::unordered_set<uintptr_t> keptPointers(Ped me, int& n, std::unordered_set<ui
     };
     auto addWithCar = [&](Ped p) {
         add(p);
-        if (p.valid() && PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE))
+        if (p.valid() && pedread::read(p, pedread::State::in_any_vehicle))
             add(vh::invoke<Entity>(0xE5D157829F6B52FEull, p, FALSE));  // GET_VEHICLE_PED_IS_USING
     };
     addWithCar(me);
@@ -176,7 +176,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
         kit::chatNote("clearworld", "already clearing", kit::kSun);
         return false;
     }
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         if (quiet) {
             if (!g_sweep.startSaid) logf("world sweep: only build 1.0.2.1 is known (0x2A6520); off");
             g_sweep.startSaid = true;
@@ -281,13 +281,13 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
                     ++j.skipPlayer;
                     continue;
                 }
-                if (sharing && !PED::IS_PED_IN_ANY_VEHICLE(t.ref, FALSE, FALSE, FALSE) &&
+                if (sharing && !pedread::read(t.ref, pedread::State::in_any_vehicle) &&
                     (d > npcsync::radius() || !npcsync::full()) && !npcsync::yieldsAt(x, y, z)) {
                     ++j.skipShared;
                     continue;
                 }
                 // In a car we keep (a remote's copy, or shared traffic): stays.
-                if (PED::IS_PED_IN_ANY_VEHICLE(t.ref, FALSE, FALSE, FALSE)) {
+                if (pedread::read(t.ref, pedread::State::in_any_vehicle)) {
                     Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, t.ref, FALSE);
                     uintptr_t vp = v.valid() ? resolveEntity(&v) : 0;
                     if (vp && (keep.count(vp) || trafficsync::shares(vp))) {
@@ -355,7 +355,7 @@ struct NewPeds {
 void newPedsStep(Ped me, uint64_t now) {
     if (!g_cfg.playersOnly || !g_cfg.emptyWorld || g_refBroken) return;
     if (freeroam::g.on && freeroam::g.peds >= 0) return;  // freeroam_peds sets the people: they stay
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         if (!g_new.startSaid) logf("world sweep new: only build 1.0.2.1 is known (0x2A6520); off");
         g_new.startSaid = true;
         return;
@@ -404,7 +404,7 @@ void newPedsStep(Ped me, uint64_t now) {
                 ++g_new.kept;
                 continue;
             }
-            if (PED::IS_PED_IN_ANY_VEHICLE(ref, FALSE, FALSE, FALSE)) {
+            if (pedread::read(ref, pedread::State::in_any_vehicle)) {
                 Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, ref, FALSE);  // GET_VEHICLE_PED_IS_USING
                 uintptr_t vp = v.valid() ? resolveEntity(&v) : 0;
                 if (vp && (keep.count(vp) || trafficsync::shares(vp))) {
@@ -454,7 +454,7 @@ struct NewCars {
 void newCarsStep(Ped me, uint64_t now) {
     if (!g_cfg.playersOnly || !g_cfg.emptyWorld || g_refBroken || trafficsync::active()) return;
     if (freeroam::g.on && freeroam::g.cars >= 0) return;  // freeroam_cars sets the cars: they stay
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         if (!g_newCars.startSaid) logf("world sweep cars: only build 1.0.2.1 is known (0x2A6520); off");
         g_newCars.startSaid = true;
         return;
@@ -556,7 +556,7 @@ void newCarsStep(Ped me, uint64_t now) {
 // Every frame, from tick().
 void step(Ped me, uint64_t now) {
     {
-        bool upNew = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+        bool upNew = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
         if (upNew) newPedsStep(me, now);
         if (upNew) newCarsStep(me, now);
     }
@@ -628,7 +628,7 @@ void step(Ped me, uint64_t now) {
              g.beforePeds, g.beforeVehs);
     }
     // world_sweep: the world up, in a game with players only and an empty world.
-    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
     if (g_cfg.worldSweep > 0 && g_cfg.playersOnly && g_cfg.emptyWorld && up) {
         bool peds = !(freeroam::g.on && freeroam::g.peds >= 0), cars = !(freeroam::g.on && freeroam::g.cars >= 0);
         if (!g_sweep.last) g_sweep.last = g_sweep.saidAt = now;  // the first one N s after the world is up
@@ -645,7 +645,7 @@ void step(Ped me, uint64_t now) {
             g_sweep.peds = g_sweep.cars = g_sweep.failed = g_sweep.runs = 0;
         }
     }
-    if (g_cfg.clearWorldEvery > 0 && me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN()) {
+    if (g_cfg.clearWorldEvery > 0 && me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in()) {
         if (!g_lastAuto) g_lastAuto = now;  // the first one N s after the world is up
         if (now - g_lastAuto >= static_cast<uint64_t>(g_cfg.clearWorldEvery) * 1000) {
             g_lastAuto = now;
@@ -668,7 +668,7 @@ bool command(const std::string& line) {
         return true;
     }
     logf("clearworld: asked in the chat (%s)", line.c_str());
-    Ped me = PLAYER::PLAYER_PED_ID();
+    Ped me = pedread::local_ped();
     if (!me.valid()) {
         logf("clearworld: PLAYER_PED_ID invalid: nothing done");
         kit::chatNote("clearworld", "no ped of ours yet: nothing done", kit::kSun);

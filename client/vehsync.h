@@ -135,7 +135,7 @@ bool on() {
         logf("veh look: on (appearance lookup matches the dump)");
     }
     g_paint = 0;
-    if (!nativeExists(kGetPaintSlot) || !nativeExists(kFitModItem) || !nativeExists(kRemoveModItem))
+    if (!vimp::gamehost::has_native({kGetPaintSlot}) || !vimp::gamehost::has_native({kFitModItem}) || !vimp::gamehost::has_native({kRemoveModItem}))
         logf("veh paint: off: mod-slot natives not in this game");
     else if (!g_base || !headMatches(g_base, kLookComp) || !headMatches(g_base, kObjectFromRef))
         logf("veh paint: off: the mod component's lookup is not what the dump has");
@@ -532,11 +532,11 @@ bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
         st.flags2 |= vehstate::kBodyKnown;
         if (vh::invoke<BOOL>(0x2BD8340A7E0612F6ull, v)) st.flags |= vehstate::kSiren;        // IS_VEHICLE_SIREN_ON
         if (vh::invoke<BOOL>(0xC32047AEEAF9E21Bull, v)) st.flags2 |= vehstate::kSirenAudio;  // IS_VEHICLE_SIREN_AUDIO_ON
-        if (vh::invoke<float>(0xBC4DDF7E6F240053ull, v) > 0.05f && PED::IS_PED_IN_VEHICLE(me, v, FALSE, FALSE, FALSE))
+        if (vh::invoke<float>(0xBC4DDF7E6F240053ull, v) > 0.05f && pedread::in_vehicle(me, v))
             st.flags2 |= vehstate::kEngineOn;
         int lockSt = v == g_doorLockHere ? g_doorLockWas : vh::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
         if (lockSt >= 2) st.flags2 |= vehstate::kDoorsLocked;
-        if (PED::IS_PED_IN_VEHICLE(me, v, FALSE, FALSE, FALSE)) {
+        if (pedread::in_vehicle(me, v)) {
             int idx = vh::invoke<int>(0x3F95236C1750883Bull);  // GET_PLAYER_RADIO_STATION_INDEX
             if (idx >= 0 && idx < 255) {
                 st.radioStation = static_cast<uint32_t>(idx + 1);
@@ -794,7 +794,7 @@ void ours(Ped me, uint64_t now) {
         float dx = c.x - at.x, dy = c.y - at.y, dz = c.z - at.z;
         auto hk = g_known.find(mv.net);
         bool hit = hk != g_known.end() && hk->second.hitAt && now - hk->second.hitAt < 3000;  // sent wherever we are
-        if (dx * dx + dy * dy + dz * dz > 30.f * 30.f && !hit && !PED::IS_PED_IN_VEHICLE(me, mv.veh, FALSE, FALSE, FALSE)) continue;
+        if (dx * dx + dy * dy + dz * dz > 30.f * 30.f && !hit && !pedread::in_vehicle(me, mv.veh)) continue;
         Known& k = g_known[mv.net];
         vehstate::State st = k.st;  // what a part that is off or unreadable keeps
         uint32_t preset = 0;
@@ -942,7 +942,7 @@ void watchBoarding(Ped me, uint64_t now) {
     if (!guardedEntering(me, ourTry, seat)) ourTry = Vehicle{};
     for (auto& [net, c] : g_copies) {
         if (!ENTITY::DOES_ENTITY_EXIST(c.v)) continue;
-        bool weIn = PED::IS_PED_IN_VEHICLE(me, c.v, FALSE, FALSE, FALSE) != FALSE;
+        bool weIn = pedread::in_vehicle(me, c.v) != FALSE;
         bool moved = c.seatsRead && weIn != c.weIn;
         c.weIn = weIn;
         for (int s = -1; s < 3; ++s) {

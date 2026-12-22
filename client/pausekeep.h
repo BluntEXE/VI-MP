@@ -92,7 +92,7 @@ bool sameBytes(const uint8_t* at, const uint8_t* want, size_t n) {
 // (the game's behaviour, until a game starts).
 void prepareBlock() {
     b.state = -1;
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         logf("pause: pause_block: not game build 1.0.2.1: the game's pause is left as it is");
         return;
     }
@@ -167,7 +167,7 @@ void keepRunning() {
     if (g.keepBroken) return;
     if (!g.checked) {
         g.checked = true;
-        if (!nativeExists(kCanBePaused) || !nativeExists(kThisThread)) {
+        if (!vimp::gamehost::has_native({kCanBePaused}) || !vimp::gamehost::has_native({kThisThread})) {
             g.keepBroken = true;
             logf("pause: SET_THIS_SCRIPT_CAN_BE_PAUSED or GET_ID_OF_THIS_THREAD is not in this game: our pass stops with "
                  "the game's pause");
@@ -236,7 +236,7 @@ void step(Ped me, uint64_t now) {
     // In a game with others, the world up: the menu does not stop it.
     bool inGame = g_myId >= 0 && me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE();
     if (!g_cfg.pauseWorldRuns || g.unpauseBroken || !inGame || now >= g.holdUntil) return;
-    if (!nativeExists(kSetGamePaused)) {
+    if (!vimp::gamehost::has_native({kSetGamePaused})) {
         g.unpauseBroken = true;
         logf("pause: SET_GAME_PAUSED is not in this game: the world stays paused under the menu");
         return;

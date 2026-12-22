@@ -28,6 +28,7 @@ needs Windows, and anything that changes what players see needs a run in the gam
 - ViceHook, the base that joins `vimp.asi` to the game, is in [`third_party/vicehook`](../third_party/vicehook/VIMP.md)
   (MIT, from [ACDevkit/vicehook](https://github.com/ACDevkit/vicehook)): nothing to download. `tools\build.cmd` builds it,
   and so does `tools\build-vicehook.ps1` alone. Its CMake fetches MinHook 1.3.3.
+- The in-game client uses the internal [GameHost API](GAMEHOST.md) for host-specific services.
 - libopus for the voice chat: `tools\fetch-opus.ps1`.
 - The example server, a submodule (`server-data`, from [VI-MP/server-data](https://github.com/VI-MP/server-data)):
   clone with `--recurse-submodules`, or run `git submodule update --init` once. The server's tests and
@@ -93,7 +94,8 @@ cargo test --release
   reads them from `develop` but never writes its own.
 - For changes to the client or its script runtimes, the Windows CI job builds JavaScript and C# support and runs
   portable client tests. It checks all changes in a push or pull request and builds the client and `scripts_test`
-  sequentially, since both build the same C# client project after linking.
+  sequentially, since both build the same C# client project after linking. GameHost source-boundary,
+  contract, controller, runtime and presentation checks also run without the game (see [GameHost](GAMEHOST.md)).
 - **A game layer (larp, VODKA, VIctory...) is tested in three places**, one row per build in each: how the launcher
   finds it (`cli/src/runtime.rs`, `finds_each_layout` and `names_each_build`), where the client places its files
   (`client/integrity_test.cpp`) and what the server makes of its report (`server/src/integrity.rs`, `BUILDS`). A

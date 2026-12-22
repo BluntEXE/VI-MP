@@ -38,9 +38,9 @@ bool on() {
         logf("aim: off: aim_sync=0 (an aiming copy is only turned to its player's aim)");
         return false;
     }
-    g_haveWeaponTask = nativeExists(kTaskShootWithWeapon) != FALSE;
-    g_haveWalkAim = nativeExists(kGoToWhileAiming) != FALSE;
-    g_haveMuzzle = nativeExists(kWeaponEntity) != FALSE && nativeExists(kBoneIndexByName) != FALSE && nativeExists(kBonePosition) != FALSE;
+    g_haveWeaponTask = vimp::gamehost::has_native({kTaskShootWithWeapon}) != FALSE;
+    g_haveWalkAim = vimp::gamehost::has_native({kGoToWhileAiming}) != FALSE;
+    g_haveMuzzle = vimp::gamehost::has_native({kWeaponEntity}) != FALSE && vimp::gamehost::has_native({kBoneIndexByName}) != FALSE && vimp::gamehost::has_native({kBonePosition}) != FALSE;
     if (!g_haveWeaponTask && !g_haveWalkAim) {
         logf("aim: off: this game has neither the weapon task nor the walk-while-aiming task");
         return false;
@@ -194,7 +194,7 @@ bool shot(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     if (!standing || rm.aimPed != rm.ped || arm::normalize(rm.weapon) == 0 || g_meleeGuard.broken) return false;
     uint64_t until = now + aim::kFireMs + kShotGuardMs;
     if (g_meleeGuard.until < until) g_meleeGuard.until = until;
-    meleeGuard(PLAYER::PLAYER_PED_ID(), now);
+    meleeGuard(pedread::local_ped(), now);
     if (!g_meleeGuard.on) return false;
     if (!weaponTask(rm.ped, aim::kModeFire, at, aim::kFireMs, aim::kSingleShot)) return false;
     rm.aimState.fired = now;

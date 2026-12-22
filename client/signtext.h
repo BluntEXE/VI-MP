@@ -170,7 +170,7 @@ void dropWorn(Gone gone) {
 // For scripts. An empty `text` reads. false: no vehicle, no number on it, a text it cannot show, or every item is worn.
 bool script(Vehicle v, const std::string& text, std::string& actual) {
     const uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
-    if (!base || getGameVersion() != 1794606036u || !v.valid() || !ENTITY::DOES_ENTITY_EXIST(v)
+    if (!base || ::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u || !v.valid() || !ENTITY::DOES_ENTITY_EXIST(v)
         || !ENTITY::IS_ENTITY_A_VEHICLE(v) || !hasMods(base, v) || !look(base)) return false;
     const uint32_t fitted = inSlot(v);
     if (text.empty()) {

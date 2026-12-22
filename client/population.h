@@ -155,7 +155,7 @@ bool guardedGenerators(bool on) {
 void emptyWorld() {
     if (!g_cfg.emptyWorld) {
         if (g_empty.sphere >= 0) {
-            bool ok = nativeExists(kRemovePopSphere) && guardedRemovePopSphere(g_empty.sphere);
+            bool ok = vimp::gamehost::has_native({kRemovePopSphere}) && guardedRemovePopSphere(g_empty.sphere);
             logf("population: empty_world off: the population sphere %d %s", g_empty.sphere, ok ? "removed" : "could not be removed");
             g_empty.sphere = -1;
         }
@@ -163,7 +163,7 @@ void emptyWorld() {
     }
     if (g_empty.sphere < 0 && !g_empty.sphereBroken && !npcsync::active() && !trafficsync::active()) {
         int id = -1;
-        if (!nativeExists(kInsertPopSphere)) {
+        if (!vimp::gamehost::has_native({kInsertPopSphere})) {
             g_empty.sphereBroken = true;
             logf("population: _INSERT_POP_MULTIPLIER_SPHERE is not in this game: no population sphere");
         } else if (!guardedPopSphere(id)) {
@@ -184,11 +184,11 @@ void emptyWorld() {
     }
     if (!g_empty.generatorsBroken) {
         if (trafficsync::parkedActive()) {
-            if (g_empty.said && nativeExists(kGeneratorsInArea) && guardedGenerators(true)) {
+            if (g_empty.said && vimp::gamehost::has_native({kGeneratorsInArea}) && guardedGenerators(true)) {
                 g_empty.said = false;
                 logf("population: parked cars are shared: vehicle generators re-enabled");
             }
-        } else if (!nativeExists(kGeneratorsInArea)) {
+        } else if (!vimp::gamehost::has_native({kGeneratorsInArea})) {
             g_empty.generatorsBroken = true;
             logf("population: SET_ALL_VEHICLE_GENERATORS_ACTIVE_IN_AREA is not in this game: parked cars stay");
         } else if (!guardedGenerators(false)) {
@@ -210,7 +210,7 @@ bool guardedVehicleRange() {
 
 void clearAround(Ped me) {
     // The car we sit in is ours to keep.
-    if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) {
+    if (pedread::read(me, pedread::State::in_any_vehicle)) {
         Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
         if (v.valid()) ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
     }
@@ -244,17 +244,15 @@ void step(Ped me, uint64_t now) {
     }
     // Sharing people or traffic: no population sphere (world_sweep and densities handle unshared entities).
     if ((npcsync::active() || trafficsync::active()) && g_empty.sphere >= 0) {
-        bool ok = nativeExists(kRemovePopSphere) && guardedRemovePopSphere(g_empty.sphere);
+        bool ok = vimp::gamehost::has_native({kRemovePopSphere}) && guardedRemovePopSphere(g_empty.sphere);
         logf("population: shared world active: the population sphere %d %s", g_empty.sphere, ok ? "removed" : "could not be removed");
         g_empty.sphere = -1;
     }
     if (ourCars) {
         float vd = trafficsync::drivenActive() ? 0.5f : 0.0f;
         float pd = trafficsync::parkedActive() ? 0.5f : 0.0f;
-        VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
-        VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
-        VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(pd);
-        if (trafficsync::parkedActive() && g_empty.said && !g_empty.generatorsBroken && nativeExists(kGeneratorsInArea) &&
+        vimp::gamehost::set_vehicle_density_this_frame(vd, vd, pd);
+        if (trafficsync::parkedActive() && g_empty.said && !g_empty.generatorsBroken && vimp::gamehost::has_native({kGeneratorsInArea}) &&
             guardedGenerators(true)) {
             g_empty.said = false;
             logf("population: parked cars are shared: vehicle generators re-enabled");
@@ -285,7 +283,7 @@ void step(Ped me, uint64_t now) {
              ourPeds ? "off" : "as freeroam_peds says", ourCars ? "off" : "as freeroam_cars says");
     }
     // The world is up: our ped exists, no loading screen, the screen faded in, for 3 s.
-    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
     if (!up) {
         g.upSince = 0;
         return;

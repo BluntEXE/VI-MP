@@ -193,13 +193,13 @@ bool guardedPush(Ped me, Vector3 force) {
 void blowFelt(Ped me, Entity by, int dmg) {
     static int pain = -1, push = -1;  // -1 not looked up, 0 off, 1 on
     if (g_cfg.meleeReact <= 0) return;
-    if (pain < 0) pain = nativeExists(kPlayPain) ? 1 : 0;
-    if (push < 0) push = nativeExists(kApplyForce) ? 1 : 0;
+    if (pain < 0) pain = vimp::gamehost::has_native({kPlayPain}) ? 1 : 0;
+    if (push < 0) push = vimp::gamehost::has_native({kApplyForce}) ? 1 : 0;
     if (pain == 1 && !guardedPain(me)) {
         pain = 0;
         logf("combat: PLAY_PAIN faulted (guarded): no cry on a blow from now on");
     }
-    if (push != 1 || !by.valid() || PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) return;
+    if (push != 1 || !by.valid() || pedread::read(me, pedread::State::in_any_vehicle)) return;
     Vector3 a = ENTITY::GET_ENTITY_COORDS(by, FALSE), b = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     float dx = b.x - a.x, dy = b.y - a.y, l = std::max(0.1f, std::sqrt(dx * dx + dy * dy));
     float f = dmg >= 40 ? 8.0f : 4.0f;  // a hard blow pushes harder
@@ -286,10 +286,10 @@ bool stunOrder(Ped me, bool down) {
 // Each frame: our own ped, stunned by another player.
 void stunStep(Ped me, uint64_t now) {
     if (!g_stun.hitAt && !g_stun.downAt) return;
-    bool able = me.valid() && me == g_stunPed && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE);
+    bool able = me.valid() && me == g_stunPed && !ENTITY::IS_ENTITY_DEAD(me) && !pedread::read(me, pedread::State::in_any_vehicle);
     bool down = false;
     if (able && !g_stunBroken && !readStunned(me, down)) stunBroke("IS_PED_BEING_STUNNED");
-    if (able) down = down || PED::IS_PED_RAGDOLL(me) != FALSE;
+    if (able) down = down || pedread::read(me, pedread::State::ragdoll) != FALSE;
     uint32_t left = g_stun.left;
     stun::Do what = g_stun.step(able, down, now);
     if (g_stun.left != left) logf("stun: the game put us down by itself (%u so far)", g_stun.left);
@@ -322,7 +322,7 @@ bool stunTell(stun::Fire& f, Ped copy, bool fired, bool hitTold, uint64_t now) {
 blast::Down g_blast;
 Ped g_blastPed{};
 void blastThrow(Ped me, uint16_t from, int dmg, uint64_t now) {
-    if (g_stunBroken || g_stun.downAt || PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) return;
+    if (g_stunBroken || g_stun.downAt || pedread::read(me, pedread::State::in_any_vehicle)) return;
     Vector3 c = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     const float at[3] = {c.x, c.y, c.z};
     float v[3];
@@ -336,7 +336,7 @@ void blastThrow(Ped me, uint16_t from, int dmg, uint64_t now) {
 }
 void blastStep(Ped me, uint64_t now) {
     if (!g_blast.at) return;
-    const bool able = me.valid() && me == g_blastPed && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE);
+    const bool able = me.valid() && me == g_blastPed && !ENTITY::IS_ENTITY_DEAD(me) && !pedread::read(me, pedread::State::in_any_vehicle);
     if (g_blast.up(able, now) && !g_stun.downAt && !stunOrder(me, false)) stunBroke("getting us up");
 }
 
@@ -348,7 +348,7 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     std::memcpy(&dmg, b.data() + 2, 2);
     std::memcpy(&weapon, b.data() + 4, 8);
     ++g_n.hurts;
-    Ped me = PLAYER::PLAYER_PED_ID();
+    Ped me = pedread::local_ped();
     if (!g_cfg.damageSync || !me.valid() || ENTITY::IS_ENTITY_DEAD(me)) {
         if (often(g_n.hurts)) logf("combat: hurt by player %u (%u damage) not taken: %s", from, dmg, g_cfg.damageSync ? "we are dead" : "damage_sync=0");
         return;
@@ -370,7 +370,7 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     bool blow = w32 && combat::isMelee(arm::normalize(w32));
     if (blow) blowFelt(me, by, dmg);
     else if (!stun::isStunGun(weapon)) blastThrow(me, from, dmg, now);
-    if (stun::isStunGun(weapon) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) && g_stun.hit(now)) {
+    if (stun::isStunGun(weapon) && !pedread::read(me, pedread::State::in_any_vehicle) && g_stun.hit(now)) {
         g_stunPed = me;
         logf("stun: player %u's stun gun reached us", from);
     }
@@ -460,8 +460,8 @@ void hitReact(uint16_t id, Remote& rm, Track& t, uint64_t now) {
     int owner = rm.haveHealth ? rm.health : 0;
     int drop = t.react.update(owner, rm.haveHealth && rm.dead, t.health.oursAt, now);
     if (!drop || ENTITY::IS_ENTITY_DEAD(rm.ped)) return;
-    if (pain < 0) pain = nativeExists(kPlayPain) ? 1 : 0;
-    if (push < 0) push = nativeExists(kApplyForce) ? 1 : 0;
+    if (pain < 0) pain = vimp::gamehost::has_native({kPlayPain}) ? 1 : 0;
+    if (push < 0) push = vimp::gamehost::has_native({kApplyForce}) ? 1 : 0;
     bool cried = false, pushed = false;
     if (pain == 1) {
         cried = guardedPain(rm.ped);
@@ -472,8 +472,8 @@ void hitReact(uint16_t id, Remote& rm, Track& t, uint64_t now) {
     }
     Vector3 v = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE), from{};
     bool known = hitFrom(id, v, now, from);
-    bool still = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) || PED::IS_PED_RAGDOLL(rm.ped) ||
-                 PED::IS_PED_CLIMBING(rm.ped) || PED::IS_PED_SWIMMING(rm.ped) || rm.stance != 0;
+    bool still = pedread::read(rm.ped, pedread::State::in_any_vehicle) || pedread::read(rm.ped, pedread::State::ragdoll) ||
+                 pedread::read(rm.ped, pedread::State::climbing) || pedread::read(rm.ped, pedread::State::swimming) || rm.stance != 0;
     if (push == 1 && known && !still) {
         float dx = v.x - from.x, dy = v.y - from.y, l = std::max(0.1f, std::sqrt(dx * dx + dy * dy));
         float f = drop >= 40 ? 5.0f : 3.0f;  // softer than melee_react's: the copy is also being led to its player's pose
@@ -540,9 +540,9 @@ void noteMe(Ped me, uint64_t now) {
         Vector3 c = ENTITY::GET_ENTITY_COORDS(me, FALSE);
         m.pos[0] = c.x, m.pos[1] = c.y, m.pos[2] = c.z;
         m.weapon = arm::normalize(currentWeapon(me));
-        m.inVehicle = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != 0;
+        m.inVehicle = pedread::read(me, pedread::State::in_any_vehicle) != 0;
         m.melee = g_melee.on;  // animsync.h: IS_PED_IN_MELEE_COMBAT, checked 10 times a second
-        if (PED::IS_PED_SHOOTING(me)) {
+        if (pedread::read(me, pedread::State::shooting)) {
             m.shot = true;
             aimPoint(m.to);
             combat::muzzle(m.pos, m.to, m.from);
@@ -631,7 +631,7 @@ void step(Ped me, uint64_t now) {
     if (report || npcReport) {
         noteMe(me, now);
         weapon = wsync::sendable(me, currentWeapon(me));
-        if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) car = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+        if (pedread::read(me, pedread::State::in_any_vehicle)) car = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
     }
     combat::Config cfg;
     cfg.report = cfg.mirror = report;
@@ -797,7 +797,7 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     if (ENTITY::IS_ENTITY_DEAD(rm.ped)) return shotSkipped(id, rm, SKIP_DEAD);
     // shot_vehicle=1: a shot from a car (a drive-by) is shown too, passing through the copy's own car; 0: skipped,
     // as before 0.2.7-beta.5 (its player's game sent it all along).
-    bool inCar = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) != 0;
+    bool inCar = pedread::read(rm.ped, pedread::State::in_any_vehicle) != 0;
     if (inCar && !g_cfg.shotVehicle) return shotSkipped(id, rm, SKIP_VEHICLE);
     if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2])) return shotSkipped(id, rm, SKIP_BAD);
     if (rm.sync.lastShotT && tdiff(rm.sync.shotT, rm.sync.lastShotT) < 40) return shotSkipped(id, rm, SKIP_TOO_SOON);
@@ -873,7 +873,7 @@ void burstShot(uint16_t id, Remote& rm, const float shootAt[3], uint64_t now) {
     const bool haveLive = rm.aiming && aim::resolvedAt(ain, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs,
                                                        g_rates.everyMs(syncrates::kAim), copy, live);
     burst::shotTarget(shootAt, haveLive, live, at);
-    bool inCar = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) != 0;
+    bool inCar = pedread::read(rm.ped, pedread::State::in_any_vehicle) != 0;
     float hand[3], h = 0;
     combat::gunHand(copy, at, hand, h);
     Entity gun{};
@@ -904,7 +904,7 @@ void burstStep(uint64_t now) {
         const auto next = it->second.shots.step(now);
         burstDrops(it->first, next.expired, g_burstCounts.expired, "playback deadline");
         if (next.fire) {
-            if (!g_cfg.shotVehicle && PED::IS_PED_IN_ANY_VEHICLE(r->second.ped, FALSE, FALSE, FALSE))
+            if (!g_cfg.shotVehicle && pedread::read(r->second.ped, pedread::State::in_any_vehicle))
                 burstDrops(it->first, 1, g_burstCounts.invalidated, "vehicle shots disabled");
             else
                 burstShot(it->first, r->second, next.at, now);

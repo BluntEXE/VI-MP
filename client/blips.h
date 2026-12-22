@@ -77,14 +77,14 @@ void clearGlobal() {
 }
 
 bool coordNativesAvailable() {
-    return nativeExists(kAddForCoords) && nativeExists(kSetBlipCoords) && nativeExists(kDoesBlipExist)
-        && nativeExists(kRemoveBlip);
+    return vimp::gamehost::has_native({kAddForCoords}) && vimp::gamehost::has_native({kSetBlipCoords}) && vimp::gamehost::has_native({kDoesBlipExist})
+        && vimp::gamehost::has_native({kRemoveBlip});
 }
 
 bool liveRemote(uint16_t id) {
     auto it = g_remotes.find(id);
     return it != g_remotes.end() && it->second.kind == ENTITY_PLAYER && !it->second.left && it->second.spawned
-        && !it->second.stale && ENTITY::DOES_ENTITY_EXIST(it->second.ped);
+        && !it->second.stale && entity_view::exists(it->second.ped);
 }
 
 void globalStep(uint64_t now) {
@@ -151,7 +151,7 @@ void globalStep(uint64_t now) {
 // The server's word (its playerblips resource, or setr vimp_ui_blips off), checked at every step: it may start or
 // stop the resource while we play. With it off every blip goes.
 bool on() {
-    const bool want = !g_srvUi.part[serverui::kBlips] && nativeExists(kAddForEntity);
+    const bool want = !g_srvUi.part[serverui::kBlips] && vimp::gamehost::has_native({kAddForEntity});
     if (g_on == (want ? 1 : 0)) return want;
     g_on = want ? 1 : 0;
     if (want) {
@@ -182,7 +182,7 @@ void step(uint64_t now) {
     globalStep(now);
     for (auto& [id, rm] : g_remotes) {
         if (id == kMirrorId || rm.kind != ENTITY_PLAYER) continue;
-        bool alive = !rm.left && rm.spawned && !rm.stale && ENTITY::DOES_ENTITY_EXIST(rm.ped);
+        bool alive = !rm.left && rm.spawned && !rm.stale && entity_view::exists(rm.ped);
         if (rm.blip && (!alive || rm.blipPed != rm.ped)) dropBlip(rm);
         if (rm.blip) {
             bool exists = false;

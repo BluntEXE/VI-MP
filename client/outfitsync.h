@@ -198,7 +198,7 @@ bool on() {
         return false;
     }
     for (uint64_t n : {kCreate, kRelease, kCapture, kAddItem, kRequestId, kIsLoaded, kApply})
-        if (!nativeExists(n)) {
+        if (!vimp::gamehost::has_native({n})) {
             logf("outfit: off: native 0x%016llX is not in this game", (unsigned long long)n);
             return false;
         }
@@ -208,7 +208,7 @@ bool on() {
          outfit::NODE_OUTFIT, outfit::Dress::kPasses, outfit::Dress::kAttempts, (unsigned long long)(outfit::Dress::kKeep / 1000));
     g_body = g_cfg.outfitBody;
     for (uint64_t n : {kBody, kSlot, kFits}) {
-        if (!g_body || (n == kFits && g_body < 2) || nativeExists(n)) continue;
+        if (!g_body || (n == kFits && g_body < 2) || vimp::gamehost::has_native({n})) continue;
         logf("outfit: native 0x%016llX is not in this game: %s", (unsigned long long)n,
              n == kFits ? "no fit test (outfit_body=1)" : "body step off, every item put in");
         g_body = n == kFits ? 1 : 0;
@@ -638,7 +638,7 @@ bool wearLocalPiece(Ped p, const uint8_t* key);  // below
 
 void startLoose(Loose& l, Ped p, outfit::List want, outfit::List worn, uint64_t now) {
     l.clear();
-    if (!g_body || !ometa::pieceReady() || !nativeExists(ometa::kWearNative)) return;
+    if (!g_body || !ometa::pieceReady() || !vimp::gamehost::has_native({ometa::kWearNative})) return;
     for (outfit::Item& it : want) it.cat = nSlot(it.hash);
     for (outfit::Item& it : worn) it.cat = nSlot(it.hash);
     for (const outfit::Item& it : outfit::leftOff(want, worn)) {
@@ -711,7 +711,7 @@ bool wearLocalPiece(Ped p, const uint8_t* key) {
 
 const char* changeLocalPiece(Ped me, uint32_t hash, uint32_t variant, bool remove, uint32_t expectedCategory = 0) {
     if (!on() || !g_body || !me.valid() || !hasClothes(me) || !ometa::pieceReady() ||
-        !nativeExists(ometa::kWearNative) || !nativeExists(ometa::kTakeOffNative)) return "not available";
+        !vimp::gamehost::has_native({ometa::kWearNative}) || !vimp::gamehost::has_native({ometa::kTakeOffNative})) return "not available";
     if (g_localPiece.active) return "busy";
     if (remove) {
         outfit::List worn;
@@ -771,7 +771,7 @@ void retireLocalDress();
 void endLocalDress();
 
 const char* wearLocalRefs(Ped me, const outfit::Refs& refs) {
-    if (!on() || !me.valid() || !hasClothes(me) || !nativeExists(kIsLoaded) || !nativeExists(kApply) || !refStreamOk()) return "not available";
+    if (!on() || !me.valid() || !hasClothes(me) || !vimp::gamehost::has_native({kIsLoaded}) || !vimp::gamehost::has_native({kApply}) || !refStreamOk()) return "not available";
     if (refs.empty() || !refs.refs[0].plausible()) return "no outfit refs";
     if (g_localRefs.state == 1 || g_localPiece.active || dressingLocal()) return "busy";
     LocalRefs job;

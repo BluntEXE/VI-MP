@@ -102,7 +102,7 @@ uint16_t carried(Ped me) {
 void stepOurs(Ped me, uint64_t now) {
     if (now - g.lastCheck < 100) return;
     g.lastCheck = now;
-    uint16_t n = me.valid() && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) ? carried(me) : 0;
+    uint16_t n = me.valid() && !ENTITY::IS_ENTITY_DEAD(me) && !pedread::read(me, pedread::State::in_any_vehicle) ? carried(me) : 0;
     if (n != g.seen) {
         g.seen = n;
         g.since = now;
@@ -188,7 +188,7 @@ void stepTheirs(uint64_t now) {
             ++it;
             continue;
         }
-        if (!p.valid() || p == PLAYER::PLAYER_PED_ID()) {
+        if (!p.valid() || p == pedread::local_ped()) {
             if (!h.missed) {
                 h.missed = true;
                 logf("carry: player %u carries person %u, not seen here", it->first, h.n.net);

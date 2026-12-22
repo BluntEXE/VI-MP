@@ -12,6 +12,8 @@
 #include <utility>
 #include <vector>
 
+#include "gamehost/runtime.h"
+
 namespace {
 void check(bool ok, const char* what) {
     if (ok) return;
@@ -30,7 +32,6 @@ std::vector<std::string> calls;
 unsigned version = 1794606036u;
 uintptr_t gameBase = 0;
 void* getGameBase() { return reinterpret_cast<void*>(gameBase); }
-unsigned getGameVersion() { return version; }
 void logf(const char*, ...) {}
 bool plausiblePtr(uint64_t v) { return v > 0x10000 && (v & 7) == 0; }
 bool readBytes(uintptr_t a, void* out, size_t n) {
@@ -148,6 +149,12 @@ std::string get(int car) {
     return signtext::script({car}, {}, actual) ? actual : "nil";
 }
 }  // namespace
+
+// The game build the header asks GameHost for.
+const vimp::gamehost::RuntimeInfo& vimp::gamehost::runtime_info() noexcept {
+    static const RuntimeInfo info{[]() -> std::uint32_t { return version; }, nullptr};
+    return info;
+}
 
 int main() {
     Fake f;

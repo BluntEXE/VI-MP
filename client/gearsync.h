@@ -289,7 +289,7 @@ void loadoutTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
     case gear::Stow::BODY: {
         if (!g_cfg.bodyWeapons) break;
         if (g_bodyOk < 0) {
-            g_bodyOk = nativeExists(0xA3F368F3981DE533ull) ? 1 : 0;
+            g_bodyOk = vimp::gamehost::has_native({0xA3F368F3981DE533ull}) ? 1 : 0;
             if (!g_bodyOk) logf("gear: _SET_PED_WEAPON_ATTACH_POINT_VISIBILITY is not in this game: carried weapons are not shown on the body");
         }
         if (!g_bodyOk) break;
@@ -427,8 +427,8 @@ void pointOurs(Ped me, uint64_t now, bool connected) {
     // Pressed while nothing else had the keyboard, held since.
     g_keyHeld = key && (g_keyHeld || (!ui::g_typing && !ui::g_menuOpen));
     int player = vh::invoke<int>(0x26A8372BB81C7A4Full);  // GET_PLAYER_INDEX
-    bool may = g_keyHeld && me.valid() && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) &&
-               !PED::IS_PED_RAGDOLL(me) && !vh::invoke<BOOL>(0xB41E31626C906982ull, player);  // IS_PLAYER_FREE_AIMING
+    bool may = g_keyHeld && me.valid() && !ENTITY::IS_ENTITY_DEAD(me) && !pedread::read(me, pedread::State::in_any_vehicle) &&
+               !pedread::read(me, pedread::State::ragdoll) && !vh::invoke<BOOL>(0xB41E31626C906982ull, player);  // IS_PLAYER_FREE_AIMING
     float at[3] = {};
     if (may) aimPoint(at);
     if (!g_myPoint.on && !may && !g_myPoint.started && !g_pointSent.sentOn) return;

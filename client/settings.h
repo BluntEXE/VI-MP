@@ -619,7 +619,9 @@ void openMenu(int page) {
     if (page == kServers && (!lobby::g_readAt || GetTickCount64() - lobby::g_readAt > 60000)) lobby::refresh();
 }
 
-void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
+void onKey(const vimp::gamehost::input::KeyEvent& event) {
+    const auto key = event.key;
+    const bool wasDown = event.wasDown, isUp = event.isUp;
     // In-game pages: a page holding the keyboard gets the keys, not us (the page window in front
     // used to keep them from the game's window).
     if (!isUp && nui::keyboardTaken()) return;
@@ -650,7 +652,7 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
 void load() {
     if (int vk = keyByName(iniString("menu_key", "F2"))) g_menuKey = vk;
     readAll();
-    keyboardHandlerRegister(onKey);
+    vimp::gamehost::input::Active::subscribe<onKey>();
     logf("settings: menu on %s, %zu rows, watching %s", keyName(g_menuKey).c_str(), opts().size(), iniPath().c_str());
 }
 
@@ -671,14 +673,14 @@ void frame(uint64_t now) {
     }
     if (!g_open) {
         if (g_closingKey || g_holdFrames > 0) {
-            blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
+            vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboardAndPadNavigation);
             // Missed the release (the window lost focus): let go once the key is up.
             if (g_closingKey && !(GetAsyncKeyState(static_cast<int>(g_closingKey)) & 0x8000) && g_closingKey < 0xC0) { g_closingKey = 0; g_holdFrames = 10; }
             if (!g_closingKey && --g_holdFrames <= 0) ui::g_menuOpen = false;
         }
         return;
     }
-    blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
+    vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboardAndPadNavigation);
     kit::MenuView v;
     v.keyName = keyName(g_menuKey);
     v.title = kPageTitle[g_page];

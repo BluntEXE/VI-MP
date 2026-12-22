@@ -59,6 +59,7 @@ typed.
 | `filter [errors \| warnings] [text]` | only the lines with these words; alone, every line (see above) |
 | `resmon [0 \| 1]` | shows or hides what each resource takes (see below) |
 | `profiler record <frames>` | records what each resource's scripts run, frame by frame; `profiler view` opens it (see below) |
+| `nui_status` | shows local helper state, registered page counts, shared-surface announcement and in-frame submission count; does not measure visible pixels |
 | `nui_devtools` | opens WebView2 DevTools for active resource pages (NUI). On a server with `setr vimp_nui_devtools off`, only for a player its access lists allow `vimp.nui_devtools` |
 | `settings` | the settings you can change here, with their values |
 | `cmdlist` | every command: the console's, the chat's, the client resources' and the server's |
