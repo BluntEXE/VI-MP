@@ -1982,7 +1982,7 @@
         {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle on the client or vehicle network ID on the server."}
       ],
       "returns": [
-        {"name": "text", "type": "string|nil", "desc": "Plate text, or nil if the vehicle or its plate is unavailable."}
+        {"name": "text", "type": "string|nil", "desc": "Plate text, empty for a blank plate, or nil if the vehicle or its plate is unavailable."}
       ],
       "summary": "Reads the local vehicle plate or the last plate known to the server.",
       "notes": "A server resource may read a plate reported by the owner. Use a server-side assignment for a trusted value.",
@@ -1995,7 +1995,7 @@
       "origin": "wrapper",
       "params": [
         {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle on the client or vehicle network ID on the server."},
-        {"name": "text", "type": "string", "desc": "1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters."}
+        {"name": "text", "type": "string", "desc": "1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters. An empty string leaves the plate on the car without characters."}
       ],
       "returns": [
         {"name": "ok", "type": "boolean", "desc": "True for a successful local write or a server request accepted for the current vehicle."}

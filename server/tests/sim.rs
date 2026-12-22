@@ -529,6 +529,46 @@ fn plates_follow_individual_vehicles_across_late_negotiation_and_range() {
 }
 
 #[test]
+fn a_blank_plate_comes_into_range_only_for_a_client_that_knows_it() {
+    use vimp_proto::{blob::{KIND_HELLO_BLANK_PLATES, KIND_HELLO_PLATES}, NODE_PLATE};
+    let mut w = World::new(Conditions::bad(0.10), 11);
+    let owner = w.add("Owner");
+    w.cl[owner].send_blob(KIND_HELLO_BLANK_PLATES, &[]);
+    w.cl[owner].send_blob(KIND_HELLO_PLATES, &[]);
+    w.cl[owner].claim(1, ENTITY_VEHICLE);
+    w.run(2000, |w| w.walk(owner, at(0.0)));
+    assert!(w.cl[owner].blobs.contains(&(KIND_HELLO_BLANK_PLATES, vec![])));
+    let car = w.cl[owner].mine[&1];
+    w.cl[owner].set_node(car, NODE_PLATE, b"\0".to_vec());
+    let (new, old) = (w.add("New"), w.add("Older"));
+    w.cl[new].send_blob(KIND_HELLO_BLANK_PLATES, &[]);
+    for who in [new, old] {
+        w.cl[who].send_blob(KIND_HELLO_PLATES, &[]);
+    }
+    let drive = |w: &mut World| {
+        if w.now % 50 == 0 {
+            let t = w.local(owner);
+            w.cl[owner].send_vehicle_move(car, at(1.0), t);
+        }
+    };
+    for x in [500.0, 1.0] {
+        w.run(2500, |w| {
+            drive(w);
+            w.walk(new, at(x));
+            w.walk(old, at(x));
+        });
+    }
+    assert_eq!(w.core.entity_view(car).unwrap().plate.unwrap().text(), "");
+    assert_eq!(w.cl[new].remotes[&car].nodes[&NODE_PLATE], (1, b"\0".to_vec()));
+    assert!(!w.cl[old].remotes[&car].nodes.contains_key(&NODE_PLATE));
+    assert!(w.core.set_vehicle_plate(car, "again"));
+    w.run(1500, drive);
+    for who in [owner, new, old] {
+        assert_eq!(w.cl[who].remotes[&car].nodes[&NODE_PLATE], (2, b"\x01AGAIN".to_vec()));
+    }
+}
+
+#[test]
 fn a_players_outfit_parts_reach_whoever_joins_later() {
     // A list of 30 items goes in two parts (nodes 9 and 10); a later one of 5 in one part, whose fold tells the
     // receiver the stored second part is stale. Every part is kept as any node.

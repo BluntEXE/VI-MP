@@ -211,6 +211,7 @@ pub const NODE_LOOK: u8 = 24;
 /// ignores it, or the bits it does not know.
 pub const NODE_GRIME: u8 = 25;
 /// On a vehicle after HELLO_PLATES: u8 source (0 owner, 1 pinned by a server script), then 1..8 ASCII bytes.
+/// Without a byte of text the plate is blank: only between peers that said HELLO_BLANK_PLATES.
 pub const NODE_PLATE: u8 = 26;
 /// On a player, from its owner: the chat is open to type (client/typing.h): u8 1 / 0, on each change and every 5 s
 /// while 1. The server passes it on as any node; an older client ignores it.
@@ -1621,7 +1622,7 @@ pub struct Plate {
 
 impl Plate {
     fn new(text: &[u8], pinned: bool) -> Option<Self> {
-        if !(1..=8).contains(&text.len()) || text.first() == Some(&b' ') || text.last() == Some(&b' ')
+        if text.len() > 8 || text.first() == Some(&b' ') || text.last() == Some(&b' ')
             || !text.iter().all(|c| c.is_ascii_alphanumeric() || *c == b' ')
         {
             return None;
@@ -1637,8 +1638,14 @@ impl Plate {
         Self::new(text.as_bytes(), true)
     }
 
+    /// Empty for a blank plate.
     pub fn text(&self) -> &str {
         std::str::from_utf8(&self.bytes[..self.len as usize]).expect("validated ASCII plate")
+    }
+
+    /// The plate is on the car and shows no characters.
+    pub fn is_blank(&self) -> bool {
+        self.len == 0
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -2460,11 +2467,17 @@ mod tests {
         assert_eq!(pin.encode(), b"\x01S  1");
         assert_eq!(read_plate(&pin.encode()), Some(pin));
         assert_eq!(read_plate(b"\x019").unwrap().text(), "9");
-        for invalid in ["", " ", " A", "A ", "A\tB", "A\n", "A\0B", "AB-1", "Ä", "123456789"] {
+        for (blank, wire) in [(Plate::pinned("").unwrap(), &b"\x01"[..]), (read_plate(b"\0").unwrap(), b"\0")] {
+            assert!(blank.is_blank() && blank.text().is_empty());
+            assert_eq!(blank.encode(), wire);
+            assert_eq!(read_plate(wire), Some(blank));
+        }
+        assert!(!pin.is_blank());
+        for invalid in [" ", " A", "A ", "A\tB", "A\n", "A\0B", "AB-1", "Ä", "123456789"] {
             assert!(Plate::pinned(invalid).is_none());
             assert!(read_plate(format!("\0{invalid}").as_bytes()).is_none());
         }
-        for invalid in [&[][..], b"\0ab", b"\x01ab", b"\x02ABC", b"\0\xff"] {
+        for invalid in [&[][..], b"\0ab", b"\x01ab", b"\x02ABC", b"\x02", b"\0\xff"] {
             assert!(read_plate(invalid).is_none());
         }
     }

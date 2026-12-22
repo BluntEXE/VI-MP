@@ -1299,11 +1299,12 @@ int plateTest() {
             local car = CreateVehicle(1, 0, 0, 0, 0, 'sn2026')
             assert(car ~= 0 and GetVehicleNumberPlateText(car) == 'SN2026')
             assert(SetVehicleNumberPlateText(car, 'ab  1234') and GetVehicleNumberPlateText(car) == 'AB  1234')
-            for _, bad in ipairs({'', ' ', ' A', 'A ', '012345678', 'SN-1', 'A' .. string.char(0) .. 'B', 123, {}}) do
+            for _, bad in ipairs({' ', ' A', 'A ', '012345678', 'SN-1', 'A' .. string.char(0) .. 'B', 123, {}}) do
                 assert(not SetVehicleNumberPlateText(car, bad))
                 assert(CreateVehicle(1, 0, 0, 0, 0, bad) == 0)
             end
             assert(GetVehicleNumberPlateText(car) == 'AB  1234')
+            assert(SetVehicleNumberPlateText(car, '') and GetVehicleNumberPlateText(car) == '')
             assert(GetVehicleSignText(car) == nil and not SetVehicleSignText(0, '041'))
             for _, bad in ipairs({'', {}, true}) do assert(SetVehicleSignText(car, bad) == false) end
             assert(SetVehicleSignText(car, '041') == true and GetVehicleSignText(car) == '041')
@@ -1311,12 +1312,14 @@ int plateTest() {
             local second = CreateVehicle(1, vector3(0, 1, 2), 90, 'test')
             assert(second ~= 0 and GetVehicleNumberPlateText(second) == 'TEST')
             assert(CreateVehicle(1, 1, 2, 3, 0, true, true) ~= 0 and CreateVehicle(1, 1, 2, 3) ~= 0)
+            local blank = CreateVehicle(1, 1, 2, 3, 0, '')
+            assert(blank ~= 0 and GetVehicleNumberPlateText(blank) == '')
             print('plates ok')
         end)
     )lua");
     for (int i = 0; i < 10; ++i) { scripts::tick(); Sleep(10); }
     expectLines(g_shownLines, "plates ok", 1);
-    if (spawns != 4 || changes != 4) ++g_errors;
+    if (spawns != 5 || changes != 6) ++g_errors;
     scripts::reset();
     return g_errors ? 1 : 0;
 }

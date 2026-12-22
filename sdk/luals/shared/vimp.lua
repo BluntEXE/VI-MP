@@ -342,7 +342,7 @@ function GetStateBagValue(bagName, key) end
 --- Reads the local vehicle plate or the last plate known to the server.
 --- A server resource may read a plate reported by the owner. Use a server-side assignment for a trusted value.
 ---@param vehicle integer #Local vehicle handle on the client or vehicle network ID on the server.
----@return string|nil #Plate text, or nil if the vehicle or its plate is unavailable.
+---@return string|nil #Plate text, empty for a blank plate, or nil if the vehicle or its plate is unavailable.
 function GetVehicleNumberPlateText(vehicle) end
 
 --- VI:MP extension: returns the shared server clock, the same on the server and on every connected client.
@@ -509,7 +509,7 @@ function SetTimeout(ms, fn) end
 --- Sets a locally controlled vehicle's plate or pins the text from a server resource.
 --- A client cannot change another owner's vehicle or override a server assignment. A server assignment survives ownership changes until a server resource replaces it or the vehicle is removed.
 ---@param vehicle integer #Local vehicle handle on the client or vehicle network ID on the server.
----@param text string #1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters.
+---@param text string #1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters. An empty string leaves the plate on the car without characters.
 ---@return boolean #True for a successful local write or a server request accepted for the current vehicle.
 function SetVehicleNumberPlateText(vehicle, text) end
 

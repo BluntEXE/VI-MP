@@ -65,7 +65,7 @@ struct Env {
     const char* (*getDeformation)(Entity vehicle, std::string& out) = nullptr;
     const char* (*setDeformation)(Entity vehicle, const char* data, size_t size) = nullptr;
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
-    // Empty text reads. A write succeeds only after reading the change back from the game.
+    // Empty text reads, plate::kBlank blanks the plate. A write succeeds only after reading the change back from the game.
     bool (*vehiclePlate)(Entity vehicle, const std::string& text, std::string& actual, bool& pending) = nullptr;
     // SetVehicleSignText / GetVehicleSignText (signtext.h): an empty text reads.
     bool (*vehicleSign)(Entity vehicle, const std::string& text, std::string& actual) = nullptr;

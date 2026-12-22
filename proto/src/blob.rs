@@ -479,6 +479,10 @@ pub const KIND_PROP_SET: u8 = 73;
 /// `u16 id`): take it away (gone, out of your range, or its player left); with the receiver as the owner: refused, it
 /// may ask again later.
 pub const KIND_PROP_GONE: u8 = 74;
+/// Empty both ways, client before HELLO_PLATES (67, 70 and 71 are taken by pending features). Client: "I can show a
+/// blank plate". Server, in answer: "I take and pass on NODE_PLATE without text". The server sends a blank plate only
+/// to a client that said it; an older client keeps the last text it was sent.
+pub const KIND_HELLO_BLANK_PLATES: u8 = 76;
 
 /// W6, X7, both ways (`obj_moved`), only between a client and a server that both said OBJECTS_MOVES: a loose object of
 /// the map that a player moved is there now. Empty, from the server: put them all back (the player changed routing
