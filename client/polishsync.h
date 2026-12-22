@@ -26,9 +26,6 @@ constexpr uint64_t kIsParachuteFreeFall = 0xF0E3EDFF82317425ull;    // IS_PED_IN
 constexpr uint64_t kTaskParachute = 0x68117E542D0E3AC3ull;          // TASK_PARACHUTE
 constexpr uint64_t kForceOpenParachute = 0xF4B8DDDEE91BD17Full;     // FORCE_PED_TO_OPEN_PARACHUTE
 constexpr uint64_t kProjectileLaunchedBy = 0x45C31B9F8782A497ull;   // _GET_PROJECTILE_LAUNCHED_BY_PED (rage.tools; game+0x4A857D0)
-// _REMOVE_ALL_PROJECTILES_OWNED_BY_PED (rage.tools): its handler (game+0x3E8EF00) goes through the projectiles and
-// removes those whose owner is the ped (game+0x2568410, owner test game+0x7B28D0).
-constexpr uint64_t kRemoveProjectilesOwnedBy = 0x3D5E3D9C92683648ull;
 constexpr uint64_t kSkyDive = 0x1AC94F5F9FE8C930ull;                // TASK_SKY_DIVE (corroborated)
 constexpr uint64_t kTaskDriveBy = 0xD88C5E8ED0750F17ull;            // TASK_DRIVE_BY (corroborated)
 // The one native this build's table names for an injured walk: a third party's name, not checked in game ("guide").
@@ -66,6 +63,7 @@ struct Thrown {
     throwsync::Flight f;
     int ticket = 0;     // its stand-in asked for (askStandIn); 0 once it came
     Object obj{};
+    bool shown = true;  // not while its copy's hand still holds one
     bool done = false;  // ended: removed as soon as its stand-in is there
 };
 std::vector<Thrown> g_thrown;
@@ -162,6 +160,14 @@ inline void onEvent(uint16_t net, uint8_t ev, const std::vector<uint8_t>& d) {
         t.net = net;
         t.f.l = l;
         t.f.start = nowMs();
+        auto who = g_remotes.find(net);
+        if (who != g_remotes.end() && who->second.spawned && who->second.kind == ENTITY_PLAYER) {
+            const float to[3] = {l.pos[0] + l.vel[0], l.pos[1] + l.vel[1], l.pos[2] + l.vel[2] + 0.5f * l.az};  // a second on
+            if (aimsync::throwIt(net, who->second, to, t.f.start)) {
+                const uint64_t since = t.f.start - who->second.throwAt;  // it may have begun at its player's shot
+                t.f.wait = since < throwsync::kReleaseMaxMs ? throwsync::kReleaseMaxMs - since : 0;
+            }
+        }
         if (live < throwsync::kMaxFlights) t.ticket = askStandIn(l.model, l.pos);
         if (!t.ticket) {
             ++g_thrownBusy;
@@ -297,13 +303,15 @@ inline bool guardedLaunched(Ped me, Entity& out) {
     __try { out = vh::invoke<Entity>(kProjectileLaunchedBy, me); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-inline bool guardedRemoveOwned(Ped p) {
-    __try { vh::invoke<void>(kRemoveProjectilesOwnedBy, p); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+inline bool guardedDeleteProjectile(Entity e) {
+    __try { deleteProp(e); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // A copy (of a player or of a shared person) never keeps a projectile of its own: a copy firing its weapon for its
 // player's shot (aimsync.h) with a grenade or a launcher in hand would throw a real one here, which would go off
-// besides the blast its player's game tells. Removed in the frame after it leaves; the stand-in shows it instead.
+// besides the blast its player's game tells. Deleted in the frame after it leaves; the stand-in shows it instead.
+// Deleted as an object: _REMOVE_ALL_PROJECTILES_OWNED_BY_PED (0x3D5E3D9C92683648) left a copy's grenade there, called
+// in that frame or later ones, and it went off 3.7 s on and was told to the others as ours (1.0.2.1, 2026-12-22).
 inline void copiesKeepNoProjectiles() {
     if (g_copyGuardBroken) return;
     for (auto& [net, rm] : g_remotes) {
@@ -316,11 +324,13 @@ inline void copiesKeepNoProjectiles() {
         }
         if (!e.valid()) continue;
         uint64_t model = modelKeyOf(e);
-        if (!guardedRemoveOwned(rm.ped)) {
+        if (!guardedDeleteProjectile(e)) {
             g_copyGuardBroken = true;
-            logf("throw: _REMOVE_ALL_PROJECTILES_OWNED_BY_PED faulted: copies' projectiles are left this session");
+            logf("throw: deleting a copy's projectile faulted: copies' projectiles are left this session");
             return;
         }
+        for (auto& t : g_thrown)
+            if (t.net == net) t.f.release(nowMs());
         ++g_copyLaunches;
         if (g_copyLaunches <= 8 || (g_copyLaunches & (g_copyLaunches - 1)) == 0)
             logf("throw: %s %u's copy launched a projectile of its own (model 0x%016llX): removed, it would go off here (%u so far)",
@@ -436,6 +446,10 @@ inline void throwStep(uint64_t now) {
             deleteProp(t.obj);
             it = g_thrown.erase(it);
             continue;
+        }
+        if (t.shown == t.f.hidden(now)) {
+            t.shown = !t.shown;
+            ENTITY::SET_ENTITY_VISIBLE(t.obj, t.shown ? TRUE : FALSE);
         }
         float p[3], v[3];
         t.f.where(now, p);
