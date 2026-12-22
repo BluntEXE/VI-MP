@@ -661,6 +661,19 @@ void shotSkipped(uint16_t id, Remote& rm, ShotSkip why) {
         logf("shot: player %u (%s): a shot NOT shown: %s (%u not shown so far)", id, rm.name.c_str(), kShotSkipName[why], g_shots.skipped);
 }
 
+// Whether a shot with this weapon may be shown as a bullet of ours. Not a launcher's: "a bullet" of an RPG is a real
+// rocket, which went off here and was told to the others as ours (1.0.2.1, 2026-12-22); its flight and its blast come
+// on their own (EVENT_PROJECTILE, EVENT_EXPLOSION). IS_WEAPON_A_GUN is true for every firearm, and not for launchers,
+// what is thrown, or blades. No weapon known: the default gun.
+bool bulletWeapon(Hash w) {
+    if (!w) return true;
+    __try {
+        return vh::invoke<BOOL>(0x114246A28FA41D68ull, w) != 0;  // IS_WEAPON_A_GUN
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return true;
+    }
+}
+
 void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     if (id == kMirrorId || rm.kind != ENTITY_PLAYER) return;
     if (!g_cfg.shotSync) return shotSkipped(id, rm, SKIP_OFF);
@@ -692,7 +705,9 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     // aim_sync: the copy keeps its weapon up at the shot; a standing copy fires its own weapon (aimsync::shot).
     bool wasAiming = rm.aimState.on && rm.aimPed == rm.ped;
     Hash w = static_cast<Hash>(rm.weapon & 0xFFFFFFFFull);
+    const bool bullet = bulletWeapon(w);
     if (inCar) {
+        if (!bullet) return;
         // No turning a seated ped, no aim order: from its hand (or its weapon's muzzle), its car left out of the way.
         Entity car = vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
         Entity gun{};
@@ -713,6 +728,7 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
         return;
     }
     if (!wasAiming && !covered) ENTITY::SET_ENTITY_HEADING(rm.ped, h);  // an aiming copy is turned by its aim order
+    if (!bullet) return;
     // From the muzzle of the weapon in its hand, passing that weapon (gecko-vimp's copy_bullet); else the gun hand.
     Entity gun{};
     bool fromMuzzle = aimsync::muzzle(rm.ped, copy, at, hand, gun);
@@ -740,6 +756,7 @@ void burstStart(uint16_t id, Remote& rm, int count, uint32_t gapMs, const float 
 }
 
 void burstShot(uint16_t id, Remote& rm, const float shootAt[3], uint64_t now) {
+    if (!bulletWeapon(static_cast<Hash>(rm.weapon & 0xFFFFFFFFull))) return;
     // Where its player aims now, as the copy's aim and facing have it (aim_extrap_ms ahead), else the SHOOT's point.
     aim::Input ain;
     aim::inputFrom(arm::normalize(rm.weapon) != 0, rm.aiming, rm.aimAt, rm.aimAtWhen, rm.shotAt, rm.shotAtWhen, ain);
