@@ -2582,6 +2582,13 @@ void reset();
 bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 void onWantedNode(uint16_t net, const std::vector<uint8_t>& d);
 }  // namespace crimesync
+namespace propsync {  // propsync.h
+void hello();
+void reset();
+void leave();
+void step(Ped me, uint64_t now);
+bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now);
+}
 namespace polishsync {
 constexpr uint8_t EVENT_RELOAD = 8;
 bool playReload(uint16_t net, Remote& rm, const std::vector<uint8_t>& data, int late);
@@ -3127,6 +3134,8 @@ void onItem(const Item& it, uint64_t now) {
             }
             else if (objsync::onBlob(it.blobKind, body)) {
             }
+            else if (propsync::onBlob(it.blobKind, body, now)) {
+            }
             else if (trafficsync::onBlob(it.blobKind, body)) {
             }
             else if (crimesync::onBlob(it.blobKind, body)) {
@@ -3579,6 +3588,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             wsync::reset();
             wsync::hello();                      // KIND_HELLO_WORLD: the server's clock and weather
             objsync::hello();                    // KIND_HELLO_OBJECTS (S4)
+            propsync::hello();                   // KIND_HELLO_PROPS: props of scripts, for everyone (W13)
             pedactivity::reset();                // S5
             trafficsync::hello();                // KIND_HELLO_TRAFFIC (S13-S16)
             crimesync::hello();                  // KIND_HELLO_CRIME (S17-S21)
@@ -7308,6 +7318,7 @@ int propModelState(uint64_t model) {
 struct ScriptProp {
     int ticket = 0;
     mapper::Item item;
+    bool shared = false;  // the other players see it too (propsync.h)
     int state = 0;  // 0 asked, 1 made, -1 refused
     Object out{};
     uint64_t since = 0;
@@ -7316,7 +7327,7 @@ std::deque<ScriptProp> g_scriptProps;
 std::map<int, ScriptProp> g_scriptPropsDone;
 int g_scriptPropTicket = 0, g_scriptPropMaking = 0;
 
-int askScriptProp(uint64_t model, float x, float y, float z, bool dynamic) {
+int askScriptProp(uint64_t model, float x, float y, float z, bool dynamic, bool shared) {
     if (g_scriptProps.size() > 32 || !model) return 0;
     ScriptProp p;
     p.ticket = ++g_scriptPropTicket;
@@ -7325,6 +7336,7 @@ int askScriptProp(uint64_t model, float x, float y, float z, bool dynamic) {
     p.item.pos[1] = y;
     p.item.pos[2] = z;
     p.item.frozen = !dynamic;
+    p.shared = shared;
     p.item.invincible = false;
     g_scriptProps.push_back(p);
     return p.ticket;
@@ -7347,6 +7359,23 @@ int askStandIn(uint64_t model, const float pos[3]) {
     return p.ticket;
 }
 
+// The copy of a prop another player's script made (propsync.h, W13): frozen where its owner's game has it (rotation in
+// radians), solid, and nothing here breaks it.
+int askSharedProp(uint64_t model, const float pos[3], const float rot[3]) {
+    if (g_scriptProps.size() > 32 || !model) return 0;
+    ScriptProp p;
+    p.ticket = ++g_scriptPropTicket;
+    p.item.model = model;
+    for (int i = 0; i < 3; ++i) {
+        p.item.pos[i] = pos[i];
+        p.item.rot[i] = rot[i] * 180.0f / 3.14159265f;
+    }
+    p.item.frozen = true;
+    p.item.invincible = true;
+    g_scriptProps.push_back(p);
+    return p.ticket;
+}
+
 int scriptPropResult(int ticket, Entity* out) {
     auto f = g_scriptPropsDone.find(ticket);
     if (f == g_scriptPropsDone.end()) {
@@ -7360,6 +7389,8 @@ int scriptPropResult(int ticket, Entity* out) {
     g_scriptPropsDone.erase(f);
     return st;
 }
+
+#include "propsync.h"
 
 void scriptPropStep() {
     if (g_scriptProps.empty()) return;
@@ -7378,6 +7409,7 @@ void scriptPropStep() {
     } else if (guardedSpawnObject(p.item.model, vec(p.item.pos[0], p.item.pos[1], p.item.pos[2]), &p.out)) {
         settleProp(p.out, p.item);
         p.state = 1;
+        if (p.shared) propsync::made(p.out, p.item.model, p.ticket);
         logf("script prop %d: 0x%016llX made in %llu ms", p.ticket, (unsigned long long)p.item.model, (unsigned long long)(nowMs() - t0));
     } else {
         logf("script prop %d: spawnObject 0x%016llX refused", p.ticket, (unsigned long long)p.item.model);
@@ -9723,6 +9755,7 @@ void netDisconnect(uint64_t now) {
     deformationsync::reset();
     g_controlsVersion.clear();
     scripts::reset();
+    propsync::leave();
     drops::reset();
     logsend::reset();
     integrity::stop();
@@ -10179,6 +10212,7 @@ void tickBody() {
         platesync::reset();
         signtext::reset();
         objsync::reset();
+        propsync::reset();
         pedactivity::reset();
         trafficsync::reset();
         crimesync::reset();
@@ -10457,6 +10491,8 @@ void tickBody() {
     boom::step(me, now);
     wsync::step(now);
     objsync::step(me, now);
+    g_step = "props";
+    propsync::step(me, now);
     pedactivity::step(me, now);
     speechlog::step(me, now);
     trafficsync::step(me, now);
