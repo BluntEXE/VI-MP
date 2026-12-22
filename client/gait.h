@@ -74,8 +74,22 @@ inline bool startsRunning(float ownMps, float drawnMps, float newestMps, uint8_t
 // Under blend 1.55 the game sets off slowly: over 1.05 m/s after 1.5 s, and the copy of a 1.75 m/s walk was 2 m behind.
 // From 1.55 up it takes 0.9 s (a person 0.4), so a walk that is over 1 m/s sets off at 1.6. A slower one does not: its
 // copy went 1.9 m ahead of a 0.8 m/s walk (measured in the game, 2026-12-21).
-constexpr float kWalkStart = 0.9f, kBriskStart = 1.6f, kBriskMps = 1.0f;
+constexpr float kWalkStart = 0.9f, kBriskStart = 1.6f, kBriskMps = 1.0f, kStoodMps = 0.15f;
 inline float walkStartBlend(float newestMps) { return newestMps > kBriskMps ? kBriskStart : kWalkStart; }
+// How fast a copy goes the way its player goes (m/s), 0 when it goes another way: one still walking back to its spot at
+// 1 m/s has not set off with its player.
+inline float ownAlong(const float own[2], const float way[2]) {
+    const float l = std::hypot(way[0], way[1]);
+    return l > 0.05f ? std::fmax(0.0f, (own[0] * way[0] + own[1] * way[1]) / l) : std::hypot(own[0], own[1]);
+}
+// The first order decides how fast a copy sets off, and no later one mends it: given at its player's first poses (blend
+// 0.4-0.9) and again at 1.6 or 3.0 0.2 s on, the copy walked at 1 m/s for 1.8 s, up to 5.6 m behind a 3.4 m/s walk. So a
+// walk's first order waits until its player goes over kBriskMps, or for kFirstPosesMs (a slow walk). A run is known from
+// its gait and does not wait: it would be 0.1-0.2 m later.
+constexpr uint64_t kFirstPosesMs = 300;
+inline bool tooSoonToTell(float newestMps, uint64_t sinceStoodMs, bool startsRun) {
+    return !startsRun && newestMps > kStoodMps && newestMps <= kBriskMps && sinceStoodMs < kFirstPosesMs;
+}
 inline float walkStart(float blend, float ownMps, float drawnMps, float newestMps) {
     return drawnMps > 0.3f && ownMps < kStartShare * drawnMps ? std::fmax(blend, walkStartBlend(newestMps)) : blend;
 }
