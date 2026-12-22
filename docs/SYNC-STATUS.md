@@ -188,7 +188,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | W1 | Explosions (any cause) | Done | | 100 |
-| W2 | Spreading fire (molotov, petrol, a burning car) | Missing | | 0 |
+| W2 | Spreading fire (molotov, petrol, a burning car) | Partial | A player on fire is seen on fire, and put out when they are (#569), and so is a car with a driver (D14); neither checked in the game. The fire on the ground is each game's own, from the explosion it shows (C9): how it spreads is not shared | 30 |
 | W3 | Particle effects from scripts (smoke, sparks, flares) | Missing | | 0 |
 | W4 | Breakable objects (street lights, hydrants, fences, glass) | Untested | Only what the game says is broken; broken again when it streams back in | 75 |
 | W5 | Water from a broken hydrant, gas leaks | Untested | | 75 |

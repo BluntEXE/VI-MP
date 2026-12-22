@@ -206,8 +206,9 @@ pub const NODE_POINT: u8 = 23;
 /// On a player, from its owner: where it looks (client/look.h): u8 1 / 0, then while 1 f32 x, y, z. The server passes it
 /// on as any node; an older client ignores it.
 pub const NODE_LOOK: u8 = 24;
-/// On a player, from its owner: wet and bloody clothes (client/grime.h): u8 wet 0..15, u8 flags (bit 0 bloody). The
-/// server passes it on as any node; an older client ignores it.
+/// On a player, from its owner: wet and bloody clothes, and on fire (client/grime.h): u8 wet 0..15, u8 flags (bit 0
+/// bloody, bit 1 on fire, bit 2 its game tells whether it burns). The server passes it on as any node; an older client
+/// ignores it, or the bits it does not know.
 pub const NODE_GRIME: u8 = 25;
 /// On a vehicle after HELLO_PLATES: u8 source (0 owner, 1 pinned by a server script), then 1..8 ASCII bytes.
 pub const NODE_PLATE: u8 = 26;
@@ -217,6 +218,18 @@ pub const NODE_TYPING: u8 = 27;
 /// On a player, from its owner: it stands on a moving vehicle (`ride`; client/ride.h). The server passes it on as any
 /// node; an older client ignores it.
 pub const NODE_RIDE: u8 = 28;
+
+pub const GRIME_BLOODY: u8 = 1;
+pub const GRIME_ON_FIRE: u8 = 2;
+pub const GRIME_TELLS_FIRE: u8 = 4;
+
+pub fn grime(wet: u8, flags: u8) -> Vec<u8> {
+    vec![wet, flags]
+}
+
+pub fn read_grime(b: &[u8]) -> Option<(u8, u8)> {
+    Some((*b.first()?, *b.get(1)?))
+}
 
 /// NODE_RIDE: `u16` the vehicle (0: on none, and nothing more), `f32` x, y, z from its middle (right, ahead, up), `f32`
 /// the player's heading less the vehicle's (radians).
