@@ -51,6 +51,7 @@ other players are read the same way. Its last column only says where to look. A 
 the car columns, not in the on-foot ones (the driver sits a metre from its pose on purpose).
 
 | F17, X6 | none: `vimp-bot --scenario ride --server <ip:port>` | No game needed: one bot drives at 20 m/s, one stands and walks on the bed, one watches, with 0 to 200 ms of ping; it ends with `ride: ok`. In a game: one player stands on the bed or the roof of a car another one drives. A third player, and the driver, see them stay in their place, turning with it, and step off where they really do. `vimp.log` says `ride: we stand on vehicle N; sent` in one and `ride: player N stands on vehicle N` in the others. |
+| F16 | none: `vimp-bot --scenario indoors --server <ip:port>` | No game needed: a bot goes in and out of a room, one watches and one joins meanwhile, with 0 to 200 ms of ping; it ends with `indoors: ok`. In a game: one player walks into a shop or a house and out again, twice, while the other watches from the door and then follows them in. They are always seen, inside and outside, lit as the place is. `vimp.log` says `indoors: we are in room 0x..` in one; in the other, only if the copy needed it, `indoors: player N .. put in` or `out`. |
 | ID | Lane | What the observer must verify |
 | --- | --- | --- |
 | F1 | `turn` | The copy changes heading in place without translating or changing gait. |

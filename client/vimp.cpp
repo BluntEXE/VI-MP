@@ -510,6 +510,11 @@ bool follow(uint16_t id, Ped ped, bool inVehicle, uint64_t now);
 void step(Ped me, uint64_t now);
 void hello();
 }  // namespace ridesync
+namespace indoorsync {  // indoorsync.h, after ridesync.h
+bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
+void step(Ped me, uint64_t now);
+void hello();
+}  // namespace indoorsync
 namespace towsync {  // towsync.h, after ridesync.h
 bool onNode(uint16_t truck, uint8_t node, uint16_t version, const std::vector<uint8_t>& d);
 void step(Ped me, uint64_t now);
@@ -3055,6 +3060,7 @@ void onItem(const Item& it, uint64_t now) {
         if (grimesync::onNode(it.net, it.node, it.data)) break; // GRIME (grime.h)
         if (typingsync::onNode(it.net, it.node, it.data)) break; // TYPING (typing.h)
         if (ridesync::onNode(it.net, it.node, it.data)) break;   // RIDE (ride.h)
+        if (indoorsync::onNode(it.net, it.node, it.data)) break; // INDOORS (indoors.h)
         if (towsync::onNode(it.net, it.node, it.version, it.data)) break;    // TOW (tow.h)
         if (it.node == anim::NODE_CONTROLS) g_controlsVersion[it.net] = it.version;
         auto f = g_remotes.find(it.net);
@@ -3613,6 +3619,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             grimesync::hello();
             typingsync::hello();
             ridesync::hello();
+            indoorsync::hello();
             towsync::hello();
             if (!g_clock.have) {
                 g_clock.offset = static_cast<int64_t>(serverMs) - static_cast<int64_t>(now);
@@ -8245,8 +8252,6 @@ void feedMirrorVehicle(uint16_t local, uint64_t model, Pose p, uint64_t now) {
     rm.lastSeen = now;
 }
 
-// 20 times a second: which vehicle we are in and our vehicles' poses, our weapon and aim, shots,
-// health. Nodes go when they change; events when they happen. The mirror gets the same.
 // `veh` is ours from now on, shared with everyone: the car we got into, or the trailer it tows (towsync.h). Its local number.
 uint16_t shareVehicle(Vehicle veh, uint64_t now, bool connected) {
     trafficsync::takenByUs(veh);  // one we shared as traffic: that share goes, or it shows twice
@@ -8262,6 +8267,8 @@ uint16_t shareVehicle(Vehicle veh, uint64_t now, bool connected) {
     return local;
 }
 
+// 20 times a second: which vehicle we are in and our vehicles' poses, our weapon and aim, shots,
+// health. Nodes go when they change; events when they happen. The mirror gets the same.
 void sendStage2(Ped me, uint64_t now) {
     bool connected = g_myId >= 0;
     auto mirrorIt = g_remotes.find(kMirrorId);
@@ -9741,6 +9748,7 @@ const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int duration
 #include "grimesync.h"
 #include "typingsync.h"
 #include "ridesync.h"
+#include "indoorsync.h"
 #include "towsync.h"
 #include "slowmo.h"
 #include "actionprobe.h"
@@ -10197,6 +10205,7 @@ void tickBody() {
     grimesync::step(me, now);
     typingsync::step(now);
     ridesync::step(me, now);
+    indoorsync::step(me, now);
     towsync::step(me, now);
     slowmo::step(me, now);
     inputFrame(me, now);

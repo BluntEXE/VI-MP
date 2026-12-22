@@ -386,11 +386,16 @@ fn gait(vel: [f32; 3]) -> u8 {
 fn scenario_args() -> Option<scenario::Scenario> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let i = args.iter().position(|a| a == "--scenario")?;
-    if args.get(i + 1).map(String::as_str) == Some("fire") {
+    let on_off = match args.get(i + 1).map(String::as_str) {
+        Some("fire") => Some(firetest::fire()),
+        Some("indoors") => Some(firetest::inside()),
+        _ => None,
+    };
+    if let Some(what) = on_off {
         let at = args.iter().position(|a| a == "--server").and_then(|i| args.get(i + 1)).cloned();
         let at = at.unwrap_or_else(|| format!("127.0.0.1:{DEFAULT_PORT}"));
         let server = at.to_socket_addrs().ok().and_then(|mut i| i.next()).unwrap_or_else(|| usage());
-        std::process::exit(firetest::run(server, DEFAULT_MODEL));
+        std::process::exit(firetest::run(server, DEFAULT_MODEL, what));
     }
     let ram = args.get(i + 1).map(String::as_str) == Some("ram");
     let props = args.get(i + 1).map(String::as_str) == Some("props");
