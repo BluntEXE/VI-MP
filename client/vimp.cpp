@@ -72,6 +72,7 @@
 #include "scriptpeds.h"
 #include "scriptvehiclejobs.h"
 #include "nui.h"
+#include "loadscreen.h"
 #include "nui_frame.h"
 #include "mouseblock.h"
 #include "syscursor.h"
@@ -3623,7 +3624,10 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
         const size_t len = r.get<uint16_t>();
         if (!r.ok || session != g_session || g_myId >= 0 || !g_refused.empty() || len > r.n || len > 512) break;
         std::string text(reinterpret_cast<const char*>(r.p), len);
-        if (g_connecting != text) logf("connecting: %s", text.c_str());
+        if (g_connecting != text) {
+            logf("connecting: %s", text.c_str());
+            scripts::loadscreenMessage(loadscreen::connectingMessage(text));  // the server's loading screen says it
+        }
         g_connecting = std::move(text);
         break;
     }
@@ -10421,6 +10425,21 @@ void tickBody() {
     // Name tags, the player list and the connection badge (ui.h).
     g_step = "ui";
     ui::g_pauseHud = g_cfg.pauseHideHud && pausekeep::menuUp();
+    // The server's loading screen (loadscreen.h): it closes once we are in (VI:MP's join screen would close), or at
+    // once when we are refused or the connection drops, so our join screen says why. While it shows nothing of ours is
+    // drawn over it and the game gets no keys (the player would walk off behind it).
+    if (scripts::loadscreenUp()) {
+        static uint64_t inAt = 0;
+        if (ui::g_joinScreenDone && !inAt) inAt = now;
+        const bool out = !g_refused.empty() || g_lost.dropped || !nui::usable();
+        const loadscreen::Close c = loadscreen::decide(scripts::loadscreenManual(), out, inAt, now);
+        if (c != loadscreen::Close::No) scripts::loadscreenClose(loadscreen::closeWhy(c));
+    }
+    ui::g_loadscreen = scripts::loadscreenUp();
+    if (ui::g_loadscreen) {
+        ui::g_pauseHud = true;
+        blockGameInput(VH_BLOCK_KEYBOARD);
+    }
     ui::draw(me, me.valid(), now);
     if (!ui::g_pauseHud) {
         for (const auto& c : scripts::drawCommands()) {

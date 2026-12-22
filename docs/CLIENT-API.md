@@ -577,6 +577,17 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 | `GetNuiCursorPosition()` | — | `x: int, y: int` (**px**) | Cursor position in game client-area pixels. |
 | `SetCursorLocation(x, y)` | `x, y: number` (**normalized `0.0..1.0`**) | `boolean` | Moves cursor while game or NUI is foreground. |
 
+### The server's loading screen
+
+A resource with `loadscreen 'html/index.html'` in its `fxmanifest.lua` (and `loadscreen_manual_shutdown 'yes'` when
+only its script closes it) is shown from the first moment of the join until the player is in ([NUI.md](NUI.md#the-servers-loading-screen)).
+
+| Function | Arguments & units | Returns | Notes |
+|---|---|---|---|
+| `SendLoadingScreenMessage(msg)` | Lua table (JSON-encoded) or raw JSON string | `boolean` | To the loading screen's page, as a `message` event. |
+| `ShutdownLoadingScreenNui()` | — | — | Closes the loading screen. |
+| `VimpIsLoadingScreenShown()` | — | `boolean` | Whether it still shows. |
+
 ### JavaScript globals injected into every NUI page
 
 - `GetParentResourceName()` → current resource name string.
