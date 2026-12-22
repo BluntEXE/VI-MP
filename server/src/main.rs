@@ -629,6 +629,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("SetVehicleModItems: vehicle {net} no longer exists"));
                     }
                 }
+                Out::DeleteEntity { net, generation } => {
+                    if !core.delete_entity(net, generation) {
+                        log(&format!("DeleteEntity: entity {net} no longer exists"));
+                    }
+                }
                 Out::AllowTeleport { id, ms } => {
                     if dropped.contains(&id) || !core.allow_player_teleport(id, ms) {
                         log(&format!("VimpAllowTeleport: player {id} disconnected before the request was applied"));
@@ -743,12 +748,38 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 core.send_blob(from as i32, blob::KIND_RESMON, &body);
             }
             ScriptIn::WeaponDamage { from, target, damage, weapon } => {
-                if rt.weapon_damage_event(from, target, damage, weapon) {
+                if core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     core.hurt_canceled();
                 } else {
                     core.deliver_hurt(from, target, damage, weapon);
                 }
             }
+            ScriptIn::Explosion { from, t, data } => {
+                if rt.explosion_event(from, &data) {
+                    core.explosion_canceled(from, &data);
+                } else {
+                    core.tell_explosion(from, t, data);
+                }
+            }
+            ScriptIn::VehicleDamage { from, net, generation, windows, tyres } => {
+                let Some(e) = core.entity_view(net).filter(|e| e.generation == generation) else { continue };
+                if core.hit_of_canceled_explosion(from, net) || rt.vehicle_damage_event(from, &e, windows, tyres) {
+                    core.hurt_canceled();
+                } else {
+                    core.deliver_veh_hit(from, net, generation, windows, tyres);
+                }
+            }
+            ScriptIn::PropSet { from, prop } => {
+                if dropped.contains(&from) {
+                    continue;
+                }
+                match core.foreign_holder(from, &prop) {
+                    Some(target) if rt.prop_attach_event(from, &prop, &target) => core.prop_refused(from, prop.id),
+                    _ => core.prop_set(from, prop),
+                }
+            }
+            ScriptIn::PropGone { from, id } if !dropped.contains(&from) => core.prop_gone((from, id)),
+            ScriptIn::PropGone { .. } => {}
             ScriptIn::CommandFallback { from, line } => {
                 if !dropped.contains(&from) && !core.reject_muted_chat(from) {
                     // A stale command list can route a known command here. Use the live, ACE-checked registry first.
@@ -1349,6 +1380,7 @@ fn main() {
                 s.rt.tick();
                 handle_out(s, &mut core);
                 core.set_script_commands(s.rt.command_names());
+                core.damage_judged = s.rt.judges_damage();
             }
             core.step(ms());
             if let Some(o) = observer.as_mut() {

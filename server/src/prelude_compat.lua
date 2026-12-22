@@ -431,6 +431,9 @@ if IS_SERVER then
 		items, emptied = hashes(items), hashes(emptied)
 		return items ~= nil and emptied ~= nil and host.set_vehicle_mods(tonumber(vehicle) or 0, items, emptied)
 	end
+	-- A vehicle away for everyone, its owner's game too. A player's ped is not deleted: false.
+	function DeleteEntity(ent) return host.delete_entity(tonumber(ent) or 0) end
+	function DeleteVehicle(vehicle) return GetEntityType(vehicle) == 2 and DeleteEntity(vehicle) end
 	function GetVehicleEngineHealth(vehicle) return (host.vehicle_damage(tonumber(vehicle) or 0)) end
 	function GetVehicleBodyHealth(vehicle) return (select(2, host.vehicle_damage(tonumber(vehicle) or 0))) end
 	function GetVehicleDoorStatus(vehicle, door)

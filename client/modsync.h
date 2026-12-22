@@ -77,7 +77,7 @@ void reset() {
     state = std::move(fresh);
 }
 // Introduced again: its nodes follow.
-void forget(uint16_t net) {
+inline void forget(uint16_t net) {
     state.cars.erase(net);
     state.looks.erase(net);
 }
