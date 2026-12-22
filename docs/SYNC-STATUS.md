@@ -52,7 +52,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | L6 | Weapons carried on the body | Untested | | 90 |
 | L7 | Flashlight on, fishing rod, binoculars | Untested | | 90 |
 | L8 | Pointing | Untested | | 90 |
-| L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | Scenarios started by a resource are seen; those the game offers now go with their type (#326). A replacement body can restart the current scenario without a new activity node; model changes during a scenario still need an in-game check | 60 |
+| L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | An animation a resource plays on its player (`TaskPlayAnim`) is played by every copy and ends with it (node EMOTE, #583); measured with bots, not yet checked in the game. Scenarios started by a resource are seen; those the game offers now go with their type (#326). A replacement body can restart the current scenario without a new activity node; model changes during a scenario still need an in-game check | 65 |
 | L10 | Phone in the hand, calls, camera | Untested | Experimental build-only on-foot replica; 0 cases visually certified. No phone screen or call audio transmitted. | 0 |
 | L11 | Talking on voice chat | Untested | Voice works; the copy of a player who talks gets the game's talking face (`moodtalking`) | 80 |
 | L12 | Head and eyes looking at a point | Done | The copy's head follows its player's camera | 90 |
@@ -123,7 +123,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | D15 | Convertible roof up or down | Untested | The copy lowers and raises its roof with its driver | 70 |
 | D16 | Car alarm | Untested | | 75 |
 | D17 | Dirt, a washed car | Untested | The copy takes its driver's dirt, in 16 steps | 75 |
-| D18 | Fuel, battery (if the game has them) | Missing | | 0 |
+| D18 | Fuel, battery (if the game has them) | Untested | How full a vehicle's petrol tank is goes with it: everyone's copy has it, and so does who drives it next or joins later (node FUEL, #582). Also when a script fills or empties it. Measured with bots; not yet checked in the game. Batteries are not covered | 50 |
 
 ## Kinds of vehicle
 
@@ -149,7 +149,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | X5 | A player pushes another | Partial | | 40 |
 | X6 | A player standing on another player's car | Untested | As F17: the copy goes with the car it stands on (#567). Not yet checked in the game | 55 |
 | X7 | A car pushes a loose object (a cone, a dumpster) | Untested | It goes where the driver's game has it (W6, #572). Measured with bots; not yet checked in the game. What the game's own cars push is not shared | 50 |
-| X8 | An explosion throws cars and people | Partial | Explosion damage is off by default | 40 |
+| X8 | An explosion throws cars and people | Untested | Another player's explosion throws a player on foot when its hurt comes, and the cars of who it may harm (PvP, passive, teams) are thrown and dented by their own game; the others see both by their poses (#576). Measured with bots; not yet checked in the game. Not covered: a parked car no player's game moves, shared people, and cars on a server whose scripts listen to `weaponDamageEvent` | 50 |
 
 ## People made by a player's game (NPCs)
 

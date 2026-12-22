@@ -347,6 +347,18 @@ target_compile_options(moved_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(tow_test tow_test.cpp)
 target_compile_options(tow_test PRIVATE /W4 /EHsc /utf-8)
 
+# fuel_test: the petrol in a shared vehicle (fuel.h), no game.
+add_executable(fuel_test fuel_test.cpp)
+target_compile_options(fuel_test PRIVATE /W4 /EHsc /utf-8)
+
+# blast_test: an explosion that throws our ped (blast.h), no game.
+add_executable(blast_test blast_test.cpp)
+target_compile_options(blast_test PRIVATE /W4 /EHsc /utf-8)
+
+# emote_test: an animation a resource plays on its player (emote.h), no game.
+add_executable(emote_test emote_test.cpp)
+target_compile_options(emote_test PRIVATE /W4 /EHsc /utf-8)
+
 # stun_test: the stun gun (stun.h), no game.
 add_executable(stun_test stun_test.cpp)
 target_compile_options(stun_test PRIVATE /W4 /EHsc /utf-8)

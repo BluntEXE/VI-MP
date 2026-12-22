@@ -278,12 +278,14 @@ end
 local handlers, netSafe, nextKey = {}, {}, 0
 local invoking = nil
 local FALLBACK_EVENT = '__cfx_internal:commandFallback'
+local DAMAGE_EVENT = 'weaponDamageEvent'
 
 function AddEventHandler(name, fn)
 	nextKey = nextKey + 1
 	handlers[name] = handlers[name] or {}
 	handlers[name][#handlers[name] + 1] = { key = nextKey, fn = fn }
 	if IS_SERVER and name == FALLBACK_EVENT then host.command_fallback_registered(true) end
+	if IS_SERVER and name == DAMAGE_EVENT then host.damage_event_registered(true) end
 	return { key = nextKey, name = name }
 end
 function RemoveEventHandler(h)
@@ -293,6 +295,7 @@ function RemoveEventHandler(h)
 		if e.key == h.key then
 			table.remove(list, i)
 			if IS_SERVER and h.name == FALLBACK_EVENT and #list == 0 then host.command_fallback_registered(false) end
+			if IS_SERVER and h.name == DAMAGE_EVENT and #list == 0 then host.damage_event_registered(false) end
 			return
 		end
 	end
@@ -1084,7 +1087,8 @@ if not IS_SERVER then
 			Wait(0)
 		end
 	end
-	-- An animation on a ped CreatePed made (no other), on its whole body, once RequestAnimDict has loaded the dictionary.
+	-- An animation on the player's own ped (the other players see it) or on one CreatePed made, no other, on its whole
+	-- body, once RequestAnimDict has loaded the dictionary.
 	-- duration in ms; -1: until ClearPedTasks or StopAnimTask, a clip that does not loop then holding its last frame.
 	-- Blends, flag, rate and locks are not used. True, or false and why.
 	if host.play_ped_anim then
@@ -1203,7 +1207,7 @@ if not IS_SERVER then
 	function GetEntityModelNameHash(e) return host.entity_model_name_hash(e) end
 	-- The vehicle models loaded now, each once: { { key = <64-bit key>, nameHash = <joaat>, count = n }, ... }.
 	function GetLoadedVehicleModels() return host.loaded_vehicle_models() end
-	-- Petrol is local game state, not a VI:MP network field. Both native outputs must be
+	-- The petrol of a shared vehicle follows its owner's (client/fuel.h). Both native outputs must be
 	-- written: a missing powertrain must not look like a successfully read empty tank.
 	local function fuelState(vehicle)
 		if type(vehicle) ~= 'number' or not math.tointeger(vehicle) or vehicle <= 0

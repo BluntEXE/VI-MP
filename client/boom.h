@@ -9,9 +9,12 @@
 //
 // Theirs: shown where it was with ADD_EXPLOSION: fire, sound, the camera's shake. It harms nobody here, as hits between
 // players are already told by the game that had it: people and cars near it are explosion proof meanwhile (boomshield.h).
+// But for the cars that are ours, when the server says its player may harm us (blast::kHarms): only our game can throw
+// and dent them, and the others see it by their poses and state (X8). Our ped is thrown by the HURT (blast.h).
 #pragma once
 
 std::vector<Entity> entitiesNear(Vector3 at, float radius);  // vimp.cpp
+bool ourVehicle(const Entity& e);                             // vimp.cpp: our game moves it for everyone
 
 namespace boom {
 
@@ -82,6 +85,7 @@ bool addExplosion(Vector3 at, int type) {
 }
 
 boomshield::Shield g_shield;
+blast::Blasts g_blasts;  // the others' explosions shown lately: which HURT is one's (combatsync.h)
 
 // The entity's explosion proof, on or off, its others left as they are. `was`: whether it had it.
 bool setProof(Entity e, bool on, bool& was) {
@@ -93,9 +97,14 @@ bool setProof(Entity e, bool on, bool& was) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-// Everyone near is proof before the blast is made. Whoever a script made proof is left alone, now and afterwards.
-bool shield(Vector3 at, uint64_t now) {
+// Everyone near is proof before the blast is made, but for our own cars if it `harms` us (`open`: how many). Whoever a
+// script made proof is left alone, now and afterwards.
+bool shield(Vector3 at, bool harms, int& open, uint64_t now) {
     for (const Entity& e : entitiesNear(at, boomshield::kReachM)) {
+        if (harms && ourVehicle(e)) {
+            ++open;
+            continue;
+        }
         if (g_shield.extend(e.a, e.b, now)) continue;
         bool was = false;
         if (!setProof(e, true, was)) return false;
@@ -211,13 +220,15 @@ void play(uint16_t from, const std::vector<uint8_t>& d, uint64_t now) {
     if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) return;
     if (type < 0 || type >= kTypes) type = 2;  // not known: a plain explosion (EXPLOSION_ROCKET)
     theirs(p[0], p[1], p[2], now);
-    if (!shield(vec(p[0], p[1], p[2]), now)) return broken("SET_ENTITY_PROOFS");
+    int open = 0;
+    if (!shield(vec(p[0], p[1], p[2]), (d[16] & blast::kHarms) != 0, open, now)) return broken("SET_ENTITY_PROOFS");
     if (!addExplosion(vec(p[0], p[1], p[2]), type)) return broken("ADD_EXPLOSION");
+    g_blasts.add(from, p, now);
     ++g_shown;
     if (now - g_saidAt >= 2000) {
         g_saidAt = now;
-        logf("explosions: #%u's at %.1f %.1f %.1f (type %d%s) shown (%llu told, %llu shown so far)", from, p[0], p[1], p[2], type,
-             (d[16] & kVehicleBlew) ? ", a vehicle" : "", (unsigned long long)g_told, (unsigned long long)g_shown);
+        logf("explosions: #%u's at %.1f %.1f %.1f (type %d%s) shown, %d of our cars open to it (%llu told, %llu shown so far)", from, p[0], p[1], p[2], type,
+             (d[16] & kVehicleBlew) ? ", a vehicle" : "", open, (unsigned long long)g_told, (unsigned long long)g_shown);
     }
 }
 

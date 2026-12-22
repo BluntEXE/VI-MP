@@ -134,7 +134,7 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetVehicleSignText(vehicle)` | local vehicle handle | `string` or `nil` | The number on a police car, the game's own cars included. `nil` without one, or on an unsupported build. |
 | `SetVehicleSignText(vehicle, text)` | local vehicle handle, 1–3 letters, digits or `-` | `boolean` | Puts it on the roof, the sides and the plate (the plate starts with it and keeps its own ending). The game draws it once, with the first livery that shows it: call this first, then fit the livery (such as `0x7D06B144` on `lowline`) at least 400 ms later. Another text shows on a new vehicle. Works on any vehicle, another player's too, and only in this game: send the text to each client with an event. Up to 150 texts at once. |
 | `CreatePed(pedType, model, x, y, z [, heading, isNetwork, scriptHost])` | `model: int\|string` (**64-bit model key**, or a name such as `'player_story000_01'`), coords (**meters**, or `vector3`), `heading` (**radians**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game: the other players do not see the ped (`isNetwork`, `scriptHost` and `pedType` are ignored). At most **32** a resource and 64 in all. Deleted when the resource stops or the player leaves. See [Peds](#peds). |
-| `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | a ped `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). Blends, flag, rate and locks are not used. See [Peds](#peds). |
+| `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | `ped`: `PlayerPedId()` or one `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). On `PlayerPedId()`, on foot, the other players see it too. Blends, flag, rate and locks are not used. See [Emotes](#emotes) and [Peds](#peds). |
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
 | `CreateObject(model, x, y, z [, isNetwork, netMissionEntity, dynamic])`, `CreateObjectNoOffset` | `model: int\|string` (**64-bit model key**, or a name such as `'prop_bench_01a'`), coords (**meters**, or `vector3`), `dynamic` (default `false`: frozen) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. With `isNetwork` `true` the other players see it too, solid and where it is as it moves, until it is deleted or this player leaves; without it, it is in this game only. Attached to a player, a person or a vehicle (`AttachEntityToEntity`), it is attached there in the other games too. At most 64 shared a player. `GetModelKey(name)` gives a name's key. Map files: docs/MAPS.md. |
 | `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. |
@@ -300,6 +300,28 @@ end)
   game keeps simplified (far away) is left out, since it would close the game; give it again when the player is near.
 - `TaskPlayAnim` with `-1` lasts until `ClearPedTasks` or `StopAnimTask(ped, dict, name, blend)`: a clip made to loop
   goes on, another one holds its last frame. FiveM's flags (loop, upper body, hold) have no known counterpart here.
+
+### Emotes
+
+`TaskPlayAnim` on `PlayerPedId()` plays an animation on the player, and the other players see it: their copy plays the
+same clip and stops when the player's does. It begins the clip when it hears of it (about the ping later), and so does
+who comes near in the middle of it: in a long loop two players may see different moments of it.
+
+```lua
+RegisterCommand('emote', function(_, args)  -- /emote <dictionary> <clip> [ms]
+    local dict, clip = args[1], args[2]
+    if not DoesAnimDictExist(dict) then return print('no such dictionary') end
+    RequestAnimDict(dict)
+    while not HasAnimDictLoaded(dict) do Wait(0) end
+    local ok, why = TaskPlayAnim(PlayerPedId(), dict, clip, 8.0, -8.0, tonumber(args[3]) or -1)
+    if not ok then print(why) end
+end, false)
+RegisterCommand('stopemote', function() ClearPedTasks(PlayerPedId()) end, false)
+```
+
+- With `-1` it lasts until `ClearPedTasks` or `StopAnimTask`, or until the player falls, dies or gets in a vehicle.
+- It is on the whole body, standing: a copy whose player walks off stops playing it. In a vehicle it returns `false`.
+- For two players together (a handshake) have the server tell both clients to start: each one plays its own half.
 
 ### Zones (colshapes)
 

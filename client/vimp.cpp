@@ -92,6 +92,8 @@
 #include "combat.h"
 #include "speclists.h"
 #include "stun.h"
+#include "emote.h"
+#include "blast.h"
 #include "aim.h"
 #include "reloadsync.h"
 #include <io.h>
@@ -490,6 +492,12 @@ bool binocularsUp(Ped me, uint64_t weapon);
 void step(Ped me, uint64_t weapon, uint64_t now);
 void hello();
 }  // namespace gearsync
+namespace emotesync {  // emotesync.h, after gearsync.h
+bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
+void step(Ped me, uint64_t now);
+void forget(uint16_t id);
+void hello();
+}  // namespace emotesync
 namespace lookat {  // lookat.h, after gearsync.h
 bool onNode(uint16_t from, uint8_t node, const std::vector<uint8_t>& d);
 void hello();
@@ -524,6 +532,12 @@ bool onNode(uint16_t truck, uint8_t node, uint16_t version, const std::vector<ui
 void step(Ped me, uint64_t now);
 void hello();
 }  // namespace towsync
+namespace fuelsync {  // fuelsync.h, after towsync.h
+bool onNode(uint16_t net, uint8_t node, uint16_t version, const std::vector<uint8_t>& d, uint64_t now);
+void onEntity(uint16_t net);
+void step(uint64_t now);
+void hello();
+}  // namespace fuelsync
 namespace npcsync {
 bool full();
 float radius();
@@ -1668,7 +1682,7 @@ struct Remote {
     anim::BoardState board;            // getting in and out with the animation
     bool guardBlocked = false;         // ped guard: it cannot take orders now
     int guardBlocks = 0;
-    uint8_t stance = 0;                // 0 none, 1 down (knocked out), 2 ducking, 3 climbing, 4 parachute, 5 scenario, 6 ladder, 7 diving
+    uint8_t stance = 0;                // 0 none, 1 down (knocked out), 2 ducking, 3 climbing, 4 parachute, 5 scenario, 6 ladder, 7 diving, 10 emote
     uint32_t diveState = 0;            // stance 7: the diving motion state last given
     uint64_t diveAt = 0, diveCheckAt = 0;
     int8_t ladderTook = -1;            // ladder_sync: -1 not checked yet, 1 the copy is on the ladder itself, 0 it is not (followed)
@@ -1737,6 +1751,7 @@ struct MyVehicle {
     float prevAng[3] = {0, 0, 0};  // pitch, roll, heading at prevT: its spin is measured from them
     bool haveAng = false;
     uint64_t parkAsked = 0;  // when we told the server we leave it parked (KIND_PARK); 0: not yet
+    bool deleted = false;    // a script of the server's deleted it (GONE for one of ours): goes at the next step
 };
 std::map<uint16_t, MyVehicle> g_myVehicles;  // by our own number for it (the CLAIM's local)
 // The mirror's copy of our vehicle `local`.
@@ -2577,6 +2592,9 @@ void hello();
 void reset();
 bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 }  // namespace objsync
+namespace emotesync {
+emote::Do copy(uint16_t id, Remote& rm, bool ours, bool mayStart, bool mayGoOn, uint64_t now);
+}
 namespace pedactivity {
 void reset();
 void forget(uint16_t net);
@@ -2926,9 +2944,11 @@ void onItem(const Item& it, uint64_t now) {
         vsync::forget(it.net);
         platesync::forget(it.net);
         pedactivity::forget(it.net);
+        emotesync::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
         g_controlsVersion.erase(it.net);  // its nodes follow
+        fuelsync::onEntity(it.net);
         if (it.owner == g_myId && it.local) {
             // By kind, not by number: a person's CLAIM numbers (0x1000 and up) cover a traffic car's (0x5000 and
             // up), and npcsync took every car's answer for a person it had dropped and sent GONE for it, so no
@@ -2984,12 +3004,16 @@ void onItem(const Item& it, uint64_t now) {
     case ITEM_GONE: {
         // On re-entry the server sends occupied seats only; an old occupant may have left while out of scope.
         g_deferredVehicleGrants.erase(it.net);
+        if (auto o = g_netOwner.find(it.net); o != g_netOwner.end() && static_cast<int>(o->second) == g_myId)
+            for (auto& [local, mv] : g_myVehicles)
+                if (mv.net == it.net) mv.deleted = true;
         g_vehInfo.erase(it.net);
         g_netOwner.erase(it.net);
         platesync::forget(it.net);
         deformationsync::introduce(it.net, false);
         carry::forgetCarrier(it.net);  // even when GONE and a new ENTITY arrive in the same frame
         pedactivity::forget(it.net);
+        emotesync::forget(it.net);
         trafficsync::forget(it.net);
         polishsync::forget(it.net);
         auto f = g_remotes.find(it.net);
@@ -3064,8 +3088,10 @@ void onItem(const Item& it, uint64_t now) {
         if (grimesync::onNode(it.net, it.node, it.data)) break; // GRIME (grime.h)
         if (typingsync::onNode(it.net, it.node, it.data)) break; // TYPING (typing.h)
         if (ridesync::onNode(it.net, it.node, it.data)) break;   // RIDE (ride.h)
+        if (emotesync::onNode(it.net, it.node, it.data)) break;  // EMOTE (emote.h)
         if (indoorsync::onNode(it.net, it.node, it.data)) break; // INDOORS (indoors.h)
         if (towsync::onNode(it.net, it.node, it.version, it.data)) break;    // TOW (tow.h)
+        if (fuelsync::onNode(it.net, it.node, it.version, it.data, now)) break;  // FUEL (fuel.h)
         if (it.node == anim::NODE_CONTROLS) g_controlsVersion[it.net] = it.version;
         auto f = g_remotes.find(it.net);
         if (f == g_remotes.end()) break;
@@ -3626,8 +3652,10 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             grimesync::hello();
             typingsync::hello();
             ridesync::hello();
+            emotesync::hello();
             indoorsync::hello();
             towsync::hello();
+            fuelsync::hello();
             if (!g_clock.have) {
                 g_clock.offset = static_cast<int64_t>(serverMs) - static_cast<int64_t>(now);
                 g_clock.have = true;
@@ -7233,11 +7261,17 @@ bool abandonedVehicleEmpty(Vehicle v) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+void deleteCar(Vehicle v);
+
 void deleteAbandonedScriptVehicle(Vehicle v) {
     if (!v.valid() || !ENTITY::DOES_ENTITY_EXIST(v)) return;
     for (const auto& [_, mv] : g_myVehicles)
         if (mv.veh == v) return;
     if (!abandonedVehicleEmpty(v)) return;
+    deleteCar(v);
+}
+
+void deleteCar(Vehicle v) {
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
     newcars::beforeDelete(v);
     Entity ref = v;
@@ -8367,6 +8401,13 @@ void sendStage2(Ped me, uint64_t now) {
         uint16_t local = it->first;
         MyVehicle& mv = it->second;
         bool exists = ENTITY::DOES_ENTITY_EXIST(mv.veh);
+        if (mv.deleted) {  // the server and the others have let it go already
+            logf("our vehicle %u (entity %u): deleted by the server", local, mv.net);
+            if (exists) deleteCar(mv.veh);
+            if (auto mr = g_remotes.find(mirrorVehNet(local)); mr != g_remotes.end()) mr->second.left = true;
+            it = g_myVehicles.erase(it);
+            continue;
+        }
         Vector3 at = exists ? ENTITY::GET_ENTITY_COORDS(mv.veh, FALSE) : Vector3{};
         float ddx = at.x - mine.x, ddy = at.y - mine.y;
         if (exists && ddx * ddx + ddy * ddy < 150.f * 150.f) mv.lastNear = now;
@@ -9699,6 +9740,13 @@ std::vector<Entity> entitiesNear(Vector3 at, float radius) {
     return out;
 }
 
+// A vehicle our game moves for everyone: one of ours, or shared traffic of ours.
+bool ourVehicle(const Entity& e) {
+    for (const auto& [local, mv] : g_myVehicles)
+        if (mv.net && mv.veh.a == e.a && mv.veh.b == e.b) return true;
+    return trafficsync::ours(e);
+}
+
 std::vector<Entity> entityPool(int type) {
     std::vector<Entity> out;
     if (getGameVersion() != 1794606036u || clearworld::g_refBroken) {
@@ -9738,13 +9786,15 @@ std::vector<Entity> entityPool(int type) {
 #include "paxtest.h"
 #include "carry.h"
 #include "gearsync.h"
+#include "emotesync.h"
 
-// TaskPlayAnim on a ped CreatePed made (scripts.h playPedAnim), the dictionary loaded by the script first. The game
+// TaskPlayAnim on our own ped (the others see it, emotesync.h) or one CreatePed made (scripts.h playPedAnim), the dictionary loaded by the script first. The game
 // reads the parameters while the clip plays, so each ped's stay in a place of its own.
 const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int durationMs) {
     alignas(16) static uint8_t blocks[scriptpeds::kInAll][scriptpeds::kAnimBlock];
+    if (Ped me = PLAYER::PLAYER_PED_ID(); me.valid() && ped == me) return emotesync::play(me, dict, clip, durationMs);
     const int slot = g_scriptPeds.slotOf(ped);
-    if (slot < 0) return "not a ped CreatePed made";
+    if (slot < 0) return "not your own ped, nor one CreatePed made";
     if (!ENTITY::DOES_ENTITY_EXIST(ped)) return "the ped is gone";
     if (ENTITY::IS_ENTITY_DEAD(ped)) return "the ped is dead";
     if (!scriptPedTakesOrders(ped)) return "the ped is too far away";
@@ -9759,6 +9809,7 @@ const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int duration
 #include "ridesync.h"
 #include "indoorsync.h"
 #include "towsync.h"
+#include "fuelsync.h"
 #include "slowmo.h"
 #include "actionprobe.h"
 #include "phone.h"
@@ -10215,8 +10266,10 @@ void tickBody() {
     grimesync::step(me, now);
     typingsync::step(now);
     ridesync::step(me, now);
+    emotesync::step(me, now);
     indoorsync::step(me, now);
     towsync::step(me, now);
+    fuelsync::step(now);
     slowmo::step(me, now);
     inputFrame(me, now);
     actionprobe::step(me, now);

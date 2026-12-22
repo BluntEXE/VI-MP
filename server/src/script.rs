@@ -173,6 +173,8 @@ pub enum Out {
     EntityBucket { net: u16, bucket: i32 },
     /// SetVehicleNumberPlateText, for this lifetime of the vehicle only.
     VehiclePlate { net: u16, generation: u64, plate: vimp_proto::Plate },
+    /// DeleteEntity: a vehicle (or a shared person) away for everyone, its owner too.
+    DeleteEntity { net: u16, generation: u64 },
     /// `start`, `stop`, `restart`, `ensure` or `refresh` (`name` is None for refresh), already
     /// allowed by the access lists. main.rs runs it once the script that asked has returned: a
     /// resource may restart itself with ExecuteCommand, so its Lua state cannot be closed mid-call.
@@ -299,6 +301,8 @@ struct Host {
     /// command -> (resource, restricted)
     commands: HashMap<String, (String, bool)>,
     command_fallback_handlers: HashSet<String>,
+    /// The resources that listen to weaponDamageEvent.
+    damage_handlers: HashSet<String>,
     /// The access entries RegisterCommand added: (resource, principal, object), taken away when
     /// the resource stops. Entries that were there before (server.cfg's) are not listed.
     command_aces: Vec<(String, String, String)>,
@@ -809,6 +813,19 @@ impl Runtime {
         )?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
+            "damage_event_registered",
+            lua.create_function(move |_, present: bool| {
+                let mut h = h.lock().unwrap();
+                if present {
+                    h.damage_handlers.insert(r.clone());
+                } else {
+                    h.damage_handlers.remove(&r);
+                }
+                Ok(())
+            })?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
             "command_fallback_registered",
             lua.create_function(move |_, present: bool| {
                 let mut h = h.lock().unwrap();
@@ -1269,6 +1286,18 @@ impl Runtime {
                 let mut h = h.lock().unwrap();
                 let Some(generation) = h.entities.set_vehicle_plate(net, plate) else { return Ok(false) };
                 h.out.push(Out::VehiclePlate { net, generation, plate });
+                Ok(true)
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "delete_entity",
+            lua.create_function(move |_, Net(net): Net| {
+                let mut h = h.lock().unwrap();
+                let Some(e) = h.entities.get(net).filter(|e| e.kind != vimp_proto::ENTITY_PLAYER) else { return Ok(false) };
+                let generation = e.generation;
+                h.entities.remove(net);  // gone for the next line of the same handler too
+                h.out.push(Out::DeleteEntity { net, generation });
                 Ok(true)
             })?,
         )?;
@@ -1813,6 +1842,7 @@ impl Runtime {
             h.usage.remove(name);
             h.commands.retain(|_, (r, _)| r != name);
             h.command_fallback_handlers.remove(name);
+            h.damage_handlers.remove(name);
             h.colshapes.resource_stopped(name);
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut h.command_aces).into_iter().partition(|(r, _, _)| r == name);
             h.command_aces = rest;
@@ -2149,6 +2179,56 @@ impl Runtime {
         let args = weapon_damage_args(from, target, damage, weapon);
         Self::dispatch(&self.host, &self.vms, "weaponDamageEvent", &args, Some(from), false, None);
         self.host.lock().unwrap().was_canceled
+    }
+
+    /// An explosion a player's game had (FiveM: explosionEvent, source the player; arguments the sender and a table).
+    /// True: a handler called CancelEvent, and the others are not told of it.
+    pub fn explosion_event(&mut self, from: u16, data: &[u8]) -> bool {
+        let Some((at, kind, flags)) = vimp_proto::read_explosion(data) else { return true };
+        let mut f = at_fields(at);
+        f.extend([
+            ("explosionType", Packed::Int(i64::from(kind))),
+            ("vehicle", Packed::Bool(flags & 1 != 0)),
+            // How the others' games show it (client/boom.h), under FiveM's names.
+            ("damageScale", Packed::Num(1.0)),
+            ("cameraShake", Packed::Num(1.0)),
+            ("isAudible", Packed::Bool(true)),
+            ("isInvisible", Packed::Bool(false)),
+        ]);
+        self.judged("explosionEvent", from, &f)
+    }
+
+    /// Windows and tyres a player broke on someone else's vehicle (a bit each): vehicleDamageEvent, as `explosion_event`.
+    pub fn vehicle_damage_event(&mut self, from: u16, vehicle: &EntityView, windows: u8, tyres: u8) -> bool {
+        let mut f = entity_fields(vehicle);
+        f.extend([("windows", Packed::Uint(windows.into())), ("tyres", Packed::Uint(tyres.into()))]);
+        self.judged("vehicleDamageEvent", from, &f)
+    }
+
+    /// A player's script attached a shared prop to `target`, someone else's (a player, a vehicle): propAttachEvent, as
+    /// `explosion_event`.
+    pub fn prop_attach_event(&mut self, from: u16, prop: &vimp_proto::blob::Prop, target: &EntityView) -> bool {
+        let mut f = at_fields(target.pos.unwrap_or(prop.pos));
+        f.extend([
+            ("propId", Packed::Uint(prop.id.into())),
+            ("model", Packed::Text(format!("0x{:016X}", prop.model))),
+            ("target", Packed::Uint(target.net.into())),
+            ("targetType", Packed::Uint(if target.kind == vimp_proto::ENTITY_VEHICLE { 2 } else { 1 })),
+            ("owner", Packed::Uint(target.owner.into())),
+            ("bone", Packed::Int(prop.held.map_or(0, |h| h.bone).into())),
+        ]);
+        self.judged("propAttachEvent", from, &f)
+    }
+
+    /// Runs the handlers of `name` with the sender and a table; whether one called CancelEvent.
+    fn judged(&mut self, name: &str, from: u16, fields: &[(&str, Packed)]) -> bool {
+        Self::dispatch(&self.host, &self.vms, name, &sender_and_table(from, fields), Some(from), false, None);
+        self.host.lock().unwrap().was_canceled
+    }
+
+    /// Whether a resource listens to weaponDamageEvent, and so may cancel a hit.
+    pub fn judges_damage(&self) -> bool {
+        !self.host.lock().unwrap().damage_handlers.is_empty()
     }
 
     pub fn has_command_fallback(&self) -> bool {
@@ -2543,6 +2623,59 @@ fn weapon_damage_args(from: u16, target: u16, damage: u16, weapon: u64) -> Vec<u
     v
 }
 
+/// A value of an event's table.
+enum Packed {
+    Int(i64),
+    Uint(u64),
+    Num(f64),
+    Bool(bool),
+    Text(String),
+}
+
+fn at_fields(at: [f32; 3]) -> Vec<(&'static str, Packed)> {
+    ["posX", "posY", "posZ"].into_iter().zip(at).map(|(k, v)| (k, Packed::Num(v.into()))).collect()
+}
+
+/// What vehicleDamageEvent says of the vehicle. No position until its owner has sent one.
+fn entity_fields(e: &EntityView) -> Vec<(&'static str, Packed)> {
+    let mut f = e.pos.map(at_fields).unwrap_or_default();
+    f.extend([("hitGlobalId", Packed::Uint(e.net.into())), ("owner", Packed::Uint(e.owner.into())), ("model", Packed::Text(format!("0x{:016X}", e.model)))]);
+    f
+}
+
+/// msgpack [sender, {fields}]. At most 15 fields, names and texts under 32 bytes.
+fn sender_and_table(from: u16, fields: &[(&str, Packed)]) -> Vec<u8> {
+    fn text(s: &str, v: &mut Vec<u8>) {
+        debug_assert!(s.len() < 32);
+        v.push(0xa0 | s.len() as u8);
+        v.extend_from_slice(s.as_bytes());
+    }
+    debug_assert!(fields.len() < 16);
+    let mut v = vec![0x92, 0xcd];
+    v.extend_from_slice(&from.to_be_bytes());
+    v.push(0x80 | fields.len() as u8);
+    for (k, value) in fields {
+        text(k, &mut v);
+        match value {
+            Packed::Int(i) => {
+                v.push(0xd3);
+                v.extend_from_slice(&i.to_be_bytes());
+            }
+            Packed::Uint(u) => {
+                v.push(0xcf);
+                v.extend_from_slice(&u.to_be_bytes());
+            }
+            Packed::Num(n) => {
+                v.push(0xcb);
+                v.extend_from_slice(&n.to_be_bytes());
+            }
+            Packed::Bool(b) => v.push(0xc2 | u8::from(*b)),
+            Packed::Text(s) => text(s, &mut v),
+        }
+    }
+    v
+}
+
 fn luaval_args(s: &str) -> Vec<u8> {
     let mut v = vec![0x91];
     let b = s.as_bytes();
@@ -2814,6 +2947,28 @@ mod tests {
         let d = std::env::temp_dir().join(format!("vimp-script-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn it_is_known_whether_a_resource_judges_damage() {
+        let root = tmp("judges");
+        let resource = res(&root, "judge", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                local h
+                RegisterCommand('listen', function() h = AddEventHandler('weaponDamageEvent', function() end) end, false)
+                RegisterCommand('unlisten', function() RemoveEventHandler(h) end, false)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert!(!rt.judges_damage());
+        assert!(rt.command("listen", 0) && rt.judges_damage());
+        assert!(rt.command("unlisten", 0) && !rt.judges_damage());
+        assert!(rt.command("listen", 0) && rt.judges_damage());
+        rt.stop("judge");
+        assert!(!rt.judges_damage(), "it stopped");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -3371,6 +3526,39 @@ mod tests {
         assert!(!rt.weapon_damage_event(3, 5, 10, 0xFFFF_FFFF_0000_0001), "the next one is not");
         let p = prints(&mut rt);
         assert!(p.iter().any(|l| l.contains("for 10 with")), "{p:#?}");
+    }
+
+    #[test]
+    fn a_script_judges_explosions_and_hits_on_vehicles() {
+        let root = tmp("guard-events");
+        let r = res(&root, "guard", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                AddEventHandler('explosionEvent', function(sender, ev)
+                    print(('boom %s %s type %d at %.1f %.1f %.1f vehicle %s'):format(sender, source, ev.explosionType, ev.posX, ev.posY, ev.posZ, ev.vehicle))
+                    if ev.explosionType == 4 then CancelEvent() end
+                end)
+                AddEventHandler('vehicleDamageEvent', function(sender, ev)
+                    print(('vehicle %s %d of %d %s windows %d tyres %d, posX %s'):format(sender, ev.hitGlobalId, ev.owner, ev.model, ev.windows, ev.tyres, tostring(ev.posX)))
+                    if ev.tyres ~= 0 then CancelEvent() end
+                end)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&r).unwrap();
+        prints(&mut rt);
+        let said = |rt: &mut Runtime, what: &str| {
+            let p = prints(rt);
+            assert!(p.iter().any(|l| l.contains(what)), "{what}: {p:#?}");
+        };
+        assert!(!rt.explosion_event(3, &vimp_proto::explosion([1.5, -2.0, 30.0], -1, 1)));
+        said(&mut rt, "boom 3 3 type -1 at 1.5 -2.0 30.0 vehicle true");
+        assert!(rt.explosion_event(3, &vimp_proto::explosion([0.0; 3], 4, 0)));
+        let car = EntityView { net: 41, owner: 5, kind: vimp_proto::ENTITY_VEHICLE, model: 0xAB, ..EntityView::default() };
+        assert!(!rt.vehicle_damage_event(3, &car, 2, 0));
+        said(&mut rt, "vehicle 3 41 of 5 0x00000000000000AB windows 2 tyres 0, posX nil");
+        assert!(rt.vehicle_damage_event(3, &car, 0, 1));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

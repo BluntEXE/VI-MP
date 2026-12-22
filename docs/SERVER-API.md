@@ -100,7 +100,7 @@ export 'openMenu'
 | `RegisterNetEvent(name [, fn])` | Shared | `name: string`, `fn?: function` | `cookie \| nil` | Required before a client may trigger `name` with `TriggerServerEvent`. Aliases: `RegisterServerEvent`, `AddNetEventHandler`. |
 | `TriggerEvent(name, ...)` | Shared | `name: string`, `...: any` | — | Dispatches locally to all server resources (msgpack-copied). |
 | `TriggerEventInternal(name, payload)` | Shared | `name: string`, `payload: string` | — | Pre-packed msgpack local event. |
-| `CancelEvent()` | Server | — | — | Cancels current cancelable event (`chatMessage`, `weaponDamageEvent`, `playerConnecting`, or local `TriggerEvent`). |
+| `CancelEvent()` | Server | — | — | Cancels current cancelable event (`chatMessage`, `weaponDamageEvent`, `explosionEvent`, `vehicleDamageEvent`, `propAttachEvent`, `playerConnecting`, or local `TriggerEvent`). |
 | `WasEventCanceled()` | Server | — | `boolean` | True if a handler canceled the last `TriggerEvent`. |
 | `GetInvokingResource()` | Shared | — | `string \| nil` | Calling resource name, or `nil` for same resource / host. |
 | `TriggerClientEvent(name, target, ...)` | Server | `name: string`, `target: integer` (`-1` = all), `...: any` | — | Reliable network event to one or all clients. `'chat:addMessage'` also prints in VI:MP's built-in chat (truncated at 150 chars). |
@@ -158,6 +158,7 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `GetPlayerLastMsg(id)` | `id: integer \| string` | `integer` (ms) | Time since the server last heard from this player. A temporary ID tracks HELLO retries, and the joined ID starts at admission. Returns `2147483647` for an unknown or invalid ID. |
 | `GetPlayerPed(id)` | `id` | `integer` | On server, equals the player's entity/server ID. |
 | `DoesEntityExist(ent)` | `ent: integer` | `boolean` | True for connected players or tracked vehicles/NPCs. |
+| `DeleteEntity(ent)` / `DeleteVehicle(veh)` | `ent: integer` (vehicle network id) | `boolean` | Deletes a vehicle for everyone, its owner's game included; usable inside `entityCreated`. `false` for a player's ped or an entity that does not exist. The next read of it in the same handler finds nothing. A client from before this keeps the vehicle for its own player, and no one else sees it. Props made with `CreateObject` are not entities of the server. |
 | `GetEntityCoords(ent)` | `ent: integer` | `vector3` (**meters**) | Last reported world position, or `vector3(0, 0, 0)`. |
 | `GetEntityType(ent)` | `ent: integer` | `integer` | `1` a person (a player or an NPC), `2` a vehicle, `0` nothing. |
 | `IsPedAPlayer(ped)` | `ped: integer` | `boolean` | True for a player, false for an NPC. |
@@ -345,6 +346,9 @@ the next refresh. Client-side resource discovery is unchanged.
 | `playerDropped` | player ID | No | `(reason: string)` | Player disconnected; state bag still readable during handler. |
 | `chatMessage` | player ID | Yes | `(playerId, playerName, message)` | Non-command chat line. `CancelEvent()` suppresses global broadcast. |
 | `weaponDamageEvent` | attacker ID | Yes | `(senderId, data)` | Validated player-on-player hit. `data = { hitGlobalId, hitGlobalIds, weaponType, weaponDamage, willKill }`. `CancelEvent()` blocks hit delivery. |
+| `explosionEvent` | player ID | Yes | `(senderId, data)` | An explosion in a player's game, before the others are told of it. `data = { posX, posY, posZ, explosionType, vehicle, damageScale, cameraShake, isAudible, isInvisible }` (**meters**; `explosionType` as in FiveM, `-1` not known; `vehicle`: one of the sender's vehicles was there). See [Judging what players do](#judging-what-players-do). |
+| `vehicleDamageEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player broke windows or tyres of someone else's vehicle. `data = { hitGlobalId, owner, model, posX, posY, posZ, windows, tyres }` (`model` as `"0x..."`; `windows` and `tyres`: a bit each). `CancelEvent()` leaves them whole for everyone but the sender. |
+| `propAttachEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player's script attaches a shared prop to another player, or to a vehicle that is not theirs. `data = { propId, model, target, targetType, owner, bone, posX, posY, posZ }` (`model` as `"0x..."`; `target`: network ID; `targetType`: `1` = player, `2` = vehicle; `owner`: whose it is; the position is the target's). See [Judging what players do](#judging-what-players-do). |
 | `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope (`vimp_range`, same bucket). |
 | `playerLeftScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` left `forPlayerId`'s scope or bucket. |
 | `onColshapeEnter`, `onColshapeExit` | — | No | `(entity, shape)`: see [Zones](#zones-colshapes-shared). |
@@ -361,6 +365,47 @@ the next refresh. Client-side resource discovery is unchanged.
 | `onResourceListRefresh` | `nil` | No | `()` | Fired once after each `refresh` updates the known server resource list. Does not start or stop anything. |
 | `onServerResourceStart` / `onResourceStart` | `nil` | No | `(resourceName: string)` | Resource started. |
 | `onServerResourceStop` / `onResourceStop` | `nil` | No | `(resourceName: string)` | Resource stopping (before Lua state closes). |
+
+### Judging what players do
+
+`weaponDamageEvent`, `explosionEvent`, `vehicleDamageEvent` and `propAttachEvent` run before anyone else is told, so a script can refuse
+what a player does. Call `CancelEvent()` before the handler returns or yields.
+
+```lua
+local booms = {}  -- when each player's last explosions were
+
+AddEventHandler('explosionEvent', function(sender, ev)
+    local now, mine = GetGameTimer(), {}
+    for _, at in ipairs(booms[sender] or {}) do
+        if now - at < 10000 then mine[#mine + 1] = at end
+    end
+    mine[#mine + 1] = now
+    booms[sender] = mine
+    if #mine > 5 then  -- more than 5 in 10 seconds
+        CancelEvent()
+        print(('%s: explosion %d at %.0f %.0f refused'):format(GetPlayerName(sender), ev.explosionType, ev.posX, ev.posY))
+    end
+end)
+AddEventHandler('playerDropped', function() booms[source] = nil end)
+```
+
+- It protects the others: the sender's own game has already done it, and shows it to them.
+- A cancelled explosion is not shown to anyone, throws no one, and takes with it the hits its player lands within 12 m
+  of it in the next 1.5 seconds. Someone who burns in its fire later is hurt by hits of their own (`weaponDamageEvent`).
+- `sender` is the player whose game had the explosion. For one nobody made (a car of the game's that blows up) that is
+  the first of the players near it.
+- An explosion past 8 a second from one player (burst 16), or 400 m from them, is dropped before the event.
+- The game's own people are not shared between players, so hits on them never reach the server.
+- A cancelled `propAttachEvent` takes the prop away for everyone but the sender, also where it stood before. The
+  sender's game asks again about every 5 seconds while its script keeps it attached, and the event runs again each time:
+  count props (`propId`), not events. A prop on the sender or their own vehicle does not raise it, nor does one that
+  stays as it was attached.
+
+```lua
+AddEventHandler('propAttachEvent', function(sender, ev)
+    if ev.targetType == 1 then CancelEvent() end  -- nothing may be stuck on another player
+end)
+```
 
 ---
 
