@@ -335,6 +335,10 @@ target_compile_options(typing_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(ride_test ride_test.cpp)
 target_compile_options(ride_test PRIVATE /W4 /EHsc /utf-8)
 
+# tow_test: towing a trailer (tow.h), no game.
+add_executable(tow_test tow_test.cpp)
+target_compile_options(tow_test PRIVATE /W4 /EHsc /utf-8)
+
 # stun_test: the stun gun (stun.h), no game.
 add_executable(stun_test stun_test.cpp)
 target_compile_options(stun_test PRIVATE /W4 /EHsc /utf-8)

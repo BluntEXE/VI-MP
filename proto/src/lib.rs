@@ -218,6 +218,18 @@ pub const NODE_TYPING: u8 = 27;
 /// On a player, from its owner: it stands on a moving vehicle (`ride`; client/ride.h). The server passes it on as any
 /// node; an older client ignores it.
 pub const NODE_RIDE: u8 = 28;
+/// On a vehicle, from its owner: the trailer it tows (`tow`; client/tow.h). The server passes it on as any node, and lets
+/// no one push that trailer away while the truck has a driver; an older client ignores it.
+pub const NODE_TOW: u8 = 30;
+
+/// NODE_TOW: `u16` the trailer's net id, 0 none.
+pub fn tow(trailer: u16) -> Vec<u8> {
+    trailer.to_le_bytes().to_vec()
+}
+
+pub fn read_tow(b: &[u8]) -> Option<u16> {
+    Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]))
+}
 
 pub const GRIME_BLOODY: u8 = 1;
 pub const GRIME_ON_FIRE: u8 = 2;
@@ -255,6 +267,13 @@ pub fn read_ride(b: &[u8]) -> Option<(u16, [f32; 3], f32)> {
 #[cfg(test)]
 mod ride_tests {
     use super::*;
+
+    /// The bytes client/tow_test.cpp checks too.
+    #[test]
+    fn tow_bytes() {
+        assert_eq!(tow(0x0102), [2, 1]);
+        assert_eq!((read_tow(&[2, 1]), read_tow(&[2])), (Some(0x0102), None));
+    }
 
     /// The bytes client/ride_test.cpp checks too.
     #[test]
