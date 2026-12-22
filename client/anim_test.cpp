@@ -444,6 +444,12 @@ void meleeLeashTests() {
     CHECK(meleeLeashed(false, 1.6f));
     CHECK(meleeLeashed(true, 1.0f));   // walking back: not yet
     CHECK(!meleeLeashed(true, 0.5f));  // back: fights again
+    // The fighting AI only plays its player's moves; one whose moves never come gets it after a while.
+    CHECK(meleeAiFights(true, true, 0));
+    CHECK(meleeAiFights(false, true, 0));
+    CHECK(!meleeAiFights(true, false, 60000));
+    CHECK(!meleeAiFights(false, false, kMeleeAiAfterMs - 1));
+    CHECK(meleeAiFights(false, false, kMeleeAiAfterMs));
 }
 int main() {
     meleeLeashTests();

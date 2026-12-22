@@ -174,6 +174,16 @@ constexpr float kMeleeLeashM = 1.5f;
 constexpr float kMeleeBackM = 0.6f;
 inline bool meleeLeashed(bool leashed, float offPoseM) { return leashed ? offPoseM > kMeleeBackM : offPoseM > kMeleeLeashM; }
 
+// A player's own moves on its copy. The fighting AI picks moves of its own, and while it plays one it ignores the move
+// it is told (21-12: 40 % of them played). So the AI only fights here to play a move its player made: a player whose
+// moves come gets no AI between them. One whose moves never came (an older client) gets the AI after kMeleeAiAfterMs.
+constexpr uint64_t kMeleeAiAfterMs = 1500;
+constexpr uint64_t kMeleeMoveWaitMs = 900;  // a move that has not started by then is dropped
+constexpr float kMeleeMoveLeashM = 3.0f;    // told a move, a copy fights again from this far instead of walking back first
+inline bool meleeAiFights(bool movesHeard, bool moveWanted, uint64_t sinceFightMs) {
+    return moveWanted || (!movesHeard && sinceFightMs >= kMeleeAiAfterMs);
+}
+
 constexpr float kBailMps = 4.0f;
 constexpr int kLeaveBailFlags = 4160;
 inline int leaveFlags(float carSpeedMps, int usual) { return carSpeedMps > kBailMps ? kLeaveBailFlags : usual; }
