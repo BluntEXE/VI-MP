@@ -231,7 +231,10 @@ private actor FetchFixture {
         _ = try await files.release("1.5.0", zipFixture(Array(parts(byte: 5).dropFirst())))
         let alone = try await updater.find(version: "1.5.0")!
         let own = try await updater.install(alone, confirmed: true)
-        check(Set(own.files.keys) == ["vimp.asi", "vimp.exe"], "a client without ViceHook.dll installs")
+        let ownSession = tmp.appendingPathComponent("own-session")
+        try fm.createDirectory(at: ownSession, withIntermediateDirectories: false)
+        try own.copyVerifiedParts(to: ownSession)
+        check(try fm.contentsOfDirectory(atPath: ownSession.path).sorted() == ["vimp.asi", "vimp.exe"], "a client without ViceHook.dll installs")
 
         let shadow = tmp.appendingPathComponent("real-client")
         try fm.createDirectory(at: shadow, withIntermediateDirectories: false)
