@@ -20,6 +20,8 @@ constexpr uint8_t EVENT_PROJECTILE = 9;
 // Verified ViceHook native hashes (sdk/inc/natives.h).
 constexpr uint64_t kIsPedReloading = 0x739BA6AEDB4EFF39ull;         // IS_PED_RELOADING
 constexpr uint64_t kTaskReloadWeapon = 0xA94632D29D2D6E90ull;       // TASK_RELOAD_WEAPON
+constexpr uint64_t kGuidAtAttachPoint = 0xA71ADD9A96D61DDEull;      // GET_PED_WEAPON_GUID_AT_ATTACH_POINT (gearsync.h)
+constexpr uint64_t kSetAmmoInClip = 0x29A34B68232D56CBull;          // SET_AMMO_IN_CLIP
 constexpr uint64_t kIsPedDoingDriveby = 0xE4070D404D3F7933ull;      // IS_PED_DOING_DRIVEBY
 constexpr uint64_t kGetParachuteState = 0x833686498630267Dull;      // GET_PED_PARACHUTE_STATE
 constexpr uint64_t kIsParachuteFreeFall = 0xF0E3EDFF82317425ull;    // IS_PED_IN_PARACHUTE_FREE_FALL
@@ -107,13 +109,17 @@ inline void forget(uint16_t net) {
     g.remoteProps.erase(net);
 }
 
-// A copy's reload: TASK_RELOAD_WEAPON only. 0.3.5-beta.8 emptied the copy's clip first with SET_AMMO_IN_CLIP
-// (#323), but that native takes no weapon hash in GTA VI: its handler faulted while holding a lock of the game's, and
-// the game froze. If the copy still has rounds in its clip the game may play no reload; that is the price.
+// A copy's reload. The game plays one only for an empty clip (2026-12-22, a pistol: with 12 to 15 rounds, or 1, neither
+// TASK_RELOAD_WEAPON nor _MAKE_PED_RELOAD did anything; with 0 it reloaded each time), so the clip is emptied first.
+// SET_AMMO_IN_CLIP takes the address of the weapon's 16-byte guid, not a weapon hash (its handler, game+0x4A8E1C0,
+// passes it on to game+0x4AA3F60, which reads it): given a hash it faulted while holding a lock of the game's, and the
+// game froze (#323, 0.3.5-beta.8). So it is only called with the guid of what the copy has in its hand (point 0).
 // `weapon` is the held weapon reloadsync matched; false: faulted.
 inline bool guardedReload(Ped copy, uint32_t weapon) {
     if (!weapon) return false;
     __try {
+        alignas(16) uint8_t guid[32] = {};
+        if (vh::invoke<BOOL>(kGuidAtAttachPoint, copy, guid, 0, FALSE)) vh::invoke<BOOL>(kSetAmmoInClip, copy, guid, 0);
         vh::invoke<void>(kTaskReloadWeapon, copy, TRUE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -138,11 +144,14 @@ inline bool playReload(uint16_t net, Remote& rm, const std::vector<uint8_t>& dat
         held = canonicalReloadWeapon(rm.ped, sample);
     }
     const bool matches = reloadsync::mayPlay(late, ready, wanted, held);
-    const bool applied = matches && guardedReload(rm.ped, held);
-    if (matches && !applied) ++g.errors;
+    const bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
+    // A walking copy is left alone: the task takes its walk order's place (2 to 4 m behind in 2 s) and played the reload
+    // in only some tries, and without it an empty clip was not reloaded.
+    const bool applied = matches && standing && guardedReload(rm.ped, held);
+    if (matches && standing && !applied) ++g.errors;
     if (g.reloadsRx <= 16 || !(g.reloadsRx & (g.reloadsRx - 1)))
         logf("reload: player %u: native=%s event=0x%08X held=0x%08X late=%dms", net,
-             applied ? "submitted" : matches ? "unavailable" : "skipped", raw, held, late);
+             applied ? "submitted" : !matches ? "skipped" : standing ? "unavailable" : "skipped (walking)", raw, held, late);
     return applied;
 }
 
