@@ -832,7 +832,9 @@ server_script 's.lua'", "print('candidate ran')", "circular"),
             ("fx_version 'cerulean'
 server_script 'absent.lua'", "print('candidate ran')", "absent.lua"),
             ("fx_version 'cerulean'\nclient_script '@provider/lib.lua'", "print('candidate ran')", "external client scripts"),
-            ("fx_version 'cerulean'\nshared_script '@provider/lib.lua'", "print('candidate ran')", "external client scripts"),
+            // client_script and shared_script have the same length. Give the watcher a distinct
+            // file size even when both writes get the same modification time.
+            ("fx_version 'cerulean'\nshared_script '@provider/lib.lua'\n", "print('candidate ran')", "external client scripts"),
             (good, "SetConvar('bad_candidate', 'ran')
 local =", "s.lua"),
         ] {
