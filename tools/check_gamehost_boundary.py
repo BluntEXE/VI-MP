@@ -43,6 +43,7 @@ LEGACY = {
     "dentsample.h": {"gameBase": 1},
     "drops.h": {"gta::invoke": 3},
     "freeroam.h": {"gta::invoke": 2, "gameBase": 4},
+    "gamehost/vehicle.cpp": {"gta::invoke": 2},  # petrol, by number: natives.h has no names for it
     "gamescripts.h": {"gta::invoke": 5},
     "gearsync.h": {"gta::invoke": 17},
     "grimesync.h": {"gta::invoke": 12},

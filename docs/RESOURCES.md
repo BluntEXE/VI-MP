@@ -536,8 +536,12 @@ handle or unreadable tank. An empty tank with a known capacity returns level zer
 operate only on a local vehicle or the local client's owned network vehicle.
 They return `true` only when the readback agrees to within 0.00001 of a full tank.
 Invalid numbers, out-of-range values, missing tanks and remote or unowned network
-vehicles return `false`. No ownership request, fuel persistence or network replication
-is implied. The API reads the tank, not its damage/health value.
+vehicles return `false`. They do not ask for the vehicle. The API reads the tank, not its
+damage/health value.
+
+How full the tank is goes with a shared vehicle: what its owner's game burns, or a script sets there, is in
+every other player's copy within about a second, and stays with the vehicle for its next driver. So set it
+on the owner's client only. It lasts as long as the vehicle does; nothing is saved to disk.
 
 ## playerConnecting
 

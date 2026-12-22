@@ -1175,7 +1175,7 @@ if not IS_SERVER then
 	function GetEntityModelNameHash(e) return host.entity_model_name_hash(e) end
 	-- The vehicle models loaded now, each once: { { key = <64-bit key>, nameHash = <joaat>, count = n }, ... }.
 	function GetLoadedVehicleModels() return host.loaded_vehicle_models() end
-	-- Petrol is local game state, not a VI:MP network field. Both native outputs must be
+	-- The petrol of a shared vehicle follows its owner's (client/fuel.h). Both native outputs must be
 	-- written: a missing powertrain must not look like a successfully read empty tank.
 	local function fuelState(vehicle)
 		if type(vehicle) ~= 'number' or not math.tointeger(vehicle) or vehicle <= 0
