@@ -460,8 +460,8 @@ pub const CHUTE_M: f32 = 60.0;
 /// the default car as measured in the game (2026-12-22). Another `--car-model` may have it higher or lower.
 pub const CLIMB_CAR_M: f32 = 2.0;
 pub const ROOF_M: f32 = 1.7;
-/// climb: how far from the middle of the car it steps off, a little more than half a car's width.
-const CAR_SIDE_M: f32 = 1.15;
+/// climb: how far from the middle of the car it steps off: the default car is 1.21 m wide on each side.
+const CAR_SIDE_M: f32 = 1.3;
 /// How close the two of a fight and of a grab stand.
 pub const FIGHT_M: f32 = 1.1;
 pub const GRAB_M: f32 = 0.6;
