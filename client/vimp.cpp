@@ -1678,8 +1678,12 @@ struct Remote {
     uint64_t meleeHoldUntil = 0;       // melee_guarded: no fighting AI on this copy until then (it grabbed us)
     bool meleeLeashed = false;         // fighting, but walking back to its pose (anim::meleeLeashed)
     uint32_t meleeLeashes = 0;
-    uint32_t moveCheck = 0;            // a move just given to the copy (melee action hash): whether it plays, at moveCheckAt
-    uint64_t moveCheckAt = 0;
+    uint64_t meleeSince = 0;           // when this fight started
+    bool movesHeard = false;           // its player's moves come (anim::meleeAiFights)
+    uint32_t moveWant = 0;             // the move (melee action hash) the copy is told until it plays, since moveAt
+    uint64_t moveAt = 0;
+    int moveAsks = 0;
+    uint32_t movePlaying = 0;          // the move of its player's it is playing
     anim::Controls controls;           // a vehicle: its driver's controls (NODE_CONTROLS)
     uint64_t controlsAt = 0;
     // Network sync (jitter.h): how far behind the shared clock it is drawn (adaptive_delay), and the news it had.
