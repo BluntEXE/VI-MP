@@ -8,6 +8,8 @@ use vimp_proto::sim::{Conditions, SimNet};
 use vimp_proto::{rec, read_appearance, appearance, Msg, Pose, ENTITY_VEHICLE, EVENT_JUMP, NODE_APPEARANCE, NODE_IDENTITY, NODE_OUTFIT, NODE_VEHSTATE};
 use vimp_server::{Config, Core, ScriptIn};
 
+#[path = "scenarios/actions.rs"]
+mod actions;
 #[path = "scenarios/snapshot_budget.rs"]
 mod snapshot_budget;
 

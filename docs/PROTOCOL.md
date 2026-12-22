@@ -235,7 +235,8 @@ blob, takes part; an older client or server ignores the blob and everything stay
   A seat asked for is held 10 s for the player's VEHICLE node to say they sit there; the VEHICLE node
   also fills and frees seats. Asking for the wheel of a vehicle with no driver hands it over.
   A VEHICLE node that names a seat the player was not given by a request is believed only within 12 m of the vehicle's
-  last pose; the wheel is never handed over from farther than that.
+  last pose; the wheel is never handed over from farther than that. A node that comes before the player's poses near the
+  vehicle (a script put them into a far one) waits up to 0.6 s for one, and only then counts as on foot.
 - A change of routing bucket takes effect immediately for observers of vehicle seats and vehicle/NPC ownership;
   the server does not use the previous scope tick to notify observers in a different bucket. The old and new
   owners still receive the handover itself, and an occupant and vehicle owner still receive their seat update.
