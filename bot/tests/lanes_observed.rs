@@ -466,3 +466,32 @@ fn the_judge_notices_what_is_missing() {
     let doubled = failing(&|s| s.events.extend(s.events.last().cloned()));
     has(doubled, "jump shoot melee duel brawl grab throw driveby", "an event twice");
 }
+
+/// Started over while they ride: each says it is put at its own door of the new car before it gets in, and the gunner
+/// does not get into the car its driver has just let go.
+#[test]
+fn starting_over_puts_them_at_the_right_door() {
+    let kinds = [Kind::Gunner, Kind::DriveBy, Kind::Drift, Kind::Climb];
+    let mut s = Show::new(&kinds, Conditions { delay_ms: 30, ..Conditions::PERFECT }, 5, true);
+    let w = s.observer("Ana");
+    s.go();
+    s.run(12_000);
+    s.go();
+    s.run(10_000);
+    let watch = &s.watch[w];
+    for (i, side) in [(0, 1.4), (1, -1.4), (2, -1.4)] {
+        let (k, me) = (kinds[i], &watch.seen[&s.cl[i].id.unwrap()]);
+        let enters: Vec<_> = me.events.iter().filter(|e| e.1 == vimp_proto::EVENT_ENTER_VEHICLE).collect();
+        assert_eq!(enters.len(), 2, "{} gets in {} times", k.name(), enters.len());
+        let second = enters[1];
+        let put = me.events.iter().position(|e| e.1 == vimp_proto::EVENT_TELEPORT && second.0 - 1_000 < e.0 && e.0 <= second.0);
+        let got_in = me.events.iter().position(|e| e == second);
+        assert!(put.is_some() && put < got_in, "{} is not put at its car before it gets in", k.name());
+        let car = watch.seen[&u16::from_le_bytes([second.2[0], second.2[1]])].poses.values().next().unwrap();
+        for (t, p) in me.poses.range(second.0 + 100..second.0 + 1_500) {
+            let d = [p.pos[0] - car.pos[0], p.pos[1] - car.pos[1]];
+            let right = d[0] * car.heading.cos() + d[1] * car.heading.sin();
+            assert!((right - side).abs() < 0.2 && d[0].hypot(d[1]) < 1.6, "{} at {t}: {right:.1} m to the right of its car", k.name());
+        }
+    }
+}

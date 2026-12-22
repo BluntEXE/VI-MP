@@ -974,6 +974,10 @@ struct Script {
     seated: bool,
     /// The vehicle it is getting into or sits in.
     ride: u16,
+    /// gunner: the car it rode before it started over, which its driver lets go: not the one to get into now.
+    old_ride: u16,
+    /// Where its last pose was.
+    at: Option<[f32; 3]>,
 }
 
 /// The model key in a VDF1 shape ("VDF1", u32 build, u64 model, ...), if it looks like one.
@@ -1215,11 +1219,17 @@ impl Lane {
     /// `synctest:go`: the lanes in front of a player at `origin` facing `heading`; this lane starts over. A car lane
     /// lets its old car go and takes a new one (the resource hides every car on the lanes first, its own too).
     pub fn go(&mut self, cl: &mut Client, id: u16, field: Field, now: u64) {
-        if self.last.is_some() && !self.kind.has_car() {
+        if self.kind.is_stunt() {
+            self.before_lineup = self.script.at;
+        } else if self.last.is_some() && !self.kind.has_car() {
             self.before_lineup = Some(self.pos());
         }
         if self.car.seated {
             self.leave_car(cl, id, now);
+        } else if self.script.seated {
+            // gunner: out of its driver's car.
+            cl.event(id, EVENT_LEAVE_VEHICLE, self.script.ride.to_le_bytes().to_vec(), now);
+            cl.set_node(id, NODE_VEHICLE, vehicle(0, 0));
         }
         self.release_car(cl);
         self.field = Some(field);
@@ -1238,7 +1248,13 @@ impl Lane {
         self.melee_on = false;
         self.since = now + 1_000;
         let k = self.kind;
-        self.script = Script { combat_ready: self.script.combat_ready, hp: stunts::HEALTHY, ..Script::default() };
+        self.script = Script {
+            combat_ready: self.script.combat_ready,
+            hp: stunts::HEALTHY,
+            old_ride: if self.script.ride != 0 { self.script.ride } else { self.script.old_ride },
+            at: self.script.at,
+            ..Script::default()
+        };
         if k.fights() {
             cl.set_node(id, NODE_HEALTH, health(stunts::HEALTHY, false));
         }
@@ -1808,6 +1824,9 @@ impl Lane {
 const LATE_MS: u64 = 500;
 /// gunner: how far behind its driver it sees the car it sits in.
 const RIDE_BEHIND_MS: u32 = 250;
+/// A scripted lane that starts over further than this from where it was says so (EVENT_TELEPORT): at a car's door even
+/// a few metres on foot are the wrong side of it.
+const STUNT_LINEUP_M: f32 = 1.0;
 
 impl Lane {
     /// One send of a scripted lane (stunts.rs): where its script has it now, what it holds and does, and what it says at
@@ -1863,7 +1882,10 @@ impl Lane {
         let mut ride = self.car.net.unwrap_or(0);
         if k == Kind::Gunner {
             let driven = |r: &vimp_proto::client::Remote| r.kind == ENTITY_VEHICLE && r.owner == self.partner && !r.timeline.is_empty();
-            let car = cl.remotes.iter().find(|(_, r)| self.partner != 0 && driven(r));
+            if !cl.remotes.contains_key(&self.script.old_ride) {
+                self.script.old_ride = 0;
+            }
+            let car = cl.remotes.iter().find(|(net, r)| self.partner != 0 && driven(r) && **net != self.script.old_ride);
             ride = car.map_or(0, |c| *c.0);
             // As a game does: its copy of the car is drawn a moment behind, between the poses it has.
             let shown = cl.server_now(now).map(|t| t.wrapping_sub(RIDE_BEHIND_MS));
@@ -1877,7 +1899,13 @@ impl Lane {
         if k == Kind::Gunner && ride != 0 && self.script.ride == 0 {
             // From its own lane to the car's.
             cl.event(id, EVENT_TELEPORT, pos.iter().flat_map(|v| v.to_le_bytes()).collect(), now);
+            self.before_lineup = None;
         }
+        // Started over somewhere else: said before it gets in, or its copy walks there, round the car.
+        if self.before_lineup.take().is_some_and(|prev| moved(prev, pos) > STUNT_LINEUP_M) {
+            cl.event(id, EVENT_TELEPORT, pos.iter().flat_map(|v| v.to_le_bytes()).collect(), now);
+        }
+        self.script.at = Some(pos);
         self.script.ride = if ride != 0 { ride } else { self.script.ride };
         let carless = (k.has_car() || k == Kind::Gunner) && self.script.ride == 0;
         if carless || (k.partner().is_some() && self.partner == 0) {
@@ -1981,11 +2009,6 @@ impl Lane {
             cl.set_node(id, NODE_MOTION, motion(state, bits, motion_car, if motion_car != 0 { seat } else { 0 }));
             self.motion_sent = (state, bits, motion_car);
         }
-        if let Some(prev) = self.before_lineup.take() {
-            if lineup_teleport(prev, pos) {
-                cl.event(id, EVENT_TELEPORT, pos.iter().flat_map(|v| v.to_le_bytes()).collect(), now);
-            }
-        }
         cl.send_move(id, Pose { pos, heading: self.heading, vel, flags, rot: [0.0; 2], spin: None }, now);
 
         if let (Some(net), Some(c), Some(b)) = (self.car.net, act.car, before.car) {
@@ -2059,8 +2082,12 @@ pub fn field_from(nums: &[f64]) -> Option<Field> {
     Some(Field { alone: nums.get(7).is_some_and(|&v| v != 0.0), ..field })
 }
 
+fn moved(prev: [f32; 3], pos: [f32; 3]) -> f32 {
+    (pos[0] - prev[0]).hypot(pos[1] - prev[1])
+}
+
 fn lineup_teleport(prev: [f32; 3], pos: [f32; 3]) -> bool {
-    (pos[0] - prev[0]).hypot(pos[1] - prev[1]) > 8.0
+    moved(prev, pos) > 8.0
 }
 
 #[cfg(test)]

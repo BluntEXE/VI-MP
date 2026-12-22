@@ -32,7 +32,7 @@ protocol delivers. What the game draws from it still has to be looked at, with t
 
 For F2, run `--lanes run` and `--lanes sprint` separately. Watch both ends for at least a minute.
 Check that the legs keep moving at 4 and 6.5 m/s, that the copy brakes near the marker and that it turns
-before starting back. An on-foot bot moved more than 8 m by a new lineup sends `EVENT_TELEPORT` once.
+before starting back. An on-foot bot moved more than 8 m by a new lineup sends `EVENT_TELEPORT` once (a scripted lane, `crouchshoot` to `jumpout`, from 1 m).
 Keep that intentional reset separate from mid-leg movement. Check the per-second `placed` counts and
 the cumulative `snaps` in the client log as well as the large placements in `tools/synctest_report.py`.
 The `trimmed` count includes small corrections during a stride and while braking. Inspect the animation
@@ -74,17 +74,17 @@ the car columns, not in the on-foot ones (the driver sits a metre from its pose 
 | F5, C2 | `crouchshoot` | Shoots while crouched and while creeping forward; no shot is drawn standing up, and it stands up at the end. |
 | F9 | `fall` | Put 6 m up, it falls and lands: the falling animation, no walking in the air. |
 | F10 | `ragdoll` | Goes limp while it runs, slides, lies there, gets up and walks back. |
-| F8 | `climb` | Climbs onto the roof of its own car, parked across the lane, walks to the edge and drops off. The bot stands 1.4 m up: the roof of another `--car-model` may be higher or lower. |
+| F8 | `climb` | Climbs onto the roof of its own car, parked across the lane, walks to the edge and drops off. The bot stands 1.7 m up, the default car's roof: that of another `--car-model` may be higher or lower. |
 | F13 | `cover` | Runs to its own car, parked across the lane, takes cover behind it, shoots over it, leaves it. `cover:` lines in `vimp.log` say whether the copy's took. |
 | F11 | `swim` | Swims 12 m to and fro. It is in the water at `Config.water`, away from the other lanes: `/synctest water` takes you there. Without the resource, `--center` a place in the water. |
 | F12 | `chute` | 60 m up: 2 s of free fall, the parachute opens, 5 m/s down, on foot at the ground. |
-| C4, C5, C6 | `duel`, `victim` | Two shots in the body, one in the head. The victim's health goes 164, 134, 104, 0; it lies dead 4 s and stands up again. There is no mark for a headshot in the protocol: it is a hit that takes all the health. |
+| C4, C5, C6 | `duel`, `victim` | Do not judge the victim's clothes after it stands up: the bots say no OUTFIT. Two shots in the body, one in the head. The victim's health goes 164, 134, 104, 0; it lies dead 4 s and stands up again. There is no mark for a headshot in the protocol: it is a hit that takes all the health. |
 | C7 | `brawl`, `rival` | Face to face at 1.1 m, blows both ways, then a knife. Only two moves a copy is known to play are sent. |
 | C7 | `grab`, `held` | One drags the other 3 m and throws them down. The protocol has no grab: they are two players who move together, so the copies are not expected to hold each other. |
 | C9 | `throw` | A grenade every 5 s, and its blast (fire, sound) 12 m down the lane 1.5 s after the throw. It lasts under a second: `explosions: #N's at ... shown` in `vimp.log` says when. The grenade itself is not drawn: the bot does not know its model. |
 | C1 | `swap` | Pistol, rifle, knife, empty hands, 1.5 s each, each in hand in time. |
-| V5 | `drift` | Laps of 8 m with the nose 0.5 rad further in than the path, wheels turned against it, 4 s of handbrake. |
-| C11, V7, V8 | `driveby`, `gunner` | Both shoot out of one moving car, each from its own seat, and stay in it. |
+| V5 | `drift` | Laps of 8 m radius, past the far end of the lanes and clear of their cars, with the nose 0.5 rad further in than the path, wheels turned against it, 4 s of handbrake. |
+| C11, V7, V8 | `driveby`, `gunner` | Laps of 12 m radius, beyond `drift`'s. The driver gets in on the left and the gunner on the right, without walking round the car. Both shoot out of it while it moves, each from its own seat, and stay in it. |
 | V4, V9 | `jumpout` | Jumps out at speed and rolls; its car rolls on and stops; it walks there and gets in again. |
 
 For parts tests, use a known four-door fixture with the expected hood, trunk, tyre and glass slots
