@@ -123,7 +123,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | D15 | Convertible roof up or down | Untested | The copy lowers and raises its roof with its driver | 70 |
 | D16 | Car alarm | Untested | | 75 |
 | D17 | Dirt, a washed car | Untested | The copy takes its driver's dirt, in 16 steps | 75 |
-| D18 | Fuel, battery (if the game has them) | Missing | | 0 |
+| D18 | Fuel, battery (if the game has them) | Untested | How full a vehicle's petrol tank is goes with it: everyone's copy has it, and so does who drives it next or joins later (node FUEL, #PRNUM). Also when a script fills or empties it. Measured with bots; not yet checked in the game. Batteries are not covered | 50 |
 
 ## Kinds of vehicle
 
