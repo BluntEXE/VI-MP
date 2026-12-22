@@ -20,6 +20,7 @@ pub mod blob;
 pub mod client;
 pub mod latent;
 pub mod rec;
+pub mod replay;
 pub mod seal;
 pub mod session;
 pub mod sha256;
