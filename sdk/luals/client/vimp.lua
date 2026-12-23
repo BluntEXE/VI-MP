@@ -200,6 +200,12 @@ function GetPlayerServerId(playerIndex) end
 ---@return integer #Currently returns -1.
 function GetRenderingCam() end
 
+--- Finds the slot a tuning item fits in, without a vehicle.
+--- Whether a vehicle offers the item is in its GetVehicleTuning.
+---@param item integer #32-bit item hash.
+---@return integer|nil #Hash of the slot the item fits in, or nil if this game has no such item.
+function GetTuningPartSlot(item) end
+
 --- Reads litres of fuel; a valid empty tank returns zero.
 --- Local fuel only (build 1.0.2.1); no network synchronization or persistence.
 ---@param vehicle integer #Local vehicle handle.

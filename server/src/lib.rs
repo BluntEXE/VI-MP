@@ -609,6 +609,8 @@ pub mod removal {
 /// What happened, for the script runtime to take (`Core::take_script_in`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptIn {
+    /// A vehicle's owner reported every part fitted on it, for the scripts' GetVehicleTuningParts.
+    VehicleParts { net: u16, parts: Vec<u32> },
     /// A weapon lies on the ground (drops.rs), for the scripts' weaponDropped.
     WeaponDropped { drop: u32, by: u16, weapon: u64, ammo: u16, pos: [f32; 3] },
     /// A weapon is off the ground, for the scripts' weaponPickedUp (`by`: who got it) and weaponDropGone
@@ -1014,6 +1016,7 @@ pub struct Core {
     /// HELLO_SEAL goes unanswered (the client takes KIND_FILE_KEY as from an older server).
     seal_rng: Option<SealRng>,
     script_in: Vec<ScriptIn>,
+    tuning_asks: Vec<tuning::Ask>,
     /// The Discord pass of the HELLO being handled, for `hold` (docs/DISCORD.md).
     hello_pass: Option<String>,
     /// The time of the datagram or tick being handled.
@@ -1174,6 +1177,7 @@ impl Core {
             file_key: None,
             seal_rng: os_random().map(SealRng::new),
             script_in: Vec::new(),
+            tuning_asks: Vec::new(),
             hello_pass: None,
             now: 0,
             unix_at_zero: 0,
@@ -4967,6 +4971,7 @@ impl Core {
         self.kicked.retain(|_, k| now < k.until);
         self.connecting_step(now);
         self.integrity_step(now);
+        self.step_tuning_asks();
         if let Some((players, unauth)) = self.flood.report(now) {
             for (id, moves, nodes) in players {
                 let name = self.players.get(&id).map_or_else(|| "?".to_string(), |p| p.name.clone());

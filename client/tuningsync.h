@@ -6,6 +6,9 @@ struct Car : tuning::Replica {
     Vehicle vehicle{};
     uint64_t seen = 0, nextRead = 0, retryAt = 0, firstSeen = 0, deadline = 0, audit = 0;
     bool touched = false;
+    // A server script's request (KIND_TUNING_ASK) that is not in the queue yet: slots to empty, then items.
+    tuning::Hashes emptied, items;
+    bool asked = false;  // report this car's parts, traffic too
 };
 
 struct State {
@@ -60,6 +63,9 @@ void handover(uint16_t net, uint16_t epoch, uint64_t now) {
     Car& c = it->second;
     c.handover(epoch);
     c.retryAt = c.deadline = 0;
+    // The server asks the new owner itself.
+    c.emptied.clear();
+    c.items.clear();
     // Allow time for the reliable baseline before sampling a promoted copy.
     c.nextRead = now + (c.version ? 100 : 900);
 }
@@ -97,7 +103,23 @@ void receive(uint8_t kind, const std::vector<uint8_t>& body) {
         }
         return;
     }
-    if (!state.active || kind != KIND_TUNING) return;
+    if (!state.active) return;
+    if (kind == KIND_TUNING_ASK) {
+        uint16_t net, epoch;
+        tuning::Hashes emptied, items;
+        if (!readTuningAsk(body, net, epoch, emptied, items)) {
+            ++state.errors;
+            return;
+        }
+        auto it = state.cars.find(net);
+        if (it == state.cars.end() || it->second.epoch != epoch || !ours(net)) return;
+        Car& c = it->second;
+        c.emptied.insert(c.emptied.end(), emptied.begin(), emptied.end());
+        c.items.insert(c.items.end(), items.begin(), items.end());
+        c.asked = true;
+        return;
+    }
+    if (kind != KIND_TUNING) return;
     uint16_t net, epoch;
     uint32_t version;
     tuning::Equipment incoming;
@@ -239,7 +261,7 @@ void check(uint16_t net, Car& c, bool local, uint64_t now, bool& fitBudget) {
     if (!fitBudget) return;
     fitBudget = false;
     if (auto error = tuning::compatible(shop, current, c.confirmed)) return finish(net, c, now, error);
-    if (auto error = shop.unchanged(current)) {
+    if (shop.unchanged(current)) {
         c.candidate = {};
         return;
     }
@@ -252,6 +274,28 @@ void check(uint16_t net, Car& c, bool local, uint64_t now, bool& fitBudget) {
     ++c.passes;
     c.candidate = {};
     c.nextRead = now + 500;
+}
+
+// What a server script asked for goes the way of a local script's changes.
+void queueAsked(uint16_t net, Car& c) {
+    for (auto slot : c.emptied) vehicle_shop::pace.put(c.vehicle, {slot, 0});
+    for (auto item : c.items) {
+        if (const uint32_t slot = vehicle_shop::slotOf(item)) vehicle_shop::pace.put(c.vehicle, {slot, item});
+        else logf("tuning: vehicle %u: the server asked for %08X, not an item of this game", net, item);
+    }
+    c.emptied.clear();
+    c.items.clear();
+}
+
+void flush(uint64_t now) {
+    if (vehicle_shop::faulted) return vehicle_shop::pace.clear();
+    vehicle_shop::pace.step(now, [&](Vehicle vehicle) {
+        bool shared = false;
+        const uint16_t net = sharedVehicleNet(vehicle, shared);
+        return !net || !blocked(net, now);
+    }, vehicle_shop::fit, [](Vehicle, const tuning::Change& change, const char* why) {
+        logf("tuning: item %08X not fitted in slot %08X: %s", change.item, change.slot, why);
+    });
 }
 
 void visit(uint16_t net, Vehicle vehicle, bool local, uint64_t now, unsigned& budget, bool& fitBudget) {
@@ -267,6 +311,7 @@ void visit(uint16_t net, Vehicle vehicle, bool local, uint64_t now, unsigned& bu
         c.deadline = 0;
         c.touched = false;
     }
+    if (local && ours(net) && (!c.emptied.empty() || !c.items.empty())) queueAsked(net, c);
     if (!budget || now < c.nextRead || c.failed || local != ours(net)) return;
     if (!local && !c.applying && (!c.version || now < c.audit)) return;
     --budget;
@@ -274,6 +319,7 @@ void visit(uint16_t net, Vehicle vehicle, bool local, uint64_t now, unsigned& bu
 }
 
 void step(uint64_t now) {
+    flush(now);
     if (!state.active || now < state.nextStep || vehicle_shop::faulted) return;
     state.nextStep = now + 50;
     unsigned budget = 6;
@@ -282,7 +328,7 @@ void step(uint64_t now) {
     for (const auto& [_, car] : trafficsync::g.mine) {
         // Ambient traffic remains on the existing path until promoted or previously tuned.
         auto it = state.cars.find(car.net);
-        if (it != state.cars.end() && it->second.version)
+        if (it != state.cars.end() && (it->second.version || it->second.asked))
             visit(car.net, car.ref, true, now, budget, fitBudget);
     }
     for (const auto& [net, rm] : g_remotes)

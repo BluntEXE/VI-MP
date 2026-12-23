@@ -75,6 +75,7 @@ struct Env {
     const char* (*restoreTuning)(Entity, const tuning::Equipment&) = nullptr;
     const char* (*getTuningSlot)(Entity, uint32_t slot, uint32_t& item) = nullptr;
     const char* (*setTuningPart)(Entity, uint32_t slot, uint32_t item) = nullptr;
+    uint32_t (*tuningPartSlot)(uint32_t item) = nullptr;  // 0: not an item
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
     // Empty text reads, plate::kBlank blanks the plate. A write succeeds only after reading the change back from the game.
     bool (*vehiclePlate)(Entity vehicle, const std::string& text, std::string& actual, bool& pending) = nullptr;

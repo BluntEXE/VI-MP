@@ -1,13 +1,28 @@
 //! Session-local vehicle equipment. The owner submits full snapshots, including
 //! linked definitions. The server never attempts to expand or name a preset.
 
-use super::{vehicle_snapshot::{Sync, BURST, RATE}, Core, Entity, Player};
+use super::{vehicle_snapshot::{Sync, BURST, RATE}, Core, Entity, Player, ScriptIn};
 use std::collections::BTreeMap;
-use vimp_proto::blob;
+use vimp_proto::{blob, ENTITY_VEHICLE};
 
 pub(super) struct Snapshot {
     pub(super) revision: u32,
     pub(super) parts: blob::Equipment,
+}
+
+/// How long a server script's request waits for an owner that can fit it, and is sent again to the next owner.
+const ASK_MS: u64 = 10_000;
+const MAX_ASKS: usize = 256;
+
+/// Parts a server script asked for (`fit_vehicle_parts`). Only the owner's game can fit them, so they are not in the
+/// vehicle's equipment until its owner reports them.
+pub(super) struct Ask {
+    net: u16,
+    items: Vec<u32>,
+    emptied: Vec<u32>,
+    until: u64,
+    /// The owner and epoch it went to.
+    sent: Option<(u16, u16)>,
 }
 
 impl Player {
@@ -24,6 +39,39 @@ impl Player {
 }
 
 impl Core {
+    /// Asks the vehicle's owner to fit `items` and empty the slots `emptied`; the rest stays. False: not a vehicle, or
+    /// a list that makes no sense.
+    pub fn fit_vehicle_parts(&mut self, net: u16, items: Vec<u32>, emptied: Vec<u32>) -> bool {
+        if !blob::valid_tuning_ask(&items, &emptied) || !self.entities.get(&net).is_some_and(|e| e.kind == ENTITY_VEHICLE) {
+            return false;
+        }
+        if self.tuning_asks.len() >= MAX_ASKS {
+            self.tuning_asks.remove(0);
+        }
+        self.tuning_asks.push(Ask { net, items, emptied, until: self.now + ASK_MS, sent: None });
+        true
+    }
+
+    /// Every step: what was asked goes to the owner there is now, in order, once per owner.
+    pub(super) fn step_tuning_asks(&mut self) {
+        if self.tuning_asks.is_empty() {
+            return;
+        }
+        let now = self.now;
+        let (entities, players) = (&self.entities, &mut self.players);
+        self.tuning_asks.retain_mut(|ask| {
+            let Some(e) = entities.get(&ask.net).filter(|_| now < ask.until) else { return false };
+            let to = (e.owner, e.epoch);
+            if ask.sent != Some(to) {
+                if let Some(p) = players.get_mut(&e.owner).filter(|p| p.tuning.is_some() && p.bucket == e.bucket) {
+                    super::push_blob(&mut p.tx, blob::KIND_TUNING_ASK, &blob::tuning_ask(ask.net, e.epoch, &ask.items, &ask.emptied));
+                    ask.sent = Some(to);
+                }
+            }
+            true
+        });
+    }
+
     pub(super) fn on_tuning(&mut self, id: u16, body: &[u8]) {
         let Some(p) = self.players.get_mut(&id) else { return };
         let Some(sync) = &mut p.tuning else { return };
@@ -44,6 +92,9 @@ impl Core {
             }
             return;
         }
+        // Done: a later owner is not asked again.
+        self.tuning_asks.retain(|a| a.net != net || a.items.is_empty() || !a.items.iter().all(|x| parts.installed.contains(x)));
+        self.script_in.push(ScriptIn::VehicleParts { net, parts: parts.installed.to_vec() });
         e.tuning = Some(Box::new(Snapshot { revision, parts }));
         p.queue_tuning(net);
         for viewer in self.seers_of(net) {
@@ -136,6 +187,43 @@ mod tests {
     }
 
     #[test]
+    fn a_server_script_asks_the_owner_there_is_until_it_reports_the_parts() {
+        let (mut core, a, b, net) = setup();
+        let asks = |core: &mut Core, id: u16| {
+            core.players.get_mut(&id).unwrap().tx.due(core.now, 64).into_iter().filter_map(|m| match m {
+                Msg::Rel { item: Item::Blob { kind: blob::KIND_TUNING_ASK, data, .. }, .. } => Some(data),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        assert!(!core.fit_vehicle_parts(a, vec![12], vec![]), "a player");
+        assert!(!core.fit_vehicle_parts(net, vec![], vec![]), "nothing asked");
+        assert!(core.fit_vehicle_parts(net, vec![101, 8], vec![9]));
+        core.now = 0;
+        core.step_tuning_asks();
+        assert!(asks(&mut core, a).is_empty(), "its owner cannot fit parts yet");
+        hello(&mut core, a);
+        hello(&mut core, b);
+        core.now = 50;
+        core.step_tuning_asks();
+        assert_eq!(asks(&mut core, a), [blob::tuning_ask(net, 0, &[101, 8], &[9])]);
+        core.now = 100;
+        core.step_tuning_asks();
+        core.hand_over(net, b, blob::OWNER_DRIVER);
+        core.now = 150;
+        core.step_tuning_asks();
+        assert_eq!(asks(&mut core, b), [blob::tuning_ask(net, 1, &[101, 8], &[9])], "the next owner is asked");
+        core.on_item(b, proposal(net, 1, 1, 7)); // 12, 101 and 8
+        assert!(core.tuning_asks.is_empty());
+        assert!(core.script_in.iter().any(|s| matches!(s, ScriptIn::VehicleParts { net: n, parts } if *n == net && parts == &[12, 101, 8])));
+        assert!(core.fit_vehicle_parts(net, vec![], vec![9]));
+        core.now = 200;
+        core.step_tuning_asks();
+        core.now = 200 + ASK_MS;
+        core.step_tuning_asks();
+        assert!(core.tuning_asks.is_empty(), "it does not wait for ever");
+    }
+
+    #[test]
     fn tuning_throttles_coalesces_and_forgets_congested_entities() {
         let (mut core, a, b, net) = setup();
         hello(&mut core, a);
@@ -159,7 +247,7 @@ mod tests {
         core.set_player_routing_bucket(b, 0);
         core.step(250);
         assert_eq!(pending(&core), 1);
-        core.remove_entity(net);
+        core.remove_entity(net, crate::removal::DELETED);
         assert_eq!(pending(&core), 0);
     }
 }

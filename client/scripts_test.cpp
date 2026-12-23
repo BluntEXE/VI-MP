@@ -1489,6 +1489,7 @@ int tuningTest() {
         if (shop.calls) shop.fitted = shop.pending;
         return error;
     };
+    env.tuningPartSlot = [](uint32_t item) { return item == 7 ? UINT32_MAX - 1 : 0u; };
     env.setTuningPart = [](Entity, uint32_t slot, uint32_t item) { return tuning::change(shop, slot, item); };
     scripts::init(env, ".");
     startTestResource("tuning", R"lua(
@@ -1527,6 +1528,8 @@ int tuningTest() {
                 assert(not SetVehicleTuningPart(car, max, bad))
             end
             assert(not SetVehicleTuningPart(car, max))
+            assert(GetTuningPartSlot(7) == max - 1 and GetTuningPartSlot(8) == nil)
+            assert(GetTuningPartSlot(0) == nil and GetTuningPartSlot(-1) == nil and GetTuningPartSlot() == nil)
             assert(not SetVehicleTuningPart(car, 0, 0))
             assert(not SetVehicleTuningPart(car, 99, 0))
             assert(not SetVehicleTuningPart(car, 42, max))

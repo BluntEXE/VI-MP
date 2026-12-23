@@ -2,6 +2,7 @@
 // simulated game and reliable transport. No SDK, game process or socket needed.
 #include "wire.h"
 #include "tuning_replica.h"
+#include "tuning_pace.h"
 #include <cstdio>
 
 using namespace wire;
@@ -41,6 +42,7 @@ std::map<uint16_t, Copy> g_copies;
 struct Fixture {
     tuning::Equipment equipment = factory;
     bool pending = false, reject = false, extraOnFirstFit = false;
+    std::vector<uint64_t> fits; // when a script's part went to the game
     unsigned reads = 0, queries = 0, writes = 0, plates = 0, dents = 0, hellos = 0;
     uint64_t now = 0;
     std::vector<std::vector<uint8_t>> uploads;
@@ -62,6 +64,7 @@ int kObjectFromRef = 1;
 void* getGameBase() { return &game; }
 uint32_t getGameVersion() { return 1794606036u; }
 bool headMatches(uintptr_t, int signature) { return signature != 0; }
+uint16_t sharedVehicleNet(Vehicle v, bool& shared) { shared = v == kCar; return shared ? kNet : 0; }
 
 namespace vehicle_shop {
 constexpr int kSlots = 1, kOptions = 1, kRead = 1, kFree = 1, kEnter = 1, kLeave = 1, kInstall = 1, kRemove = 1;
@@ -94,6 +97,21 @@ struct Shop {
         if (copyNet) return copyNet == kNet && g_remotes.count(copyNet) && g_remotes.at(copyNet).ped == vehicle;
         return g_netOwner.at(kNet) == g_myId;
     }
+    bool links(tuning::Hashes& linked) const { linked = {0xE0000001u}; return true; }
+    const char* read(uint32_t slot, uint32_t& item) const {
+        item = 0;
+        tuning::Hashes options;
+        if (auto error = list(slot, options)) return error;
+        for (auto part : game.equipment.installed) if (tuning::contains(options, part)) item = part;
+        return nullptr;
+    }
+    const char* replace(uint32_t old, uint32_t item) const {
+        game.fits.push_back(game.now);
+        auto& installed = game.equipment.installed;
+        installed.erase(std::remove(installed.begin(), installed.end(), old), installed.end());
+        if (item) installed.push_back(item);
+        return nullptr;
+    }
     const char* apply(const tuning::Snapshot&, const tuning::Hashes& remove, const tuning::Hashes& add) const {
         ++game.writes;
         if (game.reject) return nullptr; // Submitted successfully but silently refused by the game.
@@ -108,6 +126,13 @@ struct Shop {
         return nullptr;
     }
 };
+tuning::Pace<Vehicle> pace;
+uint32_t slotOf(uint32_t item) { return item && item < 5 ? 10 : item == 0xE0000001u ? 11 : 0; }
+const char* fit(Vehicle vehicle, const tuning::Change& change) {
+    Shop shop{vehicle};
+    if (auto error = shop.open()) return error;
+    return tuning::change(shop, change.slot, change.item);
+}
 }
 #include "tuningsync.h"
 using namespace tuningsync;
@@ -119,6 +144,7 @@ void advance(unsigned ms) {
 
 void connect(bool owner) {
     game = {};
+    vehicle_shop::pace.clear();
     g_myVehicles.clear();
     g_remotes.clear();
     vsync::g_copies.clear();
@@ -290,6 +316,63 @@ int main() {
     deliver(2, tuned);
     advance(15000);
     CHECK(game.writes == 3 && !state.applied && state.errors == 2 && !blocked(kNet, game.now));
+
+    // A script's changes wait for each other, with or without a server that knows tuning: the last one of a slot
+    // counts, and a vehicle changes at most every 350 ms.
+    connect(true);
+    for (uint32_t i = 0; i < 40; ++i) {
+        vehicle_shop::pace.put(kCar, {10, 1 + i % 2 * 2}); // 1, 3, 1, 3...
+        advance(50);
+    }
+    CHECK(!game.fits.empty() && game.fits.size() <= 6);
+    for (size_t i = 1; i < game.fits.size(); ++i) CHECK(game.fits[i] >= game.fits[i - 1] + 350);
+    advance(1000);
+    CHECK(tuning::contains(game.equipment.installed, 3) && !vehicle_shop::pace.waiting(kCar));
+    // What the game cannot take is given up, and a whole kit replaces what waited.
+    game.fits.clear();
+    vehicle_shop::pace.put(kCar, {10, 77});
+    advance(3000);
+    CHECK(vehicle_shop::pace.waiting(kCar));
+    advance(1000);
+    CHECK(!vehicle_shop::pace.waiting(kCar) && game.fits.empty());
+    vehicle_shop::pace.replaced(kCar, game.now);
+    CHECK(vehicle_shop::pace.recent(kCar, game.now + 349) && !vehicle_shop::pace.recent(kCar, game.now + 350));
+
+    // A server script's request: the bytes of the server's own test, only for the owner of that epoch.
+    uint16_t net = 0, epoch = 0;
+    tuning::Hashes emptied, items;
+    const std::vector<uint8_t> wireAsk{2, 0, 1, 0, 1, 2, 9, 0, 0, 0, 0xFF, 0xFF, 0xFF, 0xFF, 5, 0, 0, 0};
+    CHECK(readTuningAsk(wireAsk, net, epoch, emptied, items) && net == 2 && epoch == 1);
+    CHECK(emptied == tuning::Hashes{9} && items == (tuning::Hashes{UINT32_MAX, 5}));
+    auto bad = wireAsk;
+    bad.pop_back();
+    CHECK(!readTuningAsk(bad, net, epoch, emptied, items) && !readTuningAsk({2, 0, 1, 0, 0, 0}, net, epoch, emptied, items));
+    const auto ask = [](uint8_t epochNow, uint8_t item) {
+        receive(KIND_TUNING_ASK, {kNet, 0, epochNow, 0, 0, 1, item, 0, 0, 0});
+    };
+    connect(true);
+    ask(0, 3);
+    advance(2000);
+    CHECK(game.fits.empty()); // not negotiated
+    accept();
+    ask(1, 3);
+    advance(2000);
+    CHECK(game.fits.empty()); // another epoch
+    ask(0, 200);
+    ask(0, 3);
+    advance(3000);
+    CHECK(game.fits.size() == 1 && tuning::contains(game.equipment.installed, 3));
+    receive(KIND_TUNING, game.uploads.front()); // the server has what it came with
+    advance(1000);
+    CHECK(game.uploads.back() != game.uploads.front() && tuning::contains(state.cars.at(kNet).sent.installed, 3)); // and it is reported
+    receive(KIND_TUNING_ASK, {kNet, 0, 0, 0, 1, 0, 10, 0, 0, 0}); // empty slot 10
+    advance(1000);
+    CHECK(game.fits.size() == 2 && !tuning::contains(game.equipment.installed, 3));
+    connect(false);
+    accept();
+    ask(0, 3);
+    advance(2000);
+    CHECK(game.fits.empty()); // somebody else's car
     std::puts("tuningsync_test: passed");
     return 0;
 }

@@ -4,6 +4,7 @@
 // Copyright (c) 2026 Ethan Aldrich, MIT (third_party/licenses/ViceHook-LICENSE.txt).
 // Changed: guarded RVAs, VM-owned captures, validated differences and per-call local flag undo.
 #pragma once
+#include "tuning_pace.h"
 
 namespace vehicle_shop {
 constexpr GameFn kSlots{0x03816DB0, {0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x83,0xEC,0x38}, "tuning slots"};
@@ -18,6 +19,7 @@ constexpr GameFn kEnter{0x4B40, {0x41,0x57,0x41,0x56,0x56,0x57,0x55,0x53,0x48,0x
 constexpr GameFn kLeave{0x4D9DAB0, {0x48,0x8B,0x01,0xFF,0x49,0x10,0x75,0x2A,0x49,0xB8,0x00,0x00,0x00,0x00,0xFF,0xFF}, "tuning unlock"};
 constexpr uintptr_t kGuard = 0xAAD44E0;
 constexpr uint32_t kStandalone = 0x19;
+constexpr uint64_t kGetItemSlot = 0xAC7E989CA0303B7Aull;  // (item): the slot it fits in, -1 none
 
 struct GameList {
     uint32_t capacity, count;
@@ -219,16 +221,33 @@ struct Shop {
 
 #include "vehicle_refit.h"
 
+tuning::Pace<Entity> pace;
+
+// The slot an item fits in, 0 for something that is not an item.
+uint32_t slotOf(uint32_t item) {
+    if (!item || faulted || getGameVersion() != 1794606036u || !nativeExists(kGetItemSlot)) return 0;
+    __try {
+        const uint32_t slot = vh::invoke<uint32_t>(kGetItemSlot, static_cast<uint64_t>(item));
+        return slot == UINT32_MAX ? 0 : slot;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { fault(); }
+    return 0;
+}
+
 const char* restore(Entity vehicle, const tuning::Equipment& saved) {
+    if (pace.recent(vehicle, nowMs())) return "tuning pending";
     Shop shop{vehicle};
     if (auto error = shop.open()) return error;
-    return tuning::restore(shop, saved);
+    if (auto error = tuning::restore(shop, saved)) return error;
+    pace.replaced(vehicle, nowMs());
+    return nullptr;
 }
 
 const char* get(Entity vehicle, tuning::Snapshot& out) {
     Shop shop{vehicle};
     if (auto error = shop.open()) return error;
-    return tuning::snapshot(shop, out);
+    if (auto error = tuning::snapshot(shop, out)) return error;
+    if (pace.waiting(vehicle)) out.pending = true;
+    return nullptr;
 }
 
 const char* getSlot(Entity vehicle, uint32_t slot, uint32_t& item) {
@@ -240,6 +259,14 @@ const char* getSlot(Entity vehicle, uint32_t slot, uint32_t& item) {
 const char* setPart(Entity vehicle, uint32_t slot, uint32_t item) {
     Shop shop{vehicle};
     if (auto error = shop.open()) return error;
-    return tuning::change(shop, slot, item);
+    if (auto error = tuning::change(shop, slot, item, false)) return error;
+    pace.put(vehicle, {slot, item});
+    return nullptr;
+}
+
+const char* fit(Entity vehicle, const tuning::Change& change) {
+    Shop shop{vehicle};
+    if (auto error = shop.open()) return error;
+    return tuning::change(shop, change.slot, change.item);
 }
 }  // namespace vehicle_shop

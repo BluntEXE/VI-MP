@@ -3156,9 +3156,10 @@ void onItem(const Item& it, uint64_t now) {
         }
         // Keep one overflow byte until the final fragment so a suffix cannot become a fresh record.
         if (it.blobKind == KIND_DEFORMATION || it.blobKind == KIND_HELLO_DEFORMATION ||
-            it.blobKind == KIND_TUNING || it.blobKind == KIND_HELLO_TUNING) {
+            it.blobKind == KIND_TUNING || it.blobKind == KIND_HELLO_TUNING || it.blobKind == KIND_TUNING_ASK) {
             const size_t limit = it.blobKind == KIND_DEFORMATION ? kMaxDeformation :
-                                 it.blobKind == KIND_TUNING ? kMaxTuning : 0;
+                                 it.blobKind == KIND_TUNING ? kMaxTuning :
+                                 it.blobKind == KIND_TUNING_ASK ? kMaxTuningAsk : 0;
             if (g_blob.size() <= limit)
                 g_blob.insert(g_blob.end(), it.data.begin(), it.data.begin() + std::min(it.data.size(), limit + 1 - g_blob.size()));
         } else g_blob.insert(g_blob.end(), it.data.begin(), it.data.end());
@@ -3167,7 +3168,7 @@ void onItem(const Item& it, uint64_t now) {
             body.swap(g_blob);
             g_blobKind = 0;
             if (it.blobKind == 8) ui::onChat(body);  // KIND_CHAT
-            else if (it.blobKind == KIND_HELLO_TUNING || it.blobKind == KIND_TUNING)
+            else if (it.blobKind == KIND_HELLO_TUNING || it.blobKind == KIND_TUNING || it.blobKind == KIND_TUNING_ASK)
                 tuningsync::receive(it.blobKind, body);
             else if (it.blobKind == KIND_HELLO_DEFORMATION || it.blobKind == KIND_DEFORMATION)
                 deformationsync::receive(it.blobKind, body);
@@ -11060,6 +11061,7 @@ void scriptMain() {
         env.restoreTuning = vehicle_shop::restore;
         env.getTuningSlot = vehicle_shop::getSlot;
         env.setTuningPart = vehicle_shop::setPart;
+        env.tuningPartSlot = vehicle_shop::slotOf;
         env.askObject = askScriptProp;
         env.objectResult = scriptPropResult;
         env.attached = propsync::attached;

@@ -356,6 +356,7 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 74 | PROP_GONE | from the server first u16 owner; u16 id | Client: this prop of mine is no more, or something the others do not have holds it. Server: take it away; with the receiver as the owner: refused, it may ask again later. |
 | 75 | OBJ_MOVED | u32 model, f32 x, y, z its home (where it stands on the map), u8 1 at rest / 0 moving, f32 x, y, z, f32 rotation x, y, z (radians, order 2) | Both ways, between sides that both said `OBJECTS_MOVES` in HELLO_OBJECTS: a loose object of the map that a player moved. Empty, from the server: put them all back. See [Loose objects](#loose-objects). |
 | 76 | HELLO_BLANK_PLATES | empty | Client before HELLO_PLATES ("I can show a blank plate"), then server reply, just before its HELLO_PLATES ("I take and pass on a PLATE without text"). Without an answer a client does not blank the plate of a shared vehicle. |
+| 77 | TUNING_ASK | u16 net, u16 epoch, u8 emptied, u8 items, u32 slot hash for each emptied, u32 item hash for each item (1 to 64 hashes in all, none 0 or repeated within its kind) | Server to a vehicle's owner after HELLO_TUNING, when a server script calls `SetVehicleTuningParts`. See [Vehicle tuning](#vehicle-tuning). |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -392,6 +393,12 @@ the vehicle and queues IDs for eligible recipients. Scope entry, late negotiatio
 owner replay it. Tuning precedes queued geometry for the same vehicle. Both use the ordinary
 reliable lane. They share the parked vehicle lifetime described below. A model change discards
 both records. No tuning record survives server shutdown.
+
+TUNING_ASK is a server script's request, not equipment: only the owner's game knows which parts the vehicle takes.
+The owner fits them as it fits a local script's, and the TUNING it sends afterwards is what counts for everyone. The
+server keeps a request for 10 seconds, sends it once to each owner in that time (a handover, or an owner that says
+HELLO_TUNING late) and forgets it when a TUNING with all its items is accepted. An owner that never said HELLO_TUNING
+gets none.
 
 The receiver resolves the current vehicle again, waits for the base configuration, checks
 the difference against its local mod kit, and applies removals before additions. The client

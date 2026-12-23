@@ -904,10 +904,7 @@ int main(int argc, char** argv) {
         tuningTest(a, b);
         for (Client* peer : {&a, &b}) {
             if (peer->id >= 0) peer->sendRaw(Writer(BYE));
-            closesocket(peer->s);
         }
-        closesocket(joiner.s);
-        WSACleanup();
         return fails ? 1 : 0;
     }
     latentChecks();

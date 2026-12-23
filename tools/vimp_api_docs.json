@@ -2373,6 +2373,85 @@
       "notes": "Fitting is asynchronous and can change other slots. Check GetVehicleTuning after pending clears."
     },
     {
+      "name": "GetTuningPartSlot",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "item",
+          "type": "integer",
+          "desc": "32-bit item hash."
+        }
+      ],
+      "returns": [
+        {
+          "name": "slot",
+          "type": "integer|nil",
+          "desc": "Hash of the slot the item fits in, or nil if this game has no such item."
+        }
+      ],
+      "summary": "Finds the slot a tuning item fits in, without a vehicle.",
+      "notes": "Whether a vehicle offers the item is in its GetVehicleTuning.",
+      "example": "SetVehicleTuningPart(vehicle, GetTuningPartSlot(item), item)"
+    },
+    {
+      "name": "GetVehicleTuningParts",
+      "category": "Game Helpers",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Vehicle network ID."
+        }
+      ],
+      "returns": [
+        {
+          "name": "items",
+          "type": "table|nil",
+          "desc": "Hash of every item fitted, or nil while its owner has not reported any."
+        }
+      ],
+      "summary": "Reads the parts fitted on a vehicle, as its owner's game reported them.",
+      "notes": "An owner's report is untrusted: check what a player bought on the server."
+    },
+    {
+      "name": "SetVehicleTuningParts",
+      "category": "Game Helpers",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Vehicle network ID."
+        },
+        {
+          "name": "items",
+          "type": "table|nil",
+          "desc": "Item hashes or names to fit."
+        },
+        {
+          "name": "emptied",
+          "type": "table|nil",
+          "desc": "Slot hashes or names to empty first.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "name": "ok",
+          "type": "boolean",
+          "desc": "False for an unknown vehicle or an invalid list. True means asked, not fitted."
+        }
+      ],
+      "summary": "Asks the game that owns a vehicle to fit parts on it; the rest stays.",
+      "notes": "At most 64 items and slots in all. The request waits up to 10 seconds for an owner that can fit them and follows the vehicle to a new one. Read GetVehicleTuningParts to know what was fitted.",
+      "example": "SetVehicleTuningParts(vehicle, { wing }, { hood_slot })"
+    },
+    {
       "name": "CaptureVehicleTuning",
       "category": "Game Helpers",
       "side": "client",

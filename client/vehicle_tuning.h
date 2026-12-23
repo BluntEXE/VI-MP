@@ -96,8 +96,9 @@ const char* current(Shop& shop, uint32_t slot, uint32_t& item) {
     return shop.read(slot, item);
 }
 
+// `submit` false: only whether the vehicle could take it now.
 template<class Shop>
-const char* change(Shop& shop, uint32_t slot, uint32_t item) {
+const char* change(Shop& shop, uint32_t slot, uint32_t item, bool submit = true) {
     if (!shop.writable()) return "not vehicle owner";
     uint32_t old = 0;
     if (auto error = current(shop, slot, old)) return error;
@@ -111,6 +112,6 @@ const char* change(Shop& shop, uint32_t slot, uint32_t item) {
     if (shop.links(linked) && contains(linked, item ? item : old))
         return "part requires a preset";
     // Let the game resolve replacements. A refused fit must not first strip the car.
-    return shop.replace(old, item);
+    return submit ? shop.replace(old, item) : nullptr;
 }
 }  // namespace tuning

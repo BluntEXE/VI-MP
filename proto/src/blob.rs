@@ -472,6 +472,9 @@ pub const KIND_VEH_HIT: u8 = 69;
 pub const KIND_HELLO_TUNING: u8 = 70;
 /// Both ways, reliable. Owner's proposal or server's accepted revision (see `tuning`).
 pub const KIND_TUNING: u8 = 71;
+/// Server -> a vehicle's owner that said HELLO_TUNING: parts a server script wants on it (see `tuning_ask`). The owner
+/// fits them and reports what the vehicle has then in KIND_TUNING.
+pub const KIND_TUNING_ASK: u8 = 77;
 
 /// W13, props a script made for everyone (`CreateObject` with isNetwork true). 70 and 71 are taken by pending features.
 /// Client to server, after WELCOME (empty): "I share the props my scripts make for everyone, and show the others'".
@@ -1003,6 +1006,31 @@ pub fn read_owner(b: &[u8]) -> Option<(u16, u16, u16, u8)> {
 
 const MAX_INSTALLED: usize = 2048;
 const MAX_TUNING: usize = 26 + 4 * MAX_INSTALLED;
+
+/// The most items and slots in one KIND_TUNING_ASK.
+pub const MAX_TUNING_ASK: usize = 64;
+
+/// Whether a server script may ask for these: 1 to 64 in all, none 0 or repeated within its kind.
+pub fn valid_tuning_ask(items: &[u32], emptied: &[u32]) -> bool {
+    let distinct = |list: &[u32]| list.iter().enumerate().all(|(i, x)| *x != 0 && !list[..i].contains(x));
+    (1..=MAX_TUNING_ASK).contains(&(items.len() + emptied.len())) && distinct(items) && distinct(emptied)
+}
+
+/// The slots to empty first, then the items to fit. Empty when `valid_tuning_ask` says no.
+pub fn tuning_ask(net: u16, epoch: u16, items: &[u32], emptied: &[u32]) -> Vec<u8> {
+    if !valid_tuning_ask(items, emptied) {
+        return Vec::new();
+    }
+    let mut body = Vec::with_capacity(6 + 4 * (items.len() + emptied.len()));
+    body.extend_from_slice(&net.to_le_bytes());
+    body.extend_from_slice(&epoch.to_le_bytes());
+    body.push(emptied.len() as u8);
+    body.push(items.len() as u8);
+    for x in emptied.iter().chain(items) {
+        body.extend_from_slice(&x.to_le_bytes());
+    }
+    body
+}
 
 /// The installed definitions, including linked parts, in the owner's installation order.
 /// The receiving game checks definitions against its own catalogue before fitting them.
@@ -1566,6 +1594,16 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_tuning_ask_has_a_fixed_layout_and_refuses_what_makes_no_sense() {
+        assert_eq!(tuning_ask(2, 1, &[u32::MAX, 5], &[9]), [2, 0, 1, 0, 1, 2, 9, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 5, 0, 0, 0]);
+        let many: Vec<u32> = (1..=MAX_TUNING_ASK as u32 + 1).collect();
+        for (items, emptied) in [(&[][..], &[][..]), (&[0], &[]), (&[4, 4], &[]), (&[1], &[2, 2]), (&many, &[])] {
+            assert!(tuning_ask(2, 1, items, emptied).is_empty());
+        }
+        assert_eq!(tuning_ask(2, 1, &many[1..], &[]).len(), 6 + 4 * MAX_TUNING_ASK);
     }
 
     #[test]

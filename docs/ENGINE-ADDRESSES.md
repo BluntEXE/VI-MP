@@ -37,6 +37,7 @@ readback test, independent of replication.
 Single-slot removal and fitting use the existing vehicle natives in `vehsync.h` (0xBAF45734DD937C4E and
 0xF8D9720AB9633C40, including the final false argument on fit). No raw item definitions are accepted
 from scripts. No writes to component memory or preset changes are needed.
+The slot an item fits in comes from the native 0xAC7E989CA0303B7A (item; 0xFFFFFFFF for none), which reads no vehicle.
 
 The local refit path follows [ViceHook vehicle parts](https://github.com/0x000NULL/vicehook/blob/a91d04538361aacdb3ab553ce732d128ee76a3dd/src/vehparts.cpp).
 The native handlers at 0x04A7E390 and 0x04A8CF40 reference the lock at 0x0AAD44E0. The installed

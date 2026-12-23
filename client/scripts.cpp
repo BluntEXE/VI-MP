@@ -2812,6 +2812,14 @@ int l_get_vehicle_tuning_slot(lua_State* L) {
     return 1;
 }
 
+int l_get_tuning_part_slot(lua_State* L) {
+    uint32_t item = 0;
+    const uint32_t slot = tuningHash(L, 1, item) && item && g_env.tuningPartSlot ? g_env.tuningPartSlot(item) : 0;
+    if (slot) lua_pushinteger(L, slot);
+    else lua_pushnil(L);
+    return 1;
+}
+
 int l_set_vehicle_tuning_part(lua_State* L) {
     Entity v = entityOf(luaL_checkinteger(L, 1));
     if (!v.valid()) return tuningError(L, "invalid vehicle");
@@ -3987,6 +3995,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"ReleaseVehicleTuning", l_release_vehicle_tuning},
         {"GetVehicleTuningSlot", l_get_vehicle_tuning_slot},
         {"SetVehicleTuningPart", l_set_vehicle_tuning_part},
+        {"GetTuningPartSlot", l_get_tuning_part_slot},
         {"GetVehicleDeformationData", l_get_vehicle_deformation},
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
         {"SetIdleCamEnabled", l_set_idle_cam_enabled},

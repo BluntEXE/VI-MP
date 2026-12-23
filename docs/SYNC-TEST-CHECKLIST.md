@@ -203,6 +203,10 @@ communication is not covered.
    vehicle, tuning, deformation, then remaining damage. Check the plate and repeat after repair.
 5. Connect an older peer. It must still receive the existing preset/paint state without
    tuning blobs. Check that a different routing bucket never receives the vehicle's equipment.
+6. Click through 20 rims quickly in a menu: at most 3 changes a second, the last one stays, no crash.
+7. From a server script call `SetVehicleTuningParts` with a wing, first with a driver, then on a parked
+   car. Both players see it and `GetVehicleTuningParts` lists it. Take the wheel right after a call: the
+   new driver's game fits it. Ask for an item of another model: the log says it was not fitted.
 
 ## Phase 5 — Player & Vehicle Polish (S22–S31)
 
