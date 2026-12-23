@@ -3606,6 +3606,195 @@
       "summary": "Returns whether the player is currently in the middle of a stunt jump.",
       "notes": "Useful for stunt-jump tracking or preventing HUD/camera conflicts during jumps. Not seen returning true in game yet.",
       "example": "if IsStuntJumpInProgress() then\n  -- disable conflicting HUD or camera effects\nend"
+    },
+    "OverrideVehicleMaxSpeed": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Land or boat vehicle handle."
+        },
+        {
+          "name": "maxSpeed",
+          "type": "float",
+          "units": "m/s",
+          "desc": "Target maximum speed in meters per second (clamped to -99%..+100% of base max speed)."
+        }
+      ],
+      "returns": [],
+      "summary": "Overrides a vehicle's maximum top speed in m/s (reflected immediately by GetVehicleEstimatedMaxSpeed).",
+      "notes": "The engine clamps the multiplier between -99% and +100% (up to 2x the vehicle's base max speed). Useful for speed limiters, cruise control, tuning/performance upgrades, or job vehicles.",
+      "example": "OverrideVehicleMaxSpeed(veh, 15.0) -- cap vehicle top speed to 15 m/s (~54 km/h)"
+    },
+    "GetNumAvailableVehicleSeats": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        },
+        {
+          "name": "includeOccupied",
+          "type": "bool",
+          "desc": "True to count all usable seats, false to count only unoccupied seats."
+        }
+      ],
+      "returns": [
+        {
+          "name": "seatCount",
+          "type": "int",
+          "desc": "Number of matching seats."
+        }
+      ],
+      "summary": "Returns the number of usable (or currently unoccupied) seats in a vehicle.",
+      "notes": "Skips seats marked unusable. Ideal for checking if a vehicle has free space before warping passengers or spawning AI.",
+      "example": "local freeSeats = GetNumAvailableVehicleSeats(veh, false)\nlocal totalSeats = GetNumAvailableVehicleSeats(veh, true)"
+    },
+    "GetIsRightVehicleHeadlightDamaged": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "damaged",
+          "type": "bool",
+          "desc": "True if the right headlight is broken."
+        }
+      ],
+      "summary": "Returns whether the vehicle's right headlight is damaged.",
+      "notes": "Useful for vehicle repair scripts, traffic-stop checks, or damage sync.",
+      "example": "if GetIsRightVehicleHeadlightDamaged(veh) then\n  print('Right headlight is broken')\nend"
+    },
+    "GetIsLeftVehicleHeadlightDamaged": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "damaged",
+          "type": "bool",
+          "desc": "True if the left headlight is broken."
+        }
+      ],
+      "summary": "Returns whether the vehicle's left headlight is damaged.",
+      "notes": "Useful for vehicle repair scripts, traffic-stop checks, or damage sync.",
+      "example": "if GetIsLeftVehicleHeadlightDamaged(veh) then\n  print('Left headlight is broken')\nend"
+    },
+    "GetVehicleNameHash": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "nameHash",
+          "type": "int",
+          "desc": "Display-name hash for the vehicle, or 0 for invalid handles."
+        }
+      ],
+      "summary": "Returns the display-name hash of a vehicle.",
+      "notes": "Useful for vehicle HUD overlays, garage UIs, or looking up localized vehicle names.",
+      "example": "local hash = GetVehicleNameHash(veh)\nprint(string.format('0x%X', hash & 0xFFFFFFFF))"
+    },
+    "GetVehicleWheelCount": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "wheelCount",
+          "type": "int",
+          "desc": "Number of wheels (e.g. 2 for bikes, 4 for cars, 0 for invalid handles)."
+        }
+      ],
+      "summary": "Returns the number of wheels on a vehicle.",
+      "notes": "Useful for iterating per-wheel damage/tyre natives or distinguishing bikes from cars/trucks.",
+      "example": "local wheels = GetVehicleWheelCount(veh)\nprint('Wheel count:', wheels)"
+    },
+    "ResetAllVehicleDirt": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [],
+      "summary": "Resets all dirt layers on a vehicle back to 0.0.",
+      "notes": "Clears exterior and secondary dirt layers in a single call. Ideal for car-wash or mechanic repair scripts.",
+      "example": "ResetAllVehicleDirt(veh)"
+    },
+    "GetDriverSeatIndex": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "seatIndex",
+          "type": "int",
+          "desc": "Driver seat index (typically -1)."
+        }
+      ],
+      "summary": "Returns the driver seat index of a vehicle.",
+      "notes": "Pass directly to GetPedInVehicleSeat(veh, GetDriverSeatIndex(veh)) to query the driver.",
+      "example": "local driver = GetPedInVehicleSeat(veh, GetDriverSeatIndex(veh))"
+    },
+    "GetVehicleWheelsCanBreak": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "canBreak",
+          "type": "bool",
+          "desc": "True if the vehicle's wheels are allowed to break off."
+        }
+      ],
+      "summary": "Returns whether a vehicle's wheels can currently break off.",
+      "notes": "Getter counterpart to SetVehicleWheelsCanBreak.",
+      "example": "if GetVehicleWheelsCanBreak(veh) then\n  SetVehicleWheelsCanBreak(veh, false)\nend"
+    },
+    "IsVehicleGoingBackwards": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "reversing",
+          "type": "bool",
+          "desc": "True if the vehicle is moving backwards."
+        }
+      ],
+      "summary": "Returns whether a vehicle is currently moving in reverse.",
+      "notes": "Checks whether the vehicle's velocity opposes its forward vector above a speed threshold. Useful for custom speedometers, reverse cameras, or backup-beeper scripts.",
+      "example": "if IsVehicleGoingBackwards(veh) then\n  -- show reverse gear 'R' on HUD\nend"
     }
   }
 }
