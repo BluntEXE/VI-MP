@@ -74,6 +74,9 @@ pub struct Client {
     pub net_caps: u8,
     pub net_want: u8,
     pub session_token: u32,
+    /// The token the server's datagrams last came in, before a `rejoin` too: one that still comes in that is late.
+    last_token: u32,
+    old_token: u32,
     pub max_dgram: usize,
     /// Ring of recent decoded quantized snapshot states by tick (N4 exact baseline lookup).
     quant_history: std::collections::VecDeque<(u32, HashMap<u16, Pose>)>,
@@ -129,6 +132,8 @@ impl Client {
             net_caps: 0,
             net_want: 0,
             session_token: 0,
+            last_token: 0,
+            old_token: 0,
             max_dgram: crate::SNAPSHOT_MAX_BYTES,
             quant_history: std::collections::VecDeque::new(),
             last_snap_tick: None,
@@ -146,6 +151,18 @@ impl Client {
             move_seq: 0,
             out: Vec::new(),
         }
+    }
+
+    /// Starts over on the same address, as a game does that heard nothing of the server for 8 s: a new session, that knows
+    /// nothing of the old one and takes nothing of what still comes of it.
+    pub fn rejoin(&mut self) {
+        let mut new = Client::new(&self.name);
+        new.key = self.key.take();
+        new.discord_pass = self.discord_pass.take();
+        new.max_dgram = self.max_dgram;
+        new.set_rto(self.tx.rto_mode, self.tx.fast_retransmit);
+        new.old_token = if self.last_token != 0 { self.last_token } else { self.old_token };
+        *self = new;
     }
 
     /// Configures N2 reliability options (Jacobson/Karels RTO + fast retransmit on ACK gap).
@@ -173,9 +190,10 @@ impl Client {
     pub fn on_datagram(&mut self, b: &[u8], now: u64) {
         let unwrapped;
         let b = if let Some((tok, inner)) = Msg::unwrap_token(b) {
-            if self.session_token != 0 && tok != self.session_token {
+            if tok == self.old_token || self.session_token != 0 && tok != self.session_token {
                 return;
             }
+            self.last_token = tok;
             unwrapped = inner;
             &unwrapped[..]
         } else {
@@ -566,5 +584,38 @@ mod baseline_tests {
         }
         assert_eq!(client.remotes[&net].timeline.len(), 1);
         assert_eq!(client.remotes[&net].timeline.nth(0), Some((1, pose(4.0))));
+    }
+
+    /// A game that joins again on its address: what still comes in the token of the session before is not taken for the new
+    /// one's, neither before its WELCOME nor after.
+    #[test]
+    fn nothing_of_the_session_before_gets_into_the_new_one() {
+        let welcome = |c: &Client, id| Msg::welcome_with_session(id, 20, 0, c.session);
+        let event = |seq, n: u8| Msg::Rel { seq, item: Item::Event { net: 5, t: 0, event: 1, data: vec![n] } }.encode();
+        let of = |c: &Client| c.events.iter().map(|e| e.3[0]).collect::<Vec<_>>();
+        let mut c = Client::new("Ana");
+        c.set_rto(true, true);
+        c.on_datagram(&welcome(&c, 7), 0);
+        c.on_datagram(&Msg::wrap_token(0xAB, &event(1, 1)), 10);
+        assert_eq!(of(&c), [1]);
+
+        c.rejoin();
+        assert!(c.tx.rto_mode && c.tx.fast_retransmit);
+        c.send_blob(8, &[1, 2, 3]);
+        assert_eq!(c.tick(1_000).len(), 1, "a HELLO");
+        let late = [event(1, 9), event(2, 9), Msg::Ack { upto: 40, mask: 0 }.encode()].map(|b| Msg::wrap_token(0xAB, &b));
+        for b in &late {
+            c.on_datagram(b, 1_010);
+        }
+        c.on_datagram(&welcome(&c, 8), 1_020);
+        c.tick(1_030);
+        for b in &late {
+            c.on_datagram(b, 1_040);
+        }
+        assert!(of(&c).is_empty(), "{:?}", c.events);
+        assert_eq!(c.unacked(), 1, "no one acked what the new session said");
+        c.on_datagram(&Msg::wrap_token(0xCD, &event(1, 2)), 1_050);
+        c.on_datagram(&Msg::wrap_token(0xCD, &event(2, 3)), 1_050);
+        assert_eq!(of(&c), [2, 3]);
     }
 }
