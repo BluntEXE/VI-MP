@@ -1168,6 +1168,11 @@ if not IS_SERVER then
 			return host.set_outfit_piece(hash, variant, remove)
 		end
 	end
+	-- RebuildPlayerOutfit: what the player wears, built again as a whole, after pieces put on one by one (a hair colour
+	-- on an NPC model). Returns true once the build started, or false and why.
+	if host.rebuild_outfit then
+		function RebuildPlayerOutfit() return host.rebuild_outfit() end
+	end
 	function SetPlayerOutfitItem(hash, variant)
 		if not host.replace_outfit_item then return false, 'not available' end
 		return host.replace_outfit_item(hash, variant)
