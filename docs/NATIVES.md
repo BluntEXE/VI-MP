@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **208** FiveM-compatible & VI:MP scripting API functions and **24** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **209** FiveM-compatible & VI:MP scripting API functions and **24** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 208 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 209 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 24 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,547 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 52 named by VI:MP |
 | Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
@@ -85,6 +85,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `GetVimpPageTextureInfo` | Describes what SetVimpPageTexture is doing: pictures, copies, the kept texture and why a copy was skipped. |
 | `GetVimpPageTextureCopies` | Counts the page pictures copied into game textures, so a script can tell the page really shows. |
 | `SetControlNormal` | Partial wrapper supporting control 249 (INPUT_PUSH_TO_TALK) for voice resources such as pma-voice. |
+| `GetVimpMovementInput` | Reads a movement key and short taps that would otherwise fall between client script ticks. |
 | `IsVimp` | VI:MP extension: reliably detects that a resource is running on VI:MP. |
 | `GetVimpServerTime` | VI:MP extension: returns the shared server clock, the same on the server and on every connected client. |
 | `UiPromptSetText` | Named by VI:MP (`0x62CFE87AB90C8339`). Accepts either a game label hash **or** a plain Lua string (`UiPromptSetText(p, 'Open shop')`). `vimp.asi` also registers script prompts into its frame-drawn group automatically. |

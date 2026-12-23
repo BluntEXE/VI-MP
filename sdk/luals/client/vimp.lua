@@ -210,6 +210,13 @@ function GetVehiclePedIsIn(ped, lastVehicle) end
 ---@return string|nil #The number on the car, or nil if it has none.
 function GetVehicleSignText(vehicle) end
 
+--- Reads a movement key and short taps that would otherwise fall between client script ticks.
+--- Read after Wait(0) in a frame loop. Use tapMs in place of the frame duration for a tap. Taps require the in-game window message path. Unsupported, unbound or blocked keys return false, 0. Check for the function on older clients.
+---@param vkCode integer #Windows virtual-key code registered with RegisterRawKeymap in this resource. Supports W, A, S, D, Q, E, Space and the generic Ctrl, Shift and Alt codes.
+---@return boolean #Whether the movement key is down.
+---@return integer #Total duration in milliseconds of completed taps between polls, capped at 100. Zero while held.
+function GetVimpMovementInput(vkCode) end
+
 --- Counts the page pictures copied into game textures, so a script can tell the page really shows.
 --- 0 on a client without the feature.
 ---@param slot? integer #The slot (1 to 4, default 1).

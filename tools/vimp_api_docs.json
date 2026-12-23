@@ -2449,6 +2449,21 @@
       "example": "RegisterRawKeymap('my_toggle', function() print('pressed') end, function() print('released') end, 0x4B)"
     },
     {
+      "name": "GetVimpMovementInput",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code registered with RegisterRawKeymap in this resource. Supports W, A, S, D, Q, E, Space and the generic Ctrl, Shift and Alt codes."}
+      ],
+      "returns": [
+        {"name": "held", "type": "boolean", "desc": "Whether the movement key is down."},
+        {"name": "tapMs", "type": "integer", "desc": "Total duration in milliseconds of completed taps between polls, capped at 100. Zero while held."}
+      ],
+      "summary": "Reads a movement key and short taps that would otherwise fall between client script ticks.",
+      "notes": "Read after Wait(0) in a frame loop. Use tapMs in place of the frame duration for a tap. Taps require the in-game window message path. Unsupported, unbound or blocked keys return false, 0. Check for the function on older clients."
+    },
+    {
       "name": "Citizen.InvokeNative",
       "category": "Game Helpers",
       "side": "client",

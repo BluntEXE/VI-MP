@@ -27,7 +27,7 @@ the following.
 
 | What | Licence | How |
 |---|---|---|
-| ViceHook (Ethan Aldrich; `larp-support` branch by ACDevkit), https://github.com/ACDevkit/vicehook | MIT | `vimp.asi` is a ViceHook plugin; build ViceHook yourself. The patches in `third_party/vicehook-patches` (the overlay shows over the game when it is not in front and repaints only what changed; Insert no longer reloads the plugins; a native that faults gives back the lock the natives share) are applied to the ViceHook.dll we ship. |
+| ViceHook (Ethan Aldrich; `larp-support` branch by ACDevkit), https://github.com/ACDevkit/vicehook | MIT | `vimp.asi` is a ViceHook plugin. We build ViceHook.dll with the patches in `third_party/vicehook-patches`. The overlay keeps drawing in the background and repaints only what changed. Insert no longer reloads plugins. A native that faults releases the shared lock. The elected game script can also tick plugins when it checks whether to exit. |
 | ViceX (Draco), https://github.com/DracoZs/ViceX | All rights reserved; none of its code is included | Its findings: a native that faults keeps the lock the natives share, which freezes the game, and giving it back avoids that. `third_party/vicehook-patches/0004-*` is written anew from them. |
 | mlua and its dependencies (crates.io) | MIT | The server's Lua host; fetched by cargo (`Cargo.lock`). Its `mlua-sys` is the copy in `third_party/mlua-sys`. |
 | wry and tao (Tauri Programme within The Commons Conservancy), with their dependencies (crates.io) | MIT or Apache-2.0 | The `vimp.exe` window (WebView2); fetched by cargo (`Cargo.lock`). |
