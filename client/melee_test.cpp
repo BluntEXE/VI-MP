@@ -92,9 +92,9 @@ struct Fighter {
 };
 
 // The other's client: each event comes out `delay` ms after it was said, or once its copy can be driven again (not between
-// `heldFrom` and `heldTo`: it lies on the ground, the game hangs).
+// `heldFrom` and `heldTo`: it lies on the ground, the game hangs). Its rival lies until `liesTo`: no blow begins at it.
 static Fighter watched(const std::vector<Sent>& sent, uint64_t delay, uint64_t frameMs, uint64_t len, int deaf = 0,
-                       uint64_t heldFrom = 0, uint64_t heldTo = 0) {
+                       uint64_t heldFrom = 0, uint64_t heldTo = 0, uint64_t liesTo = 0) {
     Fighter ped;
     ped.len = len;
     ped.deaf = deaf;
@@ -113,16 +113,18 @@ static Fighter watched(const std::vector<Sent>& sent, uint64_t delay, uint64_t f
             CHECK(copy.moveClips == (m.action ^ kClips));  // its clips come with every blow
         }
         if (!copy.moveWant) continue;
-        switch (moveStep(ped.move == copy.moveWant, ped.move, copy.moveAsks, t - copy.moveAt, t - copy.moveAskAt, true)) {
+        switch (moveStep(ped.move == copy.moveWant, ped.move, copy.moveAsks, t - copy.moveAt, t - copy.moveAskAt, true, t < liesTo)) {
             case MoveDo::Plays:
             case MoveDo::TooLate: copy.moveWant = 0; break;
             case MoveDo::Wait: break;
             case MoveDo::CutAndTell: ped.cut(); [[fallthrough]];
-            case MoveDo::Tell:
+            case MoveDo::Tell: {
+                const uint16_t whom = strikesAir(copy.moveAsks, t < liesTo) ? 0 : copy.moveTarget;
                 ++copy.moveAsks;
                 copy.moveAskAt = t;
-                ped.tell(copy.moveWant, copy.moveTarget);
+                if (!whom || t >= liesTo) ped.tell(copy.moveWant, whom);
                 break;
+            }
         }
     }
     ped.fights = copy.meleeOn;
@@ -205,6 +207,23 @@ static void itsOwnRival() {
     CHECK(c.hear(m, 3, 2000) && c.meleeOn && !c.melee.target);
     c.want(kJab, 9, 2000);
     CHECK(!c.moveTarget && !c.hear(m, 3, 2100));
+}
+
+// Its rival has just fallen: the blow is thrown at the air. Up again by the second time it is told, or never down, it is
+// struck, and so is one that lies when the game does begin the blow at it.
+static void rivalLies() {
+    const std::vector<Sent> s = attack({{2000, kJab, 500}}, 2600, 16);
+    for (uint64_t liesTo : {2300, 2700, 4000}) {
+        const Fighter f = watched(s, 100, 16, 500, 0, 0, 0, liesTo);
+        CHECK(f.played == std::vector<uint32_t>{kJab} && f.at == std::vector<uint16_t>{0});
+    }
+    CHECK(watched(s, 100, 16, 500, 0, 0, 0, 2150).at == std::vector<uint16_t>{7});
+    for (int deaf : {0, 1, 3}) CHECK(watched(s, 100, 16, 500, deaf).at == std::vector<uint16_t>{7});
+    CHECK(moveStep(true, kJab, 1, 60, 16, true, true) == MoveDo::Plays);
+    CHECK(moveStep(false, 0, 1, 60, kMeleeAirAskMs - 1, true, true) == MoveDo::Wait);
+    CHECK(moveStep(false, 0, 1, 60, kMeleeAirAskMs, true, true) == MoveDo::CutAndTell);
+    CHECK(moveStep(false, 0, 1, 60, kMeleeAirAskMs, true, false) == MoveDo::Wait);  // it stands: it may be the copy that lies
+    CHECK(moveStep(false, 0, 2, 120, kMeleeAirAskMs, true, true) == MoveDo::Wait);
 }
 
 // What was said while its copy could not be driven comes out at once. That the fight is over counts however late; a blow
@@ -617,6 +636,7 @@ int main() {
     everyBlowOnce();
     noGap();
     itsOwnRival();
+    rivalLies();
     heldBack();
     madeAgain();
     grabbed();

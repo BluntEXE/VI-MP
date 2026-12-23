@@ -303,18 +303,26 @@ inline bool slides(float offM, float placedM) { return offM <= placedM; }
 // Part of the way (k, 0 to 1) from one heading to another, the short way round.
 inline float turnPart(float from, float to, float k) { return from + std::remainder(to - from, 6.2831853f) * k; }
 
+// The game begins no blow at a copy that was told to lie down: 31 of 32 told in its first 3 s down showed nothing,
+// those told 3.4 s down waited until it was up (2026-12-23). Its player did throw it. So one that has not begun by
+// kMeleeAirAskMs (a copy begins its move a frame or two after it is told) is told again at the air. One that the game does
+// begin at someone who lies stays at them.
+constexpr uint64_t kMeleeAirAskMs = 50;
+inline bool strikesAir(int asks, bool rivalLies) { return asks > 0 && rivalLies; }
+
 // What to do this frame with the move a copy is told. `plays`: it plays that move now; `current`: the move it plays (0
 // between moves, or not known); `asks`: how many times it was told this one. A copy that plays the move before it was
 // ever told is still in its player's previous one, the same (two jabs in a row): cut and told, like any other move. So is
 // one that began another move after it was told. `sinceAskMs`: since it was last told.
 enum class MoveDo { Wait, Tell, CutAndTell, Plays, TooLate };
-inline MoveDo moveStep(bool plays, uint32_t current, int asks, uint64_t sinceMs, uint64_t sinceAskMs, bool ordersOk) {
+inline MoveDo moveStep(bool plays, uint32_t current, int asks, uint64_t sinceMs, uint64_t sinceAskMs, bool ordersOk,
+                       bool rivalLies = false) {
     if (plays && asks) return MoveDo::Plays;
     if (sinceMs > kMeleeMoveWaitMs || (asks >= kMeleeMoveAsks && current)) return MoveDo::TooLate;
     if (!ordersOk) return MoveDo::Wait;
     if (current || plays) return MoveDo::CutAndTell;
     if (!asks) return MoveDo::Tell;
-    return sinceAskMs >= kMeleeMoveAskMs ? MoveDo::CutAndTell : MoveDo::Wait;
+    return sinceAskMs >= (rivalLies && asks == 1 ? kMeleeAirAskMs : kMeleeMoveAskMs) ? MoveDo::CutAndTell : MoveDo::Wait;
 }
 
 // A copy's blow at us takes real health here, up to all 170 at once (23-12); what it takes is given back a frame later

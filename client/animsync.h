@@ -1522,7 +1522,11 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         logf("melee: IS_PED_PERFORMING_MELEE_ACTION failed (guarded): the others' moves are not played for this session");
         return;
     }
-    const anim::MoveDo todo = anim::moveStep(plays, cur, rm.moveAsks, now - rm.moveAt, now - rm.moveAskAt, pedOrdersOk(rm.ped));
+    bool person = false;
+    Entity target = meleeTarget(rm.moveTarget, person);
+    const bool rivalLies = target.valid() && PED::IS_PED_RAGDOLL(target);
+    const anim::MoveDo todo =
+        anim::moveStep(plays, cur, rm.moveAsks, now - rm.moveAt, now - rm.moveAskAt, pedOrdersOk(rm.ped), rivalLies);
     if (todo == anim::MoveDo::Plays) {
         ++g_moveStats.played;
         moveLine(id, rm, rm.moveWant, "its copy plays it", now - rm.moveAt);
@@ -1546,10 +1550,9 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         rm.meleeTasked = 0;
         rm.movePlaying = 0;
     }
-    bool person = false;
-    Entity target = meleeTarget(rm.moveTarget, person);
-    // The game starts no blow at someone dead: at the air then, as its player's goes on (23-12: 0 of 11 shown).
-    if (target.valid() && ENTITY::IS_ENTITY_DEAD(target)) target = Entity{};
+    // The game starts no blow at someone dead: at the air then, as its player's goes on (23-12: 0 of 11 shown). Nor, mostly,
+    // at someone who has just fallen (anim::strikesAir).
+    if (target.valid() && (ENTITY::IS_ENTITY_DEAD(target) || anim::strikesAir(rm.moveAsks, rivalLies))) target = Entity{};
     // The person is shielded from the copy's blow (the real hits come as NPC_HURT and its owner's health).
     if (person) npcsync::shield(rm.moveTarget, now + 2500);
     if (rm.moveTarget == g_myId && !g_cfg.meleeAtUs) PED::SET_PED_RELATIONSHIP_GROUP_HASH(rm.ped, static_cast<Hash>(kCivGroup));
