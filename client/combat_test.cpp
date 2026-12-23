@@ -17,14 +17,15 @@ constexpr uint32_t kPistol = 0x1B06D571, kUnarmed = 0x5595784F;
 // A copy in a pretend game.
 struct Stub : combat::CopyView {
     int hp = 200;
-    bool byMe = false, byCar = false, refuseSet = false;
+    bool byMe = false, byCar = false, byOther = false, refuseSet = false;
     float at[3] = {5, 0, 0};
     int sets = 0;
     bool health(int& h) override { h = hp; return true; }
     bool dead() override { return hp <= 0; }
     bool damagedByMe() override { return byMe; }
     bool damagedByMyCar() override { return byCar; }
-    void clearDamage() override { byMe = byCar = false; }
+    bool damagedByOther() override { return byOther; }
+    void clearDamage() override { byMe = byCar = byOther = false; }
     void setHealth(int h) override {
         if (refuseSet) return;
         hp = h;
@@ -398,6 +399,26 @@ void meleeFights() {
         combat::Outcome l = t.update(g, cfg, b, 200, false, late);
         l.damage += t.update(g, cfg, b, 200, false, late + combat::kHitSumMs).damage;
         check(l.damage == 0 && l.unconfirmed == 25, "a drop well after the fight is not ours");
+    }
+    {
+        // Three in a brawl: another player's copy hits this one while we fight beside it.
+        Stub g;
+        g.at[0] = 1.5f;
+        combat::Blame b;
+        b.note(0, fighting(0, 0));
+        combat::HealthTrack t;
+        t.update(g, cfg, b, 200, false, 0);
+        g.hurt(25);
+        g.byOther = true;
+        combat::Outcome o = t.update(g, cfg, b, 200, false, 50);
+        o.damage += t.update(g, cfg, b, 200, false, 50 + combat::kHitSumMs).damage;
+        check(o.damage == 0 && o.unconfirmed == 25, "a blow the record puts on another copy is not ours");
+        check(g.hp == 200, "and the copy is put back");
+        g.hurt(25, true);
+        g.byOther = true;
+        o = t.update(g, cfg, b, 200, false, 400);
+        o = t.update(g, cfg, b, 200, false, 400 + combat::kHitSumMs);
+        check(o.damage == 25 && o.recorded, "one the record puts on us too is ours");
     }
     {
         combat::Config off = cfg;

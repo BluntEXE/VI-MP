@@ -193,6 +193,17 @@ inline bool meleeAiFights(bool movesHeard, bool moveWanted, uint64_t sinceFightM
     return moveWanted || (!movesHeard && sinceFightMs >= kMeleeAiAfterMs);
 }
 
+// What to do this frame with the move a copy is told. `plays`: it plays that move now; `current`: the move it plays (0
+// between moves, or not known); `asks`: how many times it was told this one. A copy that plays the move before it was
+// ever told is still in its player's previous one, the same (two jabs in a row): cut and told, like any other move.
+enum class MoveDo { Wait, Tell, CutAndTell, Plays, TooLate };
+inline MoveDo moveStep(bool plays, uint32_t current, int asks, uint64_t sinceMs, bool ordersOk) {
+    if (plays && asks) return MoveDo::Plays;
+    if (sinceMs > kMeleeMoveWaitMs) return MoveDo::TooLate;
+    if (!ordersOk) return MoveDo::Wait;
+    return !asks && (current || plays) ? MoveDo::CutAndTell : MoveDo::Tell;
+}
+
 // A copy's blow at us takes real health here (10 of 170, 21-12), given back a frame later (copy_hit_guard); a death
 // cannot be. So with this much health or less the copy fighting us only faces us.
 constexpr int kMeleeSafeHealth = 60;
@@ -532,5 +543,33 @@ inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
     if (d.size() >= 27) std::memcpy(&m.action, d.data() + 23, 4);
     return true;
 }
+
+// Our own fight: which EVENT_MELEE goes out, and when. `look` 10 times a second; `between` every frame of a fight with
+// the move read then: the same move twice with less than 100 ms between them was seen as one, and sent once.
+constexpr uint64_t kMeleeSayAgainMs = 4000;
+struct OurFight {
+    enum class Say { Nothing, Starts, Changes, Again, Ends };
+    bool on = false;
+    uint16_t target = 0;
+    uint64_t saidAt = 0;
+    uint32_t move = 0;  // the move last seen on our ped, 0 between moves
+    void between(uint32_t moveNow) {
+        if (!moveNow) move = 0;
+    }
+    // `action`: the move to send with it, 0 none.
+    Say look(bool in, uint16_t targetNow, uint32_t moveNow, uint64_t now, uint32_t& action) {
+        action = moveNow && moveNow != move ? moveNow : 0;
+        move = moveNow;
+        Say say = Say::Nothing;
+        if (in != on) say = in ? Say::Starts : Say::Ends;
+        else if (in && targetNow != target) say = Say::Changes;
+        else if (in && (action || now - saidAt >= kMeleeSayAgainMs)) say = Say::Again;
+        if (say == Say::Nothing) return say;
+        on = in;
+        target = targetNow;
+        saidAt = now;
+        return say;
+    }
+};
 
 }  // namespace anim

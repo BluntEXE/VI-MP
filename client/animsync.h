@@ -1268,15 +1268,11 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
 // the target's net id (0: no one we know), our weapon and where we are. Checked 10 times a second.
 // While a fight lasts, it is said again every 4 s: a receiver ends a fight it heard nothing of for 8 s, and a hold of
 // 9 s was ended there before its real end came (12-12, 11:34).
-struct OurMelee {
-    bool on = false;
-    uint16_t target = 0;
+struct OurMelee : anim::OurFight {
     uint64_t last = 0;
     bool broken = false;
     int sent = 0;
-    uint64_t saidAt = 0;
-    uint32_t move = 0;  // the move (melee action hash) last seen on our ped, 0 between moves
-    int moves = 0;      // moves sent, for the log
+    int moves = 0;  // moves sent, for the log
 } g_melee;
 
 // The move a ped is playing in a melee fight: the game's melee action hash, as IS_PED_PERFORMING_MELEE_ACTION
@@ -1389,7 +1385,8 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         logf("melee: IS_PED_PERFORMING_MELEE_ACTION failed (guarded): the others' moves are not played for this session");
         return;
     }
-    if (plays) {
+    const anim::MoveDo todo = anim::moveStep(plays, cur, rm.moveAsks, now - rm.moveAt, pedOrdersOk(rm.ped));
+    if (todo == anim::MoveDo::Plays) {
         ++g_moveStats.played;
         moveLine(id, rm, rm.moveWant, "its copy plays it", now - rm.moveAt);
         rm.movePlaying = rm.moveWant;
@@ -1398,14 +1395,14 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         rm.meleeTasked = 0;
         return;
     }
-    if (now - rm.moveAt > anim::kMeleeMoveWaitMs) {
+    if (todo == anim::MoveDo::TooLate) {
         ++g_moveStats.notPlayed;
         moveLine(id, rm, rm.moveWant, "its copy does not play it", now - rm.moveAt);
         rm.moveWant = 0;
         return;
     }
-    if (!pedOrdersOk(rm.ped)) return;
-    if (!rm.moveAsks && cur) {  // in another move: cut (meleeRemote gives it the fight again)
+    if (todo == anim::MoveDo::Wait) return;
+    if (todo == anim::MoveDo::CutAndTell) {  // in another move, or in this one from before: cut (meleeRemote gives it the fight again)
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
         rm.meleeTasked = 0;
         rm.movePlaying = 0;
@@ -1445,7 +1442,11 @@ uint16_t netOfPed(Entity e) {
 }
 
 void meleeOurs(Ped me, uint64_t now) {
-    if (g_melee.broken || g_myId < 0 || now - g_melee.last < 100) return;
+    if (g_melee.broken || g_myId < 0) return;
+    if (now - g_melee.last < 100) {
+        if (g_melee.on && g_melee.move) g_melee.between(meleeMove(me));
+        return;
+    }
     g_melee.last = now;
     bool in = false;
     Entity t{};
@@ -1457,15 +1458,14 @@ void meleeOurs(Ped me, uint64_t now) {
     uint16_t target = in ? netOfPed(t) : 0;
     // A new move of ours in the fight (the hash changes from what we saw last; 0 between moves) goes out at once.
     uint32_t move = in ? meleeMove(me) : 0;
-    bool newMove = move && move != g_melee.move;
-    g_melee.move = move;
-    bool again = in && g_melee.on && target == g_melee.target && (now - g_melee.saidAt >= 4000 || newMove);
-    if (!again && in == g_melee.on && (!in || target == g_melee.target)) return;
-    g_melee.saidAt = now;
+    uint32_t action = 0;
+    using Say = anim::OurFight::Say;
+    const Say say = g_melee.look(in, target, move, now, action);
+    if (say == Say::Nothing) return;
     anim::Melee m;
     m.phase = in ? 1 : 0;
     m.target = target;
-    m.action = newMove ? move : 0;
+    m.action = action;
     m.weapon = currentWeapon(me);
     Vector3 c = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     m.pos[0] = c.x;
@@ -1474,11 +1474,9 @@ void meleeOurs(Ped me, uint64_t now) {
     pushEvent(anim::EVENT_MELEE, anim::meleeData(m), now);
     ++g_melee.sent;
     if (m.action && ++g_melee.moves <= 100) logf("melee: ours move 0x%08X (%d sent)", m.action, g_melee.moves);
-    if (again) return;  // the same fight, said again (or a new move): no other line
-    logf("melee: ours %s, target %s (entity %s), weapon 0x%llX", in ? (g_melee.on ? "changes target" : "starts") : "ends",
+    if (say == Say::Again) return;  // the same fight, said again (or a new move): no other line
+    logf("melee: ours %s, target %s (entity %s), weapon 0x%llX", say == Say::Changes ? "changes target" : in ? "starts" : "ends",
          target ? ("#" + std::to_string(target)).c_str() : "none", t.valid() ? "known" : "none", (unsigned long long)m.weapon);
-    g_melee.on = in;
-    g_melee.target = target;
 }
 
 // A remote's EVENT_MELEE (played on its timeline).
@@ -1487,6 +1485,7 @@ void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t
     if (!anim::readMelee(d, m)) return;
     if (rm.meleeOn && m.phase && m.target == rm.melee.target) {  // the same fight, said again (every 4 s) or a move
         rm.meleeAt = now;
+        rm.melee.weapon = m.weapon;  // a knife drawn or put away since the fight started
         meleeMoveRemote(rm, m.action, now);
         return;
     }
@@ -1499,6 +1498,7 @@ void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t
     rm.meleeOn = m.phase != 0;
     rm.meleeAt = now;
     if (rm.meleeOn && !was) rm.meleeSince = now;
+    if (rm.meleeTasked && rm.meleeOn) rm.meleeTasked = 1;  // another target: due for renewal now, not in up to 2 s
     if (rm.meleeOn) meleeMoveRemote(rm, m.action, now);
     else rm.moveWant = 0;
     if (was && !rm.meleeOn && rm.meleeTasked) {

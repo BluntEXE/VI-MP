@@ -197,6 +197,7 @@ struct CopyView {
     virtual bool dead() = 0;
     virtual bool damagedByMe() = 0;           // the game's damage record names our ped
     virtual bool damagedByMyCar() = 0;        // ... or the car we sit in
+    virtual bool damagedByOther() = 0;        // ... or another player's copy (two of them fight each other here)
     virtual void clearDamage() = 0;
     virtual void setHealth(int h) = 0;        // may be refused (no health part): read it back
     virtual bool pos(float out[3]) = 0;
@@ -266,7 +267,8 @@ struct HealthTrack {
             bool haveAt = g.pos(at);
             bool shot = haveAt && me.shotAt(at, now);
             bool close = haveAt && me.withinReach(at);
-            bool blow = cfg.meleeBlame && haveAt && me.meleeHit(at, now);
+            // Next to us in a brawl, a blow the record puts on another player's copy is that player's to report, not ours.
+            bool blow = cfg.meleeBlame && haveAt && me.meleeHit(at, now) && (byPed || !g.damagedByOther());
             bool weapon = shot || byPed || close;
             bool rammed = !weapon && (byCar || (haveAt && me.rammed(at, now)));
             if (cfg.byMe > 0 && (weapon || rammed)) {

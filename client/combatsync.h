@@ -510,12 +510,21 @@ void reactStep(uint64_t now) {
 struct GameCopy : combat::CopyView {
     Ped ped, me;
     Vehicle car;
+    uint16_t id = 0;
     bool dmg = false, hp = false;
     bool quiet = false;  // a shared person's copy with no health part: no set, nothing said
     bool health(int& h) override { h = ENTITY::GET_ENTITY_HEALTH(ped); return true; }
     bool dead() override { return ENTITY::IS_ENTITY_DEAD(ped) != 0; }
     bool damagedByMe() override { return dmg && me.valid() && ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(ped, me, TRUE, TRUE); }
     bool damagedByMyCar() override { return dmg && car.valid() && ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(ped, car, TRUE, TRUE); }
+    bool damagedByOther() override {
+        if (!dmg) return false;
+        for (auto& [n, o] : g_remotes)
+            if (n != id && n != kMirrorId && (o.kind == ENTITY_PLAYER || o.kind == ENTITY_PED) && o.spawned && o.ped.valid() &&
+                ENTITY::DOES_ENTITY_EXIST(o.ped) && ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(ped, o.ped, TRUE, TRUE))
+                return true;
+        return false;
+    }
     void clearDamage() override { if (dmg) ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(ped); }
     void setHealth(int h) override {
         if (!hp) {
@@ -662,6 +671,7 @@ void step(Ped me, uint64_t now) {
         }
         GameCopy g;
         g.ped = rm.ped;
+        g.id = id;
         g.me = me;
         g.car = car;
         g.dmg = hasDamage(rm.ped);
