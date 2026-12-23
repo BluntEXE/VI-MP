@@ -2805,6 +2805,32 @@
       "example": "if IsVimp and IsVimp() then\n    print('Running on VI:MP (GTA VI)')\nend"
     },
     {
+      "name": "GetCurrentServerEndpoint",
+      "category": "Utilities",
+      "side": "client",
+      "origin": "fivem",
+      "params": [],
+      "returns": [
+        {"name": "endpoint", "type": "string|nil", "desc": "Numeric UDP address and port, or nil when disconnected."}
+      ],
+      "summary": "Returns the current game server's endpoint.",
+      "notes": "IPv6 addresses use brackets, as in [::1]:7788. The address may be private, so avoid sending it to telemetry.",
+      "example": "local connected = GetCurrentServerEndpoint() ~= nil"
+    },
+    {
+      "name": "GetGameBuildNumber",
+      "category": "Utilities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [],
+      "returns": [
+        {"name": "build", "type": "integer", "desc": "Unsigned PE timestamp, or 0 on the server or when the timestamp is unavailable."}
+      ],
+      "summary": "Returns the build stamp of the loaded GTA VI executable.",
+      "notes": "The stamp is not a GTA V build number or a semantic version.",
+      "example": "local build = GetGameBuildNumber()"
+    },
+    {
       "name": "GetGameName",
       "category": "Utilities",
       "side": "shared",
@@ -2911,7 +2937,7 @@
     },
     {
       "name": "FormatStackTrace",
-      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "GetGameBuildNumber", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
+      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
       "category": "Utilities",
       "side": "shared",
       "origin": "stub",
