@@ -65,6 +65,8 @@
 #include "ui_kit.h"
 #include "concore.h"
 #include "native_prompts.h"
+#include "pausemenu.h"
+#include "pausemenu_lang.h"
 #include "native_blip_names.h"
 #include "native_interactions.h"
 #include "blip_legend.h"
@@ -1835,6 +1837,7 @@ uint64_t g_lastFromServer = 0;
 uint64_t g_lastHeard = 0;
 bool g_everJoined = false;
 netlost::Watch g_lost;
+bool g_leftByChoice = false;  // the player left the server (the pause menu's Disconnect); g_lost.dropped is set too
 uint64_t g_lostAt = 0;  // when we left at the end of the countdown (the box stays a while)
 std::atomic<bool> g_keepAlive{true};
 std::string g_refused;
@@ -3558,6 +3561,7 @@ void applySnapshotEntries(const std::vector<wire::QuantEntry>& entries, uint64_t
 
 void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
     if (n < 3 || b[0] != 'V' || b[1] != 'M') return;
+    if (g_leftByChoice) return;  // the server is well and what it sent before our BYE still comes: nothing of it is ours
     std::vector<uint8_t> unwrapped;
     if (b[2] == TOKEN_WRAP) {
         uint32_t tok = 0;
@@ -7256,6 +7260,19 @@ void step(uint64_t now) {
 #include "lobby.h"
 #include "settings.h"
 
+// The game closes because the player said so (the pause menu's Quit): TerminateProcess runs no DllMain, so what that
+// does for the others goes first: the BYE (else they see us stand until the server times us out) and the session
+// marker (else the next start takes this one for a crash). From any thread.
+void closeGame(const char* who) {
+    static std::atomic<bool> once{false};
+    if (once.exchange(true)) return;
+    logf("%s: the game closes", who);
+    if (!lobby::g_on && !g_lost.dropped) sendMsg(Writer(BYE));
+    if (g_ownLogMarker) DeleteFileA(g_sessionMark.c_str());
+    TerminateProcess(GetCurrentProcess(), 0);
+}
+#include "pausemenu_rows.h"
+
 // A car in front of us, with us at the wheel: only for the autotest (autotest_enter). The chat's /car is gone
 // (0.3.0): a server that wants players to make cars gives them a resource for it (vimp-trainer, or its own).
 // The four are models seen in the game's own vehicle pool (2026-12-10); the first one made in 263 ms in game.
@@ -10011,9 +10028,13 @@ const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int duration
 
 // conn_lost: the countdown ran out. A BYE (the server would drop us anyway), the other players' copies taken away, our
 // lanes reset; no more HELLOs (g_lost.dropped).
+// Also the pause menu's Disconnect (g_leftByChoice).
 void netDisconnect(uint64_t now) {
-    logf("net: the server sent nothing for %llu s: disconnected%s", (unsigned long long)((now - g_lastHeard) / 1000),
-         " (join again from the launcher)");
+    if (g_leftByChoice)
+        logf("net: disconnected: the player left the server");
+    else
+        logf("net: the server sent nothing for %llu s: disconnected%s", (unsigned long long)((now - g_lastHeard) / 1000),
+             " (join again from the launcher)");
     sendMsg(Writer(BYE));
     for (auto it = g_remotes.begin(); it != g_remotes.end();) {
         if (it->first == kMirrorId) { ++it; continue; }
@@ -10429,6 +10450,8 @@ void tickBody() {
         g_step = "lobby";
         console::step(now);
         lobby::draw(pausekeep::menuUp());
+        pausemenu_rows::step(pausekeep::menuUp());
+        pausemenu_rows::frame(now);
         settings::frame(now);
         console::frame(now);
         return;
@@ -10532,6 +10555,12 @@ void tickBody() {
         break;
     default:
         break;
+    }
+    if (pausemenu_rows::takeLeave() && !g_lost.dropped && g_myId >= 0) {
+        g_leftByChoice = true;
+        g_lost.dropped = true;  // and stay out, as at the end of the countdown
+        g_lost.lostSince = 0;
+        netDisconnect(now);
     }
     if (g_myId < 0 && g_refused.empty() && !g_lost.dropped && now - g_lastHello >= 1000) {
         Writer w(HELLO);
@@ -10932,6 +10961,8 @@ void tickBody() {
     }
     // The settings menu (menu_key, F2) on top, and vimp.ini changes while playing (settings.h).
     g_step = "settings";
+    pausemenu_rows::step(pausekeep::menuUp());
+    pausemenu_rows::frame(now);  // the VI:MP entry of the game's pause menu (pausemenu_rows.h)
     settings::frame(now);
     // The F8 console and resmon on top of everything (console.h).
     g_step = "console";
@@ -11382,6 +11413,8 @@ void scriptMain() {
     if (getGameVersion() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
     native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); },
                          g_cfg.promptDebug);
+    // Escape > VI:MP: servers and settings in the game's own pause menu (pausemenu.h).
+    pausemenu_rows::start();
     if (const char* reason = native_blip_names::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
         logf("blips: custom labels unavailable, check %s", reason);
     else
@@ -11466,6 +11499,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)
         if (!reserved) mouseblock::restore();  // and GetRawInputData's and GetRawInputBuffer's
+        if (!reserved) pausemenu::stop();  // the pause menu's two functions back (ViceHook's reload)
         if (!reserved) nui::shutdown();  // and the page window goes (ViceHook's reload: else two of each page)
         if (!reserved) syscursor::restore();  // after the pages: the cursor's functions at user32
         // Delete only this writer's marker, while it still owns the log file.
