@@ -716,9 +716,10 @@ Before a write, the client saves the glyphs at `data + 0x80`, the eight decoded 
 the flags at `C1E + 0x510`. It checks the encoding before applying the shader, copies the centred text to C1E,
 sets flag bit 0 and checks both copies. On failure it checks the object and components again before restoring
 the saved fields. A verification mismatch also refreshes the old plate. A game call fault skips that refresh.
-A blank plate is eight spaces through the same calls, the character the encoder pads a short text with. It reads as
-blank only while C1E holds eight spaces and flag bit 0 is set, because a text the game has not made yet may decode to
-spaces too. Status *not seen*: no one has looked at a fully blank plate in the game yet.
+A blank plate is eight spaces through the same calls, the character the encoder pads a short text with. A text the
+game has not made yet may decode to spaces too, and the game does not tell the two apart: it clears flag bit 0 in the
+frame after a write, and C1E holds eight spaces for a car with its own plate. So the client remembers the vehicles it
+blanked, by id and object. Status *seen* on 2026-12-23: a Banshee's plate kept its background without characters.
 An unsupported build, a fault or a failed restore disables plate access for the session. No vehicle pointer
 survives the call.
 
