@@ -327,6 +327,7 @@ jobs:
           cmake --build build/client --config Release --parallel --target vimp vimp_stream
           if ($LASTEXITCODE) { throw 'vimp.asi build failed' }
           if (-not (Test-Path build/client/Release/cs/CitizenFX.Core.Client.dll)) { throw 'the client C# API was not built' }
+          if (-not (Test-Path build/client/Release/cs/vimp-cs.exe)) { throw 'the box client C# runs in was not built' }
           dotnet build dotnet/CitizenFX.Core.Server -c Release -nologo -v q -o target/release/cs
           if ($LASTEXITCODE) { throw 'the server C# host build failed' }
 
@@ -413,6 +414,7 @@ jobs:
           $files = @(
             'target/release/vimp.exe', 'target/release/vimp-server.exe', 'target/release/vimp-bot.exe',
             'build/client/Release/vimp.asi', 'build/client/Release/vimp_stream.dll',
+            'build/client/Release/cs/vimp-cs.exe',
             "$env:VICEHOOK_DIR/build/Release/ViceHook.dll", "$env:VICEHOOK_DIR/build/Release/xinput1_4.dll"
           )
           $files | ForEach-Object { if (-not (Test-Path $_)) { throw "missing: $_" } }
@@ -463,6 +465,7 @@ jobs:
             dist/VI-MP-*/*.dll
             dist/VI-MP-*/loader/*.dll
             dist/VI-MP-*/cs/*.dll
+            dist/VI-MP-*/cs/*.exe
 
       - uses: actions/upload-artifact@v4
         with:

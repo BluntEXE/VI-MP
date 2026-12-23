@@ -5,7 +5,7 @@ A resource's C# runs as it does in FiveM, on the server and in the players' game
 resource's Lua and JavaScript and talks to them. It runs in .NET 10 instead of Mono.
 
 - [Server C#](#server-c): always on. It needs the .NET 10 runtime.
-- [Client C#](#client-c): off by default; `cs` in `vimp.ini` says for which servers.
+- [Client C#](#client-c): always on. It needs the .NET 10 runtime, and runs in a process that Windows locks up.
 
 VI:MP's main zip carries the C# API (a `cs` folder) and the `vimp.asi` built for it. The .NET 10 runtime (a
 `dotnet` folder) is in the release's [runtimes zip](JAVASCRIPT.md#the-runtimes-zip): extract it once into the VI:MP
@@ -182,14 +182,15 @@ A resource's `client_script 'MyResource.Client.net.dll'` runs in the games that 
 The server sends a resource's `.net.dll` client scripts only to those games (`HELLO_CS`, [PROTOCOL.md](PROTOCOL.md)):
 the others run its Lua and, if they run it, its JavaScript, as before.
 
-**Unlike Lua and JavaScript, C# is not in a sandbox.** A server's C# runs in the player's game with the rights of the
-game: it can read and write the player's files and reach the network. So a player turns it on only for servers they
-trust ([SECURITY.md](SECURITY.md)).
+**It runs in a box.** A server's C# is somebody else's program, and .NET lets a program do anything. So it runs in a
+process of its own, `vimp-cs.exe`, that Windows locks up: no files, no network, no other programs, no screen or
+keyboard ([SECURITY.md](SECURITY.md)). What a script does goes through `API.*`, events, exports and KVP, as in Lua:
+`HttpClient`, `File` and `Process` throw. For the web, ask the server.
 
-### Turning it on
+### What it needs
 
 1. **VI:MP's release** has it: its `vimp.asi` is built with `-DVIMP_CSHARP=ON`, and beside `vimp.exe` is the C#
-   API (`cs`: `CitizenFX.Core.Client.dll` and its `runtimeconfig.json`). The .NET 10 runtime (`dotnet`) comes in the
+   API (`cs`: `CitizenFX.Core.Client.dll`, its `runtimeconfig.json` and `vimp-cs.exe`). The .NET 10 runtime (`dotnet`) comes in the
    [runtimes zip](JAVASCRIPT.md#the-runtimes-zip), extracted once into the VI:MP folder. To build it yourself (no .NET files are needed to build `vimp.asi`; the .NET SDK builds
    the API beside it when it is found):
 
@@ -200,16 +201,11 @@ trust ([SECURITY.md](SECURITY.md)).
 
    `vimp.asi` takes the `dotnet` and `cs` folders beside the `vimp.exe` that started the game, else the ones beside
    `vimp.asi`. Without a `dotnet` folder, it takes the .NET 10 runtime installed on the machine.
-2. In the player's `vimp.ini`, `cs` says whose C# runs:
-
-   | `cs=` | What runs |
-   |---|---|
-   | `0` (default) | No C#: no server's |
-   | `play.example.com:7788,127.0.0.1:7788` | The C# of these servers only, written as the launcher gives the address |
-   | `1` | The C# of every server |
+2. **Windows.** Under Wine, Proton or CrossOver there is no such box, so no C# runs there.
 
 When the game starts, its log says `scripts: C# ready (.NET 10.0.16)`, or `scripts: no C#: ` and why (.NET not found,
-the API not there).
+the API not there, no box). There is no switch: `cs` in `vimp.ini`, which named the servers whose C# ran up to 0.3.8,
+is ignored.
 
 ### Writing a resource
 
@@ -274,21 +270,21 @@ What the server's has ([above](#what-a-script-has)), and the game's side of it:
 
 ### How it works
 
-- `vimp.asi` starts .NET when the game starts, through `hostfxr` (`client/cs.cpp`): the runtime of the `dotnet`
-  folder (else the one installed on the machine), with the API from the `cs` folder (`dotnet/CitizenFX.Core.Client`). Each resource gets its own load
-  context, with its own copy of the API, and it unloads when the resource stops.
-- .NET runs on a thread of its own, never on the game's script fiber, whose stack the runtime does not know. The two
-  take turns: while C# runs, the fiber waits, and does what C# asks of it (natives, events, exports) in between. So
-  every native still runs on the script fiber, in order with the Lua and the JavaScript, as FiveM's do.
+- `vimp.asi` starts `vimp-cs.exe` when the game starts (`client/cs.cpp`), which starts .NET through `hostfxr`
+  (`client/cs_host.cpp`): the runtime of the `dotnet` folder (else the one installed on the machine), with the API from
+  the `cs` folder (`dotnet/CitizenFX.Core.Client`). Each resource gets its own load context, with its own copy of the
+  API, and it unloads when the resource stops.
+- The two processes share a block of memory and take turns (`client/cs_link.h`): while C# runs, the game's script fiber
+  waits, and does what C# asks of it (natives, events, exports) in between. So every native still runs on the script
+  fiber, in order with the Lua and the JavaScript, as FiveM's do.
 - As on the server, the API is the resource's Lua state underneath (`server/src/prelude_runtimes.lua`): natives are
   its Lua functions, and a C# function is a reference (`resource:csN`) that Lua keeps.
 
 ### Limits, for now
 
-- **Speed**: a native call from C# takes about 2 µs, a call to another resource's C# export about 12 µs (measured
-  with `scripts_test` on Windows, natives stubbed).
-- **A C# script that never returns freezes the game**: .NET cannot stop a thread. After 10 seconds the log says
-  which resource it is (`has run for more than 10 seconds; the game waits for it`).
+- **Speed**: SPEED_HERE
+- **A C# script that runs for more than 10 seconds is ended**, and the C# of every resource with it, as they share the
+  process. The game goes on, the console says which resources stopped, and restarting one starts C# again.
 - **Natives with pointer arguments** (FiveM's `ref` and `out` parameters) are not callable yet, except the few the
   API wraps (`GetGroundZFor_3dCoord`).
 - **`API.CreateVehicle`** cannot come back at once here: it says to use `await World.CreateVehicle(...)`.
@@ -298,6 +294,14 @@ What the server's has ([above](#what-a-script-has)), and the game's side of it:
 - Tried with `scripts_test`, where the natives are stubbed, and in the game, with the same demo resource.
 
 ### Tests
+
+`cs_test` (built with `VIMP_CSHARP`; no game, no server) loads a resource whose C# tries to get out of the box, hangs and
+crashes. GitHub runs it on Windows for every pull request that touches the client:
+
+```
+dotnet build dotnet/tests/BoxTest -c Release -o build/boxtest
+build\client\Release\cs_test.exe build\boxtest\BoxTest.net.dll third_party\dotnet
+```
 
 With a `scripts_test` built with `VIMP_CSHARP` (it builds the `cs` folder beside it too):
 

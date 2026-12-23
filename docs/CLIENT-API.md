@@ -912,7 +912,6 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 | `name` | *(PC name)* | string | Player display name. |
 | `scripts` | `1` | `0` \| `1` | `0` refuses all server-sent client Lua scripts and NUI pages. |
 | `js` | `0` | `0` \| `1` | `1` runs the resources' client JavaScript, in V8, from the release's runtimes zip ([JAVASCRIPT.md](JAVASCRIPT.md#the-runtimes-zip)). |
-| `cs` | `0` | `0` \| `1` \| servers | The servers whose client C# runs here: `1` every server's, or their addresses, comma separated. Runs in .NET 10, from the release's runtimes zip ([JAVASCRIPT.md](JAVASCRIPT.md#the-runtimes-zip)). C# is not sandboxed: only for servers you trust ([CSHARP.md](CSHARP.md)). |
 | `personal_pages` | `1` | `0` \| `1` | Enable/disable personal HUD pages from `resources.vimp.app`. |
 | `theme` | *(last installed)* | name \| `none` | Active personal UI color theme. |
 | `console` / `console_key` | `1` / `F8` | bool / key | Enable/key for the F8 developer console. |

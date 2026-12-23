@@ -202,12 +202,23 @@ Server resources can send Lua scripts and HTML pages to the players' games, as i
   to its server through script events.
 - Client JavaScript (`js=1`) runs in V8, which has no files, network or programs:
   only what the Lua sandbox gives it ([JAVASCRIPT.md](JAVASCRIPT.md)).
-- **Client C# is not sandboxed.** A server's `.net.dll` runs in .NET with the game's rights: it can read and write
-  your files, reach the network and start programs. So it runs only for the servers `cs` in `vimp.ini` names (`0`,
-  none, by default; `1`, every server). The client says
-  `HELLO_CS` only to those servers, and the others are never sent it ([CSHARP.md](CSHARP.md)). The game
-  does not rely on that: before it loads a resource's C# it checks the server it is playing on against `cs` itself,
-  so a server that sends `.net.dll` files anyway gets nothing run (the log says they were left out).
+- **Client C# runs in a box.** .NET itself keeps nothing from a program, so a server's `.net.dll` does not run in the
+  game: it runs in a process of its own, `vimp-cs.exe`, that Windows locks up (`client/cs.cpp`). It is an AppContainer
+  with no capabilities, of the kind that is not even let into what Windows opens to every store app, in a job that
+  allows one process and 2 GB:
+  - it cannot read or change the player's files, nor the registry of their account, except an empty folder of its own
+    that is made again each time;
+  - it cannot reach the network, this PC's own ports included, start a program or open another one;
+  - it has no windows, screen, keyboard or clipboard (win32k is off for it);
+  - it can read VI:MP's `cs` and `dotnet` folders, and Windows' own files, to run. For that the client adds a right to
+    read ("all restricted application packages") on those two folders, as Windows' own programs have it.
+
+  What it can do is what a resource's Lua can: ask the game for natives, events and exports. The game takes what it
+  answers as data that may be false (`client/cs_link.h`), and ends it when it runs for more than 10 seconds. It still
+  sees some things about the PC, as any program does: its name, the account's name, the kind of processor.
+
+  If Windows does not lock it up, no C# runs, and the log says why. That is always so under Wine, Proton and CrossOver.
+  A resource that tries to get out (`dotnet/tests/BoxTest`) is a test of every change to the client.
 - Node.js, the .NET runtime and V8 are in the release's runtimes zip as their makers publish them: `tools\fetch-node.ps1`,
   `tools\fetch-dotnet.ps1` and `tools\fetch-v8.ps1` download them when VI:MP is built, and check each against the
   SHA-256 or SHA-512 that nodejs.org, Microsoft and nuget.org publish for it.
