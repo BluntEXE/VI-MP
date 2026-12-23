@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <unordered_map>
 #include <vector>
 
 namespace anim {
@@ -196,9 +197,32 @@ inline bool meleeAiFights(bool movesHeard, uint64_t sinceFightMs, bool walksOff 
     return !movesHeard && sinceFightMs >= kMeleeAiAfterMs && !walksOff;
 }
 // The copy's move is over: the game went on to another of its own, or only holds the pose after the blow.
-inline bool moveOver(uint32_t playing, uint32_t current, uint64_t sinceMs) {
-    return current != playing || sinceMs >= kMeleeMoveHoldMs;
+inline bool moveOver(uint32_t playing, uint32_t current, uint64_t sinceMs, uint64_t holdMs = kMeleeMoveHoldMs) {
+    return current != playing || sinceMs >= holdMs;
 }
+
+// After some blows a copy's game goes on by itself to a grab, always at the same moment of the blow. Cut the frame it begins
+// (ownMove), it already holds whoever it is at: our own player, grabbed by nobody, broke free for up to 1.4 s (7 times in 3
+// fights, 2026-12-23). So these blows are let go just before that moment (ms since their animation began, as measured).
+// Another blow that does it is learned the first time it holds us.
+constexpr uint64_t kGoesOnMarginMs = 30;
+constexpr uint64_t kGrabTryMs = 150;  // sooner than this it is the hold of a grab its player tried (50 ms after 0x632CE0C1)
+struct GoesOn {
+    std::unordered_map<uint32_t, uint64_t> at{{0x166DD667u, 547}, {0x22ECD05Bu, 547}, {0x5F8ACE02u, 709}, {0x081C98BDu, 709}};
+    // How long `move` is held, looked at once a frame of `frameMs`.
+    uint64_t hold(uint32_t move, uint64_t frameMs) const {
+        const auto f = at.find(move);
+        if (f == at.end()) return kMeleeMoveHoldMs;
+        const uint64_t early = kGoesOnMarginMs + (frameMs < 100 ? frameMs : 100);
+        return f->second > early ? f->second - early : 0;
+    }
+    // `move` went on to a grab `sinceMs` after it began.
+    void saw(uint32_t move, uint64_t sinceMs) {
+        if (!move || sinceMs < kGrabTryMs || sinceMs >= kMeleeMoveHoldMs) return;
+        const auto f = at.emplace(move, sinceMs).first;
+        if (sinceMs < f->second) f->second = sinceMs;
+    }
+};
 
 // A blow the copy's game began by itself: not one its player threw, not a reaction to a blow, and no fighting AI was asked
 // for (`aiFights`: an older client's fight).
@@ -699,6 +723,8 @@ struct CopyFight {
     int moveAsks = 0;            // ... and how many times
     uint32_t movePlaying = 0;    // the move of its player's it is playing, since movePlayAt
     uint64_t movePlayAt = 0;
+    uint64_t moveClipAt = 0;     // ... and since when its animation runs, 0: it is still loading
+    uint64_t moveLookAt = 0;     // when that was last looked at (over)
     uint64_t meleeTasked = 0;    // an older client's fight: when its copy was last given to the fighting AI
     bool meleeLeashed = false;   // ... and it walks back to its pose (anim::meleeLeashed)
     // Does its game still start moves on it (frozenCopy)?
@@ -740,13 +766,25 @@ struct CopyFight {
         }
         if (move && !reaction && move != moveWant && moveAsks) moveBegan = true;
     }
-    void plays(uint64_t now) {
+    void plays(uint64_t now, bool clipRuns = true) {
         movePlaying = moveWant;
         movePlayAt = now;
+        moveClipAt = clipRuns ? now : 0;
         moveWant = 0;
         meleeTasked = 0;
         struck = frozen = false;
         moveMisses = 0;
+    }
+    // Every frame, with the move its body plays and whether that one's animation runs. True: its blow is over, or its game
+    // is about to go on from it by itself.
+    bool over(uint32_t current, bool clipRuns, uint64_t now, const GoesOn& goesOn) {
+        const uint64_t frameMs = now - moveLookAt;
+        moveLookAt = now;
+        if (!movePlaying) return false;
+        if (!moveClipAt && clipRuns && current == movePlaying) moveClipAt = now;
+        if (moveWant) return false;
+        return moveClipAt ? moveOver(movePlaying, current, now - moveClipAt, goesOn.hold(movePlaying, frameMs))
+                          : moveOver(movePlaying, current, now - movePlayAt);
     }
     // The move wanted is given up, or another comes in its place. Told it once, its copy had no time to begin it.
     void missed(bool dead, uint64_t now) {

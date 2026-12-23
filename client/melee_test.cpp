@@ -5,6 +5,7 @@
 // not here.
 #include <cstdint>
 #include <cstdio>
+#include <utility>
 #include <vector>
 
 #include "anim.h"
@@ -383,6 +384,56 @@ static void blowProof() {
     }
 }
 
+// When a copy that begins `move` at 1000, its animation loaded at 1000 + `loadMs`, is let go, looked at every `frameMs`: ms
+// since the animation began. Its own game keeps playing the move all along.
+static uint64_t letGoAfter(const GoesOn& g, uint32_t move, uint64_t frameMs, uint64_t loadMs) {
+    CopyFight copy;
+    copy.want(move, 0, 1000);
+    copy.plays(1000, loadMs == 0);
+    uint64_t began = 0;
+    for (uint64_t t = 1000 + frameMs;; t += frameMs) {
+        const bool runs = t >= 1000 + loadMs;
+        if (!began && runs) began = loadMs ? t : 1000;
+        if (copy.over(move, runs, t, g)) return t - (began ? began : 1000);
+        if (t > 9000) return 9000;
+    }
+}
+
+// A blow from which the copy's game goes on by itself to a grab is over before it does, at any frame rate and however long
+// its animation took to load. The others last as long as before.
+static void goesOn() {
+    GoesOn g;
+    const std::pair<uint32_t, uint64_t> own[] = {{0x166DD667, 547}, {0x22ECD05B, 547}, {0x5F8ACE02, 709}, {0x081C98BD, 709}};
+    for (uint64_t frame : {7, 16, 33, 66})
+        for (uint64_t load : {0, 50, 200, 700}) {
+            for (const auto& [move, at] : own) {
+                const uint64_t ms = letGoAfter(g, move, frame, load);
+                CHECK(ms + kGoesOnMarginMs < at && ms + 130 >= at);  // just before it: the blow has long landed
+            }
+            const uint64_t jab = letGoAfter(g, kJab, frame, load);
+            CHECK(jab >= kMeleeMoveHoldMs && jab < kMeleeMoveHoldMs + frame);
+        }
+    CHECK(letGoAfter(g, kJab, 16, 5000) < kMeleeMoveHoldMs + 16);  // an animation that never comes
+
+    // Another one that grabbed us is let go before it from then on. Not a grab its player tried, which goes on at once.
+    g.saw(kJab, 480);
+    CHECK(letGoAfter(g, kJab, 16, 0) < 480);
+    g.saw(kJab, 440);
+    g.saw(kJab, 520);
+    CHECK(letGoAfter(g, kJab, 16, 0) < 440);
+    g.saw(0x632CE0C1, 50);
+    g.saw(0, 400);
+    CHECK(letGoAfter(g, 0x632CE0C1, 16, 0) >= kMeleeMoveHoldMs && g.at.size() == 5);
+
+    // Told the next blow meanwhile, or gone on to another: as before.
+    CopyFight copy;
+    copy.want(0x166DD667, 0, 1000);
+    copy.plays(1000);
+    CHECK(!copy.over(0x166DD667, true, 1016, g) && copy.over(kHook, true, 1032, g));
+    copy.want(kHook, 0, 1040);
+    CHECK(!copy.over(0x166DD667, true, 1900, g));
+}
+
 static void steps() {
     const uint64_t never = 1'000'000;
     CHECK(!reactionCut(5000, 1.0f) && !reactionCut(kReactionKeepMs - 1, 4.0f) && reactionCut(kReactionKeepMs, 1.6f));
@@ -506,6 +557,7 @@ int main() {
     besideUs();
     whatIsSaid();
     blowProof();
+    goesOn();
     steps();
     walksAway();
     headings();

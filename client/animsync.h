@@ -1295,6 +1295,7 @@ constexpr uint32_t kMeleeWaitsClip = 2;
 struct MeleeNow {
     uint32_t move = 0, clips = 0;
     bool reaction = false;
+    bool runs = false;  // its animation runs, it does not wait for it any more
 };
 // `give`: the set for a copy's task that found none.
 bool guardedMeleeMove(uintptr_t base, uint32_t id, MeleeNow& m, uint32_t give) {
@@ -1314,6 +1315,7 @@ bool guardedMeleeMove(uintptr_t base, uint32_t id, MeleeNow& m, uint32_t give) {
         uint32_t* set = reinterpret_cast<uint32_t*>(task + 0x500);
         m.clips = *set;
         const uint32_t state = (*reinterpret_cast<const uint32_t*>(task + 0xD0) << 7) >> 25;
+        m.runs = m.move && state > kMeleeWaitsClip;
         if (give && m.move && !m.clips && state <= kMeleeWaitsClip && !*reinterpret_cast<const uint64_t*>(task + 0x188))
             *set = m.clips = give;
         return true;
@@ -1409,6 +1411,39 @@ void meleeMoveRemote(Remote& rm, uint32_t move, uint32_t clips, uint64_t now, ui
 constexpr uint32_t kCivGroup = 0xE884F9B9u;  // joaat "CIV", the group copies are put in (combatsync.h kCivilians)
 bool meleeStrikesUs(Remote& rm, uint64_t now);
 bool meleeStruckUs(const Remote& rm, uint64_t now);
+bool guardedGrabbed(Ped me, bool& out);
+
+// A copy whose game went on by itself from a blow at us, cut the frame it did (meleeMoveFrame). If that was a grab, we are
+// held the next frame all the same (meleeUnheld).
+anim::GoesOn g_goesOn;
+struct WentOn { uint64_t at = 0; uint32_t move = 0; uint64_t ms = 0; } g_wentOn;
+constexpr uint64_t kWentOnMs = 150;
+
+void meleeWentOn(const Remote& rm, uint64_t now) {
+    const uint64_t ms = rm.moveClipAt ? now - rm.moveClipAt : 0;
+    if (rm.moveTarget != g_myId || (rm.movePlaying && ms < anim::kGrabTryMs)) return;
+    bool held = true;
+    if (guardedGrabbed(PLAYER::PLAYER_PED_ID(), held) && !held) g_wentOn = {now, rm.movePlaying, ms};
+}
+
+// Every frame: nobody made that grab, so we are free at once, not after breaking free of it for a second. The next time that
+// blow is let go before it.
+void meleeUnheld(Ped me, uint64_t now) {
+    if (!g_wentOn.at) return;
+    bool held = false;
+    if (now - g_wentOn.at > kWentOnMs || !me.valid() || !guardedGrabbed(me, held)) {
+        g_wentOn.at = 0;
+        return;
+    }
+    if (!held) return;
+    TASK::CLEAR_PED_TASKS_IMMEDIATELY(me, FALSE, FALSE);
+    g_goesOn.saw(g_wentOn.move, g_wentOn.ms);
+    g_wentOn.at = 0;
+    static int lines = 0;
+    if (++lines <= 50)
+        logf("melee: a copy went on by itself to a grab of us, %u ms into move 0x%08X: we are let go at once",
+             static_cast<unsigned>(g_wentOn.ms), g_wentOn.move);
+}
 
 // Whom a remote fights, or throws a blow at, here; invalid: no one, or one we do not have. `person`: one of the world's
 // people.
@@ -1453,6 +1488,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     const uint32_t cur = m.move;
     rm.seen(cur, m.reaction);
     if (anim::ownMove(cur, m.reaction, rm.moveWant, rm.movePlaying, rm.meleeTasked != 0) && pedOrdersOk(rm.ped)) {
+        meleeWentOn(rm, now);
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
         rm.movePlaying = 0;
         meleeLetGo(rm);
@@ -1464,7 +1500,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         rm.follow.orderLost();
         rm.psAt = 0;
     }
-    if (rm.movePlaying && !rm.moveWant && anim::moveOver(rm.movePlaying, cur, now - rm.movePlayAt)) {
+    if (rm.over(cur, m.runs, now, g_goesOn)) {
         rm.movePlaying = 0;
         meleeLetGo(rm);
     }
@@ -1480,7 +1516,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     if (todo == anim::MoveDo::Plays) {
         ++g_moveStats.played;
         moveLine(id, rm, rm.moveWant, "its copy plays it", now - rm.moveAt);
-        rm.plays(now);
+        rm.plays(now, m.runs);
         return;
     }
     if (todo == anim::MoveDo::TooLate) {
@@ -1731,6 +1767,7 @@ void meleeWatch(Ped me, uint64_t now) {
     static bool broken = false;
     static int grabs = 0;
     static anim::GrabWatch grab;
+    meleeUnheld(me, now);
     if (me.valid()) {
         const int health = ENTITY::GET_ENTITY_HEALTH(me);
         const Vector3 a = ENTITY::GET_ENTITY_COORDS(me, FALSE);
