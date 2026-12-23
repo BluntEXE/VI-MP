@@ -1718,6 +1718,7 @@ struct Remote {
     // Cover is stance 9.
     int8_t coverTook = -1;             // stance 9: -1 not checked yet, 1 the copy is in cover (task 413), 0 it is not
     uint64_t coverPutAt = 0;           // stance 9: when the copy was last put into cover
+    bool coverPeek = false;            // stance 9: up with its weapon out, its player aims or fires from cover (aimsync.h)
     float duckHeadBefore = 0;  // the copy's head over it just before TASK_DUCK (0: not measured)
     uint64_t duckCheckAt = 0;  // when to see whether TASK_DUCK lowered it (0: done)
     // The crouched motion state given to the copy (0 none, else its hash), when, and the head check
@@ -5894,6 +5895,12 @@ uint64_t currentWeapon(Ped me);
 void pushNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& data);
 void pushControls(uint16_t net, const std::vector<uint8_t>& data);
 void pushEvent(uint8_t event, const std::vector<uint8_t>& data, uint64_t now);
+// A copy in cover whose player aims or fires over it (aimsync.h, included after animsync.h, which asks it). Down: it
+// stays in cover; Up: it is up with its weapon out; Back: that is over, it goes into cover again.
+namespace aimsync {
+enum class CoverStep { Down, Up, Back };
+CoverStep coverFrame(uint16_t id, Remote& rm, const float pose[3], uint64_t now);
+}  // namespace aimsync
 }  // namespace
 #include "animsync.h"
 namespace {
