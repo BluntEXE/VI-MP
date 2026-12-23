@@ -1137,6 +1137,21 @@ fn hits_do_not_wait_for_files() {
     });
 }
 
+/// A hit goes on to its victim as soon as the scripts have had it (here a frame of 10 ms after it came), not at the next tick.
+#[test]
+fn hits_do_not_wait_for_the_tick() {
+    let slowest = |scripted: bool| {
+        let mut r = Ring::new(&[Game::Clips; 2], net(0, 0, 0.0), 881);
+        r.scripted = scripted;
+        r.w.core.script_damage = scripted;
+        r.play(&brawl(2, 881, 2, 3));
+        r.settle();
+        assert_eq!(r.verdict(), Ok(()));
+        r.hurt_delays().last().copied()
+    };
+    assert_eq!((slowest(false), slowest(true)), (Some(20), Some(30)));
+}
+
 /// The fastest a player fights, for a minute (a move every 250 ms, a hit at most every 450), and what waited out an eight
 /// second silence of their line, the longest a game sits through before it joins again: every blow and every hit passes.
 #[test]

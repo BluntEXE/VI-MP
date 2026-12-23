@@ -1017,6 +1017,8 @@ pub struct Core {
     rate_held: u64,
     rate_log_at: u64,
     relay_due: Option<u64>,
+    /// relay_instant: a HURT was queued and nothing was flushed since.
+    hurt_queued: bool,
     /// Lines for the console, for the caller to take.
     pub log: Vec<String>,
     /// The client side of the started resources, in start order: their files, then they start.
@@ -1185,6 +1187,7 @@ impl Core {
             rate_held: 0,
             rate_log_at: 0,
             relay_due: None,
+            hurt_queued: false,
             log: Vec::new(),
             client_resources: Vec::new(),
             files: Arc::new(FileIndex::default()),
@@ -2415,6 +2418,10 @@ impl Core {
         if self.relay_due.is_some_and(|d| now >= d) {
             self.flush_relay(now);
         }
+        // The scripts had the hits after their datagrams were done with.
+        if self.cfg.relay_instant && self.hurt_queued {
+            self.flush_reliable(now, None);
+        }
         self.global_blips_step(now);
     }
 
@@ -2540,6 +2547,7 @@ impl Core {
     /// relay_instant: the reliable items queued by this datagram (events, nodes, seats) go now, not at the next tick,
     /// and its sender gets its ack now (its resend wait follows the round trip it measures).
     fn flush_reliable(&mut self, now: u64, from: Option<u16>) {
+        self.hurt_queued = false;
         let max_dgram = self.cfg.max_dgram_bytes.clamp(512, vimp_proto::SNAPSHOT_MAX_BYTES);
         let mut sends: Vec<(SocketAddr, u32, Vec<u8>)> = Vec::new();
         for (&i, p) in self.players.iter_mut() {
@@ -3854,6 +3862,7 @@ impl Core {
         data.extend(life);
         // Ahead of the files that are on their way to them, if any.
         victim.tx.push_ahead(Item::Blob { kind: blob::KIND_HURT, more: false, data });
+        self.hurt_queued = true;
         self.combat.hits_delivered += 1;
         let shooter = self.pvp_key(from);
         self.pvp.hurt_someone(&shooter, now);
