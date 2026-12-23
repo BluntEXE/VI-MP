@@ -941,6 +941,8 @@ struct Entity {
     bucket: i32,
     /// How far away observers can see this entity. Goes away with the network ID.
     culling_radius: Option<f32>,
+    /// A player's: the fight it is in, as the others are told of it.
+    fight: combat::Fight,
 }
 
 impl Entity {
@@ -968,6 +970,7 @@ impl Entity {
             kept_since: None,
             bucket: entities::DEFAULT_BUCKET,
             culling_radius: None,
+            fight: combat::Fight::default(),
         }
     }
 }
@@ -3014,6 +3017,9 @@ impl Core {
                             return;
                         }
                     }
+                    if event == vimp_proto::EVENT_MELEE && !self.blow_passes(id, net, &data) {
+                        return;
+                    }
                     if event == vimp_proto::EVENT_EXPLOSION {
                         let from = self.player_pos(id);
                         let now = self.now;
@@ -3756,6 +3762,16 @@ impl Core {
         passes
     }
 
+    /// Whether the MELEE `data` that player `id` sent of `net` goes on to the others (`combat::Fight`): it tells the fights
+    /// of the player alone.
+    fn blow_passes(&mut self, id: u16, net: u16, data: &[u8]) -> bool {
+        let now = self.now;
+        let passes = net == id && self.entities.get_mut(&id).is_some_and(|e| e.fight.judge(data, now));
+        let counter = if passes { &mut self.combat.blows_relayed } else { &mut self.combat.blows_dropped };
+        *counter += 1;
+        passes
+    }
+
     /// Player `id` says it hit player `target`. What is left of the damage goes to the scripts' weaponDamageEvent, or
     /// to the target at once when no script listens.
     fn on_hit(&mut self, id: u16, target: u16, damage: u16, weapon: u64) {
@@ -3867,8 +3883,8 @@ impl Core {
         self.combat_logged = (self.combat, self.pvp.stats);
         let (c, p) = (self.combat, self.pvp.stats);
         self.log.push(format!(
-            "combat: shots relayed {} dropped {}; hits delivered {} dropped {} cancelled {} capped {}; on people {} dropped {} (pvp {}: refused off {}, passive {}, same team {})",
-            c.shots_relayed, c.shots_dropped, c.hits_delivered, c.hits_dropped, c.hits_canceled, c.damage_capped,
+            "combat: shots relayed {} dropped {}; blows relayed {} dropped {}; hits delivered {} dropped {} cancelled {} capped {}; on people {} dropped {} (pvp {}: refused off {}, passive {}, same team {})",
+            c.shots_relayed, c.shots_dropped, c.blows_relayed, c.blows_dropped, c.hits_delivered, c.hits_dropped, c.hits_canceled, c.damage_capped,
             c.npc_hits_delivered, c.npc_hits_dropped,
             self.pvp.rule.name(), p.refused_rule_off, p.refused_passive, p.refused_same_team
         ));

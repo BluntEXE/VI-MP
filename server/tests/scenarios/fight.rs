@@ -450,11 +450,11 @@ impl Ring {
         Ok(())
     }
 
-    /// Told to delivered, of every blow and end, to every player who saw it.
-    fn delays(&self) -> Vec<u32> {
+    /// Told to delivered, of every blow and end of these fighters, to every player who saw it.
+    fn delays_of(&self, who: &[usize]) -> Vec<u32> {
         let mut out = Vec::new();
         for f in &self.f {
-            for (id, seen) in &f.seen {
+            for (id, seen) in f.seen.iter().filter(|(id, _)| who.contains(&self.voices[id].by)) {
                 let told: BTreeMap<u32, u64> = self.voices[id].melee.iter().map(|m| (m.1, m.0)).collect();
                 out.extend(seen.iter().filter_map(|m| Some((m.0 - told.get(&m.1)?) as u32)));
             }
@@ -919,6 +919,44 @@ fn the_fastest_combos_pass() {
     });
 }
 
+/// A client that tells a thousand blows and a thousand hits a second: the others are not told them all, a real fight beside it
+/// is seen as well as ever and loses nothing, and the end of its own fight still comes, last.
+#[test]
+fn a_flood_of_blows_is_stopped() {
+    for cond in [net(0, 0, 0.0), net(100, 50, 0.0)] {
+        let mut r = Ring::new(&[Game::Clips; 4], cond, 801);
+        let (flooder, victim) = (r.id(2), r.id(3));
+        let plan = brawl(2, 801, 2, 3);
+        let start = r.w.now;
+        let mut left = plan.iter().peekable();
+        while r.w.now < start + 10_000 {
+            while let Some((_, a)) = left.next_if(|p| r.w.now >= start + p.0) {
+                r.act(*a);
+            }
+            for _ in 0..10 {
+                r.tell(2, 1, victim, 7);
+                r.land(2, victim);
+            }
+            r.frame();
+        }
+        r.tell(2, 0, victim, 0);
+        r.run(3_000);
+        let seen = &r.f[3].seen[&flooder];
+        assert!(seen.len() <= 300, "{}: {} of 10000 blows passed", name(&cond), seen.len());
+        assert_eq!(seen.last().and_then(|m| read_melee(&m.2)).map(|m| m.0), Some(0), "{}: the end of the fight comes, last", name(&cond));
+        let hurts = r.f[3].hurts.len();
+        assert!(hurts <= 300, "{}: {hurts} of 10000 hits hurt", name(&cond));
+        // The two beside it.
+        for (a, b) in [(0, 1), (1, 0)] {
+            let (told, seen) = (&r.voices[&r.id(a)], &r.f[b]);
+            assert_eq!(seen.seen[&r.id(a)].len(), told.melee.len(), "{}: P{a}'s blows", name(&cond));
+            assert_eq!(seen.hurts.len(), told.hits.len(), "{}: P{a}'s hits", name(&cond));
+        }
+        let p95 = percentile(&r.delays_of(&[0, 1]), 95);
+        assert!(p95 <= 2 * (cond.delay_ms + cond.jitter_ms) as u32 + 100, "{}: p95 {p95} ms", name(&cond));
+    }
+}
+
 /// What a move says is where it always was: a game from before the clips, or from before the moves, reads the front of the
 /// longer message and gets the same fight.
 #[test]
@@ -951,7 +989,7 @@ fn fight_table() {
             let (t0, sent0, down0, bytes0) = (r.w.now, r.w.net.sent, r.w.to_clients, r.down);
             r.play(&brawl(n, 1 + k as u64, fights, combos));
             r.settle();
-            let (d, h) = (r.delays(), r.hurt_delays());
+            let (d, h) = (r.delays_of(&(0..n).collect::<Vec<_>>()), r.hurt_delays());
             let told: usize = r.voices.values().map(|v| v.melee.len()).sum();
             let hits: usize = r.voices.values().map(|v| v.hits.len()).sum();
             let secs = (r.w.now - t0) as f64 / 1_000.0;
