@@ -26,6 +26,7 @@
 #include "plate.h"
 #include "native_prompts.h"
 #include "native_blip_names.h"
+#include "native_interactions.h"
 #include "blip_legend.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
@@ -2227,6 +2228,50 @@ int l_blip_custom_name(lua_State* L) {
     return blipResult(L, native_blip_names::set(static_cast<int>(handle), text, length));
 }
 
+int l_action_label_text(lua_State* L) {
+    const auto handle = lua_tointeger(L, 1);
+    if (handle <= 0 || handle > INT32_MAX || !lua_isinteger(L, 1)) return blipResult(L, "invalid_handle");
+    size_t length = 0;
+    const char* text = lua_type(L, 2) == LUA_TSTRING ? lua_tolstring(L, 2, &length) : nullptr;
+    return blipResult(L, native_interactions::setLabelText(static_cast<int>(handle), text, length));
+}
+
+int l_insert_list_menu_item_text(lua_State* L) {
+    size_t length = 0;
+    const char* text = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &length) : nullptr;
+    bool b1 = lua_isnone(L, 2) ? true : (lua_toboolean(L, 2) != 0);
+    bool b2 = lua_isnone(L, 3) ? true : (lua_toboolean(L, 3) != 0);
+    bool b3 = lua_isnone(L, 4) ? true : (lua_toboolean(L, 4) != 0);
+    int idx = static_cast<int>(luaL_optinteger(L, 5, -1));
+    return blipResult(L, native_interactions::insertListMenuItem(text, length, b1, b2, b3, idx));
+}
+
+int l_get_action_input(lua_State* L) {
+    int handle = static_cast<int>(luaL_checkinteger(L, 1));
+    uint16_t id1 = 0, id2 = 0;
+    if (!native_interactions::getActionInput(handle, id1, id2)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushinteger(L, id1);
+    lua_pushinteger(L, id2);
+    return 2;
+}
+
+int l_set_action_input(lua_State* L) {
+    int handle = static_cast<int>(luaL_checkinteger(L, 1));
+    uint16_t id1 = static_cast<uint16_t>(luaL_checkinteger(L, 2));
+    uint16_t id2 = static_cast<uint16_t>(luaL_optinteger(L, 3, id1));
+    return blipResult(L, native_interactions::setActionInput(handle, id1, id2));
+}
+
+int l_set_actions_by_name_hidden(lua_State* L) {
+    uint32_t nameHash = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+    bool hidden = lua_isnone(L, 2) ? true : (lua_toboolean(L, 2) != 0);
+    lua_pushinteger(L, native_interactions::setActionsByNameHidden(nameHash, hidden));
+    return 1;
+}
+
 // ---- the game's prompts (native_prompts.h) --------------------------------------------------------------
 // The UiPrompt* natives are the game's, by their GTA VI names. What the engine needs on top, VI:MP does
 // underneath: UiPromptRegisterEnd also puts the prompt in VI:MP's prompt group (so the game draws it),
@@ -3686,6 +3731,16 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_custom_name, 1);
     lua_setglobal(L, "SetBlipCustomName");
+    lua_pushcfunction(L, l_action_label_text);
+    lua_setglobal(L, "SetPlayerActionLabelText");
+    lua_pushcfunction(L, l_insert_list_menu_item_text);
+    lua_setglobal(L, "InsertListMenuItemText");
+    lua_pushcfunction(L, l_get_action_input);
+    lua_setglobal(L, "GetPlayerActionInput");
+    lua_pushcfunction(L, l_set_action_input);
+    lua_setglobal(L, "SetPlayerActionInput");
+    lua_pushcfunction(L, l_set_actions_by_name_hidden);
+    lua_setglobal(L, "SetPlayerActionsByNameHidden");
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_description, 1);
     lua_setglobal(L, "SetBlipDescription");

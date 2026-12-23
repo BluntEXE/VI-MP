@@ -63,6 +63,7 @@
 #include "concore.h"
 #include "native_prompts.h"
 #include "native_blip_names.h"
+#include "native_interactions.h"
 #include "blip_legend.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
@@ -11262,6 +11263,10 @@ void scriptMain() {
         logf("blips: custom labels unavailable, check %s", reason);
     else
         logf("blips: custom labels ready");
+    if (const char* reason = native_interactions::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
+        logf("interactions: 3d menu bridge unavailable, check %s", reason);
+    else
+        logf("interactions: 3d menu bridge ready");
     if (const char* reason = blip_legend::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
         logf("blips: map legend unavailable, check %s", reason);
     if (const char* reason = blip_scale::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
