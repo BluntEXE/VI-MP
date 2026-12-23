@@ -32,6 +32,8 @@ mod tow;
 mod moved;
 #[path = "scenarios/snapshot_budget.rs"]
 mod snapshot_budget;
+#[path = "scenarios/fight.rs"]
+mod fight;
 
 const SERVER: usize = 0;
 
