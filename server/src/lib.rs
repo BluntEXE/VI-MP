@@ -3850,12 +3850,13 @@ impl Core {
             return;
         };
         victim.last_hurt = Some((from, now, weapon));
+        let mut data = blob::hurt(from, damage.min(combat::DAMAGE_CAP), weapon);
+        data.extend(life);
+        // Ahead of the files that are on their way to them, if any.
+        victim.tx.push_ahead(Item::Blob { kind: blob::KIND_HURT, more: false, data });
         self.combat.hits_delivered += 1;
         let shooter = self.pvp_key(from);
         self.pvp.hurt_someone(&shooter, now);
-        let mut body = blob::hurt(from, damage.min(combat::DAMAGE_CAP), weapon);
-        body.extend(life);
-        self.blob_to(target, blob::KIND_HURT, &body);
     }
 
     /// A player's HEALTH node: when it says they died, the scripts' playerDied and the console's line.

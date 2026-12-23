@@ -2174,6 +2174,24 @@ impl RelSend {
         self.bulk.extend(items);
     }
 
+    /// Queues a blob of one piece that has nothing to do with the others and must not wait for them (a hit): ahead of every
+    /// bulk blob that has not begun and of all that waits behind it, after those of its kind.
+    pub fn push_ahead(&mut self, item: Item) {
+        let Item::Blob { kind, more: false, .. } = item else {
+            self.push(item);
+            return;
+        };
+        let whole = |i: &Item| matches!(i, Item::Blob { more: false, .. });
+        // Not into one half sent.
+        let mut at = if self.bulk_open { self.bulk.iter().position(whole).map_or(self.bulk.len(), |last| last + 1) } else { 0 };
+        at += self.bulk.range(at..).take_while(|i| whole(i) && matches!(i, Item::Blob { kind: k, .. } if *k == kind)).count();
+        if at == 0 {
+            self.unsent.push(item);
+        } else {
+            self.bulk.insert(at, item);
+        }
+    }
+
     /// Empties the blobs of `kind` that were not acked yet: one that goes out from now on, again or for the first time, says
     /// nothing. They keep their numbers, which what is behind them waits for.
     pub fn void_blobs(&mut self, kind: u8) {
@@ -3140,6 +3158,34 @@ mod tests {
         assert_eq!(tx.round_trip().map(f64::round), Some(400.0));
         assert!(run(&mut tx, 15_000, 5_000, 40) < 1.5);
         assert!(tx.round_trip().is_some_and(|r| r < 60.0), "{:?}", tx.round_trip());
+    }
+
+    /// A blob queued ahead goes before the bulk ones that have not begun and before what waits behind them, but never between
+    /// the pieces of one half sent, nor before those of its kind queued so earlier.
+    #[test]
+    fn a_blob_queued_ahead_passes_the_bulk_that_waits() {
+        let mut tx = RelSend { bulk_bps: 1_000_000, bulk_window: 2, ..RelSend::default() };
+        let piece = |kind: u8, n: u8, more: bool| Item::Blob { kind, more, data: vec![n; 200] };
+        let mut now = 0;
+        // What goes out next, and its acks.
+        let mut next = |tx: &mut RelSend| -> Vec<u8> {
+            now += 100;
+            let out = tx.due(now, 64);
+            tx.on_ack_at(tx.next.wrapping_sub(1), 0, now);
+            out.iter().map(|m| if let Msg::Rel { item: Item::Blob { data, .. }, .. } = m { data[0] } else { panic!() }).collect()
+        };
+        tx.push_bulk(vec![piece(3, 1, true), piece(3, 2, true), piece(3, 3, false)]);
+        tx.push_bulk(vec![piece(3, 4, true), piece(3, 5, false)]);
+        tx.push(piece(4, 6, false));
+        tx.push_ahead(piece(18, 101, false));
+        assert_eq!(next(&mut tx), [101, 1, 2]);
+        tx.push_ahead(piece(18, 102, false));
+        tx.push_ahead(piece(18, 103, false));
+        assert_eq!(next(&mut tx), [3, 102]);
+        tx.push_ahead(piece(18, 104, false));
+        assert_eq!([next(&mut tx), next(&mut tx), next(&mut tx)].concat(), [103, 104, 4, 5, 6]);
+        tx.push_ahead(piece(18, 105, false));
+        assert_eq!(next(&mut tx), [105]);
     }
 
     #[test]

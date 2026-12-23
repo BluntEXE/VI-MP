@@ -1109,6 +1109,34 @@ fn hits_stop_the_moment_the_rule_says_so() {
     });
 }
 
+/// Who is sent three megabytes of a resource's files in the middle of a fight takes each hit as it comes (at the latest, when
+/// the file that is half sent is down), not when they all are.
+#[test]
+fn hits_do_not_wait_for_files() {
+    let nets = [(net(0, 0, 0.0), 200), (net(50, 0, 0.0), 500), (net(100, 100, 0.05), 1_500), (net(200, 0, 0.05), 2_000)];
+    all_good(&nets, |k, (cond, longest)| {
+        let mut r = Ring::new(&[Game::Clips; 2], *cond, 851 + k as u64);
+        let victim = r.id(1);
+        r.w.cl[1].send_blob(blob::KIND_HELLO_SCRIPTS, &[]);
+        r.run(2_000);
+        for _ in 0..30 {
+            r.w.core.send_blob(victim as i32, blob::KIND_FILE, &[7; 100_000]);
+        }
+        r.play(&brawl(2, 851 + k as u64, 2, 3));
+        let files = |r: &Ring| r.w.cl[1].blobs.iter().filter(|b| b.0 == blob::KIND_FILE && b.1.len() == 100_000).count();
+        let end = r.w.now + 60_000;
+        while files(&r) < 30 && r.w.now < end {
+            r.frame();
+        }
+        r.settle();
+        let max = r.hurt_delays().last().copied();
+        if files(&r) < 30 || max.is_none_or(|m| m > *longest) {
+            return Err(format!("{}: {} of 30 files, a hit waited {max:?} ms", name(cond), files(&r)));
+        }
+        r.verdict().map_err(|e| format!("{}: {e}", name(cond)))
+    });
+}
+
 /// The fastest a player fights, for a minute (a move every 250 ms, a hit at most every 450), and what waited out an eight
 /// second silence of their line, the longest a game sits through before it joins again: every blow and every hit passes.
 #[test]
