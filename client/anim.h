@@ -335,6 +335,9 @@ constexpr float kBlowNearM = 4.0f;
 inline bool proofBeside(bool striking, float distM, int health) {
     return striking && distM < kBlowNearM && !meleeAtUsSafe(false, health);
 }
+// And a copy that we strike can strike back with its reaction, which nobody told: 0xB88438A0 and 0x73292DDB of ours cost us
+// 10 health each, 750 and 951 ms on (23-12: 6 of 14; in the others we were proof already). Proof then with any health.
+inline bool proofStrikesBack(bool weStrike, bool reacts, float distM) { return weStrike && reacts && distM < kBlowNearM; }
 // A grab of a copy's is stopped at once if its blows can kill us, else only if it does not let go.
 inline bool grabStops(bool proof, uint64_t heldMs) { return !proof || heldMs >= kGrabMaxMs; }
 // A move told goes on, and can turn into a grab, after its player's fight ended (21-12: 1.1 s after it began).

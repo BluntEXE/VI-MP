@@ -1766,8 +1766,8 @@ void meleeGuard(Ped me, uint64_t now) {
     }
 }
 
-// Every frame. Our proof against blows, also for a copy that strikes somebody else beside us (anim::proofBeside). And the
-// copies striking us are stopped when one grabs us and does not let go (that move is not played at us again, if it is known
+// Every frame. Our proof against blows, also for a copy that strikes somebody else beside us (anim::proofBeside) or reacts to
+// a blow of ours (anim::proofStrikesBack). And the copies striking us are stopped when one grabs us and does not let go (that move is not played at us again, if it is known
 // which it was), and, only if we are not proof against blows, at once when one grabs us or our health is low.
 void meleeWatch(Ped me, uint64_t now) {
     static bool broken = false;
@@ -1777,11 +1777,15 @@ void meleeWatch(Ped me, uint64_t now) {
     if (me.valid()) {
         const int health = ENTITY::GET_ENTITY_HEALTH(me);
         const Vector3 a = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+        const MeleeNow our = meleeNow(me);
+        const bool weStrike = our.move && !our.reaction;
         for (auto& [id, rm] : g_remotes) {
-            if (rm.kind != ENTITY_PLAYER || !rm.spawned || !rm.striking() || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
+            const bool reacts = weStrike && rm.reactsAt;
+            if (rm.kind != ENTITY_PLAYER || !rm.spawned || !(rm.striking() || reacts) || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
             const Vector3 b = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
             const float dist = std::hypot(std::hypot(b.x - a.x, b.y - a.y), b.z - a.z);
-            if (anim::proofBeside(true, dist, health)) g_meleeProof.until = now + anim::kMeleeProofMs;
+            if (anim::proofBeside(rm.striking(), dist, health) || anim::proofStrikesBack(weStrike, reacts, dist))
+                g_meleeProof.until = now + anim::kMeleeProofMs;
         }
     }
     const bool proof = meleeProof(me, now);

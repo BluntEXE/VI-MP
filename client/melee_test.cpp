@@ -306,6 +306,33 @@ static Beside besideThem(int health, int takes, uint64_t lands, float distM, boo
     }
     return r;
 }
+// A blow of ours at `t` 2000 that lasts `lastsMs`; the copy reacts to it from the next frame on, and that takes 10 of our health
+// `backMs` on. What is left of `health`?
+static int afterStrikingBack(int health, uint64_t backMs, uint64_t lastsMs, float distM, bool copyReacts) {
+    BlowProof is;
+    bool bit = false;
+    uint64_t until = 0;
+    for (uint64_t t = 1840; t < 8000; t += 16) {
+        const bool weStrike = t >= 2000 && t < 2000 + lastsMs, reacts = copyReacts && t >= 2016 && t < 2016 + lastsMs;
+        if (proofStrikesBack(weStrike, reacts, distM)) until = t + kMeleeProofMs;
+        if (is.due(t < until)) {
+            const int to = is.step(false, t < until, bit);
+            if (to >= 0) bit = to != 0;
+        }
+        if (t >= 2000 + backMs && t < 2016 + backMs && !bit) health -= 10;
+    }
+    CHECK(!bit);  // and it is over some time after the blow
+    return health;
+}
+static void strikesBack() {
+    for (int health : {5, 10, 60, 170})
+        for (uint64_t back : {750u, 951u})
+            for (uint64_t lasts : {500u, 760u, 1000u})  // our move may end first
+                CHECK(afterStrikingBack(health, back, lasts, 1.2f, true) == health);
+    // Not ours to stop: a copy that does not react to us, or is far off (the world's people can hurt us then).
+    CHECK(afterStrikingBack(170, 750, 760, 1.2f, false) == 160 && afterStrikingBack(170, 750, 760, 6.0f, true) == 160);
+    CHECK(!proofStrikesBack(false, true, 1.2f));  // it reacts to somebody else's
+}
 static void besideUs() {
     for (int health : {1, 20, 31, 45})
         for (uint64_t lands = 32; lands < 1000; lands += 48)
@@ -555,6 +582,7 @@ int main() {
     madeAgain();
     grabbed();
     besideUs();
+    strikesBack();
     whatIsSaid();
     blowProof();
     goesOn();
