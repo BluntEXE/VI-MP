@@ -706,21 +706,22 @@ fn a_blackout_or_a_burst_loses_nothing() {
     for cond in [net(0, 0, 0.0), net(100, 100, 0.05), net(200, 200, 0.05), net(300, 300, 0.15)] {
         for cut in [Some(Some(0)), Some(Some(1)), Some(None), None] {
             for stall in [None, Some((1_000, 300))] {
-                cases.push((cond, cut, stall));
+                cases.push((3, cond, cut, stall));
             }
         }
+        cases.extend([2, 8, 32].map(|n| (n, cond, Some(None), Some((1_000, 300)))));
     }
-    all_good(&cases, |k, &(cond, cut, stall)| {
-        let mut r = Ring::new(&mixed(3), cond, 201 + k as u64);
+    all_good(&cases, |k, &(n, cond, cut, stall)| {
+        let mut r = Ring::new(&mixed(n), cond, 201 + k as u64);
         r.w.net.stall = stall;
-        let mut plan = brawl(3, 201 + k as u64, 2, 2);
+        let mut plan = brawl(n, 201 + k as u64, 2, 2);
         if let Some(who) = cut {
             plan.extend([(1_500, Act::Cut { who, dead: true }), (3_500, Act::Cut { who, dead: false })]);
             plan.sort_by_key(|p| p.0);
         }
         r.play(&plan);
         r.settle();
-        r.verdict().map_err(|e| format!("{}, cut {cut:?}, stall {stall:?}: {e}", name(&cond)))
+        r.verdict().map_err(|e| format!("{n} fighters, {}, cut {cut:?}, stall {stall:?}: {e}", name(&cond)))
     });
 }
 
@@ -953,6 +954,39 @@ fn who_comes_late_sees_the_fight_that_goes_on() {
             slow.push(e);
         }
         if slow.is_empty() { Ok(()) } else { Err(format!("{}, {wait} ms on: {}", name(&cond), slow.join("; "))) }
+    });
+}
+
+/// Who walks off in the middle of a fight and comes back sees it as it is by then: going on, or not at all.
+#[test]
+fn who_comes_back_into_sight_sees_the_fight_as_it_is() {
+    let mut cases = Vec::new();
+    for cond in [net(0, 0, 0.0), net(100, 100, 0.05), net(300, 300, 0.15)] {
+        cases.extend([(cond, false), (cond, true)]);
+    }
+    all_good(&cases, |k, &(cond, over)| {
+        let mut r = Ring::new(&[Game::Clips; 3], cond, 531 + k as u64);
+        let (by, at) = (r.id(0), r.f[2].at);
+        r.act(Act::Blow { who: 0, to: 1, mv: 5 });
+        r.run(1_000);
+        let until = |r: &mut Ring, sees: bool| {
+            let end = r.w.now + 10_000;
+            while r.w.now < end && r.w.cl[2].remotes.contains_key(&by) != sees {
+                r.frame();
+            }
+            assert_eq!(r.w.cl[2].remotes.contains_key(&by), sees, "{}", name(&cond));
+        };
+        r.f[2].at.pos[0] += 5_000.0;
+        until(&mut r, false);
+        r.act(if over { Act::Stops { who: 0, to: 1 } } else { Act::Blow { who: 0, to: 1, mv: 6 } });
+        r.run(2_000);
+        let before = r.f[2].seen[&by].len();
+        r.f[2].at = at;
+        until(&mut r, true);
+        r.run(if cond.loss > 0.0 { 1_000 } else { 50 });
+        let after: Vec<_> = r.f[2].seen[&by][before..].iter().filter_map(|m| read_melee(&m.2)).map(|m| (m.0, m.1, m.4)).collect();
+        let goes_on = after.first() == Some(&(1, r.id(1), 0));
+        if if over { after.is_empty() } else { goes_on } { Ok(()) } else { Err(format!("{}, over {over}: {after:?}", name(&cond))) }
     });
 }
 
