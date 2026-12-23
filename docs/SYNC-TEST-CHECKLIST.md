@@ -237,7 +237,7 @@ communication is not covered.
 | F11 | always on | on | `dive:` / `stance:` | Swim, then dive and swim under water, stop, come up: the copy dives where you are, at your depth, swims or floats still with you (`dives: MotionState_Diving_*`, `its copy is under water, diving`), and treads water when you surface |
 | S30 | always on | on | `polish:` / `boom:` | Throw grenade; projectile and explosion seen by both |
 | S31 | always on | on | `polish:` / `stance:` | Jump: the copy free falls (`TASK_SKY_DIVE`); open the chute: it opens its own (`TASK_PARACHUTE`); it lands and walks again |
-| F13 | always on | on | `cover:` | Take cover behind a wall and a car, move along it, aim and shoot from it, leave it: the copy takes cover where you did. `cover:` says whether your own cover ran task 413 and whether the copy's took |
+| F13 | always on | on | `cover:` | Take cover behind a wall and a car, move along it, aim and shoot from it, leave it: the copy takes cover where you did, comes up with its weapon while you aim or fire (`cover: ... aims from cover ...: its copy comes up`) and goes back down after. `cover:` says whether your own cover ran task 413 and whether the copy's took |
 | L11 | always on | on | `voice: player N talks` | With the `voice` resource, two players face each other and one talks: the other sees the copy's mouth move while the voice is heard, and stop when it ends. Talk again with the copy respawned (die, rejoin). A `facial mood faulted` line means it turned itself off |
 
 ### Vehicle deformation (D11)

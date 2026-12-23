@@ -974,11 +974,20 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // Cover (motion 9, stance 9): its player's cover task runs. The copy is put where its player took cover, facing
     // the same way, and given TASK_PUT_PED_DIRECTLY_INTO_COVER (the same task, 413), which finds the cover there. 400
     // ms on, "cover:" says whether it took. While its player stays in cover: no walk order; put into cover again where
-    // its player is when 1.5 m off (it moved along the cover), at most once a second. Out of cover: its tasks cleared.
+    // its player is when 1.5 m off (it moved along the cover), at most once a second. While its player aims or fires from
+    // there the copy is up with its weapon out (coverFrame), then in cover again. Out of cover: its tasks cleared.
     bool inCover = m == anim::M_COVER;
     if (rm.stance == 9) {
         uint64_t held = now - rm.stanceAt;
-        if (rm.coverTook < 0 && held >= 400) {
+        const bool stays = inCover && held < 300000 && pedOrdersOk(rm.ped);
+        const aimsync::CoverStep step = stays ? aimsync::coverFrame(id, rm, p.pos, now) : aimsync::CoverStep::Down;
+        if (step == aimsync::CoverStep::Back) {
+            rm.coverPutAt = now;
+            rm.coverTook = -1;
+            ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+            guardedCoverTask(rm.ped, p.pos);
+        }
+        if (rm.coverTook < 0 && !rm.coverPeek && now - rm.coverPutAt >= 400) {
             bool in = false;
             guardedInCover(rm.ped, in);
             rm.coverTook = in ? 1 : 0;
@@ -995,11 +1004,17 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             if (std::hypot(c.x - p.pos[0], c.y - p.pos[1]) > 1.5f && now - rm.coverPutAt >= 1000 && pedOrdersOk(rm.ped)) {
                 rm.coverPutAt = now;
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
-                ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
-                guardedCoverTask(rm.ped, p.pos);
+                if (rm.coverPeek) {
+                    rm.aimState.given = 0;  // still up: it aims again from there
+                } else {
+                    ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+                    guardedCoverTask(rm.ped, p.pos);
+                }
             }
             return true;
         }
+        rm.coverPeek = false;
+        rm.aimState = aim::State{};  // its cleared tasks take the aim with them: given again if its player still aims
         if (pedOrdersOk(rm.ped)) {
             bb(id, "cover-end");
             TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
@@ -1021,6 +1036,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         }
         rm.coverTook = -1;
         rm.coverPutAt = now;
+        rm.coverPeek = false;
+        rm.aimState = aim::State{};
         clearTo(9, "takes cover: placed there, TASK_PUT_PED_DIRECTLY_INTO_COVER");
         return true;
     }
