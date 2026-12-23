@@ -207,8 +207,12 @@ inline bool moveOver(uint32_t playing, uint32_t current, uint64_t sinceMs, uint6
 // Another blow that does it is learned the first time it holds us.
 constexpr uint64_t kGoesOnMarginMs = 30;
 constexpr uint64_t kGrabTryMs = 150;  // sooner than this it is the hold of a grab its player tried (50 ms after 0x632CE0C1)
+// ... and sooner than this it is not learned: 0x8B87C320 caught us 199 ms on, once in 68 times. Let go before that, little
+// would be seen of it all the other times.
+constexpr uint64_t kGoesOnLearnMs = 300;
 struct GoesOn {
-    std::unordered_map<uint32_t, uint64_t> at{{0x166DD667u, 547}, {0x22ECD05Bu, 547}, {0x5F8ACE02u, 709}, {0x081C98BDu, 709}};
+    std::unordered_map<uint32_t, uint64_t> at{
+        {0x166DD667u, 547}, {0x22ECD05Bu, 547}, {0x5F8ACE02u, 709}, {0x081C98BDu, 709}, {0x87A62352u, 515}};
     // How long `move` is held, looked at once a frame of `frameMs`.
     uint64_t hold(uint32_t move, uint64_t frameMs) const {
         const auto f = at.find(move);
@@ -218,7 +222,7 @@ struct GoesOn {
     }
     // `move` went on to a grab `sinceMs` after it began.
     void saw(uint32_t move, uint64_t sinceMs) {
-        if (!move || sinceMs < kGrabTryMs || sinceMs >= kMeleeMoveHoldMs) return;
+        if (!move || sinceMs < kGoesOnLearnMs || sinceMs >= kMeleeMoveHoldMs) return;
         const auto f = at.emplace(move, sinceMs).first;
         if (sinceMs < f->second) f->second = sinceMs;
     }

@@ -446,7 +446,8 @@ static uint64_t letGoAfter(const GoesOn& g, uint32_t move, uint64_t frameMs, uin
 // its animation took to load. The others last as long as before.
 static void goesOn() {
     GoesOn g;
-    const std::pair<uint32_t, uint64_t> own[] = {{0x166DD667, 547}, {0x22ECD05B, 547}, {0x5F8ACE02, 709}, {0x081C98BD, 709}};
+    const std::pair<uint32_t, uint64_t> own[] = {
+        {0x166DD667, 547}, {0x22ECD05B, 547}, {0x5F8ACE02, 709}, {0x081C98BD, 709}, {0x87A62352, 515}};
     for (uint64_t frame : {7, 16, 33, 66})
         for (uint64_t load : {0, 50, 200, 700}) {
             for (const auto& [move, at] : own) {
@@ -458,15 +459,18 @@ static void goesOn() {
         }
     CHECK(letGoAfter(g, kJab, 16, 5000) < kMeleeMoveHoldMs + 16);  // an animation that never comes
 
-    // Another one that grabbed us is let go before it from then on. Not a grab its player tried, which goes on at once.
+    // Another one that grabbed us is let go before it from then on. Not a grab its player tried, which goes on at once, nor a
+    // blow that did it so soon that little of it would be left.
     g.saw(kJab, 480);
     CHECK(letGoAfter(g, kJab, 16, 0) < 480);
     g.saw(kJab, 440);
     g.saw(kJab, 520);
     CHECK(letGoAfter(g, kJab, 16, 0) < 440);
     g.saw(0x632CE0C1, 50);
+    g.saw(0x8B87C320, 199);
     g.saw(0, 400);
-    CHECK(letGoAfter(g, 0x632CE0C1, 16, 0) >= kMeleeMoveHoldMs && g.at.size() == 5);
+    CHECK(letGoAfter(g, 0x632CE0C1, 16, 0) >= kMeleeMoveHoldMs && letGoAfter(g, 0x8B87C320, 16, 0) >= kMeleeMoveHoldMs);
+    CHECK(g.at.size() == 6);
 
     // Told the next blow meanwhile, or gone on to another: as before.
     CopyFight copy;
