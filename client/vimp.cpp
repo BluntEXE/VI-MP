@@ -3604,7 +3604,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_relSend.fastRetransmit = true;
             g_netWant = NET_PLAYER_BASELINE;
             if (g_cfg.netBatch) g_netWant |= NET_BATCH;
-            if (g_cfg.netQuant) g_netWant |= NET_QUANT;
+            if (g_cfg.netQuant) g_netWant |= NET_QUANT | NET_PACKED;
             if (g_cfg.netSessionToken) g_netWant |= NET_TOKEN;
             if (g_netWant != 0) sendBlob(41, {g_netWant});
             platesync::reset();
@@ -3759,6 +3759,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
         applySnapshotEntries(entries, now);
         break;
     }
+    case SNAPSHOT_PACKED:
     case SNAPSHOT_QUANT: {
         g_lastFromServer = now;
         static std::vector<wire::QuantEntry> qentries;

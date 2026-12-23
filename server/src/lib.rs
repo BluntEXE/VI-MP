@@ -1631,7 +1631,7 @@ impl Core {
     }
 
     fn server_net_caps(&self) -> u8 {
-        blob::NET_BATCH | blob::NET_QUANT | blob::NET_TOKEN | blob::NET_PLAYER_BASELINE
+        blob::NET_BATCH | blob::NET_QUANT | blob::NET_TOKEN | blob::NET_PLAYER_BASELINE | blob::NET_PACKED
     }
 
     /// The datagrams to send, for the caller to take.
@@ -2487,7 +2487,7 @@ impl Core {
             if use_quant {
                 p.quant_seq = p.quant_seq.wrapping_add(1).max(1);
                 let qseq = p.quant_seq;
-                let chunks = Msg::encode_snapshot_quant(qseq, &moved, ack_opt.take(), max_dgram);
+                let chunks = Msg::encode_snapshot_quant_for(p.net_caps, qseq, &moved, ack_opt.take(), max_dgram);
                 for dgram in chunks {
                     self.send_player_raw(a, tok, dgram);
                 }
@@ -5190,7 +5190,7 @@ impl Core {
                 }
                 p.quant_seq = p.quant_seq.wrapping_add(1).max(1);
                 let qseq = p.quant_seq;
-                out.extend(Msg::encode_snapshot_quant(qseq, moved, ack_opt.take(), max_dgram));
+                out.extend(Msg::encode_snapshot_quant_for(p.net_caps, qseq, moved, ack_opt.take(), max_dgram));
             } else {
                 if moved.is_empty() {
                     if ack_opt.is_some() {
