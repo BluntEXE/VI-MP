@@ -1736,6 +1736,10 @@ struct Remote {
     bool meleeOn = false;
     uint64_t meleeAt = 0, meleeTasked = 0;
     uint64_t reactsAt = 0;             // its copy reacts to a blow since then
+    bool struck = false;               // ... and it did since the last move of its player that it played
+    int moveMisses = 0;                // moves told since then that it did not play
+    bool frozen = false;               // it plays none any more: made again (combatsync.h)
+    uint64_t frozenAt = 0;             // when that last happened
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
     bool meleeLeashed = false;         // fighting, but walking back to its pose (anim::meleeLeashed)
     uint32_t meleeLeashes = 0;

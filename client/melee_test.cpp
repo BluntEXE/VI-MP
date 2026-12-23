@@ -169,6 +169,8 @@ static void whatIsSaid() {
 static void steps() {
     const uint64_t never = 1'000'000;
     CHECK(!reactionCut(5000, 1.0f) && !reactionCut(kReactionKeepMs - 1, 4.0f) && reactionCut(kReactionKeepMs, 1.6f));
+    CHECK(frozenCopy(true, kFrozenMisses, never) && !frozenCopy(true, kFrozenMisses - 1, never));
+    CHECK(!frozenCopy(false, 50, never) && !frozenCopy(true, 50, kFrozenRemakeMs - 1));
     CHECK(moveStep(false, 0, 0, 0, never, true) == MoveDo::Tell);
     CHECK(moveStep(false, kHook, 0, 0, never, true) == MoveDo::CutAndTell);
     CHECK(moveStep(true, kJab, 0, 0, never, true) == MoveDo::CutAndTell);  // still in the same one from before

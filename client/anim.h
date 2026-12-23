@@ -208,6 +208,15 @@ inline bool ownMove(uint32_t current, bool reaction, uint32_t wanted, uint32_t p
 constexpr uint64_t kReactionKeepMs = 2600;
 inline bool reactionCut(uint64_t sinceMs, float offPoseM) { return sinceMs >= kReactionKeepMs && offPoseM > kMeleeLeashM; }
 
+// After a knock-out blow of ours that its player survives, a copy may stand and react, but its game starts none of the moves
+// it is told (4 of 11 such blows on 23-12, once for 20 s); why is not known. A copy struck since its last move that then misses this many in a row is made again.
+// One not struck is not: its player's moves may be ones that no copy plays.
+constexpr int kFrozenMisses = 2;
+constexpr uint64_t kFrozenRemakeMs = 10'000;  // at most once per player in this long
+inline bool frozenCopy(bool struck, int misses, uint64_t sinceRemakeMs) {
+    return struck && misses >= kFrozenMisses && sinceRemakeMs >= kFrozenRemakeMs;
+}
+
 // What to do this frame with the move a copy is told. `plays`: it plays that move now; `current`: the move it plays (0
 // between moves, or not known); `asks`: how many times it was told this one. A copy that plays the move before it was
 // ever told is still in its player's previous one, the same (two jabs in a row): cut and told, like any other move. So is

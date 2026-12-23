@@ -706,6 +706,16 @@ void step(Ped me, uint64_t now) {
             g_tracks.erase(id);
             continue;
         }
+        if (rm.frozen) {
+            logf("melee: player %u (%s)'s copy starts no move since it was struck (%d missed): made again", id, rm.name.c_str(), rm.moveMisses);
+            rm.frozen = rm.struck = false;
+            rm.moveMisses = 0;
+            rm.frozenAt = now;
+            deletePed(rm);
+            rm.nextSpawnTry = now;
+            g_tracks.erase(id);
+            continue;
+        }
         // Drops the rule from before would have sent, left out by damage_by_me (elaaabozak's VI-MP filter).
         if (o.underMin > 0 && often(++g_n.underMin))
             logf("combat: player %u (%s): its copy lost %d here, near us: NOT counted as our hit (under 2; damage_by_me=%d; %u so far)", id,
