@@ -48,9 +48,6 @@ Copy-Need "$ViceHook\build\Release\ViceHook.dll" $dir
 # ViceHook's loader, in its own folder: an xinput1_4.dll beside vimp.exe would be loaded by anything started from
 # there. vimp.exe copies it beside the program of a layer that loads no mods by itself (docs/RUNTIMES.md).
 Copy-Need "$ViceHook\build\Release\xinput1_4.dll" "$dir\loader"
-# The base save freeroam starts from (past the prologue, so the pause map opens): cli/src/main.rs put_base_save.
-if (-not (Get-ChildItem "$root\assets\base-save" -Directory -Filter 'SARC*' -ErrorAction SilentlyContinue)) { throw "missing: $root\assets\base-save\SARC*" }
-Copy-Item "$root\assets\base-save" "$dir\base-save" -Recurse
 foreach ($need in "$root\build\client\Release\v8\v8.dll", "$root\build\client\Release\cs\CitizenFX.Core.Client.dll",
                   "$root\target\release\cs\CitizenFX.Core.Server.dll", "$root\third_party\node\node.exe", "$root\third_party\dotnet\dotnet.exe") {
   if (-not (Test-Path $need)) { throw "missing: $need" }
