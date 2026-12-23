@@ -96,10 +96,10 @@ def load_inc_names() -> dict[str, int]:
     return out
 
 
-def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
-    db_files = sorted((vh_dir / "data").glob("natives-*.json"))
+def build_catalogs(data_dir: pathlib.Path) -> tuple[dict, list, str]:
+    db_files = sorted(data_dir.glob("natives-*.json"))
     if not db_files:
-        sys.exit(f"No data/natives-*.json found in {vh_dir}")
+        sys.exit(f"No natives-*.json found in {data_dir}")
     src_path = db_files[-1]
     raw_db = json.loads(src_path.read_text(encoding="utf-8"))
     build_info = raw_db.get("build", {})
@@ -179,9 +179,11 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
                 "p": params,
                 "c": conf,
             }
+            if v.get("aliases"):
+                rec["a"] = [pascal(a) for a in v["aliases"]]
             if v.get("by"):
                 rec["by"] = v["by"]
-                rec["a"] = [f"N_0x{int(v['unnamed_alias'][3:], 16):016x}"]
+                rec["a"] = rec.get("a", []) + [f"N_0x{int(v['unnamed_alias'][3:], 16):016x}"]
                 if v.get("from"):
                     rec["src"] = v["from"]
                 if v.get("via"):
@@ -363,8 +365,8 @@ def main():
     ap.add_argument("--web", default="", help="Optional path to VI-MP/web checkout to copy public/data/*.json into")
     args = ap.parse_args()
 
-    vh_dir = pathlib.Path(args.data)
-    named, unnamed, md = build_catalogs(vh_dir)
+    data_dir = pathlib.Path(args.data)
+    named, unnamed, md = build_catalogs(data_dir)
 
     docs_dir = ROOT / "docs"
     named_json = json.dumps(named, separators=(",", ":"), ensure_ascii=False)

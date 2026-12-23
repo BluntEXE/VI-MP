@@ -4,6 +4,7 @@
 // and the names VI:MP found itself (tools/natives_vimp_names.json).
 // { FiveM name, id, result (- none, i int, h hash32, k model key64, f float, b bool, a any, e entity, v vector3), params }
 {"ActivateAudioSlowmoMode", 0x45D148872FEFFA2Dull, '-', "i"},  // ACTIVATE_AUDIO_SLOWMO_MODE
+{"ActivateGoalContext", 0xA2BD4F18E965537Bull, 'i', "i"},  // ACTIVATE_GOAL_CONTEXT
 {"ActivateInteriorEntitySet", 0xEE3128C6E8B2F554ull, '-', "iiib"},  // ACTIVATE_INTERIOR_ENTITY_SET
 {"ActivatePhysics", 0x0F1DF8CF8EFCEE52ull, '-', "e"},  // ACTIVATE_PHYSICS
 {"AddAmbientAvoidanceRestriction", 0x6B1BD1794A92BE59ull, '-', "ihihhhib"},  // _ADD_AMBIENT_AVOIDANCE_RESTRICTION
@@ -146,6 +147,7 @@
 {"ClearPedEnvDirt", 0x597BAD5A9A7A26AAull, '-', "e"},  // CLEAR_PED_ENV_DIRT
 {"ClearPedLastWeaponDamage", 0x39A0971BF78270B4ull, '-', "e"},  // CLEAR_PED_LAST_WEAPON_DAMAGE
 {"ClearPedSecondaryTask", 0x06DF28F8E8931309ull, '-', "e"},  // CLEAR_PED_SECONDARY_TASK
+{"ClearPedTargetActionDisableFlag", 0xE938BD84E5FBA373ull, '-', "ei"},  // CLEAR_PED_TARGET_ACTION_DISABLE_FLAG
 {"ClearPedTasks", 0xE9500D321E10C3EDull, '-', "ebb"},  // CLEAR_PED_TASKS
 {"ClearPedTasksImmediately", 0x834CDF67555CB075ull, '-', "ebb"},  // CLEAR_PED_TASKS_IMMEDIATELY
 {"ClearPedWetness", 0x255BC181638DF889ull, '-', "e"},  // CLEAR_PED_WETNESS
@@ -223,6 +225,7 @@
 {"DatabindingWriteDataFloat", 0x14EA256C20AFB413ull, '-', "if"},  // _DATABINDING_WRITE_DATA_FLOAT
 {"DatabindingWriteDataInt", 0xC8994726CCA3C094ull, '-', "ii"},  // _DATABINDING_WRITE_DATA_INT
 {"DeactivateAudioSlowmoMode", 0x4CD9D3A92239CA2Aull, '-', "i"},  // DEACTIVATE_AUDIO_SLOWMO_MODE
+{"DeactivateGoalContext", 0xEB6E2CA502645108ull, '-', "i"},  // DEACTIVATE_GOAL_CONTEXT
 {"DeactivateInteriorEntitySet", 0xF85AE000CC47E5D3ull, '-', "iib"},  // DEACTIVATE_INTERIOR_ENTITY_SET
 {"DecorExistOn", 0xCB9B2320262E3240ull, 'b', "ei"},  // DECOR_EXIST_ON
 {"DecorGetBool", 0x8E544E68210C0E4Full, 'b', "ei"},  // DECOR_GET_BOOL
@@ -303,6 +306,7 @@
 {"DoesScriptWithNameHashExist", 0x609D7D7B5CB1768Bull, 'b', "h"},  // DOES_SCRIPT_WITH_NAME_HASH_EXIST
 {"DoesScriptedCoverPointExistAtCoords", 0xAAE34B2F8AF34C8Eull, 'b', "eebb"},  // DOES_SCRIPTED_COVER_POINT_EXIST_AT_COORDS
 {"DoesStreamedTxdExist", 0x883D2D2F45FE9C4Dull, 'b', "h"},  // DOES_STREAMED_TXD_EXIST
+{"DoesTextBlockExist", 0xCF71285B5BAF0D63ull, 'b', "i"},  // DOES_TEXT_BLOCK_EXIST
 {"DoesTextLabelExist", 0x8BA6C1B45C849525ull, 'b', "i"},  // DOES_TEXT_LABEL_EXIST
 {"DoesThreadOwnThisEntity", 0xF272CA4D7752933Eull, 'b', "e"},  // _DOES_THREAD_OWN_THIS_ENTITY
 {"DoesVehicleHaveCrewEmblem", 0x08659E40A09AAA6Cull, 'i', "ea"},  // DOES_VEHICLE_HAVE_CREW_EMBLEM
@@ -441,6 +445,7 @@
 {"GetDisplayNameFromVehicleModel", 0x18E48FD30685E9FAull, 'i', "a"},  // GET_DISPLAY_NAME_FROM_VEHICLE_MODEL
 {"GetDistanceEntityToCoord", 0x0F04157E0D2A0329ull, 'f', "evf"},  // GET_DISTANCE_ENTITY_TO_COORD
 {"GetDoorFromEntity", 0x00D31BCE46639701ull, 'a', "e"},  // GET_DOOR_FROM_ENTITY
+{"GetDoorFromHash", 0xB8F41C8FCC445A9Full, 'k', "i"},  // _GET_DOOR_FROM_HASH
 {"GetDoorOpenRatio", 0x568293CB26F4DBBCull, 'f', "h"},  // GET_DOOR_OPEN_RATIO
 {"GetDriverOfVehicle", 0x9C8175D8D69C4A3Eull, 'e', "e"},  // GET_DRIVER_OF_VEHICLE
 {"GetEntitiesFromPropSet", 0x9F01F96A8C7D8E49ull, 'i', "eihbb"},  // _GET_ENTITIES_FROM_PROP_SET
@@ -1036,6 +1041,7 @@
 {"IsPedInPoint", 0xAF04EE80F87F8954ull, 'b', "evfb"},  // _IS_PED_IN_POINT
 {"IsPedInVehicle", 0xD86446245C11B5F8ull, 'b', "eebbb"},  // IS_PED_IN_VEHICLE
 {"IsPedInWrithe", 0xD91829BF21492ADEull, 'b', "e"},  // IS_PED_IN_WRITHE
+{"IsPedIncapacitated", 0x2BFDD4D201674F42ull, 'b', "e"},  // IS_PED_INCAPACITATED
 {"IsPedIntimidated", 0x47C1D415A88864AAull, 'b', "e"},  // _IS_PED_INTIMIDATED
 {"IsPedInvestigating", 0xADB747C08A7C562Cull, 'b', "e"},  // IS_PED_INVESTIGATING
 {"IsPedJacking", 0xE2049E25B51B006Eull, 'b', "e"},  // IS_PED_JACKING
@@ -1126,6 +1132,7 @@
 {"IsSpecialAbilityActive", 0x82569A0F4E9DDC34ull, 'b', "ei"},  // IS_SPECIAL_ABILITY_ACTIVE
 {"IsSpecialAbilityEnabled", 0xA062B76B21937A68ull, 'b', "ei"},  // IS_SPECIAL_ABILITY_ENABLED
 {"IsSphereVisible", 0x05D67639D16BE4A0ull, 'b', "vf"},  // IS_SPHERE_VISIBLE
+{"IsStuntJumpInProgress", 0xDF426314DCD4B02Aull, 'b', ""},  // IS_STUNT_JUMP_IN_PROGRESS
 {"IsSwitchReadyForDescent", 0x7E8A1661E70C1641ull, 'b', ""},  // IS_SWITCH_READY_FOR_DESCENT
 {"IsSwitchSkippingDescent", 0xA927CEBDEDC50CFBull, 'b', ""},  // IS_SWITCH_SKIPPING_DESCENT
 {"IsSwitchToMultiFirstpartFinished", 0x2DDE16B244EC816Full, 'b', ""},  // IS_SWITCH_TO_MULTI_FIRSTPART_FINISHED
@@ -4628,7 +4635,7 @@
 {"N_0xb8d9d4cc1d4995aa", 0xB8D9D4CC1D4995AAull, '-', "hhb"},  // _0xB8D9D4CC1D4995AA
 {"N_0xb8e5b1cb4cd9c024", 0xB8E5B1CB4CD9C024ull, 'b', "ee"},  // _0xB8E5B1CB4CD9C024
 {"N_0xb8ec41ad9be24ab8", 0xB8EC41AD9BE24AB8ull, '-', "hiiaaaa"},  // _0xB8EC41AD9BE24AB8
-{"N_0xb8f41c8fcc445a9f", 0xB8F41C8FCC445A9Full, 'a', "i"},  // _0xB8F41C8FCC445A9F
+{"N_0xb8f41c8fcc445a9f", 0xB8F41C8FCC445A9Full, 'k', "i"},  // _0xB8F41C8FCC445A9F
 {"N_0xb8ff9c2bd602d457", 0xB8FF9C2BD602D457ull, '-', ""},  // _0xB8FF9C2BD602D457
 {"N_0xb900ccd4d815908b", 0xB900CCD4D815908Bull, '-', "iaaaea"},  // _0xB900CCD4D815908B
 {"N_0xb9045db19e7155f4", 0xB9045DB19E7155F4ull, '-', "iaibe"},  // _0xB9045DB19E7155F4
@@ -6135,6 +6142,7 @@
 {"RegisterTarget", 0x05CB045DD0DA2651ull, '-', "eeb"},  // REGISTER_TARGET
 {"ReleaseAllCommerceItemImages", 0x5B9DDC114B38F026ull, '-', ""},  // RELEASE_ALL_COMMERCE_ITEM_IMAGES
 {"ReleaseLockVolume", 0x1BB6E1EE02013391ull, '-', "ii"},  // _RELEASE_LOCK_VOLUME
+{"ReleasePedVisibilityTracking", 0x07956039D15A7F34ull, '-', "e"},  // RELEASE_PED_VISIBILITY_TRACKING
 {"ReleaseScriptAudioBank", 0x1AED1E50F066E3A8ull, '-', ""},  // RELEASE_SCRIPT_AUDIO_BANK
 {"RemoveAllPedAmmo", 0x14344DEBE47C3F21ull, '-', "e"},  // _REMOVE_ALL_PED_AMMO
 {"RemoveAllProjectilesOfType", 0x2E5EA8FE0EB8929Eull, '-', "hb"},  // REMOVE_ALL_PROJECTILES_OF_TYPE
@@ -6959,11 +6967,13 @@
 {"TaskGoToCoordAnyMeansExtraParams", 0x3024E436E22BA061ull, '-', "evfebhfffif"},  // TASK_GO_TO_COORD_ANY_MEANS_EXTRA_PARAMS
 {"TaskGoToCoordAnyMeansExtraParamsWithCruiseSpeed", 0xACE584FD471329E0ull, '-', "evfebhfffiffa"},  // TASK_GO_TO_COORD_ANY_MEANS_EXTRA_PARAMS_WITH_CRUISE_SPEED
 {"TaskGoToCoordWhileAimingAtCoord", 0xC7A4753FEECEA54Cull, '-', "evvffiihe"},  // TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD
+{"TaskGoToCoordWhileAimingAtEntity", 0x152651B84D5E9BBBull, '-', "eveffiihe"},  // TASK_GO_TO_COORD_WHILE_AIMING_AT_ENTITY
 {"TaskGoToEntity", 0x14F2E77D95F8EDBAull, '-', "eeiff"},  // TASK_GO_TO_ENTITY
 {"TaskGoToEntityWhileAimingAtCoord", 0x48C6231AFB8FE7CDull, '-', "eevffiih"},  // TASK_GO_TO_ENTITY_WHILE_AIMING_AT_COORD
 {"TaskGoToEntityWhileAimingAtEntity", 0x2CADEF1668B9A779ull, '-', "eeeffiih"},  // TASK_GO_TO_ENTITY_WHILE_AIMING_AT_ENTITY
 {"TaskGotoEntityOffset", 0x021421D81C64B00Bull, '-', "eeifffi"},  // TASK_GOTO_ENTITY_OFFSET
 {"TaskGotoEntityOffsetXy", 0xD49F6A56CC71810Aull, '-', "eeiffffi"},  // TASK_GOTO_ENTITY_OFFSET_XY
+{"TaskGotoEntityOffsetXyAiming", 0x7BBFF09D6FE42966ull, '-', "eebiffffi"},  // TASK_GOTO_ENTITY_OFFSET_XY_AIMING
 {"TaskGrapple", 0x310515848865D005ull, 'i', "i"},  // TASK_GRAPPLE
 {"TaskGuardAssignedDefensiveArea", 0x420677642D5DF811ull, '-', "evffi"},  // TASK_GUARD_ASSIGNED_DEFENSIVE_AREA
 {"TaskGuardCurrentPosition", 0x8D1C034BB5A75B85ull, '-', "effb"},  // TASK_GUARD_CURRENT_POSITION
@@ -7055,7 +7065,10 @@
 {"TaskWarpPedIntoVehicle", 0xEE3A097B6582F6EBull, '-', "eei"},  // TASK_WARP_PED_INTO_VEHICLE
 {"TerminateThread", 0xBF15E5AD7812AD51ull, '-', "i"},  // TERMINATE_THREAD
 {"TestVerticalProbeAgainstAllWater", 0xE1CEBD1DD4CBAE05ull, 'h', "via"},  // TEST_VERTICAL_PROBE_AGAINST_ALL_WATER
+{"TextBlockDelete", 0xB256518B77DAB261ull, '-', "i"},  // TEXT_BLOCK_DELETE
+{"TextBlockIsLoaded", 0xDBAB40D05DCF1C47ull, 'b', "i"},  // TEXT_BLOCK_IS_LOADED
 {"TextBlockIsStreamed", 0x7DA0B9A687078D28ull, 'b', "i"},  // TEXT_BLOCK_IS_STREAMED
+{"TextBlockRequest", 0x0AEFBBF666EBA88Cull, 'b', "i"},  // TEXT_BLOCK_REQUEST
 {"TimeSincePedLastShot", 0x38D4FA96D7A2C93Aull, 'f', "e"},  // TIME_SINCE_PED_LAST_SHOT
 {"TogglePlayerPedFlinch", 0xD4EBCC4AF61C873Aull, '-', "evf"},  // _TOGGLE_PLAYER_PED_FLINCH
 {"TrackVehicleVisibility", 0x868063AAEC38E430ull, '-', "e"},  // TRACK_VEHICLE_VISIBILITY

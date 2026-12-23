@@ -609,6 +609,12 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("VimpSpectate: player {id} cannot watch {target}: one of them is not here, or they are the same"));
                     }
                 }
+                Out::PlayerCullingRadius { id, metres } => {
+                    core.set_player_culling_radius(id, metres);
+                }
+                Out::EntityCullingRadius { net, metres } => {
+                    core.set_entity_distance_culling_radius(net, metres);
+                }
                 Out::PlayerBucket { id, bucket } => {
                     if !core.set_player_routing_bucket(id, bucket) {
                         log(&format!("SetPlayerRoutingBucket: no player {id}"));
@@ -881,7 +887,17 @@ impl ClientLogs {
     }
 }
 
+/// The console's lines for the resources (RegisterConsoleListener, GetConsoleBuffer), until the loop hands them over.
+static TO_SCRIPTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+const TO_SCRIPTS_MAX: usize = 2000;
+
 fn log(s: &str) {
+    if let Ok(mut q) = TO_SCRIPTS.lock() {
+        if q.len() >= TO_SCRIPTS_MAX {
+            q.remove(0);
+        }
+        q.push(s.to_string());
+    }
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
     let line = format!("[{:02}:{:02}:{:02}] {s}", (t / 3600) % 24, (t / 60) % 60, t % 60);
     println!("{line}");
@@ -1026,7 +1042,7 @@ fn main() {
         eprintln!("cannot bind {bind}: {e}");
         std::process::exit(1)
     });
-    sock.set_read_timeout(Some(Duration::from_millis(5))).expect("read timeout");
+    let mut receiver = vimp_server::udprecv::Receiver::default();
     log(&format!(
         "VI:MP server \"{}\" v{} on {bind} (protocol {VERSION}, {} Hz, range {} m, max {}{})",
         cfg.name,
@@ -1229,37 +1245,32 @@ fn main() {
     // vimp_recv_batch (see Config::recv_batch); and for the stats line: the longest pass (its work, not its wait),
     // how late the latest tick ran, the most datagrams read in one pass.
     let recv_batch = recv_batch_cfg.max(1);
-    let mut wait_set = Duration::from_millis(5);
     let (mut pass_max, mut tick_late_max, mut batch_max) = (Duration::ZERO, Duration::ZERO, 0usize);
     log(&format!(
         "loop: up to {recv_batch} datagram(s) a pass (vimp_recv_batch){}",
         if recv_batch > 1 { ", waiting no longer than until the next tick" } else { ", 5 ms waits (as before)" }
     ));
     loop {
-        if recv_batch > 1 {
-            let wait = next_tick.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), Duration::from_millis(5));
-            if wait.as_millis() != wait_set.as_millis() && sock.set_read_timeout(Some(wait)).is_ok() {
-                wait_set = wait;
-            }
-        }
-        match sock.recv_from(&mut buf) {
+        let wait = if recv_batch > 1 {
+            next_tick.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), Duration::from_millis(5))
+        } else {
+            Duration::from_millis(5)
+        };
+        match receiver.recv(&sock, &mut buf, wait) {
             Ok((n, from)) => {
                 pkts_in += 1;
                 core.on_datagram(from, &buf[..n], ms());
                 // The ones already waiting, in this pass too.
                 let mut got = 1;
-                if recv_batch > 1 && sock.set_nonblocking(true).is_ok() {
-                    while got < recv_batch {
-                        match sock.recv_from(&mut buf) {
-                            Ok((n, from)) => {
-                                pkts_in += 1;
-                                got += 1;
-                                core.on_datagram(from, &buf[..n], ms());
-                            }
-                            Err(_) => break,
+                while got < recv_batch {
+                    match receiver.recv(&sock, &mut buf, Duration::ZERO) {
+                        Ok((n, from)) => {
+                            pkts_in += 1;
+                            got += 1;
+                            core.on_datagram(from, &buf[..n], ms());
                         }
+                        Err(_) => break,
                     }
-                    let _ = sock.set_nonblocking(false);
                 }
                 batch_max = batch_max.max(got);
             }
@@ -1330,10 +1341,20 @@ fn main() {
                 }
                 continue;
             }
-            if !s.rt.command(line, 0) {
+            if !s.rt.command(line, 0) && !s.rt.rcon_command(line) {
                 log(&format!("unknown command: {line}"));
             }
             handle_out(s, &mut core);
+        }
+        if let Some(s) = rt.as_mut() {
+            let lines = std::mem::take(&mut *TO_SCRIPTS.lock().unwrap());
+            if !lines.is_empty() {
+                s.rt.console_lines(lines, true);
+                handle_out(s, &mut core);
+                // What the listeners printed is kept for GetConsoleBuffer, but not given to them again.
+                let echo = std::mem::take(&mut *TO_SCRIPTS.lock().unwrap());
+                s.rt.console_lines(echo, false);
+            }
         }
         let now = Instant::now();
         if let Some(m) = master.as_mut() {
