@@ -10,11 +10,24 @@
 #define VIMP_GAME_MEMORY 1
 #endif
 
-#ifndef _WIN32
+#if defined(_MSC_VER) || defined(PENGVIN_NATIVE) || !defined(_WIN32)
 #include <windows.h>
 namespace vimp {
+// Runs body, then cleanup even when body faults. True: it faulted.
 template <class Body, class Cleanup>
 bool tryFinally(Body&& body, Cleanup&& cleanup) {
+#ifdef _MSC_VER
+    __try {
+        __try {
+            body();
+        } __finally {
+            cleanup();
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return true;
+    }
+    return false;
+#else
     volatile bool faulted = false;
     __try {
         body();
@@ -23,6 +36,7 @@ bool tryFinally(Body&& body, Cleanup&& cleanup) {
     }
     cleanup();
     return faulted;
+#endif
 }
 }  // namespace vimp
 #endif

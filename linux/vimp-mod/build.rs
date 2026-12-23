@@ -146,7 +146,7 @@ fn main() {
         .files(sources("compat"))
         .files(sources("port"))
         .files(["../core/raster.cpp", "../core/text.cpp", "../core/ui_render.cpp", "../core/clipboard.cpp"])
-        .files(["../../client/vimp.cpp", "../../client/trace.cpp", "../../client/native_prompts.cpp", "../../client/voice.cpp"])
+        .files(["../../client/vimp.cpp", "../../client/trace.cpp", "../../client/native_prompts.cpp", "../../client/native_interactions.cpp", "../../client/voice.cpp"])
         .files(["../../client/scripts.cpp", "../../client/script_sandbox.cpp"])
         .files(["../../client/map_hooks.cpp", "../../client/map_tooltip.cpp", "../../client/native_blip_names.cpp",
             "../../client/map_text.cpp", "../../client/map_tint.cpp", "../../client/map_heap.cpp", "../../client/map_categories.cpp",

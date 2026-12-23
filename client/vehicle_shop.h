@@ -42,9 +42,6 @@ struct Shop {
     uint16_t copyNet = 0;
 
     const char* open() {
-#ifdef PENGVIN_NATIVE
-        return "unsupported on Linux";
-#endif
         if (faulted) return "tuning disabled after engine fault";
         base = reinterpret_cast<uintptr_t>(getGameBase());
         if (!base || getGameVersion() != 1794606036u || !headMatches(base, kObjectFromRef) ||
@@ -55,7 +52,7 @@ struct Shop {
             uintptr_t object = 0;
             if (!vehicle.valid() || !vehicleObject(vehicle, object, id) || !plausiblePtr(object) ||
                 !ENTITY::DOES_ENTITY_EXIST(vehicle)) return "invalid vehicle";
-            component = reinterpret_cast<uintptr_t (*)(uint32_t)>(base + vsync::kLookComp.rva)(id);
+            component = reinterpret_cast<uintptr_t (VIMP_GAMECALL *)(uint32_t)>(base + vsync::kLookComp.rva)(id);
             if (!plausiblePtr(component)) return "vehicle has no tuning component";
         } __except (EXCEPTION_EXECUTE_HANDLER) { return fault(); }
         return nullptr;
@@ -169,7 +166,7 @@ struct Shop {
     const char* read(uint32_t hash, uint32_t& item) const {
         __try {
             item = 0;
-            reinterpret_cast<void (*)(uint32_t*, uint32_t, uint32_t)>(base + kRead.rva)(&item, id, hash);
+            reinterpret_cast<void (VIMP_GAMECALL *)(uint32_t*, uint32_t, uint32_t)>(base + kRead.rva)(&item, id, hash);
         } __except (EXCEPTION_EXECUTE_HANDLER) { return fault(); }
         return nullptr;
     }
@@ -177,16 +174,16 @@ struct Shop {
     const char* query(uint32_t slot, GameList& items) const {
         __try {
             if (slot)
-                reinterpret_cast<void (*)(uint32_t, uint32_t, GameList*)>(base + kOptions.rva)(id, slot, &items);
+                reinterpret_cast<void (VIMP_GAMECALL *)(uint32_t, uint32_t, GameList*)>(base + kOptions.rva)(id, slot, &items);
             else
-                reinterpret_cast<void (*)(uint32_t, GameList*)>(base + kSlots.rva)(id, &items);
+                reinterpret_cast<void (VIMP_GAMECALL *)(uint32_t, GameList*)>(base + kSlots.rva)(id, &items);
         } __except (EXCEPTION_EXECUTE_HANDLER) { return fault(); }
         return nullptr;
     }
 
     const char* release(uintptr_t data) const {
         __try {
-            reinterpret_cast<void (*)(uintptr_t)>(base + kFree.rva)(data);
+            reinterpret_cast<void (VIMP_GAMECALL *)(uintptr_t)>(base + kFree.rva)(data);
         } __except (EXCEPTION_EXECUTE_HANDLER) { return fault(); }
         return nullptr;
     }
@@ -221,13 +218,7 @@ struct Shop {
     }
 };
 
-#ifdef PENGVIN_NATIVE
-const char* Shop::apply(const tuning::Snapshot&, const tuning::Hashes&, const tuning::Hashes&) const {
-    return "unsupported on Linux";
-}
-#else
 #include "vehicle_refit.h"
-#endif
 
 tuning::Pace<Entity> pace;
 
