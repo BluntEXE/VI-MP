@@ -6,7 +6,7 @@
 //   freeroam_spawn=x,y,z[,heading] in vimp.ini wins over the server's.
 // - No police: wanted level capped at 0 and cleared every second (freeroam_wanted=1 leaves it alone).
 // - Lists the game's script threads (hash of each) in vimp.log at start and whenever the list changes, so
-//   the story's scripts can be named; freeroam_kill=hash,hash,... ends those threads whenever they run. The story
+//   the story's scripts can be named; freeroam_kill=hash,hash,... asks those threads to exit whenever they run. The story
 //   starts its prologue again about once a second; looked for once a second (as before 0.2.7), each new one ran up
 //   to a second before it was ended, and in that time it took the player's tasks away: getting into a car was
 //   cancelled 5 times in 6. Now they are looked for every frame (freeroam_kill_ms=0; 1000 is the old way).
@@ -61,7 +61,7 @@ struct State {
     bool reported = false, notUpSaid = false, spawnFailed = false;
     int prologueEnded = 0, prologueKept = 0;  // F024C932 ended, and still there with the same thread after it
     uint64_t prologueFirst = 0;               // when it was first ended (0: never)
-    std::vector<int> endedIds;                // the threads ended at the last pass
+    std::vector<int> exitAsked;               // the threads already asked to exit: each is asked once
 } g;
 
 constexpr uint32_t kPrologue = 0xF024C932u;
@@ -155,6 +155,10 @@ void scanScripts(Ped me, uint64_t now) {
         now_list.emplace_back(id, static_cast<uint32_t>(SCRIPT::_GET_HASH_OF_THREAD(id)));
         g_step = "freeroam: script iterator";
     }
+    // Forget the ones that are gone: the list stays short, and an id the game uses again is asked again.
+    g.exitAsked.erase(std::remove_if(g.exitAsked.begin(), g.exitAsked.end(), [&](int id) {
+        return std::none_of(now_list.begin(), now_list.end(), [&](auto& t) { return t.first == id; });
+    }), g.exitAsked.end());
     // A mission's own script starts when the player comes near its blip, story script or not: one that starts within
     // kMissionRange of a mission blip joins the scripts to end. 71BD9CF7 starts everywhere, all the time; 5B5EEFFE is ours.
     if (!g.storyAt.empty() && !g.threads.empty()) {
@@ -176,18 +180,20 @@ void scanScripts(Ped me, uint64_t now) {
     bool pass = g.killMs <= 0 || now - g.lastKillPass >= static_cast<uint64_t>(g.killMs);
     if (pass) g.lastKillPass = now;
     bool intruder = false;
-    std::vector<int> ended;
     for (auto& [id, h] : now_list) {
         if (std::find(g.kill.begin(), g.kill.end(), h) != g.kill.end()) {
             intruder = true;
             if (!g.intruderSince) g.intruderSince = g.lastIntruderStart = now;
             if (!pass) continue;
-            // The same thread, ended at the last pass and still listed: TERMINATE_THREAD did not take in this game.
-            if (h == kPrologue && std::find(g.endedIds.begin(), g.endedIds.end(), id) != g.endedIds.end() && g.prologueKept++ == 0)
-                logf("freeroam: the prologue (thread %d) is still running after it was ended: this game does not let it go", id);
-            g_step = "freeroam: end script";
-            SCRIPT::TERMINATE_THREAD(id);
-            ended.push_back(id);
+            // Asked, never TERMINATE_THREAD: that can fault in the game's script table and freeze the screen.
+            if (std::find(g.exitAsked.begin(), g.exitAsked.end(), id) != g.exitAsked.end()) {
+                if (h == kPrologue && now - g.lastKill > 5000 && g.prologueKept++ == 0)
+                    logf("freeroam: the prologue (thread %d) is still running after it was asked to exit: this game does not let it go", id);
+                continue;
+            }
+            g.exitAsked.push_back(id);
+            g_step = "freeroam: ask script to exit";
+            SCRIPT::_REQUEST_THREAD_EXIT(id);
             if (h == kPrologue) {
                 if (!g.prologueFirst) g.prologueFirst = now;
                 ++g.prologueEnded;
@@ -195,7 +201,7 @@ void scanScripts(Ped me, uint64_t now) {
             g.lastKill = now;
             g.lastIntruderRan = now - g.intruderSince;
             // The story starts it again about once a second: log the first time, then every 100.
-            if (g.killed % 100 == 0) logf("freeroam: ended script %08X (thread %d), %d times so far", h, id, g.killed + 1);
+            if (g.killed % 100 == 0) logf("freeroam: asked script %08X to exit (thread %d), %d times so far", h, id, g.killed + 1);
             ++g.killed;
         }
     }
@@ -204,7 +210,6 @@ void scanScripts(Ped me, uint64_t now) {
         v.erase(std::remove_if(v.begin(), v.end(), [](auto& t) { return std::find(g.kill.begin(), g.kill.end(), t.second) != g.kill.end(); }), v.end());
         return v;
     };
-    if (pass) g.endedIds = ended;
     if (!intruder || pass) g.intruderSince = 0;
     if (quiet(now_list) != quiet(g.threads)) {
         std::string added, gone;

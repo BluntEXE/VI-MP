@@ -373,13 +373,12 @@ pending_guard=1
 
 ; A vehicle's look and state between games, from whoever drives it. veh_state=0: all of it off.
 ; veh_look=1: its variant, paint and fitted parts (the game's preset); a copy that differs applies it. [veh look:]
-; veh_parts=1: doors open or broken off, burst tyres, broken windows, body and engine health. veh_burnout=1:
-; spinning the wheels on the spot. veh_lights=1: headlights and high beams (read as the game's own code reads them,
-; each function checked against the dump first). [veh state:] [veh lights:]
+; veh_parts=1: doors open or broken off, burst tyres, broken windows, body and engine health.
+; veh_lights=1: headlights and high beams (read as the game's own code reads them, each function checked against the
+; dump first). [veh state:] [veh lights:]
 veh_state=1
 veh_look=1
 veh_parts=1
-veh_burnout=1
 veh_lights=1
 ; Custom paint (the PAINT1/PAINT2 mod items), the siren and the police parts always go. [veh paint:]
 ; veh_wreck=1: a car that blows up in its driver's game blows up in yours too (a copy made of a wreck, quietly). 0: it

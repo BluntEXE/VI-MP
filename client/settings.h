@@ -290,7 +290,6 @@ void debugRows(std::vector<Opt>& o) {
     o.push_back(modes("car_copies_max", V, "Car copies at most", "The most cars of other players made at once; the farthest wait.", &g_cfg.carCopiesMax,
                       {{"16", "16"}, {"32", "32"}, {"64", "64"}, {"96", "96"}, {"128", "128"}}));
     o.push_back(dtoggle("veh_parts", V, "Vehicle damage", "Doors, tyres, windows, body and engine health.", &g_cfg.vehParts));
-    o.push_back(dtoggle("veh_burnout", V, "Burnouts", "Burnouts shown on copies.", &g_cfg.vehBurnout));
 
     const char* O = "Outfits";
     o.push_back(modes("outfit_mode", O, "Outfit mode", "How copies are dressed; changing it dresses them again.", &g_cfg.outfitMode,

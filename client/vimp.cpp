@@ -306,7 +306,6 @@ struct Settings {
     bool vehLook = true;                     // veh_look=0: the preset (variant, paint, parts) is left alone
     bool vehParts = true;                    // veh_parts=0: doors, tyres, windows and health are left alone
     bool vehLights = true;                   // veh_lights=0: headlights and high beams are not read or put on
-    bool vehBurnout = true;                  // veh_burnout=0: a copy does not burn out
     // The weapon in a copy's hand (weaponsync.h).
     // What a player carries and does with their hands (gear.h, gearsync.h); off until tested in game.
     bool bodyWeapons = true;                 // body_weapons=0 (with loadout_sync): carried weapons not shown on the body
@@ -609,6 +608,7 @@ void reset();
 namespace vsync {  // vehsync.h
 void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& d);
 void onHit(uint16_t net, uint8_t windows, uint8_t tyres);
+void onDoors(uint16_t net, uint8_t moved, uint8_t open);
 void forget(uint16_t net);
 void reset();
 }
@@ -1302,7 +1302,6 @@ void loadSettings() {
     g_cfg.vehState = iniString("veh_state", "1") != "0";
     g_cfg.vehLook = iniString("veh_look", "1") != "0";
     g_cfg.vehParts = iniString("veh_parts", "1") != "0";
-    g_cfg.vehBurnout = iniString("veh_burnout", "1") != "0";
     g_cfg.vehLights = iniString("veh_lights", "1") != "0";
     g_cfg.bodyWeapons = iniString("body_weapons", "1") != "0";
     g_cfg.lookSync = iniString("look_sync", "1") != "0";
@@ -1430,10 +1429,10 @@ void loadSettings() {
     if (!iniString("duck_detect", "").empty() || !iniString("duck_height", "").empty())
         logf("duck options: duck_detect and duck_height in vimp.ini are no longer read: the crouch button, checked by the "
              "head, always tells a crouch");
-    logf("port options: pending_guard %s, veh_state %d, veh_look %d, veh_parts %d, veh_burnout %d, veh_lights %d, "
+    logf("port options: pending_guard %s, veh_state %d, veh_look %d, veh_parts %d, veh_lights %d, "
          "outfit_sync %d, outfit_body %d, outfit_allow %d, outfit_mode %d",
          g_cfg.pendingGuard == 2 ? "watch" : g_cfg.pendingGuard ? "1" : "0", (int)g_cfg.vehState, (int)g_cfg.vehLook,
-         (int)g_cfg.vehParts, (int)g_cfg.vehBurnout, (int)g_cfg.vehLights,
+         (int)g_cfg.vehParts, (int)g_cfg.vehLights,
          (int)g_cfg.outfitSync, g_cfg.outfitBody, (int)g_cfg.outfitAllow, g_cfg.outfitMode);
     logf("pvp options: copy_target %d, damage_sync %d, damage_by_me %d, hurt_apply %d, shot_sync %d, death_sync %d, aim_sync %d",
          (int)g_cfg.copyTarget, (int)g_cfg.damageSync, g_cfg.damageByMe, g_cfg.hurtApply, (int)g_cfg.shotSync, (int)g_cfg.deathSync, (int)g_cfg.aimSync);
@@ -2343,6 +2342,7 @@ bool g_srvVehicles = false;  // the server answered HELLO_VEHICLES
 bool g_srvParks = false;     // ... and said it takes KIND_PARK (a car we leave behind stays, kept by it)
 bool g_srvPushes = false;    // ... and said it takes KIND_PUSH (a car no one drives is ours while we push it)
 bool g_srvRams = false;      // ... also from farther off, when our car is about to hit it (VEHICLES_RAM)
+bool g_srvVehDoors = false;  // the server answered HELLO_VEH_DOORS: doors we open or shut on a copy go to its owner
 bool g_srvVehHits = false;   // the server answered HELLO_VEH_HITS: windows and tyres we break on a copy go to its owner
 struct VehInfo {
     uint16_t owner = 0, epoch = 0;   // owner 0: the server keeps it, still
@@ -2748,6 +2748,15 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
     if (kind == KIND_HELLO_VEH_HITS) {
         if (b.empty() && !g_srvVehHits) logf("veh hits: the server passes windows and tyres we break on a car to its owner");
         if (b.empty()) g_srvVehHits = true;
+        return true;
+    }
+    if (kind == KIND_HELLO_VEH_DOORS) {
+        if (b.empty() && !g_srvVehDoors) logf("veh doors: the server passes doors we open or shut on a car to its owner");
+        if (b.empty()) g_srvVehDoors = true;
+        return true;
+    }
+    if (kind == KIND_VEH_DOORS) {
+        if (b.size() >= 4) vsync::onDoors(rd16(b, 0), b[2], b[3]);
         return true;
     }
     if (kind == KIND_VEH_HIT) {
@@ -3695,12 +3704,15 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_srvPushes = false;
             g_srvRams = false;
             g_srvVehHits = false;
+            g_srvVehDoors = false;
             g_deferredVehicleGrants.clear();
             g_vehInfo.clear();
             g_netOwner.clear();
             sendBlob(10, {});                    // KIND_HELLO_VEHICLES: we take vehicles handed over
-            if (g_cfg.vehState && g_cfg.vehParts)
+            if (g_cfg.vehState && g_cfg.vehParts) {
                 sendBlob(KIND_HELLO_VEH_HITS, {});  // we tell a car's owner what we break on it, and break what we are told
+                sendBlob(KIND_HELLO_VEH_DOORS, {});  // and the doors we open or shut on it
+            }
             tuningsync::hello();
             deformationsync::hello();
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
@@ -5298,7 +5310,14 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         vz = p.vel[2];
         ++rm.car.carried;
     }
-    if (!still || arrestDrift) gta::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(vx, vy, vz));  // SET_ENTITY_VELOCITY
+    // V5: a copy left alone falls asleep, and the game runs no wheels on a car that sleeps: it burnt nothing out with its
+    // driver's pedals in it. ACTIVATE_PHYSICS does not wake it; the pull to its place, written every frame, does.
+    const bool burning = grounded && rm.controlsAt && now - rm.controlsAt <= 2000 && anim::burnoutPedals(rm.controls);
+    // The tyres smoke only while they slide over the ground: on a car held perfectly still they gave one puff and no more
+    // (seen in the game, the same car on the same spot). So one that burns out where it stands rocks by 5 mm.
+    if (burning && poseHoriz < 0.5f) vx += 0.15f * static_cast<float>(std::sin(static_cast<double>(now) * 0.03));
+    if (!still || arrestDrift || burning)
+        gta::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(vx, vy, vz));  // SET_ENTITY_VELOCITY
     // Its owner's spin shapes its angles between poses and past the newest (above); its angular velocity is never
     // written (in 0.2.9-beta.4 two players could not get out of their cars while it was written on the other's copy
     // near them, and the host has SET_ENTITY_ANGULAR_VELOCITY as inferred, not checked).

@@ -175,7 +175,7 @@ The next copy starts as soon as one is read back, not when its outfit is release
 never dressed before those that change clothes, the nearest first, and a longer wait counts as being nearer.
 
 VEHSTATE flags: bit 0 burnout, bit 1 headlights on, bit 2 high beams, bit 3 siren, bits 4 and 5 left and
-right indicators (a copy shows them; a client does not send them yet: no reader of a vehicle's indicators is known), bit 6 the sender could read the lights, bit 7 paint items follow (u32 PAINT1 item, u32 PAINT2 item; 0: not said, the copy keeps its own).
+right indicators (both: the hazard lights; a client before HELLO_VEH_DOORS existed never sends them), bit 6 the sender could read the lights, bit 7 paint items follow (u32 PAINT1 item, u32 PAINT2 item; 0: not said, the copy keeps its own).
 Without bit 6 bits 1 and 2 say nothing and a copy's lights are left alone. A copy compares them with its own reading and sets what differs (`veh_lights`).
 After all of that (11 bytes, or 19 with paint) one more byte may follow, flags2, sent only when it is not 0 (an
 older reader stops before it): bit 0 the vehicle blew up (IS_ENTITY_DEAD in its driver's game, `veh_wreck`). Its
@@ -361,6 +361,8 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 75 | OBJ_MOVED | u32 model, f32 x, y, z its home (where it stands on the map), u8 1 at rest / 0 moving, f32 x, y, z, f32 rotation x, y, z (radians, order 2) | Both ways, between sides that both said `OBJECTS_MOVES` in HELLO_OBJECTS: a loose object of the map that a player moved. Empty, from the server: put them all back. See [Loose objects](#loose-objects). |
 | 76 | HELLO_BLANK_PLATES | empty | Client before HELLO_PLATES ("I can show a blank plate"), then server reply, just before its HELLO_PLATES ("I take and pass on a PLATE without text"). Without an answer a client does not blank the plate of a shared vehicle. |
 | 77 | TUNING_ASK | u16 net, u16 epoch, u8 emptied, u8 items, u32 slot hash for each emptied, u32 item hash for each item (1 to 64 hashes in all, none 0 or repeated within its kind) | Server to a vehicle's owner after HELLO_TUNING, when a server script calls `SetVehicleTuningParts`. See [Vehicle tuning](#vehicle-tuning). |
+| 79 | HELLO_VEH_DOORS | empty | Client after HELLO_VEHICLES ("I tell a car's owner which doors I move on my copy of it, and move mine when I am told"), then server reply ("I pass VEH_DOORS on"). 78 is kept for a pending feature. See [Doors others open](#doors-others-open). |
+| 80 | VEH_DOORS | u16 vehicle net, u8 doors moved, u8 which of them are open (bit = index 0..5, as in VEHSTATE: 4 the hood, 5 the trunk) | Client to a server that answered HELLO_VEH_DOORS: I moved these on my copy of this vehicle. Server to the vehicle's owner, as it came, when that owner said HELLO_VEH_DOORS. |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -470,6 +472,22 @@ breaks a window the owner shot itself. A copy whose window breaks while it is in
 made) smashes it (`SMASH_VEHICLE_WINDOW`, the glass falls); a window already gone when the copy is made is removed, as
 before. When neither side says HELLO_VEH_HITS (an older client or server), nothing is sent and a window shot on a copy
 stays broken in the shooter's game only, as before.
+
+## Doors others open
+
+A door, the hood or the trunk a player opens or shuts on their copy of someone else's car moved in that player's game
+only (D2 in `docs/SYNC-STATUS.md`). A client that said HELLO_VEH_DOORS and was answered looks at the copies within 10 m
+that stand still with nobody getting in or out. A door that was as its owner says and now is not, on two looks in a row,
+goes to the server in a VEH_DOORS, once. The server passes it on to the vehicle's owner (`on_veh_doors`,
+server/src/lib.rs) only when:
+
+- the owner is another player who said HELLO_VEH_DOORS (a car the server holds goes to whoever comes near it first);
+- the sender is in the vehicle's routing bucket within `VEH_DOORS_REACH` (15 m) of its last pose;
+- the sender has sent fewer than `VEH_DOORS_PER_S` (8) VEH_DOORS in the current second.
+
+The owner's game moves the door on the car itself and its next VEHSTATE takes it to everyone. A door counts as open from
+0.3 of its way and as shut again under 0.1 (the game's own "fully open" is over 0.99, so a door left ajar was sent as
+shut). When a side does not say HELLO_VEH_DOORS, nothing is sent and the door moves in one game only, as before.
 
 ## Props of scripts
 
