@@ -12,6 +12,7 @@
 #include <shellapi.h>
 
 #include "nui.h"
+#include "discord_presence.h"
 #include "nui_frame.h"
 #include "nui_surface.h"
 #include "frame_capture.h"
@@ -116,6 +117,7 @@ struct BlipOptions {
 };
 
 struct Vm {
+    discord_presence::Activity presence;
     std::map<int, BlipOptions> blips;
     bool pendingBlips = false;
     std::string name;
@@ -2295,6 +2297,41 @@ int h_server_endpoint(lua_State* L) {
     return 1;
 }
 
+// Each VM owns its entire activity. A stopped VM cannot leave its links on another server's status.
+static discord_presence::Mailbox g_presence;
+static uint64_t g_revision = 0;
+static bool g_presenceDirty = false;
+
+static void flushPresence() {
+    if (!g_presenceDirty) return;
+    const discord_presence::Activity* current = nullptr;
+    for (const auto& vm : g_vms)
+        if (vm->presence.revision && (!current || vm->presence.revision > current->revision))
+            current = &vm->presence;
+    g_presenceDirty = !g_presence.publish(current);
+}
+
+int h_discord_presence(lua_State* L) {
+    const auto index = luaL_checkinteger(L, 1);
+    auto& a = vmOf(L)->presence;
+    if (index < 0 || index >= 10 || index == 7 || index == 9) return 0;
+    const auto slot = static_cast<size_t>(index);
+    const bool button = slot >= 6;
+    size_t len = 0, urlLen = 0;
+    const char* value = luaL_optlstring(L, 2, "", &len);
+    const char* url = button ? luaL_optlstring(L, 3, "", &urlLen) : "";
+    // Bound the bytes before copying from Lua. The launcher checks characters and URLs independently.
+    const size_t limit = slot == 0 ? 20 : button ? 128 : (slot == 2 || slot == 4) ? 256 : 512;
+    if (len > limit || urlLen > 512 || std::memchr(value, 0, len) || std::memchr(url, 0, urlLen)) return 0;
+    if (button && (!len || !urlLen)) len = urlLen = 0;
+    a.fields[slot].assign(value, len);
+    if (button) a.fields[slot+1].assign(url, urlLen);
+    // Clearing the description relinquishes the entire override until the next setter.
+    a.revision = (slot == 1 && len == 0) ? 0 : ++g_revision;
+    g_presenceDirty = true;
+    return 0;
+}
+
 int h_game_build(lua_State* L) {
     lua_pushinteger(L, g_env.gameBuild ? static_cast<lua_Integer>(g_env.gameBuild()) : 0);
     return 1;
@@ -3381,6 +3418,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"entity_pool", h_entity_pool},
         {"load_file", h_load_file}, {"resource_state", h_resource_state}, {"resource_path", h_resource_path},
         {"resources", h_resources}, {"joaat", h_joaat}, {"my_server_id", h_my_server_id},
+        {"discord_presence", h_discord_presence},
         {"server_endpoint", h_server_endpoint}, {"game_build", h_game_build},
         {"voice", h_voice}, {"voice_ptt", h_voice_ptt}, {"voice_talking", h_voice_talking}, {"voice_state", h_voice_state},
         {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
@@ -3640,7 +3678,9 @@ void stopResource(const std::string& nameIn) {
         shot = g_shots.erase(shot);
     }
     lua_close((*it)->L);
+    if ((*it)->presence.revision) g_presenceDirty = true;
     g_vms.erase(it);
+    flushPresence();
     if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
     if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);
@@ -3961,6 +4001,7 @@ void rollUsage(uint64_t now) {
 }
 
 void tick() {
+    flushPresence();
     g_tellingError = false;
     forgetLists();
     if (g_nuiProfileUntil && GetTickCount64() >= g_nuiProfileUntil) {

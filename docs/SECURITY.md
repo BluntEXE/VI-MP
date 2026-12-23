@@ -111,9 +111,14 @@ in `server.cfg`); versions without it never contact the masterlist.
   profile, through Discord's local pipe (`\\.\pipe\discord-ipc-0`), not over the network (`cli/src/discord.rs`). It
   says: that you are in the launcher; or that you play, with the server's name, its players, how long, and a Join
   button to `https://vimp.app/join/<server address>`; or that you host a server, with its name. Discord then shows
-  this to the people who can see your profile. Discord itself shows buttons to others only, never to you.
+  this to the people who can see your profile. To verify that the buttons open their links, view the profile from a second account.
 - A server on a private or local address (`192.168.x.x`, `10.x.x.x`, `127.0.0.1`, a name without a dot...) gets no
   Join button: nobody outside could reach it. Its name still shows.
+- In Show the server mode a client resource may supply the application ID, text, asset keys, hover text and up to
+  two HTTPS buttons. These are server-provided content. Only follow links you trust. A resource supplying its
+  own status replaces the built-in activity, including the default Join link. The game and launcher share one
+  bounded local memory section per launch. The launcher validates the fields and builds the RPC message itself.
+  Private and Off never use the resource's application ID, text, images or links.
 - No account, token or password is involved, and nothing is read back from Discord. With Discord closed, the
   launcher looks for the pipe again every 30 seconds and does nothing else.
 - While you play, the launcher asks the server itself for its name and players every 30 seconds (the same UDP
