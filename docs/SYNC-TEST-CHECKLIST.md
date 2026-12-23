@@ -242,6 +242,16 @@ communication is not covered.
 - **S33**: 32- and 64-player runs verified in `docs/NETBENCH-PHASE0.md`.
 - **S34**: Set `set vimp_sync_scoreboard on` in `server.cfg` and press **F4** in game (`scoreboard_key` in `vimp.ini`, default `F4`) to log a live `scoreboard(F4):` summary of RTT, remotes, vehicles, NPCs, traffic, objects, and crime state.
 
+### R6 — Scripted visibility ranges
+
+With the default range, place A and B 550 m apart in the same bucket. Log `playerEnteredScope` and
+`playerLeftScope` on the server. Run each call separately, waiting for the scope change before the next.
+
+1. `SetPlayerCullingRadius(a, 700.0)` brings B into A's scope only.
+2. `SetEntityDistanceCullingRadius(GetPlayerPed(b), 150.0)` takes B out again.
+3. Reset B's entity radius to `0.0` and check that B returns to A's scope.
+4. Reset A's player radius to `0.0` and check that B leaves. A stays outside B's scope throughout.
+
 ## Phase 7 — Global Player Map Blips (S35)
 
 Keep the feature off unless the server intentionally shares every live player's position with every participating
