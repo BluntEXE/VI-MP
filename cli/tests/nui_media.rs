@@ -40,6 +40,8 @@ struct Helper {
     child: Child,
     game: TcpStream,
     data: std::path::PathBuf,
+    /// Frames read while another kind was awaited.
+    waiting: Vec<(u8, Vec<String>)>,
 }
 
 impl Drop for Helper {
@@ -57,9 +59,8 @@ impl Helper {
         std::fs::create_dir_all(&data).unwrap();
         let mut child = Command::new(env!("CARGO_BIN_EXE_vimp"))
             .args(["nui", "--port", &listener.local_addr().unwrap().port().to_string()])
-            .args(["--pid", &std::process::id().to_string(), "--surface"])
+            .args(["--pid", &std::process::id().to_string(), "--surface", "--fake-media"])
             .env("LOCALAPPDATA", &data)
-            .env("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", "--use-fake-device-for-media-stream")
             .spawn()
             .unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -76,7 +77,7 @@ impl Helper {
         };
         game.set_nonblocking(false).unwrap();
         game.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
-        Helper { child, game, data }
+        Helper { child, game, data, waiting: Vec::new() }
     }
 
     fn send(&mut self, kind: u8, fields: &[&str]) {
@@ -89,8 +90,11 @@ impl Helper {
         self.game.write_all(&body).unwrap();
     }
 
-    /// The next frame of `kind`; the others are printed, so a failure shows them.
+    /// The next frame of `kind`; the others wait their turn. All are printed, so a failure shows them.
     fn next(&mut self, kind: u8) -> Vec<String> {
+        if let Some(at) = self.waiting.iter().position(|(k, _)| *k == kind) {
+            return self.waiting.remove(at).1;
+        }
         loop {
             let mut len = [0; 4];
             self.game.read_exact(&mut len).unwrap_or_else(|e| panic!("no frame {kind} came: {e}"));
@@ -106,6 +110,7 @@ impl Helper {
             if body[0] == kind {
                 return fields;
             }
+            self.waiting.push((body[0], fields));
         }
     }
 

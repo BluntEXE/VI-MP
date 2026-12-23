@@ -849,7 +849,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     // slow the pages' timers).
     let builder = if surface_mode {
         use wry::WebViewBuilderExtWindows;
-        builder.with_additional_browser_args(SURFACE_BROWSER_ARGS)
+        // For cli/tests/nui_media.rs. WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS in an elevated process,
+        // which GitHub's runners are.
+        let fake = if args.iter().any(|a| a == "--fake-media") { " --use-fake-device-for-media-stream" } else { "" };
+        builder.with_additional_browser_args(format!("{SURFACE_BROWSER_ARGS}{fake}"))
     } else {
         builder
     };
