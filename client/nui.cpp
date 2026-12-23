@@ -11,8 +11,10 @@
 #include "gamewindow.h"
 #include "game_view.h"
 #include "nui_surface.h"
+#include "serverkeys.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <set>
 #include <utility>
@@ -39,6 +41,10 @@ enum : uint8_t {
     FROM_GAME_VIEW = 18,  // first local game view request, shared section named after the helper PID
     TO_ZINDEX = 19,
     TO_RAW_ROUTE = 20,
+    FROM_MEDIA_ASK = 40,  // the microphone and the webcam (nui_media.h)
+    TO_MEDIA_ANSWER = 41,
+    FROM_MEDIA_LIVE = 42,
+    TO_MEDIA_REVOKE = 43,
 };
 // The player's own pages (personal.h), apart from the resources' (an older page window ignores these kinds).
 enum : uint8_t { TO_PFILE = 7, TO_PPAGE = 8, TO_PDROP = 9, TO_PMESSAGE = 12 };
@@ -61,6 +67,9 @@ std::set<std::string> g_personal;  // the player's own pages shown
 std::map<std::string, bool> g_keepInputByRes;
 std::string g_focusRes;    // the resource that holds the focus ("" none)
 bool g_kb = false, g_cursor = false;
+bool g_kbSuspended = false;   // suspendKeyboard
+nui_media::Permissions g_media;
+std::string g_mediaFile;
 bool g_ingameWanted = false;  // in-game pages: the helper is asked for it (--surface)
 bool g_ingame = false;        // and it said it does it (FROM_SURFACE): pages are drawn in the game
 uint64_t g_logWindowStart = 0;
@@ -121,11 +130,18 @@ bool keepInputOf(const std::string& res) {
     return it != g_keepInputByRes.end() && it->second;
 }
 
+// The focus as the game's window should route it: a suspended keyboard goes to nobody's page.
+nuisurf::Focus surfaceFocus(bool keyboard, bool cursor, bool keep) {
+    return nuisurf::Focus{keyboard && !g_kbSuspended, cursor, keep};
+}
+
 void sendFocus(const std::string& res, bool keyboard, bool cursor, bool keep) {
+    // The window mode: only without the focus does the page window give the game the keyboard back.
+    if (g_kbSuspended && !g_ingame) keyboard = cursor = false;
     // Only allow taking foreground when activation is actually requested (keyboard, or cursor without keepInput).
     // In-game mode the page window never takes it: the game's own input goes to the page (nui_surface.cpp).
     if (!g_ingame && (keyboard || (cursor && !keep)) && g_procId) AllowSetForegroundWindow(g_procId);
-    nuisurf::setFocus(nuisurf::Focus{keyboard, cursor, keep}, res);
+    nuisurf::setFocus(surfaceFocus(keyboard, cursor, keep), res);
     std::string kb = keyboard ? "1" : "0", cu = cursor ? "1" : "0", ki = keep ? "1" : "0";
     frame(TO_FOCUS, {&res, &kb, &cu, &ki});
 }
@@ -206,6 +222,7 @@ void closeAll(const char* why) {
     g_cursor = false;
     g_failed = true;
     g_ingame = false;
+    g_media.clear();
     nuisurf::setFocus(nuisurf::Focus{});
     nuisurf::setShown(false);
     log(why);
@@ -258,6 +275,30 @@ bool sendQueued() {
     return true;
 }
 
+// What the player answered goes to the helper and to the file.
+void mediaStep() {
+    g_media.tick(GetTickCount64());
+    for (const auto& [request, allow] : g_media.takeReplies()) {
+        const std::string id = std::to_string(request), yes = allow ? "1" : "0";
+        frame(TO_MEDIA_ANSWER, {&id, &yes});
+    }
+    for (const auto& [res, kind] : g_media.takeRevoked()) {
+        const std::string what = nui_media::word(kind);
+        frame(TO_MEDIA_REVOKE, {&res, &what});
+        log("[" + res + "] may not use the " + nui_media::device(kind) + " any more");
+    }
+    std::string text;
+    if (g_mediaFile.empty() || !g_media.changed(text)) return;
+    // Written beside it and moved over it: a crash in between keeps the old answers.
+    const std::string fresh = g_mediaFile + ".new";
+    FILE* f = nullptr;
+    if (fopen_s(&f, fresh.c_str(), "wb") == 0 && f) {
+        const bool whole = fwrite(text.data(), 1, text.size(), f) == text.size();
+        if (fclose(f) == 0 && whole && MoveFileExA(fresh.c_str(), g_mediaFile.c_str(), MOVEFILE_REPLACE_EXISTING)) return;
+    }
+    log("cannot write " + g_mediaFile + ": the answer counts until the game closes");
+}
+
 std::string sanitizeLog(const std::string& s) {
     std::string out;
     out.reserve(std::min<size_t>(s.size(), 512));
@@ -302,7 +343,7 @@ void onConsole(void (*said)(const std::string&, int, const std::string&)) { g_sa
 
 bool ingame() { return g_ingame; }
 
-bool keyboardTaken() { return g_ingame && !g_focusRes.empty() && g_kb && !keepInputOf(g_focusRes); }
+bool keyboardTaken() { return g_ingame && !g_kbSuspended && !g_focusRes.empty() && g_kb && !keepInputOf(g_focusRes); }
 
 bool cursorTaken() { return !g_failed && !g_focusRes.empty() && g_cursor && !keepInputOf(g_focusRes); }
 
@@ -331,6 +372,7 @@ void drop(const std::string& res) {
     }
     if (!g_pages.erase(res)) return;
     if (g_focusRes == res) focus(res, false, false);
+    g_media.drop(res);
     frame(TO_DROP, {&res});
     shownChanged();
 }
@@ -503,7 +545,7 @@ void poll(const std::function<void(const std::string&, const std::string&, const
                     nuisurf::open(section.c_str(), static_cast<uint32_t>(ww), static_cast<uint32_t>(hh), frameEv.c_str(),
                                   input.c_str(), inputEv.c_str());
                     shownChanged();
-                    if (!g_focusRes.empty()) nuisurf::setFocus(nuisurf::Focus{g_kb, g_cursor, keepInputOf(g_focusRes)}, g_focusRes);
+                    if (!g_focusRes.empty()) nuisurf::setFocus(surfaceFocus(g_kb, g_cursor, keepInputOf(g_focusRes)), g_focusRes);
                 }
             }
         } else if (kind == FROM_GAME_VIEW) {
@@ -520,6 +562,18 @@ void poll(const std::function<void(const std::string&, const std::string&, const
                 }
                 const int lv = atoi(level.c_str());
                 if (++g_saidCount[lv == 2] <= 60) g_said(sanitizeLog(res), lv, text);
+            }
+        } else if (kind == FROM_MEDIA_ASK) {
+            std::string id, res, what;
+            if (takeField(p, n, id) && takeField(p, n, res) && takeField(p, n, what) && (what == "mic" || what == "cam")) {
+                const uint32_t request = static_cast<uint32_t>(strtoul(id.c_str(), nullptr, 10));
+                if (g_pages.count(res)) g_media.ask(request, res, what == "mic" ? nui_media::Kind::Mic : nui_media::Kind::Cam, GetTickCount64());
+            }
+        } else if (kind == FROM_MEDIA_LIVE) {
+            std::string res, mic, cam;
+            if (takeField(p, n, res) && takeField(p, n, mic) && takeField(p, n, cam) && g_pages.count(res)) {
+                g_media.live(res, mic == "1", cam == "1");
+                log("[" + sanitizeLog(res) + "] microphone " + (mic == "1" ? "in use" : "off") + ", webcam " + (cam == "1" ? "in use" : "off"));
             }
         } else if (kind == FROM_HELLO) {
             log("the page window is ready");
@@ -542,6 +596,7 @@ void poll(const std::function<void(const std::string&, const std::string&, const
         g_inOff += 4 + static_cast<size_t>(len);
     }
     compact(g_in, g_inOff);
+    mediaStep();
     nuisurf::takeLog(g_log);
     std::string why;
     if (g_ingameWanted && nuisurf::failed(why)) surfaceOff(why);
@@ -579,6 +634,27 @@ void personalMessage(const std::string& name, const std::string& json) {
 bool hasPersonal() { return !g_personal.empty(); }
 
 bool usable() { return !g_failed; }
+
+void mediaInit(const std::string& file, const std::string& server) {
+    g_mediaFile = file;
+    std::string text;
+    FILE* f = nullptr;
+    if (fopen_s(&f, file.c_str(), "rb") == 0 && f) {
+        char buf[4096];
+        for (size_t got; text.size() < (1u << 20) && (got = fread(buf, 1, sizeof buf, f)) > 0;) text.append(buf, got);
+        fclose(f);
+    }
+    g_media.load(text);
+    g_media.server(serverkeys::normalize(server));
+}
+
+nui_media::Permissions& media() { return g_media; }
+
+void suspendKeyboard(bool on) {
+    if (g_kbSuspended == on) return;
+    g_kbSuspended = on;
+    if (!g_failed && !g_focusRes.empty()) sendFocus(g_focusRes, g_kb, g_cursor, keepInputOf(g_focusRes));
+}
 
 bool openDevTools() {
     if (!g_proc || g_failed) return false;
