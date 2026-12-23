@@ -20,7 +20,7 @@ from [FIVEM-NATIVES.md](FIVEM-NATIVES.md), which `tools/compat_report.py` genera
 | FiveM's own functions | [Counts by side](FIVEM-NATIVES.md) | Entity functions depend on which data is synced |
 | State bags | Player, global, entity | Fully possible |
 | Resources | `fxmanifest` (run as Lua), `server.cfg`, hot `restart`/`ensure`/`start`/`stop`/`refresh` | Possible. Missing: cached download |
-| NUI | WebView2 window over the game: `ui_page`, `loadscreen`, messages, callbacks, focus | Done for menus, HUDs and loading screens. No DUI, no exclusive fullscreen |
+| NUI | WebView2 window over the game: `ui_page`, `loadscreen`, messages, callbacks, focus | Done for menus, HUDs, loading screens and pages on objects (DUI). No runtime textures |
 | Voice | Functions that only keep state | Possible with our own voice. It will not be real Mumble |
 | Entities and OneSync | Players synced by hand | Partial. There is no game netcode: each thing is synced separately |
 | ACE permissions | Done | Complete |
@@ -183,9 +183,10 @@ registry (section 9). `entityCreated` runs when a player claims a vehicle or a s
 kind after the entity; `entityRemoved` when one goes, with the last owner, the kind and why
 ([RESOURCES.md](RESOURCES.md)).
 
-**Needs research.** `gameEventTriggered` and the `CEventNetwork...` events (damage, death, entering a vehicle) come
-from GTA V's network event system. In GTA VI the equivalent has to be found, or emulated by comparing state every
-frame. The `baseevents` resource (`baseevents:onPlayerDied`, `enteredVehicle`) is pure Lua over natives and will
+**Partly there.** `gameEventTriggered`, on the client, with `CEventNetworkEntityDamage` (players and people hurt or
+killed) and `CEventNetworkPlayerEnteredVehicle`, in FiveM's places. GTA V raises them from its network event system;
+VI:MP makes them from the hits it passes and the health it sees, so vehicle damage, `CEventNetworkVehicleUndrivable`
+and the other `CEvent...` do not exist ([CLIENT-API.md](CLIENT-API.md#game-events) lists the differences). The `baseevents` resource (`baseevents:onPlayerDied`, `enteredVehicle`) is pure Lua over natives and will
 work as soon as those natives exist.
 
 ## 3. Exports
@@ -415,7 +416,9 @@ rewriting and HTTP Range requests (`206`). `SendNUIMessage` (table), `SendNuiMes
 `RegisterRawNuiCallback`, `UnregisterRawNuiCallback`, `SetNuiFocus`,
 `SetNuiFocusKeepInput` (`WS_EX_NOACTIVATE` for cursor-only focus; key mappings and voice PTT active when keeping
 input), `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`,
-`GetParentResourceName()`, and `invokeNative('openUrl', url)` work. Missing: DUI and `SendLoadingScreenMessage`.
+`GetParentResourceName()`, and `invokeNative('openUrl', url)` work. `CreateDui` and its functions
+work too, but not FiveM's runtime textures: a page goes on an object with `SetVimpDuiOnEntity`
+([NUI.md](NUI.md#what-fivem-has-and-vimp-cannot-offer)).
 With no page, callbacks that look like "ready" are still called once. In place of the `screenshot-basic` resource,
 `TakeVimpScreenshot(options, cb)` gives a JPEG data URI of the game's frame without the pages on it
 even before a page opens. `getUserMedia` works, and the player allows the microphone and the webcam per server and
@@ -439,7 +442,7 @@ it can switch to option 2. Either way these have to be provided: `nui://resource
 `https://cfx-nui-resource/`, `GetParentResourceName()` in the page, callbacks through `fetch`, `SetNuiFocus`,
 `SetNuiFocusKeepInput`, `IsNuiFocused` and `SendLoadingScreenMessage`.
 
-**Not for now.** DUI and runtime textures.
+**Not possible for now.** Runtime textures (`CreateRuntimeTxd`, `AddReplaceTexture`): GTA VI has no natives for them.
 
 ## 8. Voice
 

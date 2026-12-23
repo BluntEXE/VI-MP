@@ -300,5 +300,12 @@ struct ScenarioAsk {
     uint32_t seq = 0;
 };
 ScenarioAsk lastScenarioAsk();
+// gameEventTriggered (gameevents.h): whether a resource listens to it, the event itself (its name and arguments), and
+// the handle scripts know an entity by (0: none). A remote player's index is kRemotePlayer + its server id, as
+// prelude.lua's REMOTE.
+constexpr int kRemotePlayer = 1000;
+bool gameEventsWanted();
+void gameEvent(const std::string& name, const std::vector<int64_t>& args);
+int handle(const Entity& e);
 
 }  // namespace scripts

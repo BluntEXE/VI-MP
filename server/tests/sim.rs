@@ -3745,6 +3745,48 @@ mod pvp {
         assert_eq!(deaths(&mut w), vec![(idb, None, 0)]);
     }
 
+    /// KIND_DAMAGE, for the clients' gameEventTriggered: a hit and then the death go to the players around whose scripts
+    /// listen (HELLO_DAMAGE), the shooter among them; not to the victim, nor to who never asked or is far away.
+    #[test]
+    fn damage_is_told_to_the_listeners_around() {
+        let told = |c: &Client| -> Vec<(u16, u16, u16, bool, u64)> {
+            c.blobs.iter().filter(|(k, _)| *k == blob::KIND_DAMAGE).filter_map(|(_, b)| blob::read_damage(b)).collect()
+        };
+        for seed in 1..=2 {
+            let (mut w, a, b) = two(Config::default(), 0.20, seed);
+            let (near_by, quiet, far) = (w.add("Caro"), w.add("Dino"), w.add("Eva"));
+            let run = |w: &mut World, ms: u64| {
+                w.run(ms, |w| {
+                    for (i, x) in [(a, 0.0), (b, 5.0), (near_by, 10.0), (quiet, 15.0), (far, 5_000.0)] {
+                        w.walk(i, at(x));
+                    }
+                })
+            };
+            run(&mut w, 2_000);
+            for i in [a, b, near_by, far] {
+                w.cl[i].send_blob(blob::KIND_HELLO_DAMAGE, &[]);
+            }
+            run(&mut w, 2_000);
+            assert!(w.cl[a].blobs.iter().any(|(k, _)| *k == blob::KIND_HELLO_DAMAGE), "answered");
+            let (ida, idb) = (w.id(a), w.id(b));
+            w.cl[a].send_blob(blob::KIND_HIT, &blob::hit(idb, 120, PISTOL));
+            run(&mut w, 2_000);
+            w.cl[b].set_node(idb, NODE_HEALTH, health(0, true));
+            run(&mut w, 2_000);
+            // Alive again, then a fall: nobody did it.
+            w.cl[b].set_node(idb, NODE_HEALTH, health(200, false));
+            run(&mut w, 1_000);
+            w.cl[b].set_node(idb, NODE_HEALTH, health(0, true));
+            run(&mut w, 2_000);
+            let want = vec![(idb, ida, 120, false, PISTOL), (idb, ida, 0, true, PISTOL), (idb, 0, 0, true, 0)];
+            assert_eq!(told(&w.cl[a]), want, "seed {seed}: the shooter");
+            assert_eq!(told(&w.cl[near_by]), want, "seed {seed}: who sees it");
+            for i in [b, quiet, far] {
+                assert!(told(&w.cl[i]).is_empty(), "seed {seed}: client {i}");
+            }
+        }
+    }
+
     #[test]
     fn with_vimp_pvp_off_no_hit_arrives() {
         let cfg = Config { pvp: vimp_server::pvp::Rule::Off, ..Config::default() };
@@ -4542,6 +4584,22 @@ fn people_are_shared_after_hello_npcs_within_their_own_limit() {
         }
         core.step(300);
         assert_eq!(hurt(items(&mut core, addr(1))), Some((peds[0], idb, 30, 0xABCD)), "Ana's game is told who hit its person");
+        // KIND_DAMAGE: once Bea's scripts listen, she is told of her hit on it, and of its death, credited to her.
+        for it in blob::split(blob::KIND_HELLO_DAMAGE, &[]).into_iter().chain(blob::split(blob::KIND_NPC_HIT, &hit)) {
+            bsend(&mut core, it, 301);
+        }
+        core.step(302);
+        send(&mut core, Item::Node { net: peds[0], node: NODE_HEALTH, version: 1, data: health(0, true) }, 303);
+        core.step(304);
+        let told: Vec<_> = items(&mut core, addr(2))
+            .into_iter()
+            .filter_map(|i| match i {
+                Item::Blob { kind: blob::KIND_DAMAGE, data, .. } => blob::read_damage(&data),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(told, vec![(peds[0], idb, 30, false, 0xABCD), (peds[0], idb, 0, true, 0xABCD)]);
+        items(&mut core, addr(1));
         // Ana hitting her own person: nothing (her game hurt it itself).
         for it in blob::split(blob::KIND_NPC_HIT, &hit) {
             send(&mut core, it, 310);

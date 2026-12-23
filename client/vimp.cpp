@@ -27,6 +27,7 @@
 #include <atomic>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -98,6 +99,7 @@
 #include "outfit_reader.h"
 #include "bodyshape.h"
 #include "combat.h"
+#include "gameevents.h"
 #include "speclists.h"
 #include "stun.h"
 #include "emote.h"
@@ -618,6 +620,10 @@ void onNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& d);
 void onRefsNode(uint16_t net, const std::vector<uint8_t>& d);
 void forgetCopy(uint16_t net, uint64_t now);
 void reset();
+}
+namespace gesync {  // gameeventsync.h
+void reset();
+bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 }
 namespace csync {  // combatsync.h
 bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now);
@@ -1703,6 +1709,7 @@ struct Remote {
     // Cover is stance 9.
     int8_t coverTook = -1;             // stance 9: -1 not checked yet, 1 the copy is in cover (task 413), 0 it is not
     uint64_t coverPutAt = 0;           // stance 9: when the copy was last put into cover
+    bool coverPeek = false;            // stance 9: up with its weapon out, its player aims or fires from cover (aimsync.h)
     float duckHeadBefore = 0;  // the copy's head over it just before TASK_DUCK (0: not measured)
     uint64_t duckCheckAt = 0;  // when to see whether TASK_DUCK lowered it (0: done)
     // The crouched motion state given to the copy (0 none, else its hash), when, and the head check
@@ -1716,6 +1723,8 @@ struct Remote {
     bool crouchTaskOn = false;
     uint64_t crouchTaskCheckAt = 0, crouchTaskCheckUntil = 0;
     crouch::Verify crouchVerify;
+    crouch::Hold crouchHold;  // a crouched copy the game stood up is crouched again
+    int crouchAgain = 0;      // how many times, for the log
     uint64_t crouchCheckUntil = 0;
     uint64_t crouchAt = 0, crouchCheckAt = 0;
     float crouchHeadBefore = 0;
@@ -3206,6 +3215,8 @@ void onItem(const Item& it, uint64_t now) {
             }
             else if (npcsync::onBlob(it.blobKind, body)) {
             }
+            else if (gesync::onBlob(it.blobKind, body)) {
+            }
             else if (wsync::onBlob(it.blobKind, body, now)) {
             }
             else if (it.blobKind == 49 /* KIND_HELLO_KEYS */) {
@@ -3683,6 +3694,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             tuningsync::hello();
             deformationsync::hello();
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
+            gesync::reset();                    // KIND_HELLO_DAMAGE goes once a script listens
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground
             logsend::hello();                    // KIND_HELLO_LOGS: we can send our log
             integrity::stop();                   // until this server asks:
@@ -4463,6 +4475,8 @@ void forgetBodyPlayback(Remote& rm) {
     rm.crouchTaskOn = false;
     rm.crouchTaskCheckAt = rm.crouchTaskCheckUntil = 0;
     rm.crouchVerify = {};
+    rm.crouchHold = {};
+    rm.crouchAgain = 0;
     rm.crouchState = 0;
     rm.crouchAt = rm.crouchCheckAt = rm.crouchCheckUntil = 0;
     rm.crouchHeadBefore = rm.duckHeadBefore = 0;
@@ -5879,6 +5893,12 @@ uint64_t currentWeapon(Ped me);
 void pushNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& data);
 void pushControls(uint16_t net, const std::vector<uint8_t>& data);
 void pushEvent(uint8_t event, const std::vector<uint8_t>& data, uint64_t now);
+// A copy in cover whose player aims or fires over it (aimsync.h, included after animsync.h, which asks it). Down: it
+// stays in cover; Up: it is up with its weapon out; Back: that is over, it goes into cover again.
+namespace aimsync {
+enum class CoverStep { Down, Up, Back };
+CoverStep coverFrame(uint16_t id, Remote& rm, const float pose[3], uint64_t now);
+}  // namespace aimsync
 }  // namespace
 #include "animsync.h"
 namespace {
@@ -10004,6 +10024,7 @@ std::vector<Entity> entityPool(int type) {
 }
 
 #include "crimesync.h"
+#include "gameeventsync.h"
 #include "polishsync.h"
 #include "passenger.h"
 #include "paxtest.h"
@@ -10078,6 +10099,7 @@ void netDisconnect(uint64_t now) {
     wsync::reset();  // a clock the server stopped runs again
     g_controlsVersion.clear();
     scripts::reset();
+    gesync::reset();
     propsync::leave();
     drops::reset();
     logsend::reset();
@@ -10932,6 +10954,7 @@ void tickBody() {
     }
     osync::step(me, now);
     csync::step(me, now);
+    gesync::step(me, now);
     drops::step(me, now);
     logsend::step(now);
     {

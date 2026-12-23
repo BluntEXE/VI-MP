@@ -364,6 +364,8 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 77 | TUNING_ASK | u16 net, u16 epoch, u8 emptied, u8 items, u32 slot hash for each emptied, u32 item hash for each item (1 to 64 hashes in all, none 0 or repeated within its kind) | Server to a vehicle's owner after HELLO_TUNING, when a server script calls `SetVehicleTuningParts`. See [Vehicle tuning](#vehicle-tuning). |
 | 79 | HELLO_VEH_DOORS | empty | Client after HELLO_VEHICLES ("I tell a car's owner which doors I move on my copy of it, and move mine when I am told"), then server reply ("I pass VEH_DOORS on"). 78 is kept for a pending feature. See [Doors others open](#doors-others-open). |
 | 80 | VEH_DOORS | u16 vehicle net, u8 doors moved, u8 which of them are open (bit = index 0..5, as in VEHSTATE: 4 the hood, 5 the trunk) | Client to a server that answered HELLO_VEH_DOORS: I moved these on my copy of this vehicle. Server to the vehicle's owner, as it came, when that owner said HELLO_VEH_DOORS. |
+| 84 | HELLO_DAMAGE | empty | Client once a script of its listens to `gameEventTriggered`, then server reply. 81 to 83 are not used. |
+| 85 | DAMAGE | u16 victim (a player or a shared person), u16 attacker (0: nobody known), u16 damage, u8 flags (1: it died), u64 weapon (as in HIT) | Server to a client that said HELLO_DAMAGE. See [PvP](#pvp). |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -615,6 +617,11 @@ blobs: shots stay shown, nothing is hurt. Health and damage are in the game's ow
 - The victim's HEALTH node then tells everyone; a copy whose player is dead is killed and stays down until its
   player is alive again, and is then made again where they are (`death_sync`). A copy that died here of something
   else while its player lives is made again too.
+- DAMAGE tells the players around, for their scripts' `gameEventTriggered`: only those that said HELLO_DAMAGE and see
+  the victim or hit it, never the game that runs the victim (it sees the loss itself). One goes for each HURT and
+  NPC_HURT, and one with flag 1 and damage 0 when the victim's HEALTH says it died, with the last to hit it in the 10 s
+  before. An older client never asks; an older server never answers, and the scripts then get only what their own
+  game sees.
 - SHOOT events of a player's own ped are relayed only within 20 a second (burst 30), with a finite target no
   farther than 1500 m from the shooter.
 

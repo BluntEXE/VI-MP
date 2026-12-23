@@ -129,6 +129,13 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 41 media answer | to the window | request id, allowed `1`/`0` |
 | 42 media in use | to the game | resource, microphone `1`/`0`, webcam `1`/`0` |
 | 43 media revoke | to the window | resource, `mic` or `cam` |
+| 50 DUI open | to the window | [DUI](#pages-in-the-world-dui) id, address, width, height |
+| 51 DUI close | to the window | id |
+| 52 DUI address | to the window | id, address |
+| 53 DUI message | to the window | id, JSON |
+| 54 DUI mouse | to the window | id, `move` x y, `down` button, `up` button or `wheel` vertical horizontal |
+| 55 DUI surface | to the game | id, picture section, width, height, frame event |
+| 56 DUI failed | to the game | id, why |
 
 ### Links out of a page
 
@@ -188,11 +195,83 @@ Limits, for now:
 - The window mode does not work with the game in exclusive fullscreen (a window cannot be drawn over it). Larp's
   windowed and borderless modes are fine. The in-game mode below draws the pages into the game's own frame, which
   exclusive fullscreen shows.
-- No DUI (pages drawn on textures in the world). Loading screens are below.
 - With `SetNuiFocus(true, ...)` + `SetNuiFocusKeepInput(true)`, Windows delivers raw keyboard events to only one
   foreground window at a time; `RegisterKeyMapping` and voice PTT keep working, while full raw movement requires
   cursor-only focus (`SetNuiFocus(false, true)`).
 - A page that holds the focus also covers the game's own cursor; the mouse is the page's until it lets go.
+
+## Pages in the world (DUI)
+
+`CreateDui` opens a page that is not on the screen, and `SetVimpDuiOnEntity` shows it on an object: a television, a
+billboard, a computer. All but the two with `Vimp` in the name are FiveM's.
+
+```lua
+local dui, tv
+
+CreateThread(function()
+    tv = CreateObject(model, x, y, z, false, false, false) -- a model with a screen, loaded first
+    dui = CreateDui('nui://my-tv/html/index.html', 1280, 720)
+    while not IsDuiAvailable(dui) do Wait(50) end
+    local ok, err = SetVimpDuiOnEntity(dui, tv)
+    if not ok then print(err) end
+    SendDuiMessage(dui, json.encode({ channel = 3 }))
+end)
+
+AddEventHandler('onResourceStop', function(name)
+    if name ~= GetCurrentResourceName() then return end
+    if dui then DestroyDui(dui) end -- before the object: the game frees its texture with it
+    if tv then DeleteEntity(tv) end
+end)
+```
+
+| Function | |
+|---|---|
+| `CreateDui(url, width, height)` | 16 to 4096 pixels a side. Returns the DUI's number, or 0 (`vimp.log` says why) |
+| `DestroyDui(dui)` | Also done when the resource stops |
+| `IsDuiAvailable(dui)` | Its page has loaded and draws |
+| `SetDuiUrl(dui, url)` | Another address |
+| `SendDuiMessage(dui, json)` | A `message` event in the page. One sent before the page has loaded waits for it |
+| `SendDuiMouseMove(dui, x, y)` | Pixels of the DUI. Its mouse is its own: the player's cursor does not move |
+| `SendDuiMouseDown(dui, button)`, `SendDuiMouseUp(dui, button)` | `'left'`, `'right'` or `'middle'` |
+| `SendDuiMouseWheel(dui, deltaY, deltaX)` | 120 is one step up |
+| `GetDuiHandle(dui)` | A name of the picture. Nothing in VI:MP takes it |
+| `SetVimpDuiOnEntity(dui, entity, target, perSecond)` | VI:MP's. The DUI on the screen of an object, which gets a texture of its own. `target`: which of its screens (default 0). `perSecond`: new pictures a second (default 30). One DUI can be on several objects. Returns `true`, or `false` and why |
+| `SetVimpDuiTexture(dui, texWidth, texHeight, perSecond)` | VI:MP's. The whole DUI, scaled, in every game texture of that size: a render target the script made itself. Pick a size nothing else in the game has. Without a size the DUI leaves the textures: call it before deleting the object if the DUI goes on |
+
+- **Addresses.** `nui://<resource>/<file>` and `https://cfx-nui-<resource>/<file>` are a page of a resource, with no
+  `ui_page` needed: `GetParentResourceName`, `fetch` callbacks and messages work as in any resource page. Any other
+  `http:` or `https:` address, and `data:` or `about:blank`, opens as in a browser, with messages but no callbacks.
+  `file:` and the rest are refused.
+- **The picture.** The page always has the size that was asked for. One larger than the player's monitors is drawn
+  smaller and scaled up, so keep to 1920x1080 or less for sharp text. `SetVimpDuiOnEntity` leaves a
+  few pixels out at the edges, so that the texture has a size no other has.
+- **Limits.** 8 DUIs at once, for all the resources together: each is a browser window of its own, off the screen. The
+  picture is opaque, over black. Sound plays at the same volume wherever the object is. There is no keyboard (nor in
+  FiveM). Pop-ups, links that open a window, downloads, dialogs and permissions (microphone, camera, location, screen)
+  are refused. The model must have a screen the game can draw on.
+
+### What FiveM has and VI:MP cannot offer
+
+FiveM turns a DUI into a texture with a name, and the game's natives then draw or swap textures by name. GTA VI has
+no such natives, so these do not exist in VI:MP (they are `nil`, so a guard works):
+
+| FiveM | In VI:MP |
+|---|---|
+| `CreateRuntimeTxd`, `CreateRuntimeTexture`, `CreateRuntimeTextureFromDuiHandle`, `CreateRuntimeTextureFromImage` | `SetVimpDuiOnEntity`, or `SetVimpDuiTexture` with a render target of the script |
+| `AddReplaceTexture`, `RemoveReplaceTexture`: the texture of a model or of the map, by name | Nothing. Only the screen of an object the script has |
+| `DrawSprite` with the DUI's texture | A resource page over the screen, or `SetVimpDuiOnEntity` |
+
+A FiveM script therefore keeps its `CreateDui`, messages and mouse, and changes the lines between `GetDuiHandle` and
+`AddReplaceTexture` for one `SetVimpDuiOnEntity`.
+
+### How it works
+
+The helper (`cli/src/dui.rs`) opens each DUI as a WebView2 window of its own, off every monitor, and captures it as
+the [in-game mode](#in-game-mode-always-on) does. A thread of `vimp.asi` (`client/dui_surface.cpp`) takes each new
+picture, and `client/page_texture.cpp` copies it into the game's textures of that size, as for `SetVimpPageTexture`.
+The mouse goes to the page through the browser's own protocol, so it needs no focus.
+`cli/tests/nui_dui.rs` tests the pages, `client/page_texture_test.cpp` the copy into textures, and `dui_test
+<vimp.exe>` the pictures in between: run it by hand on a PC, because GitHub's machines cannot capture a window.
 
 ## The server's loading screen
 

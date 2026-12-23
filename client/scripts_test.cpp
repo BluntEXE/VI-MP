@@ -23,6 +23,7 @@
 #include "nui.h"
 #include "blip_legend.h"
 #include "blip_scale.h"
+#include "gameevents.h"
 #include "kvp_namespace.h"
 #include "scripts.h"
 #include "scriptvehiclejobs.h"
@@ -2000,6 +2001,41 @@ int networkTest() {
 
 }  // namespace
 
+// gameEventTriggered: wanted only while a resource listens, and its arguments as FiveM's scripts read them.
+int gameEventTest() {
+    scripts::Env env;
+    int seen = 0;
+    static int* count = &seen;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "damage seen")) ++*count;
+    };
+    scripts::init(env, ".");
+    if (scripts::gameEventsWanted()) ++g_errors;
+    startTestResource("deaths", R"lua(
+        local h
+        h = AddEventHandler('gameEventTriggered', function(name, args)
+            assert(name == 'CEventNetworkEntityDamage' and #args == 14)
+            assert(args[1] > 0 and args[2] == -1 and args[6] == 1 and args[7] == GetHashKey('weapon_unarmed') and args[12] == 1)
+            assert(args[3] == 0 and args[14] == 25)
+            print('damage seen')
+            RemoveEventHandler(h)
+        end)
+    )lua");
+    if (!scripts::gameEventsWanted()) ++g_errors;
+    Entity ped{};
+    ped.a = 0x5000, ped.b = 7;
+    const auto args = gevents::damageArgs(scripts::handle(ped), 0, {0, 0xA2719263u, 25, true}, true);
+    scripts::gameEvent("CEventNetworkEntityDamage", args);
+    if (scripts::gameEventsWanted()) ++g_errors;
+    scripts::gameEvent("CEventNetworkEntityDamage", args);
+    if (seen != 1) ++g_errors;
+    scripts::reset();
+    std::printf(g_errors ? "game event test failed: %d\n" : "game event test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 // CreateObject: which props the other players see too (isNetwork, propsync.h), in both ways of giving the place.
 std::vector<std::pair<bool, bool>> g_propAsks;  // dynamic, shared
 std::vector<scripts::Env::Attach> g_propAttaches;
@@ -2085,6 +2121,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
     if (argc > 1 && std::strcmp(argv[1], "--weapon-remove-test") == 0) return weaponRemoveTest();
     if (argc > 1 && std::strcmp(argv[1], "--idle-cam-test") == 0) return idleCamTest();
+    if (argc > 1 && std::strcmp(argv[1], "--game-event-test") == 0) return gameEventTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;
