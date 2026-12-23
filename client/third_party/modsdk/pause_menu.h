@@ -52,7 +52,7 @@ struct Page {
     std::vector<Entry> entries;
     bool main = false;  // VI:MP: its entry is in the main list itself, after the VI:MP one, not inside it
                         // (with only such pages there is no VI:MP entry)
-    std::string icon;   // VI:MP: a main page's icon, of the game's pausemenu_textures ("" keeps Settings'); it has a
+    std::string icon = {};  // VI:MP: a main page's icon, of the game's pausemenu_textures ("" keeps Settings'); it has a
                         // second one for the entry in focus, <icon>_focus
 };
 

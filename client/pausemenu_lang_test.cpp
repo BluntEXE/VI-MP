@@ -30,6 +30,7 @@ int main() {
         for (std::string_view b : kLocales) unique = unique && (a == b || hash(a) != hash(b));
     check(all, "no language lacks a word");
     check(unique, "no two locales share a hash");
-    std::printf(g_fail ? "%d failed\n" : "all passed\n", g_fail);
+    if (g_fail) std::printf("%d failed\n", g_fail);
+    else std::printf("all passed\n");
     return g_fail ? 1 : 0;
 }
