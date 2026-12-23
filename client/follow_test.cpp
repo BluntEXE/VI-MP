@@ -121,6 +121,15 @@ static bool snapRules() {
         expect(!early && late, "a standing copy 1 m off was not placed at 3 s (or placed before)");
         expect(!near, "a standing copy 0.5 m off was placed");
     }
+    {  // held back in a reaction to a blow (not stepped) with a gap that began just before: it walks first
+        follow::State s, m;
+        bool early = false;
+        for (uint64_t t = 1000; t < 1200; t += 33) early = stepAt(s, 1.0f, 0.0f, t).place || stepAt(m, 6.0f, 3.0f, t).place || early;
+        for (uint64_t t = 4100; t < 5400; t += 33) early = stepAt(s, 1.0f, 0.0f, t).place || stepAt(m, 6.0f, 3.0f, t).place || early;
+        expect(!early, "a copy was placed for the time it was held back in a reaction");
+        for (uint64_t t = 5400; t < 7000; t += 33) stepAt(s, 1.0f, 0.0f, t);
+        expect(!s.snaps && stepAt(s, 1.0f, 0.0f, 7110).place, "a copy that does not get back was not placed 3 s after it could walk");
+    }
     {  // running fast (6 m/s), 4.5 m behind: a copy that cannot keep up is placed after 0.75 s, before it reaches 8 m
         follow::State s;
         bool early = false;
