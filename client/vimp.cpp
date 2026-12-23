@@ -542,6 +542,13 @@ void step(Ped me, uint64_t now);
 void hello();
 bool hangs(uint16_t net);
 }  // namespace towsync
+namespace trainsync {  // trainsync.h, after fuelsync.h
+bool isTrainAt(uintptr_t p);
+bool isTrain(const Entity& e);
+bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now);
+void step(Ped me, uint64_t now);
+void hello();
+}  // namespace trainsync
 namespace fuelsync {  // fuelsync.h, after towsync.h
 bool onNode(uint16_t net, uint8_t node, uint16_t version, const std::vector<uint8_t>& d, uint64_t now);
 void onEntity(uint16_t net);
@@ -2734,6 +2741,7 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
         g_srvRams = pushes && (b[0] & 4);  // VEHICLES_RAM (after 0.3.6)
         return true;
     }
+    if (trainsync::onBlob(kind, b, now)) return true;
     if (kind == KIND_HELLO_VEH_HITS) {
         if (b.empty() && !g_srvVehHits) logf("veh hits: the server passes windows and tyres we break on a car to its owner");
         if (b.empty()) g_srvVehHits = true;
@@ -3732,6 +3740,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             indoorsync::hello();
             towsync::hello();
             fuelsync::hello();
+            trainsync::hello();                  // KIND_HELLO_TRAINS (K7)
             if (!g_clock.have) {
                 g_clock.offset = static_cast<int64_t>(serverMs) - static_cast<int64_t>(now);
                 g_clock.have = true;
@@ -8565,7 +8574,7 @@ void sendStage2(Ped me, uint64_t now) {
     bool inVeh = false;
     if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) {
         Vehicle veh = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
-        if (veh.valid()) {
+        if (veh.valid() && !trainsync::isTrain(veh)) {  // a train is no one's car (trainsync.h)
             inVeh = true;
             seat = -2;
             for (int s = -1; s < 15 && seat == -2; ++s)
@@ -10061,6 +10070,7 @@ const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int duration
 #include "indoorsync.h"
 #include "towsync.h"
 #include "fuelsync.h"
+#include "trainsync.h"
 #include "slowmo.h"
 #include "actionprobe.h"
 #include "phone.h"
@@ -10586,6 +10596,7 @@ void tickBody() {
     indoorsync::step(me, now);
     towsync::step(me, now);
     fuelsync::step(now);
+    trainsync::step(me, now);
     slowmo::step(me, now);
     inputFrame(me, now);
     actionprobe::step(me, now);

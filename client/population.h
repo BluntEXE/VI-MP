@@ -6,7 +6,7 @@
 // What it does:
 // - Every frame: people, scenario people, ambient people, traffic, random and parked car densities at 0
 //   (freeroam_peds / freeroam_cars, when freeroam=1 sets them, win).
-// - Once: no random trains, boats or police cars.
+// - Once: no random trains, boats or police cars (trainsync.h turns the trains on again with a server that shares them).
 // - Once the world is up, then every 60 s: CLEAR_AREA around us (the game's own people and cars; mission entities,
 //   which our copies of players and their cars and the cars we drive are, stay).
 // - Also every frame the ambient traffic's range at 0, and once DISABLE_AMBIENT_ROAD_POPULATION (VI's own

@@ -28,6 +28,8 @@ mod fuel;
 mod spectate;
 #[path = "scenarios/tow.rs"]
 mod tow;
+#[path = "scenarios/trains.rs"]
+mod trains;
 #[path = "scenarios/moved.rs"]
 mod moved;
 #[path = "scenarios/snapshot_budget.rs"]

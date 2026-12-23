@@ -41,6 +41,7 @@ pub mod script;
 pub mod stream;
 pub mod sync;
 pub mod traffic;
+mod trains;
 mod tuning;
 pub mod uids;
 pub mod udprecv;
@@ -567,6 +568,7 @@ struct Player {
     objects_moves: bool,
     /// S13-S16: announced `KIND_HELLO_TRAFFIC`.
     traffic: bool,
+    trains: trains::TrainSync,
     /// S17-S21: announced `KIND_HELLO_CRIME`.
     crime: bool,
 }
@@ -2817,6 +2819,7 @@ impl Core {
                 veh_hits: false,
                 veh_hit_window: (0, 0),
                 veh_doors: false,
+                trains: Default::default(),
                 veh_doors_window: (0, 0),
                 plates: PlateSync::Legacy,
                 blank_plates: false,
@@ -3255,6 +3258,11 @@ impl Core {
                         p.veh_doors = true;
                         self.blob_to(id, blob::KIND_HELLO_VEH_DOORS, &[]);
                     }
+                    blob::KIND_HELLO_TRAINS if !p.trains.on && body.is_empty() => {
+                        p.trains.on = true;
+                        self.blob_to(id, blob::KIND_HELLO_TRAINS, &[]);
+                    }
+                    blob::KIND_TRAINS => self.on_trains(id, &body),
                     blob::KIND_VEH_DOORS if p.veh_doors => {
                         if let Some((net, moved, open)) = blob::read_veh_doors(&body) {
                             self.on_veh_doors(id, net, moved, open);
