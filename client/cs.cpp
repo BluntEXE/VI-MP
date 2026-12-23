@@ -124,13 +124,12 @@ using Sid = std::unique_ptr<void, Freer>;
 
 // The process, and all that belongs to it. Closing `job` ends it.
 struct Box {
-    Handle job, process, section, wakeGame, wakeHost, slot;
-    HDESK desktop = nullptr;
+    Handle job, process, section, wakeGame, wakeHost, slot, helper;
     cslink::Line line;
     ~Box() {
+        if (helper) TerminateProcess(helper.get(), 0);
         if (job) TerminateJobObject(job.get(), 1);
         if (line.s) UnmapViewOfFile(line.s);
-        if (desktop) CloseDesktop(desktop);
     }
 };
 std::unique_ptr<Box> g_box;
@@ -259,36 +258,12 @@ bool isBoxed(HANDLE process) {
            reinterpret_cast<TOKEN_GROUPS*>(caps.data())->GroupCount == 0;
 }
 
-// The player's desktops: the one they see, and the one of this process if it is another.
+// The player's desktops: the one programs start on, and the one in front if it is another.
 std::vector<HDESK> playerDesktops(ACCESS_MASK access) {
     std::vector<HDESK> all;
     for (const HDESK d : {OpenDesktopW(L"Default", 0, FALSE, access), OpenInputDesktop(0, FALSE, access)})
         if (d) all.push_back(d);
     return all;
-}
-
-// The box may have the player's rights to their desktop, and could move there to see the screen. This keeps the box's
-// identity, and no one else, out of it; Windows forgets it when the player signs out.
-std::string shutDesktops(PSID sid) {
-    std::string why = "the player's desktop did not open";
-    for (HDESK d : playerDesktops(READ_CONTROL | WRITE_DAC)) {
-        PACL old = nullptr, made = nullptr;
-        PSECURITY_DESCRIPTOR sd = nullptr;
-        DWORD e = GetSecurityInfo(d, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &old, nullptr, &sd);
-        const Sid keep(sd);
-        EXPLICIT_ACCESSW ea{};
-        ea.grfAccessPermissions = GENERIC_ALL;
-        ea.grfAccessMode = DENY_ACCESS;
-        ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
-        ea.Trustee.ptstrName = static_cast<LPWSTR>(sid);
-        if (e == ERROR_SUCCESS) e = SetEntriesInAclW(1, &ea, old, &made);  // one that is there already stays one
-        const Sid keepMade(made);
-        if (e == ERROR_SUCCESS) e = SetSecurityInfo(d, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, made, nullptr);
-        CloseDesktop(d);
-        why = e == ERROR_SUCCESS ? "" : failed("closing the player's desktop to C#", e);
-        if (!why.empty()) break;
-    }
-    return why;
 }
 
 // Whether the process could open one of the player's desktops, by Windows' own reckoning. "Yes" when it cannot tell.
@@ -316,20 +291,7 @@ bool seesDesktop(HANDLE process) {
     return sees;
 }
 
-// A desktop of its own, never shown: the box sees neither the player's screen and windows nor their keys.
-std::string desktopFor(Box& box, PSID sid, std::wstring& name) {
-    LPWSTR who = nullptr;
-    ConvertSidToStringSidW(sid, &who);
-    const Sid keepWho(who);
-    PSECURITY_DESCRIPTOR sd = nullptr;
-    const std::wstring rights = std::wstring(L"D:(A;;GA;;;WD)(A;;0x20083;;;") + (who ? who : L"") + L")S:(ML;;NW;;;LW)";
-    if (!who || !ConvertStringSecurityDescriptorToSecurityDescriptorW(rights.c_str(), SDDL_REVISION_1, &sd, nullptr))
-        return failed("the rights of the box's desktop");
-    const Sid keepSd(sd);
-    SECURITY_ATTRIBUTES sa{sizeof sa, sd, FALSE};
-    box.desktop = CreateDesktopW(name.data(), nullptr, nullptr, 0, GENERIC_ALL, &sa);
-    return box.desktop ? std::string() : failed("CreateDesktop");
-}
+std::wstring number(HANDLE h) { return L" " + std::to_wstring(reinterpret_cast<uintptr_t>(h)); }
 
 struct Attributes {
     std::vector<uint8_t> bytes;
@@ -352,6 +314,60 @@ struct Attributes {
     }
 };
 
+// Runs vimp-cs.exe out of the box, to make a hidden window station and desktop for the one that goes in: a program can
+// only make one where it is itself, and the game stays where it is. `name` becomes what Windows calls it.
+std::string desktopFor(Box& box, const std::filesystem::path& exe, PSID sid, std::wstring& name) {
+    LPWSTR who = nullptr;
+    ConvertSidToStringSidW(sid, &who);
+    const Sid keep(who);
+    if (!who) return failed("ConvertSidToStringSid");
+    HANDLE handles[] = {box.section.get(), box.wakeGame.get()};
+    Attributes attributes(1);
+    attributes.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, handles);
+    if (!attributes.ok) return failed("UpdateProcThreadAttribute");
+    STARTUPINFOEXW si{};
+    si.StartupInfo.cb = sizeof si;
+    si.lpAttributeList = attributes.list;
+    PROCESS_INFORMATION pi{};
+    std::wstring command = L"\"" + exe.wstring() + L"\"" + number(handles[0]) + number(handles[1]) + L" " + who + L" " + name;
+    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE, EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &si.StartupInfo, &pi))
+        return failed("starting vimp-cs.exe");
+    CloseHandle(pi.hThread);
+    box.helper.reset(pi.hProcess);
+    const HANDLE on[] = {box.wakeGame.get(), pi.hProcess};
+    const DWORD r = WaitForMultipleObjects(2, on, FALSE, 10000);
+    if (r != WAIT_OBJECT_0) {
+        DWORD code = 0;
+        GetExitCodeProcess(pi.hProcess, &code);
+        return failed("making a desktop for C#", r == WAIT_TIMEOUT ? r : code);
+    }
+    const auto* made = reinterpret_cast<const wchar_t*>(box.line.s->data);
+    name.assign(made, wcsnlen(made, MAX_PATH));
+    return {};
+}
+
+// This process's own rights, less what opens the player's desktop (their sign-in's own group), what an administrator
+// has, and every privilege.
+std::string lessRights(Handle& token) {
+    HANDLE mine = nullptr, less = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE | TOKEN_ASSIGN_PRIMARY, &mine)) return failed("OpenProcessToken");
+    const Handle keep(mine);
+    std::vector<uint8_t> buffer(65536);
+    DWORD got = 0;
+    if (!GetTokenInformation(mine, TokenGroups, buffer.data(), static_cast<DWORD>(buffer.size()), &got)) return failed("GetTokenInformation");
+    const auto* groups = reinterpret_cast<const TOKEN_GROUPS*>(buffer.data());
+    std::vector<SID_AND_ATTRIBUTES> off;
+    for (DWORD i = 0; i < groups->GroupCount; ++i) {
+        const SID_AND_ATTRIBUTES& g = groups->Groups[i];
+        if ((g.Attributes & SE_GROUP_LOGON_ID) == SE_GROUP_LOGON_ID || IsWellKnownSid(g.Sid, WinBuiltinAdministratorsSid))
+            off.push_back({g.Sid, 0});
+    }
+    if (!CreateRestrictedToken(mine, DISABLE_MAX_PRIVILEGE, static_cast<DWORD>(off.size()), off.data(), 0, nullptr, 0, nullptr, &less))
+        return failed("CreateRestrictedToken");
+    token.reset(less);
+    return {};
+}
+
 std::string launch(Box& box, const std::filesystem::path& exe, const std::filesystem::path& fxr, const std::filesystem::path& root) {
     if (HMODULE nt = GetModuleHandleW(L"ntdll.dll"); nt && GetProcAddress(nt, "wine_get_version"))
         return "Wine and Proton cannot box it in, and a server's C# does not run without that";
@@ -359,8 +375,6 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
     std::wstring name;
     std::string why = identity(box, sid, name);
     if (why.empty()) why = jobFor(box);
-    if (why.empty()) why = shutDesktops(sid.get());
-    if (why.empty()) why = desktopFor(box, sid.get(), name);
     if (!why.empty()) return why;
 
     SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
@@ -370,6 +384,11 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
     if (!box.section || !box.wakeGame || !box.wakeHost) return failed("making the shared memory");
     box.line.s = static_cast<cslink::Shared*>(MapViewOfFile(box.section.get(), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(cslink::Shared)));
     if (!box.line.s) return failed("MapViewOfFile");
+    Handle token;
+    why = desktopFor(box, exe, sid.get(), name);
+    if (why.empty()) why = lessRights(token);
+    if (!why.empty()) return why;
+    memset(box.line.s, 0, sizeof *box.line.s);
 
     SECURITY_CAPABILITIES caps{};  // no capabilities: no network, no libraries, nothing
     caps.AppContainerSid = sid.get();
@@ -395,13 +414,12 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
     si.StartupInfo.lpDesktop = name.data();
     si.lpAttributeList = attributes.list;
     PROCESS_INFORMATION pi{};
-    auto number = [](HANDLE h) { return L" " + std::to_wstring(reinterpret_cast<uintptr_t>(h)); };
     std::wstring command = L"\"" + exe.wstring() + L"\"" + number(handles[0]) + number(handles[1]) + number(handles[2]) + L" \"" +
                            fxr.wstring() + L"\" \"" + root.wstring() + L"\"";
     std::wstring env = environment();
-    if (!CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE,
-                        EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, env.data(),
-                        exe.parent_path().c_str(), &si.StartupInfo, &pi))
+    if (!CreateProcessAsUserW(token.get(), exe.c_str(), command.data(), nullptr, nullptr, TRUE,
+                              EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_UNICODE_ENVIRONMENT, env.data(),
+                              exe.parent_path().c_str(), &si.StartupInfo, &pi))
         return failed("starting vimp-cs.exe");
     box.process.reset(pi.hProcess);
     const Handle thread(pi.hThread);
@@ -508,6 +526,8 @@ std::string boot() {
         g_box.reset();
         return answer;
     }
+    TerminateProcess(g_box->helper.get(), 0);  // the desktop lasts as long as the box is on it
+    g_box->helper.reset();
     g_version = answer;
     return {};
 }

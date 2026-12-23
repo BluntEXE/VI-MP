@@ -2,10 +2,16 @@
 // .NET runtime, then does what the game asks and asks the game for natives, by turns (cs_link.h).
 #include "cs_link.h"
 
+#include <aclapi.h>
+#include <sddl.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <string>
 #include <vector>
+
+#pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "user32.lib")
 
 namespace {
 
@@ -157,14 +163,71 @@ std::string boot(const std::wstring& fxr, const std::wstring& root) {
 
 HANDLE handleArg(const wchar_t* s) { return reinterpret_cast<HANDLE>(static_cast<uintptr_t>(wcstoull(s, nullptr, 10))); }
 
+// Lets `who` and this user use a window station or a desktop, from a process as low as the box.
+DWORD letUse(HANDLE object, PSID who, DWORD access) {
+    PACL old = nullptr, made = nullptr;
+    PSECURITY_DESCRIPTOR sd = nullptr, low = nullptr;
+    DWORD e = GetSecurityInfo(object, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &old, nullptr, &sd);
+    if (e != ERROR_SUCCESS) return e;
+    HANDLE token = nullptr;
+    std::vector<uint8_t> user(1024);
+    DWORD got = 0;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token) ||
+        !GetTokenInformation(token, TokenUser, user.data(), static_cast<DWORD>(user.size()), &got))
+        return GetLastError();
+    EXPLICIT_ACCESSW ea[2]{};
+    for (int i = 0; i < 2; ++i) {
+        ea[i].grfAccessPermissions = access;
+        ea[i].grfAccessMode = GRANT_ACCESS;
+        ea[i].Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        ea[i].Trustee.ptstrName = static_cast<LPWSTR>(i ? who : reinterpret_cast<TOKEN_USER*>(user.data())->User.Sid);
+    }
+    e = SetEntriesInAclW(2, ea, old, &made);
+    if (e == ERROR_SUCCESS) e = SetSecurityInfo(object, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, made, nullptr);
+    if (e != ERROR_SUCCESS) return e;
+    PACL label = nullptr;
+    BOOL there = FALSE, byDefault = FALSE;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"S:(ML;;NW;;;LW)", SDDL_REVISION_1, &low, nullptr) ||
+        !GetSecurityDescriptorSacl(low, &there, &label, &byDefault))
+        return GetLastError();
+    return SetSecurityInfo(object, SE_WINDOW_OBJECT, LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, label);
 }
 
-// vimp-cs.exe <shared memory> <the game's event> <this side's event> <hostfxr.dll> <.NET folder>
+// Makes the desktop the box goes on (cs.cpp, desktopFor), says its name in the shared memory, and stays until the box
+// is on it.
+DWORD makeDesktop(cslink::Shared* s, HANDLE made, const wchar_t* sid, const wchar_t* name) {
+    PSID who = nullptr;
+    if (!ConvertStringSidToSidW(sid, &who)) return GetLastError();
+    // Only an administrator may name one: without a name it is this sign-in's, made once.
+    const HWINSTA station = CreateWindowStationW(nullptr, 0, MAXIMUM_ALLOWED, nullptr);
+    if (!station) return GetLastError();
+    DWORD e = letUse(station, who, READ_CONTROL | WINSTA_ENUMDESKTOPS | WINSTA_READATTRIBUTES | WINSTA_ACCESSGLOBALATOMS |
+                                       WINSTA_ENUMERATE | WINSTA_READSCREEN);
+    if (e != ERROR_SUCCESS) return e;
+    wchar_t full[MAX_PATH] = {};
+    DWORD got = 0;
+    if (!SetProcessWindowStation(station) || !GetUserObjectInformationW(station, UOI_NAME, full, sizeof full, &got)) return GetLastError();
+    const HDESK desktop = CreateDesktopW(name, nullptr, nullptr, 0, GENERIC_ALL, nullptr);
+    if (!desktop) return GetLastError();
+    e = letUse(desktop, who, READ_CONTROL | DESKTOP_READOBJECTS | DESKTOP_CREATEWINDOW | DESKTOP_WRITEOBJECTS | DESKTOP_ENUMERATE);
+    if (e != ERROR_SUCCESS) return e;
+    const std::wstring whole = std::wstring(full) + L"\\" + name;
+    memcpy(s->data, whole.c_str(), (whole.size() + 1) * sizeof(wchar_t));
+    SetEvent(made);
+    Sleep(60000);
+    return 0;
+}
+
+}
+
+// In the box:      vimp-cs.exe <shared memory> <the game's event> <this side's event> <hostfxr.dll> <.NET folder>
+// Before, out of it: vimp-cs.exe <shared memory> <the game's event> <the box's SID> <desktop name>
 int wmain(int argc, wchar_t** argv) {
-    if (argc != 6) return 2;
+    if (argc != 5 && argc != 6) return 2;
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);  // a crash ends it at once, with no report to wait for
     g_line.s = static_cast<cslink::Shared*>(MapViewOfFile(handleArg(argv[1]), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(cslink::Shared)));
     if (!g_line.s) return 2;
+    if (argc == 5) return static_cast<int>(makeDesktop(g_line.s, handleArg(argv[2]), argv[3], argv[4]));
     g_line.wake[cslink::kGame] = handleArg(argv[2]);
     g_line.wake[cslink::kHost] = handleArg(argv[3]);
     g_line.me = cslink::kHost;
