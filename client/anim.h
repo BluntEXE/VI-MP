@@ -272,6 +272,35 @@ inline bool frozenCopy(bool struck, int misses, uint64_t sinceRemakeMs) {
 // (2026-12-23). `ordered`: a walk order was running when it was struck. Under the fighting AI there is none of ours.
 inline bool oldOrderGoesOn(bool ordered, bool fightingAi) { return ordered && !fightingAi; }
 
+// From a blow or a reaction to its own walk. Its order goes at once, but a copy takes 0.3-1 s to set off, and up to 0.9 s to
+// turn round first: half of all the gap of the fights on the move grew there, 2 m a time behind a runner (2026-12-23).
+// So it is slid on until it goes by itself, for kMs at most. Whether it does is measured from where it is, in the two
+// frames in six it is not slid: a ped moved every frame does not walk (follow.h).
+struct HandOver {
+    static constexpr uint64_t kMs = 600;
+    static constexpr float kMovesMps = 1.0f;  // its player goes; slower, there is nothing to keep up with
+    static constexpr float kOwnShare = 0.5f;  // this share of its player's speed is a walk of its own
+    uint64_t began = 0, freeAt = 0;
+    int frame = 0;
+    float freeFrom[2] = {};
+
+    void begin(uint64_t now) { *this = {}, began = now; }
+    // Every frame, with where the copy is and how fast its player goes. True: slide it this frame.
+    bool slides(const float at[2], const float vel[2], uint64_t now) {
+        if (!began) return false;
+        if (now - began >= kMs) return began = 0, false;
+        const float mps = std::hypot(vel[0], vel[1]);
+        if (mps < kMovesMps) return frame = 0, freeAt = 0, false;
+        const int f = frame++ % 6;
+        if (f == 0 && freeAt && now > freeAt) {
+            const float own = ((at[0] - freeFrom[0]) * vel[0] + (at[1] - freeFrom[1]) * vel[1]) / mps * 1000.0f / static_cast<float>(now - freeAt);
+            if (own >= kOwnShare * mps) return began = 0, false;
+        }
+        if (f == 4) freeAt = now, freeFrom[0] = at[0], freeFrom[1] = at[1];
+        return f < 4;
+    }
+};
+
 // The game may leave a struck copy in its fighting stance, with nobody to fight and no order to end it: one copy stood in
 // guard for 6 s after its fight, until it went (2026-12-23). Once its player's fight is over, a copy that stands is let go
 // one time; not before this long after its last reaction, as it may still be getting up.

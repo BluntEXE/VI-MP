@@ -1513,6 +1513,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
                 TASK::TASK_STAND_STILL(rm.ped, 600);
         }
         rm.guard.at = now;
+        rm.handOver.begin(now);
         rm.follow.orderLost();
         rm.psAt = 0;
     }
@@ -1520,6 +1521,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     if (rm.over(cur, m.runs, now, g_goesOn)) {
         rm.movePlaying = 0;
         meleeLetGo(rm);
+        rm.handOver.begin(now);
     }
     if (!rm.moveWant) return;
     bool plays = false;
@@ -1854,6 +1856,7 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
             rm.reactsAt = 0;
             meleeLetGo(rm);
+            rm.handOver.begin(now);
         } else {
             return meleeSlide(rm, p, p.heading, now);
         }
@@ -1866,6 +1869,13 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (rm.moveWant && rm.moveAsks) return true;
     const bool stands = rm.follow.standing && !rm.moveWant && !rm.reactsAt && !rm.dead && !rm.aimState.on && !rm.reloadAt && !rm.throwAt;
     if (rm.guard.due(rm.meleeOn, stands, now)) meleeLetGo(rm);
+    if (rm.moveWant || rm.meleeTasked || rm.dead || rm.aimState.on) rm.handOver.began = 0;
+    if (rm.handOver.began) {
+        Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        const float at[2] = {c.x, c.y};
+        // Turned the way it is to walk. Its walk order is given below, in this same frame.
+        if (rm.handOver.slides(at, p.vel, now)) meleeSlide(rm, p, std::atan2(-p.vel[0], p.vel[1]), now);
+    }
     if (!rm.meleeOn || !rm.melee.target) return false;
     if (now - rm.meleeAt > 8000) {  // no news for 8 s: its end was lost (or it left)
         rm.meleeOn = false;

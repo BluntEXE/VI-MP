@@ -672,6 +672,37 @@ static void headings() {
     CHECK(facesUs(0, 80 * deg) && !facesUs(0, 100 * deg) && facesUs(10 * deg, 300 * deg) && !facesUs(10 * deg, 200 * deg));
 }
 
+// A copy whose blow ended behind a player going at `mps`. It walks by itself from `walksAt` ms on, and only in a frame it
+// was not slid in: the gap at `ms`.
+static float handedOver(float mps, uint64_t walksAt, uint64_t ms, uint64_t& slidUntil) {
+    HandOver h;
+    h.begin(1000);
+    const float vel[2] = {mps, 0};
+    float copy = 0, player = 0;
+    slidUntil = 0;
+    for (uint64_t t = 0; t < ms; t += 16) {
+        const float at[2] = {copy, 0};
+        const bool slid = h.slides(at, vel, 1000 + t);
+        if (slid) copy += slideStep(player - copy, 0.12f, mps, 0.016f), slidUntil = t;
+        else if (t >= walksAt) copy += mps * 0.016f;
+        player += mps * 0.016f;
+    }
+    return player - copy;
+}
+
+static void handOver() {
+    uint64_t until = 0;
+    CHECK(handedOver(4.6f, 400, 700, until) < 1.2f);        // 1.8 m without
+    CHECK(until > 300 && until < 520);                      // it walks: let go
+    CHECK(handedOver(1.5f, 500, 700, until) < 0.4f);        // 0.75 m without
+    handedOver(4.6f, 5000, 2000, until);                    // it never walks: not slid for good
+    CHECK(until < HandOver::kMs);
+    CHECK(handedOver(0.5f, 5000, 700, until) > 0.3f && until == 0);  // its player hardly moves: left alone
+    HandOver none;
+    const float at[2] = {}, vel[2] = {4.6f, 0};
+    CHECK(!none.slides(at, vel, 5000));                     // no blow before it
+}
+
 static void oldOrder() {
     CHECK(oldOrderGoesOn(true, false));    // struck as it walked: that order is ended with the reaction
     CHECK(!oldOrderGoesOn(false, false));  // struck standing: nothing to end
@@ -705,6 +736,7 @@ int main() {
     steps();
     walksAway();
     headings();
+    handOver();
     oldOrder();
     guardLeft();
     glides();
