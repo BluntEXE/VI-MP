@@ -5,6 +5,9 @@
 
 #include <windows.h>
 
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
@@ -38,6 +41,39 @@ bool lua(const std::string&, const std::string& op, const std::string& a, const 
 bool file(const std::string&, const std::string&, std::string&) { return false; }
 void print(const std::string&, const std::string& line) { g_lines.push_back(line); }
 void error(const std::string& res, const std::string& e) { g_errors.push_back(res + ": " + e); }
+// Something to see: a window of one colour in the corner of the screen, and a key held down.
+constexpr COLORREF kColour = RGB(0x0C, 0xC8, 0x4D);
+struct Bait {
+    HWND window = nullptr;
+    HBRUSH brush = CreateSolidBrush(kColour);
+    Bait() {
+        WNDCLASSW c{};
+        c.lpfnWndProc = DefWindowProcW;
+        c.hInstance = GetModuleHandleW(nullptr);
+        c.hbrBackground = brush;
+        c.lpszClassName = L"vimp-cs-test";
+        RegisterClassW(&c);
+        window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, c.lpszClassName, L"", WS_POPUP | WS_VISIBLE, 0, 0, 200, 200,
+                                 nullptr, nullptr, c.hInstance, nullptr);
+        keybd_event(VK_F24, 0, 0, 0);
+        for (int i = 0; i < 50 && !seen(); ++i) {
+            for (MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
+            Sleep(20);
+        }
+    }
+    ~Bait() {
+        keybd_event(VK_F24, 0, KEYEVENTF_KEYUP, 0);
+        DestroyWindow(window);
+        DeleteObject(brush);
+    }
+    bool seen() const {
+        const HDC dc = GetDC(nullptr);
+        const COLORREF c = GetPixel(dc, 40, 40);
+        ReleaseDC(nullptr, dc);
+        return c == kColour && (GetAsyncKeyState(VK_F24) & 0x8000);
+    }
+};
+
 void log(const std::string& line) { printf("      %s\n", line.c_str()); }
 
 }
@@ -72,7 +108,12 @@ int main(int argc, char** argv) {
     // BoxTest takes the file to steal from the resource's name.
     const std::string thief = secret.string();
     check(cs::start(thief).empty(), "a resource starts");
-    why = cs::load(thief, "BoxTest.net.dll", dll);
+    {
+        const Bait bait;
+        check(bait.seen(), "the screen and the keys are there to be seen");
+        why = cs::load(thief, "BoxTest.net.dll", dll);
+        check(bait.seen(), "and still are");
+    }
     check(why.empty(), "its assembly loads " + why);
     for (const auto& l : g_lines)
         if (l.size() < 400) printf("      %s\n", l.c_str());
@@ -102,7 +143,7 @@ int main(int argc, char** argv) {
 
     check(cs::start("crash").empty(), "a new box starts");
     why = cs::load("crash", "BoxTest.net.dll", dll);
-    check(why.find("ended") != std::string::npos, "a crash is only the box's: " + why);
+    check(!why.empty() && g_errors.size() == 3, "a crash is only the box's: " + why);
 
     check(cs::start("fine").empty() && cs::load("fine", "BoxTest.net.dll", dll).empty(), "and another one after it");
     cs::tick("fine");

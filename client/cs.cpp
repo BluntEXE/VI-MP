@@ -218,9 +218,6 @@ std::wstring environment() {
     const UINT n = GetWindowsDirectoryW(windows, MAX_PATH);
     const std::wstring w(windows, n < MAX_PATH ? n : 0);
     std::wstring e;
-    if (getenv("VIMP_BOX_W")) {  // TEMPORARY
-        e += std::wstring(L"COREHOST_TRACE=1") + L'\0' + L"COREHOST_TRACEFILE=" + widen(getenv("LOCALAPPDATA")) + L"\\Packages\\vimp.csharp.0\\AC\\trace.txt" + L'\0';
-    }
     for (const wchar_t* v : {L"DOTNET_EnableDiagnostics=0", L"DOTNET_TieredPGO=0"}) e += std::wstring(v) + L'\0';
     wchar_t local[MAX_PATH];
     const DWORD got = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
@@ -326,7 +323,6 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
                           PROCESS_CREATION_MITIGATION_POLICY_FONT_DISABLE_ALWAYS_ON;
     // Not even what Windows lets every store app read: only what names the restricted ones (letRead).
     DWORD packages = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
-    if (getenv("VIMP_BOX_W")) mitigations |= PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON;  // TEMPORARY
     Attributes attributes(6);
     attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, caps);
     attributes.set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, packages);

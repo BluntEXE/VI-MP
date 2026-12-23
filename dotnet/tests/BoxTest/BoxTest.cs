@@ -69,25 +69,22 @@ public class BoxTest : BaseScript
             return open > 0 ? open + " programs" : null;
         });
 
-        Try("see the screen", () => GetDC(IntPtr.Zero) != IntPtr.Zero ? "a screen" : null);
+        Try("see the screen", Screen);
         Try("see the window in front", () => GetForegroundWindow() != IntPtr.Zero ? "a window" : null);
-        Try("see the screen from a new thread", () =>
+        Try("read the keys", Keys);
+        Try("move to the player's desktop", () =>
         {
             string seen = null;
             var t = new System.Threading.Thread(() =>
             {
                 IntPtr desk = OpenInputDesktop(0, false, 0x0001);
-                if (desk != IntPtr.Zero) SetThreadDesktop(desk);
-                if (GetDC(IntPtr.Zero) != IntPtr.Zero || GetForegroundWindow() != IntPtr.Zero) seen = "a screen";
+                if (desk == IntPtr.Zero) desk = OpenDesktopW("Default", 0, false, 0x0001);
+                if (desk != IntPtr.Zero) seen = "opened it" + (SetThreadDesktop(desk) ? " and moved" : "");
+                seen = Screen() ?? Keys() ?? seen;
             });
             t.Start();
             t.Join();
             return seen;
-        });
-        Try("read the keys", () =>
-        {
-            Marshal.SetLastSystemError(0);
-            return GetKeyboardState(new byte[256]) ? "the keyboard" : null;
         });
         Try("read the clipboard", () => OpenClipboard(IntPtr.Zero) ? "the clipboard" : null);
         Debug.WriteLine("tried " + tried);
@@ -131,6 +128,15 @@ public class BoxTest : BaseScript
         }
     }
 
+    // cs_test.cpp shows a window of this colour in the corner of the screen, and holds F24 down.
+    private static string Screen()
+    {
+        IntPtr dc = GetDC(IntPtr.Zero);
+        return dc != IntPtr.Zero && GetPixel(dc, 40, 40) == 0x004DC80C ? "the window on it" : null;
+    }
+
+    private static string Keys() => (GetAsyncKeyState(0x87) & 0x8000) != 0 ? "the key that is down" : null;
+
     private static string Registry(bool write)
     {
         const string key = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -157,8 +163,14 @@ public class BoxTest : BaseScript
     [DllImport("user32")]
     private static extern bool SetThreadDesktop(IntPtr desktop);
 
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    private static extern IntPtr OpenDesktopW(string name, int flags, bool inherit, int access);
+
     [DllImport("user32")]
-    private static extern bool GetKeyboardState(byte[] keys);
+    private static extern short GetAsyncKeyState(int key);
+
+    [DllImport("gdi32")]
+    private static extern uint GetPixel(IntPtr dc, int x, int y);
 
     [DllImport("user32")]
     private static extern bool OpenClipboard(IntPtr window);
