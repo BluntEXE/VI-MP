@@ -1733,21 +1733,14 @@ struct Remote : anim::CopyFight {
     uint64_t crouchAt = 0, crouchCheckAt = 0;
     float crouchHeadBefore = 0;
     uint8_t prevMotion = 0;
-    // Its player's fight and the blow its copy is to begin: anim::CopyFight.
+    // Its player's fight and what its copy does of it: anim::CopyFight.
     bool meleeFacedSaid = false;       // melee_at_us=0: "faces us" logged for this fight
-    uint64_t meleeTasked = 0;
     uint64_t reactsAt = 0;             // its copy reacts to a blow since then
-    bool struck = false;               // ... and it did since the last move of its player that it played
-    int moveMisses = 0;                // moves told since then that it did not play
-    bool frozen = false;               // it plays none any more: made again (combatsync.h)
-    uint64_t frozenAt = 0;             // when that last happened
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
-    bool meleeLeashed = false;         // fighting, but walking back to its pose (anim::meleeLeashed)
     uint32_t meleeLeashes = 0;
     uint32_t strikeMove = 0;           // the last move its copy was told against us, and when
     uint64_t strikeAt = 0;
-    uint32_t movePlaying = 0;          // the move of its player's it is playing, since movePlayAt
-    uint64_t movePlayAt = 0, moveSlidAt = 0;
+    uint64_t moveSlidAt = 0;
     anim::Controls controls;           // a vehicle: its driver's controls (NODE_CONTROLS)
     uint64_t controlsAt = 0;
     // Network sync (jitter.h): how far behind the shared clock it is drawn (adaptive_delay), and the news it had.
@@ -4468,6 +4461,8 @@ void forgetBodyPlayback(Remote& rm) {
     rm.crouchHeadBefore = rm.duckHeadBefore = 0;
     rm.duckCheckAt = rm.duckRenew = 0;
     if (rm.stance == 2) rm.stance = 0;
+    rm.newBody();
+    rm.reactsAt = 0;
 }
 
 void deletePed(Remote& rm) {

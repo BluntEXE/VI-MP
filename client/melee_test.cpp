@@ -107,7 +107,8 @@ static Fighter watched(const std::vector<Sent>& sent, uint64_t delay, uint64_t f
             const uint32_t late = static_cast<uint32_t>(t - (sent[next].at + delay));
             if (!eventCounts(EVENT_MELEE, late)) continue;
             copy.hear(m, 3, t);
-            if (!m.action || !copy.want(m.action, m.clips, t, late)) continue;
+            if (!m.action || !blowCounts(late)) continue;
+            copy.want(m.action, m.clips, t);
             CHECK(copy.moveClips == (m.action ^ kClips));  // its clips come with every blow
         }
         if (!copy.moveWant) continue;
@@ -200,6 +201,51 @@ static void heldBack() {
         CHECK(f.played == (inTime ? std::vector<uint32_t>{kHook, kJab} : std::vector<uint32_t>{kHook}));
     }
     CHECK(eventCounts(EVENT_MELEE, 60'000) && eventCounts(1, kEventLateMs) && !eventCounts(1, kEventLateMs + 1));
+}
+
+// A copy whose game starts nothing any more after a blow it got is made again. Not one that was told each move once at most,
+// that began others instead (its player's are moves this game does not know), or that missed them before it was struck; nor
+// the new body, for what the old one missed.
+static void madeAgain() {
+    constexpr uint32_t kFall = 0x0B51;
+    // A blow told `asks` times and given up; meanwhile its copy began `other`.
+    const auto misses = [](CopyFight& c, uint64_t t, int asks, uint32_t other = 0) {
+        c.want(kJab, 0, t);
+        c.moveAsks = asks;
+        c.seen(other, false);
+        c.missed(false, t + kMeleeMoveWaitMs);
+        c.moveWant = 0;
+        return c.frozen;
+    };
+    CopyFight c;
+    CHECK(!misses(c, 1000, 5) && !misses(c, 2000, 5));
+    c.seen(kFall, true);
+    CHECK(!misses(c, 3000, 5));
+    c.seen(kFall, true);
+    CHECK(misses(c, 4000, 5));
+
+    CopyFight other;
+    other.seen(kFall, true);
+    for (uint64_t t = 1000; t < 9000; t += 1000) CHECK(!misses(other, t, 5, kHook));
+    for (uint64_t t = 9000; t < 12'000; t += 1000) CHECK(!misses(other, t, 1));
+    CHECK(!misses(other, 12'000, 5) && misses(other, 13'000, 5));
+    other.want(kHook, 0, 14'000);
+    other.plays(14'050);
+    CHECK(!other.frozen && !other.moveWant && other.movePlaying == kHook && !misses(other, 15'000, 5));
+
+    CopyFight body;
+    body.seen(kFall, true);
+    CHECK(!misses(body, 1000, 5));
+    body.want(kHook, 0, 2000);
+    body.moveAsks = 3;
+    body.meleeTasked = 1900;
+    body.newBody();
+    CHECK(!body.meleeTasked && body.moveWant == kHook);
+    CHECK(moveStep(false, 0, body.moveAsks, 50, 50, true) == MoveDo::Tell);
+    body.seen(kFall, true);
+    CHECK(!misses(body, 3000, 5));
+    body.missed(true, 4000);
+    CHECK(!body.frozen);  // its player is dead
 }
 
 static void whatIsSaid() {
@@ -300,6 +346,7 @@ int main() {
     everyBlowOnce();
     itsOwnRival();
     heldBack();
+    madeAgain();
     whatIsSaid();
     blowProof();
     steps();

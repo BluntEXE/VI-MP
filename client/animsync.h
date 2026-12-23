@@ -1394,23 +1394,17 @@ void moveLine(uint16_t id, const Remote& rm, uint32_t move, const char* what, ui
 
 std::unordered_set<uint32_t> g_grabMoves;  // moves that grabbed us here and did not let go: not played at us again this session
 
-// The move it was told is given up: its copy did not play it.
-void meleeMoveMissed(Remote& rm, uint64_t now) {
-    ++g_moveStats.notPlayed;
-    ++rm.moveMisses;
-    rm.frozen = !rm.dead && anim::frozenCopy(rm.struck, rm.moveMisses, rm.frozenAt ? now - rm.frozenAt : anim::kFrozenRemakeMs);
-}
-
 void meleeMoveRemote(Remote& rm, uint32_t move, uint32_t clips, uint64_t now, uint32_t lateMs) {
     if (!move) return;
     rm.movesHeard = true;
     if (g_moveStats.broken || (rm.melee.target == g_myId && (now < rm.meleeHoldUntil || g_grabMoves.count(move)))) return;
-    const bool replaces = rm.moveWant != 0, hadTime = rm.moveAsks > 1;
-    if (!rm.want(move, clips, now, lateMs)) return;
-    // One replaced before its copy was told it twice had no time to start: no sign of a frozen copy.
-    if (replaces && hadTime) meleeMoveMissed(rm, now);
-    else if (replaces) ++g_moveStats.notPlayed;
+    if (!anim::blowCounts(lateMs)) return;
+    if (rm.moveWant) {
+        ++g_moveStats.notPlayed;
+        rm.missed(rm.dead, now);
+    }
     ++g_moveStats.tried;
+    rm.want(move, clips, now);
 }
 
 constexpr uint32_t kCivGroup = 0xE884F9B9u;  // joaat "CIV", the group copies are put in (combatsync.h kCivilians)
@@ -1454,6 +1448,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     }
     const MeleeNow m = meleeNow(rm.ped, rm.moveClips);
     const uint32_t cur = m.move;
+    rm.seen(cur, m.reaction);
     if (anim::ownMove(cur, m.reaction, rm.moveWant, rm.movePlaying, rm.meleeTasked != 0) && pedOrdersOk(rm.ped)) {
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
         rm.movePlaying = 0;
@@ -1461,7 +1456,6 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     }
     if (!cur || !m.reaction) rm.reactsAt = 0;
     else if (!rm.reactsAt) rm.reactsAt = now;
-    if (rm.reactsAt) rm.struck = true;
     if (rm.movePlaying && !rm.moveWant && anim::moveOver(rm.movePlaying, cur, now - rm.movePlayAt)) {
         rm.movePlaying = 0;
         meleeLetGo(rm);
@@ -1478,16 +1472,12 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     if (todo == anim::MoveDo::Plays) {
         ++g_moveStats.played;
         moveLine(id, rm, rm.moveWant, "its copy plays it", now - rm.moveAt);
-        rm.movePlaying = rm.moveWant;
-        rm.movePlayAt = now;
-        rm.moveWant = 0;
-        rm.meleeTasked = 0;
-        rm.struck = false;
-        rm.moveMisses = 0;
+        rm.plays(now);
         return;
     }
     if (todo == anim::MoveDo::TooLate) {
-        meleeMoveMissed(rm, now);
+        ++g_moveStats.notPlayed;
+        rm.missed(rm.dead, now);
         moveLine(id, rm, rm.moveWant, "its copy does not play it", now - rm.moveAt);
         rm.moveWant = 0;
         return;

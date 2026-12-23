@@ -708,8 +708,6 @@ void step(Ped me, uint64_t now) {
         }
         if (rm.frozen) {
             logf("melee: player %u (%s)'s copy starts no move since it was struck (%d missed): made again", id, rm.name.c_str(), rm.moveMisses);
-            rm.frozen = rm.struck = false;
-            rm.moveMisses = 0;
             rm.frozenAt = now;
             deletePed(rm);
             rm.nextSpawnTry = now;

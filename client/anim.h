@@ -209,8 +209,9 @@ constexpr uint64_t kReactionKeepMs = 2600;
 inline bool reactionCut(uint64_t sinceMs, float offPoseM) { return sinceMs >= kReactionKeepMs && offPoseM > kMeleeLeashM; }
 
 // After a knock-out blow of ours that its player survives, a copy may stand and react, but its game starts none of the moves
-// it is told (4 of 11 such blows on 23-12, once for 20 s); why is not known. A copy struck since its last move that then misses this many in a row is made again.
-// One not struck is not: its player's moves may be ones that no copy plays.
+// it is told (4 of 11 such blows on 23-12, once for 20 s); why is not known. A copy struck since its last move that then
+// misses this many in a row (CopyFight::missed) is made again. One not struck is not: its player's moves may be ones that
+// no copy plays.
 constexpr int kFrozenMisses = 2;
 constexpr uint64_t kFrozenRemakeMs = 10'000;  // at most once per player in this long
 inline bool frozenCopy(bool struck, int misses, uint64_t sinceRemakeMs) {
@@ -613,8 +614,11 @@ inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
 constexpr uint32_t kEventLateMs = 2000;
 constexpr bool eventCounts(uint8_t kind, uint32_t lateMs) { return lateMs <= kEventLateMs || kind == EVENT_MELEE; }
 
-// A copy's side of its player's fight: whom it fights, as last told, and the blow it is to begin. What needs the game is in
-// animsync.h.
+// A blow is begun within kMeleeMoveWaitMs of its moment, or not at all.
+constexpr bool blowCounts(uint32_t lateMs) { return lateMs <= kMeleeMoveWaitMs; }
+
+// A copy's side of its player's fight: whom it fights, as last told, the blow it is to begin, and what its body does of it.
+// What needs the game is in animsync.h.
 struct CopyFight {
     Melee melee;                 // the last EVENT_MELEE that changed the fight
     bool meleeOn = false;
@@ -629,6 +633,16 @@ struct CopyFight {
     uint64_t moveAt = 0;         // since when it is wanted
     uint64_t moveAskAt = 0;      // when its copy was last told
     int moveAsks = 0;            // ... and how many times
+    uint32_t movePlaying = 0;    // the move of its player's it is playing, since movePlayAt
+    uint64_t movePlayAt = 0;
+    uint64_t meleeTasked = 0;    // an older client's fight: when its copy was last given to the fighting AI
+    bool meleeLeashed = false;   // ... and it walks back to its pose (anim::meleeLeashed)
+    // Does its game still start moves on it (frozenCopy)?
+    bool struck = false;         // it reacted to a blow since it last played a move of its player's
+    bool moveBegan = false;      // told the move wanted, it began another: its game does start moves
+    int moveMisses = 0;          // moves told since it was struck that it did nothing with
+    bool frozen = false;         // it starts none any more: made again (combatsync.h)
+    uint64_t frozenAt = 0;       // when that last happened
 
     // The MELEE of its player, `id`. True: the fight is another one now (it starts, ends, or has another rival). Its end
     // does not take back a blow not begun yet.
@@ -644,15 +658,41 @@ struct CopyFight {
         meleeOn = m.phase != 0;
         return true;
     }
-    // A blow of its player's, heard `lateMs` after its moment. False: the moment to begin it is over.
-    bool want(uint32_t move, uint32_t clips, uint64_t now, uint32_t lateMs = 0) {
-        if (lateMs > kMeleeMoveWaitMs) return false;
+    void want(uint32_t move, uint32_t clips, uint64_t now) {
         moveWant = move;
         moveClips = clips;
         moveTarget = melee.target;
         moveAt = now;
         moveAsks = 0;
-        return true;
+        moveBegan = false;
+    }
+    // The move its body plays this frame (0 none); `reaction`: to a blow it got.
+    void seen(uint32_t move, bool reaction) {
+        if (move && reaction && !struck) {
+            struck = true;
+            moveMisses = 0;
+        }
+        if (move && !reaction && move != moveWant && moveAsks) moveBegan = true;
+    }
+    void plays(uint64_t now) {
+        movePlaying = moveWant;
+        movePlayAt = now;
+        moveWant = 0;
+        meleeTasked = 0;
+        struck = frozen = false;
+        moveMisses = 0;
+    }
+    // The move wanted is given up, or another comes in its place. Told it once, its copy had no time to begin it.
+    void missed(bool dead, uint64_t now) {
+        if (moveAsks > 1 && !moveBegan) ++moveMisses;
+        frozen = !dead && frozenCopy(struck, moveMisses, frozenAt ? now - frozenAt : kFrozenRemakeMs);
+    }
+    // Its copy has another body: the fight goes on, but what the old one was told, and did, does not count for it.
+    void newBody() {
+        moveAsks = moveMisses = 0;
+        moveBegan = struck = frozen = meleeLeashed = false;
+        movePlaying = 0;
+        meleeTasked = 0;
     }
 };
 
