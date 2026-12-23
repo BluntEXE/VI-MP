@@ -168,14 +168,15 @@ with `(playerId, forPlayerId)` when visibility changes. See [SERVER-API.md](SERV
 arguments and scope conditions.
 
 For unknown player chat commands, `__cfx_internal:commandFallback` is server-origin only and can consume the
-line (see [Resources](RESOURCES.md#unknown-slash-commands)).
+line (see [Resources](RESOURCES.md#unknown-slash-commands)). For a line typed in the server's console that no
+command takes, the server raises `rconCommand(name, args)`; there is no RCON service, so only the console raises it.
+`RegisterConsoleListener` and `GetConsoleBuffer` give resources the console, with secret convar values hidden.
 
 **Possible and clear.**
 
 | Missing | Note |
 |---|---|
 | `presentCard` in `playerConnecting` | VI:MP shows plain-text `fallbackText` (or the card's TextBlocks), not forms, and never calls its callback |
-| `rconCommand` | Legacy remote-console event; VI:MP does not run an RCON service |
 
 **Depends on sync.** `entityCreating`, `entityRemoved`, `onPlayerBucketChange` and `onEntityBucketChange` need
 the server's entity registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person,
@@ -291,8 +292,8 @@ Lua functions from game natives. The overlap by group gives a first indication o
 - Clothing: there is no `SetPedComponentVariation`. There are `_GET_PERSCHAR_OUTFIT` and `_SET_PERSCHAR_OUTFIT` and
   an inventory system (ITEMDATABASE, INVENTORY). FiveM clothing resources will not work as they are: the component
   numbers belong to GTA Online's models.
-- Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim` plays on peds made by `CreatePed`, whole body, through
-  `PLAY_ENTITY_SCRIPTED_ANIM`; the flags, and the player's own ped, are missing), vehicle mods, plate styles, fuel, weather,
+- Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim` plays on the player's own ped, seen by the others, and on
+  peds made by `CreatePed`, whole body, through `PLAY_ENTITY_SCRIPTED_ANIM`; the flags are missing), vehicle mods, plate styles, fuel, weather,
   sounds, screen fades (`DoScreenFadeOut`), notifications and on-screen help.
 - The 552 natives with a guide name (they start with `_`) are not exposed to scripts. They can be, with an
   "unreviewed" warning.
@@ -316,10 +317,10 @@ can find on each side. Some are stubs. For example, the server's `GetPlayerToken
 |---|---|
 | ACE, resource metadata, raw state bags, convars with change listeners, registered commands | Done |
 | Players | `GetPlayerIdentifierByType`, `DoesPlayerExist`, `GetPlayerPing`, `GetPlayerLastMsg` and `TempBanPlayer` work on the server. `SetPlayerName` and `GetPlayerTimeOnline` are not exposed. |
-| Resources | `SaveResourceFile` works on the server. `StartResource` and `StopResource` are not exposed as script functions, and `ScheduleResourceTick` is a no-op. |
+| Resources | `SaveResourceFile`, `StartResource` and `StopResource` work on the server; the last two act once the calling handler has returned. `ScheduleResourceTick` is a no-op. |
 | HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` and `PerformHttpRequestAwait`: done (the system's `curl`, off the server's loop). `SetHttpHandler`: possible |
 | Entities on the server | `GetEntityHealth`, `GetVehiclePedIsIn` and `GetAllVehicles` already work with the server's synchronized entities. Other functions depend on which data VI:MP syncs. |
-| Buckets and culling | Server scripts can get and set a player or entity's routing bucket. There is no per-player `SetPlayerCullingRadius` API. |
+| Buckets and culling | Server scripts can get and set a player or entity's routing bucket. Server Lua has `SetPlayerCullingRadius` and `SetEntityDistanceCullingRadius` for synced players, vehicles and NPCs. |
 | Colshapes | Done, on the server and in the game: players, NPCs and vehicles, not objects |
 | Raw keys (`IsRawKeyDown`...) | Possible in `vimp.asi` |
 | Client session (`GetCurrentServerEndpoint`, `GetGameBuildNumber`) | Implemented. `IsNuiFocused` also works on the client. |
@@ -369,7 +370,6 @@ the console commands `restart`, `ensure`, `start`, `stop` and `refresh` (also th
 
 | Missing | Note |
 |---|---|
-| `StartResource`, `StopResource` | The console commands exist; synchronous results for those script functions are still missing |
 | `provide` | A resource alias |
 | `dependency` constraints (`/server:5000`, `/onesync`, `/gameBuild:...`) | Accept them and answer yes where it makes sense |
 | `server_only`, `lua54`, `game`, `fx_version`, `this_is_a_map` | Accept without complaining. `game 'gta5'` must not prevent loading |
@@ -468,8 +468,7 @@ the server and a distance filter. Cars are in progress.
   owner, model, position and bucket. From it come: `entity:<id>` for state bags, the `Network*` identifier and
   owner functions, `GetAllPeds`, `GetAllVehicles`, `GetEntityCoords`/`Heading`/`Model`/`Type` on the server,
   `DoesEntityExist`, `DeleteEntity`, and the `entityCreated` and `entityRemoved` events.
-  Done, with `GetEntityHealth`, `GetSelectedPedWeapon`, `GetVehiclePedIsIn` and `GetPedInVehicleSeat`, all but
-  `DeleteEntity`. So are the reads of what the sync already shares: rotation, velocity and speed, ragdoll, cause and
+  Done, with `GetEntityHealth`, `GetSelectedPedWeapon`, `GetVehiclePedIsIn` and `GetPedInVehicleSeat`. So are the reads of what the sync already shares: rotation, velocity and speed, ragdoll, cause and
   source of death, and a vehicle's engine and body health, doors, locks, tyres, siren and lights. Not offered, because
   no game sends them: armour, maximum health, livery, and colours as FiveM numbers them.
   Both sides support `GetVehicleNumberPlateText` and `SetVehicleNumberPlateText`. The client uses a local handle,

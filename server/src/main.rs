@@ -609,6 +609,12 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("VimpSpectate: player {id} cannot watch {target}: one of them is not here, or they are the same"));
                     }
                 }
+                Out::PlayerCullingRadius { id, metres } => {
+                    core.set_player_culling_radius(id, metres);
+                }
+                Out::EntityCullingRadius { net, metres } => {
+                    core.set_entity_distance_culling_radius(net, metres);
+                }
                 Out::PlayerBucket { id, bucket } => {
                     if !core.set_player_routing_bucket(id, bucket) {
                         log(&format!("SetPlayerRoutingBucket: no player {id}"));
@@ -622,6 +628,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                 Out::VehiclePlate { net, generation, plate } => {
                     if !core.entity_view(net).is_some_and(|e| e.generation == generation) || !core.set_vehicle_plate(net, plate.text()) {
                         log(&format!("SetVehicleNumberPlateText: vehicle {net} no longer exists"));
+                    }
+                }
+                Out::DeleteEntity { net, generation } => {
+                    if !core.delete_entity(net, generation) {
+                        log(&format!("DeleteEntity: entity {net} no longer exists"));
                     }
                 }
                 Out::AllowTeleport { id, ms } => {
@@ -738,12 +749,38 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 core.send_blob(from as i32, blob::KIND_RESMON, &body);
             }
             ScriptIn::WeaponDamage { from, target, damage, weapon } => {
-                if rt.weapon_damage_event(from, target, damage, weapon) {
+                if core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     core.hurt_canceled();
                 } else {
                     core.deliver_hurt(from, target, damage, weapon);
                 }
             }
+            ScriptIn::Explosion { from, t, data } => {
+                if rt.explosion_event(from, &data) {
+                    core.explosion_canceled(from, &data);
+                } else {
+                    core.tell_explosion(from, t, data);
+                }
+            }
+            ScriptIn::VehicleDamage { from, net, generation, windows, tyres } => {
+                let Some(e) = core.entity_view(net).filter(|e| e.generation == generation) else { continue };
+                if core.hit_of_canceled_explosion(from, net) || rt.vehicle_damage_event(from, &e, windows, tyres) {
+                    core.hurt_canceled();
+                } else {
+                    core.deliver_veh_hit(from, net, generation, windows, tyres);
+                }
+            }
+            ScriptIn::PropSet { from, prop } => {
+                if dropped.contains(&from) {
+                    continue;
+                }
+                match core.foreign_holder(from, &prop) {
+                    Some(target) if rt.prop_attach_event(from, &prop, &target) => core.prop_refused(from, prop.id),
+                    _ => core.prop_set(from, prop),
+                }
+            }
+            ScriptIn::PropGone { from, id } if !dropped.contains(&from) => core.prop_gone((from, id)),
+            ScriptIn::PropGone { .. } => {}
             ScriptIn::CommandFallback { from, line } => {
                 if !dropped.contains(&from) && !core.reject_muted_chat(from) {
                     // A stale command list can route a known command here. Use the live, ACE-checked registry first.
@@ -850,7 +887,83 @@ impl ClientLogs {
     }
 }
 
+/// What players see when the server stops without a reason of its own.
+const QUIT_REASON: &str = "The server is shutting down.";
+/// Between putting the players out and stopping the resources.
+const QUIT_DRAIN: Duration = Duration::from_millis(1000);
+
+/// Ctrl+C in the window, and a service manager's stop (SIGTERM on Linux), ask for a `quit` instead of ending the
+/// process at once. A second one ends it at once, as before.
+mod stop_signal {
+    use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+    static ASKED: AtomicBool = AtomicBool::new(false);
+    static TIMES: AtomicU8 = AtomicU8::new(0);
+
+    /// Whether a stop was asked since the last call.
+    pub fn take() -> bool {
+        ASKED.swap(false, Ordering::SeqCst)
+    }
+
+    /// True for the first signal; false once the server was already asked, so it ends now.
+    fn hit() -> bool {
+        ASKED.store(true, Ordering::SeqCst);
+        TIMES.fetch_add(1, Ordering::SeqCst) == 0
+    }
+
+    #[cfg(unix)]
+    pub fn install() {
+        extern "C" fn on(_sig: i32) {
+            if !super::stop_signal::hit() {
+                unsafe { _exit(130) }
+            }
+        }
+        extern "C" {
+            fn signal(sig: i32, handler: extern "C" fn(i32)) -> usize;
+            fn _exit(code: i32) -> !;
+        }
+        const SIGINT: i32 = 2;
+        const SIGTERM: i32 = 15;
+        unsafe {
+            signal(SIGINT, on);
+            signal(SIGTERM, on);
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn install() {
+        // Ctrl+C and Ctrl+Break are answered (TRUE); a second one, and closing the window, are left to Windows,
+        // which ends the process.
+        extern "system" fn on(kind: u32) -> i32 {
+            const CTRL_BREAK_EVENT: u32 = 1;
+            if kind <= CTRL_BREAK_EVENT && super::stop_signal::hit() {
+                1
+            } else {
+                0
+            }
+        }
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn SetConsoleCtrlHandler(handler: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32;
+        }
+        unsafe {
+            SetConsoleCtrlHandler(Some(on), 1);
+        }
+    }
+
+    #[cfg(not(any(unix, windows)))]
+    pub fn install() {}
+}
+/// The console's lines for the resources (RegisterConsoleListener, GetConsoleBuffer), until the loop hands them over.
+static TO_SCRIPTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+const TO_SCRIPTS_MAX: usize = 2000;
+
 fn log(s: &str) {
+    if let Ok(mut q) = TO_SCRIPTS.lock() {
+        if q.len() >= TO_SCRIPTS_MAX {
+            q.remove(0);
+        }
+        q.push(s.to_string());
+    }
     let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
     let line = format!("[{:02}:{:02}:{:02}] {s}", (t / 3600) % 24, (t / 60) % 60, t % 60);
     println!("{line}");
@@ -995,7 +1108,7 @@ fn main() {
         eprintln!("cannot bind {bind}: {e}");
         std::process::exit(1)
     });
-    sock.set_read_timeout(Some(Duration::from_millis(5))).expect("read timeout");
+    let mut receiver = vimp_server::udprecv::Receiver::default();
     log(&format!(
         "VI:MP server \"{}\" v{} on {bind} (protocol {VERSION}, {} Hz, range {} m, max {}{})",
         cfg.name,
@@ -1192,43 +1305,42 @@ fn main() {
     });
     let period = Duration::from_micros(1_000_000 / tick_hz.max(1) as u64);
     let mut next_tick = Instant::now() + period;
+    // `quit`, Ctrl+C or a service manager's stop (SIGTERM): the players are put out with a reason, and the resources
+    // stop QUIT_DRAIN later, once their playerDropped handlers have run and the refusals have gone out.
+    stop_signal::install();
+    let mut quit_at: Option<Instant> = None;
     let mut next_stats = Instant::now() + STATS_EVERY;
     let (mut pkts_in, mut pkts_out, mut bytes_out) = (0u64, 0u64, 0u64);
     let mut buf = [0u8; 1500];
     // vimp_recv_batch (see Config::recv_batch); and for the stats line: the longest pass (its work, not its wait),
     // how late the latest tick ran, the most datagrams read in one pass.
     let recv_batch = recv_batch_cfg.max(1);
-    let mut wait_set = Duration::from_millis(5);
     let (mut pass_max, mut tick_late_max, mut batch_max) = (Duration::ZERO, Duration::ZERO, 0usize);
     log(&format!(
         "loop: up to {recv_batch} datagram(s) a pass (vimp_recv_batch){}",
         if recv_batch > 1 { ", waiting no longer than until the next tick" } else { ", 5 ms waits (as before)" }
     ));
     loop {
-        if recv_batch > 1 {
-            let wait = next_tick.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), Duration::from_millis(5));
-            if wait.as_millis() != wait_set.as_millis() && sock.set_read_timeout(Some(wait)).is_ok() {
-                wait_set = wait;
-            }
-        }
-        match sock.recv_from(&mut buf) {
+        let wait = if recv_batch > 1 {
+            next_tick.saturating_duration_since(Instant::now()).clamp(Duration::from_millis(1), Duration::from_millis(5))
+        } else {
+            Duration::from_millis(5)
+        };
+        match receiver.recv(&sock, &mut buf, wait) {
             Ok((n, from)) => {
                 pkts_in += 1;
                 core.on_datagram(from, &buf[..n], ms());
                 // The ones already waiting, in this pass too.
                 let mut got = 1;
-                if recv_batch > 1 && sock.set_nonblocking(true).is_ok() {
-                    while got < recv_batch {
-                        match sock.recv_from(&mut buf) {
-                            Ok((n, from)) => {
-                                pkts_in += 1;
-                                got += 1;
-                                core.on_datagram(from, &buf[..n], ms());
-                            }
-                            Err(_) => break,
+                while got < recv_batch {
+                    match receiver.recv(&sock, &mut buf, Duration::ZERO) {
+                        Ok((n, from)) => {
+                            pkts_in += 1;
+                            got += 1;
+                            core.on_datagram(from, &buf[..n], ms());
                         }
+                        Err(_) => break,
                     }
-                    let _ = sock.set_nonblocking(false);
                 }
                 batch_max = batch_max.max(got);
             }
@@ -1299,12 +1411,58 @@ fn main() {
                 }
                 continue;
             }
-            if !s.rt.command(line, 0) {
+            if !s.rt.command(line, 0) && !s.rt.rcon_command(line) {
                 log(&format!("unknown command: {line}"));
             }
             handle_out(s, &mut core);
         }
+        if let Some(s) = rt.as_mut() {
+            let lines = std::mem::take(&mut *TO_SCRIPTS.lock().unwrap());
+            if !lines.is_empty() {
+                s.rt.console_lines(lines, true);
+                handle_out(s, &mut core);
+                // What the listeners printed is kept for GetConsoleBuffer, but not given to them again.
+                let echo = std::mem::take(&mut *TO_SCRIPTS.lock().unwrap());
+                s.rt.console_lines(echo, false);
+            }
+        }
         let now = Instant::now();
+        let asked = core.take_quit().or_else(|| stop_signal::take().then(String::new));
+        if let (Some(reason), None) = (asked, quit_at) {
+            let reason = if reason.is_empty() { QUIT_REASON.to_string() } else { reason };
+            let n = core.put_out_all(&reason);
+            log(&format!("quit: {n} player(s) put out ({reason}); the resources stop in {} ms", QUIT_DRAIN.as_millis()));
+            quit_at = Some(now + QUIT_DRAIN);
+            handle_in(rt.as_mut(), &mut core);
+        }
+        if let Some(at) = quit_at {
+            // Anyone who comes in meanwhile is put out too.
+            if core.put_out_all(QUIT_REASON) > 0 {
+                handle_in(rt.as_mut(), &mut core);
+            }
+            if now >= at {
+                if let Some(s) = rt.as_mut() {
+                    // Last started first, as their dependencies need them; a dependent may already have gone with one.
+                    for name in s.rt.resource_names().into_iter().rev() {
+                        if s.rt.resource_names().contains(&name) {
+                            for l in s.mgr.run(&mut s.rt, &mut core, "stop", Some(&name)) {
+                                log(&l);
+                            }
+                            handle_out(s, &mut core);
+                        }
+                    }
+                }
+                for (to, b) in core.take_out() {
+                    let _ = sock.send_to(&b, to);
+                }
+                for line in core.log.drain(..) {
+                    log(&line);
+                }
+                log("quit: the server stopped");
+                drop(rt);
+                std::process::exit(0);
+            }
+        }
         if let Some(m) = master.as_mut() {
             let line = m.poll(now, || vimp_server::master::Heartbeat {
                 name: server_name.clone(),
@@ -1343,6 +1501,7 @@ fn main() {
                 s.rt.tick();
                 handle_out(s, &mut core);
                 core.set_script_commands(s.rt.command_names());
+                core.damage_judged = s.rt.judges_damage();
             }
             core.step(ms());
             if let Some(o) = observer.as_mut() {
