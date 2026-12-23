@@ -1019,4 +1019,12 @@ in the game.
 Tried in the game on this merge, local server: spawning and driving cars, getting in and out, a pistol, the big map,
 the pause-menu map, blips and tooltips, F2 and F8. The freeze at join (freeroam ending a game script) still happens.
 
-Ported 12-23, built and not yet tried in the game: vehicle tuning, the 3D interaction prompts and the list menu.
+Ported 12-23 and tried once each on a local server:
+
+- Vehicle tuning: reading, fitting (4 of 5 slots took the part; one did not, cause unknown) and publishing to the
+  server. Restore answered but was not read back. No second player.
+- 3D interaction prompts and list menu: adding a list item and hiding by name (a name no prompt has). Setting a
+  label or an input was not tried.
+
+The action pool has more slots than it has memory behind it; the walk skips the unreadable ones. Not checked on
+Windows.
