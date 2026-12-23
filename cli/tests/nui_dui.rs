@@ -24,12 +24,13 @@ const TO_DUI_MESSAGE: u8 = 53;
 const TO_DUI_MOUSE: u8 = 54;
 const FROM_DUI_FAILED: u8 = 56;
 
-const PAGE: &str = r#"<!DOCTYPE html><html><head></head><body style="margin:0"><script>
+const PAGE: &str = r#"<!DOCTYPE html><html><head></head><body style="margin:0;height:100vh;background:#204060"><script>
 const say = text => fetch('https://' + GetParentResourceName() + '/said', { method: 'POST', body: JSON.stringify(text) })
     .then(r => r.json()).catch(() => ({}));
 addEventListener('message', async e => {
     if (e.data.ask) { const r = await say('ask'); say('answer ' + r.n); }
     if (e.data.size) say(innerWidth + 'x' + innerHeight);
+    if (e.data.drawn) requestAnimationFrame(() => requestAnimationFrame(() => say('drawn')));
     if (e.data.mic) navigator.mediaDevices.getUserMedia({ audio: true }).then(() => say('mic'), err => say(err.name));
 });
 addEventListener('click', e => say('click ' + e.clientX + ',' + e.clientY));
@@ -86,12 +87,19 @@ fn a_dui_has_its_page_messages_callbacks_and_mouse() {
     h.send(TO_REPLY, &[&id, r#"{"n":7}"#]);
     assert_eq!(said(&mut h).0, "answer 7");
 
-    h.send(TO_DUI_MOUSE, &["1", "move", "120", "70"]);
-    h.send(TO_DUI_MOUSE, &["1", "down", "left", "0"]);
-    h.send(TO_DUI_MOUSE, &["1", "up", "left", "0"]);
-    assert_eq!(said(&mut h).0, "click 120,70");
+    // The browser finds the page under the mouse by what it has drawn, a moment after the page itself: more than once.
+    h.send(TO_DUI_MESSAGE, &["1", r#"{"drawn":1}"#]);
+    assert_eq!(said(&mut h).0, "drawn");
+    for _ in 0..3 {
+        std::thread::sleep(Duration::from_millis(700));
+        h.send(TO_DUI_MOUSE, &["1", "move", "120", "70"]);
+        h.send(TO_DUI_MOUSE, &["1", "down", "left", "0"]);
+        h.send(TO_DUI_MOUSE, &["1", "up", "left", "0"]);
+    }
     h.send(TO_DUI_MOUSE, &["1", "wheel", "120", "0"]);
-    assert_eq!(said(&mut h).0, "wheel -1"); // up
+    assert_eq!(said(&mut h).0, "click 120,70");
+    let after = std::iter::repeat_with(|| said(&mut h).0).find(|text| text != "click 120,70");
+    assert_eq!(after.unwrap(), "wheel -1"); // up
 
     // Nobody could answer for it, so the microphone is refused.
     h.send(TO_DUI_MESSAGE, &["1", r#"{"mic":1}"#]);
