@@ -695,7 +695,7 @@ void step(Ped me, uint64_t now) {
     copyHitGuard(me, now);
     // A HURT the game's damage did not take: set.
     if (me.valid()) {
-        int want = g_hurt.due(ENTITY::GET_ENTITY_HEALTH(me), ENTITY::IS_ENTITY_DEAD(me) != 0, now);
+        int want = g_hurt.due(ENTITY::GET_ENTITY_HEALTH(me), ENTITY::IS_ENTITY_DEAD(me) != 0, now, g_hurtSinceGuard);
         if (want >= 0) {
             setHealth(me, want, Entity{});
             if (often(++g_n.hurtSet)) logf("combat: the game did not take a hurt: our health set to %d (%u so far)", want, g_n.hurtSet);

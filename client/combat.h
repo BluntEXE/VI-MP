@@ -468,13 +468,15 @@ struct HurtCheck {
         waiting = true;
         amount += dmg;
     }
-    // >= 0: set our health to this now (the damage did not take); -1: nothing to do.
-    int due(int health, bool dead, uint64_t now) {
+    // >= 0: set our health to this now (the damage did not take); -1: nothing to do. What that takes from us is added to
+    // `real`: it is the server's, as the hurt was, and not a copy's blow to be given back (copyHitGuard).
+    int due(int health, bool dead, uint64_t now, int& real) {
         if (!waiting || now - at < kWaitMs) return -1;
         waiting = false;
-        if (dead) return -1;
-        int want = std::max(0, before - amount);
-        return health > before - (amount + 1) / 2 ? want : -1;
+        if (dead || health <= before - (amount + 1) / 2) return -1;
+        const int want = std::max(0, before - amount);
+        real += health - want;
+        return want;
     }
 };
 

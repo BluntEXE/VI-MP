@@ -528,17 +528,20 @@ void madeAgain() {
 
 void hurts() {
     combat::HurtCheck h;
+    int real = 0;  // what the server's hurts took from us: the guard against copies' blows gives back only what is over it
     h.given(180, 40, 1000);
-    check(h.due(180, false, 1100) == -1, "the game's own damage is given time");
-    check(h.due(140, false, 1300) == -1, "a hurt the game took needs nothing more");
+    check(h.due(180, false, 1100, real) == -1, "the game's own damage is given time");
+    check(h.due(140, false, 1300, real) == -1 && real == 0, "a hurt the game took needs nothing more");
     h.given(180, 40, 2000);
     h.given(180, 30, 2100);
-    check(h.due(180, false, 2400) == 110, "one it did not take is set (both summed)");
-    check(h.due(180, false, 3000) == -1, "once");
+    check(h.due(180, false, 2400, real) == 110 && real == 70, "one it did not take is set (both summed), and is not a copy's");
+    check(h.due(180, false, 3000, real) == -1 && real == 70, "once");
     h.given(20, 50, 4000);
-    check(h.due(20, false, 4400) == 0, "never below 0");
+    check(h.due(20, false, 4400, real) == 0 && real == 90, "never below 0");
     h.given(100, 30, 5000);
-    check(h.due(100, true, 5400) == -1, "nothing on the dead");
+    check(h.due(100, true, 5400, real) == -1 && real == 90, "nothing on the dead");
+    h.given(100, 30, 6000);
+    check(h.due(90, false, 6400, real) == 70 && real == 110, "one it took less than half of: only the rest is added");
 }
 
 void armour() {
