@@ -19,6 +19,7 @@ pub mod action_trace;
 pub mod blob;
 pub mod client;
 pub mod latent;
+mod queue;
 pub mod rec;
 pub mod replay;
 pub mod seal;
@@ -29,7 +30,9 @@ pub mod streamfile;
 mod timeline;
 pub use timeline::Timeline;
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
+
+use queue::SendQueue;
 
 pub const MAGIC: [u8; 2] = *b"VM";
 pub const VERSION: u16 = 2;
@@ -2030,25 +2033,16 @@ impl Item {
 ///
 /// Items wait in two places: `unsent` (queued, never on the wire) and `flight` (sent, not acked). Only what is in
 /// flight is looked at for a resend, and only when something there is due (`next_check`), so a flush of a channel
-/// with nothing to do costs a comparison. A NODE still unsent is replaced in place by a newer version of the same
-/// (entity, node): the receiver would drop the older one anyway, and a lost old version is no longer resent
-/// when a newer one exists (newest wins). Ported from the idea of `Waiting::put` in sixm's
-/// `crates/larp-net/src/outbox.rs` (commit 5f40c54, (c) the sixm contributors, GPL-3.0-or-later; see THIRD_PARTY.md).
+/// with nothing to do costs a comparison. Only the newest version of a NODE is worth sending: [`SendQueue`] keeps one of
+/// each while it waits, and what is resent goes as the version that waits, if one does.
 #[derive(Debug)]
 pub struct RelSend {
     /// The sequence number the next item sent gets: given when an item first goes out, not when it is queued, so
     /// what is urgent can go ahead of a bulk blob that is waiting its turn.
     next: u32,
-    /// Queued and never sent, in the order of their tickets (contiguous: the first is `unsent_first`).
-    unsent: VecDeque<Item>,
-    unsent_first: u32,
-    /// The ticket of the next item queued: what `push` returns (the sequence number it goes by, when no bulk blob
-    /// is sent ahead of it).
-    next_ticket: u32,
-    /// The ticket of the newest unsent NODE of each (entity, node).
-    unsent_node: HashMap<(u16, u8), u32>,
-    /// The ticket of the newest unsent ENTITY or GONE of each entity: a NODE is not moved across one.
-    unsent_barrier: HashMap<u16, u32>,
+    /// Queued and never sent. A ticket of it is what `push` returns: the sequence number the item goes by, when no bulk
+    /// blob is sent ahead of it.
+    unsent: SendQueue,
     /// Pieces of big blobs (a resource's files, a long event) waiting for their pace, and every blob queued behind
     /// them: they go after everything in `unsent`, at `bulk_bps` and with at most `bulk_window` in flight.
     bulk: VecDeque<Item>,
@@ -2107,9 +2101,7 @@ impl Default for RelSend {
     fn default() -> Self {
         RelSend {
             next: 1,
-            unsent: VecDeque::new(),
-            unsent_first: 1,
-            next_ticket: 1,
+            unsent: SendQueue::default(),
             bulk: VecDeque::new(),
             bulk_open: false,
             bulk_in_flight: 0,
@@ -2117,8 +2109,6 @@ impl Default for RelSend {
             bulk_at: 0,
             bulk_bps: 0,
             bulk_window: 256,
-            unsent_node: HashMap::new(),
-            unsent_barrier: HashMap::new(),
             flight: BTreeMap::new(),
             next_check: u64::MAX,
             resend_ms: 200,
@@ -2148,41 +2138,8 @@ impl RelSend {
             self.bulk.push_back(item);
             return 0;
         }
-        match &item {
-            Item::Node { net, node, version, .. } => {
-                let key = (*net, *node);
-                if let Some(&seq) = self.unsent_node.get(&key) {
-                    let across = self.unsent_barrier.get(net).is_some_and(|&b| b.wrapping_sub(seq) as i32 > 0);
-                    let at = seq.wrapping_sub(self.unsent_first) as usize;
-                    if !across {
-                        if let Some(Item::Node { version: old, .. }) = self.unsent.get(at) {
-                            if newer16(*version, *old) {
-                                self.unsent[at] = item;
-                                self.coalesced += 1;
-                                return seq;
-                            }
-                        }
-                    }
-                }
-                let ticket = self.next_ticket;
-                self.unsent_node.insert(key, ticket);
-                self.queue(item)
-            }
-            Item::Entity { net, .. } | Item::PlayerBaseline { net, .. } | Item::Gone { net } => {
-                self.unsent_barrier.insert(*net, self.next_ticket);
-                self.queue(item)
-            }
-            _ => self.queue(item),
-        }
-    }
-
-    fn queue(&mut self, item: Item) -> u32 {
-        let ticket = self.next_ticket;
-        self.next_ticket = ticket.wrapping_add(1);
-        if self.unsent.is_empty() {
-            self.unsent_first = ticket;
-        }
-        self.unsent.push_back(item);
+        let (ticket, replaced) = self.unsent.push(item);
+        self.coalesced += u64::from(replaced);
         ticket
     }
 
@@ -2264,13 +2221,10 @@ impl RelSend {
                 self.loss_ema = self.loss_ema * 0.9 + 0.1;
                 self.sent_total += 1;
                 f.sent = now_ms;
-                // A NODE that has a newer version waiting goes as that one (the newest is in the queue as well,
-                // so it is delivered either way, and what the receiver holds is never older than it was).
-                if let Item::Node { net, node, .. } = &f.item {
-                    if let Some(&q) = self.unsent_node.get(&(*net, *node)) {
-                        if let Some(newer @ Item::Node { .. }) = self.unsent.get(q.wrapping_sub(self.unsent_first) as usize) {
-                            f.item = newer.clone();
-                        }
+                // The version that waits is sent in its own turn too, so sending it here early loses nothing.
+                if let Item::Node { net, node, .. } = f.item {
+                    if let Some(waiting) = self.unsent.newest(net, node) {
+                        f.item = waiting.clone();
                     }
                 }
                 next = next.min(now_ms + wait);
@@ -2279,18 +2233,7 @@ impl RelSend {
             self.next_check = if full { now_ms } else { next };
         }
         while out.len() < max {
-            let Some(item) = self.unsent.pop_front() else { break };
-            let ticket = self.unsent_first;
-            self.unsent_first = ticket.wrapping_add(1);
-            if let Item::Node { net, node, .. } = &item {
-                if self.unsent_node.get(&(*net, *node)) == Some(&ticket) {
-                    self.unsent_node.remove(&(*net, *node));
-                }
-            }
-            if self.unsent.is_empty() {
-                self.unsent_barrier.clear();
-                self.unsent_node.clear();
-            }
+            let Some(item) = self.unsent.pop() else { break };
             self.send_new(item, false, now_ms, &mut out);
         }
         if !self.bulk.is_empty() {
@@ -2963,7 +2906,7 @@ mod tests {
                 rng ^= rng << 17;
                 rng % 100 < loss
             };
-            let mut held: HashMap<(u16, u8), u16> = HashMap::new();
+            let mut held: std::collections::HashMap<(u16, u8), u16> = std::collections::HashMap::new();
             let mut events = Vec::new();
             let mut sent_events = 0u32;
             let mut version = [0u16; 3];
