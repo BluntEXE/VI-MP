@@ -814,7 +814,8 @@ choice of key was made before HELLO.
   another number the old session goes ("reconnecting") and a new one begins. The server remembers the last 4 numbers an
   address replaced. A late HELLO with one of those numbers is ignored. It triggers no WELCOME or drop and
   does not refresh the current session's timeout. A client takes no WELCOME that
-  repeats another number (one for an earlier start, late). An older client sends none and is answered as
+  repeats another number (one for an earlier start, late), and nothing that still comes in the token of the
+  session before (`TOKEN_WRAP`) until 2 s after its WELCOME. An older client sends no number and is answered as
   before; an older server reads the key and the password where they always were and nothing after them (a
   client with no password then hears "wrong password" from an older locked server, not "needs a password").
   A HELLO with the same install key and name from another address drops the old session too.

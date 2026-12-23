@@ -134,6 +134,31 @@ inline bool unwrapToken(const uint8_t* b, size_t n, uint32_t& token, std::vector
     return true;
 }
 
+// Which of the server's datagrams in a token are for this session. After we join again on the same socket (the line was dead
+// for 8 s), those of the session before still come until the server hears our HELLO, and this one has no token of its own yet.
+// Taken for its own, their items came out in the new lane in place of its own, and their acks took for delivered what the
+// server never got.
+struct SessionTokens {
+    // How late, after the WELCOME, something sent before it may come. Then the old token is as good as any: a server that was
+    // started again gives the same ones again.
+    static constexpr uint64_t kLateMs = 2000;
+    uint32_t last = 0;      // the token the server's datagrams last came in
+    uint32_t old = 0;       // the one of the session before
+    uint64_t welcomed = 0;  // when this session got its WELCOME (0: not yet)
+    void rejoin() {
+        if (last) old = last;
+        last = 0;
+        welcomed = 0;
+    }
+    // `ours`: this session's token, 0 while it is not known.
+    bool takes(uint32_t token, uint32_t ours, uint64_t now) {
+        const bool late = token == old && (!welcomed || now - welcomed < kLateMs);
+        if (ours ? token != ours : late) return false;
+        last = token;
+        return true;
+    }
+};
+
 // `a - b` for shared-clock times (wrapping u32 milliseconds).
 int32_t tdiff(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b); }
 
