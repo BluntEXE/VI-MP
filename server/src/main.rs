@@ -701,7 +701,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 ScriptIn::CommandFallback { from, .. } if !dropped.contains(&from) => core.tell(from, "Unknown command."),
                 ScriptIn::Resmon { from } => core.send_blob(from as i32, blob::KIND_RESMON, &blob::resmon(blob::RESMON_NO_SCRIPTS, &[])),
                 ScriptIn::Devtools { from } => core.send_blob(from as i32, blob::KIND_DEVTOOLS, &[0]),
-                ScriptIn::WeaponDamage { from, target, damage, weapon } => core.deliver_hurt(from, target, damage, weapon),
+                ScriptIn::WeaponDamage { from, target, damage, weapon, life } => core.deliver_hurt(from, target, damage, weapon, life),
                 ScriptIn::Chat { from, name, line } if !dropped.contains(&from) => core.deliver_chat(from, &name, &line),
                 _ => {}
             }
@@ -753,11 +753,11 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 };
                 core.send_blob(from as i32, blob::KIND_RESMON, &body);
             }
-            ScriptIn::WeaponDamage { from, target, damage, weapon } => {
+            ScriptIn::WeaponDamage { from, target, damage, weapon, life } => {
                 if core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     core.hurt_canceled();
                 } else {
-                    core.deliver_hurt(from, target, damage, weapon);
+                    core.deliver_hurt(from, target, damage, weapon, life);
                 }
             }
             ScriptIn::Explosion { from, t, data } => {

@@ -1683,7 +1683,8 @@ pub fn read_weapon(d: &[u8]) -> Option<(u64, bool)> {
     Some((u64::from_le_bytes(d.get(0..8)?.try_into().ok()?), d.get(8).is_some_and(|b| b & 1 != 0)))
 }
 
-/// HEALTH: health points and dead.
+/// HEALTH: health points and dead. Then, from a game that counts its lives, u8 the number of this one: another after each
+/// death, so that a hit can say which it was thrown at (`blob::hit_life`).
 pub fn health(hp: i16, dead: bool) -> Vec<u8> {
     let mut v = hp.to_le_bytes().to_vec();
     v.push(dead as u8);
@@ -1692,6 +1693,11 @@ pub fn health(hp: i16, dead: bool) -> Vec<u8> {
 
 pub fn read_health(d: &[u8]) -> Option<(i16, bool)> {
     Some((i16::from_le_bytes(d.get(0..2)?.try_into().ok()?), *d.get(2)? != 0))
+}
+
+/// Which life of theirs a player's HEALTH is about; None: their game does not count them.
+pub fn read_life(d: &[u8]) -> Option<u8> {
+    d.get(3).copied()
 }
 
 /// SHOOT event data: where the shot went (x, y, z). Nothing is hit: it is shown, not simulated.

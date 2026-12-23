@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{addr, Conditions, Config, World};
 use vimp_proto::client::Client;
 use vimp_proto::sim::Rng;
-use vimp_proto::{blob, health, melee, read_health, read_melee, Pose, EVENT_MELEE, NODE_HEALTH};
+use vimp_proto::{blob, health, melee, read_health, read_life, read_melee, Pose, EVENT_MELEE, NODE_HEALTH};
 use vimp_server::pvp::Rule;
 use vimp_server::ScriptIn;
 
@@ -27,6 +27,8 @@ const LONGEST_MS: u64 = 6_000;
 /// Which game a fighter plays: what its EVENT_MELEE says, and which network it speaks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Game {
+    /// The next one: as `Clips`, and it counts its lives (the end of HEALTH, HIT and HURT).
+    Lives,
     /// After 0.3.8-beta.1: the move and its clips, in every one (31 bytes).
     Clips,
     /// 0.3.5 to 0.3.8-beta.1: the move, when one starts (27 bytes; 23 without).
@@ -39,7 +41,7 @@ impl Game {
     /// Its EVENT_MELEE; `mv` 0: no move starts.
     fn melee(self, phase: u8, to: u16, mv: u32) -> Vec<u8> {
         let mut d = melee(phase, to, FISTS, [1.0, 2.0, 3.0], if self == Game::Moves { mv } else { 0 });
-        if self == Game::Clips {
+        if matches!(self, Game::Clips | Game::Lives) {
             d.extend(mv.to_le_bytes());
             d.extend(mv.wrapping_mul(0x0101).to_le_bytes());
         }
@@ -244,7 +246,11 @@ impl Ring {
     }
 
     fn health_of(&self, i: usize, id: u16) -> Option<(i16, bool)> {
-        read_health(&self.w.cl[i].remotes.get(&id)?.nodes.get(&NODE_HEALTH)?.1)
+        read_health(self.health_node(i, id)?)
+    }
+
+    fn health_node(&self, i: usize, id: u16) -> Option<&[u8]> {
+        Some(&self.w.cl[i].remotes.get(&id)?.nodes.get(&NODE_HEALTH)?.1)
     }
 
     /// The health a game says: what is left of it and, where fighters die, of which life it is.
@@ -301,7 +307,11 @@ impl Ring {
         let (when, v) = (self.w.now, self.voices.get_mut(&id).expect("greeted"));
         let damage = 30 + (v.hits.len() % 100) as u16;
         v.hits.push(Hit { when, other: to, damage, life });
-        self.w.cl[who].send_blob(blob::KIND_HIT, &blob::hit(to, damage, FISTS));
+        let mut hit = blob::hit(to, damage, FISTS);
+        if self.f[who].game == Game::Lives {
+            hit.extend(self.health_node(who, to).and_then(read_life));
+        }
+        self.w.cl[who].send_blob(blob::KIND_HIT, &hit);
     }
 
     /// 10 ms: the games, the network, and what came of it.
@@ -316,8 +326,8 @@ impl Ring {
         self.w.frame_observed(|_, b| *down += b.len());
         if self.scripted {
             for s in self.w.core.take_script_in() {
-                if let ScriptIn::WeaponDamage { from, target, damage, weapon } = s {
-                    self.w.core.deliver_hurt(from, target, damage, weapon);
+                if let ScriptIn::WeaponDamage { from, target, damage, weapon, life } = s {
+                    self.w.core.deliver_hurt(from, target, damage, weapon, life);
                 }
             }
         }
@@ -348,7 +358,9 @@ impl Ring {
         let (when, said) = self.f[i].said;
         if said != Some(word) && (said.is_none_or(|s| s.1 != word.1) || now >= when + 250) {
             self.f[i].said = (now, Some(word));
-            self.w.cl[i].set_node(id, NODE_HEALTH, health(word.0, word.1));
+            let mut node = health(word.0, word.1);
+            node.extend((self.f[i].game == Game::Lives).then_some(self.f[i].life as u8));
+            self.w.cl[i].set_node(id, NODE_HEALTH, node);
         }
         // A fight that goes on without a blow is said again.
         let last = self.voices[&id].melee.last().map(|m| (m.0, read_melee(&m.2).expect("ours").1));
@@ -370,14 +382,18 @@ impl Ring {
                 self.f[i].seen.entry(*net).or_default().push((now, *t, data.clone()));
             }
         }
-        let hurts: Vec<_> = c.blobs[blobs..].iter().filter(|b| b.0 == blob::KIND_HURT).filter_map(|b| blob::read_hurt(&b.1)).collect();
-        for (from, damage, weapon) in hurts {
+        let hurts = c.blobs[blobs..].iter().filter(|b| b.0 == blob::KIND_HURT);
+        let hurts: Vec<_> = hurts.filter_map(|b| Some((blob::read_hurt(&b.1)?, blob::hit_life(&b.1)))).collect();
+        for ((from, damage, weapon), life) in hurts {
             if weapon != FISTS || !self.voices.contains_key(&from) {
                 self.broken.push(format!("P{i} was hurt by {from} with {weapon:X}"));
             }
             let f = &mut self.f[i];
             if f.alive_at.is_some() {
                 continue; // "not taken: we are dead" (client/combatsync.h)
+            }
+            if f.game == Game::Lives && life.is_some_and(|l| l != f.life as u8) {
+                continue;
             }
             f.hurts.push(Hit { when: now, other: from, damage, life: f.life });
             f.hp = (f.hp - damage as i16).max(0);
@@ -708,38 +724,58 @@ fn a_blackout_or_a_burst_loses_nothing() {
     });
 }
 
-/// Fighters die and get up again, over and over, while the other does not stop: a hit thrown at the old body never hurts the
-/// new life, however late it comes, and one thrown at the new life always does.
+/// Fighters who die, get up again `respawn_ms` later and go on fighting, over and over; `cut`: whose line goes dead for two
+/// seconds now and then.
+fn over_and_over(games: &[Game], cond: Conditions, seed: u64, respawn_ms: u64, cut: Option<usize>) -> Result<(), String> {
+    let mut r = Ring::new(games, cond, seed);
+    r.max_hp = 200;
+    for f in &mut r.f {
+        f.hp = 200;
+    }
+    r.run(2_000);
+    r.all_in()?;
+    r.respawn_ms = respawn_ms;
+    let mut plan = brawl(games.len(), seed, 3, 3);
+    if cut.is_some() {
+        for t in [2_000, 8_000, 14_000] {
+            plan.extend([(t, Act::Cut { who: cut, dead: true }), (t + 2_000, Act::Cut { who: cut, dead: false })]);
+        }
+        plan.sort_by_key(|p| p.0);
+    }
+    r.play(&plan);
+    r.settle();
+    let deaths: usize = r.f.iter().map(|f| f.died.len()).sum();
+    assert!(deaths > 2, "someone has to die for this: {deaths}");
+    r.verdict().map_err(|e| format!("{}, back after {respawn_ms} ms, cut {cut:?}: {e}", name(&cond)))
+}
+
+/// Fighters die and get up again while the other does not stop: a hit thrown at the old body never hurts the new life, however
+/// late it comes, and one thrown at the new life always does.
 #[test]
 fn a_hit_never_follows_its_victim_into_the_next_life() {
     let mut cases = Vec::new();
     for cond in [net(0, 0, 0.0), net(100, 50, 0.05), net(200, 200, 0.05), net(300, 300, 0.15)] {
         for cut in [None, Some(0), Some(1)] {
-            cases.push((cond, 5_000, cut));
+            cases.push((cond, cut));
         }
     }
-    all_good(&cases, |k, &(cond, respawn_ms, cut)| {
-        let mut r = Ring::new(&mixed(3), cond, 301 + k as u64);
-        r.max_hp = 200;
-        for f in &mut r.f {
-            f.hp = 200;
-        }
-        r.run(2_000);
-        r.all_in()?;
-        r.respawn_ms = respawn_ms;
-        let mut plan = brawl(3, 301 + k as u64, 3, 3);
-        if cut.is_some() {
-            for t in [2_000, 8_000, 14_000] {
-                plan.extend([(t, Act::Cut { who: cut, dead: true }), (t + 2_000, Act::Cut { who: cut, dead: false })]);
+    // Among today's games and older ones, 5 s after: what is late by more than that is gone with its session.
+    let of = |k: usize| [mixed(3), vec![Game::Lives, Game::Clips, Game::Moves]][k % 2].clone();
+    all_good(&cases, |k, &(cond, cut)| over_and_over(&of(k), cond, 301 + k as u64, 5_000, cut));
+}
+
+/// The same when every hit says which life it was thrown at: at once too, and with a line dead as they die.
+#[test]
+fn a_hit_that_says_its_life_hurts_no_other() {
+    let mut cases = Vec::new();
+    for cond in [net(0, 0, 0.0), net(100, 50, 0.05), net(200, 200, 0.05), net(300, 300, 0.15)] {
+        for respawn_ms in [20, 500, 2_000] {
+            for cut in [None, Some(0), Some(1)] {
+                cases.push((cond, respawn_ms, cut));
             }
-            plan.sort_by_key(|p| p.0);
         }
-        r.play(&plan);
-        r.settle();
-        let deaths: usize = r.f.iter().map(|f| f.died.len()).sum();
-        assert!(deaths > 2, "someone has to die for this: {deaths}");
-        r.verdict().map_err(|e| format!("{}, back after {respawn_ms} ms, cut {cut:?}: {e}", name(&cond)))
-    });
+    }
+    all_good(&cases, |k, &(cond, respawn_ms, cut)| over_and_over(&[Game::Lives; 3], cond, 331 + k as u64, respawn_ms, cut));
 }
 
 /// A hit at a player whom the server knows dead hurts no one, and one that was lost on its way as they died is not sent

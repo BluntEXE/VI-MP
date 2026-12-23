@@ -3347,11 +3347,11 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
                 rt.player_joined_with_activity(old, id, &name, "127.0.0.1:1", None, last_seen)
             }
             ScriptIn::Dropped { id, reason } => rt.player_dropped(id, &reason),
-            ScriptIn::WeaponDamage { from, target, damage, weapon } => {
+            ScriptIn::WeaponDamage { from, target, damage, weapon, life } => {
                 if w.core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     w.core.hurt_canceled();
                 } else {
-                    w.core.deliver_hurt(from, target, damage, weapon);
+                    w.core.deliver_hurt(from, target, damage, weapon, life);
                 }
             }
             ScriptIn::PropSet { from, prop } => match w.core.foreign_holder(from, &prop) {

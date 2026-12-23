@@ -650,7 +650,7 @@ pub enum ScriptIn {
     Devtools { from: u16 },
     /// A hit that passed the caps and the PvP rule, for the scripts' weaponDamageEvent (FiveM: cancelable).
     /// Delivered with `Core::deliver_hurt` unless a handler cancelled it.
-    WeaponDamage { from: u16, target: u16, damage: u16, weapon: u64 },
+    WeaponDamage { from: u16, target: u16, damage: u16, weapon: u64, life: Option<u8> },
     /// An explosion a player's game had, for the scripts' explosionEvent (FiveM: cancelable). Told to the others with
     /// `Core::tell_explosion` unless a handler cancelled it (`Core::explosion_canceled`).
     Explosion { from: u16, t: u32, data: Vec<u8> },
@@ -3353,7 +3353,7 @@ impl Core {
                     }
                     blob::KIND_HIT if p.combat => {
                         if let Some((target, damage, weapon)) = blob::read_hit(&body) {
-                            self.on_hit(id, target, damage, weapon);
+                            self.on_hit(id, target, damage, weapon, blob::hit_life(&body));
                         }
                     }
                     blob::KIND_HELLO_LOGS if p.log_file.is_none() && self.cfg.client_logs => {
@@ -3788,15 +3788,18 @@ impl Core {
 
     /// Player `id` says it hit player `target`. What is left of the damage goes to the scripts' weaponDamageEvent, or
     /// to the target at once when no script listens.
-    fn on_hit(&mut self, id: u16, target: u16, damage: u16, weapon: u64) {
-        let Some(damage) = self.judge_player_hit(id, target, damage) else {
+    fn on_hit(&mut self, id: u16, target: u16, damage: u16, weapon: u64, life: Option<u8>) {
+        // Thrown at a life of theirs that is over: no one has heard of a newer one than we have.
+        let lives = self.entities.get(&target).and_then(|e| e.nodes.get(&NODE_HEALTH)).and_then(|(_, d)| vimp_proto::read_life(d));
+        let over = life.zip(lives).is_some_and(|(hit, now)| hit != now);
+        let Some(damage) = (!over).then(|| self.judge_player_hit(id, target, damage)).flatten() else {
             self.combat.hits_dropped += 1;
             return;
         };
         if self.script_damage {
-            self.script_in.push(ScriptIn::WeaponDamage { from: id, target, damage, weapon });
+            self.script_in.push(ScriptIn::WeaponDamage { from: id, target, damage, weapon, life });
         } else {
-            self.deliver_hurt(id, target, damage, weapon);
+            self.deliver_hurt(id, target, damage, weapon, life);
         }
     }
 
@@ -3838,8 +3841,8 @@ impl Core {
     }
 
     /// Tells `target` that `from` hurt them (KIND_HURT), unless one of them is gone or the target takes no hits. A
-    /// script may have changed the damage since it was judged, so the cap is applied again.
-    pub fn deliver_hurt(&mut self, from: u16, target: u16, damage: u16, weapon: u64) {
+    /// script may have changed the damage since it was judged, so the cap is applied again. `life`: as the HIT said it.
+    pub fn deliver_hurt(&mut self, from: u16, target: u16, damage: u16, weapon: u64, life: Option<u8>) {
         let shooter_on = self.players.contains_key(&from);
         let now = self.now;
         let Some(victim) = self.players.get_mut(&target).filter(|p| shooter_on && p.combat) else {
@@ -3850,7 +3853,9 @@ impl Core {
         self.combat.hits_delivered += 1;
         let shooter = self.pvp_key(from);
         self.pvp.hurt_someone(&shooter, now);
-        self.blob_to(target, blob::KIND_HURT, &blob::hurt(from, damage.min(combat::DAMAGE_CAP), weapon));
+        let mut body = blob::hurt(from, damage.min(combat::DAMAGE_CAP), weapon);
+        body.extend(life);
+        self.blob_to(target, blob::KIND_HURT, &body);
     }
 
     /// A player's HEALTH node: when it says they died, the scripts' playerDied and the console's line.
@@ -5340,17 +5345,43 @@ fn file_of(p: &std::path::Path) -> String {
 mod tests {
     use super::*;
 
+    fn addr(n: u16) -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], 10_000 + n))
+    }
+
+    fn blob(seq: u32, kind: u8, data: Vec<u8>) -> Vec<u8> {
+        Msg::Rel { seq, item: Item::Blob { kind, more: false, data } }.encode()
+    }
+
+    /// Player `n`, whose hits are taken and who takes them; its id.
+    fn join(core: &mut Core, n: u16, now: u64) -> u16 {
+        core.on_datagram(addr(n), &Msg::Hello { version: VERSION, name: format!("P{n}") }.encode(), now);
+        core.on_datagram(addr(n), &blob(1, blob::KIND_HELLO_COMBAT, vec![]), now);
+        core.by_addr[&addr(n)]
+    }
+
+    /// A hit that says it was thrown at a life that is over does nothing; one at this life, or that does not say, does.
+    #[test]
+    fn a_hit_at_an_earlier_life_is_refused() {
+        let mut core = Core::new(Config::default());
+        join(&mut core, 1, 0);
+        let victim = join(&mut core, 2, 0);
+        let hit = |life: Option<u8>| [blob::hit(victim, 50, 1), Vec::from_iter(life)].concat();
+        core.on_datagram(addr(1), &blob(2, blob::KIND_HIT, hit(Some(4))), 100);
+        assert_eq!((core.combat.hits_delivered, core.combat.hits_dropped), (1, 0), "its game does not say its lives");
+        let data = [vimp_proto::health(200, false), vec![5]].concat();
+        let alive = Msg::Rel { seq: 2, item: Item::Node { net: victim, node: NODE_HEALTH, version: 1, data } }.encode();
+        core.on_datagram(addr(2), &alive, 100);
+        for (seq, life, after) in [(3, Some(5), (2, 0)), (4, Some(4), (2, 1)), (5, None, (3, 1))] {
+            core.on_datagram(addr(1), &blob(seq, blob::KIND_HIT, hit(life)), 200);
+            assert_eq!((core.combat.hits_delivered, core.combat.hits_dropped), after, "{life:?}");
+        }
+    }
+
     /// A player leaves in the middle of a fight, and the count of the ids comes round to theirs as someone else joins: the
     /// hit still on its way to who left hurts no one.
     #[test]
     fn a_net_id_rests_before_someone_else_gets_it() {
-        let addr = |n: u16| SocketAddr::from(([127, 0, 0, 1], 10_000 + n));
-        let blob = |seq, kind, data| Msg::Rel { seq, item: Item::Blob { kind, more: false, data } }.encode();
-        let join = |core: &mut Core, n, now| {
-            core.on_datagram(addr(n), &Msg::Hello { version: VERSION, name: format!("P{n}") }.encode(), now);
-            core.on_datagram(addr(n), &blob(1, blob::KIND_HELLO_COMBAT, vec![]), now);
-            core.by_addr[&addr(n)]
-        };
         let mut core = Core::new(Config::default());
         join(&mut core, 1, 0);
         let left = join(&mut core, 2, 0);
