@@ -3786,9 +3786,10 @@ impl Core {
         }
     }
 
-    /// The damage a hit between two players may do; None: refused, by the limits of `combat` or by the PvP rule.
+    /// The damage a hit between two players may do; None: refused, by the limits of `combat` or by the PvP rule, or because
+    /// its target is dead.
     fn judge_player_hit(&mut self, id: u16, target: u16, damage: u16) -> Option<u16> {
-        let takes_hits = self.players.get(&target).is_some_and(|p| p.combat);
+        let takes_hits = self.players.get(&target).is_some_and(|p| p.combat && !p.dead);
         if id == target || !takes_hits {
             return None;
         }
@@ -3856,6 +3857,8 @@ impl Core {
         if was {
             return;
         }
+        // The hits still on their way to them were for this life: one that is lost and sent again could reach the next.
+        p.tx.void_blobs(blob::KIND_HURT);
         let victim = p.name.clone();
         let by = p.last_hurt.take().filter(|&(k, at, _)| k != id && now.saturating_sub(at) <= KILL_CREDIT_MS);
         p.death = Some(by.map_or((0, 0), |(k, _, w)| (k, w)));

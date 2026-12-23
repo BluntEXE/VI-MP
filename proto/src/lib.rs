@@ -2157,6 +2157,19 @@ impl RelSend {
         self.bulk.extend(items);
     }
 
+    /// Empties the blobs of `kind` that were not acked yet: one that goes out from now on, again or for the first time, says
+    /// nothing. They keep their numbers, which what is behind them waits for.
+    pub fn void_blobs(&mut self, kind: u8) {
+        let flight = self.flight.values_mut().map(|f| &mut f.item);
+        for item in flight.chain(self.unsent.iter_mut()).chain(&mut self.bulk) {
+            if let Item::Blob { kind: k, data, .. } = item {
+                if *k == kind {
+                    data.clear();
+                }
+            }
+        }
+    }
+
     /// How many bulk pieces wait to go (not counting those on the wire).
     pub fn bulk_waiting(&self) -> usize {
         self.bulk.len()
@@ -3058,6 +3071,34 @@ mod tests {
         for (net, t) in &node_at {
             assert!(*t < (*net as u64 - 1) * 100 + 1500, "node {net} came at {t}");
         }
+    }
+
+    #[test]
+    fn a_voided_blob_says_nothing_when_it_comes_and_holds_nothing_back() {
+        let blob = |kind, n: u8| Item::Blob { kind, more: false, data: vec![n; 4] };
+        let mut tx = RelSend { bulk_bps: 1_000_000, ..RelSend::default() };
+        let mut rx = RelRecv::default();
+        for it in [blob(18, 1), blob(8, 2), blob(18, 3)] {
+            tx.push(it);
+        }
+        // The first comes; the second and third are lost.
+        let sent = tx.due(0, 64);
+        let Msg::Rel { seq, item } = sent[0].clone() else { panic!() };
+        assert_eq!(rx.on_rel(seq, item), [blob(18, 1)]);
+        // One more waits its turn, and one behind a big blob.
+        tx.push(blob(18, 4));
+        tx.push_bulk((0..2).map(|n| Item::Blob { kind: 15, more: n == 0, data: vec![n; 200] }).collect());
+        tx.push(blob(18, 5));
+        tx.void_blobs(18);
+        let came: Vec<Item> = (1..20).flat_map(|n| tx.due(n * 200, 64)).flat_map(|m| {
+            let Msg::Rel { seq, item } = m else { panic!() };
+            rx.on_rel(seq, item)
+        }).collect();
+        let empty = Item::Blob { kind: 18, more: false, data: vec![] };
+        let of = |kind: u8| came.iter().filter(|i| matches!(i, Item::Blob { kind: k, .. } if *k == kind)).cloned().collect::<Vec<_>>();
+        assert_eq!(of(18), [empty.clone(), empty.clone(), empty]);
+        assert_eq!(of(8), [blob(8, 2)]);
+        assert_eq!(of(15).len(), 2);
     }
 
     #[test]

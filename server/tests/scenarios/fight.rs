@@ -733,6 +733,33 @@ fn a_hit_never_follows_its_victim_into_the_next_life() {
     });
 }
 
+/// A hit at a player whom the server knows dead hurts no one, and one that was lost on its way as they died is not sent
+/// again: neither waits for their next life.
+#[test]
+fn the_dead_take_no_hits() {
+    let mut r = Ring::new(&[Game::Plain; 2], net(50, 0, 0.0), 961);
+    let victim = r.id(1);
+    let dies = |r: &mut Ring| r.f[1].alive_at = Some(r.w.now + 60);
+
+    r.act(Act::Cut { who: Some(1), dead: true });
+    r.land(0, victim);
+    r.run(100); // lost: it goes again 200 ms after
+    r.act(Act::Cut { who: Some(1), dead: false });
+    dies(&mut r);
+    r.run(1_000);
+    assert_eq!(r.f[1].hurts, [], "sent again");
+
+    dies(&mut r);
+    r.run(40);
+    r.land(0, victim); // to its game they still stand there
+    r.run(1_000);
+    assert_eq!(r.f[1].hurts, [], "thrown at a body");
+
+    r.land(0, victim);
+    r.run(200);
+    assert_eq!(r.f[1].hurts.len(), 1, "the living take theirs");
+}
+
 /// How a fighter goes in the middle of a fight.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Goes {
