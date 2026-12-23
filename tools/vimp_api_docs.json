@@ -2245,6 +2245,135 @@
       "example": "if IsPauseMenuActive() then return end"
     },
     {
+      "name": "SetVimpPageTexture",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "x", "type": "number", "optional": true, "desc": "Left edge of the page rectangle, a fraction of the screen width."},
+        {"name": "y", "type": "number", "optional": true, "desc": "Top edge, a fraction of the screen height."},
+        {"name": "w", "type": "number", "optional": true, "desc": "Width, a fraction of the screen width."},
+        {"name": "h", "type": "number", "optional": true, "desc": "Height, a fraction of the screen height."},
+        {"name": "texWidth", "type": "integer", "optional": true, "desc": "Width in pixels of the game textures to fill."},
+        {"name": "texHeight", "type": "integer", "optional": true, "desc": "Height in pixels of the game textures to fill."},
+        {"name": "perSecond", "type": "integer", "optional": true, "desc": "New pictures a second into a texture the game only reads (default 30, 0 none)."},
+        {"name": "slot", "type": "integer", "optional": true, "desc": "1 to 4 (default 1): rectangles at once, each with textures of a size no other slot has (a television each)."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the rectangle is now shown in the textures."},
+        {"name": "error", "type": "string", "desc": "Why not, when ok is false."}
+      ],
+      "summary": "Shows a rectangle of the resource pages inside every game texture of the given size instead of over the screen.",
+      "notes": "Meant for a render target a script allocated and put on an entity (a phone, a TV): the page is copied into it when the game renders it and at the start of the game's command lists while it only reads it. No arguments: the pages go back over the screen. One resource at a time; cleared when it stops.",
+      "example": "SetVimpPageTexture(0.4, 0.2, 0.2, 0.6, 760, 1328)"
+    },
+    {
+      "name": "PressVimpGameKey",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vk", "type": "integer", "desc": "Windows virtual-key code: a letter (0x41-0x5A), a digit (0x30-0x39), an arrow (0x25-0x28) or Enter (0x0D)."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "False for any other key, or when no module of the game reads the keyboard through VI:MP's filter."}
+      ],
+      "summary": "The game sees a key held for a moment, as if the player pressed it.",
+      "notes": "For a game screen that waits for a key while a resource page holds the keyboard: R leaves the game's ATM after the page shown on its screen closes. Escape and the mouse are not allowed.",
+      "example": "PressVimpGameKey(0x52) -- R"
+    },
+    {
+      "name": "SetVimpPhonePose",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "state", "type": "integer", "desc": "The game's phone state to show (0 takes it out, 9 holds it up in front of the camera), or -1 to put it away."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the game took the request."},
+        {"name": "error", "type": "string", "desc": "Why not; 'loading' means the phone model is still loading: ask again in a moment."}
+      ],
+      "summary": "Puts the game's own phone in the local player's hand in one of the game's phone states, or away.",
+      "notes": "Done in the client because the game's phone creation takes a 64-bit model key that Lua arguments would cut. Pair with SetVimpPageTexture to show a resource's phone on the game's phone screen.",
+      "example": "SetVimpPhonePose(0) Wait(2200) SetVimpPhonePose(9)"
+    },
+    {
+      "name": "SetVimpEntityScreen",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "The object, such as a television made with CreateObject."},
+        {"name": "nameHash", "type": "integer", "desc": "Its screen target: _GET_RENDERTARGET_HASH_OF_ENTITY(entity, 0)."},
+        {"name": "height", "type": "integer", "desc": "Texture height in pixels (16 to 4096). The game reads the height first."},
+        {"name": "width", "type": "integer", "desc": "Texture width in pixels (16 to 4096)."},
+        {"name": "flagA", "type": "boolean", "optional": true, "desc": "Passed to the game as is; false works."},
+        {"name": "flagB", "type": "boolean", "optional": true, "desc": "Passed to the game as is; false works."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when the game took the call."}
+      ],
+      "summary": "Gives one object a screen texture of its own (_SET_ENTITY_RENDER_TARGETS), which the game renders every frame.",
+      "notes": "Script render targets (_ALLOCATE_RENDER_TARGET) are one texture for every object of a script; this one is the object's. With SetVimpPageTexture slots of the same sizes, each television shows its own page. Clear the slot before deleting the object: the game frees the texture with it.",
+      "example": "SetVimpEntityScreen(tv, N_0x0966bc4a9f574fc6(tv, 0), 574, 1022)"
+    },
+    {
+      "name": "ClearVimpPageTexture",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "slot", "type": "integer", "optional": true, "desc": "The slot to clear (1 to 4, default 1)."}
+      ],
+      "returns": [],
+      "summary": "Puts one slot of SetVimpPageTexture back over the screen; the other slots go on.",
+      "notes": "SetVimpPageTexture() with no arguments clears every slot. Only the resource that set the slots can clear them.",
+      "example": "ClearVimpPageTexture(2)"
+    },
+    {
+      "name": "PauseVimpPageTexture",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "paused", "type": "boolean", "desc": "true while another page of the resource is in front; false to go on."},
+        {"name": "slot", "type": "integer", "optional": true, "desc": "One slot (1 to 4); every slot when not given."}
+      ],
+      "returns": [],
+      "summary": "Pauses SetVimpPageTexture without forgetting the texture: the rectangle is drawn over the screen again and the texture keeps its last picture.",
+      "notes": "For a screen that is always on, such as a television: while the player has a menu open, the rectangle left out of the pages would cut a hole in it. Resuming needs no new render of the texture. Only the resource that set the texture can pause it.",
+      "example": "PauseVimpPageTexture(IsNuiFocused())"
+    },
+    {
+      "name": "GetVimpPageTextureInfo",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "info", "type": "string", "desc": "Counters of the page texture copies, for debugging."}
+      ],
+      "summary": "Describes what SetVimpPageTexture is doing: pictures, copies, the kept texture and why a copy was skipped.",
+      "notes": "Empty on a client without the feature.",
+      "example": "print(GetVimpPageTextureInfo())"
+    },
+    {
+      "name": "GetVimpPageTextureCopies",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "slot", "type": "integer", "optional": true, "desc": "The slot (1 to 4, default 1)."}
+      ],
+      "returns": [
+        {"name": "copies", "type": "integer", "desc": "Pictures copied into game textures since the rectangle was set."}
+      ],
+      "summary": "Counts the page pictures copied into game textures, so a script can tell the page really shows.",
+      "notes": "0 on a client without the feature.",
+      "example": "if GetVimpPageTextureCopies() > 0 then print('shown') end"
+    },
+    {
       "name": "GetRenderingCam",
       "category": "Game Helpers",
       "side": "client",

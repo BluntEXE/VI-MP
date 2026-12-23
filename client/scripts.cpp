@@ -12,6 +12,7 @@
 #include <shellapi.h>
 
 #include "nui.h"
+#include "page_texture.h"
 #include "nui_frame.h"
 #include "nui_surface.h"
 #include "frame_capture.h"
@@ -2454,6 +2455,97 @@ int h_press_phone(lua_State* L) {
     lua_pushboolean(L, g_env.pressPhone && g_env.pressPhone());
     return 1;
 }
+// PressVimpGameKey: keys a game's own screen waits for (R leaves an ATM). Not Escape (the pause menu), not the mouse.
+int h_press_game_key(lua_State* L) {
+    const int vk = static_cast<int>(luaL_checkinteger(L, 1));
+    const bool allowed = (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') || (vk >= VK_LEFT && vk <= VK_DOWN) || vk == VK_RETURN;
+    lua_pushboolean(L, allowed && g_env.pressKey && g_env.pressKey(vk));
+    return 1;
+}
+int h_phone_pose(lua_State* L) {
+    const char* why = g_env.phonePose ? g_env.phonePose(static_cast<int>(luaL_checkinteger(L, 1))) : "not supported by this client";
+    lua_pushboolean(L, why == nullptr);
+    if (!why) return 1;
+    lua_pushstring(L, why);
+    return 2;
+}
+
+// SetVimpPageTexture (page_texture.h): one resource at a time holds it.
+std::string g_pageTextureOwner;
+unsigned g_pageTextureSlots = 0;  // the slots the owner set (bit i: slot i + 1)
+// A slot from Lua: 1 to kSlots, 1 when not given; -1 when out of range.
+int pageSlot(lua_State* L, int i) {
+    if (lua_isnoneornil(L, i)) return 0;
+    const lua_Integer v = luaL_checkinteger(L, i);
+    return v >= 1 && v <= pagetex::kSlots ? static_cast<int>(v - 1) : -1;
+}
+int h_page_texture(lua_State* L) {
+    const std::string& name = vmOf(L)->name;
+    if (!lua_isnumber(L, 1)) {
+        if (g_pageTextureOwner == name) {
+            pagetex::clear();
+            g_pageTextureOwner.clear();
+            g_pageTextureSlots = 0;
+        }
+        lua_pushboolean(L, true);
+        return 1;
+    }
+    const int slot = pageSlot(L, 8);
+    if (slot < 0) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, "the slot is 1 to 4");
+        return 2;
+    }
+    const auto side = [&](int i) {
+        const double v = luaL_checknumber(L, i);
+        return v >= 1 && v <= pagetex::kMaxSide ? static_cast<uint32_t>(v) : 0u;
+    };
+    pagetex::Ask a;
+    a.x = static_cast<float>(luaL_checknumber(L, 1));
+    a.y = static_cast<float>(luaL_checknumber(L, 2));
+    a.w = static_cast<float>(luaL_checknumber(L, 3));
+    a.h = static_cast<float>(luaL_checknumber(L, 4));
+    a.tw = side(5);
+    a.th = side(6);
+    std::string why;
+    const bool held = !g_pageTextureOwner.empty() && g_pageTextureOwner != name;
+    if (held) why = "resource " + g_pageTextureOwner + " holds it";
+    if (!held && lua_isnumber(L, 7)) pagetex::setRate(slot, static_cast<uint32_t>(luaL_checkinteger(L, 7)));
+    const bool ok = !held && pagetex::set(slot, a, why);
+    if (ok) {
+        g_pageTextureOwner = name;
+        g_pageTextureSlots |= 1u << slot;
+    }
+    lua_pushboolean(L, ok);
+    if (ok) return 1;
+    lua_pushstring(L, why.c_str());
+    return 2;
+}
+int h_page_texture_clear(lua_State* L) {
+    const int slot = pageSlot(L, 1);
+    if (slot >= 0 && g_pageTextureOwner == vmOf(L)->name) {
+        pagetex::clear(slot);
+        g_pageTextureSlots &= ~(1u << slot);
+        if (!g_pageTextureSlots) g_pageTextureOwner.clear();
+    }
+    return 0;
+}
+int h_page_texture_pause(lua_State* L) {
+    if (g_pageTextureOwner != vmOf(L)->name) return 0;
+    const bool paused = lua_toboolean(L, 1) != 0;
+    if (lua_isnoneornil(L, 2)) pagetex::pause(paused);
+    else if (const int slot = pageSlot(L, 2); slot >= 0) pagetex::pause(slot, paused);
+    return 0;
+}
+int h_page_texture_info(lua_State* L) {
+    lua_pushstring(L, pagetex::info().c_str());
+    return 1;
+}
+int h_page_texture_copies(lua_State* L) {
+    const int slot = pageSlot(L, 1);
+    lua_pushinteger(L, slot >= 0 ? pagetex::copies(slot) : 0);
+    return 1;
+}
 
 // ---- NUI (nui.h) -------------------------------------------------------------------------------------
 int h_nui_message(lua_State* L) {
@@ -3072,6 +3164,40 @@ const std::vector<int>& poolHandles(int type) {
 }
 
 // DELETE_ENTITY takes the reference by pointer (FiveM's Lua hides that).
+// SetVimpEntityScreen(entity, nameHash, width, height[, flagA, flagB]): _SET_ENTITY_RENDER_TARGETS for one target. Read
+// in the game's code (1.0.2.1, impl 0x143C24720): (entity, names[], -, a[], b[], count, flagA, flagB), each [] a script
+// array (its element stride at +0x10, its elements from +0x28, 32 bits each); per target it keeps the name hash, the two
+// numbers (the size), formats 28 and 29 and the flags. Here and not from Lua: the arrays are pointers.
+int h_entity_screen(lua_State* L) {
+    const Entity e = entityOf(luaL_checkinteger(L, 1));
+    const uint32_t name = static_cast<uint32_t>(luaL_checkinteger(L, 2));
+    const uint32_t a = static_cast<uint32_t>(luaL_checkinteger(L, 3)), b = static_cast<uint32_t>(luaL_checkinteger(L, 4));
+    if (!e.valid() || a < 16 || a > 4096 || b < 16 || b > 4096) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    struct alignas(16) ScriptArray {
+        uint8_t head[0x28] = {};
+        uint32_t data[4] = {};
+    };
+    ScriptArray names, as, bs;
+    for (ScriptArray* s : {&names, &as, &bs}) *reinterpret_cast<uint32_t*>(s->head + 0x10) = 4;
+    names.data[0] = name;
+    as.data[0] = a;
+    bs.data[0] = b;
+    nativeInit(0x1490BD4CB4A1F498ull);
+    nativePush64(e.a);
+    nativePush64(e.b);
+    nativePush64(reinterpret_cast<uint64_t>(&names));
+    nativePush64(0);
+    nativePush64(reinterpret_cast<uint64_t>(&as));
+    nativePush64(reinterpret_cast<uint64_t>(&bs));
+    nativePush64(1);
+    nativePush64(lua_toboolean(L, 5) ? 1 : 0);
+    nativePush64(lua_toboolean(L, 6) ? 1 : 0);
+    lua_pushboolean(L, nativeCall() != nullptr);
+    return 1;
+}
 int h_delete_entity(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
     if (!e.valid()) return 0;
@@ -3503,7 +3629,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"vehicle_sign", h_vehicle_sign},
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
-        {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
+        {"delete_entity", h_delete_entity}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"colshape_create", h_colshape_create}, {"colshape_delete", h_colshape_delete}, {"colshape_kind", h_colshape_kind},
         {"colshape_data", h_colshape_data}, {"colshape_contains", h_colshape_contains}, {"colshape_detect", h_colshape_detect},
@@ -3742,6 +3868,11 @@ void stopResource(const std::string& nameIn) {
         }
         capture::cancel(shot->first);
         shot = g_shots.erase(shot);
+    }
+    if (g_pageTextureOwner == name) {
+        pagetex::clear();
+        g_pageTextureOwner.clear();
+        g_pageTextureSlots = 0;
     }
     lua_close((*it)->L);
     g_vms.erase(it);
