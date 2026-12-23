@@ -159,7 +159,7 @@ const stream = await navigator.mediaDevices.getUserMedia({ audio: true });   // 
    microphone"). `F2` (`menu_key`) opens the menu on that row: right or Enter allows it, left blocks it, and the menu
    closes. If the page holds the keyboard, it waits meanwhile.
 2. The answer is kept per server and resource, one for the microphone and one for the webcam, in
-   `mods\vimp-nui-media.txt` on the player's PC. The page is not told apart from a refusal: it gets
+   `mods\vimp-nui-media.txt` on the player's PC. A blocked page gets
    `NotAllowedError`. With no answer in 60 seconds the request is refused, nothing is kept, and that resource's next
    requests are refused without asking for another 60 seconds.
 3. While a page uses one of them, a sign at the top of the screen says so, with the resource's name. No page or script
