@@ -39,6 +39,8 @@ enum : uint8_t { ENTITY_PLAYER = 1, ENTITY_VEHICLE = 2, ENTITY_PED = 3 };
 constexpr uint8_t KIND_HELLO_DEFORMATION = 65, KIND_DEFORMATION = 66;
 // C12: windows and tyres broken on a copy go to the car's owner (proto/src/blob.rs).
 constexpr uint8_t KIND_HELLO_VEH_HITS = 68, KIND_VEH_HIT = 69;
+// D2: doors opened or shut on a copy go to the car's owner (proto/src/blob.rs).
+constexpr uint8_t KIND_HELLO_VEH_DOORS = 79, KIND_VEH_DOORS = 80;
 constexpr uint8_t KIND_HELLO_TUNING = 70, KIND_TUNING = 71, KIND_TUNING_ASK = 77;
 constexpr size_t kMaxTuning = 26 + 4 * tuning::kMaxInstalled;
 constexpr size_t kMaxTuningAsk = 6 + 4 * 64;

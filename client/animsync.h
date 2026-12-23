@@ -1861,10 +1861,13 @@ const GameFn kCarFns[] = {
     {0x54943E0, {0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x48, 0x89, 0xCF, 0x8B, 0x49, 0x1C, 0x48, 0xBE, 0x00}, "read steering"},
     {0x4EC2DA0, {0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x89, 0xD6, 0x4C, 0x89, 0xC2, 0x4C}, "read control"},
     {0x5299A50, {0x48, 0x83, 0xEC, 0x38, 0x8B, 0x44, 0x24, 0x60, 0x4D, 0x8B, 0x10, 0x4C, 0x8D, 0x44, 0x24, 0x30}, "write control"},
+    {0x515D910, {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x04, 0x00, 0x75, 0x3A, 0x81, 0xE1}, "wheels of a vehicle"},
+    {0x519BFF0, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x28}, "wheels on the ground"},
+    {0x3D1F570, {0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xEC, 0x38}, "burnout"},
 };
 constexpr uint32_t kScriptLockRva = 0xAAD44E0;
 constexpr uint64_t kKeySteer = 0x74D5E091ull << 32, kKeyThrottle = 0xEA0151DCull << 32, kKeyBrake = 0x0E83633Cull << 32,
-                   kKeyHandbrake = 0x281E61A5ull << 32;
+                   kKeyHandbrake = 0x281E61A5ull << 32, kKeyGear = 0x6C30709Dull << 32;  // the gear: an int (tag 1), 0 neutral
 int g_carFns = -1;  // -1 not checked, 0 off, 1 ready
 uintptr_t g_carBase = 0;
 struct CtlVal { float v; uint32_t tag; };
@@ -1881,7 +1884,7 @@ bool carFnsReady() {
             return false;
         }
     g_carFns = 1;
-    logf("car controls: the 7 functions match the dump");
+    logf("car controls: the %zu functions match the dump", std::size(kCarFns));
     return true;
 }
 
@@ -1932,6 +1935,37 @@ bool carWrite(uint64_t store, const anim::Controls& c) {
         wr(store, kKeyThrottle, &t, 1, 0);
         wr(store, kKeyBrake, &b, 1, 0);
         wr(store, kKeyHandbrake, &h, 1, 0);
+        // V5: first gear while its driver holds both pedals, as the game's own drivers set it right before a burnout
+        // (+0x3D1F3E0): in neutral the engine does not turn the wheels.
+        if (anim::burnoutPedals(c)) {
+            const int32_t first = 1;
+            CtlVal g{0, 1};
+            std::memcpy(&g.v, &first, sizeof first);
+            wr(store, kKeyGear, &g, 1, 0);
+        }
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+constexpr uint32_t kInBurnout = 4;  // of the store's word at +0xFC: what IS_VEHICLE_IN_BURNOUT reads
+constexpr uint32_t kApplyNow = 0xF9;  // bit 0: the controls written go to the car at its next step; a copy's wait up to 0.8 s
+
+// V5: the game burns a car out at the end of its driver's own controller, which does not run for a copy. The same function,
+// called on the copy with its driver's pedals in it: it checks the pedals, the handbrake and the wheels on the ground
+// itself, marks the car as burning out, and ends it once they no longer ask for one. The engine spins the wheels.
+bool carBurnout(Vehicle v, uint64_t store, const anim::Controls& c, float dt) {
+    __try {
+        if (!anim::burnoutPedals(c) && !(*reinterpret_cast<const uint32_t*>(store + 0xFC) & kInBurnout)) return true;
+        uintptr_t obj = carFn<uintptr_t (*)(const void*)>(2)(&v);
+        if (!obj) return true;
+        uint64_t wheels = carFn<uint64_t (*)(uint32_t)>(7)(*reinterpret_cast<const uint32_t*>(obj + 0x9C));
+        if (!wheels) return true;
+        int down = carFn<int (*)(uint64_t, uint32_t)>(8)(wheels, 0);
+        *reinterpret_cast<uint8_t*>(store + kApplyNow) |= 1;
+        // The steering swings the tail and takes the engine's force from the wheels: with none, they only spin.
+        carFn<void (*)(uint64_t, float, float, int)>(9)(store, dt, c.steer, down);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -2005,11 +2039,15 @@ void carControlsRemote(uint16_t id, Remote& rm, uint64_t now) {
     if (!scriptLock()) return carControlsBroken("the script lock");
     uint64_t store = carStore(rm.ped);
     bool ok = store && store != ~0ull && carWrite(store, rm.controls);
+    static uint64_t frameAt = 0, frameMs = 16;
+    if (now != frameAt) frameMs = std::clamp<uint64_t>(now - frameAt, 1, 50), frameAt = now;
+    const bool burnt = !ok || carBurnout(rm.ped, store, rm.controls, static_cast<float>(frameMs) / 1000.0f);
     anim::Controls back;
     bool readBack = ok && log && carRead(store, back);
     scriptUnlock();
     if (store == ~0ull) return carControlsBroken("the vehicle's store lookup");
     if (store && !ok) return carControlsBroken("writing a copy's controls");
+    if (!burnt) return carControlsBroken("a copy's burnout");
     if (log) {
         lastLog = now;
         if (!store) logf("car controls: vehicle %u has no controls store", id);

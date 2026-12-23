@@ -550,6 +550,8 @@ inline bool motionDue(Q& queue, uint32_t drawnAt, uint64_t now, MotionNode& show
 struct Controls {
     float steer = 0, throttle = 0, brake = 0, handbrake = 0;  // -1..1, 0..1, 0..1, 0..1
 };
+// The throttle against the brake with the handbrake off, as the game wants them for a burnout.
+inline bool burnoutPedals(const Controls& c) { return c.throttle > 0.3f && c.brake > 0.3f && c.handbrake <= 0; }
 inline uint8_t unit8(float v) { return static_cast<uint8_t>(std::lround((v < 0 ? 0 : v > 1 ? 1 : v) * 255.f)); }
 inline std::vector<uint8_t> controlsData(const Controls& c) {
     float s = c.steer < -1 ? -1 : c.steer > 1 ? 1 : c.steer;
