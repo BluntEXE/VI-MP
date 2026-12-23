@@ -1368,6 +1368,55 @@ inline void voiceCorner(const VoiceView& v) {
     }
 }
 
+// A resource's page asks for the microphone or the webcam (nui_media.h), top centre: what it wants, the key that
+// opens the answer, and the time left. Resource names go through plain(): they are the server's text.
+struct MediaAskView {
+    std::string resource, wants, key;  // "your microphone and webcam"
+    float left = 1.0f;                 // the time left, 1 to 0
+};
+
+inline void mediaAsk(const MediaAskView& v) {
+    const float size = u(21), pad = u(22), edge = u(8), h = u(92), gap = u(7);
+    const std::string wants = "wants to use " + v.wants, before = "Press", after = "to allow or block it";
+    const float wName = plainMeasure(v.resource, size), wKey = measure(v.key, u(15), BOLD, 60) + u(12);
+    const float wAsk = wName + gap + measure(wants, size, SEMI, 15);
+    const float wHow = measure(before, u(18), SEMI, 15) + gap + wKey + gap + measure(after, u(18), SEMI, 15);
+    const float w = std::max(wAsk, wHow) + edge + 2 * pad + lean(h), x = std::round((W - w) / 2), y = u(64);
+    slant(x, y, w, h, kNight0, 0.92f);
+    slant(x, y, edge + lean(h), h, kSun, 1);
+    float tx = x + edge + pad + lean(h) * 0.5f;
+    plain(v.resource, tx, y + u(14), size, kSun);
+    text(wants, tx + wName + gap, y + u(14), size, SEMI, kSand, 1, 0, false, 15);
+    const float ky = y + u(48);
+    tx += text(before, tx, ky, u(18), SEMI, kMist, 1, 0, false, 15) + gap;
+    rect(tx, ky + u(1), wKey, u(20), kMist, 1);
+    text(v.key, tx + wKey / 2, ky + u(1), u(15), BOLD, kNight0, 1, 1, false, 60);
+    text(after, tx + wKey + gap, ky, u(18), SEMI, kMist, 1, 0, false, 15);
+    rect(x + edge + pad, y + h - u(8), std::round((w - edge - 2 * pad - lean(h)) * std::clamp(v.left, 0.0f, 1.0f)), u(3), kSun, 0.9f);
+}
+
+// The sign while a page uses them, top centre, over everything: "MICROPHONE  phone".
+struct MediaLiveView { std::string device, resource; };
+
+inline void mediaLive(const std::vector<MediaLiveView>& all) {
+    const float h = u(28), size = u(15), y = u(16), gap = u(8), dotD = u(9);
+    auto wide = [&](const MediaLiveView& v) {
+        return u(14) + dotD + gap + measure(v.device, size, BOLD, 80) + gap + plainMeasure(v.resource, size) + u(14);
+    };
+    float total = -gap;
+    for (const auto& v : all) total += wide(v) + gap;
+    float x = std::round((W - total) / 2);
+    for (const auto& v : all) {
+        const float w = wide(v), ty = y + (h - size * 1.2f) / 2;
+        plate(x, y, w, h, kNight0, 0.9f);
+        dot(x + u(14) + dotD / 2, y + h / 2, dotD, kDanger, 1);
+        float tx = x + u(14) + dotD + gap;
+        tx += text(v.device, tx, ty, size, BOLD, kSand, 1, 0, false, 80) + gap;
+        plain(v.resource, tx, ty, size, kMist);
+        x += w + gap;
+    }
+}
+
 // The settings menu, in the middle of the screen: groups of rows, each a label and its value; the chosen
 // row has a flamingo edge and arrows around its value. Every string here is one of a few, so `text` is fine.
 struct MenuRow {
