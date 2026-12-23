@@ -310,6 +310,11 @@ inline float turnPart(float from, float to, float k) { return from + std::remain
 constexpr uint64_t kMeleeAirAskMs = 50;
 inline bool strikesAir(int asks, bool rivalLies) { return asks > 0 && rivalLies; }
 
+// Now and then the game ends a blow by itself a frame after its animation began, in the frame its rival's reaction begins
+// (0x69EACF85 and 0x546D64DA, 4 times in a round, 2026-12-23; why is not known): the copy stood there with nothing thrown.
+// One that ends this soon, not for a blow it got, is told once more, at the air.
+constexpr uint64_t kBrokeOffMs = 100;
+
 // What to do this frame with the move a copy is told. `plays`: it plays that move now; `current`: the move it plays (0
 // between moves, or not known); `asks`: how many times it was told this one. A copy that plays the move before it was
 // ever told is still in its player's previous one, the same (two jabs in a row): cut and told, like any other move. So is
@@ -762,6 +767,7 @@ struct CopyFight {
     uint64_t movePlayAt = 0;
     uint64_t moveClipAt = 0;     // ... and since when its animation runs, 0: it is still loading
     uint64_t moveLookAt = 0;     // when that was last looked at (over)
+    bool moveAgain = false;      // the move last wanted was told once more, at the air (brokeOff)
     uint64_t meleeTasked = 0;    // an older client's fight: when its copy was last given to the fighting AI
     bool meleeLeashed = false;   // ... and it walks back to its pose (anim::meleeLeashed)
     // Does its game still start moves on it (frozenCopy)?
@@ -791,7 +797,19 @@ struct CopyFight {
         moveTarget = melee.target;
         moveAt = now;
         moveAsks = 0;
+        moveBegan = moveAgain = false;
+    }
+    // Every frame, before `over`. True: its game ended the blow as it had just begun, and it is wanted again, at the air.
+    bool brokeOff(uint32_t current, uint64_t now) {
+        if (!movePlaying || current || moveWant || moveAgain || now - (moveClipAt ? moveClipAt : movePlayAt) >= kBrokeOffMs) return false;
+        moveWant = movePlaying;
+        movePlaying = 0;
+        moveTarget = 0;
+        moveAt = now;
+        moveAsks = 0;
         moveBegan = false;
+        moveAgain = true;
+        return true;
     }
     // It is in a blow, about to begin one, or left to the fighting AI.
     bool striking() const { return moveWant || movePlaying || meleeTasked; }

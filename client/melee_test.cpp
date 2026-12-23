@@ -226,6 +226,32 @@ static void rivalLies() {
     CHECK(moveStep(false, 0, 2, 120, kMeleeAirAskMs, true, true) == MoveDo::Wait);
 }
 
+// Its game drops a blow as it begins: thrown once more, at the air. Not one that was seen, that a blow it got ended, or that
+// the next one follows.
+static void brokenOff() {
+    GoesOn g;
+    CopyFight c;
+    Melee m;
+    m.phase = 1, m.target = 7;
+    c.hear(m, 3, 900);
+    c.want(kJab, 9, 1000);
+    c.plays(1016, false);
+    CHECK(!c.brokeOff(kJab, 1033) && !c.over(kJab, true, 1033, g));
+    CHECK(!c.brokeOff(kHook, 1050));  // struck
+    CHECK(c.brokeOff(0, 1050) && !c.over(0, false, 1050, g));
+    CHECK(c.moveWant == kJab && c.moveClips == 9 && !c.moveTarget && !c.moveAsks && c.striking());
+    c.plays(1066);
+    CHECK(!c.brokeOff(0, 1083) && c.over(0, false, 1083, g));  // once
+    c.want(kJab, 9, 2000);
+    CHECK(c.moveTarget == 7);
+    c.plays(2016);
+    CHECK(!c.brokeOff(0, 2016 + kBrokeOffMs));
+    c.want(kJab, 9, 3000);
+    c.plays(3016);
+    c.want(kHook, 9, 3030);
+    CHECK(!c.brokeOff(0, 3033) && c.moveWant == kHook);
+}
+
 // What was said while its copy could not be driven comes out at once. That the fight is over counts however late; a blow
 // only while there is still time to begin it.
 static void heldBack() {
@@ -637,6 +663,7 @@ int main() {
     noGap();
     itsOwnRival();
     rivalLies();
+    brokenOff();
     heldBack();
     madeAgain();
     grabbed();

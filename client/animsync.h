@@ -1510,6 +1510,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         rm.follow.orderLost();
         rm.psAt = 0;
     }
+    if (rm.brokeOff(cur, now)) ++g_moveStats.tried;
     if (rm.over(cur, m.runs, now, g_goesOn)) {
         rm.movePlaying = 0;
         meleeLetGo(rm);
