@@ -177,6 +177,27 @@ void deaths() {
         remade = remade || ok.respawn;
     }
     check(tries == 30 && k.hp == 200 && !remade, "a kill that does not take is tried again; a dead player's copy is not made again");
+    // ... and told of once per death, not every frame.
+    auto stands = [&](combat::HealthTrack& tr, uint64_t from, uint64_t to) {
+        int n = 0;
+        for (uint64_t ms = from; ms < to; ms += 100) n += tr.update(k, cfg, b, 0, true, ms).stands;
+        return n;
+    };
+    combat::HealthTrack ts;
+    check(stands(ts, 10000, 10000 + combat::kStandsMs) == 0, "a copy still standing is not told of at once");
+    check(stands(ts, 10000 + combat::kStandsMs, 13000) == 1, "but once after kStandsMs");
+    ts.update(k, cfg, b, 200, false, 13000);
+    check(stands(ts, 14000, 16000) == 1, "and again at its player's next death");
+    // An unhurt copy has no health part: its health may not be set, and it dies with its player all the same.
+    struct Bare : Stub {
+        void kill() override { hp = 0; }
+    } bare;
+    bare.refuseSet = true;
+    combat::HealthTrack tb;
+    tb.update(bare, cfg, b, 164, false, 0);
+    check(bare.hp == 200, "without a health part its player's health is not put on it");
+    check(tb.update(bare, cfg, b, 0, true, 100).killed && bare.dead(), "but its player's death kills it");
+    check(!tb.update(bare, cfg, b, 0, true, 5000).stands, "and it lies there");
     combat::Config off;
     combat::HealthTrack to;
     Stub d;

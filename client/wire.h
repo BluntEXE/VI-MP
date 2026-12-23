@@ -23,6 +23,7 @@ enum : uint8_t {
     HELLO = 1, MOVE = 2, BYE = 3, PING = 4, PONG = 5,
     WELCOME = 10, REFUSE = 11, SNAPSHOT = 12, CONNECTING = 16, REL = 20, ACK = 21,
     REL_BATCH = 22, TOKEN_WRAP = 23, SNAPSHOT_QUANT = 24, GLOBAL_BLIPS = 25, SNAPSHOT_PACKED = 26,
+    CARD = 27,  // joincard.h
 };
 enum : uint8_t { SNAP_SPIN = 1, SNAP_ACK = 2 };
 enum : uint8_t {

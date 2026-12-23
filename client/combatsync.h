@@ -13,7 +13,8 @@
 //   at once, as ReVIved does).
 // - Before reading a copy's damage record or setting its health, the ped's damage or health part is looked up with
 //   the game's own lookup (its first 16 bytes checked against the dump): a far ped without it would take the game
-//   down (ReVIved-MP's A112).
+//   down (ReVIved-MP's A112). An unhurt copy next to us has neither part, and still has to die with its player
+//   (killCopy).
 //
 // Ported from gecko-vimp (https://github.com/Geckomacabre/vimp, commit c4a47fe), crates/vimp-asi/src/game.rs (`tame`,
 // `set_health`, `apply_damage`, `damaged_by`) and crates/vimp-asi/src/pedguard.rs (the health part lookup at RVA
@@ -40,6 +41,7 @@ constexpr Hash kNoWeapon = 0x4C9EF866;                  // what APPLY_DAMAGE_TO_
 // The health part lookup (gecko-vimp's pedguard.rs; the dump has these bytes, checked 2026-12-11).
 const GameFn kHealthPart = {
     0x5049640, {0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15, 0x64, 0x5D, 0xB7, 0x05, 0xC4, 0xE2, 0x78, 0xF7}, "health part"};
+constexpr int kFlagsPart = 1;   // kPedParts[1] in animsync.h: SET_ENTITY_HEALTH reads it on a ped without a check
 constexpr int kDamagePart = 4;  // kPedParts[4] in animsync.h: what HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY reads
 
 bool g_srv = false;      // the server answered HELLO_COMBAT
@@ -72,7 +74,7 @@ combat::HurtCheck g_hurt;
 // attacker: that loss is real and stays).
 int g_hurtSinceGuard = 0;
 struct Counts { uint32_t hits = 0, damage = 0, hurts = 0, hurtSet = 0, noPart = 0, unheld = 0, tamed = 0, killed = 0, respawned = 0, underMin = 0, unconfirmed = 0,
-                copyHitsUndone = 0, npcHits = 0, npcDamage = 0, npcNoPart = 0, reacts = 0; } g_n;
+                copyHitsUndone = 0, npcHits = 0, npcDamage = 0, npcNoPart = 0, reacts = 0, killedBare = 0, stands = 0; } g_n;
 std::map<uint16_t, uint64_t> g_npcHitAt;  // a shared person's copy we hit last, and when (npcsync.h: it reacted here already)
 constexpr uint64_t kRespawnMs = 1500;  // a copy dead here while its player lives is made again after this (gecko-vimp)
 bool g_deathSaid = false;
@@ -96,7 +98,7 @@ bool lookupsOk() {
     if (g_lookups >= 0) return g_lookups == 1;
     g_base = reinterpret_cast<uintptr_t>(getGameBase());
     if (!g_base) { g_lookups = 0; logf("combat: no game image: copies' damage and health are left alone"); return false; }
-    for (const GameFn* f : {&kHealthPart, &kPedParts[kDamagePart]})
+    for (const GameFn* f : {&kHealthPart, &kPedParts[kFlagsPart], &kPedParts[kDamagePart]})
         if (!headMatches(g_base, *f)) {
             g_lookups = 0;
             logf("combat: the %s lookup at +0x%X is not what the dump has (%s): copies' damage and health are left alone",
@@ -117,6 +119,7 @@ bool hasPart(Ped p, const GameFn& f) {
 }
 bool hasHealth(Ped p) { return hasPart(p, kHealthPart); }
 bool hasDamage(Ped p) { return hasPart(p, kPedParts[kDamagePart]); }
+bool hasFlags(Ped p) { return hasPart(p, kPedParts[kFlagsPart]); }
 
 // Our own ped's health, given or set.
 void setHealth(Ped p, int h, Entity killer) { ENTITY::SET_ENTITY_HEALTH(p, std::max(0, h), killer, TRUE, TRUE); }
@@ -353,6 +356,7 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
         if (often(g_n.hurts)) logf("combat: hurt by player %u (%u damage) not taken: %s", from, dmg, g_cfg.damageSync ? "we are dead" : "damage_sync=0");
         return;
     }
+    gevents::g_own.hurt(from, static_cast<uint32_t>(weapon), dmg, now);  // gameEventTriggered
     Entity by{};
     auto f = g_remotes.find(from);
     if (f != g_remotes.end() && f->second.spawned && ENTITY::DOES_ENTITY_EXIST(f->second.ped)) by = f->second.ped;
@@ -544,6 +548,24 @@ void reactStep(uint64_t now) {
 }
 
 // ---- D2: our hits on copies ---------------------------------------------------------------------------------------
+// Its player died: the copy dies too. `hp`: it has the health part.
+// A health or damage part that is missing does not mean a simplified far ped: the game gives them to a ped when
+// something first needs them (a hit), so an unhurt copy next to us has neither. Waiting for the health part left a dead
+// player's copy on its feet, 15 deaths of 15 filmed on 2026-12-23. SET_ENTITY_HEALTH makes the health part itself (its
+// setter at +0x191D9B0), and with its last argument FALSE it does not go through the damage code: so health 1 that way
+// first, then the kill as ever. What the native reads on any ped without a check is the flags part.
+void killCopy(Ped ped, uint16_t id, bool hp) {
+    if (!hp) {
+        if (!hasFlags(ped)) return;  // simplified, far away: tried again next frame
+        ENTITY::SET_ENTITY_HEALTH(ped, 1, Entity{}, TRUE, FALSE);
+        const bool given = hasHealth(ped);
+        const char* what = given ? "given one, to die with its player" : "none given yet";
+        if (often(++g_n.killedBare)) logf("death: player %u's copy had no health part: %s (%u so far)", id, what, g_n.killedBare);
+        if (!given) return;
+    }
+    setHealth(ped, 0, Entity{});
+}
+
 // One copy as combat.h asks about it; its damage record and health only through its parts.
 struct GameCopy : combat::CopyView {
     Ped ped, me;
@@ -572,6 +594,7 @@ struct GameCopy : combat::CopyView {
         }
         csync::setHealth(ped, h, Entity{});
     }
+    void kill() override { killCopy(ped, id, hp); }
     bool pos(float out[3]) override {
         Vector3 c = ENTITY::GET_ENTITY_COORDS(ped, FALSE);
         out[0] = c.x, out[1] = c.y, out[2] = c.z;
@@ -736,6 +759,9 @@ void step(Ped me, uint64_t now) {
             t.killedPed = rm.ped;
             if (often(++g_n.killed)) logf("death: player %u (%s) is dead: its copy falls and stays down (%u so far)", id, rm.name.c_str(), g_n.killed);
         }
+        if (o.stands && often(++g_n.stands))
+            logf("death: player %u (%s) is dead but its copy is still standing after %u ms (health part %d, damage part %d, %u so far)", id,
+                 rm.name.c_str(), static_cast<unsigned>(combat::kStandsMs), g.hp ? 1 : 0, g.dmg ? 1 : 0, g_n.stands);
         if (o.respawn) {
             if (often(++g_n.respawned))
                 logf("death: player %u (%s) is alive but its copy is dead here: made again (%u so far)", id, rm.name.c_str(), g_n.respawned);
@@ -887,9 +913,10 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
                  at[1], at[2], w ? w : kDefaultGun, g_shots.played);
         return;
     }
-    // In cover (stance 9): no weapon task and no turning, either would take the copy out of its cover task.
+    // In cover (stance 9) the copy comes up to fire its own weapon too, and goes back into cover after (aimsync.h
+    // coverFrame). If it cannot, it is not turned: that would take it out of its cover task.
     bool covered = rm.stance == 9;
-    if (!covered && aimsync::shot(id, rm, at, now)) {
+    if (aimsync::shot(id, rm, at, now)) {
         if (often(++g_shots.played))
             logf("shot: player %u (%s) fires at %.1f %.1f %.1f with its own weapon (%u shown so far)", id, rm.name.c_str(), at[0], at[1], at[2], g_shots.played);
         return;

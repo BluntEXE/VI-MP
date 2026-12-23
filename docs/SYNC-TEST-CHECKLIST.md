@@ -237,7 +237,7 @@ communication is not covered.
 | F11 | always on | on | `dive:` / `stance:` | Swim, then dive and swim under water, stop, come up: the copy dives where you are, at your depth, swims or floats still with you (`dives: MotionState_Diving_*`, `its copy is under water, diving`), and treads water when you surface |
 | S30 | always on | on | `polish:` / `boom:` | Throw grenade; projectile and explosion seen by both |
 | S31 | always on | on | `polish:` / `stance:` | Jump: the copy free falls (`TASK_SKY_DIVE`); open the chute: it opens its own (`TASK_PARACHUTE`); it lands and walks again |
-| F13 | always on | on | `cover:` | Take cover behind a wall and a car, move along it, aim and shoot from it, leave it: the copy takes cover where you did. `cover:` says whether your own cover ran task 413 and whether the copy's took |
+| F13 | always on | on | `cover:` | Take cover behind a wall and a car, move along it, aim and shoot from it, leave it: the copy takes cover where you did, comes up with its weapon while you aim or fire (`cover: ... aims from cover ...: its copy comes up`) and goes back down after. `cover:` says whether your own cover ran task 413 and whether the copy's took |
 | L11 | always on | on | `voice: player N talks` | With the `voice` resource, two players face each other and one talks: the other sees the copy's mouth move while the voice is heard, and stop when it ends. Talk again with the copy respawned (die, rejoin). A `facial mood faulted` line means it turned itself off |
 
 ### Vehicle deformation (D11)
@@ -282,3 +282,15 @@ marker changes between the coordinate blip and the nearby-copy blip without dupl
 and stop/restart `playerblips`; verify dead, stale, departed, and disabled-resource markers disappear. Check
 `vimp.log` for the 60-second `blips: global summary` counters and zero errors. Repeat with an older client: it must
 not receive `GLOBAL_BLIPS` datagrams. This game-level test remains required before enabling the convar by default.
+
+### Game events for scripts (`gameEventTriggered`)
+
+With A, B and C near each other, run in every game a resource that prints `name` and `json.encode(args)` in a
+`gameEventTriggered` handler ([CLIENT-API.md](CLIENT-API.md#game-events)).
+
+1. A shoots B once: A, B and C each print one `CEventNetworkEntityDamage` with B's ped, A's ped, `[6]` 0 and the weapon.
+2. A kills B: `[6]` is 1 once in each game, with A as the attacker. The same with fists (`[12]` 1) and with a car (`[7]` 0).
+3. B falls to their death: B prints it, and A and C print one with attacker `-1`.
+4. A hits and kills a person near them, first one A's game runs, then one B's game runs: A is the attacker both times.
+5. B gets into a vehicle as the driver, then as a passenger: each game prints one `CEventNetworkPlayerEnteredVehicle`.
+6. `vimp.log` has a `gameevents: told of` line within a minute, with 0 faults. Stop the resource: no more lines.

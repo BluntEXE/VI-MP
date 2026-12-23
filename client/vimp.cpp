@@ -27,6 +27,7 @@
 #include <atomic>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -79,6 +80,8 @@
 #include "scriptpeds.h"
 #include "scriptvehiclejobs.h"
 #include "nui.h"
+#include "joincard.h"
+#include "joincard_html.h"  // kJoinCardHtml: client/joincard.html
 #include "loadscreen.h"
 #include "nui_frame.h"
 #include "mouseblock.h"
@@ -96,6 +99,7 @@
 #include "outfit_reader.h"
 #include "bodyshape.h"
 #include "combat.h"
+#include "gameevents.h"
 #include "speclists.h"
 #include "stun.h"
 #include "emote.h"
@@ -617,6 +621,10 @@ void onNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& d);
 void onRefsNode(uint16_t net, const std::vector<uint8_t>& d);
 void forgetCopy(uint16_t net, uint64_t now);
 void reset();
+}
+namespace gesync {  // gameeventsync.h
+void reset();
+bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 }
 namespace csync {  // combatsync.h
 bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now);
@@ -1716,6 +1724,7 @@ struct Remote {
     // Cover is stance 9.
     int8_t coverTook = -1;             // stance 9: -1 not checked yet, 1 the copy is in cover (task 413), 0 it is not
     uint64_t coverPutAt = 0;           // stance 9: when the copy was last put into cover
+    bool coverPeek = false;            // stance 9: up with its weapon out, its player aims or fires from cover (aimsync.h)
     float duckHeadBefore = 0;  // the copy's head over it just before TASK_DUCK (0: not measured)
     uint64_t duckCheckAt = 0;  // when to see whether TASK_DUCK lowered it (0: done)
     // The crouched motion state given to the copy (0 none, else its hash), when, and the head check
@@ -1729,6 +1738,8 @@ struct Remote {
     bool crouchTaskOn = false;
     uint64_t crouchTaskCheckAt = 0, crouchTaskCheckUntil = 0;
     crouch::Verify crouchVerify;
+    crouch::Hold crouchHold;  // a crouched copy the game stood up is crouched again
+    int crouchAgain = 0;      // how many times, for the log
     uint64_t crouchCheckUntil = 0;
     uint64_t crouchAt = 0, crouchCheckAt = 0;
     float crouchHeadBefore = 0;
@@ -1841,6 +1852,9 @@ uint64_t g_lostAt = 0;  // when we left at the end of the countdown (the box sta
 std::atomic<bool> g_keepAlive{true};
 std::string g_refused;
 std::string g_connecting;  // what the server's scripts show while they decide about us (CONNECTING)
+joincard::Card g_card;      // the form they show meanwhile (presentCard; cardStep)
+uint32_t g_cardShown = 0;   // the card on the screen, 0 none
+bool g_cardAnswered = false;  // its answer is on its way
 std::map<uint16_t, Remote> g_remotes;
 uint64_t g_lastHello = 0, g_lastPose = 0, g_lastPong = 0;
 double g_nextPose = 0;  // when our next pose goes: every g_poseEvery ms on average, whatever the frame rate
@@ -3216,6 +3230,8 @@ void onItem(const Item& it, uint64_t now) {
             }
             else if (npcsync::onBlob(it.blobKind, body)) {
             }
+            else if (gesync::onBlob(it.blobKind, body)) {
+            }
             else if (wsync::onBlob(it.blobKind, body, now)) {
             }
             else if (it.blobKind == 49 /* KIND_HELLO_KEYS */) {
@@ -3693,6 +3709,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             tuningsync::hello();
             deformationsync::hello();
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
+            gesync::reset();                    // KIND_HELLO_DAMAGE goes once a script listens
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground
             logsend::hello();                    // KIND_HELLO_LOGS: we can send our log
             integrity::stop();                   // until this server asks:
@@ -3770,6 +3787,9 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
         g_connecting = std::move(text);
         break;
     }
+    case CARD:
+        if (g_myId < 0 && g_refused.empty()) g_card.on(b + 3, n - 3, g_session);
+        break;
     case PONG: {
         uint64_t t = r.get<uint64_t>(), serverMs = r.get<uint64_t>();
         if (r.ok) g_clock.onPong(t, serverMs, now);
@@ -4470,6 +4490,8 @@ void forgetBodyPlayback(Remote& rm) {
     rm.crouchTaskOn = false;
     rm.crouchTaskCheckAt = rm.crouchTaskCheckUntil = 0;
     rm.crouchVerify = {};
+    rm.crouchHold = {};
+    rm.crouchAgain = 0;
     rm.crouchState = 0;
     rm.crouchAt = rm.crouchCheckAt = rm.crouchCheckUntil = 0;
     rm.crouchHeadBefore = rm.duckHeadBefore = 0;
@@ -5886,6 +5908,12 @@ uint64_t currentWeapon(Ped me);
 void pushNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& data);
 void pushControls(uint16_t net, const std::vector<uint8_t>& data);
 void pushEvent(uint8_t event, const std::vector<uint8_t>& data, uint64_t now);
+// A copy in cover whose player aims or fires over it (aimsync.h, included after animsync.h, which asks it). Down: it
+// stays in cover; Up: it is up with its weapon out; Back: that is over, it goes into cover again.
+namespace aimsync {
+enum class CoverStep { Down, Up, Back };
+CoverStep coverFrame(uint16_t id, Remote& rm, const float pose[3], uint64_t now);
+}  // namespace aimsync
 }  // namespace
 #include "animsync.h"
 namespace {
@@ -10011,6 +10039,7 @@ std::vector<Entity> entityPool(int type) {
 }
 
 #include "crimesync.h"
+#include "gameeventsync.h"
 #include "polishsync.h"
 #include "passenger.h"
 #include "paxtest.h"
@@ -10082,14 +10111,72 @@ void netDisconnect(uint64_t now) {
     polishsync::reset();
     tuningsync::reset();
     deformationsync::reset();
+    wsync::reset();  // a clock the server stopped runs again
     g_controlsVersion.clear();
     scripts::reset();
+    gesync::reset();
     propsync::leave();
     drops::reset();
     logsend::reset();
     integrity::stop();
     ui::rosterReset();
     g_lostAt = now;
+}
+
+// ---- the server's form while we wait to be let in (presentCard; joincard.h, joincard.html) -------------------------
+bool cardsUsable() { return g_cfg.scripts && nui::usable(); }
+
+// The page's buttons.
+void cardCall(const std::string& name, const std::string& body) {
+    if (!g_cardShown || g_myId >= 0) return;
+    if (name == "submit") {
+        uint32_t id = 0;
+        std::string answer;
+        // What the player wrote is not logged: it may be a password.
+        if (joincard::readSubmit(body, id, answer) && id == g_card.id() && g_card.answer(answer)) {
+            g_cardAnswered = true;
+            logf("card: the player answered (%zu bytes)", answer.size());
+        }
+    } else if (name == "leave") {
+        logf("card: the player leaves the server");
+        g_leftByChoice = true;
+        g_lost.dropped = true;
+        g_lost.lostSince = 0;
+        netDisconnect(GetTickCount64());
+    }
+}
+
+// Every frame: asks for the card's pieces, sends the answer, and shows or takes away the page.
+void cardStep(uint64_t now) {
+    const std::string& page = joincard::kPage;
+    if (g_myId >= 0 || !g_refused.empty() || g_lost.dropped || !cardsUsable()) {
+        g_card = joincard::Card();
+        g_cardShown = 0;
+        g_cardAnswered = false;
+        if (nui::hasPage(page)) nui::drop(page);
+        return;
+    }
+    for (const auto& w : g_card.due(now, g_session)) sendMsg(w);
+    if (const std::string* json = g_card.json()) {
+        if (g_cardShown != g_card.id()) {
+            if (!nui::hasPage(page)) nui::page(page, "index.html", {{"index.html", kJoinCardHtml}});
+            if (!nui::hasPage(page)) return;  // no page window: the card's text stays on the join screen
+            nui::message(page, joincard::pageMessage(g_card.id(), *json, g_cfg.server, scripts::loadscreenUp()));
+            nui::focus(page, true, true);
+            g_cardShown = g_card.id();
+            g_cardAnswered = false;
+            logf("card: the server shows a form (%zu bytes)", json->size());
+        } else if (g_cardAnswered && !g_card.answering()) {
+            g_cardAnswered = false;
+            nui::message(page, "{\"type\":\"sent\"}");
+        }
+    } else if (g_cardShown) {
+        // Gone, or another one is on its way: the page stays for it, empty.
+        g_cardShown = 0;
+        g_cardAnswered = false;
+        nui::message(page, "{\"type\":\"hide\"}");
+        nui::focus(page, false, false);
+    }
 }
 
 // ---- the player's own pages and theme (personal.h) -----------------------------------------------------------
@@ -10619,6 +10706,8 @@ void tickBody() {
             for (char c : pass) w.put<uint8_t>(static_cast<uint8_t>(c));
         }
         sendMsg(w);
+        // While its scripts decide about us: we can draw the forms they show (joincard.h).
+        if (!g_connecting.empty() && cardsUsable()) sendMsg(joincard::hello(g_session));
         g_lastHello = now;
     }
     g_step = "our pose";
@@ -10880,6 +10969,7 @@ void tickBody() {
     }
     osync::step(me, now);
     csync::step(me, now);
+    gesync::step(me, now);
     drops::step(me, now);
     logsend::step(now);
     {
@@ -10949,6 +11039,7 @@ void tickBody() {
     // Name tags, the player list and the connection badge (ui.h).
     g_step = "ui";
     ui::g_pauseHud = g_cfg.pauseHideHud && pausekeep::menuUp();
+    cardStep(now);
     // The server's loading screen (loadscreen.h): it closes once we are in (VI:MP's join screen would close), or at
     // once when we are refused or the connection drops, so our join screen says why. While it shows nothing of ours is
     // drawn over it and the game gets no keys (the player would walk off behind it).
@@ -10959,7 +11050,7 @@ void tickBody() {
         const loadscreen::Close c = loadscreen::decide(scripts::loadscreenManual(), out, inAt, now);
         if (c != loadscreen::Close::No) scripts::loadscreenClose(loadscreen::closeWhy(c));
     }
-    ui::g_loadscreen = scripts::loadscreenUp();
+    ui::g_loadscreen = scripts::loadscreenUp() || g_cardShown;  // a card covers the screen as well
     if (ui::g_loadscreen) {
         ui::g_pauseHud = true;
         blockGameInput(VH_BLOCK_KEYBOARD);
@@ -11417,6 +11508,7 @@ void scriptMain() {
         env.dotnetDir = runtimeDir("dotnet");
         env.serverAddress = g_cfg.server;
         scripts::init(env, g_dir);
+        scripts::onOwnPage(joincard::kPage, cardCall);
     }
     // Voice starts when a resource uses it (voiceFollowResources).
     crashwatch::start(g_cfg.crashLog, g_cfg.hangLogMs);
