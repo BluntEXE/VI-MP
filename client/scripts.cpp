@@ -2690,7 +2690,17 @@ int h_nui_set_cursor(lua_State* L) {
 int h_nui_reply(lua_State* L) {
     size_t n = 0;
     const char* s = luaL_checklstring(L, 2, &n);
-    nui::reply(static_cast<uint32_t>(luaL_checkinteger(L, 1)), std::string(s, n));
+    size_t metaLen = 0;
+    const char* meta = luaL_optlstring(L, 3, "", &metaLen);
+    constexpr size_t maxReply = 64u * 1024u * 1024u - 32u;
+    if (n > maxReply || metaLen > maxReply - n) return luaL_error(L, "NUI reply exceeds the frame limit");
+    nui::reply(static_cast<uint32_t>(luaL_checkinteger(L, 1)), std::string(s, n), std::string(meta, metaLen));
+    return 0;
+}
+int h_nui_raw_route(lua_State* L) {
+    size_t n = 0;
+    const char* name = luaL_checklstring(L, 1, &n);
+    nui::rawRoute(vmOf(L)->name, std::string(name, n), lua_toboolean(L, 2) != 0);
     return 0;
 }
 // TakeVimpScreenshot (the prelude): asks the native capture queue for a picture of the game's frame; the answer comes back to
@@ -3828,6 +3838,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     // first, with its threads, handlers, commands and key mappings, and the new files run.
     if (findVm(name)) stopResource(name);
     logLine("scripts: starting " + name);
+    nui::ResourceStartup nuiStartup(name);
     // Its page first (the prelude asks whether there is one), so that what its scripts send it waits in line.
     {
         auto& files = g_files[name];
@@ -3919,6 +3930,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_zindex", h_nui_zindex}, {"nui_keep_input", h_nui_keep_input},
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
+        {"nui_raw_route", h_nui_raw_route},
         {"set_outfit_piece", h_set_outfit_piece},
         {"rebuild_outfit", h_rebuild_outfit},
         {"replace_outfit_item", h_replace_outfit_item}, {"get_player_outfit_refs", h_get_player_outfit_refs},
@@ -4558,14 +4570,16 @@ void tick() {
             return 5;
         });
     }
-    nui::poll([&](const std::string& res, const std::string& name, const std::string& body, uint32_t id) {
+    nui::poll([&](const std::string& res, const std::string& name, const std::string& body, uint32_t id, const std::string& metadata) {
         Vm* vm = pageVm(res);
         if (!vm) return nui::reply(id, "");
         callIn(vm, "NUI callback", name, "__vimp_nui_call", [&](lua_State* L) {
             lua_pushstring(L, name.c_str());
             lua_pushlstring(L, body.data(), body.size());
             lua_pushinteger(L, id);
-            return 3;
+            if (metadata.empty()) lua_pushnil(L);
+            else lua_pushlstring(L, metadata.data(), metadata.size());
+            return 4;
         });
     });
     for (const auto& e : nui::takeErrors()) {

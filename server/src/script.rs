@@ -5124,6 +5124,82 @@ mod tests {
         assert!(errs.lock().unwrap()[0].contains("kaboom"), "{:?}", errs.lock().unwrap());
     }
 
+    #[test]
+    fn client_raw_nui_callbacks_route_and_unregister() {
+        let lua = Lua::new();
+        luaval::install(&lua).unwrap();
+        let replies: Arc<Mutex<Vec<(i64, String, Option<String>)>>> = Default::default();
+        let errors: Arc<Mutex<Vec<String>>> = Default::default();
+        let host = lua.create_table().unwrap();
+        host.set("resource_name", lua.create_function(|_, ()| Ok("hud")).unwrap()).unwrap();
+        host.set("is_server", lua.create_function(|_, ()| Ok(false)).unwrap()).unwrap();
+        host.set("now", lua.create_function(|_, ()| Ok(0i64)).unwrap()).unwrap();
+        host.set("my_server_id", lua.create_function(|_, ()| Ok(1i64)).unwrap()).unwrap();
+        host.set("nui_has_page", lua.create_function(|_, ()| Ok(true)).unwrap()).unwrap();
+        host.set("print", lua.create_function(|_, _: MultiValue| Ok(())).unwrap()).unwrap();
+        {
+            let errors = errors.clone();
+            host.set("error", lua.create_function(move |_, s: String| { errors.lock().unwrap().push(s); Ok(()) }).unwrap()).unwrap();
+        }
+        {
+            let replies = replies.clone();
+            host.set("nui_reply", lua.create_function(move |_, (id, body, meta): (i64, String, Option<String>)| {
+                replies.lock().unwrap().push((id, body, meta));
+                Ok(())
+            }).unwrap()).unwrap();
+        }
+        lua.globals().set("__host", host).unwrap();
+        lua.load(PRELUDE).exec().unwrap();
+        lua.load(r#"
+            local calls = 0
+            RegisterRawNuiCallback('api', function(req, cb)
+                calls = calls + 1
+                assert(req.method == 'PUT' and req.path == '/item?x=1')
+                assert(req.body == 'payload' and req.headers['x-test'] == 'ok')
+                assert(req.resource == 'hud')
+            end)
+            RegisterRawNuiCallback('api', function(req, cb)
+                calls = calls + 1
+                cb({ status = 201, headers = { ['x-reply'] = 'yes' }, body = 'created' })
+            end)
+            __vimp_nui_call('api/item', 'payload', 10,
+                '{"method":"PUT","query":"?x=1","headers":{"x-test":"ok"},"rawHeaders":[],"resource":"hud","body64":"cGF5bG9hZA=="}')
+            assert(calls == 2)
+            UnregisterRawNuiCallback('api')
+            __vimp_nui_call('api/item', 'payload', 11, '{}')
+            RegisterRawNuiCallback('legacy', function() error('must not run without metadata') end)
+            __vimp_nui_call('legacy', '', 12)
+            RegisterRawNuiCallback('bytes', function(req, cb)
+                assert(req.body == string.char(0, 255, 128, 65))
+                cb({ body = 'ok' })
+            end)
+            __vimp_nui_call('bytes', '', 13, '{"body64":"AP+AQQ=="}')
+            __vimp_nui_call('bytes', '', 14, '{"body64":"!bad"}')
+            RegisterRawNuiCallback('badstatus', function(_, cb) cb({status=99}) end)
+            __vimp_nui_call('badstatus', '', 15, '{"body64":""}')
+            RegisterRawNuiCallback('badheader', function(_, cb) cb({headers={bad='ok\r\nInjected: yes'}}) end)
+            __vimp_nui_call('badheader', '', 16, '{"body64":""}')
+            RegisterRawNuiCallback('throws', function() error('raw failure') end)
+            __vimp_nui_call('throws', '', 17, '{"body64":""}')
+        "#).exec().unwrap();
+        let got = replies.lock().unwrap();
+        assert_eq!(got.len(), 7);
+        assert_eq!((got[0].0, got[0].1.as_str()), (10, "created"));
+        let meta = luaval::json_decode(&lua, got[0].2.as_deref().unwrap()).unwrap();
+        let Value::Table(meta) = meta else { panic!("expected response metadata"); };
+        assert_eq!(meta.get::<i64>("status").unwrap(), 201);
+        assert_eq!(meta.get::<mlua::Table>("headers").unwrap().get::<String>("x-reply").unwrap(), "yes");
+        assert_eq!((got[1].0, got[1].2.as_ref()), (11, None));
+        assert_eq!((got[2].0, got[2].1.as_str()), (13, "ok"));
+        for (reply, id) in got[3..].iter().zip([14, 15, 16, 17]) {
+            assert_eq!(reply.0, id);
+            let Value::Table(meta) = luaval::json_decode(&lua, reply.2.as_deref().unwrap()).unwrap() else { panic!("expected response metadata"); };
+            assert_eq!(meta.get::<i64>("status").unwrap(), 500);
+        }
+        assert!(errors.lock().unwrap()[0].contains("updated NUI host"));
+        assert!(errors.lock().unwrap()[1].contains("invalid raw NUI body"));
+    }
+
     /// SetPedBodyShape and the others are there only when the client's host has them (`if SetPedBodyShape`), and hand
     /// over what the host gives.
     #[test]
