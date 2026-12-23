@@ -356,13 +356,13 @@ static void wireTests() {
     me.pos[0] = 1.5f;
     me.pos[2] = -2.f;
     d = meleeData(me);
-    CHECK(d.size() == 23);
+    CHECK(d.size() == 31);
     Melee rm;
     CHECK(readMelee(d, rm) && rm.phase == 1 && rm.target == 3 && rm.weapon == me.weapon && rm.pos[0] == 1.5f && rm.pos[2] == -2.f);
     CHECK(rm.action == 0);
     me.action = 0x6762E804u;
     d = meleeData(me);
-    CHECK(d.size() == 27);
+    CHECK(d.size() == 31);
     CHECK(readMelee(d, rm) && rm.action == 0x6762E804u && rm.weapon == me.weapon && rm.pos[2] == -2.f);
     d.resize(23);  // what an older reader looks at
     CHECK(readMelee(d, rm) && rm.action == 0 && rm.target == 3);

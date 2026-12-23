@@ -535,15 +535,16 @@ struct Melee {
     float pos[3] = {0, 0, 0};
     uint32_t action = 0;  // the move it starts (melee action hash), 0: none said
     uint32_t clips = 0;   // the animations its game plays it with (the melee task's set id), 0: not known
+    bool movesCome = false;  // read: it is from a client that says each move, so a fight with none yet has had no blow
 };
 inline std::vector<uint8_t> meleeData(const Melee& m) {
-    std::vector<uint8_t> d(1 + 2 + 8 + 12 + (m.action ? 4 : 0) + (m.action && m.clips ? 4 : 0));
+    std::vector<uint8_t> d(1 + 2 + 8 + 12 + 4 + 4);
     d[0] = m.phase;
     std::memcpy(d.data() + 1, &m.target, 2);
     std::memcpy(d.data() + 3, &m.weapon, 8);
     std::memcpy(d.data() + 11, m.pos, 12);
-    if (m.action) std::memcpy(d.data() + 23, &m.action, 4);
-    if (m.action && m.clips) std::memcpy(d.data() + 27, &m.clips, 4);
+    std::memcpy(d.data() + 23, &m.action, 4);
+    std::memcpy(d.data() + 27, &m.clips, 4);
     return d;
 }
 inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
@@ -554,7 +555,8 @@ inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
     if (d.size() >= 11) std::memcpy(&m.weapon, d.data() + 3, 8);
     if (d.size() >= 23) std::memcpy(m.pos, d.data() + 11, 12);
     if (d.size() >= 27) std::memcpy(&m.action, d.data() + 23, 4);
-    if (d.size() >= 31) std::memcpy(&m.clips, d.data() + 27, 4);
+    m.movesCome = d.size() >= 31;
+    if (m.movesCome) std::memcpy(&m.clips, d.data() + 27, 4);
     return true;
 }
 

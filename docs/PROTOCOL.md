@@ -122,10 +122,11 @@ target, 0 stops), u16 the target's net id (0: no one), u64 weapon, f32 x, y, z (
 0.3.5-beta.4, only in a MELEE sent when the fighter starts a move, u32 that move (the game's melee action hash, as
 IS_PED_PERFORMING_MELEE_ACTION compares it): such a MELEE is phase 1 with the same target, so an older receiver reads
 its 23 bytes as the fight said again; a receiver that knows it gives the move to the fighter's copy
-(TASK_PUT_PED_DIRECTLY_INTO_MELEE) and goes on as before when the copy does not play it; then, only after a move,
-after 0.3.8-beta.1, u32 the set of animations the fighter's game plays it from (0 or missing: not known). A copy's game
-finds that set by itself only for the first blow of a combo, so without it most of the others are not drawn. An older
-receiver stops at the move.
+(TASK_PUT_PED_DIRECTLY_INTO_MELEE) and goes on as before when the copy does not play it; then, after
+0.3.8-beta.1, u32 the set of animations the fighter's game plays it from (0 or missing: not known; the move and the set
+are then in every MELEE, 0 in one that starts no move). A copy's game finds that set by itself only for the first blow
+of a combo, so without it most of the others are not drawn. A MELEE of 31 bytes also says that its sender tells each of
+its moves: a receiver then never lets its game's fighting AI fight for that copy. An older receiver stops at the move.
 
 MOTION (animation sync, client/anim.h) is one state, beside the pose flags (which stay as they were): 0 idle,
 1 walk, 2 run, 3 sprint, 4 jump, 5 fall, 6 swim, 7 climb, 8 ragdoll, 9 cover (sent after 0.3.4: the game's

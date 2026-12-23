@@ -1582,6 +1582,7 @@ void meleeOurs(Ped me, uint64_t now) {
 void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t now) {
     anim::Melee m;
     if (!anim::readMelee(d, m)) return;
+    rm.movesHeard = rm.movesHeard || m.movesCome;
     if (rm.meleeOn && m.phase && m.target == rm.melee.target) {  // the same fight, said again (every 4 s) or a move
         rm.meleeAt = now;
         rm.melee.weapon = m.weapon;  // a knife drawn or put away since the fight started

@@ -188,16 +188,20 @@ static void steps() {
     CHECK(!ownMove(kJab, false, 0, kJab, false) && !ownMove(kJab, false, kJab, 0, false) && !ownMove(0, false, 0, kJab, false));
     CHECK(!ownMove(kHook, false, 0, 0, true));      // an older client's fight, left to the AI
 
-    // The clips go after the move, and only with one: an older reader stops before them.
+    // The clips go after the move: an older reader stops before them. A fight with no blow yet says that blows are told.
     Melee m, back;
     m.phase = 1;
-    m.clips = 5;
-    CHECK(meleeData(m).size() == 23 && readMelee(meleeData(m), back) && !back.clips);
+    CHECK(meleeData(m).size() == 31 && readMelee(meleeData(m), back) && !back.action && !back.clips && back.movesCome);
     m.action = kJab;
+    m.clips = 5;
     CHECK(meleeData(m).size() == 31 && readMelee(meleeData(m), back) && back.action == kJab && back.clips == 5);
     std::vector<uint8_t> old = meleeData(m);
     old.resize(27);
-    CHECK(readMelee(old, back) && back.action == kJab && !back.clips);
+    CHECK(readMelee(old, back) && back.action == kJab && !back.clips && !back.movesCome);
+    old.resize(23);
+    CHECK(readMelee(old, back) && back.phase == 1 && !back.action && !back.movesCome);
+    old.resize(2);
+    CHECK(!readMelee(old, back));
 }
 
 int main() {
