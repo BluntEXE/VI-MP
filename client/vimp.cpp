@@ -1735,8 +1735,7 @@ struct Remote : anim::CopyFight {
     uint8_t prevMotion = 0;
     // Its player's fight and what its copy does of it: anim::CopyFight.
     bool meleeFacedSaid = false;       // melee_at_us=0: "faces us" logged for this fight
-    uint64_t reactsAt = 0;             // its copy reacts to a blow since then
-    anim::WalksOff walksOff;           // ... while its player walks away
+    anim::WalksOff walksOff;           // its copy reacts to a blow while its player walks away
     anim::GuardLeft guard;             // ... and is let go of its guard afterwards
     float drawnHeading = 0;            // its player's heading in the pose drawn now (meleeRemote)
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
@@ -4465,7 +4464,7 @@ void forgetBodyPlayback(Remote& rm) {
     rm.duckCheckAt = rm.duckRenew = 0;
     if (rm.stance == 2) rm.stance = 0;
     rm.newBody();
-    rm.reactsAt = rm.guard.at = 0;
+    rm.guard.at = 0;
 }
 
 void deletePed(Remote& rm) {

@@ -747,6 +747,11 @@ constexpr bool eventCounts(uint8_t kind, uint32_t lateMs) { return lateMs <= kEv
 // A blow is begun within kMeleeMoveWaitMs of its moment, or not at all.
 constexpr bool blowCounts(uint32_t lateMs) { return lateMs <= kMeleeMoveWaitMs; }
 
+// What a copy's body does is looked at only while the copy is driven. Dead, knocked down or in a car it is not, and the blow
+// or the reaction it was in stays as it was. Not looked at for this long, it is in neither: every blow of ours beside a
+// player we had just knocked out made us proof for 3 s more, and the world's people could not hurt us there.
+constexpr uint64_t kMeleeSeenMs = 250;
+
 // A copy's side of its player's fight: whom it fights, as last told, the blow it is to begin, and what its body does of it.
 // What needs the game is in animsync.h.
 struct CopyFight {
@@ -768,6 +773,8 @@ struct CopyFight {
     uint64_t moveClipAt = 0;     // ... and since when its animation runs, 0: it is still loading
     uint64_t moveLookAt = 0;     // when that was last looked at (over)
     bool moveAgain = false;      // the move last wanted was told once more, at the air (brokeOff)
+    uint64_t reactsAt = 0;       // it reacts to a blow since then
+    uint64_t meleeSeenAt = 0;    // when its moves and reactions were last looked at (meleeRemote)
     uint64_t meleeTasked = 0;    // an older client's fight: when its copy was last given to the fighting AI
     bool meleeLeashed = false;   // ... and it walks back to its pose (anim::meleeLeashed)
     // Does its game still start moves on it (frozenCopy)?
@@ -813,6 +820,9 @@ struct CopyFight {
     }
     // It is in a blow, about to begin one, or left to the fighting AI.
     bool striking() const { return moveWant || movePlaying || meleeTasked; }
+    // The same, and whether it reacts to a blow, as somebody else is to take it: only if it was seen just now.
+    bool strikesNow(uint64_t now) const { return striking() && meleeSeenAt + kMeleeSeenMs >= now; }
+    bool reactsNow(uint64_t now) const { return reactsAt && meleeSeenAt + kMeleeSeenMs >= now; }
     // The move its body plays this frame (0 none); `reaction`: to a blow it got.
     void seen(uint32_t move, bool reaction) {
         if (move && reaction && !struck) {
@@ -851,7 +861,7 @@ struct CopyFight {
         moveAsks = moveMisses = 0;
         moveBegan = struck = frozen = meleeLeashed = false;
         movePlaying = 0;
-        meleeTasked = 0;
+        meleeTasked = reactsAt = 0;
     }
 };
 

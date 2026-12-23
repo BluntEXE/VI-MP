@@ -394,6 +394,35 @@ static void strikesBack() {
     CHECK(afterStrikingBack(170, 750, 760, 1.2f, false) == 160 && afterStrikingBack(170, 750, 760, 6.0f, true) == 160);
     CHECK(!proofStrikesBack(false, true, 1.2f));  // it reacts to somebody else's
 }
+// A copy beside us strikes, or reacts to a blow of ours, from 1000 on; at 3000 its player dies, falls or gets into a car, and
+// it is not driven any more: what it was doing stays as it was. We go on striking there. When are we proof for the last time?
+static uint64_t proofUntil(int health, bool strikes) {
+    CopyFight copy;
+    uint64_t until = 0, last = 0;
+    for (uint64_t t = 1000; t < 60'000; t += 16) {
+        if (proofBeside(copy.strikesNow(t), 1.2f, health) || proofStrikesBack(true, copy.reactsNow(t), 1.2f)) until = t + kMeleeProofMs;
+        if (t < until) last = t;
+        if (t >= 3000) continue;
+        copy.meleeSeenAt = t;
+        if (t > 1000) continue;
+        if (!strikes) copy.reactsAt = t;
+        else copy.want(kJab, 0, t), copy.plays(t);
+    }
+    CHECK(strikes ? copy.striking() : copy.reactsAt != 0);
+    return last;
+}
+static void leftAsItWas() {
+    for (bool strikes : {false, true}) {
+        const uint64_t last = proofUntil(20, strikes);
+        CHECK(last >= 3000 + kMeleeProofMs - 32 && last <= 3000 + kMeleeSeenMs + kMeleeProofMs);
+    }
+    CHECK(proofUntil(170, false) >= 5900 && !proofUntil(170, true));  // with more health only for what strikes back
+    CopyFight body;
+    body.reactsAt = body.meleeSeenAt = 1000;
+    CHECK(body.reactsNow(1000 + kMeleeSeenMs) && !body.reactsNow(1001 + kMeleeSeenMs) && !body.strikesNow(1000));
+    body.newBody();
+    CHECK(!body.reactsNow(1000));
+}
 static void besideUs() {
     for (int health : {1, 20, 31, 45})
         for (uint64_t lands = 32; lands < 1000; lands += 48)
@@ -669,6 +698,7 @@ int main() {
     grabbed();
     besideUs();
     strikesBack();
+    leftAsItWas();
     whatIsSaid();
     blowProof();
     goesOn();

@@ -1790,11 +1790,11 @@ void meleeWatch(Ped me, uint64_t now) {
         const MeleeNow our = meleeNow(me);
         const bool weStrike = our.move && !our.reaction;
         for (auto& [id, rm] : g_remotes) {
-            const bool reacts = weStrike && rm.reactsAt;
-            if (rm.kind != ENTITY_PLAYER || !rm.spawned || !(rm.striking() || reacts) || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
+            const bool strikes = rm.strikesNow(now), reacts = weStrike && rm.reactsNow(now);
+            if (rm.kind != ENTITY_PLAYER || !rm.spawned || !(strikes || reacts) || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
             const Vector3 b = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
             const float dist = std::hypot(std::hypot(b.x - a.x, b.y - a.y), b.z - a.z);
-            if (anim::proofBeside(rm.striking(), dist, health) || anim::proofStrikesBack(weStrike, reacts, dist))
+            if (anim::proofBeside(strikes, dist, health) || anim::proofStrikesBack(weStrike, reacts, dist))
                 g_meleeProof.until = now + anim::kMeleeProofMs;
         }
     }
@@ -1837,6 +1837,7 @@ void meleeWatch(Ped me, uint64_t now) {
 bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     const float* pose = p.pos;
     rm.drawnHeading = p.heading;
+    rm.meleeSeenAt = now;
     meleeMoveFrame(id, rm, now);
     const bool walksOff = rm.walksOff.look(std::hypot(p.vel[0], p.vel[1]), now, rm.reactsAt);
     // A reaction carries the copy up to 2 m (a throw 4 m), its player's only as far as its pose goes. Left where it ended,
