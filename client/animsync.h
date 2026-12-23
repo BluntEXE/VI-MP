@@ -1478,6 +1478,7 @@ float headingTo(Entity from, Entity to) {  // radians, as every heading in this 
 void meleeLetGo(Remote& rm) {
     if (pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
     rm.meleeTasked = 0;
+    rm.guard.at = 0;
     rm.follow.orderLost();
     rm.psAt = 0;
 }
@@ -1503,6 +1504,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         if (!rm.reactsAt) rm.reactsAt = now;
     } else if (rm.reactsAt) {  // over: what it was told before it was struck did not outlast it
         rm.reactsAt = 0;
+        rm.guard.at = now;
         rm.follow.orderLost();
         rm.psAt = 0;
     }
@@ -1849,6 +1851,8 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         return meleeSlide(rm, p, anim::blowHeading(p.heading, atUs, atUs ? headingTo(rm.ped, PLAYER::PLAYER_PED_ID()) : 0.0f), now);
     }
     if (rm.moveWant && rm.moveAsks) return true;
+    const bool stands = rm.follow.standing && !rm.moveWant && !rm.reactsAt && !rm.dead && !rm.aimState.on && !rm.reloadAt && !rm.throwAt;
+    if (rm.guard.due(rm.meleeOn, stands, now)) meleeLetGo(rm);
     if (!rm.meleeOn || !rm.melee.target) return false;
     if (now - rm.meleeAt > 8000) {  // no news for 8 s: its end was lost (or it left)
         rm.meleeOn = false;

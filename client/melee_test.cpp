@@ -578,6 +578,15 @@ static void headings() {
     CHECK(facesUs(0, 80 * deg) && !facesUs(0, 100 * deg) && facesUs(10 * deg, 300 * deg) && !facesUs(10 * deg, 200 * deg));
 }
 
+static void guardLeft() {
+    GuardLeft g;
+    CHECK(!g.due(false, true, 9000));                    // never struck
+    g.at = 10000;
+    CHECK(!g.due(false, true, 10000 + kGuardMs - 1));    // it may be getting up
+    CHECK(!g.due(true, true, 20000) && !g.due(false, false, 20000));  // the fight goes on; it walks
+    CHECK(g.due(false, true, 20016) && !g.due(false, true, 20032));   // let go, once
+}
+
 int main() {
     everyBlowOnce();
     itsOwnRival();
@@ -592,6 +601,7 @@ int main() {
     steps();
     walksAway();
     headings();
+    guardLeft();
     glides();
     std::printf("melee_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

@@ -263,6 +263,19 @@ inline bool frozenCopy(bool struck, int misses, uint64_t sinceRemakeMs) {
     return struck && misses >= kFrozenMisses && sinceRemakeMs >= kFrozenRemakeMs;
 }
 
+// The game may leave a struck copy in its fighting stance, with nobody to fight and no order to end it: one copy stood in
+// guard for 6 s after its fight, until it went (2026-12-23). Once its player's fight is over, a copy that stands is let go
+// one time; not before this long after its last reaction, as it may still be getting up.
+constexpr uint64_t kGuardMs = 1500;
+struct GuardLeft {
+    uint64_t at = 0;  // when its last reaction ended by itself; 0: nothing to end
+    bool due(bool fights, bool stands, uint64_t now) {
+        if (!at || fights || !stands || now - at < kGuardMs) return false;
+        at = 0;
+        return true;
+    }
+};
+
 // Where a copy faces as it begins a blow (radians): as its player did. A reaction turns a copy up to 180 degrees and the
 // move told next starts from there: it struck with its back to its rival for 1 to 1.6 s (2026-12-23). A blow at us goes
 // where we are here, which is not quite where its player saw us; but not one its player throws backwards.
