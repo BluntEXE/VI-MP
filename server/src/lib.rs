@@ -2168,6 +2168,9 @@ impl Core {
                     self.spoof_dropped += 1;
                     return;
                 }
+            } else if pkt_token.is_some() {
+                // This session was given no token yet: late, and of the one this address had before.
+                return;
             }
             // A HELLO from a replaced session is not activity on the current connection.
             if !late_hello {

@@ -184,6 +184,15 @@ impl Ring {
         self.f[i] = Fighter { life, ..self.fighter(i, self.f[i].game) };
     }
 
+    /// `i`'s game joins again on the same socket, as the real one does when the server was silent for 8 s. What was on its
+    /// way to and from its old session still comes.
+    fn rejoin(&mut self, i: usize) {
+        let name = self.f[i].name;
+        self.forget(i);
+        self.f[i].name = name;
+        self.w.cl[i].rejoin();
+    }
+
     /// `i`'s game ends, with a goodbye or without one.
     fn quit(&mut self, i: usize, bye: bool) {
         if bye {
@@ -767,15 +776,19 @@ enum Goes {
     Quits,
     /// Its game crashes: no goodbye.
     Crashes,
+    /// Its game joins again on the same socket: a new session of the same address.
+    Rejoins,
+    /// Its line is dead: after 8 s of silence its game joins again, on the same socket, and then the line is back.
+    Loses,
 }
 
-/// A fighter quits or crashes in the middle of a fight, and comes back to go on fighting under a new id: nothing of the old
-/// one hurts anybody or is seen of the new one, and nothing of the new one is lost.
+/// A fighter quits, crashes, joins again or loses its line in the middle of a fight, and goes on fighting under a new id:
+/// nothing of the old one hurts anybody or is seen of the new one, and nothing of the new one is lost.
 #[test]
 fn who_comes_back_brings_nothing_along() {
     let mut cases = Vec::new();
     for cond in [net(0, 0, 0.0), net(100, 100, 0.05), net(200, 200, 0.05), net(300, 300, 0.15)] {
-        for goes in [Goes::Quits, Goes::Crashes] {
+        for goes in [Goes::Quits, Goes::Crashes, Goes::Rejoins, Goes::Loses] {
             for game in [Game::Clips, Game::Moves] {
                 cases.push((cond, goes, game));
             }
@@ -790,9 +803,28 @@ fn who_comes_back_brings_nothing_along() {
         let cut = second.partition_point(|p| p.0 < 1_300);
         r.play(&second[..cut]);
         let old = r.id(0);
-        r.quit(0, goes == Goes::Quits);
-        let who = r.join(game);
-        r.start(who, 0);
+        let who = match goes {
+            Goes::Rejoins => {
+                r.rejoin(0);
+                0
+            }
+            Goes::Loses => {
+                r.act(Act::Cut { who: Some(0), dead: true });
+                let start = r.w.now;
+                r.play(&brawl(3, seed + 500, 2, 2));
+                r.run((start + 8_000).saturating_sub(r.w.now));
+                r.rejoin(0);
+                r.run(1_500);
+                r.act(Act::Cut { who: Some(0), dead: false });
+                0
+            }
+            _ => {
+                r.quit(0, goes == Goes::Quits);
+                let i = r.join(game);
+                r.start(i, 0);
+                i
+            }
+        };
         let rest: Vec<_> = second[cut..].iter().map(|p| (p.0 - 1_300, p.1)).collect();
         r.play(&rest);
         let case = format!("{}, {goes:?}, {game:?}", name(&cond));
