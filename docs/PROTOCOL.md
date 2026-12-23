@@ -225,7 +225,7 @@ Vehicles: the player who drives a vehicle of its own game CLAIMs it, sends its A
 its MOVE while it keeps it (near it), and GONE when it leaves it behind. A passenger of someone
 else's vehicle only says so in its VEHICLE node.
 
-Vehicles handed over (the idea comes from SixM's server-side vehicle owner and seats; no code was taken).
+Vehicles handed over.
 A client that sends blob HELLO_VEHICLES (10) after WELCOME, to a server that answers it with the same
 blob, takes part; an older client or server ignores the blob and everything stays as above.
 - The server decides whose game drives (simulates and reports) each vehicle: whoever sits at the wheel;
@@ -563,7 +563,7 @@ as any node.
 
 ## PvP
 
-Damage between players is decided by the shooter (ReVIved-MP's model; `server/src/combat.rs`, `server/src/pvp.rs`,
+Damage between players is decided by the shooter (`server/src/combat.rs`, `server/src/pvp.rs`,
 `client/combat.h`, `client/combatsync.h`). A client sends HELLO_COMBAT after WELCOME; the server answers with its
 rule, and from then on takes this client's HITs and sends it HURTs. An older client or server ignores the three
 blobs: shots stay shown, nothing is hurt. Health and damage are in the game's own points (a player has about 200).
