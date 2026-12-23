@@ -242,7 +242,8 @@ end)
   `ui_page` needed: `GetParentResourceName`, `fetch` callbacks and messages work as in any resource page. Any other
   `http:` or `https:` address, and `data:` or `about:blank`, opens as in a browser, with messages but no callbacks.
   `file:` and the rest are refused.
-- **The picture** has the size that was asked for, whatever the monitor and its scale. `SetVimpDuiOnEntity` leaves a
+- **The picture.** The page always has the size that was asked for. One larger than the player's monitors is drawn
+  smaller and scaled up, so keep to 1920x1080 or less for sharp text. `SetVimpDuiOnEntity` leaves a
   few pixels out at the edges, so that the texture has a size no other has.
 - **Limits.** 8 DUIs at once, for all the resources together: each is a browser window of its own, off the screen. The
   picture is opaque, over black. Sound plays at the same volume wherever the object is. There is no keyboard (nor in
