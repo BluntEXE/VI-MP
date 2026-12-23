@@ -270,6 +270,11 @@ function SetEntityDistanceCullingRadius(entity, radius) end
 ---@param bucket integer #Target routing bucket ID.
 function SetEntityRoutingBucket(entity, bucket) end
 
+--- Answers the web requests to http://<server>:<port>/<resource>/... on the server's TCP port.
+--- req: address, method, path (what follows the resource's name, with the query), headers, setDataHandler(function(body) end), setCancelHandler(function() end). res: writeHead(status, headers), write(data), send(data). sv_password does not cover these pages and behind a proxy req.address is the proxy's: check a secret header or a signature. Limits are in docs/SERVER-API.md.
+---@param handler function #Callback(req, res) for each web request, or nil to stop answering. It runs in a thread, so it may Wait before it answers.
+function SetHttpHandler(handler) end
+
 --- Sets how far this player sees synced players, vehicles and NPCs in the same routing bucket.
 --- An entity's own radius takes precedence. Entities leave scope 50 m beyond the entry radius.
 ---@param playerId integer|string #Observer's server ID.
