@@ -859,12 +859,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .with_url("http://nui.localhost/");
     // In-game mode: the window is off-screen, so Chromium must not count it as hidden (it would stop drawing and
     // slow the pages' timers).
-    let builder = if surface_mode {
-        use wry::WebViewBuilderExtWindows;
-        // For cli/tests/nui_media.rs. WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS in an elevated process,
-        // which GitHub's runners are.
+    let browser_args = surface_mode.then(|| {
+        // For cli/tests/nui_media.rs and nui_dui.rs. WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS in an
+        // elevated process, which GitHub's runners are.
         let fake = if args.iter().any(|a| a == "--fake-media") { " --use-fake-device-for-media-stream" } else { "" };
-        builder.with_additional_browser_args(format!("{SURFACE_BROWSER_ARGS}{fake}"))
+        format!("{SURFACE_BROWSER_ARGS}{fake}")
+    });
+    let builder = if let Some(args) = &browser_args {
+        use wry::WebViewBuilderExtWindows;
+        builder.with_additional_browser_args(args)
     } else {
         builder
     };
@@ -873,7 +876,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("nui: cannot start WebView2 (is the WebView2 runtime installed?): {e}"))?;
     install_cfx_nui_protocol(&webview, cfx_files, native.clone(), writer.clone());
     let views = game_view::install(&webview, writer.clone(), surface_mode);
-    let mut duis = dui::Duis::new(files.clone(), native.clone(), writer.clone(), event_loop.create_proxy(), surface_mode);
+    let mut duis = dui::Duis::new(files.clone(), native.clone(), writer.clone(), event_loop.create_proxy(), browser_args);
     duis.pictures = !args.iter().any(|a| a == "--no-dui-pictures");
     let mut media = media::install(&webview, writer.clone());
     let media_proxy = event_loop.create_proxy();

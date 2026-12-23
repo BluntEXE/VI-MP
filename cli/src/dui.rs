@@ -183,7 +183,8 @@ pub struct Duis {
     writer: Arc<Mutex<TcpStream>>,
     proxy: tao::event_loop::EventLoopProxy<Ev>,
     event: Option<(Arc<crate::nui_surface::Event>, String)>,
-    surface_mode: bool,
+    /// The resource pages' browser arguments: WebView2 refuses others in the same data folder.
+    browser_args: Option<String>,
     /// Off in cli/tests/nui_dui.rs: GitHub's Windows machines cannot capture a window.
     pub pictures: bool,
     opened: u32,
@@ -196,7 +197,7 @@ impl Duis {
         native: Rc<RefCell<NativeCalls>>,
         writer: Arc<Mutex<TcpStream>>,
         proxy: tao::event_loop::EventLoopProxy<Ev>,
-        surface_mode: bool,
+        browser_args: Option<String>,
     ) -> Self {
         Duis {
             open: HashMap::new(),
@@ -206,7 +207,7 @@ impl Duis {
             writer,
             proxy,
             event: None,
-            surface_mode,
+            browser_args,
             pictures: true,
             opened: 0,
             started: std::time::Instant::now(),
@@ -301,10 +302,9 @@ impl Duis {
                 }
             })
             .with_url(first);
-        // The same arguments as the resource pages': WebView2 refuses others in the same data folder.
-        let builder = if self.surface_mode {
+        let builder = if let Some(args) = &self.browser_args {
             use wry::WebViewBuilderExtWindows;
-            builder.with_additional_browser_args(SURFACE_BROWSER_ARGS)
+            builder.with_additional_browser_args(args)
         } else {
             builder
         };
