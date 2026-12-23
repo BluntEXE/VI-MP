@@ -29,6 +29,7 @@
 #include <atomic>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -121,6 +122,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "outfit_reader.h"
 #include "bodyshape.h"
 #include "combat.h"
+#include "gameevents.h"
 #include "speclists.h"
 #include "stun.h"
 #include "emote.h"
@@ -642,6 +644,10 @@ void onNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& d);
 void onRefsNode(uint16_t net, const std::vector<uint8_t>& d);
 void forgetCopy(uint16_t net, uint64_t now);
 void reset();
+}
+namespace gesync {  // gameeventsync.h
+void reset();
+bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 }
 namespace csync {  // combatsync.h
 bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now);
@@ -3244,6 +3250,8 @@ void onItem(const Item& it, uint64_t now) {
             }
             else if (npcsync::onBlob(it.blobKind, body)) {
             }
+            else if (gesync::onBlob(it.blobKind, body)) {
+            }
             else if (wsync::onBlob(it.blobKind, body, now)) {
             }
             else if (it.blobKind == 49 /* KIND_HELLO_KEYS */) {
@@ -3721,6 +3729,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             tuningsync::hello();
             deformationsync::hello();
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
+            gesync::reset();                    // KIND_HELLO_DAMAGE goes once a script listens
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground
             logsend::hello();                    // KIND_HELLO_LOGS: we can send our log
             integrity::stop();                   // until this server asks:
@@ -10064,6 +10073,7 @@ std::vector<Entity> entityPool(int type) {
 }
 
 #include "crimesync.h"
+#include "gameeventsync.h"
 #include "polishsync.h"
 #include "passenger.h"
 #include "paxtest.h"
@@ -10135,8 +10145,10 @@ void netDisconnect(uint64_t now) {
     polishsync::reset();
     tuningsync::reset();
     deformationsync::reset();
+    wsync::reset();  // a clock the server stopped runs again
     g_controlsVersion.clear();
     scripts::reset();
+    gesync::reset();
     propsync::leave();
     drops::reset();
     logsend::reset();
@@ -10991,6 +11003,7 @@ void tickBody() {
     }
     osync::step(me, now);
     csync::step(me, now);
+    gesync::step(me, now);
     drops::step(me, now);
     logsend::step(now);
     {

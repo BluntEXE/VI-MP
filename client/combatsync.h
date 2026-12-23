@@ -353,6 +353,7 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
         if (often(g_n.hurts)) logf("combat: hurt by player %u (%u damage) not taken: %s", from, dmg, g_cfg.damageSync ? "we are dead" : "damage_sync=0");
         return;
     }
+    gevents::g_own.hurt(from, static_cast<uint32_t>(weapon), dmg, now);  // gameEventTriggered
     Entity by{};
     auto f = g_remotes.find(from);
     if (f != g_remotes.end() && f->second.spawned && ENTITY::DOES_ENTITY_EXIST(f->second.ped)) by = f->second.ped;

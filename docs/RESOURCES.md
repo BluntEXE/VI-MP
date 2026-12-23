@@ -20,11 +20,11 @@ resources there, then move the submodule to the new commit.
 ## Lua, JavaScript and C#
 
 Lua is the language every VI:MP server runs. A resource may also have JavaScript and C#, as in FiveM, with FiveM's
-APIs; both are **off by default** on servers and in games until they have been tried with real resources.
+APIs. Servers always run them; in players' games they are **off by default** for now.
 
 | | Lua | JavaScript | C# |
 |---|---|---|---|
-| Server | always | `set vimp_js 1` (Node.js) | `set vimp_csharp 1` (.NET 10) |
+| Server | always | always (Node.js) | always (.NET 10) |
 | Players' games | always | the player's `js=1` (V8) | only for the servers the player names in `cs=` |
 | Needs | nothing | the release's runtimes zip, on the server and for client JS on each player's PC | the same zip |
 
@@ -41,8 +41,8 @@ client_scripts { 'client.lua', 'client.js', 'MyResource.Client.net.dll' }
 - **One resource, one state.** JavaScript and C# run on top of the resource's Lua: the same events, exports,
   commands, state bags and KVP. A JS `on('x')` sees a Lua `TriggerEvent('x')`, and a C# export is called from Lua
   like any other (`exports.myres:triple(5)`).
-- **Where it is off, it is skipped, not broken.** A server with `vimp_js 0` starts the resource's Lua and says in the
-  console that its JavaScript was left out; the same in a game with `js=0`. So keep what a server cannot do without
+- **Where it cannot run, it is skipped, not broken.** A server without Node.js starts the resource's Lua and says in
+  the console what its JavaScript needs; a game with `js=0` runs the Lua only. So keep what a server cannot do without
   (checks, saving, permissions) in Lua or on the server side, and let JS or C# add to it.
 - **Client C# is not sandboxed**: a `.net.dll` in the game can read the player's files. That is why it runs only for
   servers each player names, and why most players will not run it. Prefer Lua or JavaScript for client code.
@@ -340,7 +340,6 @@ oxmysql in place of VI:MP's:
 2. In `server.cfg`, before the resources that use it:
 
    ```
-   set vimp_js 1
    set mysql_connection_string "mysql://user:password@127.0.0.1:3306/database"
    ensure oxmysql
    ```

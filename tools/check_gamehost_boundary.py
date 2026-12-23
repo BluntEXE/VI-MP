@@ -45,6 +45,7 @@ LEGACY = {
     "emotesync.h": {"gta::invoke": 1},
     "freeroam.h": {"gta::invoke": 2, "gameBase": 4},
     "gamehost/vehicle.cpp": {"gta::invoke": 2},  # petrol, by number: natives.h has no names for it
+    "gameeventsync.h": {"gta::invoke": 4},
     "gamescripts.h": {"gta::invoke": 5},
     "gearsync.h": {"gta::invoke": 17},
     "grimesync.h": {"gta::invoke": 12},

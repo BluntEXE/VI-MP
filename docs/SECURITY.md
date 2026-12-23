@@ -147,8 +147,8 @@ Nothing else is contacted: no analytics, no telemetry, no crash reporting, no ac
   text into its SQL (`'; DROP TABLE users; --`) is open to injection, as on FiveM. Parameters (`?`, `@name`) are
   never read as SQL. Which resources to trust is the server owner's call.
 - **A resource is code with the server's rights**, as in FiveM: its Lua can read and write files and start
-  programs on the machine, and so can its JavaScript when `vimp_js` is on (it runs in Node.js, with all of Node) and
-  its C# when `vimp_csharp` is on (it runs in .NET, with all of .NET).
+  programs on the machine, and so can its JavaScript (it runs in Node.js, with all of Node) and
+  its C# (it runs in .NET, with all of .NET).
   Install resources from people you trust, and read what a new one does.
 - **Admin rights by name or address**: `identifier.vimp:<name>` is whatever name a player types, and
   `identifier.ip:<address>` is shared by everyone behind one router. The console warns when either is given a right.
@@ -237,6 +237,11 @@ pages. This does not capture the desktop, microphone or webcam. The NUI helper c
 WebView2 source against the registered resource page and returns read-only pixels to that frame. Personal pages
 have no game view. The built-in transport stays on this PC. As with screenshots, a resource could itself record
 or forward what it receives. CSS cropping does not restrict which pixels a resource can read or transmit.
+
+A [DUI](NUI.md#pages-in-the-world-dui) (`CreateDui`) is a page a server resource puts on an object of the world, and it
+can be any web address. It opens in its own browser window, off the screen, with no prompt it could show: permissions
+(microphone, camera, location, screen), downloads, dialogs and pop-ups are refused, and only a resource's own page
+reaches the resource's callbacks. As with any web page, the site it opens sees the player's IP address.
 
 The `game-view` example lets a player start a public or restricted one-way stream. Any player on the server
 can tune in to a public stream without further approval. Use `/viewstop` to take it offline. The local
