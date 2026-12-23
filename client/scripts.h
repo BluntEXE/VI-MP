@@ -15,6 +15,7 @@
 #include "concore.h"
 #include "resource_draw.h"
 #include "resource_settings.h"
+#include "vehicle_tuning.h"
 
 namespace scripts {
 
@@ -70,6 +71,10 @@ struct Env {
     void (*setIdleCamEnabled)(const std::string& resource, bool enabled) = nullptr;
     bool (*isIdleCamEnabled)() = nullptr;
     void (*idleCamResourceStopped)(const std::string& resource) = nullptr;
+    const char* (*getTuning)(Entity, tuning::Snapshot&) = nullptr;
+    const char* (*restoreTuning)(Entity, const tuning::Equipment&) = nullptr;
+    const char* (*getTuningSlot)(Entity, uint32_t slot, uint32_t& item) = nullptr;
+    const char* (*setTuningPart)(Entity, uint32_t slot, uint32_t item) = nullptr;
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
     // Empty text reads, plate::kBlank blanks the plate. A write succeeds only after reading the change back from the game.
     bool (*vehiclePlate)(Entity vehicle, const std::string& text, std::string& actual, bool& pending) = nullptr;

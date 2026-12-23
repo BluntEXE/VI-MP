@@ -2326,6 +2326,97 @@
       "example": "local ok = SetVehicleNumberPlateText(vehicle, 'VIMP 42')"
     },
     {
+      "name": "GetVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."}
+      ],
+      "returns": [
+        {"name": "snapshot", "type": "table|nil", "desc": "Model key as a hex string, kit, preset, installed hashes, pending flag, slots and optional linkedOnly hashes."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the read failed."}
+      ],
+      "summary": "Reads the vehicle's fitted parts and available tuning options.",
+      "notes": "Each slot has a hash, current item and options. Check pending before comparing installed parts."
+    },
+    {
+      "name": "GetVehicleTuningSlot",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."},
+        {"name": "slot", "type": "integer", "desc": "Nonzero 32-bit slot hash from GetVehicleTuning."}
+      ],
+      "returns": [
+        {"name": "item", "type": "integer|nil", "desc": "Fitted item hash, 0 for an empty slot or nil on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the read failed."}
+      ],
+      "summary": "Reads one tuning slot without enumerating its options."
+    },
+    {
+      "name": "SetVehicleTuningPart",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Locally controlled vehicle handle."},
+        {"name": "slot", "type": "integer", "desc": "Nonzero 32-bit slot hash from GetVehicleTuning."},
+        {"name": "item", "type": "integer", "desc": "Offered 32-bit item hash or 0 to remove the current part."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean|nil", "desc": "True if the slot already matched or the client submitted the request."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the request failed."}
+      ],
+      "summary": "Requests a change to one vehicle tuning slot.",
+      "notes": "Fitting is asynchronous and can change other slots. Check GetVehicleTuning after pending clears."
+    },
+    {
+      "name": "CaptureVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."}
+      ],
+      "returns": [
+        {"name": "token", "type": "integer|nil", "desc": "Token for this resource instance on this client or nil on failure."},
+        {"name": "snapshotOrReason", "type": "table|string", "desc": "A GetVehicleTuning snapshot on success or an error message on failure."}
+      ],
+      "summary": "Captures settled equipment for RestoreVehicleTuning.",
+      "notes": "The resource can hold eight captures. Editing the returned table leaves the capture unchanged."
+    },
+    {
+      "name": "RestoreVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Locally controlled vehicle with the captured model, kit and preset."},
+        {"name": "token", "type": "integer", "desc": "Token from CaptureVehicleTuning in this resource instance."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean|nil", "desc": "True if the equipment already matched or the refit was submitted."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the request failed."}
+      ],
+      "summary": "Requests removal of extra parts and installation of missing captured parts.",
+      "notes": "The game may fit only some of the parts. Verify the installed hashes with GetVehicleTuning after pending clears."
+    },
+    {
+      "name": "ReleaseVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "token", "type": "integer", "desc": "Token from CaptureVehicleTuning in this resource instance."}
+      ],
+      "returns": [
+        {"name": "released", "type": "boolean", "desc": "True if the capture existed and was released."}
+      ],
+      "summary": "Frees a tuning capture without changing the vehicle."
+    },
+    {
       "name": "GetVehicleSignText",
       "category": "Game Helpers",
       "side": "client",

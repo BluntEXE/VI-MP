@@ -121,6 +121,7 @@ struct BlipOptions {
 
 struct Vm {
     discord_presence::Activity presence;
+    std::map<lua_Integer, tuning::Equipment> tuningCaptures;
     std::map<int, BlipOptions> blips;
     bool pendingBlips = false;
     std::string name;
@@ -2702,6 +2703,127 @@ int h_nui_has_page(lua_State* L) {
     return 1;
 }
 
+// Hashes are unsigned 32-bit integers. The 64-bit model is a string so it survives JSON.
+int tuningError(lua_State* L, const char* reason) {
+    lua_pushnil(L);
+    lua_pushstring(L, reason);
+    return 2;
+}
+
+void pushTuningItems(lua_State* L, const tuning::Hashes& items) {
+    lua_createtable(L, static_cast<int>(items.size()), 0);
+    lua_Integer index = 0;
+    for (uint32_t hash : items) {
+        lua_pushinteger(L, hash);
+        lua_rawseti(L, -2, ++index);
+    }
+}
+
+void pushTuningSnapshot(lua_State* L, const tuning::Snapshot& state) {
+    lua_createtable(L, 0, 7);
+    lua_pushboolean(L, state.pending);
+    lua_setfield(L, -2, "pending");
+    char model[19];
+    std::snprintf(model, sizeof model, "0x%016llX", static_cast<unsigned long long>(state.model));
+    lua_pushstring(L, model);
+    lua_setfield(L, -2, "model");
+    lua_pushinteger(L, state.kit);
+    lua_setfield(L, -2, "kit");
+    lua_pushinteger(L, state.preset);
+    lua_setfield(L, -2, "preset");
+    pushTuningItems(L, state.installed);
+    lua_setfield(L, -2, "installed");
+    if (state.linksKnown) {
+        pushTuningItems(L, state.linkedOnly);
+        lua_setfield(L, -2, "linkedOnly");
+    }
+    lua_createtable(L, static_cast<int>(state.slots.size()), 0);
+    lua_Integer index = 0;
+    for (const auto& slot : state.slots) {
+        lua_createtable(L, 0, 3);
+        lua_pushinteger(L, slot.hash);
+        lua_setfield(L, -2, "hash");
+        lua_pushinteger(L, slot.item);
+        lua_setfield(L, -2, "item");
+        pushTuningItems(L, slot.options);
+        lua_setfield(L, -2, "options");
+        lua_rawseti(L, -2, ++index);
+    }
+    lua_setfield(L, -2, "slots");
+}
+
+int readTuning(lua_State* L, bool capture) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    if (!v.valid()) return tuningError(L, "invalid vehicle");
+    auto& captures = vmOf(L)->tuningCaptures;
+    if (capture && captures.size() >= 8) return tuningError(L, "tuning capture limit");
+    tuning::Snapshot state;
+    if (const char* error = g_env.getTuning ? g_env.getTuning(v, state) : "not available")
+        return tuningError(L, error);
+    if (capture) {
+        if (state.pending) return tuningError(L, "tuning pending");
+        if (const char* error = tuning::validate(state)) return tuningError(L, error);
+        // Never re-use a token across resource restarts or trust the Lua copy on restore.
+        static lua_Integer next = 0;
+        if (next == LUA_MAXINTEGER) return tuningError(L, "tuning tokens exhausted");
+        captures.emplace(++next, static_cast<const tuning::Equipment&>(state));
+        lua_pushinteger(L, next);
+    }
+    pushTuningSnapshot(L, state);
+    return capture ? 2 : 1;
+}
+
+int l_get_vehicle_tuning(lua_State* L) { return readTuning(L, false); }
+int l_capture_vehicle_tuning(lua_State* L) { return readTuning(L, true); }
+
+int l_restore_vehicle_tuning(lua_State* L) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    if (!v.valid()) return tuningError(L, "invalid vehicle");
+    const auto& captures = vmOf(L)->tuningCaptures;
+    auto saved = captures.find(lua_isinteger(L, 2) ? lua_tointeger(L, 2) : 0);
+    if (saved == captures.end()) return tuningError(L, "invalid tuning token");
+    if (const char* error = g_env.restoreTuning ? g_env.restoreTuning(v, saved->second) : "not available")
+        return tuningError(L, error);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int l_release_vehicle_tuning(lua_State* L) {
+    lua_pushboolean(L, lua_isinteger(L, 1) && vmOf(L)->tuningCaptures.erase(lua_tointeger(L, 1)));
+    return 1;
+}
+
+bool tuningHash(lua_State* L, int arg, uint32_t& result) {
+    int ok = 0;
+    lua_Integer n = lua_tointegerx(L, arg, &ok);
+    if (!ok || lua_type(L, arg) != LUA_TNUMBER || n < 0 || n > UINT32_MAX) return false;
+    result = static_cast<uint32_t>(n);
+    return true;
+}
+
+int l_get_vehicle_tuning_slot(lua_State* L) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    if (!v.valid()) return tuningError(L, "invalid vehicle");
+    uint32_t slot = 0, item = 0;
+    if (!tuningHash(L, 2, slot) || !slot) return tuningError(L, "invalid tuning slot");
+    if (const char* error = g_env.getTuningSlot ? g_env.getTuningSlot(v, slot, item) : "not available")
+        return tuningError(L, error);
+    lua_pushinteger(L, item);
+    return 1;
+}
+
+int l_set_vehicle_tuning_part(lua_State* L) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    if (!v.valid()) return tuningError(L, "invalid vehicle");
+    uint32_t slot = 0, item = 0;
+    if (!tuningHash(L, 2, slot) || !slot) return tuningError(L, "invalid tuning slot");
+    if (!tuningHash(L, 3, item)) return tuningError(L, "invalid tuning item");
+    if (const char* error = g_env.setTuningPart ? g_env.setTuningPart(v, slot, item) : "not available")
+        return tuningError(L, error);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 // Garage storage uses the same opaque VDF1 bytes as the built-in vehicle sync.
 int l_get_vehicle_deformation(lua_State* L) {
     Entity v = entityOf(luaL_checkinteger(L, 1));
@@ -3859,6 +3981,12 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
         {"RegisterVimpSetting", l_register_setting}, {"GetVimpSetting", l_get_setting},
         {"VimpBuildingDoor", l_building_door},
+        {"GetVehicleTuning", l_get_vehicle_tuning},
+        {"CaptureVehicleTuning", l_capture_vehicle_tuning},
+        {"RestoreVehicleTuning", l_restore_vehicle_tuning},
+        {"ReleaseVehicleTuning", l_release_vehicle_tuning},
+        {"GetVehicleTuningSlot", l_get_vehicle_tuning_slot},
+        {"SetVehicleTuningPart", l_set_vehicle_tuning_part},
         {"GetVehicleDeformationData", l_get_vehicle_deformation},
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
         {"SetIdleCamEnabled", l_set_idle_cam_enabled},
