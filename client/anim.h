@@ -183,25 +183,30 @@ constexpr float kMeleeLeashM = 1.5f;
 constexpr float kMeleeBackM = 0.6f;
 inline bool meleeLeashed(bool leashed, float offPoseM) { return leashed ? offPoseM > kMeleeBackM : offPoseM > kMeleeLeashM; }
 
-// A player's own moves on its copy. The fighting AI picks moves of its own, and while it plays one it ignores the move
-// it is told (21-12: 40 % of them played). So the AI only fights here to play a move its player made: a player whose
-// moves come gets no AI between them. One whose moves never came (an older client) gets the AI after kMeleeAiAfterMs.
+// A player's own moves on its copy. The fighting AI picks moves of its own first, and its copy ends up in another one
+// (23-12: 3 of 12 of the player's played). So a move is put on the copy with no AI at all, and the AI only fights for a
+// player whose moves never came (an older client), after kMeleeAiAfterMs.
 constexpr uint64_t kMeleeAiAfterMs = 1500;
-constexpr uint64_t kMeleeMoveWaitMs = 900;  // a move that has not started by then is dropped
-constexpr float kMeleeMoveLeashM = 3.0f;    // told a move, a copy fights again from this far instead of walking back first
-inline bool meleeAiFights(bool movesHeard, bool moveWanted, uint64_t sinceFightMs) {
-    return moveWanted || (!movesHeard && sinceFightMs >= kMeleeAiAfterMs);
+constexpr uint64_t kMeleeMoveWaitMs = 900;   // a move that has not started by then is dropped
+constexpr uint64_t kMeleeMoveAskMs = 200;    // told and nothing plays yet: told again after this
+constexpr uint64_t kMeleeMoveHoldMs = 900;   // the blow is over by then; the game keeps the move for up to 2.8 s
+inline bool meleeAiFights(bool movesHeard, uint64_t sinceFightMs) { return !movesHeard && sinceFightMs >= kMeleeAiAfterMs; }
+// The copy's move is over: the game went on to another of its own, or only holds the pose after the blow.
+inline bool moveOver(uint32_t playing, uint32_t current, uint64_t sinceMs) {
+    return current != playing || sinceMs >= kMeleeMoveHoldMs;
 }
 
 // What to do this frame with the move a copy is told. `plays`: it plays that move now; `current`: the move it plays (0
 // between moves, or not known); `asks`: how many times it was told this one. A copy that plays the move before it was
-// ever told is still in its player's previous one, the same (two jabs in a row): cut and told, like any other move.
+// ever told is still in its player's previous one, the same (two jabs in a row): cut and told, like any other move. So is
+// one that began another move after it was told. `sinceAskMs`: since it was last told.
 enum class MoveDo { Wait, Tell, CutAndTell, Plays, TooLate };
-inline MoveDo moveStep(bool plays, uint32_t current, int asks, uint64_t sinceMs, bool ordersOk) {
+inline MoveDo moveStep(bool plays, uint32_t current, int asks, uint64_t sinceMs, uint64_t sinceAskMs, bool ordersOk) {
     if (plays && asks) return MoveDo::Plays;
     if (sinceMs > kMeleeMoveWaitMs) return MoveDo::TooLate;
     if (!ordersOk) return MoveDo::Wait;
-    return !asks && (current || plays) ? MoveDo::CutAndTell : MoveDo::Tell;
+    if (current || plays) return MoveDo::CutAndTell;
+    return !asks || sinceAskMs >= kMeleeMoveAskMs ? MoveDo::Tell : MoveDo::Wait;
 }
 
 // A copy's blow at us takes real health here (10 of 170, 21-12), given back a frame later (copy_hit_guard); a death
@@ -523,14 +528,16 @@ struct Melee {
     uint64_t weapon = 0;
     float pos[3] = {0, 0, 0};
     uint32_t action = 0;  // the move it starts (melee action hash), 0: none said
+    uint32_t clips = 0;   // the animations its game plays it with (the melee task's set id), 0: not known
 };
 inline std::vector<uint8_t> meleeData(const Melee& m) {
-    std::vector<uint8_t> d(1 + 2 + 8 + 12 + (m.action ? 4 : 0));
+    std::vector<uint8_t> d(1 + 2 + 8 + 12 + (m.action ? 4 : 0) + (m.action && m.clips ? 4 : 0));
     d[0] = m.phase;
     std::memcpy(d.data() + 1, &m.target, 2);
     std::memcpy(d.data() + 3, &m.weapon, 8);
     std::memcpy(d.data() + 11, m.pos, 12);
     if (m.action) std::memcpy(d.data() + 23, &m.action, 4);
+    if (m.action && m.clips) std::memcpy(d.data() + 27, &m.clips, 4);
     return d;
 }
 inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
@@ -541,20 +548,28 @@ inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
     if (d.size() >= 11) std::memcpy(&m.weapon, d.data() + 3, 8);
     if (d.size() >= 23) std::memcpy(m.pos, d.data() + 11, 12);
     if (d.size() >= 27) std::memcpy(&m.action, d.data() + 23, 4);
+    if (d.size() >= 31) std::memcpy(&m.clips, d.data() + 27, 4);
     return true;
 }
 
-// Our own fight: which EVENT_MELEE goes out, and when. `look` 10 times a second; `between` every frame of a fight with
-// the move read then: the same move twice with less than 100 ms between them was seen as one, and sent once.
+// Our own fight: which EVENT_MELEE goes out, and when. `starts` every frame with the move and its clips read then, so a
+// blow goes out the frame it starts and the same move twice in a row is two; `look` when it says so, and 10 times a second.
 constexpr uint64_t kMeleeSayAgainMs = 4000;
+constexpr uint64_t kMeleeClipsWaitMs = 50;  // the game names a move's clips a frame or two after the move
 struct OurFight {
     enum class Say { Nothing, Starts, Changes, Again, Ends };
     bool on = false;
     uint16_t target = 0;
     uint64_t saidAt = 0;
     uint32_t move = 0;  // the move last seen on our ped, 0 between moves
-    void between(uint32_t moveNow) {
+    uint32_t next = 0;  // a move that started, not sent yet: its clips are not known yet
+    uint64_t nextAt = 0;
+    // True: `moveNow` just started and can be sent. Until then `look` is given `move`, what we already said.
+    bool starts(uint32_t moveNow, uint32_t clips, uint64_t now) {
+        if (moveNow != next) nextAt = now;
+        next = moveNow;
         if (!moveNow) move = 0;
+        return moveNow && moveNow != move && (clips || now - nextAt >= kMeleeClipsWaitMs);
     }
     // `action`: the move to send with it, 0 none.
     Say look(bool in, uint16_t targetNow, uint32_t moveNow, uint64_t now, uint32_t& action) {

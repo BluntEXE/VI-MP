@@ -1,7 +1,7 @@
 // melee_test: a fight between two players with no game: what the attacker's client says (anim::OurFight) and what the
 // other's copy does with it (anim::moveStep, meleeAiFights), against a pretend fighter that does what the game was seen
-// to do on 2026-12-17 and 2026-12-21: told a move between moves it plays it a frame later, told one during another it
-// ignores it, and a cut move is gone at once. What the game draws is not here.
+// to do in December 2026: told a move between moves it plays it a frame later, told one during another it ignores it,
+// a cut move is gone at once, and a move whose clips it was not given shows nothing. What the game draws is not here.
 #include <cstdint>
 #include <cstdio>
 #include <vector>
@@ -30,25 +30,33 @@ static uint32_t playing(const std::vector<Blow>& blows, uint64_t t) {
     return 0;
 }
 
+constexpr uint32_t kClips = 0x72B95DA7;  // a pretend set of animations for each move: the move ^ this
+static uint64_t startOf(const std::vector<Blow>& blows, uint64_t t) {
+    for (const Blow& b : blows)
+        if (t >= b.at && t < b.at + b.len) return b.at;
+    return 0;
+}
+
 // The attacker's client, one frame every `frameMs`: a fight from the first blow to `end`.
-static std::vector<Sent> attack(const std::vector<Blow>& blows, uint64_t end, uint64_t frameMs) {
+static std::vector<Sent> attack(const std::vector<Blow>& blows, uint64_t end, uint64_t frameMs, uint64_t clipsLate = 0) {
     OurFight f;
     std::vector<Sent> out;
     uint64_t last = 0;
     for (uint64_t t = 1000; t < end + 1000; t += frameMs) {
-        if (t - last < 100) {
-            if (f.on && f.move) f.between(playing(blows, t));
-            continue;
-        }
+        const uint32_t move = playing(blows, t);
+        const uint32_t clips = move && t >= startOf(blows, t) + clipsLate ? move ^ kClips : 0;
+        const bool starts = f.starts(move, clips, t);
+        if (!starts && t - last < 100) continue;
         last = t;
         bool in = t >= blows.front().at && t < end;
         uint32_t action = 0;
-        OurFight::Say say = f.look(in, in ? 7 : 0, in ? playing(blows, t) : 0, t, action);
+        OurFight::Say say = f.look(in, in ? 7 : 0, starts ? move : f.move, t, action);
         if (say == OurFight::Say::Nothing) continue;
         Melee m, back;
         m.phase = in;
         m.target = in ? 7 : 0;
         m.action = action;
+        m.clips = action ? clips : 0;
         CHECK(readMelee(meleeData(m), back));
         out.push_back({t, back});
     }
@@ -81,19 +89,22 @@ static std::vector<uint32_t> watch(const std::vector<Sent>& sent, uint64_t delay
     uint32_t want = 0;
     uint64_t wantAt = 0;
     int asks = 0;
+    uint64_t askAt = 0;
     for (uint64_t t = 1000; t < sent.back().at + delay + 3000; t += frameMs) {
         ped.frame(t);
         for (; next < sent.size() && sent[next].at + delay <= t; ++next) {
-            if (!sent[next].m.phase) want = 0;
-            else if (sent[next].m.action) want = sent[next].m.action, wantAt = t, asks = 0;
+            if (const Melee& m = sent[next].m; m.action) {
+                want = m.action, wantAt = t, asks = 0;
+                CHECK(m.clips == (m.action ^ kClips));  // its clips come with every blow
+            }
         }
         if (!want) continue;
-        switch (moveStep(ped.move == want, ped.move, asks, t - wantAt, true)) {
+        switch (moveStep(ped.move == want, ped.move, asks, t - wantAt, t - askAt, true)) {
             case MoveDo::Plays:
             case MoveDo::TooLate: want = 0; break;
             case MoveDo::Wait: break;
             case MoveDo::CutAndTell: ped.cut(); [[fallthrough]];
-            case MoveDo::Tell: ++asks; ped.tell(want); break;
+            case MoveDo::Tell: ++asks; askAt = t; ped.tell(want); break;
         }
     }
     return ped.played;
@@ -121,12 +132,21 @@ static void everyBlowOnce() {
                     // The copy's move lasts a little longer than its player's: it is still in it when the next comes.
                     CHECK(watch(attack(b, t, frame), delay, frame, 500) == moves(b));
                     CHECK(watch(attack(b, t, frame), delay, frame, 700) == moves(b));
+                    CHECK(watch(attack(b, t, frame, 30), delay, frame, 700) == moves(b));  // the clips named a little later
                 }
 }
 
 static void whatIsSaid() {
     std::vector<Sent> s = attack({{2000, kJab, 500}}, 14'000, 16);
     CHECK(s.size() >= 4 && s.front().m.phase == 1 && s.front().m.action == kJab && s.back().m.phase == 0);
+    // A blow goes out the frame it starts, not at the next of 10 looks a second; with its clips late, once they are known,
+    // and without them after kMeleeClipsWaitMs.
+    for (uint64_t at = 2000; at < 2100; at += 7) {
+        for (const Sent& e : attack({{at, kJab, 500}}, 4000, 16))
+            if (e.m.action) CHECK(e.at < at + 16);
+        for (const Sent& e : attack({{at, kJab, 500}}, 4000, 16, 400))
+            if (e.m.action) CHECK(e.at >= at + kMeleeClipsWaitMs && e.at < at + kMeleeClipsWaitMs + 32 && !e.m.clips);
+    }
     int withMove = 0;
     for (size_t i = 0; i < s.size(); ++i) {
         withMove += s[i].m.action != 0;
@@ -147,14 +167,32 @@ static void whatIsSaid() {
 }
 
 static void steps() {
-    CHECK(moveStep(false, 0, 0, 0, true) == MoveDo::Tell);
-    CHECK(moveStep(false, kHook, 0, 0, true) == MoveDo::CutAndTell);
-    CHECK(moveStep(true, kJab, 0, 0, true) == MoveDo::CutAndTell);  // still in the same one from before
-    CHECK(moveStep(true, 0, 0, 0, true) == MoveDo::CutAndTell);     // the move cannot be read, only asked about
-    CHECK(moveStep(false, kHook, 1, 50, true) == MoveDo::Tell);     // cut once, not every frame
-    CHECK(moveStep(true, kJab, 1, 50, true) == MoveDo::Plays);
-    CHECK(moveStep(false, 0, 3, kMeleeMoveWaitMs + 1, true) == MoveDo::TooLate);
-    CHECK(moveStep(false, kHook, 0, 10, false) == MoveDo::Wait);
+    const uint64_t never = 1'000'000;
+    CHECK(moveStep(false, 0, 0, 0, never, true) == MoveDo::Tell);
+    CHECK(moveStep(false, kHook, 0, 0, never, true) == MoveDo::CutAndTell);
+    CHECK(moveStep(true, kJab, 0, 0, never, true) == MoveDo::CutAndTell);  // still in the same one from before
+    CHECK(moveStep(true, 0, 0, 0, never, true) == MoveDo::CutAndTell);     // the move cannot be read, only asked about
+    CHECK(moveStep(false, kHook, 1, 50, 50, true) == MoveDo::CutAndTell);  // the game began another instead: cut it too
+    CHECK(moveStep(false, 0, 1, 50, 50, true) == MoveDo::Wait);            // told, about to begin: not told every frame
+    CHECK(moveStep(false, 0, 1, 250, kMeleeMoveAskMs, true) == MoveDo::Tell);
+    CHECK(moveStep(true, kJab, 1, 50, 50, true) == MoveDo::Plays);
+    CHECK(moveStep(false, 0, 3, kMeleeMoveWaitMs + 1, 50, true) == MoveDo::TooLate);
+    CHECK(moveStep(false, kHook, 0, 10, never, false) == MoveDo::Wait);
+
+    CHECK(!moveOver(kJab, kJab, 100));
+    CHECK(moveOver(kJab, kHook, 100) && moveOver(kJab, 0, 100));  // the game's own next move, or none
+    CHECK(moveOver(kJab, kJab, kMeleeMoveHoldMs));                // the game keeps the hash long after the blow
+
+    // The clips go after the move, and only with one: an older reader stops before them.
+    Melee m, back;
+    m.phase = 1;
+    m.clips = 5;
+    CHECK(meleeData(m).size() == 23 && readMelee(meleeData(m), back) && !back.clips);
+    m.action = kJab;
+    CHECK(meleeData(m).size() == 31 && readMelee(meleeData(m), back) && back.action == kJab && back.clips == 5);
+    std::vector<uint8_t> old = meleeData(m);
+    old.resize(27);
+    CHECK(readMelee(old, back) && back.action == kJab && !back.clips);
 }
 
 int main() {

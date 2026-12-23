@@ -583,10 +583,10 @@ keeps the hips at one height whatever the size).
 
 There is no native that returns it, only `IS_PED_PERFORMING_MELEE_ACTION(ped, flags, hash)`, which compares it with a
 hash it is given. VI:MP reads it the way that native's handler (`0x04BD1300`) and its worker (`0x04BE73C0`) do, and
-sends it so the copy can be given the same move (`_SET_PED_MELEE_ACTION`). Source: our disassembly of the dump.
+sends it so the copy can be given the same move (`TASK_PUT_PED_DIRECTLY_INTO_MELEE`, below). Source: our disassembly of the dump.
 Status: *seen* (2026-12-17, by a test plugin outside VI:MP, on 1.0.2.1: 102 different hashes read during fights, all
 in the game's table of 4,362 actions, and the native said yes to each one; between moves the task is gone and the
-hash is 0). Not yet run by VI:MP itself.
+hash is 0) and run by VI:MP since.
 
 | Name | RVA | Signature and notes | First bytes |
 |---|---|---|---|
@@ -597,6 +597,26 @@ Structures: the task manager is the u64 at the tasks part `+0x650`; the melee ac
 `+0x128`; its hash is the u32 at the action `+0x10`. The game's table of actions, which `_SET_PED_MELEE_ACTION` looks
 a hash up in (not used by VI:MP): `[[0x0ABB6490] + 8]`, entries at `+0xA0`, a u16 count at `+0xA8`, 16 bytes each,
 sorted by hash.
+
+The melee task (type `0x8B`, class table `0x066605F0`, checked before anything below is read or written). *Seen* on
+2026-12-23, on 1.0.2.1, in the running game:
+
+| Offset | What |
+|---|---|
+| `+0xD0` | u32; its state is `(x << 7) >> 25`: 0 starts, 2 waits for the clip (1 s at most, then it ends), 3 plays it, 4 ends |
+| `+0x128` | the action (hash at its `+0x10`) |
+| `+0x188` | the clip, 0 until it is there |
+| `+0x500` | u32, the set of animations the clip comes from, 0 when the game found none |
+
+The set is chosen from what the ped was doing. On another player's copy the game finds one for the opening blows only:
+for most of the moves that follow it stays 0, the task waits a second and ends, and nothing is drawn although
+`IS_PED_PERFORMING_MELEE_ACTION` says the move plays. So the sender's own set travels with the move, and VI:MP writes it
+into the copy's task while that one is 0, the clip is 0 and the state is 2 or less; the move is drawn a frame later.
+
+`TASK_PUT_PED_DIRECTLY_INTO_MELEE` (`0x789001C6E3932EB5`) takes one pointer to a packed struct, copied by the game:
+the ped (16 bytes), whom it strikes (16 bytes, all 0: no one), three bytes at `+0x20`, the move's hash at `+0x24`, flags
+at `+0x40`. With the byte at `+0x21` set, the task above (type `0x89`) starts that move at once; without it, it may
+wait, walk up first or play an opener of its own. The other fields are left at 0, their use is not known.
 
 ## The player's Interface settings (`client/gamehud.h`)
 
