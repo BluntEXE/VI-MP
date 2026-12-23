@@ -194,6 +194,7 @@ jobs:
             'client/', 'proto/', 'dotnet/', 'third_party/cfxlua/', 'third_party/vicehook-patches/',
             'server/src/script.rs', 'server/src/prelude.lua', 'server/src/prelude_compat.lua',
             'server/src/prelude_runtimes.lua', 'server/src/js_api.js', 'server/src/js_host.js',
+            'cli/src/dui.rs', 'cli/src/nui_surface.rs',
             'tools/fetch-opus.ps1', 'tools/fetch-v8.ps1', '.github/workflows/test.yml', '.github/workflows/release.yml'
           )
           $event = Get-Content $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
@@ -345,3 +346,21 @@ jobs:
           if ($LASTEXITCODE) { throw 'NUI device-loss diagnostic build failed' }
           & "build/client/Release/nui_device_diag_test.exe"
           if ($LASTEXITCODE) { throw 'NUI device-loss diagnostics failed' }
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.scope.outputs.changed == 'true'
+        with:
+          shared-key: tests-windows
+          save-if: false
+
+      - name: Pages in the game's textures, and DUIs through the real helper (no game)
+        if: steps.scope.outputs.changed == 'true'
+        run: |
+          cargo build --release --locked -p vimp
+          if ($LASTEXITCODE) { throw 'vimp.exe build failed' }
+          cmake --build build/client --config Release --parallel --target page_texture_test dui_test
+          if ($LASTEXITCODE) { throw 'Page texture tests build failed' }
+          & "build/client/Release/page_texture_test.exe"
+          if ($LASTEXITCODE) { throw 'page_texture_test failed' }
+          & "build/client/Release/dui_test.exe" target/release/vimp.exe
+          if ($LASTEXITCODE) { throw 'dui_test failed' }
