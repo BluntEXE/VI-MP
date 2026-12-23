@@ -207,13 +207,17 @@ std::string identity(Box& box, Sid& sid) {
     return "too many games run C# at once";
 }
 
-// What the box sees of the player's environment: nothing but where Windows is.
+// What the box sees of the player's environment: where Windows is. Windows also wants LOCALAPPDATA, and puts the box's
+// own folder in its place.
 std::wstring environment() {
     wchar_t windows[MAX_PATH];
     const UINT n = GetWindowsDirectoryW(windows, MAX_PATH);
     const std::wstring w(windows, n < MAX_PATH ? n : 0);
     std::wstring e;
     for (const wchar_t* v : {L"DOTNET_EnableDiagnostics=0", L"DOTNET_TieredPGO=0"}) e += std::wstring(v) + L'\0';
+    wchar_t local[MAX_PATH];
+    const DWORD got = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
+    if (got > 0 && got < MAX_PATH) e += L"LOCALAPPDATA=" + std::wstring(local, got) + L'\0';
     e += L"PATH=" + w + L"\\System32" + L'\0';
     e += L"SystemDrive=" + w.substr(0, 2) + L'\0';
     e += L"SystemRoot=" + w + L'\0';
