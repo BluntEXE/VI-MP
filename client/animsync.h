@@ -1504,6 +1504,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         if (!rm.reactsAt) rm.reactsAt = now;
     } else if (rm.reactsAt) {  // over: what it was told before it was struck did not outlast it
         rm.reactsAt = 0;
+        if (anim::oldOrderGoesOn(rm.psAt || rm.follow.goToAt, rm.meleeTasked != 0) && pedOrdersOk(rm.ped)) meleeLetGo(rm);
         rm.guard.at = now;
         rm.follow.orderLost();
         rm.psAt = 0;

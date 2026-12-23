@@ -578,6 +578,12 @@ static void headings() {
     CHECK(facesUs(0, 80 * deg) && !facesUs(0, 100 * deg) && facesUs(10 * deg, 300 * deg) && !facesUs(10 * deg, 200 * deg));
 }
 
+static void oldOrder() {
+    CHECK(oldOrderGoesOn(true, false));    // struck as it walked: that order is ended with the reaction
+    CHECK(!oldOrderGoesOn(false, false));  // struck standing: nothing to end
+    CHECK(!oldOrderGoesOn(true, true));    // the fighting AI's task is not ended
+}
+
 static void guardLeft() {
     GuardLeft g;
     CHECK(!g.due(false, true, 9000));                    // never struck
@@ -601,6 +607,7 @@ int main() {
     steps();
     walksAway();
     headings();
+    oldOrder();
     guardLeft();
     glides();
     std::printf("melee_test: %d checks, %d failed\n", g_checks, g_failed);

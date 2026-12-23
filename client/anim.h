@@ -263,6 +263,11 @@ inline bool frozenCopy(bool struck, int misses, uint64_t sinceRemakeMs) {
     return struck && misses >= kFrozenMisses && sinceRemakeMs >= kFrozenRemakeMs;
 }
 
+// A reaction ends by itself and the copy goes on with the order it had before the blow. Its player may stand by then, and
+// a standing copy with no order of ours known gets none: it walked on to the old order's far end, 2.3 m past its player
+// (2026-12-23). `ordered`: a walk order was running when it was struck. Under the fighting AI there is none of ours.
+inline bool oldOrderGoesOn(bool ordered, bool fightingAi) { return ordered && !fightingAi; }
+
 // The game may leave a struck copy in its fighting stance, with nobody to fight and no order to end it: one copy stood in
 // guard for 6 s after its fight, until it went (2026-12-23). Once its player's fight is over, a copy that stands is let go
 // one time; not before this long after its last reaction, as it may still be getting up.
