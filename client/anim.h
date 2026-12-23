@@ -246,6 +246,11 @@ constexpr float kFacesUsRad = 1.5707963f;
 inline bool facesUs(float heading, float toUs) { return std::fabs(std::remainder(toUs - heading, 6.2831853f)) <= kFacesUsRad; }
 inline float blowHeading(float heading, bool atUs, float toUs) { return atUs && facesUs(heading, toUs) ? toUs : heading; }
 
+// How far a copy `offM` from its pose is slid in this frame (`k`: the part of the way): no faster past its player's own
+// speed than a person runs. It keeps up with a throw (4.5 m/s); 2 m left from before are glided over in 0.5 s.
+constexpr float kSlideMps = 5.0f;
+inline float slideStep(float offM, float k, float playerMps, float dt) { return std::fmin(offM * k, (kSlideMps + playerMps) * dt); }
+
 // Part of the way (k, 0 to 1) from one heading to another, the short way round.
 inline float turnPart(float from, float to, float k) { return from + std::remainder(to - from, 6.2831853f) * k; }
 

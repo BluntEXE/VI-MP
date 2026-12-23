@@ -458,6 +458,29 @@ static void walksAway() {
     CHECK(meleeAiFights(false, kMeleeAiAfterMs) && !meleeAiFights(false, kMeleeAiAfterMs, true) && !meleeAiFights(true, 9000));
 }
 
+// A copy `off` m from its pose, carried away at `carried` m/s by its reaction for 1 s: how far off at the most and at the
+// end, and its fastest step.
+static void glide(float off, float carried, float player, float& most, float& end, float& fastest) {
+    const float dt = 0.016f, k = 1.0f - std::exp(-8.0f * dt);
+    most = fastest = 0;
+    for (int i = 0; i < 62; ++i) {
+        const float s = slideStep(off, k, player, dt);
+        off += carried * dt - s;
+        most = std::fmax(most, off), fastest = std::fmax(fastest, s / dt);
+    }
+    end = off;
+}
+
+static void glides() {
+    float most, end, fastest;
+    glide(0, 4.5f, 0, most, end, fastest);  // thrown: it stays by its player
+    CHECK(most < 0.7f && fastest <= kSlideMps + 0.01f);
+    glide(2.0f, 0, 0, most, end, fastest);  // 2 m off when struck: back within the second, no faster than a run
+    CHECK(end < 0.05f && fastest <= kSlideMps + 0.01f);
+    glide(1.0f, 7.0f, 7.0f, most, end, fastest);  // its player sprints on
+    CHECK(end < 1.0f);
+}
+
 static void headings() {
     const float deg = 0.01745329f;
     const auto near = [&](float a, float b) { return std::fabs(std::remainder(a - b, 6.2831853f)) < 0.001f; };
@@ -486,6 +509,7 @@ int main() {
     steps();
     walksAway();
     headings();
+    glides();
     std::printf("melee_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
