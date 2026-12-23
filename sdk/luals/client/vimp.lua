@@ -107,7 +107,7 @@ function DeleteVehicle(entity) end
 function DisableControlAction(padIndex, control, disable) end
 
 --- Returns all active player indices known to the client.
---- Only includes remote players currently in scope (within vimp_range, default 300 m).
+--- Only includes remote players currently in scope.
 ---@return table #Array of client player indices including the local player.
 function GetActivePlayers() end
 

@@ -290,7 +290,7 @@ GetPlayerGuid = function(...) end
 function GetPlayerName(player) end
 
 --- Returns the ped entity handle for a player.
---- On the client, remote players outside vimp_range (default 300 m) have no local ped and return 0.
+--- On the client, remote players outside the current scope have no local ped and return 0.
 ---@param player integer|string #Server: player server ID. Client: local player index (-1, PlayerId(), or GetPlayerFromServerId(id)).
 ---@return integer #Server: entity ID equal to player ID. Client: integer ped handle (0 if out of range / not spawned).
 function GetPlayerPed(player) end

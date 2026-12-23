@@ -233,7 +233,10 @@ impl Show {
             let seen = self.watch[w].seen.get(&id).unwrap_or_else(|| panic!("{what}: {name} was never seen"));
             // The last moments may still be on their way.
             let until = self.watch[w].last.saturating_sub(2_500);
-            let got: Vec<_> = seen.events.iter().filter(|e| e.0 <= until).cloned().collect();
+            let mut got: Vec<_> = seen.events.iter().filter(|e| e.0 <= until).cloned().collect();
+            for e in got.iter_mut().filter(|e| e.1 == vimp_proto::EVENT_EXPLOSION) {
+                e.2[16] &= !vimp_proto::EXPLOSION_HARMS; // the server's own word to who is told, not the bot's
+            }
             let mut said = self.said[i].events(id, until);
             if self.net.cond.loss > 0.0 {
                 // What it did before the observer was told it exists is not told later: its state says the rest.

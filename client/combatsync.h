@@ -318,6 +318,28 @@ bool stunTell(stun::Fire& f, Ped copy, bool fired, bool hitTold, uint64_t now) {
     return f.step(on, hitTold, now);
 }
 
+// X8: thrown by another player's explosion (blast.h): down with that speed, as the copies are (animsync.h), then up.
+blast::Down g_blast;
+Ped g_blastPed{};
+void blastThrow(Ped me, uint16_t from, int dmg, uint64_t now) {
+    if (g_stunBroken || g_stun.downAt || PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) return;
+    Vector3 c = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    const float at[3] = {c.x, c.y, c.z};
+    float v[3];
+    if (!boom::g_blasts.hurt(from, dmg, at, now, v)) return;
+    if (ENTITY::IS_ENTITY_DEAD(me)) return;  // the game has it fall
+    if (!stunOrder(me, true)) return stunBroke("putting us down");
+    ENTITY::SET_ENTITY_VELOCITY(me, vec(v[0], v[1], v[2]));
+    g_blast.start(now);
+    g_blastPed = me;
+    logf("blast: player %u's explosion throws us, %.1f m/s (%d damage)", from, std::sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]), dmg);
+}
+void blastStep(Ped me, uint64_t now) {
+    if (!g_blast.at) return;
+    const bool able = me.valid() && me == g_blastPed && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE);
+    if (g_blast.up(able, now) && !g_stun.downAt && !stunOrder(me, false)) stunBroke("getting us up");
+}
+
 void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     if (b.size() < 12) return;
     uint16_t from, dmg;
@@ -347,6 +369,7 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     uint32_t w32 = static_cast<uint32_t>(weapon & 0xFFFFFFFFull);
     bool blow = w32 && combat::isMelee(arm::normalize(w32));
     if (blow) blowFelt(me, by, dmg);
+    else if (!stun::isStunGun(weapon)) blastThrow(me, from, dmg, now);
     if (stun::isStunGun(weapon) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) && g_stun.hit(now)) {
         g_stunPed = me;
         logf("stun: player %u's stun gun reached us", from);
@@ -592,6 +615,7 @@ void step(Ped me, uint64_t now) {
         }
     }
     stunStep(me, now);
+    blastStep(me, now);
     if (g_myId) reactStep(now);
     bool report = g_cfg.damageSync && pvpOn();
     bool npcReport = g_cfg.damageSync && npcsync::damage();  // hits on shared people's copies (npcsync.h)

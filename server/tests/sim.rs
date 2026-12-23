@@ -16,6 +16,14 @@ mod props;
 mod ride;
 #[path = "scenarios/stun.rs"]
 mod stun;
+#[path = "scenarios/blast.rs"]
+mod blast;
+#[path = "scenarios/delete.rs"]
+mod delete;
+#[path = "scenarios/emote.rs"]
+mod emote;
+#[path = "scenarios/fuel.rs"]
+mod fuel;
 #[path = "scenarios/spectate.rs"]
 mod spectate;
 #[path = "scenarios/tow.rs"]
@@ -637,6 +645,82 @@ fn range_decides_who_is_known() {
     assert_eq!(w.cl[b].remotes[&ida].nodes[&NODE_IDENTITY].1, b"Ana".to_vec());
     w.run(3000, walk_both(5000.0));
     assert!(!w.cl[b].remotes.contains_key(&ida), "4 km apart");
+}
+
+#[test]
+fn culling_radius_is_directional_and_the_entity_wins_over_the_observer() {
+    for grid_min in [1, usize::MAX] {
+        let mut cfg = Config::default();
+        cfg.set_range(150.0);
+        let mut w = World::with(cfg, Conditions::PERFECT, 347);
+        w.core.grid_min = grid_min;
+        let (a, b) = (w.add("Ana"), w.add("Beto"));
+        let (ana, beto) = (w.id(a), w.id(b));
+        let check = |w: &mut World, distance, visible| {
+            w.run(500, |w| {
+                w.walk(a, at(0.0));
+                w.walk(b, at(distance));
+            });
+            assert_eq!(w.cl[a].remotes.contains_key(&beto), visible, "distance {distance}, grid {grid_min}");
+            assert!(!w.cl[b].remotes.contains_key(&ana), "Beto still uses the server range");
+        };
+        check(&mut w, 250.0, false);
+        assert!(w.core.set_player_culling_radius(ana, 500.0));
+        check(&mut w, 500.0, true);
+        check(&mut w, 550.0, true);
+        check(&mut w, 551.0, false);
+        check(&mut w, 520.0, false);
+        assert!(w.core.set_entity_distance_culling_radius(beto, 900.0));
+        check(&mut w, 900.0, true);
+        check(&mut w, 950.0, true);
+        check(&mut w, 951.0, false);
+        assert!(w.core.set_player_routing_bucket(beto, 3));
+        check(&mut w, 800.0, false);
+        assert!(w.core.set_player_routing_bucket(beto, 0));
+        check(&mut w, 800.0, true);
+        assert!(w.core.set_entity_distance_culling_radius(beto, 100.0));
+        check(&mut w, 400.0, false);
+        assert!(w.core.set_entity_distance_culling_radius(beto, 0.0));
+        check(&mut w, 400.0, true);
+        for bad in [-1.0, f32::NAN, f32::INFINITY] {
+            assert!(!w.core.set_player_culling_radius(ana, bad));
+            assert!(!w.core.set_entity_distance_culling_radius(beto, bad));
+        }
+        check(&mut w, 400.0, true);
+        assert!(w.core.set_player_culling_radius(ana, 0.0));
+        check(&mut w, 250.0, false);
+        assert!(w.core.set_player_culling_radius(ana, 10_000.0));
+        check(&mut w, 5000.0, true);
+    }
+}
+
+#[test]
+fn a_vehicle_can_be_in_spectator_range_without_its_owner() {
+    let mut w = World::new(Conditions::bad(0.10), 347);
+    w.core.grid_min = 1;
+    let (admin, target, driver) = (w.add("Admin"), w.add("Target"), w.add("Driver"));
+    w.cl[driver].claim(7, ENTITY_VEHICLE);
+    let drive = |w: &mut World| {
+        w.run(2_000, |w| {
+            w.walk(admin, at(0.0));
+            w.walk(target, at(4000.0));
+            w.walk(driver, at(4600.0));
+            if let Some(&car) = w.cl[driver].mine.get(&7) {
+                let t = w.local(driver);
+                w.cl[driver].send_move(car, at(4600.0), t);
+            }
+        });
+    };
+    drive(&mut w);
+    let car = w.cl[driver].mine[&7];
+    assert!(w.core.spectate(w.id(admin), Some(w.id(target))));
+    assert!(w.core.set_entity_distance_culling_radius(car, 700.0));
+    drive(&mut w);
+    assert!(w.cl[admin].remotes.contains_key(&car));
+    assert!(!w.cl[admin].remotes.contains_key(&w.id(driver)));
+    assert!(w.core.set_entity_distance_culling_radius(car, 0.0));
+    drive(&mut w);
+    assert!(!w.cl[admin].remotes.contains_key(&car));
 }
 
 #[test]
@@ -3072,10 +3156,22 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
             }
             ScriptIn::Dropped { id, reason } => rt.player_dropped(id, &reason),
             ScriptIn::WeaponDamage { from, target, damage, weapon } => {
-                if rt.weapon_damage_event(from, target, damage, weapon) {
+                if w.core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     w.core.hurt_canceled();
                 } else {
                     w.core.deliver_hurt(from, target, damage, weapon);
+                }
+            }
+            ScriptIn::PropSet { from, prop } => match w.core.foreign_holder(from, &prop) {
+                Some(target) if rt.prop_attach_event(from, &prop, &target) => w.core.prop_refused(from, prop.id),
+                _ => w.core.prop_set(from, prop),
+            },
+            ScriptIn::PropGone { from, id } => w.core.prop_gone((from, id)),
+            ScriptIn::Explosion { from, t, data } => {
+                if rt.explosion_event(from, &data) {
+                    w.core.explosion_canceled(from, &data);
+                } else {
+                    w.core.tell_explosion(from, t, data);
                 }
             }
             _ => {}
@@ -3470,6 +3566,38 @@ mod pvp {
         assert_eq!(hurts(&w.cl[b]), vec![(ida, 40, PISTOL), (ida, 60, PISTOL)], "{log:?}");
         assert_eq!(w.core.combat.hits_canceled, 1);
         assert!(log.iter().any(|l| l.contains(&format!("damage {ida} -> {idb} 120 {PISTOL}"))), "{log:?}");
+    }
+
+    /// explosionEvent: a cancelled explosion reaches no one, nor does the hit it made; the next one and its hit do.
+    #[test]
+    fn a_canceled_explosion_event_is_not_told_nor_its_hit() {
+        use vimp_proto::{explosion, read_explosion, EVENT_EXPLOSION};
+        use vimp_server::{resources::Resource, script::Runtime};
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/guard/resources/guardtest");
+        for seed in 1..=8 {
+            let mut rt = Runtime::new(Default::default());
+            rt.start(&Resource::load("guardtest", &dir).unwrap()).unwrap();
+            let (mut w, a, b) = two(Config::default(), 0.20, seed);
+            w.core.script_damage = true;
+            let (ida, idb) = (w.id(a), w.id(b));
+            let mut log = Vec::new();
+            for (kind, damage) in [(4, 60), (0, 50)] {
+                let l = w.local(a);
+                w.cl[a].event(ida, EVENT_EXPLOSION, explosion([6.0, 0.0, 0.0], kind, 0), l);
+                for ms in [200, 3_000] {
+                    w.run(ms, |w| {
+                        w.walk(a, at(0.0));
+                        w.walk(b, at(5.0));
+                        pump(w, &mut rt, &mut log);
+                    });
+                    if ms == 200 {
+                        w.cl[a].send_blob(blob::KIND_HIT, &blob::hit(idb, damage, 1));
+                    }
+                }
+            }
+            let told: Vec<i32> = w.cl[b].events.iter().filter(|e| e.2 == EVENT_EXPLOSION).filter_map(|e| read_explosion(&e.3)).map(|e| e.1).collect();
+            assert_eq!((told, hurts(&w.cl[b])), (vec![0], vec![(ida, 50, 1)]), "seed {seed}: {log:?}");
+        }
     }
 
     /// SHOOT events past the caps (a target that is not a number, or farther than a sniper reaches) are not relayed.
@@ -4367,7 +4495,7 @@ fn an_explosion_reaches_the_others_once() {
         w.walk(b, at(5.0));
     });
     let got: Vec<_> = w.cl[b].events.iter().filter(|e| e.2 == EVENT_EXPLOSION).filter_map(|e| read_explosion(&e.3)).collect();
-    assert_eq!(got, vec![([10.0, 0.0, 0.0], 7, 1)]);
+    assert_eq!(got, vec![([10.0, 0.0, 0.0], 7, 1 | vimp_proto::EXPLOSION_HARMS)]);
     assert!(!w.cl[a].events.iter().any(|e| e.2 == EVENT_EXPLOSION), "Bea's report of the same one is not passed on");
     assert_eq!((w.core.explosions.told, w.core.explosions.same, w.core.explosions.refused), (1, 1, 1));
 }

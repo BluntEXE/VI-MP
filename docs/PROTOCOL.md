@@ -68,7 +68,7 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 | Kind | Name | Body | Meaning |
 |---|---|---|---|
 | 1 | ENTITY | u16 net, u16 owner, u8 kind, u16 local | server: this entity is in your range (kind 1 player, 2 vehicle, 3 ped). `local` echoes the owner's CLAIM, only to the owner |
-| 2 | GONE | u16 net | server: it left, or is out of your range. Client: I drop this entity of mine |
+| 2 | GONE | u16 net | server: it left, or is out of your range; for a vehicle of yours, a script of the server's deleted it (`DeleteEntity`): your game deletes it (an older client keeps it, for itself alone). Client: I drop this entity of mine |
 | 3 | NODE | u16 net, u8 node, u16 version, data | a state node of the entity (below). The server keeps the newest version of each and gives them all to whoever starts to see the entity |
 | 4 | EVENT | u16 net, u32 t, u8 event, data | something that happened at `t`: 1 jump, 2 enter vehicle, 3 leave vehicle, 4 shoot, 5 melee |
 | 5 | CLAIM | u16 local, u8 kind | client: give me a network id for an entity of mine |
@@ -106,6 +106,8 @@ Nodes:
 | 28 | RIDE | u16 the vehicle (0: on none, and nothing more); f32 x, y, z from its middle (right, ahead, up), f32 the player's heading less the vehicle's (radians) | a player, about itself, on foot on a shared vehicle that takes it along (client/ride.h): once it has kept its place on it for 0.3 s at 3.5 m/s or more, standing or walking; then when it moves 10 cm or turns 0.15 rad on it, at most 5 times a second; 0 as soon as it jumps, falls or is off it, or when the vehicle has stood for 1 s. Cars are drawn in the present and players on foot a little in the past, so a receiver attaches the copy to its own copy of the vehicle there, with no collision between them. The server passes it on as any node; an older client ignores it and shows the player from their poses, as before |
 | 29 | INDOORS | u32 the key of the room it is in (a hash of the map's data, the same in every game), 0 outside | a player, about itself, on foot (client/indoors.h): when it changes, once it has been the same for 0.3 s. A copy that has stayed out of the interior its player is in, or in one its player left, for 1 s is put in the one it stands in (`FORCE_ROOM_FOR_ENTITY`) or out (`CLEAR_ROOM_FOR_ENTITY`), at most 3 times for one room. The server passes it on as any node; an older client ignores it |
 | 30 | TOW | u16 the trailer's net id, 0 none | a vehicle, from its owner while they drive it (client/tow.h): when what it tows changes. The trailer is shared as one of the driver's vehicles, and drawn by its poses. Who takes the wheel of a truck that tows asks for the trailer (`PUSH`) and hooks it on in their game. While the truck has a driver the server gives that trailer to no one else who pushes it. The server passes it on as any node; an older client ignores it |
+| 31 | FUEL | u16 how full its petrol tank is: 0 empty .. 65535 full | a vehicle, from its owner (client/fuel.h): once when it is shared, then when it moved 1 % of a tank or ran dry, or 0.1 % once 10 s have gone by; at most once a second. A receiver sets its copy's tank to it, so the next driver starts with what was left; a new owner whose game has not done so yet does it before it says anything. A vehicle with no tank sends none. The server passes it on as any node; an older client ignores it |
+| 32 | EMOTE | u32 the animation's dictionary, u32 the clip, u32 when it began (the server's clock, ms), u32 how long (ms; 0: until stopped); empty: none | a player, about itself, on foot (client/emote.h): when a resource plays an animation on it (`TaskPlayAnim`) and when that is over (it ended, was stopped, or the player fell). A receiver loads the dictionary, if its game has one of that name, and plays the clip on the copy, from its beginning and for the time that is left, while its player stands there; one whose time is up is not begun. The server passes it on as any node; an older client ignores it |
 
 PLATE has its own wrapping u16 revision per vehicle, starting at 1. Only a negotiated owner in the vehicle's
 routing bucket may propose source 0, with exactly the next revision and subject to the existing NODE limits.
@@ -162,9 +164,10 @@ gets the list; nothing on the server changed for it, and a 0.2.x server passes a
 0.2.x client ignores the nodes. A copy is dressed in the list only if its model is its player's (a copy made as
 `fallback_model` is not), one copy at a time: an outfit is made, given the copy's own body and filled with the items
 that have a slot (`outfit_body`), their bodies added to the game's list of allowed bodies (`outfit_allow`), requested,
-applied once
-loaded (given up after 10 s, 3 attempts 2 s apart), kept 8 s and released; 1.5 s after the apply what the copy wears
-is read back and the copy is dressed again while items are missing and each pass helps (at most 4 passes).
+applied once loaded (given up after 10 s, 3 attempts 2 s apart), kept 8 s and released; 1.5 s after the apply what the
+copy wears is read back and the copy is dressed again while items are missing and each pass helps (at most 4 passes).
+The next copy starts as soon as one is read back, not when its outfit is released (at most 6 kept at once): copies
+never dressed before those that change clothes, the nearest first, and a longer wait counts as being nearer.
 
 VEHSTATE flags: bit 0 burnout, bit 1 headlights on, bit 2 high beams, bit 3 siren, bits 4 and 5 left and
 right indicators (a copy shows them; a client does not send them yet: no reader of a vehicle's indicators is known), bit 6 the sender could read the lights, bit 7 paint items follow (u32 PAINT1 item, u32 PAINT2 item; 0: not said, the copy keeps its own).
@@ -188,10 +191,20 @@ whether an explosion is within 250 m (IS_EXPLOSION_IN_SPHERE), finds where by ha
 down to 2 m, asks its type there, and tells it once (the same spot again within 1.5 s is the same one; one it made
 itself for someone else's, or a copy it blew up, is not told). The server takes it from the entity's owner only,
 within 400 m of the sender, at most 8 a second (burst 16), and drops one within 4 m of one it told less than 1.5 s
-before (two games that both had it). A receiver shows it at once with ADD_EXPLOSION at full
+before (two games that both had it). With resources running, their `explosionEvent` can cancel it: it is then told to
+no one, and hits of its sender within 1.5 s and 12 m of it are dropped too. A receiver shows it at once with ADD_EXPLOSION at full
 strength (with less damage the game draws less fire, and none at 0), and makes the people and cars within 30 m of it
 explosion proof for half a second: it harms nobody there, hits between players already go as HIT/HURT. An older
 server passes the event on as any other; an older client ignores it.
+
+What an explosion throws (X8; `client/blast.h`, `client/boom.h`): flags bit 1 (EXPLOSION_HARMS) is the server's, set for
+each player it tells when a hit of the sender's would be let through to them (the PvP rule, passive players, teams), and
+cleared when a game sends it. It is never set while a script listens to `weaponDamageEvent`: what that script would say
+is not known. With it, the vehicles the receiver's game owns are not made explosion proof: the game throws and dents
+them, and the others see it by their MOVEs and VEHSTATE. A player on foot is thrown when a HURT of 15 or more comes from
+the sender within 1 s of the explosion and 12 m of it: down for 1.8 s, with a speed away from it that grows with the
+damage (3 to 9 m/s), told as any ragdoll. An older client does not read the bit and an older server does not set it:
+nothing is thrown, as before.
 
 The world's clock and weather (0.3.0; on by default: the server's `vimp_world`, the client's `world_sync`). The clock (`vimp_time`) is a time of day that runs at `vimp_time_scale` real ms a game minute (2000,
 the game's own; 0 stands still), the real time (`real`: the server's UTC clock plus `vimp_time_utc_offset` hours; sent
@@ -432,9 +445,11 @@ any other stays in its own game. The game that made it owns it (`client/propsync
 
 The server (`server/src/props.rs`) keeps up to 64 props of a player and 4096 in all, none farther than 300 m from its
 player when told, and takes 40 messages a second from one (burst 400: what waited through an outage comes at once). It
-shows each to the players in the routing bucket it was made in, by the same ranges as players, looked at four times a
+shows each to the players in the routing bucket it was made in, using the server range, checked four times a
 second, so who comes later sees it where it is. It is taken away when its game says so or its player leaves. One it
-refuses is answered with PROP_GONE to its own game, which asks again after 5 s.
+refuses is answered with PROP_GONE to its own game, which asks again after 5 s. With resources running, their
+`propAttachEvent` can refuse one attached to another player or someone else's vehicle, answered the same way and taken
+away from those who saw it.
 
 A held prop is where its holder is, in its holder's routing bucket, and the 300 m are measured to the holder. Only
 clients that said they know held props are sent one: to a 0.3.7-beta.2 client it is gone while it is held.
@@ -721,8 +736,10 @@ choice of key was made before HELLO.
   quiet and it brakes to a stop in 0.5 s. A new pose that moves the point it follows is eased in over
   `vimp_error_blend_ms` like a person's; a step past `car_snap` (15 m) puts it there. Until then a car aimed 80 ms
   past the time people are shown at, at most 60 ms past its newest pose. Nothing changes on the wire.
-- Range: an entity enters your view within 300 m and leaves beyond 350 m (`--range`). A player with
-  no pose yet sees every entity that has one. Entering sends ENTITY and then every node; leaving
+- Range: players, vehicles and NPCs enter your view within 300 m by default (`--range`) and leave 50 m
+  beyond the entry radius. The server uses `SetEntityDistanceCullingRadius` first, then the observer's
+  `SetPlayerCullingRadius`, then the server default. A player with no pose yet sees every entity that
+  has one in the same bucket. Entering sends ENTITY and then every node; leaving
   sends GONE.
 - A player who sends nothing for 20 s is dropped, with all its entities. A client that hears nothing
   from the server for 8 s joins again. A client that gets no pose of an entity for 5 s removes it.

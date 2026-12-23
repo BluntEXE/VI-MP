@@ -23,7 +23,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | F1 | Standing still, turning on the spot | Done | | 100 |
-| F2 | Walking, jogging, running, sprinting and the changes between them | Untested | Walking works. A running copy goes at its player's own speed (5.0 m/s for 5.0) instead of at the top pace and moved back, and it brakes when its player lets go of the stick. In local tests on 1.0.2.1 with bots and recorded runs, on flat ground and with one model, it ran 0.2-0.4 m from its place, stopped within 0.1 m (1.9 m past before) and set off up to 1.7 m late, now and then 4 m. A copy out of the camera's view, updated less often by the game, sets off on time in 99 % of the starts (86 % before). A brisk walk (over 1 m/s) sets off and stops with its player: 0.7 m from its place on average (1.4 before). A copy whose player walks off fast, or the other way, no longer walks on at 1 m/s for up to 2 s: 2.6 m behind at most in a session where both versions took turns (3.4 before), once 4.0 m in a later one. A run that slows down to a walk no longer leaves the copy standing for 2.5 s. A run that sets off right after a hard stop no longer keeps the copy walking to the stop spot (the slowest tenth of those starts took 2.3 s, now 1.2). With turns, zigzags and circles a running copy is still about 2 m behind on average. A walk that turns into a run and a sprint every 1.5 s leaves it 1.2 m behind on average and up to about 4 m. Slopes, other models and a second real player still need a game test | 80 |
+| F2 | Walking, jogging, running, sprinting and the changes between them | Untested | Walking works. A running copy goes at its player's own speed (5.0 m/s for 5.0) instead of at the top pace and moved back, and it brakes when its player lets go of the stick. In local tests on 1.0.2.1 with bots and recorded runs, on flat ground and with one model, it ran 0.2-0.4 m from its place, stopped within 0.1 m (1.9 m past before) and set off up to 1.7 m late, now and then 4 m. A copy out of the camera's view, updated less often by the game, sets off on time in 99 % of the starts (86 % before). A brisk walk (over 1 m/s) sets off and stops with its player: 0.7 m from its place on average (1.4 before). A copy whose player walks off fast, or the other way, no longer walks on at 1 m/s for up to 2 s: 2.6 m behind at most in a session where both versions took turns (3.4 before), once 4.0 m in a later one. A run that slows down to a walk no longer leaves the copy standing for 2.5 s. A run that sets off right after a hard stop no longer keeps the copy walking to the stop spot (the slowest tenth of those starts took 2.3 s, now 1.2). With turns, zigzags and circles a running copy is still about 2 m behind on average. A walk that turns into a run and a sprint every 1.5 s leaves it 1.2 m behind on average and up to about 4 m. On a full server (2026-12-22, 0.3.8-beta.1) two of three brakes of running copies were a runner's step taken for a stop, and copies were placed 4-8 m ahead every few seconds: a stop now has to show in the peaks of the speed, and a running copy that is placed goes to its player's newest pose (#616, not yet seen in the game). Slopes and other models still need a game test | 80 |
 | F3 | Sudden stops, 180° turns, strafing | Done | The copy stops within about 5 cm of its player and turns without snapping. The bounded target now also stops after a gap in poses (#336); packet-loss behavior needs a game check | 95 |
 | F4 | Stairs, slopes, rough ground | Partial | The height is taken as it arrives | 50 |
 | F5 | Crouching, stealth | Done | Seen in the game. Since 0.3.5-beta.6 a truck's cab or a punch no longer leaves the copy crouched, and running crouched stays crouched (#252, #263). A crouched walk no longer restarts its stride every 1.5 s (the crouched state is given again only when the copy stood up), and crouch fallbacks are checked separately for each spawned body (#336), not yet checked in the game. A crouched copy now takes the game's own crouched walk (TASK_SET_CROUCH_MOVEMENT) once its head shows it crouches, and no longer runs 6 m ahead at a turn: in the 21-12 synctest its offset fell from 3.8 to 1.05 m (p95) (#510) | 95 |
@@ -45,14 +45,14 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | L1 | Model (character, an NPC model set by a script) | Done | | 100 |
-| L2 | Clothes, changing clothes | Done | A resource's outfit pieces reach every player, in their own styles (#240) | 90 |
+| L2 | Clothes, changing clothes | Done | A resource's outfit pieces reach every player, in their own styles (#240); on a full server a copy no longer waits 8 s for each one dressed before it, nearest first (#609) | 90 |
 | L3 | Hats, glasses, masks, props in the hand, hair | Partial | Hats and glasses travel with the outfit. What a script puts in a hand, on a body or on a car (`CreateObject` with `isNetwork`, then `AttachEntityToEntity`) is attached to the same bone in the other games, goes with its holder and comes off when let go (#566); tested with bots, not yet checked in the game. What the game itself puts in a hand does not travel | 55 |
 | L4 | Tattoos, hair colour, face, body shape | Partial | Body shape and height through a resource, on any ped (`SetPedBodyShape`, #299), not yet checked in the game; tattoos, hair colour and face are not shared; a beard of an NPC model put on with `SetPlayerOutfitPiece` travels with the outfit (seen on a mirror copy, not with two players) | 20 |
 | L5 | Weapon in the hand, switching weapons | Done | A new weapon is sent once it has lasted 200 ms, so a passenger's game flipping it every frame is not seen | 100 |
 | L6 | Weapons carried on the body | Untested | | 90 |
 | L7 | Flashlight on, fishing rod, binoculars | Untested | | 90 |
 | L8 | Pointing | Untested | | 90 |
-| L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | Scenarios started by a resource are seen; those the game offers now go with their type (#326). A replacement body can restart the current scenario without a new activity node; model changes during a scenario still need an in-game check | 60 |
+| L9 | Emotes and scenarios (sitting on a bench, leaning, smoking) | Partial | An animation a resource plays on its player (`TaskPlayAnim`) is played by every copy and ends with it (node EMOTE, #583); measured with bots, not yet checked in the game. Scenarios started by a resource are seen; those the game offers now go with their type (#326). A replacement body can restart the current scenario without a new activity node; model changes during a scenario still need an in-game check | 65 |
 | L10 | Phone in the hand, calls, camera | Untested | Experimental build-only on-foot replica; 0 cases visually certified. No phone screen or call audio transmitted. | 0 |
 | L11 | Talking on voice chat | Untested | Voice works; the copy of a player who talks gets the game's talking face (`moodtalking`) | 80 |
 | L12 | Head and eyes looking at a point | Done | The copy's head follows its player's camera | 90 |
@@ -123,7 +123,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | D15 | Convertible roof up or down | Untested | The copy lowers and raises its roof with its driver | 70 |
 | D16 | Car alarm | Untested | | 75 |
 | D17 | Dirt, a washed car | Untested | The copy takes its driver's dirt, in 16 steps | 75 |
-| D18 | Fuel, battery (if the game has them) | Missing | | 0 |
+| D18 | Fuel, battery (if the game has them) | Untested | How full a vehicle's petrol tank is goes with it: everyone's copy has it, and so does who drives it next or joins later (node FUEL, #582). Also when a script fills or empties it. Measured with bots; not yet checked in the game. Batteries are not covered | 50 |
 
 ## Kinds of vehicle
 
@@ -149,7 +149,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | X5 | A player pushes another | Partial | | 40 |
 | X6 | A player standing on another player's car | Untested | As F17: the copy goes with the car it stands on (#567). Not yet checked in the game | 55 |
 | X7 | A car pushes a loose object (a cone, a dumpster) | Untested | It goes where the driver's game has it (W6, #572). Measured with bots; not yet checked in the game. What the game's own cars push is not shared | 50 |
-| X8 | An explosion throws cars and people | Partial | Explosion damage is off by default | 40 |
+| X8 | An explosion throws cars and people | Untested | Another player's explosion throws a player on foot when its hurt comes, and the cars of who it may harm (PvP, passive, teams) are thrown and dented by their own game; the others see both by their poses (#576). Measured with bots; not yet checked in the game. Not covered: a parked car no player's game moves, shared people, and cars on a server whose scripts listen to `weaponDamageEvent` | 50 |
 
 ## People made by a player's game (NPCs)
 
@@ -231,7 +231,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | R3 | Respawning somewhere else | Done | | 100 |
 | R4 | Kill feed | Done | | 100 |
 | R5 | A player joins near me | Done | | 100 |
-| R6 | A player comes into range (300 m) or leaves it (350 m) | Done | | 100 |
+| R6 | A player comes into range (300 m) or leaves it (350 m) | Done | Default distances. Server Lua can override the range per observer or entity. | 100 |
 | R7 | A player leaves or loses the connection | Done | | 90 |
 | R8 | A player alt-tabs or pauses | Partial | | 50 |
 
