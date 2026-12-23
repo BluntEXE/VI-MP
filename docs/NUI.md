@@ -125,6 +125,10 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 18 game view | to the game | first [live preview](#live-game-view-in-a-resource-page) request, open the shared section for this helper's process ID (none) |
 | 19 z-index | to the window | resource, signed decimal layer |
 | 20 raw route | to the window | resource, callback type, enabled `1`/`0` |
+| 40 media ask | to the game | request id, resource, `mic` or `cam` |
+| 41 media answer | to the window | request id, allowed `1`/`0` |
+| 42 media in use | to the game | resource, microphone `1`/`0`, webcam `1`/`0` |
+| 43 media revoke | to the window | resource, `mic` or `cam` |
 
 ### Links out of a page
 
@@ -142,6 +146,42 @@ window.open('https://discord.gg/your-invite'); // the Discord app, or the browse
   allowed address goes to Windows the same way. A plain link inside a page's own iframe is not caught: use
   `window.open` or `target="_blank"`.
 - The player's own pages are sandboxed without popups, so they cannot open links.
+
+### Microphone and webcam
+
+A page asks with the browser's own `getUserMedia`, as in FiveM, and the player decides:
+
+```js
+const stream = await navigator.mediaDevices.getUserMedia({ audio: true });   // or video: true, or both
+```
+
+1. The first time, a card at the top of the screen says which resource asks and for what ("**phone** wants to use your
+   microphone"). `F2` (`menu_key`) opens the menu on that row: right or Enter allows it, left blocks it, and the menu
+   closes. If the page holds the keyboard, it waits meanwhile.
+2. The answer is kept per server and resource, one for the microphone and one for the webcam, in
+   `mods\vimp-nui-media.txt` on the player's PC. The page is not told apart from a refusal: it gets
+   `NotAllowedError`. With no answer in 60 seconds the request is refused, nothing is kept, and that resource's next
+   requests are refused without asking for another 60 seconds.
+3. While a page uses one of them, a sign at the top of the screen says so, with the resource's name. No page or script
+   can hide it.
+4. `F2` > Settings lists every resource that asked on this server under "Resource: ...", as *Allowed*, *Ask* or
+   *Blocked*. Taking the microphone back ends the page's track (`ended`), and the page is loaded again if it still holds
+   it 2 seconds later. Taking the webcam back loads the page again at once.
+
+The screen cannot be captured: `getDisplayMedia` is always refused, without asking. For the game's picture use the
+[live game view](#live-game-view-in-a-resource-page) or `TakeVimpScreenshot`.
+
+What to know when you write a page:
+
+- Ask when the player does something that needs it (answers a call), not when the page loads, and handle the refusal.
+  Stop the tracks when done: the sign stays while they run.
+- `{ audio: true, video: true }` needs both allowed. To go on with only one, ask for each on its own.
+- The page gets Windows' default microphone, or the one it picks with `deviceId`. VI:MP's own choice of microphone, its
+  gain and its push-to-talk are for the voice chat only.
+- The sign for the microphone follows Windows, which says whether WebView2 has one open. Windows has nothing as simple
+  for the webcam: its sign goes on with the permission and off when the page's tracks end, which a hostile page could
+  fake. Block the webcam of a resource you do not trust.
+- The player's own pages (kind `page`) get neither. An older `vimp.exe` or `vimp.asi` refuses every request.
 
 Limits, for now:
 
