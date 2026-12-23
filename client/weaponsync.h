@@ -354,6 +354,19 @@ bool askEquipWeapon(uint64_t ped, const uint32_t* key4) {
     }
 }
 
+// An item's GUID as the game's script functions and natives take it: its key (kItemKey) with the two 32-bit words of
+// each half swapped, {0x80000000, GUID} in memory. false: the key could not be read.
+bool itemGuid(uint64_t item, uint32_t* key4) {
+    uint64_t k0 = 0, k1 = 0;
+    if (!readU64(static_cast<uintptr_t>(item) + kItemKey, k0) || !readU64(static_cast<uintptr_t>(item) + kItemKey + 8, k1))
+        return false;
+    key4[0] = static_cast<uint32_t>(k0 >> 32);
+    key4[1] = static_cast<uint32_t>(k0);
+    key4[2] = static_cast<uint32_t>(k1 >> 32);
+    key4[3] = static_cast<uint32_t>(k1);
+    return true;
+}
+
 // Puts an inventory item in the ped's right hand: the equip component's request first, then the script equip
 // function. 1: the request took it, 2: the equip function was called, 0: neither.
 int drawItem(uint64_t pedObject, uint32_t id, uint64_t item) {
@@ -369,11 +382,50 @@ int drawItem(uint64_t pedObject, uint32_t id, uint64_t item) {
         req[0x0E] = 1;
         if (askEquip(equip + kEquipTarget, item + kItemKey, req)) return 1;
     }
-    uint64_t k0 = 0, k1 = 0;
-    if (!pedObject || !readU64(static_cast<uintptr_t>(item) + kItemKey, k0) || !readU64(static_cast<uintptr_t>(item) + kItemKey + 8, k1))
-        return 0;
-    uint32_t key4[4] = {static_cast<uint32_t>(k0 >> 32), static_cast<uint32_t>(k0), static_cast<uint32_t>(k1 >> 32), static_cast<uint32_t>(k1)};
+    uint32_t key4[4] = {};
+    if (!pedObject || !itemGuid(item, key4)) return 0;
     return askEquipWeapon(pedObject, key4) ? 2 : 0;
+}
+
+// _REMOVE_WEAPON_FROM_PED_BY_GUID(ped, item GUID, reason): takes one item out of a ped's inventory, with joaat("default")
+// as the reason. The native and the reason are from ViceHook's research notes (docs/research/weapon-wheel.md); that
+// the GUID is itemGuid() of the item findItem() gives was checked in story mode on build 1794606036 (2026-12-22): the
+// item left the inventory and the weapon wheel, could not be drawn, and could be given again and drawn after. In a
+// VI:MP session (0.3.8-beta.1) a weapon given with GiveWeaponToPed went at once; the weapons of the base save were
+// asked to go and stayed (the game keeps them; HAS_PED_GOT_WEAPON still says yes).
+constexpr uint64_t kRemoveWeaponByGuid = 0x6E7EEB7AAE3C48EAull;
+constexpr uint32_t kRemoveReason = 0xE4DF46D5u;
+
+bool askRemove(Ped p, const uint32_t* guid) {
+    __try {
+        vh::invoke<int>(kRemoveWeaponByGuid, p, reinterpret_cast<Any>(guid), kRemoveReason);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Takes every item of the weapon `hash` out of `p`'s inventory `inv`; hash 0: every weapon item but the hands. The
+// items asked to go (0: none carried), or -1 when this game has no such native or a call faulted.
+int removeWeaponItems(Ped p, uint64_t inv, uint32_t hash) {
+    std::vector<uint64_t> items;  // first all of them: each removal changes the map
+    bool walked = eachItem(inv, [&](uint64_t item, uint32_t h) {
+        bool weapon = hash ? h == hash : h != arm::kUnarmed && h != arm::kHands && weaponExists(h);
+        if (weapon) items.push_back(item);
+        return items.size() < 256;
+    });
+    if (!walked && hash)
+        if (uint64_t item = askFindItem(inv, hash)) items.push_back(item);
+    if (items.empty()) return 0;
+    if (!nativeExists(kRemoveWeaponByGuid)) return -1;
+    int asked = 0;
+    for (uint64_t item : items) {
+        alignas(16) uint32_t guid[16] = {};  // the GUID in its first 16 bytes; the native reads a script struct
+        if (!itemGuid(item, guid)) continue;
+        if (!askRemove(p, guid)) return -1;
+        ++asked;
+    }
+    return asked;
 }
 
 uint64_t weaponInfo(uint32_t hash) { return call1(kWeaponInfoFind.rva, hash); }

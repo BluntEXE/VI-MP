@@ -176,6 +176,8 @@ pub enum Out {
     EntityBucket { net: u16, bucket: i32 },
     /// SetVehicleNumberPlateText, for this lifetime of the vehicle only.
     VehiclePlate { net: u16, generation: u64, plate: vimp_proto::Plate },
+    /// SetVehicleTuningParts, likewise.
+    VehicleParts { net: u16, generation: u64, items: Vec<u32>, emptied: Vec<u32> },
     /// DeleteEntity: a vehicle (or a shared person) away for everyone, its owner too.
     DeleteEntity { net: u16, generation: u64 },
     /// `start`, `stop`, `restart`, `ensure` or `refresh` (`name` is None for refresh), already
@@ -1392,6 +1394,30 @@ impl Runtime {
         )?;
         let h = host.clone();
         t.set(
+            "vehicle_parts",
+            lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.vehicle_parts(net).cloned()))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "set_vehicle_parts",
+            lua.create_function(move |_, (Net(net), items, emptied): (Net, Vec<i64>, Vec<i64>)| {
+                // A hash may come as Lua has it: 32 bits, signed or not.
+                let hash = |x: i64| u32::try_from(x).ok().or_else(|| i32::try_from(x).ok().map(|x| x as u32));
+                let hashes = |v: Vec<i64>| v.into_iter().map(hash).collect::<Option<Vec<u32>>>();
+                let (Some(items), Some(emptied)) = (hashes(items), hashes(emptied)) else { return Ok(false) };
+                if !vimp_proto::blob::valid_tuning_ask(&items, &emptied) {
+                    return Ok(false);
+                }
+                let mut h = h.lock().unwrap();
+                let Some(generation) = h.entities.get(net).filter(|e| e.kind == vimp_proto::ENTITY_VEHICLE).map(|e| e.generation) else {
+                    return Ok(false);
+                };
+                h.out.push(Out::VehicleParts { net, generation, items, emptied });
+                Ok(true)
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
             "delete_entity",
             lua.create_function(move |_, Net(net): Net| {
                 let mut h = h.lock().unwrap();
@@ -2523,7 +2549,13 @@ impl Runtime {
     /// A model said or changed. A player's own body: playerModelChanged (player, model, model before), `source`
     /// the player. Anything else it owns: entityModelChanged (entity, owner, kind, model, model before). Models
     /// are "0x" + 16 hex digits; the model before is all zeros the first time.
+    /// What a vehicle's owner reported fitted on it, for GetVehicleTuningParts.
+    pub fn vehicle_parts(&mut self, net: u16, parts: Vec<u32>) {
+        self.host.lock().unwrap().entities.set_vehicle_parts(net, Some(parts));
+    }
+
     pub fn entity_model(&mut self, net: u16, owner: u16, kind: u8, model: u64, was: u64) {
+        self.host.lock().unwrap().entities.set_vehicle_parts(net, None);
         if kind == vimp_proto::ENTITY_PLAYER {
             let mut args = vec![0x93, 0xcd];
             args.extend_from_slice(&owner.to_be_bytes());
@@ -5630,10 +5662,12 @@ mod tests {
                     end
                     assert(SetVehicleNumberPlateText(20, 'ab  1234') == true)
                     assert(SetVehicleNumberPlateText(20, nil) == false)
-                    for _, text in ipairs({'', ' ', ' A', 'A ', 'A-B', '123456789', 'A\0B', 'A\tB', 'Ä', '\255', 12, false, {}}) do
+                    for _, text in ipairs({' ', ' A', 'A ', 'A-B', '123456789', 'A\0B', 'A\tB', 'Ä', '\255', 12, false, {}}) do
                         assert(SetVehicleNumberPlateText(20, text) == false)
                     end
                     assert(GetVehicleNumberPlateText(20) == 'AB  1234')
+                    assert(SetVehicleNumberPlateText(20, '') == true)
+                    assert(GetVehicleNumberPlateText(20) == '')
                     print('ok')
                 end)
             "#),
@@ -5649,8 +5683,59 @@ mod tests {
         fire(&rt, "check");
         assert_eq!(rt.take_out(), [
             Out::VehiclePlate { net: 20, generation: 42, plate: vimp_proto::Plate::pinned("AB  1234").unwrap() },
+            Out::VehiclePlate { net: 20, generation: 42, plate: vimp_proto::Plate::pinned("").unwrap() },
             Out::Print("[plates] ok".into()),
         ]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn lua_asks_for_vehicle_parts_and_reads_what_the_owner_reported() {
+        let root = tmp("vehicle-parts");
+        let resource = res(&root, "parts", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'parts.lua'\n"),
+            ("parts.lua", r#"
+                AddEventHandler('check', function()
+                    for _, id in ipairs({7, 30, 99, 0, -1, 20.5, false, {}}) do
+                        assert(GetVehicleTuningParts(id) == nil)
+                        assert(SetVehicleTuningParts(id, {5}) == false)
+                    end
+                    assert(GetVehicleTuningParts(21) == nil)
+                    local fitted = GetVehicleTuningParts(20)
+                    assert(#fitted == 2 and fitted[1] == 5 and fitted[2] == 0xFFFFFFFE)
+                    assert(SetVehicleTuningParts(20, {5, -2, 'kit_a'}, {9}) == true)
+                    assert(SetVehicleTuningParts(20, nil, {9}) == true)
+                    local many = {}
+                    for i = 1, 65 do many[i] = i end
+                    for _, bad in ipairs({{}, {0}, {5, 5}, {1.5}, {true}, {1 << 40}, many}) do
+                        assert(SetVehicleTuningParts(20, bad) == false)
+                    end
+                    assert(SetVehicleTuningParts(20) == false)
+                    assert(SetVehicleTuningParts(20, 5) == false)
+                    print('ok')
+                end)
+                AddEventHandler('gone', function() print(GetVehicleTuningParts(20) == nil) end)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        rt.take_out();
+        let mut rows = parked_and_driven();
+        rows.iter_mut().find(|e| e.net == 20).unwrap().generation = 42;
+        rt.sync_entities(rows);
+        rt.vehicle_parts(20, vec![5, 0xFFFF_FFFE]);
+        rt.vehicle_parts(7, vec![5]); // a player: kept for nobody
+        fire(&rt, "check");
+        let kit = joaat("kit_a");
+        assert_eq!(rt.take_out(), [
+            Out::VehicleParts { net: 20, generation: 42, items: vec![5, 0xFFFF_FFFE, kit], emptied: vec![9] },
+            Out::VehicleParts { net: 20, generation: 42, items: vec![], emptied: vec![9] },
+            Out::Print("[parts] ok".into()),
+        ]);
+        rt.entity_model(20, 7, vimp_proto::ENTITY_VEHICLE, 2, 1);
+        rt.take_out();
+        fire(&rt, "gone");
+        assert_eq!(rt.take_out(), [Out::Print("[parts] true".into())]);
         std::fs::remove_dir_all(root).unwrap();
     }
 

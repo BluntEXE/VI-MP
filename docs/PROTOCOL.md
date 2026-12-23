@@ -101,7 +101,7 @@ Nodes:
 | 23 | POINT | u8 1 pointing / 0 not; while pointing f32 x, y, z (where) | a player, about itself, at a start and a stop, and while pointing at most 5 times a second when the spot moves 0.5 m (below) |
 | 24 | LOOK | u8 1 looking / 0 not; while looking f32 x, y, z (a spot 60 m along its camera) | a player, about itself, on foot and not aiming, while the spot is within 100 degrees of where it faces: at a start and a stop, and at most 5 times a second when the spot moves 2.5 m, and every 3 s (`look_sync`; the copy's head turns to it with `SET_IK_TARGET`, client/look.h). An older client ignores it |
 | 25 | GRIME | u8 wet (0 dry to 15 soaked), u8 flags (bit 0 bloody, bit 1 on fire, bit 2 its game tells whether it burns) | a player, about itself, while alive: when either changes, at most twice a second, and every 10 s (client/grime.h). The copy is wetted to match (`SET_PED_WETNESS_HEIGHT` 1.0, `_SET_PED_WETNESS_AMOUNT`) or dried (`CLEAR_PED_WETNESS`); it gets the game's blood damage pack when its player turns bloody and is washed (`CLEAR_PED_BLOOD_DAMAGE`) when its player is. An older client ignores it With bit 2, the copy is set on fire while its player burns (`START_ENTITY_FIRE`) and put out when it does not (`STOP_ENTITY_FIRE`; after 1.5 s when the fire is one seen only there); without it (clients up to 0.3.7-beta.2) its fire is left alone. |
-| 26 | PLATE | u8 source (0 owner, 1 server), then 1–8 ASCII bytes, uppercase A–Z, 0–9 or internal spaces | a shared vehicle after HELLO_PLATES, on first observation or change |
+| 26 | PLATE | u8 source (0 owner, 1 server), then 1–8 ASCII bytes, uppercase A–Z, 0–9 or internal spaces; no bytes for a blank plate, after HELLO_BLANK_PLATES only | a shared vehicle after HELLO_PLATES, on first observation or change |
 | 27 | TYPING | u8 1 typing / 0 not | a player, about itself: when its chat opens or shuts (at most every 250 ms) and every 5 s while it stays open. A receiver shows three dots on that player's name tag, for 12 s after the last 1 it heard. The server passes it on as any node; an older client ignores it |
 | 28 | RIDE | u16 the vehicle (0: on none, and nothing more); f32 x, y, z from its middle (right, ahead, up), f32 the player's heading less the vehicle's (radians) | a player, about itself, on foot on a shared vehicle that takes it along (client/ride.h): once it has kept its place on it for 0.3 s at 3.5 m/s or more, standing or walking; then when it moves 10 cm or turns 0.15 rad on it, at most 5 times a second; 0 as soon as it jumps, falls or is off it, or when the vehicle has stood for 1 s. Cars are drawn in the present and players on foot a little in the past, so a receiver attaches the copy to its own copy of the vehicle there, with no collision between them. The server passes it on as any node; an older client ignores it and shows the player from their poses, as before |
 | 29 | INDOORS | u32 the key of the room it is in (a hash of the map's data, the same in every game), 0 outside | a player, about itself, on foot (client/indoors.h): when it changes, once it has been the same for 0.3 s. A copy that has stayed out of the interior its player is in, or in one its player left, for 1 s is put in the one it stands in (`FORCE_ROOM_FOR_ENTITY`) or out (`CLEAR_ROOM_FOR_ENTITY`), at most 3 times for one room. The server passes it on as any node; an older client ignores it |
@@ -114,7 +114,8 @@ routing bucket may propose source 0, with exactly the next revision and subject 
 A server assignment sets source 1 and prevents subsequent owner writes for the lifetime of the entity. The
 server echoes the accepted revision to the owner and sends it to negotiated observers in scope. A stale
 revision or pinned plate sends the current value back to the owner. Scope entry, handover and a late
-handshake replay the latest plate. No game handles, encoded glyphs or pointers travel over the network.
+handshake replay the latest plate. A blank plate goes only to clients that said HELLO_BLANK_PLATES, and is taken only
+from them: another client keeps the last text it was sent, or the game's own, until the plate has text again. No game handles, encoded glyphs or pointers travel over the network.
 
 Event data: JUMP none; ENTER_VEHICLE u16 vehicle net, i8 seat; LEAVE_VEHICLE u16 vehicle net;
 SHOOT f32 x, y, z, then, after 0.3.5-beta.2, u8 count (the shots it stands for, this one included: an automatic weapon fires faster than the 8 SHOOT a second a game sends; a receiver that knows it fires the rest as bullets of 0 damage from the copy's muzzle, evenly over the time since that player's previous SHOOT; an older one reads the 12 bytes and plays one) (where the shot went: a standing copy fires its own weapon there, else a bullet of 0 damage, `shot_sync`, and keeps its weapon up at it for a moment, `aim_sync`; damage goes as HIT and HURT, see PvP); MELEE u8 phase (1 fights or changes
@@ -122,7 +123,11 @@ target, 0 stops), u16 the target's net id (0: no one), u64 weapon, f32 x, y, z (
 0.3.5-beta.4, only in a MELEE sent when the fighter starts a move, u32 that move (the game's melee action hash, as
 IS_PED_PERFORMING_MELEE_ACTION compares it): such a MELEE is phase 1 with the same target, so an older receiver reads
 its 23 bytes as the fight said again; a receiver that knows it gives the move to the fighter's copy
-(_SET_PED_MELEE_ACTION) and goes on as before when the copy does not play it.
+(TASK_PUT_PED_DIRECTLY_INTO_MELEE) and goes on as before when the copy does not play it; then, after
+0.3.8-beta.1, u32 the set of animations the fighter's game plays it from (0 or missing: not known; the move and the set
+are then in every MELEE, 0 in one that starts no move). A copy's game finds that set by itself only for the first blow
+of a combo, so without it most of the others are not drawn. A MELEE of 31 bytes also says that its sender tells each of
+its moves: a receiver then never lets its game's fighting AI fight for that copy. An older receiver stops at the move.
 
 MOTION (animation sync, client/anim.h) is one state, beside the pose flags (which stay as they were): 0 idle,
 1 walk, 2 run, 3 sprint, 4 jump, 5 fall, 6 swim, 7 climb, 8 ragdoll, 9 cover (sent after 0.3.4: the game's
@@ -224,7 +229,7 @@ Vehicles: the player who drives a vehicle of its own game CLAIMs it, sends its A
 its MOVE while it keeps it (near it), and GONE when it leaves it behind. A passenger of someone
 else's vehicle only says so in its VEHICLE node.
 
-Vehicles handed over (the idea comes from SixM's server-side vehicle owner and seats; no code was taken).
+Vehicles handed over.
 A client that sends blob HELLO_VEHICLES (10) after WELCOME, to a server that answers it with the same
 blob, takes part; an older client or server ignores the blob and everything stays as above.
 - The server decides whose game drives (simulates and reports) each vehicle: whoever sits at the wheel;
@@ -348,10 +353,14 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 66 | DEFORMATION | u16 vehicle net, u16 owner epoch, u32 revision, VDF1 bytes | Both ways after HELLO_DEFORMATION. See [Vehicle deformation](#vehicle-deformation). |
 | 68 | HELLO_VEH_HITS | empty | Client after HELLO_VEHICLES ("I tell a car's owner what I break on my copy of it, and break on mine what I am told"), then server reply ("I pass VEH_HIT on"). See [Windows and tyres others break](#windows-and-tyres-others-break). |
 | 69 | VEH_HIT | u16 vehicle net, u8 windows broken, u8 tyres burst (bit = index 0..5, as in VEHSTATE) | Client to a server that answered HELLO_VEH_HITS: these broke on my copy of this vehicle and its owner's state did not say so. Server to the vehicle's owner, as it came, when that owner said HELLO_VEH_HITS: break them on yours. |
+| 70 | HELLO_TUNING | empty | Client after HELLO_VEHICLES, then server reply. |
+| 71 | TUNING | u16 net, u16 epoch, u32 revision, u64 model, u32 kit, u32 preset, u16 count, count u32 fitted hashes | Both ways after HELLO_TUNING. See [Vehicle tuning](#vehicle-tuning). |
 | 72 | HELLO_PROPS | client: u8 what it knows (bit 0: held props; 0.3.7-beta.2 sends nothing); server: u8 how many props one player may share, u8 what it knows (as the client's; missing in 0.3.7-beta.2) | client after WELCOME, then server reply. See [Props of scripts](#props-of-scripts). |
 | 73 | PROP_SET | from the server first u16 owner; u16 id, u8 flags (1 hidden, 2 no collision), u64 model, f32 x, y, z, f32 rotation x, y, z (radians, order 2); with flag 4 (held) also u16 network id of the holder, i32 bone, f32 offset x, y, z, f32 rotation x, y, z, u8 booleans, u8 rotation order | Client: this prop of mine is there, new or moved. Server: this prop of that player's is near you, or moved. |
 | 74 | PROP_GONE | from the server first u16 owner; u16 id | Client: this prop of mine is no more, or something the others do not have holds it. Server: take it away; with the receiver as the owner: refused, it may ask again later. |
 | 75 | OBJ_MOVED | u32 model, f32 x, y, z its home (where it stands on the map), u8 1 at rest / 0 moving, f32 x, y, z, f32 rotation x, y, z (radians, order 2) | Both ways, between sides that both said `OBJECTS_MOVES` in HELLO_OBJECTS: a loose object of the map that a player moved. Empty, from the server: put them all back. See [Loose objects](#loose-objects). |
+| 76 | HELLO_BLANK_PLATES | empty | Client before HELLO_PLATES ("I can show a blank plate"), then server reply, just before its HELLO_PLATES ("I take and pass on a PLATE without text"). Without an answer a client does not blank the plate of a shared vehicle. |
+| 77 | TUNING_ASK | u16 net, u16 epoch, u8 emptied, u8 items, u32 slot hash for each emptied, u32 item hash for each item (1 to 64 hashes in all, none 0 or repeated within its kind) | Server to a vehicle's owner after HELLO_TUNING, when a server script calls `SetVehicleTuningParts`. See [Vehicle tuning](#vehicle-tuning). |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -367,6 +376,40 @@ an EVENT. No piece is queued while 128 reliable items wait to be acked, so later
 back. A sender works on 8 transfers at once (8 MB between them) and keeps at most 32 MB waiting per peer; one
 event is at most 4 MB. A piece that does not follow the one before drops its transfer. A peer that never said
 HELLO_LATENT (0.2.x) gets the event as an ordinary EVENT at once, as it did before.
+
+## Vehicle tuning
+
+A client sends an empty HELLO_TUNING after HELLO_VEHICLES. It waits for the server's empty
+reply before publishing or processing equipment. Legacy peers keep the existing VEHSTATE
+preset and paint path. No Lua resource or script event participates in replication.
+
+A TUNING body is 26 bytes plus 4 bytes per item, little endian, 30 to 8218 bytes in total.
+Net ID, revision and model are nonzero. Kit and preset may be zero. The 1 to 2048 unique,
+nonzero hashes include the fitted layers of presets and parts without display names. Preserve
+their order when sending and fitting. Compare membership to detect changes. The first
+revision is 1, the successor of 0xffffffff is 1. The epoch comes from OWNER.
+
+The server validates ownership, epoch, vehicle type, bucket, both poses, the 150 m reach,
+APPEARANCE model, exact size, hashes and next revision. The budget is 8 submissions per
+second per sender with a burst of 16. The owner gets the accepted state back. A revision
+conflict queues the current state for that owner. The server keeps the latest equipment on
+the vehicle and queues IDs for eligible recipients. Scope entry, late negotiation and a new
+owner replay it. Tuning precedes queued geometry for the same vehicle. Both use the ordinary
+reliable lane. They share the parked vehicle lifetime described below. A model change discards
+both records. No tuning record survives server shutdown.
+
+TUNING_ASK is a server script's request, not equipment: only the owner's game knows which parts the vehicle takes.
+The owner fits them as it fits a local script's, and the TUNING it sends afterwards is what counts for everyone. The
+server keeps a request for 10 seconds, sends it once to each owner in that time (a handover, or an owner that says
+HELLO_TUNING late) and forgets it when a TUNING with all its items is accepted. An owner that never said HELLO_TUNING
+gets none.
+
+The receiver resolves the current vehicle again, waits for the base configuration, checks
+the difference against its local mod kit, and applies removals before additions. The client
+uses two stable readings of the fitted list and up to three submissions per revision. Pending
+work delays geometry and part damage. An incompatible kit or a failed refit is logged and
+releases the damage path. Legacy paint is suppressed while full equipment is in use. Tokens
+from the local Lua API, raw definition pointers, shop labels and option lists never go on the wire.
 
 ## Vehicle deformation
 
@@ -524,7 +567,7 @@ as any node.
 
 ## PvP
 
-Damage between players is decided by the shooter (ReVIved-MP's model; `server/src/combat.rs`, `server/src/pvp.rs`,
+Damage between players is decided by the shooter (`server/src/combat.rs`, `server/src/pvp.rs`,
 `client/combat.h`, `client/combatsync.h`). A client sends HELLO_COMBAT after WELCOME; the server answers with its
 rule, and from then on takes this client's HITs and sends it HURTs. An older client or server ignores the three
 blobs: shots stay shown, nothing is hurt. Health and damage are in the game's own points (a player has about 200).
@@ -791,6 +834,17 @@ All extensions below are negotiated via capability blobs or added as new node/ev
 | 22 | `REL_BATCH` | `u32 ack_upto`, `u32 ack_mask`, `u8 count`, `count × (u32 seq, item)` | `NET_BATCH` (bit 0) |
 | 23 | `TOKEN_WRAP` | `u32 session_token`, then inner message type byte + body | `NET_TOKEN` (bit 3) |
 | 24 | `SNAPSHOT_QUANT` | `u32 seq`, `u8 count`, `u8 flags` (bit 0: `u32 ack_upto, u32 ack_mask`; bit 1: `u32 base_seq`, delta snapshots only), then `count × (u16 net, u32 t, u8 mask, quantized fields)` | `NET_QUANT` (bit 1) |
+| 26 | `SNAPSHOT_PACKED` | Full quantized snapshot with packet-local byte masks | `NET_QUANT` and `NET_PACKED` (bit 5) |
+
+The client requests bit 5 in HELLO_NET alongside bit 1. The server sends type 26 only to peers
+that requested both and only when smaller than type 24. Otherwise it sends the original packet.
+The sequence, count, flags (only bit 0 for ACK), optional ACK and packet boundaries stay the same.
+Start each packet with 25 zero bytes. For each entry read a little-endian u32 change mask
+(bits 25–31 must be zero), then overwrite each set byte in ascending order, retaining the rest
+from the previous entry. The 25 bytes are net, time, field mask, absolute position, heading,
+velocity and flags in type 24 order. Only rotation (4 bytes) and spin (6 bytes) are optional;
+read these literally after the changed bytes when indicated by the field mask at offset 6.
+Neither tail is carried forward. No previous packet or baseline ACK is needed.
 
 **Angles in `SNAPSHOT_QUANT`.** Heading is a u16 in steps of 360/65536 and pitch and roll are i16 hundredths, all of a
 radian (the format was drawn up for degrees; the steps are 0.3 and 0.6 degrees). A negative heading is sent as the same
@@ -811,7 +865,7 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
 
 | Kind | Name | Body | Direction |
 |---|---|---|---|
-| 41 | `HELLO_NET` | `u8 flags` (`NET_BATCH`, `NET_QUANT`, `NET_DELTA` (reserved: never answered), `NET_TOKEN`, `NET_PLAYER_BASELINE`), optional `u32 token` (server -> client) | both ways |
+| 41 | `HELLO_NET` | `u8 flags` (`NET_BATCH`, `NET_QUANT`, `NET_DELTA` (reserved: never answered), `NET_TOKEN`, `NET_PLAYER_BASELINE`, `NET_PACKED`), optional `u32 token` (server -> client) | both ways |
 | 42 | `HELLO_OBJECTS` | client: optional `u8 flags` (`OBJECTS_TRUE_BROKEN` = 1: it reports an object as broken only when `HAS_OBJECT_BEEN_BROKEN` says so); server: `u8 flags`, empty in an older one | both ways (S4). A client that sends no flags (before this) read `GET_OBJECT_FRAGMENT_DAMAGE_HEALTH`, which is 0 for every object that does not break, and reported those as broken: the server sends it the broken objects as before but ignores its `OBJ_STATE`. `OBJECTS_MOVES` = 2, from the client and in the server's answer: `OBJ_MOVED` is known |
 | 43 | `OBJ_STATE` | `u32 model`, `f32 x, y, z`, `u8 state` (`OBJ_BROKEN`, `OBJ_LOOTED`, `OBJ_FRAG`), `u8 frag_idx`, `u16 flags` | both ways (S4) |
 | 44 | `NPC_RELEASE` | `u16 net` | client -> server (`vimp_npc_handover`, S10) |

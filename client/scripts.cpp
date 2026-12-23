@@ -13,6 +13,7 @@
 
 #include "nui.h"
 #include "page_texture.h"
+#include "discord_presence.h"
 #include "nui_frame.h"
 #include "nui_surface.h"
 #include "frame_capture.h"
@@ -119,6 +120,8 @@ struct BlipOptions {
 };
 
 struct Vm {
+    discord_presence::Activity presence;
+    std::map<lua_Integer, tuning::Equipment> tuningCaptures;
     std::map<int, BlipOptions> blips;
     bool pendingBlips = false;
     std::string name;
@@ -209,6 +212,7 @@ struct KeyMap {
     bool raw = false;
     bool down = false;
     bool stale = false;
+    keyheld::Motion movement{};
 };
 std::vector<KeyMap> g_keys;
 std::string g_lastError;
@@ -2262,13 +2266,13 @@ int l_set_action_input(lua_State* L) {
     int handle = static_cast<int>(luaL_checkinteger(L, 1));
     uint16_t id1 = static_cast<uint16_t>(luaL_checkinteger(L, 2));
     uint16_t id2 = static_cast<uint16_t>(luaL_optinteger(L, 3, id1));
-    return blipResult(L, native_interactions::setActionInput(handle, id1, id2));
+    return blipResult(L, native_interactions::setActionInput(vmOf(L)->name.c_str(), handle, id1, id2));
 }
 
 int l_set_actions_by_name_hidden(lua_State* L) {
     uint32_t nameHash = static_cast<uint32_t>(luaL_checkinteger(L, 1));
     bool hidden = lua_isnone(L, 2) ? true : (lua_toboolean(L, 2) != 0);
-    lua_pushinteger(L, native_interactions::setActionsByNameHidden(nameHash, hidden));
+    lua_pushinteger(L, native_interactions::setActionsByNameHidden(vmOf(L)->name.c_str(), nameHash, hidden));
     return 1;
 }
 
@@ -2375,6 +2379,43 @@ int h_server_endpoint(lua_State* L) {
     if (peer.empty()) lua_pushnil(L);
     else lua_pushlstring(L, peer.data(), peer.size());
     return 1;
+}
+
+// Each VM owns its entire activity. A stopped VM cannot leave its links on another server's status.
+static discord_presence::Mailbox g_presence;
+static uint64_t g_revision = 0;
+static bool g_presenceDirty = false;
+
+static void flushPresence() {
+    if (!g_presenceDirty) return;
+    const discord_presence::Activity* current = nullptr;
+    for (const auto& vm : g_vms)
+        if (vm->presence.revision && (!current || vm->presence.revision > current->revision))
+            current = &vm->presence;
+    g_presenceDirty = !g_presence.publish(current);
+}
+
+int h_discord_presence(lua_State* L) {
+    const auto index = luaL_checkinteger(L, 1);
+    auto& a = vmOf(L)->presence;
+    if (index < 0 || index >= 10 || index == 7 || index == 9) return 0;
+    const auto slot = static_cast<size_t>(index);
+    const bool button = slot >= 6;
+    size_t len = 0, extraLen = 0;
+    const char* value = luaL_optlstring(L, 2, "", &len);
+    const char* extra = (button || slot == 1) ? luaL_optlstring(L, 3, "", &extraLen) : "";
+    // Bound the bytes before copying from Lua. The launcher checks characters and URLs independently.
+    const size_t limit = slot == 0 ? 20 : button ? 128 : (slot == 2 || slot == 4) ? 256 : 512;
+    if (len > limit || extraLen > 512 || std::memchr(value, 0, len) || std::memchr(extra, 0, extraLen)) return 0;
+    if (button && (!len || !extraLen)) len = extraLen = 0;
+    a.fields[slot].assign(value, len);
+    if (button) a.fields[slot+1].assign(extra, extraLen);
+    // Keep the ten original fields in place. A one-argument call also clears any previous state.
+    if (slot == 1) a.fields[10].assign(extra, len ? extraLen : 0);
+    // Clearing the description relinquishes the entire override until the next setter.
+    a.revision = (slot == 1 && len == 0) ? 0 : ++g_revision;
+    g_presenceDirty = true;
+    return 0;
 }
 
 int h_game_build(lua_State* L) {
@@ -2664,6 +2705,135 @@ int h_nui_has_page(lua_State* L) {
     return 1;
 }
 
+// Hashes are unsigned 32-bit integers. The 64-bit model is a string so it survives JSON.
+int tuningError(lua_State* L, const char* reason) {
+    lua_pushnil(L);
+    lua_pushstring(L, reason);
+    return 2;
+}
+
+void pushTuningItems(lua_State* L, const tuning::Hashes& items) {
+    lua_createtable(L, static_cast<int>(items.size()), 0);
+    lua_Integer index = 0;
+    for (uint32_t hash : items) {
+        lua_pushinteger(L, hash);
+        lua_rawseti(L, -2, ++index);
+    }
+}
+
+void pushTuningSnapshot(lua_State* L, const tuning::Snapshot& state) {
+    lua_createtable(L, 0, 7);
+    lua_pushboolean(L, state.pending);
+    lua_setfield(L, -2, "pending");
+    char model[19];
+    std::snprintf(model, sizeof model, "0x%016llX", static_cast<unsigned long long>(state.model));
+    lua_pushstring(L, model);
+    lua_setfield(L, -2, "model");
+    lua_pushinteger(L, state.kit);
+    lua_setfield(L, -2, "kit");
+    lua_pushinteger(L, state.preset);
+    lua_setfield(L, -2, "preset");
+    pushTuningItems(L, state.installed);
+    lua_setfield(L, -2, "installed");
+    if (state.linksKnown) {
+        pushTuningItems(L, state.linkedOnly);
+        lua_setfield(L, -2, "linkedOnly");
+    }
+    lua_createtable(L, static_cast<int>(state.slots.size()), 0);
+    lua_Integer index = 0;
+    for (const auto& slot : state.slots) {
+        lua_createtable(L, 0, 3);
+        lua_pushinteger(L, slot.hash);
+        lua_setfield(L, -2, "hash");
+        lua_pushinteger(L, slot.item);
+        lua_setfield(L, -2, "item");
+        pushTuningItems(L, slot.options);
+        lua_setfield(L, -2, "options");
+        lua_rawseti(L, -2, ++index);
+    }
+    lua_setfield(L, -2, "slots");
+}
+
+int readTuning(lua_State* L, bool capture) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    if (!v.valid()) return tuningError(L, "invalid vehicle");
+    auto& captures = vmOf(L)->tuningCaptures;
+    if (capture && captures.size() >= 8) return tuningError(L, "tuning capture limit");
+    tuning::Snapshot state;
+    if (const char* error = g_env.getTuning ? g_env.getTuning(v, state) : "not available")
+        return tuningError(L, error);
+    if (capture) {
+        if (state.pending) return tuningError(L, "tuning pending");
+        if (const char* error = tuning::validate(state)) return tuningError(L, error);
+        // Never re-use a token across resource restarts or trust the Lua copy on restore.
+        static lua_Integer next = 0;
+        if (next == LUA_MAXINTEGER) return tuningError(L, "tuning tokens exhausted");
+        captures.emplace(++next, static_cast<const tuning::Equipment&>(state));
+        lua_pushinteger(L, next);
+    }
+    pushTuningSnapshot(L, state);
+    return capture ? 2 : 1;
+}
+
+int l_get_vehicle_tuning(lua_State* L) { return readTuning(L, false); }
+int l_capture_vehicle_tuning(lua_State* L) { return readTuning(L, true); }
+
+int l_restore_vehicle_tuning(lua_State* L) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    if (!v.valid()) return tuningError(L, "invalid vehicle");
+    const auto& captures = vmOf(L)->tuningCaptures;
+    auto saved = captures.find(lua_isinteger(L, 2) ? lua_tointeger(L, 2) : 0);
+    if (saved == captures.end()) return tuningError(L, "invalid tuning token");
+    if (const char* error = g_env.restoreTuning ? g_env.restoreTuning(v, saved->second) : "not available")
+        return tuningError(L, error);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
+int l_release_vehicle_tuning(lua_State* L) {
+    lua_pushboolean(L, lua_isinteger(L, 1) && vmOf(L)->tuningCaptures.erase(lua_tointeger(L, 1)));
+    return 1;
+}
+
+bool tuningHash(lua_State* L, int arg, uint32_t& result) {
+    int ok = 0;
+    lua_Integer n = lua_tointegerx(L, arg, &ok);
+    if (!ok || lua_type(L, arg) != LUA_TNUMBER || n < 0 || n > UINT32_MAX) return false;
+    result = static_cast<uint32_t>(n);
+    return true;
+}
+
+int l_get_vehicle_tuning_slot(lua_State* L) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    if (!v.valid()) return tuningError(L, "invalid vehicle");
+    uint32_t slot = 0, item = 0;
+    if (!tuningHash(L, 2, slot) || !slot) return tuningError(L, "invalid tuning slot");
+    if (const char* error = g_env.getTuningSlot ? g_env.getTuningSlot(v, slot, item) : "not available")
+        return tuningError(L, error);
+    lua_pushinteger(L, item);
+    return 1;
+}
+
+int l_get_tuning_part_slot(lua_State* L) {
+    uint32_t item = 0;
+    const uint32_t slot = tuningHash(L, 1, item) && item && g_env.tuningPartSlot ? g_env.tuningPartSlot(item) : 0;
+    if (slot) lua_pushinteger(L, slot);
+    else lua_pushnil(L);
+    return 1;
+}
+
+int l_set_vehicle_tuning_part(lua_State* L) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    if (!v.valid()) return tuningError(L, "invalid vehicle");
+    uint32_t slot = 0, item = 0;
+    if (!tuningHash(L, 2, slot) || !slot) return tuningError(L, "invalid tuning slot");
+    if (!tuningHash(L, 3, item)) return tuningError(L, "invalid tuning item");
+    if (const char* error = g_env.setTuningPart ? g_env.setTuningPart(v, slot, item) : "not available")
+        return tuningError(L, error);
+    lua_pushboolean(L, 1);
+    return 1;
+}
+
 // Garage storage uses the same opaque VDF1 bytes as the built-in vehicle sync.
 int l_get_vehicle_deformation(lua_State* L) {
     Entity v = entityOf(luaL_checkinteger(L, 1));
@@ -2691,6 +2861,17 @@ int l_set_vehicle_deformation(lua_State* L) {
     return 1;
 }
 
+int l_set_idle_cam_enabled(lua_State* L) {
+    const bool enabled = lua_toboolean(L, 1) != 0;
+    if (g_env.setIdleCamEnabled) g_env.setIdleCamEnabled(vmOf(L)->name, enabled);
+    return 0;
+}
+
+int l_is_idle_cam_enabled(lua_State* L) {
+    lua_pushboolean(L, (g_env.isIdleCamEnabled && g_env.isIdleCamEnabled()) ? 1 : 0);
+    return 1;
+}
+
 // ---- entities the game makes over a few frames (CreateVehicle), and what takes pointers ---------------
 bool plateText(lua_State* L, int index, std::string& text) {
     if (lua_type(L, index) != LUA_TSTRING) return false;
@@ -2698,15 +2879,16 @@ bool plateText(lua_State* L, int index, std::string& text) {
     const char* s = lua_tolstring(L, index, &n);
     if (n > 8) return false;
     text.assign(s, n);
-    return plate::normalize(text);
+    return plate::parse(text);
 }
 int h_vehicle_plate(lua_State* L) {
     const Entity v = entityOf(lua_tointeger(L, 1));
     std::string actual;
     bool pending = false;
-    if (g_env.vehiclePlate && v.valid() && g_env.vehiclePlate(v, {}, actual, pending) && !actual.empty())
-        lua_pushlstring(L, actual.data(), actual.size());
-    else lua_pushnil(L);
+    if (g_env.vehiclePlate && v.valid() && g_env.vehiclePlate(v, {}, actual, pending) && !actual.empty()) {
+        const std::string text = plate::plain(actual);
+        lua_pushlstring(L, text.data(), text.size());
+    } else lua_pushnil(L);
     return 1;
 }
 int h_set_vehicle_plate(lua_State* L) {
@@ -2809,6 +2991,27 @@ int h_give_weapon(lua_State* L) {
     lua_pushboolean(L, r == 1);
     if (r == 1) return 1;
     lua_pushstring(L, r == 0 ? "refused" : r == -1 ? "unknown weapon" : "not allowed");
+    return 2;
+}
+// RemoveWeaponFromPed(ped, item): true once the game was asked to take every item of that weapon out; false and why
+// otherwise ("not carried", "refused", "not allowed").
+int h_remove_weapon(lua_State* L) {
+    Entity e = entityOf(luaL_checkinteger(L, 1));
+    uint32_t item = argInt(L, 2);
+    int r = (g_env.removeWeapon && e.valid() && item) ? g_env.removeWeapon(e, item) : -2;
+    lua_pushboolean(L, r > 0);
+    if (r > 0) return 1;
+    lua_pushstring(L, r == 0 ? "not carried" : r == -1 ? "refused" : "not allowed");
+    return 2;
+}
+// RemoveAllPedWeapons(ped): true once the game was asked to take every weapon but the hands out (or there was none);
+// false and why otherwise ("refused", "not allowed").
+int h_remove_all_weapons(lua_State* L) {
+    Entity e = entityOf(luaL_checkinteger(L, 1));
+    int r = (g_env.removeWeapon && e.valid()) ? g_env.removeWeapon(e, 0) : -2;
+    lua_pushboolean(L, r >= 0);
+    if (r >= 0) return 1;
+    lua_pushstring(L, r == -1 ? "refused" : "not allowed");
     return 2;
 }
 // CreateWorldMarker(type, x, y, z, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha): a handle (1, 2, ...) of a
@@ -3400,6 +3603,21 @@ int h_raw_keymap(lua_State* L) {
     return 0;
 }
 
+int h_movement_input(lua_State* L) {
+    const auto vk = luaL_checkinteger(L, 1);
+    const auto& name = vmOf(L)->name;
+    keyheld::Motion sample{};
+    for (const auto& k : g_keys) {
+        if (k.raw && k.vk == vk && k.res == name) {
+            sample = k.movement;
+            break;
+        }
+    }
+    lua_pushboolean(L, sample.held);
+    lua_pushinteger(L, sample.tapMs);
+    return 2;
+}
+
 // Only the local launcher's language tag, when available.
 int h_launcher_language(lua_State* L) {
     char code[32];
@@ -3654,10 +3872,11 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"entity_pool", h_entity_pool},
         {"load_file", h_load_file}, {"resource_state", h_resource_state}, {"resource_path", h_resource_path},
         {"resources", h_resources}, {"joaat", h_joaat}, {"my_server_id", h_my_server_id},
+        {"discord_presence", h_discord_presence},
         {"server_endpoint", h_server_endpoint}, {"game_build", h_game_build},
         {"voice", h_voice}, {"voice_ptt", h_voice_ptt}, {"voice_talking", h_voice_talking}, {"voice_state", h_voice_state},
         {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
-        {"launcher_language", h_launcher_language},
+        {"movement_input", h_movement_input}, {"launcher_language", h_launcher_language},
         {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
         {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_keep_input", h_nui_keep_input},
@@ -3672,7 +3891,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"reset_ped_body", h_reset_ped_body},
         {"vehicle_plate", h_vehicle_plate}, {"set_vehicle_plate", h_set_vehicle_plate},
         {"vehicle_sign", h_vehicle_sign},
-        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
+        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"remove_weapon", h_remove_weapon}, {"remove_all_weapons", h_remove_all_weapons}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
@@ -3737,9 +3956,11 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_setglobal(L, "InsertListMenuItemText");
     lua_pushcfunction(L, l_get_action_input);
     lua_setglobal(L, "GetPlayerActionInput");
-    lua_pushcfunction(L, l_set_action_input);
+    lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_set_action_input, 1);
     lua_setglobal(L, "SetPlayerActionInput");
-    lua_pushcfunction(L, l_set_actions_by_name_hidden);
+    lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_set_actions_by_name_hidden, 1);
     lua_setglobal(L, "SetPlayerActionsByNameHidden");
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_description, 1);
@@ -3770,8 +3991,17 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
         {"RegisterVimpSetting", l_register_setting}, {"GetVimpSetting", l_get_setting},
         {"VimpBuildingDoor", l_building_door},
+        {"GetVehicleTuning", l_get_vehicle_tuning},
+        {"CaptureVehicleTuning", l_capture_vehicle_tuning},
+        {"RestoreVehicleTuning", l_restore_vehicle_tuning},
+        {"ReleaseVehicleTuning", l_release_vehicle_tuning},
+        {"GetVehicleTuningSlot", l_get_vehicle_tuning_slot},
+        {"SetVehicleTuningPart", l_set_vehicle_tuning_part},
+        {"GetTuningPartSlot", l_get_tuning_part_slot},
         {"GetVehicleDeformationData", l_get_vehicle_deformation},
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
+        {"SetIdleCamEnabled", l_set_idle_cam_enabled},
+        {"IsIdleCamEnabled", l_is_idle_cam_enabled},
     };
     for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);
@@ -3930,8 +4160,12 @@ void stopResource(const std::string& nameIn) {
         g_pageTextureSlots = 0;
     }
     lua_close((*it)->L);
+    if ((*it)->presence.revision) g_presenceDirty = true;
     g_vms.erase(it);
+    flushPresence();
     if (g_env.clearBones) g_env.clearBones(name);
+    if (g_env.idleCamResourceStopped) g_env.idleCamResourceStopped(name);
+    native_interactions::resourceStopped(name.c_str());
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
     if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);
     if (g_env.pedsResourceStopped) g_env.pedsResourceStopped(name);  // last: nothing of it holds them any more
@@ -4251,6 +4485,7 @@ void rollUsage(uint64_t now) {
 }
 
 void tick() {
+    flushPresence();
     g_tellingError = false;
     forgetLists();
     if (g_nuiProfileUntil && GetTickCount64() >= g_nuiProfileUntil) {
@@ -4320,14 +4555,30 @@ void tick() {
     if (g_vms.empty()) return;
     // In-game mode the game stays in front: keys count unless a page holds the keyboard (without keepInput).
     static bool wasFocused = false;
-    const bool focused =
-        keyheld::steady((nui::ingame() ? gameFocused() && !nui::keyboardTaken()
-                                       : gameFocused() || (nui::focused() && nui::keepingInput() && nui::helperFocused())) &&
-                            !(g_env.keysTaken && g_env.keysTaken()),
-                        wasFocused);
+    const bool front = gameFocused(), taken = g_env.keysTaken && g_env.keysTaken();
+    const bool gameKeys = nui::ingame() ? front && !nui::keyboardTaken()
+                                         : front || (nui::focused() && nui::keepingInput() && nui::helperFocused());
+    const bool focused = keyheld::steady(gameKeys && !taken, wasFocused);
+    // Keep the existing key mappings' focus and stale-key rules unchanged. A
+    // new game-window press can also prove a movement started after NUI closed.
+    unsigned movement = 0;
+    if (front && !taken) {
+        for (const auto& k : g_keys) {
+            const int index = k.raw ? keyheld::movementIndex(k.vk) : -1;
+            if (index >= 0) movement |= 1u << index;
+        }
+    }
+    const auto taps = nuisurf::sampleMovement(movement);
     for (size_t i = 0; i < g_keys.size(); ++i) {
         KeyMap k = g_keys[i];
-        bool down = keyheld::down((GetAsyncKeyState(k.vk) & 0x8000) != 0, focused, g_keys[i].stale);
+        const bool held = (GetAsyncKeyState(k.vk) & 0x8000) != 0;
+        bool down = keyheld::down(held, focused, g_keys[i].stale);
+        const int index = k.raw ? keyheld::movementIndex(k.vk) : -1;
+        if (index >= 0) {
+            g_keys[i].movement = front && !taken && !nui::keyboardTaken()
+                ? keyheld::motion(taps[index], k.movement.held, down, held)
+                : keyheld::Motion{};
+        }
         if (down == k.down) continue;
         g_keys[i].down = down;
         if (k.raw) {
@@ -4404,6 +4655,7 @@ void reset() {
     while (!g_vms.empty()) stopResource(std::string(g_vms.back()->name));
     g_drawFrame.clear();
     g_keys.clear();  // none of them belongs to a resource that runs now
+    nuisurf::sampleMovement(0);
     g_commands.clear();
     nui::reset(g_ls.up ? g_ls.res : std::string());
     g_files.clear();

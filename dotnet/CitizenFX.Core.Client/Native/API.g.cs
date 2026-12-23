@@ -500,6 +500,7 @@ namespace CitizenFX.Core.Native
         public static ulong GetDoorFromHash(int p0) => Get<ulong>("GetDoorFromHash", p0);
         public static float GetDoorOpenRatio(InputArgument p0) => Get<float>("GetDoorOpenRatio", p0);
         public static int GetDriverOfVehicle(int p0) => Get<int>("GetDriverOfVehicle", p0);
+        public static int GetDriverSeatIndex(int p0) => Get<int>("GetDriverSeatIndex", p0);
         public static int GetEntitiesFromPropSet(int p0, int p1, InputArgument p2, bool p3, bool p4) => Get<int>("GetEntitiesFromPropSet", p0, p1, p2, p3, p4);
         public static int GetEntitiesInVolume(int p0, int p1, int p2) => Get<int>("GetEntitiesInVolume", p0, p1, p2);
         public static int GetEntitiesNearPoint(Vector3 p0, float p1, int p2, int p3) => Get<int>("GetEntitiesNearPoint", p0, p1, p2, p3);
@@ -597,12 +598,14 @@ namespace CitizenFX.Core.Native
         public static bool GetIsBoatCapsized(int p0) => Get<bool>("GetIsBoatCapsized", p0);
         public static bool GetIsCarriableEntity(int p0) => Get<bool>("GetIsCarriableEntity", p0);
         public static bool GetIsInitialLoadingScreenActive() => Get<bool>("GetIsInitialLoadingScreenActive");
+        public static bool GetIsLeftVehicleHeadlightDamaged(int p0) => Get<bool>("GetIsLeftVehicleHeadlightDamaged", p0);
         public static bool GetIsLoadingScreenActive() => Get<bool>("GetIsLoadingScreenActive");
         public static bool GetIsPedAimingInTheAir(int p0) => Get<bool>("GetIsPedAimingInTheAir", p0);
         public static bool GetIsPedInDisputeWithPed(int p0, int p1) => Get<bool>("GetIsPedInDisputeWithPed", p0, p1);
         public static bool GetIsPedRespondingToNegativeInteraction(int p0, int p1) => Get<bool>("GetIsPedRespondingToNegativeInteraction", p0, p1);
         public static bool GetIsPedRespondingToPositiveInteraction(int p0, int p1) => Get<bool>("GetIsPedRespondingToPositiveInteraction", p0, p1);
         public static bool GetIsPredator(int p0) => Get<bool>("GetIsPredator", p0);
+        public static bool GetIsRightVehicleHeadlightDamaged(int p0) => Get<bool>("GetIsRightVehicleHeadlightDamaged", p0);
         public static bool GetIsTaskActive(int p0, int p1) => Get<bool>("GetIsTaskActive", p0, p1);
         public static bool GetIsVehicleEngineRunning(int p0) => Get<bool>("GetIsVehicleEngineRunning", p0);
         public static bool GetIsWaypointRecordingLoaded(int p0) => Get<bool>("GetIsWaypointRecordingLoaded", p0);
@@ -647,6 +650,7 @@ namespace CitizenFX.Core.Native
         public static bool GetNthClosestVehicleNodeFavourDirection(float p0X, float p0Y, float p0Z, float p1X, float p1Y, float p1Z, int p2, int p3, int p4, int p5) => GetNthClosestVehicleNodeFavourDirection(new Vector3(p0X, p0Y, p0Z), new Vector3(p1X, p1Y, p1Z), p2, p3, p4, p5);
         public static int GetNthClosestVehicleNodeIdWithHeading(Vector3 p0, int p1, InputArgument p2, InputArgument p3, int p4, float p5, bool p6) => Get<int>("GetNthClosestVehicleNodeIdWithHeading", p0, p1, p2, p3, p4, p5, p6);
         public static int GetNthClosestVehicleNodeIdWithHeading(float p0X, float p0Y, float p0Z, int p1, InputArgument p2, InputArgument p3, int p4, float p5, bool p6) => GetNthClosestVehicleNodeIdWithHeading(new Vector3(p0X, p0Y, p0Z), p1, p2, p3, p4, p5, p6);
+        public static int GetNumAvailableVehicleSeats(int p0, bool p1) => Get<int>("GetNumAvailableVehicleSeats", p0, p1);
         public static uint GetNumCarsFromTrainConfig(InputArgument p0) => Get<uint>("GetNumCarsFromTrainConfig", p0);
         public static uint GetNumFreeSlotsInPedPool() => Get<uint>("GetNumFreeSlotsInPedPool");
         public static uint GetNumModelsInPopulationSet(InputArgument p0) => Get<uint>("GetNumModelsInPopulationSet", p0);
@@ -855,6 +859,7 @@ namespace CitizenFX.Core.Native
         public static int GetVehicleMaxNumberOfPassengers(int p0) => Get<int>("GetVehicleMaxNumberOfPassengers", p0);
         public static int GetVehicleModelNumberOfSeats(InputArgument p0) => Get<int>("GetVehicleModelNumberOfSeats", p0);
         public static uint GetVehicleModelValue(int p0) => Get<uint>("GetVehicleModelValue", p0);
+        public static uint GetVehicleNameHash(int p0) => Get<uint>("GetVehicleNameHash", p0);
         public static bool GetVehicleNodeIsGpsAllowed(int p0) => Get<bool>("GetVehicleNodeIsGpsAllowed", p0);
         public static int GetVehicleNodeIsSwitchedOff(int p0) => Get<int>("GetVehicleNodeIsSwitchedOff", p0);
         public static void GetVehicleNodePosition(int p0, InputArgument p1) => Run("GetVehicleNodePosition", p0, p1);
@@ -873,6 +878,8 @@ namespace CitizenFX.Core.Native
         public static bool GetVehicleTyresCanBurst(int p0) => Get<bool>("GetVehicleTyresCanBurst", p0);
         public static int GetVehicleWaypointProgress(int p0) => Get<int>("GetVehicleWaypointProgress", p0);
         public static int GetVehicleWaypointTargetPoint(int p0) => Get<int>("GetVehicleWaypointTargetPoint", p0);
+        public static int GetVehicleWheelCount(int p0) => Get<int>("GetVehicleWheelCount", p0);
+        public static bool GetVehicleWheelsCanBreak(int p0) => Get<bool>("GetVehicleWheelsCanBreak", p0);
         public static void GetVolumeBounds(int p0, InputArgument p1, InputArgument p2) => Run("GetVolumeBounds", p0, p1, p2);
         public static Vector3 GetVolumeCoords(int p0) => Get<Vector3>("GetVolumeCoords", p0);
         public static int GetVolumeLockRequestStatus(int p0) => Get<int>("GetVolumeLockRequestStatus", p0);
@@ -1284,6 +1291,7 @@ namespace CitizenFX.Core.Native
         public static bool IsVehicleDoorFullyOpen(int p0, int p1) => Get<bool>("IsVehicleDoorFullyOpen", p0, p1);
         public static bool IsVehicleDriveable(int p0, bool p1, bool p2) => Get<bool>("IsVehicleDriveable", p0, p1, p2);
         public static bool IsVehicleExtraTurnedOn(int p0, int p1) => Get<bool>("IsVehicleExtraTurnedOn", p0, p1);
+        public static bool IsVehicleGoingBackwards(int p0) => Get<bool>("IsVehicleGoingBackwards", p0);
         public static bool IsVehicleHighDetail(int p0) => Get<bool>("IsVehicleHighDetail", p0);
         public static bool IsVehicleInBurnout(int p0) => Get<bool>("IsVehicleInBurnout", p0);
         public static bool IsVehicleModel(int p0, InputArgument p1) => Get<bool>("IsVehicleModel", p0, p1);
@@ -6429,6 +6437,7 @@ namespace CitizenFX.Core.Native
         public static void OpenReportugcMenu() => Run("OpenReportugcMenu");
         public static void OpenSequenceTask(InputArgument p0) => Run("OpenSequenceTask", p0);
         public static void OverrideLodscaleThisFrame(float p0) => Run("OverrideLodscaleThisFrame", p0);
+        public static void OverrideVehicleMaxSpeed(int p0, float p1) => Run("OverrideVehicleMaxSpeed", p0, p1);
         public static int ParseddataGetNumChildren(int p0, int p1) => Get<int>("ParseddataGetNumChildren", p0, p1);
         public static bool ParseddataIsFileLoaded(int p0) => Get<bool>("ParseddataIsFileLoaded", p0);
         public static int ParseddataLoadFileHash(InputArgument p0) => Get<int>("ParseddataLoadFileHash", p0);
@@ -6594,6 +6603,7 @@ namespace CitizenFX.Core.Native
         public static void ReserveAmbientPedsTotal(int p0) => Run("ReserveAmbientPedsTotal", p0);
         public static void ResetAiMeleeWeaponDamageModifier() => Run("ResetAiMeleeWeaponDamageModifier");
         public static void ResetAiWeaponDamageModifier(int p0) => Run("ResetAiWeaponDamageModifier", p0);
+        public static void ResetAllVehicleDirt(int p0) => Run("ResetAllVehicleDirt", p0);
         public static void ResetEntityAlpha(int p0) => Run("ResetEntityAlpha", p0);
         public static void ResetMinimapFow(InputArgument p0) => Run("ResetMinimapFow", p0);
         public static void ResetParticleFxOverride(int p0) => Run("ResetParticleFxOverride", p0);
@@ -7043,6 +7053,7 @@ namespace CitizenFX.Core.Native
         public static void SetPlayerSwitchEstablishingShot(int p0) => Run("SetPlayerSwitchEstablishingShot", p0);
         public static void SetPlayerSwitchOutro(Vector3 p0, Vector3 p1, float p2, float p3, int p4) => Run("SetPlayerSwitchOutro", p0, p1, p2, p3, p4);
         public static void SetPlayerSwitchOutro(float p0X, float p0Y, float p0Z, float p1X, float p1Y, float p1Z, float p2, float p3, int p4) => SetPlayerSwitchOutro(new Vector3(p0X, p0Y, p0Z), new Vector3(p1X, p1Y, p1Z), p2, p3, p4);
+        public static void SetPlayerTargetabilityOfEntity(int p0, int p1) => Run("SetPlayerTargetabilityOfEntity", p0, p1);
         public static void SetPlayerTargetingMode(int p0, bool p1) => Run("SetPlayerTargetingMode", p0, p1);
         public static void SetPlayerVehicleDefenseModifier(int p0, float p1) => Run("SetPlayerVehicleDefenseModifier", p0, p1);
         public static void SetPoliceIgnorePlayer(int p0, bool p1) => Run("SetPoliceIgnorePlayer", p0, p1);

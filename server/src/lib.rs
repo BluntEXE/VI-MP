@@ -41,9 +41,11 @@ pub mod script;
 pub mod stream;
 pub mod sync;
 pub mod traffic;
+mod tuning;
 pub mod uids;
 pub mod udprecv;
 pub mod upnp;
+mod vehicle_snapshot;
 pub mod world;
 pub mod world_objects;
 
@@ -491,8 +493,12 @@ struct Player {
     /// Its KIND_VEH_HIT in the current second: (when the second began, how many).
     veh_hit_window: (u64, u32),
     plates: PlateSync,
-    /// Negotiated only after HELLO_VEHICLES.
-    deformation: Option<deformation::Sync>,
+    /// Announced `KIND_HELLO_BLANK_PLATES`: may send and be sent a plate without text.
+    blank_plates: bool,
+    /// Negotiated independently after HELLO_VEHICLES.
+    tuning: Option<vehicle_snapshot::Sync>,
+    deformation: Option<vehicle_snapshot::Sync>,
+    vehicle_cursor: u16,
     /// The session number its HELLO carried (a random number per start of the client): a HELLO from the same
     /// address with another one is a client that started over. None: an older client.
     session: Option<u64>,
@@ -603,6 +609,8 @@ pub mod removal {
 /// What happened, for the script runtime to take (`Core::take_script_in`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptIn {
+    /// A vehicle's owner reported every part fitted on it, for the scripts' GetVehicleTuningParts.
+    VehicleParts { net: u16, parts: Vec<u32> },
     /// A weapon lies on the ground (drops.rs), for the scripts' weaponDropped.
     WeaponDropped { drop: u32, by: u16, weapon: u64, ammo: u16, pos: [f32; 3] },
     /// A weapon is off the ground, for the scripts' weaponPickedUp (`by`: who got it) and weaponDropGone
@@ -905,6 +913,7 @@ struct Entity {
     /// Vehicles: one more at every hand-over. A MOVE that carries another epoch is from an earlier owner.
     epoch: u16,
     /// Survives ownership changes and parking for the lifetime of this vehicle and model.
+    tuning: Option<Box<tuning::Snapshot>>,
     deformation: Option<deformation::Snapshot>,
     /// Handed over then, and no pose yet from the new owner (HANDOVER_MS).
     handed_at: Option<u64>,
@@ -941,6 +950,7 @@ impl Entity {
             seq_known: false,
             nodes,
             epoch: 0,
+            tuning: None,
             deformation: None,
             handed_at: None,
             last_hand_at: None,
@@ -1006,6 +1016,7 @@ pub struct Core {
     /// HELLO_SEAL goes unanswered (the client takes KIND_FILE_KEY as from an older server).
     seal_rng: Option<SealRng>,
     script_in: Vec<ScriptIn>,
+    tuning_asks: Vec<tuning::Ask>,
     /// The Discord pass of the HELLO being handled, for `hold` (docs/DISCORD.md).
     hello_pass: Option<String>,
     /// The time of the datagram or tick being handled.
@@ -1166,6 +1177,7 @@ impl Core {
             file_key: None,
             seal_rng: os_random().map(SealRng::new),
             script_in: Vec::new(),
+            tuning_asks: Vec::new(),
             hello_pass: None,
             now: 0,
             unix_at_zero: 0,
@@ -1629,7 +1641,7 @@ impl Core {
     }
 
     fn server_net_caps(&self) -> u8 {
-        blob::NET_BATCH | blob::NET_QUANT | blob::NET_TOKEN | blob::NET_PLAYER_BASELINE
+        blob::NET_BATCH | blob::NET_QUANT | blob::NET_TOKEN | blob::NET_PLAYER_BASELINE | blob::NET_PACKED
     }
 
     /// The datagrams to send, for the caller to take.
@@ -2485,7 +2497,7 @@ impl Core {
             if use_quant {
                 p.quant_seq = p.quant_seq.wrapping_add(1).max(1);
                 let qseq = p.quant_seq;
-                let chunks = Msg::encode_snapshot_quant(qseq, &moved, ack_opt.take(), max_dgram);
+                let chunks = Msg::encode_snapshot_quant_for(p.net_caps, qseq, &moved, ack_opt.take(), max_dgram);
                 for dgram in chunks {
                     self.send_player_raw(a, tok, dgram);
                 }
@@ -2782,7 +2794,10 @@ impl Core {
                 veh_hits: false,
                 veh_hit_window: (0, 0),
                 plates: PlateSync::Legacy,
+                blank_plates: false,
+                tuning: None,
                 deformation: None,
+                vehicle_cursor: 0,
                 session,
                 replaced,
                 combat: false,
@@ -2943,6 +2958,7 @@ impl Core {
                     let was = e.nodes.get(&node).and_then(|(_, d)| vimp_proto::read_appearance(d)).map_or(0, |a| a.0);
                     let model = vimp_proto::read_appearance(&data).map(|a| a.0);
                     if model != Some(was) {
+                        e.tuning = None;
                         e.deformation = None;
                     }
                     model.filter(|m| *m != was).map(|m| (e.kind, m, was))
@@ -3170,6 +3186,9 @@ impl Core {
                     blob::KIND_HELLO_PLATES if p.plates == PlateSync::Legacy && body.is_empty() => {
                         p.hello_plates(id, &self.entities);
                     }
+                    blob::KIND_HELLO_BLANK_PLATES if !p.blank_plates && body.is_empty() => {
+                        p.hello_blank_plates(id, &self.entities);
+                    }
                     blob::KIND_HELLO_VEHICLES if !p.vehicles => {
                         p.vehicles = true;
                         self.blob_to(id, blob::KIND_HELLO_VEHICLES, &[blob::VEHICLES_PARK | blob::VEHICLES_PUSH | blob::VEHICLES_RAM]);
@@ -3179,6 +3198,10 @@ impl Core {
                             self.vehicle_state_to(id, net);
                         }
                     }
+                    blob::KIND_HELLO_TUNING if body.is_empty() && p.vehicles && p.tuning.is_none() => {
+                        p.hello_tuning(id, &self.entities);
+                    }
+                    blob::KIND_TUNING => self.on_tuning(id, &body),
                     blob::KIND_HELLO_DEFORMATION if body.is_empty() && p.vehicles && p.deformation.is_none() => {
                         p.hello_deformation(id, &self.entities);
                     }
@@ -3702,47 +3725,44 @@ impl Core {
         self.log.extend(lines);
     }
 
-    /// A player's own SHOOT: within the caps of `combat` (rate, a finite target near the shooter).
+    /// Whether the SHOOT `data` of player `id` goes on to the others (`combat::judge_shot`).
     fn shot_passes(&mut self, id: u16, data: &[u8]) -> bool {
-        let from = self.player_pos(id);
-        let now = self.now;
-        let ok = read_shot(data).is_some_and(|t| combat::shot_ok(t, from))
-            && self.players.get_mut(&id).is_some_and(|p| p.shots.take(now, combat::SHOT_RATE, combat::SHOT_BURST));
-        if ok {
-            self.combat.shots_relayed += 1;
-        } else {
-            self.combat.shots_dropped += 1;
-        }
-        ok
+        let (at, now) = (self.player_pos(id), self.now);
+        let passes = match self.players.get_mut(&id) {
+            Some(shooter) => combat::judge_shot(read_shot(data), at, &mut shooter.shots, now),
+            None => false,
+        };
+        let counter = if passes { &mut self.combat.shots_relayed } else { &mut self.combat.shots_dropped };
+        *counter += 1;
+        passes
     }
 
-    /// A HIT from player `id`: the caps of `combat`, then the PvP rule; then to the scripts' weaponDamageEvent
-    /// (when scripts run) or straight to its victim.
+    /// Player `id` says it hit player `target`. What is left of the damage goes to the scripts' weaponDamageEvent, or
+    /// to the target at once when no script listens.
     fn on_hit(&mut self, id: u16, target: u16, damage: u16, weapon: u64) {
-        let now = self.now;
-        let ok = target != id
-            && damage > 0
-            && self.players.get(&target).is_some_and(|p| p.combat)
-            && combat::hit_in_range(self.player_pos(id), self.player_pos(target))
-            && self.players.get_mut(&id).is_some_and(|p| p.hits.take(now, combat::HIT_RATE, combat::HIT_BURST));
-        if !ok {
+        let Some(damage) = self.judge_player_hit(id, target, damage) else {
             self.combat.hits_dropped += 1;
             return;
-        }
-        let (a, b) = (self.pvp_key(id), self.pvp_key(target));
-        if self.pvp.may_damage(&a, &b, now).is_err() {
-            self.combat.hits_dropped += 1;
-            return;
-        }
-        if damage > combat::DAMAGE_CAP {
-            self.combat.damage_capped += 1;
-        }
-        let damage = damage.min(combat::DAMAGE_CAP);
+        };
         if self.script_damage {
             self.script_in.push(ScriptIn::WeaponDamage { from: id, target, damage, weapon });
         } else {
             self.deliver_hurt(id, target, damage, weapon);
         }
+    }
+
+    /// The damage a hit between two players may do; None: refused, by the limits of `combat` or by the PvP rule.
+    fn judge_player_hit(&mut self, id: u16, target: u16, damage: u16) -> Option<u16> {
+        let takes_hits = self.players.get(&target).is_some_and(|p| p.combat);
+        if id == target || !takes_hits {
+            return None;
+        }
+        let claim = combat::HitClaim { damage, from: self.player_pos(id), to: self.player_pos(target) };
+        let verdict = combat::judge_hit(&claim, &mut self.players.get_mut(&id)?.hits, self.now)?;
+        let (shooter, victim) = (self.pvp_key(id), self.pvp_key(target));
+        self.pvp.may_damage(&shooter, &victim, self.now).ok()?;
+        self.combat.damage_capped += u64::from(verdict.capped);
+        Some(verdict.damage)
     }
 
     /// A hit on the copy of a shared person (KIND_NPC_HIT): to the person's owner as KIND_NPC_HURT, if the hitter sees
@@ -3751,36 +3771,35 @@ impl Core {
         let now = self.now;
         let target = self.entities.get(&npc).filter(|e| e.kind == ENTITY_PED).map(|e| (e.owner, e.pose.map(|(_, p)| p.pos)));
         let ok = self.cfg.npc_damage
-            && damage > 0
             && target.is_some_and(|(owner, _)| owner != id && self.players.get(&owner).is_some_and(|p| p.npcs))
-            && self.players.get(&id).is_some_and(|p| p.sees.contains(&npc))
-            && combat::hit_in_range(self.player_pos(id), target.and_then(|t| t.1))
-            && self.players.get_mut(&id).is_some_and(|p| p.hits.take(now, combat::HIT_RATE, combat::HIT_BURST));
-        let Some((owner, _)) = target.filter(|_| ok) else {
+            && self.players.get(&id).is_some_and(|p| p.sees.contains(&npc));
+        let claim = combat::HitClaim { damage, from: self.player_pos(id), to: target.and_then(|t| t.1) };
+        let verdict = match self.players.get_mut(&id) {
+            Some(p) if ok => combat::judge_hit(&claim, &mut p.hits, now),
+            _ => None,
+        };
+        let (Some((owner, _)), Some(verdict)) = (target, verdict) else {
             self.combat.npc_hits_dropped += 1;
             return;
         };
-        if damage > combat::DAMAGE_CAP {
-            self.combat.damage_capped += 1;
-        }
+        self.combat.damage_capped += u64::from(verdict.capped);
         self.combat.npc_hits_delivered += 1;
-        self.blob_to(owner, blob::KIND_NPC_HURT, &blob::npc_hurt(npc, id, damage.min(combat::DAMAGE_CAP), weapon));
+        self.blob_to(owner, blob::KIND_NPC_HURT, &blob::npc_hurt(npc, id, verdict.damage, weapon));
     }
 
-    /// A hit the scripts let through (or any, with no scripts): to its victim, as KIND_HURT. The shooter may not
-    /// go passive for a while (`pvp`).
+    /// Tells `target` that `from` hurt them (KIND_HURT), unless one of them is gone or the target takes no hits. A
+    /// script may have changed the damage since it was judged, so the cap is applied again.
     pub fn deliver_hurt(&mut self, from: u16, target: u16, damage: u16, weapon: u64) {
-        if !self.players.contains_key(&from) || !self.players.get(&target).is_some_and(|p| p.combat) {
+        let shooter_on = self.players.contains_key(&from);
+        let now = self.now;
+        let Some(victim) = self.players.get_mut(&target).filter(|p| shooter_on && p.combat) else {
             self.combat.hits_dropped += 1;
             return;
-        }
-        let key = self.pvp_key(from);
-        self.pvp.hurt_someone(&key, self.now);
+        };
+        victim.last_hurt = Some((from, now, weapon));
         self.combat.hits_delivered += 1;
-        let now = self.now;
-        if let Some(p) = self.players.get_mut(&target) {
-            p.last_hurt = Some((from, now, weapon));
-        }
+        let shooter = self.pvp_key(from);
+        self.pvp.hurt_someone(&shooter, now);
         self.blob_to(target, blob::KIND_HURT, &blob::hurt(from, damage.min(combat::DAMAGE_CAP), weapon));
     }
 
@@ -4038,9 +4057,7 @@ impl Core {
         }
         self.traffic.remove(net);
         for p in self.players.values_mut() {
-            if let Some(sync) = &mut p.deformation {
-                sync.pending.remove(&net);
-            }
+            vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
             if p.sees.remove(&net) {
                 p.tx.push(Item::Gone { net });
             }
@@ -4223,14 +4240,14 @@ impl Core {
             self.seat_news(net, s, 0);
         }
         // Its vehicles go to the nearest player who can take them, else the server keeps them where they are,
-        // while someone could take them later. A stored shape also survives a solo reconnect,
+        // while someone could take them later. Stored equipment and shapes also survive a solo reconnect,
         // subject to the same parking lifetime and count limit as other server-held vehicles.
         let anyone = self.players.values().any(|p| p.vehicles);
         let owned: Vec<u16> = self.entities.iter().filter(|(_, e)| e.owner == id).map(|(&n, _)| n).collect();
         for net in owned {
             let e = &self.entities[&net];
             match e.pose {
-                Some((_, pose)) if e.kind == ENTITY_VEHICLE && (anyone || e.deformation.is_some()) => {
+                Some((_, pose)) if e.kind == ENTITY_VEHICLE && (anyone || e.has_vehicle_snapshot()) => {
                     let to = self.nearest_capable(pose.pos, &[], net).unwrap_or(0);
                     self.hand_over(net, to, blob::OWNER_LEFT);
                 }
@@ -4271,13 +4288,13 @@ impl Core {
     /// but those in `skip`.
     fn nearest_capable(&self, pos: [f32; 3], skip: &[u16], net: u16) -> Option<u16> {
         let bucket = self.bucket_of(net);
-        let dented = self.entities.get(&net).filter(|e| e.deformation.is_some());
+        let stored = self.entities.get(&net).filter(|e| e.has_vehicle_snapshot());
         let mut best: Option<(f32, u16)> = None;
         for (&id, p) in &self.players {
             if !p.vehicles || p.bucket != bucket || skip.contains(&id) {
                 continue;
             }
-            if dented.is_some_and(|e| e.owner != id && !p.sees.contains(&net)) {
+            if stored.is_some_and(|e| e.owner != id && !p.sees.contains(&net)) {
                 continue;
             }
             let Some(at) = self.player_pos(id) else { continue };
@@ -4391,9 +4408,7 @@ impl Core {
         let bucket = e.bucket;
         if let Some(p) = self.players.get_mut(&to) {
             p.sees.remove(&net);
-            if e.deformation.is_some() {
-                p.queue_deformation(net);
-            }
+            p.queue_vehicle_snapshots(net, e);
         }
         let line = format!("vehicle {net}: {} -> {} (epoch {epoch}: {})", self.who(from), self.who(to), owner_reason(reason));
         self.log.push(line);
@@ -4846,7 +4861,7 @@ impl Core {
                     continue;
                 }
                 // On reconnect wait for the copy's ENTITY, model and pose before promoting it.
-                if e.deformation.is_some() && !p.sees.contains(&net) {
+                if e.has_vehicle_snapshot() && !p.sees.contains(&net) {
                     continue;
                 }
                 let Some(at) = self.player_pos(id) else { continue };
@@ -4952,6 +4967,7 @@ impl Core {
         self.kicked.retain(|_, k| now < k.until);
         self.connecting_step(now);
         self.integrity_step(now);
+        self.step_tuning_asks();
         if let Some((players, unauth)) = self.flood.report(now) {
             for (id, moves, nodes) in players {
                 let name = self.players.get(&id).map_or_else(|| "?".to_string(), |p| p.name.clone());
@@ -5112,15 +5128,13 @@ impl Core {
                         p.tx.push(Item::Entity { net, owner: e.owner, kind: e.kind, local: 0 });
                     }
                     for (&node, (version, data)) in &e.nodes {
-                        if node == NODE_PLATE && p.plates != PlateSync::Ready {
+                        if node == NODE_PLATE && !p.takes_plate(data) {
                             continue;
                         }
                         p.tx.push(Item::Node { net, node, version: *version, data: data.clone() });
                     }
                     if p.vehicles && e.kind == ENTITY_VEHICLE {
-                        if e.deformation.is_some() {
-                            p.queue_deformation(net);
-                        }
+                        p.queue_vehicle_snapshots(net, e);
                         let mut bodies = vec![(blob::KIND_OWNER, blob::owner(net, e.owner, e.epoch, 0))];
                         for (&s, &(h, _, _)) in &e.seats {
                             bodies.push((blob::KIND_SEAT, blob::seat(net, s, h, blob::SEAT_OK)));
@@ -5135,9 +5149,7 @@ impl Core {
             }
             for &net in p.sees.difference(&sees) {
                 p.tx.push(Item::Gone { net });
-                if let Some(sync) = &mut p.deformation {
-                    sync.pending.remove(&net);
-                }
+                vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
                 self.rate_next.remove(&(id, net));
                 p.prio.forget(net);
                 if self.entities.get(&net).is_some_and(|e| e.kind == ENTITY_PLAYER) {
@@ -5145,7 +5157,7 @@ impl Core {
                 }
             }
             p.sees_spare = std::mem::replace(&mut p.sees, sees);
-            p.send_deformations(id, &self.entities);
+            p.send_vehicle_snapshots(id, &self.entities);
             if !prio_cands.is_empty() {
                 let entry_bytes = if (p.net_caps & blob::NET_QUANT) != 0 { 24 } else { 43 };
                 let budget_bytes = if self.cfg.net_budget_kbps > 0 {
@@ -5184,7 +5196,7 @@ impl Core {
                 }
                 p.quant_seq = p.quant_seq.wrapping_add(1).max(1);
                 let qseq = p.quant_seq;
-                out.extend(Msg::encode_snapshot_quant(qseq, moved, ack_opt.take(), max_dgram));
+                out.extend(Msg::encode_snapshot_quant_for(p.net_caps, qseq, moved, ack_opt.take(), max_dgram));
             } else {
                 if moved.is_empty() {
                     if ack_opt.is_some() {

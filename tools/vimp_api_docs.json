@@ -1704,6 +1704,100 @@
       "example": "RegisterNuiCallbackType('buy')\nAddEventHandler('__cfx_nui:buy', function(data, cb) cb({ ok = true }) end)"
     },
     {
+      "name": "SetDiscordAppId",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "id", "type": "string", "desc": "Public decimal application ID. Pass it as a string to preserve precision."}
+      ],
+      "returns": [],
+      "summary": "Selects the Discord application for this resource's Rich Presence.",
+      "notes": "The launcher must have started the game. Private and Off always win. Never pass a token.",
+      "example": "SetDiscordAppId(Config.ApplicationId)"
+    },
+    {
+      "name": "SetRichPresence",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "text", "type": "string", "desc": "Up to 128 characters. An empty string releases this resource's activity."},
+        {"name": "state", "type": "string", "optional": true, "desc": "Optional second line, up to 128 characters. Omit to clear the previous state."}
+      ],
+      "returns": [],
+      "summary": "Sets the activity text shown by Discord.",
+      "notes": "Only the most recently updated resource is shown. Stopping it restores the previous activity.",
+      "example": "SetRichPresence('At the racetrack', 'Lap 2/3')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAsset",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "key", "type": "string", "desc": "Asset key in this Discord application."}
+      ],
+      "returns": [],
+      "summary": "Sets the large Discord image for this activity.",
+      "notes": "Use an uploaded image key. An empty string clears the image.",
+      "example": "SetDiscordRichPresenceAsset('race')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAssetText",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "text", "type": "string", "desc": "Tooltip, up to 128 characters."}
+      ],
+      "returns": [],
+      "summary": "Sets the hover text for the large Discord image.",
+      "notes": "Shown only when the corresponding image is set.",
+      "example": "SetDiscordRichPresenceAssetText('Race in progress')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAssetSmall",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "key", "type": "string", "desc": "Asset key in this Discord application."}
+      ],
+      "returns": [],
+      "summary": "Sets the small Discord image for this activity.",
+      "notes": "Use an uploaded image key. An empty string clears the image.",
+      "example": "SetDiscordRichPresenceAssetSmall('race')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAssetSmallText",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "text", "type": "string", "desc": "Tooltip, up to 128 characters."}
+      ],
+      "returns": [],
+      "summary": "Sets the hover text for the small Discord image.",
+      "notes": "Shown only when the corresponding image is set.",
+      "example": "SetDiscordRichPresenceAssetSmallText('Race in progress')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAction",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "index", "type": "integer", "desc": "Button slot, 0 or 1."},
+        {"name": "label", "type": "string", "desc": "Button label, up to 32 characters."},
+        {"name": "url", "type": "string", "desc": "HTTPS link, up to 512 bytes."}
+      ],
+      "returns": [],
+      "summary": "Sets one of two Discord activity buttons.",
+      "notes": "Use an empty label or URL to clear the slot. Only other viewers see the buttons.",
+      "example": "SetDiscordRichPresenceAction(0, 'Community', 'https://example.org')"
+    },
+    {
       "name": "SetNuiFocus",
       "category": "NUI",
       "side": "client",
@@ -1823,6 +1917,151 @@
       "summary": "Adds a GTA VI weapon item to the local player's inventory.",
       "notes": "GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn.",
       "example": "local ok, err = GiveWeaponToPed(PlayerPedId(), 'WEAPONSPEC_PISTOL', 120)"
+    },
+    {
+      "name": "RemoveWeaponFromPed",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Must be the local player's ped (PlayerPedId())."},
+        {"name": "weapon", "type": "string|integer", "desc": "GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game was asked to take the weapon out, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason ('not carried', 'refused', 'not allowed') when ok is false."}
+      ],
+      "summary": "Takes a GTA VI weapon item out of the local player's inventory.",
+      "notes": "Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Weapons a resource gave are removed; the game keeps the ones that came with the save, so check with HasPedGotWeapon. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.",
+      "example": "local ok, err = RemoveWeaponFromPed(PlayerPedId(), 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT')"
+    },
+    {
+      "name": "RemoveAllPedWeapons",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Must be the local player's ped (PlayerPedId())."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game was asked to take every weapon out (or there was none), false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason ('refused', 'not allowed') when ok is false."}
+      ],
+      "summary": "Takes every GTA VI weapon item but the hands out of the local player's inventory.",
+      "notes": "FiveM's second argument is not used. As RemoveWeaponFromPed, the game keeps the weapons that came with the save.",
+      "example": "RemoveAllPedWeapons(PlayerPedId())"
+    },
+    {
+      "name": "SetPlayerActionLabelText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "action", "type": "integer", "desc": "Handle of a 3D interaction action."},
+        {"name": "text", "type": "string", "desc": "1 to 64 bytes of UTF-8, under the rules of SetBlipCustomName."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game took it, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Sets a literal UTF-8 label on a 3D interaction prompt.",
+      "notes": "The label stays on the action until it is set again or the action goes. Set it on actions your resource made.",
+      "example": "SetPlayerActionLabelText(action, 'Open the shop')"
+    },
+    {
+      "name": "GetPlayerActionInput",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "action", "type": "integer", "desc": "Handle of a 3D interaction action."}
+      ],
+      "returns": [
+        {"name": "input", "type": "integer|nil", "desc": "First input id, or nil when there is no such action."},
+        {"name": "input2", "type": "integer|nil", "desc": "Second input id."}
+      ],
+      "summary": "Reads the two input ids of a 3D interaction prompt.",
+      "notes": "Input ids belong to the game build. On 1.0.2.1: 109 is E, 155 is Q, 205 is F, 268 is R and 416 is G.",
+      "example": "local input, input2 = GetPlayerActionInput(action)"
+    },
+    {
+      "name": "SetPlayerActionInput",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "action", "type": "integer", "desc": "Handle of a 3D interaction action."},
+        {"name": "input", "type": "integer", "desc": "First input id (0 to 65535)."},
+        {"name": "input2", "type": "integer|nil", "desc": "Second input id. The first one when left out."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game took it, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Changes the key a 3D interaction prompt answers to.",
+      "notes": "The ids the game had go back when the resource that set them last stops, unless the game changed them since.",
+      "example": "SetPlayerActionInput(action, 109) -- E"
+    },
+    {
+      "name": "SetPlayerActionsByNameHidden",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "nameHash", "type": "integer", "desc": "32-bit name hash of the built-in actions."},
+        {"name": "hidden", "type": "boolean|nil", "desc": "True (default) hides them, false shows them again."}
+      ],
+      "returns": [
+        {"name": "count", "type": "integer", "desc": "Actions with that name now, or -1 when unsupported."}
+      ],
+      "summary": "Hides the game's own 3D interaction prompts of one name.",
+      "notes": "Only actions that exist now are changed: call it again for ones the game makes later. When the last resource that hides a name stops, what it hid is shown again.",
+      "example": "SetPlayerActionsByNameHidden(0x5D040C4D, true) -- the coffee vending machine"
+    },
+    {
+      "name": "InsertListMenuItemText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "text", "type": "string", "desc": "1 to 64 bytes of UTF-8, under the rules of SetBlipCustomName."},
+        {"name": "visible", "type": "boolean|nil", "desc": "True by default."},
+        {"name": "enabled", "type": "boolean|nil", "desc": "True by default."},
+        {"name": "selectable", "type": "boolean|nil", "desc": "True by default."},
+        {"name": "index", "type": "integer|nil", "desc": "Position in the list, or -1 (default) for the end."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game took it, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Adds a literal UTF-8 item to the game's 3D list menu.",
+      "notes": "Open the menu first with OpenListMenuAtCoords.",
+      "example": "InsertListMenuItemText('Withdraw $100')"
+    },
+    {
+      "name": "SetIdleCamEnabled",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "enabled", "type": "boolean", "desc": "True lets the camera circle an idle player."}
+      ],
+      "returns": [],
+      "summary": "Turns the game's idle camera on or off for the local player.",
+      "notes": "Off unless a resource turns it on, and off again when that resource stops. Slow-motion crash and kill cameras stay off either way.",
+      "example": "SetIdleCamEnabled(true)"
+    },
+    {
+      "name": "IsIdleCamEnabled",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "enabled", "type": "boolean", "desc": "Whether a resource turned the idle camera on."}
+      ],
+      "summary": "Says whether the idle camera is allowed.",
+      "example": "local on = IsIdleCamEnabled()"
     },
     {
       "name": "SetPlayerModel",
@@ -2065,7 +2304,7 @@
         {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle on the client or vehicle network ID on the server."}
       ],
       "returns": [
-        {"name": "text", "type": "string|nil", "desc": "Plate text, or nil if the vehicle or its plate is unavailable."}
+        {"name": "text", "type": "string|nil", "desc": "Plate text, empty for a blank plate, or nil if the vehicle or its plate is unavailable."}
       ],
       "summary": "Reads the local vehicle plate or the last plate known to the server.",
       "notes": "A server resource may read a plate reported by the owner. Use a server-side assignment for a trusted value.",
@@ -2078,7 +2317,7 @@
       "origin": "wrapper",
       "params": [
         {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle on the client or vehicle network ID on the server."},
-        {"name": "text", "type": "string", "desc": "1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters."}
+        {"name": "text", "type": "string", "desc": "1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters. An empty string leaves the plate on the car without characters."}
       ],
       "returns": [
         {"name": "ok", "type": "boolean", "desc": "True for a successful local write or a server request accepted for the current vehicle."}
@@ -2086,6 +2325,176 @@
       "summary": "Sets a locally controlled vehicle's plate or pins the text from a server resource.",
       "notes": "A client cannot change another owner's vehicle or override a server assignment. A server assignment survives ownership changes until a server resource replaces it or the vehicle is removed.",
       "example": "local ok = SetVehicleNumberPlateText(vehicle, 'VIMP 42')"
+    },
+    {
+      "name": "GetVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."}
+      ],
+      "returns": [
+        {"name": "snapshot", "type": "table|nil", "desc": "Model key as a hex string, kit, preset, installed hashes, pending flag, slots and optional linkedOnly hashes."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the read failed."}
+      ],
+      "summary": "Reads the vehicle's fitted parts and available tuning options.",
+      "notes": "Each slot has a hash, current item and options. Check pending before comparing installed parts."
+    },
+    {
+      "name": "GetVehicleTuningSlot",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."},
+        {"name": "slot", "type": "integer", "desc": "Nonzero 32-bit slot hash from GetVehicleTuning."}
+      ],
+      "returns": [
+        {"name": "item", "type": "integer|nil", "desc": "Fitted item hash, 0 for an empty slot or nil on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the read failed."}
+      ],
+      "summary": "Reads one tuning slot without enumerating its options."
+    },
+    {
+      "name": "SetVehicleTuningPart",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Locally controlled vehicle handle."},
+        {"name": "slot", "type": "integer", "desc": "Nonzero 32-bit slot hash from GetVehicleTuning."},
+        {"name": "item", "type": "integer", "desc": "Offered 32-bit item hash or 0 to remove the current part."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean|nil", "desc": "True if the slot already matched or the client submitted the request."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the request failed."}
+      ],
+      "summary": "Requests a change to one vehicle tuning slot.",
+      "notes": "Fitting is asynchronous and can change other slots. Check GetVehicleTuning after pending clears."
+    },
+    {
+      "name": "GetTuningPartSlot",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "item",
+          "type": "integer",
+          "desc": "32-bit item hash."
+        }
+      ],
+      "returns": [
+        {
+          "name": "slot",
+          "type": "integer|nil",
+          "desc": "Hash of the slot the item fits in, or nil if this game has no such item."
+        }
+      ],
+      "summary": "Finds the slot a tuning item fits in, without a vehicle.",
+      "notes": "Whether a vehicle offers the item is in its GetVehicleTuning.",
+      "example": "SetVehicleTuningPart(vehicle, GetTuningPartSlot(item), item)"
+    },
+    {
+      "name": "GetVehicleTuningParts",
+      "category": "Game Helpers",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Vehicle network ID."
+        }
+      ],
+      "returns": [
+        {
+          "name": "items",
+          "type": "table|nil",
+          "desc": "Hash of every item fitted, or nil while its owner has not reported any."
+        }
+      ],
+      "summary": "Reads the parts fitted on a vehicle, as its owner's game reported them.",
+      "notes": "An owner's report is untrusted: check what a player bought on the server."
+    },
+    {
+      "name": "SetVehicleTuningParts",
+      "category": "Game Helpers",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Vehicle network ID."
+        },
+        {
+          "name": "items",
+          "type": "table|nil",
+          "desc": "Item hashes or names to fit."
+        },
+        {
+          "name": "emptied",
+          "type": "table|nil",
+          "desc": "Slot hashes or names to empty first.",
+          "optional": true
+        }
+      ],
+      "returns": [
+        {
+          "name": "ok",
+          "type": "boolean",
+          "desc": "False for an unknown vehicle or an invalid list. True means asked, not fitted."
+        }
+      ],
+      "summary": "Asks the game that owns a vehicle to fit parts on it; the rest stays.",
+      "notes": "At most 64 items and slots in all. The request waits up to 10 seconds for an owner that can fit them and follows the vehicle to a new one. Read GetVehicleTuningParts to know what was fitted.",
+      "example": "SetVehicleTuningParts(vehicle, { wing }, { hood_slot })"
+    },
+    {
+      "name": "CaptureVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."}
+      ],
+      "returns": [
+        {"name": "token", "type": "integer|nil", "desc": "Token for this resource instance on this client or nil on failure."},
+        {"name": "snapshotOrReason", "type": "table|string", "desc": "A GetVehicleTuning snapshot on success or an error message on failure."}
+      ],
+      "summary": "Captures settled equipment for RestoreVehicleTuning.",
+      "notes": "The resource can hold eight captures. Editing the returned table leaves the capture unchanged."
+    },
+    {
+      "name": "RestoreVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Locally controlled vehicle with the captured model, kit and preset."},
+        {"name": "token", "type": "integer", "desc": "Token from CaptureVehicleTuning in this resource instance."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean|nil", "desc": "True if the equipment already matched or the refit was submitted."},
+        {"name": "reason", "type": "string|nil", "desc": "Reason if the request failed."}
+      ],
+      "summary": "Requests removal of extra parts and installation of missing captured parts.",
+      "notes": "The game may fit only some of the parts. Verify the installed hashes with GetVehicleTuning after pending clears."
+    },
+    {
+      "name": "ReleaseVehicleTuning",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "token", "type": "integer", "desc": "Token from CaptureVehicleTuning in this resource instance."}
+      ],
+      "returns": [
+        {"name": "released", "type": "boolean", "desc": "True if the capture existed and was released."}
+      ],
+      "summary": "Frees a tuning capture without changing the vehicle."
     },
     {
       "name": "GetVehicleSignText",
@@ -2447,6 +2856,21 @@
       "summary": "Registers press/release callbacks directly on a Windows virtual-key code.",
       "notes": "Callbacks run in coroutines and are cleaned up when the resource stops.",
       "example": "RegisterRawKeymap('my_toggle', function() print('pressed') end, function() print('released') end, 0x4B)"
+    },
+    {
+      "name": "GetVimpMovementInput",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code registered with RegisterRawKeymap in this resource. Supports W, A, S, D, Q, E, Space and the generic Ctrl, Shift and Alt codes."}
+      ],
+      "returns": [
+        {"name": "held", "type": "boolean", "desc": "Whether the movement key is down."},
+        {"name": "tapMs", "type": "integer", "desc": "Total duration in milliseconds of completed taps between polls, capped at 100. Zero while held."}
+      ],
+      "summary": "Reads a movement key and short taps that would otherwise fall between client script ticks.",
+      "notes": "Read after Wait(0) in a frame loop. Use tapMs in place of the frame duration for a tap. Taps require the in-game window message path. Unsupported, unbound or blocked keys return false, 0. Check for the function on older clients."
     },
     {
       "name": "Citizen.InvokeNative",
@@ -3944,6 +4368,213 @@
       "summary": "Releases an entity visibility tracking request previously created with RequestEntityVisibilityTracking.",
       "notes": "Exact counterpart to RequestEntityVisibilityTracking. Call when you no longer need visibility tracking on an entity.",
       "example": "RequestEntityVisibilityTracking(entity)\n-- later:\nReleaseEntityVisibilityTracking(entity)"
+    },
+    "OverrideVehicleMaxSpeed": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Land or boat vehicle handle."
+        },
+        {
+          "name": "maxSpeed",
+          "type": "float",
+          "units": "m/s",
+          "desc": "Target maximum speed in meters per second (clamped to -99%..+100% of base max speed)."
+        }
+      ],
+      "returns": [],
+      "summary": "Overrides a vehicle's maximum top speed in m/s (reflected immediately by GetVehicleEstimatedMaxSpeed).",
+      "notes": "The engine clamps the multiplier between -99% and +100% (up to 2x the vehicle's base max speed). Useful for speed limiters, cruise control, tuning/performance upgrades, or job vehicles.",
+      "example": "OverrideVehicleMaxSpeed(veh, 15.0) -- cap vehicle top speed to 15 m/s (~54 km/h)"
+    },
+    "GetNumAvailableVehicleSeats": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        },
+        {
+          "name": "includeOccupied",
+          "type": "bool",
+          "desc": "True to count all usable seats, false to count only unoccupied seats."
+        }
+      ],
+      "returns": [
+        {
+          "name": "seatCount",
+          "type": "int",
+          "desc": "Number of matching seats."
+        }
+      ],
+      "summary": "Returns the number of usable (or currently unoccupied) seats in a vehicle.",
+      "notes": "Skips seats marked unusable. Ideal for checking if a vehicle has free space before warping passengers or spawning AI.",
+      "example": "local freeSeats = GetNumAvailableVehicleSeats(veh, false)\nlocal totalSeats = GetNumAvailableVehicleSeats(veh, true)"
+    },
+    "GetIsRightVehicleHeadlightDamaged": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "damaged",
+          "type": "bool",
+          "desc": "True if the right headlight is broken."
+        }
+      ],
+      "summary": "Returns whether the vehicle's right headlight is damaged.",
+      "notes": "Useful for vehicle repair scripts, traffic-stop checks, or damage sync.",
+      "example": "if GetIsRightVehicleHeadlightDamaged(veh) then\n  print('Right headlight is broken')\nend"
+    },
+    "GetIsLeftVehicleHeadlightDamaged": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "damaged",
+          "type": "bool",
+          "desc": "True if the left headlight is broken."
+        }
+      ],
+      "summary": "Returns whether the vehicle's left headlight is damaged.",
+      "notes": "Useful for vehicle repair scripts, traffic-stop checks, or damage sync.",
+      "example": "if GetIsLeftVehicleHeadlightDamaged(veh) then\n  print('Left headlight is broken')\nend"
+    },
+    "GetVehicleNameHash": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "nameHash",
+          "type": "int",
+          "desc": "Display-name hash for the vehicle, or 0 for invalid handles."
+        }
+      ],
+      "summary": "Returns the display-name hash of a vehicle.",
+      "notes": "Useful for vehicle HUD overlays, garage UIs, or looking up localized vehicle names.",
+      "example": "local hash = GetVehicleNameHash(veh)\nprint(string.format('0x%X', hash & 0xFFFFFFFF))"
+    },
+    "GetVehicleWheelCount": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "wheelCount",
+          "type": "int",
+          "desc": "Number of wheels (e.g. 2 for bikes, 4 for cars, 0 for invalid handles)."
+        }
+      ],
+      "summary": "Returns the number of wheels on a vehicle.",
+      "notes": "Useful for iterating per-wheel damage/tyre natives or distinguishing bikes from cars/trucks.",
+      "example": "local wheels = GetVehicleWheelCount(veh)\nprint('Wheel count:', wheels)"
+    },
+    "ResetAllVehicleDirt": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [],
+      "summary": "Resets all dirt layers on a vehicle back to 0.0.",
+      "notes": "Clears exterior and secondary dirt layers in a single call. Ideal for car-wash or mechanic repair scripts.",
+      "example": "ResetAllVehicleDirt(veh)"
+    },
+    "GetDriverSeatIndex": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "seatIndex",
+          "type": "int",
+          "desc": "Driver seat index (typically -1)."
+        }
+      ],
+      "summary": "Returns the driver seat index of a vehicle.",
+      "notes": "Pass directly to GetPedInVehicleSeat(veh, GetDriverSeatIndex(veh)) to query the driver.",
+      "example": "local driver = GetPedInVehicleSeat(veh, GetDriverSeatIndex(veh))"
+    },
+    "GetVehicleWheelsCanBreak": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "canBreak",
+          "type": "bool",
+          "desc": "True if the vehicle's wheels are allowed to break off."
+        }
+      ],
+      "summary": "Returns whether a vehicle's wheels can currently break off.",
+      "notes": "Getter counterpart to SetVehicleWheelsCanBreak.",
+      "example": "if GetVehicleWheelsCanBreak(veh) then\n  SetVehicleWheelsCanBreak(veh, false)\nend"
+    },
+    "IsVehicleGoingBackwards": {
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "entity",
+          "desc": "Vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "reversing",
+          "type": "bool",
+          "desc": "True if the vehicle is moving backwards."
+        }
+      ],
+      "summary": "Returns whether a vehicle is currently moving in reverse.",
+      "notes": "Checks whether the vehicle's velocity opposes its forward vector above a speed threshold. Useful for custom speedometers, reverse cameras, or backup-beeper scripts.",
+      "example": "if IsVehicleGoingBackwards(veh) then\n  -- show reverse gear 'R' on HUD\nend"
+    },
+    "SetPlayerTargetabilityOfEntity": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Target entity handle (e.g. a ped)."
+        },
+        {
+          "name": "mode",
+          "type": "int",
+          "desc": "Targetability mode: 0 or 1 = allow lock-on, 2 = disable lock-on (free-aim still works), 3 (or > 2) = reset to default."
+        }
+      ],
+      "returns": [],
+      "summary": "Overrides whether players can lock onto an entity when aiming.",
+      "notes": "Verified in game: mode 2 disables lock-on targeting (IsPlayerTargettingEntity returns false and lock-on skips to other valid targets) while leaving free-aim (IsPlayerFreeAimingAtEntity / GetEntityPlayerIsFreeAimingAt) intact. Passing 3 (or any value > 2) clears the override and restores default targetability. Useful for shopkeepers, quest NPCs, or protected entities.",
+      "example": "-- Prevent players from locking onto a shop clerk NPC\nSetPlayerTargetabilityOfEntity(clerkPed, 2)\n-- Restore default targetability later:\nSetPlayerTargetabilityOfEntity(clerkPed, 3)"
     }
   }
 }

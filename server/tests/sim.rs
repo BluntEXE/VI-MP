@@ -537,6 +537,46 @@ fn plates_follow_individual_vehicles_across_late_negotiation_and_range() {
 }
 
 #[test]
+fn a_blank_plate_comes_into_range_only_for_a_client_that_knows_it() {
+    use vimp_proto::{blob::{KIND_HELLO_BLANK_PLATES, KIND_HELLO_PLATES}, NODE_PLATE};
+    let mut w = World::new(Conditions::bad(0.10), 11);
+    let owner = w.add("Owner");
+    w.cl[owner].send_blob(KIND_HELLO_BLANK_PLATES, &[]);
+    w.cl[owner].send_blob(KIND_HELLO_PLATES, &[]);
+    w.cl[owner].claim(1, ENTITY_VEHICLE);
+    w.run(2000, |w| w.walk(owner, at(0.0)));
+    assert!(w.cl[owner].blobs.contains(&(KIND_HELLO_BLANK_PLATES, vec![])));
+    let car = w.cl[owner].mine[&1];
+    w.cl[owner].set_node(car, NODE_PLATE, b"\0".to_vec());
+    let (new, old) = (w.add("New"), w.add("Older"));
+    w.cl[new].send_blob(KIND_HELLO_BLANK_PLATES, &[]);
+    for who in [new, old] {
+        w.cl[who].send_blob(KIND_HELLO_PLATES, &[]);
+    }
+    let drive = |w: &mut World| {
+        if w.now % 50 == 0 {
+            let t = w.local(owner);
+            w.cl[owner].send_vehicle_move(car, at(1.0), t);
+        }
+    };
+    for x in [500.0, 1.0] {
+        w.run(2500, |w| {
+            drive(w);
+            w.walk(new, at(x));
+            w.walk(old, at(x));
+        });
+    }
+    assert_eq!(w.core.entity_view(car).unwrap().plate.unwrap().text(), "");
+    assert_eq!(w.cl[new].remotes[&car].nodes[&NODE_PLATE], (1, b"\0".to_vec()));
+    assert!(!w.cl[old].remotes[&car].nodes.contains_key(&NODE_PLATE));
+    assert!(w.core.set_vehicle_plate(car, "again"));
+    w.run(1500, drive);
+    for who in [owner, new, old] {
+        assert_eq!(w.cl[who].remotes[&car].nodes[&NODE_PLATE], (2, b"\x01AGAIN".to_vec()));
+    }
+}
+
+#[test]
 fn a_players_outfit_parts_reach_whoever_joins_later() {
     // A list of 30 items goes in two parts (nodes 9 and 10); a later one of 5 in one part, whose fold tells the
     // receiver the stored second part is stale. Every part is kept as any node.
@@ -1736,6 +1776,87 @@ mod handover {
         client.blobs.iter().filter(|(k, _)| *k == blob::KIND_DEFORMATION).map(|(_, b)| b.clone()).collect()
     }
 
+    fn tuning(car: u16, epoch: u16, revision: u32, count: u32) -> Vec<u8> {
+        let parts = blob::Equipment {
+            model: 7, kit: 0x03033181, preset: 0,
+            installed: (1..=count).rev().map(|n| n | (revision << 24)).collect(),
+        };
+        blob::tuning(car, epoch, revision, &parts)
+    }
+
+    fn kits(client: &Client) -> Vec<Vec<u8>> {
+        client.blobs.iter().filter(|(k, _)| *k == blob::KIND_TUNING).map(|(_, b)| b.clone()).collect()
+    }
+
+    #[test]
+    fn tuning_replays_before_geometry_under_loss_and_survives_scope_and_handover() {
+        let near = [0.0, 5.0];
+        let (mut w, ids, car) = setup(Conditions::bad(0.10), 205, &near);
+        let (a, b) = (ids[0], ids[1]);
+        let drive = |w: &mut World, xs: &[f32]| tick(w, &ids, xs, car, 1.0, &[]);
+        w.cl[a].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.cl[a].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.cl[a].set_node(car, NODE_APPEARANCE, appearance(7, 0));
+        w.run(1500, |w| drive(w, &near));
+        let first = tuning(car, 0, 1, 153);
+        w.cl[a].send_blob(blob::KIND_TUNING, &first);
+        w.cl[a].send_blob(blob::KIND_DEFORMATION, &blob::deformation(car, 0, 1, &bodywork(0.25)));
+        w.run(2500, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[a]), vec![first.clone()], "owner receives its accepted revision");
+        assert!(kits(&w.cl[b]).is_empty(), "legacy viewer");
+        w.cl[b].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.cl[b].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.run(2000, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[b]), vec![first.clone()], "replay on late negotiation");
+        let far = [0.0, 5000.0];
+        w.run(1500, |w| drive(w, &far));
+        assert!(!w.cl[b].remotes.contains_key(&car));
+        // A maximum-size kit alone fills the ordinary send window.
+        let second = tuning(car, 0, 2, 2048);
+        w.cl[a].send_blob(blob::KIND_TUNING, &second);
+        w.run(4000, |w| drive(w, &far));
+        assert_eq!(kits(&w.cl[b]), vec![first.clone()]);
+        w.run(4000, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[b]), vec![first, second]);
+        let order: Vec<_> = w.cl[b].blobs.iter().map(|(k, _)| *k)
+            .filter(|&k| k == blob::KIND_TUNING || k == blob::KIND_DEFORMATION).collect();
+        assert_eq!(order, [blob::KIND_TUNING, blob::KIND_DEFORMATION, blob::KIND_TUNING, blob::KIND_DEFORMATION]);
+        w.cl[b].request_seat_jack(car, -1);
+        w.run(4000, |w| drive(w, &near));
+        assert_eq!(w.core.vehicle_owner(car), Some((w.id(b), 1)));
+        assert_eq!(kits(&w.cl[b]).last(), Some(&tuning(car, 1, 2, 2048)));
+        w.cl[a].send_blob(blob::KIND_TUNING, &tuning(car, 0, 3, 80));
+        let third = tuning(car, 1, 3, 149);
+        w.cl[b].send_blob(blob::KIND_TUNING, &third);
+        w.run(2500, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[a]).last(), Some(&third));
+        assert_eq!(kits(&w.cl[b]).last(), Some(&third));
+    }
+
+    #[test]
+    fn tuning_survives_the_last_player_leaving_without_scripts_or_dents() {
+        let (mut w, ids, car) = setup(Conditions::PERFECT, 206, &[0.0]);
+        let a = ids[0];
+        w.cl[a].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.cl[a].set_node(car, NODE_APPEARANCE, appearance(7, 0));
+        w.run(500, |w| tick(w, &ids, &[0.0], car, 1.0, &[]));
+        w.cl[a].send_blob(blob::KIND_TUNING, &tuning(car, 0, 1, 153));
+        w.run(500, |w| tick(w, &ids, &[0.0], car, 1.0, &[]));
+        w.net.send(w.now, a + 1, SERVER, w.cl[a].bye());
+        w.dead[a] = true;
+        w.run(1000, |_| {});
+        assert!(w.core.player_ids().is_empty());
+        assert_eq!(w.core.vehicle_owner(car), Some((0, 1)));
+        let back = w.add("P0");
+        w.cl[back].hello_vehicles();
+        w.cl[back].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.run(1000, |w| w.walk(back, at(80.0)));
+        assert_eq!(kits(&w.cl[back]), vec![tuning(car, 1, 1, 153)]);
+        w.run(2000, |w| tick(w, &[back], &[1.0], car, 1.0, &[]));
+        assert_eq!(w.core.vehicle_owner(car), Some((w.id(back), 2)));
+        assert_eq!(kits(&w.cl[back]).last(), Some(&tuning(car, 2, 1, 153)));
+    }
+
     #[test]
     fn deformation_survives_loss_late_negotiation_scope_and_handover() {
         let near = [0.0, 5.0];
@@ -2048,7 +2169,7 @@ mod handover {
 
     #[test]
     fn a_distant_player_naming_a_seat_in_its_vehicle_node_gets_neither_the_seat_nor_the_car() {
-        // Like sixm's corrected_passenger_pose_and_distant_driver_cannot_transfer_vehicle: B is 500 m away and says it
+        // B is 500 m away and says it
         // sits at the wheel (and in a rear seat). The server believes neither; once B stands next to it, it does.
         let far = [0.0, 500.0, 501.0];
         let (mut w, ids, car) = setup(Conditions::PERFECT, 1, &far);
@@ -3540,8 +3661,8 @@ mod pvp {
         let (ida, idb) = (w.id(a), w.id(b));
         { let id = w.id(b); w.core.pvp_command(id, "/passive"); }  // what the pvp resource\'s command does
         near(&mut w, a, b, 2_000);
-        assert!(chat(&w.cl[b]).iter().any(|l| l.starts_with("Passive mode on")), "{:?}", chat(&w.cl[b]));
-        assert!(chat(&w.cl[a]).iter().any(|l| l == "Beto is in passive mode."), "{:?}", chat(&w.cl[a]));
+        assert!(chat(&w.cl[b]).iter().any(|l| l.starts_with("You are passive now")), "{:?}", chat(&w.cl[b]));
+        assert!(chat(&w.cl[a]).iter().any(|l| l == "Beto is passive now."), "{:?}", chat(&w.cl[a]));
         assert!(!chat(&w.cl[a]).iter().any(|l| l.contains("/passive")), "the command is not relayed as chat");
         w.cl[a].send_blob(blob::KIND_HIT, &blob::hit(idb, 20, PISTOL));
         w.cl[b].send_blob(blob::KIND_HIT, &blob::hit(ida, 20, PISTOL));
@@ -3561,10 +3682,10 @@ mod pvp {
         // Ana hurt Beto: she can't go passive now.
         { let id = w.id(a); w.core.pvp_command(id, "/passive"); }  // what the pvp resource\'s command does
         near(&mut w, a, b, 2_000);
-        assert!(chat(&w.cl[a]).iter().any(|l| l.contains("passive mode unlocks in")), "{:?}", chat(&w.cl[a]));
+        assert!(chat(&w.cl[a]).iter().any(|l| l.contains("you may go passive in")), "{:?}", chat(&w.cl[a]));
         { let id = w.id(a); w.core.pvp_command(id, "/pvp status"); }  // what the pvp resource\'s command does
         near(&mut w, a, b, 2_000);
-        assert!(chat(&w.cl[a]).iter().any(|l| l.starts_with("Server PvP rule: on. PvP is on for you. Passive mode unlocks")));
+        assert!(chat(&w.cl[a]).iter().any(|l| l.starts_with("PvP rule: on. PvP is on for you. You hurt someone: you may go passive in")));
     }
 
     /// weaponDamageEvent: a handler that cancels keeps the hit from its victim; one that does not lets it through.
@@ -4348,8 +4469,8 @@ fn without_the_chat_feature_no_line_is_relayed() {
     w.core.set_features(Features::ALL);
     w.core.pvp_command(ida, "/passive");
     w.run(1_000, |_| {});
-    assert!(lines(&w.cl[a]).iter().any(|l| l.contains("Passive mode on")), "{:?}", lines(&w.cl[a]));
-    assert!(lines(&w.cl[b]).iter().any(|l| l.contains("Lucía is in passive mode")), "{:?}", lines(&w.cl[b]));
+    assert!(lines(&w.cl[a]).iter().any(|l| l.contains("You are passive now")), "{:?}", lines(&w.cl[a]));
+    assert!(lines(&w.cl[b]).iter().any(|l| l.contains("Lucía is passive now")), "{:?}", lines(&w.cl[b]));
 }
 
 /// A client still advertises chat support so a resource can start later without reconnecting,

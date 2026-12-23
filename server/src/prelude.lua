@@ -1128,6 +1128,15 @@ if not IS_SERVER then
 	function GiveWeaponToPed(ped, weapon, ammo)
 		return host.give_weapon(ped, weapon, math.floor(tonumber(ammo) or 120))
 	end
+	-- Takes every item of `weapon` (as GiveWeaponToPed takes it) out of the player's own ped: it leaves the weapon
+	-- wheel and the hand, and can be given again later. RemoveAllPedWeapons(ped) does it for every weapon but the hands
+	-- (FiveM's second argument is not used). Weapons a resource gave go; the game keeps the ones that came with the
+	-- save: HasPedGotWeapon says which stayed. True once the game was asked, or false
+	-- and why ("not carried", "refused", "not allowed").
+	if host.remove_weapon then
+		function RemoveWeaponFromPed(ped, weapon) return host.remove_weapon(ped, weapon) end
+		function RemoveAllPedWeapons(ped) return host.remove_all_weapons(ped) end
+	end
 	-- World markers: the game's own marker drawn in the world (VI:MP extension, 64 at most, shared with the game's
 	-- races). CreateWorldMarker(type, x, y, z, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha) returns a
 	-- handle, or false and a reason ("unsupported", "not ready", "bad argument", "too many", "refused"). `type` is a
@@ -1281,6 +1290,7 @@ if not IS_SERVER then
 		rawKeys[name] = { down = onDown, up = onUp }
 		host.raw_keymap(name, tonumber(vk) or 0)
 	end
+	GetVimpMovementInput = host.movement_input
 	function __vimp_rawkey(name, down)
 		local k = rawKeys[name]
 		local f = k and (down and k.down or k.up)
@@ -1454,28 +1464,30 @@ if IS_SERVER then
 		return ok, why
 	end
 
-	local httpDispatch = {}
-	function __vimp_http(token, status, body, headers, errorData)
-		local cb = httpDispatch[token]
-		if not cb then return end
-		httpDispatch[token] = nil
-		spawn(cb, nil, status, body, headers, errorData)
+	-- HTTP requests from scripts. The host answers with the token it gave when the request was made.
+	local waiting = {}
+	function __vimp_http(token, status, body, headers, err)
+		local answer = waiting[token]
+		waiting[token] = nil
+		if answer then spawn(answer, nil, status, body, headers, err) end
 	end
 	function PerformHttpRequest(url, cb, method, data, headers, options)
-		local followLocation = true
-		if type(options) == 'table' and options.followLocation ~= nil then followLocation = options.followLocation and true or false end
-		local id = host.http_request(tostring(url), tostring(method or 'GET'), tostring(data or ''), type(headers) == 'table' and headers or nil, followLocation)
-		if id ~= -1 then
-			httpDispatch[id] = cb
-		elseif cb then
-			cb(0, nil, {}, 'Failure handling HTTP request')
+		local follow = not (type(options) == 'table' and options.followLocation == false)
+		if type(headers) ~= 'table' then headers = nil end
+		local token = host.http_request(tostring(url), tostring(method or 'GET'), tostring(data or ''), headers, follow)
+		if token == -1 then
+			if cb then cb(0, nil, {}, 'Failure handling HTTP request') end
+			return
 		end
+		waiting[token] = cb
 	end
-	function PerformHttpRequestAwait(url, method, data, headers, options)
-		local p = promise.new()
-		PerformHttpRequest(url, function(...) p:resolve(table.pack(...)) end, method, data, headers, options)
-		local r = Citizen.Await(p)
-		return table.unpack(r, 1, r.n)
+	-- The same, for a thread: it waits, and returns what the callback would get.
+	function PerformHttpRequestAwait(url, ...)
+		local done = promise.new()
+		local function answered(...) done:resolve(table.pack(...)) end
+		PerformHttpRequest(url, answered, ...)
+		local got = Citizen.Await(done)
+		return table.unpack(got, 1, got.n)
 	end
 
 	local httpHandler, httpOpen = nil, {}

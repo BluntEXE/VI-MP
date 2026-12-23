@@ -35,6 +35,8 @@
 #include "natives.h"
 #include "trace.h"
 #include "wire.h"
+#include "tuning_replica.h"
+#include "tuning_pace.h"
 #include "globalblips.h"
 #include "follow.h"
 #include "interp.h"
@@ -42,6 +44,7 @@
 #include "crouch.h"
 #include "throwsync.h"
 #include "gait.h"
+#include "turns.h"
 #include "taskgate.h"
 #include "player_spawn.h"
 #include "netlost.h"
@@ -574,6 +577,7 @@ void beforeDelete(Vehicle v);
 namespace platesync {  // platesync.h
 void afterPreset(uint16_t net, uint64_t now);
 void ready();
+void blanksReady();
 void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& data);
 void forget(uint16_t net);
 void reset();
@@ -584,7 +588,20 @@ void onHit(uint16_t net, uint8_t windows, uint8_t tyres);
 void forget(uint16_t net);
 void reset();
 }
+namespace tuningsync {
+void hello();
+void reset();
+void introduce(uint16_t net, bool vehicle);
+void handover(uint16_t net, uint16_t epoch, uint64_t now);
+void invalidate(uint16_t net, uint64_t now);
+void appearance(uint16_t net, uint64_t model);
+void receive(uint8_t kind, const std::vector<uint8_t>& body);
+void leaving(uint16_t net, uint64_t now);
+bool blocked(uint16_t net, uint64_t now);
+bool equipped(uint16_t net);
+}
 namespace deformationsync {
+bool restoring(uint16_t net);
 void hello();
 void reset();
 void introduce(uint16_t net, bool vehicle);
@@ -1720,17 +1737,24 @@ struct Remote {
     bool meleeFacedSaid = false;       // melee_at_us=0: "faces us" logged for this fight
     bool meleeOn = false;
     uint64_t meleeAt = 0, meleeTasked = 0;
+    uint64_t reactsAt = 0;             // its copy reacts to a blow since then
+    bool struck = false;               // ... and it did since the last move of its player that it played
+    int moveMisses = 0;                // moves told since then that it did not play
+    bool frozen = false;               // it plays none any more: made again (combatsync.h)
+    uint64_t frozenAt = 0;             // when that last happened
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
     bool meleeLeashed = false;         // fighting, but walking back to its pose (anim::meleeLeashed)
     uint32_t meleeLeashes = 0;
     uint64_t meleeSince = 0;           // when this fight started
     bool movesHeard = false;           // its player's moves come (anim::meleeAiFights)
     uint32_t moveWant = 0;             // the move (melee action hash) the copy is told until it plays, since moveAt
-    uint64_t moveAt = 0;
+    uint32_t moveClips = 0;            // the set of animations its player's game played the last one from
+    uint64_t moveAt = 0, moveAskAt = 0;
     int moveAsks = 0;
     uint32_t strikeMove = 0;           // the last move its copy was told against us, and when
     uint64_t strikeAt = 0;
-    uint32_t movePlaying = 0;          // the move of its player's it is playing
+    uint32_t movePlaying = 0;          // the move of its player's it is playing, since movePlayAt
+    uint64_t movePlayAt = 0, moveSlidAt = 0;
     anim::Controls controls;           // a vehicle: its driver's controls (NODE_CONTROLS)
     uint64_t controlsAt = 0;
     // Network sync (jitter.h): how far behind the shared clock it is drawn (adaptive_delay), and the news it had.
@@ -2680,6 +2704,10 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
         if (b.empty()) platesync::ready();
         return true;
     }
+    if (kind == KIND_HELLO_BLANK_PLATES) {
+        if (b.empty()) platesync::blanksReady();
+        return true;
+    }
     if (kind == 10) {
         bool parks = !b.empty() && (b[0] & 1);  // VEHICLES_PARK; an older server sends nothing
         bool pushes = !b.empty() && (b[0] & 2);  // VEHICLES_PUSH (after 0.3.5-beta.7)
@@ -2706,6 +2734,7 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
             uint16_t net = rd16(b, 0), owner = rd16(b, 2), epoch = rd16(b, 4);
             g_deferredVehicleGrants.erase(net);  // reliable OWNER supersedes even if a specialized handler takes it
             g_netOwner[net] = owner;
+            tuningsync::handover(net, epoch, now);
             deformationsync::handover(net, epoch, now);
             // S10 / S16: check NPC and shared-traffic ownership handover first.
             if (npcsync::onOwner(net, owner)) return true;
@@ -2945,6 +2974,7 @@ void onItem(const Item& it, uint64_t now) {
     switch (it.kind) {
     case ITEM_ENTITY: {
         g_netOwner[it.net] = it.owner;
+        tuningsync::introduce(it.net, it.entityKind == ENTITY_VEHICLE);
         deformationsync::introduce(it.net, it.entityKind == ENTITY_VEHICLE);
         vsync::forget(it.net);
         platesync::forget(it.net);
@@ -3015,6 +3045,7 @@ void onItem(const Item& it, uint64_t now) {
         g_vehInfo.erase(it.net);
         g_netOwner.erase(it.net);
         platesync::forget(it.net);
+        tuningsync::introduce(it.net, false);
         deformationsync::introduce(it.net, false);
         carry::forgetCarrier(it.net);  // even when GONE and a new ENTITY arrive in the same frame
         pedactivity::forget(it.net);
@@ -3107,7 +3138,10 @@ void onItem(const Item& it, uint64_t now) {
         } else if (it.node == NODE_APPEARANCE && it.data.size() >= 8) {
             uint64_t model;
             std::memcpy(&model, it.data.data(), 8);
-            if (rm.kind == ENTITY_VEHICLE) deformationsync::appearance(it.net, model);
+            if (rm.kind == ENTITY_VEHICLE) {
+                tuningsync::appearance(it.net, model);
+                deformationsync::appearance(it.net, model);
+            }
             logf("entity %u (%s): model 0x%016llX", it.net, rm.name.c_str(), (unsigned long long)model);
             // A new model on a ped already made: make it again.
             if (rm.spawned && model != rm.spawnedModel && !(badModel(model) && rm.spawnedModel == g_cfg.model)) {
@@ -3131,8 +3165,11 @@ void onItem(const Item& it, uint64_t now) {
             g_blobKind = it.blobKind;
         }
         // Keep one overflow byte until the final fragment so a suffix cannot become a fresh record.
-        if (it.blobKind == KIND_DEFORMATION || it.blobKind == KIND_HELLO_DEFORMATION) {
-            const size_t limit = it.blobKind == KIND_DEFORMATION ? kMaxDeformation : 0;
+        if (it.blobKind == KIND_DEFORMATION || it.blobKind == KIND_HELLO_DEFORMATION ||
+            it.blobKind == KIND_TUNING || it.blobKind == KIND_HELLO_TUNING || it.blobKind == KIND_TUNING_ASK) {
+            const size_t limit = it.blobKind == KIND_DEFORMATION ? kMaxDeformation :
+                                 it.blobKind == KIND_TUNING ? kMaxTuning :
+                                 it.blobKind == KIND_TUNING_ASK ? kMaxTuningAsk : 0;
             if (g_blob.size() <= limit)
                 g_blob.insert(g_blob.end(), it.data.begin(), it.data.begin() + std::min(it.data.size(), limit + 1 - g_blob.size()));
         } else g_blob.insert(g_blob.end(), it.data.begin(), it.data.end());
@@ -3141,6 +3178,8 @@ void onItem(const Item& it, uint64_t now) {
             body.swap(g_blob);
             g_blobKind = 0;
             if (it.blobKind == 8) ui::onChat(body);  // KIND_CHAT
+            else if (it.blobKind == KIND_HELLO_TUNING || it.blobKind == KIND_TUNING || it.blobKind == KIND_TUNING_ASK)
+                tuningsync::receive(it.blobKind, body);
             else if (it.blobKind == KIND_HELLO_DEFORMATION || it.blobKind == KIND_DEFORMATION)
                 deformationsync::receive(it.blobKind, body);
             else if (it.blobKind == roster::KIND_PLAYERS) ui::onRoster(body);
@@ -3600,10 +3639,11 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_relSend.fastRetransmit = true;
             g_netWant = NET_PLAYER_BASELINE;
             if (g_cfg.netBatch) g_netWant |= NET_BATCH;
-            if (g_cfg.netQuant) g_netWant |= NET_QUANT;
+            if (g_cfg.netQuant) g_netWant |= NET_QUANT | NET_PACKED;
             if (g_cfg.netSessionToken) g_netWant |= NET_TOKEN;
             if (g_netWant != 0) sendBlob(41, {g_netWant});
             platesync::reset();
+            sendBlob(KIND_HELLO_BLANK_PLATES, {});  // answered together with the next one
             sendBlob(KIND_HELLO_PLATES, {});     // before resource downloads
             sendBlob(55, streamRevision());      // KIND_HELLO_STREAM: the streamed files the launcher got (none: empty)
             sendBlob(56, {});                    // KIND_HELLO_STREAM_LIVE: tell us when they change (STREAM_CHANGED)
@@ -3635,6 +3675,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             sendBlob(10, {});                    // KIND_HELLO_VEHICLES: we take vehicles handed over
             if (g_cfg.vehState && g_cfg.vehParts)
                 sendBlob(KIND_HELLO_VEH_HITS, {});  // we tell a car's owner what we break on it, and break what we are told
+            tuningsync::hello();
             deformationsync::hello();
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground
@@ -3754,6 +3795,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
         applySnapshotEntries(entries, now);
         break;
     }
+    case SNAPSHOT_PACKED:
     case SNAPSHOT_QUANT: {
         g_lastFromServer = now;
         static std::vector<wire::QuantEntry> qentries;
@@ -6423,6 +6465,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     float ownSpeed = g_cfg.trimMaxM > 0 ? ENTITY::GET_ENTITY_SPEED(rm.ped) : 0.0f;
     float ownHead = ownSpeed > 0 ? ENTITY::GET_ENTITY_HEADING(rm.ped) * 0.01745329252f : 0.0f;
     float curA[3] = {cur.x, cur.y, cur.z}, curV[3] = {-std::sin(ownHead) * ownSpeed, std::cos(ownHead) * ownSpeed, zVel};
+    const bool onFoot = rm.kind == ENTITY_PLAYER && !rm.aiming &&
+                        !(p.flags & (F_DUCK | F_SWIM | F_CLIMB | F_FALL | F_JUMP | F_VEHICLE));
+    if (onFoot && rm.psAt && !rm.samples.empty() && turns::leavesOrder(rm.psDir, rm.samples.back().second.vel, now - rm.psAt))
+        rm.follow.lastTask = 0;  // its player turned: its order is weighed now
     const follow::State followBefore = rm.follow;
     follow::Step o = follow::step(follow::LEAD, fk, rm.follow, tg, curA, curV, now);
     // order_budget: over the frame's budget (it counts walk and stand orders of all copies), this one waits for the next
@@ -6443,8 +6489,6 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         ms.slowOrders = rm.follow.slowRetasks - ms.slowBase;
         if (o.task) ++ms.orders;
     }
-    const bool onFoot = rm.kind == ENTITY_PLAYER && !rm.aiming &&
-                        !(p.flags & (F_DUCK | F_SWIM | F_CLIMB | F_FALL | F_JUMP | F_VEHICLE));
     const bool runner = onFoot && tg.gait >= gait::RUN;
     if (runner && o.place && !o.trim && !o.caught && !rm.samples.empty()) {  // gait.h, placesAtNewest
         const Pose& last = rm.samples.back().second;
@@ -6570,6 +6614,12 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     float paceFor = o.behind >= 0.0f ? gait::catchPace(spNow, o.behind) : std::fmax(spNow + 0.6f * o.behind, 0.6f * spNow);
     if (mayStop) paceFor = gait::easedPace(paceFor, spNow, std::hypot(rm.samples.back().second.vel[0], rm.samples.back().second.vel[1]));
     float straightMbr = gait::blendFor(std::fmin(paceFor, catchCap));
+    // Round a turn (turns.h): it goes by the newest pose once that one's way is another than the drawn one's, and closes
+    // a gap to the side as well as one behind.
+    const Pose& lead = !rm.samples.empty() && turns::newestLeads(p.vel, rm.samples.back().second.vel) ? rm.samples.back().second : p;
+    const float leadOff[2] = {lead.pos[0] - curA[0], lead.pos[1] - curA[1]}, leadSp = std::hypot(lead.vel[0], lead.vel[1]);
+    const turns::Way way = onFoot && !mayStop ? turns::wayTo(leadOff, lead.vel) : turns::Way{};
+    if (way.mps > 0.0f) straightMbr = gait::blendFor(way.mps);
     bool startsRun = false;  // a copy that stands (or nearly) while its player sets off into a run
     float newestSp = 0.0f, ownWay = 0.0f;  // ownWay: how fast the copy goes its player's way
     if (!rm.samples.empty()) {
@@ -6587,6 +6637,17 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     // Held at the top pace too until it runs: held at the pace of its player's first poses (1.1-1.3) some set off at a
     // walk for 1-2 s under a run's order, 5-8 m behind a sprint.
     if (onFoot) straightMbr = startsRun ? 3.0f : gait::walkStart(straightMbr, ownWay, spNow, newestSp);
+    float ownVel[3] = {};
+    bool ownVelRead = false, toCorner = false;
+    if (onFoot && !rm.samples.empty()) {
+        const Pose& last = rm.samples.back().second;
+        Vector3 v{};
+        ownVelRead = guardedPedVelocity(rm.ped, v);
+        ownVel[0] = v.x, ownVel[1] = v.y, ownVel[2] = v.z;
+        const float off[2] = {last.pos[0] - curA[0], last.pos[1] - curA[1]};
+        toCorner = rm.psAt && turns::shortOfCorner(rm.psDir, off, last.vel, std::hypot(v.x, v.y));
+        if (toCorner) straightMbr = gait::blendFor(newestSp);
+    }
     // aim_sync: an aiming copy keeps its weapon up; its walk and stand orders become aim orders.
     // The blend ratio held while it walks aiming is the one with the gap in it (straightMbr: more while behind, less while
     // ahead). With its player's speed alone the copy walked aiming at 1.0-1.1 m/s against 1.4, fell 5 m behind in a
@@ -6656,7 +6717,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     // Within 0.25 m of the spot the stop order is no longer waited for, but it still runs: the drawn pose, still slowing
     // down, would get one far ahead over it, and the copy walked 0.9 m past and stood there.
     const bool stopRuns = rm.psStopping && rm.psAt && now - rm.psStopAt < 2500;
-    if (o.task && !aimHolds && !stopping && !stopRuns && !holdStart && !brakes) {
+    if (o.task && !aimHolds && !stopping && !stopRuns && !holdStart && !brakes && !toCorner) {
         // The walk order's speed argument is the gait: 1 walk, 2 run, 3 sprint as in GTA V.
         float b = o.blend;
         float sp = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]);
@@ -6677,6 +6738,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
                 tx = o.goal[0] + p.vel[0] / sp * horizon;
                 ty = o.goal[1] + p.vel[1] / sp * horizon;
             } else if (gl > 0.1f) { tx = curA[0] + gx / gl * horizon; ty = curA[1] + gy / gl * horizon; }
+            if (way.mps > 0.0f && (way.bends || &lead != &p)) {
+                tx = curA[0] + way.dir[0] * horizon;
+                ty = curA[1] + way.dir[1] * horizon;
+            }
             float mbr = gait::orderPace(straightMbr, orderGait, startsRun);
             if (!keepStraight(rm, curA, tx, ty, mbr, startsRun || ownWay < gait::kStartShare * sp, now)) {
                 float to[3] = {tx, ty, o.goal[2]};
@@ -6818,6 +6883,14 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         ++rm.diagMove.rateN;
         rm.diagMove.rateSum += o.moveRate;
         PED::SET_PED_MOVE_RATE_OVERRIDE(rm.ped, o.moveRate);
+    }
+    // A walking copy that goes faster than it is to, out of a pivot or a quick start, is slowed (turns.h).
+    if (ownVelRead && spNow > 0.5f && newestSp < gait::kRunMps && leadSp > 0.5f && o.err < 4.0f) {
+        const Pose& last = rm.samples.back().second;
+        const float own = std::hypot(ownVel[0], ownVel[1]);
+        const bool back = ownVel[0] * last.vel[0] + ownVel[1] * last.vel[1] < -0.17f * own * newestSp;
+        const float k = turns::slowTo(own, turns::walkLimit(leadSp, (leadOff[0] * lead.vel[0] + leadOff[1] * lead.vel[1]) / leadSp), back);
+        if (k < 1.0f) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(ownVel[0] * k, ownVel[1] * k, ownVel[2]));
     }
     if (o.setVel) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(o.vel[0], o.vel[1], o.vel[2]));
 }
@@ -8489,7 +8562,11 @@ void sendStage2(Ped me, uint64_t now) {
     int32_t packed = vnet ? (static_cast<int32_t>(vnet) << 8 | static_cast<uint8_t>(static_cast<int8_t>(seat))) : 0;
     if (connected && packed != g_sentVeh) {
         int32_t old = g_sentVeh;
-        if (old > 0 && (old >> 8) != vnet) deformationsync::leaving(static_cast<uint16_t>(old >> 8), now);
+        if (old > 0 && (old >> 8) != vnet) {
+            const auto net = static_cast<uint16_t>(old >> 8);
+            tuningsync::leaving(net, now);
+            deformationsync::leaving(net, now);
+        }
         pushNode(static_cast<uint16_t>(g_myId), NODE_VEHICLE, vehicleData(vnet, seat));
         if (old > 0 && (packed == 0 || (old >> 8) != vnet)) {
             uint16_t was = static_cast<uint16_t>(old >> 8);
@@ -9803,6 +9880,8 @@ uint16_t sharedVehicleNet(Vehicle v, bool& shared) {
 #include "platesync.h"
 #include "dentrestore.h"
 #include "deformationsync.h"
+#include "vehicle_shop.h"
+#include "tuningsync.h"
 std::vector<scripts::Env::Networked> networkedEntities() {
     std::vector<scripts::Env::Networked> out;
     if (g_myId < 0) return out;
@@ -9963,6 +10042,7 @@ void netDisconnect(uint64_t now) {
     trafficsync::reset();
     crimesync::reset();
     polishsync::reset();
+    tuningsync::reset();
     deformationsync::reset();
     g_controlsVersion.clear();
     scripts::reset();
@@ -10436,6 +10516,7 @@ void tickBody() {
         trafficsync::reset();
         crimesync::reset();
         polishsync::reset();
+        tuningsync::reset();
         deformationsync::reset();
         g_controlsVersion.clear();
     }
@@ -10704,22 +10785,36 @@ void tickBody() {
 
     g_step = "blips";
     pblips::step(now);
+    g_step = "newcars";
     newcars::step(now);
+    g_step = "tuningsync";
+    tuningsync::step(now);
+    g_step = "deformationsync";
+    deformationsync::step(now);
+    g_step = "vsync";
     vsync::step(me, now);
+    g_step = "platesync";
     platesync::step(now);
+    g_step = "boom";
     boom::step(me, now);
+    g_step = "wsync";
     wsync::step(now);
+    g_step = "objsync";
     objsync::step(me, now);
     g_step = "moved";
     movedsync::step(me, now);
     g_step = "props";
     propsync::step(me, now);
+    g_step = "pedactivity";
     pedactivity::step(me, now);
+    g_step = "speechlog";
     speechlog::step(me, now);
+    g_step = "trafficsync";
     trafficsync::step(me, now);
+    g_step = "crimesync";
     crimesync::step(me, now);
+    g_step = "polishsync";
     polishsync::step(me, now);
-    deformationsync::step(now);
     // S34: F4 test scoreboard summary (logs a compact live snapshot of all sync subsystems when pressed).
     if (g_cfg.syncScoreboard && g_cfg.scoreboardKey) {
         static bool f4Down = false;
@@ -11005,6 +11100,14 @@ void scriptMain() {
         env.vehicleSign = signtext::script;
         env.getDeformation = deformationgeo::capture;
         env.setDeformation = deformationsync::set;
+        env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
+        env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
+        env.idleCamResourceStopped = slowmo::resourceStopped;
+        env.getTuning = vehicle_shop::get;
+        env.restoreTuning = vehicle_shop::restore;
+        env.getTuningSlot = vehicle_shop::getSlot;
+        env.setTuningPart = vehicle_shop::setPart;
+        env.tuningPartSlot = vehicle_shop::slotOf;
         env.askObject = askScriptProp;
         env.objectResult = scriptPropResult;
         env.attached = propsync::attached;
@@ -11031,6 +11134,16 @@ void scriptMain() {
             bool ok = inv && wsync::addWeaponItem(inv, item, ammo);
             logf("weapon: a resource gave us 0x%08X with %u rounds: %s", item, ammo, ok ? "asked" : inv ? "refused" : "no inventory");
             return ok ? 1 : 0;
+        };
+        // RemoveWeaponFromPed / RemoveAllPedWeapons: our own ped only, by the item's GUID (weaponsync.h).
+        env.removeWeapon = [](Entity ped, uint32_t item) {
+            Ped me = PLAYER::PLAYER_PED_ID();
+            if (!me.valid() || ped.a != me.a || ped.b != me.b || !wsync::on()) return -2;
+            uint64_t inv = wsync::inventoryOf(pedId(me));
+            int n = inv ? wsync::removeWeaponItems(me, inv, item) : -1;
+            if (item) logf("weapon: a resource took 0x%08X from us: %s (%d items)", item, n > 0 ? "asked" : n == 0 ? "not carried" : "refused", n > 0 ? n : 0);
+            else logf("weapon: a resource took all our weapons: %s (%d items)", n >= 0 ? "asked" : "refused", n > 0 ? n : 0);
+            return n;
         };
         env.createMarker = [](const scripts::Env::WorldMarkerSpec& m) -> int { return worldmarker::make(m); };
         env.removeMarker = [](int id) -> bool { return worldmarker::remove(id); };
@@ -11345,6 +11458,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         scriptUnregister(module);
         if (g_sock != INVALID_SOCKET) closesocket(g_sock);
         if (!reserved) gameHudRestore();
+        if (!reserved) slowmo::restoreCinematics();  // else the game keeps pointers into this module
         if (!reserved) playerbones::shutdown();
         if (!reserved) pedbody::leave();  // the peds' own body values go back
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput

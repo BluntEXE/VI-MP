@@ -19,6 +19,7 @@ pub mod action_trace;
 pub mod blob;
 pub mod client;
 pub mod latent;
+mod queue;
 pub mod rec;
 pub mod replay;
 pub mod seal;
@@ -29,7 +30,9 @@ pub mod streamfile;
 mod timeline;
 pub use timeline::Timeline;
 
-use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
+
+use queue::SendQueue;
 
 pub const MAGIC: [u8; 2] = *b"VM";
 pub const VERSION: u16 = 2;
@@ -108,6 +111,7 @@ pub const TOKEN_WRAP: u8 = 23;
 pub const SNAPSHOT_QUANT: u8 = 24;
 /// Unreliable, server-controlled global player positions for the optional map blips feature.
 pub const GLOBAL_BLIPS: u8 = 25;
+pub const SNAPSHOT_PACKED: u8 = 26;
 pub const GLOBAL_BLIPS_PER_PACKET: usize = 32;
 pub const GLOBAL_BLIPS_MAX_PLAYERS: usize = 255;
 
@@ -211,6 +215,7 @@ pub const NODE_LOOK: u8 = 24;
 /// ignores it, or the bits it does not know.
 pub const NODE_GRIME: u8 = 25;
 /// On a vehicle after HELLO_PLATES: u8 source (0 owner, 1 pinned by a server script), then 1..8 ASCII bytes.
+/// Without a byte of text the plate is blank: only between peers that said HELLO_BLANK_PLATES.
 pub const NODE_PLATE: u8 = 26;
 /// On a player, from its owner: the chat is open to type (client/typing.h): u8 1 / 0, on each change and every 5 s
 /// while 1. The server passes it on as any node; an older client ignores it.
@@ -674,6 +679,69 @@ pub fn utf8_or_ansi(b: &[u8]) -> String {
         '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}', 'ž', 'Ÿ',
     ];
     b.iter().map(|&c| if (0x80..0xA0).contains(&c) { HIGH[(c - 0x80) as usize] } else { c as char }).collect()
+}
+
+// net (2), time (4), field mask (1), position (9), heading (2), velocity (6), flags (1).
+const QUANT_PREFIX: usize = 25;
+
+fn quant_tail(mask: u8) -> Option<usize> {
+    let required = Q_POS | Q_HEADING | Q_VEL | Q_FLAGS;
+    if mask & !(Q_ROT | Q_SPIN) != required {
+        return None;
+    }
+    Some(4 * usize::from(mask & Q_ROT != 0) + 6 * usize::from(mask & Q_SPIN != 0))
+}
+
+fn pack_snapshot(b: &[u8]) -> Option<Vec<u8>> {
+    if b[7] < 2 {
+        return None;
+    }
+    let header = if b[8] & 1 != 0 { 17 } else { 9 };
+    let mut out = Vec::with_capacity(b.len());
+    out.extend_from_slice(&b[..header]);
+    out[2] = SNAPSHOT_PACKED;
+    let mut r = R(&b[header..]);
+    let mut prev = &[0u8; QUANT_PREFIX][..];
+    for _ in 0..b[7] {
+        let row = r.take(QUANT_PREFIX)?;
+        let at = out.len();
+        out.extend_from_slice(&[0; 4]);
+        let mut changed = 0u32;
+        for (i, &byte) in row.iter().enumerate() {
+            if byte != prev[i] {
+                changed |= 1 << i;
+                out.push(byte);
+            }
+        }
+        out[at..at + 4].copy_from_slice(&changed.to_le_bytes());
+        out.extend_from_slice(r.take(quant_tail(row[6])?)?);
+        prev = row;
+    }
+    (r.0.is_empty() && out.len() < b.len()).then_some(out)
+}
+
+fn unpack_snapshot(b: &[u8]) -> Option<Vec<u8>> {
+    if b.len() < 9 || b[..2] != MAGIC || b[8] > 1 {
+        return None;
+    }
+    let mut r = R(b);
+    let mut out = r.take(if b[8] == 1 { 17 } else { 9 })?.to_vec();
+    out[2] = SNAPSHOT_QUANT;
+    let mut row = [0u8; QUANT_PREFIX];
+    for _ in 0..b[7] {
+        let changed = r.u32()?;
+        if changed >> QUANT_PREFIX != 0 {
+            return None;
+        }
+        for (i, byte) in row.iter_mut().enumerate() {
+            if changed & (1 << i) != 0 {
+                *byte = r.u8()?;
+            }
+        }
+        out.extend_from_slice(&row);
+        out.extend_from_slice(r.take(quant_tail(row[6])?)?);
+    }
+    r.0.is_empty().then_some(out)
 }
 
 struct R<'a>(&'a [u8]);
@@ -1188,12 +1256,34 @@ impl Msg {
         out
     }
 
+    /// Keep the quantizer and MTU split identical. No packet depends on an earlier datagram.
+    pub fn encode_snapshot_quant_for(
+        caps: u8, tick: u32, moved: &[Moved], ack: Option<(u32, u32)>, max_bytes: usize,
+    ) -> Vec<Vec<u8>> {
+        let mut packets = Self::encode_snapshot_quant(tick, moved, ack, max_bytes);
+        if caps & blob::NET_PACKED != 0 {
+            for packet in &mut packets {
+                if let Some(smaller) = pack_snapshot(packet) {
+                    *packet = smaller;
+                }
+            }
+        }
+        packets
+    }
+
     /// Decodes a `SNAPSHOT_QUANT` datagram using `base_lookup` for the packet's `base_tick`.
     /// Returns `(tick, ack, moved)`.
     pub fn decode_snapshot_quant(
         b: &[u8],
         base_lookup: impl Fn(u32, u16) -> Option<Pose>,
     ) -> Option<(u32, Option<(u32, u32)>, Vec<Moved>)> {
+        let expanded;
+        let b = if b.get(2) == Some(&SNAPSHOT_PACKED) {
+            expanded = unpack_snapshot(b)?;
+            &expanded[..]
+        } else {
+            b
+        };
         if b.len() < 9 || b[..2] != MAGIC || b[2] != SNAPSHOT_QUANT {
             return None;
         }
@@ -1666,7 +1756,7 @@ pub struct Plate {
 
 impl Plate {
     fn new(text: &[u8], pinned: bool) -> Option<Self> {
-        if !(1..=8).contains(&text.len()) || text.first() == Some(&b' ') || text.last() == Some(&b' ')
+        if text.len() > 8 || text.first() == Some(&b' ') || text.last() == Some(&b' ')
             || !text.iter().all(|c| c.is_ascii_alphanumeric() || *c == b' ')
         {
             return None;
@@ -1682,8 +1772,14 @@ impl Plate {
         Self::new(text.as_bytes(), true)
     }
 
+    /// Empty for a blank plate.
     pub fn text(&self) -> &str {
         std::str::from_utf8(&self.bytes[..self.len as usize]).expect("validated ASCII plate")
+    }
+
+    /// The plate is on the car and shows no characters.
+    pub fn is_blank(&self) -> bool {
+        self.len == 0
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -1782,7 +1878,8 @@ pub fn read_controls(d: &[u8]) -> Option<[f32; 4]> {
 
 /// MELEE event data: phase (1 fights, 0 stops), the target's net id (0: no one), weapon, where the fighter is, and
 /// the move it starts (the game's 32-bit melee action hash; 0: none, and then it is not written, for older readers'
-/// sake nothing changes: they read the first 23 bytes).
+/// sake nothing changes: they read the first 23 bytes). A client also appends the u32 set of animations its game plays
+/// the move from; it is for the copy's game only, and is not read here.
 pub fn melee(phase: u8, target: u16, weapon: u64, at: [f32; 3], action: u32) -> Vec<u8> {
     let mut v = vec![phase];
     v.extend_from_slice(&target.to_le_bytes());
@@ -1937,25 +2034,16 @@ impl Item {
 ///
 /// Items wait in two places: `unsent` (queued, never on the wire) and `flight` (sent, not acked). Only what is in
 /// flight is looked at for a resend, and only when something there is due (`next_check`), so a flush of a channel
-/// with nothing to do costs a comparison. A NODE still unsent is replaced in place by a newer version of the same
-/// (entity, node): the receiver would drop the older one anyway, and a lost old version is no longer resent
-/// when a newer one exists (newest wins). Ported from the idea of `Waiting::put` in sixm's
-/// `crates/larp-net/src/outbox.rs` (commit 5f40c54, (c) the sixm contributors, GPL-3.0-or-later; see THIRD_PARTY.md).
+/// with nothing to do costs a comparison. Only the newest version of a NODE is worth sending: [`SendQueue`] keeps one of
+/// each while it waits, and what is resent goes as the version that waits, if one does.
 #[derive(Debug)]
 pub struct RelSend {
     /// The sequence number the next item sent gets: given when an item first goes out, not when it is queued, so
     /// what is urgent can go ahead of a bulk blob that is waiting its turn.
     next: u32,
-    /// Queued and never sent, in the order of their tickets (contiguous: the first is `unsent_first`).
-    unsent: VecDeque<Item>,
-    unsent_first: u32,
-    /// The ticket of the next item queued: what `push` returns (the sequence number it goes by, when no bulk blob
-    /// is sent ahead of it).
-    next_ticket: u32,
-    /// The ticket of the newest unsent NODE of each (entity, node).
-    unsent_node: HashMap<(u16, u8), u32>,
-    /// The ticket of the newest unsent ENTITY or GONE of each entity: a NODE is not moved across one.
-    unsent_barrier: HashMap<u16, u32>,
+    /// Queued and never sent. A ticket of it is what `push` returns: the sequence number the item goes by, when no bulk
+    /// blob is sent ahead of it.
+    unsent: SendQueue,
     /// Pieces of big blobs (a resource's files, a long event) waiting for their pace, and every blob queued behind
     /// them: they go after everything in `unsent`, at `bulk_bps` and with at most `bulk_window` in flight.
     bulk: VecDeque<Item>,
@@ -2014,9 +2102,7 @@ impl Default for RelSend {
     fn default() -> Self {
         RelSend {
             next: 1,
-            unsent: VecDeque::new(),
-            unsent_first: 1,
-            next_ticket: 1,
+            unsent: SendQueue::default(),
             bulk: VecDeque::new(),
             bulk_open: false,
             bulk_in_flight: 0,
@@ -2024,8 +2110,6 @@ impl Default for RelSend {
             bulk_at: 0,
             bulk_bps: 0,
             bulk_window: 256,
-            unsent_node: HashMap::new(),
-            unsent_barrier: HashMap::new(),
             flight: BTreeMap::new(),
             next_check: u64::MAX,
             resend_ms: 200,
@@ -2055,41 +2139,8 @@ impl RelSend {
             self.bulk.push_back(item);
             return 0;
         }
-        match &item {
-            Item::Node { net, node, version, .. } => {
-                let key = (*net, *node);
-                if let Some(&seq) = self.unsent_node.get(&key) {
-                    let across = self.unsent_barrier.get(net).is_some_and(|&b| b.wrapping_sub(seq) as i32 > 0);
-                    let at = seq.wrapping_sub(self.unsent_first) as usize;
-                    if !across {
-                        if let Some(Item::Node { version: old, .. }) = self.unsent.get(at) {
-                            if newer16(*version, *old) {
-                                self.unsent[at] = item;
-                                self.coalesced += 1;
-                                return seq;
-                            }
-                        }
-                    }
-                }
-                let ticket = self.next_ticket;
-                self.unsent_node.insert(key, ticket);
-                self.queue(item)
-            }
-            Item::Entity { net, .. } | Item::PlayerBaseline { net, .. } | Item::Gone { net } => {
-                self.unsent_barrier.insert(*net, self.next_ticket);
-                self.queue(item)
-            }
-            _ => self.queue(item),
-        }
-    }
-
-    fn queue(&mut self, item: Item) -> u32 {
-        let ticket = self.next_ticket;
-        self.next_ticket = ticket.wrapping_add(1);
-        if self.unsent.is_empty() {
-            self.unsent_first = ticket;
-        }
-        self.unsent.push_back(item);
+        let (ticket, replaced) = self.unsent.push(item);
+        self.coalesced += u64::from(replaced);
         ticket
     }
 
@@ -2171,13 +2222,10 @@ impl RelSend {
                 self.loss_ema = self.loss_ema * 0.9 + 0.1;
                 self.sent_total += 1;
                 f.sent = now_ms;
-                // A NODE that has a newer version waiting goes as that one (the newest is in the queue as well,
-                // so it is delivered either way, and what the receiver holds is never older than it was).
-                if let Item::Node { net, node, .. } = &f.item {
-                    if let Some(&q) = self.unsent_node.get(&(*net, *node)) {
-                        if let Some(newer @ Item::Node { .. }) = self.unsent.get(q.wrapping_sub(self.unsent_first) as usize) {
-                            f.item = newer.clone();
-                        }
+                // The version that waits is sent in its own turn too, so sending it here early loses nothing.
+                if let Item::Node { net, node, .. } = f.item {
+                    if let Some(waiting) = self.unsent.newest(net, node) {
+                        f.item = waiting.clone();
                     }
                 }
                 next = next.min(now_ms + wait);
@@ -2186,18 +2234,7 @@ impl RelSend {
             self.next_check = if full { now_ms } else { next };
         }
         while out.len() < max {
-            let Some(item) = self.unsent.pop_front() else { break };
-            let ticket = self.unsent_first;
-            self.unsent_first = ticket.wrapping_add(1);
-            if let Item::Node { net, node, .. } = &item {
-                if self.unsent_node.get(&(*net, *node)) == Some(&ticket) {
-                    self.unsent_node.remove(&(*net, *node));
-                }
-            }
-            if self.unsent.is_empty() {
-                self.unsent_barrier.clear();
-                self.unsent_node.clear();
-            }
+            let Some(item) = self.unsent.pop() else { break };
             self.send_new(item, false, now_ms, &mut out);
         }
         if !self.bulk.is_empty() {
@@ -2505,11 +2542,17 @@ mod tests {
         assert_eq!(pin.encode(), b"\x01S  1");
         assert_eq!(read_plate(&pin.encode()), Some(pin));
         assert_eq!(read_plate(b"\x019").unwrap().text(), "9");
-        for invalid in ["", " ", " A", "A ", "A\tB", "A\n", "A\0B", "AB-1", "Ä", "123456789"] {
+        for (blank, wire) in [(Plate::pinned("").unwrap(), &b"\x01"[..]), (read_plate(b"\0").unwrap(), b"\0")] {
+            assert!(blank.is_blank() && blank.text().is_empty());
+            assert_eq!(blank.encode(), wire);
+            assert_eq!(read_plate(wire), Some(blank));
+        }
+        assert!(!pin.is_blank());
+        for invalid in [" ", " A", "A ", "A\tB", "A\n", "A\0B", "AB-1", "Ä", "123456789"] {
             assert!(Plate::pinned(invalid).is_none());
             assert!(read_plate(format!("\0{invalid}").as_bytes()).is_none());
         }
-        for invalid in [&[][..], b"\0ab", b"\x01ab", b"\x02ABC", b"\0\xff"] {
+        for invalid in [&[][..], b"\0ab", b"\x01ab", b"\x02ABC", b"\x02", b"\0\xff"] {
             assert!(read_plate(invalid).is_none());
         }
     }
@@ -2864,7 +2907,7 @@ mod tests {
                 rng ^= rng << 17;
                 rng % 100 < loss
             };
-            let mut held: HashMap<(u16, u8), u16> = HashMap::new();
+            let mut held: std::collections::HashMap<(u16, u8), u16> = std::collections::HashMap::new();
             let mut events = Vec::new();
             let mut sent_events = 0u32;
             let mut version = [0u16; 3];
@@ -3060,6 +3103,9 @@ mod tests {
         let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0x6762_E804);
         assert_eq!(e.len(), 27);
         assert_eq!(read_melee(&e), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0x6762_E804)));
+        let mut with_clips = e.clone();
+        with_clips.extend_from_slice(&0x72B9_5DA7u32.to_le_bytes());
+        assert_eq!(read_melee(&with_clips), read_melee(&e));
         assert_eq!(read_melee(&e[..23]), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0)));
         assert_eq!(read_melee(&[0, 0, 0]), Some((0, 0, 0, [0.0; 3], 0)));
         assert_eq!(read_melee(&[1]), None);
@@ -3118,6 +3164,51 @@ mod tests {
         }
         let rto = s.resend_after();
         assert!((80..=250).contains(&rto), "rto={rto}");
+    }
+
+    #[test]
+    fn packed_snapshot_matches_client_fixture() {
+        let moved = [7, 8].map(|net| Moved { net, t: 42, pose: Pose::default() });
+        let caps = blob::NET_QUANT | blob::NET_PACKED;
+        let packets = Msg::encode_snapshot_quant_for(caps, 8, &moved, None, 1200);
+        let packet = &packets[0];
+        assert_eq!(packet, &[b'V', b'M', 26, 8, 0, 0, 0, 2, 0, 0x45, 0, 0, 0, 7, 42, 29, 1, 0, 0, 0, 8]);
+        for n in 0..packet.len() {
+            assert!(Msg::decode_snapshot_quant(&packet[..n], |_, _| None).is_none());
+        }
+        for (index, value) in [(8, 2), (12, 2), (15, 0)] {
+            let mut bad = packet.clone();
+            bad[index] = value;
+            assert!(unpack_snapshot(&bad).is_none());
+        }
+    }
+
+    #[test]
+    fn packed_chunks_are_independent_and_never_larger() {
+        let mut moved = Vec::new();
+        for net in 1..=64 {
+            let mut pose = Pose { pos: [-2160.0, -5700.0, 7.0], ..Pose::default() };
+            if net % 2 == 0 { pose.spin = Some([1.0, -2.0, 3.0]); }
+            if net % 3 == 0 { pose.rot = [1.0, -2.0]; }
+            moved.push(Moved { net, t: 1234, pose });
+        }
+        let caps = blob::NET_QUANT | blob::NET_PACKED;
+        for n in [0, 1, 64] {
+            let ack = Some((7, 9));
+            let raw = Msg::encode_snapshot_quant(4, &moved[..n], ack, 160);
+            assert_eq!(raw, Msg::encode_snapshot_quant_for(blob::NET_QUANT, 4, &moved[..n], ack, 160));
+            let packed = Msg::encode_snapshot_quant_for(caps, 4, &moved[..n], ack, 160);
+            assert_eq!(raw.len(), packed.len());
+            if n < 2 { assert_eq!(raw, packed); }
+            for (a, b) in raw.iter().zip(&packed).rev() {
+                assert!(b.len() <= a.len());
+                if b[2] == SNAPSHOT_PACKED {
+                    assert_eq!(unpack_snapshot(b).unwrap(), *a);
+                }
+                let decode = |bytes: &[u8]| Msg::decode_snapshot_quant(bytes, |_, _| panic!()).unwrap();
+                assert_eq!(decode(a), decode(b));
+            }
+        }
     }
 
     /// An absolute quantized position is exact to 2 mm out to 8,388 m and clamped beyond (docs/PROTOCOL.md).
