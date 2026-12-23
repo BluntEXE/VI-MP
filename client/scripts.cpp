@@ -2634,6 +2634,86 @@ int h_page_texture_copies(lua_State* L) {
     return 1;
 }
 
+// ---- DUI (nui.h, dui_surface.h): CreateDui and what goes with it ----------------------------------------
+const std::map<std::string, std::string>* duiFiles(const std::string& asked, std::string& name) {
+    for (const auto& [res, files] : g_files)
+        if (_stricmp(res.c_str(), asked.c_str()) == 0) {
+            name = res;
+            return &files;
+        }
+    return nullptr;
+}
+// A DUI's number from Lua; 0 (none) for anything else.
+uint32_t duiId(lua_State* L) {
+    int ok = 0;
+    const lua_Integer v = lua_tointegerx(L, 1, &ok);
+    return ok && v > 0 && v <= 0xFFFFFFFFll ? static_cast<uint32_t>(v) : 0;
+}
+int duiSide(lua_State* L, int i) {
+    const lua_Number v = lua_tonumber(L, i);
+    return v >= 1 && v <= 65535 ? static_cast<int>(v) : 0;
+}
+int h_dui_create(lua_State* L) {
+    size_t n = 0;
+    const char* url = luaL_checklstring(L, 1, &n);
+    std::string why;
+    const uint32_t id = nui::duiCreate(vmOf(L)->name, std::string(url, n), duiSide(L, 2), duiSide(L, 3), duiFiles, why);
+    lua_pushinteger(L, id);
+    if (!id) logLine("scripts: " + vmOf(L)->name + ": CreateDui: " + why);
+    return 1;
+}
+int h_dui_destroy(lua_State* L) {
+    nui::duiDestroy(duiId(L));
+    return 0;
+}
+int h_dui_available(lua_State* L) {
+    lua_pushboolean(L, nui::duiAvailable(duiId(L)));
+    return 1;
+}
+int h_dui_url(lua_State* L) {
+    size_t n = 0;
+    const char* url = luaL_checklstring(L, 2, &n);
+    nui::duiUrl(duiId(L), std::string(url, n), duiFiles);
+    return 0;
+}
+int h_dui_message(lua_State* L) {
+    size_t n = 0;
+    const char* json = luaL_checklstring(L, 2, &n);
+    nui::duiMessage(duiId(L), std::string(json, n));
+    return 0;
+}
+int h_dui_mouse(lua_State* L) {
+    const char* kind = luaL_checkstring(L, 2);
+    nui::duiMouse(duiId(L), kind, luaL_optstring(L, 3, "0"), luaL_optstring(L, 4, "0"));
+    return 0;
+}
+// (dui[, width, height[, perSecond]]) -> true, width, height; or false, why. No size: one of its own.
+int h_dui_texture(lua_State* L) {
+    std::string why;
+    uint32_t w = 0, h = 0;
+    bool ok = true;
+    if (!lua_isnoneornil(L, 2) || !lua_isnoneornil(L, 3)) {
+        w = static_cast<uint32_t>(duiSide(L, 2));
+        h = static_cast<uint32_t>(duiSide(L, 3));
+        ok = w && h;
+        if (!ok) why = "the texture is 16 to 4096 pixels a side";
+    }
+    const lua_Number rate = luaL_optnumber(L, 4, 30);
+    ok = ok && nui::duiTexture(duiId(L), w, h, rate >= 0 && rate <= 120 ? static_cast<uint32_t>(rate) : 30u, why);
+    lua_pushboolean(L, ok);
+    if (!ok) {
+        lua_pushstring(L, why.c_str());
+        return 2;
+    }
+    lua_pushinteger(L, w);
+    lua_pushinteger(L, h);
+    return 3;
+}
+int h_dui_texture_clear(lua_State* L) {
+    nui::duiClearTexture(duiId(L));
+    return 0;
+}
+
 // ---- NUI (nui.h) -------------------------------------------------------------------------------------
 int h_nui_message(lua_State* L) {
     nui::message(vmOf(L)->name, luaL_checkstring(L, 1));
@@ -3943,7 +4023,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"vehicle_sign", h_vehicle_sign},
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"remove_weapon", h_remove_weapon}, {"remove_all_weapons", h_remove_all_weapons}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
-        {"delete_entity", h_delete_entity}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
+        {"delete_entity", h_delete_entity}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"dui_create", h_dui_create}, {"dui_destroy", h_dui_destroy}, {"dui_available", h_dui_available}, {"dui_url", h_dui_url}, {"dui_message", h_dui_message}, {"dui_mouse", h_dui_mouse}, {"dui_texture", h_dui_texture}, {"dui_texture_clear", h_dui_texture_clear}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"colshape_create", h_colshape_create}, {"colshape_delete", h_colshape_delete}, {"colshape_kind", h_colshape_kind},
         {"colshape_data", h_colshape_data}, {"colshape_contains", h_colshape_contains}, {"colshape_detect", h_colshape_detect},

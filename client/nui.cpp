@@ -8,9 +8,11 @@
 
 #include "nui.h"
 
+#include "dui_surface.h"
 #include "gamewindow.h"
 #include "game_view.h"
 #include "nui_surface.h"
+#include "page_texture.h"
 
 #include <algorithm>
 #include <cstring>
@@ -39,6 +41,14 @@ enum : uint8_t {
     FROM_GAME_VIEW = 18,  // first local game view request, shared section named after the helper PID
     TO_ZINDEX = 19,
     TO_RAW_ROUTE = 20,
+    // CreateDui (cli/src/dui.rs); a helper older than it ignores them
+    TO_DUI_OPEN = 40,
+    TO_DUI_CLOSE = 41,
+    TO_DUI_URL = 42,
+    TO_DUI_MESSAGE = 43,
+    TO_DUI_MOUSE = 44,
+    FROM_DUI_SURFACE = 45,  // number, picture section, width, height, frame event
+    FROM_DUI_FAILED = 46,   // number, why
 };
 // The player's own pages (personal.h), apart from the resources' (an older page window ignores these kinds).
 enum : uint8_t { TO_PFILE = 7, TO_PPAGE = 8, TO_PDROP = 9, TO_PMESSAGE = 12 };
@@ -58,6 +68,15 @@ ResourceStartup* g_startup = nullptr;
 std::set<std::string> g_pages;
 std::map<std::string, std::set<std::string>> g_rawRoutes;
 std::set<std::string> g_personal;  // the player's own pages shown
+struct Dui {
+    uint32_t id = 0;  // 0: free
+    std::string res;  // whose
+    uint32_t w = 0, h = 0, tw = 0, th = 0;
+    bool drawn = false;
+};
+Dui g_duis[pagetex::kDuiSlots];
+uint32_t g_duiLast = 0;
+std::set<std::string> g_duiFiles;  // resources whose files went over for a DUI
 std::map<std::string, bool> g_keepInputByRes;
 std::string g_focusRes;    // the resource that holds the focus ("" none)
 bool g_kb = false, g_cursor = false;
@@ -188,7 +207,35 @@ void start() {
     log(std::string("started the page window: ") + cmd);
 }
 
+int duiIndex(uint32_t id) {
+    for (int i = 0; id && i < pagetex::kDuiSlots; ++i)
+        if (g_duis[i].id == id) return i;
+    return -1;
+}
+
+void duiForget(int i) {
+    pagetex::clear(pagetex::kSlots + i);
+    duisurf::close(i);
+    g_duis[i] = Dui{};
+}
+
+// The files of the resource whose page `url` is, unless they are over there already.
+void duiSendFiles(const std::string& url, const FilesOf& files) {
+    const std::string asked = duiResource(url);
+    std::string name;
+    const auto* have = asked.empty() ? nullptr : files(asked, name);
+    if (!have || g_pages.count(name) || !g_duiFiles.insert(name).second) return;
+    for (const auto& [p, bytes] : *have) {
+        if (p == kUiPageMarker) continue;
+        if (p.size() > 4 && p.compare(p.size() - 4, 4, ".lua") == 0) continue;  // scripts stay here
+        frame(TO_FILE, {&name, &p, &bytes});
+    }
+}
+
 void closeAll(const char* why) {
+    for (int i = 0; i < pagetex::kDuiSlots; ++i)
+        if (g_duis[i].id) duiForget(i);
+    g_duiFiles.clear();
     gameview::close();
     if (g_sock != INVALID_SOCKET) closesocket(g_sock);
     if (g_listen != INVALID_SOCKET) closesocket(g_listen);
@@ -322,6 +369,9 @@ void page(const std::string& res, const std::string& path, const std::map<std::s
 
 void drop(const std::string& res) {
     g_keepInputByRes.erase(res);
+    for (const Dui& d : g_duis)
+        if (d.id && d.res == res) duiDestroy(d.id);
+    const bool duiFiles = g_duiFiles.erase(res) != 0;
     auto routes = g_rawRoutes.find(res);
     if (routes != g_rawRoutes.end()) {
         const std::string disabled = "0";
@@ -329,7 +379,10 @@ void drop(const std::string& res) {
             for (const auto& route : routes->second) frame(TO_RAW_ROUTE, {&res, &route, &disabled});
         g_rawRoutes.erase(routes);
     }
-    if (!g_pages.erase(res)) return;
+    if (!g_pages.erase(res)) {
+        if (duiFiles && !g_failed) frame(TO_DROP, {&res});
+        return;
+    }
     if (g_focusRes == res) focus(res, false, false);
     frame(TO_DROP, {&res});
     shownChanged();
@@ -506,6 +559,23 @@ void poll(const std::function<void(const std::string&, const std::string&, const
                     if (!g_focusRes.empty()) nuisurf::setFocus(nuisurf::Focus{g_kb, g_cursor, keepInputOf(g_focusRes)}, g_focusRes);
                 }
             }
+        } else if (kind == FROM_DUI_SURFACE) {
+            std::string id, section, w, h, frameEv;
+            if (takeField(p, n, id) && takeField(p, n, section) && takeField(p, n, w) && takeField(p, n, h) && takeField(p, n, frameEv)) {
+                const unsigned long ww = strtoul(w.c_str(), nullptr, 10), hh = strtoul(h.c_str(), nullptr, 10);
+                const int i = duiIndex(static_cast<uint32_t>(strtoul(id.c_str(), nullptr, 10)));
+                if (i >= 0 && ww > 0 && hh > 0 && ww <= pagetex::kMaxSide && hh <= pagetex::kMaxSide) {
+                    duisurf::open(i, section, static_cast<uint32_t>(ww), static_cast<uint32_t>(hh), frameEv);
+                    if (g_duis[i].tw) duisurf::again(i);
+                    g_duis[i].drawn = true;
+                }
+            }
+        } else if (kind == FROM_DUI_FAILED) {
+            std::string id, said;
+            if (takeField(p, n, id) && takeField(p, n, said)) {
+                const int i = duiIndex(static_cast<uint32_t>(strtoul(id.c_str(), nullptr, 10)));
+                log("dui " + sanitizeLog(id) + (i >= 0 ? " (" + g_duis[i].res + ")" : std::string()) + ": " + sanitizeLog(said));
+            }
         } else if (kind == FROM_GAME_VIEW) {
             // Announced once per helper. A page may already have closed by the time we poll.
             if (g_ingameWanted && !gameview::open(g_procId))
@@ -576,6 +646,111 @@ void personalMessage(const std::string& name, const std::string& json) {
     frame(TO_PMESSAGE, {&name, &json});
 }
 
+std::string duiResource(const std::string& url) {
+    std::string low = url.substr(0, 256);
+    std::transform(low.begin(), low.end(), low.begin(), [](unsigned char c) { return static_cast<char>(c >= 'A' && c <= 'Z' ? c + 32 : c); });
+    size_t at = 0;
+    for (const char* start : {"nui://", "https://cfx-nui-"})
+        if (low.rfind(start, 0) == 0) at = std::strlen(start);
+    if (!at) return {};
+    return low.substr(at, low.find_first_of("/?#", at) - at);
+}
+
+uint32_t duiCreate(const std::string& res, const std::string& url, int w, int h, const FilesOf& files, std::string& why) {
+    constexpr int kMin = static_cast<int>(pagetex::kMinSide), kMax = static_cast<int>(pagetex::kMaxSide);
+    if (w < kMin || h < kMin || w > kMax || h > kMax) return why = "the size is 16 to 4096 pixels a side", 0;
+    int i = 0;
+    while (i < pagetex::kDuiSlots && g_duis[i].id) ++i;
+    if (i == pagetex::kDuiSlots) return why = std::to_string(pagetex::kDuiSlots) + " are open already, the most at once", 0;
+    start();
+    if (g_failed) return why = "resource pages are off (vimp.log says why)", 0;
+    if (++g_duiLast == 0) g_duiLast = 1;
+    Dui& d = g_duis[i];
+    d.id = g_duiLast;
+    d.res = res;
+    d.w = static_cast<uint32_t>(w);
+    d.h = static_cast<uint32_t>(h);
+    duiSendFiles(url, files);
+    const std::string id = std::to_string(d.id), ws = std::to_string(w), hs = std::to_string(h);
+    frame(TO_DUI_OPEN, {&id, &url, &ws, &hs});
+    log("dui " + id + " of " + res + ": " + ws + "x" + hs + " " + sanitizeLog(url.substr(0, 200)));
+    return d.id;
+}
+
+void duiDestroy(uint32_t id) {
+    const int i = duiIndex(id);
+    if (i < 0) return;
+    duiForget(i);
+    const std::string sid = std::to_string(id);
+    if (!g_failed) frame(TO_DUI_CLOSE, {&sid});
+}
+
+bool duiAvailable(uint32_t id) {
+    const int i = duiIndex(id);
+    return i >= 0 && g_duis[i].drawn;
+}
+
+bool duiUrl(uint32_t id, const std::string& url, const FilesOf& files) {
+    if (duiIndex(id) < 0) return false;
+    duiSendFiles(url, files);
+    const std::string sid = std::to_string(id);
+    frame(TO_DUI_URL, {&sid, &url});
+    return true;
+}
+
+bool duiMessage(uint32_t id, const std::string& json) {
+    if (duiIndex(id) < 0) return false;
+    const std::string sid = std::to_string(id);
+    frame(TO_DUI_MESSAGE, {&sid, &json});
+    return true;
+}
+
+bool duiMouse(uint32_t id, const char* kind, const std::string& a, const std::string& b) {
+    if (duiIndex(id) < 0) return false;
+    const std::string sid = std::to_string(id), k = kind;
+    frame(TO_DUI_MOUSE, {&sid, &k, &a, &b});
+    return true;
+}
+
+bool duiTexture(uint32_t id, uint32_t& tw, uint32_t& th, uint32_t perSecond, std::string& why) {
+    const int i = duiIndex(id);
+    if (i < 0) return why = "there is no such DUI", false;
+    Dui& d = g_duis[i];
+    const int slot = pagetex::kSlots + i;
+    bool ok = false;
+    if (tw || th) {
+        ok = pagetex::set(slot, pagetex::Ask{0, 0, 1, 1, tw, th}, why);
+    } else if (d.tw) {
+        tw = d.tw;
+        th = d.th;
+        ok = true;
+    } else {
+        why = "it is too small for a texture of its own";
+        for (int n = 0; n < duisurf::kSizes && !ok; ++n) {
+            const duisurf::Size s = duisurf::textureSize(d.w, d.h, n);
+            if (!s.w) continue;
+            const float fw = static_cast<float>(d.w), fh = static_cast<float>(d.h);
+            ok = pagetex::set(slot, pagetex::Ask{static_cast<float>((d.w - s.w) / 2) / fw, static_cast<float>((d.h - s.h) / 2) / fh,
+                                                 static_cast<float>(s.w) / fw, static_cast<float>(s.h) / fh, s.w, s.h}, why);
+            tw = s.w;
+            th = s.h;
+        }
+    }
+    if (!ok) return false;
+    pagetex::setRate(slot, perSecond);
+    d.tw = tw;
+    d.th = th;
+    duisurf::again(i);
+    return true;
+}
+
+void duiClearTexture(uint32_t id) {
+    const int i = duiIndex(id);
+    if (i < 0) return;
+    pagetex::clear(pagetex::kSlots + i);
+    g_duis[i].tw = g_duis[i].th = 0;
+}
+
 bool hasPersonal() { return !g_personal.empty(); }
 
 bool usable() { return !g_failed; }
@@ -589,6 +764,9 @@ bool openDevTools() {
 void reset(const std::string& keep) {
     std::set<std::string> pages = g_pages;
     for (const auto& [res, routes] : g_rawRoutes) pages.insert(res);
+    for (const Dui& d : g_duis)
+        if (d.id) pages.insert(d.res);
+    pages.insert(g_duiFiles.begin(), g_duiFiles.end());
     for (auto& r : pages)
         if (r != keep) drop(r);
     g_keepInputByRes.clear();
@@ -597,6 +775,7 @@ void reset(const std::string& keep) {
 
 void shutdown() {
     gameview::close();
+    duisurf::stop();
     nuisurf::stop();  // the hook and the in-game window first: they belong to this module
     if (g_sock != INVALID_SOCKET) closesocket(g_sock);
     if (g_listen != INVALID_SOCKET) closesocket(g_listen);

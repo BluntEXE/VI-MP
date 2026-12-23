@@ -65,6 +65,8 @@ use wry::{WebContext, WebViewBuilder};
 
 #[path = "game_view.rs"]
 mod game_view;
+#[path = "dui.rs"]
+mod dui;
 
 // Frame kinds (client/nui.cpp has the same).
 const TO_FILE: u8 = 1;
@@ -92,6 +94,14 @@ const TO_SURFACE_OFF: u8 = 16;
 const FROM_GAME_VIEW: u8 = 18;
 const TO_ZINDEX: u8 = 19;
 const TO_RAW_ROUTE: u8 = 20;
+// CreateDui (cli/src/dui.rs), numbers apart from the pages'.
+const TO_DUI_OPEN: u8 = 40;
+const TO_DUI_CLOSE: u8 = 41;
+const TO_DUI_URL: u8 = 42;
+const TO_DUI_MESSAGE: u8 = 43;
+const TO_DUI_MOUSE: u8 = 44;
+const FROM_DUI_SURFACE: u8 = 45;
+const FROM_DUI_FAILED: u8 = 46;
 /// In-game mode: how long the capture may run, with a page shown, before its first picture; past it the window
 /// mode takes over (vimp.asi has not heard FROM_SURFACE yet, so it is still in the window mode).
 const FIRST_PICTURE_WAIT: Duration = Duration::from_secs(10);
@@ -532,6 +542,8 @@ enum Ev {
     /// In-game mode: the game's keys and mouse (nui_surface.rs).
     Input(Vec<crate::nui_surface::InputEvent>),
     RootReady,
+    /// A DUI's page has loaded: its number, and whether it is the root page (dui.rs).
+    DuiReady(u32, bool),
     Tick,
     Quit(String),
 }
@@ -846,6 +858,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("nui: cannot start WebView2 (is the WebView2 runtime installed?): {e}"))?;
     install_cfx_nui_protocol(&webview, cfx_files, native.clone(), writer.clone());
     let views = game_view::install(&webview, writer.clone(), surface_mode);
+    let mut duis = dui::Duis::new(files.clone(), native.clone(), writer.clone(), event_loop.create_proxy(), surface_mode);
     if std::env::var_os("VIMP_NUI_DEVTOOLS").is_none() {
         game_like(&webview);
     }
@@ -1010,7 +1023,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
 
-    event_loop.run(move |event, _, flow| {
+    event_loop.run(move |event, target, flow| {
         *flow = ControlFlow::Wait;
         let ev = match event {
             Event::UserEvent(ev) => ev,
@@ -1047,7 +1060,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 let msg = format!("ready (flushed {n} queued)");
                 send(&writer, FROM_LOG, &[b"root", msg.as_bytes()]);
             }
+            Ev::DuiReady(id, root) => duis.ready(id, root),
             Ev::Tick => {
+                duis.tick();
                 let expired: Vec<u32> = native.borrow().pending.iter()
                     .filter(|(_, c)| c.started.elapsed() >= Duration::from_secs(30))
                     .map(|(id, _)| *id).collect();
@@ -1161,6 +1176,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             me,
                             format!("Local\\vimp-nui-surface-{me_pid}"),
                             frame_event.clone().expect("made with surface_mode"),
+                            crate::nui_surface::MIN_PICTURE_INTERVAL_100NS,
                             announce,
                             log,
                         ) {
@@ -1335,7 +1351,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         let raw = f.get(2).is_some();
                         let text = if raw { base64(f.get(1).map_or(&[], Vec::as_slice)) } else { s(1) };
                         let metadata = f.get(2).map(|_| format!(r#","metadata":{},"binary":true"#, js_str(&s(2)))).unwrap_or_default();
-                        emit(RootMsg::plain(format!(r#"{{"t":"reply","id":{id},"text":{}{metadata}}}"#, js_str(&text))));
+                        let reply = |id: &str| format!(r#"{{"t":"reply","id":{id},"text":{}{metadata}}}"#, js_str(&text));
+                        if !duis.reply(id, reply) {
+                            emit(RootMsg::plain(reply(&id.to_string())));
+                        }
                     }
                     TO_DEVTOOLS => {
                         open_devtools(&webview, &writer);
@@ -1356,14 +1375,27 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             if routes.is_empty() { native.routes.remove(&res); }
                         }
                         drop(native);
-                        emit(RootMsg::plain(format!(r#"{{"t":"rawroute","res":{},"name":{},"enabled":{}}}"#,
-                            js_str(&res), js_str(&name), s(2) == "1")));
+                        let json = raw_route_json(&res, &name, s(2) == "1");
+                        duis.raw_route(&json);
+                        emit(RootMsg::plain(json));
                     }
+                    TO_DUI_OPEN => {
+                        let n = |i: usize| s(i).parse::<u32>().unwrap_or(0);
+                        duis.create(target, &mut web, n(0), &s(1), n(2), n(3));
+                    }
+                    TO_DUI_CLOSE => duis.destroy(s(0).parse().unwrap_or(0)),
+                    TO_DUI_URL => duis.navigate(s(0).parse().unwrap_or(0), &s(1)),
+                    TO_DUI_MESSAGE => duis.message(s(0).parse().unwrap_or(0), &s(1)),
+                    TO_DUI_MOUSE => duis.mouse(s(0).parse().unwrap_or(0), &s(1), &s(2), &s(3)),
                     _ => {}
                 }
             }
         }
     });
+}
+
+fn raw_route_json(res: &str, name: &str, enabled: bool) -> String {
+    format!(r#"{{"t":"rawroute","res":{},"name":{},"enabled":{enabled}}}"#, js_str(res), js_str(name))
 }
 
 /// Intercepts `https://cfx-nui-<resource>/<path>` inside WebView2 so every resource runs in its own isolated
