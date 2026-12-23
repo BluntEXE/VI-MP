@@ -838,6 +838,23 @@ fn the_dead_take_no_hits() {
     assert_eq!(r.f[1].hurts.len(), 1, "the living take theirs");
 }
 
+/// Nor one that the scripts still had when the news of the death came: the server takes in all that waits for it, and only
+/// then do the scripts get the hits.
+#[test]
+fn the_dead_take_no_hits_from_the_scripts() {
+    let mut r = Ring::new(&[Game::Plain; 2], net(50, 0, 0.0), 962);
+    assert!(r.scripted);
+    let victim = r.id(1);
+    r.land(0, victim);
+    r.f[1].alive_at = Some(r.w.now + 60); // dies in the same frame, and is back before a hurt can be there
+    r.run(1_000);
+    assert_eq!(r.f[1].hurts, [], "their next life took it");
+
+    r.land(0, victim);
+    r.run(200);
+    assert_eq!(r.f[1].hurts.len(), 1, "the living take theirs");
+}
+
 /// How a fighter goes in the middle of a fight.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Goes {

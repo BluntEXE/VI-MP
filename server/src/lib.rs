@@ -3851,12 +3851,13 @@ impl Core {
         self.blob_to(owner, blob::KIND_NPC_HURT, &blob::npc_hurt(npc, id, verdict.damage, weapon));
     }
 
-    /// Tells `target` that `from` hurt them (KIND_HURT), unless one of them is gone or the target takes no hits. A
-    /// script may have changed the damage since it was judged, so the cap is applied again. `life`: as the HIT said it.
+    /// Tells `target` that `from` hurt them (KIND_HURT), unless one of them is gone, or the target takes no hits or has
+    /// died since the hit was judged: it waited for the scripts. A script may have changed the damage, so the cap is
+    /// applied again. `life`: as the HIT said it.
     pub fn deliver_hurt(&mut self, from: u16, target: u16, damage: u16, weapon: u64, life: Option<u8>) {
         let shooter_on = self.players.contains_key(&from);
         let now = self.now;
-        let Some(victim) = self.players.get_mut(&target).filter(|p| shooter_on && p.combat) else {
+        let Some(victim) = self.players.get_mut(&target).filter(|p| shooter_on && p.combat && !p.dead) else {
             self.combat.hits_dropped += 1;
             return;
         };
