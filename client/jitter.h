@@ -9,7 +9,6 @@
 //                (a LAN plays exactly as before) nor over delay_max_ms. With delay_ms=120 a player with a 60 ms ping
 //                and another with 80 ms (one way 30 + 40, the tick 0-50) ran past their newest pose often: it was
 //                carried forward by its velocity, then pulled back when the next one came (the copy shook).
-//   - Vehicles : vehicleParams uses a shorter interval and caps the target (vehicleDelayLimit).
 //   - Delay    : one remote's delay, moved toward its sender's target a little each frame: up at 0.15 ms a ms (the
 //                copy plays at 0.85x for a moment), down at 0.03 (1.03x). A step would make it jump.
 //   - ClockSlew: the clock offset used to draw and to stamp what we send, moved toward the PING/PONG estimate at
@@ -36,23 +35,6 @@ struct Params {
     float fallRate = 0.03f;   // and while it comes down
     int stallMs = 150;        // delay_stall_ms: see ownStall (0: every pose counts, as before)
 };
-
-// Limit the gap to the local player in both fixed and adaptive playback.
-// A lower delay_ms requested by the server or client still takes effect.
-inline int vehicleDelayLimit(int delayMs) {
-    return std::clamp(delayMs, 0, 70);
-}
-
-// A vehicle can keep moving past its newest pose. Aim for half a pose
-// interval of headroom after the usual arrival time and predict the rest.
-// Bound the delay even on a slow connection: at 30 m/s 100 ms is 3 m.
-inline Params vehicleParams(Params k) {
-    k.maxMs = vehicleDelayLimit(k.minMs);
-    k.minMs = std::min(k.maxMs, 50);
-    k.intervalMs = (k.intervalMs + 1) / 2;
-    k.marginMs = 0;
-    return k;
-}
 
 // Our own pass came `passGapMs` after the one before (the game stood still: loading, a hitch). What it reads waited for
 // us, not on the network: it is not counted as lateness. Counted, one 1.7 s hitch of ours took the delay of a sender on

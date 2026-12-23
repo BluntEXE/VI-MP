@@ -135,15 +135,12 @@ inline float runOn(float heading, float rate, float dtS) {
     return heading + std::remainder(rate * dtS, kTwoPi);
 }
 
-// Use driving assists between recorded poses or during short prediction.
-// Before the first sample the copy is waiting for its timeline to start.
-inline bool carPoseFresh(int newestAgeMs, int sinceFirstMs, int predictMs) {
-    return newestAgeMs < 0 ? sinceFirstMs >= 0 : newestAgeMs < predictMs;
-}
-
-// Past the newest pose, continue along the arc at the last heading rate.
-// At 30 m/s and 0.5 rad/s, going straight would miss the turn by 0.3 m
-// after 200 ms. Beyond car_predict_ms, brake to a stop in kCarBrakeS.
+// ---- a car past its newest pose (drawn in the present: vimp.cpp carTime) ----
+// A remote car is drawn where its driver is now, not where it was: past its newest pose by up to car_predict_ms (the
+// pose's age), carried on by its velocity. Carried straight, a car in a bend leaves it outward (at 30 m/s and 0.5 rad/s,
+// 0.3 m in 200 ms, 1.1 m in 400): its velocity is turned at its heading rate as it goes (a steady turn, an arc). Past
+// that horizon its driver has gone quiet (poses lost, a pause): it brakes to a stop in kCarBrakeS instead of running on
+// at speed. No code taken from another project: the steady-turn arc is the textbook one.
 constexpr float kMinTurnRate = 0.05f; // rad/s: ignore small fluctuations on a straight when correcting a copy
 constexpr float kMaxTurnRate = 3.0f;  // rad/s: a sent heading rate past this is not trusted (a spin-out, a reset)
 constexpr float kMaxTurn = 1.5f;      // rad: the most a car is turned past its newest pose
@@ -164,19 +161,42 @@ inline float bikeYaw(float heading, float pitch, float roll) {
     return heading + weight * std::remainder(std::atan2(y, x) - heading, kTwoPi);
 }
 
+// Give fresh poses the full assist. Fade it over the second half of the
+// prediction window. On the wheels, allow one more correction width for
+// the suspension to settle instead of switching on a small change in gap.
+inline float bikeAssist(int ageMs, int predictMs, float gap, bool wheels) {
+    const int end = std::min(predictMs, 300);
+    if (ageMs < 0 || ageMs >= end) return 0.f;
+    const float age = std::min(1.f, 2.f * (end - ageMs) / end);
+    if (gap < 1.2f) return age;
+    return wheels ? std::min(age, std::max(0.f, 2.f - gap / 1.2f)) : 0.f;
+}
+
+inline float bikeBlend(float local, float target, float weight) {
+    if (weight >= 1.f) return target;
+    return local + weight * (target - local);
+}
+
 // Leave room for the rider to balance the bike. The suspension on a banked
 // copy can settle several degrees short of the driver's lean. Close only the
 // excess and limit the change from the previous frame, even on a reversal.
-inline float bikeLean(float roll, float previous, float target, uint64_t frameMs) {
+inline float bikeLean(float roll, float previous, float target, uint64_t frameMs, float assist = 1.f,
+                      float maxRate = 0.0035f) {
     if (!frameMs || frameMs > 100 || !(std::fabs(previous) < 1.05f)) return roll;
     const float slack = 0.06f + 0.08f * std::fabs(target);
     const float gap = target - roll;
     if (std::fabs(gap) <= slack) return roll;
     const float aim = target - std::copysign(slack, gap);
-    const float step = std::min(frameMs * 0.0035f, 0.16f);
+    // Fade the step from the previous bank. Scaling the correction from
+    // the current reading instead can undo that bank on every rebound.
+    const float step = std::min(frameMs * maxRate, 0.16f) * assist;
     const float next = previous + std::clamp(aim - previous, -step, step);
     // Never undo progress the bike made on its own.
     return std::clamp(next, std::min(roll, aim), std::max(roll, aim));
+}
+
+inline float bikeTiltRate(float rate) {
+    return 0.0016f + 0.0007f * std::min(2.0f, std::fabs(rate));
 }
 
 inline bool bikeCompressed(float dz, float rollError, float yawError) {
@@ -194,8 +214,14 @@ inline float bikeTilt(float angle, float rate, int ageMs) {
 inline float bikePitch(float pitch, float target, float rate, uint64_t frameMs) {
     const float gap = target - pitch;
     if (!frameMs || frameMs > 100 || std::fabs(gap) <= 0.035f) return pitch;
-    const float step = frameMs * (0.0016f + 0.0007f * std::min(2.0f, std::fabs(rate)));
+    const float step = frameMs * bikeTiltRate(rate);
     return pitch + std::clamp(gap, -step, step);
+}
+
+// A kerb can launch only the copy even while the rider is climbing.
+// Allow the same spare speed above a climb as above a level road.
+inline bool bikeExtraRise(float vz, float targetVz) {
+    return vz > std::max(targetVz, 0.f) + 1.5f;
 }
 
 inline float bikeRise(float vz, float pitch, float dz, float targetVz) {

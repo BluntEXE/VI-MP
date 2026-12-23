@@ -936,7 +936,7 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 
 | Key | Default | Units / values | Description |
 |---|---|---|---|
-| `delay_ms` / `delay_max_ms` / `adaptive_delay` | `70` / `400` / `1` | **ms** / **ms** / bool | Adaptive playback on foot uses these bounds. Vehicles target 50 to 70 ms, capped by `delay_ms`, or use the cap as a fixed delay with adaptation off. |
+| `delay_ms` / `delay_max_ms` / `adaptive_delay` | `70` / `400` / `1` | **ms** / **ms** / bool | Remote player interpolation buffer bounds. |
 | `teleport_m` | `8` | **meters** | Distance threshold to snap a lagging remote ped. |
 | `players_only` / `empty_world` | `1` / `1` | bool | Suppress local single-player ambient peds/traffic/generators. |
 | `world_sweep` / `world_sweep_radius` | `2` / `300` | **s** / **meters** | Periodic cleanup of stray local entities when `players_only=1`. |

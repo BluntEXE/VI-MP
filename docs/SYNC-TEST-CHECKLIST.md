@@ -117,6 +117,9 @@ stop simulating between updates. Cross a kerb, then lift the front wheel on clea
 Watch from the side for a flickering lean, tyres dipping into the road or a jump as the rider
 comes back. Compare the two recordings with the logs from that run. Separate assisted steps
 ('carried') from full resets ('put back at once'). Record any seat change or collision separately.
+Repeat with variable latency so the newest pose crosses 150 ms in both directions. Check for
+abrupt changes in lean and heading, including as the pose nears the prediction limit.
+Cross that limit several times in one bend. Watch for an extra hop by the copy on the kerb.
 Check wheelies, stoppies and pedalling on both clients.
 
 ## Freeroam: a resource's scripted camera
@@ -234,7 +237,7 @@ communication is not covered.
 | F15 | always on | on | `teleport:` | Teleport (script, respawn): the copy appears there without sliding the way |
 | F16 | always on | on | `slowmo:` | Caps Lock (the special ability), Shift or the weapon wheel never slow the game down in a session; the log says which button the game read (`Caps Lock down: ...`) and the keys down when the world slowed |
 | #120 | `set vimp_big_map_key M`, `set vimp_map_reveal 1` | not set (`big_map_key`, `map_reveal`) | `map:` | M opens and closes the full map for every player, with nothing in their `vimp.ini`; the fog is lifted. A `big_map_key` of the player's own still wins |
-| V6 | `set vimp_car_predict_ms 300` to tune it (`0`..`500`) | `300` | `car N: drawn` | Two players drive side by side at speed, then one pulls ahead, takes a bend and brakes hard. Compare both recordings at the same clock time, then account for playback delay when checking the path. Repeat with jitter and with adaptive delay off. The default vehicle target is 50 to 70 ms. The first log value is the mean signed offset in ms from the newest pose. Negative means playback is earlier and positive means it has passed that pose. The second value is the mean delay in ms behind the shared clock. Check for sudden corrections. Interrupt vehicle poses long enough to see the copy continue moving, then brake to a stop. Restore the stream and check recovery, allowing immediate placement beyond `car_snap` |
+| V6 | `set vimp_car_predict_ms 300` to tune it (`0`..`500`) | `300` | `car N: drawn` | Two players drive side by side at speed, then one pulls ahead, takes a bend and brakes hard. On each screen the other car is where its driver sees it (side by side is side by side, not a car length behind) and moves smoothly, with no lurch when a pose comes: `car N: drawn ... ms past its newest pose, ... ms behind the present` says about 0 ms behind on a normal line, and its steps eased in stay under a metre or two. Over a bad line (or a lost second) the car brakes to a stop, then is eased to where it is, not thrown there |
 | S24–S26 | always on | on | `polish:` | Ride bike, boat, heli/plane with 2 players |
 | F10 | always on | on | `stance:` | Get knocked down (a car, a blow, a fall that ragdolls you): the copy falls too and gets up when you do, where you are (`goes down (ragdoll)`, `is down`, `gets up`) |
 | F9 | always on | on | `fall:` / `stance:` | Walk or run off a ledge or a roof (one storey, then higher): the copy falls from where you are and lands on its feet or rolls with you, not lying down (`falls: ...`, `its copy falls itself`, `lands (... s falling)`); if you ragdoll, it goes down with you. Your own log says `motion: ours falls` when your game tells the fall |

@@ -38,21 +38,6 @@ static void latenessTests() {
     s.add(5000, 0, k.window);
     CHECK(s.target(k) == k.minMs);
     CHECK(s.pct(1.0f) == 1000);  // capped
-    // Vehicle playback gives up some interpolation to stay close to the driver.
-    k.minMs = 70;
-    k.intervalMs = 33;
-    const auto car = vehicleParams(k);
-    CHECK(s.target(car) == 57 && s.target(k) == 83);
-    CHECK(l.target(car) == 70 && l.target(k) == 400);
-    CHECK(Lateness{}.target(car) == 50);
-    k.minMs = 30;
-    CHECK(s.target(vehicleParams(k)) == 30);
-    CHECK(vehicleDelayLimit(400) == 70 && vehicleDelayLimit(30) == 30 && vehicleDelayLimit(0) == 0);
-    Delay delay;
-    CHECK(delay.step(70, 100, car) == 70);
-    CHECK(delay.step(30, 200, vehicleParams(k)) == 67);  // changing the server setting must not jump forward
-    for (uint64_t t = 300; t <= 1600; t += 100) delay.step(30, t, vehicleParams(k));
-    CHECK(delay.ms == 30);
 }
 
 // Compare the exact target against a fully sorted reference after each mutation and on repeated reads of the

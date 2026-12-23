@@ -220,7 +220,7 @@ The settings most servers touch (all of them, with defaults, are in
 | `vimp_tick_hz` | `20` | Snapshots a second (10 to 128) |
 | `setr vimp_pose_hz` | `20` | Only for clients before 0.3.3: poses a second they send. Newer clients always send 30 |
 | `setr vimp_error_blend_ms` | `200` | A late pose's step is eased out over this many ms instead of being followed at once; `0` follows it at once, as before ([sync rates](SERVER-API.md#sync-rates)) |
-| `setr vimp_car_predict_ms` | `300` | Vehicles buffer 50 to 70 ms by default. When the next pose is late, predict motion for up to this many ms (`0` to `500`) before braking |
+| `setr vimp_car_predict_ms` | `300` | A remote car is drawn where its driver is now, carried past its newest pose by at most this many ms (`0` to `500`) |
 | `setr vimp_ped_run_on_ms` | `150` | How long a person's copy keeps moving past its newest pose (`0` to `250`; `250` as before) |
 | `setr vimp_sync_hz` | none | Every send rate at once (poses, people, traffic, aim, car controls, motion), each within its range: [the list](SERVER-API.md#sync-rates) |
 | `vimp_min_client_version` | `server` | The oldest game version let in ([below](#7-versions-and-updates)) |
