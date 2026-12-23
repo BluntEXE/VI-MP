@@ -5,7 +5,8 @@ tools/gen_fivem_natives.py and tools/gen_docs_catalog.py so both see the same na
   (_0x<hash>) when "name" is null. Only add one with evidence, written in "how".
 - "param_types": parameters the NativeDB has wrong for a native it names right.
 - "aliases": a second name for a native the NativeDB already names; both can be called.
-- "natives": names for natives the NativeDB leaves unnamed.
+- "natives": names for natives the NativeDB leaves unnamed. One with "by" came from a contributor: it can also have
+  "from", "via" and "source_confidence" as below, and scripts can still call it as N_0x<hash>.
 - "community": names a contributor (in "contributors") brought for natives the NativeDB leaves unnamed. They are marked
   confidence "community" with "by" (the contributor), "from" and "via" (the projects in "sources" the name comes from)
   and "source_confidence", and keep their unnamed name as "unnamed_alias", so scripts that call them as N_0x<hash>
@@ -72,6 +73,14 @@ def apply(natives, src_name, ours=None):
             entry["namespace"] = v["namespace"]
         entry["confidence"] = "vimp"
         entry["vimp_how"] = v.get("how", "")
+        if v.get("by"):
+            if v["by"] not in ours.get("contributors", {}):
+                raise SystemExit(f"natives_vimp_names.json: {nid}: {v['by']} is not in contributors")
+            entry["by"] = v["by"]
+            entry["unnamed_alias"] = old
+            for k in ("from", "via", "source_confidence"):
+                if v.get(k):
+                    entry[k] = v[k]
         natives[v["name"]] = entry
     contributors = ours.get("contributors", {})
     sources = ours.get("sources", {})

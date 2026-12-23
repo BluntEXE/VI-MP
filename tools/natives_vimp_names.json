@@ -5,6 +5,11 @@
       "id": "0x6DEF2C9A2589560C",
       "ret": "uint64",
       "how": "Client modelOf and the GetEntityModel script wrapper use the whole 64-bit result on build 1.0.2.1; see client/vimp.cpp and client/scripts.cpp. Unlike GetHashKey this is a game model key, not a 32-bit name hash."
+    },
+    "_0xB8F41C8FCC445A9F": {
+      "id": "0xB8F41C8FCC445A9F",
+      "ret": "uint64",
+      "how": "_GET_DOOR_FROM_HASH (below). Read in the exe, build 1.0.2.1: its handler returns the door record's 64-bit id, the one IS_DOOR_CLOSED reads as 64 bits."
     }
   },
   "param_types": {
@@ -189,12 +194,177 @@
         "bool"
       ],
       "how": "Game build 1.0.2.1, disassembled: takes (doorId64, flagMask64, enabled) and sets/clears script flag bits on the door record (+0x38). Checked in game."
+    },
+    "0x07956039D15A7F34": {
+      "name": "RELEASE_PED_VISIBILITY_TRACKING",
+      "namespace": "PED",
+      "params": [
+        "entity"
+      ],
+      "how": "Game build 1.0.2.1 (257 story script calls; counterpart to REQUEST_PED_VISIBILITY_TRACKING 0x67DFC8F39FF4422D). Checked in game on player and NPC peds. Pull request #604. Read in the exe: it empties the ped's list of tracked points and sets its state to -1. REQUEST_PED_VISIBILITY_TRACKING does nothing in this build.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:context+layout"
+    },
+    "0xE938BD84E5FBA373": {
+      "name": "CLEAR_PED_TARGET_ACTION_DISABLE_FLAG",
+      "namespace": "PED",
+      "params": [
+        "entity",
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (164 story script calls; clears the flag bit set by SET_PED_TARGET_ACTION_DISABLE_FLAG 0x66E4AFB22913D6D9). Checked in game. Pull request #604. Read in the exe: it calls the function SET_PED_TARGET_ACTION_DISABLE_FLAG calls, with false for true.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour+list"
+    },
+    "0x2BFDD4D201674F42": {
+      "name": "IS_PED_INCAPACITATED",
+      "namespace": "PED",
+      "params": [
+        "entity"
+      ],
+      "ret": "bool",
+      "how": "Game build 1.0.2.1 (15 story script calls; counterpart to SET_PED_CAN_BE_INCAPACITATED 0x2753BEA2BB08AA07). Checked in game on healthy, damaged, and dead peds. Pull request #604. Read in the exe: it returns one state bit of the ped. Nobody has seen it return true yet.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-ghidra-consensus-3"
+    },
+    "0xB8F41C8FCC445A9F": {
+      "name": "_GET_DOOR_FROM_HASH",
+      "namespace": "OBJECT",
+      "how": "Game build 1.0.2.1 (9823 story script calls): resolves a door handle from a door hash, feeding IS_DOOR_CLOSED and SET_DOOR_FLAG_ENABLED. Checked in game. Pull request #605. Read in the exe: it looks the hash up and returns the 64-bit door id IS_DOOR_CLOSED takes. In game only the hash 0 was tried, and it gave 0.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour-medium"
+    },
+    "0xCF71285B5BAF0D63": {
+      "name": "DOES_TEXT_BLOCK_EXIST",
+      "namespace": "HUD",
+      "how": "Game build 1.0.2.1 (88 story script calls). Checked in game across 3 runs: returned true for valid text block 0x8321A1B0 (ie_pracq) and false for invalid 0x12345678. Pull request #607.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour+list"
+    },
+    "0x0AEFBBF666EBA88C": {
+      "name": "TEXT_BLOCK_REQUEST",
+      "namespace": "HUD",
+      "how": "Game build 1.0.2.1 (227 story script calls). Checked in game across 3 full load/unload cycles on 0x8321A1B0 (ie_pracq): returned true and caused TEXT_BLOCK_IS_LOADED to flip false -> true within 50ms. Pull request #607.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour+list-signature-differs"
+    },
+    "0xDBAB40D05DCF1C47": {
+      "name": "TEXT_BLOCK_IS_LOADED",
+      "namespace": "HUD",
+      "how": "Game build 1.0.2.1 (112 story script calls). Checked in game across 3 full cycles on 0x8321A1B0 (ie_pracq): false before request, true after TEXT_BLOCK_REQUEST, false after TEXT_BLOCK_DELETE; false for invalid 0x12345678. Pull request #607.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:model-verified-medium"
+    },
+    "0xB256518B77DAB261": {
+      "name": "TEXT_BLOCK_DELETE",
+      "namespace": "HUD",
+      "how": "Game build 1.0.2.1 (174 story script calls). Checked in game across 3 full cycles on 0x8321A1B0 (ie_pracq): caused TEXT_BLOCK_IS_LOADED to flip true -> false within 50ms. Pull request #607.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:model-verified-medium"
+    },
+    "0x152651B84D5E9BBB": {
+      "name": "TASK_GO_TO_COORD_WHILE_AIMING_AT_ENTITY",
+      "namespace": "TASK",
+      "how": "Hash rule: swapped+inverted GTA V id 0xB2A16444EAD9AE47 (TASK_GO_TO_COORD_WHILE_AIMING_AT_ENTITY), 485 story script calls. Verified live in game across 2 runs: spawned NPC walked directly to target coord (6.00m -> 0.92m in run 1; 6.00m -> 2.06m in run 2). Pull request #612.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:model-listed"
+    },
+    "0x7BBFF09D6FE42966": {
+      "name": "TASK_GOTO_ENTITY_OFFSET_XY_AIMING",
+      "namespace": "TASK",
+      "how": "Hash rule: swapped+inverted RDR2 id 0x901BD69984400F62 (TASK_GOTO_ENTITY_OFFSET_XY_AIMING). Checked in game across 2 runs on a spawned NPC without error. Pull request #612. The unarmed NPC of that test did not move.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-ghidra-consensus-3"
+    },
+    "0xA2BD4F18E965537B": {
+      "name": "ACTIVATE_GOAL_CONTEXT",
+      "namespace": "MISC",
+      "how": "Game build 1.0.2.1 (3969 story script calls): adds a goal context hash to the current script thread's active set, returning the hash when newly inserted and 0 if already active. Verified live in game across 3 cycles on 0x6BF475D4 (1st=0x6BF475D4, 2nd=0, after DEACTIVATE_GOAL_CONTEXT=0x6BF475D4). Pull request #614.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour+list-signature-differs"
+    },
+    "0xEB6E2CA502645108": {
+      "name": "DEACTIVATE_GOAL_CONTEXT",
+      "namespace": "MISC",
+      "how": "Game build 1.0.2.1 (4383 story script calls): removes a goal context hash from the current script thread's active set. Verified live in game across 3 cycles paired with ACTIVATE_GOAL_CONTEXT (re-enabling 0x6BF475D4 to return non-zero). Pull request #614.",
+      "by": "ShibaJr-EXE",
+      "from": [
+        "onlymoisties",
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:exe-behaviour+list"
+    },
+    "0xDF426314DCD4B02A": {
+      "name": "IS_STUNT_JUMP_IN_PROGRESS",
+      "namespace": "MISC",
+      "how": "Game build 1.0.2.1 (4 story script calls): returns whether a stunt jump is currently active in the stunt jump manager. Checked in game across 3 runs (returned false outside stunt jumps). Pull request #614. Read in the exe: it returns a state of one global manager, false when there is none. Nobody has seen it return true yet.",
+      "by": "ShibaJr-EXE"
     }
   },
   "contributors": {
     "Schrubbdiwupp": {
       "url": "https://discord.com/users/271359742511808512",
       "what": "natives-batch1 (2026-12-20, TARS & Schrubbi): compiled the batch, matching the names collected in NotHGM/gta6-hash-database (from OpenRage and OnlyMoisties) against VI:MP's catalog, sorting them and adding each one's call count in the story scripts. Not tested in game."
+    },
+    "ShibaJr-EXE": {
+      "url": "https://github.com/ShibaJr-EXE",
+      "what": "names of natives called in the game first, with what each one did (2026-12-22, pull requests #604, #605, #607, #612 and #614)."
     }
   },
   "sources": {
