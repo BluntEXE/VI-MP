@@ -1114,6 +1114,23 @@ fn an_older_game_reads_a_newer_blow() {
     }
 }
 
+/// The server knows how far a player is however far that is (a round trip over the 200 ms an item waits for its first ack).
+#[test]
+fn a_far_player_has_a_ping_too() {
+    let mut said = Vec::new();
+    for delay in [20, 60, 100, 150, 200, 300] {
+        for loss in [0.0, 0.05] {
+            let mut r = Ring::new(&mixed(3), net(delay, 0, loss), 901);
+            r.play(&brawl(3, 901, 2, 3));
+            r.settle();
+            let pings: Vec<i64> = (0..3).map(|i| r.w.core.player_ping(r.id(i))).collect();
+            said.push((delay, loss, pings));
+        }
+    }
+    let bad: Vec<_> = said.iter().filter(|(d, _, p)| p.iter().any(|p| (*p - 2 * *d as i64).abs() > 40)).collect();
+    assert!(bad.is_empty(), "(one way, loss, what the server says of three players): {bad:?}");
+}
+
 fn percentile(sorted: &[u32], p: usize) -> u32 {
     sorted.get((sorted.len() * p / 100).min(sorted.len().saturating_sub(1))).copied().unwrap_or(0)
 }

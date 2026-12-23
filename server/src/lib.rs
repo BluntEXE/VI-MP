@@ -1942,7 +1942,7 @@ impl Core {
     /// the smoothed RTT the reliability layer already keeps. 0 while nothing has been measured
     /// yet, and for a player who is not connected.
     pub fn player_ping(&self, id: u16) -> i64 {
-        self.players.get(&id).and_then(|p| p.tx.srtt).map_or(0, |r| r.round() as i64)
+        self.players.get(&id).and_then(|p| p.tx.round_trip()).map_or(0, |r| r.round() as i64)
     }
 
     pub fn entity_count(&self) -> usize {
