@@ -212,7 +212,7 @@ mod tests {
         core.set_player_routing_bucket(b, 0);
         core.step(250);
         assert_eq!(pending(&core, b), 1);
-        core.remove_entity(net);
+        core.remove_entity(net, crate::removal::GONE);
         assert_eq!(pending(&core, b), 0);
     }
 }

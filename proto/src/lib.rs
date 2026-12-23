@@ -206,14 +206,146 @@ pub const NODE_POINT: u8 = 23;
 /// On a player, from its owner: where it looks (client/look.h): u8 1 / 0, then while 1 f32 x, y, z. The server passes it
 /// on as any node; an older client ignores it.
 pub const NODE_LOOK: u8 = 24;
-/// On a player, from its owner: wet and bloody clothes (client/grime.h): u8 wet 0..15, u8 flags (bit 0 bloody). The
-/// server passes it on as any node; an older client ignores it.
+/// On a player, from its owner: wet and bloody clothes, and on fire (client/grime.h): u8 wet 0..15, u8 flags (bit 0
+/// bloody, bit 1 on fire, bit 2 its game tells whether it burns). The server passes it on as any node; an older client
+/// ignores it, or the bits it does not know.
 pub const NODE_GRIME: u8 = 25;
 /// On a vehicle after HELLO_PLATES: u8 source (0 owner, 1 pinned by a server script), then 1..8 ASCII bytes.
 pub const NODE_PLATE: u8 = 26;
 /// On a player, from its owner: the chat is open to type (client/typing.h): u8 1 / 0, on each change and every 5 s
 /// while 1. The server passes it on as any node; an older client ignores it.
 pub const NODE_TYPING: u8 = 27;
+/// On a player, from its owner: it stands on a moving vehicle (`ride`; client/ride.h). The server passes it on as any
+/// node; an older client ignores it.
+pub const NODE_RIDE: u8 = 28;
+/// On a player, from its owner: the room of an interior it is in (`indoors`; client/indoors.h). The server passes it on
+/// as any node; an older client ignores it.
+pub const NODE_INDOORS: u8 = 29;
+/// On a vehicle, from its owner: the trailer it tows (`tow`; client/tow.h). The server passes it on as any node, and lets
+/// no one push that trailer away while the truck has a driver; an older client ignores it.
+pub const NODE_TOW: u8 = 30;
+/// On a vehicle, from its owner: how full its petrol tank is (`fuel`; client/fuel.h). The server passes it on as any node;
+/// an older client ignores it.
+pub const NODE_FUEL: u8 = 31;
+
+/// NODE_FUEL: `u16` 0 empty .. 65535 full.
+pub fn fuel(full: f32) -> Vec<u8> {
+    ((full.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes().to_vec()
+}
+
+pub fn read_fuel(b: &[u8]) -> Option<f32> {
+    Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]) as f32 / 65535.0)
+}
+
+/// On a player, about itself: the animation a resource plays on it (`emote`; client/emote.h). The server passes it on as
+/// any node; an older client ignores it.
+pub const NODE_EMOTE: u8 = 32;
+
+/// NODE_EMOTE: `u32` the dictionary, `u32` the clip, `u32` when it began (the server's clock, ms), `u32` how long (ms; 0:
+/// until stopped). None: empty.
+pub fn emote(e: Option<(u32, u32, u32, u32)>) -> Vec<u8> {
+    e.map_or_else(Vec::new, |(d, c, at, ms)| [d, c, at, ms].iter().flat_map(|v| v.to_le_bytes()).collect())
+}
+
+pub fn read_emote(b: &[u8]) -> Option<(u32, u32, u32, u32)> {
+    let v = |i: usize| Some(u32::from_le_bytes(b.get(i * 4..i * 4 + 4)?.try_into().ok()?));
+    Some((v(0)?, v(1)?, v(2)?, v(3)?)).filter(|e| e.0 != 0 && e.1 != 0)
+}
+
+/// NODE_TOW: `u16` the trailer's net id, 0 none.
+pub fn tow(trailer: u16) -> Vec<u8> {
+    trailer.to_le_bytes().to_vec()
+}
+
+pub fn read_tow(b: &[u8]) -> Option<u16> {
+    Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]))
+}
+
+pub const GRIME_BLOODY: u8 = 1;
+pub const GRIME_ON_FIRE: u8 = 2;
+pub const GRIME_TELLS_FIRE: u8 = 4;
+
+pub fn grime(wet: u8, flags: u8) -> Vec<u8> {
+    vec![wet, flags]
+}
+
+pub fn read_grime(b: &[u8]) -> Option<(u8, u8)> {
+    Some((*b.first()?, *b.get(1)?))
+}
+
+/// NODE_RIDE: `u16` the vehicle (0: on none, and nothing more), `f32` x, y, z from its middle (right, ahead, up), `f32`
+/// the player's heading less the vehicle's (radians).
+pub fn ride(net: u16, off: [f32; 3], turn: f32) -> Vec<u8> {
+    let mut v = net.to_le_bytes().to_vec();
+    if net != 0 {
+        for c in off.iter().chain([&turn]) {
+            v.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    v
+}
+
+pub fn read_ride(b: &[u8]) -> Option<(u16, [f32; 3], f32)> {
+    let net = u16::from_le_bytes([*b.first()?, *b.get(1)?]);
+    if net == 0 {
+        return Some((0, [0.0; 3], 0.0));
+    }
+    let f = |i: usize| Some(f32::from_le_bytes(b.get(2 + i * 4..6 + i * 4)?.try_into().ok()?));
+    Some((net, [f(0)?, f(1)?, f(2)?], f(3)?))
+}
+
+/// NODE_INDOORS: `u32` the room's key (a hash of the map's data, the same in every game), 0 outside.
+pub fn indoors(room: u32) -> Vec<u8> {
+    room.to_le_bytes().to_vec()
+}
+
+pub fn read_indoors(b: &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?))
+}
+
+#[cfg(test)]
+mod ride_tests {
+    use super::*;
+
+    /// The bytes client/indoors_test.cpp checks too.
+    #[test]
+    fn indoors_bytes() {
+        assert_eq!(indoors(0xF1E2_D3C4), [0xC4, 0xD3, 0xE2, 0xF1]);
+        assert_eq!(read_indoors(&indoors(0xF1E2_D3C4)), Some(0xF1E2_D3C4));
+        assert_eq!(read_indoors(&[1, 2, 3]), None);
+    }
+
+    /// The bytes client/tow_test.cpp checks too.
+    #[test]
+    fn tow_bytes() {
+        assert_eq!(tow(0x0102), [2, 1]);
+        assert_eq!((read_tow(&[2, 1]), read_tow(&[2])), (Some(0x0102), None));
+    }
+
+    /// The bytes client/emote_test.cpp checks too.
+    #[test]
+    fn emote_bytes() {
+        let e = (0x0102_0304, 5, 6, 0x0100);
+        assert_eq!(emote(Some(e)), [4, 3, 2, 1, 5, 0, 0, 0, 6, 0, 0, 0, 0, 1, 0, 0]);
+        assert_eq!((read_emote(&emote(Some(e))), read_emote(&emote(None)), read_emote(&[1; 15])), (Some(e), None, None));
+    }
+
+    /// The bytes client/fuel_test.cpp checks too.
+    #[test]
+    fn fuel_bytes() {
+        assert_eq!((fuel(0.0), fuel(0.25), fuel(2.0)), (vec![0, 0], vec![0, 0x40], vec![0xFF, 0xFF]));
+        assert_eq!((read_fuel(&[0xFF, 0xFF]), read_fuel(&[1])), (Some(1.0), None));
+    }
+
+    /// The bytes client/ride_test.cpp checks too.
+    #[test]
+    fn ride_bytes() {
+        let b = ride(0x0102, [0.0, 1.0, 0.0], -2.0);
+        assert_eq!((b.len(), &b[..2], &b[8..10], b[17]), (18, &[2, 1][..], &[0x80, 0x3F][..], 0xC0));
+        assert_eq!(read_ride(&b), Some((0x0102, [0.0, 1.0, 0.0], -2.0)));
+        assert_eq!((read_ride(&b[..17]), ride(0, [1.0; 3], 1.0).len(), read_ride(&[0, 0])), (None, 2, Some((0, [0.0; 3], 0.0))));
+    }
+}
 
 // Event kinds (things that happen at a moment).
 pub const EVENT_JUMP: u8 = 1;
@@ -227,6 +359,9 @@ pub const EVENT_SCENARIO: u8 = 6;
 /// On a player, from its owner: an explosion its game had near it (see `explosion`). The others' games show it (fire,
 /// sound, shake) where it was. An older client ignores the kind; an older server passes it on as any event.
 pub const EVENT_EXPLOSION: u8 = 7;
+/// EXPLOSION flags, from the server only: its player may harm the one who is told (the PvP rule, passive players, teams),
+/// whose game then lets it throw and dent the vehicles it owns.
+pub const EXPLOSION_HARMS: u8 = 2;
 /// S22: Weapon reload event: u64 weapon_hash.
 pub const EVENT_RELOAD: u8 = 8;
 /// S30: Thrown grenade / projectile event: u32 weapon_hash, f32 x, y, z, f32 vx, vy, vz.
@@ -1487,7 +1622,7 @@ pub fn read_shot(d: &[u8]) -> Option<[f32; 3]> {
 }
 
 /// EXPLOSION event data: f32 x, y, z where it was, i32 the game's explosion type (-1: not known), u8 flags (bit 0:
-/// a vehicle blew up there).
+/// a vehicle blew up there; bit 1, set by the server for each who is told: EXPLOSION_HARMS).
 pub fn explosion(at: [f32; 3], kind: i32, flags: u8) -> Vec<u8> {
     let mut v: Vec<u8> = at.iter().flat_map(|v| v.to_le_bytes()).collect();
     v.extend_from_slice(&kind.to_le_bytes());

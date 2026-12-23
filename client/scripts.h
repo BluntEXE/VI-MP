@@ -14,6 +14,7 @@
 #include "bonepreview.h"
 #include "concore.h"
 #include "resource_draw.h"
+#include "resource_settings.h"
 
 namespace scripts {
 
@@ -80,9 +81,19 @@ struct Env {
     // Whether a ped may be given a task now. False only for a ped CreatePed made that the game keeps simplified (far
     // away): its task natives would close the game.
     bool (*pedTakesOrders)(Entity ped) = nullptr;
-    // CreateObject: the same for a prop (made frozen where it is asked; `dynamic` false keeps it frozen).
-    int (*askObject)(uint64_t model, float x, float y, float z, bool dynamic) = nullptr;
+    // CreateObject: the same for a prop (made frozen where it is asked; `dynamic` false keeps it frozen;
+    // `shared`: the other players see it too, propsync.h).
+    int (*askObject)(uint64_t model, float x, float y, float z, bool dynamic, bool shared) = nullptr;
     int (*objectResult)(int ticket, Entity* out) = nullptr;
+    // A script attached one entity to another (AttachEntityToEntity), told once the game did it, with its arguments.
+    struct Attach {
+        Entity what{}, to{};
+        int bone = 0;
+        float off[3] = {}, rot[3] = {};
+        uint8_t bits = 0;  // the four booleans, the first in bit 0
+        int order = 0;
+    };
+    void (*attached)(const Attach& a) = nullptr;
     // A resource's map file (its `map` entries in fxmanifest.lua, client/mapper.h): its props are placed by distance
     // until the resource stops. False, with `why`, when the file holds nothing to place.
     bool (*mapLoad)(const std::string& res, const std::string& path, const std::string& text, std::string* why) = nullptr;
@@ -178,6 +189,10 @@ struct Env {
     bool (*pauseMenu)() = nullptr;
     // PressVimpPhoneButton: the game sees its phone button pressed for a moment (phone.h); false when it cannot.
     bool (*pressPhone)() = nullptr;
+    // The game sees the key `vk` (a letter, a digit, an arrow or Enter) held for a moment.
+    bool (*pressKey)(int vk) = nullptr;
+    // SetVimpPhonePose: the game's own phone in our ped's hand (pedactivity.h); null when done, else why not.
+    const char* (*phonePose)(int state) = nullptr;
     void (*blockPause)() = nullptr;
     void (*openFrontend)(bool settings) = nullptr;
     float (*measureResourceText)(const std::string& text, float size) = nullptr;
@@ -213,6 +228,8 @@ void tick();
 std::string gameMouseBlockedBy();
 void beginDrawFrame();
 const std::vector<resource_draw::Command>& drawCommands();
+std::vector<resource_settings::Row> settingRows();
+bool toggleSetting(uint64_t id);
 // The server dropped us or we joined again: stop every resource (the server sends them again).
 void reset();
 // resmon (the F8 console): each running resource, what its Lua took per frame on average over the last whole second,

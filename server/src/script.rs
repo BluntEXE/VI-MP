@@ -5,7 +5,7 @@
 //! The runtime knows nothing of sockets: main.rs feeds it what players did (`ScriptIn`) and the
 //! players' names and positions, and takes what scripts asked for (`Out`).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,12 +15,14 @@ use mlua::{FromLua, Function, Lua, MultiValue, Value};
 use crate::ace::{self, Acl};
 use crate::db::{self, Db};
 use crate::fetch::{self, Fetcher};
+use crate::http;
 use crate::admin;
 use crate::deferral::{Connect, Deferrals};
 use crate::entities::{self, EntityView};
 use crate::bridge::Bridge;
 use crate::colshapes::Colshapes;
 use crate::luaval;
+use crate::LastSeen;
 use crate::profiler::{self, Profiler};
 use crate::resources::{Manifest, Resource, Val};
 
@@ -162,14 +164,20 @@ pub enum Out {
     Pvp { id: u16, line: String },
     /// VimpSetGlobalBlips: every player on everyone's map (the playerblips resource's Config.Global).
     GlobalBlips { on: bool },
+    PlayerCullingRadius { id: u16, metres: f32 },
+    EntityCullingRadius { net: u16, metres: f32 },
     /// SetPlayerRoutingBucket.
     PlayerBucket { id: u16, bucket: i32 },
+    /// VimpSpectate: player `id` watches `target` (0: no one).
+    Spectate { id: u16, target: u16 },
     /// VimpAllowTeleport.
     AllowTeleport { id: u16, ms: u64 },
     /// SetEntityRoutingBucket (network id).
     EntityBucket { net: u16, bucket: i32 },
     /// SetVehicleNumberPlateText, for this lifetime of the vehicle only.
     VehiclePlate { net: u16, generation: u64, plate: vimp_proto::Plate },
+    /// DeleteEntity: a vehicle (or a shared person) away for everyone, its owner too.
+    DeleteEntity { net: u16, generation: u64 },
     /// `start`, `stop`, `restart`, `ensure` or `refresh` (`name` is None for refresh), already
     /// allowed by the access lists. main.rs runs it once the script that asked has returned: a
     /// resource may restart itself with ExecuteCommand, so its Lua state cannot be closed mid-call.
@@ -187,6 +195,7 @@ pub struct PlayerInfo {
     pub pos: Option<[f32; 3]>,
     /// Measured round-trip time in whole milliseconds; 0 while unmeasured (GetPlayerPing).
     pub ping: i64,
+    last_seen: LastSeen,
     pub endpoint: String,
     pub license: Option<String>,
     /// The Discord id a pass proved (docs/DISCORD.md), for the `discord:` identifier.
@@ -295,6 +304,13 @@ struct Host {
     /// command -> (resource, restricted)
     commands: HashMap<String, (String, bool)>,
     command_fallback_handlers: HashSet<String>,
+    /// The resources with a RegisterConsoleListener.
+    console_listeners: HashSet<String>,
+    /// The console's latest lines, secrets taken out (GetConsoleBuffer), and their bytes.
+    console: VecDeque<String>,
+    console_bytes: usize,
+    /// The resources that listen to weaponDamageEvent.
+    damage_handlers: HashSet<String>,
     /// The access entries RegisterCommand added: (resource, principal, object), taken away when
     /// the resource stops. Entries that were there before (server.cfg's) are not listed.
     command_aces: Vec<(String, String, String)>,
@@ -313,11 +329,15 @@ struct Host {
     discord_wait: HashMap<u16, DiscordWait>,
     /// The Discord id each connection proved, by its temporary id, until it joins.
     discord_of: HashMap<u16, String>,
+    http_handlers: HashSet<String>,
+    http_open: HashMap<u64, String>,
+    http_out: Vec<http::Reply>,
     /// The number each joined player keeps on this server (uids.rs), for the `uid:` identifier.
     uids: HashMap<u16, u32>,
 }
 
 struct DiscordWait {
+    last_seen: LastSeen,
     name: String,
     endpoint: String,
     license: Option<String>,
@@ -437,6 +457,41 @@ pub struct Runtime {
     js_timer_start_failed: bool,
     cs: Arc<Bridge>,
     http: Arc<Fetcher>,
+}
+
+fn http_status(n: i64) -> u16 {
+    if (200..=599).contains(&n) {
+        n as u16
+    } else {
+        500
+    }
+}
+
+fn header_pairs(t: Option<mlua::Table>) -> mlua::Result<Vec<(String, String)>> {
+    let mut list = Vec::new();
+    let Some(t) = t else { return Ok(list) };
+    let text = |v: &Value| -> Option<String> {
+        match v {
+            Value::String(s) => s.to_str().ok().map(|s| s.to_string()),
+            Value::Integer(i) => Some(i.to_string()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }
+    };
+    for pair in t.pairs::<Value, Value>() {
+        let (k, v) = pair?;
+        let Some(k) = text(&k) else { continue };
+        if let Value::Table(many) = &v {
+            for one in many.sequence_values::<Value>() {
+                if let Some(one) = text(&one?) {
+                    list.push((k.clone(), one));
+                }
+            }
+        } else if let Some(v) = text(&v) {
+            list.push((k, v));
+        }
+    }
+    Ok(list)
 }
 
 fn lerr(e: impl std::fmt::Display) -> mlua::Error {
@@ -703,6 +758,7 @@ impl Runtime {
         t.set("resource_name", lua.create_function(move |_, ()| Ok(r.clone()))?)?;
         t.set("is_server", lua.create_function(|_, ()| Ok(true))?)?;
         self.db_functions(lua, &t, &res)?;
+        self.http_server_functions(lua, &t, &res)?;
         t.set("now", lua.create_function(move |_, ()| Ok(start.elapsed().as_millis() as i64))?)?;
         t.set("server_time", lua.create_function(move |_, ()| Ok(clock.elapsed().as_millis() as i64))?)?;
         let (h, r) = (host.clone(), res.clone());
@@ -804,6 +860,32 @@ impl Runtime {
         )?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
+            "damage_event_registered",
+            lua.create_function(move |_, present: bool| {
+                let mut h = h.lock().unwrap();
+                if present {
+                    h.damage_handlers.insert(r.clone());
+                } else {
+                    h.damage_handlers.remove(&r);
+                }
+                Ok(())
+            })?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
+            "console_listening",
+            lua.create_function(move |_, ()| {
+                h.lock().unwrap().console_listeners.insert(r.clone());
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "console_buffer",
+            lua.create_function(move |_, ()| Ok(h.lock().unwrap().console.iter().map(|l| format!("{l}\n")).collect::<String>()))?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
             "command_fallback_registered",
             lua.create_function(move |_, present: bool| {
                 let mut h = h.lock().unwrap();
@@ -842,6 +924,27 @@ impl Runtime {
                 // ExecuteCommand from a script runs as the resource (FiveM: principal resource.<name>).
                 Self::run_command(&h, &v, &line, 0, Some(&format!("resource.{r}")));
                 Ok(())
+            })?,
+        )?;
+        let (h, v, r) = (host.clone(), vms.clone(), res.clone());
+        t.set(
+            "start_stop",
+            lua.create_function(move |_, (verb, name): (String, String)| {
+                // StartResource and StopResource: ExecuteCommand('start <name>') with the resource's rights, and
+                // whether it will be done. True for one already started; false for one that is not there.
+                let started = v.lock().unwrap().iter().any(|x| x.name == name);
+                let mut h = h.lock().unwrap();
+                let who = [format!("resource.{r}")];
+                let queued = match verb.as_str() {
+                    "start" if started => return Ok(h.acl.check_any(&who, "command.start")),
+                    "start" if h.resource_catalog.contains_key(&name) => Self::queue_resource_command(&mut h, &who, "start", Some(name)),
+                    "stop" if started => Self::queue_resource_command(&mut h, &who, "stop", Some(name)),
+                    _ => return Ok(false),
+                };
+                if let Err(e) = &queued {
+                    h.out.push(Out::Print(format!("{r}: {e}")));
+                }
+                Ok(queued.is_ok())
             })?,
         )?;
         let (h, v) = (host.clone(), vms.clone());
@@ -985,6 +1088,16 @@ impl Runtime {
         t.set(
             "player_ping",
             lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().players.get(&id).map_or(0, |p| p.ping)))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "player_last_msg",
+            lua.create_function(move |_, Net(id): Net| {
+                let now = clock.elapsed().as_millis() as u64;
+                Ok(h.lock().unwrap().who(id).map_or(i32::MAX, |p| {
+                    i32::try_from(p.last_seen.elapsed(now)).unwrap_or(i32::MAX)
+                }))
+            })?,
         )?;
         let h = host.clone();
         t.set(
@@ -1161,9 +1274,37 @@ impl Runtime {
         )?;
         let h = host.clone();
         t.set(
+            "set_player_culling_radius",
+            lua.create_function(move |_, (Net(id), metres): (Net, Option<f32>)| {
+                if let Some(metres) = metres {
+                    h.lock().unwrap().out.push(Out::PlayerCullingRadius { id, metres });
+                }
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "set_entity_distance_culling_radius",
+            lua.create_function(move |_, (Net(net), metres): (Net, Option<f32>)| {
+                if let Some(metres) = metres {
+                    h.lock().unwrap().out.push(Out::EntityCullingRadius { net, metres });
+                }
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
             "set_player_bucket",
             lua.create_function(move |_, (id, bucket): (u16, i32)| {
                 h.lock().unwrap().out.push(Out::PlayerBucket { id, bucket });
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "spectate",
+            lua.create_function(move |_, (id, target): (u16, u16)| {
+                h.lock().unwrap().out.push(Out::Spectate { id, target });
                 Ok(())
             })?,
         )?;
@@ -1246,6 +1387,18 @@ impl Runtime {
                 let mut h = h.lock().unwrap();
                 let Some(generation) = h.entities.set_vehicle_plate(net, plate) else { return Ok(false) };
                 h.out.push(Out::VehiclePlate { net, generation, plate });
+                Ok(true)
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "delete_entity",
+            lua.create_function(move |_, Net(net): Net| {
+                let mut h = h.lock().unwrap();
+                let Some(e) = h.entities.get(net).filter(|e| e.kind != vimp_proto::ENTITY_PLAYER) else { return Ok(false) };
+                let generation = e.generation;
+                h.entities.remove(net);  // gone for the next line of the same handler too
+                h.out.push(Out::DeleteEntity { net, generation });
                 Ok(true)
             })?,
         )?;
@@ -1513,6 +1666,46 @@ impl Runtime {
     }
 
     /// The server's KVP (this resource's keys), SQL and SaveResourceFile.
+    fn http_server_functions(&self, lua: &Lua, t: &mlua::Table, res: &str) -> mlua::Result<()> {
+        let (h, r) = (self.host.clone(), res.to_string());
+        t.set(
+            "http_handler",
+            lua.create_function(move |_, on: bool| {
+                let mut h = h.lock().unwrap();
+                if on {
+                    h.http_handlers.insert(r.clone());
+                } else {
+                    h.http_handlers.remove(&r);
+                }
+                Ok(())
+            })?,
+        )?;
+        let (h, r) = (self.host.clone(), res.to_string());
+        t.set(
+            "http_reply",
+            lua.create_function(move |_, (token, op, status, headers, data): (i64, String, i64, Option<mlua::Table>, Option<mlua::LuaString>)| {
+                let token = token as u64;
+                let data = data.map(|d| d.as_bytes().to_vec()).unwrap_or_default();
+                let reply = match op.as_str() {
+                    "head" => http::Reply::Head { token, status: http_status(status), headers: header_pairs(headers)? },
+                    "write" => http::Reply::Write { token, data },
+                    "end" => http::Reply::End { token, data },
+                    _ => return Ok(false),
+                };
+                let mut h = h.lock().unwrap();
+                if h.http_open.get(&token) != Some(&r) {
+                    return Ok(false);
+                }
+                if op == "end" {
+                    h.http_open.remove(&token);
+                }
+                h.http_out.push(reply);
+                Ok(true)
+            })?,
+        )?;
+        Ok(())
+    }
+
     fn db_functions(&self, lua: &Lua, t: &mlua::Table, res: &str) -> mlua::Result<()> {
         let (d, r, h) = (self.db.clone(), res.to_string(), self.host.clone());
         t.set(
@@ -1788,8 +1981,16 @@ impl Runtime {
         {
             let mut h = self.host.lock().unwrap();
             h.usage.remove(name);
+            h.http_handlers.remove(name);
+            let open: Vec<u64> = h.http_open.iter().filter(|(_, r)| r.as_str() == name).map(|(&t, _)| t).collect();
+            for token in open {
+                h.http_open.remove(&token);
+                h.http_out.push(http::Reply::Fail { token, status: 503 });
+            }
             h.commands.retain(|_, (r, _)| r != name);
             h.command_fallback_handlers.remove(name);
+            h.console_listeners.remove(name);
+            h.damage_handlers.remove(name);
             h.colshapes.resource_stopped(name);
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut h.command_aces).into_iter().partition(|(r, _, _)| r == name);
             h.command_aces = rest;
@@ -1861,6 +2062,19 @@ impl Runtime {
 
     /// A command line (from the console, source 0, or a player). True if it is a known command.
     /// `as_principal`: who runs it when it is not the console or a player (a resource's ExecuteCommand).
+    /// `start`, `stop`, `restart`, `ensure` or `refresh` as `who`, for the manager: main.rs runs it once the script
+    /// that asked has returned. Err: why not, for the console.
+    fn queue_resource_command(h: &mut Host, who: &[String], cmd: &str, name: Option<String>) -> Result<(), String> {
+        if !h.acl.check_any(who, &format!("command.{cmd}")) {
+            return Err(format!("Access denied for command {cmd}."));
+        }
+        if cmd != "refresh" && name.is_none() {
+            return Err(format!("usage: {cmd} <resource>"));
+        }
+        h.out.push(Out::Resource { verb: cmd.to_string(), name });
+        Ok(())
+    }
+
     fn run_command(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, line: &str, src: u16, as_principal: Option<&str>) -> bool {
         let line = line.trim().trim_start_matches('/');
         let words = crate::resources::words(line);
@@ -1872,12 +2086,8 @@ impl Runtime {
                 (None, 0) => vec![ace::CONSOLE.to_string()],
                 (None, id) => Self::principals(&h, id),
             };
-            if !h.acl.check_any(&who, &format!("command.{cmd}")) {
-                h.out.push(Out::Print(format!("Access denied for command {cmd}.")));
-            } else if cmd != "refresh" && words.len() < 2 {
-                h.out.push(Out::Print(format!("usage: {cmd} <resource>")));
-            } else {
-                h.out.push(Out::Resource { verb: cmd, name: words.get(1).cloned() });
+            if let Err(e) = Self::queue_resource_command(&mut h, &who, &cmd, words.get(1).cloned()) {
+                h.out.push(Out::Print(e));
             }
             return true;
         }
@@ -1943,13 +2153,21 @@ impl Runtime {
     /// A player said HELLO (FiveM: playerConnecting, source its temporary id): runs the handlers
     /// and says what they decided, or that they are still at it (Out::Connect).
     pub fn player_connecting(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
-        self.connecting_as(id, name, endpoint, license, None)
+        self.player_connecting_with(id, name, endpoint, license, None)
     }
 
     /// The same, with the Discord pass its HELLO carried: playerConnecting waits (DISCORD_WAIT at most) for
     /// resources.vimp.app to say whose it is, so the handlers already see the `discord:` identifier.
     pub fn player_connecting_with(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, pass: Option<String>) {
-        let Some(pass) = pass else { return self.player_connecting(id, name, endpoint, license) };
+        let last_seen = LastSeen::new(self.clock.elapsed().as_millis() as u64);
+        self.player_connecting_with_activity(id, name, endpoint, license, pass, last_seen)
+    }
+
+    /// Keep tracking HELLO retries while the pass is checked and the scripts defer admission.
+    pub fn player_connecting_with_activity(
+        &mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, pass: Option<String>, last_seen: LastSeen,
+    ) {
+        let Some(pass) = pass else { return self.connecting_as(id, name, endpoint, license, None, last_seen) };
         let req = crate::fetch::Request {
             url: redeem_url(),
             method: "POST".into(),
@@ -1961,11 +2179,11 @@ impl Runtime {
         };
         let token = self.http.submit("", req);
         if token > 0 {
-            let w = DiscordWait { name: name.into(), endpoint: endpoint.into(), license: license.map(str::to_string), since: Instant::now(), token };
+            let w = DiscordWait { last_seen, name: name.into(), endpoint: endpoint.into(), license: license.map(str::to_string), since: Instant::now(), token };
             self.host.lock().unwrap().discord_wait.insert(id, w);
         } else {
             self.host.lock().unwrap().out.push(Out::Print(format!("{name}: the Discord pass could not be checked (too many requests waiting)")));
-            self.player_connecting(id, name, endpoint, license)
+            self.connecting_as(id, name, endpoint, license, None, last_seen)
         }
     }
 
@@ -1982,10 +2200,10 @@ impl Runtime {
                 None => h.out.push(Out::Print(format!("{} ({id}): Discord pass not accepted ({why})", w.name))),
             }
         }
-        self.connecting_as(id, &w.name, &w.endpoint, w.license.as_deref(), discord)
+        self.connecting_as(id, &w.name, &w.endpoint, w.license.as_deref(), discord, w.last_seen)
     }
 
-    fn connecting_as(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, discord: Option<String>) {
+    fn connecting_as(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, discord: Option<String>, last_seen: LastSeen) {
         {
             let mut h = self.host.lock().unwrap();
             let info = PlayerInfo {
@@ -1993,6 +2211,7 @@ impl Runtime {
                 name: name.to_string(),
                 pos: None,
                 ping: 0,
+                last_seen,
                 endpoint: endpoint.to_string(),
                 license: license.map(str::to_string),
                 discord,
@@ -2034,10 +2253,21 @@ impl Runtime {
 
     /// `old`: the temporary id it was connecting with.
     pub fn player_joined_from(&mut self, old: Option<u16>, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
+        let last_seen = LastSeen::new(self.clock.elapsed().as_millis() as u64);
+        self.player_joined_with_activity(old, id, name, endpoint, license, last_seen)
+    }
+
+    /// Attach the joined connection's receive time before the playerJoining handlers run.
+    pub fn player_joined_with_activity(
+        &mut self, old: Option<u16>, id: u16, name: &str, endpoint: &str, license: Option<&str>, last_seen: LastSeen,
+    ) {
         {
             let mut h = self.host.lock().unwrap();
             let discord = old.and_then(|o| h.discord_of.remove(&o));
-            let info = PlayerInfo { voice_muted: false, name: name.to_string(), pos: None, ping: 0, endpoint: endpoint.to_string(), license: license.map(str::to_string), discord };
+            let info = PlayerInfo {
+                voice_muted: false, name: name.to_string(), pos: None, ping: 0, last_seen,
+                endpoint: endpoint.to_string(), license: license.map(str::to_string), discord,
+            };
             h.players.insert(id, info);
         }
         // FiveM: playerJoining, source the new id, argument the old (temporary) one.
@@ -2054,9 +2284,17 @@ impl Runtime {
         self.clear_bag(&format!("player:{id}"));
     }
 
-    /// An entity is gone. Retire its script snapshot and state bag before its network ID can be reused.
-    /// Every client is told each replicated key is nil, so the next entity with that ID starts clean.
-    pub fn entity_removed(&mut self, net: u16) {
+    /// An entity is gone. FiveM: entityRemoved (the entity). Then who had it (0: the server kept it), its kind and
+    /// why it went (`crate::removal`), which FiveM's does not give. Not for a player's own entity (playerDropped
+    /// tells that), as entityCreated is not. It runs first, while the handlers can still read
+    /// the entity (`GetEntityCoords`, `GetEntityModel`, `Entity(net).state`) as it was last; then its script
+    /// snapshot and state bag are retired before its network ID can be reused. Every client is told each replicated
+    /// key is nil, so the next entity with that ID starts clean.
+    pub fn entity_removed(&mut self, net: u16, owner: u16, kind: u8, reason: &str) {
+        if kind != vimp_proto::ENTITY_PLAYER {
+            let args = entity_removed_args(net, owner, kind, reason);
+            Self::dispatch(&self.host, &self.vms, "entityRemoved", &args, (owner != 0).then_some(owner), false, None);
+        }
         self.host.lock().unwrap().entities.remove(net);
         self.clear_bag(&format!("entity:{net}"));
     }
@@ -2105,6 +2343,108 @@ impl Runtime {
     pub fn weapon_damage_event(&mut self, from: u16, target: u16, damage: u16, weapon: u64) -> bool {
         let args = weapon_damage_args(from, target, damage, weapon);
         Self::dispatch(&self.host, &self.vms, "weaponDamageEvent", &args, Some(from), false, None);
+        self.host.lock().unwrap().was_canceled
+    }
+
+    /// An explosion a player's game had (FiveM: explosionEvent, source the player; arguments the sender and a table).
+    /// True: a handler called CancelEvent, and the others are not told of it.
+    pub fn explosion_event(&mut self, from: u16, data: &[u8]) -> bool {
+        let Some((at, kind, flags)) = vimp_proto::read_explosion(data) else { return true };
+        let mut f = at_fields(at);
+        f.extend([
+            ("explosionType", Packed::Int(i64::from(kind))),
+            ("vehicle", Packed::Bool(flags & 1 != 0)),
+            // How the others' games show it (client/boom.h), under FiveM's names.
+            ("damageScale", Packed::Num(1.0)),
+            ("cameraShake", Packed::Num(1.0)),
+            ("isAudible", Packed::Bool(true)),
+            ("isInvisible", Packed::Bool(false)),
+        ]);
+        self.judged("explosionEvent", from, &f)
+    }
+
+    /// Windows and tyres a player broke on someone else's vehicle (a bit each): vehicleDamageEvent, as `explosion_event`.
+    pub fn vehicle_damage_event(&mut self, from: u16, vehicle: &EntityView, windows: u8, tyres: u8) -> bool {
+        let mut f = entity_fields(vehicle);
+        f.extend([("windows", Packed::Uint(windows.into())), ("tyres", Packed::Uint(tyres.into()))]);
+        self.judged("vehicleDamageEvent", from, &f)
+    }
+
+    /// A player's script attached a shared prop to `target`, someone else's (a player, a vehicle): propAttachEvent, as
+    /// `explosion_event`.
+    pub fn prop_attach_event(&mut self, from: u16, prop: &vimp_proto::blob::Prop, target: &EntityView) -> bool {
+        let mut f = at_fields(target.pos.unwrap_or(prop.pos));
+        f.extend([
+            ("propId", Packed::Uint(prop.id.into())),
+            ("model", Packed::Text(format!("0x{:016X}", prop.model))),
+            ("target", Packed::Uint(target.net.into())),
+            ("targetType", Packed::Uint(if target.kind == vimp_proto::ENTITY_VEHICLE { 2 } else { 1 })),
+            ("owner", Packed::Uint(target.owner.into())),
+            ("bone", Packed::Int(prop.held.map_or(0, |h| h.bone).into())),
+        ]);
+        self.judged("propAttachEvent", from, &f)
+    }
+
+    /// Runs the handlers of `name` with the sender and a table; whether one called CancelEvent.
+    fn judged(&mut self, name: &str, from: u16, fields: &[(&str, Packed)]) -> bool {
+        Self::dispatch(&self.host, &self.vms, name, &sender_and_table(from, fields), Some(from), false, None);
+        self.host.lock().unwrap().was_canceled
+    }
+
+    /// Whether a resource listens to weaponDamageEvent, and so may cancel a hit.
+    pub fn judges_damage(&self) -> bool {
+        !self.host.lock().unwrap().damage_handlers.is_empty()
+    }
+
+    /// Lines the server's console printed (without their time): kept for GetConsoleBuffer and, with `deliver`, given
+    /// to every RegisterConsoleListener. The values of convars whose name says they are secret are taken out first.
+    pub fn console_lines(&mut self, lines: Vec<String>, deliver: bool) {
+        if lines.is_empty() {
+            return;
+        }
+        let (lines, listened) = {
+            let mut h = self.host.lock().unwrap();
+            let secrets = h.secret_values();
+            let lines: Vec<String> = lines.iter().map(|l| hide_secrets(l, &secrets)).collect();
+            for l in &lines {
+                h.console_bytes += l.len();
+                h.console.push_back(l.clone());
+            }
+            while h.console.len() > CONSOLE_LINES || h.console_bytes > CONSOLE_BYTES {
+                let Some(l) = h.console.pop_front() else { break };
+                h.console_bytes -= l.len();
+            }
+            (lines, deliver && !h.console_listeners.is_empty())
+        };
+        if !listened {
+            return;
+        }
+        for l in &lines {
+            let (channel, message) = console_channel(l);
+            Self::broadcast(&self.host, &self.vms, "__vimp_console", || "console listener".to_string(), |lua| {
+                Ok(MultiValue::from_iter([Value::String(lua.create_string(&channel)?), Value::String(lua.create_string(format!("{message}\n"))?)]))
+            });
+        }
+    }
+
+    /// A console line no command took: FiveM's rconCommand, with the command's name and its other words. True: a
+    /// handler called CancelEvent, so it was one of theirs.
+    pub fn rcon_command(&mut self, line: &str) -> bool {
+        let words = crate::resources::words(line);
+        let Some((name, rest)) = words.split_first() else { return false };
+        let mut args = vec![0x92];
+        pack_text(name, &mut args);
+        match rest.len() {
+            n if n < 16 => args.push(0x90 | n as u8),
+            n => {
+                args.push(0xdc);
+                args.extend_from_slice(&(n.min(u16::MAX as usize) as u16).to_be_bytes());
+            }
+        }
+        for w in rest.iter().take(u16::MAX as usize) {
+            pack_text(w, &mut args);
+        }
+        Self::dispatch(&self.host, &self.vms, "rconCommand", &args, None, false, None);
         self.host.lock().unwrap().was_canceled
     }
 
@@ -2307,6 +2647,66 @@ impl Runtime {
         self.roll_usage(Instant::now());
     }
 
+    pub fn http_handlers(&self) -> Vec<String> {
+        self.host.lock().unwrap().http_handlers.iter().cloned().collect()
+    }
+
+    pub fn take_http_replies(&mut self) -> Vec<http::Reply> {
+        std::mem::take(&mut self.host.lock().unwrap().http_out)
+    }
+
+    pub fn http_request(&mut self, r: http::Incoming) -> bool {
+        if !self.host.lock().unwrap().http_handlers.contains(&r.resource) {
+            return false;
+        }
+        let Some(lua) = Self::lua_of(&self.vms, &r.resource) else { return false };
+        self.host.lock().unwrap().http_open.insert(r.token, r.resource.clone());
+        let t0 = Instant::now();
+        let out = (|| -> mlua::Result<bool> {
+            let f: Function = lua.globals().get("__vimp_http_in")?;
+            let headers = lua.create_table()?;
+            for (k, v) in &r.headers {
+                let value = match headers.raw_get::<Option<String>>(k.as_str())? {
+                    Some(before) => format!("{before}, {v}"),
+                    None => v.clone(),
+                };
+                headers.raw_set(k.as_str(), value)?;
+            }
+            f.call::<bool>((r.token as i64, r.method.as_str(), r.path.as_str(), headers, lua.create_string(&r.body)?, r.address.as_str()))
+        })();
+        charge(&self.host, &r.resource, t0.elapsed());
+        let mut h = self.host.lock().unwrap();
+        match out {
+            Ok(true) => true,
+            Ok(false) => {
+                h.http_open.remove(&r.token);
+                false
+            }
+            Err(e) => {
+                h.out.push(Out::Print(format!("[{}] error: {e}", r.resource)));
+                if h.http_open.remove(&r.token).is_some() {
+                    h.http_out.push(http::Reply::Fail { token: r.token, status: 500 });
+                }
+                true
+            }
+        }
+    }
+
+    pub fn http_cancel(&mut self, token: u64) {
+        let res = self.host.lock().unwrap().http_open.remove(&token);
+        let Some(res) = res else { return };
+        let Some(lua) = Self::lua_of(&self.vms, &res) else { return };
+        let t0 = Instant::now();
+        let r = (|| -> mlua::Result<()> {
+            let f: Function = lua.globals().get("__vimp_http_cancel")?;
+            f.call::<()>(token as i64)
+        })();
+        charge(&self.host, &res, t0.elapsed());
+        if let Err(e) = r {
+            self.host.lock().unwrap().out.push(Out::Print(format!("[{res}] error: {e}")));
+        }
+    }
+
     /// PerformHttpRequest's answers that came (fetch.rs): each to the resource that asked, if it still runs. A
     /// Discord pass (resource "") settles its connection.
     fn http_answers(&mut self) {
@@ -2500,6 +2900,127 @@ fn weapon_damage_args(from: u16, target: u16, damage: u16, weapon: u64) -> Vec<u
     v
 }
 
+/// A value of an event's table.
+enum Packed {
+    Int(i64),
+    Uint(u64),
+    Num(f64),
+    Bool(bool),
+    Text(String),
+}
+
+fn at_fields(at: [f32; 3]) -> Vec<(&'static str, Packed)> {
+    ["posX", "posY", "posZ"].into_iter().zip(at).map(|(k, v)| (k, Packed::Num(v.into()))).collect()
+}
+
+/// What vehicleDamageEvent says of the vehicle. No position until its owner has sent one.
+fn entity_fields(e: &EntityView) -> Vec<(&'static str, Packed)> {
+    let mut f = e.pos.map(at_fields).unwrap_or_default();
+    f.extend([("hitGlobalId", Packed::Uint(e.net.into())), ("owner", Packed::Uint(e.owner.into())), ("model", Packed::Text(format!("0x{:016X}", e.model)))]);
+    f
+}
+
+/// msgpack [sender, {fields}]. At most 15 fields, names and texts under 32 bytes.
+fn sender_and_table(from: u16, fields: &[(&str, Packed)]) -> Vec<u8> {
+    fn text(s: &str, v: &mut Vec<u8>) {
+        debug_assert!(s.len() < 32);
+        v.push(0xa0 | s.len() as u8);
+        v.extend_from_slice(s.as_bytes());
+    }
+    debug_assert!(fields.len() < 16);
+    let mut v = vec![0x92, 0xcd];
+    v.extend_from_slice(&from.to_be_bytes());
+    v.push(0x80 | fields.len() as u8);
+    for (k, value) in fields {
+        text(k, &mut v);
+        match value {
+            Packed::Int(i) => {
+                v.push(0xd3);
+                v.extend_from_slice(&i.to_be_bytes());
+            }
+            Packed::Uint(u) => {
+                v.push(0xcf);
+                v.extend_from_slice(&u.to_be_bytes());
+            }
+            Packed::Num(n) => {
+                v.push(0xcb);
+                v.extend_from_slice(&n.to_be_bytes());
+            }
+            Packed::Bool(b) => v.push(0xc2 | u8::from(*b)),
+            Packed::Text(s) => text(s, &mut v),
+        }
+    }
+    v
+}
+
+/// GetConsoleBuffer keeps at most this many lines, and bytes.
+const CONSOLE_LINES: usize = 1000;
+const CONSOLE_BYTES: usize = 256 * 1024;
+
+/// Convars whose name has one of these hold something no resource should read in the console.
+const SECRET_CONVARS: &[&str] = &["password", "secret", "token", "key", "connection", "webhook", "license", "credential", "auth"];
+
+impl Host {
+    /// The values of the convars whose name says they are secret. Not the short ones, numbers or switches, which
+    /// would hide plain words.
+    fn secret_values(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .convars
+            .iter()
+            .filter(|(k, _)| {
+                let k = k.to_ascii_lowercase();
+                SECRET_CONVARS.iter().any(|s| k.contains(s))
+            })
+            .map(|(_, (v, _))| v.trim().to_string())
+            .filter(|v| {
+                v.chars().count() >= 4
+                    && v.parse::<f64>().is_err()
+                    && !matches!(v.to_ascii_lowercase().as_str(), "true" | "false" | "on" | "off" | "yes" | "no")
+            })
+            .collect();
+        out.sort_by_key(|v| std::cmp::Reverse(v.len())); // the longer first: one may hold another
+        out
+    }
+}
+
+fn hide_secrets(line: &str, secrets: &[String]) -> String {
+    let mut out = line.to_string();
+    for s in secrets {
+        if out.contains(s.as_str()) {
+            out = out.replace(s.as_str(), "***");
+        }
+    }
+    out
+}
+
+/// A console line's channel, as FiveM names them: `script:<resource>` for what a resource printed ("[name] ..."),
+/// `server` for the rest. The message without the resource's mark.
+fn console_channel(line: &str) -> (String, &str) {
+    if let Some((name, rest)) = line.strip_prefix('[').and_then(|l| l.split_once("] ")) {
+        if !name.is_empty() && !name.contains([' ', ':']) {
+            return (format!("script:{name}"), rest);
+        }
+    }
+    ("server".to_string(), line)
+}
+
+/// A msgpack string.
+fn pack_text(s: &str, v: &mut Vec<u8>) {
+    let b = s.as_bytes();
+    match b.len() {
+        n if n < 32 => v.push(0xa0 | n as u8),
+        n if n <= u16::MAX as usize => {
+            v.push(0xda);
+            v.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        n => {
+            v.push(0xdb);
+            v.extend_from_slice(&(n as u32).to_be_bytes());
+        }
+    }
+    v.extend_from_slice(b);
+}
+
 fn luaval_args(s: &str) -> Vec<u8> {
     let mut v = vec![0x91];
     let b = s.as_bytes();
@@ -2552,6 +3073,19 @@ fn luaval_two_u16(a: u16, b: u16) -> Vec<u8> {
     v
 }
 
+/// `[net, owner, kind, reason]` for entityRemoved. `reason` is one of the short names of `crate::removal`.
+fn entity_removed_args(net: u16, owner: u16, kind: u8, reason: &str) -> Vec<u8> {
+    let mut out = vec![0x94, 0xcd];
+    out.extend_from_slice(&net.to_be_bytes());
+    out.push(0xcd);
+    out.extend_from_slice(&owner.to_be_bytes());
+    out.push(kind & 0x7f);
+    let b = &reason.as_bytes()[..reason.len().min(31)];
+    out.push(0xa0 | b.len() as u8);
+    out.extend_from_slice(b);
+    out
+}
+
 fn move_suspicious_args(id: u16, speed: f64, from: [f32; 3], to: [f32; 3]) -> Vec<u8> {
     fn vec3(out: &mut Vec<u8>, p: [f32; 3]) {
         out.extend_from_slice(&[0xc7, 12, 21]); // msgpack ext8, CfxLua vector3
@@ -2580,6 +3114,58 @@ mod tests {
             std::fs::write(f, s).unwrap();
         }
         Resource::load(name, &dir).unwrap()
+    }
+
+    #[test]
+    fn console_listeners_get_the_console_without_secrets_and_rcon_commands_reach_handlers() {
+        let root = tmp("console");
+        let r = res(&root, "panel", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                local seen = {}
+                RegisterConsoleListener(function(channel, message)
+                    seen[#seen + 1] = channel .. '|' .. message:gsub('\n', '/')
+                    print('echo')
+                end)
+                RegisterCommand('report', function()
+                    SetConvar('test_seen', table.concat(seen, ';'))
+                    SetConvar('test_buffer', (GetConsoleBuffer():gsub('\n', '/')))
+                end, false)
+                AddEventHandler('rconCommand', function(name, args)
+                    if name == 'mine' then
+                        SetConvar('test_rcon', table.concat(args, ','))
+                        CancelEvent()
+                    end
+                end)
+            "#),
+        ]);
+        let convars = HashMap::from([
+            ("sv_password".into(), ("hunter22".into(), false)),
+            ("mysql_connection_string".into(), ("mysql://u:pw@db/rp".into(), false)),
+            ("vimp_server_keys".into(), ("on".into(), false)),
+        ]);
+        let mut rt = Runtime::new(convars);
+        rt.start(&r).unwrap();
+        rt.take_out();
+        rt.console_lines(vec!["[other] joined with hunter22".into(), "db at mysql://u:pw@db/rp, server keys: on".into()], true);
+        let echo: Vec<String> = rt.take_out().into_iter().filter_map(|o| if let Out::Print(s) = o { Some(s) } else { None }).collect();
+        assert_eq!(echo, ["[panel] echo", "[panel] echo"]);
+        // main.rs gives what the listeners printed to the buffer only.
+        rt.console_lines(echo, false);
+        assert!(rt.command("report", 0));
+        assert_eq!(rt.convar("test_seen").as_deref(), Some("script:other|joined with ***/;server|db at ***, server keys: on/"));
+        assert_eq!(
+            rt.convar("test_buffer").as_deref(),
+            Some("[other] joined with ***/db at ***, server keys: on/[panel] echo/[panel] echo/")
+        );
+        assert!(rt.rcon_command("mine a \"b c\""));
+        assert_eq!(rt.convar("test_rcon").as_deref(), Some("a,b c"));
+        assert!(!rt.rcon_command("theirs x"));
+        // Stopped: no listener left, nothing is given.
+        rt.stop("panel");
+        rt.console_lines(vec!["later".into()], true);
+        assert!(rt.take_out().is_empty());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -2760,6 +3346,140 @@ mod tests {
         assert!(seen.contains(&"[logs] await 200 second".to_string()), "{seen:?}");
     }
 
+    fn web_request(token: u64, resource: &str, method: &str, path: &str, headers: &[(&str, &str)], body: &str) -> http::Incoming {
+        http::Incoming {
+            token,
+            resource: resource.into(),
+            method: method.into(),
+            path: path.into(),
+            headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
+            body: body.as_bytes().to_vec(),
+            address: "127.0.0.1:5000".into(),
+        }
+    }
+
+    fn replies_until(rt: &mut Runtime, done: impl Fn(&[http::Reply]) -> bool) -> Vec<http::Reply> {
+        let mut got = rt.take_http_replies();
+        let until = Instant::now() + Duration::from_secs(10);
+        while !done(&got) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+            rt.tick();
+            got.extend(rt.take_http_replies());
+        }
+        got
+    }
+
+    #[test]
+    fn set_http_handler_answers_web_requests() {
+        let root = tmp("httpin");
+        let script = r#"
+            SetHttpHandler(function(req, res)
+                if req.path == '/ping' then
+                    res.writeHead(200, { ['Content-Type'] = 'text/plain', ['Set-Cookie'] = { 'a=1', 'b=2' } })
+                    res.send('pong ' .. req.method .. ' ' .. req.headers['x-token'] .. ' ' .. req.headers['X-TOKEN'] .. ' ' .. req.address)
+                elseif req.path == '/echo' then
+                    req.setDataHandler(function(body) res.send(body:upper()) end)
+                elseif req.path == '/later' then
+                    Wait(30)
+                    res.write('a')
+                    res.send('b')
+                elseif req.path == '/boom' then
+                    error('boom')
+                elseif req.path == '/late-boom' then
+                    req.setDataHandler(function(body) error('late boom ' .. body) end)
+                elseif req.path == '/hang' then
+                    req.setCancelHandler(function() print('canceled', req.path) end)
+                end
+            end)
+        "#;
+        let r = res(&root, "web", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"), ("s.lua", script)]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&r).unwrap();
+        assert_eq!(rt.http_handlers(), vec!["web".to_string()]);
+        assert!(!rt.http_request(web_request(1, "nope", "GET", "/ping", &[], "")));
+
+        assert!(rt.http_request(web_request(2, "web", "GET", "/ping", &[("X-Token", "t1")], "")));
+        let got = rt.take_http_replies();
+        assert_eq!(got.len(), 2, "{got:?}");
+        let http::Reply::Head { token: 2, status: 200, headers } = &got[0] else { panic!("{got:?}") };
+        assert!(headers.contains(&("Content-Type".into(), "text/plain".into())), "{headers:?}");
+        assert!(headers.contains(&("Set-Cookie".into(), "a=1".into())) && headers.contains(&("Set-Cookie".into(), "b=2".into())), "{headers:?}");
+        assert_eq!(got[1], http::Reply::End { token: 2, data: b"pong GET t1 t1 127.0.0.1:5000".to_vec() });
+
+        assert!(rt.http_request(web_request(3, "web", "POST", "/echo", &[], "hola")));
+        let got = replies_until(&mut rt, |g| !g.is_empty());
+        assert_eq!(got, vec![http::Reply::End { token: 3, data: b"HOLA".to_vec() }]);
+
+        assert!(rt.http_request(web_request(4, "web", "GET", "/later", &[], "")));
+        let got = replies_until(&mut rt, |g| g.len() >= 2);
+        assert_eq!(got, vec![http::Reply::Write { token: 4, data: b"a".to_vec() }, http::Reply::End { token: 4, data: b"b".to_vec() }]);
+
+        assert!(rt.http_request(web_request(5, "web", "GET", "/boom", &[], "")));
+        assert_eq!(rt.take_http_replies(), vec![
+            http::Reply::Head { token: 5, status: 500, headers: vec![] },
+            http::Reply::End { token: 5, data: vec![] }
+        ]);
+        assert!(prints(&mut rt).iter().any(|l| l.contains("boom")));
+
+        assert!(rt.http_request(web_request(8, "web", "POST", "/late-boom", &[], "x")));
+        let got = replies_until(&mut rt, |g| g.len() >= 2);
+        assert_eq!(got, vec![
+            http::Reply::Head { token: 8, status: 500, headers: vec![] },
+            http::Reply::End { token: 8, data: vec![] }
+        ]);
+        assert!(prints(&mut rt).iter().any(|l| l.contains("late boom x")));
+
+        for token in 100..130 {
+            assert!(rt.http_request(web_request(token, "web", "GET", "/boom", &[], "")));
+            assert_eq!(rt.take_http_replies().len(), 2);
+        }
+        let said = prints(&mut rt);
+        assert_eq!(said.len(), 9, "{said:#?}");
+        assert!(said[..8].iter().all(|l| l.contains("boom")), "{said:#?}");
+        assert_eq!(said[8], "[web] error: SetHttpHandler: 10 errors within a minute, the next ones are not shown until it is over");
+
+        assert!(rt.http_request(web_request(6, "web", "GET", "/hang", &[], "")));
+        assert!(rt.take_http_replies().is_empty());
+        rt.http_cancel(6);
+        rt.tick();
+        assert!(prints(&mut rt).contains(&"[web] canceled /hang".to_string()));
+
+        assert!(rt.http_request(web_request(7, "web", "GET", "/hang", &[], "")));
+        assert!(rt.stop("web"));
+        assert_eq!(rt.take_http_replies(), vec![http::Reply::Fail { token: 7, status: 503 }]);
+        assert!(rt.http_handlers().is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn set_http_handler_in_javascript() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("httpjs");
+        let script = r#"
+            SetHttpHandler((req, res) => {
+                req.setDataHandler((body) => {
+                    res.writeHead(201, { 'Content-Type': 'application/json' });
+                    res.send(JSON.stringify({ path: req.path, method: req.method, body, sig: req.headers['X-Sig'] }));
+                });
+            });
+        "#;
+        let r = res(&root, "jsweb", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"), ("s.js", script)]);
+        let mut conv = HashMap::new();
+        conv.insert("vimp_js".to_string(), ("1".to_string(), false));
+        let mut rt = Runtime::new(conv);
+        rt.start(&r).unwrap();
+        assert_eq!(rt.http_handlers(), vec!["jsweb".to_string()]);
+        assert!(rt.http_request(web_request(1, "jsweb", "POST", "/hook", &[("X-Sig", "s1")], "hi")));
+        let got = replies_until(&mut rt, |g| g.iter().any(|r| matches!(r, http::Reply::End { .. })));
+        assert_eq!(got, vec![
+            http::Reply::Head { token: 1, status: 201, headers: vec![("Content-Type".into(), "application/json".into())] },
+            http::Reply::End { token: 1, data: br#"{"path":"/hook","method":"POST","body":"hi","sig":"s1"}"#.to_vec() }
+        ], "{:?}", prints(&mut rt));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     fn prints(rt: &mut Runtime) -> Vec<String> {
         rt.take_out()
             .into_iter()
@@ -2771,6 +3491,69 @@ mod tests {
         let d = std::env::temp_dir().join(format!("vimp-script-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn it_is_known_whether_a_resource_judges_damage() {
+        let root = tmp("judges");
+        let resource = res(&root, "judge", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                local h
+                RegisterCommand('listen', function() h = AddEventHandler('weaponDamageEvent', function() end) end, false)
+                RegisterCommand('unlisten', function() RemoveEventHandler(h) end, false)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert!(!rt.judges_damage());
+        assert!(rt.command("listen", 0) && rt.judges_damage());
+        assert!(rt.command("unlisten", 0) && !rt.judges_damage());
+        assert!(rt.command("listen", 0) && rt.judges_damage());
+        rt.stop("judge");
+        assert!(!rt.judges_damage(), "it stopped");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_resource_sets_and_resets_culling_radii() {
+        let root = tmp("culling");
+        let resource = res(&root, "range", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                SetPlayerCullingRadius('7', 500.5)
+                SetEntityDistanceCullingRadius(20, 900)
+                SetPlayerCullingRadius(7, nil)
+                SetEntityDistanceCullingRadius(20, 'bad')
+                SetEntityDistanceCullingRadius(20, 0.0)
+                SetPlayerCullingRadius(7, 0)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert_eq!(rt.take_out(), [
+            Out::PlayerCullingRadius { id: 7, metres: 500.5 },
+            Out::EntityCullingRadius { net: 20, metres: 900.0 },
+            Out::EntityCullingRadius { net: 20, metres: 0.0 },
+            Out::PlayerCullingRadius { id: 7, metres: 0.0 },
+        ]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_resource_makes_a_player_watch_another() {
+        let root = tmp("spectate");
+        let resource = res(&root, "watch", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", "RegisterCommand('watch', function() VimpSpectate(7, '8') VimpSpectate(7, nil) end, false)"),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert!(rt.command("watch", 0));
+        let out = rt.take_out();
+        let at = out.iter().position(|o| *o == Out::Spectate { id: 7, target: 8 }).expect("asked");
+        assert!(out[at + 1..].contains(&Out::Spectate { id: 7, target: 0 }), "and ended");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -3121,6 +3904,28 @@ mod tests {
     }
 
     #[test]
+    fn last_seen_stays_with_its_connection_when_the_id_is_reused() {
+        use vimp_proto::{Msg, VERSION};
+        let mut core = crate::Core::new(crate::Config::default());
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        let hello = Msg::Hello { version: VERSION, name: "Ana".into() }.encode();
+        core.on_datagram(addr, &hello, 100);
+        core.on_datagram(addr, &Msg::Ping { t: 0 }.encode(), 200);
+        core.drop_player(1, "left");
+        core.next_id = 0; // Force the allocator to wrap.
+        core.on_datagram(addr, &hello, 900);
+        let mut joins = core.take_script_in().into_iter().filter_map(|event| match event {
+            crate::ScriptIn::Joined { id: 1, last_seen, .. } => Some(last_seen),
+            _ => None,
+        });
+        let first = joins.next().unwrap();
+        let second = joins.next().unwrap();
+        assert_eq!(first.elapsed(1000), 800);
+        assert_eq!(second.elapsed(1000), 100);
+        assert_eq!(second.elapsed(899), 0);
+    }
+
+    #[test]
     fn get_player_ping_reports_the_synced_round_trip_time() {
         let root = tmp("ping");
         let r = res(
@@ -3290,6 +4095,39 @@ mod tests {
         assert!(!rt.weapon_damage_event(3, 5, 10, 0xFFFF_FFFF_0000_0001), "the next one is not");
         let p = prints(&mut rt);
         assert!(p.iter().any(|l| l.contains("for 10 with")), "{p:#?}");
+    }
+
+    #[test]
+    fn a_script_judges_explosions_and_hits_on_vehicles() {
+        let root = tmp("guard-events");
+        let r = res(&root, "guard", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                AddEventHandler('explosionEvent', function(sender, ev)
+                    print(('boom %s %s type %d at %.1f %.1f %.1f vehicle %s'):format(sender, source, ev.explosionType, ev.posX, ev.posY, ev.posZ, ev.vehicle))
+                    if ev.explosionType == 4 then CancelEvent() end
+                end)
+                AddEventHandler('vehicleDamageEvent', function(sender, ev)
+                    print(('vehicle %s %d of %d %s windows %d tyres %d, posX %s'):format(sender, ev.hitGlobalId, ev.owner, ev.model, ev.windows, ev.tyres, tostring(ev.posX)))
+                    if ev.tyres ~= 0 then CancelEvent() end
+                end)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&r).unwrap();
+        prints(&mut rt);
+        let said = |rt: &mut Runtime, what: &str| {
+            let p = prints(rt);
+            assert!(p.iter().any(|l| l.contains(what)), "{what}: {p:#?}");
+        };
+        assert!(!rt.explosion_event(3, &vimp_proto::explosion([1.5, -2.0, 30.0], -1, 1)));
+        said(&mut rt, "boom 3 3 type -1 at 1.5 -2.0 30.0 vehicle true");
+        assert!(rt.explosion_event(3, &vimp_proto::explosion([0.0; 3], 4, 0)));
+        let car = EntityView { net: 41, owner: 5, kind: vimp_proto::ENTITY_VEHICLE, model: 0xAB, ..EntityView::default() };
+        assert!(!rt.vehicle_damage_event(3, &car, 2, 0));
+        said(&mut rt, "vehicle 3 41 of 5 0x00000000000000AB windows 2 tyres 0, posX nil");
+        assert!(rt.vehicle_damage_event(3, &car, 0, 1));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -3575,7 +4413,7 @@ mod tests {
         assert!(rt.command("before", 0));
         assert_eq!(rt.convar("test_phase").as_deref(), Some("before"));
         // The server calls this from ScriptIn::EntityRemoved, before its next mirror snapshot.
-        rt.entity_removed(20);
+        rt.entity_removed(20, 1, ENTITY_VEHICLE, "gone");
         assert!(rt.command("removed", 0));
         assert_eq!(rt.convar("test_phase").as_deref(), Some("removed"));
         rt.sync_entities(vec![person(10, None), person(11, None), car(20), car(21)]);
@@ -3623,12 +4461,50 @@ mod tests {
         rt.sync_entities(vec![person(10, Some((21, 0))), person(11, Some((21, -1))), car(20), car(21)]);
         assert!(rt.command("before", 0));
         assert_eq!(rt.convar("test_phase").as_deref(), Some("before"));
-        rt.entity_removed(10);
+        rt.entity_removed(10, 1, 3, "gone");
         assert!(rt.command("removed", 0));
         assert_eq!(rt.convar("test_phase").as_deref(), Some("removed"));
         rt.sync_entities(vec![person(10, None), person(11, Some((21, -1))), car(20), car(21)]);
         assert!(rt.command("reused", 0));
         assert_eq!(rt.convar("test_phase").as_deref(), Some("reused"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn entity_removed_tells_the_scripts_while_they_can_still_read_the_entity() {
+        use vimp_proto::{Msg, ENTITY_VEHICLE, VERSION};
+        let root = tmp("entity-removed-event");
+        let script = res(&root, "watch", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                Entity(20).state:set('vin', 'ABC123', true)
+                AddEventHandler('entityRemoved', function(net, owner, kind, reason)
+                    local c = GetEntityCoords(net)
+                    SetConvar('test_removed', ('%d %d %d %s %s %s %s %s'):format(net, owner, kind, reason,
+                        tostring(DoesEntityExist(net)), tostring(c.x), tostring(Entity(net).state.vin), tostring(source)))
+                end)
+                -- FiveM's handlers take only the entity; they work as they are.
+                AddEventHandler('entityRemoved', function(ent) SetConvar('test_fivem', tostring(ent)) end)
+            "#),
+        ]);
+        let mut core = crate::Core::new(crate::Config::default());
+        core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        let seed = core.entity_view(core.player_ids()[0]).unwrap();
+        let car = |net| EntityView { net, kind: ENTITY_VEHICLE, pos: Some([12.0, 0.0, 0.0]), ..seed };
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&script).unwrap();
+        rt.sync_entities(vec![car(20), car(21)]);
+        rt.entity_removed(20, 1, ENTITY_VEHICLE, "gone");
+        assert_eq!(rt.convar("test_removed").as_deref(), Some("20 1 2 gone true 12.0 ABC123 1"));
+        assert_eq!(rt.convar("test_fivem").as_deref(), Some("20"));
+        // Kept by the server (owner 0): no source.
+        rt.entity_removed(21, 0, ENTITY_VEHICLE, "expired");
+        assert_eq!(rt.convar("test_removed").as_deref(), Some("21 0 2 expired true 12.0 nil nil"));
+        // A player's own entity: playerDropped says it, not entityRemoved.
+        rt.entity_removed(1, 1, vimp_proto::ENTITY_PLAYER, "left");
+        assert_eq!(rt.convar("test_fivem").as_deref(), Some("21"));
+        // After the handlers, the entity and its bag are gone.
+        assert!(rt.replicated_bag("entity:20").is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -3655,7 +4531,7 @@ mod tests {
         rt.player_joined(7, "Ana", "127.0.0.1:1", None);
         let _ = rt.take_out();
         assert_eq!(rt.replicated_bag("entity:5").len(), 1, "only the replicated key");
-        rt.entity_removed(5);
+        rt.entity_removed(5, 0, 2, "expired");
         let out = rt.take_out();
         let nils: Vec<(&str, &str)> = out
             .iter()
@@ -3668,7 +4544,7 @@ mod tests {
         assert!(rt.replicated_bag("entity:5").is_empty());
         assert!(rt.replicated_state().iter().all(|(b, _, _)| b != "entity:5"));
         // A new entity with that id inherits nothing.
-        rt.entity_removed(5);
+        rt.entity_removed(5, 0, 2, "expired");
         assert!(rt.take_out().iter().all(|o| !matches!(o, Out::State { .. })));
         // The player's bag too.
         rt.player_dropped(7, "quit");
@@ -3767,7 +4643,7 @@ mod tests {
                 assert_eq!(rt.convar("bag_js").as_deref(), Some(phase));
             }
             if phase == "live" {
-                rt.entity_removed(42);
+                rt.entity_removed(42, 0, 2, "gone");
             }
         }
         let _ = std::fs::remove_dir_all(root);
@@ -5114,6 +5990,12 @@ mod tests {
         assert!(has("[csdemo] net from 7 Ana: hello"), "{seen:#?}");
         assert!(has("[csdemo] cscmd 0 2 cscmd a b"), "{seen:#?}");
         assert!(has("[csdemo] cscmd2 0 c,d cscmd2 c d"), "{seen:#?}");
+        assert!(rt.http_request(web_request(9, "csdemo", "GET", "/hi", &[], "")));
+        let got = replies_until(&mut rt, |g| g.iter().any(|r| matches!(r, http::Reply::End { .. })));
+        assert_eq!(got, vec![
+            http::Reply::Head { token: 9, status: 200, headers: vec![("Content-Type".into(), "text/plain".into())] },
+            http::Reply::End { token: 9, data: b"cs GET /hi".to_vec() }
+        ], "{seen:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::ClientEvent { target: 7, name, .. } if name == "csdemo:reply")), "{out:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::State { bag, key, .. } if bag == "global" && key == "fromcs")), "{out:#?}");
 

@@ -157,7 +157,7 @@ set(MODSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/modsdk")
 set(MODSDK_MENU "${MODSDK_DIR}/rbf.cpp" "${MODSDK_DIR}/pause_menu.cpp")
 
 set(FRAME_CAPTURE_SOURCES frame_capture.cpp shot_jpeg.cpp)
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 # Reuse ViceHook's MinHook dependency.
@@ -213,6 +213,10 @@ target_compile_options(follow_test PRIVATE /W4 /EHsc /utf-8)
 # pushask_test: pushask.h (when pushing a vehicle no one drives asks the server for it), no game.
 add_executable(pushask_test pushask_test.cpp)
 target_compile_options(pushask_test PRIVATE /W4 /EHsc /utf-8)
+
+# propshare_test: propshare.h (props of scripts for everyone: messages, when one is told, how a copy moves), no game.
+add_executable(propshare_test propshare_test.cpp)
+target_compile_options(propshare_test PRIVATE /W4 /EHsc /utf-8)
 
 # interp_test: interp.h (the curve a copy is drawn on between poses) against a recorded walk, no game.
 add_executable(interp_test interp_test.cpp)
@@ -338,6 +342,38 @@ target_compile_options(grime_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(typing_test typing_test.cpp)
 target_compile_options(typing_test PRIVATE /W4 /EHsc /utf-8)
 
+# ride_test: standing on something that moves (ride.h), no game.
+add_executable(ride_test ride_test.cpp)
+target_compile_options(ride_test PRIVATE /W4 /EHsc /utf-8)
+
+# indoors_test: rooms and interiors (indoors.h), no game.
+add_executable(indoors_test indoors_test.cpp)
+target_compile_options(indoors_test PRIVATE /W4 /EHsc /utf-8)
+
+# moved_test: loose objects a player moves (moved.h), no game.
+add_executable(moved_test moved_test.cpp)
+target_compile_options(moved_test PRIVATE /W4 /EHsc /utf-8)
+
+# tow_test: towing a trailer (tow.h), no game.
+add_executable(tow_test tow_test.cpp)
+target_compile_options(tow_test PRIVATE /W4 /EHsc /utf-8)
+
+# fuel_test: the petrol in a shared vehicle (fuel.h), no game.
+add_executable(fuel_test fuel_test.cpp)
+target_compile_options(fuel_test PRIVATE /W4 /EHsc /utf-8)
+
+# blast_test: an explosion that throws our ped (blast.h), no game.
+add_executable(blast_test blast_test.cpp)
+target_compile_options(blast_test PRIVATE /W4 /EHsc /utf-8)
+
+# emote_test: an animation a resource plays on its player (emote.h), no game.
+add_executable(emote_test emote_test.cpp)
+target_compile_options(emote_test PRIVATE /W4 /EHsc /utf-8)
+
+# stun_test: the stun gun (stun.h), no game.
+add_executable(stun_test stun_test.cpp)
+target_compile_options(stun_test PRIVATE /W4 /EHsc /utf-8)
+
 # shot_test: a screenshot's parts with no Direct3D (shot.h: size, pixels, shrinking, base64), no game.
 add_executable(shot_test shot_test.cpp)
 add_executable(frame_capture_test frame_capture_test.cpp ${FRAME_CAPTURE_SOURCES})
@@ -346,7 +382,7 @@ target_link_libraries(frame_capture_test PRIVATE d3d12 dxgi windowscodecs ole32 
 target_compile_options(shot_test PRIVATE /W4 /EHsc /utf-8)
 
 # game_view_test: synthetic D3D12 frames through the actual NUI helper. Pass the built vimp.exe as its argument.
-add_executable(game_view_test EXCLUDE_FROM_ALL game_view_test.cpp nui.cpp nui_surface.cpp nui_frame.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
+add_executable(game_view_test EXCLUDE_FROM_ALL game_view_test.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
 target_compile_options(game_view_test PRIVATE /W4 /EHsc /utf-8)
 target_link_libraries(game_view_test PRIVATE ws2_32 shcore windowscodecs ole32 d3d12 dxgi)
 
@@ -407,6 +443,12 @@ add_executable(nui_surface_test nui_surface_test.cpp)
 target_compile_options(nui_surface_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(nui_surface_generation_test nui_surface_generation_test.cpp)
 target_compile_options(nui_surface_generation_test PRIVATE /W4 /EHsc /utf-8)
+
+# page_texture_test: a page in the game's textures (page_texture.h) on a real Direct3D 12 device, with lists recorded,
+# submitted and hooked as the game's are (both kinds of barriers, the debug layer when it is there), no game.
+add_executable(page_texture_test page_texture_test.cpp page_texture_slots.c page_texture.cpp)
+target_compile_options(page_texture_test PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/EHsc> /utf-8)
+target_link_libraries(page_texture_test PRIVATE d3d12 dxgi dxguid)
 
 add_executable(nui_device_diag_test nui_device_diag_test.cpp)
 target_compile_options(nui_device_diag_test PRIVATE /W4 /EHsc /utf-8)
@@ -489,7 +531,7 @@ target_compile_options(chatcmd_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(ui_preview ui_preview.cpp ui_fonts.rc)
 target_compile_options(ui_preview PRIVATE /W4 /EHsc /utf-8)
 # scripts_test: the client scripts (scripts.cpp) against a real vimp-server, natives stubbed, no game.
-add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp voice.cpp)
+add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp)
 target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_VERSION_STR="${VIMP_VERSION}")
 target_include_directories(scripts_test PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm shcore windowscodecs ole32)

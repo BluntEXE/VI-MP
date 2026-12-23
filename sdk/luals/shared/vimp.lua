@@ -232,9 +232,10 @@ function GetEntityModel(entity) end
 ---@return string|nil #The canonical bag name, or nil when the entity is not tracked or not shared.
 function GetEntityStateBagNameFromHandle(entity) end
 
---- Documented with FormatStackTrace; this alias has no separate typed signature.
----@type function
-GetGameBuildNumber = function(...) end
+--- Returns the build stamp of the loaded GTA VI executable.
+--- The stamp is not a GTA V build number or a semantic version.
+---@return integer #Unsigned PE timestamp, or 0 on the server or when the timestamp is unavailable.
+function GetGameBuildNumber() end
 
 --- Returns the game compatibility identifier ('fivem' by default).
 --- Use IsVimp() to distinguish VI:MP from FiveM.
@@ -282,10 +283,6 @@ function GetPlayerFromStateBagName(bagName) end
 ---@type function
 GetPlayerGuid = function(...) end
 
---- Documented with FormatStackTrace; this alias has no separate typed signature.
----@type function
-GetPlayerLastMsg = function(...) end
-
 --- Returns a player's display name.
 --- On the client, pass PlayerId() / -1 for yourself or an index from GetActivePlayers() / GetPlayerFromServerId().
 ---@param player integer|string #Server: player server ID. Client: local player index (-1, PlayerId(), or GetPlayerFromServerId(id)).
@@ -293,7 +290,7 @@ GetPlayerLastMsg = function(...) end
 function GetPlayerName(player) end
 
 --- Returns the ped entity handle for a player.
---- On the client, remote players outside vimp_range (default 300 m) have no local ped and return 0.
+--- On the client, remote players outside the current scope have no local ped and return 0.
 ---@param player integer|string #Server: player server ID. Client: local player index (-1, PlayerId(), or GetPlayerFromServerId(id)).
 ---@return integer #Server: entity ID equal to player ID. Client: integer ped handle (0 if out of range / not spawned).
 function GetPlayerPed(player) end

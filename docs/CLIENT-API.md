@@ -115,6 +115,12 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `IsPlayerDead(playerIdx)` | `playerIdx: integer` | `boolean` | Checks local player death (`IsEntityDead(GetPlayerPed(p))` for remote peds). |
 | `IsPauseMenuActive()` | — | `boolean` | **VI:MP wrapper:** detects Escape pause menu (GTA VI has no native for this). |
 | `PressVimpPhoneButton()` | — | `boolean` | **VI:MP extension:** the game sees its phone button (the arrow up) pressed for 150 ms, so the player takes out the game's own phone (or puts it away: it toggles, as the button does). `false` when the client cannot (no module of the game reads the keyboard through VI:MP's filter). `SET_CONTROL_VALUE_NEXT_FRAME` with `INPUT_PHONE` does not do it. Check `IsPedRunningMobilePhoneTask` before and after. |
+| `PressVimpGameKey(vk)` | `vk: integer` (Windows key code: letter, digit, arrow, Enter) | `boolean` | **VI:MP extension:** the game sees the key held for a moment, for a game screen that waits for it while a resource page holds the keyboard (R leaves the game's ATM). Escape and the mouse are not allowed. `false` when the client cannot. |
+| `SetVimpPhonePose(state)` | `state: integer` (`-1` puts it away) | `ok, error` | **VI:MP extension:** the game's own phone in the local player's hand, in one of the game's phone states: `0` takes it out, `9` holds it up in front of the camera (as the arrow up does in single player). `'loading'` while the phone model loads: ask again. Made in the client: the game's phone takes a 64-bit model key that Lua arguments would cut. |
+| `SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond, slot)` | fractions of the screen; texture size in pixels; `perSecond` default 30; `slot` 1 to 4, default 1 | `ok, error` | **VI:MP extension:** a rectangle of the resource pages shown inside every game texture of `texWidth` x `texHeight` (a render target the script allocated and put on an entity, such as the phone's screen) instead of over the screen. Copied when the game renders the texture and, while the game only reads it, at the start of the game's command lists (at most `perSecond` times a second). No arguments: over the screen again. Cleared when the resource stops. Up to 4 slots at once, each its own rectangle and a texture size no other slot has (a television each); `ClearVimpPageTexture(slot)` clears one. |
+| `SetVimpEntityScreen(entity, nameHash, height, width)` | the object; its screen target (`_GET_RENDERTARGET_HASH_OF_ENTITY(entity, 0)`); pixels, height first | `boolean` | **VI:MP extension:** gives one object a screen texture of its own (`_SET_ENTITY_RENDER_TARGETS`, read in the game's code), rendered every frame. Script render targets are one texture for every object of a script; with `SetVimpPageTexture` slots of these sizes, each television shows its own page. Clear the slot before deleting the object: the game frees the texture with it. |
+| `PauseVimpPageTexture(paused, slot)` | `paused: boolean`, `slot` optional (all when not given) | — | **VI:MP extension:** pauses `SetVimpPageTexture` without forgetting the texture: the rectangle is drawn over the screen again and the texture keeps its last picture. For a screen that is always on (a television) while another page of the resource is in front. |
+| `GetVimpPageTextureCopies()` / `GetVimpPageTextureInfo()` | — | `integer` / `string` | **VI:MP extension:** pictures copied into game textures, and a line of counters for debugging. |
 | `DisableControlAction(pad, control, disable)` | `control: 199 \| 200` | — | **VI:MP wrapper:** keeps Escape (and the pad's pause) from the game for this frame, so a resource's own pause menu opens instead. Other controls: nothing. |
 | `ActivateFrontendMenu(menu, pause, component)` | `menu: hash` | — | **VI:MP wrapper:** opens GTA's settings screen for `FE_MENU_VERSION_LANDING_MENU` / `FE_MENU_VERSION_LANDING_KEYMAPPING_MENU`, and GTA's pause menu for any other menu. Game build 1.0.2.1 only. |
 
@@ -128,9 +134,9 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetVehicleSignText(vehicle)` | local vehicle handle | `string` or `nil` | The number on a police car, the game's own cars included. `nil` without one, or on an unsupported build. |
 | `SetVehicleSignText(vehicle, text)` | local vehicle handle, 1–3 letters, digits or `-` | `boolean` | Puts it on the roof, the sides and the plate (the plate starts with it and keeps its own ending). The game draws it once, with the first livery that shows it: call this first, then fit the livery (such as `0x7D06B144` on `lowline`) at least 400 ms later. Another text shows on a new vehicle. Works on any vehicle, another player's too, and only in this game: send the text to each client with an event. Up to 150 texts at once. |
 | `CreatePed(pedType, model, x, y, z [, heading, isNetwork, scriptHost])` | `model: int\|string` (**64-bit model key**, or a name such as `'player_story000_01'`), coords (**meters**, or `vector3`), `heading` (**radians**, default `0`) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game: the other players do not see the ped (`isNetwork`, `scriptHost` and `pedType` are ignored). At most **32** a resource and 64 in all. Deleted when the resource stops or the player leaves. See [Peds](#peds). |
-| `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | a ped `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). Blends, flag, rate and locks are not used. See [Peds](#peds). |
+| `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | `ped`: `PlayerPedId()` or one `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). On `PlayerPedId()`, on foot, the other players see it too. Blends, flag, rate and locks are not used. See [Emotes](#emotes) and [Peds](#peds). |
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
-| `CreateObject(model, x, y, z [, isNetwork, netMissionEntity, dynamic])`, `CreateObjectNoOffset` | `model: int\|string` (**64-bit model key**, or a name such as `'prop_bench_01a'`), coords (**meters**, or `vector3`), `dynamic` (default `false`: frozen) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. Local to this game (`isNetwork` is ignored). `GetModelKey(name)` gives a name's key. Map files: docs/MAPS.md. |
+| `CreateObject(model, x, y, z [, isNetwork, netMissionEntity, dynamic])`, `CreateObjectNoOffset` | `model: int\|string` (**64-bit model key**, or a name such as `'prop_bench_01a'`), coords (**meters**, or `vector3`), `dynamic` (default `false`: frozen) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. With `isNetwork` `true` the other players see it too, solid and where it is as it moves, until it is deleted or this player leaves; without it, it is in this game only. Attached to a player, a person or a vehicle (`AttachEntityToEntity`), it is attached there in the other games too. At most 64 shared a player. `GetModelKey(name)` gives a name's key. Map files: docs/MAPS.md. |
 | `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. |
 | `CreateWorldMarker(type, x, y, z [, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha])` | `type: int\|string` (marker type hash or name; `0x0C5B4035` is the race chevron), coords (meters), rotations (**degrees**, default `0`), scales (`0.01..500`, default `1`), `colour: string\|int` (game colour name such as `'COLOR_RED'`, or its hash; default `COLOR_RED`), `alpha` (`0..255`, default `255`) | `handle: integer \| false, reason?: string` | **VI:MP extension:** the game's own world marker, drawn until `DeleteWorldMarker` or the resource stops (also on rejoin and disconnect). Reasons: `unsupported`, `not ready`, `bad argument`, `too many` (32 per resource, 48 in all; the game allows 64 shared with its races), `refused`. A marker cannot be moved: delete it and make a new one. Wraps unnamed native `0x3EE3A8EDB00C611A`; the object layout is from another mod's comment and not yet confirmed. |
 | `DeleteWorldMarker(handle)` | `handle` from `CreateWorldMarker` | `boolean` | **VI:MP extension:** removes one of this resource's markers (`0xAD5DE3C4D6CD6A2C`). |
@@ -294,6 +300,28 @@ end)
   game keeps simplified (far away) is left out, since it would close the game; give it again when the player is near.
 - `TaskPlayAnim` with `-1` lasts until `ClearPedTasks` or `StopAnimTask(ped, dict, name, blend)`: a clip made to loop
   goes on, another one holds its last frame. FiveM's flags (loop, upper body, hold) have no known counterpart here.
+
+### Emotes
+
+`TaskPlayAnim` on `PlayerPedId()` plays an animation on the player, and the other players see it: their copy plays the
+same clip and stops when the player's does. It begins the clip when it hears of it (about the ping later), and so does
+who comes near in the middle of it: in a long loop two players may see different moments of it.
+
+```lua
+RegisterCommand('emote', function(_, args)  -- /emote <dictionary> <clip> [ms]
+    local dict, clip = args[1], args[2]
+    if not DoesAnimDictExist(dict) then return print('no such dictionary') end
+    RequestAnimDict(dict)
+    while not HasAnimDictLoaded(dict) do Wait(0) end
+    local ok, why = TaskPlayAnim(PlayerPedId(), dict, clip, 8.0, -8.0, tonumber(args[3]) or -1)
+    if not ok then print(why) end
+end, false)
+RegisterCommand('stopemote', function() ClearPedTasks(PlayerPedId()) end, false)
+```
+
+- With `-1` it lasts until `ClearPedTasks` or `StopAnimTask`, or until the player falls, dies or gets in a vehicle.
+- It is on the whole body, standing: a copy whose player walks off stops playing it. In a vehicle it returns `false`.
+- For two players together (a handshake) have the server tell both clients to start: each one plays its own half.
 
 ### Zones (colshapes)
 
@@ -532,6 +560,38 @@ end)
 ### Client KVP storage
 
 `SetResourceKvp(k, v)` (`SetResourceKvpNoSync`), `SetResourceKvpInt(k, v)`, `SetResourceKvpFloat(k, v)`, `GetResourceKvpString(k)`, `GetResourceKvpInt(k)`, `GetResourceKvpFloat(k)`, `DeleteResourceKvp(k)`. Stored locally per configured server address (including port) and resource as `vimp-kvp-v2-<scope>.txt`. Address case and surrounding whitespace are normalized; alternate hostnames are separate. Previous `vimp-kvp-<resource>.txt` files are left in place but no longer read: they do not identify which server owns their data. A resource starts with empty local storage unless it has already written to that server-specific scope.
+
+### Resource settings in F2
+
+Client Lua can add personal preferences to the existing F2 menu:
+
+```lua
+local showPanel = true
+if RegisterVimpSetting and GetVimpSetting then
+    RegisterVimpSetting("show_panel", "Show panel", "boolean", showPanel)
+    showPanel = GetVimpSetting("show_panel")
+    AddEventHandler("onVimpSettingChanged", function(name, value)
+        if name == "show_panel" then showPanel = value end
+    end)
+end
+```
+
+`RegisterVimpSetting(name, label, kind, default)` registers a row owned by the calling resource. Currently
+`kind` must be `"boolean"` and `default` a Lua boolean. Names are 1–48 ASCII letters, digits, `_` or `-`;
+labels are 1–64 bytes of valid UTF-8 without control characters. Duplicate names in one resource, invalid
+arguments, and more than 16 settings per resource or 128 overall raise a Lua error. The same name in different
+resources is independent. `GetVimpSetting(name)` returns a boolean and raises an error if not registered.
+
+The saved value, if present, takes precedence over the default. The `onVimpSettingChanged(name, value)` local
+event is delivered only to the owning resource on the script tick after a player changes the row; it is not
+sent on registration. Resources can also read the current value at any time with `GetVimpSetting`. Changes use
+the resource's local KVP storage, not `vimp.ini`, and are saved on the regular KVP flush or resource stop.
+Keys beginning `__vimp_setting:` are reserved for these settings and cannot be accessed through the KVP API.
+Resources already using that prefix must migrate their keys to another prefix before updating clients.
+Guard the functions as in the example when supporting older clients that do not provide this API.
+Rows and pending changes disappear when a resource stops or the client disconnects; restarting the resource
+registers its rows again and restores the saved values. They are unavailable with `scripts=0`, and do not appear
+in the launcher. Settings are preferences, not an authorization or trust boundary.
 
 ---
 

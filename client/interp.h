@@ -12,8 +12,10 @@
 // No code taken from another project: the Hermite basis is the textbook one. (elaaabozak's VI-MP, plugin/vimp_sync.cpp,
 // `Sample`, draws the same kind of buffer on a straight line, as VI:MP did before 0.2.7.)
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <optional>
 
 namespace interp {
 
@@ -139,9 +141,60 @@ inline float runOn(float heading, float rate, float dtS) {
 // 0.3 m in 200 ms, 1.1 m in 400): its velocity is turned at its heading rate as it goes (a steady turn, an arc). Past
 // that horizon its driver has gone quiet (poses lost, a pause): it brakes to a stop in kCarBrakeS instead of running on
 // at speed. No code taken from another project: the steady-turn arc is the textbook one.
+constexpr float kMinTurnRate = 0.05f; // rad/s: ignore small fluctuations on a straight when correcting a copy
 constexpr float kMaxTurnRate = 3.0f;  // rad/s: a sent heading rate past this is not trusted (a spin-out, a reset)
 constexpr float kMaxTurn = 1.5f;      // rad: the most a car is turned past its newest pose
 constexpr float kCarBrakeS = 0.5f;    // s: past the horizon, from its speed to a stop
+
+inline bool inBend(float rate) {
+    return std::fabs(rate) >= kMinTurnRate && std::fabs(rate) <= kMaxTurnRate;
+}
+
+// On bends and under braking close small horizontal gaps in 1/8 s. The 1.6 m/s
+// cap meets the normal pull at 80 cm. Fade the extra pull as the pose ages.
+inline float bendPull(float base, float gap, float rate, uint64_t frameMs, int ageMs, bool braking = false) {
+    if (!frameMs || frameMs > 50 || ageMs < 0 || ageMs >= 150) return base;
+    if (!(gap >= 0.0f && gap < 0.8f && std::fabs(rate) <= kMaxTurnRate)) return base;
+    if (!braking && std::fabs(rate) < kMinTurnRate) return base;
+    const float gain = 1.6f / std::max(gap, 0.2f);
+    const float weight = std::min(1.0f, (150 - ageMs) / 50.0f);
+    return base + weight * std::max(0.0f, gain - base);
+}
+
+// A distant copy can also travel its last placement step when physics wakes up.
+// Add at most a centimetre to this frame's travel. Keep full recovery for large gaps.
+inline float wakeFraction(float gap, float speed, uint64_t frameMs) {
+    if (!(gap > 0.0f) || !frameMs || frameMs > 100) return 1.0f;
+    const float dt = static_cast<float>(frameMs) * 0.001f;
+    const float travel = speed * dt;
+    if (gap >= travel + 1.0f) return 1.0f;
+    return std::min(1.0f, (travel + std::min(0.35f * dt, 0.01f)) / gap);
+}
+
+// Estimate the copy's yaw rate from successive readbacks, excluding rotation writes.
+// Zero means it already follows the bend. No value leaves the usual correction in charge.
+inline std::optional<float> turnImpulse(float yaw, float previous, float heading, float rate,
+                                        uint64_t frameMs, float& filtered) {
+    if (!frameMs || frameMs > 80) {
+        filtered = 0.0f;
+        return std::nullopt;
+    }
+    const float dt = static_cast<float>(frameMs) * 0.001f;
+    const float actual = std::remainder(yaw - previous, kTwoPi) / dt;
+    if (!(std::fabs(actual) < 4.0f)) {
+        filtered = 0.0f;
+        return std::nullopt;
+    }
+    filtered += (actual - filtered) * (dt / (dt + 0.022f));
+    if (frameMs > 55 || !inBend(rate)) return std::nullopt;
+
+    // Follow the driver's rate and ease out a small heading error in radians.
+    const float error = std::remainder(heading - yaw, kTwoPi);
+    if (!(std::fabs(error) < 4.0f / 57.29578f)) return std::nullopt;
+    const float change = 0.55f * (rate - filtered) + 5.6f * error;
+    const float impulse = std::clamp(std::min(45.0f * dt, 1.3f) * change, -0.17f, 0.17f);
+    return std::fabs(impulse) < 0.0025f ? 0.0f : impulse;
+}
 
 // The point and velocity `dtS` seconds on from (pos, vel), its velocity turning at `rate` rad/s about up
 // (counter-clockwise, as heading). A rate that is not a number or past kMaxTurnRate: straight.

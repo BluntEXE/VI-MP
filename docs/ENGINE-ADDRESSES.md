@@ -121,7 +121,7 @@ Source: [VIper](https://github.com/viper-community/viper) (GPL-3.0), `crates/vip
 | `MOVIE_DRAW_UNREGISTER` | `0x0102D8E0` | `void (component)` | `56 57 48 83 EC 28 48 89 CE 48 8D 0D 98 9D 4C 06 E8 4B 72 FD FE 8B 3D B1` |
 | `GFX_VALUE_RELEASE` | `0x00EAEC00` | `void (Value*, u64 data)`; drops the reference of a managed value read back | `56 57 48 83 EC 28 B8 8F 00 00 00 23 41 18 44 8D 40 F8 41 83 F8 03 0F 83` |
 | `LOCK_ENTER` | `0x00004B40` | `void (lock)`; recursive lock | `41 57 41 56 56 57 55 53 48 83 EC 28 8B 69 1C 48 8B 19 65 48 8B 04 25 58` |
-| `LOCK_LEAVE` | `0x04D9DAB0` | `void (lock)` | `48 8B 01 FF 49 10 75 2A 49 B8 00 00 00 00 FF FF FF FF 44 8D 48 FF 48 89` |
+| `LOCK_LEAVE` | `0x04D9DAB0` | `void (lock)`; the lock: owner in the high half of its first word, depth at `+0x10`. Our ViceHook also uses this pair to give back the natives' own lock after one faults (`third_party/vicehook-patches/0004-*`; it finds that lock at start and logs it) | `48 8B 01 FF 49 10 75 2A 49 B8 00 00 00 00 FF FF FF FF 44 8D 48 FF 48 89` |
 | `MOVIE_MGR_READ` | `0x0059D4A0` | `MovieMgr* ()`; `mov rax, [rip+X]; ret`, X = `MOVIE_MGR` (only for the game's own movies) | `48 8B 05 01 D7 3F 09 C3` |
 | `MOVIE_VIEW_REQUEST` | `0x0059D4B0` | `View* (mgr, const ViewParams*)`; a view of one of the game's own movies (not needed for name tags) | `56 57 48 83 EC 38 48 89 D7 48 8D 54 24 28 49 89 F8 E8 7A 08 00 00 B9 00` |
 
@@ -718,3 +718,24 @@ another item, another livery nor `SET_VEHICLE_FIXED` changes what is drawn, and 
 emptied. While the item is on, the game also writes the text at the start of the plate and keeps it there. The client
 writes only strings that hold the item's text, reads each one back, and puts the game's texts back when it leaves a
 server.
+
+## 3D interaction prompts and list menu items (`client/native_interactions.cpp`)
+
+Allows client Lua scripts to set literal UTF-8 labels and input control overrides on 3D `CPlayerAction` prompts,
+toggle built-in prompt visibility by name hash, and insert literal UTF-8 items into the game's 3D interaction list
+menu. Addresses are for build `1794606036` (1.0.2.1); status *seen* on 2026-12-21 under VODKA with custom ATM and
+vending machine interactions.
+
+| Name | RVA | Use | Signature in 1.0.2.1 |
+|---|---|---|---|
+| `kLock` | `0x00004B40` | Enter the UI/script guard lock (same as `native_blip_names.cpp`) | `41 57 41 56 56 57 55 53 48 83 EC 28` |
+| `kUnlock` | `0x04D9DAB0` | Leave the guard lock | `48 8B 01 FF 49 10 75 2A 49 B8` |
+| `kGuard` | `0x0AAD44E0` | Global guard lock instance (same as `native_blip_names.cpp`) | — |
+| `kApplyText` | `0x020F48D0` | `void (int actionHandle, const char* utf8)`: sets literal UTF-8 label on a `CPlayerAction` | `41 56 56 57 53 48 83 EC 38 48 89 D3` |
+| `kActionPool` | `0x0A9B3F48` | Global pointer to `CPlayerAction` pool (`+0x0` items, `+0x8` stride, `+0xC` capacity; slot `+0x24` nameHash, `+0x8C` flags, `+0x2E8`/`+0x2EA` input IDs) | — |
+| `kListMgrRoot` | `0x04EC8B40` | `void* ()`: returns the UI app root (`UI_APP_INIT` stub) | — |
+| `kListMgrGet` | `0x004C2BA0` | `void* (void* root)`: returns the 3D interaction list menu manager | `48 8B 05 41 5F 03 07 C3` |
+| `kListInsert` | `0x0225E620` | `void (void* mgr, const char* utf8, u8 b1, u8 b2, u8 b3, int index)`: inserts a literal UTF-8 item into the list menu | `41 57 41 56 41 54 56 57 55 53 48 83` |
+
+`native_interactions::init` checks the game build stamp and the byte signatures above at startup; any mismatch or
+SEH fault leaves the helpers disabled without affecting the rest of the client.

@@ -22,6 +22,7 @@
 #include "native_prompts.h"
 #include "blip_legend.h"
 #include "blip_scale.h"
+#include "kvp_namespace.h"
 #include "scripts.h"
 #include "scriptvehiclejobs.h"
 #include "voice.h"
@@ -652,6 +653,112 @@ int outfitRefsTest() {
     )lua");
     scripts::reset();
     std::printf(g_errors ? "outfit refs API test failed: %d\n" : "outfit refs API test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
+int settingTest() {
+    char temp[MAX_PATH], dir[MAX_PATH];
+    if (!GetTempPathA(MAX_PATH, temp) || !GetTempFileNameA(temp, "vis", 0, dir) ||
+        !DeleteFileA(dir) || !CreateDirectoryA(dir, nullptr)) {
+        std::printf("cannot create isolated test directory\n");
+        return 1;
+    }
+    scripts::Env env;
+    env.nuiIngame = false;
+    env.serverAddress = "127.0.0.1:7788";  // storage is kept per server (kvp_namespace.h)
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    scripts::init(env, dir);
+    const std::string first = R"lua(
+        assert(not pcall(RegisterVimpSetting, "", "Label", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "bad/name", "Label", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "bad\0label", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "\255", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "\194\133", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "\226\128\174", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "Label", "number", false))
+        assert(not pcall(RegisterVimpSetting, "a", "Label", "boolean", 1))
+        assert(not pcall(GetVimpSetting, "missing"))
+        assert(not pcall(SetResourceKvp, "__vimp_setting:show", "1"))
+        assert(not pcall(GetResourceKvpString, "__vimp_setting:show"))
+        RegisterVimpSetting("show", "Show panel", "boolean", false)
+        assert(not GetVimpSetting("show"))
+        assert(not pcall(RegisterVimpSetting, "show", "Duplicate", "boolean", false))
+        local changes = 0
+        AddEventHandler("onVimpSettingChanged", function(name, value)
+            assert(name == "show" and value == GetVimpSetting(name))
+            changes = changes + 1
+        end)
+        RegisterCommand("checksetting", function()
+            assert(changes == 1 and GetVimpSetting("show"))
+        end)
+    )lua";
+    startTestResource("setting_a", first);
+    startTestResource("setting_b", R"lua(
+        RegisterVimpSetting("show", "Other setting", "boolean", false)
+        AddEventHandler("onVimpSettingChanged", function() error("event escaped resource") end)
+    )lua");
+    auto rows = scripts::settingRows();
+    if (rows.size() != 2 || rows[0].value || rows[1].value || !scripts::toggleSetting(rows[0].id)) ++g_errors;
+    scripts::tick();
+    if (!scripts::command("checksetting")) ++g_errors;
+    rows = scripts::settingRows();
+    if (rows.size() != 2 || !rows[0].value || rows[1].value) ++g_errors;
+    const uint64_t stale = rows[0].id;
+    if (!scripts::toggleSetting(stale)) ++g_errors;
+    scripts::onBlob(5, std::vector<uint8_t>{'s','e','t','t','i','n','g','_','a'});
+    if (scripts::toggleSetting(stale) || scripts::settingRows().size() != 1) ++g_errors;
+    startTestResource("setting_a", R"lua(
+        RegisterVimpSetting("show", "Show panel", "boolean", false)
+        assert(GetVimpSetting("show"))
+        AddEventHandler("onVimpSettingChanged", function() error("stale event") end)
+    )lua");
+    scripts::tick();
+    rows = scripts::settingRows();
+    if (rows.size() != 2 || rows[0].value || !rows[1].value) ++g_errors;
+    scripts::reset();
+    if (!scripts::settingRows().empty()) ++g_errors;
+    startTestResource("limit", R"lua(
+        for i = 1, 16 do RegisterVimpSetting("s" .. i, "Label", "boolean", false) end
+        assert(not pcall(RegisterVimpSetting, "overflow", "Label", "boolean", false))
+    )lua");
+    if (scripts::settingRows().size() != 16) ++g_errors;
+    scripts::reset();
+    for (int i = 0; i < 8; ++i) {
+        startTestResource("cap" + std::to_string(i), R"lua(
+            for i = 1, 16 do RegisterVimpSetting("s" .. i, "Label", "boolean", false) end
+        )lua");
+    }
+    startTestResource("overflow", R"lua(
+        assert(not pcall(RegisterVimpSetting, "s", "Label", "boolean", false))
+    )lua");
+    if (scripts::settingRows().size() != 128) ++g_errors;
+    scripts::reset();
+    startTestResource("Case", R"lua(RegisterVimpSetting("show", "Upper", "boolean", false))lua");
+    startTestResource("case", R"lua(RegisterVimpSetting("show", "Lower", "boolean", true))lua");
+    rows = scripts::settingRows();
+    if (rows.size() != 2 || !scripts::toggleSetting(rows[0].id) || !scripts::toggleSetting(rows[1].id)) ++g_errors;
+    scripts::tick();
+    scripts::reset();
+    startTestResource("Case", R"lua(
+        RegisterVimpSetting("show", "Upper", "boolean", false)
+        assert(GetVimpSetting("show"))
+    )lua");
+    startTestResource("case", R"lua(
+        RegisterVimpSetting("show", "Lower", "boolean", true)
+        assert(not GetVimpSetting("show"))
+    )lua");
+    scripts::reset();
+    bool cleaned = true;
+    for (const char* name : {"setting_a", "Case", "case"})
+        cleaned = DeleteFileA(kvp_namespace::file(dir, env.serverAddress, name).string().c_str()) && cleaned;
+    if (!cleaned || !RemoveDirectoryA(dir)) {
+        std::printf("cannot clean isolated test directory %s\n", dir);
+        ++g_errors;
+    }
+    std::printf(g_errors ? "setting test failed: %d\n" : "setting test passed\n", g_errors);
     return g_errors ? 1 : 0;
 }
 
@@ -1466,7 +1573,65 @@ int networkTest() {
 
 }  // namespace
 
+// CreateObject: which props the other players see too (isNetwork, propsync.h), in both ways of giving the place.
+std::vector<std::pair<bool, bool>> g_propAsks;  // dynamic, shared
+std::vector<scripts::Env::Attach> g_propAttaches;
+int propTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.askObject = [](uint64_t model, float x, float y, float z, bool dynamic, bool shared) {
+        if (model != 0x10B562DEC1E138AAull || x != 1.0f || y != 2.0f || z != 3.0f) ++g_errors;
+        g_propAsks.push_back({dynamic, shared});
+        return static_cast<int>(g_propAsks.size());
+    };
+    env.objectResult = [](int ticket, Entity* out) {
+        out->a = 0x6000 + static_cast<uint64_t>(ticket);
+        out->b = 7;
+        return 1;
+    };
+    env.attached = [](const scripts::Env::Attach& a) { g_propAttaches.push_back(a); };
+    scripts::init(env, ".");
+    startTestResource("props", R"lua(
+        CreateThread(function()
+            local m = '0x10B562DEC1E138AA'
+            assert(CreateObject(m, 1, 2, 3) > 0)
+            assert(CreateObject(m, 1, 2, 3, true, true, false) > 0)
+            assert(CreateObject(m, 1, 2, 3, false, true, true) > 0)
+            assert(CreateObjectNoOffset(m, vector3(1.0, 2.0, 3.0), true, false, true) > 0)
+            assert(CreateObject(m, 1, 2, 3, 1) > 0)
+            local box = CreateObject(m, 1, 2, 3, 0)  -- 0 is false here, as in FiveM's native
+            assert(box > 0)
+            -- In both ways of giving places; IsEntityAttached is not an attach.
+            local other = CreateObject(m, 1, 2, 3)
+            AttachEntityToEntity(box, other, 57, 0.1, 0.2, 0.3, 4.0, 5.0, 6.0, true, false, true, false, 2)
+            AttachEntityToEntity(box, other, -1, vector3(0.1, 0.2, 0.3), vector3(4.0, 5.0, 6.0), false, true, false, true, 1)
+            IsEntityAttached(box)
+        end)
+    )lua");
+    for (int i = 0; i < 20; ++i) scripts::tick();
+    if (g_propAsks != std::vector<std::pair<bool, bool>>{{false, false}, {false, true}, {true, false}, {true, true}, {false, true}, {false, false}, {false, false}}) {
+        std::printf("FAIL: %zu props asked for, or not with the right flags\n", g_propAsks.size());
+        ++g_errors;
+    }
+    // What the script attached, with the arguments the game got (propsync.h tells the other players).
+    auto same = [](const scripts::Env::Attach& a, int bone, uint8_t bits, int order) {
+        return a.what.a == 0x6006 && a.to.a == 0x6007 && a.bone == bone && a.bits == bits && a.order == order && a.off[0] == 0.1f &&
+               a.off[2] == 0.3f && a.rot[0] == 4.0f && a.rot[2] == 6.0f;
+    };
+    if (g_propAttaches.size() != 2 || !same(g_propAttaches[0], 57, 5, 2) || !same(g_propAttaches[1], -1, 10, 1)) {
+        std::printf("FAIL: %zu attached, or not with the script's arguments\n", g_propAttaches.size());
+        ++g_errors;
+    }
+    scripts::reset();
+    std::printf(g_errors ? "prop test failed: %d\n" : "prop test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
+    if (argc > 1 && std::strcmp(argv[1], "--prop-test") == 0) return propTest();
     if (argc > 1 && std::strcmp(argv[1], "--bone-test") == 0) return boneTest();
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--npc-outfit-test") == 0) return npcOutfitTest();
@@ -1478,6 +1643,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();
     if (argc > 1 && std::strcmp(argv[1], "--network-test") == 0) return networkTest();
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
+    if (argc > 1 && std::strcmp(argv[1], "--setting-test") == 0) return settingTest();
     if (argc > 1 && std::strcmp(argv[1], "--outfit-refs-test") == 0) return outfitRefsTest();
     if (argc > 1 && std::strcmp(argv[1], "--colshape-test") == 0) return colshapeTest();
     if (argc > 1 && std::strcmp(argv[1], "--pause-test") == 0) return pauseTest();

@@ -12,9 +12,20 @@
 
 mod activities;
 mod check;
+mod firetest;
 mod jumptest;
 
+mod propstest;
 mod ramtest;
+mod ridetest;
+mod blasttest;
+mod deletetest;
+mod emotetest;
+mod guardtest;
+mod fueltest;
+mod stuntest;
+mod towtest;
+mod objectstest;
 mod scenario;
 use vimp_bot::{synctest, suite::Suite};
 
@@ -109,7 +120,8 @@ fn usage() -> ! {
 \n\
          \x20        [--replay recordings/<file>.vrec [--offset 1.5,0]]   (one bot that plays a `record` of the server, its car too, in a loop)\n\
          \x20        --scenario car --for <player> [--name botcar] [--path line|circle|park] [--speed 5] [--drive 30] [--car-model 0x..] [--wait 300]\n\
-         \x20        --scenario ram   (pairs of bots: one drives into the other's parked car; says when the car became the driver's)"
+         \x20        --scenario ram   (pairs of bots: one drives into the other's parked car; says when the car became the driver's)\n\
+         \x20        --scenario props   (bots that make props for everyone, see them, join late and leave; says how long each took)"
     );
     std::process::exit(2)
 }
@@ -380,9 +392,30 @@ fn gait(vel: [f32; 3]) -> u8 {
 fn scenario_args() -> Option<scenario::Scenario> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let i = args.iter().position(|a| a == "--scenario")?;
+    let on_off = match args.get(i + 1).map(String::as_str) {
+        Some("fire") => Some(firetest::fire()),
+        Some("indoors") => Some(firetest::inside()),
+        _ => None,
+    };
+    if let Some(what) = on_off {
+        let at = args.iter().position(|a| a == "--server").and_then(|i| args.get(i + 1)).cloned();
+        let at = at.unwrap_or_else(|| format!("127.0.0.1:{DEFAULT_PORT}"));
+        let server = at.to_socket_addrs().ok().and_then(|mut i| i.next()).unwrap_or_else(|| usage());
+        std::process::exit(firetest::run(server, DEFAULT_MODEL, what));
+    }
     let ram = args.get(i + 1).map(String::as_str) == Some("ram");
-    if !ram && args.get(i + 1).map(String::as_str) != Some("car") {
-        eprintln!("--scenario: only \"car\" and \"ram\" are known");
+    let props = args.get(i + 1).map(String::as_str) == Some("props");
+    let ride = args.get(i + 1).map(String::as_str) == Some("ride");
+    let objects = args.get(i + 1).map(String::as_str) == Some("objects");
+    let tow = args.get(i + 1).map(String::as_str) == Some("tow");
+    let stun = args.get(i + 1).map(String::as_str) == Some("stun");
+    let blast = args.get(i + 1).map(String::as_str) == Some("blast");
+    let fuel = args.get(i + 1).map(String::as_str) == Some("fuel");
+    let guard = args.get(i + 1).map(String::as_str) == Some("guard");
+    let delete = args.get(i + 1).map(String::as_str) == Some("delete");
+    let emote = args.get(i + 1).map(String::as_str) == Some("emote");
+    if !ram && !props && !ride && !stun && !blast && !delete && !emote && !guard && !fuel && !tow && !objects && args.get(i + 1).map(String::as_str) != Some("car") {
+        eprintln!("--scenario: only \"car\", \"ram\", \"props\", \"ride\", \"stun\", \"blast\", \"delete\", \"emote\", \"guard\", \"fuel\", \"tow\" and \"objects\" are known");
         std::process::exit(2)
     }
     let mut s = scenario::Scenario {
@@ -412,6 +445,36 @@ fn scenario_args() -> Option<scenario::Scenario> {
             "--model" => s.ped_model = u64::from_str_radix(v.trim_start_matches("0x"), 16).unwrap_or_else(|_| usage()),
             _ => usage(),
         }
+    }
+    if objects {
+        std::process::exit(objectstest::run(s.server, s.ped_model));
+    }
+    if tow {
+        std::process::exit(towtest::run(s.server, s.car_model, s.ped_model));
+    }
+    if guard {
+        std::process::exit(guardtest::run(s.server, s.car_model, s.ped_model));
+    }
+    if emote {
+        std::process::exit(emotetest::run(s.server, s.ped_model));
+    }
+    if fuel {
+        std::process::exit(fueltest::run(s.server, s.car_model, s.ped_model));
+    }
+    if delete {
+        std::process::exit(deletetest::run(s.server, s.car_model, s.ped_model));
+    }
+    if blast {
+        std::process::exit(blasttest::run(s.server, s.car_model, s.ped_model));
+    }
+    if stun {
+        std::process::exit(stuntest::run(s.server, s.ped_model));
+    }
+    if ride {
+        std::process::exit(ridetest::run(s.server, s.car_model, s.ped_model));
+    }
+    if props {
+        std::process::exit(propstest::run(s.server, s.ped_model));
     }
     if ram {
         std::process::exit(ramtest::run(s.server, s.car_model, s.ped_model));

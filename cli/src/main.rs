@@ -95,7 +95,7 @@ vimp: VI:MP for larp, its forks, VIctory and Darner (GTA VI multiplayer)
 play options:
   server               a saved name, host or host:port (default: config server, else 127.0.0.1:7788)
   --larp DIR           the layer's folder (bin\\larp.exe, victory.exe...)  --game EXE   game_scarlett_master.exe
-  --runtime F          auto (default), larp, victory, darner or custom
+  --runtime F          auto (default), larp, victory, bogdy, suspect, darner or custom
   --name NAME          your name over your head (default: config name, else this PC's name)
   --password P         the server's password, for a locked server
   --match-version      if the server does not let this version in, install the server's (stable or beta) and
@@ -1159,7 +1159,7 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
             }
         }
     }
-    if matches!(rt.family, Family::Larp | Family::Bogdy) {
+    if matches!(rt.family, Family::Larp | Family::Bogdy | Family::Suspect) {
         extra = runtime::with_skip_intro(extra);
     }
     if rt.family == Family::Bogdy && std::env::var("VICTORY_SKIP_INTRO").ok().filter(|v| !v.is_empty()).is_none() {
@@ -1288,6 +1288,30 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
             env.insert(var("DLSS_PATH"), own.display().to_string());
         } else if let Some(sl) = std::env::var("VIMP_STREAMLINE").ok().filter(|p| Path::new(p).is_dir()) {
             env.insert(var("DLSS_PATH"), sl);
+        }
+    }
+    if rt.family == Family::Suspect {
+        // Use the engine's own mods folder. The launcher's shared mods can include a story trainer.
+        env.insert("SUSPECT_MODS_DIR".into(), rt.mods.display().to_string());
+        if let Some(bin) = rt.exe.parent() {
+            for (key, sub) in [("SUSPECT_FSR_PATH", "fsr"), ("SUSPECT_STREAMLINE_DIR", "streamline")] {
+                if get(key, &env).is_empty() && bin.join(sub).is_dir() {
+                    env.insert(key.into(), bin.join(sub).display().to_string());
+                }
+            }
+        }
+        if get("SUSPECT_GAME_DIR", &env).is_empty() {
+            if let Some(dir) = game.parent() {
+                env.insert("SUSPECT_GAME_DIR".into(), dir.display().to_string());
+            }
+        }
+        if get("SUSPECT_MNK_BINDINGS", &env).is_empty() {
+            if let Some(data) = rt.default_data() {
+                let bindings = data.join("bindings.ini");
+                if bindings.is_file() {
+                    env.insert("SUSPECT_MNK_BINDINGS".into(), bindings.display().to_string());
+                }
+            }
         }
     }
     if rt.family == Family::Bogdy {
