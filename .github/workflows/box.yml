@@ -1,0 +1,37 @@
+# Temporary, while the box is being built: cs_test alone, without the rest of the client.
+name: C# box
+on:
+  push:
+    branches: [claude/project-thread-lqpb3h]
+permissions:
+  contents: read
+jobs:
+  box:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Build
+        shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do call "%%i\VC\Auxiliary\Build\vcvars64.bat"
+          mkdir out\cs
+          cd client
+          cl /nologo /std:c++20 /EHsc /W4 /utf-8 /MT /O2 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_CRT_SECURE_NO_WARNINGS /DVIMP_CSHARP cs.cpp cs_test.cpp /Fe:..\out\cs_test.exe || exit /b 1
+          cl /nologo /std:c++17 /EHsc /W4 /utf-8 /MT /O2 /DNOMINMAX /DWIN32_LEAN_AND_MEAN /D_CRT_SECURE_NO_WARNINGS cs_host.cpp /Fe:..\out\cs\vimp-cs.exe /link /SUBSYSTEM:WINDOWS /ENTRY:wmainCRTStartup || exit /b 1
+          cd ..
+          dotnet build dotnet/CitizenFX.Core.Client -c Release -nologo -v q -o out/cs || exit /b 1
+          dotnet build dotnet/tests/BoxTest -c Release -nologo -v q -o out/box || exit /b 1
+      - name: Test
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/dotnet | Out-Null
+          Copy-Item "$env:ProgramFiles/dotnet/host", "$env:ProgramFiles/dotnet/shared" out/dotnet -Recurse
+          out/cs_test.exe out/box/BoxTest.net.dll out/dotnet
+          "exit $LASTEXITCODE"
+          $a = $LASTEXITCODE
+          Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'vimp-cs' } | Select-Object -First 3 | Format-List TimeCreated, Message
+          exit $a
