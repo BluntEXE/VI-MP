@@ -216,10 +216,17 @@ inline MoveDo moveStep(bool plays, uint32_t current, int asks, uint64_t sinceMs,
     return sinceAskMs >= kMeleeMoveAskMs ? MoveDo::CutAndTell : MoveDo::Wait;
 }
 
-// A copy's blow at us takes real health here (10 of 170, 21-12), given back a frame later (copy_hit_guard); a death
-// cannot be. So with this much health or less the copy fighting us only faces us.
+// A copy's blow at us takes real health here, up to all 170 at once (23-12); what it takes is given back a frame later
+// (copy_hit_guard), a death cannot be. So our ped is proof against blows (`proof`) while copies strike it. Only if that
+// failed does a copy fighting us just face us once we have this much health or less.
 constexpr int kMeleeSafeHealth = 60;
-inline bool meleeAtUsSafe(int health) { return health > kMeleeSafeHealth; }
+constexpr int kMeleeProof = 16;             // SET_ENTITY_PROOFS: blows
+constexpr uint64_t kMeleeProofMs = 3000;    // from the last blow told; a move lasts up to 2.8 s
+constexpr uint64_t kGrabMaxMs = 3000;       // a throw lets go by itself (0.5 s, and 1.5 s on the ground: 5 of 5, 23-12)
+constexpr uint64_t kGrabHoldMs = 5000;      // a copy that had to be stopped only faces us this long
+inline bool meleeAtUsSafe(bool proof, int health) { return proof || health > kMeleeSafeHealth; }
+// A grab of a copy's is stopped at once if its blows can kill us, else only if it does not let go.
+inline bool grabStops(bool proof, uint64_t heldMs) { return !proof || heldMs >= kGrabMaxMs; }
 
 constexpr float kBailMps = 4.0f;
 constexpr uint64_t kBailTookMs = 200;  // still in this long after A_BAIL: told to get out instead

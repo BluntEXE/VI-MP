@@ -486,9 +486,11 @@ void meleeLeashTests() {
     CHECK(!meleeAiFights(true, 60000));
     CHECK(!meleeAiFights(false, kMeleeAiAfterMs - 1));
     CHECK(meleeAiFights(false, kMeleeAiAfterMs));
-    CHECK(meleeAtUsSafe(kMeleeSafeHealth + 1));
-    CHECK(!meleeAtUsSafe(kMeleeSafeHealth));
-    CHECK(!meleeAtUsSafe(0));
+    CHECK(meleeAtUsSafe(false, kMeleeSafeHealth + 1));
+    CHECK(!meleeAtUsSafe(false, kMeleeSafeHealth));
+    CHECK(!meleeAtUsSafe(false, 0));
+    CHECK(meleeAtUsSafe(true, 1));  // proof against blows: shown to the last point of health
+    CHECK(grabStops(false, 0) && !grabStops(true, 0) && !grabStops(true, 600) && grabStops(true, kGrabMaxMs));
 }
 int main() {
     meleeLeashTests();

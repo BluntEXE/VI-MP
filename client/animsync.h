@@ -1392,7 +1392,7 @@ void moveLine(uint16_t id, const Remote& rm, uint32_t move, const char* what, ui
          static_cast<unsigned>(ms), s.tried, s.played, s.notPlayed);
 }
 
-std::unordered_set<uint32_t> g_grabMoves;  // moves that grabbed us here: not played at us again this session
+std::unordered_set<uint32_t> g_grabMoves;  // moves that grabbed us here and did not let go: not played at us again this session
 
 void meleeMoveRemote(Remote& rm, uint32_t move, uint32_t clips, uint64_t now) {
     if (!move) return;
@@ -1408,6 +1408,7 @@ void meleeMoveRemote(Remote& rm, uint32_t move, uint32_t clips, uint64_t now) {
 
 constexpr uint32_t kCivGroup = 0xE884F9B9u;  // joaat "CIV", the group copies are put in (combatsync.h kCivilians)
 bool meleeStrikesUs(Remote& rm, uint64_t now);
+bool meleeStruckUs(const Remote& rm, uint64_t now);
 
 // Whom a remote fights, here; invalid: no one, or one we do not have. `person`: one of the world's people.
 Entity meleeTarget(const Remote& rm, bool& person) {
@@ -1542,7 +1543,12 @@ uint16_t netOfPed(Entity e) {
 
 void meleeOurs(Ped me, uint64_t now) {
     if (g_melee.broken || g_myId < 0) return;
-    const MeleeNow our = meleeNow(me);
+    MeleeNow our = meleeNow(me);
+    // Our reaction to a copy's blow is not told: everyone sees that blow, and our copy there reacts to it by itself. Told,
+    // it played the same fall again a moment later.
+    if (our.reaction)
+        for (auto& [id, rm] : g_remotes)
+            if (meleeStruckUs(rm, now)) our = MeleeNow{};
     const bool starts = g_melee.starts(our.move, our.clips, now);
     if (!starts && now - g_melee.last < 100) return;
     g_melee.last = now;
@@ -1638,11 +1644,47 @@ bool guardedGrabbed(Ped me, bool& out) {
 
 void meleeGuard(Ped me, uint64_t now);
 
+// Our ped proof against blows while copies strike it (anim::kMeleeProof), so that every blow of theirs can be shown: it
+// still reacts to them, and its player's real hits come as HURT. Its other proofs, and this one if a script set it, are
+// left as they are.
+struct MeleeProof { bool on = false, had = false, broken = false; Ped who{}; uint64_t until = 0; } g_meleeProof;
+
+bool guardedMeleeProof(Ped p, bool on, bool& had) {
+    __try {
+        const int proofs = vh::invoke<int>(0x05EF7715930F2528ull, p);  // GET_ENTITY_PROOFS
+        had = (proofs & anim::kMeleeProof) != 0;
+        if (had != on) ENTITY::SET_ENTITY_PROOFS(p, proofs ^ anim::kMeleeProof, FALSE);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// Every frame, and when a copy is about to strike us. True: our ped is proof now.
+bool meleeProof(Ped me, uint64_t now) {
+    MeleeProof& g = g_meleeProof;
+    if (g.on && me != g.who) g.on = false;  // a new ped of ours (respawned)
+    const bool want = !g.broken && now < g.until && me.valid();
+    if (want == g.on || !me.valid()) return g.on;
+    bool had = false;
+    if ((want || !g.had) && !guardedMeleeProof(me, want, had)) {
+        g.broken = true;
+        g.on = false;
+        logf("melee: SET_ENTITY_PROOFS failed (guarded): with little health a copy fighting us only faces us");
+        return false;
+    }
+    if (want) g.had = had;
+    g.on = want;
+    g.who = me;
+    return g.on;
+}
+
 // A copy fighting us plays the moves its player makes, and only those (on 12-12 a copy left to the fighting AI grabbed a
-// player and killed him for real). Not with little health, and not for 5 s after it grabbed us.
+// player and killed him for real). Not for a moment after it grabbed us.
 bool meleeStrikesUs(Remote& rm, uint64_t now) {
     uint32_t move = rm.moveWant ? rm.moveWant : rm.movePlaying;
-    if (!move || now < rm.meleeHoldUntil || !anim::meleeAtUsSafe(ENTITY::GET_ENTITY_HEALTH(PLAYER::PLAYER_PED_ID()))) return false;
+    if (!move || now < rm.meleeHoldUntil) return false;
+    const Ped me = PLAYER::PLAYER_PED_ID();
+    g_meleeProof.until = now + anim::kMeleeProofMs;
+    if (!anim::meleeAtUsSafe(meleeProof(me, now), ENTITY::GET_ENTITY_HEALTH(me))) return false;
     rm.strikeMove = move;
     rm.strikeAt = now;
     return true;
@@ -1672,11 +1714,13 @@ void meleeGuard(Ped me, uint64_t now) {
     }
 }
 
-// Every frame: the copies striking us are stopped at once when one grabs us (that move is not played at us again) or our
-// health is low.
+// Every frame: the copies striking us are stopped when one grabs us and does not let go (that move is not played at us
+// again), and, only if we are not proof against blows, at once when one grabs us or our health is low.
 void meleeWatch(Ped me, uint64_t now) {
     static bool broken = false;
     static int grabs = 0;
+    static uint64_t heldSince = 0;
+    const bool proof = meleeProof(me, now);
     bool any = false;
     for (auto& [id, rm] : g_remotes) any = any || meleeStruckUs(rm, now);
     if (!any || !me.valid()) return;
@@ -1685,18 +1729,21 @@ void meleeWatch(Ped me, uint64_t now) {
         broken = true;
         logf("melee: GET_PED_IS_BEING_GRAPPLED failed (guarded): copies fighting us only face us");
     }
-    bool low = !anim::meleeAtUsSafe(ENTITY::GET_ENTITY_HEALTH(me));
+    if (!grabbed) heldSince = 0;
+    else if (!heldSince) heldSince = now;
+    grabbed = grabbed && anim::grabStops(proof, now - heldSince);
+    bool low = !anim::meleeAtUsSafe(proof, ENTITY::GET_ENTITY_HEALTH(me));
     if (!broken && !grabbed && !low) return;
     for (auto& [id, rm] : g_remotes) {
         if (!meleeStruckUs(rm, now) || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
         if (grabbed) {
             g_grabMoves.insert(rm.strikeMove);
-            logf("melee: we are grabbed while player %u (%s)'s copy fights us: it is stopped, it only faces us for 5 s (%d so far)", id,
+            logf("melee: we are grabbed while player %u (%s)'s copy fights us: it is stopped (%d so far)", id,
                  rm.name.c_str(), ++grabs);
         }
         rm.moveWant = rm.movePlaying = 0;
         rm.strikeAt = 0;
-        if (grabbed || broken) rm.meleeHoldUntil = now + 5000;
+        if (grabbed || broken) rm.meleeHoldUntil = now + anim::kGrabHoldMs;
         TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
         rm.meleeTasked = 0;
         rm.follow.lastIssued = 0;
