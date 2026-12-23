@@ -138,10 +138,11 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
 | `CreateObject(model, x, y, z [, isNetwork, netMissionEntity, dynamic])`, `CreateObjectNoOffset` | `model: int\|string` (**64-bit model key**, or a name such as `'prop_bench_01a'`), coords (**meters**, or `vector3`), `dynamic` (default `false`: frozen) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. With `isNetwork` `true` the other players see it too, solid and where it is as it moves, until it is deleted or this player leaves; without it, it is in this game only. Attached to a player, a person or a vehicle (`AttachEntityToEntity`), it is attached there in the other games too. At most 64 shared a player. `GetModelKey(name)` gives a name's key. Map files: docs/MAPS.md. |
 | `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. |
-| `RemoveWeaponFromPed(ped, weapon)` | `ped` (must be `PlayerPedId()`), `weapon` (as `GiveWeaponToPed`) | `ok: bool, reason?: string` | Takes every item of that weapon out of the inventory: it leaves the weapon wheel and the hand, and can be given again later. Weapons a resource gave go; the game keeps the ones that came with the save (VI:MP's base save gives five), so check with `HasPedGotWeapon`. `true` means the game was asked. Reasons: `not carried`, `refused`, `not allowed`. |
+| `RemoveWeaponFromPed(ped, weapon)` | `ped` (must be `PlayerPedId()`), `weapon` (as `GiveWeaponToPed`) | `ok: bool, reason?: string` | Takes every item of that weapon out of the inventory: it leaves the weapon wheel and the hand, and can be given again later. Weapons a resource gave go; the game keeps the ones that came with the save, so check with `HasPedGotWeapon`. `true` means the game was asked. Reasons: `not carried`, `refused`, `not allowed`. |
 | `RemoveAllPedWeapons(ped)` | `ped` (must be `PlayerPedId()`); FiveM's second argument is not used | `ok: bool, reason?: string` | Takes every weapon item but the hands out of the inventory, as `RemoveWeaponFromPed` (the save's own weapons stay). `true` also when there was none. Reasons: `refused`, `not allowed`. |
 | `CreateWorldMarker(type, x, y, z [, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha])` | `type: int\|string` (marker type hash or name; `0x0C5B4035` is the race chevron), coords (meters), rotations (**degrees**, default `0`), scales (`0.01..500`, default `1`), `colour: string\|int` (game colour name such as `'COLOR_RED'`, or its hash; default `COLOR_RED`), `alpha` (`0..255`, default `255`) | `handle: integer \| false, reason?: string` | **VI:MP extension:** the game's own world marker, drawn until `DeleteWorldMarker` or the resource stops (also on rejoin and disconnect). Reasons: `unsupported`, `not ready`, `bad argument`, `too many` (32 per resource, 48 in all; the game allows 64 shared with its races), `refused`. A marker cannot be moved: delete it and make a new one. Wraps unnamed native `0x3EE3A8EDB00C611A`; the object layout is from another mod's comment and not yet confirmed. |
 | `DeleteWorldMarker(handle)` | `handle` from `CreateWorldMarker` | `boolean` | **VI:MP extension:** removes one of this resource's markers (`0xAD5DE3C4D6CD6A2C`). |
+| `SetIdleCamEnabled(enabled)`, `IsIdleCamEnabled()` | `enabled: boolean` | — / `boolean` | **VI:MP extension:** the camera that circles an idle player. Off unless a resource turns it on, and off again when that resource stops. The slow-motion crash and kill cameras stay off either way. |
 | `SetPlayerModel(player, model)` | `player`, `model` (**64-bit hex key** `'0x...'` or int) | `started: boolean` | **On foot only.** Spawns target ped and transfers control over several frames. Poll with `GetPlayerModelChangeState()`. |
 | `GetPlayerModelChangeState()` | — | `integer` | **VI:MP extension:** `0` idle, `1` in progress, `2` done, `-1` failed (check `vimp.log`). |
 | `SetPlayerOutfitPiece(hash, variant?, remove?)` | nonzero uint32 item, uint32 variant (default 0), boolean remove (default false) | `ok, reason?` | Local player only. Loads one piece and puts it on; the rest of the outfit is left alone. On by default; a player turns it off with `outfit_edit=0` or `outfit_piece=0` in vimp.ini (it also needs `outfit_sync` and `outfit_body`, on by default): then `disabled`. True means accepted. Check GetPlayerOutfit after streaming. A second request can return busy. Removal requires one worn match by hash. Also takes the pieces of a person's model the game's catalog does not list (the beards, heads and eyes NPCs wear), and catalog items with no slot of their own (the barber's beards, the makeup) on a body whose catalog has them. `unknown item` means the game has no such piece for this body: the catalog's beards and makeup have none on an NPC model's body. |
@@ -401,6 +402,24 @@ a change to allow for deferred sprites. Remove your blips as usual when stopping
 | `invalid_styles` | The game's style list is unavailable. |
 | `registration_failed`, `removal_failed` | The requested list change could not be verified. |
 | `game_fault` | A game call faulted. Further requests are disabled for the session. |
+
+### 3D interaction prompts and list menus (client Lua)
+
+The natives make the prompts and menus (`AddInteractionOption`, `OpenListMenuAtCoords`...). These add what they lack:
+plain text, the key, and hiding the game's own prompts.
+
+- `SetPlayerActionLabelText(action, text)` sets a literal UTF-8 label on a prompt.
+- `GetPlayerActionInput(action)` returns its two input ids, or `nil`. `SetPlayerActionInput(action, input[, input2])`
+  changes them. On game build 1.0.2.1: 109 is E, 155 is Q, 205 is F, 268 is R and 416 is G.
+- `SetPlayerActionsByNameHidden(nameHash[, hidden])` hides the game's own prompts of that name (`false` shows them) and
+  returns how many there are now, or -1 when unsupported. Call it again for prompts the game makes later.
+- `InsertListMenuItemText(text[, visible[, enabled[, selectable[, index]]]])` adds an item to the list menu that is open.
+  The three booleans are `true` by default, and `index` -1 (the default) is the end.
+
+The setters and `InsertListMenuItemText` return `true`, or `false, reason`: `invalid_handle` and `invalid_text` as for
+map blips, `not_found` (no such action now), `no_list_mgr` (the game has no list menu yet), `unsupported` (another game
+build, or a call faulted earlier) and `game_fault`. When a resource stops, the inputs it changed and the prompts it hid
+go back to what the game had.
 
 ### Pause-map categories (client Lua)
 

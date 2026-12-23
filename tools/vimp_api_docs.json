@@ -1931,7 +1931,7 @@
         {"name": "reason", "type": "string|nil", "desc": "Failure reason ('not carried', 'refused', 'not allowed') when ok is false."}
       ],
       "summary": "Takes a GTA VI weapon item out of the local player's inventory.",
-      "notes": "Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Weapons a resource gave are removed; the game keeps the ones that came with the save (VI:MP's base save gives five), so check with HasPedGotWeapon. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.",
+      "notes": "Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Weapons a resource gave are removed; the game keeps the ones that came with the save, so check with HasPedGotWeapon. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.",
       "example": "local ok, err = RemoveWeaponFromPed(PlayerPedId(), 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT')"
     },
     {
@@ -1949,6 +1949,118 @@
       "summary": "Takes every GTA VI weapon item but the hands out of the local player's inventory.",
       "notes": "FiveM's second argument is not used. As RemoveWeaponFromPed, the game keeps the weapons that came with the save.",
       "example": "RemoveAllPedWeapons(PlayerPedId())"
+    },
+    {
+      "name": "SetPlayerActionLabelText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "action", "type": "integer", "desc": "Handle of a 3D interaction action."},
+        {"name": "text", "type": "string", "desc": "1 to 64 bytes of UTF-8, under the rules of SetBlipCustomName."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game took it, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Sets a literal UTF-8 label on a 3D interaction prompt.",
+      "notes": "The label stays on the action until it is set again or the action goes. Set it on actions your resource made.",
+      "example": "SetPlayerActionLabelText(action, 'Open the shop')"
+    },
+    {
+      "name": "GetPlayerActionInput",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "action", "type": "integer", "desc": "Handle of a 3D interaction action."}
+      ],
+      "returns": [
+        {"name": "input", "type": "integer|nil", "desc": "First input id, or nil when there is no such action."},
+        {"name": "input2", "type": "integer|nil", "desc": "Second input id."}
+      ],
+      "summary": "Reads the two input ids of a 3D interaction prompt.",
+      "notes": "Input ids belong to the game build. On 1.0.2.1: 109 is E, 155 is Q, 205 is F, 268 is R and 416 is G.",
+      "example": "local input, input2 = GetPlayerActionInput(action)"
+    },
+    {
+      "name": "SetPlayerActionInput",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "action", "type": "integer", "desc": "Handle of a 3D interaction action."},
+        {"name": "input", "type": "integer", "desc": "First input id (0 to 65535)."},
+        {"name": "input2", "type": "integer|nil", "desc": "Second input id. The first one when left out."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game took it, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Changes the key a 3D interaction prompt answers to.",
+      "notes": "The ids the game had go back when the resource that set them last stops, unless the game changed them since.",
+      "example": "SetPlayerActionInput(action, 109) -- E"
+    },
+    {
+      "name": "SetPlayerActionsByNameHidden",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "nameHash", "type": "integer", "desc": "32-bit name hash of the built-in actions."},
+        {"name": "hidden", "type": "boolean|nil", "desc": "True (default) hides them, false shows them again."}
+      ],
+      "returns": [
+        {"name": "count", "type": "integer", "desc": "Actions with that name now, or -1 when unsupported."}
+      ],
+      "summary": "Hides the game's own 3D interaction prompts of one name.",
+      "notes": "Only actions that exist now are changed: call it again for ones the game makes later. When the last resource that hides a name stops, what it hid is shown again.",
+      "example": "SetPlayerActionsByNameHidden(0x5D040C4D, true) -- the coffee vending machine"
+    },
+    {
+      "name": "InsertListMenuItemText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "text", "type": "string", "desc": "1 to 64 bytes of UTF-8, under the rules of SetBlipCustomName."},
+        {"name": "visible", "type": "boolean|nil", "desc": "True by default."},
+        {"name": "enabled", "type": "boolean|nil", "desc": "True by default."},
+        {"name": "selectable", "type": "boolean|nil", "desc": "True by default."},
+        {"name": "index", "type": "integer|nil", "desc": "Position in the list, or -1 (default) for the end."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game took it, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Why not, when ok is false (see the table in CLIENT-API.md)."}
+      ],
+      "summary": "Adds a literal UTF-8 item to the game's 3D list menu.",
+      "notes": "Open the menu first with OpenListMenuAtCoords.",
+      "example": "InsertListMenuItemText('Withdraw $100')"
+    },
+    {
+      "name": "SetIdleCamEnabled",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "enabled", "type": "boolean", "desc": "True lets the camera circle an idle player."}
+      ],
+      "returns": [],
+      "summary": "Turns the game's idle camera on or off for the local player.",
+      "notes": "Off unless a resource turns it on, and off again when that resource stops. Slow-motion crash and kill cameras stay off either way.",
+      "example": "SetIdleCamEnabled(true)"
+    },
+    {
+      "name": "IsIdleCamEnabled",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "enabled", "type": "boolean", "desc": "Whether a resource turned the idle camera on."}
+      ],
+      "summary": "Says whether the idle camera is allowed.",
+      "example": "local on = IsIdleCamEnabled()"
     },
     {
       "name": "SetPlayerModel",

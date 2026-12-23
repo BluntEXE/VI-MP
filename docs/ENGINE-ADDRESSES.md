@@ -714,18 +714,19 @@ vending machine interactions.
 | `kGuard` | `0x0AAD44E0` | Global guard lock instance (same as `native_blip_names.cpp`) | — |
 | `kApplyText` | `0x020F48D0` | `void (int actionHandle, const char* utf8)`: sets literal UTF-8 label on a `CPlayerAction` | `41 56 56 57 53 48 83 EC 38 48 89 D3` |
 | `kActionPool` | `0x0A9B3F48` | Global pointer to `CPlayerAction` pool (`+0x0` items, `+0x8` stride, `+0xC` capacity; slot `+0x24` nameHash, `+0x8C` flags, `+0x2E8`/`+0x2EA` input IDs) | — |
-| `kListMgrRoot` | `0x04EC8B40` | `void* ()`: returns the UI app root (`UI_APP_INIT` stub) | — |
-| `kListMgrGet` | `0x004C2BA0` | `void* (void* root)`: returns the 3D interaction list menu manager | `48 8B 05 41 5F 03 07 C3` |
+| `kUiAppInit` | `0x04EC8B40` | `void ()`: makes sure the UI app system is up (same as `mapreveal.h`) | `E9 1B 00 00 00 CC CC CC CC CC CC CC` |
+| `kListMgrGet` | `0x004C2BA0` | `void* ()`: returns the 3D interaction list menu manager from a global (`mov rax, [rip+..]; ret`) | `48 8B 05 41 5F 03 07 C3` |
 | `kListInsert` | `0x0225E620` | `void (void* mgr, const char* utf8, u8 b1, u8 b2, u8 b3, int index)`: inserts a literal UTF-8 item into the list menu | `41 57 41 56 41 54 56 57 55 53 48 83` |
 
 `native_interactions::init` checks the game build stamp and the byte signatures above at startup; any mismatch or
-SEH fault leaves the helpers disabled without affecting the rest of the client.
+SEH fault leaves the helpers disabled without affecting the rest of the client. When a resource stops, the input IDs it
+replaced and the hide bits (5 and 28 of `+0x8C`) it turned on go back to what the game had.
 
 ## Cinematic camera contexts (`client/slowmo.h`)
 
-Suppresses all built-in `camCinematicDirector` contexts (AFK idle `0x37B019E7`, in-vehicle cinematic camera
-`0x5B5279AC`, vehicle crash slow-motion cutaway `0x8EDAEADB`, kill/headshot slow-motion cutaways, etc.), while
-allowing `SetIdleCamEnabled(true)` to selectively restore only `0x37B019E7`. Addresses are for build `1794606036`
+Keeps the built-in `camCinematicDirector` contexts from starting: the vehicle crash cutaway in slow motion `0x8EDAEADB`,
+the kill, headshot and stunt ones, and the AFK idle camera `0x37B019E7`, which `SetIdleCamEnabled(true)` allows again.
+The camera a player picks while driving, `0x5B5279AC`, is left to the game. Addresses are for build `1794606036`
 (1.0.2.1); status *seen* on 2026-12-22 under VODKA.
 
 | RVA | Name in the client | What it is |
@@ -735,6 +736,6 @@ allowing `SetIdleCamEnabled(true)` to selectively restore only `0x37B019E7`. Add
 | `0x05069930` | `kCtxUpdate` | `camBaseCinematicContext::Update` (16-byte signature checked); reads active-condition byte from `*(u8**)(ctx + 0x28)` |
 
 Each context entry's metadata pointer is at `*(void**)ctx` (32-bit hash at `meta + 0x00`) and its condition-result
-pointer is at `ctx + 0x28`. Redirecting `ctx + 0x28` to a static zero byte keeps `ctx + 0x18` intact so any already
-active context tears down cleanly, and `SetIdleCamEnabled(true)` restores the original `ctx + 0x28` pointer for
-`0x37B019E7`. Any signature mismatch or SEH fault leaves the cinematic contexts untouched.
+pointer is at `ctx + 0x28`. Pointing it at a zero byte of the client keeps `ctx + 0x18` intact, so a context already
+running ends cleanly. The array is read again each frame, and every pointer goes back before `vimp.asi` unloads. Any
+signature mismatch or SEH fault leaves the cinematic contexts untouched.

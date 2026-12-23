@@ -1472,6 +1472,33 @@ int plateTest() {
     return g_errors ? 1 : 0;
 }
 
+// SetIdleCamEnabled / IsIdleCamEnabled: the client learns which resource asked, and when that one stops.
+int idleCamTest() {
+    static std::string owner, stopped;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.setIdleCamEnabled = [](const std::string& resource, bool enabled) { owner = enabled ? resource : ""; };
+    env.isIdleCamEnabled = [] { return !owner.empty(); };
+    env.idleCamResourceStopped = [](const std::string& resource) { stopped += resource + ";"; };
+    scripts::init(env, ".");
+    startTestResource("idlecam", R"lua(
+        assert(IsIdleCamEnabled() == false)
+        SetIdleCamEnabled(true)
+        assert(IsIdleCamEnabled() == true)
+        SetIdleCamEnabled(false)
+        assert(IsIdleCamEnabled() == false)
+        SetIdleCamEnabled(true)
+    )lua");
+    if (owner != "idlecam") ++g_errors;
+    scripts::reset();
+    if (stopped != "idlecam;") ++g_errors;
+    std::printf(g_errors ? "idle camera test failed: %d\n" : "idle camera test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 // RemoveWeaponFromPed / RemoveAllPedWeapons: the names and hashes reach the client, and each answer becomes true or
 // false and why.
 int weaponRemoveTest() {
@@ -1742,6 +1769,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();
     if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
     if (argc > 1 && std::strcmp(argv[1], "--weapon-remove-test") == 0) return weaponRemoveTest();
+    if (argc > 1 && std::strcmp(argv[1], "--idle-cam-test") == 0) return idleCamTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;

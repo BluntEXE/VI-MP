@@ -65,9 +65,11 @@ struct Env {
     int (*vehicleResult)(const std::string& resource, int ticket, Entity* out, bool consume) = nullptr;
     const char* (*getDeformation)(Entity vehicle, std::string& out) = nullptr;
     const char* (*setDeformation)(Entity vehicle, const char* data, size_t size) = nullptr;
-    // SetIdleCamEnabled / IsIdleCamEnabled: toggles the cinematic director flag in slowmo.h (default false).
-    void (*setIdleCamEnabled)(bool enabled) = nullptr;
+    // SetIdleCamEnabled / IsIdleCamEnabled: the camera that circles an idle player (slowmo.h), off unless a resource
+    // turns it on; off again when that resource stops.
+    void (*setIdleCamEnabled)(const std::string& resource, bool enabled) = nullptr;
     bool (*isIdleCamEnabled)() = nullptr;
+    void (*idleCamResourceStopped)(const std::string& resource) = nullptr;
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
     // Empty text reads, plate::kBlank blanks the plate. A write succeeds only after reading the change back from the game.
     bool (*vehiclePlate)(Entity vehicle, const std::string& text, std::string& actual, bool& pending) = nullptr;

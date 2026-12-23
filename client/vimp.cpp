@@ -11020,6 +11020,7 @@ void scriptMain() {
         env.setDeformation = deformationsync::set;
         env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
         env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
+        env.idleCamResourceStopped = slowmo::resourceStopped;
         env.askObject = askScriptProp;
         env.objectResult = scriptPropResult;
         env.attached = propsync::attached;
@@ -11368,6 +11369,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         scriptUnregister(module);
         if (g_sock != INVALID_SOCKET) closesocket(g_sock);
         if (!reserved) gameHudRestore();
+        if (!reserved) slowmo::restoreCinematics();  // else the game keeps pointers into this module
         if (!reserved) playerbones::shutdown();
         if (!reserved) pedbody::leave();  // the peds' own body values go back
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput

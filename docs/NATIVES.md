@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **218** FiveM-compatible & VI:MP scripting API functions and **24** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **225** FiveM-compatible & VI:MP scripting API functions and **24** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 218 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 225 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 24 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,558 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 63 named by VI:MP |
 | Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
@@ -54,6 +54,13 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `GiveWeaponToPed` | Adds a GTA VI weapon item to the local player's inventory. |
 | `RemoveWeaponFromPed` | Takes a GTA VI weapon item out of the local player's inventory. |
 | `RemoveAllPedWeapons` | Takes every GTA VI weapon item but the hands out of the local player's inventory. |
+| `SetPlayerActionLabelText` | Sets a literal UTF-8 label on a 3D interaction prompt. |
+| `GetPlayerActionInput` | Reads the two input ids of a 3D interaction prompt. |
+| `SetPlayerActionInput` | Changes the key a 3D interaction prompt answers to. |
+| `SetPlayerActionsByNameHidden` | Hides the game's own 3D interaction prompts of one name. |
+| `InsertListMenuItemText` | Adds a literal UTF-8 item to the game's 3D list menu. |
+| `SetIdleCamEnabled` | Turns the game's idle camera on or off for the local player. |
+| `IsIdleCamEnabled` | Says whether the idle camera is allowed. |
 | `SetPlayerModel` | Changes the local player's ped model in freeroam. |
 | `GetPlayerModelChangeState` | VI:MP extension: returns the status of the latest SetPlayerModel() request. |
 | `SetPlayerOutfitRefs` | VI:MP extension: dresses the local player in the model's look a snapshot was taken in. |

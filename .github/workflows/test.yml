@@ -333,6 +333,8 @@ jobs:
           if ($LASTEXITCODE) { throw "Client vehicle job lifecycle test failed" }
           & "build/client/Release/scripts_test.exe" --weapon-remove-test
           if ($LASTEXITCODE) { throw "Client weapon removal API test failed" }
+          & "build/client/Release/scripts_test.exe" --idle-cam-test
+          if ($LASTEXITCODE) { throw "Client idle camera API test failed" }
 
       - name: Test bounded NUI device-loss diagnostics (no game)
         if: steps.scope.outputs.changed == 'true'

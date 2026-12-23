@@ -157,6 +157,13 @@ function GetPedBodyControls(ped) end
 ---@return table|nil #{ [id] = offset } on the ped now, or nil when nothing is held.
 function GetPedBodyShape(ped) end
 
+--- Reads the two input ids of a 3D interaction prompt.
+--- Input ids belong to the game build. On 1.0.2.1: 109 is E, 155 is Q, 205 is F, 268 is R and 416 is G.
+---@param action integer #Handle of a 3D interaction action.
+---@return integer|nil #First input id, or nil when there is no such action.
+---@return integer|nil #Second input id.
+function GetPlayerActionInput(action) end
+
 --- Converts a server ID into a client-side player index.
 ---@param serverId integer #Player server ID.
 ---@return integer #Client player index, or -1 if that player is not known on the client.
@@ -236,6 +243,21 @@ function GetVimpPageTextureInfo() end
 ---@return boolean #True on success, false on failure.
 ---@return string|nil #Failure reason ('unknown weapon', 'refused', 'not allowed') when ok is false.
 function GiveWeaponToPed(ped, weapon, ammo) end
+
+--- Adds a literal UTF-8 item to the game's 3D list menu.
+--- Open the menu first with OpenListMenuAtCoords.
+---@param text string #1 to 64 bytes of UTF-8, under the rules of SetBlipCustomName.
+---@param visible boolean|nil #True by default.
+---@param enabled boolean|nil #True by default.
+---@param selectable boolean|nil #True by default.
+---@param index integer|nil #Position in the list, or -1 (default) for the end.
+---@return boolean #True once the game took it, false on failure.
+---@return string|nil #Why not, when ok is false (see the table in CLIENT-API.md).
+function InsertListMenuItemText(text, visible, enabled, selectable, index) end
+
+--- Says whether the idle camera is allowed.
+---@return boolean #Whether a resource turned the idle camera on.
+function IsIdleCamEnabled() end
 
 --- Returns whether NUI keep-input mode is currently enabled.
 ---@return boolean #True if SetNuiFocusKeepInput(true) is active.
@@ -480,7 +502,7 @@ function RegisterRawKeymap(name, onDown, onUp, vkCode) end
 function RemoveAllPedWeapons(ped) end
 
 --- Takes a GTA VI weapon item out of the local player's inventory.
---- Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Weapons a resource gave are removed; the game keeps the ones that came with the save (VI:MP's base save gives five), so check with HasPedGotWeapon. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.
+--- Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Weapons a resource gave are removed; the game keeps the ones that came with the save, so check with HasPedGotWeapon. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.
 ---@param ped integer #Must be the local player's ped (PlayerPedId()).
 ---@param weapon string|integer #GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash.
 ---@return boolean #True once the game was asked to take the weapon out, false on failure.
@@ -570,6 +592,11 @@ function SetDiscordRichPresenceAssetSmallText(text) end
 ---@param text string #Tooltip, up to 128 characters.
 function SetDiscordRichPresenceAssetText(text) end
 
+--- Turns the game's idle camera on or off for the local player.
+--- Off unless a resource turns it on, and off again when that resource stops. Slow-motion crash and kill cameras stay off either way.
+---@param enabled boolean #True lets the camera circle an idle player.
+function SetIdleCamEnabled(enabled) end
+
 --- Controls keyboard and mouse focus for the resource's NUI page.
 --- Does not work in exclusive fullscreen; use windowed or borderless mode. Call SetNuiFocus(false, false) to return control to the game.
 ---@param hasFocus boolean #Give keyboard focus to the NUI window.
@@ -596,6 +623,30 @@ function SetPedBodyScale(ped, scale) end
 ---@return boolean #True once held.
 ---@return string|nil #Why not, when ok is false: 'no ped', 'not ready' (try again), 'bad value', 'too many peds' or 'unsupported' (an unknown game build). Also 'bad control id', 'too many controls', 'none of the controls is on this ped'.
 function SetPedBodyShape(ped, controls) end
+
+--- Changes the key a 3D interaction prompt answers to.
+--- The ids the game had go back when the resource that set them last stops, unless the game changed them since.
+---@param action integer #Handle of a 3D interaction action.
+---@param input integer #First input id (0 to 65535).
+---@param input2 integer|nil #Second input id. The first one when left out.
+---@return boolean #True once the game took it, false on failure.
+---@return string|nil #Why not, when ok is false (see the table in CLIENT-API.md).
+function SetPlayerActionInput(action, input, input2) end
+
+--- Sets a literal UTF-8 label on a 3D interaction prompt.
+--- The label stays on the action until it is set again or the action goes. Set it on actions your resource made.
+---@param action integer #Handle of a 3D interaction action.
+---@param text string #1 to 64 bytes of UTF-8, under the rules of SetBlipCustomName.
+---@return boolean #True once the game took it, false on failure.
+---@return string|nil #Why not, when ok is false (see the table in CLIENT-API.md).
+function SetPlayerActionLabelText(action, text) end
+
+--- Hides the game's own 3D interaction prompts of one name.
+--- Only actions that exist now are changed: call it again for ones the game makes later. When the last resource that hides a name stops, what it hid is shown again.
+---@param nameHash integer #32-bit name hash of the built-in actions.
+---@param hidden boolean|nil #True (default) hides them, false shows them again.
+---@return integer #Actions with that name now, or -1 when unsupported.
+function SetPlayerActionsByNameHidden(nameHash, hidden) end
 
 --- Changes the local player's ped model in freeroam.
 --- GTA VI's own SET_PLAYER_MODEL does nothing in freeroam. VI:MP creates a ped of the target model on foot and transfers player control over several frames. Poll completion with GetPlayerModelChangeState().

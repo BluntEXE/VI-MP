@@ -2265,13 +2265,13 @@ int l_set_action_input(lua_State* L) {
     int handle = static_cast<int>(luaL_checkinteger(L, 1));
     uint16_t id1 = static_cast<uint16_t>(luaL_checkinteger(L, 2));
     uint16_t id2 = static_cast<uint16_t>(luaL_optinteger(L, 3, id1));
-    return blipResult(L, native_interactions::setActionInput(handle, id1, id2));
+    return blipResult(L, native_interactions::setActionInput(vmOf(L)->name.c_str(), handle, id1, id2));
 }
 
 int l_set_actions_by_name_hidden(lua_State* L) {
     uint32_t nameHash = static_cast<uint32_t>(luaL_checkinteger(L, 1));
     bool hidden = lua_isnone(L, 2) ? true : (lua_toboolean(L, 2) != 0);
-    lua_pushinteger(L, native_interactions::setActionsByNameHidden(nameHash, hidden));
+    lua_pushinteger(L, native_interactions::setActionsByNameHidden(vmOf(L)->name.c_str(), nameHash, hidden));
     return 1;
 }
 
@@ -2731,7 +2731,7 @@ int l_set_vehicle_deformation(lua_State* L) {
 
 int l_set_idle_cam_enabled(lua_State* L) {
     const bool enabled = lua_toboolean(L, 1) != 0;
-    if (g_env.setIdleCamEnabled) g_env.setIdleCamEnabled(enabled);
+    if (g_env.setIdleCamEnabled) g_env.setIdleCamEnabled(vmOf(L)->name, enabled);
     return 0;
 }
 
@@ -3824,9 +3824,11 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_setglobal(L, "InsertListMenuItemText");
     lua_pushcfunction(L, l_get_action_input);
     lua_setglobal(L, "GetPlayerActionInput");
-    lua_pushcfunction(L, l_set_action_input);
+    lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_set_action_input, 1);
     lua_setglobal(L, "SetPlayerActionInput");
-    lua_pushcfunction(L, l_set_actions_by_name_hidden);
+    lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_set_actions_by_name_hidden, 1);
     lua_setglobal(L, "SetPlayerActionsByNameHidden");
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_description, 1);
@@ -4023,6 +4025,8 @@ void stopResource(const std::string& nameIn) {
     g_vms.erase(it);
     flushPresence();
     if (g_env.clearBones) g_env.clearBones(name);
+    if (g_env.idleCamResourceStopped) g_env.idleCamResourceStopped(name);
+    native_interactions::resourceStopped(name.c_str());
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
     if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);
     if (g_env.pedsResourceStopped) g_env.pedsResourceStopped(name);  // last: nothing of it holds them any more
