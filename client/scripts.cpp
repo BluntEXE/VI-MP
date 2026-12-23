@@ -3818,6 +3818,10 @@ bool csFile(const std::string& res, const std::string& name, std::string& out) {
 
 void stopResource(const std::string& name);
 
+// onOwnPage.
+std::string g_ownPage;
+void (*g_ownPageCalled)(const std::string&, const std::string&) = nullptr;
+
 // Shows the loading screen's page (loadscreen.h): from the launcher's folder as the game starts, or as its resource
 // starts when the player came without it.
 void openLoadscreen(const std::string& res, const std::string& page, const std::map<std::string, std::string>& files,
@@ -4358,6 +4362,11 @@ void init(const Env& env, const std::string& dataDir) {
     }
 }
 
+void onOwnPage(const std::string& page, void (*called)(const std::string&, const std::string&)) {
+    g_ownPage = page;
+    g_ownPageCalled = called;
+}
+
 bool caching() { return g_enabled && !g_cacheDir.empty(); }
 
 std::vector<uint8_t> sealHello() {
@@ -4571,6 +4580,10 @@ void tick() {
         });
     }
     nui::poll([&](const std::string& res, const std::string& name, const std::string& body, uint32_t id, const std::string& metadata) {
+        if (g_ownPageCalled && res == g_ownPage) {
+            nui::reply(id, "");
+            return g_ownPageCalled(name, body);
+        }
         Vm* vm = pageVm(res);
         if (!vm) return nui::reply(id, "");
         callIn(vm, "NUI callback", name, "__vimp_nui_call", [&](lua_State* L) {
