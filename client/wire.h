@@ -478,9 +478,15 @@ struct RelSend {
     uint32_t next = 1;
     uint32_t resent = 0;  // items sent again (no ack in time), for the client's "net:" line
     std::map<uint32_t, std::pair<Item, uint64_t>> pending;  // seq -> item, when last sent (0: never)
-    std::map<uint32_t, uint64_t> firstSent;                  // items sent only once: when (they measure the round trip)
+    struct First { uint64_t at; bool again; };
+    std::map<uint32_t, First> firstSent;                     // when each of them first went out, and whether it did again since
     double srtt = -1;                                        // smoothed round trip, ms (-1: none yet)
     double rttvar = -1;                                      // N2: RFC 6298 RTT variance
+    double rough = -1;                                       // the round trip as items sent more than once tell it (roundTrip)
+    // After this many ACKs in a row that covered only such items the measured round trip is given up: the wait it makes is
+    // too short for any ACK to come in time, and each item goes out again and again. As in proto/src/lib.rs.
+    static constexpr int kBlindAcks = 4;
+    int blind = 0;
     bool adaptive = true;
     bool rtoMode = false;                                    // N2: srtt + 4*rttvar
     bool fastRetransmit = false;                             // N2: resend immediately on ACK mask hole
@@ -501,6 +507,9 @@ struct RelSend {
         uint64_t w = static_cast<uint64_t>(srtt * 2.0) + 30;
         return w < minResendMs ? minResendMs : w > resendMs ? resendMs : w;
     }
+    // The round trip (ms), once an ACK came: measured, or from when an item first went out if no wait is long enough to
+    // measure it (200 ms or more: a far player), which is too long by a wait when that first one was lost. -1: not known.
+    double roundTrip() const { return srtt >= 0 ? srtt : rough; }
     template <typename F> void due(uint64_t now, size_t max, F send) {
         size_t n = 0;
         uint64_t wait = resendAfter();
@@ -516,9 +525,9 @@ struct RelSend {
                     ++fastResents;
                     fastDue.erase(fi);
                 }
-                firstSent.erase(seq);
+                firstSent[seq].again = true;
             } else {
-                firstSent[seq] = now;
+                firstSent[seq] = {now, false};
             }
             e.second = now ? now : 1;
             Writer w(REL);
@@ -546,9 +555,9 @@ struct RelSend {
                     ++fastResents;
                     fastDue.erase(fi);
                 }
-                firstSent.erase(seq);
+                firstSent[seq].again = true;
             } else {
-                firstSent[seq] = now;
+                firstSent[seq] = {now, false};
             }
             e.second = now ? now : 1;
             picked.push_back({seq, &e.first});
@@ -578,22 +587,14 @@ struct RelSend {
         }
         return sentBatches;
     }
-    void ackOne(uint32_t seq, uint64_t now) {
-        fastDue.erase(seq);
-        if (!pending.erase(seq)) return;
-        auto f = firstSent.find(seq);
-        if (f == firstSent.end()) return;
-        if (now) {
-            double rtt = static_cast<double>(now - f->second);
-            if (srtt < 0) {
-                srtt = rtt;
-                rttvar = rtt * 0.5;
-            } else {
-                rttvar = rttvar < 0 ? std::fabs(srtt - rtt) : rttvar * 0.75 + std::fabs(srtt - rtt) * 0.25;
-                srtt = srtt * 0.875 + rtt * 0.125;
-            }
+    void measured(double rtt) {
+        if (srtt < 0) {
+            srtt = rtt;
+            rttvar = rtt * 0.5;
+        } else {
+            rttvar = rttvar < 0 ? std::fabs(srtt - rtt) : rttvar * 0.75 + std::fabs(srtt - rtt) * 0.25;
+            srtt = srtt * 0.875 + rtt * 0.125;
         }
-        firstSent.erase(f);
     }
     // now 0: no round trip sample (an older caller).
     void onAck(uint32_t upto, uint32_t mask, uint64_t now = 0) {
@@ -606,7 +607,30 @@ struct RelSend {
                 acked.push_back(s);
                 highest = s;
             }
-        for (uint32_t s : acked) ackOne(s, now);
+        // An item that went out more than once measures nothing: the ACK does not say which of the times it answers. The
+        // shortest of their waits, from the first time, is as near as they get.
+        bool once = false;
+        double least = -1;
+        for (uint32_t s : acked) {
+            fastDue.erase(s);
+            const auto f = firstSent.find(s);
+            if (!pending.erase(s) || f == firstSent.end()) continue;
+            const double took = static_cast<double>(now - f->second.at);
+            if (now && !f->second.again) {
+                measured(took);
+                once = true;
+            } else if (now) {
+                least = least < 0 ? took : std::min(least, took);
+            }
+            firstSent.erase(f);
+        }
+        if (once) {
+            blind = 0;
+            rough = -1;
+        } else if (least >= 0) {
+            rough = rough < 0 ? least : rough * 0.875 + least * 0.125;
+            if (++blind >= kBlindAcks) srtt = rttvar = -1;
+        }
         if (fastRetransmit && mask != 0) {
             for (auto& [seq, e] : pending) {
                 if (e.second && static_cast<int32_t>(highest - seq) > 0) fastDue.emplace(seq, now);

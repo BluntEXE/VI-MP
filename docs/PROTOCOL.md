@@ -32,7 +32,9 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 - **Reliable lane**: REL carries one *item* with a sequence number (from 1, one counter per direction
   and per client). The receiver hands items over once each and in order, and answers ACK. The sender
   sends again until an ACK covers the item: after twice the round trip the ACKs measure plus 30 ms, 60 to 200 ms (200
-  before the first measure; it was always 200 ms before 0.2.7-beta.5).
+  before the first measure; it was always 200 ms before 0.2.7-beta.5). Only an item that went out once measures it. After
+  four ACKs in a row that covered none, the measure is given up and the wait is 200 ms again until one does: a round trip
+  that has grown past the wait is never measured otherwise, and everything goes out many times.
   The number is given when an item first goes out, not when it is queued; the wire format is the same. Two things
   follow for the sender, neither needs the receiver's help: a NODE still waiting to go out is replaced by a newer
   version of the same (entity, node) (newest wins; one already on the wire is never rewritten, only resent as the

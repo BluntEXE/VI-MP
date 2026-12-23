@@ -10874,7 +10874,7 @@ void tickBody() {
                 else if (r.kind == ENTITY_PED) ++rPed;
             }
             logf("scoreboard(F4): id=%d rtt=%.0fms remotes(pl=%d veh=%d ped=%d) mine(veh=%zu npc=%zu traffic=%zu) obj=%zu crime=%zu",
-                 g_myId, g_relSend.srtt >= 0 ? g_relSend.srtt : 0.0, rPl, rVeh, rPed,
+                 g_myId, std::max(0.0, g_relSend.roundTrip()), rPl, rVeh, rPed,
                  g_myVehicles.size(), npcsync::g.mine.size(), trafficsync::g.mine.size(),
                  objsync::g.remote.size(), crimesync::g.crimeStates.size());
         }
