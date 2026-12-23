@@ -494,6 +494,31 @@ void meleeFights() {
     }
 }
 
+// A copy is to be made again (it plays no moves any more) `after` ms after a blow of ours landed on it: the blow is told
+// first, and it waits no longer than that takes.
+void madeAgain() {
+    combat::Config cfg;
+    int lost = 0, slow = 0;
+    for (uint64_t after = 0; after < 2 * combat::kHitSumMs; after += 16) {
+        Stub g;
+        combat::Blame b;
+        b.note(0, me(kUnarmed));
+        combat::HealthTrack t;
+        t.update(g, cfg, b, 200, false, 1000);
+        g.hurt(23, true);
+        int told = 0;
+        for (uint64_t ms = 0;; ms += 16) {
+            told += t.update(g, cfg, b, 200, false, 1016 + ms).damage;
+            if (ms < after || !t.settled()) continue;
+            lost += told != 23;
+            slow += ms > std::max(after, combat::kHitSumMs) + 16;
+            break;
+        }
+    }
+    check(!lost, "a copy is made again once our blow on it is told");
+    check(!slow, "and no later");
+}
+
 void hurts() {
     combat::HurtCheck h;
     h.given(180, 40, 1000);
@@ -548,6 +573,7 @@ int main() {
     ramsAndPunches();
     byMeFilter();
     meleeFights();
+    madeAgain();
     hurts();
     armour();
     hitReacts();

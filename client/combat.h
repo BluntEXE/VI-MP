@@ -263,6 +263,9 @@ struct HealthTrack {
     bool ownerWasDead = false;  // its player was seen dead: the next life is a respawn
     uint64_t oursAt = 0;    // the last drop here that was ours (the game played its own reaction to it here)
 
+    // Its copy can be made again now: a blow of ours not told yet would be forgotten with it.
+    bool settled() const { return !owing; }
+
     // One frame: damage we did (see Blame) noted and put back; its player's health (`ownerHealth`, 0 unknown) and
     // death (`ownerDead`) followed.
     Outcome update(CopyView& g, const Config& cfg, const Blame& me, int ownerHealth, bool ownerDead, uint64_t now) {

@@ -706,14 +706,6 @@ void step(Ped me, uint64_t now) {
             g_tracks.erase(id);
             continue;
         }
-        if (rm.frozen) {
-            logf("melee: player %u (%s)'s copy starts no move since it was struck (%d missed): made again", id, rm.name.c_str(), rm.moveMisses);
-            rm.frozenAt = now;
-            deletePed(rm);
-            rm.nextSpawnTry = now;
-            g_tracks.erase(id);
-            continue;
-        }
         // Drops the rule from before would have sent, left out by damage_by_me (elaaabozak's VI-MP filter).
         if (o.underMin > 0 && often(++g_n.underMin))
             logf("combat: player %u (%s): its copy lost %d here, near us: NOT counted as our hit (under 2; damage_by_me=%d; %u so far)", id,
@@ -766,6 +758,14 @@ void step(Ped me, uint64_t now) {
             if (often(g_n.hits))
                 logf("combat: hit player %u (%s): %d damage by %s (damage record named us: %s; %u hits, %u damage so far)", id,
                      rm.name.c_str(), o.damage, o.byCar ? "our car" : o.melee ? "our blow" : "our weapon", o.recorded ? "yes" : "no", g_n.hits, g_n.damage);
+        }
+        if (!t.health.settled()) continue;
+        if (rm.frozen) {
+            logf("melee: player %u (%s)'s copy starts no move since it was struck (%d missed): made again", id, rm.name.c_str(), rm.moveMisses);
+            rm.frozenAt = now;
+            deletePed(rm);
+            rm.nextSpawnTry = now;
+            g_tracks.erase(id);
         }
     }
 }
