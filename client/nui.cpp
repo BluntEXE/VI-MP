@@ -37,6 +37,7 @@ enum : uint8_t {
     FROM_SURFACE = 15,  // in-game mode: picture section, width, height, frame event, input section, input event
     TO_SURFACE_OFF = 16,  // in-game mode failed here: the helper goes back to the window over the game
     FROM_GAME_VIEW = 18,  // first local game view request, shared section named after the helper PID
+    TO_ZINDEX = 19,
 };
 // The player's own pages (personal.h), apart from the resources' (an older page window ignores these kinds).
 enum : uint8_t { TO_PFILE = 7, TO_PPAGE = 8, TO_PDROP = 9, TO_PMESSAGE = 12 };
@@ -307,6 +308,12 @@ bool hasPage(const std::string& res) { return g_pages.count(res) != 0; }
 void message(const std::string& res, const std::string& json) {
     if (g_failed || !g_pages.count(res)) return;
     frame(TO_MESSAGE, {&res, &json});
+}
+
+void zIndex(const std::string& res, int32_t value) {
+    if (g_failed || !g_pages.count(res)) return;
+    const std::string layer = std::to_string(value);
+    frame(TO_ZINDEX, {&res, &layer});
 }
 
 void focus(const std::string& res, bool keyboard, bool cursor) {

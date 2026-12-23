@@ -654,6 +654,11 @@ function SetNuiFocus(hasFocus, hasCursor) end
 ---@param keepInput boolean #True to keep game/keymap input flowing while NUI has focus.
 function SetNuiFocusKeepInput(keepInput) end
 
+--- Sets the calling resource's NUI drawing layer without changing input focus.
+--- Higher layers draw above lower ones; unset pages use layer 0 and ties follow creation order. While no page has an explicit layer, the focused page draws on top. The layer is cleared when the resource stops. Guard the function on older clients.
+---@param index integer #Signed 32-bit drawing layer.
+function SetNuiZindex(index) end
+
 --- VI:MP extension: holds a ped's size on this client.
 --- The result stays between 0.942 and 1.15 of a full-sized body. Held until the ped is gone or the resource stops. Not defined in older clients.
 ---@param ped integer #Any ped on this client: the player's own or another player's copy.
