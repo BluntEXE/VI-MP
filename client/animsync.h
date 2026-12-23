@@ -833,12 +833,13 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     }
     // Down.
     if (rm.stance == 1) {
-        // Down: 400 ms on, whether the copy went down, told again if not (3 times at most); while down, put at its pose
-        // when 2.5 m off (its player rolled or was thrown), at most once a second; 30 s at most.
+        // Down: 400 ms on, whether the copy is in a ragdoll; while down, put at its pose when 2.5 m off (its player rolled
+        // or was thrown), at most once a second; 30 s at most. Off screen, or over 40 m from us, the game mostly gives it no
+        // ragdoll and lays it down in an animation, in 2 s. Told again meanwhile it began anew, or stood all the time its
+        // player lay (0 of 4 went down by it, 2026-12-23): it is not.
         if (downNow && now - rm.stanceAt < 30000) {
             if (rm.downTook < 0 && now - rm.downToldAt >= anim::kDownTakesMs) {
                 rm.downTook = PED::IS_PED_RAGDOLL(rm.ped) ? 1 : 0;
-                if (!rm.downTook && rm.downTold < 3) rm.downAgain = now;
                 static int lines = 0;
                 if (lines < 30)
                     logf("stance: player %u (%s): its copy %s%s", id, rm.name.c_str(),
@@ -859,7 +860,6 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                     TASK::TASK_KNOCKED_OUT(rm.ped, -1, TRUE);
                     rm.downToldAt = now;
                     rm.downTook = -1;
-                    ++rm.downTold;
                     logf("stance: player %u (%s): its copy stands while its player lies: down again", id, rm.name.c_str());
                 }
             }
@@ -967,7 +967,6 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         PED::SET_PED_CAN_RAGDOLL(rm.ped, TRUE);
         TASK::TASK_KNOCKED_OUT(rm.ped, -1, TRUE);
         rm.downToldAt = now;
-        rm.downTold = 1;
         if (ds.thrown) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
         char why[128];
         std::snprintf(why, sizeof why, "%s: TASK_KNOCKED_OUT (%.1f m off%s, %.1f m/s%s)",
