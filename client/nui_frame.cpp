@@ -402,8 +402,8 @@ void releaseShooter(bool done) {
 bool waitFence(Renderer& r, uint64_t value, DWORD ms) {
     if (!r.fence || r.fence->GetCompletedValue() >= value) return true;
     if (FAILED(r.fence->SetEventOnCompletion(value, r.fenceEvent))) return false;
-    WaitForSingleObject(r.fenceEvent, ms);
-    return r.fence->GetCompletedValue() >= value;
+    return waitDone(ms, [&] { return r.fence->GetCompletedValue() >= value; },
+                    [&](uint32_t left) { WaitForSingleObject(r.fenceEvent, left); }, [] { return GetTickCount64(); });
 }
 
 void closeSection(Renderer& r) {
