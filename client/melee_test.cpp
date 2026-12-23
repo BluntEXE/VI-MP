@@ -275,6 +275,45 @@ static void grabbed() {
     CHECK(g.sure(1, 1000) && !g.sure(2, 1000) && !g.sure(1, 2000));  // two at us; or it struck on while it held us
 }
 
+// A copy's blow at #7 lands on us too, `lands` ms after it was told (23-12: 157 ms), for `takes` of our `health`. What it
+// takes is given back a frame later, a death is not. Did we die of it, and were we proof?
+struct Beside { bool died, proof; };
+static Beside besideThem(int health, int takes, uint64_t lands, float distM, bool byAi) {
+    CopyFight copy;
+    BlowProof is;
+    bool bit = false;
+    uint64_t until = 0;
+    Beside r{false, false};
+    for (uint64_t t = 2000 - 160; t < 4000; t += 16) {
+        // As a frame goes: our proof, then what the copy is told, then the game.
+        if (proofBeside(copy.striking(), distM, health)) until = t + kMeleeProofMs;
+        if (is.due(t < until)) {
+            const int to = is.step(false, t < until, bit);
+            if (to >= 0) bit = to != 0;
+        }
+        r.proof = r.proof || bit;
+        if (t == 2000) {
+            Melee m;
+            m.phase = 1;
+            m.target = 7;
+            copy.hear(m, 5, t);
+            if (byAi) copy.meleeTasked = t;
+            else copy.want(kJab, 0, t);
+        }
+        if (t == 2048 && copy.moveWant) copy.plays(t);
+        if (t >= 2000 + lands && t < 2016 + lands && !bit) r.died = takes >= health;
+    }
+    return r;
+}
+static void besideUs() {
+    for (int health : {1, 20, 31, 45})
+        for (uint64_t lands = 32; lands < 1000; lands += 48)
+            for (bool ai : {false, true}) CHECK(!besideThem(health, 45, lands, 1.2f, ai).died);
+    CHECK(!besideThem(170, 31, 157, 1.2f, false).proof);  // given back: the world's people can still hurt us
+    CHECK(!besideThem(20, 31, 157, 12.0f, false).proof);  // out of its reach
+    CHECK(besideThem(20, 31, 157, 1.2f, false).proof && !CopyFight{}.striking());
+}
+
 static void whatIsSaid() {
     std::vector<Sent> s = attack({{2000, kJab, 500}}, 14'000, 16);
     CHECK(s.size() >= 4 && s.front().m.phase == 1 && s.front().m.action == kJab && s.back().m.phase == 0);
@@ -398,6 +437,7 @@ int main() {
     heldBack();
     madeAgain();
     grabbed();
+    besideUs();
     whatIsSaid();
     blowProof();
     steps();

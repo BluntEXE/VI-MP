@@ -268,6 +268,13 @@ struct BlowProof {
     }
 };
 inline bool meleeAtUsSafe(bool proof, int health) { return proof || health > kMeleeSafeHealth; }
+// A copy striking somebody else reaches us as well when we stand beside them (23-12: 21 times, 7 to 31 of health). With little
+// health we are proof then too. With more it is only given back, or the world's people could not hurt us beside a friend
+// who fights.
+constexpr float kBlowNearM = 4.0f;
+inline bool proofBeside(bool striking, float distM, int health) {
+    return striking && distM < kBlowNearM && !meleeAtUsSafe(false, health);
+}
 // A grab of a copy's is stopped at once if its blows can kill us, else only if it does not let go.
 inline bool grabStops(bool proof, uint64_t heldMs) { return !proof || heldMs >= kGrabMaxMs; }
 // A move told goes on, and can turn into a grab, after its player's fight ended (21-12: 1.1 s after it began).
@@ -687,6 +694,8 @@ struct CopyFight {
         moveAsks = 0;
         moveBegan = false;
     }
+    // It is in a blow, about to begin one, or left to the fighting AI.
+    bool striking() const { return moveWant || movePlaying || meleeTasked; }
     // The move its body plays this frame (0 none); `reaction`: to a blow it got.
     void seen(uint32_t move, bool reaction) {
         if (move && reaction && !struck) {
