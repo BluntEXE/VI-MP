@@ -2169,7 +2169,7 @@ mod handover {
 
     #[test]
     fn a_distant_player_naming_a_seat_in_its_vehicle_node_gets_neither_the_seat_nor_the_car() {
-        // Like sixm's corrected_passenger_pose_and_distant_driver_cannot_transfer_vehicle: B is 500 m away and says it
+        // B is 500 m away and says it
         // sits at the wheel (and in a rear seat). The server believes neither; once B stands next to it, it does.
         let far = [0.0, 500.0, 501.0];
         let (mut w, ids, car) = setup(Conditions::PERFECT, 1, &far);
@@ -3661,8 +3661,8 @@ mod pvp {
         let (ida, idb) = (w.id(a), w.id(b));
         { let id = w.id(b); w.core.pvp_command(id, "/passive"); }  // what the pvp resource\'s command does
         near(&mut w, a, b, 2_000);
-        assert!(chat(&w.cl[b]).iter().any(|l| l.starts_with("Passive mode on")), "{:?}", chat(&w.cl[b]));
-        assert!(chat(&w.cl[a]).iter().any(|l| l == "Beto is in passive mode."), "{:?}", chat(&w.cl[a]));
+        assert!(chat(&w.cl[b]).iter().any(|l| l.starts_with("You are passive now")), "{:?}", chat(&w.cl[b]));
+        assert!(chat(&w.cl[a]).iter().any(|l| l == "Beto is passive now."), "{:?}", chat(&w.cl[a]));
         assert!(!chat(&w.cl[a]).iter().any(|l| l.contains("/passive")), "the command is not relayed as chat");
         w.cl[a].send_blob(blob::KIND_HIT, &blob::hit(idb, 20, PISTOL));
         w.cl[b].send_blob(blob::KIND_HIT, &blob::hit(ida, 20, PISTOL));
@@ -3682,10 +3682,10 @@ mod pvp {
         // Ana hurt Beto: she can't go passive now.
         { let id = w.id(a); w.core.pvp_command(id, "/passive"); }  // what the pvp resource\'s command does
         near(&mut w, a, b, 2_000);
-        assert!(chat(&w.cl[a]).iter().any(|l| l.contains("passive mode unlocks in")), "{:?}", chat(&w.cl[a]));
+        assert!(chat(&w.cl[a]).iter().any(|l| l.contains("you may go passive in")), "{:?}", chat(&w.cl[a]));
         { let id = w.id(a); w.core.pvp_command(id, "/pvp status"); }  // what the pvp resource\'s command does
         near(&mut w, a, b, 2_000);
-        assert!(chat(&w.cl[a]).iter().any(|l| l.starts_with("Server PvP rule: on. PvP is on for you. Passive mode unlocks")));
+        assert!(chat(&w.cl[a]).iter().any(|l| l.starts_with("PvP rule: on. PvP is on for you. You hurt someone: you may go passive in")));
     }
 
     /// weaponDamageEvent: a handler that cancels keeps the hit from its victim; one that does not lets it through.
@@ -4469,8 +4469,8 @@ fn without_the_chat_feature_no_line_is_relayed() {
     w.core.set_features(Features::ALL);
     w.core.pvp_command(ida, "/passive");
     w.run(1_000, |_| {});
-    assert!(lines(&w.cl[a]).iter().any(|l| l.contains("Passive mode on")), "{:?}", lines(&w.cl[a]));
-    assert!(lines(&w.cl[b]).iter().any(|l| l.contains("Lucía is in passive mode")), "{:?}", lines(&w.cl[b]));
+    assert!(lines(&w.cl[a]).iter().any(|l| l.contains("You are passive now")), "{:?}", lines(&w.cl[a]));
+    assert!(lines(&w.cl[b]).iter().any(|l| l.contains("Lucía is passive now")), "{:?}", lines(&w.cl[b]));
 }
 
 /// A client still advertises chat support so a resource can start later without reconnecting,
