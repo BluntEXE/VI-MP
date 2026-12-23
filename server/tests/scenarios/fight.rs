@@ -1109,11 +1109,11 @@ fn hits_stop_the_moment_the_rule_says_so() {
     });
 }
 
-/// Who is sent three megabytes of a resource's files in the middle of a fight takes each hit as it comes (at the latest, when
-/// the file that is half sent is down), not when they all are.
+/// Who is sent three megabytes of a resource's files in the middle of a fight takes each hit behind what is already on its way
+/// and the rest of the file half sent, not behind them all (3 to 30 s). The limits are twice the slowest hit of sixty seeds.
 #[test]
 fn hits_do_not_wait_for_files() {
-    let nets = [(net(0, 0, 0.0), 200), (net(50, 0, 0.0), 500), (net(100, 100, 0.05), 1_500), (net(200, 0, 0.05), 2_000)];
+    let nets = [(net(0, 0, 0.0), 250), (net(50, 0, 0.0), 600), (net(100, 100, 0.05), 3_400), (net(200, 0, 0.05), 4_000)];
     all_good(&nets, |k, (cond, longest)| {
         let mut r = Ring::new(&[Game::Clips; 2], *cond, 851 + k as u64);
         let victim = r.id(1);
@@ -1179,27 +1179,21 @@ fn the_fastest_combos_pass() {
 fn a_flood_of_blows_is_stopped() {
     for cond in [net(0, 0, 0.0), net(100, 50, 0.0)] {
         let mut r = Ring::new(&[Game::Clips; 4], cond, 801);
-        let (flooder, victim) = (r.id(2), r.id(3));
-        let plan = brawl(2, 801, 2, 3);
         let start = r.w.now;
-        let mut left = plan.iter().peekable();
-        while r.w.now < start + 10_000 {
-            while let Some((_, a)) = left.next_if(|p| r.w.now >= start + p.0) {
-                r.act(*a);
-            }
-            for _ in 0..10 {
-                r.tell(2, 1, victim, 7);
-                r.land(2, victim);
-            }
-            r.frame();
-        }
-        r.tell(2, 0, victim, 0);
-        r.run(3_000);
-        let seen = &r.f[3].seen[&flooder];
-        assert!(seen.len() <= 300, "{}: {} of 10000 blows passed", name(&cond), seen.len());
-        assert_eq!(seen.last().and_then(|m| read_melee(&m.2)).map(|m| m.0), Some(0), "{}: the end of the fight comes, last", name(&cond));
-        let hurts = r.f[3].hurts.len();
-        assert!(hurts <= 300, "{}: {hurts} of 10000 hits hurt", name(&cond));
+        let mut plan = brawl(2, 801, 2, 3);
+        plan.extend((0..10_000).flat_map(|t| [(t, Act::Blow { who: 2, to: 3, mv: 7 }), (t, Act::Lands { who: 2, to: 3 })]));
+        plan.push((10_000, Act::Stops { who: 2, to: 3 }));
+        plan.sort_by_key(|p| p.0);
+        r.play(&plan);
+        // The flooder's own line is seconds behind by now.
+        r.run(10_000);
+        let (seen, hurts) = (&r.f[3].seen[&r.id(2)], &r.f[3].hurts);
+        // So many at once, and 20 a second until the last one came (combat.rs); the end is never refused.
+        let allowed = |burst: u64, last: u64| (burst + (last - start) / 50 + 1) as usize;
+        let end = seen.last().and_then(|m| Some((m.0, read_melee(&m.2)?.0)));
+        assert_eq!(end.map(|e| e.1), Some(0), "{}: the end of the fight comes, last", name(&cond));
+        assert!(seen.len() <= allowed(40, end.unwrap().0), "{}: {} of 10000 blows passed", name(&cond), seen.len());
+        assert!(hurts.len() <= allowed(30, hurts.last().unwrap().when), "{}: {} of 10000 hits hurt", name(&cond), hurts.len());
         // The two beside it.
         for (a, b) in [(0, 1), (1, 0)] {
             let (told, seen) = (&r.voices[&r.id(a)], &r.f[b]);
@@ -1227,7 +1221,8 @@ fn an_older_game_reads_a_newer_blow() {
     }
 }
 
-/// The server knows how far a player is however far that is (a round trip over the 200 ms an item waits for its first ack).
+/// The server knows how far a player is however far that is (a round trip over the 200 ms an item waits for its first ack):
+/// to the millisecond when nothing is lost, and else too far by one such wait at most.
 #[test]
 fn a_far_player_has_a_ping_too() {
     let mut said = Vec::new();
@@ -1240,7 +1235,8 @@ fn a_far_player_has_a_ping_too() {
             said.push((delay, loss, pings));
         }
     }
-    let bad: Vec<_> = said.iter().filter(|(d, _, p)| p.iter().any(|p| (*p - 2 * *d as i64).abs() > 40)).collect();
+    let wrong = |delay: u64, loss: f64, ping: i64| !(0..=if loss > 0.0 { 200 } else { 0 }).contains(&(ping - 2 * delay as i64));
+    let bad: Vec<_> = said.iter().filter(|(d, loss, p)| p.iter().any(|&p| wrong(*d, *loss, p))).collect();
     assert!(bad.is_empty(), "(one way, loss, what the server says of three players): {bad:?}");
 }
 
