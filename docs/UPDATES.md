@@ -3,7 +3,7 @@
 `vimp.exe` updates itself from this repo's releases (`cli/src/update.rs`). It asks `https://updates.vimp.app` which
 releases there are ([VI-MP/web](https://github.com/VI-MP/web), `updates/`), and GitHub's API when that does not answer.
 Today updates.vimp.app gives GitHub's own releases and file addresses; the files can move elsewhere without a new
-launcher ([Files that are not on GitHub](#files-that-are-not-on-github)). v0.3.8-beta.1 and older ask only GitHub, so its
+launcher ([Files that are not on GitHub](#files-that-are-not-on-github)). v0.3.8 and older ask only GitHub, so its
 releases must stay there for them. There are two channels:
 
 | Channel | Built from | GitHub release | Tag | Who gets it |
