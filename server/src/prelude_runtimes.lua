@@ -5,7 +5,7 @@ local KINDS = { js = true, cs = true }
 
 local function rtfunc(kind, res, id)
 	return function(...)
-		return msgpack.unpack_args(host.rt_ref(kind, res, id, source, msgpack.pack_args(...)))
+		return __vimp_settle(msgpack.unpack_args(host.rt_ref(kind, res, id, source, msgpack.pack_args(...))))
 	end
 end
 
@@ -29,7 +29,9 @@ function __vimp_rt_in(op, a, b, payload)
 		if fn == nil then error(('%s is not a function'):format(a), 0) end
 		return msgpack.pack_args(fn(msgpack.unpack_args(payload)))
 	elseif op == 'export' then
-		return msgpack.pack_args(exports[a][b](msgpack.unpack_args(payload)))
+		-- With the self argument: a JavaScript or C# call passes none, and its first argument may be null.
+		local proxy = exports[a]
+		return msgpack.pack_args(proxy[b](proxy, msgpack.unpack_args(payload)))
 	elseif op == 'ref' then
 		return host.call_ref(a, payload)
 	elseif op == 'has' then

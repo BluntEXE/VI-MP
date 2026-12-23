@@ -15,13 +15,17 @@
 //! - **The shared clock**: the server's milliseconds. PING/PONG let each client estimate it
 //!   ([`ClockSync`]), so every pose and event carries the moment it happened on one timeline.
 
+pub mod action_trace;
 pub mod blob;
 pub mod client;
 pub mod latent;
 pub mod rec;
+pub mod replay;
 pub mod seal;
+pub mod session;
 pub mod sha256;
 pub mod sim;
+pub mod streamfile;
 mod timeline;
 pub use timeline::Timeline;
 
@@ -141,6 +145,8 @@ pub const ITEM_EVENT: u8 = 4;
 pub const ITEM_CLAIM: u8 = 5;
 /// A piece of a blob (resources and script events): see `blob`.
 pub const ITEM_BLOB: u8 = 6;
+/// Server-to-client only, negotiated via `NET_PLAYER_BASELINE`.
+pub const ITEM_PLAYER_BASELINE: u8 = 7;
 
 // Entity kinds.
 pub const ENTITY_PLAYER: u8 = 1;
@@ -200,9 +206,146 @@ pub const NODE_POINT: u8 = 23;
 /// On a player, from its owner: where it looks (client/look.h): u8 1 / 0, then while 1 f32 x, y, z. The server passes it
 /// on as any node; an older client ignores it.
 pub const NODE_LOOK: u8 = 24;
-/// On a player, from its owner: wet and bloody clothes (client/grime.h): u8 wet 0..15, u8 flags (bit 0 bloody). The
-/// server passes it on as any node; an older client ignores it.
+/// On a player, from its owner: wet and bloody clothes, and on fire (client/grime.h): u8 wet 0..15, u8 flags (bit 0
+/// bloody, bit 1 on fire, bit 2 its game tells whether it burns). The server passes it on as any node; an older client
+/// ignores it, or the bits it does not know.
 pub const NODE_GRIME: u8 = 25;
+/// On a vehicle after HELLO_PLATES: u8 source (0 owner, 1 pinned by a server script), then 1..8 ASCII bytes.
+pub const NODE_PLATE: u8 = 26;
+/// On a player, from its owner: the chat is open to type (client/typing.h): u8 1 / 0, on each change and every 5 s
+/// while 1. The server passes it on as any node; an older client ignores it.
+pub const NODE_TYPING: u8 = 27;
+/// On a player, from its owner: it stands on a moving vehicle (`ride`; client/ride.h). The server passes it on as any
+/// node; an older client ignores it.
+pub const NODE_RIDE: u8 = 28;
+/// On a player, from its owner: the room of an interior it is in (`indoors`; client/indoors.h). The server passes it on
+/// as any node; an older client ignores it.
+pub const NODE_INDOORS: u8 = 29;
+/// On a vehicle, from its owner: the trailer it tows (`tow`; client/tow.h). The server passes it on as any node, and lets
+/// no one push that trailer away while the truck has a driver; an older client ignores it.
+pub const NODE_TOW: u8 = 30;
+/// On a vehicle, from its owner: how full its petrol tank is (`fuel`; client/fuel.h). The server passes it on as any node;
+/// an older client ignores it.
+pub const NODE_FUEL: u8 = 31;
+
+/// NODE_FUEL: `u16` 0 empty .. 65535 full.
+pub fn fuel(full: f32) -> Vec<u8> {
+    ((full.clamp(0.0, 1.0) * 65535.0).round() as u16).to_le_bytes().to_vec()
+}
+
+pub fn read_fuel(b: &[u8]) -> Option<f32> {
+    Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]) as f32 / 65535.0)
+}
+
+/// On a player, about itself: the animation a resource plays on it (`emote`; client/emote.h). The server passes it on as
+/// any node; an older client ignores it.
+pub const NODE_EMOTE: u8 = 32;
+
+/// NODE_EMOTE: `u32` the dictionary, `u32` the clip, `u32` when it began (the server's clock, ms), `u32` how long (ms; 0:
+/// until stopped). None: empty.
+pub fn emote(e: Option<(u32, u32, u32, u32)>) -> Vec<u8> {
+    e.map_or_else(Vec::new, |(d, c, at, ms)| [d, c, at, ms].iter().flat_map(|v| v.to_le_bytes()).collect())
+}
+
+pub fn read_emote(b: &[u8]) -> Option<(u32, u32, u32, u32)> {
+    let v = |i: usize| Some(u32::from_le_bytes(b.get(i * 4..i * 4 + 4)?.try_into().ok()?));
+    Some((v(0)?, v(1)?, v(2)?, v(3)?)).filter(|e| e.0 != 0 && e.1 != 0)
+}
+
+/// NODE_TOW: `u16` the trailer's net id, 0 none.
+pub fn tow(trailer: u16) -> Vec<u8> {
+    trailer.to_le_bytes().to_vec()
+}
+
+pub fn read_tow(b: &[u8]) -> Option<u16> {
+    Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]))
+}
+
+pub const GRIME_BLOODY: u8 = 1;
+pub const GRIME_ON_FIRE: u8 = 2;
+pub const GRIME_TELLS_FIRE: u8 = 4;
+
+pub fn grime(wet: u8, flags: u8) -> Vec<u8> {
+    vec![wet, flags]
+}
+
+pub fn read_grime(b: &[u8]) -> Option<(u8, u8)> {
+    Some((*b.first()?, *b.get(1)?))
+}
+
+/// NODE_RIDE: `u16` the vehicle (0: on none, and nothing more), `f32` x, y, z from its middle (right, ahead, up), `f32`
+/// the player's heading less the vehicle's (radians).
+pub fn ride(net: u16, off: [f32; 3], turn: f32) -> Vec<u8> {
+    let mut v = net.to_le_bytes().to_vec();
+    if net != 0 {
+        for c in off.iter().chain([&turn]) {
+            v.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    v
+}
+
+pub fn read_ride(b: &[u8]) -> Option<(u16, [f32; 3], f32)> {
+    let net = u16::from_le_bytes([*b.first()?, *b.get(1)?]);
+    if net == 0 {
+        return Some((0, [0.0; 3], 0.0));
+    }
+    let f = |i: usize| Some(f32::from_le_bytes(b.get(2 + i * 4..6 + i * 4)?.try_into().ok()?));
+    Some((net, [f(0)?, f(1)?, f(2)?], f(3)?))
+}
+
+/// NODE_INDOORS: `u32` the room's key (a hash of the map's data, the same in every game), 0 outside.
+pub fn indoors(room: u32) -> Vec<u8> {
+    room.to_le_bytes().to_vec()
+}
+
+pub fn read_indoors(b: &[u8]) -> Option<u32> {
+    Some(u32::from_le_bytes(b.get(..4)?.try_into().ok()?))
+}
+
+#[cfg(test)]
+mod ride_tests {
+    use super::*;
+
+    /// The bytes client/indoors_test.cpp checks too.
+    #[test]
+    fn indoors_bytes() {
+        assert_eq!(indoors(0xF1E2_D3C4), [0xC4, 0xD3, 0xE2, 0xF1]);
+        assert_eq!(read_indoors(&indoors(0xF1E2_D3C4)), Some(0xF1E2_D3C4));
+        assert_eq!(read_indoors(&[1, 2, 3]), None);
+    }
+
+    /// The bytes client/tow_test.cpp checks too.
+    #[test]
+    fn tow_bytes() {
+        assert_eq!(tow(0x0102), [2, 1]);
+        assert_eq!((read_tow(&[2, 1]), read_tow(&[2])), (Some(0x0102), None));
+    }
+
+    /// The bytes client/emote_test.cpp checks too.
+    #[test]
+    fn emote_bytes() {
+        let e = (0x0102_0304, 5, 6, 0x0100);
+        assert_eq!(emote(Some(e)), [4, 3, 2, 1, 5, 0, 0, 0, 6, 0, 0, 0, 0, 1, 0, 0]);
+        assert_eq!((read_emote(&emote(Some(e))), read_emote(&emote(None)), read_emote(&[1; 15])), (Some(e), None, None));
+    }
+
+    /// The bytes client/fuel_test.cpp checks too.
+    #[test]
+    fn fuel_bytes() {
+        assert_eq!((fuel(0.0), fuel(0.25), fuel(2.0)), (vec![0, 0], vec![0, 0x40], vec![0xFF, 0xFF]));
+        assert_eq!((read_fuel(&[0xFF, 0xFF]), read_fuel(&[1])), (Some(1.0), None));
+    }
+
+    /// The bytes client/ride_test.cpp checks too.
+    #[test]
+    fn ride_bytes() {
+        let b = ride(0x0102, [0.0, 1.0, 0.0], -2.0);
+        assert_eq!((b.len(), &b[..2], &b[8..10], b[17]), (18, &[2, 1][..], &[0x80, 0x3F][..], 0xC0));
+        assert_eq!(read_ride(&b), Some((0x0102, [0.0, 1.0, 0.0], -2.0)));
+        assert_eq!((read_ride(&b[..17]), ride(0, [1.0; 3], 1.0).len(), read_ride(&[0, 0])), (None, 2, Some((0, [0.0; 3], 0.0))));
+    }
+}
 
 // Event kinds (things that happen at a moment).
 pub const EVENT_JUMP: u8 = 1;
@@ -216,6 +359,9 @@ pub const EVENT_SCENARIO: u8 = 6;
 /// On a player, from its owner: an explosion its game had near it (see `explosion`). The others' games show it (fire,
 /// sound, shake) where it was. An older client ignores the kind; an older server passes it on as any event.
 pub const EVENT_EXPLOSION: u8 = 7;
+/// EXPLOSION flags, from the server only: its player may harm the one who is told (the PvP rule, passive players, teams),
+/// whose game then lets it throw and dent the vehicles it owns.
+pub const EXPLOSION_HARMS: u8 = 2;
 /// S22: Weapon reload event: u64 weapon_hash.
 pub const EVENT_RELOAD: u8 = 8;
 /// S30: Thrown grenade / projectile event: u32 weapon_hash, f32 x, y, z, f32 vx, vy, vz.
@@ -244,6 +390,9 @@ pub const MB_ENTERING: u8 = 2;
 pub const MB_INJURED: u8 = 4;
 /// MOTION bit, with MOTION_PARACHUTE: the chute is open (without it, free fall).
 pub const MB_CHUTE_OPEN: u8 = 8;
+/// MOTION bit (after 0.3.5-beta.7), with MOTION_VEHICLE: the player pressed the leave key while seated, so the
+/// copies start getting out with it (client/anim.h LeaveSignal); off once it is out, or 5 s later if it stayed.
+pub const MB_LEAVING: u8 = 64;
 
 // Pose flags: bits 0-1 the gait (0 still, 1 walk, 2 run, 3 sprint), then states.
 pub const GAIT_MASK: u8 = 3;
@@ -261,7 +410,7 @@ pub struct Pose {
     pub heading: f32,
     pub vel: [f32; 3],
     pub flags: u8,
-    /// Pitch and roll, degrees (a vehicle on a slope; 0 for a ped).
+    /// Pitch and roll, radians, as the game gives them (a vehicle on a slope; 0 for a ped).
     pub rot: [f32; 2],
     /// How fast pitch, roll and heading turn, radians a second, as its owner measured them (a vehicle; `None` for a
     /// ped and from an older client). Not in the `SIZE` bytes: it rides after a vehicle's MOVE epoch
@@ -347,6 +496,8 @@ pub enum Item {
     /// An entity exists (server to client). `local` is the owner's own number for it (from its
     /// CLAIM), sent only to the owner; 0 otherwise.
     Entity { net: u16, owner: u16, kind: u8, local: u16 },
+    /// Atomic player introduction and first usable pose. The player owns its own net id.
+    PlayerBaseline { net: u16, t: u32, pose: Pose },
     /// An entity is gone, or out of your range.
     Gone { net: u16 },
     /// A state node. The server keeps the newest `version` of each (net, node).
@@ -453,6 +604,12 @@ impl W {
                 self.u16(*owner);
                 self.u8(*kind);
                 self.u16(*local);
+            }
+            Item::PlayerBaseline { net, t, pose } => {
+                self.u8(ITEM_PLAYER_BASELINE);
+                self.u16(*net);
+                self.u32(*t);
+                self.pose(pose);
             }
             Item::Gone { net } => {
                 self.u8(ITEM_GONE);
@@ -594,6 +751,7 @@ impl<'a> R<'a> {
     fn item(&mut self) -> Option<Item> {
         Some(match self.u8()? {
             ITEM_ENTITY => Item::Entity { net: self.u16()?, owner: self.u16()?, kind: self.u8()?, local: self.u16()? },
+            ITEM_PLAYER_BASELINE => Item::PlayerBaseline { net: self.u16()?, t: self.u32()?, pose: self.pose()? },
             ITEM_GONE => Item::Gone { net: self.u16()? },
             ITEM_NODE => Item::Node { net: self.u16()?, node: self.u8()?, version: self.u16()?, data: self.bytes()? },
             ITEM_EVENT => Item::Event { net: self.u16()?, t: self.u32()?, event: self.u8()?, data: self.bytes()? },
@@ -922,13 +1080,17 @@ impl Msg {
             let b = c.to_le_bytes();
             w.extend_from_slice(&b[..3]);
         }
-        fn q_ang(deg: f32) -> u16 {
-            let d = if deg.is_finite() { deg.rem_euclid(360.0) } else { 0.0 };
+        // The step is 360/65536 of whatever the sender counts in. Games send radians, 0 to 2 pi; a negative heading is
+        // radians too (nobody sends negative degrees), so it goes round by 2 pi: by 360 it came out facing elsewhere.
+        fn q_ang(h: f32) -> u16 {
+            let h = if h < 0.0 { h.rem_euclid(std::f32::consts::TAU) } else { h };
+            let d = if h.is_finite() { h.rem_euclid(360.0) } else { 0.0 };
             ((d / 360.0) * 65536.0).round() as u32 as u16
         }
-        fn q_rot(deg: f32) -> i16 {
-            if deg.is_finite() {
-                (deg.clamp(-180.0, 180.0) * 100.0).round() as i16
+        // Hundredths of a radian, as games send them.
+        fn q_rot(v: f32) -> i16 {
+            if v.is_finite() {
+                (v.clamp(-180.0, 180.0) * 100.0).round() as i16
             } else {
                 0
             }
@@ -953,7 +1115,9 @@ impl Msg {
                 body.extend_from_slice(&q_vel(v).to_le_bytes());
             }
             body.push(p.flags);
-            if p.rot[0].abs() >= 0.05 || p.rot[1].abs() >= 0.05 {
+            // Left out only when it would be sent as 0. (Up to 0.05, 3 degrees, was left out: a slope came as flat, and
+            // jumped on and off at that angle.)
+            if p.rot.iter().any(|v| q_rot(*v) != 0) {
                 mask |= Q_ROT;
                 body.extend_from_slice(&q_rot(p.rot[0]).to_le_bytes());
                 body.extend_from_slice(&q_rot(p.rot[1]).to_le_bytes());
@@ -1215,6 +1379,32 @@ impl Msg {
         Some(String::from_utf8_lossy(key).into_owned())
     }
 
+    /// A HELLO with a Discord pass after the per-server key (docs/DISCORD.md): the launcher got it from
+    /// resources.vimp.app for this server's address. `server_key` may be empty (a length of 0 is written, so the pass is
+    /// where a server looks for it). Older servers do not read so far.
+    pub fn hello_with_discord(name: &str, key: &str, password: &str, session: u64, version: &str, server_key: &str, pass: &str) -> Vec<u8> {
+        let mut b = Self::hello_with_server_key(name, key, password, session, version, server_key);
+        b.push(pass.len().min(64) as u8);
+        b.extend_from_slice(&pass.as_bytes()[..pass.len().min(64)]);
+        b
+    }
+
+    /// The Discord pass a HELLO may carry after the per-server key: 64 hex digits. Older clients send none.
+    pub fn hello_discord_pass(b: &[u8]) -> Option<String> {
+        Self::hello_session(b)?;
+        let at = 6 + *b.get(5)? as usize;
+        let at = at + 1 + *b.get(at)? as usize;
+        let at = at + 1 + *b.get(at)? as usize + 8;
+        let at = at + 1 + *b.get(at)? as usize;
+        let at = at + 1 + *b.get(at)? as usize;
+        let n = *b.get(at)? as usize;
+        let pass = b.get(at + 1..at + 1 + n)?;
+        if n != 64 || !pass.iter().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()) {
+            return None;
+        }
+        Some(String::from_utf8_lossy(pass).into_owned())
+    }
+
     /// The client's version a HELLO carries after the session number, if any (clients before 0.2.9-beta.2 send none).
     pub fn hello_client_version(b: &[u8]) -> Option<String> {
         Self::hello_session(b)?;
@@ -1419,13 +1609,20 @@ pub fn shot(target: [f32; 3]) -> Vec<u8> {
     target.iter().flat_map(|v| v.to_le_bytes()).collect()
 }
 
+/// The existing grouped form of SHOOT; legacy receivers use the first 12 bytes as one shot.
+pub fn shot_group(target: [f32; 3], count: u8) -> Vec<u8> {
+    let mut data = shot(target);
+    data.push(count.clamp(1, 30));
+    data
+}
+
 pub fn read_shot(d: &[u8]) -> Option<[f32; 3]> {
     let f = |i: usize| -> Option<f32> { Some(f32::from_le_bytes(d.get(i * 4..i * 4 + 4)?.try_into().ok()?)) };
     Some([f(0)?, f(1)?, f(2)?])
 }
 
 /// EXPLOSION event data: f32 x, y, z where it was, i32 the game's explosion type (-1: not known), u8 flags (bit 0:
-/// a vehicle blew up there).
+/// a vehicle blew up there; bit 1, set by the server for each who is told: EXPLOSION_HARMS).
 pub fn explosion(at: [f32; 3], kind: i32, flags: u8) -> Vec<u8> {
     let mut v: Vec<u8> = at.iter().flat_map(|v| v.to_le_bytes()).collect();
     v.extend_from_slice(&kind.to_le_bytes());
@@ -1459,6 +1656,100 @@ pub fn motion(state: u8, bits: u8, enter_net: u16, enter_seat: i8) -> Vec<u8> {
     v
 }
 
+/// A vehicle's plate, small enough to copy into a script's entity view without allocating a string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Plate {
+    pub pinned: bool,
+    bytes: [u8; 8],
+    len: u8,
+}
+
+impl Plate {
+    fn new(text: &[u8], pinned: bool) -> Option<Self> {
+        if !(1..=8).contains(&text.len()) || text.first() == Some(&b' ') || text.last() == Some(&b' ')
+            || !text.iter().all(|c| c.is_ascii_alphanumeric() || *c == b' ')
+        {
+            return None;
+        }
+        let mut bytes = [0; 8];
+        bytes[..text.len()].copy_from_slice(text);
+        bytes.make_ascii_uppercase();
+        Some(Self { pinned, bytes, len: text.len() as u8 })
+    }
+
+    /// Only server scripts may pin a plate. Accept their lowercase ASCII letters as uppercase.
+    pub fn pinned(text: &str) -> Option<Self> {
+        Self::new(text.as_bytes(), true)
+    }
+
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.bytes[..self.len as usize]).expect("validated ASCII plate")
+    }
+
+    pub fn encode(&self) -> Vec<u8> {
+        let mut data = Vec::with_capacity(1 + self.len as usize);
+        data.push(u8::from(self.pinned));
+        data.extend_from_slice(self.text().as_bytes());
+        data
+    }
+}
+
+/// Wire text must already be uppercase. Reject padding, control bytes and unknown source flags.
+pub fn read_plate(data: &[u8]) -> Option<Plate> {
+    let (&source, text) = data.split_first()?;
+    if source > 1 || text.iter().any(u8::is_ascii_lowercase) {
+        return None;
+    }
+    Plate::new(text, source == 1)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VehState {
+    pub doors_open: u8,
+    pub tyres_burst: u8,
+    pub body: u8,
+    pub engine: u8,
+    pub lights: Option<(bool, bool)>,
+    pub siren: bool,
+    pub locked: Option<bool>,
+}
+
+impl VehState {
+    pub const WHOLE: u8 = 250;
+    pub const UNSAID: VehState = VehState {
+        doors_open: 0,
+        tyres_burst: 0,
+        body: VehState::WHOLE,
+        engine: VehState::WHOLE,
+        lights: None,
+        siren: false,
+        locked: None,
+    };
+}
+
+pub fn read_vehstate(d: &[u8]) -> Option<VehState> {
+    const LIGHTS: u8 = 1 << 1;
+    const HIGH_BEAMS: u8 = 1 << 2;
+    const SIREN: u8 = 1 << 3;
+    const LIGHTS_KNOWN: u8 = 1 << 6;
+    const PAINT_KNOWN: u8 = 1 << 7;
+    const DOORS_LOCKED: u8 = 1 << 4;
+    const BODY_KNOWN: u8 = 1 << 6;
+    let h: &[u8; 11] = d.get(..11)?.try_into().ok()?;
+    let flags = h[6];
+    let flags2 = d.get(if flags & PAINT_KNOWN != 0 { 19 } else { 11 }).copied().unwrap_or(0);
+    let locked = flags2 & DOORS_LOCKED != 0;
+    Some(VehState {
+        doors_open: h[0],
+        tyres_burst: h[2],
+        body: h[4].min(VehState::WHOLE),
+        engine: h[5].min(VehState::WHOLE),
+        lights: (flags & LIGHTS_KNOWN != 0).then_some((flags & LIGHTS != 0, flags & HIGH_BEAMS != 0)),
+        siren: flags & SIREN != 0,
+        locked: (locked || flags2 & BODY_KNOWN != 0).then_some(locked),
+    })
+}
+
 pub fn read_motion(d: &[u8]) -> Option<(u8, u8, u16, i8)> {
     let (state, bits) = (*d.first()?, *d.get(1)?);
     let net = d.get(2..4).map_or(0, |b| u16::from_le_bytes([b[0], b[1]]));
@@ -1489,24 +1780,32 @@ pub fn read_controls(d: &[u8]) -> Option<[f32; 4]> {
     Some([b[0] as i8 as f32 / 127.0, b[1] as f32 / 255.0, b[2] as f32 / 255.0, b[3] as f32 / 255.0])
 }
 
-/// MELEE event data: phase (1 fights, 0 stops), the target's net id (0: no one), weapon, where the fighter is.
-pub fn melee(phase: u8, target: u16, weapon: u64, at: [f32; 3]) -> Vec<u8> {
+/// MELEE event data: phase (1 fights, 0 stops), the target's net id (0: no one), weapon, where the fighter is, and
+/// the move it starts (the game's 32-bit melee action hash; 0: none, and then it is not written, for older readers'
+/// sake nothing changes: they read the first 23 bytes).
+pub fn melee(phase: u8, target: u16, weapon: u64, at: [f32; 3], action: u32) -> Vec<u8> {
     let mut v = vec![phase];
     v.extend_from_slice(&target.to_le_bytes());
     v.extend_from_slice(&weapon.to_le_bytes());
     v.extend(at.iter().flat_map(|f| f.to_le_bytes()));
+    if action != 0 {
+        v.extend_from_slice(&action.to_le_bytes());
+    }
     v
 }
 
-pub fn read_melee(d: &[u8]) -> Option<(u8, u16, u64, [f32; 3])> {
+/// (phase, target, weapon, where, action); action 0 when the sender did not say one.
+pub fn read_melee(d: &[u8]) -> Option<(u8, u16, u64, [f32; 3], u32)> {
     let phase = *d.first()?;
     let target = u16::from_le_bytes(d.get(1..3)?.try_into().ok()?);
     let weapon = d.get(3..11).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap()));
     let f = |i: usize| d.get(11 + i * 4..15 + i * 4).map_or(0.0, |b| f32::from_le_bytes(b.try_into().unwrap()));
-    Some((phase, target, weapon, [f(0), f(1), f(2)]))
+    let action = d.get(23..27).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap()));
+    Some((phase, target, weapon, [f(0), f(1), f(2)], action))
 }
 
 /// S5: NODE_ACTIVITY data: `u8 kind` (0 none, 1 scenario, 2 phone, 3 converse), `u32 scenario_hash`, `u16 target_net`, `u8 flags`.
+/// For an on-foot player phone, flags encodes its observed state + 1; zero is unspecified.
 pub fn activity(kind: u8, scenario_hash: u32, target_net: u16, flags: u8) -> Vec<u8> {
     let mut v = Vec::with_capacity(8);
     v.push(kind);
@@ -1536,6 +1835,8 @@ pub fn npc_react(reaction: u8, actor_net: u16, t: u32) -> Vec<u8> {
     v.extend_from_slice(&t.to_le_bytes());
     v
 }
+
+pub const REACT_KNOCKDOWN: u8 = 2;
 
 pub fn read_npc_react(d: &[u8]) -> Option<(u8, u16, u32)> {
     if d.len() < 7 {
@@ -1586,7 +1887,8 @@ pub fn read_wanted(d: &[u8]) -> Option<(u8, u32, [f32; 3], u8)> {
     Some((stars, score, [x, y, z], d[17]))
 }
 
-/// S30: EVENT_PROJECTILE data: `u32 weapon_hash`, `f32 x, y, z`, `f32 vx, vy, vz`.
+/// S30: EVENT_PROJECTILE data: `u32 weapon_hash`, `f32 x, y, z`, `f32 vx, vy, vz`. Newer clients add `u64 model` and
+/// `f32 fall` after them (docs/PROTOCOL.md); the server reads and checks the first 28 bytes and passes all of it on.
 pub fn projectile(weapon_hash: u32, pos: [f32; 3], vel: [f32; 3]) -> Vec<u8> {
     let mut v = Vec::with_capacity(28);
     v.extend_from_slice(&weapon_hash.to_le_bytes());
@@ -1619,6 +1921,7 @@ impl Item {
         match self {
             Item::Entity { .. } => 1 + 2 + 2 + 1 + 2,
             Item::Gone { .. } => 1 + 2,
+            Item::PlayerBaseline { .. } => 1 + 2 + 4 + Pose::SIZE,
             Item::Node { data, .. } => 1 + 2 + 1 + 2 + 1 + data.len().min(MAX_DATA),
             Item::Event { data, .. } => 1 + 2 + 4 + 1 + 1 + data.len().min(MAX_DATA),
             Item::Claim { .. } => 1 + 2 + 1,
@@ -1772,7 +2075,7 @@ impl RelSend {
                 self.unsent_node.insert(key, ticket);
                 self.queue(item)
             }
-            Item::Entity { net, .. } | Item::Gone { net } => {
+            Item::Entity { net, .. } | Item::PlayerBaseline { net, .. } | Item::Gone { net } => {
                 self.unsent_barrier.insert(*net, self.next_ticket);
                 self.queue(item)
             }
@@ -2175,12 +2478,40 @@ mod tests {
         assert_eq!(crate::Msg::hello_server_key(&h).as_deref(), Some(k));
         assert_eq!(crate::Msg::hello_server_key(&crate::Msg::hello_with_version("Ana", "", "", 9, "0.3.1")), None);
         assert_eq!(crate::Msg::hello_server_key(&crate::Msg::hello_with_server_key("Ana", "", "", 9, "0.3.2", "short")), None);
+        // A Discord pass after the per-server key, with one or without.
+        let pass = "0123456789abcdef".repeat(4);
+        let h = crate::Msg::hello_with_discord("Ana", "install0123456789", "pw", 9, "0.3.2", k, &pass);
+        assert_eq!(crate::Msg::hello_server_key(&h).as_deref(), Some(k));
+        assert_eq!(crate::Msg::hello_discord_pass(&h).as_deref(), Some(pass.as_str()));
+        let h = crate::Msg::hello_with_discord("Ana", "install0123456789", "", 9, "0.3.2", "", &pass);
+        assert_eq!((crate::Msg::hello_server_key(&h), crate::Msg::hello_discord_pass(&h).as_deref()), (None, Some(pass.as_str())));
+        assert_eq!(crate::Msg::hello_discord_pass(&crate::Msg::hello_with_server_key("Ana", "", "", 9, "0.3.2", k)), None);
+        assert_eq!(crate::Msg::hello_discord_pass(&crate::Msg::hello_with_discord("Ana", "", "", 9, "0.3.2", k, &pass.to_uppercase())), None);
     }
 
     use super::*;
 
     fn pose(x: f32) -> Pose {
         Pose { pos: [x, -5531.26, 7.01], heading: 90.0, vel: [1.0, 0.0, 0.0], flags: 1, rot: [2.0, -1.5], spin: None }
+    }
+
+    #[test]
+    fn vehicle_plates_use_exact_wire_text_and_only_two_sources() {
+        let owner = read_plate(b"\0A  0123Z").unwrap();
+        assert_eq!(owner.text(), "A  0123Z");
+        assert!(!owner.pinned);
+        assert_eq!(owner.encode(), b"\0A  0123Z");
+        let pin = Plate::pinned("s  1").unwrap();
+        assert_eq!(pin.encode(), b"\x01S  1");
+        assert_eq!(read_plate(&pin.encode()), Some(pin));
+        assert_eq!(read_plate(b"\x019").unwrap().text(), "9");
+        for invalid in ["", " ", " A", "A ", "A\tB", "A\n", "A\0B", "AB-1", "Ä", "123456789"] {
+            assert!(Plate::pinned(invalid).is_none());
+            assert!(read_plate(format!("\0{invalid}").as_bytes()).is_none());
+        }
+        for invalid in [&[][..], b"\0ab", b"\x01ab", b"\x02ABC", b"\0\xff"] {
+            assert!(read_plate(invalid).is_none());
+        }
     }
 
     #[test]
@@ -2200,6 +2531,8 @@ mod tests {
             Msg::Rel { seq: 4, item: Item::Event { net: 3, t: 99, event: EVENT_JUMP, data: vec![] } },
             Msg::Rel { seq: 5, item: Item::Claim { local: 1, kind: ENTITY_VEHICLE } },
             Msg::Rel { seq: 6, item: Item::Blob { kind: blob::KIND_EVENT, more: true, data: vec![1, 2, 3] } },
+            Msg::Rel { seq: 7, item: Item::Blob { kind: blob::KIND_HELLO_PLATES, more: false, data: vec![] } },
+            Msg::Rel { seq: 8, item: Item::Node { net: 4, node: NODE_PLATE, version: 1, data: b"\0VIMP 01".to_vec() } },
             Msg::Ack { upto: 10, mask: 0b101 },
             Msg::Voice { seq: 65535, flags: VF_PROXIMITY, range: 3.0, channels: vec![1, -1, 70000], players: vec![2, 9], data: vec![0xFC; 80] },
             Msg::VoiceState { channel: 5, listens: vec![5, 6] },
@@ -2398,6 +2731,10 @@ mod tests {
         assert_eq!(read_health(&health(-5, true)), Some((-5, true)));
         assert_eq!(read_shot(&shot([1.5, -2.0, 3.25])), Some([1.5, -2.0, 3.25]));
         assert_eq!(read_shot(&[0, 1]), None);
+        // C3: a newer client adds u8 count after the 12 bytes; the server still reads the target.
+        let mut counted = shot([1.5, -2.0, 3.25]);
+        counted.push(3);
+        assert_eq!(read_shot(&counted), Some([1.5, -2.0, 3.25]));
     }
 
     #[test]
@@ -2716,10 +3053,15 @@ mod tests {
         let r = read_controls(&c).unwrap();
         assert!((r[0] + 1.0).abs() < 0.01 && (r[1] - 0.5).abs() < 0.01 && r[2] == 1.0 && r[3] == 0.0);
         assert_eq!(controls(3.0, 2.0, -1.0, 0.0)[0], 127);
-        let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0]);
+        let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0);
         assert_eq!(e.len(), 23);
-        assert_eq!(read_melee(&e), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0])));
-        assert_eq!(read_melee(&[0, 0, 0]), Some((0, 0, 0, [0.0; 3])));
+        assert_eq!(e.len(), 23, "no move: the old 23 bytes");
+        assert_eq!(read_melee(&e), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0)));
+        let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0x6762_E804);
+        assert_eq!(e.len(), 27);
+        assert_eq!(read_melee(&e), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0x6762_E804)));
+        assert_eq!(read_melee(&e[..23]), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0)));
+        assert_eq!(read_melee(&[0, 0, 0]), Some((0, 0, 0, [0.0; 3], 0)));
         assert_eq!(read_melee(&[1]), None);
     }
 
@@ -2798,6 +3140,28 @@ mod tests {
         assert_eq!(Msg::unwrap_token(b"VM\x04"), None);
     }
 
+    /// Headings and tilts as games and bots send them, in radians: whatever comes out faces and leans the same way.
+    #[test]
+    fn quantized_headings_and_tilts_keep_their_direction() {
+        use std::f32::consts::{PI, TAU};
+        let round = |pose: Pose| {
+            let chunks = Msg::encode_snapshot_quant(1, &[Moved { net: 1, t: 1, pose }], None, SNAPSHOT_MAX_BYTES);
+            Msg::decode_snapshot_quant(&chunks[0], |_, _| None).unwrap().2[0].pose
+        };
+        for i in -314..=628 {
+            let heading = i as f32 / 100.0;
+            let off = (round(Pose { heading, ..Pose::default() }).heading - heading).rem_euclid(TAU);
+            assert!(off.min(TAU - off) < 0.004, "heading {heading} comes out {off} rad off");
+        }
+        for i in -100..=100 {
+            let v = i as f32 * PI / 200.0;
+            for rot in [[v, 0.0], [0.0, v], [v, -v], [v / 40.0, v / 60.0]] {
+                let got = round(Pose { rot, ..Pose::default() }).rot;
+                assert!((got[0] - rot[0]).abs() <= 0.0051 && (got[1] - rot[1]).abs() <= 0.0051, "tilt {rot:?} comes out {got:?}");
+            }
+        }
+    }
+
     #[test]
     fn n3_quantized_snapshot_round_trip() {
         let p0 = Pose { pos: [1234.567, -4321.123, 18.25], heading: 123.45, vel: [12.34, -5.67, 0.25], flags: 5, rot: [0.0, 0.0], spin: None };
@@ -2816,5 +3180,37 @@ mod tests {
         }
         assert!((dec[0].pose.heading - p0.heading).abs() <= 0.02);
         assert_eq!(dec[0].pose.flags, p0.flags);
+    }
+
+    #[test]
+    fn vehstate_reads_what_the_game_said_of_a_vehicle() {
+        let mut d = vec![0b100, 0, 0b10, 0, 200, 25, 0b0100_1010, 0, 0, 0, 0];
+        let v = read_vehstate(&d).unwrap();
+        assert_eq!((v.doors_open, v.tyres_burst, v.body, v.engine), (0b100, 0b10, 200, 25));
+        assert_eq!((v.lights, v.siren, v.locked), (Some((true, false)), true, None));
+        assert_eq!(read_vehstate(&d[..10]), None);
+        d.extend_from_slice(&[1 << 6, 0, 0]);
+        assert_eq!(read_vehstate(&d).unwrap().locked, Some(false));
+        d[11] |= 1 << 4;
+        assert_eq!(read_vehstate(&d).unwrap().locked, Some(true));
+        d.truncate(11);
+        d.push(1 << 4);
+        assert_eq!(read_vehstate(&d).unwrap().locked, Some(true));
+        let mut painted = vec![0, 0, 0, 0, 255, 250, 1 << 7];
+        painted.extend_from_slice(&[0xFF; 12]);
+        assert_eq!(read_vehstate(&painted), Some(VehState::UNSAID));
+        painted.push(1 << 4);
+        assert_eq!(read_vehstate(&painted).unwrap().locked, Some(true));
+    }
+
+    #[test]
+    fn projectile_with_model_and_fall_is_read() {
+        // C9, C10: a newer client adds u64 model and f32 fall after the 28 bytes; the server still reads it.
+        let mut d = projectile(0x1234_5678, [1.0, 2.0, 3.0], [4.0, 5.0, 6.0]);
+        assert_eq!(d.len(), 28);
+        d.extend_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
+        d.extend_from_slice(&(-9.8f32).to_le_bytes());
+        assert_eq!(read_projectile(&d), Some((0x1234_5678, [1.0, 2.0, 3.0], [4.0, 5.0, 6.0])));
+        assert_eq!(read_projectile(&d[..27]), None);
     }
 }

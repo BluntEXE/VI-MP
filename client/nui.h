@@ -10,6 +10,7 @@
 #include <functional>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace nui {
 
@@ -19,12 +20,16 @@ namespace nui {
 // mode goes on as before.
 // `cursorMode`: nui_surface.h, setCursorMode (0 auto). `inFrame` (vimp.asi always asks for it):
 // in-game pages are drawn into the game's own frame (nui_frame.h), else (overlay) in a layered window over it.
-void init(const std::string& hostExe, void (*log)(const char*), bool ingame = false, int cursorMode = 0, bool inFrame = true);
+void init(const std::string& hostExe, void (*log)(const char*), bool ingame = false, int cursorMode = 0, bool inFrame = true,
+          bool (*devtoolsOff)() = nullptr);
 // The pages are drawn in the game (in-game mode, and the helper does it).
 bool ingame();
 // In-game mode: a page holds the keyboard without SetNuiFocusKeepInput: the game must not act on keys
 // (scripts.cpp blocks them every frame; key mappings and voice PTT wait), as when the page window was in front.
 bool keyboardTaken();
+// A page holds the cursor without SetNuiFocusKeepInput (either mode): the game must not read the mouse, so its camera
+// does not turn and its clicks do not land under the page (mouseblock.h).
+bool cursorTaken();
 // A resource with a page started: its files go over and the page opens (the helper starts the first time).
 void page(const std::string& res, const std::string& path, const std::map<std::string, std::string>& files);
 // It stopped: its page goes, and with it the focus it held.
@@ -39,6 +44,7 @@ void focus(const std::string& res, bool keyboard, bool cursor);
 void keepInput(const std::string& res, bool keep);
 bool focused();
 bool keepingInput();
+void onConsole(void (*said)(const std::string& res, int level, const std::string& text));
 // True when the foreground window belongs to the NUI helper process (`vimp.exe nui`).
 bool helperFocused();
 // GetNuiCursorPosition: cursor position in pixels relative to the game's client area.
@@ -50,8 +56,17 @@ void reply(uint32_t id, const std::string& text);
 // Every frame: connects, sends and reads. `call` gets each callback the pages made: resource, name,
 // body (as the page sent it) and the id to reply to.
 void poll(const std::function<void(const std::string&, const std::string&, const std::string&, uint32_t)>& call);
-// The server dropped us: every page goes (the helper stays for the next server).
-void reset();
+struct PageError {
+    std::string res, text, line;
+};
+std::vector<PageError> takeErrors();
+// Sends what was queued since the last poll() at the end of the scripts' frame: without it a message waited for the
+// next frame of the game before it left.
+void flush();
+
+// The server dropped us: every page goes (the helper stays for the next server), but `keep`'s: the server's loading
+// screen stays over the join (loadscreen.h) until it is closed.
+void reset(const std::string& keep = std::string());
 
 // The player's own pages (personal.h): shown in a sandbox apart from the resources' pages (cli/src/nui.rs). They
 // call nothing back, never take the focus, and get only `personalMessage` (the fixed feed). reset() leaves them.
@@ -63,7 +78,7 @@ bool hasPersonal();
 bool usable();
 // Opens WebView2 DevTools for active resource pages (`nui_devtools` in F8). False if no page window is running.
 bool openDevTools();
-// vimp.asi is unloaded while the game goes on (ViceHook's reload, the Insert key): the page window goes with it.
+// vimp.asi is unloaded while the game goes on (`reload` in ViceHook's console): the page window goes with it.
 // Without this the old window stayed over the game beside the new one's (12-13: two speedometers, the old one
 // shown on foot). Takes no lock and allocates nothing: it runs in DllMain.
 void shutdown();

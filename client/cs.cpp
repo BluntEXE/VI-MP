@@ -246,6 +246,8 @@ void serveOnGame(const Msg& m) {
     bool ok = true;
     if (op == "print") {
         if (g_env.print) g_env.print(res, a);
+    } else if (op == "error") {
+        if (g_env.error) g_env.error(res, a);
     } else if (op == "file") {
         if (!g_env.file || !g_env.file(res, a, out)) out.clear();
     } else {
@@ -336,7 +338,7 @@ bool ref(const std::string& res, const std::string& id, const std::string& src, 
 
 void tick(const std::string& res) {
     std::string out;
-    if (!toNet({"tick", res}, out) && g_env.print) g_env.print(res, "tick: " + out);
+    if (!toNet({"tick", res}, out) && g_env.error) g_env.error(res, "tick: " + out);
 }
 
 }

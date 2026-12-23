@@ -1,8 +1,10 @@
 # Resources and scripts (FiveM-compatible)
 
+For editor completion and client/server API checks, set up the [LuaLS SDK](LUA-SDK.md).
+
 VI:MP runs resources shaped like FiveM's: a folder with an `fxmanifest.lua` and Lua 5.4 scripts for the server, the
 client, or both, started from `server.cfg`. The goal is to copy a FiveM resource into `resources\` and have it work
-unchanged (the test case is pma-voice). `docs/FIVEM-COMPAT.md` has the full picture.
+unchanged (the test case is pma-voice). `docs/FIVEM-COMPAT.md` has the full picture. Maps (`map` files, `stream/` folders): `docs/MAPS.md`.
 
 ```
 vimp-server --cfg server.cfg [--resources folder]
@@ -49,6 +51,29 @@ client_scripts { 'client.lua', 'client.js', 'MyResource.Client.net.dll' }
 - The guides: [JAVASCRIPT.md](JAVASCRIPT.md) (Node and npm packages, the client's V8, what is supported) and
   [CSHARP.md](CSHARP.md) (`CitizenFX.Core`, building a `.net.dll`, what is supported). Running them on a server:
   [HOSTING.md](HOSTING.md#javascript-and-c-resources).
+
+## The manifest
+
+The server runs `fxmanifest.lua` as Lua, in a state of its own, so a manifest may use variables, loops and conditions:
+
+```lua
+fx_version 'cerulean'
+
+local parts = { 'doors', 'garage' }
+for _, part in ipairs(parts) do
+    client_script('client/' .. part .. '.lua')
+end
+```
+
+- Any name that is not Lua's own is a directive. It takes text, a number, `true`/`false` or a list of them. A list
+  under a name that ends in `s` gives one entry each of the name without it (`client_scripts` -> `client_script`).
+- A second value is kept as JSON under `<name>_extra`: after `resource_type 'map' { gameTypes = { freeroam = true } }`,
+  `GetResourceMetadata(res, 'resource_type_extra', 0)` is `{"gameTypes":{"freeroam":true}}`.
+- It has `table`, `string`, `math`, `utf8`, `coroutine` and `json`: no files, no system, none of the server's functions,
+  and it is stopped if it runs for too long.
+- **A manifest with an error** (a missing comma, an apostrophe inside `'...'`) is read as plain text instead, as
+  older servers read all of them, and the console says the line to correct: `resource shop: its manifest has an error and was
+  read as plain text: fxmanifest.lua:5: ...`. Plain text does not know variables, loops or conditions.
 
 ## The server decides: chat, player list, name tags, blips
 
@@ -106,7 +131,7 @@ to do without one.
 
 `playerblips`, `hardcap`, `sessionmanager` and `spawnmanager` are adapted from vimp (gecko-vimp), GPL-3.0-or-later
 (`THIRD_PARTY.md`). Its other resources are not included: `chat` and `playernames` are part of VI:MP itself;
-`mapmanager` needs resource metadata on the client and `onResourceStarting`, which VI:MP does not have yet, and
+`mapmanager` still needs resource metadata on the client, and
 `basic-gamemode` needs `mapmanager`; `races` is driven by client commands, which cannot be typed in VI:MP's chat
 yet, and draws with natives VI:MP has no names for; `rconlog` logs chat lines through an event VI:MP's server does
 not raise.
@@ -180,7 +205,14 @@ Edit a script and restart its resource from the server window; the server keeps 
 | `ensure <resource>` | Starts it if it is stopped, restarts it if it runs |
 | `start <resource>` | Starts it, and first its dependencies that are not running |
 | `stop <resource>` | Stops it, and first the started resources that depend on it |
-| `refresh` | Scans `resources\` again and lists new resources (start reads the folder anyway, so this is only needed to see what is there) |
+| `refresh` | Scans `resources\` again, updates the server script catalog, and fires `onResourceListRefresh` |
+
+Each explicit refresh fires the server-side `onResourceListRefresh()` event once, with no arguments, after the
+catalog has been updated. Refresh does not start or stop resources. Server scripts can enumerate installed resources
+(including stopped ones) with `GetNumResources` and `GetResourceByFindIndex`; a running resource remains listed even
+if its manifest is removed. A resource that chooses to start something from the handler can use
+`ExecuteCommand('start name')` with its existing ACE permission; the command is processed after the handler, not
+reentrantly.
 
 Stopping a resource runs `onResourceStop` and `onServerResourceStop` in every resource (the stopping one too), then
 closes its Lua state: its event handlers, threads, timers and exports go with it, and so do its commands
@@ -190,10 +222,37 @@ closes the resource's Lua state, removes its commands and key mappings) and, on 
 Players who join later get the new version. A restart also restarts the resources that depend on the restarted
 one, after it.
 
+**Vetoing a start.** Start the supervising resource first. Its synchronous server handler can
+reject a candidate by name, both during `server.cfg` startup and when using the console:
+
+```lua
+AddEventHandler('onResourceStarting', function(name)
+    if name == 'maintenance_only' then CancelEvent() end
+end)
+```
+
+Call `CancelEvent()` before returning or yielding. A vetoed resource never runs its scripts, registers
+commands/exports, or supplies client files. Its dependents cannot start. On a restart, the old versions
+have already stopped; they are not rolled back. A subsequent `ensure` can try again.
+
 **Autoreload.** With `set vimp_autoreload 1` in `server.cfg` (off by default), the server looks at the files of
 every started resource a few times a second and restarts a resource once its files changed and then stayed unchanged
 for 300 ms (one save often writes several files). Folders starting with a dot and `node_modules` are left out. A
 script can turn it on or off with `SetConvar('vimp_autoreload', '1')`.
+
+Before an automatic restart, VI:MP checks the replacement manifests, the dependency order, and the declared
+server/client files of the resources the restart would affect. It compiles Lua, including FiveM backtick literals,
+without running the replacement scripts. A missing file, malformed manifest, missing/cyclic dependency or Lua
+syntax error keeps the running versions and their client files in place. The console says what failed; the next
+edit to the watched resource triggers another attempt. The validated entry point bytes and client files are
+used for the restart, even if old stop handlers write over the edited files. Staging is limited to 128 resources,
+4,096 files and 64 MiB per restart (1 MiB per manifest). Server scripts can still import a file with
+`@resource/path`. The client does not receive these external paths, so declaring one as a client or shared
+script blocks automatic restart; put the distributable client script inside the consuming resource instead.
+
+This check does not validate JavaScript or C# syntax, dynamic includes, code that throws at startup, or a later
+`onResourceStarting` veto; it does not roll back after the restart begins. The manual `restart` and `ensure`
+commands retain their existing behavior.
 
 **Permissions.** From the server window the commands are always allowed. From a script, `ExecuteCommand('restart
 x')` runs as `resource.<name>` and needs the right, as in FiveM:
@@ -209,7 +268,7 @@ The command runs once the script that asked has returned, so a resource may rest
 
 | Part | Status |
 |---|---|
-| `fxmanifest.lua`, globs, dependencies, `convar_category` | done (`server/src/resources.rs`) |
+| `fxmanifest.lua` run as Lua, globs, dependencies, `convar_category` | done (`server/src/resources.rs`) |
 | Server scripts: one Lua state per resource | done (`server/src/script.rs`, `prelude.lua`) |
 | Events: AddEventHandler, RegisterNetEvent, TriggerEvent, TriggerClientEvent(Internal), `source`, GetInvokingResource | done |
 | Threads: CreateThread, Wait, SetTimeout, promise, Citizen.Await | done |
@@ -217,7 +276,7 @@ The command runs once the script that asked has returned, so a resource may rest
 | Convars, commands, msgpack, json, vector2/3/4, GetHashKey | done |
 | State bags: Player(id).state, GlobalState, Entity(id).state, AddStateBagChangeHandler | done; replicated to clients |
 | Players: GetPlayers, GetPlayerName, GetPlayerPed, GetEntityCoords, DropPlayer, `vimp:<name>` identifiers | done |
-| Events playerJoining, playerDropped, onResourceStart, onResourceStop | done |
+| Events playerJoining, playerDropped, onResourceStarting, onResourceStart, onResourceStop | done |
 | `playerConnecting` with deferrals | done (`server/src/deferral.rs`, below) |
 | Latent events: TriggerLatentClientEvent(Internal), TriggerLatentServerEvent(Internal) | done (`proto/src/latent.rs`, `client/latent.h`) |
 | `restart`, `ensure`, `start`, `stop`, `refresh` while the server runs; `vimp_autoreload` | done (`server/src/manager.rs`) |
@@ -241,7 +300,8 @@ copy it while the server is stopped (or keep `vimp.db-wal` with it).
 own keys. Every write is kept at once (`FlushResourceKvp` does nothing).
 
 **SQL through oxmysql.** FiveM's economy, garage and inventory resources (ESX, QBCore, ox) use MySQL through
-oxmysql. VI:MP has no MySQL: its `oxmysql` resource answers the same calls from SQLite, so they run unchanged:
+oxmysql. VI:MP has no MySQL of its own: its `oxmysql` resource answers the same calls from SQLite, so they run
+unchanged (for a MariaDB or MySQL server, see below):
 
 ```lua
 -- fxmanifest.lua: server_scripts { '@oxmysql/lib/MySQL.lua', 'server.lua' }
@@ -259,8 +319,10 @@ MySQL.update('UPDATE users SET money = ? WHERE id = ?', { money + 50, id }, func
   DATE, DATETIME and TIMESTAMP as milliseconds since 1970 (UTC), `{ affectedRows, insertId }` for the rest.
 - MySQL's common forms are turned into SQLite's: `AUTO_INCREMENT`, `ENGINE=`, `CHARSET`, `COLLATE`, `KEY` and
   `INDEX` lines inside CREATE TABLE (made indexes of their own), `UNIQUE KEY`, `INSERT IGNORE`,
-  `ON DUPLICATE KEY UPDATE ... VALUES(x)`, `enum(...)`, `UNSIGNED`, `COMMENT '...'`, `current_timestamp()`,
-  `ON UPDATE CURRENT_TIMESTAMP` (dropped), and the functions `NOW()`, `CURDATE()`, `UNIX_TIMESTAMP()`, `RAND()`.
+  `ON DUPLICATE KEY UPDATE ... VALUES(x)`, `enum(...)`, `UNSIGNED`, `COMMENT '...'` (in CREATE and ALTER TABLE),
+  `current_timestamp()`, `ON UPDATE CURRENT_TIMESTAMP` (dropped), the backslash escapes in strings as MySQL reads
+  them (`'C:\\'` is `C:\`, `\'`, `\n`, `\t`; `\%` and `\_` keep their backslash, and so does `\0`, since SQLite's SQL
+  cannot hold a NUL), and the functions `NOW()`, `CURDATE()`, `UNIX_TIMESTAMP()`, `RAND()`.
   What SQLite does not understand otherwise fails with SQLite's message: MySQL-only functions, stored procedures,
   `ALTER TABLE ... MODIFY`, `SHOW TABLES`.
 - A query answers at once (the file is local and SQLite answers in microseconds); a callback still runs after the
@@ -270,9 +332,44 @@ VI:MP's own names, without oxmysql: `VimpDbQuery(sql, params)` (rows, then the c
 `{ affectedRows, insertId }`; an error raises) and `VimpDbTransaction({ { sql, params }, ... })` (true, or false and
 why).
 
+**MariaDB or MySQL.** To keep what resources save through oxmysql in a database server instead, run FiveM's own
+oxmysql in place of VI:MP's:
+
+1. Replace the folder `resources/oxmysql` with a [release of oxmysql](https://github.com/overextended/oxmysql/releases)
+   (the release zip, which has `dist/build.js`, not the source code).
+2. In `server.cfg`, before the resources that use it:
+
+   ```
+   set vimp_js 1
+   set mysql_connection_string "mysql://user:password@127.0.0.1:3306/database"
+   ensure oxmysql
+   ```
+
+3. oxmysql is JavaScript, so it needs Node.js: [JAVASCRIPT.md](JAVASCRIPT.md) says where it comes from.
+
+- `set`, never `setr`: `setr` sends the value to every player. Keep `server.cfg` private, as it holds the password.
+- `[oxmysql] Database server connection established!` in the console says it works. The line
+  `database: vimp.db (SQLite; ...)` still shows: server KVP, `VimpDbQuery` and `VimpDbTransaction` stay in SQLite.
+- SQL reaches the database as written, so triggers, stored procedures and `FOR UPDATE` work. Nothing is copied over
+  from `vimp.db`.
+- Tried with oxmysql 2.15.0 (including `MySQL.startTransaction`) and 2.6.0 on MariaDB 11.8.
+
 **Files.** `SaveResourceFile(resource, 'data/x.json', text, length)` writes inside that resource's folder only (no
 `..`, no full paths), making the folders on the way. With `vimp_autoreload 1` a resource that saves into its own
 folder restarts itself: save into another resource's folder, or use KVP.
+
+## Server browser labels
+
+Call `SetGameType('Racing')` or `SetMapName('Vice City')` from a server resource to publish these
+two labels while the server is running. These calls override `sets gametype` and `sets mapname` in
+`/info.json` and `/dynamic.json`. The launcher uses the game type to display its Mode; the map name is
+available to panels that read server metadata. Neither call loads a map, changes gameplay, or
+replicates a client convar. A private `SetConvar` does not publish or change a browser label.
+Other convars stay private unless configured with `sets`.
+
+The labels remain after a resource stops, until changed or the process restarts. An empty value
+clears a label. Labels have leading/trailing whitespace and control characters removed and are
+limited to 128 bytes, without cutting a UTF-8 character.
 
 ## The chat
 
@@ -284,6 +381,16 @@ characters. A client script's own `TriggerEvent('chat:addMessage', ...)` shows n
 A line typed with a slash runs the command of that name that a **server** script registered
 (`RegisterCommand`); it needs ACE `command.<name>` when the command is restricted. Commands registered by client
 scripts do not run from the chat yet (key mappings and `ExecuteCommand` do run them).
+
+### Unknown slash commands
+
+When a running resource has a handler for `__cfx_internal:commandFallback`, the server advertises
+`vimpChat.commandFallback` in `/info.json`. A compatible client sends an unknown slash command from in-game
+chat privately. The handler receives the command without its leading slash, with the player as `source`.
+Call `CancelEvent()` synchronously to consume it; otherwise only the sender sees “Unknown command.”
+The line is never broadcast or sent to `chatMessage`. The normal chat mute and rate limits still apply.
+Known commands still run through their ACE checks. Console commands, `ExecuteCommand` and ordinary chat
+do not raise it; clients cannot send this internal handler name directly as a net event.
 
 ### chatMessage
 
@@ -363,6 +470,23 @@ play on that server. Not set, or `on`: the player's own choice. Their own option
 the game's settings are not where 1.0.2.1 keeps them, nothing is changed and `vimp.log` says why in one `gamehud:`
 line (`docs/ENGINE-ADDRESSES.md`). Clients older than this ignore the convars.
 
+### A server with a pause menu of its own
+
+On FiveM a resource draws its own pause menu by calling `DisableControlAction(0, 200, true)` every frame, so Escape
+does not open the game's, and opens the game's screens from its buttons with `ActivateFrontendMenu`. On VI:MP it
+works the same way, with nothing to turn on:
+
+- `DisableControlAction(0, 200, true)` (or `199`) keeps Escape, and the pad's pause, from the game for that frame.
+  While the game's own pause menu is up, Escape still reaches it, so it can be closed.
+- `ActivateFrontendMenu(GetHashKey('FE_MENU_VERSION_LANDING_KEYMAPPING_MENU'), false, -1)` (or
+  `FE_MENU_VERSION_LANDING_MENU`) opens GTA's settings screen, and any other menu, such as
+  `FE_MENU_VERSION_MP_PAUSE`, GTA's pause menu. They are launched the way `big_map_key` launches the map
+  (`docs/ENGINE-ADDRESSES.md`), on game build 1.0.2.1 only; elsewhere nothing opens and `vimp.log` says why in one
+  `pause:` line.
+
+A resource that never calls them changes nothing: Escape opens the game's pause menu, as before. Clients older than
+this ignore both calls.
+
 ## Server events from the players' games
 
 The server tells its resources what the players' games say about them. `source` is the player (for an entity, its
@@ -375,16 +499,57 @@ but should not pay out or punish on them alone.
 | `playerWeaponChanged` | player, weapon (`"0x0000000000000000"`: nothing) | the weapon in hand changes |
 | `playerModelChanged` | player, model, model before (all zeros the first time) | a player's body is said or changes |
 | `entityModelChanged` | entity, owner, kind (2 a vehicle, 3 a person), model, model before | the same for a vehicle or a shared person |
+| `explosionEvent` | sender, a table (place, type) | a player's game had an explosion; `CancelEvent()` keeps it from the others ([SERVER-API.md](SERVER-API.md#judging-what-players-do)) |
+| `vehicleDamageEvent` | sender, a table (vehicle, windows, tyres) | a player broke windows or tyres of someone else's vehicle; `CancelEvent()` keeps them whole |
+| `propAttachEvent` | sender, a table (prop, target) | a player's script attaches a shared prop to another player or someone else's vehicle; `CancelEvent()` keeps it from the others |
 | `entityCreated` | entity, owner, kind | a player claims a vehicle or a shared person (FiveM gives only the entity) |
 | `playerDied` | player, killer (0: nobody credited), weapon hash (0: a vehicle) | a player's health says they died |
 | `playerRevived` | player | alive again after that |
+| `playerMoveSuspicious` | player, speed (m/s), from (vector3), to (vector3) | An accepted player pose exceeds `vimp_move_max_speed` (150 m/s by default), measured over at least one second of server time. Detection only: the pose is still relayed; no kick or correction is applied. |
+
+Movement reporting is always on. `vimp_move_max_speed` tunes its threshold; it defaults to 150 m/s. The first pose and five seconds after a revive are grace periods. Resources that teleport a player can call `VimpAllowTeleport(playerId, ms)` for a one-to-60000 ms grace period; see [Server API](SERVER-API.md). The detector only reports anomalies: it does not kick players, correct poses, or reject relays.
 
 Clients get `SetPlayerOutfit(items)` and `GetPlayerOutfit()` for the player's own clothes ([NUI.md](NUI.md)).
+
+For shared NPCs, client Lua can call `GetSharedNpcs()` to associate local handles with network IDs.
+Only the owning client can read or remove pieces. Check for the functions before using them on older clients.
+
+```lua
+-- On the owner, after the resource has validated the interaction.
+local function takePiece(netId, item)
+    if not RemoveSharedNpcOutfitPiece then return false, "unsupported client" end
+    return RemoveSharedNpcOutfitPiece(netId, item.hash, item.variant, item.category)
+end
+```
+
+Use a row from `GetSharedNpcOutfit(netId)`. Both calls need NPC and outfit sync with category lookup.
+Removal also respects the same edit settings as `SetPlayerOutfitPiece`. Each operation allows one capture
+per 100 ms across resources. Retry `busy` later. Resolve the owner again if the claim changes. The normal
+NPC sync pass checks for changes after a removal. The server resource remains responsible for authorization,
+distance, permitted categories and inventory. A client report alone is insufficient proof of ownership.
+
+### Vehicle fuel (client)
+
+`GetVehicleFuelState(vehicle)` reads the local game vehicle and returns
+`{capacity = litres, level = litres, fraction = 0..1}`, or `nil` for an invalid
+handle or unreadable tank. An empty tank with a known capacity returns level zero.
+`GetVehicleFuelLevel(vehicle)` returns just the litres, or `nil`.
+
+`SetVehicleFuelLevel(vehicle, litres)` and `SetVehicleFuelFraction(vehicle, fraction)`
+operate only on a local vehicle or the local client's owned network vehicle.
+They return `true` only when the readback agrees to within 0.00001 of a full tank.
+Invalid numbers, out-of-range values, missing tanks and remote or unowned network
+vehicles return `false`. They do not ask for the vehicle. The API reads the tank, not its
+damage/health value.
+
+How full the tank is goes with a shared vehicle: what its owner's game burns, or a script sets there, is in
+every other player's copy within about a second, and stays with the vehicle for its next driver. So set it
+on the owner's client only. It lasts as long as the vehicle does; nothing is saved to disk.
 
 ## playerConnecting
 
 As in FiveM: `name`, `setKickReason` and `deferrals`, with `source` the temporary id of the player.
-GetPlayerName, GetPlayerIdentifiers, GetPlayerEndpoint, IsPlayerAceAllowed, DropPlayer and TempBanPlayer take that
+GetPlayerName, GetPlayerIdentifiers, GetPlayerEndpoint, GetPlayerLastMsg, IsPlayerAceAllowed, DropPlayer and TempBanPlayer take that
 id; GetPlayers does not list it. `playerJoining` then gets it as its argument.
 
 ```lua
@@ -404,9 +569,11 @@ end)
   A resource that stops while it defers a player refuses that player.
 - The player sees `update`'s text above the connection badge, and the reason when refused. A client of VI:MP 0.2
   keeps showing "Connecting..." and reads only the first 32 bytes of a reason.
-- `presentCard`: VI:MP draws no Adaptive Cards. It shows the text of the card's TextBlocks as an update, says so
-  once in the console, and never calls the callback: a resource that waits for an answer to a card keeps the
-  player waiting until the time runs out.
+- `presentCard`: VI:MP draws no Adaptive Cards. It shows a non-blank
+  [`fallbackText`](https://learn.microsoft.com/en-us/adaptive-cards/schema-explorer/adaptive-card) as plain text,
+  or the card's TextBlocks when no fallback was supplied. It logs this limitation once and never calls the
+  callback: a resource that waits for a card submission keeps the player waiting until the deferral times out.
+  Use fallback text to explain how to proceed; it may not depend on submitting the card.
 - `handover` does nothing (there is no loading screen that would read it).
 - `set vimp_deferral_timeout 300` in `server.cfg` gives a long queue more time (seconds; 120 by default).
 

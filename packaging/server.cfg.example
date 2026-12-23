@@ -76,10 +76,10 @@
 #set vimp_server_log_dir "server-logs"
 #set vimp_server_log_total_mb 500
 
-# The game's own people (NPCs), traffic and parked cars are always shared: where two players meet, the game of the
-# lower id makes them and the other shows its copies. vimp_npc_sync, vimp_traffic_sync and vimp_parked_sync are
-# ignored, and so are vimp_npc_handover, vimp_npc_in_vehicles and vimp_traffic_handover (handing them over to another
-# player is not available for now).
+# The game's own people (NPCs), traffic and parked cars are not shared for now: each game deletes its own, so every
+# player sees players and their cars only. vimp_npc_sync, vimp_traffic_sync and vimp_parked_sync are ignored, and so
+# are vimp_npc_handover, vimp_npc_in_vehicles and vimp_traffic_handover (handing them over to another player is not
+# available for now).
 # Hits on a shared person's copy go to its owner, whose game hurts it (on by default; off: copies are invincible).
 #set vimp_npc_damage "on"
 # Minutes a vehicle no one drives stays in everyone's game, kept by the server (left parked, or its owner left).
@@ -105,17 +105,28 @@
 #set vimp_weather_cycle 30
 #set vimp_weather_random "on"
 #set vimp_weather_blend 30
+# The game's full map for every player (game 1.0.2.1 only). vimp_big_map_key: the key that opens and closes it,
+#   also in freeroam with no save, where the pause menu has no map tab (a key a player set in vimp.ini stays theirs).
+#   vimp_map_reveal: on lifts the fog over the whole map, off keeps it for everyone; not set, each player's own
+#   map_reveal in vimp.ini decides. Not tried in a game yet.
+#set vimp_big_map_key "M"
+#set vimp_map_reveal "on"
 # Where freeroam players start: x,y,z or x,y,z,heading. Without it, where the game puts them (a new game: its
 # prologue's place). A beach in Vice City:
 set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # Metres within which players see each other. 50 to 1000. Default: 300.
 #set vimp_range 300
+# Streamed game files (a resource's stream/ folder, docs/MAPS.md): the largest file and the largest total a
+# server may publish, in MB. Defaults: 64 and 2048.
+#set vimp_stream_max_file_mb 64
+#set vimp_stream_max_total_mb 2048
 # Every player on everyone's map (not only those in range) is Config.Global in resources/playerblips/config.lua.
-# How poses and events go on: instant (as they come, the least delay) or tick (with the next snapshot, up to
-# 50 ms later at 20 Hz; as before 0.2.7). Default: instant.
-#set vimp_relay "instant"
-# With instant: poses that come within this many ms go on together, one datagram per player (with 32 players, at
-# most 100 a second per player instead of ~620). 0 to 50; 0: each pose at once. Default: 10.
+# Report player movement faster than this server-side threshold to resources and the server log.
+# Always on, detection only: suspicious poses are still relayed. Default threshold: 150 m/s.
+#set vimp_move_max_speed 150
+# Poses and events go on as they come (the least delay). Poses that come within this many ms go on together, one
+# datagram per player (with 32 players, at most 100 a second per player instead of ~620). 0 to 50; 0: each pose at
+# once. Default: 10.
 #set vimp_relay_batch_ms 10
 # Snapshots a second the server sends. 10 to 60 (30 before 0.2.9). Default: 20. (Clients send 30 a second, 60 with another player near.)
 #set vimp_tick_hz 20
@@ -123,10 +134,8 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # set it to 30 so they match.
 #setr vimp_pose_hz 30
 # How the players' copies follow them, for the players of this server (replicated: setr), in place of their vimp.ini
-# (walk_order, catchup_mode, ahead_cap; see client/vimp.ini.example). Default: straight, snap, 1. Unset: each
-# player's vimp.ini. Clients before this version ignore them.
-#setr vimp_walk_order "straight"
-#setr vimp_catchup_mode "snap"
+# (ahead_cap; see client/vimp.ini.example). Default: 1. Unset: each player's vimp.ini. Clients before this version
+# ignore it.
 #setr vimp_ahead_cap 1
 # VI:MP's own interface, for the players of this server (replicated: setr), whatever their vimp.ini says. For a
 # server with an interface of its own (a chat page, its own name tags, a HUD). off: that part is not drawn.
@@ -209,6 +218,9 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 
 # Resources to start, in this order. Each is a folder in the resources folder with an fxmanifest.lua.
 # "[category]" folders may group them. `stop <name>` here removes one from the list.
+# The loading screen first, so it covers the game while the others start (its config.lua: title, tips, links, a
+# picture of your own). A server with a loading screen of its own starts that one instead (docs/NUI.md).
+ensure vimp-loadscreen
 ensure sessionmanager
 ensure spawnmanager
 # Where players start, which body they get and respawn after dying: its config.lua (off until you fill it in).
@@ -268,7 +280,12 @@ ensure admin
 # Everything on that group at once: add_ace group.admin command allow
 # Other forms: add_ace <principal> <object> allow|deny, remove_ace, remove_principal,
 # test_ace, list_aces, list_principals (also in the server console).
+# DevTools on this server's pages (replicated: setr). off: the F8 console's nui_devtools opens them only for who has
+# vimp.nui_devtools, and the page window runs without DevTools. A player's game can always be changed: this stops
+# casual copying of the pages. Default: on. Clients before this version ignore it.
+#setr vimp_nui_devtools off
+#add_ace group.admin vimp.nui_devtools allow
 
 # ---------------------------------------------------------------- Server console (not cfg lines)
-# start/stop/restart/ensure <resource>, refresh, say <text>, kick <id> [reason],
-# ban <id|identifier> [minutes] [reason], unban <identifier|#n>, banlist (bans.json beside this file).
+# start/stop/restart/ensure <resource>, refresh, say <text>, kick <id|uid:n> [reason],
+# ban <id|uid:n|identifier> [minutes] [reason], unban <identifier|#n>, banlist (bans.json beside this file).

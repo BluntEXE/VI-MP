@@ -1,8 +1,10 @@
 // A copy that aims and fires like its player (aim.h decides): while its player aims, or for a moment after a shot,
 // the copy raises its weapon at that point with the game's weapon task (standing) or the walk-while-aiming task
 // (walking, in place of the walk order, toward the same goal). Its bullets leave the muzzle of the weapon in its hand.
-// vimp.ini: aim_sync=1 (default; 0: the copy is only turned to the aim, as before), shot_task=0 (1: an aiming copy
-// fires its own weapon with the weapon task instead of our bullet). Included by vimp.cpp inside its namespace, after
+// vimp.ini: aim_sync=1 (default; 0: the copy is only turned to the aim, as before). A standing copy fires its own
+// weapon with the weapon task (the game's firing animation, muzzle flash and recoil) instead of our bullet; while it
+// does, our ped cannot be damaged by the copies' group here (animsync.h's melee guard), since its player's game
+// reports the real hits. Included by vimp.cpp inside its namespace, after
 // outfitsync.h; log lines start "aim:".
 //
 // Ported from gecko-vimp (https://github.com/Geckomacabre/vimp, commit c4a47fe), crates/vimp-asi/src/game.rs
@@ -21,12 +23,13 @@ constexpr uint64_t kGoToWhileAiming = 0xC7A4753FEECEA54Cull;       // TASK_GO_TO
 constexpr uint64_t kWeaponEntity = 0x650F4A03C4C6F56Cull;          // GET_CURRENT_PED_WEAPON_ENTITY_INDEX(ped, 0)
 constexpr uint64_t kBoneIndexByName = 0x3893EDB145357016ull;       // GET_ENTITY_BONE_INDEX_BY_NAME(entity, hash)
 constexpr uint64_t kBonePosition = 0xCB97E35A7D305AF1ull;          // GET_WORLD_POSITION_OF_ENTITY_BONE(entity, index)
+constexpr uint64_t kIsWeaponThrowable = 0xED257DEECF183E94ull;     // _IS_WEAPON_THROWABLE(hash)
 constexpr int kGunTask = 0x152;                                    // the gun task's type (GET_IS_TASK_ACTIVE)
 
 int g_on = -1;  // -1 not checked, 0 off, 1 on
 bool often(uint32_t n) { return n <= 8 || (n & (n - 1)) == 0; }
 bool g_haveWeaponTask = false, g_haveWalkAim = false, g_haveMuzzle = false;
-struct Counts { uint32_t stand = 0, walk = 0, ended = 0, fired = 0, failed = 0, muzzleBone = 0, muzzleAhead = 0, muzzleNone = 0, checks = 0, misses = 0; } g_n;
+struct Counts { uint32_t stand = 0, walk = 0, ended = 0, fired = 0, failed = 0, muzzleBone = 0, muzzleAhead = 0, muzzleNone = 0, checks = 0, misses = 0, reloads = 0; } g_n;
 
 bool on() {
     if (g_on >= 0) return g_on == 1;
@@ -44,9 +47,9 @@ bool on() {
     }
     g_on = 1;
     logf("aim: on (aim_sync=1): an aiming copy raises its weapon at its player's aim (weapon task %s, walk-while-aiming "
-         "task %s); bullets leave the weapon's muzzle: %s; shot_task %d",
+         "task %s); bullets leave the weapon's muzzle: %s; a standing copy fires its own weapon",
          g_haveWeaponTask ? "found" : "NOT in this game", g_haveWalkAim ? "found" : "NOT in this game",
-         g_haveMuzzle ? "yes" : "no (natives not in this game: from the gun hand)", (int)g_cfg.shotTask);
+         g_haveMuzzle ? "yes" : "no (natives not in this game: from the gun hand)");
     return true;
 }
 
@@ -90,6 +93,14 @@ int gunTaskActive(Ped ped) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
     }
+}
+
+// Whether a copy reloads: IS_PED_RELOADING (0x739BA6AEDB4EFF39, as polishsync.h reads ours). false: faulted.
+bool guardedReloading(Ped ped, bool& out) {
+    __try {
+        out = vh::invoke<BOOL>(0x739BA6AEDB4EFF39ull, ped) != 0;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // 0: no weapon object; 1: `out` is its muzzle bone; 2: `out` is its origin (no muzzle bone). `obj` is the object.
@@ -139,13 +150,52 @@ bool muzzle(Ped ped, const float copy[3], const float to[3], float from[3], Enti
     return true;
 }
 
-// A shot of the copy's player: the copy keeps its weapon up at it for a moment. true: an aiming copy fired its own
-// weapon with the weapon task (shot_task=1), so no bullet of ours is needed.
+bool throwable(uint32_t weapon) {
+    __try {
+        return weapon && vh::invoke<BOOL>(kIsWeaponThrowable, weapon) != 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// Whether the copy is throwing what it holds (throwsync.h).
+bool throwing(const Remote& rm, uint64_t now) {
+    return rm.throwAt && rm.throwPed == rm.ped && !rm.dead && now - rm.throwAt < throwsync::kThrowMs;
+}
+
+// The copy throws the grenade (or the like) in its hand towards `at`: the game plays the throw, and what leaves its hand
+// is removed (polishsync.h copiesKeepNoProjectiles). true: it throws, or was already throwing.
+bool throwIt(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
+    if (!on() || !g_haveWeaponTask) return false;
+    if (throwing(rm, now)) return true;
+    // A walking copy would lose its walk order, one in cover (stance 9) its cover, one in a car its seat.
+    const bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
+    if (!standing || rm.dead || rm.stance == 9 || PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) || !throwable(arm::normalize(rm.weapon))) return false;
+    if (!weaponTask(rm.ped, aim::kModeFire, at, aim::kFireMs, aim::kSingleShot)) return false;
+    rm.throwPed = rm.ped;
+    rm.throwAt = now;
+    static uint32_t n = 0;
+    if (often(++n)) logf("throw: player %u (%s): its copy throws (%u so far)", id, rm.name.c_str(), n);
+    return true;
+}
+
+// A shot of the copy's player: the copy keeps its weapon up at it for a moment. true: a standing copy fired its own
+// weapon with the weapon task (the game's animation and muzzle flash), so no bullet of ours is needed. Its bullet is
+// the game's: our ped is kept from being damaged by the copies' group until a moment after it (the melee guard), and
+// if that guard cannot be set the copy does not fire (our harmless bullet is shown instead).
+constexpr uint64_t kShotGuardMs = 700;  // the guard lasts this long after the fire task ends
 bool shot(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     if (!on()) return false;
     for (int i = 0; i < 3; ++i) rm.shotAt[i] = at[i];
     rm.shotAtWhen = now;
-    if (!g_cfg.shotTask || !rm.aimState.on || rm.aimState.walking || rm.aimPed != rm.ped) return false;
+    if (throwIt(id, rm, at, now)) return true;
+    // Standing, with a weapon in hand: a walking copy would lose its walk order (it gets our bullet).
+    bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
+    if (!standing || rm.aimPed != rm.ped || arm::normalize(rm.weapon) == 0 || g_meleeGuard.broken) return false;
+    uint64_t until = now + aim::kFireMs + kShotGuardMs;
+    if (g_meleeGuard.until < until) g_meleeGuard.until = until;
+    meleeGuard(PLAYER::PLAYER_PED_ID(), now);
+    if (!g_meleeGuard.on) return false;
     if (!weaponTask(rm.ped, aim::kModeFire, at, aim::kFireMs, aim::kSingleShot)) return false;
     rm.aimState.fired = now;
     if (often(++g_n.fired)) logf("aim: player %u (%s): its copy fires its own weapon with the weapon task (%u so far)", id, rm.name.c_str(), g_n.fired);
@@ -161,10 +211,33 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
         rm.aimPed = rm.ped;
         rm.aimState = aim::State{};
     }
+    // Its player reloads (vimp.cpp plays EVENT_RELOAD): a standing copy's aim orders wait for its reload (aim.h).
+    if (rm.throwAt) {
+        const bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
+        if (throwing(rm, now) && throwsync::throwHolds(now - rm.throwAt, standing)) return true;
+        rm.throwAt = 0;
+    }
+    if (rm.reloadPed != rm.ped || rm.dead) rm.reloadAt = 0;
+    if (rm.reloadAt) {
+        const uint64_t since = now - rm.reloadAt;
+        const bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
+        bool reloading = false;
+        if (since >= aim::kReloadCheckMs) {
+            guardedReloading(rm.ped, reloading);
+            if (rm.reloadTook < 0) {
+                rm.reloadTook = reloading ? 1 : 0;
+                if (often(++g_n.reloads))
+                    logf("aim: player %u (%s) reloads: its copy %s 400 ms on (%s; %u so far)", id, rm.name.c_str(),
+                         reloading ? "reloads" : "does NOT reload", standing ? "standing, aim orders held" : "walking", g_n.reloads);
+            }
+        }
+        if (aim::reloadHolds(since, standing, reloading)) return rm.aimState.on;
+        rm.reloadAt = 0;
+    }
     aim::Input in;
     aim::inputFrom(arm::normalize(rm.weapon) != 0, rm.aiming, rm.aimAt, rm.aimAtWhen, rm.shotAt, rm.shotAtWhen, in);
     float at[3] = {};
-    bool want = aim::resolvedAt(in, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs, at);
+    bool want = aim::resolvedAt(in, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs, g_rates.everyMs(syncrates::kAim), pose, at);
     bool moving = !rm.follow.standing && g_haveWalkAim;
     if (want && !moving && !g_haveWeaponTask) want = false;  // standing needs the weapon task
     if (rm.aimCheckAt && now >= rm.aimCheckAt) {

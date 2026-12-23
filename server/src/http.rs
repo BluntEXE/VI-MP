@@ -4,7 +4,14 @@
 //!
 //! VI:MP's own: `/vimp/files.json`, every client file of the started resources by its SHA-256, and
 //! `/vimp/file/<sha256>`, one of them: the launcher downloads them into its cache before the game starts. On a
-//! server with a password (sv_password) both need it, in an `X-VIMP-Password` header: 401 without it.
+//! server with a password (sv_password) both need it, in an `X-VIMP-Password` header: 401 without it. A request for
+//! `/vimp/file/` that asks for it (HTTP/1.1 and `Connection: keep-alive`) keeps its connection: the launcher sends
+//! the next requests on it, several ahead (pipelined), so a far server costs one round trip per connection, not one
+//! or two per file. Any other answer closes its connection, as before.
+//!
+//! `/vimp/loadscreen.json` and `/vimp/loadscreen/<sha256>`: the server's loading screen (a resource with FiveM's
+//! `loadscreen`), its page and files as they are, and what the page is told of the server before the player is in.
+//! 404 when no started resource is one. They need the password too.
 //!
 //! `/icon.png` and `/banner.png`: the pictures `load_server_icon` and `load_server_banner` name, for the server
 //! lists. info.json says only which ones they are (`"iconVersion"`, `"bannerVersion"`: the start of the file's
@@ -15,7 +22,7 @@
 //! download never holds the game's tick.
 
 use std::io::{ErrorKind, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,7 +34,12 @@ use vimp_proto::sha256;
 #[derive(Debug, Default, Clone)]
 pub struct Info {
     pub version: String,
+    /// vimp_min_client_version: the oldest game let in ("minClient"), None when any is. `vimp play` reads it to
+    /// say so before it opens the game.
+    pub min_client: Option<String>,
     pub max: usize,
+    /// The server's name (sv_hostname, `set` or `sets`), for the loading screen.
+    pub hostname: String,
     /// (id, name)
     pub players: Vec<(u16, String, i64)>,
     pub resources: Vec<String>,
@@ -35,8 +47,11 @@ pub struct Info {
     pub vars: Vec<(String, String)>,
     /// The chat commands the server answers (Core::chat_commands): "vimpChat".
     pub chat_commands: Vec<String>,
+    pub chat_fallback: bool,
     /// The client files (Core::file_index), for `/vimp/files.json` and `/vimp/file/<sha256>`.
     pub files: Arc<FileIndex>,
+    /// The streamed files (Core::stream_index), for `/vimp/stream.json` and `/vimp/stream/<sha256>`.
+    pub stream: Arc<crate::stream::StreamIndex>,
     /// sv_password: the client files are given only to a request that says it (`X-VIMP-Password`).
     pub password: Option<String>,
     /// `load_server_icon`: the picture at `/icon.png`, and info.json's "iconVersion".
@@ -133,7 +148,8 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
-pub(crate) fn esc(s: &str) -> String {
+/// Quote a string for one JSON value.
+pub fn esc(s: &str) -> String {
     let mut o = String::with_capacity(s.len() + 2);
     o.push('"');
     for c in s.chars() {
@@ -171,9 +187,11 @@ impl Info {
                 // also puts the picture here, in base64; nothing of VI:MP's reads it, so it is left out.)
                 let icon = self.banner.as_ref().map(|i| format!("\"bannerVersion\":\"{}\",", i.version)).unwrap_or_default()
                     + &self.icon.as_ref().map(|i| format!("\"iconVersion\":\"{}\",", i.version)).unwrap_or_default();
+                let min = self.min_client.as_ref().map(|v| format!("\"minClient\":{},", esc(v))).unwrap_or_default();
+                let fallback = if self.chat_fallback { "\"commandFallback\":true," } else { "" };
                 // FXServer's fields, then VI:MP's chat: the clients' /help lists these commands and sends them here.
                 Some(format!(
-                    "{{\"enhancedHostSupport\":false,{icon}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{\"commands\":[{}]}}}}",
+                    "{{\"enhancedHostSupport\":false,{icon}{min}\"resources\":[{}],\"server\":{},\"vars\":{{{}}},\"version\":0,\"vimpChat\":{{{fallback}\"commands\":[{}]}}}}",
                     res.join(","),
                     esc(&format!("VI:MP {}", self.version)),
                     vars.join(","),
@@ -196,6 +214,22 @@ impl Info {
                 Some(format!("[{}]", p.join(",")))
             }
             "/vimp/files.json" => Some(self.files.list.clone()),
+            "/vimp/loadscreen.json" => self.files.loadscreen.as_ref().map(|ls| {
+                format!(
+                    "{{\"resource\":{},\"page\":{},\"manual\":{},\"server\":{{\"hostname\":{},\"desc\":{},\"tags\":{},\"players\":{},\"max\":{}}},\"files\":[{}]}}",
+                    esc(&ls.resource),
+                    esc(&ls.page),
+                    ls.manual,
+                    esc(self.var("sv_hostname").or(Some(self.hostname.as_str()).filter(|h| !h.is_empty())).unwrap_or("VI:MP")),
+                    esc(self.var("sv_projectDesc").unwrap_or("")),
+                    esc(self.var("tags").unwrap_or("")),
+                    self.players.len(),
+                    self.max,
+                    ls.files
+                )
+            }),
+            // 404 while nothing is streamed: the launcher then starts the game with no streamed files.
+            "/vimp/stream.json" if self.stream.revision.is_some() => Some(self.stream.list.clone()),
             "/dynamic.json" => Some(format!(
                 "{{\"clients\":{},\"gametype\":{},\"hostname\":{},\"iv\":\"0\",\"mapname\":{},\"sv_maxclients\":{}}}",
                 self.players.len(),
@@ -219,8 +253,13 @@ const MAX_REQUEST: usize = 1024;
 const MAX_PENDING: usize = 32;
 /// New connections taken per poll.
 const ACCEPT_PER_POLL: usize = 4;
-/// Files going out at once (`/vimp/file/`); past it a request is answered 503 and the launcher tries again.
-const MAX_SENDING: usize = 8;
+/// Files going out at once (`/vimp/file/`), counting each kept connection as one; past it a request is answered 503
+/// and the launcher tries again. A launcher downloads over up to 6 connections.
+const MAX_SENDING: usize = 24;
+/// The most requests answered on one kept connection; the last one says `Connection: close`.
+const KEEP_ALIVE_REQUESTS: usize = 4096;
+/// How long a kept connection may wait for its next request before it is closed.
+const KEEP_ALIVE_IDLE: Duration = Duration::from_secs(5);
 /// How long writing one file may wait on a reader that does not read.
 const FILE_WRITE_WAIT: Duration = Duration::from_secs(20);
 static SENDING: AtomicUsize = AtomicUsize::new(0);
@@ -274,6 +313,22 @@ fn has_line(b: &[u8]) -> bool {
     b.contains(&b'\n')
 }
 
+/// Where the first request in `b` ends (after its blank line), if it has all come.
+fn request_end(b: &[u8]) -> Option<usize> {
+    let crlf = b.windows(4).position(|w| w == b"\r\n\r\n").map(|i| i + 4);
+    let lf = b.windows(2).position(|w| w == b"\n\n").map(|i| i + 2);
+    match (crlf, lf) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
+    }
+}
+
+/// Whether a request asks to keep its connection: HTTP/1.1 and `Connection: keep-alive`.
+fn wants_keep_alive(req: &str) -> bool {
+    req.lines().next().is_some_and(|l| l.trim_end().ends_with("HTTP/1.1"))
+        && header(req, "connection").is_some_and(|v| v.split(',').any(|t| t.trim().eq_ignore_ascii_case("keep-alive")))
+}
+
 /// The method and path of a request's first line.
 fn request_line(b: &[u8]) -> (String, String) {
     let req = String::from_utf8_lossy(b);
@@ -301,6 +356,43 @@ impl Http {
     }
 
     fn poll_at(&mut self, now: Instant, info: impl Fn() -> Info) {
+        let mut info_now: Option<Info> = None;
+        self.poll_requests(now, |p| answer(p, &mut info_now, &info));
+    }
+
+    pub(crate) fn local_observer(port: u16) -> std::io::Result<(Self, SocketAddr)> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        listener.set_nonblocking(true)?;
+        let addr = listener.local_addr()?;
+        Ok((Self { listener, pending: Vec::new() }, addr))
+    }
+
+    pub(crate) fn poll_observer(&mut self, host: &str, mut snapshot: impl FnMut() -> (&'static str, String)) {
+        self.poll_requests(Instant::now(), |Pending { mut s, buf, .. }| {
+            let (method, path) = request_line(&buf);
+            let req = String::from_utf8_lossy(&buf);
+            let headers = req.split_once("\r\n\r\n").or_else(|| req.split_once("\n\n")).map(|(h, _)| h);
+            // Host validation prevents DNS rebinding; never trust proxy headers. This separate
+            // listener never calls Info, file serving or a resource/console handler.
+            let local = s.peer_addr().is_ok_and(|a| a.ip().is_loopback()) && headers.is_some_and(|h| {
+                let hosts = h.lines().skip(1).filter_map(|l| l.split_once(':'))
+                    .filter(|(key, _)| key.trim().eq_ignore_ascii_case("host"));
+                let one_host = hosts.map(|(_, value)| value.trim()).eq(std::iter::once(host));
+                one_host && ["origin", "forwarded", "x-forwarded-for", "x-forwarded-host"]
+                    .into_iter().all(|name| header(h, name).is_none())
+            });
+            let (status, body) = if local && method == "GET" && path == "/healthz" {
+                snapshot()
+            } else {
+                ("404 Not Found", r#"{"error":"not found"}"#.into())
+            };
+            let _ = s.set_nonblocking(false);
+            let _ = s.set_write_timeout(Some(Duration::from_millis(30)));
+            let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{body}", body.len());
+        });
+    }
+
+    fn poll_requests(&mut self, now: Instant, mut complete: impl FnMut(Pending)) {
         for _ in 0..ACCEPT_PER_POLL {
             let Ok((s, _)) = self.listener.accept() else { break };
             // Accepted sockets do not take the listener's non-blocking mode everywhere.
@@ -315,7 +407,6 @@ impl Http {
         if self.pending.is_empty() {
             return;
         }
-        let mut info_now: Option<Info> = None;
         let mut i = 0;
         while i < self.pending.len() {
             let p = &mut self.pending[i];
@@ -323,9 +414,9 @@ impl Http {
             match p.read() {
                 Request::Partial if !late => i += 1,
                 // Out of time: answer what has come if the request line is there, else give up on it.
-                Request::Partial if has_line(&p.buf) => answer(self.pending.remove(i), &mut info_now, &info),
+                Request::Partial if has_line(&p.buf) => complete(self.pending.remove(i)),
                 Request::Partial | Request::Gone => drop(self.pending.remove(i)),
-                Request::Done => answer(self.pending.remove(i), &mut info_now, &info),
+                Request::Done => complete(self.pending.remove(i)),
             }
         }
     }
@@ -357,8 +448,24 @@ fn answer(p: Pending, info_now: &mut Option<Info>, info: &impl Fn() -> Info) {
     }
     if method == "GET" {
         if let Some(hex) = bare.strip_prefix("/vimp/file/") {
-            let file = sha256::from_hex(hex).and_then(|h| info_now.get_or_insert_with(info).files.by_hash.get(&h).cloned());
+            let i = info_now.get_or_insert_with(info);
+            if wants_keep_alive(&String::from_utf8_lossy(&buf)) {
+                // What came after this request is the start of the next ones (pipelined).
+                let rest = request_end(&buf).map_or_else(Vec::new, |e| buf[e..].to_vec());
+                let password = i.password.clone().filter(|p| !p.is_empty());
+                return keep_sending(s, bare.to_string(), rest, i.files.clone(), password);
+            }
+            let file = sha256::from_hex(hex).and_then(|h| i.files.by_hash.get(&h).cloned());
             return send_file(s, file, "application/octet-stream");
+        }
+        if let Some(hex) = bare.strip_prefix("/vimp/loadscreen/") {
+            let i = info_now.get_or_insert_with(info);
+            let file = sha256::from_hex(hex).and_then(|h| i.files.loadscreen.as_ref().and_then(|ls| ls.by_hash.get(&h).cloned()));
+            return send_file(s, file, "application/octet-stream");
+        }
+        if let Some(hex) = bare.strip_prefix("/vimp/stream/") {
+            let file = sha256::from_hex(hex).and_then(|h| info_now.get_or_insert_with(info).stream.by_hash.get(&h).cloned());
+            return send_disk_file(s, file);
         }
         // Its pictures are as public as info.json: a list shows a locked server's too.
         if bare == "/icon.png" || bare == "/banner.png" {
@@ -415,6 +522,139 @@ fn send_file(mut s: TcpStream, file: Option<Arc<Vec<u8>>>, kind: &'static str) {
     }
 }
 
+/// Answers `/vimp/file/` requests on one kept connection, on a thread of its own: `first` (already let through), then
+/// each request that follows (`rest` is what already came of them), until one does not ask to keep the connection
+/// (it is answered, then the connection closes), asks for anything else, has not the password, or none comes for KEEP_ALIVE_IDLE. The connection counts as one of
+/// MAX_SENDING for as long as it is kept. `files` is the index of when it opened: a file a resource restart dropped
+/// since is still given, right by its hash, and the game asks for the new one.
+fn keep_sending(mut s: TcpStream, first: String, rest: Vec<u8>, files: Arc<FileIndex>, password: Option<String>) {
+    let _ = s.set_nonblocking(false);
+    if SENDING.fetch_add(1, Ordering::SeqCst) >= MAX_SENDING {
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+        let _ = s.set_write_timeout(Some(Duration::from_millis(30)));
+        let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("http-files".into()).spawn(move || {
+        let _ = s.set_write_timeout(Some(FILE_WRITE_WAIT));
+        let _ = s.set_read_timeout(Some(KEEP_ALIVE_IDLE));
+        let mut rest = rest;
+        let mut path = first;
+        let mut keep = true;
+        for n in 1..=KEEP_ALIVE_REQUESTS {
+            keep &= n < KEEP_ALIVE_REQUESTS;
+            let file = path.strip_prefix("/vimp/file/").and_then(sha256::from_hex).and_then(|h| files.by_hash.get(&h).cloned());
+            let conn = if keep { "keep-alive" } else { "close" };
+            let sent = match file {
+                Some(b) => {
+                    let head = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nAccess-Control-Allow-Origin: *\r\nConnection: {conn}\r\n\r\n",
+                        b.len()
+                    );
+                    s.write_all(head.as_bytes()).and_then(|_| s.write_all(&b))
+                }
+                None => {
+                    let body = "{\"error\":\"not found\"}";
+                    s.write_all(
+                        format!(
+                            "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: {conn}\r\n\r\n{body}",
+                            body.len()
+                        )
+                        .as_bytes(),
+                    )
+                }
+            };
+            if sent.is_err() || !keep {
+                break;
+            }
+            let Some(req) = next_request(&mut s, &mut rest) else { break };
+            let req = String::from_utf8_lossy(&req).to_string();
+            let (method, p) = request_line(req.as_bytes());
+            let p = p.split('?').next().unwrap_or("").to_string();
+            let allowed = password.as_ref().is_none_or(|pw| header(&req, "x-vimp-password").is_some_and(|got| same(got, pw)));
+            if method != "GET" || !p.starts_with("/vimp/file/") || !allowed {
+                // Anything else on a kept connection: 401 without the password, else 404, and the connection closes.
+                let (status, body) =
+                    if allowed { ("404 Not Found", "{\"error\":\"not found\"}") } else { ("401 Unauthorized", "{\"error\":\"password\"}") };
+                let _ = s.write_all(
+                    format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len())
+                        .as_bytes(),
+                );
+                break;
+            }
+            keep = wants_keep_alive(&req);
+            path = p;
+        }
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+    });
+    if spawned.is_err() {
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// The next whole request on a kept connection: from `rest` (what already came), else read for it, KEEP_ALIVE_IDLE at
+/// most. None when the connection closes, goes quiet, or sends a request longer than MAX_REQUEST.
+fn next_request(s: &mut TcpStream, rest: &mut Vec<u8>) -> Option<Vec<u8>> {
+    let mut chunk = [0u8; MAX_REQUEST];
+    loop {
+        if let Some(e) = request_end(rest) {
+            let tail = rest.split_off(e);
+            return Some(std::mem::replace(rest, tail));
+        }
+        if rest.len() >= MAX_REQUEST {
+            return None;
+        }
+        match s.read(&mut chunk) {
+            Ok(0) => return None,
+            Ok(n) => rest.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+}
+
+/// Sends one streamed file, read from disk on the sending thread (they can be large), as `send_file` does; 404 if
+/// there is no such file or it changed on disk since it was listed.
+fn send_disk_file(mut s: TcpStream, file: Option<(std::path::PathBuf, u64)>) {
+    let _ = s.set_nonblocking(false);
+    let _ = s.set_write_timeout(Some(Duration::from_millis(30)));
+    let not_found = |mut s: TcpStream| {
+        let body = "{\"error\":\"not found\"}";
+        let _ = s.write_all(
+            format!(
+                "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .as_bytes(),
+        );
+    };
+    let Some((path, size)) = file else { return not_found(s) };
+    if SENDING.fetch_add(1, Ordering::SeqCst) >= MAX_SENDING {
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+        let _ = s.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        return;
+    }
+    let spawned = std::thread::Builder::new().name("http-stream".into()).spawn(move || {
+        match std::fs::read(&path) {
+            Ok(bytes) if bytes.len() as u64 == size => {
+                let _ = s.set_write_timeout(Some(FILE_WRITE_WAIT));
+                let head = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    bytes.len()
+                );
+                if s.write_all(head.as_bytes()).is_ok() {
+                    let _ = s.write_all(&bytes);
+                }
+            }
+            _ => not_found(s),
+        }
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+    });
+    if spawned.is_err() {
+        SENDING.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,6 +674,10 @@ mod tests {
             i.respond("/info.json").unwrap(),
             r#"{"enhancedHostSupport":false,"resources":["pma-voice","hello"],"server":"VI:MP 0.1.0","vars":{"sv_hostname":"My server","tags":"rp, en","sv_maxClients":"32"},"version":0,"vimpChat":{"commands":["passive","kick","car"]}}"#
         );
+        let fallback = Info { chat_fallback: true, ..i.clone() };
+        assert!(fallback.respond("/info.json").unwrap().contains(r#""vimpChat":{"commandFallback":true,"commands":["passive""#));
+        let min = Info { min_client: Some("0.4.0".into()), ..i.clone() };
+        assert!(min.respond("/info.json").unwrap().contains(r#","minClient":"0.4.0","resources":"#));
         assert_eq!(
             i.respond("/players.json?x=1").unwrap(),
             r#"[{"endpoint":"127.0.0.1","id":1,"identifiers":["vimp:Ana"],"name":"Ana","ping":42},{"endpoint":"127.0.0.1","id":2,"identifiers":["vimp:Eva \"the boss\""],"name":"Eva \"the boss\"","ping":0}]"#
@@ -454,6 +698,7 @@ mod tests {
             files: vec![("hud".into(), "c.lua".into(), b"print(1)".to_vec().into())],
             scripts: vec!["c.lua".into()],
             cached: vec![(sha256::sha256(b"print(1)"), Arc::new(b"print(1)".to_vec()))],
+            ..Default::default()
         };
         let files = Arc::new(FileIndex::of(&[cr]));
         let hex = sha256::hex(&sha256::sha256(b"print(1)"));
@@ -487,6 +732,128 @@ mod tests {
         );
         assert!(get(format!("/vimp/file/{}", "0".repeat(64))).starts_with("HTTP/1.1 404"));
         assert!(get("/vimp/file/nothex".into()).starts_with("HTTP/1.1 404"));
+    }
+
+    #[test]
+    fn a_kept_connection_answers_pipelined_requests_in_order() {
+        let mk = |name: &str, body: &[u8]| crate::ClientResource {
+            name: name.into(),
+            files: vec![(name.into(), "c.lua".into(), body.to_vec().into())],
+            scripts: vec!["c.lua".into()],
+            cached: vec![(sha256::sha256(body), Arc::new(body.to_vec()))],
+            ..Default::default()
+        };
+        let files = Arc::new(FileIndex::of(&[mk("a", b"print(1)"), mk("b", b"print(22)")]));
+        let a = sha256::hex(&sha256::sha256(b"print(1)"));
+        let b = sha256::hex(&sha256::sha256(b"print(22)"));
+        let none = "0".repeat(64);
+        let mut h = Http::bind("127.0.0.1:0").unwrap();
+        let addr = h.listener.local_addr().unwrap();
+        let t = std::thread::spawn(move || {
+            let mut s = TcpStream::connect(addr).unwrap();
+            let get = |p: &str, keep: bool| {
+                format!("GET /vimp/file/{p} HTTP/1.1\r\nHost: x\r\nConnection: {}\r\n\r\n", if keep { "keep-alive" } else { "close" })
+            };
+            // Three at once, then one more after the first answers: the connection stays until one says close.
+            s.write_all((get(&a, true) + &get(&b, true) + &get(&none, true)).as_bytes()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            s.write_all(get(&a, false).as_bytes()).unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).unwrap();
+            out
+        });
+        let mut out = None;
+        for _ in 0..400 {
+            h.poll(|| Info { files: files.clone(), ..Default::default() });
+            if t.is_finished() {
+                out = Some(t.join().unwrap());
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let out = out.expect("no answer");
+        let answers: Vec<&str> = out.split("HTTP/1.1 ").skip(1).collect();
+        assert_eq!(answers.len(), 4, "{out}");
+        assert!(answers[0].starts_with("200") && answers[0].contains("Connection: keep-alive") && answers[0].ends_with("print(1)"));
+        assert!(answers[1].starts_with("200") && answers[1].ends_with("print(22)"));
+        assert!(answers[2].starts_with("404") && answers[2].contains("keep-alive"));
+        // A request that does not ask to keep the connection is answered, and closes it.
+        assert!(answers[3].starts_with("200") && answers[3].contains("Connection: close") && answers[3].ends_with("print(1)"));
+    }
+
+    #[test]
+    fn a_kept_connection_still_needs_the_password() {
+        let body = b"print(1)";
+        let cr = crate::ClientResource {
+            name: "a".into(),
+            files: vec![("a".into(), "c.lua".into(), body.to_vec().into())],
+            scripts: vec!["c.lua".into()],
+            cached: vec![(sha256::sha256(body), Arc::new(body.to_vec()))],
+            ..Default::default()
+        };
+        let files = Arc::new(FileIndex::of(&[cr]));
+        let hex = sha256::hex(&sha256::sha256(body));
+        let mut h = Http::bind("127.0.0.1:0").unwrap();
+        let addr = h.listener.local_addr().unwrap();
+        let t = std::thread::spawn(move || {
+            let mut s = TcpStream::connect(addr).unwrap();
+            let ok = format!("GET /vimp/file/{hex} HTTP/1.1\r\nX-VIMP-Password: pw\r\nConnection: keep-alive\r\n\r\n");
+            let bad = format!("GET /vimp/file/{hex} HTTP/1.1\r\nConnection: keep-alive\r\n\r\n");
+            s.write_all((ok + &bad).as_bytes()).unwrap();
+            let mut out = String::new();
+            s.read_to_string(&mut out).unwrap();
+            out
+        });
+        for _ in 0..400 {
+            h.poll(|| Info { files: files.clone(), password: Some("pw".into()), ..Default::default() });
+            if t.is_finished() {
+                let out = t.join().unwrap();
+                let answers: Vec<&str> = out.split("HTTP/1.1 ").skip(1).collect();
+                assert_eq!(answers.len(), 2, "{out}");
+                assert!(answers[0].starts_with("200") && answers[0].ends_with("print(1)"));
+                assert!(answers[1].starts_with("401"));
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("no answer");
+    }
+
+    #[test]
+    fn loadscreen_files_go_as_they_are() {
+        let page = b"<p>loading</p>".to_vec();
+        let cr = crate::ClientResource {
+            name: "ls".into(),
+            files: vec![
+                ("ls".into(), "c.lua".into(), b"print(1)".to_vec().into()),
+                ("ls".into(), "html/index.html".into(), page.clone().into()),
+                ("ls".into(), crate::manager::LOADSCREEN_FILE.into(), b"html/index.html\nmanual".to_vec().into()),
+            ],
+            scripts: vec!["c.lua".into()],
+            // Sealed in the cache: the loading screen's own list is of the bytes as they are.
+            cached: vec![([1; 32], Arc::new(vec![9])), ([2; 32], Arc::new(vec![9])), ([3; 32], Arc::new(vec![9]))],
+            ..Default::default()
+        };
+        let files = Arc::new(FileIndex::of(&[cr]));
+        let hex = sha256::hex(&sha256::sha256(&page));
+        let info = Info {
+            files: files.clone(),
+            max: 32,
+            players: vec![(1, "a".into(), 0)],
+            vars: vec![("sv_hostname".into(), "My \"server\"".into()), ("tags".into(), "rp".into())],
+            ..Default::default()
+        };
+        assert_eq!(
+            info.respond("/vimp/loadscreen.json").unwrap(),
+            format!(
+                r#"{{"resource":"ls","page":"html/index.html","manual":true,"server":{{"hostname":"My \"server\"","desc":"","tags":"rp","players":1,"max":32}},"files":[{{"path":"html/index.html","sha256":"{hex}","size":14}}]}}"#
+            )
+        );
+        assert!(files.loadscreen.as_ref().unwrap().by_hash.contains_key(&sha256::sha256(&page)));
+        // The script is not among them.
+        assert!(!files.loadscreen.as_ref().unwrap().by_hash.contains_key(&sha256::sha256(b"print(1)")));
+        // No loading screen: 404.
+        assert!(Info::default().respond("/vimp/loadscreen.json").is_none());
     }
 
     #[test]

@@ -25,6 +25,8 @@
 #include <cstring>
 #include <string>
 
+#include "nui_surface_generation.h"
+
 namespace nuisurf {
 
 // ---- the picture's section ----------------------------------------------------------------------------------
@@ -34,6 +36,8 @@ constexpr size_t kHeaderBytes = 4096;
 constexpr uint32_t kFresh = 4;
 constexpr size_t kOffMagic = 0, kOffVersion = 4, kOffWidth = 8, kOffHeight = 12, kOffStride = 16, kOffMiddle = 20,
                  kOffPublished = 24, kOffDirty = 32;
+// Unused in older helpers; metadata belongs to each owned slot (published with its pixels).
+constexpr size_t kOffFrameMeta = 80, kFrameMetaBytes = 12;
 
 inline size_t surfaceBytes(uint32_t w, uint32_t h) { return kHeaderBytes + 3ull * w * 4 * h; }
 inline size_t slotOffset(uint32_t slot, uint32_t w, uint32_t h) { return kHeaderBytes + static_cast<size_t>(slot) * w * 4 * h; }
@@ -118,6 +122,32 @@ inline bool isMouseMsg(UINT m) {
            (m >= WM_XBUTTONDOWN && m <= WM_XBUTTONDBLCLK);
 }
 
+// The window's own frame. A press on the title bar, a border or a frame button makes Windows run a message loop of its
+// own on the window's thread (move, size, menu) that ends with the button's release. A message hook sees that release
+// too: taken for a page, the loop never ends and the game stands still until its window loses the focus.
+struct FrameLoop {
+    bool pressed = false;  // a button went down on the frame and has not come up yet
+
+    // Whether this message is Windows' and no page may take it. `modal`: the thread is in such a loop now.
+    bool owns(UINT m, WPARAM wp, bool modal) {
+        if (m == WM_NCLBUTTONDOWN || m == WM_NCLBUTTONDBLCLK || m == WM_NCRBUTTONDOWN) {
+            pressed = true;
+            return true;
+        }
+        if (isKeyMsg(m) || isCharMsg(m)) return modal;
+        if (!isMouseMsg(m)) return false;
+        const bool mine = pressed || modal;
+        if (m == WM_LBUTTONUP || m == WM_RBUTTONUP) {
+            pressed = false;
+            return mine;
+        }
+        // The release never came here (the focus went away meanwhile): the next move without a button says so.
+        const bool down = m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN;
+        if (down || (m == WM_MOUSEMOVE && !(wp & (MK_LBUTTON | MK_RBUTTON)))) pressed = false;
+        return pressed || modal;
+    }
+};
+
 // The routing of one message. `held`: the key (vk) went to the page down and has not come up yet, so its up goes
 // to the page too, whatever the focus is now. The game reads its keyboard with GetAsyncKeyState, not with these
 // messages (phone.h), so taking them only keeps them from ViceHook's key handlers (chat, console, F-keys), as in
@@ -145,6 +175,12 @@ inline Route route(UINT msg, WPARAM wp, const Focus& f, bool held) {
 // turns under the menu), its keyboard while a page holds the keyboard; keepInput leaves both to the game, as the
 // window mode did (there the game stayed in front and kept its raw input with keepInput).
 inline bool takeRaw(bool mouse, const Focus& f) { return mouse ? (f.cursor && !f.keep) : (f.kb && !f.keep); }
+
+// When motion is filtered at the reader, let the window process the
+// original WM_INPUT message and finish its normal raw handle lifecycle.
+inline bool consumeRaw(bool mouse, const Focus& f, bool filtered) {
+    return takeRaw(mouse, f) && !(mouse && filtered);
+}
 
 inline uint8_t buttonOf(UINT msg, WPARAM wp) {
     switch (msg) {
@@ -202,6 +238,90 @@ struct Cursor {
     }
 };
 
+// Some windowed games show the Windows cursor after Alt+Tab but warp it to
+// the centre. Switch only on sustained raw motion with no absolute progress.
+// All access is under the same lock as Cursor. Never sample another app.
+struct CursorMode {
+    // Fallback history is diagnostic only. Windows may show a live pointer
+    // later in the same session or when the page reopens.
+    bool usedFallback = false;
+    bool pinned = false;
+    void background() {
+        samples = 0;
+        pinned = false;
+    }
+    int samples = 0;
+    uint64_t first = 0;
+    void raw(const Cursor& c, uint64_t now, int dx, int dy) {
+        if (pinned || c.relative || (!dx && !dy)) return;
+        if (c.w < 64 || c.h < 64 || c.x < c.w / 2 - 2 || c.x > c.w / 2 + 2 ||
+            c.y < c.h / 2 - 2 || c.y > c.h / 2 + 2) {
+            samples = 0;
+            return;
+        }
+        if (!samples || now - first > 500) {
+            first = now;
+            samples = 0;
+        }
+        if (++samples >= 5 && now - first >= 100) pinned = true;
+    }
+    void observePointer(const Cursor& c, int x, int y) {
+        if (x < c.w/2-2 || x > c.w/2+2 || y < c.h/2-2 || y > c.h/2+2)
+            background();
+    }
+    bool update(Cursor& c, int mode, bool visible, bool firstFocus) {
+        const bool relative = mode == 2 || (mode == 0 && (!visible || pinned));
+        if (firstFocus && relative) c.center();
+        c.relative = relative;
+        return relative;
+    }
+};
+
+// Use the existing window message stream if Windows refuses the fallback
+// hook. Relative input takes priority; do not count a warp back to centre.
+struct WindowMotion {
+    bool have = false;
+    int x = 0, y = 0;
+    bool move(Cursor& c, int px, int py, bool enabled) {
+        if (!enabled || !c.relative) {
+            have = false;
+            return false;
+        }
+        const bool previous = have;
+        const int dx = px - x, dy = py - y;
+        x = px;
+        y = py;
+        have = true;
+        if (!previous || (px == c.w / 2 && py == c.h / 2)) return false;
+        return c.step(dx, dy);
+    }
+};
+
+struct PageCursor {
+    std::string owner;
+    bool saved = false, fallback = false;
+    int x = 0, y = 0;
+    // `handed`: Windows' cursor was the page's because the game hides it (syscursor.h): its place is kept as well.
+    void release(const Cursor& c, const CursorMode& mode, bool handed = false) {
+        saved = !owner.empty() && (c.relative || handed);
+        x = c.x;
+        y = c.y;
+        fallback = mode.usedFallback;
+    }
+    bool acquire(const std::string& page, Cursor& c, CursorMode& mode) {
+        const bool resume = saved && page == owner;
+        owner = page;
+        saved = false;
+        mode = {};
+        if (resume) {
+            c.x = std::clamp(x, 0, c.w - 1);
+            c.y = std::clamp(y, 0, c.h - 1);
+            mode.usedFallback = fallback;
+        }
+        return resume;
+    }
+};
+
 // The game window's own pixels and real pixels can differ: a game that is not per-monitor DPI aware on a monitor
 // scaled 125/150/200% in Windows gets its mouse messages and its client area in logical pixels (the real ones over
 // the scale), while the page (vimp.exe) and the picture are sized in real pixels. A point from one is carried to the
@@ -244,17 +364,21 @@ inline void drawArrow(uint32_t* px, int w, int h) {
 }
 
 // ---- the running part (nui_surface.cpp) -------------------------------------------------------------------
-// Called by nui.cpp on the script thread, except stop() (DllMain) and the three for nui_frame.cpp below.
+// Called on the script thread, except stop() (DllMain) and the three for nui_frame.cpp below.
 
 // true (frame, the default) draws the pages into the game's frame, false (overlay) in the layered
 // window. Before the first open().
 void setDrawInFrame(bool frame);
 
+// On the script thread, when a resource asks for a game frame. The same Present hook can run before
+// the first page opens, without starting a browser, a surface thread or an input hook.
+bool ensureFrame(std::string& why);
+
 // FROM_SURFACE: the helper made a picture section (a new one for each size). The first call starts the thread
 // that shows it and the hook that takes the game's input.
 void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, const char* inputSection,
           const char* inputEvent);
-void setFocus(const Focus& f);
+void setFocus(const Focus& f, const std::string& page = {});
 // The cursor: 0 auto (Windows' cursor while the game shows it, else ours on the raw mouse), 1 always
 // Windows' cursor, 2 always ours.
 void setCursorMode(int mode);

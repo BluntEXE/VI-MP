@@ -7,9 +7,14 @@
 // both ways (`loss`). A says its model, walks and jumps 10 times; B must learn A's name and model,
 // get A's poses on the shared clock and all 10 jumps, once each and in order. Then A leaves and B
 // must be told. Exit code 0 when everything held.
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#pragma comment(lib, "ws2_32.lib")
+#else
+#include "posix_net.h"
+#endif
 
 #include <cstdio>
 #include <random>
@@ -20,8 +25,6 @@
 #include "latent.h"
 #include "vehstate.h"
 #include "outfit.h"
-
-#pragma comment(lib, "ws2_32.lib")
 
 using namespace wire;
 
@@ -48,7 +51,7 @@ struct Remote {
 };
 
 struct Client {
-    const char* label;
+    const char* label = "";
     SOCKET s = INVALID_SOCKET;
     sockaddr_in server{};
     int id = -1;
@@ -61,7 +64,11 @@ struct Client {
     uint16_t car = 0;  // the network id of our claimed car (A)
     // Vehicles the server hands over (blob kinds 10 HELLO_VEHICLES, 11 OWNER, 13 SEAT): only with a server that
     // answers; an older one ignores our HELLO_VEHICLES and the rest of the test runs as before.
-    bool vehicles = false;
+    bool vehicles = false, plates = false;
+    // C12 (blob kinds 68 HELLO_VEH_HITS, 69 VEH_HIT): the server answered, and the hits it passed us.
+    bool vehHits = false;
+    std::vector<std::vector<uint8_t>> vehHitsIn;
+    std::map<uint16_t, std::pair<uint16_t, std::string>> plate;
     int badTails = 0;  // snapshots whose spin tail did not read
     std::map<uint16_t, std::pair<uint16_t, uint16_t>> owners;  // net -> (owner, epoch)
     std::map<std::pair<uint16_t, int>, uint16_t> seats;         // (net, seat) -> player
@@ -116,6 +123,17 @@ struct Client {
         tx.push(it);
     }
 
+    void sendPlate(uint16_t net, uint16_t version, const std::string& text) {
+        Item it;
+        it.kind = ITEM_NODE;
+        it.net = net;
+        it.node = NODE_PLATE;
+        it.version = version;
+        it.data.push_back(0);
+        it.data.insert(it.data.end(), text.begin(), text.end());
+        tx.push(it);
+    }
+
     void blob(uint8_t kind, const std::vector<uint8_t>& b) {
         Item it;
         it.kind = ITEM_BLOB;
@@ -165,6 +183,8 @@ struct Client {
             gone.insert(it.net);
             break;
         case ITEM_NODE: {
+            if (it.node == NODE_PLATE && plates && it.data.size() >= 2 && it.data.front() == 0)
+                plate[it.net] = {it.version, std::string(it.data.begin() + 1, it.data.end())};
             vehstate::State st;
             if (it.node == vehstate::NODE_VEHSTATE && vehstate::read(it.data, st)) veh[it.net] = {it.version, st};
             outfit::List whole;
@@ -192,6 +212,9 @@ struct Client {
             const auto& d = it.data;
             auto u16 = [&](size_t at) { return static_cast<uint16_t>(d[at] | d[at + 1] << 8); };
             if (it.blobKind == 10) vehicles = true;
+            if (it.blobKind == KIND_HELLO_VEH_HITS && d.empty()) vehHits = true;
+            if (it.blobKind == KIND_VEH_HIT) vehHitsIn.push_back(d);
+            if (it.blobKind == KIND_HELLO_PLATES && d.empty()) plates = true;
             if (it.blobKind == 16) {
                 combat = true;
                 pvpRule = d.empty() ? 0xFF : d[0];
@@ -407,13 +430,17 @@ struct Client {
 
 bool open(Client& c, const char* host, const char* port) {
     c.s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+#ifdef _WIN32
     u_long nb = 1;
     ioctlsocket(c.s, FIONBIO, &nb);
     BOOL off = FALSE;
     DWORD ret = 0;
     WSAIoctl(c.s, _WSAIOW(IOC_VENDOR, 12), &off, sizeof off, nullptr, 0, &ret, nullptr, nullptr);
+#else
+    if (c.s == INVALID_SOCKET || fcntl(c.s, F_SETFL, O_NONBLOCK) != 0) return false;
+#endif
     c.server.sin_family = AF_INET;
-    c.server.sin_port = htons(static_cast<u_short>(atoi(port)));
+    c.server.sin_port = htons(static_cast<uint16_t>(atoi(port)));
     return inet_pton(AF_INET, host, &c.server.sin_addr) == 1;
 }
 
@@ -622,6 +649,13 @@ void vehStateChecks() {
     check(!vehstate::read(std::vector<uint8_t>(10), b), "veh state: short data refused");
     vehstate::State whole, hurt;
     check(vehstate::intact(whole) && !vehstate::intact(a), "veh state: intact");
+    // C12: broken here, not put there by us, not said by its owner, not told yet; only the six a VEHSTATE carries.
+    check(vehstate::brokenHere(0b0111, 0b0001, 0b0010, 0) == 0b0100, "C12: only what broke here is told");
+    check(vehstate::brokenHere(0b0100, 0, 0, 0b0100) == 0, "C12: told once");
+    check(vehstate::brokenHere(0b0001, 0b0001, 0, 0) == 0, "C12: a window its owner just repaired is not a hit");
+    check(vehstate::brokenHere(0xC0, 0, 0, 0) == 0, "C12: windows a VEHSTATE does not carry are not told");
+    check(!vehstate::smashLive(1500) && vehstate::smashLive(vehstate::kSmashAfterMs),
+          "C12: a copy just made has its windows removed, a live one smashed");
     vehstate::State lit, back;
     lit.flags = vehstate::kLightsKnown | vehstate::kLights | vehstate::kHighBeams;
     check(vehstate::data(lit)[6] == 0x46 && vehstate::read(vehstate::data(lit), back) && back == lit, "veh state: the lights bits");
@@ -650,6 +684,21 @@ void vehStateChecks() {
     vehstate::State plain;
     check(vehstate::data(plain).size() == vehstate::kSize && vehstate::read(vehstate::data(plain), wback) && wback.flags2 == 0,
           "veh state: not wrecked, the 11 bytes as before");
+    // Paint: what the game's slot reader answers, both items on the wire, and when a copy is painted.
+    const uint32_t slot = 0xFDB508CBu;
+    check(vehstate::paintItem(0x11223344u, slot) == 0x11223344u && vehstate::paintItem(0, slot) == 0 &&
+              vehstate::paintItem(0xFFFFFFFFu, slot) == 0 && vehstate::paintItem(slot, slot) == 0,
+          "veh paint: an empty slot, no vehicle and no answer are not items");
+    vehstate::State painted, pback;
+    painted.paintPri = 0x11223344u;
+    painted.paintSec = 0x99AABBCCu;
+    wd = vehstate::data(painted);
+    check(wd.size() == vehstate::kSizePaint && vehstate::read(wd, pback) && pback.paintPri == painted.paintPri &&
+              pback.paintSec == painted.paintSec && vehstate::differs(whole, painted),
+          "veh paint: both items, 19 bytes both ways");
+    check(vehstate::paintDiffers(0, 0, 1, 0) && vehstate::paintDiffers(1, 3, 1, 2) && !vehstate::paintDiffers(1, 2, 1, 2) &&
+              !vehstate::paintDiffers(1, 2, 1, 0) && !vehstate::paintDiffers(1, 2, 0, 0),
+          "veh paint: a copy is painted only for an item its driver has");
 }
 
 // latent.h alone (the same cases as proto/src/latent.rs): whole, at the rate, and bad pieces dropped.
@@ -686,9 +735,12 @@ int main(int argc, char** argv) {
         else g_loss = atof(arg.c_str());
     }
     std::string host = addr.substr(0, addr.find(':')), port = addr.substr(addr.find(':') + 1);
+#ifdef _WIN32
     WSADATA wsa;
     WSAStartup(MAKEWORD(2, 2), &wsa);
-    Client a{"A"}, b{"B"}, joiner{"C"};  // C joins at 10 s
+#endif
+    Client a, b, joiner;  // C joins at 10 s
+    a.label = "A", b.label = "B", joiner.label = "C";
     if (!open(a, host.c_str(), port.c_str()) || !open(b, host.c_str(), port.c_str()) || !open(joiner, host.c_str(), port.c_str())) return 2;
     printf("wire_test against %s, %.0f %% loss each way\n", addr.c_str(), g_loss * 100);
     latentChecks();
@@ -700,6 +752,8 @@ int main(int argc, char** argv) {
     uint64_t start = nowMs(), lastMove = 0;
     int jumps = 0;
     bool modelSet = false;
+    int plateSent = 0;
+    const std::pair<uint16_t, std::string> firstPlate{1, "A 0001"};
     std::vector<uint32_t> jumpTimes;
     while (nowMs() - start < 15000) {
         uint64_t now = nowMs();
@@ -727,7 +781,9 @@ int main(int argc, char** argv) {
                 a.tx.rtoMode = a.tx.fastRetransmit = true;
                 a.blob(41, {static_cast<uint8_t>(NET_BATCH | NET_QUANT | NET_DELTA | NET_TOKEN)});
             }
+            a.blob(KIND_HELLO_PLATES, {});
             a.blob(10, {});
+            a.blob(KIND_HELLO_VEH_HITS, {});
             a.blob(16, {});
             helloV[0] = true;
         }
@@ -736,7 +792,9 @@ int main(int argc, char** argv) {
                 b.tx.rtoMode = b.tx.fastRetransmit = true;
                 b.blob(41, {static_cast<uint8_t>(NET_BATCH | NET_QUANT | NET_DELTA | NET_TOKEN)});
             }
+            b.blob(KIND_HELLO_PLATES, {});
             b.blob(10, {});
+            b.blob(KIND_HELLO_VEH_HITS, {});
             b.blob(16, {});
             helloV[1] = true;
         }
@@ -749,6 +807,15 @@ int main(int argc, char** argv) {
             a.hit(static_cast<uint16_t>(b.id), 900, kPistol);
             if (joiner.id >= 0) a.hit(static_cast<uint16_t>(joiner.id), 30, kPistol);
             hitsSent = true;
+        }
+        // C12 (only with a server that answered): at 4 s, while A owns its car, B breaks window 0 and tyre 1 on its copy
+        // and tells the server; A "breaks" window 2 on its own car the same way (no one to tell).
+        static bool vehHitSent = false;
+        if (!vehHitSent && a.vehHits && b.vehHits && a.car && now - start > 4000) {
+            const uint8_t lo = static_cast<uint8_t>(a.car & 0xFF), hi = static_cast<uint8_t>(a.car >> 8);
+            b.blob(KIND_VEH_HIT, {lo, hi, 0x01, 0x02});
+            a.blob(KIND_VEH_HIT, {lo, hi, 0x04, 0x00});
+            vehHitSent = true;
         }
         // Vehicles handed over (only with a server that answered): at 5 s B asks for the wheel of A's car (A drives:
         // refused) and for seat 0 (given); at 8 s A gets out and B gets up and asks for the wheel (given: B drives it).
@@ -883,6 +950,16 @@ int main(int argc, char** argv) {
             b.sendState(a.car, st);
             vehSent = 2;
         }
+        // Under loss the plate handshake or the initial plate can arrive after VEHSTATE.
+        if (plateSent == 0 && a.car && a.plates) {
+            a.sendPlate(a.car, firstPlate.first, firstPlate.second);
+            plateSent = 1;
+        }
+        if (plateSent == 1 && b.plates && b.owners.count(a.car) && b.owners[a.car].first == b.id
+            && a.plate[a.car] == firstPlate && b.plate[a.car] == firstPlate) {
+            b.sendPlate(a.car, 2, "B 0002");
+            plateSent = 2;
+        }
         // OUTFIT: A says what it wears (40 items, two nodes) once it has an id, and 5 s in, a list of 3 (one node).
         static int outfitSent = 0;
         if (a.id >= 0 && outfitSent == 0 && now - start > 1500) {
@@ -899,6 +976,11 @@ int main(int argc, char** argv) {
         b.tick(now);
         if (now - start > 10000) {
             joiner.receive(now);
+            static bool asked = false;
+            if (joiner.id >= 0 && !asked) {
+                joiner.blob(KIND_HELLO_PLATES, {});
+                asked = true;
+            }
             joiner.tick(now);
         }
         Sleep(5);
@@ -908,6 +990,20 @@ int main(int argc, char** argv) {
     if (b.vehicles) {
         uint16_t car = a.car;
         check(a.vehicles, "both are told the server hands vehicles over");
+        if (a.vehHits || b.vehHits) {
+            const std::vector<uint8_t> hit{static_cast<uint8_t>(car & 0xFF), static_cast<uint8_t>(car >> 8), 0x01, 0x02};
+            check(a.vehHits && b.vehHits, "C12: both are told the server passes vehicle hits on");
+            check(a.vehHitsIn.size() == 1 && a.vehHitsIn[0] == hit, "C12: A, the car's owner, is told what B broke on it");
+            check(b.vehHitsIn.empty(), "C12: B is told nothing, nor is A of its own");
+        } else {
+            printf("  (the server does not pass vehicle hits on: those checks skipped)\n");
+        }
+        if (a.plates || b.plates || joiner.plates) {
+            const std::pair<uint16_t, std::string> latest{2, "B 0002"};
+            check(a.plates && b.plates && joiner.plates, "all three clients negotiated vehicle plates");
+            check(a.plate[car] == latest && b.plate[car] == latest, "B inherits A's plate and changes it for both");
+            check(joiner.plate[car] == latest, "C joins after handover with the latest plate");
+        }
         bool takenRefused = false;
         for (auto& r : b.refused) takenRefused |= r.first == -1 && r.second == 1;
         check(takenRefused, "B is refused the wheel while A drives");
@@ -997,8 +1093,9 @@ int main(int argc, char** argv) {
     }
 
     if (g_phase0) {
-        const uint8_t want = NET_BATCH | NET_QUANT | NET_DELTA | NET_TOKEN;
-        check(a.netCaps == want && b.netCaps == want, "Phase 0: both negotiated NET_BATCH|NET_QUANT|NET_DELTA|NET_TOKEN");
+        // A legacy request still includes NET_DELTA. The server reserves that bit and never answers it.
+        const uint8_t want = NET_BATCH | NET_QUANT | NET_TOKEN;
+        check(a.netCaps == want && b.netCaps == want, "Phase 0: both negotiated NET_BATCH|NET_QUANT|NET_TOKEN without NET_DELTA");
         check(a.sessionToken != 0 && b.sessionToken != 0 && a.sessionToken != b.sessionToken,
               "Phase 0: distinct non-zero per-session tokens assigned");
         check(a.tokenRx > 0 && b.tokenRx > 0, "Phase 0: TOKEN_WRAP datagrams exchanged live");

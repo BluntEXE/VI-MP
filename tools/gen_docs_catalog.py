@@ -3,7 +3,7 @@
 
 Sources (no binary RVAs or game code are ever emitted):
   - ViceHook's data/natives-<build>.json (ScriptHook VI NativeDB, CC BY 4.0)
-  - tools/natives_vimp_names.json (names discovered by VI:MP)
+  - tools/natives_vimp_names.json (names discovered or corrected by VI:MP, applied by tools/natives_vimp.py)
   - client/natives_fivem.inc (cross-check against what vimp.asi actually exposes)
   - tools/vimp_api_docs.json (curated CFX / VI:MP server+client+shared API, events & key native notes)
   - server/src/prelude.lua & prelude_compat.lua (completeness check against all Lua globals)
@@ -25,10 +25,13 @@ import pathlib
 import re
 import sys
 
+import natives_vimp
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 CONF_TIER = {
     "vimp": "vimp",
+    "community": "community",
     "verified-high": "verified",
     "verified-medium": "verified",
     "verified-descriptive": "verified",
@@ -102,19 +105,7 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
     build_info = raw_db.get("build", {})
     db_natives = dict(raw_db["natives"])
 
-    vimp_names = json.loads((ROOT / "tools" / "natives_vimp_names.json").read_text(encoding="utf-8"))
-    for nid, info in vimp_names["natives"].items():
-        unnamed = f"_0x{int(nid, 16):016X}"
-        old_key = next((k for k in db_natives if k.upper() == unnamed.upper()), None)
-        if old_key is None:
-            sys.exit(f"natives_vimp_names.json: {nid} not found as unnamed native in {src_path.name}")
-        entry = dict(db_natives.pop(old_key))
-        entry["params"] = info.get("params", entry.get("params", []))
-        if "namespace" in info:
-            entry["namespace"] = info["namespace"]
-        entry["confidence"] = "vimp"
-        entry["vimp_how"] = info.get("how", "")
-        db_natives[info["name"]] = entry
+    natives_vimp.apply(db_natives, src_path.name)
 
     api_docs = json.loads((ROOT / "tools" / "vimp_api_docs.json").read_text(encoding="utf-8"))
     prelude_globals = load_prelude_globals()
@@ -140,7 +131,7 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
 
     named_entries = []
     unnamed_entries = []
-    ns_stats = collections.defaultdict(lambda: {"named": 0, "confirmed": 0, "guide": 0, "vimp": 0, "unnamed": 0})
+    ns_stats = collections.defaultdict(lambda: {"named": 0, "confirmed": 0, "guide": 0, "vimp": 0, "community": 0, "unnamed": 0})
     counts = collections.Counter()
 
     for raw_name, v in db_natives.items():
@@ -168,6 +159,9 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
                 ns_stats[ns]["vimp"] += 1
                 counts["vimp"] += 1
                 counts["confirmed"] += 1
+            elif conf == "community":
+                ns_stats[ns]["community"] += 1
+                counts["community"] += 1
             elif is_guide:
                 ns_stats[ns]["guide"] += 1
                 counts["guide"] += 1
@@ -185,6 +179,17 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
                 "p": params,
                 "c": conf,
             }
+            if v.get("aliases"):
+                rec["a"] = [pascal(a) for a in v["aliases"]]
+            if v.get("by"):
+                rec["by"] = v["by"]
+                rec["a"] = rec.get("a", []) + [f"N_0x{int(v['unnamed_alias'][3:], 16):016x}"]
+                if v.get("from"):
+                    rec["src"] = v["from"]
+                if v.get("via"):
+                    rec["via"] = v["via"]
+                if v.get("source_confidence"):
+                    rec["sc"] = v["source_confidence"]
             if lua_name in client_wrappers:
                 rec["wrap"] = True
             if lua_name in overrides:
@@ -203,6 +208,9 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
             file=sys.stderr,
         )
 
+    counts_by = collections.Counter(r["by"] for r in named_entries if r.get("by"))
+    counts_src = collections.Counter(s for r in named_entries for s in r.get("src", []) + ([r["via"]] if r.get("via") else []))
+    via_keys = {r["via"] for r in named_entries if r.get("via")}
     named_entries.sort(key=lambda r: (r["ns"], r["n"]))
     unnamed_entries.sort(key=lambda r: (r["ns"], r["n"]))
 
@@ -222,11 +230,20 @@ def build_catalogs(vh_dir: pathlib.Path) -> tuple[dict, list, str]:
             "confirmed": counts["confirmed"],
             "guide": counts["guide"],
             "vimp": counts["vimp"],
+            "community": counts["community"],
             "unnamed": counts["unnamed"],
             "total_game": counts["named"] + counts["unnamed"],
             "namespaces": len(namespaces_list),
         },
         "attribution": "GTA VI NativeDB from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0, via ViceHook. VI:MP scripting layer and docs are GPL-3.0-or-later.",
+        "contributors": [
+            {"name": name, "url": c["url"], "what": c["what"], "count": counts_by.get(name, 0)}
+            for name, c in natives_vimp.load().get("contributors", {}).items()
+        ],
+        "sources": [
+            {"key": key, "name": s["name"], "url": s["url"], "licence": s["licence"], "what": s["what"], "count": counts_src.get(key, 0), "via": key in via_keys}
+            for key, s in natives_vimp.load().get("sources", {}).items()
+        ],
     }
 
     named_payload = {
@@ -260,6 +277,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         f"| CFX / VI:MP scripting API | {c['cfx']} | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |",
         f"| Built-in events | {c['events']} | Server & client lifecycle, player, combat, entity, and NUI events |",
         f"| Confirmed GTA VI natives | {c['confirmed']:,} | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including {c['vimp']} named by VI:MP |",
+        f"| Community-named GTA VI natives | {c['community']:,} | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |",
         f"| Guide-named GTA VI natives | {c['guide']:,} | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |",
         f"| Unnamed GTA VI natives | {c['unnamed']:,} | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |",
         "",
@@ -269,7 +287,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "2. **128-bit entity handles -> integers:** GTA VI uses 128-bit entity GUIDs internally. `vimp.asi` translates them transparently to small integer handles (`1, 2, ...`, `0` = invalid) just like FiveM.",
         "3. **Vectors:** CfxLua native `vector3(x, y, z)` is supported everywhere. Where a native expects a `vector3`, you may pass either a `vector3`, a `{x, y, z}` table, or three separate floats (`x, y, z`).",
         "4. **64-bit model & weapon keys:** Unlike GTA V's 32-bit hashes, GTA VI model keys are 64 bits wide. Pass them as `'0x'` + 16 hex digits (e.g. `'0x32EDCFD0174003E8'`) or as a 64-bit Lua integer. For 32-bit JOAAT hashes, pass a string (auto-hashed), `GetHashKey('...')`, or a backtick literal `` `INPUT_ENTER` ``.",
-        "5. **Pointers & `Citizen.InvokeNative`:** `Citizen.InvokeNative(hash, ...)` only accepts known IDs from `client/natives_fivem.inc` (unknown IDs raise an error). Use `Citizen.PointerValueInt()`, `PointerValueIntInitialized(v)`, `PointerValueFloat()`, `PointerValueFloatInitialized(v)`, or `PointerValueVector()` for output pointer parameters (returned as extra Lua values), and `Citizen.ResultAsString()` for untyped string returns.",
+        "5. **Pointers & `Citizen.InvokeNative`:** `Citizen.InvokeNative(hash, ...)` only accepts known IDs from `client/natives_fivem.inc` (unknown IDs raise an error). Use `Citizen.PointerValueInt()`, `PointerValueIntInitialized(v)`, `PointerValueFloat()`, `PointerValueFloatInitialized(v)`, `PointerValueVector()`, or `PointerValueEntity()` (an entity written through a pointer, given back as a handle) for output pointer parameters (returned as extra Lua values), and `Citizen.ResultAsString()` for untyped string returns.",
         "6. **Sandbox guarantees:** Plain numbers passed to untyped (`any`) parameters are truncated to 32 bits and rejected (replaced with `0`) if they match committed process memory. Strings are copied into a guarded arena before passing pointers to the game.",
         "",
         "## Type codes & units",
@@ -280,7 +298,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "| `vector3` | `vector3` (or `x, y, z`) | World coordinates in **meters** |",
         "| `int` | `integer` (32-bit) | Strings passed to `int` params are auto-hashed with JOAAT |",
         "| `uint` | `integer` or `'0x...'` string | 32-bit JOAAT hash or full 64-bit GTA VI model/item key |",
-        "| `float` | `number` | Angles/headings in **degrees** (`0..360`), distances in **meters** |",
+        "| `float` | `number` | Headings and entity rotations in **radians** (`math.deg(h) % 360` for degrees), distances in **meters** |",
         "| `bool` | `boolean` | `true` / `false` |",
         "| `any` | `number` / `string` / `PointerValue*` | Sandboxed untyped VM cell |",
         "",
@@ -319,6 +337,7 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "- **Verified (`verified`):** Behavior verified by hand in game.",
         "- **Corroborated (`corroborated`):** Guide name corroborated by layout/sort order.",
         "- **Inferred (`inferred`):** Name inferred from layout bracket and signature.",
+        "- **Community (`community`):** A name from a community database outside VI:MP, brought by a contributor; not tested in game, so check it before you rely on it. Its page credits both and gives the database's own confidence. Also callable as `N_0x<hash>`.",
         "- **Guide (`guide`):** Community guide name (`_...`) without binary verification yet.",
         "- **Conflict (`conflict`):** Guide name that conflicts with layout order — test carefully.",
         "- **Unnamed (`unnamed`):** Known hash and cell signature only (`N_0x<hash>`).",
@@ -326,6 +345,13 @@ def render_markdown(meta: dict, namespaces: list[dict], api_docs: dict) -> str:
         "## Attribution & licence",
         "",
         meta["attribution"],
+        "",
+    ]
+    for ct in meta.get("contributors", []):
+        lines.append(f"- **{ct['count']}** native names brought by [{ct['name']}]({ct['url']}): {ct['what']}")
+    for s in meta.get("sources", []):
+        lines.append(f"- **{s['count']}** of them from [{s['name']}]({s['url']}) ({s['licence']}): {s['what']}")
+    lines += [
         "",
         "No game files, binary RVAs, or disassembled game code are included in these catalogs.",
         "",

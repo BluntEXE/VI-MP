@@ -20,8 +20,8 @@ constexpr size_t kSize = 11, kSizePaint = 19;
 // parts: [doors fully open, doors broken off, tyres burst, windows gone, body health x 250, engine health x 250];
 // bit = door, wheel or window index.
 enum : int { kDoorsOpen = 0, kDoorsBroken = 1, kTyres = 2, kWindows = 3, kBody = 4, kEngine = 5, kParts = 6 };
-// flags. The two lights bits mean something only with kLightsKnown (the sender could read them); the siren and the
-// indicators are reserved: neither sent nor applied yet.
+// flags. The two lights bits mean something only with kLightsKnown (the sender could read them). The indicators are
+// applied to a copy but not sent yet (the game has no known reader of them).
 constexpr uint8_t kBurnout = 1, kLights = 2, kHighBeams = 4, kSiren = 8, kIndicatorLeft = 16, kIndicatorRight = 32,
                   kLightsKnown = 64, kPaintKnown = 128;
 // flags2: one more byte after everything above (11 or 19 bytes), sent only when not 0; an older reader stops before
@@ -132,6 +132,33 @@ inline bool needsRepair(const uint8_t (&have)[kParts], const uint8_t (&want)[kPa
     for (int i : {kDoorsBroken, kTyres, kWindows})
         if (have[i] & ~want[i]) return true;
     return want[kBody] == 250 && want[kEngine] == 250 && (have[kBody] <= 242 || have[kEngine] <= 242);
+}
+
+// C12: windows and tyres we break on a copy of someone else's vehicle (KIND_VEH_HIT, after HELLO_VEH_HITS). Only the six
+// a VEHSTATE carries.
+constexpr uint8_t kHitMask = 0x3F;
+
+// What to tell the copy's owner: broken here (`real`, read from the copy), not put there by us (`have`), not said
+// by its owner (`want`) and not told already (`told`). A bit its owner just repaired is still in `have`: not a hit.
+inline uint8_t brokenHere(uint8_t real, uint8_t have, uint8_t want, uint8_t told) {
+    return static_cast<uint8_t>(real & ~have & ~want & ~told & kHitMask);
+}
+
+// A window broken while the copy is in front of us breaks (SMASH_VEHICLE_WINDOW: glass falls); one already gone when
+// the copy is made is removed (REMOVE_VEHICLE_WINDOW), as before.
+constexpr uint64_t kSmashAfterMs = 5000;
+inline bool smashLive(uint64_t copyAgeMs) { return copyAgeMs >= kSmashAfterMs; }
+
+// The paint item in a slot from what the game's reader (0x5F92584040AFFA8B) answered, 0: none or not known. It answers 0
+// for an empty slot or a vehicle without mods, -1 for a vehicle it cannot resolve, and leaves the slot itself in the
+// result when it does not run.
+inline uint32_t paintItem(uint32_t answer, uint32_t slot) {
+    return answer == slot || answer == 0xFFFFFFFFu ? 0 : answer;
+}
+
+// A copy's paint is not its driver's. An item the driver's game did not say (0) asks for nothing.
+inline bool paintDiffers(uint32_t havePri, uint32_t haveSec, uint32_t wantPri, uint32_t wantSec) {
+    return (wantPri && havePri != wantPri) || (wantSec && haveSec != wantSec);
 }
 
 // Health 0..1, as this build's natives have it, to 0..250 and back.

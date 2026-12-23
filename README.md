@@ -172,8 +172,9 @@ published by the Free Software Foundation, either version 3 of the License, or (
 comes with no warranty; see [LICENSE](LICENSE) for the full text. Releases published before this change were under
 the MIT license and stay under it.
 
-VI:MP builds on ViceHook, CfxLua, the GTA VI NativeDB, FiveM, SixM, gecko-vimp, ReVIved-MP, viper, Kerosene and
-others; every notice is in [THIRD_PARTY.md](THIRD_PARTY.md). No game files are included. Grand Theft Auto and Rockstar
+VI:MP builds on ViceHook, CfxLua, the GTA VI NativeDB, FiveM, SixM, gecko-vimp, ReVIved-MP, viper, Kerosene, Modmee
+Character Editor, **KLVS and Z-ROX** (the body controls of `SetPedBodyShape`) and others; every notice is in
+[THIRD_PARTY.md](THIRD_PARTY.md). No game files are included. Grand Theft Auto and Rockstar
 Games are trademarks of Take-Two Interactive.
 
 ## Credits
@@ -193,5 +194,10 @@ VI:MP is made by its community. Thanks to everyone who has sent code, tests and 
 - [@SirKingg](https://github.com/SirKingg): chat moderation, ACE permission fixes, safe UTF-8 in the SQL layer.
 - [@BIGxMIGS](https://github.com/BIGxMIGS): `SetPlayerOutfitItem`, changing one piece of the player's clothes.
 - [@T0YY](https://github.com/T0YY): a fix to how the game's outfit functions are called.
+- [@Konosaiko](https://github.com/Konosaiko): `GetEntityModelNameHash` and `GetLoadedVehicleModels` for scripts.
+- [@kanalia7355](https://github.com/kanalia7355): the measured ping in `GetPlayerPing` and `players.json`.
+- [@wesjj](https://github.com/wesjj): triggers in `VimpDbQuery` (a `;` inside `BEGIN ... END`).
+- [@OussyAb](https://github.com/OussyAb): the launcher reading AmericasLauncher and `options.ini` settings for
+  LarpCity.
 
 Want to be on this list? See [CONTRIBUTING.md](CONTRIBUTING.md).

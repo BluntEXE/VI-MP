@@ -4,7 +4,7 @@
 // Why a hook of our own: neither ViceHook nor the game has a way to draw a picture inside the game's frame. ViceHook's
 // drawRect / drawText / drawImage are its own layered Direct2D window over the game (its src/overlay.cpp says so: "GTA
 // VI's scripts have no drawing natives"), GTA VI's natives have no DRAW_SPRITE and no runtime texture dictionary
-// (client/natives_fivem.inc), and the Scaleform path of gfx.h shows a movie, not a picture that changes. So
+// (client/natives_fivem.inc), and the game's Scaleform movies (docs/ENGINE-ADDRESSES.md) show a movie, not a picture that changes. So
 // nui_frame.cpp does what FiveM's and ReShade's overlays do: it hooks IDXGISwapChain::Present (and Present1, the
 // ResizeBuffers pair, SetColorSpace1) and ID3D12CommandQueue::ExecuteCommandLists by their vtable slots, and at each
 // Present of the game's swap chain it records one small command list on the game's own Direct3D 12 queue: upload the
@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include "frame_format.h"
 
 #include "nui_surface.h"
 
@@ -107,11 +108,7 @@ inline Quad cursorQuad(int cx, int cy, int cw, int ch, uint32_t bw, uint32_t bh,
 }
 
 // ---- the back buffer ------------------------------------------------------------------------------------------
-// DXGI_FORMAT and DXGI_COLOR_SPACE_TYPE values (dxgiformat.h, dxgicommon.h), so this needs no DXGI header.
-enum : uint32_t {
-    FMT_R16G16B16A16_FLOAT = 10, FMT_R10G10B10A2_UNORM = 24, FMT_R8G8B8A8_UNORM = 28, FMT_B8G8R8A8_UNORM = 87,
-    CS_UNKNOWN = 0xFFFFFFFFu, CS_SRGB = 0, CS_SCRGB = 1, CS_HDR10 = 12,
-};
+using namespace frameformat;
 enum class Target {
     Unsupported,  // a format we do not draw on
     Sdr,          // 8 or 10 bits, sRGB-encoded like the page: drawn as it is
@@ -129,9 +126,6 @@ inline Target targetOf(uint32_t format, uint32_t colorSpace) {
         default: return Target::Unsupported;
     }
 }
-// scRGB 1.0 is 80 nits; Windows shows SDR white at about 200 by default.
-constexpr float kLinearWhite = 2.5f;
-
 // ---- which queue is the game's ----------------------------------------------------------------------------------
 // A Direct3D 12 Present does not say which command queue the swap chain belongs to, and our draw must go on that
 // queue, after the game's frame and before the Present. The ExecuteCommandLists hook lists every DIRECT queue it
@@ -226,15 +220,23 @@ struct Fallback {
 };
 
 // ---- the running part (nui_frame.cpp) -----------------------------------------------------------------------
-// Hooks the swap chain's and the command queue's vtables (on the pages' thread). False, with why, if it cannot:
+// Hooks the swap chain's and the command queue's vtables (on the script or pages' thread). False, with why, if it cannot:
 // nothing is left hooked then.
 bool install(std::string& why);
+bool active();
 // The last Present (GetTickCount64) at which the drawing was ready, whether a page was shown or not (0: never).
 uint64_t lastReady();
 // Frames drawn with a page on them.
 uint32_t draws();
+
+// Local, opt-in capture from the script/F8 thread. profileJson() is called after stopProfile().
+void startProfile(unsigned seconds);
+void stopProfile();
+std::string profileJson();
 // The drawing gave up (it stopped itself; the hooks pass everything through): why.
 bool failed(std::string& why);
+// Explicit local, one-shot read of a lost device's already-available diagnostics.
+std::string gpuDiagnosticCommand(const std::string& action);
 // Stops drawing and puts the vtables back, then hands over the triple buffer's reader slot it held for picture
 // generation `gen` (0: none). On the pages' thread.
 void disable(uint32_t& gen, uint32_t& front);

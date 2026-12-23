@@ -1,4 +1,4 @@
-// Where a remote is drawn between two of its poses (interp=hermite, the default): a cubic Hermite curve through
+// Where a remote is drawn between two of its poses (always, since the interp=linear choice went): a cubic Hermite curve through
 // both positions with the sender's own velocities as its tangents, timed by the sender's clock (the shared-clock
 // time each pose was taken at, as poseAt already uses). A walk or a drive that turns between two poses follows the
 // turn instead of cutting the corner on a straight line, and the speed changes smoothly at each pose instead of
@@ -7,12 +7,13 @@
 // A velocity that does not fit the way the poses went (a sender's spike, a pose from before a teleport) would bend
 // the curve away from both poses, so each tangent is checked against the straight way between them first and the
 // straight way is used where it is off (`tangent`); a span too long to trust (lost poses, a pause) or a jump too far
-// (a teleport) is drawn straight (`hermiteOk`). interp=linear draws every span straight, as before 0.2.7.
+// (a teleport) is drawn straight (`hermiteOk`).
 //
 // No code taken from another project: the Hermite basis is the textbook one. (elaaabozak's VI-MP, plugin/vimp_sync.cpp,
-// `Sample`, draws the same kind of buffer on a straight line, as interp=linear does.)
+// `Sample`, draws the same kind of buffer on a straight line, as VI:MP did before 0.2.7.)
 #pragma once
 #include <cmath>
+#include <cstdint>
 
 namespace interp {
 
@@ -65,6 +66,31 @@ inline bool hermite(const float p0[3], const float v0[3], const float p1[3], con
         vel[k] = (d00 * p0[k] + d10 * spanS * m0[k] + d01 * p1[k] + d11 * spanS * m1[k]) / spanS;
     }
     return true;
+}
+
+// Keep the original run-on during the first half, then brake to zero by
+// the existing horizon. Position integrates the same velocity used by the task
+// controller, so a stale pose cannot keep asking a ped to run at a frozen point.
+inline void pedCarry(const float from[3], const float v[3], float dt, float horizon, float pos[3], float vel[3]) {
+    float d = 0, speed = 0;
+    if (horizon > 0.0f && dt >= 0.0f) {
+        const float half = horizon * 0.5f;
+        const float ease = dt < half ? 0.0f : (dt >= horizon ? 1.0f : (dt - half) / half);
+        d = (dt < half ? dt : half) + half * ease * (1.0f - 0.5f * ease);
+        speed = 1.0f - ease;
+    }
+    for (int k = 0; k < 3; ++k) {
+        const float axis = std::isfinite(v[k]) ? v[k] : 0.0f;
+        pos[k] = from[k] + d * axis;
+        vel[k] = speed * axis;
+    }
+}
+
+// Wrap-safe: t is at or after b within the short pose history window.
+inline uint8_t playerFlags(uint8_t a, uint8_t b, float fraction, uint32_t t, uint32_t bAt) {
+    constexpr uint8_t gait = 3;
+    const uint8_t discrete = (t - bAt < 0x80000000u) ? b : a;
+    return static_cast<uint8_t>((discrete & ~gait) | ((fraction < 0.5f ? a : b) & gait));
 }
 
 // ---- angles (a vehicle's pitch, roll and heading, radians) with its spin (their rates, rad/s, Pose::spin) ----

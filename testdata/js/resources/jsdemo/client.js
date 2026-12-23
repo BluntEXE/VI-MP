@@ -13,6 +13,8 @@ const ped = PlayerPedId();
 const coords = GetEntityCoords(ped, false);
 console.log('natives: ped', ped, 'at', coords.map((c) => Math.round(c)).join(', '));
 console.log('my server id', GetPlayerServerId(PlayerId()));
+const [find, first] = FindFirstPed();
+console.log('network:', PedToNet(ped) === GetPlayerServerId(PlayerId()), NetToPed(PedToNet(ped)) === ped, NetworkHasControlOfEntity(ped), GetGamePool('CPed').length, first === ped, FindNextPed(find));
 
 let ticks = 0;
 const tick = setTick(() => {
@@ -34,6 +36,20 @@ const beat = setInterval(() => {
 	await new Promise((resolve) => setTimeout(resolve, 300));
 	console.log('async code goes on after a wait');
 })();
+
+on('onClientScriptError', (e) => {
+	console.log('js heard an error:', e.resource, e.runtime, e.message, `${e.file}:${e.line}`);
+	if (e.message.includes('hidden')) CancelEvent();
+});
+setTimeout(() => {
+	throw new Error('shown');
+}, 600);
+setTimeout(async () => {
+	throw new Error('hidden');
+}, 700);
+setTimeout(() => {
+	Promise.reject(new Error('dropped'));
+}, 800);
 
 LocalPlayer.state.set('mood', 'happy', false);
 console.log('state bag:', LocalPlayer.state.mood);

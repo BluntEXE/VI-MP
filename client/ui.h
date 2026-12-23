@@ -25,17 +25,14 @@ struct UiSettings {
     int listKey = VK_F3;         // players_key=F3
     float tagRange = 150.0f;     // tag_range: no tag past this many metres
     float scale = 1.0f;          // ui_scale: everything bigger or smaller
-    bool nativeTags = false;     // native_tags=1: the name tags are drawn by the game's own interface (gfx.h)
 } s;
 
 void load() {
     s.tagRange = static_cast<float>(std::atof(iniString("tag_range", "150").c_str()));
     s.scale = static_cast<float>(std::atof(iniString("ui_scale", "1").c_str()));
     if (s.scale < 0.5f || s.scale > 3.0f) s.scale = 1.0f;
-    s.nativeTags = iniString("native_tags", "0") == "1";
     if (int vk = keyByName(iniString("players_key", "F3"))) s.listKey = vk;
-    logf("ui: list key %s, tag range %.0f m, scale %.2f, native tags %d", keyIniName(s.listKey).c_str(), s.tagRange, s.scale,
-         static_cast<int>(s.nativeTags));
+    logf("ui: list key %s, tag range %.0f m, scale %.2f", keyIniName(s.listKey).c_str(), s.tagRange, s.scale);
 }
 
 // ---- the game window and text width ---------------------------------------------------------------
@@ -68,11 +65,13 @@ void onRoster(const std::vector<uint8_t>& body) {
         return;
     }
     if (!g_rosterOn) logf("ui: the server lists every player (%zu now)", g_roster.size());
+    g_voice.updateRoster(g_roster);
     g_rosterOn = true;
 }
 
 // A new session or none: the list of the server before is no longer true.
 void rosterReset() {
+    g_voice.resetSession();
     g_roster.clear();
     g_rosterOn = false;
 }
@@ -125,27 +124,6 @@ Cam frameCamera() {
 }
 
 // ---- name tags --------------------------------------------------------------------------------------
-// native_tags=1: the tags are labels of a movie in the game's own interface (gfx.h), drawn by the game inside its
-// picture: the name and the distance, in the player's colour. Our own tags (ui_kit.h) stay for when it is off, the
-// game is another build, or the movie did not load. The movie is tags.gfx (gfx_movies.rc), inside this module.
-bool g_nativeNow = false;  // this frame's tags go to the movie
-
-bool nativeTagsFrame(bool want, uint64_t now) {
-    static bool asked = false;
-    if (want && !asked) {
-        asked = true;
-        gfx::tags::g_log = [](const char* m) { logf("%s", m); };
-        HMODULE self = nullptr;
-        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           reinterpret_cast<LPCWSTR>(&nativeTagsFrame), &self);
-        HRSRC r = FindResourceW(self, MAKEINTRESOURCEW(120), MAKEINTRESOURCEW(10) /* RT_RCDATA */);
-        HGLOBAL g = r ? LoadResource(self, r) : nullptr;
-        gfx::tags::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), readBytes,
-                        g ? static_cast<const uint8_t*>(LockResource(g)) : nullptr, g ? SizeofResource(self, r) : 0);
-    }
-    return gfx::tags::frame(want, now);
-}
-
 void tag(uint16_t id, const Remote& rm, Vector3 mePos, const Cam& cam, uint64_t now) {
     Vector3 pp = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
     float dx = pp.x - mePos.x, dy = pp.y - mePos.y, dz = pp.z - mePos.z;
@@ -172,8 +150,8 @@ void tag(uint16_t id, const Remote& rm, Vector3 mePos, const Cam& cam, uint64_t 
     v.k = 0.75f + 0.25f * std::clamp(1.0f - (dist - 5.0f) / 60.0f, 0.0f, 1.0f);
     v.fade = std::clamp((s.tagRange - dist) / (s.tagRange * 0.4f), 0.0f, 1.0f);
     v.talking = g_voiceOn && g_voice.talking(id, now);
-    if (g_nativeNow) gfx::tags::put(id, v.name, dist, sx, sy, v.k, v.fade, v.down ? kit::kDanger : kit::nameColour(id));
-    else kit::tag(v);
+    v.typing = typingsync::typingNow(id, now);
+    kit::tag(v);
 }
 
 // ---- versions ---------------------------------------------------------------------------------------------
@@ -262,6 +240,9 @@ uint64_t g_joinHideAfter = 0;
 // game: resources a server starts or restarts while one plays download behind the game and start when they are
 // whole (scripts.cpp), and a fade (death, a cutscene) is not a join. Only a refusal shows it again.
 bool g_joinScreenDone = false;
+// The server's loading screen shows (scripts::loadscreenUp, loadscreen.h): nothing of ours is drawn over it but the
+// connection-lost box, and the chat does not open. Set by tick before draw.
+bool g_loadscreen = false;
 
 bool worldReady(Ped me, bool meValid) {
     return meValid && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
@@ -305,8 +286,6 @@ void drawJoinScreen(Ped me, bool meValid, uint64_t now) {
         j.phase = 5;
         j.headline = "CONNECTION REFUSED";
         j.detail = g_refused;
-        j.progress = 1.0f;
-        if (j.log.empty()) j.log = {"The server refused the connection"};
     } else if (g_myId < 0) {
         if (j.log.empty()) {
             j.log.push_back("Connecting to " + g_cfg.server);
@@ -635,7 +614,7 @@ void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
         if (key == g_chatOpenKey) g_chatOpenKey = 0;
         return;
     }
-    if (!chatOn() || g_menuOpen || g_consoleOpen) return;
+    if (!chatOn() || g_menuOpen || g_consoleOpen || g_loadscreen) return;
     if (!g_typing) {
         // Only once in the world and joined, and only on a fresh press (not the key repeating), and not the
         // Enter that just sent a line (still held).
@@ -909,14 +888,12 @@ int draw(Ped me, bool meValid, uint64_t now) {
     }
     std::sort(order.rbegin(), order.rend());
     const bool tagsOn = !g_srvUi.part[serverui::kTags] && !g_pauseHud;  // the server's playernames resource (serverui.h)
-    g_nativeNow = nativeTagsFrame(s.nativeTags && tagsOn && meValid, now);
     if ((tagsOn || (g_extraTags && !g_pauseHud)) && meValid) {
         Cam cam = frameCamera();
         if (g_extraTags && !g_pauseHud) g_extraTags(mePos, cam, now);  // under the player tags
         if (tagsOn)
             for (auto& [d2, id] : order) tag(id, g_remotes[id], mePos, cam, now);
     }
-    if (g_nativeNow) gfx::tags::end();
 
     if (!g_pauseHud) {
         playerList(rows, meValid);
@@ -953,11 +930,11 @@ int draw(Ped me, bool meValid, uint64_t now) {
         lv.dropped = g_lost.dropped;
         lv.left = g_lost.left(now, count);
         lv.frac = g_lost.frac(now, count);
-        lv.quitting = g_cfg.connLostQuit;
         kit::lostBox(lv);
     }
-    if (joinScreenOpen(me, meValid, now)) drawJoinScreen(me, meValid, now);
-    else if (!g_pauseHud || g_link != 1) badge(now);  // a link that is not well shows under the menu too
+    if (joinScreenOpen(me, meValid, now)) {
+        if (!g_loadscreen) drawJoinScreen(me, meValid, now);
+    } else if (!g_loadscreen && (!g_pauseHud || g_link != 1)) badge(now);  // a link that is not well shows under the menu too
     else liftOverMap(now);  // keeps its glide where it was
     return shown;
 }

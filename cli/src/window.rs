@@ -22,6 +22,7 @@ use tao::window::{Icon, WindowBuilder};
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 use wry::{WebContext, WebViewBuilder};
 
+use crate::diag;
 use crate::discord;
 use crate::hostcfg::{self, HostCfg};
 use crate::hub;
@@ -887,7 +888,7 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
 // ---- the hosted server's settings ------------------------------------------------------------------
 
 /// resources.vimp.app, or `resources_hub` in config.ini (a test hub).
-fn hub_base() -> String {
+pub(crate) fn hub_base() -> String {
     hub::base(Ctx::load().get("resources_hub"))
 }
 
@@ -1014,6 +1015,8 @@ fn settings_json(ctx: &Ctx) -> String {
         }
         None => fields.push("\"ingame\":null".into()),
     }
+    // The Discord account this PC is linked to (gamelink.rs): its name, "" when it has none to show; null: not linked.
+    fields.push(format!("\"discordLink\":{}", crate::gamelink::linked().map(|(_, n)| jstr(&n)).unwrap_or_else(|| "null".into())));
     format!("{{{}}}", fields.join(","))
 }
 
@@ -1052,8 +1055,6 @@ const GAME_SETTINGS: [(&str, &str); 35] = [
     ("trace_snapshot_hz", ""),
     ("trace_legacy_log", "1"),
     ("trace_csv", ""),
-    // Advanced: name tags drawn by the game's own interface (client/gfx.h), a test; off unless asked for.
-    ("native_tags", "0"),
     // Advanced: the most car copies of other players made at once (client/vimp.cpp).
     ("car_copies_max", "96"),
     // Advanced: tuning of how the copies of other players are ordered and told apart (client/vimp.cpp).
@@ -1061,6 +1062,8 @@ const GAME_SETTINGS: [(&str, &str); 35] = [
     ("jump_turn_pause_ms", "300"),
     ("order_budget", "16"),
     ("jump_vz_air", "1.2"),
+    // Advanced: how far the head must drop below standing to confirm a crouch (client/crouch.h).
+    ("duck_drop_m", "0.28"),
 ];
 
 /// The client's vimp.ini: in the mods folder of the game layer the launcher plays with.
@@ -1076,10 +1079,10 @@ fn check_game_setting(key: &str, value: &str) -> Result<String, String> {
         _ => Err(format!("{key}: {v} is not a number from {lo} to {hi}")),
     };
     match key {
-        "debug" | "voice" | "native_tags" if v == "0" || v == "1" => Ok(v.to_string()),
-        "debug" | "voice" | "native_tags" => Err(format!("{key}: {v} is not 0 or 1")),
-        "voice_mode" if v == "ptt" || v == "open" => Ok(v.to_string()),
-        "voice_mode" => Err(format!("voice_mode: {v} is not ptt or open")),
+        "debug" | "voice" if v == "0" || v == "1" => Ok(v.to_string()),
+        "debug" | "voice" => Err(format!("{key}: {v} is not 0 or 1")),
+        "voice_mode" if matches!(v, "ptt" | "open" | "listen") => Ok(v.to_string()),
+        "voice_mode" => Err(format!("voice_mode: {v} is not ptt, open or listen")),
         "trace" | "trace_csv" if v.is_empty() || v == "0" || v == "1" => Ok(v.to_string()),
         "trace_legacy_log" if v == "0" || v == "1" => Ok(v.to_string()),
         "trace" | "trace_csv" | "trace_legacy_log" => Err(format!("{key}: {v} is not 0 or 1")),
@@ -1100,6 +1103,8 @@ fn check_game_setting(key: &str, value: &str) -> Result<String, String> {
         "jump_turn_pause_ms" => range(0.0, 2000.0),
         "order_budget" => range(0.0, 256.0),
         "jump_vz_air" => range(0.5, 10.0),
+        // client/vimp.cpp clamps it to 0.10-0.80.
+        "duck_drop_m" => range(0.1, 0.8),
         "chat_lines" if matches!(v.parse::<u32>(), Ok(1..=30)) => Ok(v.to_string()),
         "chat_lines" => Err(format!("chat_lines: {v} is not a number from 1 to 30")),
         "chat_lines_typing" if matches!(v.parse::<u32>(), Ok(1..=40)) => Ok(v.to_string()),
@@ -1154,7 +1159,7 @@ fn check_setting(key: &str, value: &str) -> Result<Option<String>, String> {
         "language" => crate::locales::check(v).map(Some),
         "name" => Ok(Some(clean_name(v)).filter(|n| !n.is_empty())),
         "larp" if crate::is_layer(std::path::Path::new(v)) => Ok(Some(v.to_string())),
-        "larp" => Err(format!("{v} is not a game folder VI:MP knows: no larp (or a fork of it), VIctory, VIctory Bogdy or Darner in it")),
+        "larp" => Err(format!("{v} is not a game folder VI:MP knows: no larp (or a fork of it), VIctory, VIctory Bogdy, VIctory Suspect or Darner in it")),
         "runtime" => crate::Family::parse(v).map(|f| f.map(|f| f.word().to_string())),
         "console" if v.eq_ignore_ascii_case("auto") => Ok(None),
         "console" => match v.to_ascii_lowercase().as_str() {
@@ -1333,6 +1338,11 @@ fn find_layers() -> Vec<crate::runtime::Runtime> {
         }
         known.insert(0, vb);
     }
+    if let Some(home) = crate::runtime::Runtime::suspect_home() {
+        known.extend(crate::runtime::Runtime::suspect_versions(&home));
+    }
+    // LarpCity / CNF builds that AmericasLauncher installed under %LOCALAPPDATA%.
+    known.extend(crate::runtime::americas_launcher_layers());
     let first = std::env::var_os("VIMP_LARP").map(PathBuf::from);
     crate::runtime::scan(first.as_deref(), &known, &dirs)
 }
@@ -1516,7 +1526,21 @@ impl Host {
     }
 
     fn notice(&self, kind: &str, text: &str) {
+        diag::log(&format!("notice ({kind}): {text}"));
         self.eval(format!("window.vimp.notice&&window.vimp.notice({{kind:{},text:{}}})", jstr(kind), jstr(text)));
+    }
+
+    /// A notice the page words itself: `key` in launcher/locales with `vars` filled in, `text` (English) when the
+    /// page does not know the key.
+    fn notice_key(&self, kind: &str, key: &str, vars: &[(&str, &str)], text: &str) {
+        diag::log(&format!("notice ({kind}, {key}): {text}"));
+        let vars = vars.iter().map(|(k, v)| format!("{}:{}", jstr(k), jstr(v))).collect::<Vec<_>>().join(",");
+        self.eval(format!(
+            "window.vimp.notice&&window.vimp.notice({{kind:{},key:{},vars:{{{vars}}},text:{}}})",
+            jstr(kind),
+            jstr(key),
+            jstr(text)
+        ));
     }
 
     /// Downloads the server's resources into the cache (rescache) before the game starts, with the progress in the
@@ -1529,7 +1553,11 @@ impl Host {
         let mut last = Instant::now() - Duration::from_secs(1);
         let mut shown = String::new();
         let r = rescache::fetch(&a, password, &dir, |done, total, file| {
-            if !file.is_empty() && file != shown {
+            // An empty file marks the end of the pass, not that every file was available.
+            if file.is_empty() {
+                return;
+            }
+            if file != shown {
                 shown = file.to_string();
                 log.push(format!("Downloading {file}"));
                 if log.len() > 40 {
@@ -1537,30 +1565,41 @@ impl Host {
                 }
             }
             // At most ten updates a second: a page eval per file of a big server would be too many.
-            if last.elapsed() < Duration::from_millis(100) && !file.is_empty() {
+            if last.elapsed() < Duration::from_millis(100) {
                 return;
             }
             last = Instant::now();
             let part = if total == 0 { 1.0 } else { done as f64 / total as f64 };
-            let sub = if file.is_empty() {
-                "Resources ready".to_string()
-            } else {
-                format!("{file} · {:.1} of {:.1} MB", done as f64 / 1048576.0, total as f64 / 1048576.0)
-            };
+            let sub = format!("{file} · {:.1} of {:.1} MB", done as f64 / 1048576.0, total as f64 / 1048576.0);
             self.join_progress("Downloading resources", &sub, 0.10 + 0.74 * part, log);
         });
-        match r {
-            Ok(d) if d.unsupported => log.push("The server sends its resources in game (an older server)".into()),
-            Ok(d) if d.fetched == 0 => log.push(format!("Resources up to date ({} files in the cache)", d.files)),
-            Ok(d) => log.push(format!(
-                "Downloaded {} of {} files ({:.1} MB); the rest were in the cache",
-                d.fetched,
-                d.files,
-                d.bytes as f64 / 1048576.0
-            )),
-            Err(e) => log.push(format!("Resources: {e}; the game downloads them instead")),
-        }
-        self.join_progress("Resources ready", "Starting the game…", 0.84, log);
+        let step = match r {
+            Ok(d) if d.unsupported => {
+                log.push("The server sends its resources in game (an older server)".into());
+                "Resources will load in game"
+            }
+            Ok(d) if d.changed > 0 => {
+                log.push(format!(
+                    "Downloaded {} files ({:.1} MB); the server's resources changed during download. The game will request the current files.",
+                    d.fetched,
+                    d.bytes as f64 / 1048576.0
+                ));
+                "Resources changed"
+            }
+            Ok(d) if d.fetched == 0 => {
+                log.push(format!("Resources up to date ({} files in the cache)", d.files));
+                "Resources ready"
+            }
+            Ok(d) => {
+                log.push(format!("Downloaded {} resource files ({:.1} MB)", d.fetched, d.bytes as f64 / 1048576.0));
+                "Resources ready"
+            }
+            Err(e) => {
+                log.push(format!("Resources: {e}; the game downloads them instead"));
+                "Resources will load in game"
+            }
+        };
+        self.join_progress(step, "Starting the game…", 0.84, log);
     }
 
     fn join_progress(&self, step: &str, sub: &str, progress: f64, log: &[String]) {
@@ -1626,7 +1665,8 @@ impl Host {
                 }
                 let addr = if addr.contains(':') { addr } else { format!("{addr}:{DEFAULT_PORT}") };
                 let label = field(msg, "serverName").filter(|s| !s.is_empty());
-                self.play(addr, field(msg, "password").filter(|p| !p.is_empty()), label);
+                let language = field(msg, "launcherLanguage").and_then(|s| crate::locales::check(&s).ok());
+                self.play(addr, field(msg, "password").filter(|p| !p.is_empty()), label, language);
             }
             "fav" => {
                 let (Some(id), on) = (field(msg, "id"), field(msg, "on").as_deref() == Some("true")) else { return };
@@ -1675,10 +1715,38 @@ impl Host {
                     self.notice("bad", &format!("Could not open {url}"));
                 }
             }
+            "diag" => {
+                let me = self.clone();
+                std::thread::spawn(move || me.save_diagnostics());
+            }
+            "logs_open" => {
+                if !show_in_explorer(&diag::dir(), false) {
+                    self.notice("bad", &format!("Could not open {}", diag::dir().display()));
+                }
+            }
             "copy" => {
                 if let Some(t) = field(msg, "text") {
                     if clipboard(&t) {
                         self.notice("ok", &format!("{t} copied"));
+                    }
+                }
+            }
+            // The invite link of a server (vimp.app/join/<addr>, the page Discord's Join button opens too): only for an
+            // address someone else can reach, the same rule as Discord's (discord::join_url).
+            "copy_invite" => {
+                if let Some(addr) = field(msg, "addr") {
+                    match crate::discord::join_url(&addr) {
+                        Some(url) => {
+                            if clipboard(&url) {
+                                self.notice_key("ok", "toast.invite", &[("link", &url)], &format!("Invite link copied: {url}"));
+                            }
+                        }
+                        None => self.notice_key(
+                            "info",
+                            "toast.invite.local",
+                            &[],
+                            "This address only works on your own PC or network, so it has no invite link.",
+                        ),
                     }
                 }
             }
@@ -1732,6 +1800,10 @@ impl Host {
                     return;
                 }
                 let me = self.clone();
+                if game_ini(&Ctx::load()).and_then(|p| Ini::load(&p).get("vimp", "voice_mode")).as_deref() == Some("listen") {
+                    me.eval("window.vimp.level&&window.vimp.level(-1)".to_string());
+                    return;
+                }
                 let last = Mutex::new((Instant::now(), 0f32));
                 let level = Box::new(move |rms: f32| {
                     // 25 times a second, the loudest of what came since.
@@ -1895,11 +1967,12 @@ impl Host {
                         "Pick larp.exe (in larp's bin folder) or your fork's program (vodka.exe, minixs.exe...)",
                     ),
                     Some("victory") => ("VIctory or a fork (victory.exe)\0victory.exe\0\0", "Pick victory.exe (VIctory, or a fork such as Raptor)"),
+                    Some("suspect") => ("VIctory Suspect (victory-suspect.exe)\0victory-suspect.exe\0\0", "Pick victory-suspect.exe (VIctory Suspect)"),
                     Some("bogdy") => ("VIctory Bogdy (victory-amd.exe, bogdy.exe)\0victory-amd.exe;bogdy.exe\0All programs\0*.exe\0\0", "Pick victory-amd.exe (VIctory Bogdy)"),
                     Some("darner") => ("Darner (darner.exe)\0darner.exe\0\0", "Pick darner.exe (in Darner's bin folder)"),
                     _ => (
-                        "Game layer (larp and its forks, VIctory, VIctory Bogdy, Darner)\0*.exe\0\0",
-                        "Pick the game layer's program: larp.exe or a fork's (vodka.exe, minixs.exe...), victory.exe, victory-amd.exe or darner.exe",
+                        "Game layer (larp and its forks, VIctory, VIctory Bogdy, VIctory Suspect, Darner)\0*.exe\0\0",
+                        "Pick the game layer's program: larp.exe or a fork's (vodka.exe, minixs.exe...), victory.exe, victory-amd.exe, victory-suspect.exe or darner.exe",
                     ),
                 };
                 let picked = match what.as_str() {
@@ -1957,6 +2030,30 @@ impl Host {
                     }
                     me.hub_job(&name, "", false);
                     me.send_hub();
+                    let _ = me.refresh.send(());
+                });
+            }
+            "discord_link" => {
+                static BUSY: AtomicBool = AtomicBool::new(false);
+                if BUSY.swap(true, Ordering::SeqCst) {
+                    return self.notice("info", "Finish linking in the browser first.");
+                }
+                let me = self.clone();
+                std::thread::spawn(move || {
+                    match crate::gamelink::link(&hub_base(), open_url) {
+                        Ok(name) if name.is_empty() => me.notice("ok", "Linked to Discord."),
+                        Ok(name) => me.notice("ok", &format!("Linked to Discord as {name}.")),
+                        Err(e) => me.notice("bad", &e),
+                    }
+                    BUSY.store(false, Ordering::SeqCst);
+                    let _ = me.refresh.send(());
+                });
+            }
+            "discord_unlink" => {
+                let me = self.clone();
+                std::thread::spawn(move || {
+                    crate::gamelink::unlink(&hub_base());
+                    me.notice("ok", "This PC is no longer linked to Discord.");
                     let _ = me.refresh.send(());
                 });
             }
@@ -2258,7 +2355,7 @@ impl Host {
         Ok(format!("{name} taken away. It is kept in {}.", kept.display()))
     }
 
-    /// The page's `update`: { status, current, latest, beta, page, notes, progress, error, mode, channel, pin }.
+    /// The page's `update`: { status, current, latest, beta, page, notes, progress, error, mode, channel, pin, checkHealth }.
     /// beta: the release found is a pre-release. pin: the version picked to stay on (this one), or null.
     /// status: checking, current, available, pinned (a newer one is out, but this version was picked),
     /// downloading, installing, restarting, error, off (auto_update=off) or dev (a build from the repo, which
@@ -2266,12 +2363,15 @@ impl Host {
     fn set_update(&self, status: &str, extra: &[(&str, String)]) {
         let ctx = Ctx::load();
         let pin = crate::pinned(&ctx);
+        let channel = update::channel(ctx.get("update_channel"));
+        let health = crate::update_health::load(&ctx.cfg_path, channel);
         let mut f = vec![
             format!("\"status\":{}", jstr(status)),
             format!("\"current\":{}", jstr(&update::current())),
             format!("\"mode\":{}", jstr(update::mode(ctx.get("auto_update")))),
-            format!("\"channel\":{}", jstr(update::channel(ctx.get("update_channel")))),
+            format!("\"channel\":{}", jstr(channel)),
             format!("\"pin\":{}", pin.as_deref().map(jstr).unwrap_or_else(|| "null".into())),
+            format!("\"checkHealth\":{{\"lastSuccessMs\":{},\"failedSinceMs\":{}}}", health.last_success_ms, health.failed_since_ms),
         ];
         if let Some(r) = self.release.lock().unwrap().as_ref() {
             f.push(format!("\"latest\":{},\"page\":{},\"beta\":{}", jstr(r.tag.trim_start_matches('v')), jstr(&r.page), r.prerelease));
@@ -2574,7 +2674,7 @@ impl Host {
 
     /// `vimp play <addr> --name <profile>`: our own CLI, so the window and the command line start the game
     /// the same way. It returns once the game is on its way.
-    fn play(self: &Arc<Self>, addr: String, password: Option<String>, server_label: Option<String>) {
+    fn play(self: &Arc<Self>, addr: String, password: Option<String>, server_label: Option<String>, language: Option<String>) {
         let me = self.clone();
         std::thread::spawn(move || {
             let mut ctx = Ctx::load();
@@ -2586,6 +2686,7 @@ impl Host {
             let label = server_label.as_deref().unwrap_or(&addr);
             let my_gen = me.session_gen.fetch_add(1, Ordering::SeqCst) + 1;
             let mut log = vec![format!("Connecting to {addr}"), format!("Profile: {name}")];
+            diag::log(&format!("Connect: {label} ({addr}) as {name}"));
             me.join_progress("Preparing client", "Checking client files beside vimp.exe…", 0.06, &log);
             me.prefetch(&addr, password.as_deref(), &mut log);
             me.notice("info", &format!("Starting the game on {addr} as {name}..."));
@@ -2593,6 +2694,7 @@ impl Host {
             me.join_progress("Installing mods", &format!("Joining {label}"), 0.86, &log);
             let child = Command::new(std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe")))
                 .args(["play", &addr, "--name", &name])
+                .env("VIMP_WINDOW_LANGUAGE", language.unwrap_or_default())
                 .args(password.iter().flat_map(|p| ["--password".to_string(), p.clone()]))
                 .args(known.then_some("--known-server"))
                 .stdin(Stdio::null())
@@ -2603,6 +2705,7 @@ impl Host {
             let out = child.map_err(|e| e.to_string()).and_then(|c| me.follow_play(c, label, &mut log));
             match out {
                 Ok(o) if o.success => {
+                    diag::log("vimp play ended well: waiting for the game's process");
                     log.push("Game process started".into());
                     *me.playing.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(Playing { addr: addr.clone(), name: server_label.clone(), since: now_ms() / 1000, started: Instant::now() });
@@ -2616,8 +2719,13 @@ impl Host {
                     return;
                 }
                 Ok(o) => {
+                    diag::log(&format!("vimp play failed: {}", o.stderr.trim()));
                     let err = o.stderr.trim().trim_start_matches("vimp: ");
-                    me.notice("bad", if err.is_empty() { "vimp play failed" } else { err });
+                    match err.split_once(crate::NO_GAME_DATA) {
+                        // The game was never opened with this build: what to do, in the player's language.
+                        Some((build, _)) => me.notice_key("bad", "join.err.nodata", &[("build", build)], err),
+                        None => me.notice("bad", if err.is_empty() { "vimp play failed" } else { err }),
+                    }
                 }
                 Err(e) => me.notice("bad", &format!("cannot run vimp play: {e}")),
             }
@@ -2672,7 +2780,7 @@ impl Host {
                     success: false,
                     stderr: format!(
                         "vimp play said nothing for {} s and was stopped. Last: {}. Try again; if it stops at the same place, \
-                         send vimp-launcher.log and the vimp-play log from the game layer's folder.",
+                         send the file that Settings > Save diagnostics makes.",
                         PLAY_STALL.as_secs(),
                         if said.is_empty() { "nothing yet" } else { said.as_str() }
                     ),
@@ -2694,6 +2802,7 @@ impl Host {
             return;
         }
         *said = line.to_string();
+        diag::log(&format!("vimp play: {line}"));
         log.push(line.to_string());
         if log.len() > 40 {
             log.drain(..log.len() - 40);
@@ -2729,6 +2838,7 @@ impl Host {
             match watch_step(stage, started.elapsed(), running, held) {
                 Watch::Stay => continue,
                 Watch::To(next) => {
+                    diag::log(&format!("the game's process is running ({} s after vimp play)", started.elapsed().as_secs()));
                     stage = next;
                     // Not over a newer Connect that is on its way (it waits for nothing of ours).
                     if self.stage.compare_exchange(STAGE_STARTING, next, Ordering::SeqCst, Ordering::SeqCst).is_ok() {
@@ -2739,11 +2849,107 @@ impl Host {
                     if self.session_gen.load(Ordering::SeqCst) != my_gen {
                         return;
                     }
+                    if held {
+                        diag::log(&format!("the game closed ({} s after vimp play)", started.elapsed().as_secs()));
+                    } else {
+                        // Connect comes back with nothing said: say why, and where to look.
+                        self.notice(
+                            "bad",
+                            &format!(
+                                "The game did not open within {} s. Settings > Save diagnostics makes a .zip with the logs to send.",
+                                START_GRACE.as_secs()
+                            ),
+                        );
+                    }
                     let _ = self.stage.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |s| (s != STAGE_LAUNCHING).then_some(STAGE_NONE));
                     self.set_session(STAGE_NONE, "", "");
                     let _ = self.refresh.send(());
                     return;
                 }
+            }
+        }
+    }
+
+    /// Settings > Save diagnostics: VI:MP's logs and a summary of this setup in one .zip beside config.ini
+    /// (diag.rs), shown in Explorer, to send to whoever helps.
+    fn save_diagnostics(&self) {
+        self.notice("info", "Saving diagnostics...");
+        let ctx = Ctx::load();
+        let dir = diag::dir();
+        let mut parts = vec![
+            diag::Part::new("vimp-launcher.log", diag::launcher_log()),
+            diag::Part::new("vimp-launcher.old.log", dir.join("vimp-launcher.old.log")),
+            diag::Part::new("mods-guard.log", dir.join("mods-guard.log")),
+            diag::Part::new("mods-installed.txt", dir.join("mods-installed.txt")),
+            diag::Part { name: "config.ini".into(), path: ctx.cfg_path.clone(), redact: true },
+        ];
+        let mut summary = format!(
+            "VI:MP diagnostics, {} UTC\nVI:MP {} ({})\nWindows: {}\nconfig.ini: {}\n",
+            diag::stamp(now_ms()),
+            update::current(),
+            std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default(),
+            windows_version(),
+            ctx.cfg_path.display()
+        );
+        let stage = match self.stage.load(Ordering::SeqCst) {
+            STAGE_STARTING => "starting (vimp play is done, the game's process was not seen yet)",
+            STAGE_INGAME => "in game (the game's process runs)",
+            STAGE_LAUNCHING => "launching (vimp play runs)",
+            _ => "none",
+        };
+        summary.push_str(&format!("Launcher's game: {stage}; a VI:MP game runs: {}\n", crate::game_running()));
+        let mut names = vec!["game_scarlett_master.exe".to_string()];
+        match ctx.runtime(None, None) {
+            Ok(rt) => {
+                summary.push_str(&format!(
+                    "Build: {}\nGame folder: {}\nProgram: {}\nMods: {}\nGame: {}\n",
+                    rt.label(),
+                    rt.root.display(),
+                    rt.exe.display(),
+                    rt.mods.display(),
+                    ctx.get("game").unwrap_or_else(|| "(the build's own)".into())
+                ));
+                if let Some(n) = rt.exe.file_name() {
+                    names.push(n.to_string_lossy().to_string());
+                }
+                for p in diag::newest(&rt.root, "vimp-play-", ".log", 3) {
+                    let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    parts.push(diag::Part::new(n, p));
+                }
+                for p in diag::newest(&rt.mods, "", ".log", 6) {
+                    let n = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    parts.push(diag::Part::new(format!("mods-{n}"), p));
+                }
+                parts.push(diag::Part::new("mods-vimp.ini", rt.mods.join("vimp.ini")));
+                // The client's log of the last start (vimp.log, or vimp-<name>.log), for why a player saw the prologue.
+                let client = diag::newest(&rt.mods, "vimp", ".log", 8)
+                    .into_iter()
+                    .find(|p| {
+                        let n = p.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+                        n == "vimp.log" || (n.starts_with("vimp-") && n != "vimp-switch.log")
+                    })
+                    .and_then(|p| std::fs::read(p).ok())
+                    .map(|b| String::from_utf8_lossy(&b).into_owned());
+                let launcher = std::fs::read(diag::launcher_log()).ok().map(|b| String::from_utf8_lossy(&b).into_owned());
+                summary.push_str(&format!("\n{}", diag::start_report(client.as_deref(), launcher.as_deref())));
+            }
+            Err(e) => summary.push_str(&format!("Build: none ({e})\n")),
+        }
+        summary.push_str(&format!("\nvimp status\n{}\n", own_output(&["status"])));
+        summary.push_str(&format!("Running now\n{}\n", running_programs(&names)));
+        let out = dir.join("diagnostics").join(format!("vimp-diagnostics-{}", diag::stamp(now_ms()).replace([' ', ':'], "-")));
+        if let Err(e) = diag::gather(&out, &summary, &parts) {
+            self.notice("bad", &format!("Could not save diagnostics: {e}"));
+            return;
+        }
+        match diag::zip(&out) {
+            Ok(zip) => {
+                show_in_explorer(&zip, true);
+                self.notice("ok", &format!("Diagnostics saved: {}. Send that file to whoever helps you.", zip.display()));
+            }
+            Err(e) => {
+                show_in_explorer(&out, false);
+                self.notice("info", &format!("Diagnostics saved in {} (no .zip: {e}). Send that folder.", out.display()));
             }
         }
     }
@@ -2957,6 +3163,60 @@ fn relaunch(exe: &Path) -> Result<(), String> {
     }
 }
 
+/// Opens a folder in Explorer, or (select) the folder that holds a file, with the file picked.
+fn show_in_explorer(path: &Path, select: bool) -> bool {
+    let explorer = std::env::var_os("SystemRoot")
+        .map(|r| PathBuf::from(r).join("explorer.exe"))
+        .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+    let _ = std::fs::create_dir_all(if select { path.parent().unwrap_or(path) } else { path });
+    let mut c = Command::new(explorer);
+    // A Windows path has no quote in it: `/select,"C:\a b\c.zip"` as Explorer reads it.
+    if select {
+        c.raw_arg(format!("/select,\"{}\"", path.display()));
+    } else {
+        c.raw_arg(format!("\"{}\"", path.display()));
+    }
+    c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().is_ok()
+}
+
+/// What this vimp.exe says for `args` (vimp status), for the diagnostics.
+fn own_output(args: &[&str]) -> String {
+    let exe = std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe"));
+    match Command::new(exe).args(args).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW).output() {
+        Ok(o) => format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).trim_end().to_string(),
+        Err(e) => format!("(cannot run: {e})"),
+    }
+}
+
+/// The lines of `tasklist` for these programs (the game, the build's program, vimp): which of them run now.
+fn running_programs(names: &[String]) -> String {
+    let mut c = Command::new("tasklist");
+    c.args(["/FO", "CSV", "/NH"]).stdin(Stdio::null()).creation_flags(CREATE_NO_WINDOW);
+    let Ok(o) = c.output() else { return "(tasklist did not run)".into() };
+    let mut want: Vec<String> = names.iter().map(|n| n.to_ascii_lowercase()).collect();
+    want.extend(["vimp.exe".into(), "vimp-server.exe".into()]);
+    let lines: Vec<String> = String::from_utf8_lossy(&o.stdout)
+        .lines()
+        .filter(|l| {
+            let first = l.split(',').next().unwrap_or("").trim_matches('"').to_ascii_lowercase();
+            want.contains(&first)
+        })
+        .map(str::to_string)
+        .collect();
+    if lines.is_empty() { format!("(none of {})", want.join(", ")) } else { lines.join("\n") }
+}
+
+/// `ver`'s line: Windows' version.
+fn windows_version() -> String {
+    Command::new("cmd")
+        .args(["/C", "ver"])
+        .stdin(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default()
+}
+
 fn wait_for_old(pid: u32) {
     const SYNCHRONIZE: u32 = 0x0010_0000;
     let h = unsafe { OpenProcess(SYNCHRONIZE, 0, pid) };
@@ -3159,6 +3419,12 @@ pub fn run(from_explorer: bool, link: Option<String>) -> Result<(), String> {
     let updated_from = std::env::var("VIMP_UPDATED_FROM").ok();
     std::env::remove_var("VIMP_UPDATED_FROM");
     std::env::remove_var("VIMP_WAIT_PID");
+    diag::rotate(&diag::launcher_log());
+    diag::log(&format!(
+        "VI:MP {} opened: {}",
+        update::current(),
+        std::env::current_exe().map(|p| p.display().to_string()).unwrap_or_default()
+    ));
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
     let window = WindowBuilder::new()
@@ -3572,6 +3838,7 @@ mod tests {
         assert_eq!(check_game_setting("ui_scale", " 1.25 "), Ok("1.25".into()));
         assert!(check_game_setting("ui_scale", "9").is_err());
         assert_eq!(check_game_setting("voice_mode", "open"), Ok("open".into()));
+        assert_eq!(check_game_setting("voice_mode", "listen"), Ok("listen".into()));
         assert!(check_game_setting("server", "1").is_err());
         let mic = "{0.0.1.00000000}.{8a3f1c52-07b1-4c1e-9d8e-2a4b6c8d0e1f}";
         assert_eq!(check_game_setting("voice_input_device", mic), Ok(mic.into()));
@@ -3580,8 +3847,6 @@ mod tests {
         assert_eq!(check_game_setting("trace", ""), Ok("".into()));
         assert_eq!(check_game_setting("trace", "1"), Ok("1".into()));
         assert!(check_game_setting("trace_legacy_log", "").is_err());
-        assert_eq!(check_game_setting("native_tags", "1").unwrap(), "1");
-        assert!(check_game_setting("native_tags", "yes").is_err());
         assert_eq!(check_game_setting("car_copies_max", "96"), Ok("96".into()));
         assert!(check_game_setting("car_copies_max", "501").is_err());
         assert!(check_game_setting("car_copies_max", "0").is_err());
@@ -3599,6 +3864,9 @@ mod tests {
         assert!(check_game_setting("jump_vz_air", "1.2").is_ok());
         assert!(check_game_setting("jump_vz_air", "50").is_err());
         assert!(check_game_setting("jump_vz_air", "0.1").is_err());
+        assert!(check_game_setting("duck_drop_m", "0.28").is_ok());
+        assert!(check_game_setting("duck_drop_m", "0.05").is_err());
+        assert!(check_game_setting("duck_drop_m", "1").is_err());
         assert!(GAME_SETTINGS.iter().all(|(k, d)| check_game_setting(k, d).is_ok()));
         assert_eq!(check_game_setting("chat_lines", "7"), Ok("7".into()));
         assert!(check_game_setting("chat_lines", "0").is_err());
