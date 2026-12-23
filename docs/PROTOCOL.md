@@ -676,6 +676,19 @@ A server's owner can keep its players' logs to find what went wrong in their gam
   `<vimp_server_log_dir>/<UTC date>_<UTC time>.log` (default `server-logs`), one file per start, the lines before
   the cfg was read included; `vimp_server_log_total_mb` (500) for the folder.
 
+## Lua network callbacks
+
+The [callback API](SERVER-API.md#network-callbacks-lua) uses two ordinary reliable EVENT names per resource.
+Reserve `__vimp_cb:req:<resource>` for `(id, method, ...arguments)` and `__vimp_cb:res:<resource>` for
+`(id, true, ...results)` or `(id, false, reason)`. The caller allocates a positive integer ID. The receiver
+replies to the sender of the request. The caller checks the resource, ID and sending peer. Each side
+registers these events on first use of the API. A peer without a listener ignores the event.
+Timeouts and cooldowns are local to the caller. Neither value is part of the EVENT payload.
+
+The server can reuse a player ID before it delivers a whole receive batch to scripts. For an ID
+with a disconnect in the batch, it discards incoming and outgoing callback events in that batch.
+This includes callbacks for a replacement connection if they arrive in the same batch.
+
 ## Limits on a client's events
 
 As FiveM's server (`server/src/ratelimit.rs`): each EVENT takes one token of `netEvent` (50 a second, burst 200);
