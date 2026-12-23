@@ -2507,7 +2507,9 @@ impl Core {
     }
 
     fn flush_relay(&mut self, now: u64) {
-        let ready: Vec<u16> = self.relay_out.iter().filter(|(_, (_, due))| *due <= now).map(|(&i, _)| i).collect();
+        let mut ready: Vec<u16> = self.relay_out.iter().filter(|(_, (_, due))| *due <= now).map(|(&i, _)| i).collect();
+        // The order of a hash is another one each time, and a simulation could not be run again as it was.
+        ready.sort_unstable();
         self.relay_last.retain(|i, _| self.players.contains_key(i));
         let max_dgram = self.cfg.max_dgram_bytes.clamp(512, vimp_proto::SNAPSHOT_MAX_BYTES);
         for i in ready {
@@ -3231,7 +3233,8 @@ impl Core {
                         p.vehicles = true;
                         self.blob_to(id, blob::KIND_HELLO_VEHICLES, &[blob::VEHICLES_PARK | blob::VEHICLES_PUSH | blob::VEHICLES_RAM]);
                         // What it sees now, as it is (it learns of the others as they come into range).
-                        let seen: Vec<u16> = self.players[&id].sees.iter().copied().collect();
+                        let mut seen: Vec<u16> = self.players[&id].sees.iter().copied().collect();
+                        seen.sort_unstable();
                         for net in seen {
                             self.vehicle_state_to(id, net);
                         }
@@ -5249,7 +5252,9 @@ impl Core {
                     }
                 }
             }
-            for &net in p.sees.difference(&sees) {
+            let mut gone: Vec<u16> = p.sees.difference(&sees).copied().collect();
+            gone.sort_unstable();
+            for net in gone {
                 p.tx.push(Item::Gone { net });
                 vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
                 self.rate_next.remove(&(id, net));

@@ -698,6 +698,38 @@ impl Ring {
     }
 }
 
+/// A seed plays the same fight every time, to the datagram, so that one that fails can be run again and looked into: with a
+/// line dead among others that are not, deaths, one who quits, one who joins again and one who walks out of sight.
+#[test]
+fn a_seed_plays_the_same_fight_every_time() {
+    let play = || {
+        let mut r = Ring::new(&mixed(5), net(100, 100, 0.05), 971);
+        r.max_hp = 200;
+        for f in &mut r.f {
+            f.hp = 200;
+        }
+        let mut plan = brawl(5, 971, 2, 3);
+        plan.extend([(1_000, Act::Cut { who: Some(0), dead: true }), (3_000, Act::Cut { who: Some(0), dead: false })]);
+        plan.sort_by_key(|p| p.0);
+        let half = plan.partition_point(|p| p.0 < 5_000);
+        r.play(&plan[..half]);
+        r.quit(4, false);
+        r.rejoin(1);
+        r.f[3].at.pos[0] += 5_000.0;
+        r.run(3_000);
+        r.f[3].at.pos[0] -= 5_000.0;
+        let rest: Vec<_> = plan[half..].iter().map(|p| (p.0 - 5_000, p.1)).collect();
+        r.play(&rest);
+        r.run(LONGEST_MS);
+        let all: Vec<_> = r.f.iter().map(|f| format!("{:?} {:?} {:?} {:?}", f.met, f.seen, f.hurts, f.died)).collect();
+        (r.w.net.sent, r.w.net.lost, r.down, all)
+    };
+    let first = play();
+    for _ in 0..3 {
+        assert!(play() == first, "another fight with the same seed");
+    }
+}
+
 /// Lines that go dead for two seconds in the middle of a fight (the attacker's, the victim's, everyone's), and a network that
 /// stops for 300 ms every second and then hands everything over at once: nothing is lost, nothing comes twice.
 #[test]
