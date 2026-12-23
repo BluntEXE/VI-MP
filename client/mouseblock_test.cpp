@@ -189,6 +189,20 @@ int main() {
         sum.add(h);
         check(sum.reports[R_RAW_DATA] == 624 && sum.motion == 3680, "periods add up");
     }
+    {  // an import entry another mod took first (#472), and which function a read goes on to
+        const uintptr_t real = 0x1000, hook = 0x2000, other = 0x3000;
+        check(nextFor(real, real, hook, false) == real, "user32's own: the hook calls user32");
+        check(nextFor(other, real, hook, false) == other, "another mod's stub: the hook calls the stub");
+        check(nextFor(other, real, hook, true) == real, "an older vimp.asi's hook: user32, not the stale hook");
+        check(nextFor(hook, real, hook, false) == 0, "ours already: left alone");
+        check(nextFor(0, real, hook, false) == 0, "an empty entry: left alone");
+        const Chain chains[2] = {{0x400000, 0x500000, other}, {0x700000, 0x710000, 0x4000}};
+        check(nextOf(chains, 2, 0x401234, real) == other, "a read from the chained module goes to its stub");
+        check(nextOf(chains, 2, 0x70ffff, real) == 0x4000, "the second chain, at its last byte");
+        check(nextOf(chains, 2, 0x500000, real) == real, "just past the module: user32");
+        check(nextOf(chains, 2, 0x3ff000, real) == real, "another module: user32");
+        check(nextOf(chains, 0, 0x401234, real) == real, "no chains yet: user32");
+    }
     std::printf("mouseblock_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

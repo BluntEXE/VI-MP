@@ -79,15 +79,24 @@ cargo test --release
 
 - **The submodule comes first.** The server's script tests read the example server in `server-data/`; without it
   they fail with missing files, not with a clear message.
+- `bot/tests/lanes_observed.rs` plays every `--synctest` lane against the server in memory and judges what another
+  player receives; `vimp-bot --synctest --check` does it over real sockets (docs/SYNC-TEST-CHECKLIST.md).
 - On Linux, test the crates that build there: `cargo test --release -p vimp-proto -p vimp-server -p vimp-bot`.
 - The wire format exists twice, in `proto/` (Rust) and `client/wire.h` (C++). A change to one needs the other, and
-  both have tests (`cargo test -p vimp-proto`, and `wire_test` in the client's CMake project).
-- A pull request runs `.github/workflows/test.yml`: the Linux tests above, `client/integrity_test.cpp` built with
-  g++ (the report of the game's files, which has one row per game layer), and the launcher's tests on Windows
+  both have tests (`cargo test -p vimp-proto`, and `wire_test`, below).
+- **The client's tests that need no game** (how a copy walks, follows, crouches, aims, takes hits...):
+  `tools/test-client.sh` builds every `client/*_test.cpp` that does not need Windows with g++ and runs them, a new
+  one too, without adding it anywhere. With `--server target/release/vimp-server` it also runs `wire_test`: the
+  client's protocol code against that server, with 30 % of the datagrams lost each way.
+- A pull request runs `.github/workflows/test.yml`: the Linux tests above, `tools/test-client.sh` with the server,
+  and the launcher's tests on Windows
   (`cargo test -p vimp`, how it finds each layer). The release workflow runs `cargo test` on Windows before it
   publishes. Nothing runs the game: say in the pull request what you tested there. The same tests run on each push to
   `develop`, and only those runs save the CI caches (Rust's built dependencies, the ViceHook SDK): a pull request
   reads them from `develop` but never writes its own.
+- For changes to the client or its script runtimes, the Windows CI job builds JavaScript and C# support and runs
+  portable client tests. It checks all changes in a push or pull request and builds the client and `scripts_test`
+  sequentially, since both build the same C# client project after linking.
 - **A game layer (larp, VODKA, VIctory...) is tested in three places**, one row per build in each: how the launcher
   finds it (`cli/src/runtime.rs`, `finds_each_layout` and `names_each_build`), where the client places its files
   (`client/integrity_test.cpp`) and what the server makes of its report (`server/src/integrity.rs`, `BUILDS`). A
@@ -98,6 +107,33 @@ cargo test --release
   `tools\test-ports.ps1 <folder>...` does the same with the builds installed on a PC, and closes each game as
   soon as the client is loaded in it.
 - Launcher translations: `node tools/i18n-check.mjs` ([TRANSLATING.md](TRANSLATING.md)).
+- [Game frame capture](CLIENT-API.md#game-frame-capture) on Windows: build the CMake targets `shot_test`,
+  `frame_capture_test` and `scripts_test` in Release. Run `shot_test.exe` for pixels and sizing,
+  `frame_capture_test.exe` for Direct3D 12 readback and JPEG decoding on WARP (the software adapter), and
+  `scripts_test.exe --draw-test` for callback routing and resource restarts. `node client/js_screenshot_test.mjs`
+  tests JS references with a simulated host. In the game, compare captures before and after opening a page,
+  check a resize and a resource restart during a burst, and watch frame times and memory over repeated shots.
+  Software adapter timings do not predict performance on the player's GPU.
+- Live game view: `node --test cli/tests/game_view.mjs cli/tests/game_view_rtc.mjs` exercises the browser
+  API with fake frames, including callback errors, signalling cancellation and WebRTC recovery.
+  On a Windows desktop with Direct3D 12 and WebView2, build `vimp.exe` and run the following from the repo root.
+  The integration test draws changing colours into an off-screen swap chain, takes JPEG screenshots before
+  opening a page and while the live feed runs, checks the WebGL pixels before
+  and after a resize, checks that a slow source delivers more than one picture every two presents, verifies
+  the first frame after reopening the view, digital zoom and changing video decoded by a local WebRTC peer,
+  checks track shutdown, then opens a raw texture. The CfxLua test exercises the example's real client and
+  server handlers with controlled event delivery, including cancellation, viewer changes and relay checks.
+  Run from the repository root. These tests need no game or external service.
+
+  ```
+  cargo build --release -p vimp
+  cmake --build build\client --config Release --target shot_test game_view_calls_test game_view_test
+  build\client\Release\shot_test.exe
+  build\client\Release\game_view_calls_test.exe
+  build\client\Release\game_view_test.exe target\release\vimp.exe
+  ```
+
+  See [Live game view](NUI.md#live-game-view-in-a-resource-page) for the in-game check.
 - Network changes are measured with `tools/netbench` ([NETBENCH.md](NETBENCH.md)).
 
 ## Test in the game on one PC

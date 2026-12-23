@@ -61,6 +61,9 @@ struct Recording {
     slices: Vec<Slice>,
     strings: Vec<String>,
     ids: HashMap<String, u32>,
+    js_timers: Option<Vec<(String, String, u64, u64)>>,
+    js_timers_dropped: u64,
+    js_timers_failed: bool,
 }
 
 impl Recording {
@@ -105,11 +108,28 @@ impl Recording {
         let mut out = String::with_capacity(400 + self.slices.len() * 130);
         let _ = write!(
             out,
-            "{{\"displayTimeUnit\":\"ms\",\"otherData\":{{\"app\":\"VI:MP\",\"side\":\"{side}\",\"frames\":{}}},\"traceEvents\":[\
+            "{{\"displayTimeUnit\":\"ms\",\"otherData\":{{\"app\":\"VI:MP\",\"side\":\"{side}\",\"frames\":{}",
+            self.frames
+        );
+        if self.js_timers_failed {
+            out.push_str(",\"jsTimerError\":true");
+        }
+        if let Some(timers) = &self.js_timers {
+            let _ = write!(out, ",\"jsTimerDropped\":{},\"jsTimers\":[", self.js_timers_dropped);
+            for (i, (res, kind, count, us)) in timers.iter().enumerate() {
+                if i > 0 { out.push(','); }
+                out.push_str("{\"resource\":\"");
+                escape(&mut out, res);
+                out.push_str("\",\"kind\":\"");
+                escape(&mut out, kind);
+                let _ = write!(out, "\",\"count\":{count},\"us\":{us}}}");
+            }
+            out.push(']');
+        }
+        let _ = write!(out, "}},\"traceEvents\":[\
              {{\"name\":\"process_name\",\"ph\":\"M\",\"pid\":1,\"tid\":1,\"args\":{{\"name\":\"VI:MP {side}\"}}}},\
              {{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":1,\"args\":{{\"name\":\"Frames\"}}}},\
-             {{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":2,\"args\":{{\"name\":\"Resources\"}}}}",
-            self.frames
+             {{\"name\":\"thread_name\",\"ph\":\"M\",\"pid\":1,\"tid\":2,\"args\":{{\"name\":\"Resources\"}}}}"
         );
         // In the order they began, the outer one first; a slice is written when it ends, so the outer one is later.
         let mut order: Vec<usize> = (0..self.slices.len()).collect();
@@ -204,6 +224,25 @@ impl Profiler {
 
     pub(crate) fn recording_filter(&self) -> String {
         self.rec.lock().unwrap().only.clone()
+    }
+
+    pub(crate) fn ending_frame(&self) -> bool {
+        let r = self.rec.lock().unwrap();
+        let closing = r.open.iter().filter(|o| o.kept).count() + usize::from(r.frame_at.is_some());
+        r.on && (r.slices.len().saturating_add(closing) >= MAX_SLICES || (r.left == 1 && r.frame_at.is_some()))
+    }
+
+    pub(crate) fn js_timers(&self, rows: Vec<(String, String, u64, u64)>, dropped: u64) {
+        let mut r = self.rec.lock().unwrap();
+        if r.on {
+            r.js_timers = Some(rows);
+            r.js_timers_dropped = dropped;
+        }
+    }
+
+    pub(crate) fn js_timers_failed(&self) {
+        let mut r = self.rec.lock().unwrap();
+        if r.on { r.js_timers_failed = true; }
     }
 
     fn now(&self) -> u64 {

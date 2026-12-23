@@ -399,6 +399,22 @@ impl Resource {
         Self::read(name, dir, false)
     }
 
+    /// Read only the sandboxed manifest, rejecting the legacy plain-text fallback for autoreload.
+    pub(crate) fn load_checked(name: &str, dir: &Path) -> Result<Resource, String> {
+        use std::io::Read;
+        const MAX_RELOAD_MANIFEST: u64 = 1 << 20;
+        let file = ["fxmanifest.lua", "__resource.lua"].into_iter().find(|f| dir.join(f).is_file());
+        let Some(file) = file else { return Err(format!("{name}: no fxmanifest.lua in {}", dir.display())) };
+        let mut src = Vec::new();
+        std::fs::File::open(dir.join(file)).and_then(|f| f.take(MAX_RELOAD_MANIFEST + 1).read_to_end(&mut src))
+            .map_err(|e| format!("{name}: {file}: {e}"))?;
+        if src.len() as u64 > MAX_RELOAD_MANIFEST {
+            return Err(format!("{name}: {file} exceeds 1 MiB"));
+        }
+        let manifest = eval_manifest(file, &src, true).map_err(|e| format!("{name}: invalid manifest: {e}"))?;
+        Ok(Resource { name: name.to_string(), dir: dir.to_path_buf(), manifest })
+    }
+
     fn read(name: &str, dir: &Path, quiet: bool) -> Result<Resource, String> {
         let file = ["fxmanifest.lua", "__resource.lua"].into_iter().find(|f| dir.join(f).is_file());
         let Some(file) = file else { return Err(format!("{name}: no fxmanifest.lua in {}", dir.display())) };
@@ -431,6 +447,7 @@ impl Resource {
         let mut v = self.client_scripts();
         let mut extra = self.manifest.files();
         extra.extend(self.manifest.first("ui_page"));
+        extra.extend(self.manifest.first("loadscreen"));
         extra.extend(self.manifest.maps());
         for f in expand(&self.dir, &extra) {
             if !v.contains(&f) {
@@ -639,7 +656,6 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     // Phase 3 (traffic)
     "vimp_traffic_radius",
     // Phase 5 (player & vehicle polish)
-    "vimp_melee_guarded",
     "vimp_look_sync",
     "vimp_ladder_sync",
     // The game's full map for everyone: the key that opens it, and the fog lifted (client/mapreveal.h)

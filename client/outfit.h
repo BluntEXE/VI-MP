@@ -104,7 +104,7 @@ inline Refs keepPlausible(const Refs& in) {
 }
 
 // Opaque resource snapshot, separate from the wire protocol. A complete capture preserves reference
-// order, the capture scale, model and build, so a future restore can reject an incompatible snapshot.
+// order, the capture scale, model and build, so a restore (refsFromToken) can reject an incompatible snapshot.
 inline std::string refsToken(uint32_t build, uint64_t model, const Refs& refs) {
     if (!build || !model || refs.empty() || refs.refs.size() > static_cast<size_t>(kMaxRefs) ||
         !std::isfinite(refs.scale)) return {};
@@ -124,12 +124,64 @@ inline std::string refsToken(uint32_t build, uint64_t model, const Refs& refs) {
     return token;
 }
 
+// Reads a refsToken back. Null when `out` holds its references, otherwise why not: only a token refsToken would write
+// again, byte for byte, for this build and this model is taken (a reference of another build may name nothing).
+inline const char* refsFromToken(const std::string& token, uint32_t build, uint64_t model, Refs& out) {
+    constexpr size_t kBuildAt = 3, kModelAt = kBuildAt + 8 + 1, kRefsAt = kModelAt + 16 + 1;
+    if (token.size() <= kRefsAt || token.size() > kRefsAt + 2 * (8 + 12 * static_cast<size_t>(kMaxRefs)) ||
+        (token.size() - kRefsAt) % 2 || token.compare(0, kBuildAt, "v1:") != 0 || token[kModelAt - 1] != ':' ||
+        token[kRefsAt - 1] != ':') return "not a snapshot";
+    const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    uint64_t head[2] = {0, 0};
+    for (size_t i = kBuildAt; i < kRefsAt - 1; ++i) {
+        if (i == kModelAt - 1) continue;
+        const int d = digit(token[i]);
+        if (d < 0) return "not a snapshot";
+        uint64_t& v = head[i >= kModelAt];
+        v = (v << 4) | static_cast<uint64_t>(d);
+    }
+    if (head[0] != build) return "another build's snapshot";
+    if (head[1] != model) return "another model's snapshot";
+    std::vector<uint8_t> bytes;
+    for (size_t i = kRefsAt; i < token.size(); i += 2) {
+        const int hi = digit(token[i]), lo = digit(token[i + 1]);
+        if (hi < 0 || lo < 0) return "not a snapshot";
+        bytes.push_back(static_cast<uint8_t>(hi << 4 | lo));
+    }
+    Refs refs;
+    if (!readRefs(bytes, refs) || refsToken(build, model, refs) != token) return "not a snapshot";
+    out = std::move(refs);
+    return nullptr;
+}
+
+// An item asked for without a style: in an outfit of the game's pool its plain style has a name of its own.
+constexpr uint32_t poolVariant(uint32_t variant) {
+    return variant ? variant : 0x44E21C90u;
+}
+
 // The worn-item default variant is pack zero for the one-piece loader.
 constexpr uint32_t piecePack(uint32_t variant) {
     return variant == 0x44E21C90u ? 0u : variant;
 }
 constexpr bool pieceExpired(uint64_t started, uint64_t now) {
     return now >= started && now - started >= 8000;
+}
+// The same for an outfit asset. A script asks in the middle of a frame, so `now`, read when the frame began, can be
+// before `started`: that is no time at all, not 584 million years.
+constexpr uint64_t since(uint64_t started, uint64_t now) { return now > started ? now - started : 0; }
+constexpr bool refsExpired(uint64_t started, uint64_t now) { return since(started, now) > 15000; }
+
+// A one-piece key the way the game's builder makes one (item, pack, body, every LOD), for an item the builder does not
+// know: it knows the catalog only, not the heads, eyes and beards of people's models (Kerosene, wardrobe.cpp extraKey).
+inline void plainPieceKey(uint8_t key[16], uint32_t item, uint32_t pack, uint32_t gender) {
+    const uint32_t p = pack ? pack : 0x44E21C90u;
+    std::memset(key, 0, 16);
+    std::memcpy(key, &item, 4);
+    std::memcpy(key + 4, &p, 4);
+    key[8] = static_cast<uint8_t>((gender & 1) << 4 | 1);
+    key[9] = 0x04;
+    key[10] = 0x0F;
+    key[11] = 0xFF;
 }
 
 struct Item {
@@ -308,6 +360,27 @@ inline int missing(const List& want, const List& worn) {
     return n;
 }
 
+// What an applied outfit left off and goes on one piece at a time after it. The outfit commands take only items that
+// have a slot, and the barber's beards and the makeup have none; and the game refuses some heads and eyes of people's
+// models in a list, though the ped they come from wears them. `cat` is each item's slot here, looked up by the caller.
+// An item whose slot another item of the list has taken stays off: the game chose between the two.
+constexpr size_t kMaxLoose = 24;
+inline List leftOff(const List& want, const List& worn) {
+    List out;
+    for (const Item& w : want) {
+        bool skip = !w.hash;
+        for (const Item& x : worn) {
+            if (x.samePiece(w)) skip = true;
+            if (skip) break;
+            if (!w.cat || x.cat != w.cat) continue;
+            for (const Item& other : want) skip = skip || other.samePiece(x);
+        }
+        for (const Item& o : out) skip = skip || o.samePiece(w);
+        if (!skip && out.size() < kMaxLoose) out.push_back(w);
+    }
+    return out;
+}
+
 // 1:1 check when categories were sent (Kerosene-style); falls back to missing().
 inline int missingStrict(const List& want, const List& worn) {
     if (!wantsKeyFormat(want)) return missing(want, worn);
@@ -439,8 +512,28 @@ struct Dress {
         again = false;
         phase = FINISHED;
     }
+    // Its outfit is on and was read back: all that is left is to keep it (kKeep), so the next copy can have the turn.
+    bool settled() const { return phase == APPLIED && checked; }
+    // Waiting for the turn: it starts, or has a pass left once the outfit of the pass before was released.
+    bool waits() const { return phase == START; }
     // After DONE: whether every item was put on (or, if it could not be read, the outfit was applied).
     bool ok() const { return succeeded; }
 };
+
+// How many copies keep an outfit of the game's pool at once: the one being put on and those only kept.
+constexpr int kMaxKept = 6;
+
+// Which copy is dressed next: the lowest. A copy never dressed goes before one that changes clothes, and a near one
+// before a far one; each second of waiting counts as 10 m nearer, so none waits on the others forever.
+inline float turn(float dist, uint64_t waitedMs, bool dressedBefore) {
+    return dist - static_cast<float>(waitedMs) * 0.01f + (dressedBefore ? 200.0f : 0.0f);
+}
+
+// How many of `total` items are on, with `missing` of them not (never below 0: `missing` may count more items than the
+// ones that were put in).
+inline size_t itemsOn(size_t total, int missing) {
+    const size_t off = missing > 0 ? static_cast<size_t>(missing) : 0;
+    return off < total ? total - off : 0;
+}
 
 }  // namespace outfit

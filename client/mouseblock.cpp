@@ -4,11 +4,14 @@
 // thread.
 #include "mouseblock.h"
 
+#include "importhook.h"
+
 #include <intrin.h>
 #include <psapi.h>
 
 #include <algorithm>
 #include <atomic>
+#include <cstring>
 #include <vector>
 
 #pragma intrinsic(_ReturnAddress)
@@ -32,6 +35,7 @@ std::atomic<uintptr_t> g_firstCaller[R_COUNT];
 bool g_said[R_COUNT] = {};
 
 std::vector<HMODULE> g_done;  // modules already looked at
+
 int g_entries = 0;            // imports pointed at the hooks
 uint64_t g_nextLook = 0;
 int g_looks = 0;
@@ -39,6 +43,23 @@ std::atomic<bool> g_readerReady{false};
 bool g_wasOn = false;
 uint64_t g_since = 0;
 std::string g_why;
+
+// Modules whose import held another mod's hook (written on the game's thread before the entry points at ours, then
+// published by the count; never changed after).
+constexpr int kChains = 16;
+Chain g_dataChains[kChains], g_bufferChains[kChains];
+std::atomic<int> g_dataChainCount{0}, g_bufferChainCount{0};
+
+// The entries pointed at the hooks, and what each goes back to in restore().
+struct Taken {
+    ULONG_PTR* at;
+    ULONG_PTR hook, back;
+};
+std::vector<Taken> g_taken;
+
+// A hook that calls another mod's, which reads through an import of its own we also took: only the outermost read
+// (the game's) is emptied and counted; the mod's sees the report as it came.
+thread_local int g_depth = 0;
 
 void say(const char* fmt, ...) {
     if (!g_log) return;
@@ -75,7 +96,12 @@ void seen(int route, void* caller) {
 }
 
 UINT WINAPI hookData(HRAWINPUT input, UINT command, LPVOID data, PUINT size, UINT headerSize) {
-    const UINT got = g_realData(input, command, data, size, headerSize);
+    const auto next = reinterpret_cast<DataFn>(nextOf(g_dataChains, g_dataChainCount.load(std::memory_order_acquire),
+                                                      reinterpret_cast<uintptr_t>(_ReturnAddress()),
+                                                      reinterpret_cast<uintptr_t>(g_realData)));
+    ++g_depth;
+    const UINT got = next(input, command, data, size, headerSize);
+    if (--g_depth) return got;
     // A layer that asks with another header size (a 32-bit layout) is left alone: the offsets here are 64-bit ones.
     if (command != RID_INPUT || !data || got == static_cast<UINT>(-1) || got < sizeof(RAWINPUTHEADER) ||
         headerSize != sizeof(RAWINPUTHEADER))
@@ -91,7 +117,12 @@ UINT WINAPI hookData(HRAWINPUT input, UINT command, LPVOID data, PUINT size, UIN
 
 UINT WINAPI hookBuffer(PRAWINPUT data, PUINT size, UINT headerSize) {
     const UINT bytes = data && size ? *size : 0;  // with a buffer, *size is its size
-    const UINT got = g_realBuffer(data, size, headerSize);
+    const auto next = reinterpret_cast<BufferFn>(
+        nextOf(g_bufferChains, g_bufferChainCount.load(std::memory_order_acquire),
+               reinterpret_cast<uintptr_t>(_ReturnAddress()), reinterpret_cast<uintptr_t>(g_realBuffer)));
+    ++g_depth;
+    const UINT got = next(data, size, headerSize);
+    if (--g_depth) return got;
     if (!data || !got || got == static_cast<UINT>(-1) || headerSize != sizeof(RAWINPUTHEADER)) return got;
     Held h;
     const bool on = g_on.load(std::memory_order_relaxed);
@@ -100,31 +131,6 @@ UINT WINAPI hookBuffer(PRAWINPUT data, PUINT size, UINT headerSize) {
         if (on) add(h);
     }
     return got;
-}
-
-// The import table of a module, its entries that hold `from` set to `to`. Returns the entries changed.
-int repoint(HMODULE m, ULONG_PTR from, ULONG_PTR to) {
-    __try {
-        auto base = reinterpret_cast<uint8_t*>(m);
-        auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
-        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
-        auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
-        if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
-        auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
-        if (!dir.VirtualAddress) return 0;
-        int n = 0;
-        for (auto d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; ++d) {
-            for (auto t = reinterpret_cast<IMAGE_THUNK_DATA*>(base + d->FirstThunk); t->u1.Function; ++t) {
-                if (t->u1.Function != from) continue;
-                DWORD old = 0;
-                if (!VirtualProtect(&t->u1.Function, sizeof(ULONG_PTR), PAGE_READWRITE, &old)) continue;
-                t->u1.Function = to;
-                VirtualProtect(&t->u1.Function, sizeof(ULONG_PTR), old, &old);
-                ++n;
-            }
-        }
-        return n;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
 std::string baseName(const wchar_t* path) {
@@ -144,6 +150,63 @@ std::string moduleOf(uintptr_t at) {
         !GetModuleFileNameW(m, path, MAX_PATH))
         return "an unknown module";
     return baseName(path);
+}
+
+// Writes `v` into an import entry.
+bool put(ULONG_PTR* at, ULONG_PTR v) {
+    DWORD old = 0;
+    if (!VirtualProtect(at, sizeof(ULONG_PTR), PAGE_READWRITE, &old)) return false;
+    *at = v;
+    VirtualProtect(at, sizeof(ULONG_PTR), old, &old);
+    return true;
+}
+
+// The chain of module m, made on first need: false when m already chains to another function, or there is no room.
+bool chainTo(Chain* chains, std::atomic<int>& count, HMODULE m, uintptr_t next) {
+    const int n = count.load(std::memory_order_relaxed);
+    const auto lo = reinterpret_cast<uintptr_t>(m);
+    for (int i = 0; i < n; ++i)
+        if (chains[i].lo == lo) return chains[i].next == next;
+    MODULEINFO mi = {};
+    if (n >= kChains || !K32GetModuleInformation(GetCurrentProcess(), m, &mi, sizeof mi)) return false;
+    chains[n] = Chain{lo, lo + mi.SizeOfImage, next};
+    count.store(n + 1, std::memory_order_release);
+    return true;
+}
+
+// Points a module's imports of `fn` at `hook`: found by name, or by user32's address when imported by ordinal.
+// `via`: another mod's hook the entry held, which `hook` now calls (0: none). Returns the entries changed.
+int repoint(HMODULE m, const char* fn, ULONG_PTR real, ULONG_PTR hook, Chain* chains, std::atomic<int>& count,
+            HMODULE self, uintptr_t& via) {
+    __try {
+        auto base = reinterpret_cast<uint8_t*>(m);
+        auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return 0;
+        auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE) return 0;
+        auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (!dir.VirtualAddress) return 0;
+        int n = 0;
+        for (auto d = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; ++d) {
+            for (auto t = reinterpret_cast<IMAGE_THUNK_DATA*>(base + d->FirstThunk); t->u1.Function; ++t) {
+                const ULONG_PTR held = t->u1.Function;
+                if (held != real) {
+                    const char* name = importhook::importName(base, *d, t);
+                    if (!name || std::strcmp(name, fn) != 0) continue;
+                }
+                const ULONG_PTR next = nextFor(held, real, hook, importhook::inOlderClient(held, self));
+                if (!next) continue;
+                if (next != real) {
+                    if (!chainTo(chains, count, m, next)) continue;
+                    via = next;
+                }
+                if (!put(&t->u1.Function, hook)) continue;
+                g_taken.push_back(Taken{&t->u1.Function, hook, next});
+                ++n;
+            }
+        }
+        return n;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
 // Looks at the process's modules: the layer's and the game's, not Windows' own, not ViceHook's, not ours (as
@@ -170,14 +233,24 @@ void look() {
         wchar_t path[MAX_PATH] = {};
         GetModuleFileNameW(m, path, MAX_PATH);
         if (wl && _wcsnicmp(path, win, wl) == 0) continue;
-        const int d = repoint(m, reinterpret_cast<ULONG_PTR>(g_realData), reinterpret_cast<ULONG_PTR>(&hookData));
-        const int b = repoint(m, reinterpret_cast<ULONG_PTR>(g_realBuffer), reinterpret_cast<ULONG_PTR>(&hookBuffer));
+        uintptr_t viaData = 0, viaBuffer = 0;
+        const int d = repoint(m, "GetRawInputData", reinterpret_cast<ULONG_PTR>(g_realData),
+                              reinterpret_cast<ULONG_PTR>(&hookData), g_dataChains, g_dataChainCount, self, viaData);
+        const int b =
+            repoint(m, "GetRawInputBuffer", reinterpret_cast<ULONG_PTR>(g_realBuffer),
+                    reinterpret_cast<ULONG_PTR>(&hookBuffer), g_bufferChains, g_bufferChainCount, self, viaBuffer);
         if (!d && !b) continue;
         g_entries += d + b;
         if (d) g_readerReady.store(true, std::memory_order_release);
         say("mouse: a page with the cursor keeps the raw mouse from %s (%d import(s) of GetRawInputData, %d of "
             "GetRawInputBuffer)",
             baseName(path).c_str(), d, b);
+        if (viaData)
+            say("mouse: %s's GetRawInputData already went to %s, which the filter calls first", baseName(path).c_str(),
+                moduleOf(viaData).c_str());
+        if (viaBuffer)
+            say("mouse: %s's GetRawInputBuffer already went to %s, which the filter calls first",
+                baseName(path).c_str(), moduleOf(viaBuffer).c_str());
     }
 }
 
@@ -229,11 +302,13 @@ bool hideButton(int vk, SHORT real, void* caller) {
 
 void restore() {
     g_on.store(false, std::memory_order_relaxed);
-    if (!g_realData || !g_realBuffer) return;
-    for (HMODULE m : g_done) {
-        repoint(m, reinterpret_cast<ULONG_PTR>(&hookData), reinterpret_cast<ULONG_PTR>(g_realData));
-        repoint(m, reinterpret_cast<ULONG_PTR>(&hookBuffer), reinterpret_cast<ULONG_PTR>(g_realBuffer));
+    for (const Taken& t : g_taken) {
+        __try {
+            if (*t.at == t.hook) put(t.at, t.back);
+        } __except (EXCEPTION_EXECUTE_HANDLER) {
+        }
     }
+    g_taken.clear();
 }
 
 }  // namespace mouseblock

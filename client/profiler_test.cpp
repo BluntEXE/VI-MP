@@ -87,6 +87,9 @@ int main() {
     using A = prof::Ask;
     auto ask = [](const char* s) { return prof::parse(words(s)); };
     CHECK(ask("profiler").what == A::HELP && ask("profiler HELP").what == A::HELP && ask("profiler status").what == A::STATUS);
+    CHECK(ask("profiler nui").what == A::NUI && ask("profiler nui").seconds == 10);
+    CHECK(ask("profiler nui 60").what == A::NUI && ask("profiler nui 60").seconds == 60);
+    CHECK(ask("profiler nui 0").what == A::BAD && ask("profiler nui 61").what == A::BAD && ask("profiler nui 5 extra").what == A::BAD);
     CHECK(ask("profiler record 500").what == A::START && ask("profiler record 500").frames == 500);
     CHECK(ask("profiler record start").what == A::START && ask("profiler record start").frames == 0);
     CHECK(ask("profiler record stop").what == A::STOP && ask("profiler resource stop").what == A::STOP);

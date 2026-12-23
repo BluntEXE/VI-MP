@@ -61,6 +61,9 @@ use tao::window::WindowBuilder;
 use wry::http::{header::CONTENT_TYPE, Request, Response};
 use wry::{WebContext, WebViewBuilder};
 
+#[path = "game_view.rs"]
+mod game_view;
+
 // Frame kinds (client/nui.cpp has the same).
 const TO_FILE: u8 = 1;
 const TO_PAGE: u8 = 2;
@@ -84,6 +87,7 @@ const FROM_SURFACE: u8 = 15;
 // In-game mode only: vimp.asi cannot show the pictures or take the game's input (it says why in its log): back to
 // the window over the game. No fields.
 const TO_SURFACE_OFF: u8 = 16;
+const FROM_GAME_VIEW: u8 = 18;
 /// In-game mode: how long the capture may run, with a page shown, before its first picture; past it the window
 /// mode takes over (vimp.asi has not heard FROM_SURFACE yet, so it is still in the window mode).
 const FIRST_PICTURE_WAIT: Duration = Duration::from_secs(10);
@@ -720,14 +724,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .with_devtools(std::env::var_os("VIMP_NUI_DEVTOOLS").is_some())
         .with_url("http://nui.localhost/");
     // In-game mode: the window is off-screen, so Chromium must not count it as hidden (it would stop drawing and
-    // slow the pages' timers). wry's own defaults are kept.
+    // slow the pages' timers).
     let builder = if surface_mode {
         use wry::WebViewBuilderExtWindows;
-        builder.with_additional_browser_args(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
-             --disable-backgrounding-occluded-windows --disable-renderer-backgrounding \
-             --disable-background-timer-throttling",
-        )
+        builder.with_additional_browser_args(SURFACE_BROWSER_ARGS)
     } else {
         builder
     };
@@ -735,6 +735,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .build(&window)
         .map_err(|e| format!("nui: cannot start WebView2 (is the WebView2 runtime installed?): {e}"))?;
     install_cfx_nui_protocol(&webview, cfx_files);
+    let views = game_view::install(&webview, writer.clone(), surface_mode);
     if std::env::var_os("VIMP_NUI_DEVTOOLS").is_none() {
         game_like(&webview);
     }
@@ -981,6 +982,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                         capture_since = None;
                         capture_failed = true;
                         surface_on.set(false);
+                        views.borrow_mut().disable();
                         set_page_scale(&webview, 0.0);
                         shown = false;
                         last = (0, 0, 0, 0);
@@ -1123,6 +1125,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             return;
                         }
                         pages.insert(res.clone());
+                        views.borrow_mut().page(&res, &path);
                         let origin = cfx_origin(&res);
                         let url = format!("{origin}/{path}");
                         emit(RootMsg::plain(format!(
@@ -1135,6 +1138,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     TO_DROP => {
                         let res = s(0);
                         pages.remove(&res);
+                        views.borrow_mut().drop_page(&res);
                         files.lock().unwrap().remove(&res.to_ascii_lowercase());
                         if let Some(eff) = focus.drop_resource(&res) {
                             if !surface_on.get() {
@@ -1829,7 +1833,11 @@ fn prepare_resource_bytes(res: &str, file: &str, bytes: Vec<u8>) -> Vec<u8> {
     if ty.starts_with("text/html") {
         let raw = String::from_utf8_lossy(&bytes);
         let rewritten = rewrite_nui_urls(&raw);
-        let shim = format!("<script>{}</script>", SHIM.replace("__RES__", &js_str(res)));
+        let shim = format!(
+            "<script>{}\n{}</script>",
+            SHIM.replace("__RES__", &js_str(res)),
+            include_str!("game_view.js")
+        );
         let at = find_html_inject_offset(&rewritten);
         let mut out = String::with_capacity(rewritten.len() + shim.len());
         out.push_str(&rewritten[..at]);
@@ -2150,38 +2158,51 @@ iframe{position:fixed;inset:0;width:100%;height:100%;border:0;background:transpa
 iframe.focus{pointer-events:auto;z-index:1000000}
 iframe.personal{z-index:0;pointer-events:none}iframe.personal.hide{visibility:hidden}
 </style></head><body><script>
-const frames={},calls={};let next=1,order=0,focusState={res:'',kb:false,cursor:false};
+const frames={},calls=new Map(),CALL_TIMEOUT=30000;let next=1,order=0,focusState={res:'',kb:false,cursor:false};
 const deliver=(fr,d)=>{try{fr.el.contentWindow.postMessage(d,fr.origin)}catch(e){}};
+const forgetCall=id=>{const c=calls.get(id);if(!c)return;
+ calls.delete(id);c.frame.pending.delete(c.key);clearTimeout(c.timer);return c};
+const replyCall=(id,text,error)=>{const c=forgetCall(id);if(!c||frames[c.frame.res]!==c.frame)return;
+ deliver(c.frame,{__vimpReply:1,id:c.localId,gen:c.gen,text:text==null||text===''?'{}':String(text),error})};
 const applyFrameFocus=fr=>{const on=fr.res===focusState.res&&(focusState.kb||focusState.cursor);
  fr.el.classList.toggle('focus',on&&focusState.cursor);fr.el.style.zIndex=on?'1000000':String(fr.z);
  if(on&&focusState.kb&&fr.ready){fr.el.focus();try{fr.el.contentWindow.focus()}catch(e){}}};
 const markReady=fr=>{if(fr.ready)return;fr.ready=true;for(const m of fr.q)deliver(fr,m);fr.q.length=0;applyFrameFocus(fr)};
 window.__vimpPage=(res,url,origin)=>{__vimpDrop(res);const el=document.createElement('iframe');
  el.setAttribute('allowtransparency','true');el.setAttribute('allow','clipboard-read; clipboard-write; autoplay');
- const fr={res,el,origin:origin||new URL(url,location.href).origin,ready:false,q:[],z:++order};
+ const fr={res,el,origin:origin||new URL(url,location.href).origin,ready:false,q:[],pending:new Map(),z:++order};
  frames[res]=fr;el.style.zIndex=String(fr.z);
  el.onload=()=>markReady(fr);
  el.src=url;document.body.appendChild(el)};
-window.__vimpDrop=res=>{const fr=frames[res];if(fr){fr.el.remove();delete frames[res]}
- for(const id in calls){if(calls[id].res===res)delete calls[id]}
+window.__vimpDrop=res=>{const fr=frames[res];if(fr){
+ for(const id of fr.pending.values())forgetCall(id);
+ fr.el.remove();delete frames[res]}
  if(focusState.res===res)focusState={res:'',kb:false,cursor:false}};
 window.__vimpMsg=(res,data)=>{const fr=frames[res];if(!fr)return;
  if(fr.ready)deliver(fr,data);else{if(fr.q.length>=256)fr.q.shift();fr.q.push(data)}};
 window.__vimpFocus=(res,kb,cursor)=>{focusState={res:kb||cursor?res:'',kb:!!kb,cursor:!!cursor};
  for(const k in frames){if(frames[k])applyFrameFocus(frames[k])}};
-window.__vimpReply=(id,text)=>{const c=calls[id];delete calls[id];if(!c)return;
- const fr=frames[c.res];if(!fr)return;
- deliver(fr,{__vimpReply:1,id:c.localId,text:text==null||text===''?'{}':String(text)})};
+window.__vimpReply=(id,text)=>replyCall(id,text);
 window.addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')return;
  let owner=null;for(const k in frames){const f=frames[k];if(f&&f.el.contentWindow===e.source&&e.origin===f.origin){owner=f;break}}
  if(!owner)return;
  if(d.__vimpFrameReady===1){markReady(owner);
- }else if(d.__vimpCall===1){const localId=Number(d.id);if(!Number.isFinite(localId))return;
-  const ipcId=next++;calls[ipcId]={res:owner.res,localId};
+ }else if(d.__vimpCall===1||d.__vimpCancel===1){
+  const localId=d.id,gen=d.gen;
+  if(!Number.isSafeInteger(localId)||localId<1||typeof gen!=='string'||!/^[0-9a-f]{32}$/.test(gen))return;
+  // An iframe can navigate without changing contentWindow; its new document starts IDs at 1 again.
+  const key=gen+':'+localId,previous=owner.pending.get(key);
+  if(d.__vimpCancel===1){if(previous!==undefined)forgetCall(previous);return}
+  if(previous!==undefined)return;
+  const ipcId=next++;
+  const timer=setTimeout(()=>replyCall(ipcId,'','timeout'),CALL_TIMEOUT);
+  owner.pending.set(key,ipcId);
+  calls.set(ipcId,{frame:owner,key,localId,gen,timer});
   const target=typeof d.res==='string'&&d.res?d.res:owner.res;
   const name=typeof d.name==='string'?d.name:'';
   const body=d.body==null?'{}':String(d.body);
-  window.ipc.postMessage(JSON.stringify({t:'call',id:ipcId,res:target,name,body}));
+  try{window.ipc.postMessage(JSON.stringify({t:'call',id:ipcId,res:target,name,body}))}
+  catch(e){replyCall(ipcId,'','network')}
  }else if(d.__vimpSay===1&&typeof d.msg==='string'){
   window.ipc.postMessage(JSON.stringify({t:'say',res:owner.res,level:String(d.level),msg:d.msg.slice(0,16384)}));
  }else if(d.__vimpOpenUrl===1&&typeof d.url==='string'){
@@ -2217,17 +2238,47 @@ window.ipc.postMessage(JSON.stringify({t:'root_ready'}));
 /// `invokeNative('openUrl', url)`, `nui://` URL rewriting (DOM, CSS, `new Audio`), early `DOMContentLoaded`
 /// readiness signal, JS error forwarding, and `fetch`/`XMLHttpRequest` callback interception over `postMessage`
 /// to `ROOT` (`http://nui.localhost`).
-const SHIM: &str = r#"(function(){var R=__RES__,RL=R.toLowerCase(),P=window.parent,RO='http://nui.localhost',pend={},seq=1;
+const SHIM: &str = r#"(function(){var R=__RES__,RL=R.toLowerCase(),P=window.parent,RO='http://nui.localhost',pend=new Map(),seq=1,DEADLINE=30000;
+var generation=Array.from(window.crypto.getRandomValues(new Uint32Array(4)),function(n){return n.toString(16).padStart(8,'0')}).join('');
 window.GetParentResourceName=function(){return R};
 window.invokeNative=function(t,a){if(t==='openUrl'&&typeof a==='string')P.postMessage({__vimpOpenUrl:1,url:a},RO)};
 window.addEventListener('message',function(e){
  if(e.origin==='null'||e.origin==='http://personal.localhost'){e.stopImmediatePropagation();return}
  if(e.source===P&&e.origin===RO&&e.data&&e.data.__vimpReply===1){
-  var fn=pend[e.data.id];delete pend[e.data.id];if(fn)fn(e.data.text);e.stopImmediatePropagation();return}},true);
+  var d=e.data,p=d.gen===generation&&pend.get(d.id);if(p)p.reply(d);e.stopImmediatePropagation();return}},true);
 function sigReady(){setTimeout(function(){try{P.postMessage({__vimpFrameReady:1},RO)}catch(e){}},0)}
 if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',sigReady,{once:true});else sigReady();
-function post(res,name,body){return new Promise(function(ok){var id=seq++;pend[id]=ok;
- P.postMessage({__vimpCall:1,id:id,res:res,name:name,body:body==null?'{}':String(body)},RO)})}
+function aborted(){return new DOMException('The operation was aborted.','AbortError')}
+function timedOut(){return new DOMException('The NUI callback did not reply before the deadline.','TimeoutError')}
+function request(route,body,signal,ms){
+ var id=seq++,sent=false,done=false,timer,resolve,reject,listen=false;
+ var promise=new Promise(function(ok,fail){resolve=ok;reject=fail});
+ function finish(ok,value,notify){
+  if(done)return;done=true;pend.delete(id);clearTimeout(timer);
+  if(listen)try{signal.removeEventListener('abort',onAbort)}catch(e){}
+  // Retire the bridge request, not the Lua handler or any effects already dispatched to it.
+  if(notify&&sent)try{P.postMessage({__vimpCancel:1,id:id,gen:generation},RO)}catch(e){}
+  if(ok)resolve(value);else reject(value);
+ }
+ function cancel(reason){finish(false,reason,true)}
+ function onAbort(){if(signal.aborted)cancel(signal.reason===undefined?aborted():signal.reason)}
+ var pending={promise:promise,cancel:cancel,reply:function(d){
+  if(d.error)finish(false,d.error==='timeout'?timedOut():new TypeError('The NUI callback could not be sent.'),false);
+  else finish(true,d.text,false)}};
+ if(signal!=null){
+  if(typeof signal.addEventListener!=='function'||typeof signal.removeEventListener!=='function'){
+   cancel(new TypeError('Invalid AbortSignal'));return pending}
+  if(signal.aborted){onAbort();return pending}
+  try{signal.addEventListener('abort',onAbort);listen=true}catch(e){cancel(e);return pending}
+ }
+ pend.set(id,pending);timer=setTimeout(function(){cancel(timedOut())},ms);
+ Promise.resolve().then(function(){if(!done)return body()}).then(function(value){
+  if(done)return;sent=true;
+  P.postMessage({__vimpCall:1,id:id,gen:generation,res:route[0],name:route[1],body:value==null?'{}':String(value)},RO)
+ }).catch(cancel);
+ return pending;
+}
+window.addEventListener('pagehide',function(){for(var p of pend.values())p.cancel(aborted())});
 var logN=0,logT=Date.now();
 function sendLog(m,stack){try{var now=Date.now();if(now-logT>2000){logT=now;logN=0}if(++logN>10)return;
  var o={__vimpLog:1,msg:String(m).slice(0,512)};if(stack!==undefined)o.stack=String(stack).slice(0,2048);P.postMessage(o,RO)}catch(e){}}
@@ -2296,29 +2347,60 @@ var F=window.fetch;window.fetch=function(u,o){
  var c=cb(url,meth);
  if(!c){if(isReq){if(url!==u.url)return F.call(this,new Request(url,u),o);return F.apply(this,arguments)}
   return F.call(this,url,o)}
- var sig=(o&&o.signal)||(isReq&&u.signal);
- if(sig&&sig.aborted)return Promise.reject(new DOMException('The operation was aborted.','AbortError'));
- var bp=(o&&o.body!=null)?readBody(o.body):(isReq&&meth.toUpperCase()!=='GET'&&meth.toUpperCase()!=='HEAD'?u.clone().text().then(function(t){return t||'{}'}):Promise.resolve('{}'));
- return bp.then(function(b){return post(c[0],c[1],b)}).then(resp)};
-var X=window.XMLHttpRequest.prototype,O=X.open,S=X.send,H=X.setRequestHeader;
-X.open=function(m,u){this.__vm=m||'GET';var ru=rw(typeof u==='string'?u:String(u));this.__vu=ru;this.__v=cb(ru,this.__vm);
- if(!this.__v){var a=Array.prototype.slice.call(arguments);a[1]=ru;return O.apply(this,a)}};
-X.setRequestHeader=function(){if(!this.__v)return H.apply(this,arguments)};
-X.send=function(b){var t=this;if(!t.__v)return S.apply(t,arguments);
- readBody(b).then(function(body){return post(t.__v[0],t.__v[1],body)}).then(function(r){
-  var rt=t.responseType||'',rv=r;
+ var sig=o&&o.signal!==undefined?o.signal:isReq?u.signal:null;
+ return request(c,function(){
+  if(o&&o.body!=null)return readBody(o.body);
+  return isReq&&meth.toUpperCase()!=='GET'&&meth.toUpperCase()!=='HEAD'?u.clone().text().then(function(t){return t||'{}'}):'{}';
+ },sig,DEADLINE).promise.then(resp)};
+var X=window.XMLHttpRequest.prototype,O=X.open,S=X.send,H=X.setRequestHeader,A=X.abort,xhrs=new WeakMap();
+var xhrFields=['readyState','status','statusText','response','responseURL','responseText','getResponseHeader','getAllResponseHeaders'];
+function xhrPut(t,k,v){Object.defineProperty(t,k,{value:v,configurable:true})}
+function xhrFinish(t,state,r,event){
+ if(xhrs.get(t)!==state||!state.call)return;
+ state.call=null;state.opened=false;
+ var load=event==='load',rt=t.responseType||'',rv=load?r:null;
+ if(load){
   if(rt==='json'){try{rv=JSON.parse(r)}catch(e){rv=null}}
   else if(rt==='arraybuffer'){try{rv=new TextEncoder().encode(r).buffer}catch(e){}}
   else if(rt==='blob'){rv=new Blob([r],{type:'application/json; charset=UTF-8'})}
-  Object.defineProperty(t,'readyState',{value:4,configurable:true});
-  Object.defineProperty(t,'status',{value:200,configurable:true});
-  Object.defineProperty(t,'statusText',{value:'OK',configurable:true});
-  Object.defineProperty(t,'response',{value:rv,configurable:true});
-  Object.defineProperty(t,'responseURL',{value:t.__vu||'',configurable:true});
-  if(rt===''||rt==='text')Object.defineProperty(t,'responseText',{value:r,configurable:true});
-  t.getResponseHeader=function(k){return String(k).toLowerCase()==='content-type'?'application/json; charset=UTF-8':null};
-  t.getAllResponseHeaders=function(){return'content-type: application/json; charset=UTF-8\r\n'};
-  ['readystatechange','load','loadend'].forEach(function(ev){t.dispatchEvent(new Event(ev))})})};
+ }
+ xhrPut(t,'readyState',4);xhrPut(t,'status',load?200:0);xhrPut(t,'statusText',load?'OK':'');
+ xhrPut(t,'response',!load&&(rt===''||rt==='text')?'':rv);xhrPut(t,'responseURL',load?state.url:'');
+ if(rt===''||rt==='text')xhrPut(t,'responseText',load?r:'');
+ xhrPut(t,'getResponseHeader',function(k){return load&&String(k).toLowerCase()==='content-type'?'application/json; charset=UTF-8':null});
+ xhrPut(t,'getAllResponseHeaders',function(){return load?'content-type: application/json; charset=UTF-8\r\n':''});
+ ['readystatechange',event,'loadend'].forEach(function(ev){
+  if(xhrs.get(t)===state)t.dispatchEvent(ev==='readystatechange'?new Event(ev):new ProgressEvent(ev))});
+ if(event==='abort'&&xhrs.get(t)===state)xhrPut(t,'readyState',0);
+}
+X.open=function(m,u){
+ var t=this,previous=xhrs.get(t);
+ if(previous){
+  xhrs.delete(t);if(previous.call)previous.call.cancel(aborted());
+  xhrFields.forEach(function(k){delete t[k]});
+ }
+ var a=Array.prototype.slice.call(arguments),ru=rw(typeof u==='string'?u:String(u));a[1]=ru;
+ var c=cb(ru,m||'GET');if(!c)return O.apply(t,a);
+ if(a[2]===false)throw new DOMException('NUI callbacks require an asynchronous request.','InvalidAccessError');
+ var state={route:c,url:ru,call:null,opened:true};
+ xhrs.set(t,state);
+ // Native open initializes readyState/responseType/timeout without sending a network request.
+ try{return O.apply(t,a)}catch(e){if(xhrs.get(t)===state)xhrs.delete(t);throw e}
+};
+X.setRequestHeader=function(){if(!xhrs.has(this))return H.apply(this,arguments)};
+X.send=function(b){
+ var t=this,state=xhrs.get(t);if(!state)return S.apply(t,arguments);
+ if(!state.opened||state.call)throw new DOMException('The request is not open for sending.','InvalidStateError');
+ var call=request(state.route,function(){return readBody(b)},null,t.timeout>0?Math.min(t.timeout,DEADLINE):DEADLINE);
+ state.call=call;
+ call.promise.then(function(r){xhrFinish(t,state,r,'load')},function(e){
+  xhrFinish(t,state,null,e&&e.name==='TimeoutError'?'timeout':e&&e.name==='AbortError'?'abort':'error')});
+};
+X.abort=function(){
+ var t=this,state=xhrs.get(t);if(!state)return A.apply(t,arguments);
+ if(state.call){state.call.cancel(aborted());xhrFinish(t,state,null,'abort')}
+ else{state.opened=false;xhrPut(t,'readyState',0)}
+};
 function wrapProp(C,k,fn){try{var d=Object.getOwnPropertyDescriptor(C.prototype,k);if(!d||!d.set)return;
  Object.defineProperty(C.prototype,k,{configurable:true,enumerable:d.enumerable,get:d.get,set:function(v){d.set.call(this,fn(v))}})}catch(e){}}
 [window.HTMLImageElement,window.HTMLMediaElement,window.HTMLScriptElement,window.HTMLSourceElement,window.HTMLIFrameElement].forEach(function(c){if(c)wrapProp(c,'src',rw)});
@@ -2331,14 +2413,34 @@ var SA=Element.prototype.setAttribute;Element.prototype.setAttribute=function(k,
 if(window.CSSStyleDeclaration){
  if(CSSStyleDeclaration.prototype.setProperty){var SP=CSSStyleDeclaration.prototype.setProperty;
   CSSStyleDeclaration.prototype.setProperty=function(p,v,pr){return SP.call(this,p,rwCss(v),pr)}}
- wrapProp(CSSStyleDeclaration,'backgroundImage',rwCss);
- wrapProp(CSSStyleDeclaration,'background',rwCss);
 }
+// Chromium has no accessors for CSS properties on CSSStyleDeclaration.prototype, so `style.backgroundImage = ...` (React's
+// inline styles) cannot be wrapped: the style attribute is watched instead, before the next paint.
+function fixStyle(e){var s=e.getAttribute('style'),n=s&&rwCss(s);if(n&&n!==s&&e.style)e.style.cssText=n}
+if(window.MutationObserver)new MutationObserver(function(ms){ms.forEach(function(m){
+ if(m.type==='attributes')return fixStyle(m.target);
+ m.addedNodes.forEach(function(x){if(x.nodeType===1){fixStyle(x);x.querySelectorAll('[style*="nui:" i]').forEach(fixStyle)}})})})
+ .observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['style']});
 })();"#;
+
+/// Chromium's arguments in in-game mode. Giving any replaces wry's own, so these are wry's (`--disable-features=...`
+/// and `--autoplay-policy`, without which a page has no sound until the player clicks on one) and ours.
+const SURFACE_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
+     --autoplay-policy=no-user-gesture-required \
+     --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_game_pages_keep_what_wry_would_have_passed() {
+        // wry 0.58 webview2/mod.rs: its defaults, which with_additional_browser_args replaces.
+        for arg in ["msWebOOUI", "msPdfOOUI", "msSmartScreenProtection", "--autoplay-policy=no-user-gesture-required"] {
+            assert!(SURFACE_BROWSER_ARGS.contains(arg), "{arg}");
+        }
+        assert_eq!(SURFACE_BROWSER_ARGS.matches("--disable-features=").count(), 1, "Chromium reads only one");
+    }
 
     #[test]
     fn strings_for_javascript() {

@@ -20,7 +20,7 @@ from [FIVEM-NATIVES.md](FIVEM-NATIVES.md), which `tools/compat_report.py` genera
 | FiveM's own functions | [Counts by side](FIVEM-NATIVES.md) | Entity functions depend on which data is synced |
 | State bags | Player, global, entity | Fully possible |
 | Resources | `fxmanifest` (run as Lua), `server.cfg`, hot `restart`/`ensure`/`start`/`stop`/`refresh` | Possible. Missing: cached download |
-| NUI | WebView2 window over the game: `ui_page`, messages, callbacks, focus | Done for menus and HUDs. No DUI, no exclusive fullscreen |
+| NUI | WebView2 window over the game: `ui_page`, `loadscreen`, messages, callbacks, focus | Done for menus, HUDs and loading screens. No DUI, no exclusive fullscreen |
 | Voice | Functions that only keep state | Possible with our own voice. It will not be real Mumble |
 | Entities and OneSync | Players synced by hand | Partial. There is no game netcode: each thing is synced separately |
 | ACE permissions | Done | Complete |
@@ -105,7 +105,8 @@ for them, as untrusted.
   `PointerValueFloatInitialized(v)`, `PointerValueVector()` or `PointerValueEntity()`, whose values after the call
   come back as extra results, as in FiveM. `PointerValueEntity()` is VI:MP's own: an entity written through a
   pointer is a 16-byte reference in GTA VI, and comes back as a handle (`PointerValueInt()` would give 4 bytes
-  of it). A plain integer is a value, cut to its low 32 bits, as the game's script values are. A string result
+  of it). `GetWaterHeight`, `GetWaterHeightNoWaves` and `TestVerticalProbeAgainstAllWater` need no pointer: the height
+  comes back as the second result either way. A plain integer is a value, cut to its low 32 bits, as the game's script values are. A string result
   (`Citizen.ResultAsString()` on an *any* result) is read only from committed, readable memory, at most 4 KB.
 
   **Limits.** Cutting integers to 32 bits keeps a script from naming addresses above 4 GB (where the game's image is
@@ -167,14 +168,15 @@ with `(playerId, forPlayerId)` when visibility changes. See [SERVER-API.md](SERV
 arguments and scope conditions.
 
 For unknown player chat commands, `__cfx_internal:commandFallback` is server-origin only and can consume the
-line (see [Resources](RESOURCES.md#unknown-slash-commands)).
+line (see [Resources](RESOURCES.md#unknown-slash-commands)). For a line typed in the server's console that no
+command takes, the server raises `rconCommand(name, args)`; there is no RCON service, so only the console raises it.
+`RegisterConsoleListener` and `GetConsoleBuffer` give resources the console, with secret convar values hidden.
 
 **Possible and clear.**
 
 | Missing | Note |
 |---|---|
 | `presentCard` in `playerConnecting` | VI:MP shows plain-text `fallbackText` (or the card's TextBlocks), not forms, and never calls its callback |
-| `rconCommand` | Legacy remote-console event; VI:MP does not run an RCON service |
 
 **Depends on sync.** `entityCreating`, `onPlayerBucketChange` and `onEntityBucketChange` need the server's entity
 registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person, with the owner and the
@@ -291,8 +293,8 @@ Lua functions from game natives. The overlap by group gives a first indication o
 - Clothing: there is no `SetPedComponentVariation`. There are `_GET_PERSCHAR_OUTFIT` and `_SET_PERSCHAR_OUTFIT` and
   an inventory system (ITEMDATABASE, INVENTORY). FiveM clothing resources will not work as they are: the component
   numbers belong to GTA Online's models.
-- Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim` plays on peds made by `CreatePed`, whole body, through
-  `PLAY_ENTITY_SCRIPTED_ANIM`; the flags, and the player's own ped, are missing), vehicle mods, plates, fuel, weather,
+- Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim` plays on the player's own ped, seen by the others, and on
+  peds made by `CreatePed`, whole body, through `PLAY_ENTITY_SCRIPTED_ANIM`; the flags are missing), vehicle mods, plate styles, fuel, weather,
   sounds, screen fades (`DoScreenFadeOut`), notifications and on-screen help.
 - The 552 natives with a guide name (they start with `_`) are not exposed to scripts. They can be, with an
   "unreviewed" warning.
@@ -315,11 +317,11 @@ can find on each side. Some are stubs. For example, the server's `GetPlayerToken
 | Group | Verdict |
 |---|---|
 | ACE, resource metadata, raw state bags, convars with change listeners, registered commands | Done |
-| Players | `GetPlayerIdentifierByType`, `DoesPlayerExist`, `GetPlayerPing` and `TempBanPlayer` work on the server. `SetPlayerName` and `GetPlayerTimeOnline` are not exposed. |
-| Resources | `SaveResourceFile` works on the server. `StartResource` and `StopResource` are not exposed as script functions, and `ScheduleResourceTick` is a no-op. |
+| Players | `GetPlayerIdentifierByType`, `DoesPlayerExist`, `GetPlayerPing`, `GetPlayerLastMsg` and `TempBanPlayer` work on the server. `SetPlayerName` and `GetPlayerTimeOnline` are not exposed. |
+| Resources | `SaveResourceFile`, `StartResource` and `StopResource` work on the server; the last two act once the calling handler has returned. `ScheduleResourceTick` is a no-op. |
 | HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` and `PerformHttpRequestAwait`: done (the system's `curl`, off the server's loop). `SetHttpHandler`: possible |
 | Entities on the server | `GetEntityHealth`, `GetVehiclePedIsIn` and `GetAllVehicles` already work with the server's synchronized entities. Other functions depend on which data VI:MP syncs. |
-| Buckets and culling | Server scripts can get and set a player or entity's routing bucket. There is no per-player `SetPlayerCullingRadius` API. |
+| Buckets and culling | Server scripts can get and set a player or entity's routing bucket. Server Lua has `SetPlayerCullingRadius` and `SetEntityDistanceCullingRadius` for synced players, vehicles and NPCs. |
 | Colshapes | Done, on the server and in the game: players, NPCs and vehicles, not objects |
 | Raw keys (`IsRawKeyDown`...) | Possible in `vimp.asi` |
 | Client session (`GetCurrentServerEndpoint`, `GetGameBuildNumber`) | Implemented. `IsNuiFocused` also works on the client. |
@@ -369,7 +371,6 @@ the console commands `restart`, `ensure`, `start`, `stop` and `refresh` (also th
 
 | Missing | Note |
 |---|---|
-| `StartResource`, `StopResource` | The console commands exist; synchronous results for those script functions are still missing |
 | `provide` | A resource alias |
 | `dependency` constraints (`/server:5000`, `/onesync`, `/gameBuild:...`) | Accept them and answer yes where it makes sense |
 | `server_only`, `lua54`, `game`, `fx_version`, `this_is_a_map` | Accept without complaining. `game 'gta5'` must not prevent loading |
@@ -403,7 +404,7 @@ input), `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCu
 `GetParentResourceName()`, and `invokeNative('openUrl', url)` work. Missing: DUI and `SendLoadingScreenMessage`.
 With no page, callbacks that look like "ready" are still called once. In place of the `screenshot-basic` resource,
 `TakeVimpScreenshot(options, cb)` gives a JPEG data URI of the game's frame without the pages on it
-(`docs/CLIENT-API.md`); its options are `width` and `quality`, as `screenshot-basic`'s `quality`.
+even before a page opens. See [Game frame capture](CLIENT-API.md#game-frame-capture) for the Lua, JS and C# calls.
 
 **How it is in FiveM.** A Chromium (CEF) inside the game draws the pages of every resource over the picture.
 `ui_page` declares the page, `SendNUIMessage` sends it a message, the page answers with
@@ -468,10 +469,11 @@ the server and a distance filter. Cars are in progress.
   owner, model, position and bucket. From it come: `entity:<id>` for state bags, the `Network*` identifier and
   owner functions, `GetAllPeds`, `GetAllVehicles`, `GetEntityCoords`/`Heading`/`Model`/`Type` on the server,
   `DoesEntityExist`, `DeleteEntity`, and the `entityCreated` and `entityRemoved` events.
-  Done, with `GetEntityHealth`, `GetSelectedPedWeapon`, `GetVehiclePedIsIn` and `GetPedInVehicleSeat`, all but
-  `DeleteEntity`. So are the reads of what the sync already shares: rotation, velocity and speed, ragdoll, cause and
+  Done, with `GetEntityHealth`, `GetSelectedPedWeapon`, `GetVehiclePedIsIn` and `GetPedInVehicleSeat`. So are the reads of what the sync already shares: rotation, velocity and speed, ragdoll, cause and
   source of death, and a vehicle's engine and body health, doors, locks, tyres, siren and lights. Not offered, because
-  no game sends them: armour, maximum health, number plate, livery, and colours as FiveM numbers them.
+  no game sends them: armour, maximum health, livery, and colours as FiveM numbers them.
+  Both sides support `GetVehicleNumberPlateText` and `SetVehicleNumberPlateText`. The client uses a local handle,
+  the server uses the vehicle network id. A server assignment takes priority over owner changes.
   `GetIsVehicleEngineRunning` neither: `kEngineOn` only says that the owner sits in a vehicle whose engine is not
   wrecked.
   Server resources can also enumerate the same ped and vehicle snapshots with
@@ -598,5 +600,5 @@ These are comparisons with the FiveM server and NUI implementation at
 | Resource scenario | FiveM reference and VI:MP finding | Acceptance check |
 |---|---|---|
 | A server resource lists replicated NPCs for its bot monitor. | [FiveM server pools and ped enumeration](https://github.com/citizenfx/fivem/blob/7ed0acb05ce13a581b6b244ccddee724dfe4a9ea/code/components/citizen-server-impl/src/state/ServerGameState_Scripting.cpp#L1151-L1235). VI:MP previously enumerated connections for peds. Server `GetAllPeds()` and `GetGamePool('CPed')` now read the same snapshot; neither sees ambient-only NPCs. | Load a resource, enumerate two players, an NPC and two cars, drop the NPC and a car, verify fresh results and no stale handles. Covered by `lua_resource_enumerates_live_server_game_pools`. |
-| A delayed state-bag callback sees an entity that already left. | [FiveM server resolver](https://github.com/citizenfx/fivem/blob/7ed0acb05ce13a581b6b244ccddee724dfe4a9ea/code/components/citizen-server-impl/src/state/ServerGameState_Scripting.cpp#L2428-L2491) consults live registries. VI:MP's `GetEntityFromStateBagName` and `GetPlayerFromStateBagName` in `server/src/prelude.lua` parse the numeric suffix without checking liveness. **Next:** establish correct consumer-visible handles on each side, not just parse the number. | Check a live, removed and never-seen ID and wrong bag type on the server. On a client, verify an in-scope entity maps to its local handle and an out-of-scope one returns 0. |
+| A delayed state-bag callback sees an entity that already left. | [FiveM server resolver](https://github.com/citizenfx/fivem/blob/7ed0acb05ce13a581b6b244ccddee724dfe4a9ea/code/components/citizen-server-impl/src/state/ServerGameState_Scripting.cpp#L2428-L2491) consults live registries. VI:MP's legacy `GetEntityFromStateBagName` and `GetPlayerFromStateBagName` still only parse the numeric suffix. Use VI:MP's explicit `GetEntityHandleFromStateBagName` for a live gameplay handle on the client, or the tracked network ID on the server; use `GetEntityStateBagNameFromHandle` for the reverse conversion. Neither changes `Entity(id).state`'s network-ID contract. | Check a live, removed and never-seen ID and wrong bag type on the server. On the client, verify an overlapping handle and network ID resolve to different objects, and an out-of-scope bag resolves to 0. |
 | A garage UI needs an explicit layer relative to passive HUD resources. | [FiveM SetNuiZindex](https://github.com/citizenfx/fivem/blob/7ed0acb05ce13a581b6b244ccddee724dfe4a9ea/code/components/nui-resources/src/ResourceUIScripting.cpp#L445-L473) changes the invoking resource's frame ordering. VI:MP's Windows root page (`cli/src/nui.rs`) assigns its own layers; the shared Lua NUI API has no setter. **Separate client work:** keep drawing order distinct from keyboard focus. | Open two overlapping pages in both orders. Change the visual layer without stealing input, then close/restart the top resource. Repeat on each renderer that implements the feature. |

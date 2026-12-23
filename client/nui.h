@@ -60,8 +60,13 @@ struct PageError {
     std::string res, text, line;
 };
 std::vector<PageError> takeErrors();
-// The server dropped us: every page goes (the helper stays for the next server).
-void reset();
+// Sends what was queued since the last poll() at the end of the scripts' frame: without it a message waited for the
+// next frame of the game before it left.
+void flush();
+
+// The server dropped us: every page goes (the helper stays for the next server), but `keep`'s: the server's loading
+// screen stays over the join (loadscreen.h) until it is closed.
+void reset(const std::string& keep = std::string());
 
 // The player's own pages (personal.h): shown in a sandbox apart from the resources' pages (cli/src/nui.rs). They
 // call nothing back, never take the focus, and get only `personalMessage` (the fixed feed). reset() leaves them.
@@ -73,7 +78,7 @@ bool hasPersonal();
 bool usable();
 // Opens WebView2 DevTools for active resource pages (`nui_devtools` in F8). False if no page window is running.
 bool openDevTools();
-// vimp.asi is unloaded while the game goes on (ViceHook's reload, the Insert key): the page window goes with it.
+// vimp.asi is unloaded while the game goes on (`reload` in ViceHook's console): the page window goes with it.
 // Without this the old window stayed over the game beside the new one's (12-13: two speedometers, the old one
 // shown on foot). Takes no lock and allocates nothing: it runs in DllMain.
 void shutdown();

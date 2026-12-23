@@ -5,6 +5,7 @@ on:
     branches: [develop, main]
     paths:
       - '.github/workflows/macos-launcher-preview.yml'
+      - '.github/workflows/release.yml'
       - 'launcher/**'
       - 'tools/package-macos-launcher.sh'
       - 'cli/Cargo.toml'

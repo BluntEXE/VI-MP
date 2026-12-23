@@ -82,6 +82,8 @@ namespace CitizenFX.Core.Native
         public static int NetworkGetEntityFromNetworkId(int netId) => Get<int>("NetworkGetEntityFromNetworkId", netId);
         public static int NetworkGetNetworkIdFromEntity(int entity) => Get<int>("NetworkGetNetworkIdFromEntity", entity);
         public static int GetEntityFromStateBagName(string bagName) => Get<int>("GetEntityFromStateBagName", bagName);
+        public static int GetEntityHandleFromStateBagName(string bagName) => Get<int>("GetEntityHandleFromStateBagName", bagName);
+        public static string GetEntityStateBagNameFromHandle(int entity) => Get<string>("GetEntityStateBagNameFromHandle", entity);
         public static object GetGamePool(string poolName) => Get<object>("GetGamePool", poolName);
         public static object GetAllPeds() => Get<object>("GetAllPeds");
         public static object GetAllVehicles() => Get<object>("GetAllVehicles");
@@ -141,6 +143,13 @@ namespace CitizenFX.Core.Native
         public static void RemoveStateBagChangeHandler(int cookie) => Run("RemoveStateBagChangeHandler", cookie);
 
         public static int GetGameTimer() => Get<int>("GetGameTimer");
+        /// <summary>VI:MP extension: the server's clock in ms (since vimp-server started), the one every client
+        /// follows. Never null here; the type matches the client's.</summary>
+        public static long? GetVimpServerTime()
+        {
+            List<object> r = Resource.Current.Call("GetVimpServerTime");
+            return r.Count > 0 && r[0] != null ? Convert.ToInt64(r[0]) : null;
+        }
         public static void ProfilerEnterScope(string scopeName) => Run("ProfilerEnterScope", scopeName);
         public static void ProfilerExitScope() => Run("ProfilerExitScope");
         public static bool ProfilerIsRecording() => Get<bool>("ProfilerIsRecording");

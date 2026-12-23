@@ -217,8 +217,9 @@ private:
 
 // What a `profiler ...` line asks for, its words as typed ("profiler" the first).
 struct Ask {
-    enum What { HELP, STATUS, START, STOP, SAVE, VIEW, BAD } what = HELP;
+    enum What { HELP, STATUS, START, NUI, STOP, SAVE, VIEW, BAD } what = HELP;
     int frames = 0;         // START: 0 until stopped
+    int seconds = 0;        // NUI: a bounded local compositor capture
     std::string resource;   // START: only this one
     std::string file;       // SAVE, VIEW (empty: the recording in memory)
     std::string bad;        // BAD: what to say
@@ -268,6 +269,12 @@ inline Ask parse(const std::vector<std::string>& w) {
             return bad(c == "record" ? "profiler record start | <frames> | stop" : "profiler resource <name> [frames] | stop");
         return a;
     }
+    if (c == "nui") {
+        a.seconds = w.size() == 2 ? 10 : frameCount(arg);
+        if (w.size() > 3 || !a.seconds || a.seconds > 60) return bad("profiler nui [seconds]: 1 to 60, default 10");
+        a.what = Ask::NUI;
+        return a;
+    }
     if (c == "save" || c == "savejson") {
         a.what = Ask::SAVE;
         a.file = fileName(arg);
@@ -286,6 +293,7 @@ inline const std::vector<std::string>& help() {
         "profiler record <frames>: records what every resource's scripts run in so many frames",
         "profiler record start: records until profiler record stop",
         "profiler resource <name> [frames]: records only that resource",
+        "profiler nui [seconds]: records the Windows in-frame compositor (default 10; no page content)",
         "profiler status: whether it records, and what it holds",
         "profiler view [name]: opens the recording, or a saved one, in your browser",
         "profiler save <name>: keeps it as name.json, which ui.perfetto.dev and chrome://tracing open too",

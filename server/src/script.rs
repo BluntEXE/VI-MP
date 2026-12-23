@@ -5,7 +5,7 @@
 //! The runtime knows nothing of sockets: main.rs feeds it what players did (`ScriptIn`) and the
 //! players' names and positions, and takes what scripts asked for (`Out`).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -21,6 +21,7 @@ use crate::entities::{self, EntityView};
 use crate::bridge::Bridge;
 use crate::colshapes::Colshapes;
 use crate::luaval;
+use crate::LastSeen;
 use crate::profiler::{self, Profiler};
 use crate::resources::{Manifest, Resource, Val};
 
@@ -29,6 +30,44 @@ const COMMAND_FALLBACK: &str = "__cfx_internal:commandFallback";
 /// The second layer of the FiveM API (ACE, raw state bags, exports as events, metadata...).
 const PRELUDE_COMPAT: &str = include_str!("prelude_compat.lua");
 const PRELUDE_RUNTIMES: &str = include_str!("prelude_runtimes.lua");
+
+/// Bytes verified before stopping the running version of a resource.
+pub(crate) struct StagedScript {
+    pub name: String,
+    pub path: PathBuf,
+    pub data: Vec<u8>,
+}
+
+/// Use the same loader as the real runtime, including Cfx backtick hashes, without a live host.
+/// The trusted prelude defines the compiler; the candidate only becomes an uncalled function.
+pub(crate) struct LuaPreflight {
+    lua: Lua,
+    loader: Function,
+}
+
+impl LuaPreflight {
+    pub fn new(memory_limit: usize) -> mlua::Result<Self> {
+        let lua = Lua::new();
+        lua.set_memory_limit(memory_limit)?;
+        let host = lua.create_table()?;
+        host.set("resource_name", lua.create_function(|_, ()| Ok("preflight"))?)?;
+        host.set("is_server", lua.create_function(|_, ()| Ok(true))?)?;
+        host.set("joaat", lua.create_function(|_, s: String| Ok(joaat(&s) as i32 as i64))?)?;
+        lua.globals().set("__host", host)?;
+        lua.load(PRELUDE).set_name("@vimp/prelude.lua").exec()?;
+        let loader = lua.globals().get("__vimp_load")?;
+        Ok(Self { lua, loader })
+    }
+
+    pub fn check(&self, file: &str, src: &[u8]) -> mlua::Result<()> {
+        let (compiled, error): (Option<Function>, Option<String>) =
+            self.loader.call((self.lua.create_string(src)?, format!("@{file}")))?;
+        if compiled.is_none() {
+            return Err(lerr(error.unwrap_or_default()));
+        }
+        Ok(())
+    }
+}
 
 // Only the two explicit browser-label natives may put a runtime value in these public slots.
 const BROWSER_LABELS: [(&str, &str); 2] = [("set_game_type", "gametype"), ("set_map_name", "mapname")];
@@ -124,12 +163,20 @@ pub enum Out {
     Pvp { id: u16, line: String },
     /// VimpSetGlobalBlips: every player on everyone's map (the playerblips resource's Config.Global).
     GlobalBlips { on: bool },
+    PlayerCullingRadius { id: u16, metres: f32 },
+    EntityCullingRadius { net: u16, metres: f32 },
     /// SetPlayerRoutingBucket.
     PlayerBucket { id: u16, bucket: i32 },
+    /// VimpSpectate: player `id` watches `target` (0: no one).
+    Spectate { id: u16, target: u16 },
     /// VimpAllowTeleport.
     AllowTeleport { id: u16, ms: u64 },
     /// SetEntityRoutingBucket (network id).
     EntityBucket { net: u16, bucket: i32 },
+    /// SetVehicleNumberPlateText, for this lifetime of the vehicle only.
+    VehiclePlate { net: u16, generation: u64, plate: vimp_proto::Plate },
+    /// DeleteEntity: a vehicle (or a shared person) away for everyone, its owner too.
+    DeleteEntity { net: u16, generation: u64 },
     /// `start`, `stop`, `restart`, `ensure` or `refresh` (`name` is None for refresh), already
     /// allowed by the access lists. main.rs runs it once the script that asked has returned: a
     /// resource may restart itself with ExecuteCommand, so its Lua state cannot be closed mid-call.
@@ -141,10 +188,13 @@ pub const RESOURCE_COMMANDS: &[&str] = &["start", "stop", "restart", "ensure", "
 
 #[derive(Default, Clone)]
 pub struct PlayerInfo {
+    /// Last requested server voice mute for this connection, shared by all resources.
+    voice_muted: bool,
     pub name: String,
     pub pos: Option<[f32; 3]>,
     /// Measured round-trip time in whole milliseconds; 0 while unmeasured (GetPlayerPing).
     pub ping: i64,
+    last_seen: LastSeen,
     pub endpoint: String,
     pub license: Option<String>,
     /// The Discord id a pass proved (docs/DISCORD.md), for the `discord:` identifier.
@@ -253,6 +303,13 @@ struct Host {
     /// command -> (resource, restricted)
     commands: HashMap<String, (String, bool)>,
     command_fallback_handlers: HashSet<String>,
+    /// The resources with a RegisterConsoleListener.
+    console_listeners: HashSet<String>,
+    /// The console's latest lines, secrets taken out (GetConsoleBuffer), and their bytes.
+    console: VecDeque<String>,
+    console_bytes: usize,
+    /// The resources that listen to weaponDamageEvent.
+    damage_handlers: HashSet<String>,
     /// The access entries RegisterCommand added: (resource, principal, object), taken away when
     /// the resource stops. Entries that were there before (server.cfg's) are not listed.
     command_aces: Vec<(String, String, String)>,
@@ -271,9 +328,12 @@ struct Host {
     discord_wait: HashMap<u16, DiscordWait>,
     /// The Discord id each connection proved, by its temporary id, until it joins.
     discord_of: HashMap<u16, String>,
+    /// The number each joined player keeps on this server (uids.rs), for the `uid:` identifier.
+    uids: HashMap<u16, u32>,
 }
 
 struct DiscordWait {
+    last_seen: LastSeen,
     name: String,
     endpoint: String,
     license: Option<String>,
@@ -351,13 +411,46 @@ fn rt_usage(line: &str) -> (&str, [Option<u64>; 3]) {
     (res, std::array::from_fn(|_| f.next().and_then(|n| n.parse().ok())))
 }
 
+type JsTimerRows = (Vec<(String, String, u64, u64)>, u64);
+
+fn parse_js_timer_profile(bytes: &[u8]) -> Result<JsTimerRows, String> {
+    let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+    let mut lines = text.lines();
+    let dropped = lines.next().and_then(|l| l.strip_prefix("dropped\t"))
+        .and_then(|n| n.parse().ok()).ok_or("invalid timer profile header")?;
+    let mut rows = Vec::new();
+    for line in lines {
+        let fields: Vec<_> = line.split('\t').collect();
+        if fields.len() != 4 || rows.len() >= 1024 || !matches!(fields[1], "setTimeout" | "setInterval" | "setImmediate") {
+            return Err("invalid timer profile row".into());
+        }
+        let hex = fields[0].as_bytes();
+        if hex.len() % 2 != 0 { return Err("invalid timer resource name".into()); }
+        let mut name = Vec::with_capacity(hex.len() / 2);
+        for pair in hex.chunks_exact(2) {
+            let digit = |b: u8| (b as char).to_digit(16).ok_or("invalid timer resource name");
+            name.push((digit(pair[0])? * 16 + digit(pair[1])?) as u8);
+        }
+        let name = String::from_utf8(name).map_err(|e| e.to_string())?;
+        let count = fields[2].parse().map_err(|_| "invalid timer count")?;
+        let us = fields[3].parse().map_err(|_| "invalid timer duration")?;
+        rows.push((name, fields[1].to_string(), count, us));
+    }
+    Ok((rows, dropped))
+}
+
 pub struct Runtime {
     host: Arc<Mutex<Host>>,
     vms: Arc<Mutex<Vec<Vm>>>,
     start: Instant,
+    /// The shared clock's zero (GetVimpServerTime): the instant the core counts its ms from, the clock every game
+    /// estimates from PING/PONG. Set with `share_clock` before resources start; until then the runtime's own start.
+    clock: Instant,
     /// What the resources keep (server KVP, VimpDbQuery and oxmysql): in memory until `set_db` gives a file.
     db: Arc<Mutex<Db>>,
     js: Arc<Bridge>,
+    js_timer_profiling: bool,
+    js_timer_start_failed: bool,
     cs: Arc<Bridge>,
     http: Arc<Fetcher>,
 }
@@ -511,11 +604,20 @@ impl Runtime {
             host: Arc::new(Mutex::new(host)),
             vms: Arc::new(Mutex::new(Vec::new())),
             start: Instant::now(),
+            clock: Instant::now(),
             db: Arc::new(Mutex::new(db)),
             js: Arc::new(Bridge::node()),
+            js_timer_profiling: false,
+            js_timer_start_failed: false,
             cs: Arc::new(Bridge::dotnet()),
             http: Arc::new(Fetcher::new()),
         }
+    }
+
+    /// GetVimpServerTime counts from `start`: the instant the core's clock (PONG, WELCOME, the poses' times) counts
+    /// from. Before any resource starts.
+    pub fn share_clock(&mut self, start: Instant) {
+        self.clock = start;
     }
 
     /// The resources keep their data in `db` from now on (vimp.db beside server.cfg): before any resource starts.
@@ -610,6 +712,7 @@ impl Runtime {
         let host = self.host.clone();
         let vms = self.vms.clone();
         let start = self.start;
+        let clock = self.clock;
         let res = res.to_string();
 
         let r = res.clone();
@@ -617,6 +720,7 @@ impl Runtime {
         t.set("is_server", lua.create_function(|_, ()| Ok(true))?)?;
         self.db_functions(lua, &t, &res)?;
         t.set("now", lua.create_function(move |_, ()| Ok(start.elapsed().as_millis() as i64))?)?;
+        t.set("server_time", lua.create_function(move |_, ()| Ok(clock.elapsed().as_millis() as i64))?)?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
             "print",
@@ -716,6 +820,32 @@ impl Runtime {
         )?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
+            "damage_event_registered",
+            lua.create_function(move |_, present: bool| {
+                let mut h = h.lock().unwrap();
+                if present {
+                    h.damage_handlers.insert(r.clone());
+                } else {
+                    h.damage_handlers.remove(&r);
+                }
+                Ok(())
+            })?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
+            "console_listening",
+            lua.create_function(move |_, ()| {
+                h.lock().unwrap().console_listeners.insert(r.clone());
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "console_buffer",
+            lua.create_function(move |_, ()| Ok(h.lock().unwrap().console.iter().map(|l| format!("{l}\n")).collect::<String>()))?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
             "command_fallback_registered",
             lua.create_function(move |_, present: bool| {
                 let mut h = h.lock().unwrap();
@@ -754,6 +884,27 @@ impl Runtime {
                 // ExecuteCommand from a script runs as the resource (FiveM: principal resource.<name>).
                 Self::run_command(&h, &v, &line, 0, Some(&format!("resource.{r}")));
                 Ok(())
+            })?,
+        )?;
+        let (h, v, r) = (host.clone(), vms.clone(), res.clone());
+        t.set(
+            "start_stop",
+            lua.create_function(move |_, (verb, name): (String, String)| {
+                // StartResource and StopResource: ExecuteCommand('start <name>') with the resource's rights, and
+                // whether it will be done. True for one already started; false for one that is not there.
+                let started = v.lock().unwrap().iter().any(|x| x.name == name);
+                let mut h = h.lock().unwrap();
+                let who = [format!("resource.{r}")];
+                let queued = match verb.as_str() {
+                    "start" if started => return Ok(h.acl.check_any(&who, "command.start")),
+                    "start" if h.resource_catalog.contains_key(&name) => Self::queue_resource_command(&mut h, &who, "start", Some(name)),
+                    "stop" if started => Self::queue_resource_command(&mut h, &who, "stop", Some(name)),
+                    _ => return Ok(false),
+                };
+                if let Err(e) = &queued {
+                    h.out.push(Out::Print(format!("{r}: {e}")));
+                }
+                Ok(queued.is_ok())
             })?,
         )?;
         let (h, v) = (host.clone(), vms.clone());
@@ -900,6 +1051,16 @@ impl Runtime {
         )?;
         let h = host.clone();
         t.set(
+            "player_last_msg",
+            lua.create_function(move |_, Net(id): Net| {
+                let now = clock.elapsed().as_millis() as u64;
+                Ok(h.lock().unwrap().who(id).map_or(i32::MAX, |p| {
+                    i32::try_from(p.last_seen.elapsed(now)).unwrap_or(i32::MAX)
+                }))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
             "player_endpoint",
             lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().who(id).map(|p| p.endpoint.clone())))?,
         )?;
@@ -923,9 +1084,18 @@ impl Runtime {
         t.set(
             "voice_mute",
             lua.create_function(move |_, (id, muted): (u16, bool)| {
-                h.lock().unwrap().out.push(Out::VoiceMuted { id, muted });
+                let mut h = h.lock().unwrap();
+                if let Some(player) = h.players.get_mut(&id) {
+                    player.voice_muted = muted;
+                    h.out.push(Out::VoiceMuted { id, muted });
+                }
                 Ok(())
             })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "voice_is_muted",
+            lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().players.get(&id).is_some_and(|p| p.voice_muted)))?,
         )?;
         let h = host.clone();
         t.set(
@@ -959,6 +1129,8 @@ impl Runtime {
             "player_license",
             lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().who(id).and_then(|p| p.license.clone())))?,
         )?;
+        let h = host.clone();
+        t.set("player_uid", lua.create_function(move |_, id: u16| Ok(h.lock().unwrap().uids.get(&id).copied()))?)?;
         let h = host.clone();
         t.set(
             "player_discord",
@@ -1062,9 +1234,37 @@ impl Runtime {
         )?;
         let h = host.clone();
         t.set(
+            "set_player_culling_radius",
+            lua.create_function(move |_, (Net(id), metres): (Net, Option<f32>)| {
+                if let Some(metres) = metres {
+                    h.lock().unwrap().out.push(Out::PlayerCullingRadius { id, metres });
+                }
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "set_entity_distance_culling_radius",
+            lua.create_function(move |_, (Net(net), metres): (Net, Option<f32>)| {
+                if let Some(metres) = metres {
+                    h.lock().unwrap().out.push(Out::EntityCullingRadius { net, metres });
+                }
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
             "set_player_bucket",
             lua.create_function(move |_, (id, bucket): (u16, i32)| {
                 h.lock().unwrap().out.push(Out::PlayerBucket { id, bucket });
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "spectate",
+            lua.create_function(move |_, (id, target): (u16, u16)| {
+                h.lock().unwrap().out.push(Out::Spectate { id, target });
                 Ok(())
             })?,
         )?;
@@ -1129,6 +1329,38 @@ impl Runtime {
         t.set(
             "ped_death",
             lua.create_function(move |_, Net(net): Net| Ok(h.lock().unwrap().entities.get(net).and_then(|e| e.death).map_or((0, 0), |(k, w)| (k, w as i32))))?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "vehicle_plate",
+            lua.create_function(move |_, Net(net): Net| {
+                let plate = h.lock().unwrap().entities.get(net).and_then(|e| e.plate);
+                Ok(plate.map(|p| p.text().to_owned()))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "set_vehicle_plate",
+            lua.create_function(move |_, (Net(net), text): (Net, Value)| {
+                let Value::String(text) = text else { return Ok(false) };
+                let Some(plate) = text.to_str().ok().and_then(|s| vimp_proto::Plate::pinned(&s)) else { return Ok(false) };
+                let mut h = h.lock().unwrap();
+                let Some(generation) = h.entities.set_vehicle_plate(net, plate) else { return Ok(false) };
+                h.out.push(Out::VehiclePlate { net, generation, plate });
+                Ok(true)
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "delete_entity",
+            lua.create_function(move |_, Net(net): Net| {
+                let mut h = h.lock().unwrap();
+                let Some(e) = h.entities.get(net).filter(|e| e.kind != vimp_proto::ENTITY_PLAYER) else { return Ok(false) };
+                let generation = e.generation;
+                h.entities.remove(net);  // gone for the next line of the same handler too
+                h.out.push(Out::DeleteEntity { net, generation });
+                Ok(true)
+            })?,
         )?;
         let h = host.clone();
         t.set(
@@ -1354,6 +1586,32 @@ impl Runtime {
         self.host.lock().unwrap().prof.clone()
     }
 
+    fn stop_js_timer_profile(&mut self) {
+        if !self.js_timer_profiling {
+            return;
+        }
+        self.js_timer_profiling = false;
+        let result = Self::rt_call(&self.host, &self.vms, &self.js, &[b"timer_profile", b"stop"])
+            .and_then(|b| parse_js_timer_profile(&b));
+        match result {
+            Ok((rows, dropped)) => self.profiler().js_timers(rows, dropped),
+            Err(e) => {
+                self.profiler().js_timers_failed();
+                self.print(format!("[js] timer profiling failed: {e}"));
+            }
+        }
+    }
+
+    pub fn profiler_command(&mut self, words: &[&str], dir: &Path) -> Vec<String> {
+        if words.get(1).is_some_and(|w| w.eq_ignore_ascii_case("record") || w.eq_ignore_ascii_case("resource"))
+            && words.get(2) == Some(&"stop") && self.profiler().on()
+        {
+            self.stop_js_timer_profile();
+            self.js_timer_start_failed = false;
+        }
+        self.profiler().command(words, dir, &self.resource_names())
+    }
+
     pub fn pump(&mut self) -> bool {
         for lang in Lang::ALL {
             let bridge = self.bridge(lang);
@@ -1470,7 +1728,15 @@ impl Runtime {
 
     /// Starts a resource: a new Lua state, the prelude, then its server scripts in order.
     pub fn start(&mut self, r: &Resource) -> Result<(), String> {
-        // The candidate must not even have a VM when already running resources vote.
+        self.start_impl(r, None)
+    }
+
+    pub(crate) fn start_staged(&mut self, r: &Resource, scripts: &[StagedScript]) -> Result<(), String> {
+        self.start_impl(r, Some(scripts))
+    }
+
+    fn start_impl(&mut self, r: &Resource, staged: Option<&[StagedScript]>) -> Result<(), String> {
+        // The candidate must not even have a live VM when already running resources vote.
         let args = luaval_args(&r.name);
         Self::dispatch(&self.host, &self.vms, "onResourceStarting", &args, None, false, None);
         if self.host.lock().unwrap().was_canceled {
@@ -1483,7 +1749,7 @@ impl Runtime {
         let lua = unsafe { Lua::unsafe_new_with(mlua::StdLib::ALL_SAFE | mlua::StdLib::DEBUG, mlua::LuaOptions::default()) };
         // Known before its prelude runs: the second layer reads the manifest.
         self.vms.lock().unwrap().push(Vm { name: r.name.clone(), dir: r.dir.clone(), lua: lua.clone(), manifest: r.manifest.clone(), langs: Vec::new() });
-        let files = r.server_files();
+        let files = staged.map_or_else(|| r.server_files(), |s| s.iter().map(|f| f.name.clone()).collect());
         let has: Vec<Lang> = Lang::ALL.into_iter().filter(|l| files.iter().any(|f| l.owns(f))).collect();
         let on: Vec<Lang> = has.iter().copied().filter(|l| self.wanted(*l)).collect();
         let setup = (|| -> mlua::Result<()> {
@@ -1522,32 +1788,37 @@ impl Runtime {
         if let Some(v) = self.vms.lock().unwrap().iter_mut().find(|v| v.name == r.name) {
             v.langs = runs.clone();
         }
-        for f in files {
+        for (i, f) in files.into_iter().enumerate() {
             let lang = Lang::ALL.into_iter().find(|l| l.owns(&f));
             if lang.is_some_and(|l| !runs.contains(&l)) {
                 continue;
             }
-            // `@other/lib/x.lua` (how oxmysql's lib is loaded): that resource's file, wherever its folder is.
-            let path = match f.strip_prefix('@').and_then(|x| x.split_once('/')) {
-                Some((other, file)) if !file.split('/').any(|p| p == "..") => {
-                    let started = self.vms.lock().unwrap().iter().find(|v| v.name == other).map(|v| v.dir.clone());
-                    let dir = started.or_else(|| r.dir.parent().map(|p| p.join(other)).filter(|d| d.is_dir()));
-                    match dir {
-                        Some(d) => d.join(file),
-                        None => {
-                            self.print(format!("[{}] {f}: no resource {other} (start it before this one)", r.name));
-                            continue;
+            let (path, src) = if let Some(staged) = staged {
+                (staged[i].path.clone(), std::borrow::Cow::Borrowed(staged[i].data.as_slice()))
+            } else {
+                // `@other/lib/x.lua` (how oxmysql's lib is loaded): that resource's file, wherever its folder is.
+                let path = match f.strip_prefix('@').and_then(|x| x.split_once('/')) {
+                    Some((other, file)) if !file.split('/').any(|p| p == "..") => {
+                        let started = self.vms.lock().unwrap().iter().find(|v| v.name == other).map(|v| v.dir.clone());
+                        let dir = started.or_else(|| r.dir.parent().map(|p| p.join(other)).filter(|d| d.is_dir()));
+                        match dir {
+                            Some(d) => d.join(file),
+                            None => {
+                                self.print(format!("[{}] {f}: no resource {other} (start it before this one)", r.name));
+                                continue;
+                            }
                         }
                     }
-                }
-                _ => r.dir.join(&f),
-            };
-            let src = match std::fs::read(&path) {
-                Ok(s) => s,
-                Err(e) => {
-                    self.print(format!("[{}] {f}: {e}", r.name));
-                    continue;
-                }
+                    _ => r.dir.join(&f),
+                };
+                let src = match std::fs::read(&path) {
+                    Ok(s) => s,
+                    Err(e) => {
+                        self.print(format!("[{}] {f}: {e}", r.name));
+                        continue;
+                    }
+                };
+                (path, std::borrow::Cow::Owned(src))
             };
             if let Some(lang) = lang {
                 let full = path.to_string_lossy().to_string();
@@ -1632,6 +1903,8 @@ impl Runtime {
             h.usage.remove(name);
             h.commands.retain(|_, (r, _)| r != name);
             h.command_fallback_handlers.remove(name);
+            h.console_listeners.remove(name);
+            h.damage_handlers.remove(name);
             h.colshapes.resource_stopped(name);
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut h.command_aces).into_iter().partition(|(r, _, _)| r == name);
             h.command_aces = rest;
@@ -1703,6 +1976,19 @@ impl Runtime {
 
     /// A command line (from the console, source 0, or a player). True if it is a known command.
     /// `as_principal`: who runs it when it is not the console or a player (a resource's ExecuteCommand).
+    /// `start`, `stop`, `restart`, `ensure` or `refresh` as `who`, for the manager: main.rs runs it once the script
+    /// that asked has returned. Err: why not, for the console.
+    fn queue_resource_command(h: &mut Host, who: &[String], cmd: &str, name: Option<String>) -> Result<(), String> {
+        if !h.acl.check_any(who, &format!("command.{cmd}")) {
+            return Err(format!("Access denied for command {cmd}."));
+        }
+        if cmd != "refresh" && name.is_none() {
+            return Err(format!("usage: {cmd} <resource>"));
+        }
+        h.out.push(Out::Resource { verb: cmd.to_string(), name });
+        Ok(())
+    }
+
     fn run_command(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, line: &str, src: u16, as_principal: Option<&str>) -> bool {
         let line = line.trim().trim_start_matches('/');
         let words = crate::resources::words(line);
@@ -1714,12 +2000,8 @@ impl Runtime {
                 (None, 0) => vec![ace::CONSOLE.to_string()],
                 (None, id) => Self::principals(&h, id),
             };
-            if !h.acl.check_any(&who, &format!("command.{cmd}")) {
-                h.out.push(Out::Print(format!("Access denied for command {cmd}.")));
-            } else if cmd != "refresh" && words.len() < 2 {
-                h.out.push(Out::Print(format!("usage: {cmd} <resource>")));
-            } else {
-                h.out.push(Out::Resource { verb: cmd, name: words.get(1).cloned() });
+            if let Err(e) = Self::queue_resource_command(&mut h, &who, &cmd, words.get(1).cloned()) {
+                h.out.push(Out::Print(e));
             }
             return true;
         }
@@ -1785,13 +2067,21 @@ impl Runtime {
     /// A player said HELLO (FiveM: playerConnecting, source its temporary id): runs the handlers
     /// and says what they decided, or that they are still at it (Out::Connect).
     pub fn player_connecting(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
-        self.connecting_as(id, name, endpoint, license, None)
+        self.player_connecting_with(id, name, endpoint, license, None)
     }
 
     /// The same, with the Discord pass its HELLO carried: playerConnecting waits (DISCORD_WAIT at most) for
     /// resources.vimp.app to say whose it is, so the handlers already see the `discord:` identifier.
     pub fn player_connecting_with(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, pass: Option<String>) {
-        let Some(pass) = pass else { return self.player_connecting(id, name, endpoint, license) };
+        let last_seen = LastSeen::new(self.clock.elapsed().as_millis() as u64);
+        self.player_connecting_with_activity(id, name, endpoint, license, pass, last_seen)
+    }
+
+    /// Keep tracking HELLO retries while the pass is checked and the scripts defer admission.
+    pub fn player_connecting_with_activity(
+        &mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, pass: Option<String>, last_seen: LastSeen,
+    ) {
+        let Some(pass) = pass else { return self.connecting_as(id, name, endpoint, license, None, last_seen) };
         let req = crate::fetch::Request {
             url: redeem_url(),
             method: "POST".into(),
@@ -1803,11 +2093,11 @@ impl Runtime {
         };
         let token = self.http.submit("", req);
         if token > 0 {
-            let w = DiscordWait { name: name.into(), endpoint: endpoint.into(), license: license.map(str::to_string), since: Instant::now(), token };
+            let w = DiscordWait { last_seen, name: name.into(), endpoint: endpoint.into(), license: license.map(str::to_string), since: Instant::now(), token };
             self.host.lock().unwrap().discord_wait.insert(id, w);
         } else {
             self.host.lock().unwrap().out.push(Out::Print(format!("{name}: the Discord pass could not be checked (too many requests waiting)")));
-            self.player_connecting(id, name, endpoint, license)
+            self.connecting_as(id, name, endpoint, license, None, last_seen)
         }
     }
 
@@ -1824,16 +2114,18 @@ impl Runtime {
                 None => h.out.push(Out::Print(format!("{} ({id}): Discord pass not accepted ({why})", w.name))),
             }
         }
-        self.connecting_as(id, &w.name, &w.endpoint, w.license.as_deref(), discord)
+        self.connecting_as(id, &w.name, &w.endpoint, w.license.as_deref(), discord, w.last_seen)
     }
 
-    fn connecting_as(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, discord: Option<String>) {
+    fn connecting_as(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>, discord: Option<String>, last_seen: LastSeen) {
         {
             let mut h = self.host.lock().unwrap();
             let info = PlayerInfo {
+                voice_muted: false,
                 name: name.to_string(),
                 pos: None,
                 ping: 0,
+                last_seen,
                 endpoint: endpoint.to_string(),
                 license: license.map(str::to_string),
                 discord,
@@ -1860,16 +2152,36 @@ impl Runtime {
         h.discord_of.remove(&id);
     }
 
+    /// The number player `id` keeps on this server (uids.rs), before player_joined_from: playerJoining sees it.
+    pub fn set_player_uid(&mut self, id: u16, uid: Option<u32>) {
+        let mut h = self.host.lock().unwrap();
+        match uid {
+            Some(n) => h.uids.insert(id, n),
+            None => h.uids.remove(&id),
+        };
+    }
+
     pub fn player_joined(&mut self, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
         self.player_joined_from(None, id, name, endpoint, license)
     }
 
     /// `old`: the temporary id it was connecting with.
     pub fn player_joined_from(&mut self, old: Option<u16>, id: u16, name: &str, endpoint: &str, license: Option<&str>) {
+        let last_seen = LastSeen::new(self.clock.elapsed().as_millis() as u64);
+        self.player_joined_with_activity(old, id, name, endpoint, license, last_seen)
+    }
+
+    /// Attach the joined connection's receive time before the playerJoining handlers run.
+    pub fn player_joined_with_activity(
+        &mut self, old: Option<u16>, id: u16, name: &str, endpoint: &str, license: Option<&str>, last_seen: LastSeen,
+    ) {
         {
             let mut h = self.host.lock().unwrap();
             let discord = old.and_then(|o| h.discord_of.remove(&o));
-            let info = PlayerInfo { name: name.to_string(), pos: None, ping: 0, endpoint: endpoint.to_string(), license: license.map(str::to_string), discord };
+            let info = PlayerInfo {
+                voice_muted: false, name: name.to_string(), pos: None, ping: 0, last_seen,
+                endpoint: endpoint.to_string(), license: license.map(str::to_string), discord,
+            };
             h.players.insert(id, info);
         }
         // FiveM: playerJoining, source the new id, argument the old (temporary) one.
@@ -1878,7 +2190,11 @@ impl Runtime {
 
     pub fn player_dropped(&mut self, id: u16, reason: &str) {
         Self::dispatch(&self.host, &self.vms, "playerDropped", &luaval_args(reason), Some(id), false, None);
-        self.host.lock().unwrap().players.remove(&id);
+        {
+            let mut h = self.host.lock().unwrap();
+            h.players.remove(&id);
+            h.uids.remove(&id);
+        }
         self.clear_bag(&format!("player:{id}"));
     }
 
@@ -1941,6 +2257,108 @@ impl Runtime {
     pub fn weapon_damage_event(&mut self, from: u16, target: u16, damage: u16, weapon: u64) -> bool {
         let args = weapon_damage_args(from, target, damage, weapon);
         Self::dispatch(&self.host, &self.vms, "weaponDamageEvent", &args, Some(from), false, None);
+        self.host.lock().unwrap().was_canceled
+    }
+
+    /// An explosion a player's game had (FiveM: explosionEvent, source the player; arguments the sender and a table).
+    /// True: a handler called CancelEvent, and the others are not told of it.
+    pub fn explosion_event(&mut self, from: u16, data: &[u8]) -> bool {
+        let Some((at, kind, flags)) = vimp_proto::read_explosion(data) else { return true };
+        let mut f = at_fields(at);
+        f.extend([
+            ("explosionType", Packed::Int(i64::from(kind))),
+            ("vehicle", Packed::Bool(flags & 1 != 0)),
+            // How the others' games show it (client/boom.h), under FiveM's names.
+            ("damageScale", Packed::Num(1.0)),
+            ("cameraShake", Packed::Num(1.0)),
+            ("isAudible", Packed::Bool(true)),
+            ("isInvisible", Packed::Bool(false)),
+        ]);
+        self.judged("explosionEvent", from, &f)
+    }
+
+    /// Windows and tyres a player broke on someone else's vehicle (a bit each): vehicleDamageEvent, as `explosion_event`.
+    pub fn vehicle_damage_event(&mut self, from: u16, vehicle: &EntityView, windows: u8, tyres: u8) -> bool {
+        let mut f = entity_fields(vehicle);
+        f.extend([("windows", Packed::Uint(windows.into())), ("tyres", Packed::Uint(tyres.into()))]);
+        self.judged("vehicleDamageEvent", from, &f)
+    }
+
+    /// A player's script attached a shared prop to `target`, someone else's (a player, a vehicle): propAttachEvent, as
+    /// `explosion_event`.
+    pub fn prop_attach_event(&mut self, from: u16, prop: &vimp_proto::blob::Prop, target: &EntityView) -> bool {
+        let mut f = at_fields(target.pos.unwrap_or(prop.pos));
+        f.extend([
+            ("propId", Packed::Uint(prop.id.into())),
+            ("model", Packed::Text(format!("0x{:016X}", prop.model))),
+            ("target", Packed::Uint(target.net.into())),
+            ("targetType", Packed::Uint(if target.kind == vimp_proto::ENTITY_VEHICLE { 2 } else { 1 })),
+            ("owner", Packed::Uint(target.owner.into())),
+            ("bone", Packed::Int(prop.held.map_or(0, |h| h.bone).into())),
+        ]);
+        self.judged("propAttachEvent", from, &f)
+    }
+
+    /// Runs the handlers of `name` with the sender and a table; whether one called CancelEvent.
+    fn judged(&mut self, name: &str, from: u16, fields: &[(&str, Packed)]) -> bool {
+        Self::dispatch(&self.host, &self.vms, name, &sender_and_table(from, fields), Some(from), false, None);
+        self.host.lock().unwrap().was_canceled
+    }
+
+    /// Whether a resource listens to weaponDamageEvent, and so may cancel a hit.
+    pub fn judges_damage(&self) -> bool {
+        !self.host.lock().unwrap().damage_handlers.is_empty()
+    }
+
+    /// Lines the server's console printed (without their time): kept for GetConsoleBuffer and, with `deliver`, given
+    /// to every RegisterConsoleListener. The values of convars whose name says they are secret are taken out first.
+    pub fn console_lines(&mut self, lines: Vec<String>, deliver: bool) {
+        if lines.is_empty() {
+            return;
+        }
+        let (lines, listened) = {
+            let mut h = self.host.lock().unwrap();
+            let secrets = h.secret_values();
+            let lines: Vec<String> = lines.iter().map(|l| hide_secrets(l, &secrets)).collect();
+            for l in &lines {
+                h.console_bytes += l.len();
+                h.console.push_back(l.clone());
+            }
+            while h.console.len() > CONSOLE_LINES || h.console_bytes > CONSOLE_BYTES {
+                let Some(l) = h.console.pop_front() else { break };
+                h.console_bytes -= l.len();
+            }
+            (lines, deliver && !h.console_listeners.is_empty())
+        };
+        if !listened {
+            return;
+        }
+        for l in &lines {
+            let (channel, message) = console_channel(l);
+            Self::broadcast(&self.host, &self.vms, "__vimp_console", || "console listener".to_string(), |lua| {
+                Ok(MultiValue::from_iter([Value::String(lua.create_string(&channel)?), Value::String(lua.create_string(format!("{message}\n"))?)]))
+            });
+        }
+    }
+
+    /// A console line no command took: FiveM's rconCommand, with the command's name and its other words. True: a
+    /// handler called CancelEvent, so it was one of theirs.
+    pub fn rcon_command(&mut self, line: &str) -> bool {
+        let words = crate::resources::words(line);
+        let Some((name, rest)) = words.split_first() else { return false };
+        let mut args = vec![0x92];
+        pack_text(name, &mut args);
+        match rest.len() {
+            n if n < 16 => args.push(0x90 | n as u8),
+            n => {
+                args.push(0xdc);
+                args.extend_from_slice(&(n.min(u16::MAX as usize) as u16).to_be_bytes());
+            }
+        }
+        for w in rest.iter().take(u16::MAX as usize) {
+            pack_text(w, &mut args);
+        }
+        Self::dispatch(&self.host, &self.vms, "rconCommand", &args, None, false, None);
         self.host.lock().unwrap().was_canceled
     }
 
@@ -2074,6 +2492,11 @@ impl Runtime {
         self.host.lock().unwrap().entities.replace(rows);
     }
 
+    /// A newly claimed vehicle can receive a plate in entityCreated, before the next tick.
+    pub fn sync_new_vehicle(&mut self, row: EntityView) {
+        self.host.lock().unwrap().entities.add_vehicle(row);
+    }
+
     /// A player set a key of its own state bag (LocalPlayer.state:set(k, v, true)). Only its own bag.
     pub fn client_state(&mut self, from: u16, bag: &str, key: &str, value: Vec<u8>) {
         if bag == format!("player:{from}") {
@@ -2101,8 +2524,28 @@ impl Runtime {
 
     /// Wakes the threads that are due, in every resource. The profiler's frames begin here.
     pub fn tick(&mut self) {
-        if let Some(done) = self.profiler().frame() {
+        let prof = self.profiler();
+        let recording = prof.on();
+        if !recording {
+            self.js_timer_start_failed = false;
+        }
+        if !recording || (self.js_timer_profiling && prof.ending_frame()) {
+            self.stop_js_timer_profile();
+        }
+        if let Some(done) = prof.frame() {
+            self.js_timer_start_failed = false;
             self.print(done);
+        }
+        if prof.on() && !self.js_timer_profiling && !self.js_timer_start_failed && self.js.running() {
+            let filter = prof.recording_filter();
+            match Self::rt_call(&self.host, &self.vms, &self.js, &[b"timer_profile", b"start", filter.as_bytes()]) {
+                Ok(_) => self.js_timer_profiling = true,
+                Err(e) => {
+                    self.js_timer_start_failed = true;
+                    prof.js_timers_failed();
+                    self.print(format!("[js] timer profiling failed to start: {e}"));
+                }
+            }
         }
         self.http_answers();
         self.colshape_events();
@@ -2206,6 +2649,27 @@ impl Runtime {
             .collect()
     }
 
+    /// Local health adapter: the same resmon counters aggregated here without serializing any names.
+    pub fn observability_metrics(&self) -> crate::observability::ScriptHealth {
+        let (resource_count, lua_memory_kib) = {
+            let vms = self.vms.lock().unwrap();
+            let kib = vms.iter().map(|vm| (vm.lua.used_memory() / 1024) as u64).fold(0u64, u64::saturating_add);
+            (vms.len(), kib)
+        };
+        let us = |ms: f32| if ms.is_finite() && ms > 0.0 { (ms as f64 * 1000.0).round() as u64 } else { 0 };
+        let (usage_us_per_s, peak_call_us, prof) = {
+            let h = self.host.lock().unwrap();
+            let (mut total, mut peak) = (0u64, 0u64);
+            for u in h.usage.values() {
+                total = total.saturating_add(us(u.last_ms));
+                peak = peak.max(us(u.last_peak_ms));
+            }
+            (total, peak, h.prof.clone())
+        };
+        crate::observability::ScriptHealth { resource_count, usage_us_per_s, peak_call_us, lua_memory_kib,
+            profiler_recording: prof.on() }
+    }
+
     /// May player `id` use `object` (`command.resmon`)? The same access lists as its commands.
     pub fn player_may(&self, id: u16, object: &str) -> bool {
         let h = self.host.lock().unwrap();
@@ -2288,6 +2752,127 @@ fn weapon_damage_args(from: u16, target: u16, damage: u16, weapon: u64) -> Vec<u
     key("willKill", &mut v);
     v.push(0xc2);
     v
+}
+
+/// A value of an event's table.
+enum Packed {
+    Int(i64),
+    Uint(u64),
+    Num(f64),
+    Bool(bool),
+    Text(String),
+}
+
+fn at_fields(at: [f32; 3]) -> Vec<(&'static str, Packed)> {
+    ["posX", "posY", "posZ"].into_iter().zip(at).map(|(k, v)| (k, Packed::Num(v.into()))).collect()
+}
+
+/// What vehicleDamageEvent says of the vehicle. No position until its owner has sent one.
+fn entity_fields(e: &EntityView) -> Vec<(&'static str, Packed)> {
+    let mut f = e.pos.map(at_fields).unwrap_or_default();
+    f.extend([("hitGlobalId", Packed::Uint(e.net.into())), ("owner", Packed::Uint(e.owner.into())), ("model", Packed::Text(format!("0x{:016X}", e.model)))]);
+    f
+}
+
+/// msgpack [sender, {fields}]. At most 15 fields, names and texts under 32 bytes.
+fn sender_and_table(from: u16, fields: &[(&str, Packed)]) -> Vec<u8> {
+    fn text(s: &str, v: &mut Vec<u8>) {
+        debug_assert!(s.len() < 32);
+        v.push(0xa0 | s.len() as u8);
+        v.extend_from_slice(s.as_bytes());
+    }
+    debug_assert!(fields.len() < 16);
+    let mut v = vec![0x92, 0xcd];
+    v.extend_from_slice(&from.to_be_bytes());
+    v.push(0x80 | fields.len() as u8);
+    for (k, value) in fields {
+        text(k, &mut v);
+        match value {
+            Packed::Int(i) => {
+                v.push(0xd3);
+                v.extend_from_slice(&i.to_be_bytes());
+            }
+            Packed::Uint(u) => {
+                v.push(0xcf);
+                v.extend_from_slice(&u.to_be_bytes());
+            }
+            Packed::Num(n) => {
+                v.push(0xcb);
+                v.extend_from_slice(&n.to_be_bytes());
+            }
+            Packed::Bool(b) => v.push(0xc2 | u8::from(*b)),
+            Packed::Text(s) => text(s, &mut v),
+        }
+    }
+    v
+}
+
+/// GetConsoleBuffer keeps at most this many lines, and bytes.
+const CONSOLE_LINES: usize = 1000;
+const CONSOLE_BYTES: usize = 256 * 1024;
+
+/// Convars whose name has one of these hold something no resource should read in the console.
+const SECRET_CONVARS: &[&str] = &["password", "secret", "token", "key", "connection", "webhook", "license", "credential", "auth"];
+
+impl Host {
+    /// The values of the convars whose name says they are secret. Not the short ones, numbers or switches, which
+    /// would hide plain words.
+    fn secret_values(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .convars
+            .iter()
+            .filter(|(k, _)| {
+                let k = k.to_ascii_lowercase();
+                SECRET_CONVARS.iter().any(|s| k.contains(s))
+            })
+            .map(|(_, (v, _))| v.trim().to_string())
+            .filter(|v| {
+                v.chars().count() >= 4
+                    && v.parse::<f64>().is_err()
+                    && !matches!(v.to_ascii_lowercase().as_str(), "true" | "false" | "on" | "off" | "yes" | "no")
+            })
+            .collect();
+        out.sort_by_key(|v| std::cmp::Reverse(v.len())); // the longer first: one may hold another
+        out
+    }
+}
+
+fn hide_secrets(line: &str, secrets: &[String]) -> String {
+    let mut out = line.to_string();
+    for s in secrets {
+        if out.contains(s.as_str()) {
+            out = out.replace(s.as_str(), "***");
+        }
+    }
+    out
+}
+
+/// A console line's channel, as FiveM names them: `script:<resource>` for what a resource printed ("[name] ..."),
+/// `server` for the rest. The message without the resource's mark.
+fn console_channel(line: &str) -> (String, &str) {
+    if let Some((name, rest)) = line.strip_prefix('[').and_then(|l| l.split_once("] ")) {
+        if !name.is_empty() && !name.contains([' ', ':']) {
+            return (format!("script:{name}"), rest);
+        }
+    }
+    ("server".to_string(), line)
+}
+
+/// A msgpack string.
+fn pack_text(s: &str, v: &mut Vec<u8>) {
+    let b = s.as_bytes();
+    match b.len() {
+        n if n < 32 => v.push(0xa0 | n as u8),
+        n if n <= u16::MAX as usize => {
+            v.push(0xda);
+            v.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        n => {
+            v.push(0xdb);
+            v.extend_from_slice(&(n as u32).to_be_bytes());
+        }
+    }
+    v.extend_from_slice(b);
 }
 
 fn luaval_args(s: &str) -> Vec<u8> {
@@ -2386,6 +2971,58 @@ mod tests {
     }
 
     #[test]
+    fn console_listeners_get_the_console_without_secrets_and_rcon_commands_reach_handlers() {
+        let root = tmp("console");
+        let r = res(&root, "panel", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                local seen = {}
+                RegisterConsoleListener(function(channel, message)
+                    seen[#seen + 1] = channel .. '|' .. message:gsub('\n', '/')
+                    print('echo')
+                end)
+                RegisterCommand('report', function()
+                    SetConvar('test_seen', table.concat(seen, ';'))
+                    SetConvar('test_buffer', (GetConsoleBuffer():gsub('\n', '/')))
+                end, false)
+                AddEventHandler('rconCommand', function(name, args)
+                    if name == 'mine' then
+                        SetConvar('test_rcon', table.concat(args, ','))
+                        CancelEvent()
+                    end
+                end)
+            "#),
+        ]);
+        let convars = HashMap::from([
+            ("sv_password".into(), ("hunter22".into(), false)),
+            ("mysql_connection_string".into(), ("mysql://u:pw@db/rp".into(), false)),
+            ("vimp_server_keys".into(), ("on".into(), false)),
+        ]);
+        let mut rt = Runtime::new(convars);
+        rt.start(&r).unwrap();
+        rt.take_out();
+        rt.console_lines(vec!["[other] joined with hunter22".into(), "db at mysql://u:pw@db/rp, server keys: on".into()], true);
+        let echo: Vec<String> = rt.take_out().into_iter().filter_map(|o| if let Out::Print(s) = o { Some(s) } else { None }).collect();
+        assert_eq!(echo, ["[panel] echo", "[panel] echo"]);
+        // main.rs gives what the listeners printed to the buffer only.
+        rt.console_lines(echo, false);
+        assert!(rt.command("report", 0));
+        assert_eq!(rt.convar("test_seen").as_deref(), Some("script:other|joined with ***/;server|db at ***, server keys: on/"));
+        assert_eq!(
+            rt.convar("test_buffer").as_deref(),
+            Some("[other] joined with ***/db at ***, server keys: on/[panel] echo/[panel] echo/")
+        );
+        assert!(rt.rcon_command("mine a \"b c\""));
+        assert_eq!(rt.convar("test_rcon").as_deref(), Some("a,b c"));
+        assert!(!rt.rcon_command("theirs x"));
+        // Stopped: no listener left, nothing is given.
+        rt.stop("panel");
+        rt.console_lines(vec!["later".into()], true);
+        assert!(rt.take_out().is_empty());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn browser_label_natives_update_the_public_fields_without_exporting_convars() {
         let root = tmp("browser-labels");
         let r = res(&root, "labels", &[
@@ -2474,6 +3111,38 @@ mod tests {
     }
 
     #[test]
+    fn the_server_time_is_the_cores_clock() {
+        let root = tmp("server_time");
+        let script = "local t = GetVimpServerTime()\nprint(math.type(t), t >= 5000, t < 600000, GetGameTimer() < t)";
+        let r = res(&root, "clock", &[("fxmanifest.lua", "server_script 's.lua'"), ("s.lua", script)]);
+        let mut rt = Runtime::new(HashMap::new());
+        // The core started 5 s before the scripts: GetVimpServerTime counts from it, GetGameTimer from the runtime.
+        rt.share_clock(Instant::now() - std::time::Duration::from_secs(5));
+        rt.start(&r).unwrap();
+        assert_eq!(prints(&mut rt), vec!["[clock] integer true true true"]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_server_time_is_available_to_javascript() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("server_time_js");
+        let r = res(&root, "clockjs", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"),
+            ("s.js", "const t = GetVimpServerTime(); console.log('server time ' + (Number.isInteger(t) && t >= 5000));"),
+        ]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.share_clock(Instant::now() - std::time::Duration::from_secs(5));
+        rt.start(&r).unwrap();
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |logs, _| logs.iter().any(|l| l.contains("server time ")));
+        assert!(seen.iter().any(|l: &String| l.contains("server time true")), "{seen:?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn perform_http_request_answers_by_callback_and_await() {
         use std::io::{BufRead, Read, Write};
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -2542,6 +3211,69 @@ mod tests {
         let d = std::env::temp_dir().join(format!("vimp-script-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         d
+    }
+
+    #[test]
+    fn it_is_known_whether_a_resource_judges_damage() {
+        let root = tmp("judges");
+        let resource = res(&root, "judge", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                local h
+                RegisterCommand('listen', function() h = AddEventHandler('weaponDamageEvent', function() end) end, false)
+                RegisterCommand('unlisten', function() RemoveEventHandler(h) end, false)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert!(!rt.judges_damage());
+        assert!(rt.command("listen", 0) && rt.judges_damage());
+        assert!(rt.command("unlisten", 0) && !rt.judges_damage());
+        assert!(rt.command("listen", 0) && rt.judges_damage());
+        rt.stop("judge");
+        assert!(!rt.judges_damage(), "it stopped");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_resource_sets_and_resets_culling_radii() {
+        let root = tmp("culling");
+        let resource = res(&root, "range", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                SetPlayerCullingRadius('7', 500.5)
+                SetEntityDistanceCullingRadius(20, 900)
+                SetPlayerCullingRadius(7, nil)
+                SetEntityDistanceCullingRadius(20, 'bad')
+                SetEntityDistanceCullingRadius(20, 0.0)
+                SetPlayerCullingRadius(7, 0)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert_eq!(rt.take_out(), [
+            Out::PlayerCullingRadius { id: 7, metres: 500.5 },
+            Out::EntityCullingRadius { net: 20, metres: 900.0 },
+            Out::EntityCullingRadius { net: 20, metres: 0.0 },
+            Out::PlayerCullingRadius { id: 7, metres: 0.0 },
+        ]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_resource_makes_a_player_watch_another() {
+        let root = tmp("spectate");
+        let resource = res(&root, "watch", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", "RegisterCommand('watch', function() VimpSpectate(7, '8') VimpSpectate(7, nil) end, false)"),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert!(rt.command("watch", 0));
+        let out = rt.take_out();
+        let at = out.iter().position(|o| *o == Out::Spectate { id: 7, target: 8 }).expect("asked");
+        assert!(out[at + 1..].contains(&Out::Spectate { id: 7, target: 0 }), "and ended");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -2856,6 +3588,64 @@ mod tests {
     }
 
     #[test]
+    fn voice_mute_is_shared_across_resources_and_scoped_to_the_connection() {
+        let root = tmp("voice-mute");
+        let manifest = ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        let writer = res(&root, "writer", &[manifest, ("s.lua",
+            "RegisterCommand('quiet', function() MumbleSetPlayerMuted(7, true) end, true)")]);
+        let reader = res(&root, "reader", &[manifest, ("s.lua",
+            "RegisterCommand('observe', function() print('quiet', MumbleIsPlayerMuted('7')) end, true)\n\
+             RegisterCommand('speak', function() MumbleSetPlayerMuted(7, false) end, true)")]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&writer).unwrap();
+        rt.start(&reader).unwrap();
+        let observe = |rt: &mut Runtime, expected: bool| {
+            assert!(rt.command("observe", 0));
+            assert!(prints(rt).iter().any(|s| s.contains(&format!("quiet {expected}"))));
+        };
+        assert!(rt.command("quiet", 0));
+        assert!(!rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { .. })));
+        observe(&mut rt, false);
+        rt.player_joined(7, "Ana", "127.0.0.1:1", None);
+        assert!(rt.command("quiet", 0));
+        assert!(rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { id: 7, muted: true })));
+        observe(&mut rt, true);
+        assert!(rt.stop("writer"));
+        rt.start(&writer).unwrap();
+        observe(&mut rt, true);
+        assert!(rt.command("speak", 0));
+        assert!(rt.take_out().iter().any(|o| matches!(o, Out::VoiceMuted { id: 7, muted: false })));
+        observe(&mut rt, false);
+        assert!(rt.command("quiet", 0));
+        rt.player_dropped(7, "left");
+        observe(&mut rt, false);
+        rt.player_joined(7, "Bo", "127.0.0.1:2", None);
+        observe(&mut rt, false);
+    }
+
+    #[test]
+    fn last_seen_stays_with_its_connection_when_the_id_is_reused() {
+        use vimp_proto::{Msg, VERSION};
+        let mut core = crate::Core::new(crate::Config::default());
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        let hello = Msg::Hello { version: VERSION, name: "Ana".into() }.encode();
+        core.on_datagram(addr, &hello, 100);
+        core.on_datagram(addr, &Msg::Ping { t: 0 }.encode(), 200);
+        core.drop_player(1, "left");
+        core.next_id = 0; // Force the allocator to wrap.
+        core.on_datagram(addr, &hello, 900);
+        let mut joins = core.take_script_in().into_iter().filter_map(|event| match event {
+            crate::ScriptIn::Joined { id: 1, last_seen, .. } => Some(last_seen),
+            _ => None,
+        });
+        let first = joins.next().unwrap();
+        let second = joins.next().unwrap();
+        assert_eq!(first.elapsed(1000), 800);
+        assert_eq!(second.elapsed(1000), 100);
+        assert_eq!(second.elapsed(899), 0);
+    }
+
+    #[test]
     fn get_player_ping_reports_the_synced_round_trip_time() {
         let root = tmp("ping");
         let r = res(
@@ -3025,6 +3815,39 @@ mod tests {
         assert!(!rt.weapon_damage_event(3, 5, 10, 0xFFFF_FFFF_0000_0001), "the next one is not");
         let p = prints(&mut rt);
         assert!(p.iter().any(|l| l.contains("for 10 with")), "{p:#?}");
+    }
+
+    #[test]
+    fn a_script_judges_explosions_and_hits_on_vehicles() {
+        let root = tmp("guard-events");
+        let r = res(&root, "guard", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                AddEventHandler('explosionEvent', function(sender, ev)
+                    print(('boom %s %s type %d at %.1f %.1f %.1f vehicle %s'):format(sender, source, ev.explosionType, ev.posX, ev.posY, ev.posZ, ev.vehicle))
+                    if ev.explosionType == 4 then CancelEvent() end
+                end)
+                AddEventHandler('vehicleDamageEvent', function(sender, ev)
+                    print(('vehicle %s %d of %d %s windows %d tyres %d, posX %s'):format(sender, ev.hitGlobalId, ev.owner, ev.model, ev.windows, ev.tyres, tostring(ev.posX)))
+                    if ev.tyres ~= 0 then CancelEvent() end
+                end)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&r).unwrap();
+        prints(&mut rt);
+        let said = |rt: &mut Runtime, what: &str| {
+            let p = prints(rt);
+            assert!(p.iter().any(|l| l.contains(what)), "{what}: {p:#?}");
+        };
+        assert!(!rt.explosion_event(3, &vimp_proto::explosion([1.5, -2.0, 30.0], -1, 1)));
+        said(&mut rt, "boom 3 3 type -1 at 1.5 -2.0 30.0 vehicle true");
+        assert!(rt.explosion_event(3, &vimp_proto::explosion([0.0; 3], 4, 0)));
+        let car = EntityView { net: 41, owner: 5, kind: vimp_proto::ENTITY_VEHICLE, model: 0xAB, ..EntityView::default() };
+        assert!(!rt.vehicle_damage_event(3, &car, 2, 0));
+        said(&mut rt, "vehicle 3 41 of 5 0x00000000000000AB windows 2 tyres 0, posX nil");
+        assert!(rt.vehicle_damage_event(3, &car, 0, 1));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -3452,6 +4275,101 @@ mod tests {
     }
 
     #[test]
+    fn state_bag_handle_resolvers_follow_the_live_entity_registry() {
+        use vimp_proto::{Msg, ENTITY_VEHICLE, VERSION};
+        let root = tmp("bag-handles");
+        let node = node_here();
+        let manifest = if node {
+            "fx_version 'cerulean'\nserver_scripts { 's.lua', 's.js' }\n"
+        } else {
+            "fx_version 'cerulean'\nserver_script 's.lua'\n"
+        };
+        let r = res(
+            &root,
+            "bags",
+            &[
+                ("fxmanifest.lua", manifest),
+                ("s.lua", r#"
+                    RegisterCommand('live', function()
+                        assert(GetEntityHandleFromStateBagName('entity:42') == 42)
+                        assert(GetEntityStateBagNameFromHandle(42) == 'entity:42')
+                        for _, bad in ipairs({false, {}, 'global', 'player:42', 'entity:042',
+                            'entity:42.0', 'entity:65578', 'entity:99999999999999999', 'entity:43'}) do
+                            assert(GetEntityHandleFromStateBagName(bad) == 0)
+                        end
+                        for _, bad in ipairs({false, {}, 0, -1, 42.5, 43, 65578, '42', '0x2a', 0 / 0, math.huge}) do
+                            assert(GetEntityStateBagNameFromHandle(bad) == nil)
+                        end
+                        assert(GetEntityHandleFromStateBagName(nil) == 0)
+                        assert(GetEntityStateBagNameFromHandle(nil) == nil)
+                        Entity(42).state:set('location', 'garage', false)
+                        assert(GetStateBagValue(GetEntityStateBagNameFromHandle(42), 'location') == 'garage')
+                        SetConvar('bag_lua', 'live')
+                    end)
+                    RegisterCommand('gone', function()
+                        assert(GetEntityHandleFromStateBagName('entity:42') == 0)
+                        assert(GetEntityStateBagNameFromHandle(42) == nil)
+                        assert(GetEntityFromStateBagName('entity:42') == 42)
+                        assert(Entity(42).state.location == nil)
+                        SetConvar('bag_lua', 'gone')
+                    end)
+                    RegisterCommand('reused', function()
+                        assert(GetEntityHandleFromStateBagName('entity:42') == 42)
+                        assert(GetEntityStateBagNameFromHandle(42) == 'entity:42')
+                        assert(Entity(42).state.location == nil)
+                        SetConvar('bag_lua', 'reused')
+                    end)
+                "#),
+                ("s.js", r#"
+                    RegisterCommand('jslive', () => {
+                        if (GetEntityHandleFromStateBagName('entity:42') === 42 &&
+                            GetEntityStateBagNameFromHandle(42) === 'entity:42' &&
+                            GetStateBagValue(GetEntityStateBagNameFromHandle(42), 'location') === 'garage') {
+                            SetConvar('bag_js', 'live');
+                        }
+                    });
+                    RegisterCommand('jsgone', () => {
+                        if (GetEntityHandleFromStateBagName('entity:42') === 0 &&
+                            GetEntityStateBagNameFromHandle(42) == null &&
+                            GetEntityFromStateBagName('entity:42') === 42) {
+                            SetConvar('bag_js', 'gone');
+                        }
+                    });
+                    RegisterCommand('jsreused', () => {
+                        if (GetEntityHandleFromStateBagName('entity:42') === 42 &&
+                            GetEntityStateBagNameFromHandle(42) === 'entity:42' &&
+                            GetEntityStateBagNameFromHandle('42') == null &&
+                            GetStateBagValue('entity:42', 'location') == null) {
+                            SetConvar('bag_js', 'reused');
+                        }
+                    });
+                "#),
+            ],
+        );
+        let mut core = crate::Core::new(crate::Config::default());
+        core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
+        let seed = core.entity_view(core.player_ids()[0]).unwrap();
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&r).unwrap();
+        rt.sync_entities(vec![EntityView { net: 42, kind: ENTITY_VEHICLE, ..seed }]);
+        for (phase, js_command) in [("live", "jslive"), ("gone", "jsgone"), ("reused", "jsreused")] {
+            if phase == "reused" {
+                rt.sync_entities(vec![EntityView { net: 42, kind: vimp_proto::ENTITY_PED, ..seed }]);
+            }
+            assert!(rt.command(phase, 0));
+            assert_eq!(rt.convar("bag_lua").as_deref(), Some(phase));
+            if node {
+                assert!(rt.command(js_command, 0));
+                assert_eq!(rt.convar("bag_js").as_deref(), Some(phase));
+            }
+            if phase == "live" {
+                rt.entity_removed(42, 0, 2, "gone");
+            }
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn kick_and_ban_need_their_ace_and_tempbanplayer_asks_for_a_ban() {
         let root = tmp("admin");
         let r = res(
@@ -3590,6 +4508,56 @@ mod tests {
     }
 
     const PRELUDE_TEST_VEC: &str = "function vector3(x,y,z) return setmetatable({x,y,z}, {__vimp_vec=3}) end";
+
+    #[test]
+    fn client_voice_channel_and_target_removals() {
+        let lua = Lua::new();
+        lua.load(r#"
+            sent = {}
+            __host = {
+                resource_name = function() return 'voice-test' end,
+                is_server = function() return false end,
+                now = function() return 0 end,
+                my_server_id = function() return 42 end,
+                native = function() return nil end,
+                print = function() end,
+                error = function(msg) error(msg) end,
+                voice = function(v)
+                    local t = v.targets[1]
+                    sent[#sent + 1] = {
+                        channel = v.channel,
+                        p42 = t and t.players[42],
+                        p7 = t and t.players[7],
+                        p8 = t and t.players[8],
+                        channel9 = t and t.channels[9],
+                    }
+                end,
+            }
+            msgpack, json = {}, {}
+        "#).exec().unwrap();
+        lua.load(PRELUDE).exec().unwrap();
+        lua.load(r#"
+            MumbleSetVoiceChannel(12)
+            MumbleSetVoiceTarget(1)
+            MumbleAddVoiceTargetPlayer(1, PlayerId())
+            MumbleAddVoiceTargetPlayer(1, 1007)
+            MumbleAddVoiceTargetPlayer(1, 1008)
+            MumbleAddVoiceTargetChannel(1, 9)
+            __vimp_tick()
+            assert(sent[1].channel == 12 and sent[1].p42 and sent[1].p7 and sent[1].p8 and sent[1].channel9)
+
+            MumbleRemoveVoiceTargetPlayer(1, 1007)
+            MumbleClearVoiceChannel()
+            __vimp_tick()
+            assert(#sent == 2 and sent[2].channel == 0)
+            assert(sent[2].p42 and not sent[2].p7 and sent[2].p8 and sent[2].channel9)
+
+            MumbleRemoveVoiceTargetPlayer(1, PlayerId())
+            MumbleRemoveVoiceTargetPlayer(1, 1007)
+            __vimp_tick()
+            assert(#sent == 3 and not sent[3].p42 and not sent[3].p7 and sent[3].p8 and sent[3].channel9)
+        "#).exec().unwrap();
+    }
 
     #[test]
     fn colshapes_tell_who_enters_and_leaves() {
@@ -4047,6 +5015,90 @@ mod tests {
     }
 
     #[test]
+    fn javascript_profiler_collects_timer_totals_only_during_recording() {
+        if !node_here() { return; }
+        let root = tmp("js-profile-timers");
+        let script = r#"
+            RegisterCommand('timers', () => {
+                let done = 0;
+                function finish() { if (++done === 3) console.log('timers done'); }
+                setTimeout(function privateName() { const start = performance.now(); while (performance.now() - start < 2) {} finish(); }, 1, 'privateArgument');
+                setImmediate(finish);
+                let calls = 0;
+                const timer = setInterval(() => { if (++calls === 2) { clearInterval(timer); finish(); } }, 1);
+                const cancelled = setTimeout(() => console.log('cancelled ran'), 1);
+                clearTimeout(cancelled);
+            }, false);
+        "#;
+        let target = res(&root, "target", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&target).unwrap();
+        assert_eq!(rt.profiler_command(&["profiler", "resource", "target"], &root), ["Started recording: profiler record stop ends it"]);
+        rt.tick();
+        assert!(rt.command("timers", 0));
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("timers done")));
+        assert!(seen.iter().any(|s| s.contains("timers done")), "{seen:?}");
+        assert!(!seen.iter().any(|s| s.contains("cancelled ran")));
+        assert!(rt.profiler_command(&["profiler", "record", "stop"], &root)[0].starts_with("Stopped"));
+        let trace = rt.profiler().json();
+        for expected in [r#""kind":"setTimeout","count":1"#, r#""kind":"setImmediate","count":1"#, r#""kind":"setInterval","count":2"#] {
+            assert!(trace.contains(expected), "{expected}: {trace}");
+        }
+        let valid = std::process::Command::new("node").args([
+            "-e",
+            "const t=JSON.parse(process.argv[1]).otherData.jsTimers; if (t.find(x=>x.kind==='setTimeout').us < 1000) process.exit(1);",
+            &trace,
+        ]).status().unwrap();
+        assert!(valid.success(), "timer duration must be measured and the recording must be valid JSON");
+        assert!(!trace.contains("privateName") && !trace.contains("privateArgument"), "{trace}");
+        assert!(rt.command("timers", 0));
+        seen.clear();
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("timers done")));
+        assert!(seen.iter().any(|s| s.contains("timers done")));
+        assert_eq!(rt.profiler().json(), trace);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn javascript_timer_profile_rejects_malformed_rows() {
+        assert!(parse_js_timer_profile(b"dropped\t0\n746172676574\tsetTimeout\t1\t42").is_ok());
+        assert!(parse_js_timer_profile(b"dropped\t0\nzz\tsetTimeout\t1\t42").is_err());
+        assert!(parse_js_timer_profile(b"dropped\t0\n61\tunknown\t1\t42").is_err());
+    }
+
+    #[test]
+    fn javascript_timer_profile_stops_at_frame_limit_and_filters_resources() {
+        if !node_here() { return; }
+        let root = tmp("js-profile-timer-limit");
+        let script = "RegisterCommand('fire_' + GetCurrentResourceName(), () => { setTimeout(() => console.log('timer fired'), 1); }, false);";
+        let target = res(&root, "target", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
+        let noise = res(&root, "noise", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&target).unwrap();
+        rt.start(&noise).unwrap();
+        rt.profiler_command(&["profiler", "resource", "target", "1"], &root);
+        rt.tick();
+        assert!(rt.command("fire_target", 0));
+        assert!(rt.command("fire_noise", 0));
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && seen.iter().filter(|s: &&String| s.contains("timer fired")).count() < 2 {
+            rt.pump();
+            seen.extend(prints(&mut rt));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(seen.iter().filter(|s| s.contains("timer fired")).count(), 2, "{seen:?}");
+        rt.tick();
+        assert!(!rt.profiler().on());
+        assert!(!rt.js_timer_profiling);
+        let trace = rt.profiler().json();
+        assert!(trace.contains(r#""resource":"target","kind":"setTimeout","count":1"#), "{trace}");
+        assert!(!trace.contains(r#""resource":"noise","kind":"setTimeout""#), "{trace}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
     fn javascript_resources_share_events_exports_and_commands_with_lua() {
         if !node_here() {
             return;
@@ -4281,6 +5333,45 @@ mod tests {
         let rows: Vec<_> = prints(&mut rt).into_iter().filter(|s| s.starts_with("[pools] pool:")).collect();
         assert_eq!(rows, ["[pools] pool:|", "[pools] pool:7,8,30|20,21", "[pools] pool:8|21"]);
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn lua_vehicle_plates_validate_before_changing_the_snapshot_or_queueing() {
+        let root = tmp("plates");
+        let resource = res(&root, "plates", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'plates.lua'\n"),
+            ("plates.lua", r#"
+                AddEventHandler('check', function()
+                    assert(GetVehicleNumberPlateText(20) == 'OLD')
+                    assert(GetVehicleNumberPlateText(21) == nil)
+                    for _, id in ipairs({7, 30, 99, 0, -1, 20.5, 65556, math.huge, false, {}}) do
+                        assert(GetVehicleNumberPlateText(id) == nil)
+                        assert(SetVehicleNumberPlateText(id, 'BAD') == false)
+                    end
+                    assert(SetVehicleNumberPlateText(20, 'ab  1234') == true)
+                    assert(SetVehicleNumberPlateText(20, nil) == false)
+                    for _, text in ipairs({'', ' ', ' A', 'A ', 'A-B', '123456789', 'A\0B', 'A\tB', 'Ä', '\255', 12, false, {}}) do
+                        assert(SetVehicleNumberPlateText(20, text) == false)
+                    end
+                    assert(GetVehicleNumberPlateText(20) == 'AB  1234')
+                    print('ok')
+                end)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        rt.take_out();
+        let mut rows = parked_and_driven();
+        let car = rows.iter_mut().find(|e| e.net == 20).unwrap();
+        car.generation = 42;
+        car.plate = vimp_proto::read_plate(b"\0OLD");
+        rt.sync_entities(rows);
+        fire(&rt, "check");
+        assert_eq!(rt.take_out(), [
+            Out::VehiclePlate { net: 20, generation: 42, plate: vimp_proto::Plate::pinned("AB  1234").unwrap() },
+            Out::Print("[plates] ok".into()),
+        ]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -4605,6 +5696,7 @@ mod tests {
         assert!(has("[csdemo] cs car 2 7 30 7 9D0E3347 C0B127649D0E3347 C0B127649D0E3347"), "{seen:#?}");
         assert!(has("[csdemo] cs state 0.1 0.5 7 2 True True lights True True False"), "{seen:#?}");
         assert!(has("[csdemo] cs moves 0.5 -0.125 0.25 3 4 0 5 True True 7 C0B12764 True 5"), "{seen:#?}");
+        assert!(has("[csdemo] cs bags entity:20 20 0 True"), "{seen:#?}");
         assert!(has("[csdemo] in parts"), "{seen:#?}");
         assert!(has("[csdemo] cs got ping hi 21"), "{seen:#?}");
         assert!(has("[csdemo] lua got pong hi 42"), "{seen:#?}");

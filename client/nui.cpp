@@ -9,6 +9,7 @@
 #include "nui.h"
 
 #include "gamewindow.h"
+#include "game_view.h"
 #include "nui_surface.h"
 
 #include <algorithm>
@@ -35,6 +36,7 @@ enum : uint8_t {
     TO_DEVTOOLS = 14,
     FROM_SURFACE = 15,  // in-game mode: picture section, width, height, frame event, input section, input event
     TO_SURFACE_OFF = 16,  // in-game mode failed here: the helper goes back to the window over the game
+    FROM_GAME_VIEW = 18,  // first local game view request, shared section named after the helper PID
 };
 // The player's own pages (personal.h), apart from the resources' (an older page window ignores these kinds).
 enum : uint8_t { TO_PFILE = 7, TO_PPAGE = 8, TO_PDROP = 9, TO_PMESSAGE = 12 };
@@ -176,6 +178,7 @@ void start() {
 }
 
 void closeAll(const char* why) {
+    gameview::close();
     if (g_sock != INVALID_SOCKET) closesocket(g_sock);
     if (g_listen != INVALID_SOCKET) closesocket(g_listen);
     g_sock = g_listen = INVALID_SOCKET;
@@ -204,6 +207,7 @@ void shownChanged() { nuisurf::setShown(!g_pages.empty() || !g_personal.empty())
 // mode for the session, with one line in the log. The helper is told (it then shows its window over the game) and
 // the focus held is sent again, now allowed to take the foreground the window mode's way.
 void surfaceOff(const std::string& why) {
+    gameview::close();
     g_ingame = false;
     g_ingameWanted = false;  // a later FROM_SURFACE (a picture in flight) is ignored
     nuisurf::setShown(false);
@@ -223,6 +227,23 @@ bool takeField(const char*& p, size_t& n, std::string& out) {
     out.assign(p, len);
     p += len;
     n -= len;
+    return true;
+}
+
+// Writes what waits in g_out, as much as the socket takes now. False: the helper is gone (closeAll was called).
+bool sendQueued() {
+    while (g_outOff < g_out.size()) {
+        size_t rem = g_out.size() - g_outOff;
+        int sent = send(g_sock, g_out.data() + g_outOff, static_cast<int>(std::min<size_t>(rem, 1 << 20)), 0);
+        if (sent > 0) {
+            g_outOff += static_cast<size_t>(sent);
+            continue;
+        }
+        if (WSAGetLastError() == WSAEWOULDBLOCK) break;
+        closeAll("the page window went away (send)");
+        return false;
+    }
+    compact(g_out, g_outOff);
     return true;
 }
 
@@ -377,18 +398,7 @@ void poll(const std::function<void(const std::string&, const std::string&, const
         g_listen = INVALID_SOCKET;
         log("the page window connected");
     }
-    while (g_outOff < g_out.size()) {
-        size_t rem = g_out.size() - g_outOff;
-        int sent = send(g_sock, g_out.data() + g_outOff, static_cast<int>(std::min<size_t>(rem, 1 << 20)), 0);
-        if (sent > 0) {
-            g_outOff += static_cast<size_t>(sent);
-            continue;
-        }
-        if (WSAGetLastError() == WSAEWOULDBLOCK) break;
-        closeAll("the page window went away (send)");
-        return;
-    }
-    compact(g_out, g_outOff);
+    if (!sendQueued()) return;
     char buf[16384];
     while (true) {
         int got = recv(g_sock, buf, sizeof buf, 0);
@@ -433,6 +443,10 @@ void poll(const std::function<void(const std::string&, const std::string&, const
                     if (!g_focusRes.empty()) nuisurf::setFocus(nuisurf::Focus{g_kb, g_cursor, keepInputOf(g_focusRes)}, g_focusRes);
                 }
             }
+        } else if (kind == FROM_GAME_VIEW) {
+            // Announced once per helper. A page may already have closed by the time we poll.
+            if (g_ingameWanted && !gameview::open(g_procId))
+                log("cannot open the game view section");
         } else if (kind == FROM_CONSOLE) {
             std::string res, level, text;
             if (takeField(p, n, res) && takeField(p, n, level) && takeField(p, n, text) && g_said) {
@@ -472,6 +486,10 @@ void poll(const std::function<void(const std::string&, const std::string&, const
 
 std::vector<PageError> takeErrors() { return std::exchange(g_errors, {}); }
 
+void flush() {
+    if (g_proc && !g_failed && g_sock != INVALID_SOCKET) sendQueued();
+}
+
 void personalPage(const std::string& name, const std::string& path, const std::map<std::string, std::string>& files) {
     start();
     if (g_failed) return;
@@ -505,14 +523,16 @@ bool openDevTools() {
     return true;
 }
 
-void reset() {
+void reset(const std::string& keep) {
     std::set<std::string> pages = g_pages;
-    for (auto& r : pages) drop(r);
+    for (auto& r : pages)
+        if (r != keep) drop(r);
     g_keepInputByRes.clear();
     g_errors.clear();
 }
 
 void shutdown() {
+    gameview::close();
     nuisurf::stop();  // the hook and the in-game window first: they belong to this module
     if (g_sock != INVALID_SOCKET) closesocket(g_sock);
     if (g_listen != INVALID_SOCKET) closesocket(g_listen);

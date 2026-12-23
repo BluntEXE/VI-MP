@@ -8,11 +8,12 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::resources::{self, Resource};
-use crate::script::Runtime;
+use crate::script::{LuaPreflight, Runtime, StagedScript};
 use crate::{ClientResource, Core};
 
 /// The convar that turns on restarting resources whose files change ("1", "true", "on" or "yes").
@@ -22,6 +23,128 @@ const POLL_EVERY: Duration = Duration::from_millis(150);
 /// How long a resource's files must stay unchanged before it restarts (one save often writes
 /// several files, or one file twice).
 pub const SETTLE: Duration = Duration::from_millis(300);
+
+// Work and data staged for one restart (including dependencies and dependents) are bounded.
+const MAX_RELOAD_BYTES: u64 = 64 << 20;
+const MAX_RELOAD_FILES: usize = 4_096;
+const MAX_RELOAD_RESOURCES: usize = 128;
+
+struct StagedResource {
+    resource: Resource,
+    server: Vec<StagedScript>,
+    client: ClientResource,
+}
+
+struct ReloadPlan {
+    order: Vec<StagedResource>,
+    // Directories available to imports at this point in the proposed start order.
+    available: BTreeMap<String, PathBuf>,
+    active: HashSet<String>,
+    stack: Vec<String>,
+    files: usize,
+    bytes_left: u64,
+    lua: LuaPreflight,
+}
+
+impl ReloadPlan {
+    fn read(&mut self, base: &Path, file: &str) -> Result<(PathBuf, Vec<u8>), String> {
+        if self.files >= MAX_RELOAD_FILES {
+            return Err(format!("more than {MAX_RELOAD_FILES} files in this restart"));
+        }
+        let p = Path::new(file);
+        if file.is_empty() || file.contains([':', '\\']) || p.components().any(|p| !matches!(p, Component::Normal(_) | Component::CurDir)) {
+            return Err("invalid resource file path".into());
+        }
+        let path = base.join(p);
+        let base = base.canonicalize().map_err(|e| e.to_string())?;
+        let p = path.canonicalize().map_err(|e| e.to_string())?;
+        if !p.starts_with(&base) || !p.is_file() {
+            return Err("expected a file inside the resource folder".into());
+        }
+        let f = std::fs::File::open(p).map_err(|e| e.to_string())?;
+        let limit = || format!("staged files exceed {} MiB", MAX_RELOAD_BYTES >> 20);
+        if f.metadata().map_err(|e| e.to_string())?.len() > self.bytes_left {
+            return Err(limit());
+        }
+        let mut data = Vec::new();
+        f.take(self.bytes_left + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
+        let n = data.len() as u64;
+        if n > self.bytes_left {
+            return Err(limit());
+        }
+        self.files += 1;
+        self.bytes_left -= n;
+        Ok((path, data))
+    }
+
+    fn script(&mut self, r: &Resource, f: &str, lua: bool) -> Result<StagedScript, String> {
+        let (base, file) = if let Some(ext) = f.strip_prefix('@') {
+            let Some((name, file)) = ext.split_once('/') else { return Err(format!("{}: invalid import {f}", r.name)) };
+            if name.is_empty() || name == "." || name == ".." || name.contains([':', '\\']) {
+                return Err(format!("{}: invalid import {f}", r.name));
+            }
+            let dir = self.available.get(name).cloned().or_else(|| r.dir.parent().map(|p| p.join(name)).filter(|p| p.is_dir()));
+            let Some(dir) = dir else { return Err(format!("{}: {f}: no resource {name}", r.name)) };
+            (dir, file)
+        } else {
+            (r.dir.clone(), f)
+        };
+        let (path, data) = self.read(&base, file).map_err(|e| format!("{}: {f}: {e}", r.name))?;
+        if lua {
+            self.check_lua(r, f, &data)?;
+        }
+        Ok(StagedScript { name: f.to_string(), path, data })
+    }
+
+    fn check_lua(&self, r: &Resource, f: &str, data: &[u8]) -> Result<(), String> {
+        self.lua.check(&format!("{}/{f}", r.name), data).map_err(|e| format!("{}: {f}: {e}", r.name))
+    }
+
+    fn add(&mut self, m: &mut Manager, name: &str) -> Result<(), String> {
+        if self.active.contains(name) { return Ok(()) }
+        if self.stack.iter().any(|n| n == name) {
+            return Err(format!("circular dependency ({} -> {name})", self.stack.join(" -> ")));
+        }
+        if self.stack.len() + self.order.len() >= MAX_RELOAD_RESOURCES {
+            return Err(format!("more than {MAX_RELOAD_RESOURCES} resources in this restart"));
+        }
+        let dir = m.find(name).ok_or_else(|| format!("resource {name} not found (missing manifest or folder)"))?;
+        let fp = fingerprint(&dir);
+        let r = Resource::load_checked(name, &dir)?;
+        self.stack.push(name.to_string());
+        for d in r.manifest.dependencies() {
+            if !d.starts_with('/') {
+                self.add(m, &d)?;
+            }
+        }
+        self.stack.pop();
+        self.available.insert(name.to_string(), dir.clone());
+
+        let client_scripts = r.client_scripts();
+        // The client loads START entries only from the receiving resource's file table.
+        // Never treat a readable @provider file on the server as proof it was sent to this client.
+        // Automatically copying it could publish a server-only file the provider never exposed.
+        if let Some(f) = client_scripts.iter().find(|f| f.starts_with('@')) {
+            return Err(format!("{}: {f}: external client scripts are not delivered by VI:MP", r.name));
+        }
+        let server = r.server_files().iter().map(|f| self.script(&r, f, !f.ends_with(".js") && !is_net_dll(f))).collect::<Result<Vec<_>, _>>()?;
+        let mut files = Vec::new();
+        for f in r.client_files() {
+            let (_, data) = self.read(&dir, &f).map_err(|e| format!("{}: {f}: {e}", r.name))?;
+            if f.ends_with(".lua") && client_scripts.contains(&f) {
+                self.check_lua(&r, &f, &data)?;
+            }
+            files.push((r.name.clone(), f, data.into()));
+        }
+        let client = client_resource_with_files(&r, files, client_scripts);
+        if fingerprint(&dir) != fp {
+            return Err(format!("{name}: files changed while staging; save the complete edit again"));
+        }
+        self.active.insert(name.to_string());
+        self.order.push(StagedResource { resource: r, server, client });
+        Ok(())
+    }
+}
 
 pub struct Manager {
     root: PathBuf,
@@ -42,11 +165,14 @@ struct Watch {
 
 /// The name of the file that says a resource's `ui_page` to the client (client/nui.cpp).
 pub const UI_PAGE_FILE: &str = "__vimp_ui_page";
+/// The name of the file that says a resource is the server's loading screen (FiveM's `loadscreen`): its page's path,
+/// and a second line `manual` with `loadscreen_manual_shutdown 'yes'` (client/loadscreen.h).
+pub const LOADSCREEN_FILE: &str = "__vimp_loadscreen";
 /// The name of the file that lists a resource's `map` files to the client, one path a line (client/mapper.h).
 pub const MAPS_FILE: &str = "__vimp_maps";
 
 pub fn is_net_dll(path: &str) -> bool {
-    path.len() > 8 && path[path.len() - 8..].eq_ignore_ascii_case(".net.dll")
+    path.len() > 8 && path.as_bytes()[path.len() - 8..].eq_ignore_ascii_case(b".net.dll")
 }
 
 /// The client side of a resource, read from disk: its files, and which of them are Lua scripts.
@@ -59,17 +185,30 @@ pub fn client_resource(r: &Resource, log: &mut Vec<String>) -> ClientResource {
             Err(e) => log.push(format!("resource {}: {f}: {e}", r.name)),
         }
     }
+
+    client_resource_with_files(r, files, r.client_scripts())
+}
+
+fn client_resource_with_files(r: &Resource, mut files: Vec<crate::ClientFile>, scripts: Vec<String>) -> ClientResource {
     // The client does not get the manifest: its `ui_page` (the resource's NUI page) goes as a file of its own,
     // UI_PAGE_FILE, holding the page's path. An older client keeps it as a file no script asks for.
     if let Some(page) = r.manifest.first("ui_page") {
         files.push((r.name.clone(), UI_PAGE_FILE.to_string(), page.into_bytes().into()));
+    }
+    // Its `loadscreen` page: the client shows it from the start of the join (the launcher brings its files ahead,
+    // `/vimp/loadscreen.json`) until the game is in, or the resource's script closes it. An older client keeps the
+    // file unread and never shows a page that only a loading screen's functions would close.
+    if let Some(page) = r.manifest.first("loadscreen") {
+        let manual = r.manifest.first("loadscreen_manual_shutdown").is_some_and(|v| v.eq_ignore_ascii_case("yes"));
+        let body = if manual { format!("{page}\nmanual") } else { page };
+        files.push((r.name.clone(), LOADSCREEN_FILE.to_string(), body.into_bytes().into()));
     }
     // Its `map` files go as files; this one says which they are. An older client keeps it as a file nobody reads.
     let maps = r.map_files();
     if !maps.is_empty() {
         files.push((r.name.clone(), MAPS_FILE.to_string(), maps.join("\n").into_bytes().into()));
     }
-    let scripts = r.client_scripts().into_iter().filter(|s| s.ends_with(".lua") || s.ends_with(".js") || is_net_dll(s)).collect();
+    let scripts = scripts.into_iter().filter(|s| s.ends_with(".lua") || s.ends_with(".js") || is_net_dll(s)).collect();
     ClientResource { name: r.name.clone(), files, scripts, dir: r.dir.clone(), cached: Vec::new() }
 }
 
@@ -302,6 +441,64 @@ impl Manager {
         }
     }
 
+
+    fn autorestart(&mut self, rt: &mut Runtime, core: &mut Core, name: &str, log: &mut Vec<String>) {
+        // Use the *old* graph to decide who would be stopped; check the proposed graph before stopping any of them.
+        let mut affected = HashSet::from([name.to_string()]);
+        loop {
+            let n = affected.len();
+            for r in &self.started {
+                if r.manifest.dependencies().iter().any(|d| affected.contains(d)) {
+                    affected.insert(r.name.clone());
+                }
+            }
+            if affected.len() == n { break }
+        }
+        let plan: Result<_, String> = (|| {
+            let mut plan = ReloadPlan {
+                order: Vec::new(),
+                available: self.started.iter().filter(|r| !affected.contains(&r.name)).map(|r| (r.name.clone(), r.dir.clone())).collect(),
+                active: self.started.iter().filter(|r| !affected.contains(&r.name)).map(|r| r.name.clone()).collect(),
+                stack: Vec::new(),
+                files: 0,
+                bytes_left: MAX_RELOAD_BYTES,
+                lua: LuaPreflight::new(MAX_RELOAD_BYTES as usize).map_err(|e| e.to_string())?,
+            };
+            let pending: Vec<String> = self.started.iter().filter(|r| affected.contains(&r.name)).map(|r| r.name.clone()).collect();
+            for n in pending {
+                plan.add(self, &n)?;
+            }
+            Ok(plan.order)
+        })();
+        let plan = match plan {
+            Ok(order) => order,
+            Err(e) => {
+                log.push(format!("autoreload: {name}: kept running: {e}"));
+                return;
+            }
+        };
+
+        log.push(format!("autoreload: {name} changed, restarting"));
+        self.stop(rt, core, name, log);
+        for StagedResource { resource: r, server, client } in plan {
+            if let Some(missing) = r.manifest.dependencies().iter().find(|d| !d.starts_with('/') && !self.is_started(d)) {
+                log.push(format!("cannot start {}: its dependency {missing} did not start", r.name));
+                continue;
+            }
+            rt.resource_discovered(&r.name, &r.dir);
+            if let Err(e) = rt.start_staged(&r, &server) {
+                log.push(format!("cannot start {e}"));
+                continue;
+            }
+            let bytes: usize = client.files.iter().map(|f| f.2.len()).sum();
+            log.push(format!("started {} ({} server script(s), {} client file(s), {:.1} KB)",
+                r.name, server.len(), client.files.iter().filter(|(_, f, _)| f != UI_PAGE_FILE && f != MAPS_FILE).count(),
+                bytes as f64 / 1024.0));
+            core.start_client_resource(client);
+            self.started.push(r);
+        }
+    }
+
     /// Make installed resources visible to scripts, even before any of them starts.
     pub fn publish_catalog(&self, rt: &mut Runtime) {
         rt.set_resource_catalog(self.known.clone());
@@ -359,9 +556,8 @@ impl Manager {
         }
         for n in due {
             // An earlier restart in this loop may have restarted it already (a dependent).
-            if self.is_started(&n) {
-                log.push(format!("autoreload: {n} changed, restarting"));
-                self.restart(rt, core, &n, &mut log);
+            if self.is_started(&n) && self.watch.seen.contains_key(&n) {
+                self.autorestart(rt, core, &n, &mut log);
             }
         }
         log
@@ -401,6 +597,33 @@ mod tests {
         assert_eq!(page.2.as_slice(), b"html/index.html");
         assert!(cr.files.iter().any(|(_, p, _)| p == "html/index.html"));
         assert_eq!(cr.scripts, vec!["cl.lua"]);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn loadscreen_goes_to_the_client_as_a_file() {
+        let d = tmp("loadscreen");
+        write(
+            &d,
+            "ls/fxmanifest.lua",
+            "fx_version 'cerulean'\nclient_script 'cl.lua'\nloadscreen 'html/index.html'\nloadscreen_manual_shutdown 'yes'\nfiles { 'html/app.js' }\n",
+        );
+        write(&d, "ls/cl.lua", "print('hi')");
+        write(&d, "ls/html/index.html", "<p>loading</p>");
+        write(&d, "ls/html/app.js", "1");
+        write(&d, "auto/fxmanifest.lua", "fx_version 'cerulean'\nloadscreen 'index.html'\n");
+        write(&d, "auto/index.html", "<p>auto</p>");
+        let mut log = Vec::new();
+        let cr = client_resource(&crate::resources::Resource::load("ls", &d.join("ls")).unwrap(), &mut log);
+        assert!(log.is_empty(), "{log:?}");
+        let ls = cr.files.iter().find(|(_, p, _)| p == LOADSCREEN_FILE).expect("the loadscreen file");
+        assert_eq!(ls.2.as_slice(), b"html/index.html\nmanual");
+        // The page goes even though `files` does not name it; it is no ui_page (an older client must not open it).
+        assert!(cr.files.iter().any(|(_, p, _)| p == "html/index.html"));
+        assert!(!cr.files.iter().any(|(_, p, _)| p == UI_PAGE_FILE));
+        let cr = client_resource(&crate::resources::Resource::load("auto", &d.join("auto")).unwrap(), &mut log);
+        let ls = cr.files.iter().find(|(_, p, _)| p == LOADSCREEN_FILE).expect("the loadscreen file");
+        assert_eq!(ls.2.as_slice(), b"index.html");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -553,6 +776,51 @@ mod tests {
     }
 
     #[test]
+    fn start_and_stop_resource_say_whether_it_will_be_done() {
+        let root = tmp("startstop");
+        write(&root, "boss/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(
+            &root,
+            "boss/s.lua",
+            "RegisterCommand('go', function(_, a) print(a[1] .. ' ' .. a[2] .. ': ' .. tostring(_G[a[1]](a[2]))) end, false)\n",
+        );
+        write(&root, "late/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
+        write(&root, "late/s.lua", "print('late up')\n");
+        let mut rt = Runtime::new(HashMap::new());
+        let mut core = Core::new(Config::default());
+        let mut m = Manager::new(root.clone(), Vec::new());
+        m.run(&mut rt, &mut core, "refresh", None);
+        m.run(&mut rt, &mut core, "start", Some("boss"));
+        prints(&mut rt);
+        let go = |m: &mut Manager, rt: &mut Runtime, core: &mut Core, line: &str| {
+            assert!(rt.command(&format!("go {line}"), 0));
+            pump(m, rt, core)
+        };
+        // Without `add_ace resource.boss command.start allow` it may not.
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StartResource late");
+        assert!(p.iter().any(|s| s == "[boss] StartResource late: false") && p.iter().any(|s| s == "boss: Access denied for command start."), "{p:#?}");
+        assert!(log.is_empty());
+        assert!(rt.command("add_ace resource.boss command.start allow", 0));
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StartResource late");
+        assert!(p.iter().any(|s| s == "[boss] StartResource late: true"), "{p:#?}");
+        assert!(log.iter().any(|l| l.starts_with("started late")) && p.iter().any(|s| s == "[late] late up"), "{p:#?} {log:#?}");
+        // Already started: true, and nothing to do.
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StartResource late");
+        assert!(p.iter().any(|s| s == "[boss] StartResource late: true") && log.is_empty(), "{p:#?} {log:#?}");
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StartResource nope");
+        assert!(p.iter().any(|s| s == "[boss] StartResource nope: false") && log.is_empty(), "{p:#?} {log:#?}");
+        // Stopping needs its own right.
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StopResource late");
+        assert!(p.iter().any(|s| s == "[boss] StopResource late: false") && log.is_empty(), "{p:#?}");
+        assert!(rt.command("add_ace resource.boss command.stop allow", 0));
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StopResource late");
+        assert!(p.iter().any(|s| s == "[boss] StopResource late: true") && log.iter().any(|l| l == "stopped late"), "{p:#?} {log:#?}");
+        let (p, log) = go(&mut m, &mut rt, &mut core, "StopResource late");
+        assert!(p.iter().any(|s| s == "[boss] StopResource late: false") && log.is_empty(), "{p:#?} {log:#?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_resource_may_restart_itself_and_needs_the_right_to() {
         let root = tmp("self");
         write(&root, "me/fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n");
@@ -580,6 +848,153 @@ mod tests {
         let (_, log) = pump(&mut m, &mut rt, &mut core);
         assert!(log.iter().any(|l| l.starts_with("started me")), "{log:#?}");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+
+    // Exercise Manager::poll with real Lua resources and their exported startup/stop behavior.
+    #[test]
+    fn autoreload_rejects_bad_candidates_without_stopping_working_resources() {
+        let root = tmp("auto-preflight");
+        let (mut m, mut rt, mut core) = setup(&root);
+        write(&root, "provider/lib.lua", "print('valid server import')");
+        let good = "fx_version 'cerulean'
+server_script 's.lua'
+client_script 'c.lua'
+";
+        rt.default_convar(AUTORELOAD_CONVAR, "1");
+        let mut now = Instant::now();
+        m.poll(&mut rt, &mut core, now);
+        prints(&mut rt);
+        for (manifest, script, reason) in [
+            ("fx_version 'cerulean'
+server_script (", "print('candidate ran')", "manifest"),
+            ("fx_version 'cerulean'
+dependency 'missing'
+server_script 's.lua'", "print('candidate ran')", "missing"),
+            ("fx_version 'cerulean'
+dependency 'user'
+server_script 's.lua'", "print('candidate ran')", "circular"),
+            ("fx_version 'cerulean'
+server_script 'absent.lua'", "print('candidate ran')", "absent.lua"),
+            ("fx_version 'cerulean'\nclient_script '@provider/lib.lua'", "print('candidate ran')", "external client scripts"),
+            // client_script and shared_script have the same length. Give the watcher a distinct
+            // file size even when both writes get the same modification time.
+            ("fx_version 'cerulean'\nshared_script '@provider/lib.lua'\n", "print('candidate ran')", "external client scripts"),
+            (good, "SetConvar('bad_candidate', 'ran')
+local =", "s.lua"),
+        ] {
+            write(&root, "base/fxmanifest.lua", manifest);
+            write(&root, "base/s.lua", script);
+            now += POLL_EVERY;
+            assert!(m.poll(&mut rt, &mut core, now).is_empty());
+            now += SETTLE;
+            let log = m.poll(&mut rt, &mut core, now);
+            assert!(log.iter().any(|l| l.contains("kept running") && l.contains(reason)), "{log:?}");
+            assert!(log.iter().all(|l| !l.starts_with("stopped ")), "{log:?}");
+            assert!(rt.is_started("base") && rt.is_started("user"), "{log:?}");
+            assert_eq!(core.client_resource_names(), vec!["base", "user"]);
+            assert_eq!(rt.convar("bad_candidate"), None);
+            assert!(prints(&mut rt).is_empty());
+            now += POLL_EVERY;
+            assert!(m.poll(&mut rt, &mut core, now).is_empty(), "do not log the same rejected revision twice");
+        }
+        // If a dependent is broken, keep *both* working versions. Check client syntax as well.
+        write(&root, "base/fxmanifest.lua", good);
+        write(&root, "base/s.lua", "print('candidate must not run')");
+        write(&root, "[game]/user/s.lua", "local =");
+        now += POLL_EVERY;
+        m.poll(&mut rt, &mut core, now);
+        now += SETTLE;
+        let log = m.poll(&mut rt, &mut core, now);
+        assert!(log.iter().any(|l| l.contains("base: kept running: user: s.lua")), "{log:?}");
+        assert!(!log.iter().any(|l| l.starts_with("stopped ")), "{log:?}");
+        assert!(prints(&mut rt).is_empty());
+        write(&root, "[game]/user/s.lua", "print('user up')");
+        write(&root, "base/c.lua", "local =");
+        now += POLL_EVERY;
+        m.poll(&mut rt, &mut core, now);
+        now += SETTLE;
+        let log = m.poll(&mut rt, &mut core, now);
+        assert!(log.iter().any(|l| l.contains("base: kept running: base: c.lua")), "{log:?}");
+        assert!(rt.is_started("base") && rt.is_started("user"));
+        assert_eq!(core.client_resource_names(), vec!["base", "user"]);
+        assert_eq!(core.client_resources[0].files[0].2.as_slice(), b"-- client v1");
+        prints(&mut rt); // User's fixed edit may have independently restarted it.
+        write(&root, "base/c.lua", "-- fixed client");
+
+        // Backtick literals compile using VI:MP's loader. A server-only import still works.
+        write(&root, "base/fxmanifest.lua", &format!("{good}server_script '@provider/lib.lua'\n"));
+        write(&root, "base/s.lua", "assert(`weapon_pistol` == GetHashKey('weapon_pistol'))
+print('new base')");
+        now += POLL_EVERY;
+        assert!(m.poll(&mut rt, &mut core, now).is_empty());
+        now += SETTLE;
+        let log = m.poll(&mut rt, &mut core, now);
+        assert_eq!(log.iter().filter(|l| l.starts_with("stopped ") || l.starts_with("started "))
+            .map(|l| l.split_whitespace().take(2).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>(),
+            ["stopped user", "stopped base", "started base", "started user"]);
+        let p = prints(&mut rt);
+        assert_eq!(p.iter().filter(|s| s.as_str() == "[base] new base").count(), 1, "{p:?}");
+        assert_eq!(p.iter().filter(|s| s.as_str() == "[base] valid server import").count(), 1, "{p:?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+
+    #[test]
+    fn autoreload_uses_staged_bytes_after_old_stop_callback() {
+        let root = tmp("auto-staged-bytes");
+        write(&root, "live/fxmanifest.lua", "fx_version 'cerulean'
+server_script 'main.lua'
+client_script 'client.lua'");
+        write(&root, "live/main.lua", r#"
+            AddEventHandler('onResourceStop', function(name)
+                if name ~= 'live' then return end
+                assert(SaveResourceFile(name, 'main.lua', 'print("wrong server bytes")', -1))
+                assert(SaveResourceFile(name, 'client.lua', '-- wrong client bytes', -1))
+            end)
+        "#);
+        write(&root, "live/client.lua", "-- live client bytes");
+        let mut rt = Runtime::new(HashMap::from([(AUTORELOAD_CONVAR.to_string(), ("1".to_string(), false))]));
+        let mut core = Core::new(Config::default());
+        let mut m = Manager::new(root.clone(), Vec::new());
+        assert!(m.run(&mut rt, &mut core, "start", Some("live"))[0].starts_with("started live"));
+        let t0 = Instant::now();
+        m.poll(&mut rt, &mut core, t0);
+        write(&root, "live/main.lua", "print('right server bytes')");
+        write(&root, "live/client.lua", "-- right client bytes");
+        m.poll(&mut rt, &mut core, t0 + POLL_EVERY);
+        let log = m.poll(&mut rt, &mut core, t0 + POLL_EVERY + SETTLE);
+        assert!(log.iter().any(|l| l.starts_with("started live")), "{log:?}");
+        let p = prints(&mut rt);
+        assert_eq!(p, ["[live] right server bytes"], "{p:?}");
+        assert_eq!(std::fs::read_to_string(root.join("live/client.lua")).unwrap(), "-- wrong client bytes");
+        assert_eq!(core.client_resources[0].files[0].2.as_slice(), b"-- right client bytes");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+
+    #[test]
+    fn autoreload_bounds_files_and_rejects_paths_outside_the_resource() {
+        let root = tmp("auto-bounds");
+        write(&root, "live/local.lua", "fine");
+        write(&root, "outside.lua", "not a resource entry point");
+        let mut plan = ReloadPlan {
+            order: Vec::new(),
+            available: BTreeMap::new(),
+            active: HashSet::new(),
+            stack: Vec::new(),
+            files: MAX_RELOAD_FILES - 1,
+            bytes_left: 4,
+            lua: LuaPreflight::new(MAX_RELOAD_BYTES as usize).unwrap(),
+        };
+        let base = root.join("live");
+        assert!(plan.read(&base, "../outside.lua").unwrap_err().contains("invalid resource file path"));
+        assert!(plan.read(&base, root.join("outside.lua").to_str().unwrap()).unwrap_err().contains("invalid resource file path"));
+        assert_eq!(plan.read(&base, "local.lua").unwrap().1, b"fine");
+        assert!(plan.read(&base, "local.lua").unwrap_err().contains("files in this restart"));
+        plan.files = 0;
+        assert!(plan.read(&base, "local.lua").unwrap_err().contains("staged files exceed"));
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

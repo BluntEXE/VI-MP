@@ -139,10 +139,13 @@ __vimp_spawn_for = spawn_for -- for the second layer (prelude_compat.lua)
 Citizen = {}
 function Citizen.CreateThread(fn) threads[#threads + 1] = { co = coroutine.create(fn), of = fn, src = nil, wake = 0 } end
 function Citizen.CreateThreadNow(fn) spawn(fn, nil) end
-function Citizen.Wait(ms)
-	if not current or coroutine.running() ~= current.co then
-		error('Wait() outside a thread: use CreateThread', 2)
+local function requireWaitThread()
+	if not current or coroutine.running() ~= current.co or not coroutine.isyieldable() then
+		error('Wait() outside a thread: use CreateThread', 3)
 	end
+end
+function Citizen.Wait(ms)
+	requireWaitThread()
 	coroutine.yield(ms or 0)
 end
 function Citizen.SetTimeout(ms, fn)
@@ -275,12 +278,14 @@ end
 local handlers, netSafe, nextKey = {}, {}, 0
 local invoking = nil
 local FALLBACK_EVENT = '__cfx_internal:commandFallback'
+local DAMAGE_EVENT = 'weaponDamageEvent'
 
 function AddEventHandler(name, fn)
 	nextKey = nextKey + 1
 	handlers[name] = handlers[name] or {}
 	handlers[name][#handlers[name] + 1] = { key = nextKey, fn = fn }
 	if IS_SERVER and name == FALLBACK_EVENT then host.command_fallback_registered(true) end
+	if IS_SERVER and name == DAMAGE_EVENT then host.damage_event_registered(true) end
 	return { key = nextKey, name = name }
 end
 function RemoveEventHandler(h)
@@ -290,6 +295,7 @@ function RemoveEventHandler(h)
 		if e.key == h.key then
 			table.remove(list, i)
 			if IS_SERVER and h.name == FALLBACK_EVENT and #list == 0 then host.command_fallback_registered(false) end
+			if IS_SERVER and h.name == DAMAGE_EVENT and #list == 0 then host.damage_event_registered(false) end
 			return
 		end
 	end
@@ -465,6 +471,11 @@ function __vimp_command(name, src, raw)
 	spawn_for(fn, function() fn(src, args, raw) end, src)
 end
 function ExecuteCommand(line) host.execute(line) end
+if IS_SERVER then
+	-- As ExecuteCommand('start name'), and whether it will be done; it is, once the calling handler has returned.
+	function StartResource(name) return host.start_stop('start', tostring(name)) end
+	function StopResource(name) return host.start_stop('stop', tostring(name)) end
+end
 
 -- ---- convars ---------------------------------------------------------------------------------------
 function GetConvar(name, def) return host.get_convar(name) or def end
@@ -543,6 +554,30 @@ function GetEntityFromStateBagName(name)
 	return id and tonumber(id) or 0
 end
 
+-- The legacy resolver above extracts a network id on both sides, even if it is not in scope.
+-- These explicit conversions use the current entity registry and never infer the meaning of a number.
+function GetEntityHandleFromStateBagName(name)
+	if type(name) ~= 'string' or #name > 12 then return 0 end
+	local id = tonumber(name:match('^entity:([1-9][0-9]*)$'))
+	if not id or id > 0xffff then return 0 end
+	if IS_SERVER then return host.entity_exists(id) and id or 0 end
+	return host.net_entity(id)
+end
+
+function GetEntityStateBagNameFromHandle(entity)
+	if type(entity) ~= 'number' then return nil end
+	local handle = math.tointeger(entity)
+	if not handle or handle < 1 or handle > 0x7fffffff then return nil end
+	local net
+	if IS_SERVER then
+		if handle <= 0xffff and host.entity_exists(handle) then net = handle end
+	else
+		net = host.net_of(handle)
+	end
+	if not net or net == 0 then return nil end
+	return 'entity:' .. net
+end
+
 -- ---- players (server) -------------------------------------------------------------------------
 -- On the server a player's ped is its id (the network id of its entity).
 if IS_SERVER then
@@ -584,17 +619,20 @@ if IS_SERVER then
 	-- bans keep going by the name the player connected with.
 	function SetPlayerDisplayName(id, name) host.set_player_shown_name(tonumber(id) or 0, tostring(name or '')) end
 	-- Voice: a muted player's voice reaches no one (docs/VOICE.md).
-	local muted = {}
 	function MumbleSetPlayerMuted(id, m)
 		id = tonumber(id) or 0
-		muted[id] = m and true or nil
 		host.voice_mute(id, m and true or false)
 	end
 	-- VI:MP: the PvP commands of a player (the pvp resource): '/passive', '/pvp', '/team 2', '/pvp status'.
 	function VimpPvpCommand(id, line) host.pvp_command(tonumber(id) or 0, tostring(line or '')) end
 	-- VI:MP: every player on everyone's map, not only those in range (the playerblips resource's Config.Global).
 	function VimpSetGlobalBlips(on) host.global_blips(on and true or false) end
-	function MumbleIsPlayerMuted(id) return muted[tonumber(id) or 0] == true end
+	-- VI:MP: `id` is also shown what is around player `target`, however far that is; nil or 0 ends it.
+	function VimpSpectate(id, target) host.spectate(tonumber(id) or 0, tonumber(target) or 0) end
+	function MumbleIsPlayerMuted(id)
+		local n = math.tointeger(tonumber(id) or 0)
+		return n ~= nil and n > 0 and n <= 65535 and host.voice_is_muted(n)
+	end
 	local function chat_mute(id, m, actor)
 		local n = (type(id) == 'number' or type(id) == 'string') and tonumber(id)
 		id = n and math.tointeger(n)
@@ -660,7 +698,11 @@ if not IS_SERVER then
 		if p >= REMOTE then return host.player_name(p - REMOTE) end
 		return nil
 	end
-	function NetworkIsPlayerActive(p) return isMe(p) or (p >= REMOTE and host.player_name(p - REMOTE) ~= nil) end
+	function NetworkIsPlayerActive(p)
+		-- A failed server-id lookup returns -1; do not interpret it as the legacy self alias.
+		if type(p) ~= 'number' or math.tointeger(p) == nil or p < 0 then return false end
+		return p == PlayerId() or (p >= REMOTE and p - REMOTE ~= me() and host.player_name(p - REMOTE) ~= nil)
+	end
 	NetworkIsPlayerConnected = NetworkIsPlayerActive
 	function NetworkIsSessionStarted() return true end
 	function NetworkIsInSpectatorMode() return false end
@@ -720,7 +762,9 @@ if not IS_SERVER then
 	function MumbleAddVoiceTargetPlayerByServerId(t, id) tgt(t).players[id] = true end
 	function MumbleRemoveVoiceTargetPlayerByServerId(t, id) tgt(t).players[id] = nil end
 	MumbleAddVoiceTargetPlayer = function(t, p) MumbleAddVoiceTargetPlayerByServerId(t, GetPlayerServerId(p)) end
+	MumbleRemoveVoiceTargetPlayer = function(t, p) MumbleRemoveVoiceTargetPlayerByServerId(t, GetPlayerServerId(p)) end
 	function MumbleSetVoiceChannel(ch) voice.channel = ch; changed() end
+	function MumbleClearVoiceChannel() MumbleSetVoiceChannel(0) end
 	function MumbleGetVoiceChannelFromServerId(id)
 		if id == me() then return voice.channel end
 		return Player(id).state.assignedChannel or 0
@@ -744,9 +788,9 @@ if not IS_SERVER then
 	function GetVimpVoiceState() return host.voice_state and host.voice_state() or nil end
 
 	-- VI:MP extension: a picture of the game's frame, without the resource pages on it (a phone's camera). `options`:
-	-- `width` (most pixels wide, 1280 by default, never wider than the game) and `quality` (JPEG, 0..1, 0.92).
-	-- `cb(data, err)`: data is "data:image/jpeg;base64,...", or nil and err says why (the pages are not drawn in the
-	-- game's frame, HDR10, no frame in 5 s...). Returns the request's number.
+	-- `width` (most pixels wide, 1280 by default, never wider than the game) and `quality` (JPEG, 0 < quality <= 1, 0.92).
+	-- `cb(data, err)`: data is "data:image/jpeg;base64,...", or nil and err says why (no access to the
+	-- game's frame, HDR10, no frame in 5 s...). Returns the request's number, or 0 when rejected.
 	local shots = {}
 	function TakeVimpScreenshot(options, cb)
 		if type(options) == 'function' then options, cb = nil, options end
@@ -756,6 +800,10 @@ if not IS_SERVER then
 			return 0
 		end
 		local id = host.screenshot(tonumber(options.width) or 1280, tonumber(options.quality) or 0.92)
+		if id == 0 then
+			if cb then Citizen.CreateThread(function() cb(nil, 'too many pictures asked at once') end) end
+			return 0
+		end
 		shots[id] = cb or false
 		return id
 	end
@@ -832,6 +880,20 @@ if not IS_SERVER then
 		else
 			host.nui_message(json.encode(msg))
 		end
+	end
+	-- The server's loading screen (a resource with `loadscreen`, client/loadscreen.h), as in FiveM: a message to its
+	-- page, and closing it (with `loadscreen_manual_shutdown 'yes'` only this closes it, or a time limit).
+	function SendLoadingScreenMessage(msg)
+		if not host.loadscreen_message then return false end
+		host.loadscreen_message(type(msg) == 'string' and msg or json.encode(msg))
+		return true
+	end
+	function ShutdownLoadingScreenNui()
+		if host.loadscreen_close then host.loadscreen_close() end
+	end
+	-- Whether it still shows (VI:MP's own; FiveM's GetIsLoadingScreenActive is the game's).
+	function VimpIsLoadingScreenShown()
+		return host.loadscreen_up and host.loadscreen_up() or false
 	end
 	function RegisterNUICallback(name, cb)
 		local k = tostring(name)
@@ -913,19 +975,48 @@ if not IS_SERVER then
 
 	-- Entities FiveM makes in one call; GTA VI makes them over a few frames, so these wait (call them from a thread).
 	-- The model is the game's 64-bit key (GET_ENTITY_MODEL of a car shows one), not a GTA V name hash.
-	function CreateVehicle(model, x, y, z, heading)
-		if type(x) == 'table' or type(x) == 'vector3' then x, y, z, heading = x.x, x.y, x.z, y end
-		local ticket = host.spawn_vehicle(tonumber(model) or 0, x + 0.0, y + 0.0, z + 0.0, (heading or 0.0) + 0.0)
+	function CreateVehicle(model, x, y, z, heading, plate)
+		requireWaitThread() -- fail before allocating a ticket the caller cannot consume
+		if type(x) == 'table' or type(x) == 'vector3' then x, y, z, heading, plate = x.x, x.y, x.z, y, z end
+		-- FiveM's isNetwork boolean in the same position is still ignored.
+		if type(plate) == 'boolean' then plate = nil end
+		local ticket = host.spawn_vehicle(tonumber(model) or 0, x + 0.0, y + 0.0, z + 0.0, (heading or 0.0) + 0.0, plate)
 		if not ticket then return 0 end
-		while true do
-			local r = host.spawn_result(ticket)
-			if r ~= nil then return r or 0 end
+		-- While the plate is loading, keep the ticket so a resource stop can reclaim the car.
+		local consume = plate == nil
+		local vehicle = host.spawn_result(ticket, consume)
+		while vehicle == nil do
 			Wait(0)
+			vehicle = host.spawn_result(ticket, consume)
 		end
+		-- The visual can arrive after the vehicle. Return the handle even if this model has no plate.
+		if vehicle and plate then
+			for i = 1, 60 do
+				local ok, pending = host.set_vehicle_plate(vehicle, plate)
+				if ok or not pending then break end
+				Wait(50)
+			end
+			vehicle = host.spawn_result(ticket)
+		end
+		return vehicle or 0
+	end
+	function GetVehicleNumberPlateText(vehicle)
+		return host.vehicle_plate(vehicle)
+	end
+	function SetVehicleNumberPlateText(vehicle, text)
+		local ok = host.set_vehicle_plate(vehicle, text)
+		return ok
+	end
+	-- The number on a police car, on this game only.
+	function GetVehicleSignText(vehicle) return host.vehicle_sign(tonumber(vehicle) or 0) end
+	function SetVehicleSignText(vehicle, text)
+		return host.vehicle_sign(tonumber(vehicle) or 0, type(text) == 'number' and tostring(text) or text or '')
 	end
 	-- A prop, frozen where it is asked unless `dynamic` (FiveM's 7th argument of CreateObject is doorFlag and is
 	-- ignored). The model is the game's 64-bit key, or the model's name ('prop_bench_01a'), turned into its key here.
-	-- Waits as CreateVehicle does; 0 if the game would not make it. Props are local to this game: isNetwork is ignored.
+	-- Waits as CreateVehicle does; 0 if the game would not make it. With isNetwork
+	-- true the other players see it too, where it is and as it moves, until it is deleted or this player leaves (not
+	-- while it is attached to something); otherwise it is in this game only.
 	function GetModelKey(name) return host.model_key(tostring(name)) end
 	local function propKey(model)
 		if type(model) == 'string' and not model:match('^%-?%d+$') and not model:match('^0[xX]%x+$') then
@@ -944,7 +1035,8 @@ if not IS_SERVER then
 			x, y, z, isNetwork, netMissionEntity, dynamic = x.x, x.y, x.z, y, z, isNetwork
 		end
 		if not host.spawn_object then return 0 end
-		local ticket = host.spawn_object(propKey(model), x + 0.0, y + 0.0, z + 0.0, dynamic and true or false)
+		local ticket = host.spawn_object(propKey(model), x + 0.0, y + 0.0, z + 0.0, dynamic and true or false,
+			isNetwork == true or (tonumber(isNetwork) or 0) ~= 0)
 		if not ticket then return 0 end
 		while true do
 			local r = host.object_result(ticket)
@@ -969,7 +1061,8 @@ if not IS_SERVER then
 			Wait(0)
 		end
 	end
-	-- An animation on a ped CreatePed made (no other), on its whole body, once RequestAnimDict has loaded the dictionary.
+	-- An animation on the player's own ped (the other players see it) or on one CreatePed made, no other, on its whole
+	-- body, once RequestAnimDict has loaded the dictionary.
 	-- duration in ms; -1: until ClearPedTasks or StopAnimTask, a clip that does not loop then holding its last frame.
 	-- Blends, flag, rate and locks are not used. True, or false and why.
 	if host.play_ped_anim then
@@ -1047,6 +1140,11 @@ if not IS_SERVER then
 		if not host.get_player_outfit_refs then return nil, 'not available' end
 		return host.get_player_outfit_refs()
 	end
+	-- Not defined in a client older than this.
+	if host.set_player_outfit_refs then
+		function SetPlayerOutfitRefs(snapshot) return host.set_player_outfit_refs(snapshot) end
+		function GetPlayerOutfitRefsState() return host.player_outfit_refs_state() end
+	end
 	-- The body of any ped here, ours or another player's copy, only on this client. SetPedBodyShape holds offsets on the
 	-- ped's own values of its body controls, { ['334633c1'] = 0.4, ... } (a control's id as hex text, a number or a name such as neck_fat), and
 	-- replaces what was held on the ped; {} gives it its own body back. SetPedBodyScale: 1.0 = its own size. Both return
@@ -1083,7 +1181,7 @@ if not IS_SERVER then
 	function GetEntityModelNameHash(e) return host.entity_model_name_hash(e) end
 	-- The vehicle models loaded now, each once: { { key = <64-bit key>, nameHash = <joaat>, count = n }, ... }.
 	function GetLoadedVehicleModels() return host.loaded_vehicle_models() end
-	-- Petrol is local game state, not a VI:MP network field. Both native outputs must be
+	-- The petrol of a shared vehicle follows its owner's (client/fuel.h). Both native outputs must be
 	-- written: a missing powertrain must not look like a successfully read empty tank.
 	local function fuelState(vehicle)
 		if type(vehicle) ~= 'number' or not math.tointeger(vehicle) or vehicle <= 0
@@ -1245,6 +1343,10 @@ function GetCurrentResourceName() return RES end
 function IsDuplicityVersion() return IS_SERVER end
 function GetGameName() return host.get_convar('gamename') or 'fivem' end
 function GetGameTimer() return host.now() end
+-- VI:MP extension: the server's clock in ms, the same on the server and in every game connected to it (the clock the
+-- poses are stamped with). On the server it is exact; in a game it is the estimate from the pings (see
+-- docs/CLIENT-API.md), nil until the first answer. Not GetGameTimer: that one is each side's own uptime.
+function GetVimpServerTime() return host.server_time and host.server_time() or nil end
 function LoadResourceFile(res, path) return host.load_file(res, path) end
 
 -- ---- what a resource keeps on the server (vimp.db beside server.cfg; server/src/db.rs) --------------------------

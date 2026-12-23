@@ -98,13 +98,43 @@ A prop of a map is local to each game: it is not synced, but every player has th
 same props. The client's log says what it loaded (`maps: <resource>/<file>: N props, N hides`) and, once a minute
 while props change, how many it has made.
 
+### Check an authored RMP before installing the resource
+
+The offline inspector uses the same placement parser as the VI:MP client. It shows line numbers
+for rejected records, retained prop/hide counts, ignored vehicles and XY/Z bounds. This checks a local
+**placement text file** and its map budget, not the contents of `stream/`, the resource wrapper,
+whether a game model exists, or whether GTA will mount and spawn it.
+
+```sh
+# Linux / macOS, from the VI:MP checkout (a C++17 compiler is sufficient).
+c++ -std=c++17 tools/map_preview.cpp -o vimp-map-preview
+./vimp-map-preview --json my_map/maps/plaza.rmp
+./vimp-map-preview --svg my_map/maps/plaza.rmp > plaza.svg
+```
+
+On Windows use the Visual Studio Developer Command Prompt: `cl /std:c++17 /EHsc /utf-8
+tools\map_preview.cpp /Fe:vimp-map-preview.exe`, or build `map_preview` in the existing client CMake
+project. Open the generated SVG in a browser; it is an offline top-down marker plan, with teal props
+and amber hide markers, not a 3D render of game assets. The CLI exits 0 for a readable valid RMP, 1 for
+a malformed or over-budget map, and 2 for an invalid invocation or a file it could not open/read.
+For an invalid map, JSON can still report the parsable part; SVG is refused to avoid previewing an
+incomplete placement plan by mistake. Use `vimp-server check --json` separately for the resource
+manifest and files, then verify mounting and spawning on a test server.
+
 ### Props from scripts
 
 `CreateObject(model, x, y, z, isNetwork, netMissionEntity, dynamic)` and `CreateObjectNoOffset` with the same
 arguments, from a client script's thread: they wait while the game makes the prop, as `CreateVehicle` does, and
 return its handle (`0` if the game would not make it). `model` is a 64-bit key, or a name such as
 `'prop_bench_01a'`; `GetModelKey(name)` gives the key of a name. The prop is frozen unless `dynamic` is true.
-`isNetwork` is ignored: the prop is local to this game. `DeleteObject(obj)` removes it.
+`DeleteObject(obj)` removes it.
+
+With `isNetwork` true the other players near it (the server's `vimp_range`) see the prop too, also those who come
+later: solid, where it is, and moving when it moves. Make it in one player's game only, as in FiveM: a script that
+makes the same shared prop in every game puts as many there as there are players. It goes when it is deleted, or when
+that player leaves. Up to 64 a player. Attached with `AttachEntityToEntity` to a player, a person or a vehicle the
+others see (a phone in the hand, a box on a pickup), it is attached there in their games too, the same way, but not
+solid; attached to anything else only its own game shows it. Without `isNetwork`, or when the server or the other player's game is older, the prop is in this game only.
 
 ## Streamed files
 

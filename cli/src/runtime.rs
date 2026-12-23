@@ -9,6 +9,7 @@
 //! | larp    | `bin\larp.exe`                 | `LARP_*`   | `<folder>\mods` (larp loads it; an older larp     |
 //! |         |                                |            | without its own loader gets ViceHook's loader)    |
 //! | victory | `victory.exe`, `bin\`, `target\release\` | `VICTORY_*` | none of its own: ViceHook's loader beside the program, `mods` by it |
+//! | suspect | `victory-suspect.exe` | `SUSPECT_*` | native loader, `mods` beside the engine |
 //! | bogdy   | `victory-amd.exe`, `bogdy.exe` | `BOGDY_*`  | `<folder>\mods` (loads its own; else ViceHook's loader) |
 //! | darner  | `bin\darner.exe`               | `DARNER_*` | `%DARNER_HOME%\mods`, else `%LOCALAPPDATA%\darner\mods` |
 //! | custom  | a command line (`runtime_command`) | -      | `runtime_mods`                                    |
@@ -17,18 +18,19 @@
 //! VODKA (skuza's larp fork) is larp too, with its own program name: `vodka.exe` alone in its folder, `mods`
 //! beside it, saves, settings.ini and caches where its launcher puts them (`paths.dataDir` / `cacheDir` in
 //! `%APPDATA%\app.skuza.vodka\launcher-config.json`, by default that folder's `data` and `cache`), else in
-//! `%LOCALAPPDATA%\larp` (`vodka.exe config`).
+//! `%LOCALAPPDATA%\larp` (`vodka.exe config`). Vodka-RDNA is the same with `%APPDATA%\app.vglalala.vodka-rdna`. For
+//! one AmericasLauncher installed, its config.json says the console and resolution (`Runtime::launcher_choices`).
 //! VIctory Bogdy (`ByBogdy/victory-bogdy`, `victory-amd.exe` / `bogdy.exe`) has its own `mods` loader
 //! (`BOGDY_NO_MODS`), `BOGDY_*` variables, `game-folder.txt` (or `%LOCALAPPDATA%\VIctoryBogdy\launcher\config.json`),
 //! and saves/caches under `%LOCALAPPDATA%\VIctoryBogdy\` (`data` and `bogdy-cache`, or `<folder>\data` / `cache`).
 //! Other forks that renamed the program (minixs, ...) are found by what is inside it: a program that reads
-//! `LARP_DATA_DIR` is larp, `DARNER_DATA_DIR` Darner, `BOGDY_DATA_DIR` VIctory Bogdy, `VICTORY_DATA_DIR` VIctory
+//! `LARP_DATA_DIR` is larp, `DARNER_DATA_DIR` Darner, `BOGDY_DATA_DIR` VIctory Bogdy, `SUSPECT_DATA_DIR` VIctory Suspect, `VICTORY_DATA_DIR` VIctory
 //! (`family_by_signature`), so a new fork plays without a VI:MP release; the names above are only the quick way.
 //! All programs start the game the same way: `<exe> run <game> --console series-x --execute`.
 //! Their networks only cut the game's own connections; vimp.asi's Winsock is the host's and goes out.
 //!
 //! config.ini: `larp` is the layer's folder (the key keeps its old name), `runtime` = auto (default) | larp |
-//! victory | bogdy | darner | custom; for custom, `runtime_command` (`{game}` stands for the game exe) and `runtime_mods`.
+//! victory | bogdy | suspect | darner | custom; for custom, `runtime_command` (`{game}` stands for the game exe) and `runtime_mods`.
 
 use std::path::{Path, PathBuf};
 
@@ -36,6 +38,7 @@ use std::path::{Path, PathBuf};
 pub enum Family {
     Larp,
     Victory,
+    Suspect,
     Bogdy,
     Darner,
     Custom,
@@ -46,6 +49,7 @@ impl Family {
         match self {
             Family::Larp => "larp",
             Family::Victory => "victory",
+            Family::Suspect => "suspect",
             Family::Bogdy => "bogdy",
             Family::Darner => "darner",
             Family::Custom => "custom",
@@ -59,9 +63,10 @@ impl Family {
             "larp" | "larpcity" | "cnf" | "larp-amd" | "gimzzy" => Ok(Some(Family::Larp)),
             "victory" | "raptor" | "victory-nvidia" | "vicious" => Ok(Some(Family::Victory)),
             "bogdy" | "victory-bogdy" | "victory_bogdy" | "victory-amd" | "victory_amd" => Ok(Some(Family::Bogdy)),
+            "suspect" | "victory-suspect" => Ok(Some(Family::Suspect)),
             "darner" => Ok(Some(Family::Darner)),
             "custom" => Ok(Some(Family::Custom)),
-            o => Err(format!("runtime: {o} is not auto, larp, victory, bogdy, darner or custom")),
+            o => Err(format!("runtime: {o} is not auto, larp, victory, bogdy, suspect, darner or custom")),
         }
     }
 
@@ -75,6 +80,7 @@ impl Family {
         match self {
             Family::Larp => "larp",
             Family::Victory => "VIctory",
+            Family::Suspect => "VIctory Suspect",
             Family::Bogdy => "VIctory Bogdy",
             Family::Darner => "Darner",
             Family::Custom => "a custom layer",
@@ -86,6 +92,7 @@ impl Family {
         match self {
             Family::Larp => "LARP_",
             Family::Victory => "VICTORY_",
+            Family::Suspect => "SUSPECT_",
             Family::Bogdy => "BOGDY_",
             Family::Darner => "DARNER_",
             Family::Custom => "",
@@ -95,7 +102,7 @@ impl Family {
     /// Whether it takes the folder of NVIDIA's DLSS files in `<prefix>DLSS_PATH` (larp, Darner and VIctory Bogdy;
     /// upstream VIctory forks such as Raptor find theirs themselves).
     pub fn has_dlss_path(self) -> bool {
-        matches!(self, Family::Larp | Family::Darner | Family::Bogdy)
+        matches!(self, Family::Larp | Family::Darner | Family::Bogdy | Family::Suspect)
     }
 }
 
@@ -123,6 +130,7 @@ pub const BUILDS: &[Build] = &[
     Build { name: "larp", family: Family::Larp, exes: &["larp.exe"], words: &["larp"] },
     Build { name: "VODKA", family: Family::Larp, exes: &["vodka.exe"], words: &["vodka"] },
     Build { name: "minixs", family: Family::Larp, exes: &["minixs.exe"], words: &["minixs"] },
+    Build { name: "VIctory Suspect", family: Family::Suspect, exes: &["victory-suspect.exe"], words: &["suspect"] },
     Build { name: "VIctory Bogdy", family: Family::Bogdy, exes: &["victory-amd.exe", "bogdy.exe"], words: &["bogdy"] },
     Build { name: "VIctory Raptor", family: Family::Victory, exes: &[], words: &["raptor"] },
     Build { name: "VIcious Scarlett", family: Family::Victory, exes: &[], words: &["vicious"] },
@@ -177,10 +185,40 @@ fn find_by_signature(dir: &Path, families: &[Family]) -> Option<(Family, PathBuf
     families.iter().find_map(|w| found.iter().find(|(f, _)| f == w).cloned())
 }
 
-/// Programs that are surely not a game layer: the game, VI:MP itself, installers and runtimes.
+/// Programs that are surely not a game layer: the game, VI:MP itself, installers, runtimes and the launchers that
+/// start a layer. AmericasLauncher holds `LARP_DATA_DIR` too (it starts LarpCity's larp), and players often put it
+/// in the game's folder: taken for the layer, VI:MP started the launcher, which asks for administrator rights, and
+/// Windows refused it (os error 740).
 fn not_a_layer(name: &str) -> bool {
-    const SKIP: [&str; 6] = ["game_scarlett_master", "vimp", "unins", "vc_redist", "dxsetup", "crashpad"];
+    const SKIP: [&str; 7] =
+        ["game_scarlett_master", "vimp", "unins", "vc_redist", "dxsetup", "crashpad", "americaslauncher"];
     SKIP.iter().any(|s| name.starts_with(s))
+}
+
+/// The folders AmericasLauncher installed a larp build in (LarpCity, CNF, larp-amd, GIMZZY): the ones its
+/// `config.json` names (`CnfFolder`...), then the `cnf-larp*` folders of %LOCALAPPDATA%. For the quick setup, and
+/// for the message to a player who chose AmericasLauncher itself.
+pub fn americas_launcher_layers() -> Vec<PathBuf> {
+    let Some(local) = std::env::var_os("LOCALAPPDATA").map(PathBuf::from) else { return Vec::new() };
+    let text = std::fs::read_to_string(local.join("AmericasLauncher").join("config.json")).unwrap_or_default();
+    let mut out: Vec<PathBuf> = ["CnfFolder", "CnfCommunityFolder", "CnfAmdFolder", "CnfGimzzyFolder"]
+        .iter()
+        .filter_map(|k| json_string(&text, k))
+        .map(PathBuf::from)
+        .filter(|p| p.is_dir())
+        .collect();
+    if let Ok(entries) = std::fs::read_dir(&local) {
+        out.extend(
+            entries
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().to_ascii_lowercase().starts_with("cnf-larp"))
+                .map(|e| e.path())
+                .filter(|p| p.is_dir()),
+        );
+    }
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|p| seen.insert(p.to_string_lossy().to_ascii_lowercase()));
+    out
 }
 
 /// The .exe files in `dir` that could be a layer's program, by name, at most a few (each one is read whole).
@@ -200,8 +238,12 @@ fn candidates(dir: &Path) -> Vec<PathBuf> {
 /// Which family a program is by what it reads: the data folder variable of each family (`LARP_DATA_DIR`...).
 /// larp first: it comes from VIctory and may still hold VIctory's names. Bogdy before VIctory for the same reason.
 pub fn family_by_signature(exe: &Path) -> Option<Family> {
+    // The configuration frontend also contains SUSPECT_DATA_DIR. It cannot run the game directly.
+    if exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("VIctory-Suspect-Launcher.exe")) {
+        return None;
+    }
     let Ok(bytes) = std::fs::read(exe) else { return None };
-    [Family::Larp, Family::Darner, Family::Bogdy, Family::Victory]
+    [Family::Larp, Family::Darner, Family::Suspect, Family::Bogdy, Family::Victory]
         .into_iter()
         .find(|f| bytes_have(&bytes, &format!("{}DATA_DIR", f.prefix())))
 }
@@ -233,11 +275,20 @@ fn family_of_exe(exe: &Path) -> Option<Family> {
 }
 
 /// Finds the layer in `path` (its folder, or its program): the family asked for, else the first that is there
-/// (larp, then Darner, then VIctory Bogdy, then VIctory).
+/// (larp, then Darner, then VIctory Suspect, VIctory Bogdy and VIctory).
 pub fn detect(path: &Path, want: Option<Family>) -> Result<(Family, PathBuf, PathBuf), String> {
     if path.is_file() {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with("americaslauncher") {
+            let found = americas_launcher_layers();
+            return Err(format!(
+                "{} is AmericasLauncher, the launcher, not the game layer: choose the larp folder it installed{}",
+                path.display(),
+                found.first().map(|p| format!(" ({})", p.display())).unwrap_or_default()
+            ));
+        }
         let f = family_of_exe(path).ok_or_else(|| format!(
-                "{} is not a game layer VI:MP knows: not larp (or a fork of it), VIctory, VIctory Bogdy or Darner \
+                "{} is not a game layer VI:MP knows: not larp (or a fork of it), VIctory, VIctory Bogdy, VIctory Suspect or Darner \
                  (for another layer, `vimp config runtime custom` with runtime_command and runtime_mods)",
                 path.display()
             ))?;
@@ -248,7 +299,7 @@ pub fn detect(path: &Path, want: Option<Family>) -> Result<(Family, PathBuf, Pat
     }
     let order: Vec<Family> = match want {
         Some(f) => vec![f],
-        None => vec![Family::Larp, Family::Darner, Family::Bogdy, Family::Victory],
+        None => vec![Family::Larp, Family::Darner, Family::Suspect, Family::Bogdy, Family::Victory],
     };
     for &f in &order {
         if let Some(exe) = find_exe(path, f) {
@@ -267,7 +318,7 @@ pub fn detect(path: &Path, want: Option<Family>) -> Result<(Family, PathBuf, Pat
         ),
         None => format!(
             "{} is not a game folder VI:MP knows: no larp (or a fork of it, such as VODKA or minixs), VIctory, \
-             VIctory Bogdy or Darner in it, its bin\\ or target\\release\\ (for another layer, \
+             VIctory Bogdy, VIctory Suspect or Darner in it, its bin\\ or target\\release\\ (for another layer, \
              `vimp config runtime custom` with runtime_command and runtime_mods)",
             path.display()
         ),
@@ -348,12 +399,20 @@ impl Runtime {
         let (mods, loader) = match family {
             // larp 1.3 and its forks load <root>\mods themselves (LARP_NO_MODS turns that off); an older one
             // needs ViceHook's loader, which loads the same folder.
-            Family::Larp => (by_exe, !file_has(&exe, "LARP_NO_MODS")),
+            // VODKA loads only the `mods` beside vodka.exe, also where its program is in target\release\ (built
+            // from source, as AmericasLauncher's sources\vodka): target\mods was never loaded, so the game played as
+            // without VI:MP, a new game with its prologue.
+            Family::Larp => {
+                let vodka = exe.file_stem().is_some_and(|n| n.eq_ignore_ascii_case("vodka"));
+                (if vodka { exe_dir.join("mods") } else { by_exe }, !file_has(&exe, "LARP_NO_MODS"))
+            }
             Family::Darner => {
                 let home = std::env::var_os("DARNER_HOME").map(PathBuf::from).filter(|p| p.is_dir());
                 let local = std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("darner"));
                 (home.or(local).unwrap_or_else(|| root.clone()).join("mods"), false)
             }
+            // The engine checks its own mods folder even under versions/<tag> or bin/.
+            Family::Suspect => (exe_dir.join("mods"), false),
             Family::Victory => (by_exe, true),
             // VIctory Bogdy loads <exe_dir>\mods itself (BOGDY_NO_MODS turns it off, and it leaves .asi files to ViceHook.dll).
             Family::Bogdy => (by_exe, !file_has(&exe, "BOGDY_NO_MODS")),
@@ -387,6 +446,10 @@ impl Runtime {
         match self.family {
             Family::Custom => None,
             Family::Victory if !matches!(name, "DATA_DIR" | "CACHE_DIR") => None,
+            Family::Suspect if !matches!(
+                name,
+                "DATA_DIR" | "CACHE_DIR" | "DLSS_PATH" | "FSR_PATH" | "STREAMLINE_DIR" | "GAME_DIR" | "MNK_BINDINGS"
+            ) => None,
             Family::Bogdy if !matches!(
                 name,
                 "DATA_DIR" | "CACHE_DIR" | "DLSS_PATH" | "FSR_PATH" | "SDL_PATH" | "GAME_DIR"
@@ -404,12 +467,42 @@ impl Runtime {
         json_string(&text, key).map(PathBuf::from).filter(|p| p.is_dir()).or_else(|| Some(home.join(sub)).filter(|p| p.is_dir()))
     }
 
-    /// %APPDATA%\app.skuza.vodka, for VODKA only.
+    /// %APPDATA%\app.skuza.vodka, for VODKA only; Vodka-RDNA (VGLALALA's fork, also `vodka.exe`) has its own.
     fn vodka_launcher_home(&self) -> Option<PathBuf> {
         if self.variant() != "vodka" {
             return None;
         }
-        Some(PathBuf::from(std::env::var_os("APPDATA")?).join("app.skuza.vodka"))
+        let home = if self.is_vodka_rdna() { "app.vglalala.vodka-rdna" } else { "app.skuza.vodka" };
+        Some(PathBuf::from(std::env::var_os("APPDATA")?).join(home))
+    }
+
+    /// Vodka-RDNA keeps VODKA's program name: its folder's name tells it (`sources\vodka-rdna` in AmericasLauncher).
+    fn is_vodka_rdna(&self) -> bool {
+        self.variant() == "vodka" && self.root.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().contains("vodka-rdna"))
+    }
+
+    /// AmericasLauncher's config.json, when it installed this VODKA or Vodka-RDNA: it leaves a state file in the
+    /// folder, wherever that is. The config is two folders up (`<home>\sources\<id>`, also in a portable copy), else
+    /// in %LOCALAPPDATA%\AmericasLauncher.
+    fn americas_vodka_config(&self) -> Option<String> {
+        if self.variant() != "vodka" || ![".launcher-source", ".al-release.txt"].iter().any(|f| self.root.join(f).is_file()) {
+            return None;
+        }
+        let beside = self.root.parent().and_then(Path::parent).map(|h| h.join("config.json"));
+        let local = std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("AmericasLauncher").join("config.json"));
+        [beside, local].into_iter().flatten().find_map(|p| std::fs::read_to_string(p).ok())
+    }
+
+    /// Where AmericasLauncher keeps the `data` and `cache` of a VODKA it builds from source: the folder chosen there
+    /// (`VodkaRoot`), else %LOCALAPPDATA%\larp. VODKA's own launcher may also be on the PC, with another set.
+    fn americas_vodka_dir(&self, sub: &str) -> Option<PathBuf> {
+        if self.is_vodka_rdna() {
+            return None;
+        }
+        let root = json_string(&self.americas_vodka_config()?, "VodkaRoot")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("larp")))?;
+        Some(root.join(sub)).filter(|d| d.is_dir())
     }
 
     /// %LOCALAPPDATA%\AmericasLauncher, for LarpCity / CNF builds.
@@ -454,7 +547,13 @@ impl Runtime {
     /// (`OneClickCnfConsole`), and LarpCity's `launch.ps1` reads `<root>\options.ini` (`frame_rate`,
     /// `stream_budget`, `fsr_fg_version`). Started by VI:MP, the program never sees them and falls back to the
     /// title's saved output size (3840x2160 on Series X), so VI:MP passes them the same way.
+    ///
+    /// AmericasLauncher also starts VODKA and Vodka-RDNA: for the ones it installed, its `ConsoleMode` and
+    /// `Resolution` count, not those of VODKA's own launcher.
     pub fn launcher_choices(&self) -> LauncherChoices {
+        if let Some(text) = self.americas_vodka_config() {
+            return LauncherChoices::from_americas_vodka(&text, if self.is_vodka_rdna() { "vodka-rdna" } else { "vodka" });
+        }
         if let Some(home) = self.vodka_launcher_home() {
             return std::fs::read_to_string(home.join("launcher-config.json"))
                 .ok()
@@ -476,6 +575,55 @@ impl Runtime {
         choices
     }
 
+    pub fn suspect_home() -> Option<PathBuf> {
+        std::env::var_os("VICTORY_SUSPECT_HOME")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("VIctorySuspect")))
+            .filter(|p| p.is_absolute())
+    }
+
+    /// Order only actual installed folders. Never treat a tag from config.json as a path.
+    pub fn suspect_versions(home: &Path) -> Vec<PathBuf> {
+        let config = std::fs::read_to_string(home.join("launcher/config.json")).unwrap_or_default();
+        let selected = json_string(&config, "selected").unwrap_or_default();
+        let mut versions: Vec<_> = std::fs::read_dir(home.join("versions"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|dir| dir.join("victory-suspect.exe").is_file())
+            .collect();
+        versions.sort_by_key(|dir| !dir.file_name().is_some_and(|tag| tag == selected.as_str()));
+        versions
+    }
+
+    /// The launcher's per-engine note takes priority over the folder name. The first
+    /// 2.0.0-beta still used settings.ini, including when both generations are installed.
+    fn suspect_toml(&self) -> bool {
+        if self.family != Family::Suspect {
+            return false;
+        }
+        let Some(dir) = self.exe.parent() else { return false };
+        let note = std::fs::read_to_string(dir.join("suspect-install.json")).unwrap_or_default();
+        match json_string(&note, "settings").as_deref() {
+            Some("suspect.toml") => return true,
+            Some("settings.ini") => return false,
+            _ => {}
+        }
+        let tag = json_string(&note, "version").unwrap_or_else(|| dir.file_name().unwrap_or_default().to_string_lossy().into_owned());
+        let version = tag.trim_start_matches('v').split("-local-").next().unwrap_or_default();
+        version.starts_with("2.") && version != "2.0.0-beta"
+    }
+
+    fn suspect_cache(home: &Path) -> PathBuf {
+        std::fs::read_to_string(home.join("cache-folder.txt"))
+            .ok()
+            .map(|s| PathBuf::from(s.trim()))
+            .filter(|p| p.is_absolute() && p.file_name().is_some_and(|n| n == "suspect-cache") && p.parent().is_some_and(Path::is_dir))
+            .unwrap_or_else(|| home.join("suspect-cache"))
+    }
+
     /// VIctory Bogdy's base folder under `%LOCALAPPDATA%\VIctoryBogdy`.
     fn bogdy_home() -> Option<PathBuf> {
         std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("VIctoryBogdy"))
@@ -489,8 +637,10 @@ impl Runtime {
             // forks keep them by default (`vodka.exe config`).
             Family::Larp => Some(self.root.join("data"))
                 .filter(|d| d.is_dir())
+                .or_else(|| self.americas_vodka_dir("data"))
                 .or_else(|| self.vodka_launcher_dir("dataDir", "data"))
                 .or_else(|| local().map(|l| l.join("larp").join("data"))),
+            Family::Suspect => Self::suspect_home().map(|h| h.join("data")),
             Family::Victory => local().map(|l| l.join("victory").join("data")),
             Family::Bogdy => Some(self.root.join("data"))
                 .filter(|d| d.is_dir())
@@ -507,8 +657,13 @@ impl Runtime {
         match self.family {
             Family::Larp => Some(self.root.join("cache"))
                 .filter(|d| d.is_dir())
+                .or_else(|| self.americas_vodka_dir("cache"))
                 .or_else(|| self.vodka_launcher_dir("cacheDir", "cache"))
                 .or_else(|| local().map(|l| l.join("larp").join("cache"))),
+            Family::Suspect => Self::suspect_home().map(|h| {
+                let cache = Self::suspect_cache(&h);
+                if self.suspect_toml() { cache.with_file_name("suspect-cache-2") } else { cache }
+            }),
             Family::Victory => local().map(|l| l.join("victory").join("cache")),
             Family::Bogdy => Some(self.root.join("cache"))
                 .filter(|d| d.is_dir())
@@ -591,8 +746,9 @@ impl Runtime {
                 return Some(exe);
             }
         }
-        if self.family == Family::Bogdy {
-            if let Some(cfg) = Self::bogdy_home().map(|h| h.join("launcher").join("config.json")) {
+        if matches!(self.family, Family::Bogdy | Family::Suspect) {
+            let home = if self.family == Family::Suspect { Self::suspect_home() } else { Self::bogdy_home() };
+            if let Some(cfg) = home.map(|h| h.join("launcher").join("config.json")) {
                 let text = std::fs::read_to_string(cfg).unwrap_or_default();
                 if let Some(dir) = json_string(&text, "game_dir") {
                     if let Some(exe) = from_entry(&dir) {
@@ -614,6 +770,12 @@ impl Runtime {
             return (PathBuf::from(words.first().cloned().unwrap_or_default()), args.join(" "));
         }
         let mut args = format!("run \"{}\" --console series-{} --execute", game.display(), if console == "s" { "s" } else { "x" });
+        let mut options = extra.iter().take_while(|s| s.as_str() != "--");
+        if self.suspect_toml() && !options.any(|s| s == "--config" || s.starts_with("--config=")) {
+            if let Some(file) = Self::suspect_home().map(|h| h.join("data/suspect.toml")).filter(|p| p.is_file()) {
+                args.push_str(&format!(" --config \"{}\"", file.display()));
+            }
+        }
         for e in extra {
             args.push(' ');
             args.push_str(&q(e));
@@ -666,6 +828,8 @@ pub fn with_skip_intro(mut extra: Vec<String>) -> Vec<String> {
 pub struct LauncherChoices {
     /// `WIDTHxHEIGHT`, as the layer reads it in `<PREFIX>RESOLUTION`; None for the launcher's "Default".
     pub resolution: Option<String>,
+    /// VODKA's ultrawide mode, `<PREFIX>ULTRAWIDE=1` (AmericasLauncher offers it as a resolution).
+    pub ultrawide: bool,
     /// "s" or "x".
     pub console: Option<String>,
     /// `launch.vsync`: on is `<PREFIX>VSYNC=1`, as VODKA's launcher passes it.
@@ -678,6 +842,15 @@ pub struct LauncherChoices {
     pub fsr_fg_version: Option<String>,
     /// `options.ini` `stream_budget` (MB), passed as `--stream-budget <n>`.
     pub stream_budget: Option<String>,
+    /// VODKA's `launch.useMfgUnlocker` (Settings > Upscaling > Built-in MFG-Unlocker).
+    pub use_mfg_unlocker: Option<bool>,
+    /// VODKA's `launch.mfgUnlocker`: the player's own MFGUnlocker.dll; None for the one VODKA installs.
+    pub mfg_unlocker: Option<String>,
+}
+
+/// `WIDTHxHEIGHT`, digits only.
+fn is_size(r: &str) -> bool {
+    r.split_once('x').is_some_and(|(w, h)| [w, h].iter().all(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
 }
 
 fn parse_console_mode(s: &str) -> Option<String> {
@@ -693,17 +866,48 @@ impl LauncherChoices {
         // Only the "launch" object: "paths" holds no such keys today, but a key of the same name elsewhere must
         // not be taken for it.
         let launch = text.find("\"launch\"").map(|at| &text[at..]).unwrap_or("");
-        let resolution = json_string(launch, "resolution").map(|r| r.trim().to_ascii_lowercase()).filter(|r| {
-            r.split_once('x').is_some_and(|(w, h)| {
-                !w.is_empty() && !h.is_empty() && w.bytes().all(|b| b.is_ascii_digit()) && h.bytes().all(|b| b.is_ascii_digit())
-            })
-        });
+        let resolution = json_string(launch, "resolution").map(|r| r.trim().to_ascii_lowercase()).filter(|r| is_size(r));
         let console = json_string(launch, "console").and_then(|c| parse_console_mode(&c));
         LauncherChoices {
             resolution,
             console,
             vsync: json_bool(launch, "vsync"),
             allow_tearing: json_bool(launch, "allowTearing"),
+            use_mfg_unlocker: json_bool(launch, "useMfgUnlocker"),
+            mfg_unlocker: json_string(launch, "mfgUnlocker").filter(|p| !p.trim().is_empty()),
+            ..Default::default()
+        }
+    }
+
+    /// The MFG-Unlocker DLL VODKA's launcher hands vodka.exe in `LARP_MFG_UNLOCKER` (what lets RTX 20/30/40 cards
+    /// use DLSS frame generation): the player's own file, else `mfg\MFGUnlocker.dll` beside vodka.exe, as its
+    /// runtime manager installs it. vodka.exe loads it only when that variable names it, so a game started without
+    /// it falls back to FSR or no frame generation. None when the player turned it off or the file is not there.
+    pub fn mfg_unlocker_dll(&self, exe_dir: &Path) -> Option<PathBuf> {
+        if self.use_mfg_unlocker == Some(false) {
+            return None;
+        }
+        let dll = match &self.mfg_unlocker {
+            Some(own) => PathBuf::from(own),
+            None => exe_dir.join("mfg").join("MFGUnlocker.dll"),
+        };
+        dll.is_file().then_some(dll)
+    }
+
+    /// Reads what AmericasLauncher starts `runner` ("vodka", "vodka-rdna") with: `ConsoleMode` ("s", "x", or "pro",
+    /// which is Series X with settings it writes to settings.ini itself) and `Resolution` ("1920x1080", "default", or
+    /// "ultrawide", VODKA's own ultrawide mode).
+    fn from_americas_vodka(text: &str, runner: &str) -> Self {
+        let of = |map: &str| {
+            let at = text.find(&format!("\"{map}\""))? + map.len() + 2;
+            let object = text[at..].trim_start().strip_prefix(':')?.trim_start().strip_prefix('{')?;
+            json_string(&object[..object.find('}')?], runner)
+        };
+        let resolution = of("Resolution").map(|r| r.trim().to_ascii_lowercase());
+        LauncherChoices {
+            console: of("ConsoleMode").and_then(|c| if c == "pro" { Some("x".into()) } else { parse_console_mode(&c) }),
+            ultrawide: resolution.as_deref() == Some("ultrawide"),
+            resolution: resolution.filter(|r| is_size(r)),
             ..Default::default()
         }
     }
@@ -754,6 +958,9 @@ impl LauncherChoices {
         let mut v = Vec::new();
         if let Some(r) = &self.resolution {
             v.push(("RESOLUTION", r.clone()));
+        }
+        if self.ultrawide {
+            v.push(("ULTRAWIDE", "1".to_string()));
         }
         if self.vsync == Some(true) {
             v.push(("VSYNC", "1".to_string()));
@@ -835,6 +1042,28 @@ mod tests {
     }
 
     #[test]
+    fn finds_vodka_mfg_unlocker() {
+        let dir = tmp("vodka-mfg");
+        let own = dir.join("own.dll");
+        std::fs::write(&own, b"dll").unwrap();
+        let on = LauncherChoices::from_vodka(r#"{ "launch": { "useMfgUnlocker": true, "mfgUnlocker": "" } }"#);
+        assert_eq!((on.use_mfg_unlocker, on.mfg_unlocker.as_deref()), (Some(true), None));
+        // Not installed yet: nothing to pass.
+        assert_eq!(on.mfg_unlocker_dll(&dir), None);
+        std::fs::create_dir_all(dir.join("mfg")).unwrap();
+        std::fs::write(dir.join("mfg").join("MFGUnlocker.dll"), b"dll").unwrap();
+        assert_eq!(on.mfg_unlocker_dll(&dir), Some(dir.join("mfg").join("MFGUnlocker.dll")));
+        // An older launcher-config.json without the key: VODKA's default is on.
+        assert!(LauncherChoices::from_vodka(r#"{ "launch": {} }"#).mfg_unlocker_dll(&dir).is_some());
+        let off = LauncherChoices::from_vodka(r#"{ "launch": { "useMfgUnlocker": false } }"#);
+        assert_eq!(off.mfg_unlocker_dll(&dir), None);
+        let text = format!(r#"{{ "launch": {{ "useMfgUnlocker": true, "mfgUnlocker": "{}" }} }}"#, own.display().to_string().replace('\\', "\\\\"));
+        assert_eq!(LauncherChoices::from_vodka(&text).mfg_unlocker_dll(&dir), Some(own));
+        // The unlocker is not one of the settings variables: it goes in on its own, with the file's path.
+        assert!(on.vars().is_empty());
+    }
+
+    #[test]
     fn reads_americas_cnf_and_options_ini() {
         let cfg = r#"{ "CnfSelected": "Community", "OneClickCnfConsole": "s", "CnfCommunityFolder": "" }"#;
         let mut c = LauncherChoices::from_americas_cnf(cfg);
@@ -850,11 +1079,99 @@ mod tests {
         assert!(d.vars().is_empty());
     }
 
+    #[test]
+    fn reads_americas_vodka_choices() {
+        let cfg = r#"{ "Resolution": { "vodka": "1920x1080", "vodka-rdna": "ultrawide" }, "SeriesS": {},
+            "ConsoleMode": { "kovak": "x", "vodka": "s", "vodka-rdna": "pro" }, "vodka": "9x9" }"#;
+        let c = LauncherChoices::from_americas_vodka(cfg, "vodka");
+        assert_eq!((c.resolution.as_deref(), c.console.as_deref(), c.ultrawide), (Some("1920x1080"), Some("s"), false));
+        let c = LauncherChoices::from_americas_vodka(cfg, "vodka-rdna");
+        assert_eq!((c.resolution.as_deref(), c.console.as_deref()), (None, Some("x")));
+        assert_eq!(c.vars(), vec![("ULTRAWIDE", "1".to_string())]);
+        // Nothing chosen for this runner: the layer's own defaults, not another runner's choice.
+        let c = LauncherChoices::from_americas_vodka(r#"{ "ConsoleMode": {}, "Resolution": { "vodka": "default" }, "X": { "vodka": "s" } }"#, "vodka");
+        assert_eq!(c, LauncherChoices::default());
+    }
+
+    #[test]
+    fn americas_vodka_uses_its_own_config_and_folders() {
+        // A portable AmericasLauncher: config.json two folders above the runner's.
+        let home = tmp("americas-vodka");
+        let own = home.join("own");
+        std::fs::create_dir_all(own.join("data")).unwrap();
+        let cfg = format!(r#"{{ "VodkaRoot": "{}", "ConsoleMode": {{ "vodka": "s" }} }}"#, own.display().to_string().replace('\\', "\\\\"));
+        std::fs::write(home.join("config.json"), cfg).unwrap();
+        for id in ["vodka", "vodka-rdna"] {
+            let release = home.join("sources").join(id).join("target").join("release");
+            std::fs::create_dir_all(&release).unwrap();
+            std::fs::write(release.join("vodka.exe"), b"LARP_NO_MODS").unwrap();
+        }
+        let open = |id: &str| Runtime::open(&home.join("sources").join(id), None, None, None).unwrap();
+        // Not AmericasLauncher's (no state file): its config says nothing about it.
+        assert_eq!(open("vodka").americas_vodka_config(), None);
+        std::fs::write(home.join("sources").join("vodka").join(".launcher-source"), b"tag=v0.8.1").unwrap();
+        let vodka = open("vodka");
+        assert_eq!(vodka.launcher_choices().console.as_deref(), Some("s"));
+        assert_eq!(vodka.default_data(), Some(own.join("data")));
+        // Vodka-RDNA has its own folder in %APPDATA%, and never takes VODKA's.
+        let rdna = open("vodka-rdna");
+        assert!(rdna.is_vodka_rdna() && !vodka.is_vodka_rdna());
+        assert_eq!(rdna.americas_vodka_dir("data"), None);
+        if let Some(h) = rdna.vodka_launcher_home() {
+            assert!(h.ends_with("app.vglalala.vodka-rdna"));
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     fn tmp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("vimp-rt-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn suspect_uses_the_engine_and_its_own_paths() {
+        let home = tmp("suspect");
+        let launcher = home.join("VIctory-Suspect-Launcher.exe");
+        std::fs::write(&launcher, b"SUSPECT_DATA_DIR").unwrap();
+        assert!(detect(&launcher, None).is_err());
+        assert!(detect(&home, None).is_err());
+        let bin = home.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let exe = bin.join("victory-suspect.exe");
+        std::fs::write(&exe, b"SUSPECT_DATA_DIR BOGDY_DATA_DIR").unwrap();
+        assert_eq!(family_by_signature(&exe), Some(Family::Suspect));
+        let rt = Runtime::open(&home, None, None, None).unwrap();
+        assert_eq!(rt.build_name(), "VIctory Suspect");
+        assert_eq!(rt.family, Family::parse("victory-suspect").unwrap().unwrap());
+        assert_eq!(rt.var("DATA_DIR").as_deref(), Some("SUSPECT_DATA_DIR"));
+        assert_eq!(rt.mods, bin.join("mods"));
+        assert!(!rt.loader);
+        assert!(rt.family.has_dlss_path());
+        let choice = home.join("cache-folder.txt");
+        std::fs::write(&choice, "relative/suspect-cache").unwrap();
+        assert_eq!(Runtime::suspect_cache(&home), home.join("suspect-cache"));
+        let selected = bin.join("suspect-cache");
+        std::fs::write(&choice, selected.to_str().unwrap()).unwrap();
+        assert_eq!(Runtime::suspect_cache(&home), selected);
+        assert!(!rt.suspect_toml());
+        let versions = home.join("versions");
+        for name in ["v1.2.0", "v2.0.0-beta", "v2.0.0", "v2.0.1"] {
+            let folder = versions.join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            std::fs::write(folder.join("victory-suspect.exe"), b"stub").unwrap();
+            let installed = Runtime::open(&folder, None, None, None).unwrap();
+            assert_eq!(installed.suspect_toml(), matches!(name, "v2.0.0" | "v2.0.1"));
+        }
+        std::fs::create_dir_all(home.join("launcher")).unwrap();
+        std::fs::write(home.join("launcher/config.json"), r#"{"selected":"v2.0.0"}"#).unwrap();
+        let ordered = Runtime::suspect_versions(&home);
+        assert_eq!(ordered.len(), 4);
+        assert_eq!(ordered[0], versions.join("v2.0.0"));
+        std::fs::write(ordered[0].join("suspect-install.json"), r#"{"settings":"settings.ini"}"#).unwrap();
+        assert!(!Runtime::open(&ordered[0], None, None, None).unwrap().suspect_toml());
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]
@@ -934,6 +1251,22 @@ mod tests {
     }
 
     #[test]
+    fn americas_launcher_is_not_the_layer() {
+        // AmericasLauncher starts LarpCity's larp, so it holds LARP_DATA_DIR too; in the game's folder it was
+        // taken for the layer and Windows refused to start it (os error 740).
+        let dir = tmp("americas");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("AmericasLauncher.exe"), b"..LARP_DATA_DIR..").unwrap();
+        assert!(detect(&dir, None).is_err());
+        let err = detect(&dir.join("AmericasLauncher.exe"), None).unwrap_err();
+        assert!(err.contains("not the game layer"), "{err}");
+        // A larp beside it is still found.
+        std::fs::write(dir.join("larp.exe"), b"..LARP_DATA_DIR..").unwrap();
+        assert_eq!(detect(&dir, None).unwrap().2, dir.join("larp.exe"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn scans_wrapper_folders_newest_first() {
         let pc = tmp("scan");
         // C:\Vodka\vodka-win64\vodka.exe: the named folder only wraps the build.
@@ -1003,6 +1336,16 @@ mod tests {
         assert!(rt.label().starts_with("VODKA · "));
         assert_eq!(Runtime::open(&vodka.join("vodka.exe"), None, None, None).unwrap().root, vodka);
         let _ = std::fs::remove_dir_all(&vodka);
+
+        // VODKA built from source (AmericasLauncher's sources\vodka): target\release\vodka.exe loads the mods beside it.
+        let src = tmp("vodka-target");
+        std::fs::create_dir_all(src.join("target").join("release")).unwrap();
+        std::fs::write(src.join("target").join("release").join("vodka.exe"), b"..LARP_NO_MODS..").unwrap();
+        let rt = Runtime::open(&src, None, None, None).unwrap();
+        assert_eq!(rt.family, Family::Larp);
+        assert_eq!(rt.exe, src.join("target").join("release").join("vodka.exe"));
+        assert_eq!(rt.mods, src.join("target").join("release").join("mods"));
+        let _ = std::fs::remove_dir_all(&src);
 
         // A larp fork with a name VI:MP does not know: found by its signature, beside the other programs.
         let fork = tmp("fork");

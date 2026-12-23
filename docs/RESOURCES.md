@@ -1,5 +1,7 @@
 # Resources and scripts (FiveM-compatible)
 
+For editor completion and client/server API checks, set up the [LuaLS SDK](LUA-SDK.md).
+
 VI:MP runs resources shaped like FiveM's: a folder with an `fxmanifest.lua` and Lua 5.4 scripts for the server, the
 client, or both, started from `server.cfg`. The goal is to copy a FiveM resource into `resources\` and have it work
 unchanged (the test case is pma-voice). `docs/FIVEM-COMPAT.md` has the full picture. Maps (`map` files, `stream/` folders): `docs/MAPS.md`.
@@ -237,6 +239,20 @@ have already stopped; they are not rolled back. A subsequent `ensure` can try ag
 every started resource a few times a second and restarts a resource once its files changed and then stayed unchanged
 for 300 ms (one save often writes several files). Folders starting with a dot and `node_modules` are left out. A
 script can turn it on or off with `SetConvar('vimp_autoreload', '1')`.
+
+Before an automatic restart, VI:MP checks the replacement manifests, the dependency order, and the declared
+server/client files of the resources the restart would affect. It compiles Lua, including FiveM backtick literals,
+without running the replacement scripts. A missing file, malformed manifest, missing/cyclic dependency or Lua
+syntax error keeps the running versions and their client files in place. The console says what failed; the next
+edit to the watched resource triggers another attempt. The validated entry point bytes and client files are
+used for the restart, even if old stop handlers write over the edited files. Staging is limited to 128 resources,
+4,096 files and 64 MiB per restart (1 MiB per manifest). Server scripts can still import a file with
+`@resource/path`. The client does not receive these external paths, so declaring one as a client or shared
+script blocks automatic restart; put the distributable client script inside the consuming resource instead.
+
+This check does not validate JavaScript or C# syntax, dynamic includes, code that throws at startup, or a later
+`onResourceStarting` veto; it does not roll back after the restart begins. The manual `restart` and `ensure`
+commands retain their existing behavior.
 
 **Permissions.** From the server window the commands are always allowed. From a script, `ExecuteCommand('restart
 x')` runs as `resource.<name>` and needs the right, as in FiveM:
@@ -483,8 +499,11 @@ but should not pay out or punish on them alone.
 | `playerWeaponChanged` | player, weapon (`"0x0000000000000000"`: nothing) | the weapon in hand changes |
 | `playerModelChanged` | player, model, model before (all zeros the first time) | a player's body is said or changes |
 | `entityModelChanged` | entity, owner, kind (2 a vehicle, 3 a person), model, model before | the same for a vehicle or a shared person |
+| `explosionEvent` | sender, a table (place, type) | a player's game had an explosion; `CancelEvent()` keeps it from the others ([SERVER-API.md](SERVER-API.md#judging-what-players-do)) |
+| `vehicleDamageEvent` | sender, a table (vehicle, windows, tyres) | a player broke windows or tyres of someone else's vehicle; `CancelEvent()` keeps them whole |
+| `propAttachEvent` | sender, a table (prop, target) | a player's script attaches a shared prop to another player or someone else's vehicle; `CancelEvent()` keeps it from the others |
 | `entityCreated` | entity, owner, kind | a player claims a vehicle or a shared person (FiveM gives only the entity) |
-| `entityRemoved` | entity, last owner (0: the server kept it), kind, reason (`gone`, `released`, `left`, `silent`, `expired`, `limit`) | a vehicle or a shared person goes; the entity and its state bag can still be read in the handler (FiveM gives only the entity) |
+| `entityRemoved` | entity, last owner (0: the server kept it), kind, reason (`gone`, `deleted` (a script's DeleteEntity), `released`, `left`, `silent`, `expired`, `limit`) | a vehicle or a shared person goes; the entity and its state bag can still be read in the handler (FiveM gives only the entity) |
 | `playerDied` | player, killer (0: nobody credited), weapon hash (0: a vehicle) | a player's health says they died |
 | `playerRevived` | player | alive again after that |
 | `playerMoveSuspicious` | player, speed (m/s), from (vector3), to (vector3) | An accepted player pose exceeds `vimp_move_max_speed` (150 m/s by default), measured over at least one second of server time. Detection only: the pose is still relayed; no kick or correction is applied. |
@@ -521,13 +540,17 @@ handle or unreadable tank. An empty tank with a known capacity returns level zer
 operate only on a local vehicle or the local client's owned network vehicle.
 They return `true` only when the readback agrees to within 0.00001 of a full tank.
 Invalid numbers, out-of-range values, missing tanks and remote or unowned network
-vehicles return `false`. No ownership request, fuel persistence or network replication
-is implied. The API reads the tank, not its damage/health value.
+vehicles return `false`. They do not ask for the vehicle. The API reads the tank, not its
+damage/health value.
+
+How full the tank is goes with a shared vehicle: what its owner's game burns, or a script sets there, is in
+every other player's copy within about a second, and stays with the vehicle for its next driver. So set it
+on the owner's client only. It lasts as long as the vehicle does; nothing is saved to disk.
 
 ## playerConnecting
 
 As in FiveM: `name`, `setKickReason` and `deferrals`, with `source` the temporary id of the player.
-GetPlayerName, GetPlayerIdentifiers, GetPlayerEndpoint, IsPlayerAceAllowed, DropPlayer and TempBanPlayer take that
+GetPlayerName, GetPlayerIdentifiers, GetPlayerEndpoint, GetPlayerLastMsg, IsPlayerAceAllowed, DropPlayer and TempBanPlayer take that
 id; GetPlayers does not list it. `playerJoining` then gets it as its argument.
 
 ```lua

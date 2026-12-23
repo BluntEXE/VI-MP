@@ -1,5 +1,6 @@
 // shot_test: the parts of a screenshot with no Direct3D in them (shot.h), no game.
 #include "shot.h"
+#include "game_view.h"
 
 #include <cstdio>
 
@@ -29,11 +30,11 @@ int main() {
     CHECK(qualityOf(0.5) == 0.5f && qualityOf(0) == 0.92f && qualityOf(3) == 0.92f, "quality 0..1, else 0.92");
 
     // Formats.
-    CHECK(kindOf(nuiframe::FMT_B8G8R8A8_UNORM, nuiframe::CS_UNKNOWN) == Kind::Bgra8, "BGRA8");
-    CHECK(kindOf(nuiframe::FMT_R10G10B10A2_UNORM, nuiframe::CS_SRGB) == Kind::Rgb10, "10-bit SDR");
-    CHECK(kindOf(nuiframe::FMT_R10G10B10A2_UNORM, nuiframe::CS_HDR10) == Kind::None, "HDR10 is refused");
-    CHECK(kindOf(nuiframe::FMT_R16G16B16A16_FLOAT, nuiframe::CS_SCRGB) == Kind::Half, "FP16");
-    CHECK(kindOf(2, nuiframe::CS_UNKNOWN) == Kind::None, "another format is refused");
+    CHECK(kindOf(frameformat::FMT_B8G8R8A8_UNORM, frameformat::CS_UNKNOWN) == Kind::Bgra8, "BGRA8");
+    CHECK(kindOf(frameformat::FMT_R10G10B10A2_UNORM, frameformat::CS_SRGB) == Kind::Rgb10, "10-bit SDR");
+    CHECK(kindOf(frameformat::FMT_R10G10B10A2_UNORM, frameformat::CS_HDR10) == Kind::None, "HDR10 is refused");
+    CHECK(kindOf(frameformat::FMT_R16G16B16A16_FLOAT, frameformat::CS_SCRGB) == Kind::Half, "FP16");
+    CHECK(kindOf(2, frameformat::CS_UNKNOWN) == Kind::None, "another format is refused");
 
     // Pixels.
     uint8_t b, g, r;
@@ -66,6 +67,38 @@ int main() {
     CHECK(out[3] == 255 && out[5] == 255, "the second box");
     out = shrink(Kind::Bgra8, frame, 32, 4, 2, Size{4, 2});
     CHECK(out[3] == 100 && out[3 * 4] == 100 && out[3 * 4 + 3] == 200, "the same size copies each pixel");
+
+    // The live view fits the entire frame, preserves row order and supplies opaque RGBA.
+    const auto wide = gameview::fit(3840, 2160), tall = gameview::fit(1080, 1920), small = gameview::fit(3, 5);
+    CHECK(wide.w == 1280 && wide.h == 720 && tall.w == 405 && tall.h == 720, "live picture limits");
+    CHECK(small.w == 3 && small.h == 5, "no live upscaling");
+    const uint8_t rows[24] = {0,0,0,0, 1,2,3,4, 0,0,0,0, 0,0,0,0, 5,6,7,8, 0,0,0,0};
+    uint8_t live[8]{};
+    gameview::rgba(live, {1, 2}, rows, 12, 2, 2, Kind::Bgra8);
+    const uint8_t expected[] = {2,1,1,255, 4,3,3,255};
+    CHECK(std::memcmp(live, expected, sizeof live) == 0, "live BGRA box filter, padding and alpha");
+    gameview::rgba(live, {1, 2}, rows + 4, 12, 1, 2, Kind::Rgba8);
+    CHECK(live[0] == 1 && live[4] == 5 && live[7] == 255, "force opaque alpha on unfiltered RGBA");
+    const uint8_t gpu[] = {7,8,9,255, 0,0,0,0, 4,5,6,255};
+    const uint8_t packed[] = {7,8,9,255, 4,5,6,255};
+    gameview::copyFiltered(live, gpu, 8, {1, 2});
+    CHECK(std::memcmp(live, packed, sizeof live) == 0, "strip GPU row padding");
+    gameview::copyFiltered(live, packed, 4, {1, 2});
+    CHECK(std::memcmp(live, packed, sizeof live) == 0, "copy contiguous GPU output");
+    gameview::Pacer pacer;
+    const auto start = gameview::Pacer::Clock::now();
+    auto due = [&](int ms, LONG hz) { return pacer.due(start + std::chrono::milliseconds(ms), hz ? hz + 1 : 0); };
+    CHECK(!due(0, 0) && due(1, 5) && !due(50, 5) && !due(190, 5) && due(201, 5), "pace slow captures");
+    CHECK(!due(210, 30) && due(235, 0) && !due(450, 0), "allow a faster consumer and expire demand");
+    gameview::Pacer uneven;
+    int captured = 0;
+    for (int tick = 0; tick < 750; ++tick) {
+        if (uneven.due(start + std::chrono::microseconds(tick * 1000000LL / 75), 31)) ++captured;
+    }
+    CHECK(captured == 300, "30 Hz capture on a 75 Hz display without drift");
+    CHECK(!uneven.due(start + std::chrono::seconds(11), 0), "expired demand cannot capture");
+    CHECK(uneven.due(start + std::chrono::seconds(11), 2), "resume at 1 Hz");
+    CHECK(!uneven.due(start + std::chrono::milliseconds(11100), 2), "do not oversample slow requests");
 
     // Base64 (RFC 4648's examples).
     auto b64 = [](const char* t) { return base64(reinterpret_cast<const uint8_t*>(t), std::strlen(t)); };
