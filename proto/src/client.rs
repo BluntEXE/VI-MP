@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+use crate::card::{CardIn, CardMsg};
 use crate::{blob, latent};
 use crate::{newer16, ClockSync, Item, Moved, Msg, Pose, RelRecv, RelSend, Timeline, VERSION};
 
@@ -42,6 +43,10 @@ pub struct Client {
     pub refused: Option<String>,
     /// What the server's scripts show while they decide whether to let us in (CONNECTING).
     pub connecting: Option<String>,
+    /// This client draws the cards of presentCard (it says HELLO_CARD). Off: it gets their text, as an older one.
+    pub draws_cards: bool,
+    /// The card on its screen, and the answer to it.
+    pub card: CardIn,
     pub clock: ClockSync,
     tx: RelSend,
     rx: RelRecv,
@@ -110,6 +115,8 @@ impl Client {
             id: None,
             refused: None,
             connecting: None,
+            draws_cards: false,
+            card: CardIn::default(),
             clock: ClockSync::default(),
             tx: RelSend::default(),
             rx: RelRecv::default(),
@@ -226,6 +233,12 @@ impl Client {
         if let Some((session, text)) = Msg::read_connecting(b) {
             if self.id.is_none() && session == self.session {
                 self.connecting = Some(text);
+            }
+            return;
+        }
+        if let Some((session, m)) = CardMsg::decode(b) {
+            if self.id.is_none() && session == self.session {
+                self.card.on(m);
             }
             return;
         }
@@ -489,7 +502,15 @@ impl Client {
                     (Some(k), _) => Msg::hello_with_key(&self.name, k),
                     (None, _) => Msg::Hello { version: VERSION, name: self.name.clone() }.encode(),
                 });
+                if self.draws_cards && self.connecting.is_some() {
+                    self.out.push(CardMsg::Hello.encode(self.session));
+                }
                 self.last_hello = Some(now);
+            }
+            if self.refused.is_none() {
+                for m in self.card.due(now) {
+                    self.out.push(m.encode(self.session));
+                }
             }
         } else {
             let every = if self.pings < 4 { 250 } else { 1000 };

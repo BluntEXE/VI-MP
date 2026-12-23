@@ -127,6 +127,7 @@ embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/prelude_runtimes.lua" prel
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/profiler.html" profiler_html kProfilerHtml)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/js_api.js" js_api_js kJsApi)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/js_client.js" js_client_js kJsClient)
+embed_text("${CMAKE_CURRENT_SOURCE_DIR}/joincard.html" joincard_html kJoinCardHtml)
 
 option(VIMP_JS "Build vimp.asi with JavaScript for client scripts (V8)" OFF)
 set(V8_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/v8" CACHE PATH "V8 13.0 folder (tools/fetch-v8.ps1)")
@@ -288,6 +289,10 @@ target_compile_options(filecache_test PRIVATE /W4 /EHsc /utf-8)
 # loadscreen_test: loadscreen.h (the server's loading screen: the marker, the launcher's folder, when it closes), no game.
 add_executable(loadscreen_test loadscreen_test.cpp)
 target_compile_options(loadscreen_test PRIVATE /W4 /EHsc /utf-8)
+
+# joincard_test: joincard.h (the card of presentCard: its pieces, the answer, what comes late), no game.
+add_executable(joincard_test joincard_test.cpp)
+target_compile_options(joincard_test PRIVATE /W4 /EHsc /utf-8)
 
 # sessionseal_test: sessionseal.h (X25519, HMAC-SHA256, the session key and the wrapped file key), no game.
 add_executable(sessionseal_test sessionseal_test.cpp)

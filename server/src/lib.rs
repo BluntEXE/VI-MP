@@ -626,6 +626,8 @@ pub enum ScriptIn {
     WeaponDropGone { drop: u32, by: u16 },
     /// A player said HELLO and waits to be let in (FiveM: playerConnecting). `id` is temporary.
     Connecting { id: u16, name: String, endpoint: String, license: Option<String>, discord_pass: Option<String>, last_seen: LastSeen },
+    /// A connecting player answered the card it was shown (presentCard): the JSON its game sent.
+    CardAnswer { id: u16, card: u32, json: String },
     /// A connecting player will not join: it was refused, left or took too long.
     ConnectingGone { id: u16 },
     /// A player joined (FiveM: playerJoining). `old`: the id it was connecting with.
@@ -2149,6 +2151,12 @@ impl Core {
                 self.send(from, &Msg::Refuse { reason });
                 return;
             }
+        }
+        if let Some((session, card)) = vimp_proto::card::CardMsg::decode(b) {
+            if let Some(waiting) = self.pending_at(from) {
+                self.on_card(waiting, session, card, now);
+            }
+            return;
         }
         let Some(m) = Msg::decode(b) else { return };
         let key = Msg::hello_key(b);

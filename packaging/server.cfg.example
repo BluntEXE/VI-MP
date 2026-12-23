@@ -214,6 +214,7 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # 1 restarts a started resource when its files change. For development; leave off in production.
 #set vimp_autoreload 0
 # Seconds a resource's playerConnecting handler has to let a player in (deferrals). Default: 120.
+# A player filling in a form (presentCard) has at least 300.
 #set vimp_deferral_timeout 120
 
 # Resources to start, in this order. Each is a folder in the resources folder with an fxmanifest.lua.
