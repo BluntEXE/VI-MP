@@ -252,10 +252,23 @@ end
 -- ---- function references -------------------------------------------------------------------------
 -- A function passed to another resource (or over the network) travels as "resource:id".
 local refs, nextRef = {}, 0
+local refIds = setmetatable({}, { __mode = 'k' })
 function __vimp_reffunc(fn)
 	nextRef = nextRef + 1
 	refs[nextRef] = fn
+	local ids = refIds[fn]
+	if not ids then
+		ids = {}
+		refIds[fn] = ids
+	end
+	ids[#ids + 1] = nextRef
 	return RES .. ':' .. nextRef
+end
+local function unref(fn)
+	local ids = refIds[fn]
+	if not ids then return end
+	for _, id in ipairs(ids) do refs[id] = nil end
+	refIds[fn] = nil
 end
 function __vimp_callref(id, payload)
 	local fn = refs[tonumber(id)]
@@ -818,6 +831,37 @@ if not IS_SERVER then
 	-- VI:MP extension: the game sees its phone button (the arrow up) pressed for a moment, so the player takes out
 	-- the game's own phone as if they had pressed it. It toggles, as the button does. False when it cannot.
 	function PressVimpPhoneButton() return host.press_phone and host.press_phone() or false end
+	-- VI:MP extension: the game sees a key held for a moment (a letter, a digit, an arrow or Enter, as a Windows key
+	-- code), for a game screen that waits for it, such as R leaving an ATM. False when the client cannot.
+	function PressVimpGameKey(vk) return host.press_game_key and host.press_game_key(math.tointeger(vk) or 0) or false end
+	-- VI:MP extension: a rectangle of the pages (fractions of the screen) shown in every texture of the game of
+	-- texWidth x texHeight pixels, instead of over the screen. No arguments: over the screen again. perSecond: how
+	-- many new pictures a second go into a texture the game only reads (default 30, 0 none). -> ok, error
+	-- slot (1 to 4, default 1): rectangles at once, each with textures of a size of its own (a television each).
+	function SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond, slot)
+		if not host.page_texture then return false, 'not supported by this client' end
+		return host.page_texture(x, y, w, h, texWidth, texHeight, perSecond, slot)
+	end
+	-- VI:MP extension: one slot of SetVimpPageTexture back over the screen (SetVimpPageTexture() clears them all).
+	function ClearVimpPageTexture(slot) if host.page_texture_clear then host.page_texture_clear(slot) end end
+	-- VI:MP extension: the game's own phone in the player's hand, held as the game shows it (state 0, 4, 9, 13...),
+	-- or put away (-1). -> ok, error ('loading': ask again in a moment)
+	function SetVimpPhonePose(state)
+		if not host.phone_pose then return false, 'not supported by this client' end
+		return host.phone_pose(state)
+	end
+	-- VI:MP extension: true while another page of the resource is in front of a screen that is always on: the rectangle
+	-- is drawn over the screen again and the texture keeps its last picture. false: back in the texture.
+	function PauseVimpPageTexture(paused, slot) if host.page_texture_pause then host.page_texture_pause(paused and true or false, slot) end end
+	-- VI:MP extension: a screen texture of its own for one object (_SET_ENTITY_RENDER_TARGETS), `a` high and `b` wide,
+	-- for the screen target nameHash (_GET_RENDERTARGET_HASH_OF_ENTITY). With SetVimpPageTexture slots of those sizes,
+	-- each television shows its own page. -> ok
+	function SetVimpEntityScreen(entity, nameHash, a, b, flagA, flagB)
+		if not host.entity_screen then return false end
+		return host.entity_screen(entity, nameHash & 0xFFFFFFFF, a, b, flagA, flagB)
+	end
+	function GetVimpPageTextureInfo() return host.page_texture_info and host.page_texture_info() or '' end
+	function GetVimpPageTextureCopies(slot) return host.page_texture_copies and host.page_texture_copies(slot) or 0 end
 	function MumbleSetVolumeOverrideByServerId(id, v) voice.overrides[id] = v; changed() end
 	MumbleSetVolumeOverride = function(p, v) MumbleSetVolumeOverrideByServerId(GetPlayerServerId(p), v) end
 	-- Any effect a script puts on a speaker plays as a radio (band-limited) voice.
@@ -1432,6 +1476,83 @@ if IS_SERVER then
 		PerformHttpRequest(url, function(...) p:resolve(table.pack(...)) end, method, data, headers, options)
 		local r = Citizen.Await(p)
 		return table.unpack(r, 1, r.n)
+	end
+
+	local httpHandler, httpOpen = nil, {}
+	local function callable(f)
+		if type(f) == 'function' then return true end
+		local mt = type(f) == 'table' and getmetatable(f)
+		return mt and mt.__call ~= nil or false
+	end
+	local headerCase = {
+		__index = function(t, k)
+			if type(k) ~= 'string' then return nil end
+			local want = k:lower()
+			for name, v in pairs(t) do
+				if type(name) == 'string' and name:lower() == want then return v end
+			end
+		end,
+	}
+	local function httpClose(token)
+		local open = httpOpen[token]
+		if not open then return nil end
+		httpOpen[token] = nil
+		for _, fn in ipairs(open.fns) do unref(fn) end
+		return open
+	end
+	local errorsFrom, errors = nil, 0
+	local function httpRun(token, res, fn, ...)
+		local ok, err = xpcall(fn, debug.traceback, ...)
+		if ok then return end
+		local now = host.now()
+		if not errorsFrom or now - errorsFrom >= 60000 then errorsFrom, errors = now, 0 end
+		errors = errors + 1
+		if errors <= 10 then host.error(tostring(err)) end
+		if errors == 10 then host.error('SetHttpHandler: 10 errors within a minute, the next ones are not shown until it is over') end
+		if httpOpen[token] then
+			res.writeHead(500)
+			res.send()
+		end
+	end
+	function SetHttpHandler(handler)
+		if handler ~= nil and not callable(handler) then error('SetHttpHandler: a function is needed', 2) end
+		httpHandler = handler
+		host.http_handler(handler ~= nil)
+	end
+	function __vimp_http_in(token, method, path, headers, body, address)
+		local handler = httpHandler
+		if not handler then return false end
+		local open = {}
+		httpOpen[token] = open
+		local res = {}
+		local req = { address = address, method = method, path = path, headers = setmetatable(headers, headerCase) }
+		function req.setDataHandler(cb)
+			if not callable(cb) then return end
+			CreateThread(function() httpRun(token, res, cb, body) end)
+		end
+		function req.setCancelHandler(cb)
+			if callable(cb) then open.cancel = cb end
+		end
+		function res.writeHead(code, hdrs)
+			if not httpOpen[token] then return end
+			local n = tonumber(code)
+			host.http_reply(token, 'head', n and math.tointeger(n) or 200, type(hdrs) == 'table' and hdrs or nil, nil)
+		end
+		function res.write(data)
+			if not httpOpen[token] or data == nil then return end
+			host.http_reply(token, 'write', 0, nil, tostring(data))
+		end
+		function res.send(data)
+			if not httpClose(token) then return end
+			host.http_reply(token, 'end', 0, nil, data ~= nil and tostring(data) or nil)
+		end
+		open.fns = { req.setDataHandler, req.setCancelHandler, res.writeHead, res.write, res.send }
+		spawn(function() httpRun(token, res, handler, req, res) end, nil)
+		return true
+	end
+	function __vimp_http_cancel(token)
+		local open = httpClose(token)
+		if open and open.cancel then spawn(function() httpRun(token, nil, open.cancel) end, nil) end
 	end
 end
 function GetResourceState(res) return host.resource_state(res) end

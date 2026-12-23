@@ -473,6 +473,7 @@
 {"GetEntityHealth", 0x158C3F087DC97878ull, 'i', "e"},  // GET_ENTITY_HEALTH
 {"GetEntityHeight", 0xBB8B4C8AD6921437ull, 'f', "evbb"},  // GET_ENTITY_HEIGHT
 {"GetEntityHeightAboveGround", 0x5F709C16F2C4A451ull, 'f', "eb"},  // GET_ENTITY_HEIGHT_ABOVE_GROUND
+{"GetEntityLabelHash", 0x2DAD857725B788D7ull, 'i', "e"},  // GET_ENTITY_LABEL_HASH
 {"GetEntityLodDist", 0xD56B797C20DBF2F3ull, 'i', "e"},  // GET_ENTITY_LOD_DIST
 {"GetEntityMaxHealth", 0x92E8F3C3EA28A89Full, 'i', "eb"},  // GET_ENTITY_MAX_HEALTH
 {"GetEntityModel", 0x6DEF2C9A2589560Cull, 'k', "e"},  // GET_ENTITY_MODEL
@@ -6154,6 +6155,7 @@
 {"RegisterScriptWithAudio", 0x53B5B8096C181FABull, '-', "i"},  // REGISTER_SCRIPT_WITH_AUDIO
 {"RegisterTarget", 0x05CB045DD0DA2651ull, '-', "eeb"},  // REGISTER_TARGET
 {"ReleaseAllCommerceItemImages", 0x5B9DDC114B38F026ull, '-', ""},  // RELEASE_ALL_COMMERCE_ITEM_IMAGES
+{"ReleaseEntityVisibilityTracking", 0x1F0EAFD4F24BE2A6ull, '-', "e"},  // RELEASE_ENTITY_VISIBILITY_TRACKING
 {"ReleaseLockVolume", 0x1BB6E1EE02013391ull, '-', "ii"},  // _RELEASE_LOCK_VOLUME
 {"ReleasePedVisibilityTracking", 0x07956039D15A7F34ull, '-', "e"},  // RELEASE_PED_VISIBILITY_TRACKING
 {"ReleaseScriptAudioBank", 0x1AED1E50F066E3A8ull, '-', ""},  // RELEASE_SCRIPT_AUDIO_BANK
@@ -6405,6 +6407,7 @@
 {"SetEntityCoordsAndHeading", 0x41ED1695DFC41002ull, '-', "evfbbf"},  // _SET_ENTITY_COORDS_AND_HEADING
 {"SetEntityCoordsAndHeadingNoOffset", 0xA3DF0FC3F6E71CA9ull, '-', "evfbbf"},  // _SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET
 {"SetEntityCoordsNoOffset", 0x53E25C7ADC65CCAEull, '-', "evbbbf"},  // SET_ENTITY_COORDS_NO_OFFSET
+{"SetEntityCoordsNoOffsetDeferred", 0x8A3BB2FCB3507760ull, '-', "evbbbf"},  // SET_ENTITY_COORDS_NO_OFFSET_DEFERRED
 {"SetEntityCustomPickupRadius", 0x194761E6759EF93Aull, '-', "eb"},  // SET_ENTITY_CUSTOM_PICKUP_RADIUS
 {"SetEntityDisableFire", 0x9D8C4DD8A91F8CA2ull, '-', "eb"},  // _SET_ENTITY_DISABLE_FIRE
 {"SetEntityDynamic", 0x09931CBB0403BB8Cull, '-', "eb"},  // SET_ENTITY_DYNAMIC

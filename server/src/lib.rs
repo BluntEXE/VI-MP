@@ -582,6 +582,24 @@ impl Player {
     }
 }
 
+/// Why the server removed an entity: the `reason` scripts get with entityRemoved (docs/SERVER-API.md).
+pub mod removal {
+    /// The game that had it said it is gone (deleted, or out of its world).
+    pub const GONE: &str = "gone";
+    /// A script's DeleteEntity.
+    pub const DELETED: &str = "deleted";
+    /// Its game let it go (traffic, an NPC) and no other player could take it.
+    pub const RELEASED: &str = "released";
+    /// The player whose game had it left, and no one could take it.
+    pub const LEFT: &str = "left";
+    /// Its game sent no pose of it after a handover, and no other player could take it.
+    pub const SILENT: &str = "silent";
+    /// The server kept it longer than `vimp_vehicle_keep` with no one taking it.
+    pub const EXPIRED: &str = "expired";
+    /// The server already kept as many vehicles as it can: the one kept longest goes.
+    pub const LIMIT: &str = "limit";
+}
+
 /// What happened, for the script runtime to take (`Core::take_script_in`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ScriptIn {
@@ -642,8 +660,9 @@ pub enum ScriptIn {
     Life { id: u16, dead: bool, killer: Option<u16>, weapon: u64 },
     /// An accepted player pose exceeded the configured movement speed, for playerMoveSuspicious.
     MoveSuspicious { id: u16, speed: f64, from: [f32; 3], to: [f32; 3] },
-    /// An entity was removed: its state bag goes (its network id will be reused).
-    EntityRemoved { net: u16 },
+    /// An entity was removed, for the scripts' entityRemoved; then its state bag goes (its network id will be
+    /// reused). `owner`: the player whose game had it, 0 when the server kept it. `reason`: why (`Removal`).
+    EntityRemoved { net: u16, owner: u16, kind: u8, reason: &'static str },
     /// Send this eligible entity's replicated keys on script startup or scope entry.
     EntitySeen { for_player: u16, net: u16 },
 }
@@ -3022,7 +3041,7 @@ impl Core {
             }
             Item::Gone { net } => {
                 if net != id && self.entities.get(&net).is_some_and(|e| e.owner == id) {
-                    self.remove_entity(net);
+                    self.remove_entity(net, removal::GONE);
                 }
             }
             Item::Blob { kind, more, data } => {
@@ -3330,7 +3349,7 @@ impl Core {
                                         self.traffic.handovers += 1;
                                         self.hand_over(net, to, blob::OWNER_NEAREST);
                                     } else {
-                                        self.remove_entity(net);
+                                        self.remove_entity(net, removal::RELEASED);
                                     }
                                 }
                             }
@@ -4006,16 +4025,16 @@ impl Core {
         let Some(e) = self.entities.get(&net).filter(|e| e.kind != ENTITY_PLAYER && e.generation == generation) else { return false };
         let owner = e.owner;
         self.log.push(format!("entity {net}: deleted by a script (it was {}'s)", self.who(owner)));
-        self.remove_entity(net);
+        self.remove_entity(net, removal::DELETED);
         if let Some(p) = self.players.get_mut(&owner) {
             p.tx.push(Item::Gone { net });
         }
         true
     }
 
-    fn remove_entity(&mut self, net: u16) {
-        if self.entities.remove(&net).is_some() {
-            self.script_in.push(ScriptIn::EntityRemoved { net });
+    fn remove_entity(&mut self, net: u16, reason: &'static str) {
+        if let Some(e) = self.entities.remove(&net) {
+            self.script_in.push(ScriptIn::EntityRemoved { net, owner: e.owner, kind: e.kind, reason });
         }
         self.traffic.remove(net);
         for p in self.players.values_mut() {
@@ -4219,10 +4238,10 @@ impl Core {
                     if let Some(to) = self.nearest_npc_capable(pose.pos, &[id], net) {
                         self.hand_over_npc(net, to, blob::OWNER_LEFT);
                     } else {
-                        self.remove_entity(net);
+                        self.remove_entity(net, removal::LEFT);
                     }
                 }
-                _ => self.remove_entity(net),
+                _ => self.remove_entity(net, removal::LEFT),
             }
         }
     }
@@ -4343,7 +4362,7 @@ impl Core {
         if let Some(to) = pos.and_then(|p| self.nearest_npc_capable(p, &[id], net)) {
             self.hand_over_npc(net, to, blob::OWNER_NEAREST);
         } else {
-            self.remove_entity(net);
+            self.remove_entity(net, removal::RELEASED);
         }
     }
 
@@ -4879,7 +4898,7 @@ impl Core {
                 if let Some(to) = pos.and_then(|p| self.nearest_npc_capable(p, &skip, net)) {
                     self.hand_over_npc(net, to, blob::OWNER_SILENT);
                 } else {
-                    self.remove_entity(net);
+                    self.remove_entity(net, removal::SILENT);
                 }
             } else {
                 let to = pos.and_then(|p| self.nearest_capable(p, &skip, net)).unwrap_or(0);
@@ -4906,14 +4925,16 @@ impl Core {
         let over = kept.len().saturating_sub(MAX_KEPT);
         for (i, &(since, net)) in kept.iter().enumerate() {
             let held = now.saturating_sub(since);
-            if i < over {
+            let reason = if i < over {
                 self.log.push(format!("vehicle {net}: the server keeps {MAX_KEPT} vehicles at most: the one kept longest removed"));
+                removal::LIMIT
             } else if keep > 0 && held > keep {
                 self.log.push(format!("vehicle {net}: kept {} s with no one taking it: removed", keep / 1000));
+                removal::EXPIRED
             } else {
                 continue;
-            }
-            self.remove_entity(net);
+            };
+            self.remove_entity(net, reason);
         }
     }
 

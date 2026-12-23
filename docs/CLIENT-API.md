@@ -115,6 +115,12 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `IsPlayerDead(playerIdx)` | `playerIdx: integer` | `boolean` | Checks local player death (`IsEntityDead(GetPlayerPed(p))` for remote peds). |
 | `IsPauseMenuActive()` | — | `boolean` | **VI:MP wrapper:** detects Escape pause menu (GTA VI has no native for this). |
 | `PressVimpPhoneButton()` | — | `boolean` | **VI:MP extension:** the game sees its phone button (the arrow up) pressed for 150 ms, so the player takes out the game's own phone (or puts it away: it toggles, as the button does). `false` when the client cannot (no module of the game reads the keyboard through VI:MP's filter). `SET_CONTROL_VALUE_NEXT_FRAME` with `INPUT_PHONE` does not do it. Check `IsPedRunningMobilePhoneTask` before and after. |
+| `PressVimpGameKey(vk)` | `vk: integer` (Windows key code: letter, digit, arrow, Enter) | `boolean` | **VI:MP extension:** the game sees the key held for a moment, for a game screen that waits for it while a resource page holds the keyboard (R leaves the game's ATM). Escape and the mouse are not allowed. `false` when the client cannot. |
+| `SetVimpPhonePose(state)` | `state: integer` (`-1` puts it away) | `ok, error` | **VI:MP extension:** the game's own phone in the local player's hand, in one of the game's phone states: `0` takes it out, `9` holds it up in front of the camera (as the arrow up does in single player). `'loading'` while the phone model loads: ask again. Made in the client: the game's phone takes a 64-bit model key that Lua arguments would cut. |
+| `SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond, slot)` | fractions of the screen; texture size in pixels; `perSecond` default 30; `slot` 1 to 4, default 1 | `ok, error` | **VI:MP extension:** a rectangle of the resource pages shown inside every game texture of `texWidth` x `texHeight` (a render target the script allocated and put on an entity, such as the phone's screen) instead of over the screen. Copied when the game renders the texture and, while the game only reads it, at the start of the game's command lists (at most `perSecond` times a second). No arguments: over the screen again. Cleared when the resource stops. Up to 4 slots at once, each its own rectangle and a texture size no other slot has (a television each); `ClearVimpPageTexture(slot)` clears one. |
+| `SetVimpEntityScreen(entity, nameHash, height, width)` | the object; its screen target (`_GET_RENDERTARGET_HASH_OF_ENTITY(entity, 0)`); pixels, height first | `boolean` | **VI:MP extension:** gives one object a screen texture of its own (`_SET_ENTITY_RENDER_TARGETS`, read in the game's code), rendered every frame. Script render targets are one texture for every object of a script; with `SetVimpPageTexture` slots of these sizes, each television shows its own page. Clear the slot before deleting the object: the game frees the texture with it. |
+| `PauseVimpPageTexture(paused, slot)` | `paused: boolean`, `slot` optional (all when not given) | — | **VI:MP extension:** pauses `SetVimpPageTexture` without forgetting the texture: the rectangle is drawn over the screen again and the texture keeps its last picture. For a screen that is always on (a television) while another page of the resource is in front. |
+| `GetVimpPageTextureCopies()` / `GetVimpPageTextureInfo()` | — | `integer` / `string` | **VI:MP extension:** pictures copied into game textures, and a line of counters for debugging. |
 | `DisableControlAction(pad, control, disable)` | `control: 199 \| 200` | — | **VI:MP wrapper:** keeps Escape (and the pad's pause) from the game for this frame, so a resource's own pause menu opens instead. Other controls: nothing. |
 | `ActivateFrontendMenu(menu, pause, component)` | `menu: hash` | — | **VI:MP wrapper:** opens GTA's settings screen for `FE_MENU_VERSION_LANDING_MENU` / `FE_MENU_VERSION_LANDING_KEYMAPPING_MENU`, and GTA's pause menu for any other menu. Game build 1.0.2.1 only. |
 
@@ -554,6 +560,38 @@ end)
 ### Client KVP storage
 
 `SetResourceKvp(k, v)` (`SetResourceKvpNoSync`), `SetResourceKvpInt(k, v)`, `SetResourceKvpFloat(k, v)`, `GetResourceKvpString(k)`, `GetResourceKvpInt(k)`, `GetResourceKvpFloat(k)`, `DeleteResourceKvp(k)`. Stored locally per configured server address (including port) and resource as `vimp-kvp-v2-<scope>.txt`. Address case and surrounding whitespace are normalized; alternate hostnames are separate. Previous `vimp-kvp-<resource>.txt` files are left in place but no longer read: they do not identify which server owns their data. A resource starts with empty local storage unless it has already written to that server-specific scope.
+
+### Resource settings in F2
+
+Client Lua can add personal preferences to the existing F2 menu:
+
+```lua
+local showPanel = true
+if RegisterVimpSetting and GetVimpSetting then
+    RegisterVimpSetting("show_panel", "Show panel", "boolean", showPanel)
+    showPanel = GetVimpSetting("show_panel")
+    AddEventHandler("onVimpSettingChanged", function(name, value)
+        if name == "show_panel" then showPanel = value end
+    end)
+end
+```
+
+`RegisterVimpSetting(name, label, kind, default)` registers a row owned by the calling resource. Currently
+`kind` must be `"boolean"` and `default` a Lua boolean. Names are 1–48 ASCII letters, digits, `_` or `-`;
+labels are 1–64 bytes of valid UTF-8 without control characters. Duplicate names in one resource, invalid
+arguments, and more than 16 settings per resource or 128 overall raise a Lua error. The same name in different
+resources is independent. `GetVimpSetting(name)` returns a boolean and raises an error if not registered.
+
+The saved value, if present, takes precedence over the default. The `onVimpSettingChanged(name, value)` local
+event is delivered only to the owning resource on the script tick after a player changes the row; it is not
+sent on registration. Resources can also read the current value at any time with `GetVimpSetting`. Changes use
+the resource's local KVP storage, not `vimp.ini`, and are saved on the regular KVP flush or resource stop.
+Keys beginning `__vimp_setting:` are reserved for these settings and cannot be accessed through the KVP API.
+Resources already using that prefix must migrate their keys to another prefix before updating clients.
+Guard the functions as in the example when supporting older clients that do not provide this API.
+Rows and pending changes disappear when a resource stops or the client disconnects; restarting the resource
+registers its rows again and restores the saved values. They are unavailable with `scripts=0`, and do not appear
+in the launcher. Settings are preferences, not an authorization or trust boundary.
 
 ---
 

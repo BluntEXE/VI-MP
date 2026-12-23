@@ -524,6 +524,7 @@ namespace CitizenFX.Core.Native
         public static float GetEntityHeight(int p0, Vector3 p1, bool p2, bool p3) => Get<float>("GetEntityHeight", p0, p1, p2, p3);
         public static float GetEntityHeight(int p0, float p1X, float p1Y, float p1Z, bool p2, bool p3) => GetEntityHeight(p0, new Vector3(p1X, p1Y, p1Z), p2, p3);
         public static float GetEntityHeightAboveGround(int p0, bool p1) => Get<float>("GetEntityHeightAboveGround", p0, p1);
+        public static int GetEntityLabelHash(int p0) => Get<int>("GetEntityLabelHash", p0);
         public static int GetEntityLodDist(int p0) => Get<int>("GetEntityLodDist", p0);
         public static int GetEntityMaxHealth(int p0, bool p1) => Get<int>("GetEntityMaxHealth", p0, p1);
         public static bool GetEntityPlayerIsFreeAimingAt(int p0, InputArgument p1) => Get<bool>("GetEntityPlayerIsFreeAimingAt", p0, p1);
@@ -6488,6 +6489,7 @@ namespace CitizenFX.Core.Native
         public static void RegisterScriptWithAudio(int p0) => Run("RegisterScriptWithAudio", p0);
         public static void RegisterTarget(int p0, int p1, bool p2) => Run("RegisterTarget", p0, p1, p2);
         public static void ReleaseAllCommerceItemImages() => Run("ReleaseAllCommerceItemImages");
+        public static void ReleaseEntityVisibilityTracking(int p0) => Run("ReleaseEntityVisibilityTracking", p0);
         public static void ReleaseLockVolume(int p0, int p1) => Run("ReleaseLockVolume", p0, p1);
         public static void ReleasePedVisibilityTracking(int p0) => Run("ReleasePedVisibilityTracking", p0);
         public static void ReleaseScriptAudioBank() => Run("ReleaseScriptAudioBank");
@@ -6755,6 +6757,8 @@ namespace CitizenFX.Core.Native
         public static void SetEntityCoordsAndHeadingNoOffset(int p0, float p1X, float p1Y, float p1Z, float p2, bool p3, bool p4, float p5) => SetEntityCoordsAndHeadingNoOffset(p0, new Vector3(p1X, p1Y, p1Z), p2, p3, p4, p5);
         public static void SetEntityCoordsNoOffset(int p0, Vector3 p1, bool p2, bool p3, bool p4, float p5) => Run("SetEntityCoordsNoOffset", p0, p1, p2, p3, p4, p5);
         public static void SetEntityCoordsNoOffset(int p0, float p1X, float p1Y, float p1Z, bool p2, bool p3, bool p4, float p5) => SetEntityCoordsNoOffset(p0, new Vector3(p1X, p1Y, p1Z), p2, p3, p4, p5);
+        public static void SetEntityCoordsNoOffsetDeferred(int p0, Vector3 p1, bool p2, bool p3, bool p4, float p5) => Run("SetEntityCoordsNoOffsetDeferred", p0, p1, p2, p3, p4, p5);
+        public static void SetEntityCoordsNoOffsetDeferred(int p0, float p1X, float p1Y, float p1Z, bool p2, bool p3, bool p4, float p5) => SetEntityCoordsNoOffsetDeferred(p0, new Vector3(p1X, p1Y, p1Z), p2, p3, p4, p5);
         public static void SetEntityCustomPickupRadius(int p0, bool p1) => Run("SetEntityCustomPickupRadius", p0, p1);
         public static void SetEntityDisableFire(int p0, bool p1) => Run("SetEntityDisableFire", p0, p1);
         public static void SetEntityDynamic(int p0, bool p1) => Run("SetEntityDynamic", p0, p1);
