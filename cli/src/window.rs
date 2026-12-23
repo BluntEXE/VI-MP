@@ -1480,6 +1480,7 @@ type Asked = (Instant, String, Option<(u32, u32)>, Option<String>);
 /// A game the window started: on which server, and since when.
 #[derive(Clone)]
 struct Playing {
+    mailbox: Option<discord::Mailbox>,
     addr: String,
     /// The server's name as the list showed it.
     name: Option<String>,
@@ -2691,8 +2692,12 @@ impl Host {
             me.notice("info", &format!("Starting the game on {addr} as {name}..."));
             log.push("Starting vimp play…".into());
             me.join_progress("Installing mods", &format!("Joining {label}"), 0.86, &log);
+            // Inherited by the game via "vimp play". Each launch has its own local section.
+            let section = format!(r"Local\vimp-presence-{}-{my_gen}-{}", std::process::id(), now_ms());
+            let mailbox = discord::Mailbox::create(&section);
             let child = Command::new(std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe")))
                 .args(["play", &addr, "--name", &name])
+                .env("VIMP_PRESENCE", if mailbox.is_some() { section.as_str() } else { "" })
                 .env("VIMP_WINDOW_LANGUAGE", language.unwrap_or_default())
                 .args(password.iter().flat_map(|p| ["--password".to_string(), p.clone()]))
                 .args(known.then_some("--known-server"))
@@ -2707,7 +2712,7 @@ impl Host {
                     diag::log("vimp play ended well: waiting for the game's process");
                     log.push("Game process started".into());
                     *me.playing.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(Playing { addr: addr.clone(), name: server_label.clone(), since: now_ms() / 1000, started: Instant::now() });
+                        Some(Playing { mailbox, addr: addr.clone(), name: server_label.clone(), since: now_ms() / 1000, started: Instant::now() });
                     me.join_progress("Starting game", "The in-game load screen takes over from here.", 0.96, &log);
                     me.stage.store(STAGE_STARTING, Ordering::SeqCst);
                     me.set_session(STAGE_STARTING, &addr, label);
@@ -2997,6 +3002,7 @@ impl Host {
         let opened = now_ms() / 1000;
         let mut client: Option<discord::Client> = None;
         let mut shown: Option<String> = None;
+        let mut connected_app = String::new();
         let mut retry_at = Instant::now();
         // The played server's players and name, asked every 30 seconds.
         let mut asked: Option<Asked> = None;
@@ -3009,7 +3015,16 @@ impl Host {
                 shown = None;
                 continue;
             }
-            let json = discord::activity_json(&self.presence(opened, mode == discord::Mode::Private, &mut asked));
+            let (presence, custom) = self.presence(opened, mode == discord::Mode::Private, &mut asked);
+            let default = ctx.get("discord_app").filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()));
+            let (app, json) = discord::select(&presence, custom.as_ref(), default.as_deref().unwrap_or(discord::APP_ID));
+            // The application is negotiated at handshake, not in SET_ACTIVITY.
+            if app != connected_app {
+                client = None;
+                shown = None;
+                connected_app = app;
+                retry_at = Instant::now();
+            }
             if client.is_some() && shown.as_deref() == Some(json.as_str()) {
                 continue;
             }
@@ -3017,8 +3032,7 @@ impl Host {
                 if Instant::now() < retry_at {
                     continue;
                 }
-                let app = ctx.get("discord_app").filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()));
-                match discord::Client::connect(app.as_deref().unwrap_or(discord::APP_ID)) {
+                match discord::Client::connect(&connected_app) {
                     Ok(c) => client = Some(c),
                     Err(_) => {
                         retry_at = Instant::now() + Duration::from_secs(30);
@@ -3038,7 +3052,7 @@ impl Host {
     }
 
     /// What the presence says now: playing (while the game this window started runs), hosting, or the launcher.
-    fn presence(&self, opened: u64, private: bool, asked: &mut Option<Asked>) -> discord::Presence {
+    fn presence(&self, opened: u64, private: bool, asked: &mut Option<Asked>) -> (discord::Presence, Option<discord::ScriptActivity>) {
         let playing = {
             let mut g = self.playing.lock().unwrap_or_else(|e| e.into_inner());
             // `vimp play` hands the game to its guard before it returns, so a game that runs holds the client;
@@ -3062,15 +3076,16 @@ impl Host {
                 Some((_, _, players, name)) => (*players, p.name.clone().or_else(|| name.clone())),
                 None => (None, p.name.clone()),
             };
-            return discord::Presence::Playing { addr: p.addr, name, players, since: p.since, hide_server: private };
+            let custom = if private { None } else { p.mailbox.as_ref().and_then(discord::Mailbox::read) };
+            return (discord::Presence::Playing { addr: p.addr, name, players, since: p.since, hide_server: private }, custom);
         }
         if let Some(h) = self.hosted.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             if h.exit.is_none() && matches!(h.child.try_wait(), Ok(None)) {
                 let since = (now_ms() / 1000).saturating_sub(h.started.elapsed().as_secs());
-                return discord::Presence::Hosting { name: h.name.clone(), since, hide_server: private };
+                return (discord::Presence::Hosting { name: h.name.clone(), since, hide_server: private }, None);
             }
         }
-        discord::Presence::Launcher { since: opened }
+        (discord::Presence::Launcher { since: opened }, None)
     }
 
     fn hosting_json(&self) -> String {

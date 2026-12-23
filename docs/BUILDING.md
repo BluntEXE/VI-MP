@@ -27,6 +27,8 @@ needs Windows, and anything that changes what players see needs a run in the gam
 - Rust (cargo) and Visual Studio 2022 Build Tools with CMake (MSVC).
 - What joins `vimp.asi` to the game is part of the client, in [`client/host`](../client/host/host.h): nothing to
   download. The client's CMake fetches MinHook 1.3.3, which it uses to hook the game.
+  To check in the game that the scripts tick on every frame, also after a player model change and a teleport, compare
+  `Wait(0)` iterations with the change in `GetFrameCount()`: close to the number of frames, never more.
 - The in-game client uses the internal [GameHost API](GAMEHOST.md) for host-specific services.
 - libopus for the voice chat: `tools\fetch-opus.ps1`.
 - The example server, a submodule (`server-data`, from [VI-MP/server-data](https://github.com/VI-MP/server-data)):

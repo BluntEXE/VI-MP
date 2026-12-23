@@ -596,6 +596,7 @@ void beforeDelete(Vehicle v);
 namespace platesync {  // platesync.h
 void afterPreset(uint16_t net, uint64_t now);
 void ready();
+void blanksReady();
 void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& data);
 void forget(uint16_t net);
 void reset();
@@ -2702,6 +2703,10 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
         if (b.empty()) platesync::ready();
         return true;
     }
+    if (kind == KIND_HELLO_BLANK_PLATES) {
+        if (b.empty()) platesync::blanksReady();
+        return true;
+    }
     if (kind == 10) {
         bool parks = !b.empty() && (b[0] & 1);  // VEHICLES_PARK; an older server sends nothing
         bool pushes = !b.empty() && (b[0] & 2);  // VEHICLES_PUSH (after 0.3.5-beta.7)
@@ -3622,10 +3627,11 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_relSend.fastRetransmit = true;
             g_netWant = NET_PLAYER_BASELINE;
             if (g_cfg.netBatch) g_netWant |= NET_BATCH;
-            if (g_cfg.netQuant) g_netWant |= NET_QUANT;
+            if (g_cfg.netQuant) g_netWant |= NET_QUANT | NET_PACKED;
             if (g_cfg.netSessionToken) g_netWant |= NET_TOKEN;
             if (g_netWant != 0) sendBlob(41, {g_netWant});
             platesync::reset();
+            sendBlob(KIND_HELLO_BLANK_PLATES, {});  // answered together with the next one
             sendBlob(KIND_HELLO_PLATES, {});     // before resource downloads
             sendBlob(55, streamRevision());      // KIND_HELLO_STREAM: the streamed files the launcher got (none: empty)
             sendBlob(56, {});                    // KIND_HELLO_STREAM_LIVE: tell us when they change (STREAM_CHANGED)
@@ -3776,6 +3782,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
         applySnapshotEntries(entries, now);
         break;
     }
+    case SNAPSHOT_PACKED:
     case SNAPSHOT_QUANT: {
         g_lastFromServer = now;
         static std::vector<wire::QuantEntry> qentries;
@@ -10745,21 +10752,33 @@ void tickBody() {
 
     g_step = "blips";
     pblips::step(now);
+    g_step = "newcars";
     newcars::step(now);
+    g_step = "vsync";
     vsync::step(me, now);
+    g_step = "platesync";
     platesync::step(now);
+    g_step = "boom";
     boom::step(me, now);
+    g_step = "wsync";
     wsync::step(now);
+    g_step = "objsync";
     objsync::step(me, now);
     g_step = "moved";
     movedsync::step(me, now);
     g_step = "props";
     propsync::step(me, now);
+    g_step = "pedactivity";
     pedactivity::step(me, now);
+    g_step = "speechlog";
     speechlog::step(me, now);
+    g_step = "trafficsync";
     trafficsync::step(me, now);
+    g_step = "crimesync";
     crimesync::step(me, now);
+    g_step = "polishsync";
     polishsync::step(me, now);
+    g_step = "deformationsync";
     deformationsync::step(now);
     // S34: F4 test scoreboard summary (logs a compact live snapshot of all sync subsystems when pressed).
     if (g_cfg.syncScoreboard && g_cfg.scoreboardKey) {
@@ -11044,6 +11063,9 @@ void scriptMain() {
         env.vehicleSign = signtext::script;
         env.getDeformation = deformationgeo::capture;
         env.setDeformation = deformationsync::set;
+        env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
+        env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
+        env.idleCamResourceStopped = slowmo::resourceStopped;
         env.askObject = askScriptProp;
         env.objectResult = scriptPropResult;
         env.attached = propsync::attached;
@@ -11070,6 +11092,16 @@ void scriptMain() {
             bool ok = inv && wsync::addWeaponItem(inv, item, ammo);
             logf("weapon: a resource gave us 0x%08X with %u rounds: %s", item, ammo, ok ? "asked" : inv ? "refused" : "no inventory");
             return ok ? 1 : 0;
+        };
+        // RemoveWeaponFromPed / RemoveAllPedWeapons: our own ped only, by the item's GUID (weaponsync.h).
+        env.removeWeapon = [](Entity ped, uint32_t item) {
+            Ped me = pedread::local_ped();
+            if (!me.valid() || ped.a != me.a || ped.b != me.b || !wsync::on()) return -2;
+            uint64_t inv = wsync::inventoryOf(pedId(me));
+            int n = inv ? wsync::removeWeaponItems(me, inv, item) : -1;
+            if (item) logf("weapon: a resource took 0x%08X from us: %s (%d items)", item, n > 0 ? "asked" : n == 0 ? "not carried" : "refused", n > 0 ? n : 0);
+            else logf("weapon: a resource took all our weapons: %s (%d items)", n >= 0 ? "asked" : "refused", n > 0 ? n : 0);
+            return n;
         };
         env.createMarker = [](const scripts::Env::WorldMarkerSpec& m) -> int { return worldmarker::make(m); };
         env.removeMarker = [](int id) -> bool { return worldmarker::remove(id); };
@@ -11387,6 +11419,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         vimp::gamehost::unregister_scripts(vimp::gamehost::script_lifecycle(), module);
         if (g_sock != INVALID_SOCKET) closesocket(g_sock);
         if (!reserved) gameHudRestore();
+        if (!reserved) slowmo::restoreCinematics();  // else the game keeps pointers into this module
         if (!reserved) playerbones::shutdown();
         if (!reserved) pedbody::leave();  // the peds' own body values go back
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput

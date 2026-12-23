@@ -544,6 +544,72 @@
       "namespace": "ENTITY",
       "how": "Game build 1.0.2.1 (778 story script calls): exact inverse of REQUEST_ENTITY_VISIBILITY_TRACKING (0xC5B54E29C0F739E9). Checked in game across 3 request/release cycles on a spawned NPC ped without error.",
       "by": "ShibaJr-EXE"
+    },
+    "0x91C3DD274DB23C2B": {
+      "name": "GET_IS_LEFT_VEHICLE_HEADLIGHT_DAMAGED",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (handler 0x04A838A0): Verified live in game (2026-12-22, build 1.0.2.1 under VODKA): returns false on undamaged car, flips to true immediately after shooting bone headlight_l while 0xBC956B2BF73179A5 (right) stays false.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xBC956B2BF73179A5": {
+      "name": "GET_IS_RIGHT_VEHICLE_HEADLIGHT_DAMAGED",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (handler 0x04A83900): Verified live in game (2026-12-22, build 1.0.2.1 under VODKA): returns false on undamaged car, flips to true immediately after shooting bone headlight_r while 0x91C3DD274DB23C2B (left) stays false.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xD592797508A108A0": {
+      "name": "GET_NUM_AVAILABLE_VEHICLE_SEATS",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (107 story script calls): counts usable vehicle seats; when includeOccupied is true counts all usable seats, when false counts only unoccupied seats. Verified live in game across 2 cycles on a 1-seat forklift: empty(true=1,false=1) -> 1 ped seated(true=1,false=0) -> cleared(true=1,false=1).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x065EEE33E7F82B83": {
+      "name": "IS_VEHICLE_GOING_BACKWARDS",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (48 story script calls): returns true when the vehicle is moving backwards (velocity dot forward < 0 above speed threshold). Verified live in game across 3 cycles: stopped=false, forward 10m/s=false, backward -10m/s=true, stopped=false.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xA647587907CCC565": {
+      "name": "OVERRIDE_VEHICLE_MAX_SPEED",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (49 story script calls): overrides land/boat vehicle max speed in m/s (clamped to -99%..+100% of base max speed). Verified live in game across 2 cycles against GetVehicleEstimatedMaxSpeed on a forklift (base=5.85 -> set 3.0=3.00 -> set 15.0=11.70 [2x clamp] -> restore 5.85=5.85).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x3FFEBA819F9FD60A": {
+      "name": "GET_VEHICLE_WHEEL_COUNT",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (6 story script calls): returns the wheel count from the vehicle wheels component (+0x94). Verified live in game: invalid(0)=0, forklift=4, sanchez=2.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xB2A7B40FB307E3DD": {
+      "name": "GET_VEHICLE_WHEELS_CAN_BREAK",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (2 story script calls): getter counterpart to SET_VEHICLE_WHEELS_CAN_BREAK (0xFD8A04887C6EC83B). Verified live in game across 3 round-trip cycles: after false -> false, after true -> true.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x64F3F1110638A77E": {
+      "name": "RESET_ALL_VEHICLE_DIRT",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (2 story script calls): clears all dirt layers on the vehicle dirt component. Verified live in game across 3 cycles with SetVehicleDirtLevel/GetVehicleDirtLevel: dirty=1.000 -> after reset=0.000.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x6CAB093019D8AB2F": {
+      "name": "GET_DRIVER_SEAT_INDEX",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (28 story script calls): returns the vehicle's driver seat index (byte +0x40 minus 1 on seat component). Verified live in game on forklift: returned -1.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x987CB4E695EEC1BF": {
+      "name": "GET_VEHICLE_NAME_HASH",
+      "namespace": "VEHICLE",
+      "how": "Game build 1.0.2.1 (37 story script calls): returns the vehicle's localized display-name hash (or 0 for invalid handles). Verified live in game: invalid(0)=0x0, forklift=0x58E49664.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xE62D59D72E80E65E": {
+      "name": "SET_PLAYER_TARGETABILITY_OF_ENTITY",
+      "namespace": "PLAYER",
+      "how": "Game build 1.0.2.1: overrides player lock-on targetability on an entity (0..2, values > 2 reset to default 3). Verified live in game on spawned NPCs (s_m_m_dirtycops_00, a_m_m_aa_bigshot_beachpop_mixed_high_00) while aiming with RMB both armed and unarmed: mode 2 disables lock-on completely (IsPlayerTargettingEntity drops from ~22-26/60 ticks to 0/60, and in a 2-NPC side-by-side test forces lock-on onto the other NPC) while keeping free-aim (IsPlayerFreeAimingAtEntity / GetEntityPlayerIsFreeAimingAt) active; modes 0 and 1 allow lock-on; mode 3 restores default lock-on immediately.",
+      "by": "ShibaJr-EXE"
     }
   },
   "contributors": {

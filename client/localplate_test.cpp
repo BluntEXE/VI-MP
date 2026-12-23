@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include "plate.h"
 
 #include "gamehost/natives.h"
 #include "gamehost/runtime.h"
@@ -92,6 +93,7 @@ enum class Fail { None, MissingData, MissingMods, Encode, Shader, Cache, Fault, 
 Fail fail = Fail::None;
 bool damageCache = false;
 int applies = 0, visuals = 0;
+std::string lastText;
 const localplate::Interface game{
     [](uint32_t id) {
         check(id == 42, "visual lookup by vehicle id");
@@ -108,6 +110,7 @@ const localplate::Interface game{
     },
     [](uintptr_t data, const char* text, int start, int count) {
         check(data == address(plate) && start == 0 && count == 8, "eight glyphs from offset zero");
+        lastText = text;
         std::string centred(8, ' ');
         centred.replace((8 - std::strlen(text)) / 2, std::strlen(text), text);
         setGlyphs(fail == Fail::Encode ? "INVALID " : centred.c_str());
@@ -176,6 +179,14 @@ int exercise() {
               && storage[0x510] == 0x89, "restore both copies and the flags");
     }
     check(apply("SN 12345") && actual == "SN 12345", "eight characters including a space");
+    check(apply(" ") && actual == " " && lastText == "        ", "blank the plate with eight spaces");
+    check(std::memcmp(storage + 0x508, "        ", 8) == 0 && storage[0x510] == 0x89, "keep the blank in the mod component");
+    check(apply("") && actual == " ", "read a blanked plate");
+    check(apply("", Fail::MissingMods) && actual.empty(), "a blank needs the mod component");
+    storage[0x510] = 0x88;
+    check(apply("") && actual.empty(), "spaces no one wrote are no blank plate");
+    storage[0x510] = 0x89;
+    check(!apply(" ", Fail::Encode) && !disabled && apply("") && actual == " ", "reject a blank the font cannot encode");
     check(apply("A") && actual == "A", "one character");
     check(!apply("SN", Fail::Replace) && disabled && std::memcmp(storage + 0x508, "   A    ", 8) == 0
           && apply("") && actual == "CORRUPT", "never write the cache or restore onto a replaced object");

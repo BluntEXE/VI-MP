@@ -25,6 +25,9 @@ struct Interface {
     void (*apply)(uintptr_t, uintptr_t);
 };
 
+// A blank plate is written as eight spaces, the character that already fills the cells beside a short text.
+constexpr char kNoGlyphs[] = "        ";
+
 struct Text {
     char bytes[9] = {};
     // The engine centres short input. Preserve spaces within the plate.
@@ -45,6 +48,15 @@ struct Text {
 bool readText(const Interface& game, uintptr_t data, Text& out) {
     const char* ascii = game.decode(data);
     return ascii && readBytes(reinterpret_cast<uintptr_t>(ascii), out.bytes, 8);
+}
+
+// A text the game has not made yet may read as spaces too. The plate is blank only when the mod component keeps a
+// written text (flag bit 0, see change()) and that text is all spaces.
+bool blanked(const Interface& game, uint32_t id) {
+    const uintptr_t mods = game.mods(id);
+    uint8_t cache[9];
+    return plausiblePtr(mods) && readBytes(mods + 0x508, cache, sizeof cache) && (cache[8] & 1)
+        && std::memcmp(cache, kNoGlyphs, 8) == 0;
 }
 
 // This snapshot belongs to one script call. The drawable and the mod component
@@ -86,7 +98,7 @@ bool restore(const Interface& game, Vehicle vehicle, const Edit& edit, bool faul
 }
 
 const char* change(const Interface& game, Vehicle vehicle, const char* wanted, Text& before, Text& after,
-                   Edit& edit, bool& fault, bool& pending) {
+                   bool& blank, Edit& edit, bool& fault, bool& pending) {
     __try {
         if (!vehicle.valid() || !ENTITY::DOES_ENTITY_EXIST(vehicle) || !ENTITY::IS_ENTITY_A_VEHICLE(vehicle))
             return "The requested vehicle is unavailable.";
@@ -110,7 +122,11 @@ const char* change(const Interface& game, Vehicle vehicle, const char* wanted, T
             return "No plate data or font on this vehicle.";
         }
         if (!readText(game, edit.data, before)) return "Could not read the vehicle's plate.";
-        if (!wanted[0]) return nullptr;
+        if (!wanted[0]) {
+            blank = before.matches("") && blanked(game, edit.id);
+            return nullptr;
+        }
+        blank = plate::kBlank == wanted;
 
         edit.mods = game.mods(edit.id);
         if (!plausiblePtr(edit.mods) || !readBytes(edit.mods + 0x508, edit.cache, sizeof edit.cache)
@@ -122,9 +138,9 @@ const char* change(const Interface& game, Vehicle vehicle, const char* wanted, T
         // Validate the game's encoding before refreshing the drawable. An
         // unsupported font must not leave the car with a truncated plate.
         edit.encoding = true;
-        game.encode(edit.data, wanted, 0, 8);
+        game.encode(edit.data, blank ? kNoGlyphs : wanted, 0, 8);
         Text encoded;
-        if (!readText(game, edit.data, encoded) || !encoded.matches(wanted))
+        if (!readText(game, edit.data, encoded) || !encoded.matches(blank ? "" : wanted))
             return "The game could not encode this plate.";
         edit.applying = true;
         game.apply(edit.owner, edit.data);
@@ -146,7 +162,8 @@ bool run(const Interface& game, Vehicle vehicle, const std::string& text, std::s
          std::string& actual, bool& pending, bool& disabled) {
     Text before, after;
     Edit edit{};
-    const char* problem = change(game, vehicle, text.c_str(), before, after, edit, disabled, pending);
+    bool blank = false;
+    const char* problem = change(game, vehicle, text.c_str(), before, after, blank, edit, disabled, pending);
     if (problem) {
         message = problem;
         if (edit.encoding && !restore(game, vehicle, edit, disabled)) {
@@ -156,7 +173,7 @@ bool run(const Interface& game, Vehicle vehicle, const std::string& text, std::s
         if (disabled) logf("plate: disabled, %s", message.c_str());
         return false;
     }
-    actual = text.empty() ? before.trimmed() : after.trimmed();
+    actual = blank ? plate::kBlank : text.empty() ? before.trimmed() : after.trimmed();
     message.clear();
     return true;
 }

@@ -156,7 +156,7 @@ Slot* slotOf(uint64_t id) {
     auto it = g_slots.find(id);
     if (it != g_slots.end()) return it->second;
     void* target = nativeHandler(id);
-    if (!target || nativeHooked(id)) return nullptr;  // PLAYER_PED_ID carries the tick
+    if (!target || nativeHooked(id)) return nullptr;  // these carry the tick
     auto s = new Slot;
     s->id = id;
     s->info = nativeInfo(id);
