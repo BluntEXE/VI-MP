@@ -232,9 +232,10 @@ function GetEntityModel(entity) end
 ---@return string|nil #The canonical bag name, or nil when the entity is not tracked or not shared.
 function GetEntityStateBagNameFromHandle(entity) end
 
---- Documented with FormatStackTrace; this alias has no separate typed signature.
----@type function
-GetGameBuildNumber = function(...) end
+--- Returns the build stamp of the loaded GTA VI executable.
+--- The stamp is not a GTA V build number or a semantic version.
+---@return integer #Unsigned PE timestamp, or 0 on the server or when the timestamp is unavailable.
+function GetGameBuildNumber() end
 
 --- Returns the game compatibility identifier ('fivem' by default).
 --- Use IsVimp() to distinguish VI:MP from FiveM.
@@ -289,7 +290,7 @@ GetPlayerGuid = function(...) end
 function GetPlayerName(player) end
 
 --- Returns the ped entity handle for a player.
---- On the client, remote players outside vimp_range (default 300 m) have no local ped and return 0.
+--- On the client, remote players outside the current scope have no local ped and return 0.
 ---@param player integer|string #Server: player server ID. Client: local player index (-1, PlayerId(), or GetPlayerFromServerId(id)).
 ---@return integer #Server: entity ID equal to player ID. Client: integer ped handle (0 if out of range / not spawned).
 function GetPlayerPed(player) end
@@ -342,7 +343,7 @@ function GetStateBagValue(bagName, key) end
 --- Reads the local vehicle plate or the last plate known to the server.
 --- A server resource may read a plate reported by the owner. Use a server-side assignment for a trusted value.
 ---@param vehicle integer #Local vehicle handle on the client or vehicle network ID on the server.
----@return string|nil #Plate text, or nil if the vehicle or its plate is unavailable.
+---@return string|nil #Plate text, empty for a blank plate, or nil if the vehicle or its plate is unavailable.
 function GetVehicleNumberPlateText(vehicle) end
 
 --- VI:MP extension: returns the shared server clock, the same on the server and on every connected client.
@@ -509,7 +510,7 @@ function SetTimeout(ms, fn) end
 --- Sets a locally controlled vehicle's plate or pins the text from a server resource.
 --- A client cannot change another owner's vehicle or override a server assignment. A server assignment survives ownership changes until a server resource replaces it or the vehicle is removed.
 ---@param vehicle integer #Local vehicle handle on the client or vehicle network ID on the server.
----@param text string #1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters.
+---@param text string #1 to 8 ASCII letters, digits or spaces. Letters become uppercase. Spaces are allowed only between characters. An empty string leaves the plate on the car without characters.
 ---@return boolean #True for a successful local write or a server request accepted for the current vehicle.
 function SetVehicleNumberPlateText(vehicle, text) end
 

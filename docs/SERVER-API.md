@@ -167,8 +167,10 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `GetEntityHealth(ent)` | `ent: integer` | `integer` | A person's health, `0` when dead. `0` for a vehicle. |
 | `GetSelectedPedWeapon(ped)` | `ped: integer` | `integer` (hash) | The weapon in hand, to compare with `GetHashKey('WEAPON_...')`; `WEAPON_UNARMED` with empty hands, `0` when not known. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: integer`, `last?: boolean` | `integer` (`0` if none) | The vehicle it sits in; with `last`, the one it was in before that. A seat the server refused (taken, or too far from the player) does not count. |
-| `GetVehicleNumberPlateText(veh)` | vehicle network id | `string` or `nil` | The current plate, or nil if unknown. An owner's report is untrusted. Never use a plate as proof of ownership or a persistent vehicle id. |
-| `SetVehicleNumberPlateText(veh, text)` | vehicle network id, 1–8 ASCII letters, digits or internal spaces | `boolean` | Accepts a server assignment even in `entityCreated`. Letters become uppercase. The value survives handover and re-entry until the vehicle is removed or another server assignment replaces it. A true result means queued for this vehicle, with immediate script readback. It does not confirm rendering. A recycled id cannot inherit the queued write. |
+| `GetVehicleNumberPlateText(veh)` | vehicle network id | `string` or `nil` | The current plate, `""` if it is blank, or nil if unknown. An owner's report is untrusted. Never use a plate as proof of ownership or a persistent vehicle id. |
+| `SetVehicleNumberPlateText(veh, text)` | vehicle network id, 1–8 ASCII letters, digits or internal spaces, or `""` | `boolean` | Accepts a server assignment even in `entityCreated`. Letters become uppercase. `""` leaves the plate on the car without characters; players on an older client keep seeing the last text. The value survives handover and re-entry until the vehicle is removed or another server assignment replaces it. A true result means queued for this vehicle, with immediate script readback. It does not confirm rendering. A recycled id cannot inherit the queued write. |
+| `GetVehicleTuningParts(veh)` | vehicle network id | `table` or `nil` | Every part fitted, by item hash, as its owner's game reported it; nil until it has. The report is untrusted: check what a player bought on the server. |
+| `SetVehicleTuningParts(veh, items [, emptied])` | vehicle network id, `items: table` of item hashes or names, `emptied?: table` of slots; 64 in all | `boolean` | Asks the game that owns the vehicle to fit the items and empty the slots; the rest stays. The request waits up to 10 seconds for an owner and follows the vehicle to a new one. True means asked: the server does not know the game's items, so read `GetVehicleTuningParts` for what was fitted. |
 | `GetPedInVehicleSeat(veh, seat)` | `veh: integer`, `seat: integer` (`-1` the driver) | `integer` (`0` if free) | Who sits there. |
 | `NetworkGetEntityOwner(ent)` | `ent: integer` | `integer` | The player whose game drives the entity; `-1` when the server keeps it, `0` when there is no such entity. |
 | `GetEntityRotation(ent)` | `ent: integer` | `vector3` (**radians**) | Pitch, roll and heading, as the client's `GetEntityRotation(ent, 2)`. A person only has a heading. |
@@ -191,6 +193,8 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `NetworkGetEntityFromNetworkId(netId)` / `NetworkGetNetworkIdFromEntity(ent)` | `id: integer` | `integer` | Identity mapping on server. |
 | `SetPlayerRoutingBucket(id, bucket)` | `id`, `bucket: integer` (default `0`) | — | Isolates player into dimension `bucket`. Proximity voice stays in it too; voice channels and targeted players do not (`docs/VOICE.md`). |
 | `GetPlayerRoutingBucket(id)` | `id` | `integer` | Current routing bucket. |
+| `SetPlayerCullingRadius(id, radius)` | `id`, `radius: number` (meters) | — | Sets how far this player sees synced players, vehicles and NPCs in the same bucket. Applies on the next scope tick, also around a spectated player. Pass `0` to restore `vimp_range`. |
+| `SetEntityDistanceCullingRadius(netId, radius)` | `netId: integer`, `radius: number` (meters) | — | Overrides each observer's range for this entity until removal. Pass `0` to use each observer's range again. Both functions ignore negative or non-finite radii and keep an entity in scope until it is more than 50 m beyond the entry radius. |
 | `VimpSpectate(id, target)` | `id`, `target: player id` (`nil` or `0` ends it) | — | VI:MP: player `id` is also shown what is around player `target`, wherever that is, at the rate of someone who stands there, and hears the proximity voices there; they keep what is around themselves. It ends when `target` leaves. Both have to be in the same routing bucket. It only decides what the server sends: the camera is the client script's (`SetFocusEntity`, a camera attached to `GetPlayerPed(GetPlayerFromServerId(target))`). Only a server script can ask for it: check who may (`IsPlayerAceAllowed`) before you do. |
 | `SetEntityRoutingBucket(netId, bucket)` | `netId: integer`, `bucket: integer` | — | Isolates synced entity into `bucket`. |
 | `GetEntityRoutingBucket(netId)` | `netId: integer` | `integer` | Entity's current routing bucket. |
@@ -264,6 +268,8 @@ end)
 | `SetConvarReplicated(name, value)` / `SetConvarServerInfo` | Server | `name: string`, `value: any` | — | Updates and replicates convar to every client. |
 | `AddConvarChangeListener(filter, fn)` | Shared | `filter: string \| nil` (`*` wildcards), `fn(name)` | `cookie: integer` | Fires when matching convar changes. |
 | `RemoveConvarChangeListener(cookie)` | Shared | `cookie: integer` | — | Removes convar listener. |
+| `RegisterConsoleListener(fn)` | Server | `fn(channel, message)` | — | Every line the server's console prints, from the next server tick on. `channel`: `script:<resource>` for what a resource printed, `server` for the rest; `message` ends with `\n`. Values of convars whose name says they are secret (`password`, `key`, `token`, `secret`, `connection`, `webhook`, `license`...) are `***`. What the listeners themselves print is not given back to them. |
+| `GetConsoleBuffer()` | Server | — | `string` | The console's last lines (1000 at most, 256 KiB), one per `\n`, secrets hidden as above. |
 
 ### Storage: KVP, files & SQLite (`VimpDbQuery` / `oxmysql`)
 
@@ -302,9 +308,13 @@ A refused query raises an error that names `vimp_db_strict`. `set vimp_db_strict
 |---|---|---|---|
 | `PerformHttpRequest(url, cb, method, data, headers, options)` | `url: string` (`http://` or `https://`), `cb: function`, `method?: string` (`'GET'`), `data?: string` (`''`), `headers?: table`, `options?: { followLocation = true }` | — | As on FiveM. `cb(status, body, headers, errorData)` runs later, in a thread of its own (it may `Wait`). |
 | `PerformHttpRequestAwait(url, method, data, headers, options)` | the same, without `cb` | `status, body, headers, errorData` | Inside a thread (`CreateThread`), as on FiveM. |
+| `SetHttpHandler(handler)` | `handler: function(req, res)`, or `nil` to stop answering | — | As on FiveM: the resource answers the web requests to `http://<server>:<port>/<resource>/...`, on the server's TCP port. Lua, JavaScript and C# (`API.SetHttpHandler`). |
 
 - An answer from 200 to 399: `status, body, headers` (`errorData` nil). From 400 up: `status`, `body` nil, `headers`, and `errorData` the answer's body (`HTTP <status>` when it has none). No answer (no such host, refused, timed out): `0, nil, {}` and why.
 - A request that cannot go (not `http(s)://`, a method that is not a word, 256 already waiting) calls back at once with `0, nil, {}, 'Failure handling HTTP request'`, as FiveM does.
+- `SetHttpHandler`: `req.path` is what follows the resource's name, with the query (`/shop/hook?x=1` gives `/hook?x=1`, `/shop` gives `/`). `req.method`, `req.address` (`ip:port`; behind a proxy it is the proxy's, see [SECURITY.md](SECURITY.md)), `req.headers` (in Lua any case finds a header: `req.headers['content-type']`), `req.setDataHandler(function(body) end)` (the whole body, also empty), `req.setCancelHandler(function() end)` (the client left before the answer). `res.writeHead(status, headers)` (a header with a list sends one line per value), `res.write(data)`, `res.send(data)` (the end of the answer). The handler runs in a thread: it may `Wait` before it answers.
+- The server's own pages stay first (`/info.json`, `/players.json`, `/dynamic.json`, `/icon.png`, `/banner.png`, `/vimp/...`), and a path whose resource has no handler is 404. `sv_password` does not cover the resources' pages: a resource checks its own callers (a secret header, a signature), not their IP.
+- Limits: a body of 4 MiB (413 above; a body sent in chunks is 411), 30 s to send it (408), 60 s to answer (504, and the cancel handler runs), 8 requests at once from one IP (429; all the visitors behind one proxy share them), 64 in all (503). A handler that fails answers 500, and its resource shows 10 such errors a minute at most; a resource that stops answers 503 to what it had not answered.
 - The server never waits for it: the system's `curl` sends it (Windows' own, in System32; on Linux, `curl` must be installed), 8 at a time, 30 s at most, an answer of 16 MiB at most. A header with a line break in it is left out.
 - Any resource may call any address, as on FiveM: which resources run is the server owner's call.
 
@@ -349,10 +359,11 @@ the next refresh. Client-side resource discovery is unchanged.
 | `explosionEvent` | player ID | Yes | `(senderId, data)` | An explosion in a player's game, before the others are told of it. `data = { posX, posY, posZ, explosionType, vehicle, damageScale, cameraShake, isAudible, isInvisible }` (**meters**; `explosionType` as in FiveM, `-1` not known; `vehicle`: one of the sender's vehicles was there). See [Judging what players do](#judging-what-players-do). |
 | `vehicleDamageEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player broke windows or tyres of someone else's vehicle. `data = { hitGlobalId, owner, model, posX, posY, posZ, windows, tyres }` (`model` as `"0x..."`; `windows` and `tyres`: a bit each). `CancelEvent()` leaves them whole for everyone but the sender. |
 | `propAttachEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player's script attaches a shared prop to another player, or to a vehicle that is not theirs. `data = { propId, model, target, targetType, owner, bone, posX, posY, posZ }` (`model` as `"0x..."`; `target`: network ID; `targetType`: `1` = player, `2` = vehicle; `owner`: whose it is; the position is the target's). See [Judging what players do](#judging-what-players-do). |
-| `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope (`vimp_range`, same bucket). |
+| `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope in the same bucket. |
 | `playerLeftScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` left `forPlayerId`'s scope or bucket. |
 | `onColshapeEnter`, `onColshapeExit` | — | No | `(entity, shape)`: see [Zones](#zones-colshapes-shared). |
 | `entityCreated` | owner ID | No | `(entityNetId, ownerId, kind)` | Synced entity claimed (`kind`: `2` = vehicle, `3` = NPC ped). |
+| `entityRemoved` | last owner ID (`nil` when the server kept it) | No | `(entityNetId, ownerId, kind, reason)` | Synced vehicle or NPC ped gone. `ownerId`: whose game had it last, `0` when the server kept it (that player may have just left). `reason`: `gone` (its game removed it), `deleted` (a script's DeleteEntity), `released` (its game let it go and no one could take it), `left` (its owner left and no one could take it), `silent` (no pose after a handover and no one could take it), `expired` (kept longer than `vimp_vehicle_keep`), `limit` (the server kept as many vehicles as it can: the one kept longest goes). Runs before the entity is forgotten: `GetEntityCoords`, `GetEntityModel` and `Entity(id).state` still give what it last was. Not for a player's own entity (`playerDropped`). FiveM gives only the entity. |
 | `playerModelChanged` | player ID | No | `(playerId, modelHex, prevModelHex)` | **VI:MP:** 64-bit hex model keys (`"0x..."`, prev is all zeros initially). |
 | `entityModelChanged` | owner ID | No | `(entityNetId, ownerId, kind, modelHex, prevModelHex)` | **VI:MP:** non-player entity model reported/changed. |
 | `playerWeaponChanged` | player ID | No | `(playerId, weaponHex)` | **VI:MP:** player's held weapon changed (`"0x0000000000000000"` = unarmed). |
@@ -362,6 +373,7 @@ the next refresh. Client-side resource discovery is unchanged.
 | `weaponPickedUp` | player ID | No | `(dropId, playerId)` | **VI:MP:** player picked up drop `dropId`. |
 | `weaponDropGone` | `nil` | No | `(dropId)` | **VI:MP:** drop expired or evicted without pickup. |
 | `onResourceStarting` | `nil` | Yes | `(resourceName: string)` | Before starting the resource. An already running server resource may call `CancelEvent()` synchronously to keep it stopped. |
+| `rconCommand` | `nil` | Yes | `(commandName: string, args: string[])` | A line typed in the server's console that no command took. `CancelEvent()` takes it: the console does not say "unknown command". |
 | `onResourceListRefresh` | `nil` | No | `()` | Fired once after each `refresh` updates the known server resource list. Does not start or stop anything. |
 | `onServerResourceStart` / `onResourceStart` | `nil` | No | `(resourceName: string)` | Resource started. |
 | `onServerResourceStop` / `onResourceStop` | `nil` | No | `(resourceName: string)` | Resource stopping (before Lua state closes). |
@@ -425,6 +437,7 @@ Commands typed in the `vimp-server` window run with `source = 0` and full permis
 | `profiler` | `record <frames>` \| `record start` \| `record stop` \| `view` \| `save <name>` | Records what each resource's scripts run, tick by tick ([profiler](CONSOLE.md#profiler)). |
 | `resmon` | — | Prints CPU time (**ms/s**, peak **ms**) and Lua memory (**KB/MB**) per resource. |
 | `say <text>` | chat message | Broadcasts a `(server)` chat line to all players. |
+| `quit [reason]` | text shown to players | Stops the server as FXServer's `quit`: every player is put out with the reason on their screen (`The server is shutting down.` without one) and `playerDropped` runs for each, then, a second later, the resources stop (`onResourceStop`, last started first) and the process exits with code 0. Ctrl+C in the window and a service manager's stop (SIGTERM, such as `systemctl stop`) do the same; a second one ends the process at once. From the chat or `ExecuteCommand` it needs ACE `command.quit`. |
 | `kick <id> [reason]` | player ID or `uid:<n>` | Disconnects player. Also usable from chat with ACE `command.kick`. |
 | `ban <id\|identifier> [minutes] [reason]` | ID, `uid:<n>` (also of a player who is not on) or `license:...`, `0` = permanent | Bans player/identifier and writes `bans.json`. ACE `command.ban`. |
 | `unban <identifier\|#n>` | identifier or `#id` | Lifts ban(s). ACE `command.unban`. |
@@ -509,7 +522,7 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_range` | `300` | **meters** (`50..1000`) | Interest culling radius within which players see each other. |
+| `vimp_range` | `300` | **meters** (`50..1000`) | Default radius within which players see each other. |
 | `vimp_stream_max_file_mb` | `64` | MB | Largest single file a resource's `stream/` folder may publish (docs/MAPS.md). |
 | `vimp_stream_max_total_mb` | `2048` | MB | Largest total of streamed files the server publishes. |
 | `vimp_spawn` | *(game default)* | `x,y,z[,heading]` (**m**, **deg**) | Freeroam initial spawn coordinates. |

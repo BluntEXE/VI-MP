@@ -168,18 +168,20 @@ with `(playerId, forPlayerId)` when visibility changes. See [SERVER-API.md](SERV
 arguments and scope conditions.
 
 For unknown player chat commands, `__cfx_internal:commandFallback` is server-origin only and can consume the
-line (see [Resources](RESOURCES.md#unknown-slash-commands)).
+line (see [Resources](RESOURCES.md#unknown-slash-commands)). For a line typed in the server's console that no
+command takes, the server raises `rconCommand(name, args)`; there is no RCON service, so only the console raises it.
+`RegisterConsoleListener` and `GetConsoleBuffer` give resources the console, with secret convar values hidden.
 
 **Possible and clear.**
 
 | Missing | Note |
 |---|---|
 | `presentCard` in `playerConnecting` | VI:MP shows plain-text `fallbackText` (or the card's TextBlocks), not forms, and never calls its callback |
-| `rconCommand` | Legacy remote-console event; VI:MP does not run an RCON service |
 
-**Depends on sync.** `entityCreating`, `entityRemoved`, `onPlayerBucketChange` and `onEntityBucketChange` need
-the server's entity registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person,
-with the owner and the kind after the entity ([RESOURCES.md](RESOURCES.md)).
+**Depends on sync.** `entityCreating`, `onPlayerBucketChange` and `onEntityBucketChange` need the server's entity
+registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person, with the owner and the
+kind after the entity; `entityRemoved` when one goes, with the last owner, the kind and why
+([RESOURCES.md](RESOURCES.md)).
 
 **Needs research.** `gameEventTriggered` and the `CEventNetwork...` events (damage, death, entering a vehicle) come
 from GTA V's network event system. In GTA VI the equivalent has to be found, or emulated by comparing state every
@@ -291,7 +293,7 @@ Lua functions from game natives. The overlap by group gives a first indication o
 - Clothing: there is no `SetPedComponentVariation`. There are `_GET_PERSCHAR_OUTFIT` and `_SET_PERSCHAR_OUTFIT` and
   an inventory system (ITEMDATABASE, INVENTORY). FiveM clothing resources will not work as they are: the component
   numbers belong to GTA Online's models.
-- Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim` plays on the player's own ped, seen by the others, and on
+- Weapons (`GiveWeaponToPed`, `RemoveWeaponFromPed`, `RemoveAllPedWeapons`, ammo), animations (`TaskPlayAnim` plays on the player's own ped, seen by the others, and on
   peds made by `CreatePed`, whole body, through `PLAY_ENTITY_SCRIPTED_ANIM`; the flags are missing), vehicle mods, plate styles, fuel, weather,
   sounds, screen fades (`DoScreenFadeOut`), notifications and on-screen help.
 - The 552 natives with a guide name (they start with `_`) are not exposed to scripts. They can be, with an
@@ -316,17 +318,30 @@ can find on each side. Some are stubs. For example, the server's `GetPlayerToken
 |---|---|
 | ACE, resource metadata, raw state bags, convars with change listeners, registered commands | Done |
 | Players | `GetPlayerIdentifierByType`, `DoesPlayerExist`, `GetPlayerPing`, `GetPlayerLastMsg` and `TempBanPlayer` work on the server. `SetPlayerName` and `GetPlayerTimeOnline` are not exposed. |
-| Resources | `SaveResourceFile` works on the server. `StartResource` and `StopResource` are not exposed as script functions, and `ScheduleResourceTick` is a no-op. |
-| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` and `PerformHttpRequestAwait`: done (the system's `curl`, off the server's loop). `SetHttpHandler`: possible |
+| Resources | `SaveResourceFile`, `StartResource` and `StopResource` work on the server; the last two act once the calling handler has returned. `ScheduleResourceTick` is a no-op. |
+| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | Done. `PerformHttpRequest` and `PerformHttpRequestAwait` use the system's `curl`, off the server's loop. `SetHttpHandler` answers `/<resource>/...` on the server's TCP port ([SERVER-API.md](SERVER-API.md)) |
 | Entities on the server | `GetEntityHealth`, `GetVehiclePedIsIn` and `GetAllVehicles` already work with the server's synchronized entities. Other functions depend on which data VI:MP syncs. |
-| Buckets and culling | Server scripts can get and set a player or entity's routing bucket. There is no per-player `SetPlayerCullingRadius` API. |
+| Buckets and culling | Server scripts can get and set a player or entity's routing bucket. Server Lua has `SetPlayerCullingRadius` and `SetEntityDistanceCullingRadius` for synced players, vehicles and NPCs. |
 | Colshapes | Done, on the server and in the game: players, NPCs and vehicles, not objects |
 | Raw keys (`IsRawKeyDown`...) | Possible in `vimp.asi` |
 | Client session (`GetCurrentServerEndpoint`, `GetGameBuildNumber`) | Implemented. `IsNuiFocused` also works on the client. |
 | NUI and DUI | Section 7 |
 | Mumble | Section 8 |
 | Timecycles, runtime textures, fonts, handling, doors (the `gta5` ones) | Research. They touch game memory |
-| Commerce (`DoesPlayerOwnSku`...), Discord, `GetPlayerGuid` | Do not apply. They can stay as functions that answer "no" |
+| Discord Rich Presence | Seven client Lua setters. The launcher owns the connection and applies the player's Discord setting. |
+| Commerce (`DoesPlayerOwnSku`...), `GetPlayerGuid` | Do not apply. They can stay as functions that answer "no" |
+
+When the launcher starts the game, `SetDiscordAppId` and `SetRichPresence` select the resource's application
+and text. Pass the public ID as a string. Use `SetRichPresence("Freeroam | 1/8", "Southside")` to set Discord's
+details and state separately. The second argument is optional. Omitting it clears the previous state.
+Discord controls the layout and may hide the state in compact views. Each field supports up to 128 characters.
+`SetDiscordRichPresenceAsset` and `SetDiscordRichPresenceAssetSmall`
+take uploaded asset keys, with hover text from `SetDiscordRichPresenceAssetText` and
+`SetDiscordRichPresenceAssetSmallText`. `SetDiscordRichPresenceAction(index, label, url)` sets slot 0 or 1
+(HTTPS only). The game sends a complete activity for the last resource to write, never a mix of two resources.
+An empty presence text or stopping the resource releases it. Disconnecting releases all overrides.
+The launcher checks for updates every five seconds. Private and Off ignore all overrides. A client without a
+matching launcher can run these calls but will not change Discord. See [SECURITY.md](SECURITY.md#discord-presence).
 
 `GetCurrentServerEndpoint()` is client-only. It returns the connected game server's numeric UDP address and
 port (`127.0.0.1:7788` or `[::1]:7788`), or `nil` if the session is not active. It does not do DNS lookups
@@ -369,7 +384,6 @@ the console commands `restart`, `ensure`, `start`, `stop` and `refresh` (also th
 
 | Missing | Note |
 |---|---|
-| `StartResource`, `StopResource` | The console commands exist; synchronous results for those script functions are still missing |
 | `provide` | A resource alias |
 | `dependency` constraints (`/server:5000`, `/onesync`, `/gameBuild:...`) | Accept them and answer yes where it makes sense |
 | `server_only`, `lua54`, `game`, `fx_version`, `this_is_a_map` | Accept without complaining. `game 'gta5'` must not prevent loading |
@@ -473,6 +487,8 @@ the server and a distance filter. Cars are in progress.
   no game sends them: armour, maximum health, livery, and colours as FiveM numbers them.
   Both sides support `GetVehicleNumberPlateText` and `SetVehicleNumberPlateText`. The client uses a local handle,
   the server uses the vehicle network id. A server assignment takes priority over owner changes.
+  Vehicle mods (`SetVehicleMod`, `ToggleVehicleMod`...) are numbered per type and model in GTA V. GTA VI has items in
+  slots instead, by hash: `GetVehicleTuning` and `SetVehicleTuningPart` and, on the server, `SetVehicleTuningParts`.
   `GetIsVehicleEngineRunning` neither: `kEngineOn` only says that the owner sits in a vehicle whose engine is not
   wrecked.
   Server resources can also enumerate the same ped and vehicle snapshots with

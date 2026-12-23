@@ -22,6 +22,7 @@
 #include "native_prompts.h"
 #include "blip_legend.h"
 #include "blip_scale.h"
+#include "kvp_namespace.h"
 #include "scripts.h"
 #include "scriptvehiclejobs.h"
 #include "voice.h"
@@ -430,6 +431,48 @@ int blipNameTest() {
     return completed && recycled && !g_errors ? 0 : 1;
 }
 
+int presenceTest() {
+    const auto name = L"Local\\vimp-presence-test-" + std::to_wstring(GetCurrentProcessId());
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 8192, name.c_str());
+    if (!mapping) return 1;
+    char* data = static_cast<char*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, 8192));
+    if (!data || !SetEnvironmentVariableW(L"VIMP_PRESENCE", name.c_str())) return 1;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    scripts::init(env, ".");
+    startTestResource("first", R"lua(
+        SetDiscordAppId("123456")
+        SetRichPresence("Race", "Lap 2/3")
+        SetDiscordRichPresenceAsset("race")
+        SetDiscordRichPresenceAssetText("Big")
+        SetDiscordRichPresenceAssetSmall("car")
+        SetDiscordRichPresenceAssetSmallText("Small")
+        SetDiscordRichPresenceAction(0, "First", "https://example.com/a")
+        SetDiscordRichPresenceAction(1, "Second", "https://example.org")
+        SetDiscordRichPresenceAction(2, "Third", "https://example.org")
+        SetRichPresence("ignored\0injected")
+        SetRichPresence("ignored", "invalid\0state")
+    )lua");
+    scripts::tick();
+    const char expected[] = "123456\0Race\0race\0Big\0car\0Small\0First\0https://example.com/a\0Second\0https://example.org\0Lap 2/3";
+    if (std::memcmp(data+4, expected, sizeof(expected))) ++g_errors;
+    startTestResource("second", "SetRichPresence('Race', 'Lap 1/2'); SetRichPresence('Solo')");
+    scripts::tick();
+    if (data[4] || std::strcmp(data+5,"Solo") || data[10] || data[18]) ++g_errors;
+    const std::string second = "second";
+    scripts::onBlob(5, std::vector<uint8_t>(second.begin(),second.end()));
+    if (std::memcmp(data+4, expected, sizeof(expected))) ++g_errors;
+    scripts::reset();
+    if (data[4] || data[11]) ++g_errors;
+    UnmapViewOfFile(data);
+    CloseHandle(mapping);
+    std::printf(g_errors ? "presence test failed: %d\n" : "presence test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int sessionTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -652,6 +695,112 @@ int outfitRefsTest() {
     )lua");
     scripts::reset();
     std::printf(g_errors ? "outfit refs API test failed: %d\n" : "outfit refs API test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
+int settingTest() {
+    char temp[MAX_PATH], dir[MAX_PATH];
+    if (!GetTempPathA(MAX_PATH, temp) || !GetTempFileNameA(temp, "vis", 0, dir) ||
+        !DeleteFileA(dir) || !CreateDirectoryA(dir, nullptr)) {
+        std::printf("cannot create isolated test directory\n");
+        return 1;
+    }
+    scripts::Env env;
+    env.nuiIngame = false;
+    env.serverAddress = "127.0.0.1:7788";  // storage is kept per server (kvp_namespace.h)
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    scripts::init(env, dir);
+    const std::string first = R"lua(
+        assert(not pcall(RegisterVimpSetting, "", "Label", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "bad/name", "Label", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "bad\0label", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "\255", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "\194\133", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "\226\128\174", "boolean", false))
+        assert(not pcall(RegisterVimpSetting, "a", "Label", "number", false))
+        assert(not pcall(RegisterVimpSetting, "a", "Label", "boolean", 1))
+        assert(not pcall(GetVimpSetting, "missing"))
+        assert(not pcall(SetResourceKvp, "__vimp_setting:show", "1"))
+        assert(not pcall(GetResourceKvpString, "__vimp_setting:show"))
+        RegisterVimpSetting("show", "Show panel", "boolean", false)
+        assert(not GetVimpSetting("show"))
+        assert(not pcall(RegisterVimpSetting, "show", "Duplicate", "boolean", false))
+        local changes = 0
+        AddEventHandler("onVimpSettingChanged", function(name, value)
+            assert(name == "show" and value == GetVimpSetting(name))
+            changes = changes + 1
+        end)
+        RegisterCommand("checksetting", function()
+            assert(changes == 1 and GetVimpSetting("show"))
+        end)
+    )lua";
+    startTestResource("setting_a", first);
+    startTestResource("setting_b", R"lua(
+        RegisterVimpSetting("show", "Other setting", "boolean", false)
+        AddEventHandler("onVimpSettingChanged", function() error("event escaped resource") end)
+    )lua");
+    auto rows = scripts::settingRows();
+    if (rows.size() != 2 || rows[0].value || rows[1].value || !scripts::toggleSetting(rows[0].id)) ++g_errors;
+    scripts::tick();
+    if (!scripts::command("checksetting")) ++g_errors;
+    rows = scripts::settingRows();
+    if (rows.size() != 2 || !rows[0].value || rows[1].value) ++g_errors;
+    const uint64_t stale = rows[0].id;
+    if (!scripts::toggleSetting(stale)) ++g_errors;
+    scripts::onBlob(5, std::vector<uint8_t>{'s','e','t','t','i','n','g','_','a'});
+    if (scripts::toggleSetting(stale) || scripts::settingRows().size() != 1) ++g_errors;
+    startTestResource("setting_a", R"lua(
+        RegisterVimpSetting("show", "Show panel", "boolean", false)
+        assert(GetVimpSetting("show"))
+        AddEventHandler("onVimpSettingChanged", function() error("stale event") end)
+    )lua");
+    scripts::tick();
+    rows = scripts::settingRows();
+    if (rows.size() != 2 || rows[0].value || !rows[1].value) ++g_errors;
+    scripts::reset();
+    if (!scripts::settingRows().empty()) ++g_errors;
+    startTestResource("limit", R"lua(
+        for i = 1, 16 do RegisterVimpSetting("s" .. i, "Label", "boolean", false) end
+        assert(not pcall(RegisterVimpSetting, "overflow", "Label", "boolean", false))
+    )lua");
+    if (scripts::settingRows().size() != 16) ++g_errors;
+    scripts::reset();
+    for (int i = 0; i < 8; ++i) {
+        startTestResource("cap" + std::to_string(i), R"lua(
+            for i = 1, 16 do RegisterVimpSetting("s" .. i, "Label", "boolean", false) end
+        )lua");
+    }
+    startTestResource("overflow", R"lua(
+        assert(not pcall(RegisterVimpSetting, "s", "Label", "boolean", false))
+    )lua");
+    if (scripts::settingRows().size() != 128) ++g_errors;
+    scripts::reset();
+    startTestResource("Case", R"lua(RegisterVimpSetting("show", "Upper", "boolean", false))lua");
+    startTestResource("case", R"lua(RegisterVimpSetting("show", "Lower", "boolean", true))lua");
+    rows = scripts::settingRows();
+    if (rows.size() != 2 || !scripts::toggleSetting(rows[0].id) || !scripts::toggleSetting(rows[1].id)) ++g_errors;
+    scripts::tick();
+    scripts::reset();
+    startTestResource("Case", R"lua(
+        RegisterVimpSetting("show", "Upper", "boolean", false)
+        assert(GetVimpSetting("show"))
+    )lua");
+    startTestResource("case", R"lua(
+        RegisterVimpSetting("show", "Lower", "boolean", true)
+        assert(not GetVimpSetting("show"))
+    )lua");
+    scripts::reset();
+    bool cleaned = true;
+    for (const char* name : {"setting_a", "Case", "case"})
+        cleaned = DeleteFileA(kvp_namespace::file(dir, env.serverAddress, name).string().c_str()) && cleaned;
+    if (!cleaned || !RemoveDirectoryA(dir)) {
+        std::printf("cannot clean isolated test directory %s\n", dir);
+        ++g_errors;
+    }
+    std::printf(g_errors ? "setting test failed: %d\n" : "setting test passed\n", g_errors);
     return g_errors ? 1 : 0;
 }
 
@@ -1265,6 +1414,183 @@ std::vector<Entity> g_pools[5];
 std::vector<int> g_asked;
 int g_netReads = 0, g_poolReads = 0;
 
+// Simulate a kit and a delayed write. Exercise the same validation as the
+// game adapter through the real Lua bindings, including hashes above INT32_MAX.
+struct TestShop {
+    bool busy = false;
+    int restores = 0;
+    tuning::Hashes removed, added;
+    const char* waiting(bool& value) const { value = busy; return nullptr; }
+    const char* apply(const tuning::Snapshot&, const tuning::Hashes& remove,
+                      const tuning::Hashes& add) {
+        ++restores;
+        removed = remove;
+        added = add;
+        return nullptr;
+    }
+    bool owner = true, changed = false;
+    bool block = false, haveMetadata = true;
+    size_t otherSlots = 0;
+    bool links(tuning::Hashes& out) const {
+        if (!haveMetadata) return false;
+        out = {block ? UINT32_MAX : 99u};
+        return true;
+    }
+    uint32_t fitted = 0x80000000u, pending = 0;
+    int calls = 0;
+    bool writable() const { return owner; }
+    const char* identity(tuning::Snapshot& out) {
+        out.model = 0xFEDCBA9876543210ull;
+        out.kit = 0xFFFFFFFFu;
+        out.preset = 1;
+        return nullptr;
+    }
+    const char* installed(tuning::Hashes& out) {
+        out = {fitted, 123};
+        return nullptr;
+    }
+    const char* unchanged(const tuning::Snapshot&) { return changed ? "changed" : nullptr; }
+    const char* list(uint32_t slot, tuning::Hashes& out) {
+        if (!slot) {
+            out = {0xFFFFFFFFu, 42};
+            for (size_t i = 0; i < otherSlots; ++i) out.push_back(static_cast<uint32_t>(i + 100));
+        }
+        else if (slot != 42) out = {0x80000000u, 0xFFFFFFFFu};
+        return nullptr;
+    }
+    const char* read(uint32_t slot, uint32_t& item) {
+        item = slot == 42 ? 0 : fitted;
+        return nullptr;
+    }
+    const char* replace(uint32_t old, uint32_t item) {
+        ++calls;
+        if (old != fitted) return "wrong item removed";
+        pending = item;
+        return nullptr;
+    }
+};
+
+int tuningTest() {
+    static TestShop shop;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.askVehicle = [](const std::string&, uint64_t, float, float, float, float) { return 1; };
+    env.vehicleResult = [](const std::string&, int, Entity* out, bool) { out->a = 1; out->b = 1; return 1; };
+    env.getTuning = [](Entity, tuning::Snapshot& out) { return tuning::snapshot(shop, out); };
+    env.restoreTuning = [](Entity, const tuning::Equipment& saved) {
+        if (saved.installed != tuning::Hashes{0x80000000u, 123}) return "modified snapshot";
+        return tuning::restore(shop, saved);
+    };
+    env.getTuningSlot = [](Entity, uint32_t slot, uint32_t& item) {
+        const char* error = tuning::current(shop, slot, item);
+        if (shop.calls) shop.fitted = shop.pending;
+        return error;
+    };
+    env.tuningPartSlot = [](uint32_t item) { return item == 7 ? UINT32_MAX - 1 : 0u; };
+    env.setTuningPart = [](Entity, uint32_t slot, uint32_t item) { return tuning::change(shop, slot, item); };
+    scripts::init(env, ".");
+    startTestResource("tuning", R"lua(
+        CreateThread(function()
+            local empty, err = GetVehicleTuning(0)
+            assert(empty == nil and err == 'invalid vehicle')
+            local key = GetModelKey('thrax')
+            assert(key == 0x98616824B640027A)
+            local car = CreateVehicle(key, 0, 0, 0, 0)
+            local max = 0xFFFFFFFF
+            local t = assert(GetVehicleTuning(car))
+            assert(t.linkedOnly[1] == 99)
+            assert(t.model == '0xFEDCBA9876543210' and t.kit == max and t.preset == 1)
+            assert(#t.slots == 2 and t.slots[1].hash == max and t.slots[1].item == 0x80000000)
+            assert(t.slots[1].options[2] == max and #t.slots[2].options == 0)
+            assert(t.installed[2] == 123 and GetVehicleTuningSlot(car, 42) == 0)
+            local token, captured = CaptureVehicleTuning(car)
+            assert(math.type(token) == "integer" and captured.pending == false)
+            assert(captured.installed[2] == 123 and captured.slots[1].item == 0x80000000)
+            captured.model, captured.installed[1] = 'forged', 23
+            assert(RestoreVehicleTuning(car, token))
+            assert(not RestoreVehicleTuning(car, captured))
+            assert(not RestoreVehicleTuning(car, tostring(token)))
+            assert(not RestoreVehicleTuning(car, -1))
+            assert(not RestoreVehicleTuning(0, token))
+            assert(not ReleaseVehicleTuning(tostring(token)))
+            local ids = {}
+            for i = 1, 7 do ids[i] = assert(CaptureVehicleTuning(car)) end
+            local over, reason = CaptureVehicleTuning(car)
+            assert(over == nil and reason == "tuning capture limit")
+            for _, id in ipairs(ids) do assert(ReleaseVehicleTuning(id)) end
+            local copy = json.decode(json.encode(t))
+            assert(copy.model == t.model and copy.slots[1].options[2] == max and copy.kit == max)
+            for _, bad in ipairs({-1, 0x100000000, 1.5, '42', {}, false}) do
+                assert(not GetVehicleTuningSlot(car, bad))
+                assert(not SetVehicleTuningPart(car, max, bad))
+            end
+            assert(not SetVehicleTuningPart(car, max))
+            assert(GetTuningPartSlot(7) == max - 1 and GetTuningPartSlot(8) == nil)
+            assert(GetTuningPartSlot(0) == nil and GetTuningPartSlot(-1) == nil and GetTuningPartSlot() == nil)
+            assert(not SetVehicleTuningPart(car, 0, 0))
+            assert(not SetVehicleTuningPart(car, 99, 0))
+            assert(not SetVehicleTuningPart(car, 42, max))
+            assert(SetVehicleTuningPart(car, max, t.installed[1]))
+            assert(SetVehicleTuningPart(car, max, max))
+            assert(GetVehicleTuningSlot(car, max) == 0x80000000)
+            assert(GetVehicleTuningSlot(car, max) == max)
+            assert(RestoreVehicleTuning(car, token))
+            assert(ReleaseVehicleTuning(token) and not ReleaseVehicleTuning(token))
+            assert(not RestoreVehicleTuning(car, token))
+            assert(SetVehicleTuningPart(car, max, 0))
+            assert(GetVehicleTuningSlot(car, max) == max)
+            assert(GetVehicleTuningSlot(car, max) == 0)
+            print('tuning ok')
+        end)
+    )lua");
+    for (int i = 0; i < 10; ++i) { scripts::tick(); Sleep(10); }
+    expectLines(g_shownLines, "tuning ok", 1);
+    if (shop.restores != 1 || shop.added != tuning::Hashes{0x80000000u} ||
+        shop.removed != tuning::Hashes{UINT32_MAX}) ++g_errors;
+    TestShop copy;
+    tuning::Snapshot saved;
+    if (tuning::snapshot(copy, saved)) ++g_errors;
+    std::reverse(saved.installed.begin(), saved.installed.end());
+    if (tuning::restore(copy, saved) || copy.restores) ++g_errors;
+    auto reject = [&](tuning::Equipment invalid) {
+        if (!tuning::restore(copy, invalid) || copy.restores) ++g_errors;
+    };
+    saved.installed = {99, 123, 17, 47};
+    auto bad = saved;
+    bad.model ^= 1; reject(bad);
+    bad = saved; bad.kit ^= 1; reject(bad);
+    bad = saved; bad.preset ^= 1; reject(bad);
+    bad = saved; bad.installed.push_back(99); reject(bad);
+    bad = saved; bad.installed.push_back(0); reject(bad);
+    bad = saved; bad.installed.clear(); reject(bad);
+    copy.owner = false; reject(saved); copy.owner = true;
+    copy.busy = true; reject(saved); copy.busy = false;
+    if (tuning::restore(copy, saved) || copy.restores != 1 ||
+        copy.removed != tuning::Hashes{0x80000000u} || copy.added != tuning::Hashes{99, 17, 47}) ++g_errors;
+    shop.owner = false;
+    if (!tuning::change(shop, UINT32_MAX, UINT32_MAX) || shop.calls != 2) ++g_errors;
+    shop.owner = true;
+    shop.block = true;
+    if (!tuning::change(shop, UINT32_MAX, UINT32_MAX) || shop.calls != 2) ++g_errors;
+    shop.haveMetadata = false;
+    shop.otherSlots = 624;
+    tuning::Snapshot large;
+    if (tuning::snapshot(shop, large) || large.slots.size() != 626 || large.linksKnown) ++g_errors;
+    shop.otherSlots = tuning::kMaxSlots;
+    tuning::Snapshot oversized;
+    if (!tuning::snapshot(shop, oversized)) ++g_errors;
+    shop.otherSlots = 0;
+    shop.changed = true;
+    tuning::Snapshot unstable;
+    if (!tuning::snapshot(shop, unstable)) ++g_errors;
+    scripts::reset();
+    return g_errors ? 1 : 0;
+}
+
 int plateTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -1299,11 +1625,12 @@ int plateTest() {
             local car = CreateVehicle(1, 0, 0, 0, 0, 'sn2026')
             assert(car ~= 0 and GetVehicleNumberPlateText(car) == 'SN2026')
             assert(SetVehicleNumberPlateText(car, 'ab  1234') and GetVehicleNumberPlateText(car) == 'AB  1234')
-            for _, bad in ipairs({'', ' ', ' A', 'A ', '012345678', 'SN-1', 'A' .. string.char(0) .. 'B', 123, {}}) do
+            for _, bad in ipairs({' ', ' A', 'A ', '012345678', 'SN-1', 'A' .. string.char(0) .. 'B', 123, {}}) do
                 assert(not SetVehicleNumberPlateText(car, bad))
                 assert(CreateVehicle(1, 0, 0, 0, 0, bad) == 0)
             end
             assert(GetVehicleNumberPlateText(car) == 'AB  1234')
+            assert(SetVehicleNumberPlateText(car, '') and GetVehicleNumberPlateText(car) == '')
             assert(GetVehicleSignText(car) == nil and not SetVehicleSignText(0, '041'))
             for _, bad in ipairs({'', {}, true}) do assert(SetVehicleSignText(car, bad) == false) end
             assert(SetVehicleSignText(car, '041') == true and GetVehicleSignText(car) == '041')
@@ -1311,12 +1638,84 @@ int plateTest() {
             local second = CreateVehicle(1, vector3(0, 1, 2), 90, 'test')
             assert(second ~= 0 and GetVehicleNumberPlateText(second) == 'TEST')
             assert(CreateVehicle(1, 1, 2, 3, 0, true, true) ~= 0 and CreateVehicle(1, 1, 2, 3) ~= 0)
+            local blank = CreateVehicle(1, 1, 2, 3, 0, '')
+            assert(blank ~= 0 and GetVehicleNumberPlateText(blank) == '')
             print('plates ok')
         end)
     )lua");
     for (int i = 0; i < 10; ++i) { scripts::tick(); Sleep(10); }
     expectLines(g_shownLines, "plates ok", 1);
-    if (spawns != 4 || changes != 4) ++g_errors;
+    if (spawns != 5 || changes != 6) ++g_errors;
+    scripts::reset();
+    return g_errors ? 1 : 0;
+}
+
+// SetIdleCamEnabled / IsIdleCamEnabled: the client learns which resource asked, and when that one stops.
+int idleCamTest() {
+    static std::string owner, stopped;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.setIdleCamEnabled = [](const std::string& resource, bool enabled) { owner = enabled ? resource : ""; };
+    env.isIdleCamEnabled = [] { return !owner.empty(); };
+    env.idleCamResourceStopped = [](const std::string& resource) { stopped += resource + ";"; };
+    scripts::init(env, ".");
+    startTestResource("idlecam", R"lua(
+        assert(IsIdleCamEnabled() == false)
+        SetIdleCamEnabled(true)
+        assert(IsIdleCamEnabled() == true)
+        SetIdleCamEnabled(false)
+        assert(IsIdleCamEnabled() == false)
+        SetIdleCamEnabled(true)
+    )lua");
+    if (owner != "idlecam") ++g_errors;
+    scripts::reset();
+    if (stopped != "idlecam;") ++g_errors;
+    std::printf(g_errors ? "idle camera test failed: %d\n" : "idle camera test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
+// RemoveWeaponFromPed / RemoveAllPedWeapons: the names and hashes reach the client, and each answer becomes true or
+// false and why.
+int weaponRemoveTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.askVehicle = [](const std::string&, uint64_t, float, float, float, float) { return 1; };
+    env.vehicleResult = [](const std::string&, int ticket, Entity* out, bool) { out->a = ticket; out->b = 1; return 1; };
+    static std::vector<uint32_t> asked;
+    env.removeWeapon = [](Entity ped, uint32_t item) {
+        if (!ped.valid()) return -2;
+        asked.push_back(item);
+        if (item == 0xA0F6D6A7u) return 1;  // joaat("WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT"): carried
+        if (item == 0x29E48687u) return 0;  // not carried
+        if (item == 0) return 0;            // RemoveAllPedWeapons with nothing to take
+        return -1;
+    };
+    scripts::init(env, ".");
+    startTestResource("weapons", R"lua(
+        CreateThread(function()
+            local me = CreateVehicle(1, 0, 0, 0, 0)  -- any valid entity: the client checks it is our ped
+            assert(me ~= 0)
+            assert(RemoveWeaponFromPed(me, 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT') == true)
+            local ok, why = RemoveWeaponFromPed(me, 0x29E48687)
+            assert(ok == false and why == 'not carried')
+            ok, why = RemoveWeaponFromPed(me, 0x1234)
+            assert(ok == false and why == 'refused')
+            ok, why = RemoveWeaponFromPed(me, 0)
+            assert(ok == false and why == 'not allowed')
+            assert(RemoveAllPedWeapons(me, true) == true)
+            print('weapon removal ok')
+        end)
+    )lua");
+    for (int i = 0; i < 10; ++i) { scripts::tick(); Sleep(10); }
+    expectLines(g_shownLines, "weapon removal ok", 1);
+    if (asked != std::vector<uint32_t>{0xA0F6D6A7u, 0x29E48687u, 0x1234u, 0u}) ++g_errors;
     scripts::reset();
     return g_errors ? 1 : 0;
 }
@@ -1528,6 +1927,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--bone-test") == 0) return boneTest();
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--npc-outfit-test") == 0) return npcOutfitTest();
+    if (argc > 1 && std::strcmp(argv[1], "--presence-test") == 0) return presenceTest();
     if (argc > 1 && std::strcmp(argv[1], "--session-test") == 0) return sessionTest();
     if (argc > 1 && std::strcmp(argv[1], "--blip-name-test") == 0) return blipNameTest();
     if (argc > 1 && std::strcmp(argv[1], "--voice-api-test") == 0) return voiceApiTest();
@@ -1536,15 +1936,19 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();
     if (argc > 1 && std::strcmp(argv[1], "--network-test") == 0) return networkTest();
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
+    if (argc > 1 && std::strcmp(argv[1], "--setting-test") == 0) return settingTest();
     if (argc > 1 && std::strcmp(argv[1], "--outfit-refs-test") == 0) return outfitRefsTest();
     if (argc > 1 && std::strcmp(argv[1], "--colshape-test") == 0) return colshapeTest();
     if (argc > 1 && std::strcmp(argv[1], "--pause-test") == 0) return pauseTest();
     if (argc > 1 && std::strcmp(argv[1], "--outfit-test") == 0) return outfitReadTest();
     if (argc > 1 && std::strcmp(argv[1], "--error-test") == 0) return errorTest();
     if (argc > 1 && std::strcmp(argv[1], "--marker-test") == 0) return markerTest();
+    if (argc > 1 && std::strcmp(argv[1], "--tuning-test") == 0) return tuningTest();
     if (argc > 1 && std::strcmp(argv[1], "--plate-test") == 0) return plateTest();
     if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();
     if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
+    if (argc > 1 && std::strcmp(argv[1], "--weapon-remove-test") == 0) return weaponRemoveTest();
+    if (argc > 1 && std::strcmp(argv[1], "--idle-cam-test") == 0) return idleCamTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;

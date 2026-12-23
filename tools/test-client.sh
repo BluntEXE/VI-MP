@@ -17,6 +17,7 @@ windows_only=(
   game_view_calls_test game_view_test scripts_test    # windows.h and the scripts' Lua
   voice_local_test voice_test                         # libopus and Windows audio
   map_catalog_test                                    # C++20 (std::erase_if); run by the Windows job
+  page_texture_test                                   # windows.h and a Direct3D 12 device; run by hand
 )
 server=
 only=()
@@ -80,8 +81,10 @@ if [ -n "$server" ]; then
     }
     wire plain 27799 0.3 & p1=$!
     wire phase0 27800 0.3 --phase0 & p2=$!
+    wire tuning 27801 0.3 --tuning-test & p3=$!
     wait $p1 || fail=1
     wait $p2 || fail=1
+    wait $p3 || fail=1
   else
     echo "FAIL wire_test (does not build)"; cat "$out/wire_test.log"; fail=1
   fi

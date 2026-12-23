@@ -583,8 +583,16 @@ void change(int dir) {
         return;
     }
     std::vector<int> r = rows(g_page);
-    if (r.empty()) return;
-    Opt& o = opts()[r[std::clamp(g_sels[g_page], 0, static_cast<int>(r.size()) - 1)]];
+    const auto resourceRows = g_page == 0 ? scripts::settingRows() : std::vector<resource_settings::Row>{};
+    const int count = static_cast<int>(r.size() + resourceRows.size());
+    if (!count) return;
+    const int selected = std::clamp(g_sels[g_page], 0, count - 1);
+    if (selected >= static_cast<int>(r.size())) {
+        g_status = scripts::toggleSetting(resourceRows[selected - r.size()].id) ? "Change queued" : "Change failed";
+        g_statusAt = g_now;
+        return;
+    }
+    Opt& o = opts()[r[selected]];
     if (o.button) {
         o.set(o.choices[0].value);
         logf("settings: %s", o.key);
@@ -634,7 +642,9 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
         return;
     }
     int n = g_page == kServers ? static_cast<int>(serverRows().size()) + 1 : static_cast<int>(rows(g_page).size());
+    if (g_page == 0) n += static_cast<int>(scripts::settingRows().size());
     int& sel = g_sels[g_page];
+    if (n) sel = std::clamp(sel, 0, n - 1);
     if ((static_cast<int>(key) == g_menuKey && !wasDown) || key == VK_ESCAPE || key == VK_GAMEPAD_B) close(key);
     else if (key == VK_TAB || key == VK_NEXT || key == VK_PRIOR || key == VK_GAMEPAD_LEFT_SHOULDER || key == VK_GAMEPAD_RIGHT_SHOULDER) {
         g_page = nextPage(g_page);
@@ -683,7 +693,6 @@ void frame(uint64_t now) {
     v.keyName = keyName(g_menuKey);
     v.title = kPageTitle[g_page];
     v.pages = std::string("TAB ") + kPageTitle[nextPage(g_page)];
-    v.sel = g_sels[g_page];
     if (g_page == kServers) {
         std::vector<serverlist::Server> list = serverRows();
         v.sel = g_sels[kServers] = std::clamp(g_sels[kServers], 0, static_cast<int>(list.size()));
@@ -722,6 +731,20 @@ void frame(uint64_t now) {
         r.button = o.button;
         v.rows.push_back(r);
     }
+    if (g_page == 0) {
+        for (const auto& setting : scripts::settingRows()) {
+            kit::MenuRow r;
+            r.group = "Resource: " + setting.resource;
+            r.label = setting.label;
+            r.hint = "Saved for this resource on this device.";
+            r.toggle = setting.value ? 1 : 0;
+            r.plain = true;
+            v.rows.push_back(std::move(r));
+        }
+    }
+    if (!v.rows.empty()) g_sels[g_page] = std::clamp(g_sels[g_page], 0, static_cast<int>(v.rows.size()) - 1);
+    else g_sels[g_page] = 0;
+    v.sel = g_sels[g_page];
     kit::menu(v);
 }
 

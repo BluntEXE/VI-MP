@@ -9,7 +9,6 @@
   "DeleteColshape",
   "DeleteWorldMarker",
   "DoesColshapeExist",
-  "GetCurrentServerEndpoint",
   "GetEntitiesInRadius",
   "GetEntityHeading",
   "GetEntityHealth",
@@ -72,5 +71,10 @@
   "VimpModeratePlayerChat",
   "VimpPvpCommand",
   "VimpSetGlobalBlips",
-  "VimpSpectate"
+  "VimpSpectate",
+  "req.setCancelHandler",
+  "req.setDataHandler",
+  "res.send",
+  "res.write",
+  "res.writeHead"
 ]
