@@ -666,6 +666,8 @@ int voiceApiTest() {
         assert(not MumbleDoesChannelExist('x') and MumbleCreateChannel(5) == nil)
         -- The raw keys answer booleans, and false for a key out of range (the test's keyboard is not read for them).
         assert(type(IsRawKeyDown(0x45)) == 'boolean' and type(IsDisabledRawKeyUp(0x45)) == 'boolean')
+        -- The test host has no ViceHook or foreground game window.
+        assert(type(GetGamepadAxes) == 'function' and GetGamepadAxes() == nil and GetGamepadButtons() == nil)
         assert(not IsRawKeyDown(0) and not IsRawKeyUp(256) and not DisableRawKeyThisFrame(999) and not IsRawKeyPressed('E'))
         RegisterCommand('removevoice', function()
             MumbleClearVoiceChannel()

@@ -134,6 +134,14 @@ function GetActivePlayers() end
 ---@return string|nil #Numeric UDP address and port, or nil when disconnected.
 function GetCurrentServerEndpoint() end
 
+--- Reads the two controller sticks from ViceHook in the range -1 to 1.
+--- Returns nil when the game lacks focus, no controller is connected or ViceHook lacks pad support. The same merged pad as GetGamepadButtons is available to focused pages. Apply a dead zone in the resource. Check for the function on older clients.
+---@return number|nil #Left stick horizontal axis, positive right.
+---@return number|nil #Left stick vertical axis, positive up.
+---@return number|nil #Right stick horizontal axis, positive right.
+---@return number|nil #Right stick vertical axis, positive up.
+function GetGamepadAxes() end
+
 --- Finds the ground Z elevation beneath a 3D world position.
 --- Wraps GTA VI's GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD to return (found, z) like FiveM.
 ---@param x number|VimpVector3 #X coordinate (or a vector3).

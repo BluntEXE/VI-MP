@@ -3047,6 +3047,21 @@
       "example": "if DisableRawKeyThisFrame(0x47) then -- G, for this resource only\nend"
     },
     {
+      "name": "GetGamepadAxes",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "leftX", "type": "number|nil", "desc": "Left stick horizontal axis, positive right."},
+        {"name": "leftY", "type": "number|nil", "desc": "Left stick vertical axis, positive up."},
+        {"name": "rightX", "type": "number|nil", "desc": "Right stick horizontal axis, positive right."},
+        {"name": "rightY", "type": "number|nil", "desc": "Right stick vertical axis, positive up."}
+      ],
+      "summary": "Reads the two controller sticks from ViceHook in the range -1 to 1.",
+      "notes": "Returns nil when the game lacks focus, no controller is connected or ViceHook lacks pad support. The same merged pad as GetGamepadButtons is available to focused pages. Apply a dead zone in the resource. Check for the function on older clients."
+    },
+    {
       "name": "GetVimpMovementInput",
       "category": "Input & Keymaps",
       "side": "client",

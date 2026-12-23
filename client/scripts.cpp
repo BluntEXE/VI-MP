@@ -3604,9 +3604,6 @@ int h_block_keys(lua_State* L) {
 }
 
 bool gameFocused();
-// GetGamepadButtons (VI:MP): the pad's XINPUT_GAMEPAD_* buttons (A is cross, B circle), or nil with no pad, the game
-// not in front, or a ViceHook without getPadState. ViceHook's merged pads (XInput, and larp's SDL pads), never blocked:
-// while a page holds the keyboard, blockGameInput hides the d-pad, A and B from every other reader of the pad.
 // FiveM's IsRawKey* functions (rawkeys.h): read once a frame by the tick, from a script's first ask on.
 rawkeys::State g_raw;
 bool g_rawFocused = false;  // whether keys counted at the latest tick
@@ -3628,14 +3625,38 @@ int h_raw_key_disable(lua_State* L) {
     return 1;
 }
 
-int h_pad_buttons(lua_State* L) {
+// Both queries use ViceHook's merged XInput and SDL pads. Even a focused
+// resource page can read the pad, but background games cannot.
+bool readGamepad(VhPad& pad) {
     using PadFn = BOOL (*)(VhPad*);  // looked up: getPadState is newer than ViceHook 0.3.2 (sdk/inc/main.h)
     static const PadFn get = reinterpret_cast<PadFn>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "getPadState"));
-    VhPad pad{};
     const bool front = nui::ingame() ? gameFocused() : gameFocused() || (nui::focused() && nui::helperFocused());
-    if (front && get && get(&pad)) lua_pushinteger(L, pad.buttons);
+    return front && get && get(&pad);
+}
+
+int h_pad_buttons(lua_State* L) {
+    VhPad pad{};
+    if (readGamepad(pad)) lua_pushinteger(L, pad.buttons);
     else lua_pushnil(L);
     return 1;
+}
+
+constexpr double stickAxis(SHORT value) {
+    return value / (value < 0 ? 32768.0 : 32767.0);
+}
+static_assert(stickAxis(-32768) == -1.0 && stickAxis(0) == 0.0 && stickAxis(32767) == 1.0);
+
+int h_pad_axes(lua_State* L) {
+    VhPad pad{};
+    if (!readGamepad(pad)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushnumber(L, stickAxis(pad.thumbLX));
+    lua_pushnumber(L, stickAxis(pad.thumbLY));
+    lua_pushnumber(L, stickAxis(pad.thumbRX));
+    lua_pushnumber(L, stickAxis(pad.thumbRY));
+    return 4;
 }
 
 int h_block_mouse(lua_State* L) {
@@ -3923,7 +3944,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"server_endpoint", h_server_endpoint}, {"game_build", h_game_build},
         {"voice", h_voice}, {"voice_ptt", h_voice_ptt}, {"voice_talking", h_voice_talking}, {"voice_state", h_voice_state},
         {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap},
-        {"raw_key", h_raw_key}, {"raw_key_disable", h_raw_key_disable}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
+        {"raw_key", h_raw_key}, {"raw_key_disable", h_raw_key_disable}, {"block_keys", h_block_keys},
+        {"pad_buttons", h_pad_buttons}, {"pad_axes", h_pad_axes},
         {"movement_input", h_movement_input}, {"launcher_language", h_launcher_language},
         {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
