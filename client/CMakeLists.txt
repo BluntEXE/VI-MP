@@ -517,6 +517,9 @@ target_compile_options(aim_test PRIVATE /W4 /EHsc /utf-8)
 
 # combat_test: PvP decisions with no game (combat.h: whose damage a copy's drop is, health that follows, HURTs).
 add_executable(combat_test combat_test.cpp)
+# gameevents_test: which losses become gameEventTriggered (gameevents.h), no game.
+add_executable(gameevents_test gameevents_test.cpp)
+target_compile_options(gameevents_test PRIVATE /W4 /EHsc /utf-8)
 target_compile_options(combat_test PRIVATE /W4 /EHsc /utf-8)
 
 # chatedit_test: the chat's entry line as a text field (chatedit.h: cursor, selection, words, paste, history), no game.

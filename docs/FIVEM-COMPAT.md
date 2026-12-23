@@ -183,9 +183,10 @@ registry (section 9). `entityCreated` runs when a player claims a vehicle or a s
 kind after the entity; `entityRemoved` when one goes, with the last owner, the kind and why
 ([RESOURCES.md](RESOURCES.md)).
 
-**Needs research.** `gameEventTriggered` and the `CEventNetwork...` events (damage, death, entering a vehicle) come
-from GTA V's network event system. In GTA VI the equivalent has to be found, or emulated by comparing state every
-frame. The `baseevents` resource (`baseevents:onPlayerDied`, `enteredVehicle`) is pure Lua over natives and will
+**Partly there.** `gameEventTriggered`, on the client, with `CEventNetworkEntityDamage` (players and people hurt or
+killed) and `CEventNetworkPlayerEnteredVehicle`, in FiveM's places. GTA V raises them from its network event system;
+VI:MP makes them from the hits it passes and the health it sees, so vehicle damage, `CEventNetworkVehicleUndrivable`
+and the other `CEvent...` do not exist ([CLIENT-API.md](CLIENT-API.md#game-events) lists the differences). The `baseevents` resource (`baseevents:onPlayerDied`, `enteredVehicle`) is pure Lua over natives and will
 work as soon as those natives exist.
 
 ## 3. Exports
