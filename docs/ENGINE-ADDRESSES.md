@@ -12,6 +12,52 @@ and `client/pendingguard.h`, which carry their own notes today.)
 - **Status column:** *source* = taken from the project named, not yet run by us; *seen* = VI:MP ran it in the game
   (say in which version).
 
+## Vehicle tuning
+
+`client/vehicle_shop.h` reads the vehicle's current shop on the game script thread. The calling
+conventions and component layout come from [ACDevkit's mod shop research](https://kerosene.gg/research/vehicles/mod-shop-and-parts/)
+and [vehmods.cpp](https://github.com/ACDevkit/Kerosene/blob/317a47d02d49ac0213890f505a673fddfa875d18/src/vehmods.cpp).
+All entries below require the build stamp above and matching 16-byte function signatures. The signatures
+were checked against the local 1.0.2.1 image. Slot enumeration and ordinary fits have been
+observed on the Banshee and Thrax. A local Banshee refit (kit 0x03033181, preset 0) reproduced
+153 fitted items and the slot readings after two passes. The first pass requested 61 removals
+and 66 additions on a 148-item target. The second removed one extra item. This is a local
+readback test, independent of replication.
+
+| RVA | Use and check | Status |
+| --- | --- | --- |
+| 0x00C51680 | Existing script reference lookup. Require a live vehicle and the vehicle ECS type at +0x9C. | seen, pendingguard |
+| 0x04E68150 | Existing appearance component lookup by ECS ID. Kit +0x2E0, preset +0x2E4, fitted count +0x304, definition pointers +0x308, hash at definition +0x20. Check pointers, limit count to 2048 and repeat the identity and fitted read after enumeration. | source for fitted items |
+| 0x03816DB0 | Enumerate slots (u32 ECS ID, output list pointer). At most 2048 slots. | source |
+| 0x03817190 | Enumerate slot options (u32 ECS ID, u32 slot, output list pointer). At most 131072 items per snapshot. | source |
+| 0x0AB83EB8, 0x0AB83EC0 | Optional part catalogue pointer and record base. Count +0x14 (max 262144), offset array +0x18. Check the first fitted record pointer against this array. Read each record's standalone flag at +0x19 and hash at +0x20. Reject metadata on invalid pointers or non-boolean flags. | [ViceHook vehicle parts research](https://github.com/0x000NULL/vicehook/blob/a91d04538361aacdb3ab553ce732d128ee76a3dd/docs/research/vehicle-parts.md), read only |
+| 0x04D9C130 | Release the game-owned data pointer of a completed query. Lists have u32 capacity, u32 count and a pointer to u32 hashes. Reject over-capacity results. | source |
+| 0x01244DC0 | Read a fitted item (u32 output pointer, u32 ECS ID, u32 slot). | source |
+
+Single-slot removal and fitting use the existing vehicle natives in `vehsync.h` (0xBAF45734DD937C4E and
+0xF8D9720AB9633C40, including the final false argument on fit). No raw item definitions are accepted
+from scripts. No writes to component memory or preset changes are needed.
+The slot an item fits in comes from the native 0xAC7E989CA0303B7A (item; 0xFFFFFFFF for none), which reads no vehicle.
+
+The local refit path follows [ViceHook vehicle parts](https://github.com/0x000NULL/vicehook/blob/a91d04538361aacdb3ab553ce732d128ee76a3dd/src/vehparts.cpp).
+The native handlers at 0x04A7E390 and 0x04A8CF40 reference the lock at 0x0AAD44E0. The installed
+component has addition and removal queue pointers at +0x288 and +0x290. A null queue is empty.
+The count at queue +0xC must be at most 4096. Check this before submitting a restore and again
+under the lock. Check the captured model, kit, preset, part hashes and all target definition pointers.
+
+| RVA | Use | First 16 bytes, build 1794606036 |
+| --- | --- | --- |
+| 0x00004B40 | Enter the native lock | `41 57 41 56 56 57 55 53 48 83 EC 28 8B 69 1C 48` |
+| 0x04D9DAB0 | Leave the native lock | `48 8B 01 FF 49 10 75 2A 49 B8 00 00 00 00 FF FF` |
+| 0x03D1E200 | Remove (component, item hash, 0) | `41 57 41 56 56 57 55 53 48 83 EC 68 48 89 CE 48` |
+| 0x03D1E560 | Install (component, definition, 0, expand) | `41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 58` |
+
+Only the refit path temporarily marks a linked definition as standalone at +0x19. The game
+requires this to remove a part or replace a linked part already in the slot. Compute expansion
+from the original flag first. Check page writability before changing a zero flag and restore
+every change in a finally block after each call, before releasing the lock. No page permissions
+are changed. An engine exception disables further tuning requests for the process.
+
 ## Vehicle deformation
 
 The source is the 1.0.2.1 image above, traced from native 0x22F74E670A7452D6 (capture) and
@@ -670,6 +716,9 @@ Before a write, the client saves the glyphs at `data + 0x80`, the eight decoded 
 the flags at `C1E + 0x510`. It checks the encoding before applying the shader, copies the centred text to C1E,
 sets flag bit 0 and checks both copies. On failure it checks the object and components again before restoring
 the saved fields. A verification mismatch also refreshes the old plate. A game call fault skips that refresh.
+A blank plate is eight spaces through the same calls, the character the encoder pads a short text with. It reads as
+blank only while C1E holds eight spaces and flag bit 0 is set, because a text the game has not made yet may decode to
+spaces too. Status *not seen*: no one has looked at a fully blank plate in the game yet.
 An unsupported build, a fault or a failed restore disables plate access for the session. No vehicle pointer
 survives the call.
 
@@ -696,3 +745,43 @@ another item, another livery nor `SET_VEHICLE_FIXED` changes what is drawn, and 
 emptied. While the item is on, the game also writes the text at the start of the plate and keeps it there. The client
 writes only strings that hold the item's text, reads each one back, and puts the game's texts back when it leaves a
 server.
+
+## 3D interaction prompts and list menu items (`client/native_interactions.cpp`)
+
+Allows client Lua scripts to set literal UTF-8 labels and input control overrides on 3D `CPlayerAction` prompts,
+toggle built-in prompt visibility by name hash, and insert literal UTF-8 items into the game's 3D interaction list
+menu. Addresses are for build `1794606036` (1.0.2.1); status *seen* on 2026-12-21 under VODKA with custom ATM and
+vending machine interactions.
+
+| Name | RVA | Use | Signature in 1.0.2.1 |
+|---|---|---|---|
+| `kLock` | `0x00004B40` | Enter the UI/script guard lock (same as `native_blip_names.cpp`) | `41 57 41 56 56 57 55 53 48 83 EC 28` |
+| `kUnlock` | `0x04D9DAB0` | Leave the guard lock | `48 8B 01 FF 49 10 75 2A 49 B8` |
+| `kGuard` | `0x0AAD44E0` | Global guard lock instance (same as `native_blip_names.cpp`) | — |
+| `kApplyText` | `0x020F48D0` | `void (int actionHandle, const char* utf8)`: sets literal UTF-8 label on a `CPlayerAction` | `41 56 56 57 53 48 83 EC 38 48 89 D3` |
+| `kActionPool` | `0x0A9B3F48` | Global pointer to `CPlayerAction` pool (`+0x0` items, `+0x8` stride, `+0xC` capacity; slot `+0x24` nameHash, `+0x8C` flags, `+0x2E8`/`+0x2EA` input IDs) | — |
+| `kUiAppInit` | `0x04EC8B40` | `void ()`: makes sure the UI app system is up (same as `mapreveal.h`) | `E9 1B 00 00 00 CC CC CC CC CC CC CC` |
+| `kListMgrGet` | `0x004C2BA0` | `void* ()`: returns the 3D interaction list menu manager from a global (`mov rax, [rip+..]; ret`) | `48 8B 05 41 5F 03 07 C3` |
+| `kListInsert` | `0x0225E620` | `void (void* mgr, const char* utf8, u8 b1, u8 b2, u8 b3, int index)`: inserts a literal UTF-8 item into the list menu | `41 57 41 56 41 54 56 57 55 53 48 83` |
+
+`native_interactions::init` checks the game build stamp and the byte signatures above at startup; any mismatch or
+SEH fault leaves the helpers disabled without affecting the rest of the client. When a resource stops, the input IDs it
+replaced and the hide bits (5 and 28 of `+0x8C`) it turned on go back to what the game had.
+
+## Cinematic camera contexts (`client/slowmo.h`)
+
+Keeps the built-in `camCinematicDirector` contexts from starting: the vehicle crash cutaway in slow motion `0x8EDAEADB`,
+the kill, headshot and stunt ones, and the AFK idle camera `0x37B019E7`, which `SetIdleCamEnabled(true)` allows again.
+The camera a player picks while driving, `0x5B5279AC`, is left to the game. Addresses are for build `1794606036`
+(1.0.2.1); status *seen* on 2026-12-22 under VODKA.
+
+| RVA | Name in the client | What it is |
+|---|---|---|
+| `0x04E761D0` | `kGetCinDir` | `camCinematicDirector* ()`: loads `qword ptr [game+0x98C1478]` (8-byte signature checked) |
+| `0x098C1478` | `kCinDirPtr` | Global pointer to `camCinematicDirector` (`+0x27C` u32 context count, `+0x280` `camCinematicContext**` array) |
+| `0x05069930` | `kCtxUpdate` | `camBaseCinematicContext::Update` (16-byte signature checked); reads active-condition byte from `*(u8**)(ctx + 0x28)` |
+
+Each context entry's metadata pointer is at `*(void**)ctx` (32-bit hash at `meta + 0x00`) and its condition-result
+pointer is at `ctx + 0x28`. Pointing it at a zero byte of the client keeps `ctx + 0x18` intact, so a context already
+running ends cleanly. The array is read again each frame, and every pointer goes back before `vimp.asi` unloads. Any
+signature mismatch or SEH fault leaves the cinematic contexts untouched.

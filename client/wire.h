@@ -10,17 +10,19 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "vehicle_tuning.h"
 
 namespace wire {
 
 // ---- protocol (same as proto/src/lib.rs) -------------------------------------------------------
 constexpr uint16_t kVersion = 2;
 constexpr uint8_t KIND_HELLO_PLATES = 64;
+constexpr uint8_t KIND_HELLO_BLANK_PLATES = 76;
 constexpr uint8_t NODE_PLATE = 26;
 enum : uint8_t {
     HELLO = 1, MOVE = 2, BYE = 3, PING = 4, PONG = 5,
     WELCOME = 10, REFUSE = 11, SNAPSHOT = 12, CONNECTING = 16, REL = 20, ACK = 21,
-    REL_BATCH = 22, TOKEN_WRAP = 23, SNAPSHOT_QUANT = 24, GLOBAL_BLIPS = 25,
+    REL_BATCH = 22, TOKEN_WRAP = 23, SNAPSHOT_QUANT = 24, GLOBAL_BLIPS = 25, SNAPSHOT_PACKED = 26,
 };
 enum : uint8_t { SNAP_SPIN = 1, SNAP_ACK = 2 };
 enum : uint8_t {
@@ -29,7 +31,7 @@ enum : uint8_t {
 };
 enum : uint8_t {
     NET_BATCH = 1 << 0, NET_QUANT = 1 << 1, NET_DELTA = 1 << 2, NET_TOKEN = 1 << 3,
-    NET_PLAYER_BASELINE = 1 << 4,
+    NET_PLAYER_BASELINE = 1 << 4, NET_PACKED = 1 << 5,
 };
 enum : uint8_t { ITEM_ENTITY = 1, ITEM_GONE = 2, ITEM_NODE = 3, ITEM_EVENT = 4, ITEM_CLAIM = 5, ITEM_BLOB = 6, ITEM_PLAYER_BASELINE = 7 };
 enum : uint8_t { ENTITY_PLAYER = 1, ENTITY_VEHICLE = 2, ENTITY_PED = 3 };
@@ -37,6 +39,56 @@ enum : uint8_t { ENTITY_PLAYER = 1, ENTITY_VEHICLE = 2, ENTITY_PED = 3 };
 constexpr uint8_t KIND_HELLO_DEFORMATION = 65, KIND_DEFORMATION = 66;
 // C12: windows and tyres broken on a copy go to the car's owner (proto/src/blob.rs).
 constexpr uint8_t KIND_HELLO_VEH_HITS = 68, KIND_VEH_HIT = 69;
+constexpr uint8_t KIND_HELLO_TUNING = 70, KIND_TUNING = 71, KIND_TUNING_ASK = 77;
+constexpr size_t kMaxTuning = 26 + 4 * tuning::kMaxInstalled;
+constexpr size_t kMaxTuningAsk = 6 + 4 * 64;
+
+// Little endian on the client. Never send a definition pointer, shop slot or Lua capture token.
+inline std::vector<uint8_t> vehicleTuning(uint16_t net, uint16_t epoch, uint32_t revision,
+                                          const tuning::Equipment& equipment) {
+    if (!net || !revision || tuning::validate(equipment)) return {};
+    const uint16_t count = static_cast<uint16_t>(equipment.installed.size());
+    std::vector<uint8_t> data(26 + count * 4);
+    std::memcpy(data.data(), &net, 2);
+    std::memcpy(data.data() + 2, &epoch, 2);
+    std::memcpy(data.data() + 4, &revision, 4);
+    std::memcpy(data.data() + 8, &equipment.model, 8);
+    std::memcpy(data.data() + 16, &equipment.kit, 4);
+    std::memcpy(data.data() + 20, &equipment.preset, 4);
+    std::memcpy(data.data() + 24, &count, 2);
+    std::memcpy(data.data() + 26, equipment.installed.data(), count * 4);
+    return data;
+}
+
+inline bool readVehicleTuning(const std::vector<uint8_t>& data, uint16_t& net, uint16_t& epoch,
+                              uint32_t& revision, tuning::Equipment& equipment) {
+    if (data.size() < 30 || data.size() > kMaxTuning) return false;
+    uint16_t count;
+    std::memcpy(&count, data.data() + 24, 2);
+    if (data.size() != 26u + 4u * count) return false;
+    std::memcpy(&net, data.data(), 2);
+    std::memcpy(&epoch, data.data() + 2, 2);
+    std::memcpy(&revision, data.data() + 4, 4);
+    std::memcpy(&equipment.model, data.data() + 8, 8);
+    std::memcpy(&equipment.kit, data.data() + 16, 4);
+    std::memcpy(&equipment.preset, data.data() + 20, 4);
+    equipment.installed.resize(count);
+    std::memcpy(equipment.installed.data(), data.data() + 26, 4u * count);
+    return net && revision && !tuning::validate(equipment);
+}
+
+// What a server script wants on our vehicle: slots to empty, then items to fit.
+inline bool readTuningAsk(const std::vector<uint8_t>& data, uint16_t& net, uint16_t& epoch,
+                          tuning::Hashes& emptied, tuning::Hashes& items) {
+    if (data.size() < 10 || data.size() > kMaxTuningAsk || data.size() != 6u + 4u * (data[4] + data[5])) return false;
+    std::memcpy(&net, data.data(), 2);
+    std::memcpy(&epoch, data.data() + 2, 2);
+    emptied.resize(data[4]);
+    items.resize(data[5]);
+    if (!emptied.empty()) std::memcpy(emptied.data(), data.data() + 6, 4 * emptied.size());
+    if (!items.empty()) std::memcpy(items.data(), data.data() + 6 + 4 * emptied.size(), 4 * items.size());
+    return net && !tuning::contains(emptied, 0) && !tuning::contains(items, 0);
+}
 constexpr size_t kMaxDeformation = 8 + 24 + 256 * 2 + 2048 * 12;
 
 inline std::vector<uint8_t> deformation(uint16_t net, uint16_t epoch, uint32_t revision, const std::string& shape) {
@@ -237,6 +289,33 @@ struct QuantEntry {
     Pose pose;
 };
 
+// Rebuild the same full quantized packet. The previous row is local to this datagram.
+inline bool unpackSnapshot(const uint8_t* b, size_t n, std::vector<uint8_t>& out) {
+    if (n < 9 || b[8] > 1) return false;
+    const size_t header = b[8] ? 17 : 9;
+    if (n < header) return false;
+    out.assign(b, b + header);
+    out[2] = SNAPSHOT_QUANT;
+    Reader r{b + header, n - header};
+    uint8_t row[25]{};
+    for (unsigned i = 0; i < b[7]; ++i) {
+        const auto changed = r.get<uint32_t>();
+        if (!r.ok || (changed >> sizeof(row))) return false;
+        for (size_t j = 0; j < sizeof(row); ++j) {
+            if (changed & (1u << j)) row[j] = r.get<uint8_t>();
+        }
+        const auto mask = row[6];
+        if (!r.ok || (mask & ~(Q_ROT | Q_SPIN)) != (Q_POS | Q_HEADING | Q_VEL | Q_FLAGS)) return false;
+        const size_t tail = ((mask & Q_ROT) ? 4 : 0) + ((mask & Q_SPIN) ? 6 : 0);
+        if (r.n < tail) return false;
+        out.insert(out.end(), row, row + sizeof(row));
+        out.insert(out.end(), r.p, r.p + tail);
+        r.p += tail;
+        r.n -= tail;
+    }
+    return r.n == 0;
+}
+
 struct QuantDecoder {
     std::deque<std::pair<uint32_t, std::map<uint16_t, Pose>>> history;
     uint32_t lastSnapTick = 0;
@@ -267,7 +346,15 @@ struct QuantDecoder {
         out.clear();
         hasAck = false;
         ackUpto = ackMask = 0;
-        if (n < 9 || b[0] != 'V' || b[1] != 'M' || b[2] != SNAPSHOT_QUANT) return false;
+        if (n < 9 || b[0] != 'V' || b[1] != 'M') return false;
+        std::vector<uint8_t> expanded;
+        if (b[2] == SNAPSHOT_PACKED) {
+            if (!unpackSnapshot(b, n, expanded)) return false;
+            b = expanded.data();
+            n = expanded.size();
+        } else if (b[2] != SNAPSHOT_QUANT) {
+            return false;
+        }
         Reader r{b + 3, n - 3};
         tickOut = r.get<uint32_t>();
         uint8_t count = r.get<uint8_t>();

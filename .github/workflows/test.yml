@@ -292,7 +292,7 @@ jobs:
         run: |
           cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:VICEHOOK_DIR" -DVIMP_JS=ON -DVIMP_CSHARP=ON
           if ($LASTEXITCODE) { throw 'VI:MP client configure failed' }
-          $tests = @('aim_test', 'blast_test', 'burst_test', 'combat_test', 'crashlog_test', 'deformation_test', 'emote_test', 'freeroam_handoff_test', 'fuel_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'indoors_test', 'interp_test', 'jitter_test', 'loadscreen_test', 'localplate_test', 'map_catalog_test', 'mapper_test', 'moved_test', 'nui_profile_test', 'nui_surface_generation_test', 'platesync_test', 'profiler_test', 'propshare_test', 'rawkeys_test', 'ride_test', 'scriptpeds_test', 'signtext_test', 'stun_test', 'syscursor_test', 'tow_test', 'voice_local_test')
+          $tests = @('aim_test', 'blast_test', 'burst_test', 'combat_test', 'crashlog_test', 'deformation_test', 'emote_test', 'freeroam_handoff_test', 'fuel_test', 'handheld_runtime_off_test', 'handheld_runtime_on_test', 'indoors_test', 'interp_test', 'jitter_test', 'loadscreen_test', 'localplate_test', 'map_catalog_test', 'mapper_test', 'moved_test', 'nui_profile_test', 'nui_surface_generation_test', 'platesync_test', 'profiler_test', 'propshare_test', 'rawkeys_test', 'ride_test', 'scriptpeds_test', 'signtext_test', 'stun_test', 'syscursor_test', 'tow_test', 'tuningsync_test', 'voice_local_test')
           # Both targets build the same C# client project after linking; keep those builds separate.
           cmake --build build/client --config Release --parallel --target vimp
           if ($LASTEXITCODE) { throw 'VI:MP build failed' }
@@ -315,10 +315,14 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "build/client/Release/scripts_test.exe" --session-test
           if ($LASTEXITCODE) { throw "Client session API test failed" }
+          & "build/client/Release/scripts_test.exe" --presence-test
+          if ($LASTEXITCODE) { throw "Client presence API test failed" }
           & "build/client/Release/scripts_test.exe" --voice-api-test
           if ($LASTEXITCODE) { throw "Client voice API test failed" }
           & "build/client/Release/scripts_test.exe" --plate-test
           if ($LASTEXITCODE) { throw "Vehicle plate API test failed" }
+          & "build/client/Release/scripts_test.exe" --tuning-test
+          if ($LASTEXITCODE) { throw "Vehicle tuning API test failed" }
           & "build/client/Release/scripts_test.exe" --ped-test
           if ($LASTEXITCODE) { throw "Client ped API test failed" }
           & "build/client/Release/scripts_test.exe" --prop-test
@@ -329,6 +333,10 @@ jobs:
           if ($LASTEXITCODE) { throw "Client network API test failed" }
           & "build/client/Release/scripts_test.exe" --vehicle-jobs-test
           if ($LASTEXITCODE) { throw "Client vehicle job lifecycle test failed" }
+          & "build/client/Release/scripts_test.exe" --weapon-remove-test
+          if ($LASTEXITCODE) { throw "Client weapon removal API test failed" }
+          & "build/client/Release/scripts_test.exe" --idle-cam-test
+          if ($LASTEXITCODE) { throw "Client idle camera API test failed" }
 
       - name: Test bounded NUI device-loss diagnostics (no game)
         if: steps.scope.outputs.changed == 'true'
