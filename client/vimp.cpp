@@ -1735,6 +1735,7 @@ struct Remote : anim::CopyFight {
     // Its player's fight and what its copy does of it: anim::CopyFight.
     bool meleeFacedSaid = false;       // melee_at_us=0: "faces us" logged for this fight
     uint64_t reactsAt = 0;             // its copy reacts to a blow since then
+    anim::WalksOff walksOff;           // ... while its player walks away
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
     uint32_t meleeLeashes = 0;
     uint32_t strikeMove = 0;           // the last move its copy was told against us, and when
@@ -6437,7 +6438,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
 
     // Stances (down, ducking, climbing) and punches: while one plays, no walk order and no placing.
     if (stanceRemote(id, rm, p, now)) return;
-    if (meleeRemote(id, rm, p.pos, now)) return;
+    if (meleeRemote(id, rm, p, now)) return;
 
     // Where it is and how fast it falls (for blend: the vertical speed stays the game's).
     float zVel = 0;

@@ -431,6 +431,31 @@ static void steps() {
     CHECK(meleeData(m, false).size() == 23 && meleeAiFights(back.movesCome, kMeleeAiAfterMs));
 }
 
+// Its player struck: does it still stand there, or did it walk away? One frame each 16 ms.
+static uint64_t walksAwayAt(uint64_t reactsAt, uint64_t from, uint64_t to, float mps, uint64_t gapAt = 0) {
+    WalksOff w;
+    for (uint64_t t = 1000; t < 6000; t += 16) {
+        if (gapAt && t >= gapAt && t < gapAt + 400) continue;
+        if (w.look(t >= from && t < to ? mps : 0.0f, t, t >= reactsAt ? reactsAt : 0)) return t;
+    }
+    return 0;
+}
+
+static void walksAway() {
+    CHECK(!walksAwayAt(2000, 2000, 3083, 2.5f));  // the longest stagger that was seen
+    CHECK(!walksAwayAt(2000, 2000, 3002, 4.4f));  // thrown
+    CHECK(!walksAwayAt(2000, 2000, 6000, 0.9f));  // stepping about
+    const uint64_t walks = walksAwayAt(2000, 2500, 6000, 1.5f), ran = walksAwayAt(2000, 1500, 6000, 5.0f);
+    CHECK(walks >= 2500 + kWalksOffMs && walks < 2500 + kWalksOffMs + 40);
+    CHECK(ran >= 2000 && ran < 2000 + kWalksOffMs + 40);
+    WalksOff struck;  // struck as it runs: the reaction is given its time
+    bool cut = false;
+    for (uint64_t t = 1500; t < 2000 + kWalksOffMs; t += 16) cut = struck.look(5.0f, t, t >= 2000 ? 2000 : t) || cut;
+    CHECK(!cut);
+    const uint64_t gap = walksAwayAt(1, 2000, 6000, 1.5f, 2300);  // not drawn for a while: counted from there
+    CHECK(gap >= 2700 + kWalksOffMs);
+}
+
 int main() {
     everyBlowOnce();
     itsOwnRival();
@@ -441,6 +466,7 @@ int main() {
     whatIsSaid();
     blowProof();
     steps();
+    walksAway();
     std::printf("melee_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

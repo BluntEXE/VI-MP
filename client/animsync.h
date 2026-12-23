@@ -1513,7 +1513,8 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     }
 }
 
-// While its player's move plays, the copy is slid to its pose without ending the move (its tasks and IK are kept).
+// While its player's move plays, or it reacts to a blow, the copy is slid to its pose without ending the move (its tasks
+// and IK are kept).
 void meleeSlide(Remote& rm, const float pose[3], uint64_t now) {
     const float dt = now > rm.moveSlidAt && now - rm.moveSlidAt < 100 ? (now - rm.moveSlidAt) / 1000.0f : 0.016f;
     rm.moveSlidAt = now;
@@ -1762,17 +1763,24 @@ void meleeWatch(Ped me, uint64_t now) {
     }
 }
 
-// Every frame for a remote: its player's moves on its copy (meleeMoveFrame), slid to its pose while they last; between
-// them it follows its pose. For an older client, which sends no moves: TASK_COMBAT_PED at whom it fights, renewed every
-// 2 s at most. True: the copy gets no walk order this frame.
-bool meleeRemote(uint16_t id, Remote& rm, const float pose[3], uint64_t now) {
+// Every frame for a remote: its player's moves on its copy (meleeMoveFrame), slid to its pose while they last, and while
+// it reacts to a blow; between them it follows its pose. For an older client, which sends no moves: TASK_COMBAT_PED at
+// whom it fights, renewed every 2 s at most. True: the copy gets no walk order this frame.
+bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
+    const float* pose = p.pos;
     meleeMoveFrame(id, rm, now);
+    const bool walksOff = rm.walksOff.look(std::hypot(p.vel[0], p.vel[1]), now, rm.reactsAt);
+    // A reaction carries the copy up to 2 m (a throw 4 m), its player's only as far as its pose goes. Left where it ended,
+    // the next blows hit the air beside it, and 3 s later it was placed (2026-12-23). It takes no walk order meanwhile.
     if (rm.reactsAt && !rm.moveWant && !rm.dead) {
         Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
-        if (anim::reactionCut(now - rm.reactsAt, std::hypot(c.x - pose[0], c.y - pose[1])) && pedOrdersOk(rm.ped)) {
+        if ((walksOff || anim::reactionCut(now - rm.reactsAt, std::hypot(c.x - pose[0], c.y - pose[1]))) && pedOrdersOk(rm.ped)) {
             TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
             rm.reactsAt = 0;
             meleeLetGo(rm);
+        } else {
+            meleeSlide(rm, pose, now);
+            return true;
         }
     }
     // A player's fight often ends with the blow still in the air (0.5-1 s each, 21-12): the copy's move goes on to its end.

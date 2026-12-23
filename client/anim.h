@@ -208,6 +208,23 @@ inline bool ownMove(uint32_t current, bool reaction, uint32_t wanted, uint32_t p
 constexpr uint64_t kReactionKeepMs = 2600;
 inline bool reactionCut(uint64_t sinceMs, float offPoseM) { return sinceMs >= kReactionKeepMs && offPoseM > kMeleeLeashM; }
 
+// Its player walks away by itself, whatever its copy still plays. A reaction moves a player too, but never this long: over
+// 1 m/s for 1.08 s at most (a stagger; a throw of 4.5 m takes 1.0 s), measured on copies whose player stood still (2026-12-23).
+constexpr float kWalksOffMps = 1.0f;
+constexpr uint64_t kWalksOffMs = 1200;
+struct WalksOff {
+    uint64_t since = 0, last = 0;
+    // Every frame, with the speed of the pose drawn. `from`: when the reaction began (0 none): what its player walked before
+    // it does not count.
+    bool look(float mps, uint64_t now, uint64_t from) {
+        if (now - last > 250) since = 0;  // not looked at meanwhile
+        last = now;
+        if (mps <= kWalksOffMps) since = 0;
+        else if (!since) since = now;
+        return since && now - (since > from ? since : from) >= kWalksOffMs;
+    }
+};
+
 // After a knock-out blow of ours that its player survives, a copy may stand and react, but its game starts none of the moves
 // it is told (4 of 11 such blows on 23-12, once for 20 s): the game's wounded mark, now taken off it (combatsync.h,
 // endWound). Should a copy stop for another reason, this is what is left: a copy struck since its last move that then
