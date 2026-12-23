@@ -246,6 +246,9 @@ constexpr float kFacesUsRad = 1.5707963f;
 inline bool facesUs(float heading, float toUs) { return std::fabs(std::remainder(toUs - heading, 6.2831853f)) <= kFacesUsRad; }
 inline float blowHeading(float heading, bool atUs, float toUs) { return atUs && facesUs(heading, toUs) ? toUs : heading; }
 
+// Part of the way (k, 0 to 1) from one heading to another, the short way round.
+inline float turnPart(float from, float to, float k) { return from + std::remainder(to - from, 6.2831853f) * k; }
+
 // What to do this frame with the move a copy is told. `plays`: it plays that move now; `current`: the move it plays (0
 // between moves, or not known); `asks`: how many times it was told this one. A copy that plays the move before it was
 // ever told is still in its player's previous one, the same (two jabs in a row): cut and told, like any other move. So is

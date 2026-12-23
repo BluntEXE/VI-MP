@@ -1521,15 +1521,17 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     }
 }
 
-// While its player's move plays, or it reacts to a blow, the copy is slid to its pose without ending the move (its tasks
-// and IK are kept).
-void meleeSlide(Remote& rm, const float pose[3], uint64_t now) {
+// While its player's move plays, or it reacts to a blow, the copy is slid to its pose, and turned to `heading`, without
+// ending the move (its tasks and IK are kept).
+void meleeSlide(Remote& rm, const float pose[3], float heading, uint64_t now) {
     const float dt = now > rm.moveSlidAt && now - rm.moveSlidAt < 100 ? (now - rm.moveSlidAt) / 1000.0f : 0.016f;
     rm.moveSlidAt = now;
     Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
     const float dx = pose[0] - c.x, dy = pose[1] - c.y, d = std::hypot(dx, dy);
-    if (d < 0.02f || d > 3.0f) return;
     const float k = 1.0f - std::exp(-8.0f * dt);
+    const float has = ENTITY::GET_ENTITY_HEADING(rm.ped);
+    if (std::fabs(std::remainder(heading - has, 6.2831853f)) > 0.05f) ENTITY::SET_ENTITY_HEADING(rm.ped, anim::turnPart(has, heading, k));
+    if (d < 0.02f || d > 3.0f) return;
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(c.x + dx * k, c.y + dy * k, c.z), TRUE, TRUE, FALSE, -1.0f);
 }
 
@@ -1788,13 +1790,14 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             rm.reactsAt = 0;
             meleeLetGo(rm);
         } else {
-            meleeSlide(rm, pose, now);
+            meleeSlide(rm, pose, p.heading, now);
             return true;
         }
     }
     // A player's fight often ends with the blow still in the air (0.5-1 s each, 21-12): the copy's move goes on to its end.
     if (rm.movePlaying && !rm.moveWant) {
-        meleeSlide(rm, pose, now);
+        const bool atUs = rm.moveTarget == g_myId;
+        meleeSlide(rm, pose, anim::blowHeading(p.heading, atUs, atUs ? headingTo(rm.ped, PLAYER::PLAYER_PED_ID()) : 0.0f), now);
         return true;
     }
     if (rm.moveWant && rm.moveAsks) return true;

@@ -465,6 +465,12 @@ static void headings() {
     CHECK(near(blowHeading(270 * deg, true, 250 * deg), 250 * deg));  // at us: where we are here
     CHECK(near(blowHeading(350 * deg, true, 20 * deg), 20 * deg) && near(blowHeading(-170 * deg, true, 170 * deg), 170 * deg));
     CHECK(near(blowHeading(270 * deg, true, 90 * deg), 270 * deg));   // its player throws it backwards
+    float h = 350 * deg;  // turned through north, never the long way round
+    for (int i = 0; i < 60; ++i) {
+        h = turnPart(h, 20 * deg, 0.12f);
+        CHECK(std::fabs(std::remainder(h - 5 * deg, 6.2831853f)) < 16 * deg);
+    }
+    CHECK(std::fabs(std::remainder(h - 20 * deg, 6.2831853f)) < 0.1f * deg);
     CHECK(facesUs(0, 80 * deg) && !facesUs(0, 100 * deg) && facesUs(10 * deg, 300 * deg) && !facesUs(10 * deg, 200 * deg));
 }
 
