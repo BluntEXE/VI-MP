@@ -433,14 +433,14 @@ function RegisterNuiCallbackType(name) end
 function RegisterRawKeymap(name, onDown, onUp, vkCode) end
 
 --- Takes every GTA VI weapon item but the hands out of the local player's inventory.
---- FiveM's second argument is not used.
+--- FiveM's second argument is not used. As RemoveWeaponFromPed, the game keeps the weapons that came with the save.
 ---@param ped integer #Must be the local player's ped (PlayerPedId()).
 ---@return boolean #True once the game was asked to take every weapon out (or there was none), false on failure.
 ---@return string|nil #Failure reason ('refused', 'not allowed') when ok is false.
 function RemoveAllPedWeapons(ped) end
 
 --- Takes a GTA VI weapon item out of the local player's inventory.
---- Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.
+--- Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Weapons a resource gave are removed; the game keeps the ones that came with the save (VI:MP's base save gives five), so check with HasPedGotWeapon. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.
 ---@param ped integer #Must be the local player's ped (PlayerPedId()).
 ---@param weapon string|integer #GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash.
 ---@return boolean #True once the game was asked to take the weapon out, false on failure.

@@ -1771,7 +1771,7 @@
         {"name": "reason", "type": "string|nil", "desc": "Failure reason ('not carried', 'refused', 'not allowed') when ok is false."}
       ],
       "summary": "Takes a GTA VI weapon item out of the local player's inventory.",
-      "notes": "Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.",
+      "notes": "Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Weapons a resource gave are removed; the game keeps the ones that came with the save (VI:MP's base save gives five), so check with HasPedGotWeapon. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.",
       "example": "local ok, err = RemoveWeaponFromPed(PlayerPedId(), 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT')"
     },
     {
@@ -1787,7 +1787,7 @@
         {"name": "reason", "type": "string|nil", "desc": "Failure reason ('refused', 'not allowed') when ok is false."}
       ],
       "summary": "Takes every GTA VI weapon item but the hands out of the local player's inventory.",
-      "notes": "FiveM's second argument is not used.",
+      "notes": "FiveM's second argument is not used. As RemoveWeaponFromPed, the game keeps the weapons that came with the save.",
       "example": "RemoveAllPedWeapons(PlayerPedId())"
     },
     {

@@ -390,7 +390,9 @@ int drawItem(uint64_t pedObject, uint32_t id, uint64_t item) {
 // _REMOVE_WEAPON_FROM_PED_BY_GUID(ped, item GUID, reason): takes one item out of a ped's inventory, with joaat("default")
 // as the reason. The native and the reason are from ViceHook's research notes (docs/research/weapon-wheel.md); that
 // the GUID is itemGuid() of the item findItem() gives was checked in story mode on build 1794606036 (2026-12-22): the
-// item left the inventory and the weapon wheel, could not be drawn, and could be given again and drawn after.
+// item left the inventory and the weapon wheel, could not be drawn, and could be given again and drawn after. In a
+// VI:MP session (0.3.8-beta.1) a weapon given with GiveWeaponToPed went at once; the weapons of the base save were
+// asked to go and stayed (the game keeps them; HAS_PED_GOT_WEAPON still says yes).
 constexpr uint64_t kRemoveWeaponByGuid = 0x6E7EEB7AAE3C48EAull;
 constexpr uint32_t kRemoveReason = 0xE4DF46D5u;
 
