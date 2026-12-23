@@ -468,6 +468,13 @@ pub const KIND_HELLO_VEH_HITS: u8 = 68;
 /// sender is in its routing bucket within VEH_HIT_REACH of it, at most VEH_HITS_PER_S a second from one sender.
 /// Server to client: break them on your vehicle (its next VEHSTATE takes them to everyone).
 pub const KIND_VEH_HIT: u8 = 69;
+/// Empty both ways after HELLO_VEHICLES. The session can exchange full vehicle equipment.
+pub const KIND_HELLO_TUNING: u8 = 70;
+/// Both ways, reliable. Owner's proposal or server's accepted revision (see `tuning`).
+pub const KIND_TUNING: u8 = 71;
+/// Server -> a vehicle's owner that said HELLO_TUNING: parts a server script wants on it (see `tuning_ask`). The owner
+/// fits them and reports what the vehicle has then in KIND_TUNING.
+pub const KIND_TUNING_ASK: u8 = 77;
 
 /// W13, props a script made for everyone (`CreateObject` with isNetwork true). 70 and 71 are taken by pending features.
 /// Client to server, after WELCOME (empty): "I share the props my scripts make for everyone, and show the others'".
@@ -843,8 +850,9 @@ impl Asm {
         }
         if !self.skip {
             let limit = match kind {
-                KIND_HELLO_DEFORMATION => 0,
+                KIND_HELLO_DEFORMATION | KIND_HELLO_TUNING => 0,
                 KIND_DEFORMATION => MAX_DEFORMATION,
+                KIND_TUNING => MAX_TUNING,
                 _ => MAX_BLOB,
             };
             if self.buf.len() + data.len() > limit {
@@ -994,6 +1002,89 @@ pub fn owner(net: u16, owner: u16, epoch: u16, reason: u8) -> Vec<u8> {
 pub fn read_owner(b: &[u8]) -> Option<(u16, u16, u16, u8)> {
     let u = |i: usize| -> Option<u16> { Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?)) };
     Some((u(0)?, u(2)?, u(4)?, *b.get(6)?))
+}
+
+const MAX_INSTALLED: usize = 2048;
+const MAX_TUNING: usize = 26 + 4 * MAX_INSTALLED;
+
+/// The most items and slots in one KIND_TUNING_ASK.
+pub const MAX_TUNING_ASK: usize = 64;
+
+/// Whether a server script may ask for these: 1 to 64 in all, none 0 or repeated within its kind.
+pub fn valid_tuning_ask(items: &[u32], emptied: &[u32]) -> bool {
+    let distinct = |list: &[u32]| list.iter().enumerate().all(|(i, x)| *x != 0 && !list[..i].contains(x));
+    (1..=MAX_TUNING_ASK).contains(&(items.len() + emptied.len())) && distinct(items) && distinct(emptied)
+}
+
+/// The slots to empty first, then the items to fit. Empty when `valid_tuning_ask` says no.
+pub fn tuning_ask(net: u16, epoch: u16, items: &[u32], emptied: &[u32]) -> Vec<u8> {
+    if !valid_tuning_ask(items, emptied) {
+        return Vec::new();
+    }
+    let mut body = Vec::with_capacity(6 + 4 * (items.len() + emptied.len()));
+    body.extend_from_slice(&net.to_le_bytes());
+    body.extend_from_slice(&epoch.to_le_bytes());
+    body.push(emptied.len() as u8);
+    body.push(items.len() as u8);
+    for x in emptied.iter().chain(items) {
+        body.extend_from_slice(&x.to_le_bytes());
+    }
+    body
+}
+
+/// The installed definitions, including linked parts, in the owner's installation order.
+/// The receiving game checks definitions against its own catalogue before fitting them.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Equipment {
+    pub model: u64,
+    pub kit: u32,
+    pub preset: u32,
+    pub installed: Box<[u32]>,
+}
+
+/// A full replacement, never a delta against a previous revision. Replays use the current ownership epoch.
+pub fn tuning(net: u16, epoch: u16, revision: u32, parts: &Equipment) -> Vec<u8> {
+    if !(1..=MAX_INSTALLED).contains(&parts.installed.len()) {
+        return Vec::new();
+    }
+    let mut body = Vec::with_capacity(26 + 4 * parts.installed.len());
+    body.extend_from_slice(&net.to_le_bytes());
+    body.extend_from_slice(&epoch.to_le_bytes());
+    body.extend_from_slice(&revision.to_le_bytes());
+    body.extend_from_slice(&parts.model.to_le_bytes());
+    body.extend_from_slice(&parts.kit.to_le_bytes());
+    body.extend_from_slice(&parts.preset.to_le_bytes());
+    body.extend_from_slice(&(parts.installed.len() as u16).to_le_bytes());
+    for &item in &parts.installed {
+        body.extend_from_slice(&item.to_le_bytes());
+    }
+    body
+}
+
+pub fn read_tuning(body: &[u8]) -> Option<(u16, u16, u32, Equipment)> {
+    if !(30..=MAX_TUNING).contains(&body.len()) {
+        return None;
+    }
+    let net = u16::from_le_bytes(body[..2].try_into().ok()?);
+    let epoch = u16::from_le_bytes(body[2..4].try_into().ok()?);
+    let revision = u32::from_le_bytes(body[4..8].try_into().ok()?);
+    let model = u64::from_le_bytes(body[8..16].try_into().ok()?);
+    let kit = u32::from_le_bytes(body[16..20].try_into().ok()?);
+    let preset = u32::from_le_bytes(body[20..24].try_into().ok()?);
+    let count = u16::from_le_bytes(body[24..26].try_into().ok()?) as usize;
+    if net == 0 || revision == 0 || model == 0 || body.len() != 26 + 4 * count {
+        return None;
+    }
+    let mut unique = std::collections::HashSet::with_capacity(count);
+    let mut installed = Vec::with_capacity(count);
+    for bytes in body[26..].chunks_exact(4) {
+        let item = u32::from_le_bytes(bytes.try_into().ok()?);
+        if item == 0 || !unique.insert(item) {
+            return None;
+        }
+        installed.push(item);
+    }
+    Some((net, epoch, revision, Equipment { model, kit, preset, installed: installed.into_boxed_slice() }))
 }
 
 const MAX_GROUPS: usize = 256;
@@ -1503,6 +1594,54 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    #[test]
+    fn a_tuning_ask_has_a_fixed_layout_and_refuses_what_makes_no_sense() {
+        assert_eq!(tuning_ask(2, 1, &[u32::MAX, 5], &[9]), [2, 0, 1, 0, 1, 2, 9, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 5, 0, 0, 0]);
+        let many: Vec<u32> = (1..=MAX_TUNING_ASK as u32 + 1).collect();
+        for (items, emptied) in [(&[][..], &[][..]), (&[0], &[]), (&[4, 4], &[]), (&[1], &[2, 2]), (&many, &[])] {
+            assert!(tuning_ask(2, 1, items, emptied).is_empty());
+        }
+        assert_eq!(tuning_ask(2, 1, &many[1..], &[]).len(), 6 + 4 * MAX_TUNING_ASK);
+    }
+
+    #[test]
+    fn tuning_round_trips_in_order_and_rejects_ambiguous_or_malformed_equipment() {
+        let parts = Equipment { model: 0xFEDC_BA98_7654_3210, kit: 0, preset: 0, installed: Box::new([u32::MAX, 1]) };
+        let packet = tuning(2, 0, 1, &parts);
+        assert_eq!(packet, [
+            2, 0, 0, 0, 1, 0, 0, 0, 0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe,
+            0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0xff, 0xff, 0xff, 0xff, 1, 0, 0, 0,
+        ]);
+        assert_eq!(read_tuning(&packet), Some((2, 0, 1, parts)));
+        for n in 0..packet.len() {
+            assert!(read_tuning(&packet[..n]).is_none());
+        }
+        for range in [0..2, 4..8, 8..16, 24..26, 26..30, 30..34] {
+            let mut bad = packet.clone();
+            bad[range].fill(0);
+            assert!(read_tuning(&bad).is_none());
+        }
+        let mut bad = packet.clone();
+        bad[30..].fill(0xff);
+        assert!(read_tuning(&bad).is_none());
+        bad = packet;
+        bad.push(0);
+        assert!(read_tuning(&bad).is_none());
+        let parts = Equipment { model: 7, kit: u32::MAX, preset: 5, installed: (1..=MAX_INSTALLED as u32).rev().collect() };
+        let packet = tuning(9, u16::MAX, u32::MAX, &parts);
+        assert_eq!(packet.len(), 8218);
+        let mut asm = Asm::default();
+        let mut bad = packet.clone();
+        bad[24..26].copy_from_slice(&2049u16.to_le_bytes());
+        bad.extend_from_slice(&2049u32.to_le_bytes());
+        assert!(read_tuning(&bad).is_none());
+        assert!(feed(&mut asm, split(KIND_HELLO_TUNING, &[1])).is_empty());
+        assert!(feed(&mut asm, split(KIND_TUNING, &bad)).is_empty());
+        let out = feed(&mut asm, split(KIND_TUNING, &packet));
+        assert_eq!(out.len(), 1);
+        assert_eq!(read_tuning(&out[0].1), Some((9, u16::MAX, u32::MAX, parts)));
     }
 
     #[test]

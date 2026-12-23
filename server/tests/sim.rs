@@ -1776,6 +1776,87 @@ mod handover {
         client.blobs.iter().filter(|(k, _)| *k == blob::KIND_DEFORMATION).map(|(_, b)| b.clone()).collect()
     }
 
+    fn tuning(car: u16, epoch: u16, revision: u32, count: u32) -> Vec<u8> {
+        let parts = blob::Equipment {
+            model: 7, kit: 0x03033181, preset: 0,
+            installed: (1..=count).rev().map(|n| n | (revision << 24)).collect(),
+        };
+        blob::tuning(car, epoch, revision, &parts)
+    }
+
+    fn kits(client: &Client) -> Vec<Vec<u8>> {
+        client.blobs.iter().filter(|(k, _)| *k == blob::KIND_TUNING).map(|(_, b)| b.clone()).collect()
+    }
+
+    #[test]
+    fn tuning_replays_before_geometry_under_loss_and_survives_scope_and_handover() {
+        let near = [0.0, 5.0];
+        let (mut w, ids, car) = setup(Conditions::bad(0.10), 205, &near);
+        let (a, b) = (ids[0], ids[1]);
+        let drive = |w: &mut World, xs: &[f32]| tick(w, &ids, xs, car, 1.0, &[]);
+        w.cl[a].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.cl[a].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.cl[a].set_node(car, NODE_APPEARANCE, appearance(7, 0));
+        w.run(1500, |w| drive(w, &near));
+        let first = tuning(car, 0, 1, 153);
+        w.cl[a].send_blob(blob::KIND_TUNING, &first);
+        w.cl[a].send_blob(blob::KIND_DEFORMATION, &blob::deformation(car, 0, 1, &bodywork(0.25)));
+        w.run(2500, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[a]), vec![first.clone()], "owner receives its accepted revision");
+        assert!(kits(&w.cl[b]).is_empty(), "legacy viewer");
+        w.cl[b].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.cl[b].send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
+        w.run(2000, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[b]), vec![first.clone()], "replay on late negotiation");
+        let far = [0.0, 5000.0];
+        w.run(1500, |w| drive(w, &far));
+        assert!(!w.cl[b].remotes.contains_key(&car));
+        // A maximum-size kit alone fills the ordinary send window.
+        let second = tuning(car, 0, 2, 2048);
+        w.cl[a].send_blob(blob::KIND_TUNING, &second);
+        w.run(4000, |w| drive(w, &far));
+        assert_eq!(kits(&w.cl[b]), vec![first.clone()]);
+        w.run(4000, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[b]), vec![first, second]);
+        let order: Vec<_> = w.cl[b].blobs.iter().map(|(k, _)| *k)
+            .filter(|&k| k == blob::KIND_TUNING || k == blob::KIND_DEFORMATION).collect();
+        assert_eq!(order, [blob::KIND_TUNING, blob::KIND_DEFORMATION, blob::KIND_TUNING, blob::KIND_DEFORMATION]);
+        w.cl[b].request_seat_jack(car, -1);
+        w.run(4000, |w| drive(w, &near));
+        assert_eq!(w.core.vehicle_owner(car), Some((w.id(b), 1)));
+        assert_eq!(kits(&w.cl[b]).last(), Some(&tuning(car, 1, 2, 2048)));
+        w.cl[a].send_blob(blob::KIND_TUNING, &tuning(car, 0, 3, 80));
+        let third = tuning(car, 1, 3, 149);
+        w.cl[b].send_blob(blob::KIND_TUNING, &third);
+        w.run(2500, |w| drive(w, &near));
+        assert_eq!(kits(&w.cl[a]).last(), Some(&third));
+        assert_eq!(kits(&w.cl[b]).last(), Some(&third));
+    }
+
+    #[test]
+    fn tuning_survives_the_last_player_leaving_without_scripts_or_dents() {
+        let (mut w, ids, car) = setup(Conditions::PERFECT, 206, &[0.0]);
+        let a = ids[0];
+        w.cl[a].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.cl[a].set_node(car, NODE_APPEARANCE, appearance(7, 0));
+        w.run(500, |w| tick(w, &ids, &[0.0], car, 1.0, &[]));
+        w.cl[a].send_blob(blob::KIND_TUNING, &tuning(car, 0, 1, 153));
+        w.run(500, |w| tick(w, &ids, &[0.0], car, 1.0, &[]));
+        w.net.send(w.now, a + 1, SERVER, w.cl[a].bye());
+        w.dead[a] = true;
+        w.run(1000, |_| {});
+        assert!(w.core.player_ids().is_empty());
+        assert_eq!(w.core.vehicle_owner(car), Some((0, 1)));
+        let back = w.add("P0");
+        w.cl[back].hello_vehicles();
+        w.cl[back].send_blob(blob::KIND_HELLO_TUNING, &[]);
+        w.run(1000, |w| w.walk(back, at(80.0)));
+        assert_eq!(kits(&w.cl[back]), vec![tuning(car, 1, 1, 153)]);
+        w.run(2000, |w| tick(w, &[back], &[1.0], car, 1.0, &[]));
+        assert_eq!(w.core.vehicle_owner(car), Some((w.id(back), 2)));
+        assert_eq!(kits(&w.cl[back]).last(), Some(&tuning(car, 2, 1, 153)));
+    }
+
     #[test]
     fn deformation_survives_loss_late_negotiation_scope_and_handover() {
         let near = [0.0, 5.0];

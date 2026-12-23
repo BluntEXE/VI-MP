@@ -484,6 +484,8 @@ the server and a distance filter. Cars are in progress.
   no game sends them: armour, maximum health, livery, and colours as FiveM numbers them.
   Both sides support `GetVehicleNumberPlateText` and `SetVehicleNumberPlateText`. The client uses a local handle,
   the server uses the vehicle network id. A server assignment takes priority over owner changes.
+  Vehicle mods (`SetVehicleMod`, `ToggleVehicleMod`...) are numbered per type and model in GTA V. GTA VI has items in
+  slots instead, by hash: `GetVehicleTuning` and `SetVehicleTuningPart` and, on the server, `SetVehicleTuningParts`.
   `GetIsVehicleEngineRunning` neither: `kEngineOn` only says that the owner sits in a vehicle whose engine is not
   wrecked.
   Server resources can also enumerate the same ped and vehicle snapshots with

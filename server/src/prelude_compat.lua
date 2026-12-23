@@ -436,6 +436,26 @@ if IS_SERVER then
 	end
 	function GetVehicleNumberPlateText(vehicle) return host.vehicle_plate(tonumber(vehicle) or 0) end
 	function SetVehicleNumberPlateText(vehicle, text) return host.set_vehicle_plate(tonumber(vehicle) or 0, text) end
+	-- Every part fitted on a vehicle, by item hash, as its owner's game reported it (nil: no report yet).
+	-- SetVehicleTuningParts asks that game to fit `items` and to empty the slots in `emptied`; the rest stays. A hash
+	-- comes as GetHashKey gives it or unsigned; a name is turned into one.
+	local function hashes(list)
+		if list == nil then return {} end
+		if type(list) ~= 'table' then return nil end
+		local out = {}
+		for i, x in ipairs(list) do
+			if type(x) == 'string' then x = host.joaat(x) end
+			x = math.tointeger(x)
+			if not x then return nil end
+			out[i] = x
+		end
+		return out
+	end
+	function GetVehicleTuningParts(vehicle) return host.vehicle_parts(tonumber(vehicle) or 0) end
+	function SetVehicleTuningParts(vehicle, items, emptied)
+		items, emptied = hashes(items), hashes(emptied)
+		return items ~= nil and emptied ~= nil and host.set_vehicle_parts(tonumber(vehicle) or 0, items, emptied)
+	end
 	-- A vehicle away for everyone, its owner's game too. A player's ped is not deleted: false.
 	function DeleteEntity(ent) return host.delete_entity(tonumber(ent) or 0) end
 	function DeleteVehicle(vehicle) return GetEntityType(vehicle) == 2 and DeleteEntity(vehicle) end
