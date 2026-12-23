@@ -808,11 +808,14 @@ struct LostView {
     int left = 0;            // whole seconds to go
     float frac = 1.0f;       // the time left, 1 to 0 (the bar)
     bool dropped = false;    // the countdown ran out: disconnected
+    bool chosen = false;     // dropped because the player left (the pause menu's Disconnect)
 };
 
 inline void lostBox(const LostView& v) {
     const std::string title = v.dropped ? "DISCONNECTED" : "CONNECTION LOST";
-    const std::string line = v.dropped
+    const std::string line = v.dropped && v.chosen
+        ? "You left " + v.server + ". Pick a server to play on again."
+        : v.dropped
         ? v.server + " stopped answering. Join again from the launcher."
         : "No answer from " + v.server + ". " + std::string("Disconnecting") + " in " +
               std::to_string(v.left) + " s unless it comes back.";

@@ -153,6 +153,8 @@ struct Env {
     // Null result means the game accepted the request, otherwise a reason.
     const char* (*setOutfitPiece)(uint32_t hash, uint32_t variant, bool remove) = nullptr;
     const char* (*replaceOutfitItem)(uint32_t hash, uint32_t variant) = nullptr;
+    // RebuildPlayerOutfit: what the player's own ped wears, built again as a whole. Null: the build started, else why not.
+    const char* (*rebuildOutfit)() = nullptr;
     // On-demand reads, separate from the network cache. Null on success.
     const char* (*readOutfit)(bool components, std::vector<std::array<uint32_t, 3>>& rows) = nullptr;
     // GetPlayerOutfit: what the player's own ped wears as last read (outfitsync.h, once a second): the item's hash,

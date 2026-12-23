@@ -69,6 +69,7 @@ runs, as before, and puts theirs back after.
 | `N` | Hold to talk (or "Open microphone" in F2) |
 | `G` | Get in a car as a passenger |
 | `F2` | The VI:MP menu: Servers (Enter twice restarts the game on one), Settings (interface, chat, voice; saved at once), Debug. Tab switches pages |
+| `Esc` | The game's pause menu, with two entries after Settings, each asking first: Disconnect (on a server: leaves it and stays in the game) and Quit Game, in the game's language. Not there with modsdk's loader, which has its own entry there |
 | `F3` | Show or hide the player list |
 | `F8` | The console ([CONSOLE.md](CONSOLE.md)) |
 | `F11` | Debug panel, once "Debug panel" is on in F2 |

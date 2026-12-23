@@ -2122,6 +2122,20 @@
       "example": "local st = GetPlayerOutfitRefsState()"
     },
     {
+      "name": "RebuildPlayerOutfit",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "started", "type": "boolean", "desc": "True once the game started the build."},
+        {"name": "reason", "type": "string", "desc": "Why not, when false."}
+      ],
+      "summary": "VI:MP extension: builds what the local player wears again as a whole.",
+      "notes": "For pieces put on one by one with SetPlayerOutfitPiece(): a hair colour on an NPC model shows only after the build. Once a second at most ('busy' before that, or while a piece is loading). Not defined in older clients.",
+      "example": "if SetPlayerOutfitPiece(0x88F3B695) then\n    Wait(1000)\n    if RebuildPlayerOutfit then RebuildPlayerOutfit() end\nend"
+    },
+    {
       "name": "SetPlayerOutfit",
       "category": "Game Helpers",
       "side": "client",

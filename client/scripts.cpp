@@ -3099,6 +3099,14 @@ int h_set_outfit_piece(lua_State* L) {
     lua_pushstring(L, reason);
     return 2;
 }
+// RebuildPlayerOutfit(): true once the build started, or false and why.
+int h_rebuild_outfit(lua_State* L) {
+    const char* reason = g_env.rebuildOutfit ? g_env.rebuildOutfit() : "not available";
+    lua_pushboolean(L, !reason);
+    if (!reason) return 1;
+    lua_pushstring(L, reason);
+    return 2;
+}
 int h_replace_outfit_item(lua_State* L) {
     const lua_Integer hash = luaL_checkinteger(L, 1);
     const lua_Integer variant = luaL_optinteger(L, 2, 0);
@@ -3864,6 +3872,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
         {"set_outfit_piece", h_set_outfit_piece},
+        {"rebuild_outfit", h_rebuild_outfit},
         {"replace_outfit_item", h_replace_outfit_item}, {"get_player_outfit_refs", h_get_player_outfit_refs},
         {"set_player_outfit_refs", h_set_player_outfit_refs}, {"player_outfit_refs_state", h_player_outfit_refs_state},
         {"scan_player_bones", h_scan_bones}, {"preview_player_bones", h_preview_bones}, {"clear_player_bones", h_clear_bones},
