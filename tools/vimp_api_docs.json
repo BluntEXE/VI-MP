@@ -2604,6 +2604,36 @@
       "example": "local res = GetCurrentResourceName()"
     },
     {
+      "name": "StartResource",
+      "category": "Resources",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "resourceName", "type": "string", "desc": "Resource to start."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True if it is started or will be; false if it is not installed or the caller may not."}
+      ],
+      "summary": "Starts a resource, as ExecuteCommand('start <name>').",
+      "notes": "Runs as principal 'resource.<name>' and needs command.start (add_ace resource.myadmin command.start allow). The resource starts once the calling handler has returned, so GetResourceState still says 'stopped' until then. onResourceStarting can cancel it.",
+      "example": "if not StartResource('mapmanager') then print('mapmanager is missing') end"
+    },
+    {
+      "name": "StopResource",
+      "category": "Resources",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "resourceName", "type": "string", "desc": "Resource to stop."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True if it is started and will be stopped; false otherwise."}
+      ],
+      "summary": "Stops a resource, as ExecuteCommand('stop <name>').",
+      "notes": "Needs command.stop for principal 'resource.<name>'. The resource stops once the calling handler has returned.",
+      "example": "StopResource('race-map')"
+    },
+    {
       "name": "GetResourceState",
       "category": "Resources",
       "side": "shared",

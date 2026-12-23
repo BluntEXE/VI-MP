@@ -866,6 +866,27 @@ impl Runtime {
                 Ok(())
             })?,
         )?;
+        let (h, v, r) = (host.clone(), vms.clone(), res.clone());
+        t.set(
+            "start_stop",
+            lua.create_function(move |_, (verb, name): (String, String)| {
+                // StartResource and StopResource: ExecuteCommand('start <name>') with the resource's rights, and
+                // whether it will be done. True for one already started; false for one that is not there.
+                let started = v.lock().unwrap().iter().any(|x| x.name == name);
+                let mut h = h.lock().unwrap();
+                let who = [format!("resource.{r}")];
+                let queued = match verb.as_str() {
+                    "start" if started => return Ok(h.acl.check_any(&who, "command.start")),
+                    "start" if h.resource_catalog.contains_key(&name) => Self::queue_resource_command(&mut h, &who, "start", Some(name)),
+                    "stop" if started => Self::queue_resource_command(&mut h, &who, "stop", Some(name)),
+                    _ => return Ok(false),
+                };
+                if let Err(e) = &queued {
+                    h.out.push(Out::Print(format!("{r}: {e}")));
+                }
+                Ok(queued.is_ok())
+            })?,
+        )?;
         let (h, v) = (host.clone(), vms.clone());
         t.set(
             "execute_as",
@@ -1914,6 +1935,19 @@ impl Runtime {
 
     /// A command line (from the console, source 0, or a player). True if it is a known command.
     /// `as_principal`: who runs it when it is not the console or a player (a resource's ExecuteCommand).
+    /// `start`, `stop`, `restart`, `ensure` or `refresh` as `who`, for the manager: main.rs runs it once the script
+    /// that asked has returned. Err: why not, for the console.
+    fn queue_resource_command(h: &mut Host, who: &[String], cmd: &str, name: Option<String>) -> Result<(), String> {
+        if !h.acl.check_any(who, &format!("command.{cmd}")) {
+            return Err(format!("Access denied for command {cmd}."));
+        }
+        if cmd != "refresh" && name.is_none() {
+            return Err(format!("usage: {cmd} <resource>"));
+        }
+        h.out.push(Out::Resource { verb: cmd.to_string(), name });
+        Ok(())
+    }
+
     fn run_command(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, line: &str, src: u16, as_principal: Option<&str>) -> bool {
         let line = line.trim().trim_start_matches('/');
         let words = crate::resources::words(line);
@@ -1925,12 +1959,8 @@ impl Runtime {
                 (None, 0) => vec![ace::CONSOLE.to_string()],
                 (None, id) => Self::principals(&h, id),
             };
-            if !h.acl.check_any(&who, &format!("command.{cmd}")) {
-                h.out.push(Out::Print(format!("Access denied for command {cmd}.")));
-            } else if cmd != "refresh" && words.len() < 2 {
-                h.out.push(Out::Print(format!("usage: {cmd} <resource>")));
-            } else {
-                h.out.push(Out::Resource { verb: cmd, name: words.get(1).cloned() });
+            if let Err(e) = Self::queue_resource_command(&mut h, &who, &cmd, words.get(1).cloned()) {
+                h.out.push(Out::Print(e));
             }
             return true;
         }

@@ -266,6 +266,18 @@ function SetPlayerRoutingBucket(playerId, bucket) end
 ---@return integer #Iterator handle for FindKvp() and EndFindKvp().
 function StartFindKvp(prefix) end
 
+--- Starts a resource, as ExecuteCommand('start <name>').
+--- Runs as principal 'resource.<name>' and needs command.start (add_ace resource.myadmin command.start allow). The resource starts once the calling handler has returned, so GetResourceState still says 'stopped' until then. onResourceStarting can cancel it.
+---@param resourceName string #Resource to start.
+---@return boolean #True if it is started or will be; false if it is not installed or the caller may not.
+function StartResource(resourceName) end
+
+--- Stops a resource, as ExecuteCommand('stop <name>').
+--- Needs command.stop for principal 'resource.<name>'. The resource stops once the calling handler has returned.
+---@param resourceName string #Resource to stop.
+---@return boolean #True if it is started and will be stopped; false otherwise.
+function StopResource(resourceName) end
+
 --- Temporarily bans a player for 10 minutes and disconnects them.
 --- Persisted in bans.json beside server.cfg when started with --cfg.
 ---@param playerId integer|string #Player server ID.
