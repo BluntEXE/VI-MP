@@ -10100,6 +10100,7 @@ void netDisconnect(uint64_t now) {
     polishsync::reset();
     tuningsync::reset();
     deformationsync::reset();
+    wsync::reset();  // a clock the server stopped runs again
     g_controlsVersion.clear();
     scripts::reset();
     gesync::reset();
