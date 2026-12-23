@@ -235,6 +235,26 @@ int main() {
         for (int i = 0; i < 10; ++i) up = frame(0.70f, false, true, 6.0f);
         check(!up, "sprinting with the head up again stands it up");
     }
+    {
+        // A copy crouched while it aims (animsync.h): stood up by the game, it is crouched again; a low one is left alone.
+        auto run = [](float head, bool known, uint64_t ms) {
+            crouch::Hold hold;
+            hold.given(1000);
+            int given = 0;
+            for (uint64_t t = 1000; t < 1000 + ms; t += 16)
+                if (hold.due(t) && hold.step(known, 0.70f, head, t)) ++given;
+            return given;
+        };
+        check(run(0.30f, true, 20000) == 0, "a copy still crouched is not given the crouch again");
+        check(run(0.55f, true, 20000) == 0, "a crouched aim that lifts the head some is left alone");
+        check(run(0.70f, false, 20000) == 0, "a head it cannot read never asks for it");
+        check(run(0.70f, true, 1500) == 0, "it has 1.5 s to go down first");
+        check(run(0.70f, true, 1900) == 1, "stood up by the game: crouched again within 1.9 s");
+        const int many = run(0.70f, true, 20000);
+        check(many >= 8 && many <= 13, "one that will not go down is asked at most every 1.5 s");
+        crouch::Hold idle;
+        check(!idle.due(99999), "a copy never crouched is not looked at");
+    }
     std::printf("crouch_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

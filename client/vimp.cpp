@@ -1738,6 +1738,8 @@ struct Remote {
     bool crouchTaskOn = false;
     uint64_t crouchTaskCheckAt = 0, crouchTaskCheckUntil = 0;
     crouch::Verify crouchVerify;
+    crouch::Hold crouchHold;  // a crouched copy the game stood up is crouched again
+    int crouchAgain = 0;      // how many times, for the log
     uint64_t crouchCheckUntil = 0;
     uint64_t crouchAt = 0, crouchCheckAt = 0;
     float crouchHeadBefore = 0;
@@ -4488,6 +4490,8 @@ void forgetBodyPlayback(Remote& rm) {
     rm.crouchTaskOn = false;
     rm.crouchTaskCheckAt = rm.crouchTaskCheckUntil = 0;
     rm.crouchVerify = {};
+    rm.crouchHold = {};
+    rm.crouchAgain = 0;
     rm.crouchState = 0;
     rm.crouchAt = rm.crouchCheckAt = rm.crouchCheckUntil = 0;
     rm.crouchHeadBefore = rm.duckHeadBefore = 0;

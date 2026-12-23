@@ -1125,6 +1125,12 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // every 1.5 s (142 times in 6 minutes of the crouch lane on 21-12, their head check rarely saw it low), and at every
     // turn of the lane the copy ran ahead at 2.5 m/s whatever pace it was given, 6 m past its player. Whether it lowers
     // this body's head is checked as for them (two readings from 700 ms on); if not, it is taken back and they go on.
+    // Aiming stood it up again 2-3 s into shooting (kit run of 23-12, 4 of 4). Read from the exe: the code that ends an
+    // aim (0x4ae8590) puts a crouched ped back to standing, and so do two more places of the gun code (0x4b38980,
+    // 0x4b39310), all three unless the ped's config flag 123 is set. The task sets the crouch and not the flag;
+    // 0xD1E1C64DF6DEA04F (PED, (ped, int, BOOL), no name in our tables) sets the same crouch (0xa00f00) and the flag,
+    // and takes the flag off when it is given 0. So it goes with the task both times, and the head is watched after it.
+    constexpr uint64_t kSetCrouch = 0xD1E1C64DF6DEA04Full;
     if (g_cfg.duckSync && rm.crouchTask != 2) {
         const bool want = ducking && m <= anim::M_WALK && speed < 3.0f;
         if (want != rm.crouchTaskOn) {
@@ -1140,7 +1146,9 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             if (!want) rm.crouchTaskCheckAt = 0;
             bb(id, want ? "crouch-task" : "crouch-task-end");
             vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, want ? 1 : 0, FALSE);  // TASK_SET_CROUCH_MOVEMENT
+            vh::invoke<void>(kSetCrouch, rm.ped, want ? 1 : 0, FALSE);
             rm.crouchTaskOn = want;
+            rm.crouchHold.given(now);
             logf("duck: player %u (%s) %s: TASK_SET_CROUCH_MOVEMENT", id, rm.name.c_str(), want ? "crouches" : "stands up");
         }
         if (rm.crouchTask == 0 && rm.crouchTaskCheckAt && now >= rm.crouchTaskCheckAt) {
@@ -1160,10 +1168,24 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                     rm.crouchTask = 1;
                 } else {
                     rm.crouchTask = 2;
-                    if (pedOrdersOk(rm.ped)) vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, 0, FALSE);  // taken back
+                    if (pedOrdersOk(rm.ped)) {  // taken back
+                        vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, 0, FALSE);
+                        vh::invoke<void>(kSetCrouch, rm.ped, 0, FALSE);
+                    }
                     rm.crouchTaskOn = false;
                     rm.crouchState = 0;
                 }
+            }
+        }
+        if (rm.crouchTask == 1 && rm.crouchTaskOn && rm.crouchHold.due(now) && pedOrdersOk(rm.ped)) {
+            float head = 0;
+            const bool read = rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, head);
+            if (rm.crouchHold.step(read, rm.crouchHeadBefore, head, now)) {
+                // Only the crouch itself: the task again would cut the aim or the walk it is in.
+                vh::invoke<void>(kSetCrouch, rm.ped, 1, FALSE);
+                if (++rm.crouchAgain <= 20)
+                    logf("duck: player %u (%s): its copy stood up while its player is crouched (head %.2f m over it, %.2f standing): crouched again (%d)",
+                         id, rm.name.c_str(), head, rm.crouchHeadBefore, rm.crouchAgain);
             }
         }
         if (rm.crouchTask != 2) return false;
