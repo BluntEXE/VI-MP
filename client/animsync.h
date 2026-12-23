@@ -1299,6 +1299,7 @@ constexpr uint32_t kMeleeWaitsClip = 2;
 // action's +0x7D: 118 of the 122 moves seen on copies that were only struck had it, 2 of the 114 seen on ours, 23-12).
 struct MeleeNow {
     uint32_t move = 0, clips = 0;
+    uint64_t task = 0;  // the game's task that plays it
     bool reaction = false;
     bool runs = false;  // its animation runs, it does not wait for it any more
 };
@@ -1313,6 +1314,7 @@ bool guardedMeleeMove(uintptr_t base, uint32_t id, MeleeNow& m, uint32_t give) {
         if (!task) return true;
         uint64_t action = *reinterpret_cast<const uint64_t*>(task + 0x128);
         if (action) {
+            m.task = task;
             m.move = *reinterpret_cast<const uint32_t*>(action + 0x10);
             m.reaction = (*reinterpret_cast<const uint8_t*>(action + 0x7D) & 1) != 0;
         }
@@ -1615,7 +1617,7 @@ void meleeOurs(Ped me, uint64_t now) {
     if (our.reaction)
         for (auto& [id, rm] : g_remotes)
             if (meleeStruckUs(rm, now)) our = MeleeNow{};
-    const bool starts = g_melee.starts(our.move, our.clips, now);
+    const bool starts = g_melee.starts(our.move, our.task, our.clips, now);
     if (!starts && now - g_melee.last < 100) return;
     g_melee.last = now;
     bool in = false;

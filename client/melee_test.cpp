@@ -47,7 +47,7 @@ static std::vector<Sent> attack(const std::vector<Blow>& blows, uint64_t end, ui
     for (uint64_t t = 1000; t < end + 1000; t += frameMs) {
         const uint32_t move = playing(blows, t);
         const uint32_t clips = move && t >= startOf(blows, t) + clipsLate ? move ^ kClips : 0;
-        const bool starts = f.starts(move, clips, t);
+        const bool starts = f.starts(move, startOf(blows, t), clips, t);  // each blow has a task of its own
         if (!starts && t - last < 100) continue;
         last = t;
         bool in = t >= blows.front().at && t < end;
@@ -156,6 +156,22 @@ static void everyBlowOnce() {
                     CHECK(watch(attack(b, t, frame), delay, frame, 700) == moves(b));
                     CHECK(watch(attack(b, t, frame, 30), delay, frame, 700) == moves(b));  // the clips named a little later
                 }
+}
+
+// The same move thrown again with no gap (the last two of a knife's combo): only its task is new, and it is a blow too.
+static void noGap() {
+    for (uint64_t frame : {7, 16, 33, 50})
+        for (uint64_t t = 2000; t < 2100; t += 13) {
+            const std::vector<Blow> b = {{t, kJab, 782}, {t + 782, kJab, 1200}, {t + 1982, kHook, 500}, {t + 2482, kHook, 500}};
+            CHECK(watch(attack(b, t + 2982, frame), 100, frame, 700) == moves(b));
+            CHECK(watch(attack(b, t + 2982, frame, 30), 100, frame, 700) == moves(b));
+        }
+    OurFight f;
+    uint32_t action = 0;
+    CHECK(f.starts(kJab, 1, 5, 1000) && f.look(true, 7, kJab, 1000, action) == OurFight::Say::Starts && action == kJab);
+    CHECK(!f.starts(kJab, 2, 5, 1034) && !f.starts(kJab, 2, 5, 1200));  // begun anew at once: one blow
+    CHECK(f.starts(kJab, 3, 5, 1500) && f.look(true, 7, kJab, 1500, action) == OurFight::Say::Again && action == kJab);
+    CHECK(!f.starts(kJab, 3, 5, 1516) && !f.starts(kJab, 3, 5, 1900));
 }
 
 // One jab and away: the fight is over before its copy could begin the blow (it let the first order pass, or start and end
@@ -595,6 +611,7 @@ static void guardLeft() {
 
 int main() {
     everyBlowOnce();
+    noGap();
     itsOwnRival();
     heldBack();
     madeAgain();

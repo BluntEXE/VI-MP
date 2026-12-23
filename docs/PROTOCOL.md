@@ -120,8 +120,8 @@ from them: another client keeps the last text it was sent, or the game's own, un
 Event data: JUMP none; ENTER_VEHICLE u16 vehicle net, i8 seat; LEAVE_VEHICLE u16 vehicle net;
 SHOOT f32 x, y, z, then, after 0.3.5-beta.2, u8 count (the shots it stands for, this one included: an automatic weapon fires faster than the 8 SHOOT a second a game sends; a receiver that knows it fires the rest as bullets of 0 damage from the copy's muzzle, evenly over the time since that player's previous SHOOT; an older one reads the 12 bytes and plays one) (where the shot went: a standing copy fires its own weapon there, else a bullet of 0 damage, `shot_sync`, and keeps its weapon up at it for a moment, `aim_sync`; damage goes as HIT and HURT, see PvP); MELEE u8 phase (1 fights or changes
 target, 0 stops), u16 the target's net id (0: no one), u64 weapon, f32 x, y, z (where the fighter is), then, after
-0.3.5-beta.4, only in a MELEE sent when the fighter starts a move, u32 that move (the game's melee action hash, as
-IS_PED_PERFORMING_MELEE_ACTION compares it): such a MELEE is phase 1 with the same target, so an older receiver reads
+0.3.5-beta.4, only in a MELEE sent when the fighter starts a move (the same one again right after it too), u32 that move
+(the game's melee action hash, as IS_PED_PERFORMING_MELEE_ACTION compares it): such a MELEE is phase 1 with the same target, so an older receiver reads
 its 23 bytes as the fight said again; a receiver that knows it gives the move to the fighter's copy
 (TASK_PUT_PED_DIRECTLY_INTO_MELEE) and goes on as before when the copy does not play it; then, after
 0.3.8-beta.1, u32 the set of animations the fighter's game plays it from (0 or missing: not known; the move and the set

@@ -825,9 +825,14 @@ struct CopyFight {
     }
 };
 
-// Our own fight: which EVENT_MELEE goes out, and when. `starts` every frame with the move and its clips read then, so a
-// blow goes out the frame it starts and the same move twice in a row is two; `look` when it says so, and 10 times a second.
+// Our own fight: which EVENT_MELEE goes out, and when. `starts` every frame with the move, the game's task that plays it
+// and its clips read then, so a blow goes out the frame it starts and the same move twice in a row is two; `look` when it
+// says so, and 10 times a second.
 constexpr uint64_t kMeleeSayAgainMs = 4000;
+// The game gives each move a task of its own (all 1264 of ours that came right after another, 2026-12-23). So the same move
+// in a new task is thrown again with no gap: the last two blows of a knife's combo are, and nobody was told of the second.
+// Begun anew sooner than this (the game does so with a reaction, 34 and 49 ms on) it is still the one already told.
+constexpr uint64_t kMeleeSameAgainMs = 100;
 constexpr uint64_t kMeleeClipsWaitMs = 50;  // the game names a move's clips a frame or two after the move
 struct OurFight {
     enum class Say { Nothing, Starts, Changes, Again, Ends };
@@ -835,10 +840,14 @@ struct OurFight {
     uint16_t target = 0;
     uint64_t saidAt = 0;
     uint32_t move = 0;  // the move last seen on our ped, 0 between moves
+    uint64_t task = 0;  // ... and its task
+    uint64_t moveAt = 0;  // when a move was last said
     uint32_t next = 0;  // a move that started, not sent yet: its clips are not known yet
     uint64_t nextAt = 0;
     // True: `moveNow` just started and can be sent. Until then `look` is given `move`, what we already said.
-    bool starts(uint32_t moveNow, uint32_t clips, uint64_t now) {
+    bool starts(uint32_t moveNow, uint64_t taskNow, uint32_t clips, uint64_t now) {
+        if (moveNow && moveNow == move && taskNow != task && now - moveAt >= kMeleeSameAgainMs) move = next = 0;
+        task = taskNow;
         if (moveNow != next) nextAt = now;
         next = moveNow;
         if (!moveNow) move = 0;
@@ -847,6 +856,7 @@ struct OurFight {
     // `action`: the move to send with it, 0 none.
     Say look(bool in, uint16_t targetNow, uint32_t moveNow, uint64_t now, uint32_t& action) {
         action = moveNow && moveNow != move ? moveNow : 0;
+        if (action) moveAt = now;
         move = moveNow;
         Say say = Say::Nothing;
         if (in != on) say = in ? Say::Starts : Say::Ends;
