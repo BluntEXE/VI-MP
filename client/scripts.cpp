@@ -205,6 +205,7 @@ struct KeyMap {
     bool raw = false;
     bool down = false;
     bool stale = false;
+    keyheld::Motion movement{};
 };
 std::vector<KeyMap> g_keys;
 std::string g_lastError;
@@ -3193,6 +3194,21 @@ int h_raw_keymap(lua_State* L) {
     return 0;
 }
 
+int h_movement_input(lua_State* L) {
+    const auto vk = luaL_checkinteger(L, 1);
+    const auto& name = vmOf(L)->name;
+    keyheld::Motion sample{};
+    for (const auto& k : g_keys) {
+        if (k.raw && k.vk == vk && k.res == name) {
+            sample = k.movement;
+            break;
+        }
+    }
+    lua_pushboolean(L, sample.held);
+    lua_pushinteger(L, sample.tapMs);
+    return 2;
+}
+
 // Only the local launcher's language tag, when available.
 int h_launcher_language(lua_State* L) {
     char code[32];
@@ -3384,7 +3400,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"server_endpoint", h_server_endpoint}, {"game_build", h_game_build},
         {"voice", h_voice}, {"voice_ptt", h_voice_ptt}, {"voice_talking", h_voice_talking}, {"voice_state", h_voice_state},
         {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
-        {"launcher_language", h_launcher_language},
+        {"movement_input", h_movement_input}, {"launcher_language", h_launcher_language},
         {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
         {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_keep_input", h_nui_keep_input},
@@ -4012,14 +4028,30 @@ void tick() {
     if (g_vms.empty()) return;
     // In-game mode the game stays in front: keys count unless a page holds the keyboard (without keepInput).
     static bool wasFocused = false;
-    const bool focused =
-        keyheld::steady((nui::ingame() ? gameFocused() && !nui::keyboardTaken()
-                                       : gameFocused() || (nui::focused() && nui::keepingInput() && nui::helperFocused())) &&
-                            !(g_env.keysTaken && g_env.keysTaken()),
-                        wasFocused);
+    const bool front = gameFocused(), taken = g_env.keysTaken && g_env.keysTaken();
+    const bool gameKeys = nui::ingame() ? front && !nui::keyboardTaken()
+                                         : front || (nui::focused() && nui::keepingInput() && nui::helperFocused());
+    const bool focused = keyheld::steady(gameKeys && !taken, wasFocused);
+    // Keep the existing key mappings' focus and stale-key rules unchanged. A
+    // new game-window press can also prove a movement started after NUI closed.
+    unsigned movement = 0;
+    if (front && !taken) {
+        for (const auto& k : g_keys) {
+            const int index = k.raw ? keyheld::movementIndex(k.vk) : -1;
+            if (index >= 0) movement |= 1u << index;
+        }
+    }
+    const auto taps = nuisurf::sampleMovement(movement);
     for (size_t i = 0; i < g_keys.size(); ++i) {
         KeyMap k = g_keys[i];
-        bool down = keyheld::down((GetAsyncKeyState(k.vk) & 0x8000) != 0, focused, g_keys[i].stale);
+        const bool held = (GetAsyncKeyState(k.vk) & 0x8000) != 0;
+        bool down = keyheld::down(held, focused, g_keys[i].stale);
+        const int index = k.raw ? keyheld::movementIndex(k.vk) : -1;
+        if (index >= 0) {
+            g_keys[i].movement = front && !taken && !nui::keyboardTaken()
+                ? keyheld::motion(taps[index], k.movement.held, down, held)
+                : keyheld::Motion{};
+        }
         if (down == k.down) continue;
         g_keys[i].down = down;
         if (k.raw) {
@@ -4094,6 +4126,7 @@ void reset() {
     while (!g_vms.empty()) stopResource(std::string(g_vms.back()->name));
     g_drawFrame.clear();
     g_keys.clear();  // none of them belongs to a resource that runs now
+    nuisurf::sampleMovement(0);
     g_commands.clear();
     nui::reset(g_ls.up ? g_ls.res : std::string());
     g_files.clear();

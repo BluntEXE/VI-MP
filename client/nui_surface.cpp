@@ -53,6 +53,7 @@ std::atomic<HWND> g_game{nullptr};
 HANDLE g_thread = nullptr;
 
 SRWLOCK g_lock = SRWLOCK_INIT;  // guards what follows
+keyheld::Movement g_movement;
 struct Pending {
     std::string section, frameEvent;
     uint32_t w = 0, h = 0;
@@ -247,8 +248,17 @@ void onMessage(MSG& m) {
     if (isKeyMsg(m.message)) {
         const UINT vk = static_cast<UINT>(m.wParam) & 0xFF;
         const Route r = route(m.message, m.wParam, f, g_heldKey[vk]);
-        if (r == Route::Pass) return;
         const bool down = m.message == WM_KEYDOWN || m.message == WM_SYSKEYDOWN;
+        if (r == Route::Pass) {
+            // Only the foreground game's own messages. Never consume a game key
+            // or count one that was routed to a page (including its release).
+            if (!f.kb && m.hwnd && m.hwnd == g_game.load(std::memory_order_relaxed) &&
+                m.hwnd == GetForegroundWindow() && keyheld::movementIndex(vk) >= 0) {
+                Locked l;
+                g_movement.event(vk, down, down && (m.lParam & (1LL << 30)), m.time);
+            }
+            return;
+        }
         Event e;
         e.kind = down ? EV_KEY_DOWN : EV_KEY_UP;
         e.mods = modsNow();
@@ -984,8 +994,13 @@ void open(const char* section, uint32_t w, uint32_t h, const char* frameEvent, c
     }
 }
 
+keyheld::MotionFrame sampleMovement(unsigned bindings) {
+    Locked l;
+    return g_movement.sample(bindings, GetTickCount());
+}
+
 void setFocus(const Focus& f, const std::string& page) {
-    g_kb.store(f.kb, std::memory_order_relaxed);
+    const bool previousKeyboard = g_kb.exchange(f.kb, std::memory_order_relaxed);
     g_keep.store(f.keep, std::memory_order_relaxed);
     // The game's thread takes or gives Windows' cursor at its next message (after the lock below is let go).
     struct Wake {
@@ -994,6 +1009,7 @@ void setFocus(const Focus& f, const std::string& page) {
         }
     } wake;
     Locked l;
+    if (previousKeyboard != f.kb) g_movement.clear(GetTickCount());
     const bool held = g_cursorFocus.load(std::memory_order_relaxed);
     if (held && !f.cursor) g_pageCursor.release(g_cur, g_mode, syscursor::held());
     if (f.cursor && (!held || page != g_pageCursor.owner)) {

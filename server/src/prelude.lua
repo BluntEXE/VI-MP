@@ -1232,6 +1232,7 @@ if not IS_SERVER then
 		rawKeys[name] = { down = onDown, up = onUp }
 		host.raw_keymap(name, tonumber(vk) or 0)
 	end
+	GetVimpMovementInput = host.movement_input
 	function __vimp_rawkey(name, down)
 		local k = rawKeys[name]
 		local f = k and (down and k.down or k.up)
