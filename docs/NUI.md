@@ -290,7 +290,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
 
 1. vimp.asi starts `vimp nui ... --surface`. The helper keeps its WebView2 window off every monitor, never active,
    with Chromium's occlusion throttling off (an off-screen window would otherwise stop drawing), at the scale of the
-   game's monitor (`cli/src/nui_surface.rs`).
+   game's monitor (`cli/src/nui_surface.rs`). Pages may play sound without a click (`--autoplay-policy`), as in FiveM.
 2. It captures that window with Windows.Graphics.Capture (a D3D11 texture per new picture; nothing when the page
    does not change; at most one each 4 ms, so a page's animation keeps up with the game instead of Windows' default
    of about 60 a second), copies it into a shared section of three slots (`Local\vimp-nui-surface-<pid>-<n>`, a new

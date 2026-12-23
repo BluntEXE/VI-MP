@@ -42,6 +42,7 @@ pub mod stream;
 pub mod sync;
 pub mod traffic;
 pub mod uids;
+pub mod udprecv;
 pub mod upnp;
 pub mod world;
 pub mod world_objects;
@@ -367,6 +368,8 @@ impl Config {
 struct TickScratch {
     ids: Vec<u16>,
     cand: Vec<u16>,
+    /// Entities with their own radius can be outside the observer's grid search.
+    custom_range: Vec<u16>,
     moved: Vec<Moved>,
     scope_in: Vec<u16>,
     scope_out: Vec<u16>,
@@ -519,6 +522,8 @@ struct Player {
     watches: Option<u16>,
     /// Routing bucket (FiveM: SetPlayerRoutingBucket); only entities in the same bucket are visible.
     bucket: i32,
+    /// How far this player sees, independent of how far others see their ped.
+    culling_radius: Option<f32>,
     /// Dead, as its HEALTH node last said.
     dead: bool,
     /// vimp_client_logs: the file its log goes to (relative to client_logs_dir), once it offered it and was asked.
@@ -610,6 +615,16 @@ pub enum ScriptIn {
     /// A hit that passed the caps and the PvP rule, for the scripts' weaponDamageEvent (FiveM: cancelable).
     /// Delivered with `Core::deliver_hurt` unless a handler cancelled it.
     WeaponDamage { from: u16, target: u16, damage: u16, weapon: u64 },
+    /// An explosion a player's game had, for the scripts' explosionEvent (FiveM: cancelable). Told to the others with
+    /// `Core::tell_explosion` unless a handler cancelled it (`Core::explosion_canceled`).
+    Explosion { from: u16, t: u32, data: Vec<u8> },
+    /// What a player broke on their copy of someone else's vehicle, for vehicleDamageEvent (cancelable). Else
+    /// `Core::deliver_veh_hit`.
+    VehicleDamage { from: u16, net: u16, generation: u64, windows: u8, tyres: u8 },
+    /// A player's shared prop, new or changed, and one that is no more: in the order they came, as propAttachEvent
+    /// (cancelable) may refuse one (`Core::foreign_holder`). Then `Core::prop_set` or `Core::prop_refused`; `Core::prop_gone`.
+    PropSet { from: u16, prop: blob::Prop },
+    PropGone { from: u16, id: u16 },
     /// A chat line that is not a command, for the scripts' chatMessage (FiveM: cancelable). Sent to the players
     /// with `Core::deliver_chat` unless a handler cancelled it.
     Chat { from: u16, name: String, line: String },
@@ -888,6 +903,8 @@ struct Entity {
     kept_since: Option<u64>,
     /// Routing bucket; player entities use the same number as their [`Player::bucket`].
     bucket: i32,
+    /// How far away observers can see this entity. Goes away with the network ID.
+    culling_radius: Option<f32>,
 }
 
 impl Entity {
@@ -913,6 +930,7 @@ impl Entity {
             jacked: BTreeMap::new(),
             kept_since: None,
             bucket: entities::DEFAULT_BUCKET,
+            culling_radius: None,
         }
     }
 }
@@ -1002,6 +1020,8 @@ pub struct Core {
     /// one since may still be listed: check `sees`). Ascending.
     seers: HashMap<u16, Vec<u16>>,
     kicked: HashMap<SocketAddr, Kicked>,
+    /// `quit [reason]` was asked for (admin.rs): main.rs puts everyone out and stops the server.
+    quit: Option<String>,
     /// By player (see `far_seat_waits`).
     far_seats: BTreeMap<u16, FarSeat>,
     /// New players are asked about before they join (see `deferral`).
@@ -1014,8 +1034,11 @@ pub struct Core {
     pub pvp: pvp::Pvp,
     /// What became of shots and hits.
     pub combat: combat::CombatStats,
-    /// Scripts run: a hit goes to them first (ScriptIn::WeaponDamage) and is delivered by the caller.
+    /// Scripts run: hits, explosions and props go to them first (ScriptIn::WeaponDamage, VehicleDamage, Explosion, PropSet) and
+    /// are delivered by the caller.
     pub script_damage: bool,
+    /// A resource does listen to weaponDamageEvent: which hits it would let through is not known beforehand.
+    pub damage_judged: bool,
     /// Scripts run: a chat line goes to them first (ScriptIn::Chat) and is sent to the players by the caller.
     pub script_chat: bool,
     /// The optional parts on (features.rs): all of them until main.rs says what the resources give.
@@ -1142,6 +1165,7 @@ impl Core {
             grid_min: spatial::GRID_MIN_ENTITIES,
             seers: HashMap::new(),
             kicked: HashMap::new(),
+            quit: None,
             ask: false,
             pending: BTreeMap::new(),
             next_temp: deferral::TEMP_IDS,
@@ -1149,6 +1173,7 @@ impl Core {
             pvp: pvp::Pvp::new(cfg_pvp),
             combat: combat::CombatStats::default(),
             script_damage: false,
+            damage_judged: false,
             script_chat: false,
             features: features::Features::ALL,
             script_commands: HashSet::new(),
@@ -1330,6 +1355,23 @@ impl Core {
             r => ("kicked from the server", format!("Kicked: {r}")),
         };
         self.put_out(id, short, &full, &full)
+    }
+
+    /// Asks main.rs to stop the server (`quit`): every player is put out with `reason`, then the resources stop.
+    pub fn request_quit(&mut self, reason: &str) {
+        self.quit = Some(reason.trim().to_string());
+    }
+
+    /// The `quit` asked for since the last call, with its reason (empty: none given).
+    pub fn take_quit(&mut self) -> Option<String> {
+        self.quit.take()
+    }
+
+    /// Puts every player out, joined or still connecting, with `reason` on their screen. How many.
+    pub fn put_out_all(&mut self, reason: &str) -> usize {
+        let ids: Vec<u16> = self.players.keys().chain(self.pending.keys()).copied().collect();
+        let why = format!("server stopping: {reason}");
+        ids.into_iter().filter(|&id| self.put_out(id, "the server is shutting down", reason, &why)).count()
     }
 
     /// Game files (integrity.rs): the releases to look up, for the caller to answer with `set_official`.
@@ -1866,6 +1908,26 @@ impl Core {
 
     pub fn entity_bucket(&self, net: u16) -> Option<i32> {
         self.entities.get(&net).map(|e| e.bucket)
+    }
+
+    /// SetPlayerCullingRadius: zero restores the server range on the next scope tick.
+    pub fn set_player_culling_radius(&mut self, id: u16, metres: f32) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        if !metres.is_finite() || metres < 0.0 {
+            return false;
+        }
+        p.culling_radius = (metres > 0.0).then_some(metres);
+        true
+    }
+
+    /// SetEntityDistanceCullingRadius: zero lets each observer's range decide again.
+    pub fn set_entity_distance_culling_radius(&mut self, net: u16, metres: f32) -> bool {
+        let Some(e) = self.entities.get_mut(&net) else { return false };
+        if !metres.is_finite() || metres < 0.0 {
+            return false;
+        }
+        e.culling_radius = (metres > 0.0).then_some(metres);
+        true
     }
 
     pub fn set_player_routing_bucket(&mut self, id: u16, bucket: i32) -> bool {
@@ -2715,6 +2777,7 @@ impl Core {
                 state_writes: combat::Bucket::new(STATE_BURST),
                 npcs: false,
                 bucket: entities::DEFAULT_BUCKET,
+                culling_radius: None,
                 dead: false,
                 last_hurt: None,
                 death: None,
@@ -2757,6 +2820,40 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// `id`'s explosion, to who sees them: each is told whether it may harm them (EXPLOSION_HARMS), as a hit of `id`
+    /// would. Where scripts judge each hit, that is not known here: no.
+    pub fn tell_explosion(&mut self, id: u16, t: u32, mut data: Vec<u8>) {
+        if let Some(f) = data.get_mut(16) {
+            *f &= !vimp_proto::EXPLOSION_HARMS; // ours to say, not a game's
+        }
+        self.rec_event(id, id, t, vimp_proto::EVENT_EXPLOSION, &data);
+        let by = self.pvp_key(id);
+        for to in self.seers_of(id) {
+            let key = self.pvp_key(to);
+            let harms = !self.damage_judged && self.pvp.could_damage(&by, &key, self.now);
+            let mut data = data.clone();
+            if harms {
+                data[16] |= vimp_proto::EXPLOSION_HARMS;
+            }
+            if let Some(p) = self.players.get_mut(&to) {
+                p.tx.push(Item::Event { net: id, t, event: vimp_proto::EVENT_EXPLOSION, data });
+            }
+        }
+    }
+
+    /// A script cancelled `id`'s explosion: no one is told of it, and the hits it makes go with it.
+    pub fn explosion_canceled(&mut self, id: u16, data: &[u8]) {
+        if let Some((at, _, _)) = vimp_proto::read_explosion(data) {
+            self.explosions.cancel(self.now, id, at);
+        }
+    }
+
+    /// Whether a hit of player `from` on entity `net` (a player or a vehicle) is a cancelled explosion's.
+    pub fn hit_of_canceled_explosion(&self, from: u16, net: u16) -> bool {
+        let at = if self.players.contains_key(&net) { self.player_pos(net) } else { self.entities.get(&net).and_then(|e| e.pose).map(|(_, p)| p.pos) };
+        at.is_some_and(|at| self.explosions.was_canceled(self.now, from, at))
     }
 
     /// The players that see `net` now, ascending (not its owner: it never sees its own).
@@ -2880,6 +2977,12 @@ impl Core {
                         if net != id || !fair || !self.explosions.take(now, at, from) {
                             return;
                         }
+                        if self.script_damage {
+                            self.script_in.push(ScriptIn::Explosion { from: id, t, data });
+                        } else {
+                            self.tell_explosion(id, t, data);
+                        }
+                        return;
                     }
                     if event == vimp_proto::EVENT_PROJECTILE {
                         let now = self.now;
@@ -3290,12 +3393,23 @@ impl Core {
                     }
                     blob::KIND_PROP_SET if p.props => {
                         if let Some(prop) = blob::read_prop_set(&body) {
-                            self.on_prop_set(id, prop);
+                            if !self.props.may_say(id, self.now) {
+                                return; // too many messages: not answered
+                            }
+                            if self.script_damage {
+                                self.script_in.push(ScriptIn::PropSet { from: id, prop });
+                            } else {
+                                self.prop_set(id, prop);
+                            }
                         }
                     }
                     blob::KIND_PROP_GONE if p.props => {
                         if let Some(prop) = blob::read_prop_gone(&body) {
-                            self.prop_gone((id, prop));
+                            if self.script_damage {
+                                self.script_in.push(ScriptIn::PropGone { from: id, id: prop });
+                            } else {
+                                self.prop_gone((id, prop));
+                            }
                         }
                     }
                     blob::KIND_HELLO_DROPS if !p.drops && self.cfg.weapon_drops => {
@@ -3438,13 +3552,16 @@ impl Core {
     }
 
     /// Player `id` made a prop for everyone, or it moved (W13): kept, and shown to the players near it.
-    fn on_prop_set(&mut self, id: u16, prop: blob::Prop) {
+    pub fn prop_set(&mut self, id: u16, prop: blob::Prop) {
+        if !self.players.contains_key(&id) {
+            return; // left meanwhile, and its props with it
+        }
         let at = self.player_pos(id);
         let bucket = self.bucket_of(id);
         let key = (id, prop.id);
         let name = self.players.get(&id).map(|p| p.name.clone()).unwrap_or_default();
         let holder = prop.held.and_then(|h| self.place_of(h.net));
-        match self.props.set(id, at, bucket, prop, holder, self.now) {
+        match self.props.set(id, at, bucket, prop, holder) {
             props::Verdict::New => {
                 let [x, y, z] = prop.pos;
                 self.log.push(format!("props: {name} (id {id}) shares prop #{} (model 0x{:X}) at {x:.1} {y:.1} {z:.1}", prop.id, prop.model));
@@ -3464,12 +3581,31 @@ impl Core {
             }
             // Its game is told, to ask again later. In the log it is a number in the line a minute.
             props::Verdict::Refused(_) => self.blob_to(id, blob::KIND_PROP_GONE, &blob::prop_hidden(id, prop.id)),
-            props::Verdict::Flood => {}
         }
     }
 
+    /// What player `id` attaches its prop to with this, when that is someone else's: another player, or a vehicle
+    /// that is not `id`'s. None: nothing new for a script to judge, or refused anyway.
+    pub fn foreign_holder(&self, id: u16, prop: &blob::Prop) -> Option<entities::EntityView> {
+        let held = prop.held?;
+        let target = self.entity_view(held.net).filter(|e| e.owner != id)?;
+        if self.props.get((id, prop.id)).is_some_and(|s| s.prop.held == prop.held) {
+            return None;
+        }
+        let verdict = self.props.judge(id, self.player_pos(id), prop, self.place_of(held.net));
+        (!matches!(verdict, props::Verdict::Refused(_))).then_some(target)
+    }
+
+    /// A script would not have `id`'s prop attached there: away for who saw it where it was, and its game is told, which
+    /// asks again after a while.
+    pub fn prop_refused(&mut self, id: u16, prop: u16) {
+        self.props.stats.refused += 1;
+        self.prop_gone((id, prop));
+        self.blob_to(id, blob::KIND_PROP_GONE, &blob::prop_hidden(id, prop));
+    }
+
     /// A prop is no more, its game says: those who were shown it are told.
-    fn prop_gone(&mut self, key: props::Key) {
+    pub fn prop_gone(&mut self, key: props::Key) {
         if self.props.get(key).is_none() {
             return;
         }
@@ -3660,7 +3796,7 @@ impl Core {
         self.log.push(format!("death: {line}"));
     }
 
-    /// A hit a weaponDamageEvent handler cancelled.
+    /// A hit a script cancelled, or whose explosion it did.
     pub fn hurt_canceled(&mut self) {
         self.combat.hits_canceled += 1;
     }
@@ -3862,6 +3998,19 @@ impl Core {
                 p.tx.push(it);
             }
         }
+    }
+
+    /// A script's DeleteEntity: away for everyone, and its owner's game is told to delete it (GONE; one before this
+    /// keeps it for its player alone). Not a player's, nor one that took the number since.
+    pub fn delete_entity(&mut self, net: u16, generation: u64) -> bool {
+        let Some(e) = self.entities.get(&net).filter(|e| e.kind != ENTITY_PLAYER && e.generation == generation) else { return false };
+        let owner = e.owner;
+        self.log.push(format!("entity {net}: deleted by a script (it was {}'s)", self.who(owner)));
+        self.remove_entity(net);
+        if let Some(p) = self.players.get_mut(&owner) {
+            p.tx.push(Item::Gone { net });
+        }
+        true
     }
 
     fn remove_entity(&mut self, net: u16) {
@@ -4515,9 +4664,9 @@ impl Core {
         if e.kind != ENTITY_VEHICLE || e.owner == id || e.owner == 0 {
             return;
         }
-        let (owner, bucket) = (e.owner, e.bucket);
+        let bucket = e.bucket;
         let Some((_, pose)) = e.pose else { return };
-        if !self.players.get(&owner).is_some_and(|o| o.veh_hits) {
+        if !self.players.get(&e.owner).is_some_and(|o| o.veh_hits) {
             return;
         }
         let Some(at) = self.player_pos(id) else { return };
@@ -4533,6 +4682,18 @@ impl Core {
             return;
         }
         p.veh_hit_window.1 += 1;
+        let generation = self.entities.get(&net).map_or(0, |e| e.generation);
+        if self.script_damage {
+            self.script_in.push(ScriptIn::VehicleDamage { from: id, net, generation, windows, tyres });
+        } else {
+            self.deliver_veh_hit(id, net, generation, windows, tyres);
+        }
+    }
+
+    /// Windows and tyres the scripts let `id` break on someone else's vehicle (or any, with no scripts): to its owner.
+    pub fn deliver_veh_hit(&mut self, id: u16, net: u16, generation: u64, windows: u8, tyres: u8) {
+        let owner = self.entities.get(&net).filter(|e| e.kind == ENTITY_VEHICLE && e.generation == generation).map(|e| e.owner);
+        let Some(owner) = owner.filter(|o| *o != id && self.players.get(o).is_some_and(|p| p.veh_hits)) else { return };
         let name = self.who(id);
         self.log.push(format!("vehicle {net}: {name} broke windows 0x{windows:02X} tyres 0x{tyres:02X} on it; its owner (id {owner}) is told"));
         self.blob_to(owner, blob::KIND_VEH_HIT, &blob::veh_hit(net, windows, tyres));
@@ -4820,7 +4981,6 @@ impl Core {
             self.log.push(format!("objects: {} tracked ({} accepted, {} deduped, {} refused)", self.world_objects.len(), o.0, o.1, o.2));
         }
 
-        let (rin, rout) = (self.cfg.range_in * self.cfg.range_in, self.cfg.range_out * self.cfg.range_out);
         // The buffers of this tick are the last tick's, emptied: no allocation per player per tick.
         let mut sc = std::mem::take(&mut self.scratch);
         sc.ids.clear();
@@ -4828,7 +4988,16 @@ impl Core {
         // Entities by place, for who is in range of whom (a world of few entities is scanned as it was).
         let grid_on = self.entities.len() >= self.grid_min;
         if grid_on {
-            self.grid.rebuild(self.entities.iter().filter_map(|(&net, e)| e.pose.map(|(_, p)| (net, p.pos))));
+            // Check custom radii separately so one far-visible entity does not widen every grid search.
+            sc.custom_range.clear();
+            self.grid.rebuild(self.entities.iter().filter_map(|(&net, e)| {
+                let (_, pose) = e.pose?;
+                if e.culling_radius.is_some() {
+                    sc.custom_range.push(net);
+                    return None;
+                }
+                Some((net, pose.pos))
+            }));
         }
         for k in 0..sc.ids.len() {
             let id = sc.ids[k];
@@ -4839,7 +5008,7 @@ impl Core {
             if p.plates == PlateSync::Waiting && p.tx.bulk_waiting() == 0 {
                 p.hello_plates(id, &self.entities);
             }
-            let TickScratch { moved, scope_in, scope_out, prio_cands, prio_flat, prio_range, cand, .. } = &mut sc;
+            let TickScratch { moved, scope_in, scope_out, prio_cands, prio_flat, prio_range, cand, custom_range, .. } = &mut sc;
             moved.clear();
             scope_in.clear();
             scope_out.clear();
@@ -4851,11 +5020,17 @@ impl Core {
             // Who could be in range: from the grid cells around it (the same ones, in the same order, as all of them
             // would give), or all of them (no pose yet: it sees everyone; or too few for a grid to pay).
             cand.clear();
-            match (me, grid_on) {
+            let rin = p.culling_radius.unwrap_or(self.cfg.range_in);
+            let rout = p.culling_radius.map_or(self.cfg.range_out, |r| r + RANGE_HYSTERESIS);
+            // Resources can ask for map-wide ranges. A scan bounds the work by the entity count.
+            match (me, grid_on && rin <= MAX_RANGE) {
                 (Some(m), true) => {
-                    self.grid.near(m.pos, rout, cand);
+                    self.grid.near(m.pos, rout * rout, cand);
                     if let Some(w) = watched {
-                        self.grid.near(w.pos, rout, cand);
+                        self.grid.near(w.pos, rout * rout, cand);
+                    }
+                    if watched.is_some() || !custom_range.is_empty() {
+                        cand.extend_from_slice(custom_range);
                         cand.sort_unstable();
                         cand.dedup();
                     }
@@ -4874,7 +5049,12 @@ impl Core {
                 // A player with no pose yet sees everyone; then within range, with hysteresis.
                 // How near it is to them, or to the player they watch.
                 let near = me.map(|me| me.dist2(&pose).min(watched.map_or(f32::INFINITY, |w| w.dist2(&pose))));
-                let keep = near.is_none_or(|d| d <= if p.sees.contains(&net) { rout } else { rin });
+                let radius = if p.sees.contains(&net) {
+                    e.culling_radius.map_or(rout, |r| r + RANGE_HYSTERESIS)
+                } else {
+                    e.culling_radius.unwrap_or(rin)
+                };
+                let keep = near.is_none_or(|d| d <= radius * radius);
                 if !keep {
                     continue;
                 }

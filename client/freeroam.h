@@ -146,15 +146,19 @@ constexpr float kMissionRange = 120.0f;
 
 void scanScripts(Ped me, uint64_t now) {
     std::vector<std::pair<int, uint32_t>> now_list;
+    g_step = "freeroam: script iterator";
     SCRIPT::SCRIPT_THREAD_ITERATOR_RESET();
     for (int guard = 0; guard < 512; ++guard) {
         int id = SCRIPT::SCRIPT_THREAD_ITERATOR_GET_NEXT_THREAD_ID();
         if (id == 0) break;
+        g_step = "freeroam: hash of thread";
         now_list.emplace_back(id, static_cast<uint32_t>(SCRIPT::_GET_HASH_OF_THREAD(id)));
+        g_step = "freeroam: script iterator";
     }
     // A mission's own script starts when the player comes near its blip, story script or not: one that starts within
     // kMissionRange of a mission blip joins the scripts to end. 71BD9CF7 starts everywhere, all the time; 5B5EEFFE is ours.
     if (!g.storyAt.empty() && !g.threads.empty()) {
+        g_step = "freeroam: our coords";
         Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
         bool close = false;
         for (auto& b : g.storyAt) close = close || std::hypot(b.x - at.x, b.y - at.y) < kMissionRange;
@@ -181,6 +185,7 @@ void scanScripts(Ped me, uint64_t now) {
             // The same thread, ended at the last pass and still listed: TERMINATE_THREAD did not take in this game.
             if (h == kPrologue && std::find(g.endedIds.begin(), g.endedIds.end(), id) != g.endedIds.end() && g.prologueKept++ == 0)
                 logf("freeroam: the prologue (thread %d) is still running after it was ended: this game does not let it go", id);
+            g_step = "freeroam: end script";
             SCRIPT::TERMINATE_THREAD(id);
             ended.push_back(id);
             if (h == kPrologue) {

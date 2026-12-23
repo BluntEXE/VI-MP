@@ -52,7 +52,7 @@ inline uint8_t motionOf(const MotionIn& s) {
 // Persistent tasks belong to the materialized ped. Preserve the remote's desired
 // MOTION / ACTIVITY nodes: they tell the next body whether it still needs a task.
 inline void forgetPersistentTasks(uint8_t& stance, uint8_t& chute, uint32_t& scenario) {
-    if (stance == 4 || stance == 5) stance = 0; // chute / scenario
+    if (stance == 4 || stance == 5 || stance == 10) stance = 0; // chute / scenario / emote
     chute = 0;
     scenario = 0;
 }

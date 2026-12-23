@@ -41,6 +41,45 @@ fn join(w: &mut World, name: &str) -> usize {
     i
 }
 
+/// propAttachEvent: a prop on another player is refused, with what came after it still in order; one on oneself is not judged.
+#[test]
+fn a_script_refuses_a_prop_on_another_player() {
+    use vimp_server::{resources::Resource, script::Runtime};
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../testdata/guard/resources/guardtest");
+    for seed in 1..=8 {
+        let mut rt = Runtime::new(Default::default());
+        rt.start(&Resource::load("guardtest", &dir).unwrap()).unwrap();
+        let mut w = World::new(Conditions::bad(0.30), seed);
+        let (a, b) = (w.add("Griefer"), w.add("Other"));
+        for i in [a, b] {
+            w.cl[i].send_blob(blob::KIND_HELLO_PROPS, &[blob::PROPS_KNOWS_HELD]);
+        }
+        stand(&mut w, &[0.0, 5.0], 3_000);
+        w.core.script_damage = true;
+        let (ida, idb) = (w.id(a), w.id(b));
+        let mut log = Vec::new();
+        let on = |id: u16, net: u16| Prop { held: Some(Held { net, bone: 7, off: [0.0; 3], rot: [0.0; 3], bits: 0, order: 2 }), ..prop(id, 1.0) };
+        let mut say = |w: &mut World, ps: &[Prop]| {
+            ps.iter().for_each(|p| w.cl[a].send_blob(blob::KIND_PROP_SET, &blob::prop_set(p)));
+            w.run(3_000, |w| {
+                w.walk(a, at(0.0));
+                w.walk(b, at(5.0));
+                super::pump(w, &mut rt, &mut log);
+            });
+        };
+        say(&mut w, &[prop(1, 1.0), on(2, ida)]);
+        assert_eq!(shown(&w.cl[b]), BTreeMap::from([((ida, 1), prop(1, 1.0)), ((ida, 2), on(2, ida))]), "seed {seed}");
+        say(&mut w, &[on(1, idb)]);
+        assert_eq!(shown(&w.cl[b]).keys().copied().collect::<Vec<_>>(), [(ida, 2)], "seed {seed}: away, not left where it was");
+        assert!(w.cl[a].blobs.iter().any(|m| m.0 == blob::KIND_PROP_GONE && blob::read_prop_hidden(&m.1) == Some((ida, 1))), "seed {seed}: its game is told");
+        // Stuck on them and let go at once: what came last stands.
+        say(&mut w, &[on(1, idb), prop(1, 3.0)]);
+        assert_eq!(shown(&w.cl[b])[&(ida, 1)], prop(1, 3.0), "seed {seed}");
+        assert_eq!(log.iter().filter(|l| l.contains(&format!("prop 1 0x0000123456789ABC on {idb} (type 1, of {idb}), bone 7"))).count(), 2, "seed {seed}: {log:?}");
+        assert_eq!(log.iter().filter(|l| l.contains("propAttachEvent")).count(), 2, "seed {seed}: {log:?}");
+    }
+}
+
 #[test]
 fn the_others_see_a_prop_where_it_is_until_it_goes() {
     for seed in 1..=6 {
