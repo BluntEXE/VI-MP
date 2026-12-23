@@ -257,6 +257,11 @@ bool guardedPush(Ped me, Vector3 force) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+// Whether a blow pushes this ped (combat::blowPushes).
+bool onItsFeet(Ped p) {
+    return combat::blowPushes(PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) != 0, PED::IS_PED_RAGDOLL(p) != 0,
+                              PED::IS_PED_CLIMBING(p) != 0, PED::IS_PED_SWIMMING(p) != 0);
+}
 void blowFelt(Ped me, Entity by, int dmg) {
     static int pain = -1, push = -1;  // -1 not looked up, 0 off, 1 on
     if (g_cfg.meleeReact <= 0) return;
@@ -266,7 +271,7 @@ void blowFelt(Ped me, Entity by, int dmg) {
         pain = 0;
         logf("combat: PLAY_PAIN faulted (guarded): no cry on a blow from now on");
     }
-    if (push != 1 || !by.valid() || PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) return;
+    if (push != 1 || !by.valid() || !onItsFeet(me)) return;
     Vector3 a = ENTITY::GET_ENTITY_COORDS(by, FALSE), b = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     float dx = b.x - a.x, dy = b.y - a.y, l = std::max(0.1f, std::sqrt(dx * dx + dy * dy));
     float f = dmg >= 40 ? 8.0f : 4.0f;  // a hard blow pushes harder
@@ -539,8 +544,7 @@ void hitReact(uint16_t id, Remote& rm, Track& t, uint64_t now) {
     }
     Vector3 v = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE), from{};
     bool known = hitFrom(id, v, now, from);
-    bool still = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) || PED::IS_PED_RAGDOLL(rm.ped) ||
-                 PED::IS_PED_CLIMBING(rm.ped) || PED::IS_PED_SWIMMING(rm.ped) || rm.stance != 0;
+    bool still = rm.stance != 0 || !onItsFeet(rm.ped);
     if (push == 1 && known && !still) {
         float dx = v.x - from.x, dy = v.y - from.y, l = std::max(0.1f, std::sqrt(dx * dx + dy * dy));
         float f = drop >= 40 ? 5.0f : 3.0f;  // softer than melee_react's: the copy is also being led to its player's pose

@@ -403,6 +403,12 @@ struct HealthTrack {
     }
 };
 
+// A blow felt pushes only a body on its feet. Ours, pushed by a hurt of 4 as it lay in a ragdoll, slid 2 m and lost 9 of
+// health to the ground, which nobody had told (2026-12-23). One that is seated, climbs or swims is not moved by it either.
+constexpr bool blowPushes(bool seated, bool ragdoll, bool climbing, bool swimming) {
+    return !seated && !ragdoll && !climbing && !swimming;
+}
+
 // C5: a copy feels its player's hits. Its player's health (NODE_HEALTH) dropping by kReactMinDrop or more
 // is played on the copy as a cry and a small push (combatsync.h), as melee_react plays a blow on our own ped. Not a
 // drop we did here (the game already reacted to our bullet or blow on the copy), not twice within kReactGapMs (fire,

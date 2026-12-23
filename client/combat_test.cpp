@@ -553,6 +553,12 @@ void armour() {
     check(combat::absorb(two, -5) == 0 && two[0] == 5, "nothing taken from nothing");
 }
 
+void pushes() {
+    check(combat::blowPushes(false, false, false, false), "a blow pushes a body on its feet");
+    check(!combat::blowPushes(false, true, false, false), "not one that lies in a ragdoll: it slides and is hurt by the ground");
+    check(!combat::blowPushes(true, false, false, false) && !combat::blowPushes(false, false, true, false) &&
+              !combat::blowPushes(false, false, false, true), "nor one seated, climbing or swimming");
+}
 void hitReacts() {
     combat::HitReact r;
     check(r.update(200, false, 0, 1000) == 0, "the first health seen: nothing");
@@ -690,6 +696,7 @@ int main() {
     madeAgain();
     hurts();
     armour();
+    pushes();
     hitReacts();
     wounds();
     levelledBlows();
