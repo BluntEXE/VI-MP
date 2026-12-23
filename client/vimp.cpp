@@ -11222,6 +11222,16 @@ void scriptMain() {
             if (!remove) osync::allow("us", {{hash, variant, 0}}, GetTickCount64());  // as SetPlayerOutfit
             return osync::changeLocalPiece(PLAYER::PLAYER_PED_ID(), hash, variant, remove);
         };
+        env.rebuildOutfit = []() -> const char* {
+            if (!g_cfg.outfitEdit) return "disabled";
+            static uint64_t nextBuild = 0;  // shared across all resources
+            const auto now = GetTickCount64();
+            if (now < nextBuild) return "busy";
+            const char* why = osync::rebuildLocal(PLAYER::PLAYER_PED_ID());
+            if (!why) nextBuild = now + 1000;
+            else if (strcmp(why, "busy") != 0) logf("outfit: our look not built again: %s", why);
+            return why;
+        };
         env.replaceOutfitItem = [](uint32_t hash, uint32_t variant) -> const char* {
             if (!g_cfg.outfitEdit) return "disabled";
             if (!osync::on() || !osync::g_body || !ometa::ready()) return "not available";

@@ -417,7 +417,7 @@ fn rt_usage(line: &str) -> (&str, [Option<u64>; 3]) {
     (res, std::array::from_fn(|_| f.next().and_then(|n| n.parse().ok())))
 }
 
-type JsTimerRows = (Vec<(String, String, u64, u64)>, u64);
+type JsTimerRows = (Vec<(String, String, u64, u64)>, u64, Option<(u64, u64, u64)>);
 
 fn parse_js_timer_profile(bytes: &[u8]) -> Result<JsTimerRows, String> {
     let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
@@ -425,8 +425,20 @@ fn parse_js_timer_profile(bytes: &[u8]) -> Result<JsTimerRows, String> {
     let dropped = lines.next().and_then(|l| l.strip_prefix("dropped\t"))
         .and_then(|n| n.parse().ok()).ok_or("invalid timer profile header")?;
     let mut rows = Vec::new();
+    let mut promises = None;
     for line in lines {
         let fields: Vec<_> = line.split('\t').collect();
+        if fields.first() == Some(&"promises") {
+            if fields.len() != 4 || promises.is_some() {
+                return Err("invalid promise profile row".into());
+            }
+            promises = Some((
+                fields[1].parse().map_err(|_| "invalid promise count")?,
+                fields[2].parse().map_err(|_| "invalid promise duration")?,
+                fields[3].parse().map_err(|_| "invalid promise omission count")?,
+            ));
+            continue;
+        }
         if fields.len() != 4 || rows.len() >= 1024 || !matches!(fields[1], "setTimeout" | "setInterval" | "setImmediate") {
             return Err("invalid timer profile row".into());
         }
@@ -442,7 +454,7 @@ fn parse_js_timer_profile(bytes: &[u8]) -> Result<JsTimerRows, String> {
         let us = fields[3].parse().map_err(|_| "invalid timer duration")?;
         rows.push((name, fields[1].to_string(), count, us));
     }
-    Ok((rows, dropped))
+    Ok((rows, dropped, promises))
 }
 
 pub struct Runtime {
@@ -1660,7 +1672,7 @@ impl Runtime {
         let result = Self::rt_call(&self.host, &self.vms, &self.js, &[b"timer_profile", b"stop"])
             .and_then(|b| parse_js_timer_profile(&b));
         match result {
-            Ok((rows, dropped)) => self.profiler().js_timers(rows, dropped),
+            Ok((rows, dropped, promises)) => self.profiler().js_timers(rows, dropped, promises),
             Err(e) => {
                 self.profiler().js_timers_failed();
                 self.print(format!("[js] timer profiling failed: {e}"));
@@ -5375,8 +5387,103 @@ mod tests {
     #[test]
     fn javascript_timer_profile_rejects_malformed_rows() {
         assert!(parse_js_timer_profile(b"dropped\t0\n746172676574\tsetTimeout\t1\t42").is_ok());
+        assert_eq!(parse_js_timer_profile(b"dropped\t2\npromises\t3\t42\t5").unwrap().2, Some((3, 42, 5)));
+        assert!(parse_js_timer_profile(b"dropped\t0\npromises\t1\t2\t3\npromises\t1\t2\t3").is_err());
+        assert!(parse_js_timer_profile(b"dropped\t0\npromises\t1\tbad\t3").is_err());
         assert!(parse_js_timer_profile(b"dropped\t0\nzz\tsetTimeout\t1\t42").is_err());
         assert!(parse_js_timer_profile(b"dropped\t0\n61\tunknown\t1\t42").is_err());
+    }
+
+    #[test]
+    fn javascript_profiler_reports_unattributed_promise_continuations() {
+        if !node_here() { return; }
+        let root = tmp("js-profile-promises");
+        let script = r#"
+            RegisterCommand('promises', () => {
+                Promise.resolve('private value').then(function privateCallback() {
+                    const start = performance.now();
+                    while (performance.now() - start < 4) {}
+                    console.log('promise finished');
+                });
+            }, false);
+            RegisterCommand('many_promises', () => {
+                globalThis.held = Array.from({length: 8300}, () => new Promise(() => {}));
+                console.log('promises allocated');
+            }, false);
+        "#;
+        let target = res(&root, "target", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&target).unwrap();
+        rt.profiler_command(&["profiler", "record", "start"], &root);
+        rt.tick();
+        assert!(rt.command("promises", 0));
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("promise finished")));
+        assert!(seen.iter().any(|s| s.contains("promise finished")), "{seen:?}");
+        assert!(rt.command("many_promises", 0));
+        rt.profiler_command(&["profiler", "record", "stop"], &root);
+        let trace = rt.profiler().json();
+        let valid = std::process::Command::new("node").args([
+            "-e",
+            "const p=JSON.parse(process.argv[1]).otherData.jsPromises; if (!p || p.count < 1 || p.us < 3000 || p.omitted < 1) process.exit(1);",
+            &trace,
+        ]).status().unwrap();
+        assert!(valid.success(), "{trace}");
+        assert!(!trace.contains("privateCallback") && !trace.contains("private value"), "{trace}");
+        let viewer_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("profiler.html");
+        let viewer = std::process::Command::new("node").args([
+            "-e",
+            r#"
+                const fs = require('fs'), vm = require('vm');
+                const html = fs.readFileSync(process.argv[1], 'utf8').replace('/*TRACE*/null', process.argv[2]);
+                const script = html.slice(html.indexOf('const TRACE ='), html.indexOf('const nui ='));
+                const nodes = {};
+                const element = () => ({ hidden: true, rows: [], appendChild(x) { this.rows.push(x); },
+                    insertRow() { const r = element(); this.rows.push(r); return r; } });
+                const document = { getElementById(id) { return nodes[id] ||= element(); }, createElement: element };
+                vm.runInNewContext(script, { document });
+                if (nodes.promisesSection.hidden || nodes.promises.rows.length !== 2 ||
+                    !nodes.promisesOmitted.textContent.includes('limit reached')) process.exit(1);
+            "#,
+            viewer_path.to_str().unwrap(),
+            &trace,
+        ]).status().unwrap();
+        assert!(viewer.success(), "promise summary must be visible in the profiler viewer");
+        assert!(rt.command("promises", 0));
+        seen.clear();
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("promise finished")));
+        assert!(seen.iter().any(|s| s.contains("promise finished")), "{seen:?}");
+        assert_eq!(rt.profiler().json(), trace, "stopped recordings must not change");
+
+        rt.profiler_command(&["profiler", "resource", "target"], &root);
+        rt.tick();
+        assert!(rt.command("promises", 0));
+        seen.clear();
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("promise finished")));
+        assert!(seen.iter().any(|s| s.contains("promise finished")), "{seen:?}");
+        rt.profiler_command(&["profiler", "record", "stop"], &root);
+        assert!(!rt.profiler().json().contains("jsPromises"), "a resource filter must not claim Node-wide work");
+
+        rt.profiler_command(&["profiler", "record", "1"], &root);
+        rt.tick();
+        assert!(rt.command("promises", 0));
+        seen.clear();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && !seen.iter().any(|s| s.contains("promise finished")) {
+            rt.pump();
+            seen.extend(prints(&mut rt));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(seen.iter().any(|s| s.contains("promise finished")), "{seen:?}");
+        rt.tick();
+        assert!(!rt.profiler().on() && !rt.js_timer_profiling);
+        let trace = rt.profiler().json();
+        let valid = std::process::Command::new("node").args([
+            "-e", "const p=JSON.parse(process.argv[1]).otherData.jsPromises; if (!p || p.count < 1 || p.us < 3000) process.exit(1);",
+            &trace,
+        ]).status().unwrap();
+        assert!(valid.success(), "automatic stop must save promise totals: {trace}");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
