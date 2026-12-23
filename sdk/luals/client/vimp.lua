@@ -523,6 +523,38 @@ function SetControlNormal(padIndex, control, value) end
 ---@return boolean #True if the cursor was moved (only while game or NUI is in front).
 function SetCursorLocation(x, y) end
 
+--- Selects the Discord application for this resource's Rich Presence.
+--- The launcher must have started the game. Private and Off always win. Never pass a token.
+---@param id string #Public decimal application ID. Pass it as a string to preserve precision.
+function SetDiscordAppId(id) end
+
+--- Sets one of two Discord activity buttons.
+--- Use an empty label or URL to clear the slot. Only other viewers see the buttons.
+---@param index integer #Button slot, 0 or 1.
+---@param label string #Button label, up to 32 characters.
+---@param url string #HTTPS link, up to 512 bytes.
+function SetDiscordRichPresenceAction(index, label, url) end
+
+--- Sets the large Discord image for this activity.
+--- Use an uploaded image key. An empty string clears the image.
+---@param key string #Asset key in this Discord application.
+function SetDiscordRichPresenceAsset(key) end
+
+--- Sets the small Discord image for this activity.
+--- Use an uploaded image key. An empty string clears the image.
+---@param key string #Asset key in this Discord application.
+function SetDiscordRichPresenceAssetSmall(key) end
+
+--- Sets the hover text for the small Discord image.
+--- Shown only when the corresponding image is set.
+---@param text string #Tooltip, up to 128 characters.
+function SetDiscordRichPresenceAssetSmallText(text) end
+
+--- Sets the hover text for the large Discord image.
+--- Shown only when the corresponding image is set.
+---@param text string #Tooltip, up to 128 characters.
+function SetDiscordRichPresenceAssetText(text) end
+
 --- Controls keyboard and mouse focus for the resource's NUI page.
 --- Does not work in exclusive fullscreen; use windowed or borderless mode. Call SetNuiFocus(false, false) to return control to the game.
 ---@param hasFocus boolean #Give keyboard focus to the NUI window.
@@ -570,6 +602,11 @@ function SetPlayerOutfit(items) end
 ---@return boolean #True once the outfit is loading.
 ---@return string #Why not, when false.
 function SetPlayerOutfitRefs(snapshot) end
+
+--- Sets the activity text shown by Discord.
+--- Only the most recently updated resource is shown. Stopping it restores the previous activity.
+---@param text string #Up to 128 characters. An empty string releases this resource's activity.
+function SetRichPresence(text) end
 
 --- Sets a locally controlled tank to a fraction of its capacity.
 --- Local fuel only (build 1.0.2.1); no network synchronization or persistence.

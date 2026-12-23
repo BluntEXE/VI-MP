@@ -431,6 +431,47 @@ int blipNameTest() {
     return completed && recycled && !g_errors ? 0 : 1;
 }
 
+int presenceTest() {
+    const auto name = L"Local\\vimp-presence-test-" + std::to_wstring(GetCurrentProcessId());
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 8192, name.c_str());
+    if (!mapping) return 1;
+    char* data = static_cast<char*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, 8192));
+    if (!data || !SetEnvironmentVariableW(L"VIMP_PRESENCE", name.c_str())) return 1;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    scripts::init(env, ".");
+    startTestResource("first", R"lua(
+        SetDiscordAppId("123456")
+        SetRichPresence("Race")
+        SetDiscordRichPresenceAsset("race")
+        SetDiscordRichPresenceAssetText("Big")
+        SetDiscordRichPresenceAssetSmall("car")
+        SetDiscordRichPresenceAssetSmallText("Small")
+        SetDiscordRichPresenceAction(0, "First", "https://example.com/a")
+        SetDiscordRichPresenceAction(1, "Second", "https://example.org")
+        SetDiscordRichPresenceAction(2, "Third", "https://example.org")
+        SetRichPresence("ignored\0injected")
+    )lua");
+    scripts::tick();
+    const char expected[] = "123456\0Race\0race\0Big\0car\0Small\0First\0https://example.com/a\0Second\0https://example.org";
+    if (std::memcmp(data+4, expected, sizeof(expected))) ++g_errors;
+    startTestResource("second", "SetRichPresence('Solo')");
+    scripts::tick();
+    if (data[4] || std::strcmp(data+5,"Solo") || data[10]) ++g_errors;
+    const std::string second = "second";
+    scripts::onBlob(5, std::vector<uint8_t>(second.begin(),second.end()));
+    if (std::memcmp(data+4, expected, sizeof(expected))) ++g_errors;
+    scripts::reset();
+    if (data[4] || data[11]) ++g_errors;
+    UnmapViewOfFile(data);
+    CloseHandle(mapping);
+    std::printf(g_errors ? "presence test failed: %d\n" : "presence test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int sessionTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -1638,6 +1679,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--bone-test") == 0) return boneTest();
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--npc-outfit-test") == 0) return npcOutfitTest();
+    if (argc > 1 && std::strcmp(argv[1], "--presence-test") == 0) return presenceTest();
     if (argc > 1 && std::strcmp(argv[1], "--session-test") == 0) return sessionTest();
     if (argc > 1 && std::strcmp(argv[1], "--blip-name-test") == 0) return blipNameTest();
     if (argc > 1 && std::strcmp(argv[1], "--voice-api-test") == 0) return voiceApiTest();

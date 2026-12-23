@@ -315,6 +315,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & "build/client/Release/scripts_test.exe" --session-test
           if ($LASTEXITCODE) { throw "Client session API test failed" }
+          & "build/client/Release/scripts_test.exe" --presence-test
+          if ($LASTEXITCODE) { throw "Client presence API test failed" }
           & "build/client/Release/scripts_test.exe" --voice-api-test
           if ($LASTEXITCODE) { throw "Client voice API test failed" }
           & "build/client/Release/scripts_test.exe" --plate-test

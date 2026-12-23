@@ -1704,6 +1704,99 @@
       "example": "RegisterNuiCallbackType('buy')\nAddEventHandler('__cfx_nui:buy', function(data, cb) cb({ ok = true }) end)"
     },
     {
+      "name": "SetDiscordAppId",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "id", "type": "string", "desc": "Public decimal application ID. Pass it as a string to preserve precision."}
+      ],
+      "returns": [],
+      "summary": "Selects the Discord application for this resource's Rich Presence.",
+      "notes": "The launcher must have started the game. Private and Off always win. Never pass a token.",
+      "example": "SetDiscordAppId(Config.ApplicationId)"
+    },
+    {
+      "name": "SetRichPresence",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "text", "type": "string", "desc": "Up to 128 characters. An empty string releases this resource's activity."}
+      ],
+      "returns": [],
+      "summary": "Sets the activity text shown by Discord.",
+      "notes": "Only the most recently updated resource is shown. Stopping it restores the previous activity.",
+      "example": "SetRichPresence('At the racetrack')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAsset",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "key", "type": "string", "desc": "Asset key in this Discord application."}
+      ],
+      "returns": [],
+      "summary": "Sets the large Discord image for this activity.",
+      "notes": "Use an uploaded image key. An empty string clears the image.",
+      "example": "SetDiscordRichPresenceAsset('race')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAssetText",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "text", "type": "string", "desc": "Tooltip, up to 128 characters."}
+      ],
+      "returns": [],
+      "summary": "Sets the hover text for the large Discord image.",
+      "notes": "Shown only when the corresponding image is set.",
+      "example": "SetDiscordRichPresenceAssetText('Race in progress')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAssetSmall",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "key", "type": "string", "desc": "Asset key in this Discord application."}
+      ],
+      "returns": [],
+      "summary": "Sets the small Discord image for this activity.",
+      "notes": "Use an uploaded image key. An empty string clears the image.",
+      "example": "SetDiscordRichPresenceAssetSmall('race')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAssetSmallText",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "text", "type": "string", "desc": "Tooltip, up to 128 characters."}
+      ],
+      "returns": [],
+      "summary": "Sets the hover text for the small Discord image.",
+      "notes": "Shown only when the corresponding image is set.",
+      "example": "SetDiscordRichPresenceAssetSmallText('Race in progress')"
+    },
+    {
+      "name": "SetDiscordRichPresenceAction",
+      "category": "Discord",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "index", "type": "integer", "desc": "Button slot, 0 or 1."},
+        {"name": "label", "type": "string", "desc": "Button label, up to 32 characters."},
+        {"name": "url", "type": "string", "desc": "HTTPS link, up to 512 bytes."}
+      ],
+      "returns": [],
+      "summary": "Sets one of two Discord activity buttons.",
+      "notes": "Use an empty label or URL to clear the slot. Only other viewers see the buttons.",
+      "example": "SetDiscordRichPresenceAction(0, 'Community', 'https://example.org')"
+    },
+    {
       "name": "SetNuiFocus",
       "category": "NUI",
       "side": "client",

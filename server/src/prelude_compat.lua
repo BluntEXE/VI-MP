@@ -534,6 +534,15 @@ function GetInstanceId() return 1 end
 function GetGameBuildNumber() return host.game_build and host.game_build() or 0 end
 if not IS_SERVER then
 	function GetCurrentServerEndpoint() return host.server_endpoint and host.server_endpoint() end
+	function SetDiscordAppId(id) host.discord_presence(0, id) end
+	function SetRichPresence(text) host.discord_presence(1, text) end
+	function SetDiscordRichPresenceAsset(key) host.discord_presence(2, key) end
+	function SetDiscordRichPresenceAssetText(text) host.discord_presence(3, text) end
+	function SetDiscordRichPresenceAssetSmall(key) host.discord_presence(4, key) end
+	function SetDiscordRichPresenceAssetSmallText(text) host.discord_presence(5, text) end
+	function SetDiscordRichPresenceAction(index, label, url)
+		if index == 0 or index == 1 then host.discord_presence(6 + 2 * index, label, url) end
+	end
 end
 -- The profiler (docs/CONSOLE.md): a scope of the script's own in the recording. One left open ends with its thread's turn.
 function ProfilerIsRecording() return host.prof_on ~= nil and host.prof_on() end
