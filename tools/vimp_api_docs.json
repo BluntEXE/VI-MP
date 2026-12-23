@@ -1081,7 +1081,7 @@
         {"name": "ped", "type": "integer", "desc": "Server: entity ID equal to player ID. Client: integer ped handle (0 if out of range / not spawned)."}
       ],
       "summary": "Returns the ped entity handle for a player.",
-      "notes": "On the client, remote players outside vimp_range (default 300 m) have no local ped and return 0.",
+      "notes": "On the client, remote players outside the current scope have no local ped and return 0.",
       "example": "local ped = GetPlayerPed(PlayerId())\nlocal pos = GetEntityCoords(ped)"
     },
     {
@@ -1137,7 +1137,7 @@
         {"name": "players", "type": "table", "desc": "Array of client player indices including the local player."}
       ],
       "summary": "Returns all active player indices known to the client.",
-      "notes": "Only includes remote players currently in scope (within vimp_range, default 300 m).",
+      "notes": "Only includes remote players currently in scope.",
       "example": "for _, p in ipairs(GetActivePlayers()) do\n    print(GetPlayerServerId(p), GetPlayerName(p))\nend"
     },
     {
@@ -1297,6 +1297,34 @@
       "summary": "Returns the network ID for a server entity handle.",
       "notes": "Server-only.",
       "example": "local netId = NetworkGetNetworkIdFromEntity(ent)"
+    },
+    {
+      "name": "SetPlayerCullingRadius",
+      "category": "Routing",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "playerId", "type": "integer|string", "desc": "Observer's server ID."},
+        {"name": "radius", "type": "number", "desc": "Radius in metres, or 0 to restore vimp_range."}
+      ],
+      "returns": [],
+      "summary": "Sets how far this player sees synced players, vehicles and NPCs in the same routing bucket.",
+      "notes": "An entity's own radius takes precedence. Entities leave scope 50 m beyond the entry radius.",
+      "example": "SetPlayerCullingRadius(source, 600.0)"
+    },
+    {
+      "name": "SetEntityDistanceCullingRadius",
+      "category": "Routing",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Server entity network ID."},
+        {"name": "radius", "type": "number", "desc": "Radius in metres, or 0 to use each observer's range."}
+      ],
+      "returns": [],
+      "summary": "Sets how far away observers in the same routing bucket can see this entity.",
+      "notes": "Overrides SetPlayerCullingRadius for this entity until reset or removal.",
+      "example": "SetEntityDistanceCullingRadius(vehNetId, 800.0)"
     },
     {
       "name": "SetPlayerRoutingBucket",
@@ -3010,7 +3038,7 @@
         {"name": "player", "type": "integer", "desc": "Player server ID who entered scope."},
         {"name": "forPlayer", "type": "integer", "desc": "Observer player server ID."}
       ],
-      "summary": "Fired when one player enters another player's visibility scope (vimp_range, default 300 m, same routing bucket).",
+      "summary": "Fired when one player enters another player's visibility scope in the same routing bucket.",
       "notes": "Paired with playerLeftScope.",
       "example": "AddEventHandler('playerEnteredScope', function(player, forPlayer)\n    print(player, 'visible to', forPlayer)\nend)"
     },

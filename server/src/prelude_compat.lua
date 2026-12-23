@@ -374,6 +374,12 @@ if IS_SERVER then
 	function FlagServerAsPrivate() end
 	function EnableEnhancedHostSupport() end
 	function ScheduleResourceTick() end
+	function SetPlayerCullingRadius(player, radius)
+		host.set_player_culling_radius(tonumber(player), tonumber(radius))
+	end
+	function SetEntityDistanceCullingRadius(net, radius)
+		host.set_entity_distance_culling_radius(tonumber(net), tonumber(radius))
+	end
 	function SetPlayerRoutingBucket(player, bucket)
 		host.set_player_bucket(tonumber(player) or 0, tonumber(bucket) or 0)
 	end

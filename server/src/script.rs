@@ -163,6 +163,8 @@ pub enum Out {
     Pvp { id: u16, line: String },
     /// VimpSetGlobalBlips: every player on everyone's map (the playerblips resource's Config.Global).
     GlobalBlips { on: bool },
+    PlayerCullingRadius { id: u16, metres: f32 },
+    EntityCullingRadius { net: u16, metres: f32 },
     /// SetPlayerRoutingBucket.
     PlayerBucket { id: u16, bucket: i32 },
     /// VimpSpectate: player `id` watches `target` (0: no one).
@@ -1228,6 +1230,26 @@ impl Runtime {
                     .get(id)
                     .map(|e| e.bucket)
                     .unwrap_or(entities::DEFAULT_BUCKET))
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "set_player_culling_radius",
+            lua.create_function(move |_, (Net(id), metres): (Net, Option<f32>)| {
+                if let Some(metres) = metres {
+                    h.lock().unwrap().out.push(Out::PlayerCullingRadius { id, metres });
+                }
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "set_entity_distance_culling_radius",
+            lua.create_function(move |_, (Net(net), metres): (Net, Option<f32>)| {
+                if let Some(metres) = metres {
+                    h.lock().unwrap().out.push(Out::EntityCullingRadius { net, metres });
+                }
+                Ok(())
             })?,
         )?;
         let h = host.clone();
@@ -3190,6 +3212,31 @@ mod tests {
         rt.stop("judge");
         assert!(!rt.judges_damage(), "it stopped");
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_resource_sets_and_resets_culling_radii() {
+        let root = tmp("culling");
+        let resource = res(&root, "range", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                SetPlayerCullingRadius('7', 500.5)
+                SetEntityDistanceCullingRadius(20, 900)
+                SetPlayerCullingRadius(7, nil)
+                SetEntityDistanceCullingRadius(20, 'bad')
+                SetEntityDistanceCullingRadius(20, 0.0)
+                SetPlayerCullingRadius(7, 0)
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        assert_eq!(rt.take_out(), [
+            Out::PlayerCullingRadius { id: 7, metres: 500.5 },
+            Out::EntityCullingRadius { net: 20, metres: 900.0 },
+            Out::EntityCullingRadius { net: 20, metres: 0.0 },
+            Out::PlayerCullingRadius { id: 7, metres: 0.0 },
+        ]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
