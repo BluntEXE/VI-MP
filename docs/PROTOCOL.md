@@ -14,7 +14,8 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 
 - **Entity**: anything the network knows. It has a network id (`net`, u16) and an owner (the player whose
   game drives it). A player's own entity has the player's id as its `net`. A client gets more entities
-  (its car, later) with a CLAIM.
+  (its car, later) with a CLAIM. An id given back rests for 30 s before it is given out again, unless no other is
+  free: what is still on its way for the old one must not reach the new.
 - **Shared clock**: the server's milliseconds since it started (u32 on the wire, wrapping). Each client
   estimates it from PING/PONG. Of the last 8 answers it keeps the one with the quickest round trip,
   and assumes the way there took half of it. Every pose and event carries the moment it happened on
@@ -41,6 +42,7 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
   newest version waiting), and the pieces of a big blob (a resource's files, a long event, 2 kB and up) go at
   `vimp_bulk_kbps`, so entities, nodes and events queued meanwhile are numbered ahead of the rest of it. Blobs keep
   their order and their pieces stay together, as the receiver's assembler requires (it starts over on a change of kind).
+  Only a HURT does not wait its turn: it goes ahead of every big blob that has not begun, after the HURTs before it.
 
 ## Messages
 
@@ -131,6 +133,10 @@ are then in every MELEE, 0 in one that starts no move). A copy's game finds that
 of a combo, so without it most of the others are not drawn. A MELEE of 31 bytes also says that its sender tells each of
 its moves: a receiver then never lets its game's fighting AI fight for that copy, and a sender that cannot read its moves
 (another build of the game) sends the 23 bytes alone. An older receiver stops at the move.
+The server passes on a player's MELEE about themselves only, within 20 a second (burst 40), and always the end (phase 0)
+of a fight it passed on. Who comes to see a player in the middle of a fight is told at once: the last MELEE again, in the
+length its sender uses, with the move and the set 0, unless it is more than 8 s old (a game says every 4 s that its player
+still fights).
 A MELEE counts however late it comes out (its copy was down, or in a vehicle), for whom its player fights and for the end
 of the fight; its move only within 0.9 s of `t`.
 
@@ -318,7 +324,7 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 15 | LATENT | u32 transfer number, u32 total, u32 offset, bytes | both ways: a piece of a latent event |
 | 16 | HELLO_COMBAT | client: (none). Server: u8 PvP rule (0 off, 1 opt-in, 2 on, 3 teams) | both ways: I report hits and take hurts (PvP, below) |
 | 17 | HIT | u16 player hit, u16 damage, u64 weapon; then, if that player's HEALTH says it, u8 the life it was thrown at | client: our shot or blow took that much health from their copy here |
-| 18 | HURT | u16 player who did it, u16 damage, u64 weapon; then the u8 of the HIT, if it had one and the server knows it | server: take that much health off your own player |
+| 18 | HURT | u16 player who did it, u16 damage, u64 weapon; then the u8 of the HIT, if it had one | server: take that much health off your own player. One of 0 bytes was taken back (PvP, below) and says nothing |
 | 19 | SYNC_REPORT | u8 version (1), u32 own SHOOT events sent, u16 count, then per other player: u16 id, u16 its shots arrived, u16 shown, u16 not shown, u32 the weapon its copy holds, u8 flags (1 copy exists, 2 hand compared, 4 weapon could not be given, 8 its player aims, 16 copy has an aim order, 32 copy was not aiming with an order), u8 aim orders refused | client, every 5 s: counts since its last report. The server compares them with what it relayed and with each player's WEAPON node and writes what does not match to its console as `sync:` lines (a shot lost on the way, a shot that arrived and was not shown, a copy holding another weapon than its player, a copy not aiming while its player does), and a count per shooter once a minute. An older server ignores it; a client that sends none is listed as such |
 | 20 | HELLO_DROPS | (none) | both ways: I take part in weapons on the ground (below); the server then sends a DROPPED for each |
 | 21 | DROP | u64 weapon, u16 ammo (0: the game's default), f32 x, y, z | client: we dropped this weapon here |
@@ -617,12 +623,16 @@ blobs: shots stay shown, nothing is hurt. Health and damage are in the game's ow
   it with CancelEvent. What is left goes to the victim alone as HURT, and its game takes the health off its player. The shooter's copy of
   the victim wears no armour, so a HURT is the whole damage: the victim's game takes it from its own armour first
   (the torso, then the other body parts that have a piece) and only the rest from its health.
-- A hit is for the life it was thrown at (after 0.3.8). A game counts its player's lives and says the number at the end of
-  their HEALTH; the shooter's game puts the one its copy had at the end of the HIT, and the server passes it on in the
-  HURT. The victim's game takes no HURT of another life than its own: it was on its way while its player died and came
-  back. A hit is told up to 200 ms after it landed; if the HEALTH of its player says another life by then, it is not told.
-  An older game or server reads the longer messages as before. Without the number a hit that crosses a death can still
-  hurt the next life.
+- A hit is for the life it was thrown at. The server drops one on a player whose HEALTH says dead, also when the news
+  of the death came while the scripts had the hit, and when a player dies it takes back the HURTs they have not
+  acknowledged yet: they go out empty (every client ignores a HURT of less than 12 bytes) and keep their place in the
+  reliable lane. What is left are the hits and the deaths that cross on their way. For those a game counts its player's
+  lives (after 0.3.8): the number goes at the end of its HEALTH, the shooter's game puts the one its copy had at the end
+  of the HIT, the server drops a HIT with another number than the victim's HEALTH and passes it on in the HURT, and
+  the victim's game takes no HURT of another life than its own. A hit is told up to 200 ms after it landed; if the HEALTH
+  of its player says another life by then, it is not told. An older game or server reads the longer messages as before,
+  and without the number a hit that crosses a death can still hurt the next life of a player who is back within a few
+  seconds.
 - When a player's HEALTH node says they died, the server tells its scripts (`playerDied`) and the default `chat` resource says so in the chat to everyone: "A killed B" for the last player whose hit reached them within 10 s, "A ran over B" when that hit came with no weapon (a car), else "B died".
 - The victim's HEALTH node then tells everyone; a copy whose player is dead is killed and stays down until its
   player is alive again, and is then made again where they are (`death_sync`). A copy that died here of something
@@ -867,6 +877,12 @@ All extensions below are negotiated via capability blobs or added as new node/ev
 | 23 | `TOKEN_WRAP` | `u32 session_token`, then inner message type byte + body | `NET_TOKEN` (bit 3) |
 | 24 | `SNAPSHOT_QUANT` | `u32 seq`, `u8 count`, `u8 flags` (bit 0: `u32 ack_upto, u32 ack_mask`; bit 1: `u32 base_seq`, delta snapshots only), then `count × (u16 net, u32 t, u8 mask, quantized fields)` | `NET_QUANT` (bit 1) |
 | 26 | `SNAPSHOT_PACKED` | Full quantized snapshot with packet-local byte masks | `NET_QUANT` and `NET_PACKED` (bit 5) |
+
+**Late datagrams of the session before.** A client that joins again on the same address gets another token. Until it has
+been given one, the server ignores what comes from that address in a `TOKEN_WRAP`: it is late, of the session before. The
+client has to do the same with what still comes in its old token, or takes it for the new session's. The client in
+`vimp-proto` does, and so does the game until 2 s after its WELCOME (client/wire.h, `SessionTokens`): a server that was
+started again gives the same tokens again.
 
 The client requests bit 5 in HELLO_NET alongside bit 1. The server sends type 26 only to peers
 that requested both and only when smaller than type 24. Otherwise it sends the original packet.
