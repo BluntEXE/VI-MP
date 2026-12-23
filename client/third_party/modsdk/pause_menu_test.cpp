@@ -177,6 +177,103 @@ void test_build_on_the_game() {
     check(pm::build(in.data(), in.size(), {}, out, &error), "a menu with no pages builds: " + error);
 }
 
+// VI:MP: a small menu of our own with the names the builder looks for, so the build runs without the game's file.
+Node small_item(const char* name) {
+    using namespace modsdk::rbf;
+    return make_typed("Item", "Prefab",
+                      {element("Name", name),
+                       make("BehaviorSet", {make("Behaviors", {make("Item", {element("Name", "focusable")}),
+                                                              make("Item", {element("Name", "selectable"),
+                                                                            make("FlowOp", {element("Op", "GO")})})})}),
+                       make("Children", {make("Item", {element("Name", "IMG_Icon"), element("Texture", "gear")}),
+                                         make("Item", {element("Name", "IMG_Icon_Focused"), element("Texture", "gear_focus")}),
+                                         make("Item", {element("Name", "TXT_Label"), element("Text", "KEY")})})});
+}
+
+std::vector<uint8_t> small_menu() {
+    using namespace modsdk::rbf;
+    Node hidden = make("Item", {make("BindingSetup", {element("Path", "@.SCRN_PauseMenu.Children.SS_SaveGame_Index_Open.Visible")})});
+    Node main = make("Item", {element("Name", "MAIN"), make("BindingSet", {make("LinkRequests", {hidden})}),
+                              make("Children", {small_item("PREFAB_List_Item_Settings"), small_item("PREFAB_List_Item_Last")})});
+    Node list = make("Item", {element("Name", "STACK_Navigation_SaveGame_Index"),
+                              make("Children", {small_item("PREFAB_List_Item_Save"), small_item("PREFAB_List_Item_Load"),
+                                                small_item("PREFAB_List_Item_New"), small_item("PREFAB_List_Item_Exit")})});
+    Node options = make("Item", {element("Name", "PREFAB_Options_SaveGame_Index"),
+                                 make("Children", {make("Item", {element("Name", "TXT_Header"), element("Text", "KEY")}), list})});
+    Node game = make("Item", {element("Name", "SS_SaveGame_Index_Open"), make("Children", {options})});
+    Document doc;
+    doc.wide = true;
+    doc.root = make("Root", {make("Item", {element("Name", "SCRN_PauseMenu"), make("Children", {main, game})})});
+    std::vector<uint8_t> bytes;
+    std::string error;
+    check(write(doc, bytes, &error), "the small menu writes: " + error);
+    return bytes;
+}
+
+// VI:MP: pages whose entry is in the main list itself (Disconnect, Quit).
+void test_main_pages() {
+    using modsdk::rbf::find_named;
+    using modsdk::rbf::parent_of;
+    const std::vector<uint8_t> in = small_menu();
+    pm::Entry yes;
+    yes.label = "Yes";
+    std::vector<pm::Page> pages = sample_pages();
+    pages.push_back(pm::Page{"Disconnect", {yes}, true, "index_leave"});
+    pages.push_back(pm::Page{"Quit", {yes}, true});
+    std::vector<uint8_t> out;
+    std::string error;
+    check(pm::build(in.data(), in.size(), pages, out, &error), "a menu with main pages builds: " + error);
+    modsdk::rbf::Document doc;
+    check(modsdk::rbf::parse(out.data(), out.size(), doc, &error), "and reads back: " + error);
+    Node& root = doc.root;
+    std::string order;
+    if (Node* settings = find_named(root, "PREFAB_List_Item_Settings"))
+        for (const Node& c : parent_of(root, settings)->children)
+            if (const Node* name = c.child("Name")) order += name->text().substr(17) + " ";
+    check(order == "Settings Vimp Vimp_Main_2 Vimp_Main_3 Last ", "the main list, in order: " + order);
+    Node* game = find_named(root, "SS_SaveGame_Index_Open");
+    Node* beside = game ? parent_of(root, game) : nullptr;
+    for (const char* name : {"SS_Vimp_Menu", "SS_Vimp_Page_2", "SS_Vimp_Page_3"}) {
+        Node* sub = find_named(root, name);
+        check(sub && beside && parent_of(root, sub) == beside, std::string(name) + " is a subscreen of the main list");
+    }
+    Node* mods = find_named(root, "SS_Vimp_Menu");
+    check(mods && find_named(*mods, "SS_Vimp_Page_1") && !find_named(*mods, "SS_Vimp_Page_2") &&
+              count_text(*mods, "RawText", "Disconnect") == 0,
+          "the VI:MP list has only its own pages");
+    for (const char* p : {"2", "3"}) {
+        const std::string n = p;
+        check(count_text(root, "SubscreenLink", "SS_Vimp_Page_" + n) == 1, "one entry opens page " + n);
+        check(count_text(root, "HashParameter", "VIMP_" + n + "_0") == 1, "page " + n + " sends its event");
+        check(count_text(root, "Path", "@.SCRN_PauseMenu.Children.SS_Vimp_Page_" + n + ".Visible") == 1,
+              "page " + n + " hides the main list");
+    }
+    Node* leave = find_named(root, "PREFAB_List_Item_Vimp_Main_2");
+    Node* quit = find_named(root, "PREFAB_List_Item_Vimp_Main_3");
+    check(leave && count_text(*leave, "Texture", "index_leave") == 1 && count_text(*leave, "Texture", "index_leave_focus") == 1 &&
+              count_text(root, "Texture", "index_leave") == 1,
+          "a main page's own icon, on its entry only");
+    check(quit && count_text(*quit, "Texture", "gear") == 1, "with none it keeps the Settings one");
+    check(count_text(root, "Op", "GO") == 6, "only the game's own entries keep their flow");
+    uint32_t select[3] = {0xB841988C, 0, pm::name_hash("VIMP_3_0")};
+    pm::Event e = pm::decode(pm::kChannel, select, pages);
+    check(e.kind == pm::Event::Kind::Select && e.page == 3 && e.entry == 0, "a main page's event names it");
+
+    // Only main pages: no VI:MP entry, nor the list behind it.
+    pages.erase(pages.begin(), pages.begin() + 2);
+    check(pm::build(in.data(), in.size(), pages, out, &error), "a menu with only main pages builds: " + error);
+    check(modsdk::rbf::parse(out.data(), out.size(), doc, &error), "and reads back: " + error);
+    order.clear();
+    if (Node* settings = find_named(doc.root, "PREFAB_List_Item_Settings"))
+        for (const Node& c : parent_of(doc.root, settings)->children)
+            if (const Node* name = c.child("Name")) order += name->text().substr(17) + " ";
+    check(order == "Settings Vimp_Main_0 Vimp_Main_1 Last ", "only they are added: " + order);
+    check(!find_named(doc.root, "SS_Vimp_Menu") && find_named(doc.root, "SS_Vimp_Page_0") &&
+              find_named(doc.root, "SS_Vimp_Page_1") && count_text(doc.root, "RawText", "VI:MP") == 0 &&
+              count_text(doc.root, "Path", "@.SCRN_PauseMenu.Children.SS_Vimp_Menu.Visible") == 0,
+          "nothing of the VI:MP list is left");
+}
+
 }  // namespace
 
 int main() {
@@ -184,6 +281,7 @@ int main() {
     test_step();
     test_decode();
     test_refusals();
+    test_main_pages();
     test_build_on_the_game();
     std::printf("%d checks, %d failed\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

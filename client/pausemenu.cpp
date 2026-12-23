@@ -281,7 +281,7 @@ bool start(uintptr_t gameBase, uint32_t build, LogFn log, Hooks hooks) {
     hub->build = ourBuild;
     g_hooked = true;
     g_on = true;
-    say("pause menu: on: Escape shows a VI:MP entry after Settings");
+    say("pause menu: on: Escape shows VI:MP's entries after Settings");
     return true;
 }
 

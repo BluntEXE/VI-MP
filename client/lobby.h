@@ -199,10 +199,13 @@ std::string status(uint64_t now) {
 
 void join(const serverlist::Server& s);
 
+// The server we are on now (not one we left: that one can be picked again).
+bool onServer(const serverlist::Server& s) { return !g_on && !g_lost.dropped && s.addr == g_cfg.server; }
+
 // Enter on a server row: once arms it, twice (within 5 s) starts the game on it (vimp.exe checks first).
 void press(const serverlist::Server& s, uint64_t now) {
     const std::string name = serverlist::title(s);
-    if (!lobby::g_on && s.addr == g_cfg.server) {
+    if (onServer(s)) {
         g_armed.clear();
         ui::notice("Servers", "You are on this server", kit::kAqua);
         return;
@@ -224,7 +227,7 @@ void press(const serverlist::Server& s, uint64_t now) {
 // it leaves out the rows that would only give a notice (this server, a password).
 void join(const serverlist::Server& s) {
     g_armed.clear();
-    if (!lobby::g_on && s.addr == g_cfg.server) {
+    if (onServer(s)) {
         ui::notice("Servers", "You are on this server", kit::kAqua);
         return;
     }

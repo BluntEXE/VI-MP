@@ -584,7 +584,8 @@ check (`mapreveal::badSite`), inside an SEH guard that turns it off on a fault:
 
 ## The VI:MP entry in the game's pause menu (`client/pausemenu.cpp`)
 
-Escape > VI:MP (servers and settings, `client/pausemenu_rows.h`). The game rebuilds its pause menu from a layout
+Escape > Disconnect and Quit Game (`client/pausemenu_rows.h`; its VI:MP entry, servers and settings, is hidden for
+now: `kShowList`). The game rebuilds its pause menu from a layout
 document (`pause_menu/screens/root/pause_menu_main`, RBF0) each time it opens; we hand it that layout with our entry
 built in (`client/third_party/modsdk/pause_menu.cpp`), and take the events of our entries. Two inline hooks
 (MinHook, from the ViceHook build), after the build check and the first bytes below; either check failing, or `modsdk.dll` in the game (its
@@ -600,6 +601,10 @@ Source: [modsdk](https://git.gtahub.st/jack/mod-sdk) (MIT), `game/gta6/mods_menu
 |---|---|---|---|
 | `READ_MEMORY_DOCUMENT` | `0x009DF920` | `void (ctx, out, const u8* data, i32 size, const char* ext, x)`; reads a document the game holds in memory, the pause menu's layout among them | `41 56 56 57 53 48 81 EC 38 01 00 00 41 81 38 50 53 49 4E` |
 | `POST_UI_EVENT` | `0x01B96760` | `u8 (manager, u32 channel, const u32* payload)`; posts an interface script event, `payload = {kind, direction or index, event hash}`; channel `PAUSE_MENU` = `0x01C46AD2`; kind `0xB841988C` a select, `0xBB5C7348` a left/right step. Returning 1 keeps it from the game | `41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 78 01 00 00` |
+
+The entries' icons are the game's own, `index_personal` and `index_quit` of `pausemenu_textures` (each with its `_focus`;
+names read in the running game, 2026-12-23). `GET_CURRENT_LANGUAGE` answers the same hash of a locale name (`es-MX` =
+`0xA39448F0`, seen in the game; `en` when it has none): `client/pausemenu_lang.h`.
 
 Event names are hashed with the game's one-at-a-time hash over the lowercased name (`pause_menu::name_hash`); our
 entries send `VIMP_<page>_<entry>`.

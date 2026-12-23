@@ -147,6 +147,18 @@ bool entry_from(const Node& tmpl, std::string_view name, std::string_view label,
     return true;
 }
 
+// VI:MP: the two images of a main entry's icon.
+bool set_icon(Node& entry, const std::string& icon) {
+    Node* plain = rbf::find_named(entry, "IMG_Icon");
+    Node* focused = rbf::find_named(entry, "IMG_Icon_Focused");
+    if (plain == nullptr || focused == nullptr || plain->child("Texture") == nullptr ||
+        focused->child("Texture") == nullptr)
+        return false;
+    plain->child("Texture")->set_text(icon);
+    focused->child("Texture")->set_text(icon + "_focus");
+    return true;
+}
+
 bool page_entry(const Node& tmpl, size_t page, size_t n, const Entry& entry, Node& out, std::string* error) {
     Node* selectable = nullptr;
     if (!entry_from(tmpl, "PREFAB_List_Item_Vimp_" + std::to_string(n), entry.label, out, selectable, error))
@@ -272,6 +284,7 @@ bool build(const uint8_t* original, size_t size, const std::vector<Page>& pages,
     // replaces it, and B from there goes back to the main list.
     std::vector<Node> page_links;
     for (size_t p = 0; p < pages.size(); ++p) {
+        if (pages[p].main) continue;  // VI:MP: in the main list, below
         Node link_entry;
         Node* selectable = nullptr;
         if (!entry_from(item_template, "PREFAB_List_Item_Vimp_" + std::to_string(p), pages[p].title, link_entry,
@@ -286,12 +299,14 @@ bool build(const uint8_t* original, size_t size, const std::vector<Page>& pages,
     Node* mods_options = rbf::find_named(mods, "PREFAB_Options_" + std::string(kModsSubscreen));
     if (mods_options == nullptr) return fail(error, "the Mods subscreen has no options grid");
     for (size_t p = 0; p < pages.size(); ++p) {
+        if (pages[p].main) continue;  // VI:MP
         Node hide = hidden_template;
         hide.child("BindingSetup")->child("Path")->set_text(page_path(p));
         link_requests(*mods_options).children.push_back(std::move(hide));
     }
     Node* mods_children = mods.child("Children");
     if (mods_children == nullptr) return fail(error, "Game's subscreen has no children");
+    std::vector<Node> main_pages;  // VI:MP: the pages the main list opens itself
     for (size_t p = 0; p < pages.size(); ++p) {
         std::vector<Node> entries;
         for (size_t e = 0; e < pages[p].entries.size(); ++e) {
@@ -302,16 +317,32 @@ bool build(const uint8_t* original, size_t size, const std::vector<Page>& pages,
         Node page;
         if (!subscreen_from(game_template, page_subscreen(p), pages[p].title, std::move(entries), page, error))
             return false;
-        mods_children->children.push_back(std::move(page));
+        (pages[p].main ? main_pages : mods_children->children).push_back(std::move(page));  // VI:MP
     }
 
     // The main list hides while Mods is open (and so while a page in it is).
-    Node hide = hidden_template;
-    hide.child("BindingSetup")->child("Path")->set_text(std::string(kScreen) + kModsSubscreen + ".Visible");
-    rbf::parent_of(root, main_hidden)->children.push_back(std::move(hide));
+    // VI:MP: with only main pages there is no VI:MP entry, and no list behind it.
+    const bool list = pages.empty() || std::any_of(pages.begin(), pages.end(), [](const Page& p) { return !p.main; });
+    Node* main_hides = rbf::parent_of(root, main_hidden);
+    if (list) {
+        Node hide = hidden_template;
+        hide.child("BindingSetup")->child("Path")->set_text(std::string(kScreen) + kModsSubscreen + ".Visible");
+        main_hides->children.push_back(std::move(hide));
+    }
+    // VI:MP: and while one of the main list's own pages is.
+    for (size_t p = 0; p < pages.size(); ++p) {
+        if (!pages[p].main) continue;
+        Node page_hide = hidden_template;
+        page_hide.child("BindingSetup")->child("Path")->set_text(std::string(kScreen) + page_subscreen(p) + ".Visible");
+        main_hides->children.push_back(std::move(page_hide));
+    }
     // Pointers into the tree are stale after the insert above: find them again.
     game = rbf::find_named(root, kGameSubscreen);
-    insert_after(*rbf::parent_of(root, game), game, std::move(mods));
+    if (list) insert_after(*rbf::parent_of(root, game), game, std::move(mods));
+    for (Node& page : main_pages) {  // VI:MP: beside it, so B goes back to the main list
+        game = rbf::find_named(root, kGameSubscreen);
+        insert_after(*rbf::parent_of(root, game), game, std::move(page));
+    }
 
     // The Mods entry, after Settings.
     settings = rbf::find_named(root, kSettingsEntry);
@@ -319,7 +350,22 @@ bool build(const uint8_t* original, size_t size, const std::vector<Page>& pages,
     Node* selectable = nullptr;
     if (!entry_from(*settings, "PREFAB_List_Item_Vimp", kMenuTitle, mods_entry, selectable, error)) return false;
     selectable->children.push_back(element("SubscreenLink", kModsSubscreen));
-    insert_after(*rbf::parent_of(root, settings), settings, std::move(mods_entry));
+    if (list) insert_after(*rbf::parent_of(root, settings), settings, std::move(mods_entry));
+    // VI:MP: then the main list's own pages, in order.
+    std::string before = list ? "PREFAB_List_Item_Vimp" : kSettingsEntry;
+    for (size_t p = 0; p < pages.size(); ++p) {
+        if (!pages[p].main) continue;
+        settings = rbf::find_named(root, kSettingsEntry);
+        const std::string name = "PREFAB_List_Item_Vimp_Main_" + std::to_string(p);
+        Node entry;
+        if (!entry_from(*settings, name, pages[p].title, entry, selectable, error)) return false;
+        if (!pages[p].icon.empty() && !set_icon(entry, pages[p].icon))
+            return fail(error, "the Settings entry has no icon where expected");
+        selectable->children.push_back(element("SubscreenLink", page_subscreen(p)));
+        Node* last = rbf::find_named(root, before);
+        insert_after(*rbf::parent_of(root, last), last, std::move(entry));
+        before = name;
+    }
 
     if (!rbf::write(doc, out, &why)) return fail(error, "the built menu does not write: " + why);
     return true;

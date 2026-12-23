@@ -66,6 +66,7 @@
 #include "concore.h"
 #include "native_prompts.h"
 #include "pausemenu.h"
+#include "pausemenu_lang.h"
 #include "native_blip_names.h"
 #include "native_interactions.h"
 #include "blip_legend.h"
@@ -1836,6 +1837,7 @@ uint64_t g_lastFromServer = 0;
 uint64_t g_lastHeard = 0;
 bool g_everJoined = false;
 netlost::Watch g_lost;
+bool g_leftByChoice = false;  // the player left the server (the pause menu's Disconnect); g_lost.dropped is set too
 uint64_t g_lostAt = 0;  // when we left at the end of the countdown (the box stays a while)
 std::atomic<bool> g_keepAlive{true};
 std::string g_refused;
@@ -3559,6 +3561,7 @@ void applySnapshotEntries(const std::vector<wire::QuantEntry>& entries, uint64_t
 
 void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
     if (n < 3 || b[0] != 'V' || b[1] != 'M') return;
+    if (g_leftByChoice) return;  // the server is well and what it sent before our BYE still comes: nothing of it is ours
     std::vector<uint8_t> unwrapped;
     if (b[2] == TOKEN_WRAP) {
         uint32_t tok = 0;
@@ -7256,6 +7259,18 @@ void step(uint64_t now) {
 #include "crashwatch.h"
 #include "lobby.h"
 #include "settings.h"
+
+// The game closes because the player said so (the pause menu's Quit): TerminateProcess runs no DllMain, so what that
+// does for the others goes first: the BYE (else they see us stand until the server times us out) and the session
+// marker (else the next start takes this one for a crash). From any thread.
+void closeGame(const char* who) {
+    static std::atomic<bool> once{false};
+    if (once.exchange(true)) return;
+    logf("%s: the game closes", who);
+    if (!lobby::g_on && !g_lost.dropped) sendMsg(Writer(BYE));
+    if (g_ownLogMarker) DeleteFileA(g_sessionMark.c_str());
+    TerminateProcess(GetCurrentProcess(), 0);
+}
 #include "pausemenu_rows.h"
 
 // A car in front of us, with us at the wheel: only for the autotest (autotest_enter). The chat's /car is gone
@@ -10013,9 +10028,13 @@ const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int duration
 
 // conn_lost: the countdown ran out. A BYE (the server would drop us anyway), the other players' copies taken away, our
 // lanes reset; no more HELLOs (g_lost.dropped).
+// Also the pause menu's Disconnect (g_leftByChoice).
 void netDisconnect(uint64_t now) {
-    logf("net: the server sent nothing for %llu s: disconnected%s", (unsigned long long)((now - g_lastHeard) / 1000),
-         " (join again from the launcher)");
+    if (g_leftByChoice)
+        logf("net: disconnected: the player left the server");
+    else
+        logf("net: the server sent nothing for %llu s: disconnected%s", (unsigned long long)((now - g_lastHeard) / 1000),
+             " (join again from the launcher)");
     sendMsg(Writer(BYE));
     for (auto it = g_remotes.begin(); it != g_remotes.end();) {
         if (it->first == kMirrorId) { ++it; continue; }
@@ -10536,6 +10555,12 @@ void tickBody() {
         break;
     default:
         break;
+    }
+    if (pausemenu_rows::takeLeave() && !g_lost.dropped && g_myId >= 0) {
+        g_leftByChoice = true;
+        g_lost.dropped = true;  // and stay out, as at the end of the countdown
+        g_lost.lostSince = 0;
+        netDisconnect(now);
     }
     if (g_myId < 0 && g_refused.empty() && !g_lost.dropped && now - g_lastHello >= 1000) {
         Writer w(HELLO);

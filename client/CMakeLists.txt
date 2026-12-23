@@ -291,6 +291,9 @@ add_executable(rbf_test rbf_test.cpp)
 target_compile_options(rbf_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(pause_menu_test pause_menu_test.cpp)
 target_compile_options(pause_menu_test PRIVATE /W4 /EHsc /utf-8)
+# pausemenu_lang_test: the entries' words in each language of the game, no game.
+add_executable(pausemenu_lang_test pausemenu_lang_test.cpp)
+target_compile_options(pausemenu_lang_test PRIVATE /W4 /EHsc /utf-8)
 
 # serverui_test: serverui.h (the parts of the built-in interface a server turns off), no game.
 add_executable(serverui_test serverui_test.cpp)
