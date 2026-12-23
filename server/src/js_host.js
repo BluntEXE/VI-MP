@@ -6,6 +6,7 @@ const vm = require('vm');
 const { Console } = require('console');
 const { Writable } = require('stream');
 const { createRequire } = require('module');
+const { createHook } = require('async_hooks');
 const { Worker, MessageChannel, receiveMessageOnPort } = require('worker_threads');
 
 const CALL = 1;
@@ -172,6 +173,31 @@ const now = () => Number(process.hrtime.bigint()) / 1000;
 
 let timerProfile = null;
 
+function promiseProfile() {
+	const pending = new Set(), active = new Map();
+	const result = { count: 0, us: 0, omitted: 0 };
+	const hook = createHook({
+		init(id, type) {
+			if (type !== 'PROMISE') return;
+			if (pending.size + active.size >= 8192) result.omitted++;
+			else pending.add(id);
+		},
+		before(id) {
+			if (pending.delete(id)) active.set(id, now());
+		},
+		after(id) {
+			const start = active.get(id);
+			if (start === undefined) return;
+			active.delete(id);
+			result.count++;
+			result.us += now() - start;
+		},
+		destroy(id) { pending.delete(id); },
+	});
+	hook.enable();
+	return { hook, result };
+}
+
 function runTimer(res, kind, fn, args) {
 	const profile = timerProfile;
 	if (!profile || (profile.only && profile.only !== res.name)) return api.guarded(res, '', fn, args);
@@ -290,14 +316,19 @@ const OPS = {
 	hello: () => process.version,
 	timer_profile: ([action, filter]) => {
 		if (text(action) === 'start') {
-			timerProfile = { only: text(filter), rows: new Map(), dropped: 0 };
+			if (timerProfile) throw new Error('timer profiling was already started');
+			const only = text(filter);
+			timerProfile = { only, rows: new Map(), dropped: 0, promises: only ? null : promiseProfile() };
 			return EMPTY;
 		}
 		if (text(action) !== 'stop') throw new Error('unknown timer profiling action');
 		const p = timerProfile;
 		timerProfile = null;
 		if (!p) throw new Error('timer profiling was not started');
-		return [`dropped\t${p.dropped}`, ...Array.from(p.rows, ([key, [count, us]]) =>
+		const promise = p.promises;
+		if (promise) promise.hook.disable();
+		const promiseRow = promise ? [`promises\t${promise.result.count}\t${Math.round(promise.result.us)}\t${promise.result.omitted}`] : [];
+		return [`dropped\t${p.dropped}`, ...promiseRow, ...Array.from(p.rows, ([key, [count, us]]) =>
 			`${key}\t${count}\t${Math.round(us)}`)].join('\n');
 	},
 	start: ([name, dir, natives]) => {

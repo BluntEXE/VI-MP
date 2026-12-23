@@ -570,6 +570,8 @@ void close(DWORD key) {
     g_voice.monitor = false;  // hearing yourself is a test: it ends with the menu
 }
 
+void stepOpt(Opt& o, int dir);
+
 void change(int dir) {
     if (g_page == kServers) {
         if (dir < 0) return;
@@ -592,7 +594,11 @@ void change(int dir) {
         g_statusAt = g_now;
         return;
     }
-    Opt& o = opts()[r[selected]];
+    stepOpt(opts()[r[selected]], dir);
+}
+
+// One row stepped (dir -1 or +1), or its button pressed: here, and from the game's pause menu (pausemenu_rows.h).
+void stepOpt(Opt& o, int dir) {
     if (o.button) {
         o.set(o.choices[0].value);
         logf("settings: %s", o.key);

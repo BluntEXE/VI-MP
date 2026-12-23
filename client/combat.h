@@ -77,6 +77,11 @@ inline bool isMelee(uint32_t weapon) {
     return false;
 }
 
+// What a blow is told with: the melee weapon in hand, else fists (0 is a car's, which its player does not feel as a blow).
+inline uint64_t blowWeapon(uint64_t inHand) {
+    return inHand && isMelee(static_cast<uint32_t>(inHand)) ? inHand : 0xA2719263u;
+}
+
 inline float dist2(const float a[3], const float b[3]) {
     float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
     return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
@@ -133,6 +138,7 @@ struct Me {
     float carPos[3] = {};
     float carSpeed = 0;
     bool melee = false;       // in a melee fight this frame (IS_PED_IN_MELEE_COMBAT)
+    bool blow = false;        // throwing a blow this frame, whatever is in hand (a gun's butt, a kick)
 };
 
 // What the local player did lately that can hurt a copy.
@@ -142,7 +148,7 @@ struct Blame {
     bool ped = false, inVehicle = false;
     float pos[3] = {};
     uint32_t weapon = 0;
-    uint64_t meleeAt = 0;     // when we were last in a melee fight on foot, fists or a melee weapon in hand (0: never)
+    uint64_t meleeAt = 0;     // when we last fought on foot with fists or a melee weapon, or threw any blow (0: never)
     std::deque<Shot> shots;
     std::deque<Trail> trail;
 
@@ -151,7 +157,7 @@ struct Blame {
         inVehicle = me.inVehicle;
         std::copy(me.pos, me.pos + 3, pos);
         weapon = me.weapon;
-        if (me.melee && me.ped && !me.inVehicle && isMelee(me.weapon)) meleeAt = now ? now : 1;
+        if (me.ped && !me.inVehicle && (me.blow || (me.melee && isMelee(me.weapon)))) meleeAt = now ? now : 1;
         if (me.shot) {
             Shot s{now, {}, {}};
             std::copy(me.from, me.from + 3, s.from);
@@ -177,11 +183,14 @@ struct Blame {
     }
     // Our ped, on foot, fists or a melee weapon in hand, is within reach of `at`.
     bool withinReach(const float at[3]) const {
-        return ped && !inVehicle && isMelee(weapon) && dist2(pos, at) <= kMeleeReachM * kMeleeReachM;
+        return isMelee(weapon) && inReach(at);
     }
-    // We were in a melee fight within the last kMeleeBlameMs and `at` is within reach: a drop there is our blow.
+    bool inReach(const float at[3]) const { return ped && !inVehicle && dist2(pos, at) <= kMeleeReachM * kMeleeReachM; }
+    // We were in a melee fight, or threw a blow, within the last kMeleeBlameMs and `at` is within reach: a drop there is
+    // our blow. With a gun in hand only a blow counts: every one of them (70 health each) was given back to the copy
+    // and never told to its player.
     bool meleeHit(const float at[3], uint64_t now) const {
-        return meleeAt && now >= meleeAt && now - meleeAt <= kMeleeBlameMs && withinReach(at);
+        return meleeAt && now >= meleeAt && now - meleeAt <= kMeleeBlameMs && inReach(at);
     }
     // A car we drive passed within kRamRangeM of `at`, moving, in the last kRamBlameMs.
     bool rammed(const float at[3], uint64_t now) const {
@@ -197,6 +206,7 @@ struct CopyView {
     virtual bool dead() = 0;
     virtual bool damagedByMe() = 0;           // the game's damage record names our ped
     virtual bool damagedByMyCar() = 0;        // ... or the car we sit in
+    virtual bool damagedByOther() = 0;        // ... or another player's copy (two of them fight each other here)
     virtual void clearDamage() = 0;
     virtual void setHealth(int h) = 0;        // may be refused (no health part): read it back
     virtual bool pos(float out[3]) = 0;
@@ -266,8 +276,9 @@ struct HealthTrack {
             bool haveAt = g.pos(at);
             bool shot = haveAt && me.shotAt(at, now);
             bool close = haveAt && me.withinReach(at);
-            bool blow = cfg.meleeBlame && haveAt && me.meleeHit(at, now);
-            bool weapon = shot || byPed || close;
+            // Next to us in a brawl, a blow the record puts on another player's copy is that player's to report, not ours.
+            bool blow = cfg.meleeBlame && haveAt && me.meleeHit(at, now) && (byPed || !g.damagedByOther());
+            bool weapon = shot || byPed || close || blow;
             bool rammed = !weapon && (byCar || (haveAt && me.rammed(at, now)));
             if (cfg.byMe > 0 && (weapon || rammed)) {
                 // Only what the game says we did (and, in mode 1, our shots), never a point or so.
@@ -290,7 +301,7 @@ struct HealthTrack {
                 owed += d;
                 if (rammed) owedByCar += d;
                 owedRecorded = owedRecorded || byPed || byCar;
-                owedMelee = owedMelee || (weapon && (blow || (close && !shot)));
+                owedMelee = owedMelee || (weapon && ((blow && (!shot || isMelee(me.weapon))) || (close && !shot)));
                 if (!owing) owedSince = now;
                 owing = true;
             }

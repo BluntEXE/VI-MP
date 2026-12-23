@@ -118,6 +118,12 @@ function DeleteVehicle(entity) end
 ---@param disable boolean #Disable flag.
 function DisableControlAction(padIndex, control, disable) end
 
+--- Hides a key from the IsRawKey* functions until the next frame, and says whether it is held.
+--- Only scripts are affected: the game still gets the key (SetGameKeyboardBlocked blocks the whole keyboard). The IsDisabledRawKey* functions still see it.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is held.
+function DisableRawKeyThisFrame(vkCode) end
+
 --- Returns all active player indices known to the client.
 --- Only includes remote players currently in scope.
 ---@return table #Array of client player indices including the local player.
@@ -282,6 +288,26 @@ function GiveWeaponToPed(ped, weapon, ammo) end
 ---@return string|nil #Why not, when ok is false (see the table in CLIENT-API.md).
 function InsertListMenuItemText(text, visible, enabled, selectable, index) end
 
+--- As IsRawKeyDown, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is held.
+function IsDisabledRawKeyDown(vkCode) end
+
+--- As IsRawKeyPressed, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key went down this frame.
+function IsDisabledRawKeyPressed(vkCode) end
+
+--- As IsRawKeyReleased, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key was let go this frame.
+function IsDisabledRawKeyReleased(vkCode) end
+
+--- As IsRawKeyUp, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is not held.
+function IsDisabledRawKeyUp(vkCode) end
+
 --- Says whether the idle camera is allowed.
 ---@return boolean #Whether a resource turned the idle camera on.
 function IsIdleCamEnabled() end
@@ -304,6 +330,30 @@ function IsPauseMenuActive() end
 ---@param playerIndex integer #Client player index (-1 or PlayerId() for local player).
 ---@return boolean #True if the local player is dead; currently returns false for remote indices.
 function IsPlayerDead(playerIndex) end
+
+--- Whether a key is held, while the game has the keyboard.
+--- Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is held.
+function IsRawKeyDown(vkCode) end
+
+--- Whether a key went down this frame, while the game has the keyboard.
+--- Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key went down this frame.
+function IsRawKeyPressed(vkCode) end
+
+--- Whether a key was let go this frame, while the game has the keyboard.
+--- Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key was let go this frame.
+function IsRawKeyReleased(vkCode) end
+
+--- Whether a key is not held, while the game has the keyboard.
+--- A key DisableRawKeyThisFrame hid this frame is up here. An index out of range gives false.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is not held.
+function IsRawKeyUp(vkCode) end
 
 --- Shorthand for Player(-1) on the client, exposing LocalPlayer.state.
 ---@type VimpStateOwner
@@ -341,6 +391,17 @@ function MumbleClearVoiceTargetChannels(targetId) end
 --- Documented with MumbleClearVoiceTargetChannels; this alias has no separate typed signature.
 ---@type function
 MumbleClearVoiceTargetPlayers = function(...) end
+
+--- Does nothing: VI:MP's voice channels need no making.
+--- Kept so FiveM voice resources that call it run.
+---@param channel integer #Voice channel number.
+function MumbleCreateChannel(channel) end
+
+--- Whether a voice channel exists.
+--- VI:MP's channels are numbers that need no making, so every one from 0 up exists.
+---@param channel integer #Voice channel number.
+---@return boolean #True for every channel from 0 up.
+function MumbleDoesChannelExist(channel) end
 
 --- Returns the current script-configured proximity voice distance.
 ---@return number #Current talker proximity distance in meters (default 3.0 when script-driven).
@@ -488,6 +549,12 @@ function PlayerId() end
 ---@return boolean #False for any other key, or when no module of the game reads the keyboard through VI:MP's filter.
 function PressVimpGameKey(vk) end
 
+--- VI:MP extension: builds what the local player wears again as a whole.
+--- For pieces put on one by one with SetPlayerOutfitPiece(): a hair colour on an NPC model shows only after the build. Once a second at most ('busy' before that, or while a piece is loading). Not defined in older clients.
+---@return boolean #True once the game started the build.
+---@return string #Why not, when false.
+function RebuildPlayerOutfit() end
+
 --- Binds a keyboard key to a client command registered with RegisterCommand().
 --- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
 ---@param commandString string #Command to execute (prefix '+' runs +cmd on press and -cmd on release).
@@ -520,6 +587,12 @@ function RegisterNuiCallbackType(name) end
 ---@param onUp function #Callback fired when the virtual key is released.
 ---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
 function RegisterRawKeymap(name, onDown, onUp, vkCode) end
+
+--- Registers a raw NUI HTTP callback.
+--- The request includes method, path with query, headers, rawHeaders, body bytes and optional resource. Reply with a table containing optional status, headers and body. Requires an updated NUI helper.
+---@param name string #Callback type or first path segment.
+---@param cb function #Handler called with the raw request and a response callback.
+function RegisterRawNuiCallback(name, cb) end
 
 --- Frees a tuning capture without changing the vehicle.
 ---@param token integer #Token from CaptureVehicleTuning in this resource instance.
@@ -647,6 +720,11 @@ function SetNuiFocus(hasFocus, hasCursor) end
 --- With SetNuiFocus(false, true), the NUI window takes mouse clicks via WS_EX_NOACTIVATE while the game keeps raw keyboard movement. With SetNuiFocus(true, ...), RegisterKeyMapping and voice PTT remain active.
 ---@param keepInput boolean #True to keep game/keymap input flowing while NUI has focus.
 function SetNuiFocusKeepInput(keepInput) end
+
+--- Sets the calling resource's NUI drawing layer without changing input focus.
+--- Higher layers draw above lower ones; unset pages use layer 0 and ties follow creation order. While no page has an explicit layer, the focused page draws on top. The layer is cleared when the resource stops. Guard the function on older clients.
+---@param index integer #Signed 32-bit drawing layer.
+function SetNuiZindex(index) end
 
 --- VI:MP extension: holds a ped's size on this client.
 --- The result stays between 0.942 and 1.15 of a full-sized body. Held until the ped is gone or the resource stops. Not defined in older clients.
@@ -808,6 +886,11 @@ function TriggerServerEvent(eventName, ...) end
 ---@param payload string #Pre-packed msgpack payload bytes.
 ---@param len integer #Payload length.
 function TriggerServerEventInternal(eventName, payload, len) end
+
+--- Removes every NUI callback registered for a type.
+--- This also removes normal callbacks and callback types under the same name.
+---@param name string #Callback type to remove.
+function UnregisterRawNuiCallback(name) end
 
 --- Whether the server's loading screen page still covers the game.
 --- VI:MP's own. FiveM's GetIsLoadingScreenActive() is the game's native.

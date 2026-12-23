@@ -778,6 +778,12 @@ if not IS_SERVER then
 	MumbleRemoveVoiceTargetPlayer = function(t, p) MumbleRemoveVoiceTargetPlayerByServerId(t, GetPlayerServerId(p)) end
 	function MumbleSetVoiceChannel(ch) voice.channel = ch; changed() end
 	function MumbleClearVoiceChannel() MumbleSetVoiceChannel(0) end
+	-- VI:MP's voice channels are numbers that need no making: every one from 0 up exists.
+	function MumbleDoesChannelExist(ch)
+		ch = math.tointeger(tonumber(ch))
+		return ch ~= nil and ch >= 0
+	end
+	function MumbleCreateChannel() end
 	function MumbleGetVoiceChannelFromServerId(id)
 		if id == me() then return voice.channel end
 		return Player(id).state.assignedChannel or 0
@@ -892,6 +898,7 @@ if not IS_SERVER then
 	-- calls RegisterNUICallback (or __cfx_nui:<name> registered via RegisterNuiCallbackType).
 	local nuiCallbacks = {}
 	local nuiCallbackTypes = {}
+	local nuiRawCallbacks = {}
 	local readyFallbackScheduled = {}
 	local hasPage = host.nui_has_page and host.nui_has_page() or false
 	local function maybeReadyFallback(name)
@@ -955,9 +962,53 @@ if not IS_SERVER then
 			if not nuiCallbacks[k] then maybeReadyFallback(k) end
 		end
 	end
-	function __vimp_nui_call(name, body, id)
+	function RegisterRawNuiCallback(name, cb)
+		assert(type(cb) == 'function', 'RegisterRawNuiCallback: function expected')
+		local k = tostring(name)
+		local list = nuiRawCallbacks[k]
+		if not list then list = {}; nuiRawCallbacks[k] = list end
+		list[#list + 1] = cb
+		if host.nui_raw_route then host.nui_raw_route(k, true) end
+	end
+	function UnregisterRawNuiCallback(name)
+		local k = tostring(name)
+		nuiRawCallbacks[k] = nil
+		nuiCallbacks[k] = nil
+		nuiCallbackTypes[k] = nil
+		if host.nui_raw_route then host.nui_raw_route(k, false) end
+	end
+	local base64Values = {}
+	do
+		local alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+		for i = 1, #alphabet do base64Values[alphabet:byte(i)] = i - 1 end
+	end
+	local function decodeNuiBody(value)
+		assert(type(value) == 'string' and #value % 4 == 0, 'invalid raw NUI body')
+		local out, block = {}, {}
+		for i = 1, #value, 4 do
+			local a, b, c, d = value:byte(i, i + 3)
+			local x, y, z, w = base64Values[a], base64Values[b], base64Values[c], base64Values[d]
+			assert(x and y and (z or c == 61) and (w or d == 61)
+				and (c ~= 61 or d == 61) and ((c ~= 61 and d ~= 61) or i + 3 == #value),
+				'invalid raw NUI body')
+			local n = x * 262144 + y * 4096 + (z or 0) * 64 + (w or 0)
+			block[#block + 1] = string.char(math.floor(n / 65536) % 256)
+			if c ~= 61 then block[#block + 1] = string.char(math.floor(n / 256) % 256) end
+			if d ~= 61 then block[#block + 1] = string.char(n % 256) end
+			if #block >= 4096 then out[#out + 1] = table.concat(block); block = {} end
+		end
+		out[#out + 1] = table.concat(block)
+		return table.concat(out)
+	end
+	function __vimp_nui_call(name, body, id, metadata)
 		local cb = nuiCallbacks[name]
 		local eventList = (not cb and nuiCallbackTypes[name]) and handlers['__cfx_nui:' .. name] or nil
+		local raw = nuiRawCallbacks[name]
+		local rawName = name
+		if not cb and not eventList and not raw then
+			rawName = name:match('^[^/]+') or name
+			raw = nuiRawCallbacks[rawName]
+		end
 		local answered = false
 		local function answer(r)
 			if answered then return end
@@ -965,7 +1016,7 @@ if not IS_SERVER then
 			if r == nil then r = {} end
 			host.nui_reply(id, json.encode(r))
 		end
-		if not cb and (not eventList or #eventList == 0) then return answer({}) end
+		if not cb and (not eventList or #eventList == 0) and not raw then return answer({}) end
 		local data = {}
 		if body and body ~= '' then
 			local ok, v = pcall(json.decode, body)
@@ -985,9 +1036,65 @@ if not IS_SERVER then
 		end
 		if cb then
 			invoke(cb)
-		else
+		elseif eventList then
 			for _, h in ipairs({ table.unpack(eventList) }) do
 				invoke(h.fn)
+			end
+		end
+		if raw then
+			local ok, request = pcall(json.decode, metadata or '')
+			if not ok or type(request) ~= 'table' then
+				if host.error then host.error('raw NUI callback requires an updated NUI host') end
+				return
+			end
+			local function rawFailure(err)
+				if host.error then host.error(tostring(err)) end
+				if answered then return end
+				answered = true
+				host.nui_reply(id, 'Internal Server Error',
+					json.encode({ status = 500, headers = { ['content-type'] = 'text/plain' } }))
+			end
+			local valid, rawBody = pcall(decodeNuiBody, request.body64)
+			if not valid then
+				rawFailure(rawBody)
+				return
+			end
+			request.body = rawBody
+			request.body64 = nil
+			request.path = name:sub(#rawName + 1) .. (request.query or '')
+			request.query = nil
+			request.emptyBody = nil
+			local function rawAnswer(response)
+				if answered then return end
+				assert(type(response) == 'table', 'raw NUI response must be a table')
+				local status = response.status == nil and 200 or response.status
+				local headers = response.headers == nil and {} or response.headers
+				local result = response.body == nil and '' or response.body
+				assert(type(status) == 'number' and status % 1 == 0 and status >= 200 and status <= 599
+					and type(headers) == 'table' and type(result) == 'string',
+					'invalid raw NUI response')
+				for key, value in pairs(headers) do
+					assert(type(key) == 'string' and key:match("^[!#$%%&'*+%.%^_`|~%w-]+$"),
+						'invalid raw NUI response header')
+					local values = type(value) == 'table' and value or {value}
+					for _, v in ipairs(values) do
+						assert(type(v) == 'string' and not v:find('[\r\n%z]'), 'invalid raw NUI response header')
+					end
+				end
+				local encoded = json.encode({ status = status, headers = headers })
+				host.nui_reply(id, result, encoded)
+				answered = true
+			end
+			for _, fn in ipairs({ table.unpack(raw) }) do
+				spawn_for(fn, function()
+					local called, err = xpcall(function() fn(request, rawAnswer) end, function(e)
+						if debug and debug.traceback then return debug.traceback(tostring(e), 2) end
+						return tostring(e)
+					end)
+					if not called then
+						rawFailure(err)
+					end
+				end, nil)
 			end
 		end
 	end
@@ -995,6 +1102,9 @@ if not IS_SERVER then
 	function SetNuiFocus(focus, cursor)
 		nuiFocus, nuiCursor = focus and true or false, cursor and true or false
 		if host.nui_focus then host.nui_focus(nuiFocus, nuiCursor) end
+	end
+	if host.nui_zindex then
+		function SetNuiZindex(index) host.nui_zindex(index) end
 	end
 	function SetNuiFocusKeepInput(keep)
 		nuiKeep = keep and true or false
@@ -1168,6 +1278,11 @@ if not IS_SERVER then
 			return host.set_outfit_piece(hash, variant, remove)
 		end
 	end
+	-- RebuildPlayerOutfit: what the player wears, built again as a whole, after pieces put on one by one (a hair colour
+	-- on an NPC model). Returns true once the build started, or false and why.
+	if host.rebuild_outfit then
+		function RebuildPlayerOutfit() return host.rebuild_outfit() end
+	end
 	function SetPlayerOutfitItem(hash, variant)
 		if not host.replace_outfit_item then return false, 'not available' end
 		return host.replace_outfit_item(hash, variant)
@@ -1290,6 +1405,19 @@ if not IS_SERVER then
 		rawKeys[name] = { down = onDown, up = onUp }
 		host.raw_keymap(name, tonumber(vk) or 0)
 	end
+	-- FiveM's raw keys, by Windows virtual key code (0x45 is E): down, just pressed this frame, just let go, up. Only
+	-- while the game has the keyboard. DisableRawKeyThisFrame hides a key from the IsRawKey* functions until the next
+	-- frame (the game still gets it) and says whether it is down; the IsDisabledRawKey* functions still see it.
+	local function rawKey(vk, ask, disabled) return host.raw_key(math.tointeger(tonumber(vk)) or 0, ask, disabled) end
+	function IsRawKeyDown(vk) return rawKey(vk, 0, false) end
+	function IsRawKeyPressed(vk) return rawKey(vk, 1, false) end
+	function IsRawKeyReleased(vk) return rawKey(vk, 2, false) end
+	function IsRawKeyUp(vk) return rawKey(vk, 3, false) end
+	function IsDisabledRawKeyDown(vk) return rawKey(vk, 0, true) end
+	function IsDisabledRawKeyPressed(vk) return rawKey(vk, 1, true) end
+	function IsDisabledRawKeyReleased(vk) return rawKey(vk, 2, true) end
+	function IsDisabledRawKeyUp(vk) return rawKey(vk, 3, true) end
+	function DisableRawKeyThisFrame(vk) return host.raw_key_disable(math.tointeger(tonumber(vk)) or 0) end
 	GetVimpMovementInput = host.movement_input
 	function __vimp_rawkey(name, down)
 		local k = rawKeys[name]

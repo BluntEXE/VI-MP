@@ -152,8 +152,12 @@ set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
 add_subdirectory("${OPUS_DIR}" opus EXCLUDE_FROM_ALL)
 
+# The pause menu's layout builder, from modsdk (MIT, third_party/modsdk).
+set(MODSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/modsdk")
+set(MODSDK_MENU "${MODSDK_DIR}/rbf.cpp" "${MODSDK_DIR}/pause_menu.cpp")
+
 set(FRAME_CAPTURE_SOURCES frame_capture.cpp shot_jpeg.cpp)
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp ui_fonts.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 # Reuse ViceHook's MinHook dependency.
@@ -281,6 +285,16 @@ target_compile_options(personal_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(serverlist_test serverlist_test.cpp)
 target_compile_options(serverlist_test PRIVATE /W4 /EHsc /utf-8)
 
+# rbf_test, pause_menu_test: the pause menu's layout builder (third_party/modsdk), no game. VIMP_SAMPLE_PAUSE_MENU
+# may name the game's pause_menu_main layout, extracted from your own copy, for the full build test.
+add_executable(rbf_test rbf_test.cpp)
+target_compile_options(rbf_test PRIVATE /W4 /EHsc /utf-8)
+add_executable(pause_menu_test pause_menu_test.cpp)
+target_compile_options(pause_menu_test PRIVATE /W4 /EHsc /utf-8)
+# pausemenu_lang_test: the entries' words in each language of the game, no game.
+add_executable(pausemenu_lang_test pausemenu_lang_test.cpp)
+target_compile_options(pausemenu_lang_test PRIVATE /W4 /EHsc /utf-8)
+
 # serverui_test: serverui.h (the parts of the built-in interface a server turns off), no game.
 add_executable(serverui_test serverui_test.cpp)
 target_compile_options(serverui_test PRIVATE /W4 /EHsc /utf-8)
@@ -360,6 +374,10 @@ target_compile_options(blast_test PRIVATE /W4 /EHsc /utf-8)
 # emote_test: an animation a resource plays on its player (emote.h), no game.
 add_executable(emote_test emote_test.cpp)
 target_compile_options(emote_test PRIVATE /W4 /EHsc /utf-8)
+
+# rawkeys_test: FiveM's IsRawKey* functions (rawkeys.h), no game.
+add_executable(rawkeys_test rawkeys_test.cpp)
+target_compile_options(rawkeys_test PRIVATE /W4 /EHsc /utf-8)
 
 # stun_test: the stun gun (stun.h), no game.
 add_executable(stun_test stun_test.cpp)
@@ -523,7 +541,7 @@ add_executable(ui_preview ui_preview.cpp ui_fonts.rc)
 target_compile_options(ui_preview PRIVATE /W4 /EHsc /utf-8)
 # scripts_test: the client scripts (scripts.cpp) against a real vimp-server, natives stubbed, no game.
 add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp)
-target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_VERSION_STR="${VIMP_VERSION}")
+target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_NUI_TEST VIMP_VERSION_STR="${VIMP_VERSION}")
 target_include_directories(scripts_test PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm shcore windowscodecs ole32)
 target_link_libraries(scripts_test PRIVATE map_categories)

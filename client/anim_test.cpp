@@ -356,13 +356,13 @@ static void wireTests() {
     me.pos[0] = 1.5f;
     me.pos[2] = -2.f;
     d = meleeData(me);
-    CHECK(d.size() == 23);
+    CHECK(d.size() == 31);
     Melee rm;
     CHECK(readMelee(d, rm) && rm.phase == 1 && rm.target == 3 && rm.weapon == me.weapon && rm.pos[0] == 1.5f && rm.pos[2] == -2.f);
     CHECK(rm.action == 0);
     me.action = 0x6762E804u;
     d = meleeData(me);
-    CHECK(d.size() == 27);
+    CHECK(d.size() == 31);
     CHECK(readMelee(d, rm) && rm.action == 0x6762E804u && rm.weapon == me.weapon && rm.pos[2] == -2.f);
     d.resize(23);  // what an older reader looks at
     CHECK(readMelee(d, rm) && rm.action == 0 && rm.target == 3);
@@ -482,15 +482,15 @@ void meleeLeashTests() {
     CHECK(meleeLeashed(false, 1.6f));
     CHECK(meleeLeashed(true, 1.0f));   // walking back: not yet
     CHECK(!meleeLeashed(true, 0.5f));  // back: fights again
-    // The fighting AI only plays its player's moves; one whose moves never come gets it after a while.
-    CHECK(meleeAiFights(true, true, 0));
-    CHECK(meleeAiFights(false, true, 0));
-    CHECK(!meleeAiFights(true, false, 60000));
-    CHECK(!meleeAiFights(false, false, kMeleeAiAfterMs - 1));
-    CHECK(meleeAiFights(false, false, kMeleeAiAfterMs));
-    CHECK(meleeAtUsSafe(kMeleeSafeHealth + 1));
-    CHECK(!meleeAtUsSafe(kMeleeSafeHealth));
-    CHECK(!meleeAtUsSafe(0));
+    // The fighting AI is only for a player whose moves never come (an older client), after a while.
+    CHECK(!meleeAiFights(true, 60000));
+    CHECK(!meleeAiFights(false, kMeleeAiAfterMs - 1));
+    CHECK(meleeAiFights(false, kMeleeAiAfterMs));
+    CHECK(meleeAtUsSafe(false, kMeleeSafeHealth + 1));
+    CHECK(!meleeAtUsSafe(false, kMeleeSafeHealth));
+    CHECK(!meleeAtUsSafe(false, 0));
+    CHECK(meleeAtUsSafe(true, 1));  // proof against blows: shown to the last point of health
+    CHECK(grabStops(false, 0) && !grabStops(true, 0) && !grabStops(true, 600) && grabStops(true, kGrabMaxMs));
 }
 int main() {
     meleeLeashTests();

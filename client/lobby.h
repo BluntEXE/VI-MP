@@ -197,10 +197,15 @@ std::string status(uint64_t now) {
     return g_error;
 }
 
+void join(const serverlist::Server& s);
+
+// The server we are on now (not one we left: that one can be picked again).
+bool onServer(const serverlist::Server& s) { return !g_on && !g_lost.dropped && s.addr == g_cfg.server; }
+
 // Enter on a server row: once arms it, twice (within 5 s) starts the game on it (vimp.exe checks first).
 void press(const serverlist::Server& s, uint64_t now) {
     const std::string name = serverlist::title(s);
-    if (!lobby::g_on && s.addr == g_cfg.server) {
+    if (onServer(s)) {
         g_armed.clear();
         ui::notice("Servers", "You are on this server", kit::kAqua);
         return;
@@ -214,7 +219,22 @@ void press(const serverlist::Server& s, uint64_t now) {
         g_armedAt = now;
         return;
     }
+    join(s);
+}
+
+// Starts the game on the server (once vimp.exe says it can); this one then closes. The game's pause menu
+// (pausemenu_rows.h) comes here on one select, from a thread of its own (no script runs under that menu offline):
+// it leaves out the rows that would only give a notice (this server, a password).
+void join(const serverlist::Server& s) {
     g_armed.clear();
+    if (onServer(s)) {
+        ui::notice("Servers", "You are on this server", kit::kAqua);
+        return;
+    }
+    if (s.locked) {
+        ui::notice("Servers", serverlist::title(s) + " has a password: join it from the VI:MP window", kit::kWarn);
+        return;
+    }
     if (g_starting || g_quitAt) return;
     std::wstring host = hostExe();
     if (host.empty()) {
@@ -246,6 +266,13 @@ void press(const serverlist::Server& s, uint64_t now) {
             logf("lobby: %s picked: launcher started; check vimp-switch.log for its next steps", addr.c_str());
             g_switchProcess.store(process);
             g_quitAt = GetTickCount64() + 1500;
+            // Closed from here too: under the game's pause menu offline no script runs, so step() would wait for it
+            // to close.
+            Sleep(1600);
+            if (g_quitAt) {
+                logf("lobby: the game closes for the server picked");
+                TerminateProcess(GetCurrentProcess(), 0);
+            }
         } else {
             logf("lobby: cannot start the game on %s: %s", addr.c_str(), why.c_str());
             std::lock_guard<std::mutex> lk(g_failMu);

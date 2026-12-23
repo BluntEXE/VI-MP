@@ -20,6 +20,7 @@
 
 #include "main.h"
 #include "native_prompts.h"
+#include "nui.h"
 #include "blip_legend.h"
 #include "blip_scale.h"
 #include "kvp_namespace.h"
@@ -222,6 +223,135 @@ void startTestResource(const std::string& name, const std::string& code) {
     putTestString(start, name);
     putTestString(start, "client.lua");
     scripts::onBlob(4, start);
+}
+
+int rawNuiTest(const char* helper) {
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa)) return 1;
+    static bool passed = false;
+    scripts::Env env;
+    env.nuiHost = helper;
+    env.nuiIngame = false;
+    env.log = [](const char* line) {
+        std::puts(line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "raw NUI integration passed")) passed = true;
+    };
+    env.say = [](const std::string& line, concore::Level) {
+        std::printf("%s\n", line.c_str());
+        if (line.find("raw NUI integration passed") != std::string::npos) passed = true;
+    };
+    scripts::init(env, ".");
+    auto file = [](const std::string& name, const std::string& data) {
+        std::vector<uint8_t> blob;
+        putTestString(blob, "rawtest");
+        putTestString(blob, name);
+        blob.insert(blob.end(), data.begin(), data.end());
+        scripts::onBlob(3, blob);
+    };
+    file("__vimp_ui_page", "index.html");
+    file("static.txt", "static file");
+    file("api/item", "route file");
+    file("index.html", R"html(<!doctype html><html><head></head><body><script>
+(async () => {
+ try {
+  const put=await fetch('https://rawtest/api/item?q=1',{method:'PUT',headers:{'X-Test':'yes'},body:new Uint8Array([0,255,128,65])});
+  const a=[...new Uint8Array(await put.arrayBuffer())].join(',');
+  const get=await fetch('https://cfx-nui-rawtest/api/item?q=2');
+  const b=await get.text(), staticFile=await (await fetch('/static.txt')).text();
+  await new Promise((ok,fail)=>{const s=document.createElement('script');s.src='/api/script.js?q=3';s.onload=ok;s.onerror=fail;document.head.appendChild(s)});
+  await fetch('https://rawtest/prepare',{method:'POST'});
+  const normal=await (await fetch('/api/item?normal')).json();
+  await fetch('https://rawtest/unregister',{method:'POST'});
+  const restored=await (await fetch('/api/item')).text();
+  const good=put.status===201&&put.headers.get('x-reply')==='yes'&&a==='0,255,128,65'&&get.status===202&&b==='get body'&&staticFile==='static file'&&window.rawScriptLoaded===true&&normal.ok===true&&restored==='route file';
+  await fetch('https://rawtest/done',{method:'POST',body:JSON.stringify({good})});
+ } catch(e) { console.error('raw test: '+e.stack); }
+})();
+</script></body></html>)html");
+    startTestResource("rawtest", R"lua(
+        local count = 0
+        RegisterRawNuiCallback('removed', function() error('removed route was called') end)
+        UnregisterRawNuiCallback('removed')
+        RegisterRawNuiCallback('api', function(req, cb)
+            assert(req.resource == 'rawtest')
+            if req.method == 'PUT' then
+                assert(req.path == '/item?q=1' and req.headers['x-test'] == 'yes')
+                assert(req.body == string.char(0, 255, 128, 65))
+                cb({status=201, headers={['x-reply']='yes'}, body=req.body})
+            elseif req.path == '/item?q=2' then
+                assert(req.method == 'GET' and req.body == '')
+                cb({status=202, headers={}, body='get body'})
+            elseif req.path == '/script.js?q=3' then
+                cb({status=200, headers={['content-type']='text/javascript'}, body='window.rawScriptLoaded=true'})
+            else error('unexpected raw request: ' .. tostring(req.path)) end
+        end)
+        RegisterRawNuiCallback('api', function() count = count + 1 end)
+        RegisterNUICallback('prepare', function(_, cb)
+            RegisterNUICallback('api/item', function(_, answer) answer({ok=true}) end)
+            cb({})
+        end)
+        RegisterNUICallback('unregister', function(_, cb)
+            UnregisterRawNuiCallback('api')
+            cb({})
+        end)
+        RegisterNUICallback('done', function(data, cb)
+            assert(data.good and count == 3)
+            cb({})
+            print('raw NUI integration passed')
+        end)
+    )lua");
+    const std::string queued = nui::pendingFramesForTest();
+    size_t at = 0;
+    bool pageQueued = false;
+    std::vector<std::string> routes;
+    auto u32 = [&](size_t& pos, size_t end, uint32_t& result) {
+        if (pos > end || end - pos < 4) return false;
+        std::memcpy(&result, queued.data() + pos, 4);
+        pos += 4;
+        return true;
+    };
+    auto field = [&](size_t& pos, size_t end, std::string& result) {
+        uint32_t length = 0;
+        if (!u32(pos, end, length) || length > end - pos) return false;
+        result.assign(queued.data() + pos, length);
+        pos += length;
+        return true;
+    };
+    while (at < queued.size()) {
+        uint32_t length = 0;
+        if (!u32(at, queued.size(), length) || !length || length > queued.size() - at) {
+            std::puts("FAIL: invalid queued NUI frame");
+            return 1;
+        }
+        const size_t end = at + length;
+        const uint8_t kind = static_cast<uint8_t>(queued[at++]);
+        if (kind == 2) pageQueued = true;
+        if (kind == 20) {
+            std::string resource, name, enabled;
+            if (pageQueued || !field(at, end, resource) || !field(at, end, name) ||
+                !field(at, end, enabled) || at != end || resource != "rawtest") {
+                std::puts("FAIL: raw route was not queued before its page");
+                return 1;
+            }
+            routes.push_back(name + ":" + enabled);
+        }
+        at = end;
+    }
+    if (!pageQueued || routes != std::vector<std::string>{"removed:1", "removed:0", "api:1", "api:1"}) {
+        std::puts("FAIL: startup raw route announcements differ");
+        return 1;
+    }
+    const uint64_t deadline = GetTickCount64() + 30000;
+    while (!passed && !g_errors && GetTickCount64() < deadline) {
+        scripts::tick();
+        Sleep(10);
+    }
+    scripts::reset();
+    nui::shutdown();
+    WSACleanup();
+    if (!passed) std::puts("FAIL: raw NUI integration did not finish");
+    return passed && !g_errors ? 0 : 1;
 }
 
 int npcOutfitTest() {
@@ -532,6 +662,11 @@ int voiceApiTest() {
         MumbleAddVoiceTargetPlayer(1, 1007)
         MumbleAddVoiceTargetPlayer(1, 1008)
         MumbleAddVoiceTargetChannel(1, 9)
+        assert(MumbleDoesChannelExist(12) and MumbleDoesChannelExist(0) and not MumbleDoesChannelExist(-1))
+        assert(not MumbleDoesChannelExist('x') and MumbleCreateChannel(5) == nil)
+        -- The raw keys answer booleans, and false for a key out of range (the test's keyboard is not read for them).
+        assert(type(IsRawKeyDown(0x45)) == 'boolean' and type(IsDisabledRawKeyUp(0x45)) == 'boolean')
+        assert(not IsRawKeyDown(0) and not IsRawKeyUp(256) and not DisableRawKeyThisFrame(999) and not IsRawKeyPressed('E'))
         RegisterCommand('removevoice', function()
             MumbleClearVoiceChannel()
             MumbleRemoveVoiceTargetPlayer(1, 1007)
@@ -1923,6 +2058,7 @@ int propTest() {
 }
 
 int main(int argc, char** argv) {
+    if (argc == 3 && std::strcmp(argv[1], "--nui-raw-test") == 0) return rawNuiTest(argv[2]);
     if (argc > 1 && std::strcmp(argv[1], "--prop-test") == 0) return propTest();
     if (argc > 1 && std::strcmp(argv[1], "--bone-test") == 0) return boneTest();
     setvbuf(stdout, nullptr, _IONBF, 0);

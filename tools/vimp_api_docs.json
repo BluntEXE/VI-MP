@@ -1704,6 +1704,33 @@
       "example": "RegisterNuiCallbackType('buy')\nAddEventHandler('__cfx_nui:buy', function(data, cb) cb({ ok = true }) end)"
     },
     {
+      "name": "RegisterRawNuiCallback",
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback type or first path segment."},
+        {"name": "cb", "type": "function", "desc": "Handler called with the raw request and a response callback."}
+      ],
+      "returns": [],
+      "summary": "Registers a raw NUI HTTP callback.",
+      "notes": "The request includes method, path with query, headers, rawHeaders, body bytes and optional resource. Reply with a table containing optional status, headers and body. Requires an updated NUI helper.",
+      "example": "RegisterRawNuiCallback('api', function(req, cb)\n    cb({ status = 200, headers = { ['content-type'] = 'text/plain' }, body = req.body })\nend)"
+    },
+    {
+      "name": "UnregisterRawNuiCallback",
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback type to remove."}
+      ],
+      "returns": [],
+      "summary": "Removes every NUI callback registered for a type.",
+      "notes": "This also removes normal callbacks and callback types under the same name.",
+      "example": "UnregisterRawNuiCallback('api')"
+    },
+    {
       "name": "SetDiscordAppId",
       "category": "Discord",
       "side": "client",
@@ -1810,6 +1837,19 @@
       "summary": "Controls keyboard and mouse focus for the resource's NUI page.",
       "notes": "Does not work in exclusive fullscreen; use windowed or borderless mode. Call SetNuiFocus(false, false) to return control to the game.",
       "example": "SetNuiFocus(true, true)"
+    },
+    {
+      "name": "SetNuiZindex",
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "index", "type": "integer", "desc": "Signed 32-bit drawing layer."}
+      ],
+      "returns": [],
+      "summary": "Sets the calling resource's NUI drawing layer without changing input focus.",
+      "notes": "Higher layers draw above lower ones; unset pages use layer 0 and ties follow creation order. While no page has an explicit layer, the focused page draws on top. The layer is cleared when the resource stops. Guard the function on older clients.",
+      "example": "if SetNuiZindex then SetNuiZindex(10) end"
     },
     {
       "name": "SetNuiFocusKeepInput",
@@ -2120,6 +2160,20 @@
       "summary": "VI:MP extension: returns the status of the latest SetPlayerOutfitRefs() request.",
       "notes": "If -1 is returned, check vimp.log for the failure reason.",
       "example": "local st = GetPlayerOutfitRefsState()"
+    },
+    {
+      "name": "RebuildPlayerOutfit",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [],
+      "returns": [
+        {"name": "started", "type": "boolean", "desc": "True once the game started the build."},
+        {"name": "reason", "type": "string", "desc": "Why not, when false."}
+      ],
+      "summary": "VI:MP extension: builds what the local player wears again as a whole.",
+      "notes": "For pieces put on one by one with SetPlayerOutfitPiece(): a hair colour on an NPC model shows only after the build. Once a second at most ('busy' before that, or while a piece is loading). Not defined in older clients.",
+      "example": "if SetPlayerOutfitPiece(0x88F3B695) then\n    Wait(1000)\n    if RebuildPlayerOutfit then RebuildPlayerOutfit() end\nend"
     },
     {
       "name": "SetPlayerOutfit",
@@ -2858,6 +2912,141 @@
       "example": "RegisterRawKeymap('my_toggle', function() print('pressed') end, function() print('released') end, 0x4B)"
     },
     {
+      "name": "IsRawKeyDown",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is held."}
+      ],
+      "summary": "Whether a key is held, while the game has the keyboard.",
+      "notes": "Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.",
+      "example": "if IsRawKeyDown(0x45) then print('E') end"
+    },
+    {
+      "name": "IsRawKeyPressed",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key went down this frame."}
+      ],
+      "summary": "Whether a key went down this frame, while the game has the keyboard.",
+      "notes": "Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.",
+      "example": "if IsRawKeyPressed(0x45) then print('E') end"
+    },
+    {
+      "name": "IsRawKeyReleased",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key was let go this frame."}
+      ],
+      "summary": "Whether a key was let go this frame, while the game has the keyboard.",
+      "notes": "Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.",
+      "example": "if IsRawKeyReleased(0x45) then print('E') end"
+    },
+    {
+      "name": "IsRawKeyUp",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is not held."}
+      ],
+      "summary": "Whether a key is not held, while the game has the keyboard.",
+      "notes": "A key DisableRawKeyThisFrame hid this frame is up here. An index out of range gives false.",
+      "example": "if IsRawKeyUp(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyDown",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is held."}
+      ],
+      "summary": "As IsRawKeyDown, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyDown(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyPressed",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key went down this frame."}
+      ],
+      "summary": "As IsRawKeyPressed, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyPressed(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyReleased",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key was let go this frame."}
+      ],
+      "summary": "As IsRawKeyReleased, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyReleased(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyUp",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is not held."}
+      ],
+      "summary": "As IsRawKeyUp, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyUp(0x45) then print('E') end"
+    },
+    {
+      "name": "DisableRawKeyThisFrame",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "down", "type": "boolean", "desc": "Whether the key is held."}
+      ],
+      "summary": "Hides a key from the IsRawKey* functions until the next frame, and says whether it is held.",
+      "notes": "Only scripts are affected: the game still gets the key (SetGameKeyboardBlocked blocks the whole keyboard). The IsDisabledRawKey* functions still see it.",
+      "example": "if DisableRawKeyThisFrame(0x47) then -- G, for this resource only\nend"
+    },
+    {
       "name": "GetVimpMovementInput",
       "category": "Input & Keymaps",
       "side": "client",
@@ -2973,6 +3162,34 @@
       "summary": "Places the local player into a voice channel.",
       "notes": "Handed to vimp.asi's Opus voice engine once per frame when changed.",
       "example": "MumbleSetVoiceChannel(10)"
+    },
+    {
+      "name": "MumbleDoesChannelExist",
+      "category": "Voice (Mumble)",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "channel", "type": "integer", "desc": "Voice channel number."}
+      ],
+      "returns": [
+        {"name": "exists", "type": "boolean", "desc": "True for every channel from 0 up."}
+      ],
+      "summary": "Whether a voice channel exists.",
+      "notes": "VI:MP's channels are numbers that need no making, so every one from 0 up exists.",
+      "example": "while not MumbleDoesChannelExist(ch) do Wait(100) end"
+    },
+    {
+      "name": "MumbleCreateChannel",
+      "category": "Voice (Mumble)",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "channel", "type": "integer", "desc": "Voice channel number."}
+      ],
+      "returns": [],
+      "summary": "Does nothing: VI:MP's voice channels need no making.",
+      "notes": "Kept so FiveM voice resources that call it run.",
+      "example": "MumbleCreateChannel(5)"
     },
     {
       "name": "MumbleClearVoiceChannel",

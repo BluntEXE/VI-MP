@@ -3725,47 +3725,44 @@ impl Core {
         self.log.extend(lines);
     }
 
-    /// A player's own SHOOT: within the caps of `combat` (rate, a finite target near the shooter).
+    /// Whether the SHOOT `data` of player `id` goes on to the others (`combat::judge_shot`).
     fn shot_passes(&mut self, id: u16, data: &[u8]) -> bool {
-        let from = self.player_pos(id);
-        let now = self.now;
-        let ok = read_shot(data).is_some_and(|t| combat::shot_ok(t, from))
-            && self.players.get_mut(&id).is_some_and(|p| p.shots.take(now, combat::SHOT_RATE, combat::SHOT_BURST));
-        if ok {
-            self.combat.shots_relayed += 1;
-        } else {
-            self.combat.shots_dropped += 1;
-        }
-        ok
+        let (at, now) = (self.player_pos(id), self.now);
+        let passes = match self.players.get_mut(&id) {
+            Some(shooter) => combat::judge_shot(read_shot(data), at, &mut shooter.shots, now),
+            None => false,
+        };
+        let counter = if passes { &mut self.combat.shots_relayed } else { &mut self.combat.shots_dropped };
+        *counter += 1;
+        passes
     }
 
-    /// A HIT from player `id`: the caps of `combat`, then the PvP rule; then to the scripts' weaponDamageEvent
-    /// (when scripts run) or straight to its victim.
+    /// Player `id` says it hit player `target`. What is left of the damage goes to the scripts' weaponDamageEvent, or
+    /// to the target at once when no script listens.
     fn on_hit(&mut self, id: u16, target: u16, damage: u16, weapon: u64) {
-        let now = self.now;
-        let ok = target != id
-            && damage > 0
-            && self.players.get(&target).is_some_and(|p| p.combat)
-            && combat::hit_in_range(self.player_pos(id), self.player_pos(target))
-            && self.players.get_mut(&id).is_some_and(|p| p.hits.take(now, combat::HIT_RATE, combat::HIT_BURST));
-        if !ok {
+        let Some(damage) = self.judge_player_hit(id, target, damage) else {
             self.combat.hits_dropped += 1;
             return;
-        }
-        let (a, b) = (self.pvp_key(id), self.pvp_key(target));
-        if self.pvp.may_damage(&a, &b, now).is_err() {
-            self.combat.hits_dropped += 1;
-            return;
-        }
-        if damage > combat::DAMAGE_CAP {
-            self.combat.damage_capped += 1;
-        }
-        let damage = damage.min(combat::DAMAGE_CAP);
+        };
         if self.script_damage {
             self.script_in.push(ScriptIn::WeaponDamage { from: id, target, damage, weapon });
         } else {
             self.deliver_hurt(id, target, damage, weapon);
         }
+    }
+
+    /// The damage a hit between two players may do; None: refused, by the limits of `combat` or by the PvP rule.
+    fn judge_player_hit(&mut self, id: u16, target: u16, damage: u16) -> Option<u16> {
+        let takes_hits = self.players.get(&target).is_some_and(|p| p.combat);
+        if id == target || !takes_hits {
+            return None;
+        }
+        let claim = combat::HitClaim { damage, from: self.player_pos(id), to: self.player_pos(target) };
+        let verdict = combat::judge_hit(&claim, &mut self.players.get_mut(&id)?.hits, self.now)?;
+        let (shooter, victim) = (self.pvp_key(id), self.pvp_key(target));
+        self.pvp.may_damage(&shooter, &victim, self.now).ok()?;
+        self.combat.damage_capped += u64::from(verdict.capped);
+        Some(verdict.damage)
     }
 
     /// A hit on the copy of a shared person (KIND_NPC_HIT): to the person's owner as KIND_NPC_HURT, if the hitter sees
@@ -3774,36 +3771,35 @@ impl Core {
         let now = self.now;
         let target = self.entities.get(&npc).filter(|e| e.kind == ENTITY_PED).map(|e| (e.owner, e.pose.map(|(_, p)| p.pos)));
         let ok = self.cfg.npc_damage
-            && damage > 0
             && target.is_some_and(|(owner, _)| owner != id && self.players.get(&owner).is_some_and(|p| p.npcs))
-            && self.players.get(&id).is_some_and(|p| p.sees.contains(&npc))
-            && combat::hit_in_range(self.player_pos(id), target.and_then(|t| t.1))
-            && self.players.get_mut(&id).is_some_and(|p| p.hits.take(now, combat::HIT_RATE, combat::HIT_BURST));
-        let Some((owner, _)) = target.filter(|_| ok) else {
+            && self.players.get(&id).is_some_and(|p| p.sees.contains(&npc));
+        let claim = combat::HitClaim { damage, from: self.player_pos(id), to: target.and_then(|t| t.1) };
+        let verdict = match self.players.get_mut(&id) {
+            Some(p) if ok => combat::judge_hit(&claim, &mut p.hits, now),
+            _ => None,
+        };
+        let (Some((owner, _)), Some(verdict)) = (target, verdict) else {
             self.combat.npc_hits_dropped += 1;
             return;
         };
-        if damage > combat::DAMAGE_CAP {
-            self.combat.damage_capped += 1;
-        }
+        self.combat.damage_capped += u64::from(verdict.capped);
         self.combat.npc_hits_delivered += 1;
-        self.blob_to(owner, blob::KIND_NPC_HURT, &blob::npc_hurt(npc, id, damage.min(combat::DAMAGE_CAP), weapon));
+        self.blob_to(owner, blob::KIND_NPC_HURT, &blob::npc_hurt(npc, id, verdict.damage, weapon));
     }
 
-    /// A hit the scripts let through (or any, with no scripts): to its victim, as KIND_HURT. The shooter may not
-    /// go passive for a while (`pvp`).
+    /// Tells `target` that `from` hurt them (KIND_HURT), unless one of them is gone or the target takes no hits. A
+    /// script may have changed the damage since it was judged, so the cap is applied again.
     pub fn deliver_hurt(&mut self, from: u16, target: u16, damage: u16, weapon: u64) {
-        if !self.players.contains_key(&from) || !self.players.get(&target).is_some_and(|p| p.combat) {
+        let shooter_on = self.players.contains_key(&from);
+        let now = self.now;
+        let Some(victim) = self.players.get_mut(&target).filter(|p| shooter_on && p.combat) else {
             self.combat.hits_dropped += 1;
             return;
-        }
-        let key = self.pvp_key(from);
-        self.pvp.hurt_someone(&key, self.now);
+        };
+        victim.last_hurt = Some((from, now, weapon));
         self.combat.hits_delivered += 1;
-        let now = self.now;
-        if let Some(p) = self.players.get_mut(&target) {
-            p.last_hurt = Some((from, now, weapon));
-        }
+        let shooter = self.pvp_key(from);
+        self.pvp.hurt_someone(&shooter, now);
         self.blob_to(target, blob::KIND_HURT, &blob::hurt(from, damage.min(combat::DAMAGE_CAP), weapon));
     }
 

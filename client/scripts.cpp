@@ -33,6 +33,7 @@
 #include "map_tooltip.h"
 #include "blip_scale.h"
 #include "voice.h"
+#include "rawkeys.h"
 #include "filecache.h"
 #include "sessionseal.h"
 #include "cs.h"
@@ -2656,6 +2657,12 @@ int h_nui_focus(lua_State* L) {
     nui::focus(vmOf(L)->name, lua_toboolean(L, 1) != 0, lua_toboolean(L, 2) != 0);
     return 0;
 }
+int h_nui_zindex(lua_State* L) {
+    const lua_Integer layer = luaL_checkinteger(L, 1);
+    luaL_argcheck(L, layer >= INT32_MIN && layer <= INT32_MAX, 1, "z-index outside signed 32-bit range");
+    nui::zIndex(vmOf(L)->name, static_cast<int32_t>(layer));
+    return 0;
+}
 int h_nui_keep_input(lua_State* L) {
     nui::keepInput(vmOf(L)->name, lua_toboolean(L, 1) != 0);
     return 0;
@@ -2683,7 +2690,17 @@ int h_nui_set_cursor(lua_State* L) {
 int h_nui_reply(lua_State* L) {
     size_t n = 0;
     const char* s = luaL_checklstring(L, 2, &n);
-    nui::reply(static_cast<uint32_t>(luaL_checkinteger(L, 1)), std::string(s, n));
+    size_t metaLen = 0;
+    const char* meta = luaL_optlstring(L, 3, "", &metaLen);
+    constexpr size_t maxReply = 64u * 1024u * 1024u - 32u;
+    if (n > maxReply || metaLen > maxReply - n) return luaL_error(L, "NUI reply exceeds the frame limit");
+    nui::reply(static_cast<uint32_t>(luaL_checkinteger(L, 1)), std::string(s, n), std::string(meta, metaLen));
+    return 0;
+}
+int h_nui_raw_route(lua_State* L) {
+    size_t n = 0;
+    const char* name = luaL_checklstring(L, 1, &n);
+    nui::rawRoute(vmOf(L)->name, std::string(name, n), lua_toboolean(L, 2) != 0);
     return 0;
 }
 // TakeVimpScreenshot (the prelude): asks the native capture queue for a picture of the game's frame; the answer comes back to
@@ -3106,6 +3123,14 @@ int h_set_outfit_piece(lua_State* L) {
     const char* reason = g_env.setOutfitPiece
         ? g_env.setOutfitPiece(static_cast<uint32_t>(hash), static_cast<uint32_t>(variant), lua_toboolean(L, 3) != 0)
         : "not available";
+    lua_pushboolean(L, !reason);
+    if (!reason) return 1;
+    lua_pushstring(L, reason);
+    return 2;
+}
+// RebuildPlayerOutfit(): true once the build started, or false and why.
+int h_rebuild_outfit(lua_State* L) {
+    const char* reason = g_env.rebuildOutfit ? g_env.rebuildOutfit() : "not available";
     lua_pushboolean(L, !reason);
     if (!reason) return 1;
     lua_pushstring(L, reason);
@@ -3582,6 +3607,27 @@ bool gameFocused();
 // GetGamepadButtons (VI:MP): the pad's XINPUT_GAMEPAD_* buttons (A is cross, B circle), or nil with no pad, the game
 // not in front, or a ViceHook without getPadState. ViceHook's merged pads (XInput, and larp's SDL pads), never blocked:
 // while a page holds the keyboard, blockGameInput hides the d-pad, A and B from every other reader of the pad.
+// FiveM's IsRawKey* functions (rawkeys.h): read once a frame by the tick, from a script's first ask on.
+rawkeys::State g_raw;
+bool g_rawFocused = false;  // whether keys counted at the latest tick
+bool asyncHeld(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+// raw_key(vk, ask, evenDisabled): ask 0 down, 1 pressed, 2 released, 3 up.
+int h_raw_key(lua_State* L) {
+    const int64_t vk = lua_isinteger(L, 1) ? lua_tointeger(L, 1) : 0;
+    const lua_Integer a = luaL_checkinteger(L, 2);
+    rawkeys::start(g_raw, g_rawFocused, asyncHeld);
+    lua_pushboolean(L, a >= 0 && a <= 3 && rawkeys::ask(g_raw, vk, static_cast<rawkeys::Ask>(a), lua_toboolean(L, 3) != 0));
+    return 1;
+}
+
+int h_raw_key_disable(lua_State* L) {
+    const int64_t vk = lua_isinteger(L, 1) ? lua_tointeger(L, 1) : 0;
+    rawkeys::start(g_raw, g_rawFocused, asyncHeld);
+    lua_pushboolean(L, rawkeys::disable(g_raw, vk));
+    return 1;
+}
+
 int h_pad_buttons(lua_State* L) {
     using PadFn = BOOL (*)(VhPad*);  // looked up: getPadState is newer than ViceHook 0.3.2 (sdk/inc/main.h)
     static const PadFn get = reinterpret_cast<PadFn>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "getPadState"));
@@ -3792,6 +3838,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     // first, with its threads, handlers, commands and key mappings, and the new files run.
     if (findVm(name)) stopResource(name);
     logLine("scripts: starting " + name);
+    nui::ResourceStartup nuiStartup(name);
     // Its page first (the prelude asks whether there is one), so that what its scripts send it waits in line.
     {
         auto& files = g_files[name];
@@ -3875,14 +3922,17 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"discord_presence", h_discord_presence},
         {"server_endpoint", h_server_endpoint}, {"game_build", h_game_build},
         {"voice", h_voice}, {"voice_ptt", h_voice_ptt}, {"voice_talking", h_voice_talking}, {"voice_state", h_voice_state},
-        {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
+        {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap},
+        {"raw_key", h_raw_key}, {"raw_key_disable", h_raw_key_disable}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
         {"movement_input", h_movement_input}, {"launcher_language", h_launcher_language},
         {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
-        {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_keep_input", h_nui_keep_input},
+        {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_zindex", h_nui_zindex}, {"nui_keep_input", h_nui_keep_input},
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
+        {"nui_raw_route", h_nui_raw_route},
         {"set_outfit_piece", h_set_outfit_piece},
+        {"rebuild_outfit", h_rebuild_outfit},
         {"replace_outfit_item", h_replace_outfit_item}, {"get_player_outfit_refs", h_get_player_outfit_refs},
         {"set_player_outfit_refs", h_set_player_outfit_refs}, {"player_outfit_refs_state", h_player_outfit_refs_state},
         {"scan_player_bones", h_scan_bones}, {"preview_player_bones", h_preview_bones}, {"clear_player_bones", h_clear_bones},
@@ -4520,14 +4570,16 @@ void tick() {
             return 5;
         });
     }
-    nui::poll([&](const std::string& res, const std::string& name, const std::string& body, uint32_t id) {
+    nui::poll([&](const std::string& res, const std::string& name, const std::string& body, uint32_t id, const std::string& metadata) {
         Vm* vm = pageVm(res);
         if (!vm) return nui::reply(id, "");
         callIn(vm, "NUI callback", name, "__vimp_nui_call", [&](lua_State* L) {
             lua_pushstring(L, name.c_str());
             lua_pushlstring(L, body.data(), body.size());
             lua_pushinteger(L, id);
-            return 3;
+            if (metadata.empty()) lua_pushnil(L);
+            else lua_pushlstring(L, metadata.data(), metadata.size());
+            return 4;
         });
     });
     for (const auto& e : nui::takeErrors()) {
@@ -4569,6 +4621,8 @@ void tick() {
         }
     }
     const auto taps = nuisurf::sampleMovement(movement);
+    g_rawFocused = focused;
+    rawkeys::frame(g_raw, focused, asyncHeld);
     for (size_t i = 0; i < g_keys.size(); ++i) {
         KeyMap k = g_keys[i];
         const bool held = (GetAsyncKeyState(k.vk) & 0x8000) != 0;

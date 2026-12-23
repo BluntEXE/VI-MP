@@ -65,7 +65,17 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    `https://<resource>/<name>` (any method) and `https://cfx-nui-<resource>/<name>` (non-`GET`/`HEAD`/`OPTIONS`).
    `XMLHttpRequest` honors `responseType` (`json`, `text`, `arraybuffer`, `blob`). Calls go over verified
    `postMessage` to the root page, which assigns collision-free IDs and forwards JSON IPC to `vimp nui` and the
-   game. The answer comes back as the response body (JSON, HTTP 200; an empty reply is `{}`).
+   game. `RegisterNUICallback` answers as JSON, HTTP 200 (an empty reply is `{}`). Lua
+   `RegisterRawNuiCallback` receives the method, path and query, headers and byte-preserving body; its
+   response may supply a status, headers and byte-preserving body. It requires a matching updated page helper.
+   Registered raw routes also handle `GET`, `HEAD`, `OPTIONS`, and browser-initiated resource requests on the
+   `cfx-nui-` origin; other paths continue to serve resource files. The callback type is matched exactly first,
+   then against the first path segment. A raw callback error returns HTTP 500 and is logged. When the page
+   helper is too old to supply request metadata, the callback is not invoked and the request times out.
+   Routes registered synchronously during resource startup are announced before its page opens; registrations
+   made after a script yields or later in the resource's lifetime take effect when they are announced.
+   The optional metadata and route announcements extend local page-helper IPC only, not the client–server
+   wire protocol. Older helpers ignore the new fields and route announcements; ordinary callbacks still work.
    Callbacks are asynchronous and stop waiting after 30 seconds. `fetch` rejects with `TimeoutError` when there
    is no answer, and honors an `AbortSignal` before and during the request. `XMLHttpRequest` fires `timeout` with
    status 0 and honors a shorter nonzero `timeout` set before `send()` or an explicit `abort()`. Reopening an XHR, leaving its page,
@@ -75,7 +85,7 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    directly (or encodes a table). Messages reach the page as a `message` event (`window.addEventListener('message')`).
    Messages sent before the page loads wait for it.
 6. While no page has the focus the window lets the mouse through and never takes the keyboard. `SetNuiFocus(true,
-   true)` brings it to the front (vimp.asi allows it to take the foreground) and gives the page both; the game does
+   true)` brings the NUI window to the front (vimp.asi allows it to take the foreground) and gives the page both; the game does
    not get keys meanwhile, and key mappings (`RegisterKeyMapping`) wait. `SetNuiFocus(false, false)` gives the game
    the foreground back.
 7. `SetNuiFocusKeepInput(true)`: with cursor-only focus (`SetNuiFocus(false, true)`), the NUI window takes mouse
@@ -87,6 +97,14 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    `__cfx_nui:<name>` local events. Callback errors are caught with `xpcall`, logged, and answered with `{}` so
    pending page promises never hang.
 
+### Resource page layering
+
+Client Lua can call `SetNuiZindex(index)` to set its own page's signed 32-bit drawing layer without changing
+keyboard or mouse focus. Higher values draw above lower values. Once a page sets a layer, pages without one use
+zero and equal layers follow page creation order. Until then, the focused page draws on top as before; that behavior
+resumes when all pages with explicit layers have stopped. Stopping a resource clears its layer. Calls for a resource
+without a page have no effect. Guard the function for older clients: `if SetNuiZindex then SetNuiZindex(10) end`.
+
 The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `u32 length` and bytes):
 
 | Kind | Way | Fields |
@@ -96,8 +114,8 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 3 drop | to the window | resource |
 | 4 message | to the window | resource, JSON |
 | 5 focus | to the window | resource, keyboard `1`/`0`, cursor `1`/`0`, optional keepInput `1`/`0` |
-| 6 reply | to the window | call id, text |
-| 10 call | to the game | resource, callback name, body, call id |
+| 6 reply | to the window | call id, response bytes, optional raw response metadata as JSON |
+| 10 call | to the game | resource, callback name, body, call id, optional raw request metadata as JSON |
 | 11 hello | to the game | (none) |
 | 13 log | to the game | resource, message (JS errors, rate-limited, max 512 chars), and for an uncaught error its stack (max 2,048 chars, may be empty), which makes it an `onClientScriptError` ([CLIENT-API.md](CLIENT-API.md#script-errors)) |
 | 14 devtools | to the window | (none; opens WebView2 DevTools from the F8 console command `nui_devtools`) |
@@ -105,6 +123,8 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 16 surface off | to the window | in-game mode only: vimp.asi cannot show the pictures; back to the window over the game (none) |
 | 17 console | to the game | resource, level (0 plain, 1 warning, 2 error), text: a line of the page's `console` (max 16,384 chars; 20 lines and 20 errors every 2 s per page) |
 | 18 game view | to the game | first [live preview](#live-game-view-in-a-resource-page) request, open the shared section for this helper's process ID (none) |
+| 19 z-index | to the window | resource, signed decimal layer |
+| 20 raw route | to the window | resource, callback type, enabled `1`/`0` |
 
 ### Links out of a page
 
@@ -447,7 +467,7 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 
 | Function | Notes |
 |---|---|
-| `SendNUIMessage`, `SendNuiMessage`, `RegisterNUICallback`, `RegisterNuiCallback`, `RegisterNuiCallbackType`, `SetNuiFocus`, `SetNuiFocusKeepInput`, `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`, `GetParentResourceName`, `invokeNative('openUrl', url)` | See NUI above |
+| `SendNUIMessage`, `SendNuiMessage`, `RegisterNUICallback`, `RegisterNuiCallback`, `RegisterNuiCallbackType`, `SetNuiFocus`, `SetNuiZindex`, `SetNuiFocusKeepInput`, `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`, `GetParentResourceName`, `invokeNative('openUrl', url)` | See NUI above |
 | `CreateVehicle(model, x, y, z, heading)` | GTA VI makes vehicles over a few frames: the script's thread waits (call it from a thread or a callback). Returns 0 if the game would not make it |
 | `DeleteEntity`, `DeleteVehicle` | The native takes a pointer; this hides it, as FiveM does |
 | `GetGroundZFor_3dCoord(x, y, z)` | Returns `found, z`, as in FiveM |

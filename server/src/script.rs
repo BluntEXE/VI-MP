@@ -417,7 +417,7 @@ fn rt_usage(line: &str) -> (&str, [Option<u64>; 3]) {
     (res, std::array::from_fn(|_| f.next().and_then(|n| n.parse().ok())))
 }
 
-type JsTimerRows = (Vec<(String, String, u64, u64)>, u64);
+type JsTimerRows = (Vec<(String, String, u64, u64)>, u64, Option<(u64, u64, u64)>);
 
 fn parse_js_timer_profile(bytes: &[u8]) -> Result<JsTimerRows, String> {
     let text = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
@@ -425,8 +425,20 @@ fn parse_js_timer_profile(bytes: &[u8]) -> Result<JsTimerRows, String> {
     let dropped = lines.next().and_then(|l| l.strip_prefix("dropped\t"))
         .and_then(|n| n.parse().ok()).ok_or("invalid timer profile header")?;
     let mut rows = Vec::new();
+    let mut promises = None;
     for line in lines {
         let fields: Vec<_> = line.split('\t').collect();
+        if fields.first() == Some(&"promises") {
+            if fields.len() != 4 || promises.is_some() {
+                return Err("invalid promise profile row".into());
+            }
+            promises = Some((
+                fields[1].parse().map_err(|_| "invalid promise count")?,
+                fields[2].parse().map_err(|_| "invalid promise duration")?,
+                fields[3].parse().map_err(|_| "invalid promise omission count")?,
+            ));
+            continue;
+        }
         if fields.len() != 4 || rows.len() >= 1024 || !matches!(fields[1], "setTimeout" | "setInterval" | "setImmediate") {
             return Err("invalid timer profile row".into());
         }
@@ -442,7 +454,7 @@ fn parse_js_timer_profile(bytes: &[u8]) -> Result<JsTimerRows, String> {
         let us = fields[3].parse().map_err(|_| "invalid timer duration")?;
         rows.push((name, fields[1].to_string(), count, us));
     }
-    Ok((rows, dropped))
+    Ok((rows, dropped, promises))
 }
 
 pub struct Runtime {
@@ -1660,7 +1672,7 @@ impl Runtime {
         let result = Self::rt_call(&self.host, &self.vms, &self.js, &[b"timer_profile", b"stop"])
             .and_then(|b| parse_js_timer_profile(&b));
         match result {
-            Ok((rows, dropped)) => self.profiler().js_timers(rows, dropped),
+            Ok((rows, dropped, promises)) => self.profiler().js_timers(rows, dropped, promises),
             Err(e) => {
                 self.profiler().js_timers_failed();
                 self.print(format!("[js] timer profiling failed: {e}"));
@@ -5010,6 +5022,7 @@ mod tests {
         let focused = Arc::new(AtomicBool::new(false));
         let keep = Arc::new(AtomicBool::new(false));
         let cursor_set: Arc<Mutex<Option<(f64, f64)>>> = Default::default();
+        let layers: Arc<Mutex<Vec<i32>>> = Default::default();
 
         let host = lua.create_table().unwrap();
         host.set("resource_name", lua.create_function(|_, ()| Ok("hud")).unwrap()).unwrap();
@@ -5022,6 +5035,10 @@ mod tests {
             host.set("error", lua.create_function(move |_, s: String| { errs.lock().unwrap().push(s); Ok(()) }).unwrap()).unwrap();
         }
         host.set("nui_has_page", lua.create_function(|_, ()| Ok(true)).unwrap()).unwrap();
+        {
+            let layers = layers.clone();
+            host.set("nui_zindex", lua.create_function(move |_, layer: i32| { layers.lock().unwrap().push(layer); Ok(()) }).unwrap()).unwrap();
+        }
         {
             let msgs = msgs.clone();
             host.set("nui_message", lua.create_function(move |_, s: String| { msgs.lock().unwrap().push(s); Ok(()) }).unwrap()).unwrap();
@@ -5087,6 +5104,7 @@ mod tests {
             AddEventHandler('__cfx_nui:typed', function(data, cb) cb({ ok = true }) end)
             RegisterNUICallback('boom', function() error('kaboom') end)
             SetNuiFocusKeepInput(true)
+            SetNuiZindex(-42)
             SetNuiFocus(false, true)
             assert(IsNuiFocused() == true)
             assert(IsNuiFocusKeepingInput() == true)
@@ -5100,9 +5118,86 @@ mod tests {
 
         assert_eq!(*msgs.lock().unwrap(), vec!["{\"ok\":true}", "{\"raw\":1}"]);
         assert_eq!(*cursor_set.lock().unwrap(), Some((0.5, 0.25)));
+        assert_eq!(*layers.lock().unwrap(), vec![-42]);
         assert_eq!(*replies.lock().unwrap(), vec![(1, "{\"echo\":\"hi\"}".to_string()), (2, "{\"ok\":true}".to_string()), (3, "{}".to_string())]);
         assert_eq!(errs.lock().unwrap().len(), 1);
         assert!(errs.lock().unwrap()[0].contains("kaboom"), "{:?}", errs.lock().unwrap());
+    }
+
+    #[test]
+    fn client_raw_nui_callbacks_route_and_unregister() {
+        let lua = Lua::new();
+        luaval::install(&lua).unwrap();
+        let replies: Arc<Mutex<Vec<(i64, String, Option<String>)>>> = Default::default();
+        let errors: Arc<Mutex<Vec<String>>> = Default::default();
+        let host = lua.create_table().unwrap();
+        host.set("resource_name", lua.create_function(|_, ()| Ok("hud")).unwrap()).unwrap();
+        host.set("is_server", lua.create_function(|_, ()| Ok(false)).unwrap()).unwrap();
+        host.set("now", lua.create_function(|_, ()| Ok(0i64)).unwrap()).unwrap();
+        host.set("my_server_id", lua.create_function(|_, ()| Ok(1i64)).unwrap()).unwrap();
+        host.set("nui_has_page", lua.create_function(|_, ()| Ok(true)).unwrap()).unwrap();
+        host.set("print", lua.create_function(|_, _: MultiValue| Ok(())).unwrap()).unwrap();
+        {
+            let errors = errors.clone();
+            host.set("error", lua.create_function(move |_, s: String| { errors.lock().unwrap().push(s); Ok(()) }).unwrap()).unwrap();
+        }
+        {
+            let replies = replies.clone();
+            host.set("nui_reply", lua.create_function(move |_, (id, body, meta): (i64, String, Option<String>)| {
+                replies.lock().unwrap().push((id, body, meta));
+                Ok(())
+            }).unwrap()).unwrap();
+        }
+        lua.globals().set("__host", host).unwrap();
+        lua.load(PRELUDE).exec().unwrap();
+        lua.load(r#"
+            local calls = 0
+            RegisterRawNuiCallback('api', function(req, cb)
+                calls = calls + 1
+                assert(req.method == 'PUT' and req.path == '/item?x=1')
+                assert(req.body == 'payload' and req.headers['x-test'] == 'ok')
+                assert(req.resource == 'hud')
+            end)
+            RegisterRawNuiCallback('api', function(req, cb)
+                calls = calls + 1
+                cb({ status = 201, headers = { ['x-reply'] = 'yes' }, body = 'created' })
+            end)
+            __vimp_nui_call('api/item', 'payload', 10,
+                '{"method":"PUT","query":"?x=1","headers":{"x-test":"ok"},"rawHeaders":[],"resource":"hud","body64":"cGF5bG9hZA=="}')
+            assert(calls == 2)
+            UnregisterRawNuiCallback('api')
+            __vimp_nui_call('api/item', 'payload', 11, '{}')
+            RegisterRawNuiCallback('legacy', function() error('must not run without metadata') end)
+            __vimp_nui_call('legacy', '', 12)
+            RegisterRawNuiCallback('bytes', function(req, cb)
+                assert(req.body == string.char(0, 255, 128, 65))
+                cb({ body = 'ok' })
+            end)
+            __vimp_nui_call('bytes', '', 13, '{"body64":"AP+AQQ=="}')
+            __vimp_nui_call('bytes', '', 14, '{"body64":"!bad"}')
+            RegisterRawNuiCallback('badstatus', function(_, cb) cb({status=99}) end)
+            __vimp_nui_call('badstatus', '', 15, '{"body64":""}')
+            RegisterRawNuiCallback('badheader', function(_, cb) cb({headers={bad='ok\r\nInjected: yes'}}) end)
+            __vimp_nui_call('badheader', '', 16, '{"body64":""}')
+            RegisterRawNuiCallback('throws', function() error('raw failure') end)
+            __vimp_nui_call('throws', '', 17, '{"body64":""}')
+        "#).exec().unwrap();
+        let got = replies.lock().unwrap();
+        assert_eq!(got.len(), 7);
+        assert_eq!((got[0].0, got[0].1.as_str()), (10, "created"));
+        let meta = luaval::json_decode(&lua, got[0].2.as_deref().unwrap()).unwrap();
+        let Value::Table(meta) = meta else { panic!("expected response metadata"); };
+        assert_eq!(meta.get::<i64>("status").unwrap(), 201);
+        assert_eq!(meta.get::<mlua::Table>("headers").unwrap().get::<String>("x-reply").unwrap(), "yes");
+        assert_eq!((got[1].0, got[1].2.as_ref()), (11, None));
+        assert_eq!((got[2].0, got[2].1.as_str()), (13, "ok"));
+        for (reply, id) in got[3..].iter().zip([14, 15, 16, 17]) {
+            assert_eq!(reply.0, id);
+            let Value::Table(meta) = luaval::json_decode(&lua, reply.2.as_deref().unwrap()).unwrap() else { panic!("expected response metadata"); };
+            assert_eq!(meta.get::<i64>("status").unwrap(), 500);
+        }
+        assert!(errors.lock().unwrap()[0].contains("updated NUI host"));
+        assert!(errors.lock().unwrap()[1].contains("invalid raw NUI body"));
     }
 
     /// SetPedBodyShape and the others are there only when the client's host has them (`if SetPedBodyShape`), and hand
@@ -5375,8 +5470,103 @@ mod tests {
     #[test]
     fn javascript_timer_profile_rejects_malformed_rows() {
         assert!(parse_js_timer_profile(b"dropped\t0\n746172676574\tsetTimeout\t1\t42").is_ok());
+        assert_eq!(parse_js_timer_profile(b"dropped\t2\npromises\t3\t42\t5").unwrap().2, Some((3, 42, 5)));
+        assert!(parse_js_timer_profile(b"dropped\t0\npromises\t1\t2\t3\npromises\t1\t2\t3").is_err());
+        assert!(parse_js_timer_profile(b"dropped\t0\npromises\t1\tbad\t3").is_err());
         assert!(parse_js_timer_profile(b"dropped\t0\nzz\tsetTimeout\t1\t42").is_err());
         assert!(parse_js_timer_profile(b"dropped\t0\n61\tunknown\t1\t42").is_err());
+    }
+
+    #[test]
+    fn javascript_profiler_reports_unattributed_promise_continuations() {
+        if !node_here() { return; }
+        let root = tmp("js-profile-promises");
+        let script = r#"
+            RegisterCommand('promises', () => {
+                Promise.resolve('private value').then(function privateCallback() {
+                    const start = performance.now();
+                    while (performance.now() - start < 4) {}
+                    console.log('promise finished');
+                });
+            }, false);
+            RegisterCommand('many_promises', () => {
+                globalThis.held = Array.from({length: 8300}, () => new Promise(() => {}));
+                console.log('promises allocated');
+            }, false);
+        "#;
+        let target = res(&root, "target", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
+        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        rt.start(&target).unwrap();
+        rt.profiler_command(&["profiler", "record", "start"], &root);
+        rt.tick();
+        assert!(rt.command("promises", 0));
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("promise finished")));
+        assert!(seen.iter().any(|s| s.contains("promise finished")), "{seen:?}");
+        assert!(rt.command("many_promises", 0));
+        rt.profiler_command(&["profiler", "record", "stop"], &root);
+        let trace = rt.profiler().json();
+        let valid = std::process::Command::new("node").args([
+            "-e",
+            "const p=JSON.parse(process.argv[1]).otherData.jsPromises; if (!p || p.count < 1 || p.us < 3000 || p.omitted < 1) process.exit(1);",
+            &trace,
+        ]).status().unwrap();
+        assert!(valid.success(), "{trace}");
+        assert!(!trace.contains("privateCallback") && !trace.contains("private value"), "{trace}");
+        let viewer_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("profiler.html");
+        let viewer = std::process::Command::new("node").args([
+            "-e",
+            r#"
+                const fs = require('fs'), vm = require('vm');
+                const html = fs.readFileSync(process.argv[1], 'utf8').replace('/*TRACE*/null', process.argv[2]);
+                const script = html.slice(html.indexOf('const TRACE ='), html.indexOf('const nui ='));
+                const nodes = {};
+                const element = () => ({ hidden: true, rows: [], appendChild(x) { this.rows.push(x); },
+                    insertRow() { const r = element(); this.rows.push(r); return r; } });
+                const document = { getElementById(id) { return nodes[id] ||= element(); }, createElement: element };
+                vm.runInNewContext(script, { document });
+                if (nodes.promisesSection.hidden || nodes.promises.rows.length !== 2 ||
+                    !nodes.promisesOmitted.textContent.includes('limit reached')) process.exit(1);
+            "#,
+            viewer_path.to_str().unwrap(),
+            &trace,
+        ]).status().unwrap();
+        assert!(viewer.success(), "promise summary must be visible in the profiler viewer");
+        assert!(rt.command("promises", 0));
+        seen.clear();
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("promise finished")));
+        assert!(seen.iter().any(|s| s.contains("promise finished")), "{seen:?}");
+        assert_eq!(rt.profiler().json(), trace, "stopped recordings must not change");
+
+        rt.profiler_command(&["profiler", "resource", "target"], &root);
+        rt.tick();
+        assert!(rt.command("promises", 0));
+        seen.clear();
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("promise finished")));
+        assert!(seen.iter().any(|s| s.contains("promise finished")), "{seen:?}");
+        rt.profiler_command(&["profiler", "record", "stop"], &root);
+        assert!(!rt.profiler().json().contains("jsPromises"), "a resource filter must not claim Node-wide work");
+
+        rt.profiler_command(&["profiler", "record", "1"], &root);
+        rt.tick();
+        assert!(rt.command("promises", 0));
+        seen.clear();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while Instant::now() < deadline && !seen.iter().any(|s| s.contains("promise finished")) {
+            rt.pump();
+            seen.extend(prints(&mut rt));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(seen.iter().any(|s| s.contains("promise finished")), "{seen:?}");
+        rt.tick();
+        assert!(!rt.profiler().on() && !rt.js_timer_profiling);
+        let trace = rt.profiler().json();
+        let valid = std::process::Command::new("node").args([
+            "-e", "const p=JSON.parse(process.argv[1]).otherData.jsPromises; if (!p || p.count < 1 || p.us < 3000) process.exit(1);",
+            &trace,
+        ]).status().unwrap();
+        assert!(valid.success(), "automatic stop must save promise totals: {trace}");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

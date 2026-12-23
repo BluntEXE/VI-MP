@@ -1,5 +1,6 @@
 // gait_test: the gait from the buttons and the speed, and a running copy's order horizon (gait.h), no game.
 #include "gait.h"
+#include "turns.h"
 
 #include <cstdio>
 #include <initializer_list>
@@ -12,6 +13,8 @@ static void check(bool ok, const char* what) {
         std::printf("FAIL: %s\n", what);
     }
 }
+
+static bool near(float a, float b) { return std::fabs(a - b) < 0.01f; }
 
 int main() {
     using namespace gait;
@@ -113,6 +116,40 @@ int main() {
     check(orderPace(0.8f, WALK, false) == 0.8f, "walking keeps its pace");
     check(orderSpeed(0.8f, RUN) == 4.0f && orderSpeed(0.8f, SPRINT) == 6.5f, "look past acceleration");
     check(orderSpeed(7.0f, SPRINT) == 7.0f, "do not shorten a faster sprint");
+    {
+        // A walk at 1.4 m/s and its turns (turns.h).
+        using namespace turns;
+        const float north[2] = {0.0f, 1.4f}, south[2] = {0.0f, -1.4f}, east[2] = {1.4f, 0.0f}, slight[2] = {0.2f, 1.4f};
+        const float up[2] = {0.0f, 1.0f}, none[2] = {0.0f, 0.0f}, bad[2] = {NAN, NAN};
+        check(newestLeads(north, south) && newestLeads(north, east) && !newestLeads(north, slight), "the newest pose leads once it goes another way");
+        check(!newestLeads(north, none) && !newestLeads(none, south) && !newestLeads(north, bad), "not when its player stands, nor on a bad pose");
+        check(leavesOrder(up, south, 60) && leavesOrder(up, east, 200) && !leavesOrder(up, slight, 200), "a turned player gets a new order at once");
+        check(!leavesOrder(up, south, 59) && !leavesOrder(up, none, 200) && !leavesOrder(up, bad, 200), "not one every frame, none for a player who stands");
+
+        const Way on = wayTo(none, north);
+        check(near(on.mps, 1.4f) && near(on.dir[1], 1.0f) && !on.bends, "on its spot: its player's own way and pace");
+        const float right[2] = {1.0f, 0.0f}, behind[2] = {0.0f, 1.0f}, ahead[2] = {0.0f, -5.0f}, farOff[2] = {30.0f, 0.0f};
+        const Way side = wayTo(right, north);
+        check(side.bends && side.dir[0] > 0.3f && side.dir[1] > 0.8f && side.mps > 1.4f, "1 m to the side: it closes in while it goes on");
+        check(!wayTo(behind, north).bends && near(wayTo(behind, north).mps, 2.0f), "1 m behind: straight on, faster");
+        check(near(wayTo(farOff, north).mps, gait::kWalkCatchFar * 1.4f), "never faster than a walk catches up");
+        check(near(std::hypot(wayTo(ahead, north).dir[0], wayTo(ahead, north).dir[1]), 1.0f), "far ahead: still a way");
+        const float level[2] = {0.0f, -1.4f / kCloseGain};
+        check(near(wayTo(level, north).dir[1], 1.0f) && near(wayTo(level, north).mps, kSlowest * 1.4f), "ahead by just its player's pace: slowly on, its player's way");
+        check(wayTo(right, none).mps == 0.0f && wayTo(right, bad).mps == 0.0f && !wayTo(bad, north).bends, "its player stands, or a bad pose: no way of its own");
+
+        const float before[2] = {0.0f, 1.2f}, past[2] = {0.0f, -0.3f};
+        check(shortOfCorner(up, before, south, 1.4f), "its player turned back 1.2 m on: the copy walks to the corner first");
+        check(!shortOfCorner(up, past, south, 1.4f), "at the corner it turns");
+        check(!shortOfCorner(up, before, north, 1.4f) && !shortOfCorner(up, before, south, 0.0f) && !shortOfCorner(up, before, none, 1.4f),
+              "no corner without a turn back, a copy that stands or a player who does");
+
+        check(near(walkLimit(1.4f, 0.0f), 1.4f) && walkLimit(1.4f, 1.0f) > 2.3f && walkLimit(1.4f, 9.0f) < 3.5f, "the limit grows with the gap, up to a top");
+        check(near(walkLimit(1.4f, -9.0f), kSlowest * 1.4f), "ahead it slows, it does not stop");
+        check(near(slowTo(3.5f, 1.4f, false), 0.4f) && slowTo(1.6f, 1.4f, false) == 1.0f, "out of a pivot at 3.5 m/s: back to its limit; a step's own swing is left");
+        check(slowTo(3.5f, 1.4f, true) == 1.0f && slowTo(0.0f, 1.4f, false) == 1.0f && slowTo(NAN, 1.4f, false) == 1.0f, "not one about to turn, nor on a bad speed");
+        check(slowTo(3.5f, 0.0f, false) > 0.14f, "never stopped dead");
+    }
     std::printf("gait_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
