@@ -1581,7 +1581,7 @@ void meleeOurs(Ped me, uint64_t now) {
     m.pos[0] = c.x;
     m.pos[1] = c.y;
     m.pos[2] = c.z;
-    pushEvent(anim::EVENT_MELEE, anim::meleeData(m), now);
+    pushEvent(anim::EVENT_MELEE, anim::meleeData(m, g_meleeMoves == 1), now);
     ++g_melee.sent;
     if (m.action && ++g_melee.moves <= 100) logf("melee: ours move 0x%08X (%d sent)", m.action, g_melee.moves);
     if (say == Say::Again) return;  // the same fight, said again (or a new move): no other line

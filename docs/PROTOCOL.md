@@ -127,7 +127,8 @@ its 23 bytes as the fight said again; a receiver that knows it gives the move to
 0.3.8-beta.1, u32 the set of animations the fighter's game plays it from (0 or missing: not known; the move and the set
 are then in every MELEE, 0 in one that starts no move). A copy's game finds that set by itself only for the first blow
 of a combo, so without it most of the others are not drawn. A MELEE of 31 bytes also says that its sender tells each of
-its moves: a receiver then never lets its game's fighting AI fight for that copy. An older receiver stops at the move.
+its moves: a receiver then never lets its game's fighting AI fight for that copy, and a sender that cannot read its moves
+(another build of the game) sends the 23 bytes alone. An older receiver stops at the move.
 A MELEE counts however late it comes out (its copy was down, or in a vehicle), for whom its player fights and for the end
 of the fight; its move only within 0.9 s of `t`.
 

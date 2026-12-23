@@ -604,12 +604,15 @@ struct Melee {
     uint32_t clips = 0;   // the animations its game plays it with (the melee task's set id), 0: not known
     bool movesCome = false;  // read: it is from a client that says each move, so a fight with none yet has had no blow
 };
-inline std::vector<uint8_t> meleeData(const Melee& m) {
-    std::vector<uint8_t> d(1 + 2 + 8 + 12 + 4 + 4);
+// `movesTold`: we can read our moves. If not (another build of the game), none can be in it, and the move is left out: with
+// it the others would take a fight of ours for one with no blow yet, and never let their game fight for our copy.
+inline std::vector<uint8_t> meleeData(const Melee& m, bool movesTold = true) {
+    std::vector<uint8_t> d(1 + 2 + 8 + 12 + (movesTold ? 4 + 4 : 0));
     d[0] = m.phase;
     std::memcpy(d.data() + 1, &m.target, 2);
     std::memcpy(d.data() + 3, &m.weapon, 8);
     std::memcpy(d.data() + 11, m.pos, 12);
+    if (!movesTold) return d;
     std::memcpy(d.data() + 23, &m.action, 4);
     std::memcpy(d.data() + 27, &m.clips, 4);
     return d;

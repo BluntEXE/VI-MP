@@ -386,6 +386,10 @@ static void steps() {
     CHECK(readMelee(old, back) && back.phase == 1 && !back.action && !back.movesCome);
     old.resize(2);
     CHECK(!readMelee(old, back));
+
+    // One that cannot read its moves does not say that it tells them: the game fights for its copy, as for an older client's.
+    CHECK(readMelee(meleeData(m, false), back) && back.phase == 1 && back.target == m.target && !back.action);
+    CHECK(meleeData(m, false).size() == 23 && meleeAiFights(back.movesCome, kMeleeAiAfterMs));
 }
 
 int main() {
