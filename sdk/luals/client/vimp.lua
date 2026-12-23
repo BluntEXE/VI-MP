@@ -59,6 +59,11 @@ Citizen.ResultAsVector = function(...) end
 ---@type function
 Citizen.ReturnResultAnyway = function(...) end
 
+--- Puts one slot of SetVimpPageTexture back over the screen; the other slots go on.
+--- SetVimpPageTexture() with no arguments clears every slot. Only the resource that set the slots can clear them.
+---@param slot? integer #The slot to clear (1 to 4, default 1).
+function ClearVimpPageTexture(slot) end
+
 --- Allocates an audio submix handle for compatibility with FiveM voice resources (pma-voice).
 --- Parameter-tuning submix calls are no-ops; assigning any submix via MumbleSetSubmixForServerId activates VI:MP's radio filter.
 ---@param name? string #Submix name.
@@ -204,6 +209,17 @@ function GetVehiclePedIsIn(ped, lastVehicle) end
 ---@param vehicle integer #Local vehicle handle.
 ---@return string|nil #The number on the car, or nil if it has none.
 function GetVehicleSignText(vehicle) end
+
+--- Counts the page pictures copied into game textures, so a script can tell the page really shows.
+--- 0 on a client without the feature.
+---@param slot? integer #The slot (1 to 4, default 1).
+---@return integer #Pictures copied into game textures since the rectangle was set.
+function GetVimpPageTextureCopies(slot) end
+
+--- Describes what SetVimpPageTexture is doing: pictures, copies, the kept texture and why a copy was skipped.
+--- Empty on a client without the feature.
+---@return string #Counters of the page texture copies, for debugging.
+function GetVimpPageTextureInfo() end
 
 --- Adds a GTA VI weapon item to the local player's inventory.
 --- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn.
@@ -399,10 +415,22 @@ NetworkSetVoiceActive = function(...) end
 ---@type function
 NetworkSetVoiceChannel = function(...) end
 
+--- Pauses SetVimpPageTexture without forgetting the texture: the rectangle is drawn over the screen again and the texture keeps its last picture.
+--- For a screen that is always on, such as a television: while the player has a menu open, the rectangle left out of the pages would cut a hole in it. Resuming needs no new render of the texture. Only the resource that set the texture can pause it.
+---@param paused boolean #true while another page of the resource is in front; false to go on.
+---@param slot? integer #One slot (1 to 4); every slot when not given.
+function PauseVimpPageTexture(paused, slot) end
+
 --- Returns the local player's client-side player index.
 --- Remote players use synthetic indices 1000 + serverId.
 ---@return integer #Local player index from GTA VI's GET_PLAYER_INDEX.
 function PlayerId() end
+
+--- The game sees a key held for a moment, as if the player pressed it.
+--- For a game screen that waits for a key while a resource page holds the keyboard: R leaves the game's ATM after the page shown on its screen closes. Escape and the mouse are not allowed.
+---@param vk integer #Windows virtual-key code: a letter (0x41-0x5A), a digit (0x30-0x39), an arrow (0x25-0x28) or Enter (0x0D).
+---@return boolean #False for any other key, or when no module of the game reads the keyboard through VI:MP's filter.
+function PressVimpGameKey(vk) end
 
 --- Binds a keyboard key to a client command registered with RegisterCommand().
 --- Avoid F5-F10 (game layer / VODKA), and OEM_3/` (the native console) because the game layer also receives those keys.
@@ -556,6 +584,38 @@ function SetVehicleFuelLevel(vehicle, litres) end
 ---@param text string #1 to 3 letters, digits or hyphens. Letters become uppercase.
 ---@return boolean #True if the text was put on the vehicle.
 function SetVehicleSignText(vehicle, text) end
+
+--- Gives one object a screen texture of its own (_SET_ENTITY_RENDER_TARGETS), which the game renders every frame.
+--- Script render targets (_ALLOCATE_RENDER_TARGET) are one texture for every object of a script; this one is the object's. With SetVimpPageTexture slots of the same sizes, each television shows its own page. Clear the slot before deleting the object: the game frees the texture with it.
+---@param entity integer #The object, such as a television made with CreateObject.
+---@param nameHash integer #Its screen target: _GET_RENDERTARGET_HASH_OF_ENTITY(entity, 0).
+---@param height integer #Texture height in pixels (16 to 4096). The game reads the height first.
+---@param width integer #Texture width in pixels (16 to 4096).
+---@param flagA? boolean #Passed to the game as is; false works.
+---@param flagB? boolean #Passed to the game as is; false works.
+---@return boolean #True when the game took the call.
+function SetVimpEntityScreen(entity, nameHash, height, width, flagA, flagB) end
+
+--- Shows a rectangle of the resource pages inside every game texture of the given size instead of over the screen.
+--- Meant for a render target a script allocated and put on an entity (a phone, a TV): the page is copied into it when the game renders it and at the start of the game's command lists while it only reads it. No arguments: the pages go back over the screen. One resource at a time; cleared when it stops.
+---@param x? number #Left edge of the page rectangle, a fraction of the screen width.
+---@param y? number #Top edge, a fraction of the screen height.
+---@param w? number #Width, a fraction of the screen width.
+---@param h? number #Height, a fraction of the screen height.
+---@param texWidth? integer #Width in pixels of the game textures to fill.
+---@param texHeight? integer #Height in pixels of the game textures to fill.
+---@param perSecond? integer #New pictures a second into a texture the game only reads (default 30, 0 none).
+---@param slot? integer #1 to 4 (default 1): rectangles at once, each with textures of a size no other slot has (a television each).
+---@return boolean #True when the rectangle is now shown in the textures.
+---@return string #Why not, when ok is false.
+function SetVimpPageTexture(x, y, w, h, texWidth, texHeight, perSecond, slot) end
+
+--- Puts the game's own phone in the local player's hand in one of the game's phone states, or away.
+--- Done in the client because the game's phone creation takes a 64-bit model key that Lua arguments would cut. Pair with SetVimpPageTexture to show a resource's phone on the game's phone screen.
+---@param state integer #The game's phone state to show (0 takes it out, 9 holds it up in front of the camera), or -1 to put it away.
+---@return boolean #True when the game took the request.
+---@return string #Why not; 'loading' means the phone model is still loading: ask again in a moment.
+function SetVimpPhonePose(state) end
 
 --- Closes the server's loading screen page.
 --- With `loadscreen_manual_shutdown 'yes'` only this closes it (or VI:MP, three minutes after the player is in). ShutdownLoadingScreen() is the game's own native and does not touch the page.

@@ -7,16 +7,16 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **199** FiveM-compatible & VI:MP scripting API functions and **23** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **208** FiveM-compatible & VI:MP scripting API functions and **24** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 199 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
-| Built-in events | 23 | Server & client lifecycle, player, combat, entity, and NUI events |
-| Confirmed GTA VI natives | 1,527 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 32 named by VI:MP |
-| Community-named GTA VI natives | 361 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
+| CFX / VI:MP scripting API | 208 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| Built-in events | 24 | Server & client lifecycle, player, combat, entity, and NUI events |
+| Confirmed GTA VI natives | 1,547 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 52 named by VI:MP |
+| Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
 | Guide-named GTA VI natives | 551 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
-| Unnamed GTA VI natives | 4,390 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
+| Unnamed GTA VI natives | 4,371 | Callable as `N_0x<16-hex-id>(...)` or via `Citizen.InvokeNative(0x..., ...)` |
 
 ## How GTA VI natives work in VI:MP
 
@@ -76,6 +76,14 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `SetVehicleFuelFraction` | Sets a locally controlled tank to a fraction of its capacity. |
 | `GetVehiclePedIsIn` | Returns the vehicle a ped is currently inside (or last used). |
 | `IsPauseMenuActive` | Returns whether the GTA VI pause menu is currently open. |
+| `SetVimpPageTexture` | Shows a rectangle of the resource pages inside every game texture of the given size instead of over the screen. |
+| `PressVimpGameKey` | The game sees a key held for a moment, as if the player pressed it. |
+| `SetVimpPhonePose` | Puts the game's own phone in the local player's hand in one of the game's phone states, or away. |
+| `SetVimpEntityScreen` | Gives one object a screen texture of its own (_SET_ENTITY_RENDER_TARGETS), which the game renders every frame. |
+| `ClearVimpPageTexture` | Puts one slot of SetVimpPageTexture back over the screen; the other slots go on. |
+| `PauseVimpPageTexture` | Pauses SetVimpPageTexture without forgetting the texture: the rectangle is drawn over the screen again and the texture keeps its last picture. |
+| `GetVimpPageTextureInfo` | Describes what SetVimpPageTexture is doing: pictures, copies, the kept texture and why a copy was skipped. |
+| `GetVimpPageTextureCopies` | Counts the page pictures copied into game textures, so a script can tell the page really shows. |
 | `SetControlNormal` | Partial wrapper supporting control 249 (INPUT_PUSH_TO_TALK) for voice resources such as pma-voice. |
 | `IsVimp` | VI:MP extension: reliably detects that a resource is running on VI:MP. |
 | `GetVimpServerTime` | VI:MP extension: returns the shared server clock, the same on the server and on every connected client. |
@@ -87,13 +95,13 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 |---|---:|---:|---:|---:|---:|
 | `PED` | 425 | 265 | 121 | 308 | 733 |
 | `VEHICLE` | 317 | 196 | 16 | 184 | 501 |
-| `TASK` | 275 | 207 | 43 | 136 | 411 |
-| `ENTITY` | 180 | 133 | 34 | 133 | 313 |
+| `TASK` | 278 | 211 | 43 | 134 | 412 |
+| `ENTITY` | 183 | 136 | 34 | 132 | 315 |
+| `PLAYER` | 115 | 71 | 20 | 374 | 489 |
 | `GRAPHICS` | 106 | 63 | 24 | 64 | 170 |
-| `PLAYER` | 103 | 59 | 20 | 384 | 487 |
 | `MISC` | 92 | 60 | 20 | 98 | 190 |
 | `AUDIO` | 86 | 53 | 11 | 152 | 238 |
-| `CAM` | 83 | 65 | 6 | 59 | 142 |
+| `CAM` | 84 | 66 | 6 | 58 | 142 |
 | `WEAPON` | 81 | 43 | 26 | 23 | 104 |
 | `HUD` | 71 | 23 | 37 | 9 | 80 |
 | `OBJECT` | 58 | 46 | 7 | 54 | 112 |
@@ -138,7 +146,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `AICOVERPOINT` | 1 | 1 | 0 | 0 | 1 |
 | `LOCALIZATION` | 1 | 1 | 0 | 0 | 1 |
 | `UIAPPS` | 1 | 0 | 1 | 0 | 1 |
-| `_UNNAMED` | 0 | 0 | 0 | 2630 | 2630 |
+| `_UNNAMED` | 0 | 0 | 0 | 2625 | 2625 |
 
 ## Confidence levels
 
@@ -157,10 +165,10 @@ Every game native in `docs/natives-named.json` and [vimp.app/natives](https://vi
 
 GTA VI NativeDB from ScriptHook VI (https://github.com/modpapi/scripthook-vi), CC BY 4.0. VI:MP scripting layer and docs are GPL-3.0-or-later.
 
-- **361** native names brought by [Schrubbdiwupp](https://discord.com/users/271359742511808512): natives-batch1 (2026-12-20, TARS & Schrubbi): compiled the batch, matching the names collected in NotHGM/gta6-hash-database (from OpenRage and OnlyMoisties) against VI:MP's catalog, sorting them and adding each one's call count in the story scripts. Not tested in game.
-- **13** native names brought by [ShibaJr-EXE](https://github.com/ShibaJr-EXE): names of natives called in the game first, with what each one did (2026-12-22, pull requests #604, #605, #607, #612 and #614).
-- **372** of them from [NotHGM/gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) (MIT): the index the names were collected from (data/natives/natives.tsv)
-- **372** of them from [OpenRage](https://github.com/ragetools/openrage) (MIT): native names of build 1.0.2.1 (natives-gta6-merged.json)
+- **360** native names brought by [Schrubbdiwupp](https://discord.com/users/271359742511808512): natives-batch1 (2026-12-20, TARS & Schrubbi): compiled the batch, matching the names collected in NotHGM/gta6-hash-database (from OpenRage and OnlyMoisties) against VI:MP's catalog, sorting them and adding each one's call count in the story scripts. Not tested in game.
+- **33** native names brought by [ShibaJr-EXE](https://github.com/ShibaJr-EXE): names of natives called in the game first, with what each one did (2026-12-22, pull requests #604, #605, #607, #612 and #614).
+- **371** of them from [NotHGM/gta6-hash-database](https://github.com/NotHGM/gta6-hash-database) (MIT): the index the names were collected from (data/natives/natives.tsv)
+- **371** of them from [OpenRage](https://github.com/ragetools/openrage) (MIT): native names of build 1.0.2.1 (natives-gta6-merged.json)
 - **351** of them from [OnlyMoisties](https://github.com/OnlyMoisties/gta6-native-db) (none stated: names and hashes only): native names of the PS5 build 01.002.001
 - **2** of them from [RAGEngineer](https://github.com/RAGEngineer/GTAVI-Native-Database) (MIT): native names by namespace
 

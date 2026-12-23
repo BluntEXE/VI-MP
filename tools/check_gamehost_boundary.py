@@ -74,7 +74,7 @@ LEGACY = {
     "towsync.h": {"gta::invoke": 5},
     "trafficsync.h": {"gta::invoke": 3},
     "vehsync.h": {"gta::invoke": 58, "gameBase": 1},
-    "vimp.cpp": {"gta::invoke": 88, "gameBase": 11},
+    "vimp.cpp": {"gta::invoke": 88, "gameBase": 12},
     "weaponsync.h": {"gta::invoke": 2, "gameBase": 1},
     "worldsync.h": {"gta::invoke": 8},
 }

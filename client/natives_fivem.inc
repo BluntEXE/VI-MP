@@ -25,6 +25,7 @@
 {"AddExplosionWithUserVfx", 0xC5985661AC45DA60ull, '-', "vihfbbf"},  // ADD_EXPLOSION_WITH_USER_VFX
 {"AddFleeTargetCoords", 0x312C8DA5170E5A4Bull, '-', "evf"},  // _ADD_FLEE_TARGET_COORDS
 {"AddFleeTargetPed", 0x7DB69A82C6DC136Aull, '-', "eef"},  // ADD_FLEE_TARGET_PED
+{"AddInteractionOption", 0xA484B343073ABC02ull, 'i', "ih"},  // ADD_INTERACTION_OPTION
 {"AddModelToEventMonitor", 0x9BB568019F752C95ull, '-', "hbb"},  // _ADD_MODEL_TO_EVENT_MONITOR
 {"AddNavmeshBlockingObject", 0x91AFD0A5032A371Full, 'i', "vvfbi"},  // ADD_NAVMESH_BLOCKING_OBJECT
 {"AddNavmeshBlockingVolume", 0xD0DD7829E638A982ull, 'b', "ii"},  // _ADD_NAVMESH_BLOCKING_VOLUME
@@ -133,6 +134,7 @@
 {"ClearFocus", 0x1B6C104179335083ull, '-', ""},  // CLEAR_FOCUS
 {"ClearGpsPlayerWaypoint", 0xACE77ABDA781F87Aull, '-', ""},  // CLEAR_GPS_PLAYER_WAYPOINT
 {"ClearHdArea", 0xB1AD8D7227C4DDBCull, '-', ""},  // CLEAR_HD_AREA
+{"ClearInteractionFlag", 0x485EF7B40D5F9D9Cull, '-', "i"},  // CLEAR_INTERACTION_FLAG
 {"ClearItemset", 0xF6411EB9DF5B40F1ull, '-', "i"},  // _CLEAR_ITEMSET
 {"ClearLastDrivenVehicle", 0x8220BB95272A44A8ull, '-', ""},  // CLEAR_LAST_DRIVEN_VEHICLE
 {"ClearOverrideWeather", 0x9001C33C7F5C670Eull, '-', ""},  // CLEAR_OVERRIDE_WEATHER
@@ -169,6 +171,7 @@
 {"ClonePed", 0xF6BF758C39719D5Aull, 'a', "ebbbbai"},  // CLONE_PED
 {"CloseAllUiapps", 0xDCF3A5ED52848F08ull, 'b', ""},  // _CLOSE_ALL_UIAPPS
 {"CloseDoor", 0xA1F27C0D57E673AAull, '-', "hbi"},  // CLOSE_DOOR
+{"CloseListMenu", 0x147BAA06E0592E15ull, '-', ""},  // CLOSE_LIST_MENU
 {"ClosePatrolRoute", 0x147BAA06E0592E15ull, '-', ""},  // CLOSE_PATROL_ROUTE
 {"CloseSequenceTask", 0x619C9F34C618D436ull, '-', "i"},  // CLOSE_SEQUENCE_TASK
 {"CollectableCategoryGetNumCollectables", 0x9D152BCB9D354824ull, 'i', "hh"},  // _COLLECTABLE_CATEGORY_GET_NUM_COLLECTABLES
@@ -211,6 +214,7 @@
 {"CreateVolumeAggregate", 0x2ED60EF9A6090A3Eull, 'i', ""},  // CREATE_VOLUME_AGGREGATE
 {"CreateVolumeByHash", 0xE5062379AFDFDD05ull, 'i', "hvvv"},  // _CREATE_VOLUME_BY_HASH
 {"CuffPed", 0x69182E8B867EFC85ull, '-', "e"},  // CUFF_PED
+{"CutGameplayCamToRelativeHeadingAndPitch", 0x19A22EB794602C16ull, '-', "ff"},  // CUT_GAMEPLAY_CAM_TO_RELATIVE_HEADING_AND_PITCH
 {"DamageObjectFragmentByIndex", 0x406466F555530CC3ull, '-', "ei"},  // _DAMAGE_OBJECT_FRAGMENT_BY_INDEX
 {"DatabindingAddDataBoolByHash", 0xD1358F29436A2C51ull, 'h', "ihb"},  // _DATABINDING_ADD_DATA_BOOL_BY_HASH
 {"DatabindingAddDataBoolFromPath", 0x7147EE9826BD19E9ull, 'h', "aib"},  // DATABINDING_ADD_DATA_BOOL_FROM_PATH
@@ -469,6 +473,7 @@
 {"GetEntityHealth", 0x158C3F087DC97878ull, 'i', "e"},  // GET_ENTITY_HEALTH
 {"GetEntityHeight", 0xBB8B4C8AD6921437ull, 'f', "evbb"},  // GET_ENTITY_HEIGHT
 {"GetEntityHeightAboveGround", 0x5F709C16F2C4A451ull, 'f', "eb"},  // GET_ENTITY_HEIGHT_ABOVE_GROUND
+{"GetEntityLabelHash", 0x2DAD857725B788D7ull, 'i', "e"},  // GET_ENTITY_LABEL_HASH
 {"GetEntityLodDist", 0xD56B797C20DBF2F3ull, 'i', "e"},  // GET_ENTITY_LOD_DIST
 {"GetEntityMaxHealth", 0x92E8F3C3EA28A89Full, 'i', "eb"},  // GET_ENTITY_MAX_HEALTH
 {"GetEntityModel", 0x6DEF2C9A2589560Cull, 'k', "e"},  // GET_ENTITY_MODEL
@@ -812,6 +817,9 @@
 {"GivePedPickupObject", 0xBA8FE47081B718C3ull, '-', "eeb"},  // GIVE_PED_PICKUP_OBJECT
 {"GivePlayerRagdollControl", 0xC10B2518DEDEC47Cull, '-', "eb"},  // GIVE_PLAYER_RAGDOLL_CONTROL
 {"GiveWeaponCollectionToPed", 0x338DA2FB7665FB50ull, '-', "ehh"},  // _GIVE_WEAPON_COLLECTION_TO_PED
+{"GloballyBlockInteractionByName", 0xBB8CF52675D3F118ull, '-', "h"},  // GLOBALLY_BLOCK_INTERACTION_BY_NAME
+{"GrantInteraction", 0x1E2183CFA8476A5Bull, '-', "i"},  // GRANT_INTERACTION
+{"GrantInteractionGroup", 0x2BE0C75F0255927Cull, '-', "i"},  // GRANT_INTERACTION_GROUP
 {"HasAnimDictLoaded", 0xFF64BF35D8009017ull, 'b', "i"},  // HAS_ANIM_DICT_LOADED
 {"HasAnimEventFired", 0xBFA0B5F8A7AE33B7ull, 'b', "eh"},  // HAS_ANIM_EVENT_FIRED
 {"HasAnimSetLoaded", 0xAA54B6477A470FBAull, 'b', "i"},  // HAS_ANIM_SET_LOADED
@@ -850,6 +858,9 @@
 {"HidePedWeaponForScriptedCutscene", 0x68F53F867A8BBED0ull, '-', "ei"},  // HIDE_PED_WEAPON_FOR_SCRIPTED_CUTSCENE
 {"HidePedWeapons", 0x21C39C1303337791ull, '-', "eib"},  // _HIDE_PED_WEAPONS
 {"HidePortablePickupWhenDetached", 0x832176EF02C98921ull, '-', "eb"},  // HIDE_PORTABLE_PICKUP_WHEN_DETACHED
+{"HoldInteractionClear", 0xD54B365970D5FA20ull, '-', "i"},  // HOLD_INTERACTION_CLEAR
+{"IncludeInteraction", 0x9D6986B2C94D16FDull, '-', "i"},  // INCLUDE_INTERACTION
+{"IncludeInteractionGroup", 0xD3A9B7AF2AB611C6ull, '-', "i"},  // INCLUDE_INTERACTION_GROUP
 {"InstantlyFillPedPopulation", 0xF06B837EB8A6338Cull, '-', ""},  // INSTANTLY_FILL_PED_POPULATION
 {"InstantlyFillVehiclePopulation", 0xCFD94ED0E00FF24Bull, '-', ""},  // INSTANTLY_FILL_VEHICLE_POPULATION
 {"InventoryCreateItemCollectionWithFilter", 0xC1A5C0029BF076F3ull, 'i', "iaa"},  // _INVENTORY_CREATE_ITEM_COLLECTION_WITH_FILTER
@@ -962,6 +973,7 @@
 {"IsHeliPartBroken", 0x573F05454566636Aull, 'b', "ebbb"},  // IS_HELI_PART_BROKEN
 {"IsIncidentValid", 0x2BEDDB95C60D4E45ull, 'b', "ib"},  // IS_INCIDENT_VALID
 {"IsInstantlyFillPedPopulationFinished", 0x01333AB0F11C0F28ull, 'b', ""},  // IS_INSTANTLY_FILL_PED_POPULATION_FINISHED
+{"IsInteractionGroupValid", 0x930F936E10AE013Eull, 'b', "i"},  // IS_INTERACTION_GROUP_VALID
 {"IsInteriorEntitySetActive", 0xEDA0A7BDCD7EF35Dull, 'b', "ii"},  // IS_INTERIOR_ENTITY_SET_ACTIVE
 {"IsInteriorEntitySetValid", 0x8EF037D92A900E8Full, 'b', "ii"},  // _IS_INTERIOR_ENTITY_SET_VALID
 {"IsInteriorReady", 0x2BA240376BEA9F2Dull, 'b', "i"},  // IS_INTERIOR_READY
@@ -6087,6 +6099,7 @@
 {"NumCrimesSuppressed", 0x6E0B837F3F717FB3ull, 'i', "eh"},  // NUM_CRIMES_SUPPRESSED
 {"NumPixelsVisibleAtTrackedPoint", 0x25901836201CCD5Aull, 'i', "i"},  // _NUM_PIXELS_VISIBLE_AT_TRACKED_POINT
 {"OnlyCleanUpObjectWhenOutOfRange", 0x0E606D855241B7F6ull, '-', "e"},  // ONLY_CLEAN_UP_OBJECT_WHEN_OUT_OF_RANGE
+{"OpenListMenuAtCoords", 0x99E3B31A96BBCDB7ull, '-', "vfi"},  // OPEN_LIST_MENU_AT_COORDS
 {"OpenReportugcMenu", 0x450048896ACC781Dull, '-', ""},  // OPEN_REPORTUGC_MENU
 {"OpenSequenceTask", 0xD9461ED4177AB5BCull, '-', "a"},  // OPEN_SEQUENCE_TASK
 {"OverrideLodscaleThisFrame", 0x903D65451CCA559Aull, '-', "f"},  // OVERRIDE_LODSCALE_THIS_FRAME
@@ -6138,9 +6151,11 @@
 {"RefreshCarriedPedForPed", 0x2769FFACB6A9A4A5ull, '-', "eiib"},  // REFRESH_CARRIED_PED_FOR_PED
 {"RegisterHatedTargetsAroundPed", 0x407CAB016DDD0CFFull, '-', "efb"},  // REGISTER_HATED_TARGETS_AROUND_PED
 {"RegisterHatedTargetsInArea", 0x5C7123A3278C9102ull, '-', "evfb"},  // REGISTER_HATED_TARGETS_IN_AREA
+{"RegisterInteractionGroup", 0x4C941FA2C85614FEull, 'i', "hvevbbibb"},  // REGISTER_INTERACTION_GROUP
 {"RegisterScriptWithAudio", 0x53B5B8096C181FABull, '-', "i"},  // REGISTER_SCRIPT_WITH_AUDIO
 {"RegisterTarget", 0x05CB045DD0DA2651ull, '-', "eeb"},  // REGISTER_TARGET
 {"ReleaseAllCommerceItemImages", 0x5B9DDC114B38F026ull, '-', ""},  // RELEASE_ALL_COMMERCE_ITEM_IMAGES
+{"ReleaseEntityVisibilityTracking", 0x1F0EAFD4F24BE2A6ull, '-', "e"},  // RELEASE_ENTITY_VISIBILITY_TRACKING
 {"ReleaseLockVolume", 0x1BB6E1EE02013391ull, '-', "ii"},  // _RELEASE_LOCK_VOLUME
 {"ReleasePedVisibilityTracking", 0x07956039D15A7F34ull, '-', "e"},  // RELEASE_PED_VISIBILITY_TRACKING
 {"ReleaseScriptAudioBank", 0x1AED1E50F066E3A8ull, '-', ""},  // RELEASE_SCRIPT_AUDIO_BANK
@@ -6392,6 +6407,7 @@
 {"SetEntityCoordsAndHeading", 0x41ED1695DFC41002ull, '-', "evfbbf"},  // _SET_ENTITY_COORDS_AND_HEADING
 {"SetEntityCoordsAndHeadingNoOffset", 0xA3DF0FC3F6E71CA9ull, '-', "evfbbf"},  // _SET_ENTITY_COORDS_AND_HEADING_NO_OFFSET
 {"SetEntityCoordsNoOffset", 0x53E25C7ADC65CCAEull, '-', "evbbbf"},  // SET_ENTITY_COORDS_NO_OFFSET
+{"SetEntityCoordsNoOffsetDeferred", 0x8A3BB2FCB3507760ull, '-', "evbbbf"},  // SET_ENTITY_COORDS_NO_OFFSET_DEFERRED
 {"SetEntityCustomPickupRadius", 0x194761E6759EF93Aull, '-', "eb"},  // SET_ENTITY_CUSTOM_PICKUP_RADIUS
 {"SetEntityDisableFire", 0x9D8C4DD8A91F8CA2ull, '-', "eb"},  // _SET_ENTITY_DISABLE_FIRE
 {"SetEntityDynamic", 0x09931CBB0403BB8Cull, '-', "eb"},  // SET_ENTITY_DYNAMIC
@@ -6407,6 +6423,7 @@
 {"SetEntityIsTargetPriority", 0xBB34DE76F5A2E8F3ull, '-', "eb"},  // SET_ENTITY_IS_TARGET_PRIORITY
 {"SetEntityLights", 0x470123D0D1D2BAABull, '-', "e"},  // SET_ENTITY_LIGHTS
 {"SetEntityLightsEnabled", 0xE2F865451423ED79ull, '-', "eb"},  // _SET_ENTITY_LIGHTS_ENABLED
+{"SetEntityListMenuHighlight", 0x2C6E0E183E98C78Full, '-', "i"},  // SET_ENTITY_LIST_MENU_HIGHLIGHT
 {"SetEntityLoadCollisionFlag", 0x12B7F8D164611CE5ull, '-', "eb"},  // SET_ENTITY_LOAD_COLLISION_FLAG
 {"SetEntityLockonPointOffset", 0x46014ACA5080CF66ull, '-', "ev"},  // _SET_ENTITY_LOCKON_POINT_OFFSET
 {"SetEntityLodDist", 0x58378840A04BF80Full, '-', "ei"},  // SET_ENTITY_LOD_DIST
@@ -6628,6 +6645,7 @@
 {"SetPickupNotLootable", 0x0DE5F3C56D17809Full, '-', "eb"},  // SET_PICKUP_NOT_LOOTABLE
 {"SetPickupRopeLengthForCargobob", 0xB4CE654F54B6E26Bull, '-', "effb"},  // SET_PICKUP_ROPE_LENGTH_FOR_CARGOBOB
 {"SetPlaneTurbulenceMultiplier", 0x7BD652D27F35005Dull, '-', "efb"},  // SET_PLANE_TURBULENCE_MULTIPLIER
+{"SetPlayerActionPaused", 0x15233839FD942F2Full, '-', "ib"},  // SET_PLAYER_ACTION_PAUSED
 {"SetPlayerAngry", 0x40EFC0472B82B810ull, '-', "ei"},  // SET_PLAYER_ANGRY
 {"SetPlayerCanLeaveParachuteSmokeTrail", 0x7C0C547C04BDE545ull, '-', "ib"},  // SET_PLAYER_CAN_LEAVE_PARACHUTE_SMOKE_TRAIL
 {"SetPlayerCanPickupHat", 0x109F8E3B535BA223ull, '-', "ib"},  // _SET_PLAYER_CAN_PICKUP_HAT
@@ -6923,6 +6941,7 @@
 {"TaskBoatMission", 0xED8319C0EA379FECull, '-', "eeeevifhfi"},  // TASK_BOAT_MISSION
 {"TaskCarriable", 0x0CA3380A0F4B08A6ull, '-', "ehehi"},  // TASK_CARRIABLE
 {"TaskClearDefensiveArea", 0xCE2E6E826A593B95ull, '-', "e"},  // TASK_CLEAR_DEFENSIVE_AREA
+{"TaskClearListMenuItems", 0x868B9264EC2C9BAAull, '-', ""},  // TASK_CLEAR_LIST_MENU_ITEMS
 {"TaskClearLookAt", 0x4E646976F07FB0E2ull, '-', "e"},  // TASK_CLEAR_LOOK_AT
 {"TaskClimb", 0xBCAEED0E7626033Dull, '-', "eb"},  // TASK_CLIMB
 {"TaskClimbLadder", 0xD7A5C7EB49367806ull, '-', "efbbfbv"},  // TASK_CLIMB_LADDER
@@ -7134,6 +7153,7 @@
 {"UnlockRadioStationTrackList", 0x244BE52884A66C63ull, '-', "ii"},  // UNLOCK_RADIO_STATION_TRACK_LIST
 {"UnpinInterior", 0x7EB09FAAF802E5F4ull, '-', "i"},  // UNPIN_INTERIOR
 {"UnpinMapEntity", 0xC812A8A62D46387Aull, '-', "i"},  // _UNPIN_MAP_ENTITY
+{"UnregisterInteractionGroup", 0xD00BBC05BA38C563ull, '-', "i"},  // UNREGISTER_INTERACTION_GROUP
 {"UnreserveAmbientPeds", 0x859AE38E82B18F59ull, '-', "i"},  // _UNRESERVE_AMBIENT_PEDS
 {"UpdateNavmeshBlockingObject", 0xC0D6F978EF6166C8ull, '-', "ivvfi"},  // UPDATE_NAVMESH_BLOCKING_OBJECT
 {"UpdatePedWoundEffect", 0x726EE0B6994E3488ull, '-', "ef"},  // _UPDATE_PED_WOUND_EFFECT

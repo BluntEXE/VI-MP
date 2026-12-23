@@ -15,12 +15,17 @@
   "param_types": {
     "_GET_SCENARIO_POINT_TYPE": {
       "id": "0x5197855056DBAF4A",
-      "params": ["entity"],
+      "params": [
+        "entity"
+      ],
       "how": "ShibaJr-EXE's pull request #530: the scenario point is a 128-bit handle, one entity and not (any, int). Tried in the game there on points made with CREATE_SCENARIO_POINT_HASH."
     },
     "_IS_SCENARIO_POINT_FLAG_SET": {
       "id": "0xD047F9AF7A963C72",
-      "params": ["entity", "int"],
+      "params": [
+        "entity",
+        "int"
+      ],
       "how": "ShibaJr-EXE's pull request #530: the scenario point is a 128-bit handle, one entity and not (any, int), then the flag. Tried in the game there."
     }
   },
@@ -28,6 +33,10 @@
     "_UI_PROMPT_CONTEXT_SET_ENTITY": {
       "id": "0x998BDC41B2EF8BF9",
       "how": "ShibaJr-EXE's pull request #530: the NativeDB's _UI_PROMPT_CONTEXT_SET_VOLUME takes (prompt, entity) and binds the prompt to that entity. Tried in the game there on spawned props."
+    },
+    "CLOSE_PATROL_ROUTE": {
+      "id": "0x147BAA06E0592E15",
+      "how": "The name 0.3.8-beta.1 gave this native, from the community list. It closes the list menu (CLOSE_LIST_MENU, pull request #531); the old name stays callable."
     }
   },
   "corrections": {
@@ -195,6 +204,168 @@
       ],
       "how": "Game build 1.0.2.1, disassembled: takes (doorId64, flagMask64, enabled) and sets/clears script flag bits on the door record (+0x38). Checked in game."
     },
+    "0x4C941FA2C85614FE": {
+      "name": "REGISTER_INTERACTION_GROUP",
+      "namespace": "PLAYER",
+      "params": [
+        "uint",
+        "vector3",
+        "entity",
+        "vector3",
+        "bool",
+        "bool",
+        "int",
+        "bool",
+        "bool"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4504DD0): registers a 3D world/entity interaction group and returns its group handle. Tested in game on ATM, branch, and vending prompts; matches rage.tools (_REGISTER_INTERACTION_GROUP).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x2BE0C75F0255927C": {
+      "name": "GRANT_INTERACTION_GROUP",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x45024E0): grants a registered 3D interaction group to the local player. Tested in game; matches rage.tools (_GRANT_INTERACTION_GROUP).",
+      "by": "ShibaJr-EXE"
+    },
+    "0xD3A9B7AF2AB611C6": {
+      "name": "INCLUDE_INTERACTION_GROUP",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x45028E0): includes a registered 3D interaction group in active player evaluation. Tested in game; matches rage.tools (_INCLUDE_INTERACTION_GROUP).",
+      "by": "ShibaJr-EXE"
+    },
+    "0xA484B343073ABC02": {
+      "name": "ADD_INTERACTION_OPTION",
+      "namespace": "PLAYER",
+      "params": [
+        "int",
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x44FBFC0): adds a player action option (type hash) to an interaction group and returns its action handle. Tested in game; matches rage.tools (_ADD_INTERACTION_OPTION).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x9D6986B2C94D16FD": {
+      "name": "INCLUDE_INTERACTION",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4502930): includes a player action handle in active evaluation. Tested in game; matches rage.tools (_INCLUDE_INTERACTION).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x1E2183CFA8476A5B": {
+      "name": "GRANT_INTERACTION",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4502530): grants a player action handle to the local player. Tested in game; matches rage.tools (_GRANT_INTERACTION).",
+      "by": "ShibaJr-EXE"
+    },
+    "0xD54B365970D5FA20": {
+      "name": "HOLD_INTERACTION_CLEAR",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x45027F0): clears the hold-suppression flag (bit 2 of +0x8C) on a player action handle. Tested in game; matches rage.tools (_HOLD_INTERACTION_CLEAR).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x485EF7B40D5F9D9C": {
+      "name": "CLEAR_INTERACTION_FLAG",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x44FD180): clears the suppression flag on a player action handle so it becomes active. Tested in game; matches rage.tools (_CLEAR_INTERACTION_FLAG).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x15233839FD942F2F": {
+      "name": "SET_PLAYER_ACTION_PAUSED",
+      "namespace": "PLAYER",
+      "params": [
+        "int",
+        "bool"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4507300): sets or clears the paused state on a player action handle. Tested in game; matches rage.tools (_SET_PLAYER_ACTION_PAUSED).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x930F936E10AE013E": {
+      "name": "IS_INTERACTION_GROUP_VALID",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4502EE0): returns true if a 3D interaction group handle is currently registered. Tested in game; matches rage.tools (_IS_INTERACTION_GROUP_VALID).",
+      "by": "ShibaJr-EXE"
+    },
+    "0xD00BBC05BA38C563": {
+      "name": "UNREGISTER_INTERACTION_GROUP",
+      "namespace": "PLAYER",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x450A780): unregisters and removes a 3D interaction group handle. Tested in game; matches rage.tools (_UNREGISTER_INTERACTION_GROUP).",
+      "by": "ShibaJr-EXE"
+    },
+    "0xBB8CF52675D3F118": {
+      "name": "GLOBALLY_BLOCK_INTERACTION_BY_NAME",
+      "namespace": "PLAYER",
+      "params": [
+        "uint"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x4502490): globally blocks a built-in player interaction by its name hash (e.g. 0x5D040C4D on vending machines). Tested in game; matches rage.tools (_GLOBALLY_BLOCK_INTERACTION_BY_NAME).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x147BAA06E0592E15": {
+      "name": "CLOSE_LIST_MENU",
+      "namespace": "TASK",
+      "params": [],
+      "how": "Game build 1.0.2.1 (RVA 0x44BD8F0): closes the active 3D vertical list menu opened by OPEN_LIST_MENU_AT_COORDS. Tested in game; matches rage.tools (_CLOSE_LIST_MENU).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x868B9264EC2C9BAA": {
+      "name": "TASK_CLEAR_LIST_MENU_ITEMS",
+      "namespace": "TASK",
+      "params": [],
+      "how": "Game build 1.0.2.1 (RVA 0x44BD260): clears queued items from the 3D list menu before populating new entries. Tested in game; matches rage.tools (_TASK_CLEAR_LIST_MENU_ITEMS).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x2C6E0E183E98C78F": {
+      "name": "SET_ENTITY_LIST_MENU_HIGHLIGHT",
+      "namespace": "TASK",
+      "params": [
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x44C2FB0): sets the highlighted 0-based row index in the active 3D list menu. Tested in game; matches rage.tools (_SET_ENTITY_LIST_MENU_HIGHLIGHT).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x99E3B31A96BBCDB7": {
+      "name": "OPEN_LIST_MENU_AT_COORDS",
+      "namespace": "TASK",
+      "params": [
+        "vector3",
+        "float",
+        "int"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x44C1310): opens the 3D vertical list menu anchored at world coordinates. Tested in game; matches rage.tools (_OPEN_LIST_MENU_AT_COORDS).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x19A22EB794602C16": {
+      "name": "CUT_GAMEPLAY_CAM_TO_RELATIVE_HEADING_AND_PITCH",
+      "namespace": "CAM",
+      "params": [
+        "float",
+        "float"
+      ],
+      "how": "Game build 1.0.2.1 (RVA 0x3CD0020): snaps the gameplay camera to a relative heading and pitch without interpolation. Tested in game to restore camera angle on list menu close; matches rage.tools (_CUT_GAMEPLAY_CAM_TO_RELATIVE_HEADING_AND_PITCH).",
+      "by": "ShibaJr-EXE"
+    },
     "0x07956039D15A7F34": {
       "name": "RELEASE_PED_VISIBILITY_TRACKING",
       "namespace": "PED",
@@ -354,6 +525,24 @@
       "name": "IS_STUNT_JUMP_IN_PROGRESS",
       "namespace": "MISC",
       "how": "Game build 1.0.2.1 (4 story script calls): returns whether a stunt jump is currently active in the stunt jump manager. Checked in game across 3 runs (returned false outside stunt jumps). Pull request #614. Read in the exe: it returns a state of one global manager, false when there is none. Nobody has seen it return true yet.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x8A3BB2FCB3507760": {
+      "name": "SET_ENTITY_COORDS_NO_OFFSET_DEFERRED",
+      "namespace": "ENTITY",
+      "how": "Game build 1.0.2.1 (1297 story script calls): queues a deferred no-offset entity teleport (entity, coords, p2, p3, p4, p5). Verified live in game across 3 cycles on a spawned NPC ped: moved accurately to all 3 target coordinates (-2974.4,-565.6,5.5 -> -2976.3,-566.3,5.5 -> -2978.2,-566.9,5.5).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x2DAD857725B788D7": {
+      "name": "GET_ENTITY_LABEL_HASH",
+      "namespace": "ENTITY",
+      "how": "Game build 1.0.2.1 (8 story script calls): resolves an entity's localized text-label hash from item/entity components. Verified live in game: returned 0 for invalid handle 0 and 0x8330BF4F for a nearby world item prop (obj=3).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x1F0EAFD4F24BE2A6": {
+      "name": "RELEASE_ENTITY_VISIBILITY_TRACKING",
+      "namespace": "ENTITY",
+      "how": "Game build 1.0.2.1 (778 story script calls): exact inverse of REQUEST_ENTITY_VISIBILITY_TRACKING (0xC5B54E29C0F739E9). Checked in game across 3 request/release cycles on a spawned NPC ped without error.",
       "by": "ShibaJr-EXE"
     }
   },
@@ -3731,17 +3920,6 @@
       "via": "nothgm",
       "source_confidence": "openrage:context+layout"
     },
-    "0x147BAA06E0592E15": {
-      "name": "CLOSE_PATROL_ROUTE",
-      "namespace": "TASK",
-      "by": "Schrubbdiwupp",
-      "calls": 2,
-      "from": [
-        "openrage"
-      ],
-      "via": "nothgm",
-      "source_confidence": "openrage:layout"
-    },
     "0x31226DE2E6DC2476": {
       "name": "GET_ITEM_INTERACTION_PROMPT_PROGRESS",
       "namespace": "TASK",
@@ -4735,6 +4913,16 @@
       ],
       "via": "nothgm",
       "source_confidence": "openrage:exe-behaviour+list-medium"
+    },
+    "0x147BAA06E0592E15": {
+      "name": "CLOSE_PATROL_ROUTE",
+      "by": "Schrubbdiwupp",
+      "why": "it closes the 3D vertical list menu opened by OPEN_LIST_MENU_AT_COORDS (tested in game on build 1.0.2.1; rage.tools also names it _CLOSE_LIST_MENU), not CLOSE_PATROL_ROUTE",
+      "from": [
+        "openrage"
+      ],
+      "via": "nothgm",
+      "source_confidence": "openrage:layout"
     }
   }
 }

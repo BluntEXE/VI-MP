@@ -86,6 +86,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "concore.h"
 #include "native_prompts.h"
 #include "native_blip_names.h"
+#include "native_interactions.h"
 #include "blip_legend.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
@@ -11259,6 +11260,8 @@ void scriptMain() {
             return true;
         };
         env.pressPhone = []() { return keyfilter::press(VK_UP, keyfilter::kPressMs); };
+        env.pressKey = [](int vk) { return keyfilter::press(vk, keyfilter::kPressMs); };
+        env.phonePose = [](int state) { return pedactivity::localPhone(state); };
         env.blockPause = []() {
             if (pausekeep::menuUp()) return;
             keyfilter::g_escHideUntil.store(GetTickCount64() + 150, std::memory_order_relaxed);
@@ -11309,6 +11312,10 @@ void scriptMain() {
         logf("blips: custom labels unavailable, check %s", reason);
     else
         logf("blips: custom labels ready");
+    if (const char* reason = native_interactions::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
+        logf("interactions: 3d menu bridge unavailable, check %s", reason);
+    else
+        logf("interactions: 3d menu bridge ready");
     if (const char* reason = blip_legend::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))
         logf("blips: map legend unavailable, check %s", reason);
     if (const char* reason = blip_scale::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp()))

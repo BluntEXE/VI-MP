@@ -30,6 +30,7 @@
 #include "gamewindow.h"
 #include "mouseblock.h"
 #include "nui_frame.h"
+#include "page_texture.h"
 #include "syscursor.h"
 
 #include <climits>
@@ -491,8 +492,55 @@ struct Shown {
     uint32_t w = 0, h = 0, gen = 0, front = 2;
     bool needFull = true;
     MissingSurface missing;
+    // The page without the rectangle shown in a texture of the game (page_texture.h): a copy, as the slots are the
+    // helper's. Made when it is first needed.
+    HDC cutDc = nullptr;
+    HBITMAP cutBmp = nullptr;
+    HGDIOBJ cutOld = nullptr;
+    uint8_t* cutBits = nullptr;
+    uint32_t holeEpoch = 0;
+
+    const uint8_t* bits(uint32_t slot) const {
+        DIBSECTION d{};
+        return slot < 3 && bmp[slot] && GetObjectW(bmp[slot], sizeof d, &d) ? static_cast<const uint8_t*>(d.dsBm.bmBits) : nullptr;
+    }
+    // The picture of `slot` with the `n` holes cleared, its rectangle `d` made new. Null: no memory for it.
+    HDC cut(uint32_t slot, const Rect& d, const Rect* holes, int count) {
+        if (!cutDc) {
+            BITMAPINFO bi{};
+            bi.bmiHeader.biSize = sizeof bi.bmiHeader;
+            bi.bmiHeader.biWidth = static_cast<LONG>(w);
+            bi.bmiHeader.biHeight = -static_cast<LONG>(h);
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            void* p = nullptr;
+            cutDc = CreateCompatibleDC(nullptr);
+            cutBmp = CreateDIBSection(cutDc, &bi, DIB_RGB_COLORS, &p, nullptr, 0);
+            cutBits = static_cast<uint8_t*>(p);
+            if (cutBmp) cutOld = SelectObject(cutDc, cutBmp);
+        }
+        const uint8_t* from = bits(slot);
+        if (!cutBits || !from) return nullptr;
+        GdiFlush();
+        const size_t stride = static_cast<size_t>(w) * 4, at = static_cast<size_t>(d.left) * 4, n = static_cast<size_t>(d.right - d.left) * 4;
+        for (int32_t y = d.top; y < d.bottom; ++y) std::memcpy(cutBits + static_cast<size_t>(y) * stride + at, from + static_cast<size_t>(y) * stride + at, n);
+        for (int i = 0; i < count; ++i) pagetex::punch(cutBits + static_cast<size_t>(d.top) * stride + at, stride, d, holes[i]);
+        return cutDc;
+    }
+    void closeCut() {
+        if (cutDc) {
+            if (cutOld) SelectObject(cutDc, cutOld);
+            DeleteDC(cutDc);
+        }
+        if (cutBmp) DeleteObject(cutBmp);
+        cutDc = nullptr;
+        cutBmp = nullptr;
+        cutOld = nullptr;
+        cutBits = nullptr;
+    }
 
     void close() {
+        closeCut();
         for (int i = 0; i < 3; ++i) {
             if (dc[i]) {
                 SelectObject(dc[i], old[i]);
@@ -825,6 +873,11 @@ DWORD WINAPI surfaceMain(void*) {
                 g_reader.gen = s.gen;
                 g_reader.front = s.front;
             }
+            if (const uint32_t e = pagetex::epoch(); e != s.holeEpoch) {
+                s.holeEpoch = e;
+                s.needFull = true;
+                s.closeCut();
+            }
             if (slot < 0 && (s.needFull || pos.x != lastPos.x || pos.y != lastPos.y)) slot = static_cast<int>(s.front);
             if (slot >= 0) {
                 Rect d = s.needFull || pos.x != lastPos.x || pos.y != lastPos.y ? Rect{0, 0, static_cast<int32_t>(s.w), static_cast<int32_t>(s.h)}
@@ -836,6 +889,11 @@ DWORD WINAPI surfaceMain(void*) {
                 info.pptDst = &pos;
                 info.psize = &size;
                 info.hdcSrc = s.dc[slot];
+                Rect holes[pagetex::kSlots];
+                if (const int n = pagetex::holes(s.w, s.h, holes); n > 0) {
+                    if (const uint8_t* bits = s.bits(static_cast<uint32_t>(slot))) pagetex::picture(bits, s.w, s.h, d);
+                    if (HDC cut = s.cut(static_cast<uint32_t>(slot), d, holes, n)) info.hdcSrc = cut;
+                }
                 info.pptSrc = &src;
                 info.pblend = &blend;
                 info.dwFlags = ULW_ALPHA;
@@ -1089,7 +1147,10 @@ bool failed(std::string& why) {
 
 void stop() {
     g_stop.store(true, std::memory_order_release);
-    nuiframe::stop();  // the vtables first: the game calls them from its own threads
+    // The vtables first: the game calls them from its own threads. Both hook the queue, in either order.
+    pagetex::stop();
+    nuiframe::stop();
+    pagetex::stop();
     if (!g_thread) return;
     // The thread unhooks, destroys its windows and returns (into kernel32); it takes no loader lock before that,
     // so waiting for it here, in DllMain, cannot deadlock. Then a little more for its last instructions.

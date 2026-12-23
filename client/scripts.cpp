@@ -12,6 +12,7 @@
 #include <shellapi.h>
 
 #include "nui.h"
+#include "page_texture.h"
 #include "nui_frame.h"
 #include "nui_surface.h"
 #include "frame_capture.h"
@@ -26,6 +27,7 @@
 #include "plate.h"
 #include "native_prompts.h"
 #include "native_blip_names.h"
+#include "native_interactions.h"
 #include "blip_legend.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
@@ -40,6 +42,7 @@
 #include <charconv>
 #include <cmath>
 #include <atomic>
+#include <cerrno>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -194,6 +197,7 @@ latent::Outbox g_latentOut;
 latent::Inbox g_latentIn;
 std::vector<std::unique_ptr<Vm>> g_vms;
 resource_draw::Frame g_drawFrame;
+resource_settings::Registry g_settings;
 // Files that came for each resource, until (and after) it starts: resource -> path -> bytes.
 std::map<std::string, std::map<std::string, std::string>> g_files;
 script_guard::FileBudget g_fileBudget;  // what g_files holds (script_guard.h)
@@ -1559,23 +1563,48 @@ std::string kvpPath(const Vm* vm) {
     return kvp_namespace::file(base, g_env.serverAddress, vm->name).string();
 }
 
-void kvpLoad(Vm* vm) {
+bool kvpLoad(Vm* vm) {
     std::string path = kvpPath(vm);
-    if (path.empty()) return;
+    if (path.empty()) return false;
     FILE* f = fopen(path.c_str(), "rb");
-    if (!f) return;
+    if (!f) return errno == ENOENT;
     std::string all;
     char buf[4096];
     size_t n;
     while ((n = fread(buf, 1, sizeof buf, f)) > 0) all.append(buf, n);
-    fclose(f);
+    const bool read = !ferror(f);
+    const bool closed = fclose(f) == 0;
+    if (!read || !closed) return false;
     const uint8_t* p = reinterpret_cast<const uint8_t*>(all.data());
     size_t left = all.size();
     std::string k, v;
     while (takeStr(p, left, k) && takeStr(p, left, v)) vm->kvp[k] = v;
+    return true;
+}
+
+std::string settingPrefix(const Vm* vm) {
+    return std::string(resource_settings::kKvpPrefix) + vm->name + ":";
 }
 
 void kvpSave(Vm* vm) {
+    // Windows may map names differing only in case to the same KVP file. Preserve the other
+    // resource's reserved setting keys when two such resources flush their independent maps.
+    Vm disk;
+    disk.name = vm->name;
+    if (!kvpLoad(&disk)) {
+        logLine("scripts: cannot read storage for " + vm->name);
+        return;
+    }
+    const std::string own = settingPrefix(vm);
+    const std::string reserved = resource_settings::kKvpPrefix;
+    for (auto it = vm->kvp.begin(); it != vm->kvp.end();) {
+        if (it->first.compare(0, reserved.size(), reserved) == 0 &&
+            it->first.compare(0, own.size(), own) != 0) it = vm->kvp.erase(it);
+        else ++it;
+    }
+    for (const auto& entry : disk.kvp)
+        if (entry.first.compare(0, reserved.size(), reserved) == 0 &&
+            entry.first.compare(0, own.size(), own) != 0) vm->kvp[entry.first] = entry.second;
     std::vector<uint8_t> out;
     for (auto& kv : vm->kvp) {
         putStr(out, kv.first);
@@ -1584,9 +1613,18 @@ void kvpSave(Vm* vm) {
     std::string path = kvpPath(vm);
     if (path.empty()) {
         logLine("scripts: no storage file for " + vm->name);
-    } else if (FILE* f = fopen(path.c_str(), "wb")) {
-        fwrite(out.data(), 1, out.size(), f);
-        fclose(f);
+        return;
+    }
+    FILE* f = fopen(path.c_str(), "wb");
+    if (!f) {
+        logLine("scripts: cannot write storage for " + vm->name);
+        return;
+    }
+    const bool wrote = fwrite(out.data(), 1, out.size(), f) == out.size();
+    const bool closed = fclose(f) == 0;
+    if (!wrote || !closed) {
+        logLine("scripts: cannot write storage for " + vm->name);
+        return;
     }
     vm->kvpDirty = false;
 }
@@ -2178,6 +2216,50 @@ int l_blip_custom_name(lua_State* L) {
     return blipResult(L, native_blip_names::set(static_cast<int>(handle), text, length));
 }
 
+int l_action_label_text(lua_State* L) {
+    const auto handle = lua_tointeger(L, 1);
+    if (handle <= 0 || handle > INT32_MAX || !lua_isinteger(L, 1)) return blipResult(L, "invalid_handle");
+    size_t length = 0;
+    const char* text = lua_type(L, 2) == LUA_TSTRING ? lua_tolstring(L, 2, &length) : nullptr;
+    return blipResult(L, native_interactions::setLabelText(static_cast<int>(handle), text, length));
+}
+
+int l_insert_list_menu_item_text(lua_State* L) {
+    size_t length = 0;
+    const char* text = lua_type(L, 1) == LUA_TSTRING ? lua_tolstring(L, 1, &length) : nullptr;
+    bool b1 = lua_isnone(L, 2) ? true : (lua_toboolean(L, 2) != 0);
+    bool b2 = lua_isnone(L, 3) ? true : (lua_toboolean(L, 3) != 0);
+    bool b3 = lua_isnone(L, 4) ? true : (lua_toboolean(L, 4) != 0);
+    int idx = static_cast<int>(luaL_optinteger(L, 5, -1));
+    return blipResult(L, native_interactions::insertListMenuItem(text, length, b1, b2, b3, idx));
+}
+
+int l_get_action_input(lua_State* L) {
+    int handle = static_cast<int>(luaL_checkinteger(L, 1));
+    uint16_t id1 = 0, id2 = 0;
+    if (!native_interactions::getActionInput(handle, id1, id2)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushinteger(L, id1);
+    lua_pushinteger(L, id2);
+    return 2;
+}
+
+int l_set_action_input(lua_State* L) {
+    int handle = static_cast<int>(luaL_checkinteger(L, 1));
+    uint16_t id1 = static_cast<uint16_t>(luaL_checkinteger(L, 2));
+    uint16_t id2 = static_cast<uint16_t>(luaL_optinteger(L, 3, id1));
+    return blipResult(L, native_interactions::setActionInput(handle, id1, id2));
+}
+
+int l_set_actions_by_name_hidden(lua_State* L) {
+    uint32_t nameHash = static_cast<uint32_t>(luaL_checkinteger(L, 1));
+    bool hidden = lua_isnone(L, 2) ? true : (lua_toboolean(L, 2) != 0);
+    lua_pushinteger(L, native_interactions::setActionsByNameHidden(nameHash, hidden));
+    return 1;
+}
+
 // ---- the game's prompts (native_prompts.h) --------------------------------------------------------------
 // The UiPrompt* natives are the game's, by their GTA VI names. What the engine needs on top, VI:MP does
 // underneath: UiPromptRegisterEnd also puts the prompt in VI:MP's prompt group (so the game draws it),
@@ -2404,6 +2486,97 @@ int h_open_frontend(lua_State* L) {
 
 int h_press_phone(lua_State* L) {
     lua_pushboolean(L, g_env.pressPhone && g_env.pressPhone());
+    return 1;
+}
+// PressVimpGameKey: keys a game's own screen waits for (R leaves an ATM). Not Escape (the pause menu), not the mouse.
+int h_press_game_key(lua_State* L) {
+    const int vk = static_cast<int>(luaL_checkinteger(L, 1));
+    const bool allowed = (vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9') || (vk >= VK_LEFT && vk <= VK_DOWN) || vk == VK_RETURN;
+    lua_pushboolean(L, allowed && g_env.pressKey && g_env.pressKey(vk));
+    return 1;
+}
+int h_phone_pose(lua_State* L) {
+    const char* why = g_env.phonePose ? g_env.phonePose(static_cast<int>(luaL_checkinteger(L, 1))) : "not supported by this client";
+    lua_pushboolean(L, why == nullptr);
+    if (!why) return 1;
+    lua_pushstring(L, why);
+    return 2;
+}
+
+// SetVimpPageTexture (page_texture.h): one resource at a time holds it.
+std::string g_pageTextureOwner;
+unsigned g_pageTextureSlots = 0;  // the slots the owner set (bit i: slot i + 1)
+// A slot from Lua: 1 to kSlots, 1 when not given; -1 when out of range.
+int pageSlot(lua_State* L, int i) {
+    if (lua_isnoneornil(L, i)) return 0;
+    const lua_Integer v = luaL_checkinteger(L, i);
+    return v >= 1 && v <= pagetex::kSlots ? static_cast<int>(v - 1) : -1;
+}
+int h_page_texture(lua_State* L) {
+    const std::string& name = vmOf(L)->name;
+    if (!lua_isnumber(L, 1)) {
+        if (g_pageTextureOwner == name) {
+            pagetex::clear();
+            g_pageTextureOwner.clear();
+            g_pageTextureSlots = 0;
+        }
+        lua_pushboolean(L, true);
+        return 1;
+    }
+    const int slot = pageSlot(L, 8);
+    if (slot < 0) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, "the slot is 1 to 4");
+        return 2;
+    }
+    const auto side = [&](int i) {
+        const double v = luaL_checknumber(L, i);
+        return v >= 1 && v <= pagetex::kMaxSide ? static_cast<uint32_t>(v) : 0u;
+    };
+    pagetex::Ask a;
+    a.x = static_cast<float>(luaL_checknumber(L, 1));
+    a.y = static_cast<float>(luaL_checknumber(L, 2));
+    a.w = static_cast<float>(luaL_checknumber(L, 3));
+    a.h = static_cast<float>(luaL_checknumber(L, 4));
+    a.tw = side(5);
+    a.th = side(6);
+    std::string why;
+    const bool held = !g_pageTextureOwner.empty() && g_pageTextureOwner != name;
+    if (held) why = "resource " + g_pageTextureOwner + " holds it";
+    if (!held && lua_isnumber(L, 7)) pagetex::setRate(slot, static_cast<uint32_t>(luaL_checkinteger(L, 7)));
+    const bool ok = !held && pagetex::set(slot, a, why);
+    if (ok) {
+        g_pageTextureOwner = name;
+        g_pageTextureSlots |= 1u << slot;
+    }
+    lua_pushboolean(L, ok);
+    if (ok) return 1;
+    lua_pushstring(L, why.c_str());
+    return 2;
+}
+int h_page_texture_clear(lua_State* L) {
+    const int slot = pageSlot(L, 1);
+    if (slot >= 0 && g_pageTextureOwner == vmOf(L)->name) {
+        pagetex::clear(slot);
+        g_pageTextureSlots &= ~(1u << slot);
+        if (!g_pageTextureSlots) g_pageTextureOwner.clear();
+    }
+    return 0;
+}
+int h_page_texture_pause(lua_State* L) {
+    if (g_pageTextureOwner != vmOf(L)->name) return 0;
+    const bool paused = lua_toboolean(L, 1) != 0;
+    if (lua_isnoneornil(L, 2)) pagetex::pause(paused);
+    else if (const int slot = pageSlot(L, 2); slot >= 0) pagetex::pause(slot, paused);
+    return 0;
+}
+int h_page_texture_info(lua_State* L) {
+    lua_pushstring(L, pagetex::info().c_str());
+    return 1;
+}
+int h_page_texture_copies(lua_State* L) {
+    const int slot = pageSlot(L, 1);
+    lua_pushinteger(L, slot >= 0 ? pagetex::copies(slot) : 0);
     return 1;
 }
 
@@ -3024,6 +3197,40 @@ const std::vector<int>& poolHandles(int type) {
 }
 
 // DELETE_ENTITY takes the reference by pointer (FiveM's Lua hides that).
+// SetVimpEntityScreen(entity, nameHash, width, height[, flagA, flagB]): _SET_ENTITY_RENDER_TARGETS for one target. Read
+// in the game's code (1.0.2.1, impl 0x143C24720): (entity, names[], -, a[], b[], count, flagA, flagB), each [] a script
+// array (its element stride at +0x10, its elements from +0x28, 32 bits each); per target it keeps the name hash, the two
+// numbers (the size), formats 28 and 29 and the flags. Here and not from Lua: the arrays are pointers.
+int h_entity_screen(lua_State* L) {
+    const Entity e = entityOf(luaL_checkinteger(L, 1));
+    const uint32_t name = static_cast<uint32_t>(luaL_checkinteger(L, 2));
+    const uint32_t a = static_cast<uint32_t>(luaL_checkinteger(L, 3)), b = static_cast<uint32_t>(luaL_checkinteger(L, 4));
+    if (!e.valid() || a < 16 || a > 4096 || b < 16 || b > 4096) {
+        lua_pushboolean(L, false);
+        return 1;
+    }
+    struct alignas(16) ScriptArray {
+        uint8_t head[0x28] = {};
+        uint32_t data[4] = {};
+    };
+    ScriptArray names, as, bs;
+    for (ScriptArray* s : {&names, &as, &bs}) *reinterpret_cast<uint32_t*>(s->head + 0x10) = 4;
+    names.data[0] = name;
+    as.data[0] = a;
+    bs.data[0] = b;
+    vimp::gamehost::detail::ScriptCells screen(0x1490BD4CB4A1F498ull);  // _SET_ENTITY_RENDER_TARGETS
+    screen.push(e.a);
+    screen.push(e.b);
+    screen.push(reinterpret_cast<uint64_t>(&names));
+    screen.push(0);
+    screen.push(reinterpret_cast<uint64_t>(&as));
+    screen.push(reinterpret_cast<uint64_t>(&bs));
+    screen.push(1);
+    screen.push(lua_toboolean(L, 5) ? 1 : 0);
+    screen.push(lua_toboolean(L, 6) ? 1 : 0);
+    lua_pushboolean(L, screen.finish() != nullptr);
+    return 1;
+}
 int h_delete_entity(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
     if (!e.valid()) return 0;
@@ -3191,7 +3398,10 @@ int h_launcher_language(lua_State* L) {
 
 int h_kvp_get(lua_State* L) {
     Vm* vm = vmOf(L);
-    auto f = vm->kvp.find(luaL_checkstring(L, 1));
+    const char* key = luaL_checkstring(L, 1);
+    if (std::strncmp(key, resource_settings::kKvpPrefix, std::strlen(resource_settings::kKvpPrefix)) == 0)
+        return luaL_error(L, "reserved setting storage key");
+    auto f = vm->kvp.find(key);
     if (f == vm->kvp.end()) lua_pushnil(L);
     else lua_pushlstring(L, f->second.data(), f->second.size());
     return 1;
@@ -3199,10 +3409,73 @@ int h_kvp_get(lua_State* L) {
 
 int h_kvp_set(lua_State* L) {
     Vm* vm = vmOf(L);
-    if (lua_isnil(L, 2)) vm->kvp.erase(luaL_checkstring(L, 1));
-    else vm->kvp[luaL_checkstring(L, 1)] = luaL_checkstring(L, 2);
+    const char* key = luaL_checkstring(L, 1);
+    if (std::strncmp(key, resource_settings::kKvpPrefix, std::strlen(resource_settings::kKvpPrefix)) == 0)
+        return luaL_error(L, "reserved setting storage key");
+    if (lua_isnil(L, 2)) vm->kvp.erase(key);
+    else vm->kvp[key] = luaL_checkstring(L, 2);
     vm->kvpDirty = true;
     return 0;
+}
+
+const char* registerSetting(lua_State* L, const char* name, size_t nameLen, const char* label, size_t labelLen) {
+    Vm* vm = vmOf(L);
+    const std::string key = settingPrefix(vm) + std::string(name, nameLen);
+    const auto it = vm->kvp.find(key);
+    bool value = lua_toboolean(L, 4) != 0;
+    if (it != vm->kvp.end()) {
+        if (it->second == "1") value = true;
+        else if (it->second == "0") value = false;
+        else return "invalid saved setting value";
+    }
+    return g_settings.add(vm->name, std::string(name, nameLen), std::string(label, labelLen), value);
+}
+
+int l_register_setting(lua_State* L) {
+    size_t nameLen = 0, labelLen = 0, kindLen = 0;
+    luaL_checktype(L, 1, LUA_TSTRING);
+    luaL_checktype(L, 2, LUA_TSTRING);
+    luaL_checktype(L, 3, LUA_TSTRING);
+    luaL_checktype(L, 4, LUA_TBOOLEAN);
+    const char* name = lua_tolstring(L, 1, &nameLen);
+    const char* label = lua_tolstring(L, 2, &labelLen);
+    const char* kind = lua_tolstring(L, 3, &kindLen);
+    if (!nameLen || nameLen > 48) return luaL_argerror(L, 1, "expected 1 to 48 ASCII letters, digits, _ or -");
+    for (size_t i = 0; i < nameLen; ++i) {
+        const char c = name[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return luaL_argerror(L, 1, "expected ASCII letters, digits, _ or -");
+    }
+    wchar_t wideLabel[64];
+    WORD types[64];
+    if (!labelLen || labelLen > 64)
+        return luaL_argerror(L, 2, "expected 1 to 64 bytes of UTF-8 text");
+    const int wideLen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, label, static_cast<int>(labelLen), wideLabel, 64);
+    if (!wideLen || !GetStringTypeW(CT_CTYPE1, wideLabel, wideLen, types))
+        return luaL_argerror(L, 2, "expected 1 to 64 bytes of UTF-8 text");
+    for (int i = 0; i < wideLen; ++i) {
+        const wchar_t c = wideLabel[i];
+        if ((types[i] & C1_CNTRL) || (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) ||
+            (c >= 0x2066 && c <= 0x2069) || c == 0xfeff)
+            return luaL_argerror(L, 2, "control characters are not allowed");
+    }
+    if (kindLen != 7 || std::memcmp(kind, "boolean", 7) != 0)
+        return luaL_argerror(L, 3, "only boolean is supported");
+    const char* error = registerSetting(L, name, nameLen, label, labelLen);
+    if (error) return luaL_error(L, "%s", error);
+    return 0;
+}
+
+int l_get_setting(lua_State* L) {
+    size_t len = 0;
+    luaL_checktype(L, 1, LUA_TSTRING);
+    const char* name = lua_tolstring(L, 1, &len);
+    bool value = false;
+    if (!g_settings.value(vmOf(L)->name, std::string(name, len), value))
+        return luaL_error(L, "setting is not registered");
+    lua_pushboolean(L, value);
+    return 1;
 }
 
 int h_rt_ref(lua_State* L) {
@@ -3382,7 +3655,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"vehicle_sign", h_vehicle_sign},
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
-        {"delete_entity", h_delete_entity}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
+        {"delete_entity", h_delete_entity}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"colshape_create", h_colshape_create}, {"colshape_delete", h_colshape_delete}, {"colshape_kind", h_colshape_kind},
         {"colshape_data", h_colshape_data}, {"colshape_contains", h_colshape_contains}, {"colshape_detect", h_colshape_detect},
@@ -3439,6 +3712,16 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_custom_name, 1);
     lua_setglobal(L, "SetBlipCustomName");
+    lua_pushcfunction(L, l_action_label_text);
+    lua_setglobal(L, "SetPlayerActionLabelText");
+    lua_pushcfunction(L, l_insert_list_menu_item_text);
+    lua_setglobal(L, "InsertListMenuItemText");
+    lua_pushcfunction(L, l_get_action_input);
+    lua_setglobal(L, "GetPlayerActionInput");
+    lua_pushcfunction(L, l_set_action_input);
+    lua_setglobal(L, "SetPlayerActionInput");
+    lua_pushcfunction(L, l_set_actions_by_name_hidden);
+    lua_setglobal(L, "SetPlayerActionsByNameHidden");
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_description, 1);
     lua_setglobal(L, "SetBlipDescription");
@@ -3466,6 +3749,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"GetSharedNpcs", l_shared_npcs}, {"GetSharedNpcOutfit", l_npc_outfit},
         {"RemoveSharedNpcOutfitPiece", l_remove_npc_piece},
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
+        {"RegisterVimpSetting", l_register_setting}, {"GetVimpSetting", l_get_setting},
         {"VimpBuildingDoor", l_building_door},
         {"GetVehicleDeformationData", l_get_vehicle_deformation},
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
@@ -3507,7 +3791,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_pushboolean(L, 0);
     lua_setfield(L, -2, "__metatable");
     lua_pop(L, 1);
-    kvpLoad(raw);
+    if (!kvpLoad(raw)) logLine("scripts: cannot read storage for " + name);
     g_vms.push_back(std::move(vm));
     if (raw->js) {
         const std::string e = js::start(name);
@@ -3592,6 +3876,7 @@ void stopResource(const std::string& nameIn) {
     it = std::find_if(g_vms.begin(), g_vms.end(), [&](auto& v) { return v->name == name; });
     if (it == g_vms.end()) return;
     g_drawFrame.remove(name);
+    g_settings.remove(name);
     if (g_env.mapUnload) g_env.mapUnload(name);
     if ((*it)->kvpDirty) kvpSave(it->get());
     nui::drop(name);
@@ -3619,6 +3904,11 @@ void stopResource(const std::string& nameIn) {
         }
         capture::cancel(shot->first);
         shot = g_shots.erase(shot);
+    }
+    if (g_pageTextureOwner == name) {
+        pagetex::clear();
+        g_pageTextureOwner.clear();
+        g_pageTextureSlots = 0;
     }
     lua_close((*it)->L);
     g_vms.erase(it);
@@ -3958,6 +4248,24 @@ void tick() {
             if (v->name.size() == res.size() && _stricmp(v->name.c_str(), res.c_str()) == 0) return v.get();
         return nullptr;
     };
+    resource_settings::Row changed;
+    while (g_settings.next(changed)) {
+        Vm* vm = findVm(changed.resource);
+        if (!vm) continue;
+        vm->kvp[settingPrefix(vm) + changed.name] = changed.value ? "1" : "0";
+        vm->kvpDirty = true;
+        std::string payload = packOneString(changed.name);
+        payload[0] = '\x92';
+        payload.push_back(changed.value ? '\xc3' : '\xc2');
+        callIn(vm, "event", "onVimpSettingChanged", "__vimp_dispatch", [&](lua_State* L) {
+            lua_pushliteral(L, "onVimpSettingChanged");
+            lua_pushlstring(L, payload.data(), payload.size());
+            lua_pushnil(L);
+            lua_pushboolean(L, false);
+            lua_pushnil(L);
+            return 5;
+        });
+    }
     nui::poll([&](const std::string& res, const std::string& name, const std::string& body, uint32_t id) {
         Vm* vm = pageVm(res);
         if (!vm) return nui::reply(id, "");
@@ -4066,6 +4374,8 @@ void tick() {
 
 void beginDrawFrame() { g_drawFrame.begin(); }
 const std::vector<resource_draw::Command>& drawCommands() { return g_drawFrame.commands(); }
+std::vector<resource_settings::Row> settingRows() { return g_settings.rows(); }
+bool toggleSetting(uint64_t id) { return g_settings.toggle(id); }
 
 void reset() {
     if (g_nuiProfileUntil) {
