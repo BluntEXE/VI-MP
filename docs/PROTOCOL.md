@@ -69,7 +69,7 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 |---|---|---|---|
 | 1 | ENTITY | u16 net, u16 owner, u8 kind, u16 local | server: this entity is in your range (kind 1 player, 2 vehicle, 3 ped). `local` echoes the owner's CLAIM, only to the owner |
 | 2 | GONE | u16 net | server: it left, or is out of your range; for a vehicle of yours, a script of the server's deleted it (`DeleteEntity`): your game deletes it (an older client keeps it, for itself alone). Client: I drop this entity of mine |
-| 3 | NODE | u16 net, u8 node, u16 version, data | a state node of the entity (below). The server keeps the newest version of each and gives them all to whoever starts to see the entity |
+| 3 | NODE | u16 net, u8 node, u16 version, data | a state node of the entity (below). The server keeps the newest version of each and gives them all to whoever starts to see the entity. Newer is 1 to 32767 ahead of the last version of that node, wrapping; any other is dropped, so the owner counts each node of each entity apart |
 | 4 | EVENT | u16 net, u32 t, u8 event, data | something that happened at `t`: 1 jump, 2 enter vehicle, 3 leave vehicle, 4 shoot, 5 melee |
 | 5 | CLAIM | u16 local, u8 kind | client: give me a network id for an entity of mine |
 | 6 | BLOB | u8 kind, u8 more, data | a piece of a blob (below); `more` 1: further pieces follow |

@@ -1880,9 +1880,9 @@ RelRecv g_relRecv;
 ClockSync g_clock;
 uint64_t g_sentModel = 0;   // the model our appearance node last said (0: say it again)
 uint64_t g_heldItem = 0;    // what our WEAPON node says we hold (its item hash, 0 none): gearsync.h reads it
-uint16_t g_nodeVersion = 0;
-// A vehicle's CONTROLS node is versioned per vehicle: after a hand-over the new driver's has to be newer than the
-// last driver's, and g_nodeVersion counts only our own.
+NodeVersions g_nodeVersions;
+// A vehicle's CONTROLS node has its own count: after a hand-over the new driver's has to be newer than the last
+// driver's, and g_nodeVersions counts only our own.
 std::map<uint16_t, uint16_t> g_controlsVersion;
 int32_t g_sentVeh = -1;            // the VEHICLE node last sent: net << 8 | seat (-1: send again)
 uint64_t g_sentWeapon = ~0ull;     // weapon | aiming << 63
@@ -8471,7 +8471,7 @@ void pushNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& data) {
     it.kind = ITEM_NODE;
     it.net = net;
     it.node = node;
-    it.version = ++g_nodeVersion;
+    it.version = g_nodeVersions.next(net, node);
     it.data = data;
     g_relSend.push(it);
 }
@@ -10704,7 +10704,7 @@ void tickBody() {
             it.kind = ITEM_NODE;
             it.net = static_cast<uint16_t>(g_myId);
             it.node = NODE_APPEARANCE;
-            it.version = ++g_nodeVersion;
+            it.version = g_nodeVersions.next(it.net, it.node);
             it.data.resize(16, 0);
             std::memcpy(it.data.data(), &model, 8);
             g_relSend.push(it);

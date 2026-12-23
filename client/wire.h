@@ -436,6 +436,15 @@ struct QuantDecoder {
     }
 };
 
+// The version of each NODE we send, counted apart for every node of every entity. The server drops one that is not 1 to
+// 32767 ahead of the last it has of that same node (newer16 in proto/src/lib.rs). With one count for all of them, a node
+// that had been quiet while the others went 32768 times (an hour of aiming, two of looking round) was dropped from then
+// on, until the count had gone all the way round: a health that fell or a death that nobody was ever told of.
+struct NodeVersions {
+    std::map<uint32_t, uint16_t> last;  // net << 8 | node
+    uint16_t next(uint16_t net, uint8_t node) { return ++last[static_cast<uint32_t>(net) << 8 | node]; }
+};
+
 // The reliable channel (proto/src/lib.rs, RelSend and RelRecv): items numbered from 1, sent
 // again until an ACK covers them; the receiver hands them over once, in order. The wait before an item goes again
 // follows the round trip measured from acks (twice it plus 30 ms, 60 to 200 ms; adaptive=false: 200 ms): a lost
