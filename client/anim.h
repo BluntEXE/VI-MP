@@ -188,7 +188,7 @@ inline bool meleeLeashed(bool leashed, float offPoseM) { return leashed ? offPos
 // player whose moves never came (an older client), after kMeleeAiAfterMs.
 constexpr uint64_t kMeleeAiAfterMs = 1500;
 constexpr uint64_t kMeleeMoveWaitMs = 900;   // a move that has not started by then is dropped
-constexpr uint64_t kMeleeMoveAskMs = 200;    // told and nothing plays yet: told again after this
+constexpr uint64_t kMeleeMoveAskMs = 120;    // told and nothing plays yet: cut (it gets up from a fall) and told again after this
 constexpr uint64_t kMeleeMoveHoldMs = 900;   // the blow is over by then; the game keeps the move for up to 2.8 s
 inline bool meleeAiFights(bool movesHeard, uint64_t sinceFightMs) { return !movesHeard && sinceFightMs >= kMeleeAiAfterMs; }
 // The copy's move is over: the game went on to another of its own, or only holds the pose after the blow.
@@ -212,7 +212,8 @@ inline MoveDo moveStep(bool plays, uint32_t current, int asks, uint64_t sinceMs,
     if (sinceMs > kMeleeMoveWaitMs) return MoveDo::TooLate;
     if (!ordersOk) return MoveDo::Wait;
     if (current || plays) return MoveDo::CutAndTell;
-    return !asks || sinceAskMs >= kMeleeMoveAskMs ? MoveDo::Tell : MoveDo::Wait;
+    if (!asks) return MoveDo::Tell;
+    return sinceAskMs >= kMeleeMoveAskMs ? MoveDo::CutAndTell : MoveDo::Wait;
 }
 
 // A copy's blow at us takes real health here (10 of 170, 21-12), given back a frame later (copy_hit_guard); a death

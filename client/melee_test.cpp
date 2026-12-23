@@ -174,7 +174,7 @@ static void steps() {
     CHECK(moveStep(true, 0, 0, 0, never, true) == MoveDo::CutAndTell);     // the move cannot be read, only asked about
     CHECK(moveStep(false, kHook, 1, 50, 50, true) == MoveDo::CutAndTell);  // the game began another instead: cut it too
     CHECK(moveStep(false, 0, 1, 50, 50, true) == MoveDo::Wait);            // told, about to begin: not told every frame
-    CHECK(moveStep(false, 0, 1, 250, kMeleeMoveAskMs, true) == MoveDo::Tell);
+    CHECK(moveStep(false, 0, 1, 250, kMeleeMoveAskMs, true) == MoveDo::CutAndTell);  // it lies or gets up: cut first
     CHECK(moveStep(true, kJab, 1, 50, 50, true) == MoveDo::Plays);
     CHECK(moveStep(false, 0, 3, kMeleeMoveWaitMs + 1, 50, true) == MoveDo::TooLate);
     CHECK(moveStep(false, kHook, 0, 10, never, false) == MoveDo::Wait);
