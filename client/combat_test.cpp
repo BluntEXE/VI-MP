@@ -561,6 +561,17 @@ void hitReacts() {
     check(r.update(0, false, 0, 14000) == 0 && r.update(200, false, 0, 15000) == 0, "health not known: starts over");
 }
 
+// The game's wounded mark, taken off a copy whose player is alive and up.
+void wounds() {
+    const combat::Wound none{}, marked{true, false}, out{true, true};
+    check(combat::endsWound(marked, 150, false, false), "a wounded copy of a living player is mended");
+    check(!combat::endsWound(none, 150, false, false), "one that is not wounded is left alone");
+    check(!combat::endsWound(out, 150, false, false), "one knocked out here lies until it gets up by itself");
+    check(!combat::endsWound(marked, 0, true, false) && !combat::endsWound(marked, 150, true, false), "its player is dead: left alone");
+    check(!combat::endsWound(marked, 0, false, false), "its player's health is not known: left alone");
+    check(!combat::endsWound(marked, 150, false, true), "its player is down: left alone");
+}
+
 }  // namespace
 
 int main() {
@@ -577,6 +588,7 @@ int main() {
     hurts();
     armour();
     hitReacts();
+    wounds();
     if (fails) {
         printf("%d FAILED\n", fails);
         return 1;

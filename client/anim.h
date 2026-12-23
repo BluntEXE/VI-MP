@@ -209,7 +209,8 @@ constexpr uint64_t kReactionKeepMs = 2600;
 inline bool reactionCut(uint64_t sinceMs, float offPoseM) { return sinceMs >= kReactionKeepMs && offPoseM > kMeleeLeashM; }
 
 // After a knock-out blow of ours that its player survives, a copy may stand and react, but its game starts none of the moves
-// it is told (4 of 11 such blows on 23-12, once for 20 s); why is not known. A copy struck since its last move that then
+// it is told (4 of 11 such blows on 23-12, once for 20 s): the game's wounded mark, now taken off it (combatsync.h,
+// endWound). Should a copy stop for another reason, this is what is left: a copy struck since its last move that then
 // misses this many in a row (CopyFight::missed) is made again. One not struck is not: its player's moves may be ones that
 // no copy plays.
 constexpr int kFrozenMisses = 2;

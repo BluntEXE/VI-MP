@@ -200,6 +200,17 @@ struct Blame {
     }
 };
 
+// What the game says of a copy's wounds (combatsync.h, readWound). `marked`: it takes no script orders. `out`: it is
+// knocked out, and gets up by itself; the mark stays on it after that.
+struct Wound {
+    bool marked = false, out = false;
+};
+// The mark is taken off a copy whose player is alive and on their feet (`ownerHealth` 0: not known), not while it lies
+// knocked out here.
+inline bool endsWound(Wound w, int ownerHealth, bool ownerDead, bool ownerDown) {
+    return w.marked && !w.out && ownerHealth > 0 && !ownerDead && !ownerDown;
+}
+
 // What HealthTrack asks the game about one copy (combatsync.h; a stub in combat_test.cpp).
 struct CopyView {
     virtual bool health(int& h) = 0;          // false: not known
