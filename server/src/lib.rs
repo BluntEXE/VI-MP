@@ -65,6 +65,8 @@ use vimp_proto::{
 pub const TICK_HZ: u16 = DEFAULT_TICK_HZ;
 /// Long enough for a game that stalls while it loads or makes a ped (the client pings from its own thread).
 pub const TIMEOUT_MS: u64 = 20_000;
+/// How long a network id rests after what had it is gone: longer than the hits of a player gone silent can still come.
+const ID_RESTS_MS: u64 = 30_000;
 /// The drop reason of a session replaced by the same player joining again (FiveM: "Reconnecting").
 pub const RECONNECTED: &str = "reconnecting";
 /// Session numbers of earlier starts remembered per address (a HELLO with one of them is ignored).
@@ -993,6 +995,8 @@ pub struct Core {
     players: BTreeMap<u16, Player>,
     by_addr: HashMap<SocketAddr, u16>,
     entities: BTreeMap<u16, Entity>,
+    /// When each network id that nothing has now was given back.
+    given_back: HashMap<u16, u64>,
     next_id: u16,
     next_generation: u64,
     tick: u32,
@@ -1166,6 +1170,7 @@ impl Core {
             players: BTreeMap::new(),
             by_addr: HashMap::new(),
             entities: BTreeMap::new(),
+            given_back: HashMap::new(),
             next_id: 0,
             next_generation: 0,
             tick: 0,
@@ -2105,11 +2110,17 @@ impl Core {
         }
     }
 
-    /// Network ids are shared by players and entities: a player's entity has its id.
+    /// Network ids are shared by players and entities: a player's entity has its id. One that was given back rests first (if
+    /// any other is free): what is thrown at who had it may still be on its way.
     fn free_id(&mut self) -> (u16, u64) {
+        let mut tried = 0;
         loop {
             self.next_id = if self.next_id >= deferral::TEMP_IDS - 1 { 1 } else { self.next_id + 1 };
-            if !self.entities.contains_key(&self.next_id) && !self.players.contains_key(&self.next_id) {
+            let id = self.next_id;
+            tried += 1;
+            let rests = tried < deferral::TEMP_IDS && self.given_back.get(&id).is_some_and(|at| self.now.saturating_sub(*at) < ID_RESTS_MS);
+            if !rests && !self.entities.contains_key(&id) && !self.players.contains_key(&id) {
+                self.given_back.remove(&id);
                 self.next_generation = self.next_generation.wrapping_add(1);
                 return (self.next_id, self.next_generation);
             }
@@ -4094,6 +4105,7 @@ impl Core {
 
     fn remove_entity(&mut self, net: u16, reason: &'static str) {
         if let Some(e) = self.entities.remove(&net) {
+            self.given_back.insert(net, self.now);
             self.script_in.push(ScriptIn::EntityRemoved { net, owner: e.owner, kind: e.kind, reason });
         }
         self.traffic.remove(net);
@@ -5322,4 +5334,38 @@ impl Core {
 /// A recording's file name, for the lines `record` answers with.
 fn file_of(p: &std::path::Path) -> String {
     p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A player leaves in the middle of a fight, and the count of the ids comes round to theirs as someone else joins: the
+    /// hit still on its way to who left hurts no one.
+    #[test]
+    fn a_net_id_rests_before_someone_else_gets_it() {
+        let addr = |n: u16| SocketAddr::from(([127, 0, 0, 1], 10_000 + n));
+        let blob = |seq, kind, data| Msg::Rel { seq, item: Item::Blob { kind, more: false, data } }.encode();
+        let join = |core: &mut Core, n, now| {
+            core.on_datagram(addr(n), &Msg::Hello { version: VERSION, name: format!("P{n}") }.encode(), now);
+            core.on_datagram(addr(n), &blob(1, blob::KIND_HELLO_COMBAT, vec![]), now);
+            core.by_addr[&addr(n)]
+        };
+        let mut core = Core::new(Config::default());
+        join(&mut core, 1, 0);
+        let left = join(&mut core, 2, 0);
+        core.on_datagram(addr(2), &Msg::Bye.encode(), 100);
+        core.next_id = left - 1;
+        assert_ne!(join(&mut core, 3, 200), left);
+        core.on_datagram(addr(1), &blob(2, blob::KIND_HIT, blob::hit(left, 50, 1)), 300);
+        assert_eq!((core.combat.hits_delivered, core.combat.hits_dropped), (0, 1));
+
+        core.next_id = left - 1;
+        assert_eq!(join(&mut core, 4, 100 + ID_RESTS_MS), left, "free again");
+        // With every other one resting too, they are given out all the same.
+        for id in (1..deferral::TEMP_IDS).filter(|id| !core.players.contains_key(id)) {
+            core.given_back.insert(id, 100 + ID_RESTS_MS);
+        }
+        assert_eq!(join(&mut core, 5, 200 + ID_RESTS_MS), left + 2);
+    }
 }

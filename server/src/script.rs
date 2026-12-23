@@ -3956,7 +3956,8 @@ mod tests {
         core.on_datagram(addr, &hello, 100);
         core.on_datagram(addr, &Msg::Ping { t: 0 }.encode(), 200);
         core.drop_player(1, "left");
-        core.next_id = 0; // Force the allocator to wrap.
+        core.next_id = 0; // Force the allocator to wrap, and the id to have rested.
+        core.given_back.clear();
         core.on_datagram(addr, &hello, 900);
         let mut joins = core.take_script_in().into_iter().filter_map(|event| match event {
             crate::ScriptIn::Joined { id: 1, last_seen, .. } => Some(last_seen),
