@@ -178,6 +178,12 @@ function GetResourceMetadata(resourceName, metadataKey, index) end
 ---@return table #Array of key strings stored in the bag.
 function GetStateBagKeys(bagName) end
 
+--- Reads the parts fitted on a vehicle, as its owner's game reported them.
+--- An owner's report is untrusted: check what a player bought on the server.
+---@param vehicle integer #Vehicle network ID.
+---@return table|nil #Hash of every item fitted, or nil while its owner has not reported any.
+function GetVehicleTuningParts(vehicle) end
+
 --- Checks ACE permission for the current execution context (active player source or current resource).
 --- Server-only.
 ---@param object string #ACE object string.
@@ -270,6 +276,11 @@ function SetEntityDistanceCullingRadius(entity, radius) end
 ---@param bucket integer #Target routing bucket ID.
 function SetEntityRoutingBucket(entity, bucket) end
 
+--- Answers the web requests to http://<server>:<port>/<resource>/... on the server's TCP port.
+--- req: address, method, path (what follows the resource's name, with the query), headers, setDataHandler(function(body) end), setCancelHandler(function() end). res: writeHead(status, headers), write(data), send(data). sv_password does not cover these pages and behind a proxy req.address is the proxy's: check a secret header or a signature. Limits are in docs/SERVER-API.md.
+---@param handler function #Callback(req, res) for each web request, or nil to stop answering. It runs in a thread, so it may Wait before it answers.
+function SetHttpHandler(handler) end
+
 --- Sets how far this player sees synced players, vehicles and NPCs in the same routing bucket.
 --- An entity's own radius takes precedence. Entities leave scope 50 m beyond the entry radius.
 ---@param playerId integer|string #Observer's server ID.
@@ -281,6 +292,14 @@ function SetPlayerCullingRadius(playerId, radius) end
 ---@param playerId integer|string #Player server ID.
 ---@param bucket integer #Routing bucket / dimension ID (default 0).
 function SetPlayerRoutingBucket(playerId, bucket) end
+
+--- Asks the game that owns a vehicle to fit parts on it; the rest stays.
+--- At most 64 items and slots in all. The request waits up to 10 seconds for an owner that can fit them and follows the vehicle to a new one. Read GetVehicleTuningParts to know what was fitted.
+---@param vehicle integer #Vehicle network ID.
+---@param items table|nil #Item hashes or names to fit.
+---@param emptied? table|nil #Slot hashes or names to empty first.
+---@return boolean #False for an unknown vehicle or an invalid list. True means asked, not fitted.
+function SetVehicleTuningParts(vehicle, items, emptied) end
 
 --- Starts iterating over server KVP keys matching a prefix.
 --- Server-only.

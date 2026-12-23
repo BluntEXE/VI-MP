@@ -503,6 +503,7 @@ but should not pay out or punish on them alone.
 | `vehicleDamageEvent` | sender, a table (vehicle, windows, tyres) | a player broke windows or tyres of someone else's vehicle; `CancelEvent()` keeps them whole |
 | `propAttachEvent` | sender, a table (prop, target) | a player's script attaches a shared prop to another player or someone else's vehicle; `CancelEvent()` keeps it from the others |
 | `entityCreated` | entity, owner, kind | a player claims a vehicle or a shared person (FiveM gives only the entity) |
+| `entityRemoved` | entity, last owner (0: the server kept it), kind, reason (`gone`, `deleted` (a script's DeleteEntity), `released`, `left`, `silent`, `expired`, `limit`) | a vehicle or a shared person goes; the entity and its state bag can still be read in the handler (FiveM gives only the entity) |
 | `playerDied` | player, killer (0: nobody credited), weapon hash (0: a vehicle) | a player's health says they died |
 | `playerRevived` | player | alive again after that |
 | `playerMoveSuspicious` | player, speed (m/s), from (vector3), to (vector3) | An accepted player pose exceeds `vimp_move_max_speed` (150 m/s by default), measured over at least one second of server time. Detection only: the pose is still relayed; no kick or correction is applied. |

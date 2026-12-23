@@ -12,6 +12,7 @@
 #include "map_tooltip.h"
 #include "native_blip_names.h"
 #include "nui_frame.h"
+#include "page_texture.h"
 
 #include <cstdio>
 
@@ -46,7 +47,22 @@ bool ensureFrame(std::string& why) {
     why = "screenshots are not available on Linux yet (G9)";
     return false;
 }
+keyheld::MotionFrame sampleMovement(unsigned) { return {}; }
 }  // namespace nuisurf
+
+namespace pagetex {
+bool set(int, const Ask&, std::string& why) {
+    why = "page textures are not available on Linux yet";
+    return false;
+}
+void setRate(int, uint32_t) {}
+void clear(int) {}
+void clear() {}
+void pause(int, bool) {}
+void pause(bool) {}
+uint32_t copies(int) { return 0; }
+std::string info() { return "page textures are not available on Linux yet"; }
+}  // namespace pagetex
 
 namespace nuiframe {
 void startProfile(unsigned) {}

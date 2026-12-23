@@ -630,6 +630,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("SetVehicleNumberPlateText: vehicle {net} no longer exists"));
                     }
                 }
+                Out::VehicleParts { net, generation, items, emptied } => {
+                    if !core.entity_view(net).is_some_and(|e| e.generation == generation) || !core.fit_vehicle_parts(net, items, emptied) {
+                        log(&format!("SetVehicleTuningParts: vehicle {net} no longer exists"));
+                    }
+                }
                 Out::DeleteEntity { net, generation } => {
                     if !core.delete_entity(net, generation) {
                         log(&format!("DeleteEntity: entity {net} no longer exists"));
@@ -800,6 +805,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::WeaponDropGone { drop, by } => rt.weapon_drop_gone(drop, by),
             ScriptIn::PlayerWeapon { id, weapon } => rt.player_weapon(id, weapon),
             ScriptIn::Model { net, owner, kind, model, was } => rt.entity_model(net, owner, kind, model, was),
+            ScriptIn::VehicleParts { net, parts } => rt.vehicle_parts(net, parts),
             ScriptIn::EntityCreated { net, owner, kind, generation } => {
                 if kind == vimp_proto::ENTITY_VEHICLE {
                     if let Some(vehicle) = core.entity_view(net).filter(|e| e.generation == generation) {
@@ -808,7 +814,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 }
                 rt.entity_created(net, owner, kind);
             }
-            ScriptIn::EntityRemoved { net } => rt.entity_removed(net),
+            ScriptIn::EntityRemoved { net, owner, kind, reason } => rt.entity_removed(net, owner, kind, reason),
             ScriptIn::EntitySeen { for_player, net } => {
                 for (key, value) in rt.replicated_bag(&format!("entity:{net}")) {
                     core.send_entity_state_snapshot(for_player, net, &key, &value);
@@ -1371,7 +1377,33 @@ fn main() {
                 files: core.file_index(),
                 stream: core.stream_index(),
                 password: core.password(),
+                handlers: rt.as_ref().map(|s| s.rt.http_handlers()).unwrap_or_default(),
             });
+            let incoming = h.take_incoming();
+            let canceled = h.take_canceled();
+            match rt.as_mut() {
+                Some(s) => {
+                    let busy = !incoming.is_empty() || !canceled.is_empty();
+                    for token in canceled {
+                        s.rt.http_cancel(token);
+                    }
+                    for r in incoming {
+                        let token = r.token;
+                        if !s.rt.http_request(r) {
+                            h.reply(vec![vimp_server::http::Reply::Fail { token, status: 404 }]);
+                        }
+                    }
+                    h.reply(s.rt.take_http_replies());
+                    if busy {
+                        handle_out(s, &mut core);
+                    }
+                }
+                None => {
+                    for r in incoming {
+                        h.reply(vec![vimp_server::http::Reply::Fail { token: r.token, status: 404 }]);
+                    }
+                }
+            }
         }
         while let Ok(line) = con_rx.try_recv() {
             let line = line.trim();

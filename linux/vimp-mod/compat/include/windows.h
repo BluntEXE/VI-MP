@@ -219,6 +219,13 @@ BOOL MoveFileW(const wchar_t *, const wchar_t *);
 BOOL DeleteFileW(const wchar_t *);
 int WideCharToMultiByte(unsigned, DWORD, const wchar_t *, int, char *, int, const char *, BOOL *);
 int MultiByteToWideChar(unsigned, DWORD, const char *, int, wchar_t *, int);
+#define CT_CTYPE1 1
+#define C1_CNTRL 0x0020
+inline BOOL GetStringTypeW(DWORD, const wchar_t *s, int n, WORD *types) {
+    for (int i = 0; i < n; ++i)
+        types[i] = s[i] < 0x20 || (s[i] >= 0x7f && s[i] < 0xa0) ? C1_CNTRL : 0;
+    return 1;
+}
 DWORD GetTickCount();
 inline BOOL DisableThreadLibraryCalls(HMODULE) {
     return 1;

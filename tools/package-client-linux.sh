@@ -35,8 +35,6 @@ install -m 755 "$mod" "$dir/libvimp_mod.so"
 install -m 644 "$toml" "$dir/mod.toml"
 mkdir -p "$dir/cs"
 cp -R "$cs"/. "$dir/cs/"
-need "$root/assets/base-save/README.md"
-cp -R "$root/assets/base-save" "$dir/base-save"
 if [ "$v8" != "-" ]; then
     need "$v8/libvimp_js.so"
     need "$v8/icudtl.dat"

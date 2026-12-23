@@ -32,10 +32,9 @@ What is in it
                       vimp-linux-nui draws resource pages (WebKitGTK) off screen for the mod
   v8/                 JavaScript for resources (libvimp_js.so and V8's libraries); stays beside vimp
   cs/                 the C# API for resources; stays beside vimp
-  base-save/          a save past the prologue, for Settings > Start from > Base save; stays beside vimp
   client.sha256       SHA-256 of the client files, checked before they are copied
   licenses/, LICENSE, THIRD_PARTY.md   licences
 
-Do not move the files in v8/, cs/ or base-save/ away from vimp. `vimp update` (or the launcher window) takes the newest release's Linux client archive, checks its SHA-256 and replaces the files beside `vimp`; your config.ini is never touched. Not done yet on Linux: streamed files from servers (built, not seen with a real server).
+Do not move the files in v8/ or cs/ away from vimp. `vimp update` (or the launcher window) takes the newest release's Linux client archive, checks its SHA-256 and replaces the files beside `vimp`; your config.ini is never touched. Not done yet on Linux: streamed files from servers (built, not seen with a real server).
 Waiting on PengVIn: in the chat and the console, digits and punctuation come out as on a US keyboard, so on another
 layout `@`, `#` and `£` are wrong (letters are right); AltGr characters cannot be typed yet. See linux/PARITY.md.

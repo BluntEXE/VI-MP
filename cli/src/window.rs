@@ -1020,10 +1020,10 @@ fn host_cfg_from(msg: &str, base: HostCfg) -> (HostCfg, Vec<String>) {
 
 /// The keys of config.ini the Settings screen edits. Graphics, controls and intro movies are not among them:
 /// the game takes those from the layer's own settings (its F10 menu, settings.ini...), as when the layer starts it.
-const SETTINGS: [&str; 11] = ["language", "name", "larp", "runtime", "console", "game", "base_save", "auto_update", "update_channel", "news", "discord"];
+const SETTINGS: [&str; 10] = ["language", "name", "larp", "runtime", "console", "game", "auto_update", "update_channel", "news", "discord"];
 /// Keys older launchers wrote to config.ini (Settings > Graphics and controls). Nothing reads them now; saving
 /// the settings takes them out.
-const OLD_SETTINGS: [&str; 6] = ["resolution", "upscaler", "quality", "fg", "controls", "skip_intro"];
+const OLD_SETTINGS: [&str; 7] = ["resolution", "upscaler", "quality", "fg", "controls", "skip_intro", "base_save"];
 
 fn settings_json(ctx: &Ctx) -> String {
     let mut fields: Vec<String> = SETTINGS.iter().map(|k| format!("{}:{}", jstr(k), jstr(&ctx.get(k).unwrap_or_default()))).collect();
@@ -1191,9 +1191,6 @@ fn check_setting(key: &str, value: &str) -> Result<Option<String>, String> {
         },
         "game" if std::path::Path::new(v).is_file() => Ok(Some(v.to_string())),
         "game" => Err(format!("{v} is not a file")),
-        // Freeroam from VI:MP's base save instead of a new game (main.rs play): off is the default: no key.
-        "base_save" if v == "off" => Ok(None),
-        "base_save" => one_of(&["on"]),
         // auto is the default: no key.
         "auto_update" if v == "auto" => Ok(None),
         "auto_update" => one_of(&["notify", "off"]),
@@ -1481,7 +1478,7 @@ const STAGE_STARTING: u8 = 2;
 /// The game's process runs (the guard holds the client for it): the page says "in game".
 const STAGE_INGAME: u8 = 3;
 
-/// How long the game is taken to run whatever the guard says (as the presence does).
+/// How long to wait for the game's process to first hold the client.
 const START_GRACE: Duration = Duration::from_secs(120);
 
 /// What the watch of a started game does next, from what it sees. `running`: the game's process holds the
@@ -1510,12 +1507,24 @@ type Asked = (Instant, String, Option<(u32, u32)>, Option<String>);
 /// A game the window started: on which server, and since when.
 #[derive(Clone)]
 struct Playing {
+    mailbox: Option<discord::Mailbox>,
     addr: String,
     /// The server's name as the list showed it.
     name: Option<String>,
     /// Unix seconds.
     since: u64,
     started: Instant,
+}
+
+// Drop the closed game's activity immediately, even during START_GRACE. Check the generation
+// while holding the same lock used to install a new session's mailbox.
+fn finish_playing(playing: &Mutex<Option<Playing>>, generation: &AtomicU64, observed: u64) -> bool {
+    let mut current = playing.lock().unwrap_or_else(|e| e.into_inner());
+    if generation.load(Ordering::SeqCst) != observed {
+        return false;
+    }
+    *current = None;
+    true
 }
 
 /// What the window knows of VI:MP's news (news.rs): the last list it got, and how the last try went.
@@ -2721,8 +2730,12 @@ impl Host {
             me.notice("info", &format!("Starting the game on {addr} as {name}..."));
             log.push("Starting vimp play…".into());
             me.join_progress("Installing mods", &format!("Joining {label}"), 0.86, &log);
+            // Inherited by the game via "vimp play". Each launch has its own local section.
+            let section = format!(r"Local\vimp-presence-{}-{my_gen}-{}", std::process::id(), now_ms());
+            let mailbox = discord::Mailbox::create(&section);
             let child = Command::new(std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe")))
                 .args(["play", &addr, "--name", &name])
+                .env("VIMP_PRESENCE", if mailbox.is_some() { section.as_str() } else { "" })
                 .env("VIMP_WINDOW_LANGUAGE", language.unwrap_or_default())
                 .args(password.iter().flat_map(|p| ["--password".to_string(), p.clone()]))
                 .args(known.then_some("--known-server"))
@@ -2737,7 +2750,7 @@ impl Host {
                     diag::log("vimp play ended well: waiting for the game's process");
                     log.push("Game process started".into());
                     *me.playing.lock().unwrap_or_else(|e| e.into_inner()) =
-                        Some(Playing { addr: addr.clone(), name: server_label.clone(), since: now_ms() / 1000, started: Instant::now() });
+                        Some(Playing { mailbox, addr: addr.clone(), name: server_label.clone(), since: now_ms() / 1000, started: Instant::now() });
                     me.join_progress("Starting game", "The in-game load screen takes over from here.", 0.96, &log);
                     me.stage.store(STAGE_STARTING, Ordering::SeqCst);
                     me.set_session(STAGE_STARTING, &addr, label);
@@ -2875,7 +2888,7 @@ impl Host {
                     }
                 }
                 Watch::Closed => {
-                    if self.session_gen.load(Ordering::SeqCst) != my_gen {
+                    if !finish_playing(&self.playing, &self.session_gen, my_gen) {
                         return;
                     }
                     if held {
@@ -3028,6 +3041,7 @@ impl Host {
         let opened = now_ms() / 1000;
         let mut client: Option<discord::Client> = None;
         let mut shown: Option<String> = None;
+        let mut connected_app = String::new();
         let mut retry_at = Instant::now();
         // The played server's players and name, asked every 30 seconds.
         let mut asked: Option<Asked> = None;
@@ -3040,7 +3054,16 @@ impl Host {
                 shown = None;
                 continue;
             }
-            let json = discord::activity_json(&self.presence(opened, mode == discord::Mode::Private, &mut asked));
+            let (presence, custom) = self.presence(opened, mode == discord::Mode::Private, &mut asked);
+            let default = ctx.get("discord_app").filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()));
+            let (app, json) = discord::select(&presence, custom.as_ref(), default.as_deref().unwrap_or(discord::APP_ID));
+            // The application is negotiated at handshake, not in SET_ACTIVITY.
+            if app != connected_app {
+                client = None;
+                shown = None;
+                connected_app = app;
+                retry_at = Instant::now();
+            }
             if client.is_some() && shown.as_deref() == Some(json.as_str()) {
                 continue;
             }
@@ -3048,8 +3071,7 @@ impl Host {
                 if Instant::now() < retry_at {
                     continue;
                 }
-                let app = ctx.get("discord_app").filter(|a| !a.is_empty() && a.bytes().all(|b| b.is_ascii_digit()));
-                match discord::Client::connect(app.as_deref().unwrap_or(discord::APP_ID)) {
+                match discord::Client::connect(&connected_app) {
                     Ok(c) => client = Some(c),
                     Err(_) => {
                         retry_at = Instant::now() + Duration::from_secs(30);
@@ -3069,12 +3091,11 @@ impl Host {
     }
 
     /// What the presence says now: playing (while the game this window started runs), hosting, or the launcher.
-    fn presence(&self, opened: u64, private: bool, asked: &mut Option<Asked>) -> discord::Presence {
+    fn presence(&self, opened: u64, private: bool, asked: &mut Option<Asked>) -> (discord::Presence, Option<discord::ScriptActivity>) {
         let playing = {
             let mut g = self.playing.lock().unwrap_or_else(|e| e.into_inner());
-            // `vimp play` hands the game to its guard before it returns, so a game that runs holds the client;
-            // the first two minutes count as playing whatever the guard says.
-            if g.as_ref().is_some_and(|p| p.started.elapsed() > Duration::from_secs(120) && !crate::game_running()) {
+            // The watcher handles observed exits. Keep a fallback when a newer Connect superseded it.
+            if g.as_ref().is_some_and(|p| p.started.elapsed() > START_GRACE && !crate::game_running()) {
                 *g = None;
             }
             g.clone()
@@ -3093,15 +3114,17 @@ impl Host {
                 Some((_, _, players, name)) => (*players, p.name.clone().or_else(|| name.clone())),
                 None => (None, p.name.clone()),
             };
-            return discord::Presence::Playing { addr: p.addr, name, players, since: p.since, hide_server: private };
+            let custom = if private { None } else { p.mailbox.as_ref().and_then(discord::Mailbox::read) };
+            return (discord::Presence::Playing { addr: p.addr, name, players, since: p.since, hide_server: private }, custom);
         }
+        *asked = None;
         if let Some(h) = self.hosted.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             if h.exit.is_none() && matches!(h.child.try_wait(), Ok(None)) {
                 let since = (now_ms() / 1000).saturating_sub(h.started.elapsed().as_secs());
-                return discord::Presence::Hosting { name: h.name.clone(), since, hide_server: private };
+                return (discord::Presence::Hosting { name: h.name.clone(), since, hide_server: private }, None);
             }
         }
-        discord::Presence::Launcher { since: opened }
+        (discord::Presence::Launcher { since: opened }, None)
     }
 
     fn hosting_json(&self) -> String {
@@ -3740,6 +3763,19 @@ pub fn run(from_explorer: bool, link: Option<String>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn early_game_exit_releases_only_its_own_presence() {
+        let playing = Mutex::new(Some(Playing {
+            mailbox: None, addr: "127.0.0.1:7788".into(), name: None, since: 0, started: Instant::now(),
+        }));
+        let generation = AtomicU64::new(2);
+        assert_eq!(watch_step(STAGE_INGAME, Duration::from_secs(66), false, true), Watch::Closed);
+        assert!(!finish_playing(&playing, &generation, 1));
+        assert!(playing.lock().unwrap().is_some());
+        assert!(finish_playing(&playing, &generation, 2));
+        assert!(playing.lock().unwrap().is_none());
+    }
 
     #[test]
     fn a_started_game_is_in_game_once_its_process_runs() {

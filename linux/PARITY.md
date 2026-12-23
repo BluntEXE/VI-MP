@@ -1006,3 +1006,19 @@ Not mapped here because it was not checked: G8 (`gamewindow.h` is shared, but no
 - **The `xone` driver** for the PDP Rematch controller (a newer one is needed; outside our code).
 - **The team's speedometer resource** could use velocity along the heading (their repo, not changed).
 
+
+## Gaps after merging develop, 12-23
+
+New upstream features that the Linux client answers with "unsupported" or does not do yet. None has been ported or tried
+in the game.
+
+- Vehicle tuning (`vehicle_shop.h`, `tuningsync.h`): parts others fit are not applied here, ours are not sent, and the
+  script calls that read or fit parts fail.
+- 3D interaction prompts and the list menu (`native_interactions.cpp`, stubbed in
+  `vimp-mod/port/native_interactions_linux.cpp`).
+- Page textures (`page_texture.cpp`, stubbed in `vimp-mod/port/unavailable.cpp`).
+- Discord activity set by scripts (`discord_presence.h`): the Linux launcher makes no mailbox.
+- Movement taps shorter than a frame (`nuisurf::sampleMovement`): held keys work as before.
+
+Tried in the game on this merge, local server: spawning and driving cars, getting in and out, a pistol, the big map,
+the pause-menu map, blips and tooltips, F2 and F8. The freeze at join (freeroam ending a game script) still happens.
