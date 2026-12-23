@@ -2,6 +2,7 @@
 #include "gait.h"
 
 #include <cstdio>
+#include <initializer_list>
 
 static int g_checks = 0, g_failed = 0;
 static void check(bool ok, const char* what) {
@@ -68,7 +69,26 @@ int main() {
     check(walkCap(1.4f, 0.3f, 1.25f) < 1.8f && walkCap(1.4f, 1.0f, 1.25f) > 2.0f, "a walk well behind goes half as fast again");
     check(leaves(0.0f, 0.2f, 0.7f) && !leaves(0.0f, 0.4f, 0.2f) && !leaves(1.4f, 0.4f, 0.9f), "a standing copy leaves with the newest pose");
     check(easesInPlace(0.0f, 0.0f) && !easesInPlace(0.0f, 0.4f) && !easesInPlace(0.2f, 0.0f), "eased to its spot only while its player stands");
-    check(lettingGo(STILL, 3.8f, 0) && lettingGo(RUN, 4.0f, 6) && !lettingGo(RUN, 5.0f, 0), "a player lets go of the stick: its gait, or it slows down");
+    check(lettingGo(STILL, 3.8f, 0, false) && lettingGo(RUN, 4.0f, 6, true) && !lettingGo(RUN, 5.0f, 0, false), "a player lets go of the stick: its gait, or it slows down");
+    {
+        // Speeds every 60 ms, the newest last, as lettingGo sees them.
+        const auto goes = [](std::initializer_list<float> v) {
+            Peaks p;
+            int ago = static_cast<int>(v.size() - 1) * 60;
+            for (float s : v) p.add(ago, s), ago -= 60;
+            const float* e = v.end();
+            return lettingGo(RUN, e[-1], (e[-3] - e[-1]) / 0.12f, slowsDown(p, e[-1]));
+        };
+        check(!goes({3.8f, 3.9f, 3.8f, 3.9f, 3.0f}) && !goes({3.9f, 3.8f, 3.9f, 3.0f, 3.3f}), "a runner's step is no stop (recorded)");
+        check(!goes({5.6f, 6.1f, 5.4f, 5.1f, 5.7f, 5.2f}), "nor a sprinter's");
+        check(goes({5.5f, 5.5f, 5.5f, 5.3f, 4.9f, 4.6f, 4.2f, 3.9f}), "a stop at 6 m/s2 is, about 0.3 s into it");
+        check(goes({5.5f, 5.5f, 5.5f, 3.2f}), "a hard stop is at once");
+        check(easedPace(7.0f, 5.0f, 4.6f) == 4.6f && easedPace(4.0f, 5.0f, 4.6f) == 4.0f && easedPace(7.0f, 5.0f, 1.0f) == 3.0f,
+              "until it is known, the copy only drops to its player's pace");
+        check(lettingGo(RUN, 0.2f, 0, false), "and so is a player who stands");
+    }
+    check(placesAtNewest(5.5f, 5.4f, 1.4f), "a running copy is placed at its player's newest pose");
+    check(!placesAtNewest(5.5f, 1.0f, 1.0f) && !placesAtNewest(1.4f, 1.4f, 0.3f) && !placesAtNewest(5.5f, 5.5f, 9.0f), "not when its player stops, walks or was moved");
     check(!brakeNow(5.0f, 3.0f, true) && brakeNow(5.0f, 2.4f, true) && brakeNow(5.0f, 2.4f, false), "a copy brakes once its own way to stop is all that is left");
     check(!goesOn(4.0f, 3.6f, RUN, 5.0f) && goesOn(4.0f, 3.0f, RUN, 0.0f), "one uneven pose does not end a brake");
     check(goesOn(1.75f, 1.75f, WALK, 0.2f) && !goesOn(2.5f, 2.5f, WALK, 5.0f), "a run that became a walk ends the brake, once its pace is steady");

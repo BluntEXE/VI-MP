@@ -624,6 +624,32 @@
       "example": "ExecuteCommand('ensure my-resource')"
     },
     {
+      "name": "RegisterConsoleListener",
+      "category": "Commands & ACE",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "listener", "type": "function", "desc": "Callback(channel, message): 'script:<resource>' or 'server', and the line ending with a newline."}
+      ],
+      "returns": [],
+      "summary": "Calls listener with every line the server's console prints, from the next server tick on.",
+      "notes": "Values of convars whose name says they are secret (password, key, token, secret, connection, webhook, license) are replaced by ***. What the listeners print is not given back to them.",
+      "example": "RegisterConsoleListener(function(channel, message)\n    if channel == 'server' then table.insert(lines, message) end\nend)"
+    },
+    {
+      "name": "GetConsoleBuffer",
+      "category": "Commands & ACE",
+      "side": "server",
+      "origin": "fivem",
+      "params": [],
+      "returns": [
+        {"name": "text", "type": "string", "desc": "The console's last lines (1000 at most, 256 KiB), one per newline."}
+      ],
+      "summary": "Returns what the server's console printed lately.",
+      "notes": "Secret convar values are hidden as in RegisterConsoleListener.",
+      "example": "local recent = GetConsoleBuffer()"
+    },
+    {
       "name": "ExecutePlayerCommand",
       "category": "Commands & ACE",
       "side": "server",
@@ -1055,7 +1081,7 @@
         {"name": "ped", "type": "integer", "desc": "Server: entity ID equal to player ID. Client: integer ped handle (0 if out of range / not spawned)."}
       ],
       "summary": "Returns the ped entity handle for a player.",
-      "notes": "On the client, remote players outside vimp_range (default 300 m) have no local ped and return 0.",
+      "notes": "On the client, remote players outside the current scope have no local ped and return 0.",
       "example": "local ped = GetPlayerPed(PlayerId())\nlocal pos = GetEntityCoords(ped)"
     },
     {
@@ -1111,7 +1137,7 @@
         {"name": "players", "type": "table", "desc": "Array of client player indices including the local player."}
       ],
       "summary": "Returns all active player indices known to the client.",
-      "notes": "Only includes remote players currently in scope (within vimp_range, default 300 m).",
+      "notes": "Only includes remote players currently in scope.",
       "example": "for _, p in ipairs(GetActivePlayers()) do\n    print(GetPlayerServerId(p), GetPlayerName(p))\nend"
     },
     {
@@ -1271,6 +1297,34 @@
       "summary": "Returns the network ID for a server entity handle.",
       "notes": "Server-only.",
       "example": "local netId = NetworkGetNetworkIdFromEntity(ent)"
+    },
+    {
+      "name": "SetPlayerCullingRadius",
+      "category": "Routing",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "playerId", "type": "integer|string", "desc": "Observer's server ID."},
+        {"name": "radius", "type": "number", "desc": "Radius in metres, or 0 to restore vimp_range."}
+      ],
+      "returns": [],
+      "summary": "Sets how far this player sees synced players, vehicles and NPCs in the same routing bucket.",
+      "notes": "An entity's own radius takes precedence. Entities leave scope 50 m beyond the entry radius.",
+      "example": "SetPlayerCullingRadius(source, 600.0)"
+    },
+    {
+      "name": "SetEntityDistanceCullingRadius",
+      "category": "Routing",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Server entity network ID."},
+        {"name": "radius", "type": "number", "desc": "Radius in metres, or 0 to use each observer's range."}
+      ],
+      "returns": [],
+      "summary": "Sets how far away observers in the same routing bucket can see this entity.",
+      "notes": "Overrides SetPlayerCullingRadius for this entity until reset or removal.",
+      "example": "SetEntityDistanceCullingRadius(vehNetId, 800.0)"
     },
     {
       "name": "SetPlayerRoutingBucket",
@@ -2604,6 +2658,36 @@
       "example": "local res = GetCurrentResourceName()"
     },
     {
+      "name": "StartResource",
+      "category": "Resources",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "resourceName", "type": "string", "desc": "Resource to start."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True if it is started or will be; false if it is not installed or the caller may not."}
+      ],
+      "summary": "Starts a resource, as ExecuteCommand('start <name>').",
+      "notes": "Runs as principal 'resource.<name>' and needs command.start (add_ace resource.myadmin command.start allow). The resource starts once the calling handler has returned, so GetResourceState still says 'stopped' until then. onResourceStarting can cancel it.",
+      "example": "if not StartResource('mapmanager') then print('mapmanager is missing') end"
+    },
+    {
+      "name": "StopResource",
+      "category": "Resources",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "resourceName", "type": "string", "desc": "Resource to stop."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True if it is started and will be stopped; false otherwise."}
+      ],
+      "summary": "Stops a resource, as ExecuteCommand('stop <name>').",
+      "notes": "Needs command.stop for principal 'resource.<name>'. The resource stops once the calling handler has returned.",
+      "example": "StopResource('race-map')"
+    },
+    {
       "name": "GetResourceState",
       "category": "Resources",
       "side": "shared",
@@ -2954,7 +3038,7 @@
         {"name": "player", "type": "integer", "desc": "Player server ID who entered scope."},
         {"name": "forPlayer", "type": "integer", "desc": "Observer player server ID."}
       ],
-      "summary": "Fired when one player enters another player's visibility scope (vimp_range, default 300 m, same routing bucket).",
+      "summary": "Fired when one player enters another player's visibility scope in the same routing bucket.",
       "notes": "Paired with playerLeftScope.",
       "example": "AddEventHandler('playerEnteredScope', function(player, forPlayer)\n    print(player, 'visible to', forPlayer)\nend)"
     },
@@ -3316,6 +3400,296 @@
       "summary": "Creates a map/minimap blip at world coordinates.",
       "notes": "GTA VI uses RDR3/VI-style BlipAddFor* natives rather than GTA V's AddBlipFor*.",
       "example": "local blip = BlipAddForCoords(styleHash, vector3(0.0, 0.0, 20.0))"
+    },
+    "ReleasePedVisibilityTracking": {
+      "params": [
+        {
+          "name": "ped",
+          "type": "entity",
+          "desc": "Ped handle."
+        }
+      ],
+      "returns": [],
+      "summary": "Clears the visibility tracking of a ped.",
+      "notes": "RequestPedVisibilityTracking does nothing in game build 1.0.2.1; this one does clear what IsPedVisibilityTracked reads.",
+      "example": "ReleasePedVisibilityTracking(ped)\nprint(IsPedVisibilityTracked(ped)) -- false"
+    },
+    "ClearPedTargetActionDisableFlag": {
+      "params": [
+        {
+          "name": "ped",
+          "type": "entity",
+          "desc": "Ped handle."
+        },
+        {
+          "name": "flag",
+          "type": "int",
+          "desc": "Target-action disable flag index to clear."
+        }
+      ],
+      "returns": [],
+      "summary": "Clears a target-action disable flag previously set with SetPedTargetActionDisableFlag.",
+      "notes": "Counterpart to SetPedTargetActionDisableFlag for controlling which player target actions are allowed on an NPC.",
+      "example": "SetPedTargetActionDisableFlag(npc, 1)\n-- later re-enable:\nClearPedTargetActionDisableFlag(npc, 1)"
+    },
+    "IsPedIncapacitated": {
+      "params": [
+        {
+          "name": "ped",
+          "type": "entity",
+          "desc": "Ped handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "incapacitated",
+          "type": "bool",
+          "desc": "True if the ped is incapacitated."
+        }
+      ],
+      "summary": "Returns whether the ped is currently in an incapacitated (bleed-out/downed) state.",
+      "notes": "Pair with SetPedCanBeIncapacitated for downed-state, EMS, or combat scripts. Not seen returning true in game yet: a knocked out or dead ped returns false.",
+      "example": "if IsPedIncapacitated(npc) then\n  -- show revive / medical interaction\nend"
+    },
+    "GetDoorFromHash": {
+      "params": [
+        {
+          "name": "doorHash",
+          "type": "int",
+          "desc": "Door hash identifier."
+        }
+      ],
+      "returns": [
+        {
+          "name": "doorHandle",
+          "type": "any",
+          "desc": "Door handle (0 if not found)."
+        }
+      ],
+      "summary": "Resolves a runtime door handle from a door hash.",
+      "notes": "The id is 64-bit: keep it as it comes. IsDoorClosed and SetDoorFlagEnabled take it.",
+      "example": "local door = GetDoorFromHash(doorHash)\nif door ~= 0 and IsDoorClosed(door) then\n  print('Door is closed')\nend"
+    },
+    "DoesTextBlockExist": {
+      "params": [
+        {
+          "name": "textBlockHash",
+          "type": "int",
+          "desc": "Text block hash (e.g. 0x8321A1B0 for 'ie_pracq')."
+        }
+      ],
+      "returns": [
+        {
+          "name": "exists",
+          "type": "bool",
+          "desc": "True if the text block exists."
+        }
+      ],
+      "summary": "Checks whether a localized text block hash exists in the game's text database.",
+      "notes": "Check before calling TextBlockRequest to avoid requesting nonexistent blocks.",
+      "example": "local blk = 0x8321A1B0\nif DoesTextBlockExist(blk) then\n  TextBlockRequest(blk)\nend"
+    },
+    "TextBlockRequest": {
+      "params": [
+        {
+          "name": "textBlockHash",
+          "type": "int",
+          "desc": "Text block hash."
+        }
+      ],
+      "returns": [
+        {
+          "name": "requested",
+          "type": "bool",
+          "desc": "True if the request was accepted."
+        }
+      ],
+      "summary": "Requests a localized text block to be streamed into memory.",
+      "notes": "Poll TextBlockIsLoaded until ready, and release with TextBlockDelete when finished.",
+      "example": "local blk = 0x8321A1B0\nTextBlockRequest(blk)\nwhile not TextBlockIsLoaded(blk) do Wait(50) end"
+    },
+    "TextBlockIsLoaded": {
+      "params": [
+        {
+          "name": "textBlockHash",
+          "type": "int",
+          "desc": "Text block hash."
+        }
+      ],
+      "returns": [
+        {
+          "name": "loaded",
+          "type": "bool",
+          "desc": "True once the text block is loaded."
+        }
+      ],
+      "summary": "Returns whether a requested localized text block is currently loaded.",
+      "notes": "Use in a wait loop after TextBlockRequest.",
+      "example": "if TextBlockIsLoaded(0x8321A1B0) then\n  -- safe to read labels from this block\nend"
+    },
+    "TextBlockDelete": {
+      "params": [
+        {
+          "name": "textBlockHash",
+          "type": "int",
+          "desc": "Text block hash."
+        }
+      ],
+      "returns": [],
+      "summary": "Unloads a previously requested localized text block.",
+      "notes": "Call once your script no longer needs the text block to free memory.",
+      "example": "TextBlockDelete(0x8321A1B0)"
+    },
+    "TaskGoToCoordWhileAimingAtEntity": {
+      "params": [
+        {
+          "name": "ped",
+          "type": "entity",
+          "desc": "Ped handle."
+        },
+        {
+          "name": "coords",
+          "type": "vector3",
+          "desc": "Destination world coordinates."
+        },
+        {
+          "name": "aimEntity",
+          "type": "entity",
+          "desc": "Entity to aim at while moving."
+        },
+        {
+          "name": "moveSpeed",
+          "type": "float",
+          "desc": "Movement blend speed (e.g. 1.0 walk, 2.0 run)."
+        },
+        {
+          "name": "p4",
+          "type": "float",
+          "desc": "Arrival tolerance / distance."
+        },
+        {
+          "name": "p5",
+          "type": "int",
+          "desc": "Task flags."
+        },
+        {
+          "name": "p6",
+          "type": "int",
+          "desc": "Additional flags."
+        },
+        {
+          "name": "firingPattern",
+          "type": "uint",
+          "desc": "Firing pattern hash (0 for none)."
+        },
+        {
+          "name": "p8",
+          "type": "entity",
+          "desc": "Optional extra entity (0 for none)."
+        }
+      ],
+      "returns": [],
+      "summary": "Tasks a ped to walk/run to world coordinates while aiming at a target entity.",
+      "notes": "Ideal for tactical NPC guards, police approaches, or robbery AI.",
+      "example": "TaskGoToCoordWhileAimingAtEntity(guardPed, vector3(x, y, z), PlayerPedId(), 2.0, 1.0, 0, 0, 0, 0)"
+    },
+    "TaskGotoEntityOffsetXyAiming": {
+      "params": [
+        {
+          "name": "ped",
+          "type": "entity",
+          "desc": "Ped handle."
+        },
+        {
+          "name": "target",
+          "type": "entity",
+          "desc": "Target entity handle."
+        },
+        {
+          "name": "p2",
+          "type": "bool",
+          "desc": "Flag."
+        },
+        {
+          "name": "duration",
+          "type": "int",
+          "desc": "Duration in ms (-1 for indefinite)."
+        },
+        {
+          "name": "radius",
+          "type": "float",
+          "desc": "Stop radius in meters."
+        },
+        {
+          "name": "xOffset",
+          "type": "float",
+          "desc": "X offset from target."
+        },
+        {
+          "name": "yOffset",
+          "type": "float",
+          "desc": "Y offset from target."
+        },
+        {
+          "name": "zOffset",
+          "type": "float",
+          "desc": "Z offset from target."
+        },
+        {
+          "name": "flags",
+          "type": "int",
+          "desc": "Task flags."
+        }
+      ],
+      "returns": [],
+      "summary": "Tasks a ped to move to an XY offset relative to a target entity while aiming.",
+      "notes": "Useful for flanking or escorting AI peds that keep aiming at a moving target. In the only test so far, an unarmed ped did not move.",
+      "example": "TaskGotoEntityOffsetXyAiming(npc, PlayerPedId(), false, 5000, 1.0, 3.0, 0.0, 0.0, 0)"
+    },
+    "ActivateGoalContext": {
+      "params": [
+        {
+          "name": "contextHash",
+          "type": "int",
+          "desc": "Goal context hash."
+        }
+      ],
+      "returns": [
+        {
+          "name": "result",
+          "type": "int",
+          "desc": "Returns contextHash when newly activated, or 0 if already active."
+        }
+      ],
+      "summary": "Adds a goal context hash to the current script thread's active set.",
+      "notes": "Pair with DeactivateGoalContext to toggle thread-scoped goal contexts.",
+      "example": "local h = GetHashKey('my_goal_ctx')\nif ActivateGoalContext(h) ~= 0 then\n  -- context newly activated\nend\nDeactivateGoalContext(h)"
+    },
+    "DeactivateGoalContext": {
+      "params": [
+        {
+          "name": "contextHash",
+          "type": "int",
+          "desc": "Goal context hash."
+        }
+      ],
+      "returns": [],
+      "summary": "Removes a goal context hash from the current script thread's active set.",
+      "notes": "Counterpart to ActivateGoalContext.",
+      "example": "DeactivateGoalContext(GetHashKey('my_goal_ctx'))"
+    },
+    "IsStuntJumpInProgress": {
+      "params": [],
+      "returns": [
+        {
+          "name": "inProgress",
+          "type": "bool",
+          "desc": "True while a stunt jump is active."
+        }
+      ],
+      "summary": "Returns whether the player is currently in the middle of a stunt jump.",
+      "notes": "Useful for stunt-jump tracking or preventing HUD/camera conflicts during jumps. Not seen returning true in game yet.",
+      "example": "if IsStuntJumpInProgress() then\n  -- disable conflicting HUD or camera effects\nend"
     }
   }
 }
