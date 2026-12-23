@@ -245,8 +245,9 @@ constexpr uint64_t kGrabHoldMs = 5000;      // a copy that had to be stopped onl
 // ours when it came along to a new ped.
 struct BlowProof {
     bool known = false, on = false, had = false;
-    // Is there anything to do? Only then is the ped's proof read (`bit`) and `step` called.
-    bool due(bool newPed, bool want) const { return !known || want != on || (newPed && on); }
+    // Is there anything to do? Only then is the ped's proof read (`bit`) and `step` called: every frame of a fight, as a
+    // script or the game may take it off meanwhile (spawn protection that ends, a god mode turned off).
+    bool due(bool want) const { return !known || want || on; }
     // 1: make it proof, 0: take that away, -1: leave it.
     int step(bool newPed, bool want, bool bit) {
         const bool left = bit && (!known || (newPed && on && !had));
@@ -254,7 +255,10 @@ struct BlowProof {
         const bool hadIt = had;
         known = true;
         on = want;
-        if (want && gone) return -1;
+        if (want && gone) {
+            if (!bit) had = false;  // taken off in mid-fight: put on again, and now it is ours to take off
+            return bit ? -1 : 1;
+        }
         if (want) {
             had = bit && !left;
             return bit ? -1 : 1;

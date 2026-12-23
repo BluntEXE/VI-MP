@@ -1664,7 +1664,7 @@ bool meleeProof(Ped me, uint64_t now) {
     MeleeProof& g = g_meleeProof;
     if (g.broken || !me.valid()) return false;
     const bool newPed = me != g.who, want = now < g.until;
-    if (g.is.due(newPed, want) && !guardedMeleeProof(me, g.is, newPed, want)) {
+    if (g.is.due(want) && !guardedMeleeProof(me, g.is, newPed, want)) {
         g.broken = true;
         logf("melee: SET_ENTITY_PROOFS failed (guarded): with little health a copy fighting us only faces us");
         return false;
