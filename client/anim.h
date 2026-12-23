@@ -196,6 +196,12 @@ inline bool moveOver(uint32_t playing, uint32_t current, uint64_t sinceMs) {
     return current != playing || sinceMs >= kMeleeMoveHoldMs;
 }
 
+// A blow the copy's game began by itself: not one its player threw, not a reaction to a blow, and no fighting AI was asked
+// for (`aiFights`: an older client's fight).
+inline bool ownMove(uint32_t current, bool reaction, uint32_t wanted, uint32_t playing, bool aiFights) {
+    return current && !reaction && current != wanted && current != playing && !aiFights;
+}
+
 // What to do this frame with the move a copy is told. `plays`: it plays that move now; `current`: the move it plays (0
 // between moves, or not known); `asks`: how many times it was told this one. A copy that plays the move before it was
 // ever told is still in its player's previous one, the same (two jabs in a row): cut and told, like any other move. So is

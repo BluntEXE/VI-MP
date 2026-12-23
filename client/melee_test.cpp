@@ -183,6 +183,11 @@ static void steps() {
     CHECK(moveOver(kJab, kHook, 100) && moveOver(kJab, 0, 100));  // the game's own next move, or none
     CHECK(moveOver(kJab, kJab, kMeleeMoveHoldMs));                // the game keeps the hash long after the blow
 
+    CHECK(ownMove(kHook, false, 0, kJab, false) && ownMove(kHook, false, kJab, 0, false) && ownMove(kHook, false, 0, 0, false));
+    CHECK(!ownMove(kHook, true, 0, kJab, false));   // it was struck
+    CHECK(!ownMove(kJab, false, 0, kJab, false) && !ownMove(kJab, false, kJab, 0, false) && !ownMove(0, false, 0, kJab, false));
+    CHECK(!ownMove(kHook, false, 0, 0, true));      // an older client's fight, left to the AI
+
     // The clips go after the move, and only with one: an older reader stops before them.
     Melee m, back;
     m.phase = 1;

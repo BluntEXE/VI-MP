@@ -608,6 +608,10 @@ The melee task (type `0x8B`, class table `0x066605F0`, checked before anything b
 | `+0x188` | the clip, 0 until it is there |
 | `+0x500` | u32, the set of animations the clip comes from, 0 when the game found none |
 
+An action's byte at `+0x7D` has bit 0 set when it is a reaction to a blow (1,549 of the 4,362): 118 of the 122 moves
+seen on copies that were only struck had it, 2 of the 114 our own ped was seen to play. VI:MP uses it to cut the blows a
+copy's game begins by itself and leave its reactions.
+
 The set is chosen from what the ped was doing. On another player's copy the game finds one for the opening blows only:
 for most of the moves that follow it stays 0, the task waits a second and ends, and nothing is drawn although
 `IS_PED_PERFORMING_MELEE_ACTION` says the move plays. So the sender's own set travels with the move, and VI:MP writes it
