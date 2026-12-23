@@ -624,6 +624,19 @@
       "example": "ExecuteCommand('ensure my-resource')"
     },
     {
+      "name": "SetHttpHandler",
+      "category": "Resources",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "handler", "type": "function", "desc": "Callback(req, res) for each web request, or nil to stop answering. It runs in a thread, so it may Wait before it answers."}
+      ],
+      "returns": [],
+      "summary": "Answers the web requests to http://<server>:<port>/<resource>/... on the server's TCP port.",
+      "notes": "req: address, method, path (what follows the resource's name, with the query), headers, setDataHandler(function(body) end), setCancelHandler(function() end). res: writeHead(status, headers), write(data), send(data). sv_password does not cover these pages and behind a proxy req.address is the proxy's: check a secret header or a signature. Limits are in docs/SERVER-API.md.",
+      "example": "SetHttpHandler(function(req, res)\n    res.writeHead(200, { ['Content-Type'] = 'application/json' })\n    res.send(json.encode({ players = #GetPlayers() }))\nend)"
+    },
+    {
       "name": "RegisterConsoleListener",
       "category": "Commands & ACE",
       "side": "server",
@@ -3225,6 +3238,21 @@
       "example": "AddEventHandler('entityCreated', function(ent, owner, kind)\n    print(('entity %d (kind=%d) claimed by %d'):format(ent, kind, owner))\nend)"
     },
     {
+      "name": "entityRemoved",
+      "side": "server",
+      "source": "last owner player ID (integer), nil when the server kept the entity",
+      "cancelable": false,
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Server entity network ID (it may be reused afterwards)."},
+        {"name": "owner", "type": "integer", "desc": "Player server ID whose game had the entity last; 0 when the server kept it."},
+        {"name": "kind", "type": "integer", "desc": "Entity kind: 2 = vehicle, 3 = NPC ped."},
+        {"name": "reason", "type": "string", "desc": "Why it went: 'gone', 'deleted' (DeleteEntity), 'released', 'left', 'silent', 'expired' (vimp_vehicle_keep) or 'limit'."}
+      ],
+      "summary": "Fired when a synced vehicle or shared NPC is removed, before the server forgets it.",
+      "notes": "Extends FiveM's entityRemoved by passing owner, kind and reason as 2nd to 4th arguments. GetEntityCoords, GetEntityModel and Entity(entity).state still read the entity inside the handler. Not fired for a player's own entity (see playerDropped).",
+      "example": "AddEventHandler('entityRemoved', function(ent, owner, kind, reason)\n    local c = GetEntityCoords(ent)\n    print(('entity %d (kind=%d) removed (%s) at %.1f, %.1f'):format(ent, kind, reason, c.x, c.y))\nend)"
+    },
+    {
       "name": "playerModelChanged",
       "side": "server",
       "source": "player ID (integer)",
@@ -3845,6 +3873,77 @@
       "summary": "Returns whether the player is currently in the middle of a stunt jump.",
       "notes": "Useful for stunt-jump tracking or preventing HUD/camera conflicts during jumps. Not seen returning true in game yet.",
       "example": "if IsStuntJumpInProgress() then\n  -- disable conflicting HUD or camera effects\nend"
+    },
+    "SetEntityCoordsNoOffsetDeferred": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Entity handle."
+        },
+        {
+          "name": "coords",
+          "type": "vector3",
+          "units": "meters",
+          "desc": "Target world coordinates (vector3 or x, y, z)."
+        },
+        {
+          "name": "p2",
+          "type": "bool",
+          "desc": "Axis/flag boolean (usually false)."
+        },
+        {
+          "name": "p3",
+          "type": "bool",
+          "desc": "Axis/flag boolean (usually false)."
+        },
+        {
+          "name": "p4",
+          "type": "bool",
+          "desc": "Axis/flag boolean (usually false)."
+        },
+        {
+          "name": "p5",
+          "type": "float",
+          "desc": "Optional float parameter (usually 0.0)."
+        }
+      ],
+      "returns": [],
+      "summary": "Queues a deferred no-offset teleport for an entity, flushed by the engine on the next update.",
+      "notes": "Moves the entity directly to the target coordinates without altering heading. Useful when repositioning multiple entities safely in a single frame.",
+      "example": "SetEntityCoordsNoOffsetDeferred(npc, vector3(100.0, -200.0, 25.0), false, false, false, 0.0)"
+    },
+    "GetEntityLabelHash": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Entity handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "labelHash",
+          "type": "int",
+          "desc": "Text-label hash for the entity/item, or 0 if none."
+        }
+      ],
+      "summary": "Resolves the localized text-label hash associated with an entity or world item prop.",
+      "notes": "Returns a non-zero label hash for props/items that carry an item label and 0 for entities without one. Useful for custom interaction prompts or item inspection.",
+      "example": "local labelHash = GetEntityLabelHash(propObj)\nif labelHash ~= 0 then print(string.format('0x%X', labelHash & 0xFFFFFFFF)) end"
+    },
+    "ReleaseEntityVisibilityTracking": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Entity handle."
+        }
+      ],
+      "returns": [],
+      "summary": "Releases an entity visibility tracking request previously created with RequestEntityVisibilityTracking.",
+      "notes": "Exact counterpart to RequestEntityVisibilityTracking. Call when you no longer need visibility tracking on an entity.",
+      "example": "RequestEntityVisibilityTracking(entity)\n-- later:\nReleaseEntityVisibilityTracking(entity)"
     }
   }
 }

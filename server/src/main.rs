@@ -808,7 +808,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 }
                 rt.entity_created(net, owner, kind);
             }
-            ScriptIn::EntityRemoved { net } => rt.entity_removed(net),
+            ScriptIn::EntityRemoved { net, owner, kind, reason } => rt.entity_removed(net, owner, kind, reason),
             ScriptIn::EntitySeen { for_player, net } => {
                 for (key, value) in rt.replicated_bag(&format!("entity:{net}")) {
                     core.send_entity_state_snapshot(for_player, net, &key, &value);
@@ -1371,7 +1371,33 @@ fn main() {
                 files: core.file_index(),
                 stream: core.stream_index(),
                 password: core.password(),
+                handlers: rt.as_ref().map(|s| s.rt.http_handlers()).unwrap_or_default(),
             });
+            let incoming = h.take_incoming();
+            let canceled = h.take_canceled();
+            match rt.as_mut() {
+                Some(s) => {
+                    let busy = !incoming.is_empty() || !canceled.is_empty();
+                    for token in canceled {
+                        s.rt.http_cancel(token);
+                    }
+                    for r in incoming {
+                        let token = r.token;
+                        if !s.rt.http_request(r) {
+                            h.reply(vec![vimp_server::http::Reply::Fail { token, status: 404 }]);
+                        }
+                    }
+                    h.reply(s.rt.take_http_replies());
+                    if busy {
+                        handle_out(s, &mut core);
+                    }
+                }
+                None => {
+                    for r in incoming {
+                        h.reply(vec![vimp_server::http::Reply::Fail { token: r.token, status: 404 }]);
+                    }
+                }
+            }
         }
         while let Ok(line) = con_rx.try_recv() {
             let line = line.trim();

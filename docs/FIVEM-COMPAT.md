@@ -178,9 +178,10 @@ command takes, the server raises `rconCommand(name, args)`; there is no RCON ser
 |---|---|
 | `presentCard` in `playerConnecting` | VI:MP shows plain-text `fallbackText` (or the card's TextBlocks), not forms, and never calls its callback |
 
-**Depends on sync.** `entityCreating`, `entityRemoved`, `onPlayerBucketChange` and `onEntityBucketChange` need
-the server's entity registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person,
-with the owner and the kind after the entity ([RESOURCES.md](RESOURCES.md)).
+**Depends on sync.** `entityCreating`, `onPlayerBucketChange` and `onEntityBucketChange` need the server's entity
+registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person, with the owner and the
+kind after the entity; `entityRemoved` when one goes, with the last owner, the kind and why
+([RESOURCES.md](RESOURCES.md)).
 
 **Needs research.** `gameEventTriggered` and the `CEventNetwork...` events (damage, death, entering a vehicle) come
 from GTA V's network event system. In GTA VI the equivalent has to be found, or emulated by comparing state every
@@ -318,7 +319,7 @@ can find on each side. Some are stubs. For example, the server's `GetPlayerToken
 | ACE, resource metadata, raw state bags, convars with change listeners, registered commands | Done |
 | Players | `GetPlayerIdentifierByType`, `DoesPlayerExist`, `GetPlayerPing`, `GetPlayerLastMsg` and `TempBanPlayer` work on the server. `SetPlayerName` and `GetPlayerTimeOnline` are not exposed. |
 | Resources | `SaveResourceFile`, `StartResource` and `StopResource` work on the server; the last two act once the calling handler has returned. `ScheduleResourceTick` is a no-op. |
-| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` and `PerformHttpRequestAwait`: done (the system's `curl`, off the server's loop). `SetHttpHandler`: possible |
+| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | Done. `PerformHttpRequest` and `PerformHttpRequestAwait` use the system's `curl`, off the server's loop. `SetHttpHandler` answers `/<resource>/...` on the server's TCP port ([SERVER-API.md](SERVER-API.md)) |
 | Entities on the server | `GetEntityHealth`, `GetVehiclePedIsIn` and `GetAllVehicles` already work with the server's synchronized entities. Other functions depend on which data VI:MP syncs. |
 | Buckets and culling | Server scripts can get and set a player or entity's routing bucket. Server Lua has `SetPlayerCullingRadius` and `SetEntityDistanceCullingRadius` for synced players, vehicles and NPCs. |
 | Colshapes | Done, on the server and in the game: players, NPCs and vehicles, not objects |
