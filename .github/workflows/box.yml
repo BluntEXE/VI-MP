@@ -33,5 +33,9 @@ jobs:
           out/cs_test.exe out/box/BoxTest.net.dll out/dotnet
           "exit $LASTEXITCODE"
           $a = $LASTEXITCODE
+          $env:VIMP_BOX_W = '1'
+          "== no win32k"
+          out/cs_test.exe out/box/BoxTest.net.dll out/dotnet
+          Get-ChildItem "$env:LOCALAPPDATA/Packages" -Recurse -Filter trace.txt -ErrorAction SilentlyContinue | ForEach-Object { Get-Content $_.FullName -Tail 25 }
           Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'vimp-cs' } | Select-Object -First 3 | Format-List TimeCreated, Message
           exit $a

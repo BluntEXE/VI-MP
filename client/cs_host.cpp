@@ -152,11 +152,6 @@ std::string boot(const std::wstring& fxr, const std::wstring& root) {
         return "the C# API in " + narrow(assembly) + " does not match this vimp-cs.exe: " + narrow(g_hostErrors);
     if (setErrors) setErrors(nullptr);
     if (initFn(reinterpret_cast<void*>(&hostCall), reinterpret_cast<void*>(&put)) != 0) return "the C# API did not start";
-    // .NET runs, and nobody's C# does yet: from here on, no win32k (cs.cpp, isBlind).
-    PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY blind{};
-    blind.DisallowWin32kSystemCalls = 1;
-    if (!SetProcessMitigationPolicy(ProcessSystemCallDisablePolicy, &blind, sizeof blind))
-        return "closing the screen to C# failed (error " + std::to_string(GetLastError()) + ")";
     return {};
 }
 

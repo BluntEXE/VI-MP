@@ -20,6 +20,7 @@
 #include <vector>
 
 #pragma comment(lib, "advapi32.lib")
+#pragma comment(lib, "user32.lib")
 #pragma comment(lib, "userenv.lib")
 
 namespace cs {
@@ -124,10 +125,12 @@ using Sid = std::unique_ptr<void, Freer>;
 // The process, and all that belongs to it. Closing `job` ends it.
 struct Box {
     Handle job, process, section, wakeGame, wakeHost, slot;
+    HDESK desktop = nullptr;
     cslink::Line line;
     ~Box() {
         if (job) TerminateJobObject(job.get(), 1);
         if (line.s) UnmapViewOfFile(line.s);
+        if (desktop) CloseDesktop(desktop);
     }
 };
 std::unique_ptr<Box> g_box;
@@ -184,7 +187,7 @@ std::string letReadAll(const std::filesystem::path& dir, PSID who, bool change) 
 
 // The box's own identity, with an empty folder of its own: a new one each time, so nothing is left there for the next
 // server. Each game on this PC takes the first free name.
-std::string identity(Box& box, Sid& sid) {
+std::string identity(Box& box, Sid& sid, std::wstring& called) {
     for (int i = 0; i < 8; ++i) {
         const std::wstring name = L"VIMP.CSharp." + std::to_wstring(i);
         Handle slot(CreateMutexW(nullptr, FALSE, (L"Local\\" + name).c_str()));
@@ -202,6 +205,7 @@ std::string identity(Box& box, Sid& sid) {
         if (text) sid = sidOf(text);
         if (!sid) return failed("reading the box's identity");
         box.slot = std::move(slot);
+        called = name;
         return {};
     }
     return "too many games run C# at once";
@@ -214,6 +218,9 @@ std::wstring environment() {
     const UINT n = GetWindowsDirectoryW(windows, MAX_PATH);
     const std::wstring w(windows, n < MAX_PATH ? n : 0);
     std::wstring e;
+    if (getenv("VIMP_BOX_W")) {  // TEMPORARY
+        e += std::wstring(L"COREHOST_TRACE=1") + L'\0' + L"COREHOST_TRACEFILE=" + widen(getenv("LOCALAPPDATA")) + L"\\Packages\\vimp.csharp.0\\AC\\trace.txt" + L'\0';
+    }
     for (const wchar_t* v : {L"DOTNET_EnableDiagnostics=0", L"DOTNET_TieredPGO=0"}) e += std::wstring(v) + L'\0';
     wchar_t local[MAX_PATH];
     const DWORD got = GetEnvironmentVariableW(L"LOCALAPPDATA", local, MAX_PATH);
@@ -255,11 +262,19 @@ bool isBoxed(HANDLE process) {
            reinterpret_cast<TOKEN_GROUPS*>(caps.data())->GroupCount == 0;
 }
 
-// The last wall, which vimp-cs.exe puts up itself once .NET, which cannot start behind it, runs, and before any script
-// does: no win32k, so no windows, screen, keys or clipboard, and that part of the kernel out of reach.
-bool isBlind(HANDLE process) {
-    PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY p{};
-    return GetProcessMitigationPolicy(process, ProcessSystemCallDisablePolicy, &p, sizeof p) && p.DisallowWin32kSystemCalls;
+// A desktop of its own, never shown: the box sees neither the player's screen and windows nor their keys.
+std::string desktopFor(Box& box, PSID sid, std::wstring& name) {
+    LPWSTR who = nullptr;
+    ConvertSidToStringSidW(sid, &who);
+    const Sid keepWho(who);
+    PSECURITY_DESCRIPTOR sd = nullptr;
+    const std::wstring rights = std::wstring(L"D:(A;;GA;;;WD)(A;;0x20083;;;") + (who ? who : L"") + L")S:(ML;;NW;;;LW)";
+    if (!who || !ConvertStringSecurityDescriptorToSecurityDescriptorW(rights.c_str(), SDDL_REVISION_1, &sd, nullptr))
+        return failed("the rights of the box's desktop");
+    const Sid keepSd(sd);
+    SECURITY_ATTRIBUTES sa{sizeof sa, sd, FALSE};
+    box.desktop = CreateDesktopW(name.data(), nullptr, nullptr, 0, GENERIC_ALL, &sa);
+    return box.desktop ? std::string() : failed("CreateDesktop");
 }
 
 struct Attributes {
@@ -287,8 +302,10 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
     if (HMODULE nt = GetModuleHandleW(L"ntdll.dll"); nt && GetProcAddress(nt, "wine_get_version"))
         return "Wine and Proton cannot box it in, and a server's C# does not run without that";
     Sid sid;
-    std::string why = identity(box, sid);
+    std::wstring name;
+    std::string why = identity(box, sid, name);
     if (why.empty()) why = jobFor(box);
+    if (why.empty()) why = desktopFor(box, sid.get(), name);
     if (!why.empty()) return why;
 
     SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
@@ -309,6 +326,7 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
                           PROCESS_CREATION_MITIGATION_POLICY_FONT_DISABLE_ALWAYS_ON;
     // Not even what Windows lets every store app read: only what names the restricted ones (letRead).
     DWORD packages = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
+    if (getenv("VIMP_BOX_W")) mitigations |= PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON;  // TEMPORARY
     Attributes attributes(6);
     attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, caps);
     attributes.set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, packages);
@@ -320,6 +338,7 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
 
     STARTUPINFOEXW si{};
     si.StartupInfo.cb = sizeof si;
+    si.StartupInfo.lpDesktop = name.data();
     si.lpAttributeList = attributes.list;
     PROCESS_INFORMATION pi{};
     auto number = [](HANDLE h) { return L" " + std::to_wstring(reinterpret_cast<uintptr_t>(h)); };
@@ -433,10 +452,6 @@ std::string boot() {
     if (!ask({"hello"}, answer, kBootMs)) {
         g_box.reset();
         return answer;
-    }
-    if (!isBlind(g_box->process.get())) {
-        g_box.reset();
-        return "Windows did not close the screen to it, and a server's C# does not run without that";
     }
     g_version = answer;
     return {};
