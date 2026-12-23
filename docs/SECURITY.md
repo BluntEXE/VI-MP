@@ -251,8 +251,16 @@ The other player sees relay endpoints. The game server and TURN operator still s
 The TURN credentials sent to each client are readable by that client. Use short-lived credentials and
 keep the signing key on a trusted service. Other resources control their own WebRTC configuration and sharing.
 
-The microphone is opened only for voice chat (`voice=0` in `vimp.ini` turns it off) and by the Settings screen's
-level meter.
+The microphone is opened only for voice chat (`voice=0` in `vimp.ini` turns it off), by the Settings screen's level
+meter, and by a resource page the player allowed.
+
+A resource's page can ask for the microphone or the webcam ([NUI.md](NUI.md#microphone-and-webcam)). Nothing opens
+until the player allows it in the F2 menu, for that server and that resource; no answer is a refusal. A sign the page
+cannot hide shows while they are in use, and the same menu takes the permission back. What an allowed page records it
+can send anywhere, as any web page can, so allow only servers you trust. The webcam's sign relies on the page saying
+that it stopped; the microphone's comes from Windows. The screen can never be captured by a page: the frames'
+permissions policy refuses it and WebView2's `ScreenCaptureStarting` is cancelled. A server is told apart by its
+address, so whoever runs that address later gets the answers given before.
 
 ### Updates
 

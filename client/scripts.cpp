@@ -4397,6 +4397,7 @@ void init(const Env& env, const std::string& dataDir) {
     g_dataDir = dataDir;
     g_enabled = env.enabled;
     nui::init(env.nuiHost, env.log, env.nuiIngame, env.nuiCursor, env.nuiFrame, env.devtoolsOff);
+    nui::mediaInit(dataDir + "vimp-nui-media.txt", env.serverAddress);  // no resource's data folder: the dot is in no name
     nui::onConsole([](const std::string& res, int level, const std::string& text) {
         const std::string line = "nui: [" + res + "] " + text;
         if (g_env.say) g_env.say(line, level == 2 ? concore::ERR : level == 1 ? concore::WARN : concore::INFO);

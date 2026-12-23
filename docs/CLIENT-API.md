@@ -752,6 +752,7 @@ only its script closes it) is shown from the first moment of the join until the 
 
 - `GetParentResourceName()` → current resource name string.
 - `window.invokeNative('openUrl', url)` / `window.open(url)` → opens `https:`, `http:`, or `discord:` links in Windows (rate-limited to 1/s, max 2048 chars).
+- `navigator.mediaDevices.getUserMedia(...)` → the microphone or the webcam, once the player allows it for this server and resource ([NUI.md](NUI.md#microphone-and-webcam)). `getDisplayMedia` is always refused.
 - Runtime JS errors are forwarded (rate-limited) to `vimp.log` and the F8 console. The uncaught ones also trigger [`onClientScriptError`](#script-errors).
 - Type `nui_devtools` in the **F8 console** to inspect your live NUI DOM, network callbacks, and console in WebView2 DevTools.
 - The page's `console.log`, `console.warn`, `console.error` and the like also go to `vimp.log` and the F8 console, as `nui: [resource] ...` (rate-limited).

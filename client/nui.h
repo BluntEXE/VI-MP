@@ -13,6 +13,8 @@
 #include <string>
 #include <vector>
 
+#include "nui_media.h"
+
 namespace nui {
 
 class ResourceStartup {
@@ -116,6 +118,11 @@ void duiClearTexture(uint32_t id);
 // The resource whose page `url` is ("" when it is another address).
 std::string duiResource(const std::string& url);
 
+// The microphone and the webcam (nui_media.h): `file` keeps the player's answers, `server` is the one played on.
+void mediaInit(const std::string& file, const std::string& server);
+nui_media::Permissions& media();
+// While the player answers a page in the F2 menu, the page that holds the keyboard does not get it.
+void suspendKeyboard(bool on);
 // Opens WebView2 DevTools for active resource pages (`nui_devtools` in F8). False if no page window is running.
 bool openDevTools();
 // vimp.asi is unloaded while the game goes on (`reload` in ViceHook's console): the page window goes with it.
