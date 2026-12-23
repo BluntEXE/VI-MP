@@ -259,6 +259,63 @@ bool isBoxed(HANDLE process) {
            reinterpret_cast<TOKEN_GROUPS*>(caps.data())->GroupCount == 0;
 }
 
+// The player's desktops: the one they see, and the one of this process if it is another.
+std::vector<HDESK> playerDesktops(ACCESS_MASK access) {
+    std::vector<HDESK> all;
+    for (const HDESK d : {OpenDesktopW(L"Default", 0, FALSE, access), OpenInputDesktop(0, FALSE, access)})
+        if (d) all.push_back(d);
+    return all;
+}
+
+// The box may have the player's rights to their desktop, and could move there to see the screen. This keeps the box's
+// identity, and no one else, out of it; Windows forgets it when the player signs out.
+std::string shutDesktops(PSID sid) {
+    std::string why = "the player's desktop did not open";
+    for (HDESK d : playerDesktops(READ_CONTROL | WRITE_DAC)) {
+        PACL old = nullptr, made = nullptr;
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        DWORD e = GetSecurityInfo(d, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, &old, nullptr, &sd);
+        const Sid keep(sd);
+        EXPLICIT_ACCESSW ea{};
+        ea.grfAccessPermissions = GENERIC_ALL;
+        ea.grfAccessMode = DENY_ACCESS;
+        ea.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        ea.Trustee.ptstrName = static_cast<LPWSTR>(sid);
+        if (e == ERROR_SUCCESS) e = SetEntriesInAclW(1, &ea, old, &made);  // one that is there already stays one
+        const Sid keepMade(made);
+        if (e == ERROR_SUCCESS) e = SetSecurityInfo(d, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, made, nullptr);
+        CloseDesktop(d);
+        why = e == ERROR_SUCCESS ? "" : failed("closing the player's desktop to C#", e);
+        if (!why.empty()) break;
+    }
+    return why;
+}
+
+// Whether the process could open one of the player's desktops, by Windows' own reckoning. "Yes" when it cannot tell.
+bool seesDesktop(HANDLE process) {
+    HANDLE t = nullptr, c = nullptr;
+    if (!OpenProcessToken(process, TOKEN_QUERY | TOKEN_DUPLICATE, &t)) return true;
+    const Handle token(t);
+    if (!DuplicateToken(t, SecurityIdentification, &c)) return true;
+    const Handle client(c);
+    const std::vector<HDESK> all = playerDesktops(READ_CONTROL);
+    bool sees = all.empty();
+    for (HDESK d : all) {
+        std::vector<uint8_t> sd(65536);
+        SECURITY_INFORMATION what = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
+        DWORD need = 0, granted = 0;
+        BOOL ok = FALSE;
+        PRIVILEGE_SET privileges{};
+        DWORD size = sizeof privileges;
+        GENERIC_MAPPING map{READ_CONTROL, READ_CONTROL, READ_CONTROL, READ_CONTROL};
+        if (!GetUserObjectSecurity(d, &what, sd.data(), static_cast<DWORD>(sd.size()), &need) ||
+            !AccessCheck(sd.data(), c, MAXIMUM_ALLOWED, &map, &privileges, &size, &granted, &ok) || (ok && granted))
+            sees = true;
+        CloseDesktop(d);
+    }
+    return sees;
+}
+
 // A desktop of its own, never shown: the box sees neither the player's screen and windows nor their keys.
 std::string desktopFor(Box& box, PSID sid, std::wstring& name) {
     LPWSTR who = nullptr;
@@ -302,6 +359,7 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
     std::wstring name;
     std::string why = identity(box, sid, name);
     if (why.empty()) why = jobFor(box);
+    if (why.empty()) why = shutDesktops(sid.get());
     if (why.empty()) why = desktopFor(box, sid.get(), name);
     if (!why.empty()) return why;
 
@@ -348,6 +406,7 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
     box.process.reset(pi.hProcess);
     const Handle thread(pi.hThread);
     if (!isBoxed(pi.hProcess)) return "Windows did not box it in, and a server's C# does not run without that";
+    if (seesDesktop(pi.hProcess)) return "the player's screen is open to it, and a server's C# does not run with that";
     box.line.peer = pi.hProcess;
     box.line.wake[cslink::kGame] = box.wakeGame.get();
     box.line.wake[cslink::kHost] = box.wakeHost.get();

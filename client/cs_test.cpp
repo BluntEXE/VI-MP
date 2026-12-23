@@ -4,6 +4,8 @@
 #include "cs.h"
 
 #include <windows.h>
+#include <aclapi.h>
+#include <sddl.h>
 
 #pragma comment(lib, "user32.lib")
 #pragma comment(lib, "gdi32.lib")
@@ -102,6 +104,13 @@ int main(int argc, char** argv) {
     std::string why;
     ULONGLONG t0 = GetTickCount64();
     const bool ok = cs::init((here / "cs").string() + "\\", env, why);
+    for (const char* what : {"desktop", "station"}) {  // TEMPORARY
+        LPWSTR text = nullptr; PSECURITY_DESCRIPTOR sd = nullptr;
+        HANDLE h = *what == 'd' ? (HANDLE)OpenDesktopW(L"Default", 0, FALSE, READ_CONTROL) : (HANDLE)GetProcessWindowStation();
+        GetSecurityInfo(h, SE_WINDOW_OBJECT, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, nullptr, &sd);
+        if (sd) ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION, &text, nullptr);
+        printf("      %s %ls\n", what, text ? text : L"?");
+    }
     check(ok, ok ? ".NET " + cs::version() + " runs in the box, up in " + std::to_string(GetTickCount64() - t0) + " ms" : why);
     if (!ok) return 1;
 
