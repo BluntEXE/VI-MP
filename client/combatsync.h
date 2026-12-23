@@ -430,12 +430,44 @@ void forget(uint16_t id) {
 }
 
 // ---- C5: a copy feels its player's hits ---------------------------------------------------------------------------
-// Its player's health dropping (not by us) plays on the copy what melee_react plays on our own ped: PLAY_PAIN, and a
-// push away from where the hit came from, when that is known: another player's copy whose last shot (within
-// kReactShotMs) went within kReactShotM of it, or one within kReactReachM (a blow). A seated, climbing, swimming or
-// fallen copy only cries. Both natives looked up and guarded as blowFelt does.
+// Its player's health dropping (not by us) makes the copy cry (PLAY_PAIN) and flinch (_TOGGLE_PLAYER_PED_FLINCH, which
+// costs it no health) from where the hit came from, when that is known: another player's copy whose last shot (within
+// kReactShotMs) went within kReactShotM of it, or one within kReactReachM (a blow). Else from its front. A seated,
+// climbing, swimming or fallen copy only cries. The natives are looked up and guarded as blowFelt does.
+// The flinch's Vector3 is where the hit came from, a place and not a direction: the exe takes the ped's position from it
+// (game+0x4BDE000) for the side it came from and how far off it was, less its last argument, and hands both to the ped's
+// animation (game+0x43BF7C0). The place given is always kFlinchFromM off, as tried in the game.
+// Before, the copy was pushed as melee_react pushes our own ped. That hardly showed, and given with the flinch it stops
+// it (measured on a standing copy, 12 of each: the flinch alone moved its upper body 25 cm or more 10 times, with the
+// push 2), so the push is only for a game where the flinch is not there.
 constexpr uint64_t kReactShotMs = 800;
-constexpr float kReactShotM = 2.5f, kReactReachM = 2.2f;
+constexpr float kReactShotM = 2.5f, kReactReachM = 2.2f, kFlinchFromM = 6.0f;
+constexpr uint64_t kFlinch = 0xD4EBCC4AF61C873Aull;
+bool guardedFlinch(Ped p, Vector3 from) {
+    __try {
+        vh::invoke<void>(kFlinch, p, from, 0.0f);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool pushAway(Ped p, const Vector3& v, const Vector3& from, int drop) {
+    float dx = v.x - from.x, dy = v.y - from.y, l = std::max(0.1f, std::sqrt(dx * dx + dy * dy));
+    float f = drop >= 40 ? 5.0f : 3.0f;  // softer than melee_react's: the copy is also being led to its player's pose
+    Vector3 force{};
+    force.x = dx / l * f, force.y = dy / l * f, force.z = f * 0.25f;
+    return guardedPush(p, force);
+}
+// `p` (at `v`) flinches from a hit that came from `from` (null: from its front). False: the native faulted.
+bool flinch(Ped p, const Vector3& v, const Vector3* from) {
+    float h = ENTITY::GET_ENTITY_HEADING(p) * 0.01745329252f;
+    float dx = -std::sin(h), dy = std::cos(h);
+    if (from) {
+        float x = from->x - v.x, y = from->y - v.y, l = std::sqrt(x * x + y * y);
+        if (l > 0.01f) dx = x / l, dy = y / l;
+    }
+    Vector3 at = v;
+    at.x += dx * kFlinchFromM, at.y += dy * kFlinchFromM;
+    return guardedFlinch(p, at);
+}
 
 // Who a hit on `victim` (at `v`) came from: another copy (its position in `from`), or false when not known.
 bool hitFrom(uint16_t victim, const Vector3& v, uint64_t now, Vector3& from) {
@@ -460,13 +492,14 @@ bool hitFrom(uint16_t victim, const Vector3& v, uint64_t now, Vector3& from) {
 }
 
 void hitReact(uint16_t id, Remote& rm, Track& t, uint64_t now) {
-    static int pain = -1, push = -1;  // -1 not looked up, 0 off, 1 on
+    static int pain = -1, push = -1, bend = -1;  // -1 not looked up, 0 off, 1 on
     int owner = rm.haveHealth ? rm.health : 0;
     int drop = t.react.update(owner, rm.haveHealth && rm.dead, t.health.oursAt, now);
     if (!drop || ENTITY::IS_ENTITY_DEAD(rm.ped)) return;
     if (pain < 0) pain = nativeExists(kPlayPain) ? 1 : 0;
     if (push < 0) push = nativeExists(kApplyForce) ? 1 : 0;
-    bool cried = false, pushed = false;
+    if (bend < 0) bend = nativeExists(kFlinch) ? 1 : 0;
+    bool cried = false, pushed = false, flinched = false;
     if (pain == 1) {
         cried = guardedPain(rm.ped);
         if (!cried) {
@@ -476,31 +509,36 @@ void hitReact(uint16_t id, Remote& rm, Track& t, uint64_t now) {
     }
     Vector3 v = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE), from{};
     bool known = hitFrom(id, v, now, from);
-    bool still = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) || PED::IS_PED_RAGDOLL(rm.ped) ||
-                 PED::IS_PED_CLIMBING(rm.ped) || PED::IS_PED_SWIMMING(rm.ped) || rm.stance != 0;
-    if (push == 1 && known && !still) {
-        float dx = v.x - from.x, dy = v.y - from.y, l = std::max(0.1f, std::sqrt(dx * dx + dy * dy));
-        float f = drop >= 40 ? 5.0f : 3.0f;  // softer than melee_react's: the copy is also being led to its player's pose
-        Vector3 force{};
-        force.x = dx / l * f, force.y = dy / l * f, force.z = f * 0.25f;
-        pushed = guardedPush(rm.ped, force);
+    bool busy = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) || PED::IS_PED_RAGDOLL(rm.ped) ||
+                PED::IS_PED_CLIMBING(rm.ped) || PED::IS_PED_SWIMMING(rm.ped);
+    bool still = busy || rm.stance != 0;
+    if (bend == 1 && !busy) {
+        flinched = flinch(rm.ped, v, known ? &from : nullptr);
+        if (!flinched) {
+            bend = 0;
+            logf("react: _TOGGLE_PLAYER_PED_FLINCH faulted on a copy (guarded): no flinch on a copy's hit from now on");
+        }
+    }
+    if (push == 1 && bend != 1 && known && !still) {
+        pushed = pushAway(rm.ped, v, from, drop);
         if (!pushed) {
             push = 0;
             logf("react: APPLY_FORCE_TO_ENTITY faulted on a copy (guarded): no push on a copy's hit from now on");
         }
     }
-    if (often(++g_n.reacts))
-        logf("react: player %u (%s) lost %d health (not by us): its copy %s%s (%u so far)", id, rm.name.c_str(), drop,
-             cried ? "cries" : "does not cry", pushed ? ", pushed away from where the hit came from"
-                                                     : (known ? (still ? ", not pushed (seated, down, climbing or swimming)" : "") : ", not pushed (where from is not known)"),
-             g_n.reacts);
+    if (!often(++g_n.reacts)) return;
+    const char* where = pushed ? ", pushed away from where the hit came from" : "";
+    if (busy) where = " (seated, down, climbing or swimming)";
+    else if (!known) where = " (where the hit came from is not known)";
+    logf("react: player %u (%s) lost %d health (not by us): its copy %s%s%s (%u so far)", id, rm.name.c_str(), drop,
+         cried ? "cries" : "does not cry", flinched ? ", flinches" : "", where, g_n.reacts);
 }
 
 void reactStep(uint64_t now) {
     static bool said = false;
     if (!said) {
         said = true;
-        logf("react: on: a player's health dropping by %d or more, not by us, makes its copy cry and step back from the hit",
+        logf("react: on: a player's health dropping by %d or more, not by us, makes its copy cry and flinch from the hit",
              combat::kReactMinDrop);
     }
     for (auto& [id, rm] : g_remotes) {
