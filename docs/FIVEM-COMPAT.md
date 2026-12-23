@@ -12,8 +12,8 @@ from [FIVEM-NATIVES.md](FIVEM-NATIVES.md), which `tools/compat_report.py` genera
 | Area | Today | Verdict |
 |---|---|---|
 | Lua (server and client) | CfxLua, FiveM's own Lua: its syntax and native vectors. Runs pma-voice unchanged | Done. Matrices and the `glm` library are left out |
-| JavaScript | Server JS in Node.js, behind `vimp_js`; client JS in V8, in a `vimp.asi` built with `VIMP_JS` and `js=1` in `vimp.ini`. Both off by default: [JAVASCRIPT.md](JAVASCRIPT.md) | Done, to be tried with real resources (and the client in the game) |
-| C# | In .NET 10, with FiveM's C# API: the server's behind `vimp_csharp`, the game's behind `VIMP_CSHARP` and `cs` in `vimp.ini` (all off by default): [CSHARP.md](CSHARP.md) | Done on both sides, to be tried with real resources and in game |
+| JavaScript | Server JS in Node.js, always on; client JS in V8, in a `vimp.asi` built with `VIMP_JS` and `js=1` in `vimp.ini` (off by default): [JAVASCRIPT.md](JAVASCRIPT.md) | Server: done, tried with screenshot-basic and npwd. Client: done, to be tried with real resources in the game |
+| C# | In .NET 10, with FiveM's C# API: the server's always on, the game's behind `VIMP_CSHARP` and `cs` in `vimp.ini` (off by default): [CSHARP.md](CSHARP.md) | Server: done, tried with vMenu's. Client: done, to be tried with real resources in the game |
 | Events | The basics, `playerConnecting` with deferrals | Fully possible. Missing: resource and game events |
 | Exports | Done between Lua resources | Fully possible, including the `__cfx_export_` scheme bridges use |
 | Game natives | 1501 by name | Partial forever: GTA VI shares only 26 % of GTA V's names |
@@ -117,11 +117,11 @@ for them, as untrusted.
 
 ### JavaScript
 
-**Server: exists, off by default.** With `set vimp_js 1` (Node.js is in the release's runtimes zip), a resource's server
-JS runs in one Node process, with FiveM's server JS API and Node's modules, next to its Lua (option 1 below). The API
+**Server: exists, always on.** A resource's server JS (Node.js is in the release's runtimes zip)
+runs in one Node process, with FiveM's server JS API and Node's modules, next to its Lua (option 1 below). The API
 is the resource's Lua state underneath, so JS and Lua share events, exports, commands and state bags. A call into the
-server costs about 40 µs. [JAVASCRIPT.md](JAVASCRIPT.md) has the details and limits. Without `vimp_js`, `.js` scripts
-are skipped with a warning that says how to turn it on.
+server costs about 40 µs. [JAVASCRIPT.md](JAVASCRIPT.md) has the details and limits. Without Node.js, `.js` scripts
+are skipped with a line that says what is missing.
 
 **Client: exists, off by default.** As in FiveM, the client runs V8 without Node (option 2). VI:MP's `vimp.asi` has
 it, and V8 is in the release's runtimes zip; it runs when the player sets `js=1` in `vimp.ini`. It has FiveM's
@@ -139,12 +139,12 @@ Discord bridges, txAdmin) use Node modules, so a JS engine without Node is not e
    (`query`, `single`, `scalar`, `insert`, `update`, `prepare`, `transaction`), written in Rust. ESX, QBCore and ox
    depend on it, and it is the first thing a real server needs.
 
-Option 3 came first (VI:MP's own `oxmysql`); option 1 is what `vimp_js` is.
+Option 3 came first (VI:MP's own `oxmysql`); option 1 is what runs today.
 
 ### C#
 
-**Server: exists, off by default.** With `set vimp_csharp 1` (.NET 10 is in the release's runtimes zip), a resource's
-`.net.dll` assemblies run in one .NET process, with FiveM's server C# API (`CitizenFX.Core`: `BaseScript`, events,
+**Server: exists, always on.** A resource's
+`.net.dll` assemblies run in one .NET 10 process (the runtime is in the release's runtimes zip), with FiveM's server C# API (`CitizenFX.Core`: `BaseScript`, events,
 exports, ticks, commands, `API.*`). Each resource has its own load context, as each FiveM resource has its own
 AppDomain. As for JavaScript, the API is the resource's Lua state underneath, so C#, Lua and JS share events, exports,
 commands and state bags. A native call costs about 36 µs. [CSHARP.md](CSHARP.md) has the details and limits.
@@ -582,9 +582,8 @@ Tested with `cargo test`, the pma-voice server with a bot joining radio 5, and t
 5. Native `oxmysql` and `PerformHttpRequest`.
 6. NUI with WebView2: done (`docs/NUI.md`).
 7. Emulated natives in batches: entity creation, blips, text and markers, controls.
-8. JavaScript: done behind switches ([JAVASCRIPT.md](JAVASCRIPT.md)), server in Node (`vimp_js`) and client in V8
-   (`VIMP_JS`). C#: done behind switches ([CSHARP.md](CSHARP.md)), server (`vimp_csharp`) and client (`VIMP_CSHARP`,
-   `cs`), in .NET 10. Then txAdmin.
+8. JavaScript ([JAVASCRIPT.md](JAVASCRIPT.md)): done, server in Node and client in V8 (`js`, off by default). C#
+   ([CSHARP.md](CSHARP.md)): done, server and client (`cs`, off by default), in .NET 10. Then txAdmin.
 
 ## Decisions taken
 
@@ -598,7 +597,7 @@ Tested with `cargo test`, the pma-voice server with a bot joining radio 5, and t
 3. **Population: a world with players only.** No shared traffic or pedestrians.
 4. **JavaScript: a native `oxmysql`.** The plan is an `oxmysql` resource of our own, written in Rust, with the same
    exports (`query`, `single`, `scalar`, `insert`, `update`, `prepare`, `transaction` and their `_async` variants,
-   plus `MySQL.*`). Done, on SQLite. Full Node, for server resources in JavaScript, came after: `vimp_js`.
+   plus `MySQL.*`). Done, on SQLite. Full Node, for server resources in JavaScript, came after.
 5. **`GetGameName()` answers `fivem`.** Done, with `IsVimp()`.
 6. **Lua: CfxLua.** Done, with native vectors; see section 1.
 

@@ -147,8 +147,8 @@ Nothing else is contacted: no analytics, no telemetry, no crash reporting, no ac
   text into its SQL (`'; DROP TABLE users; --`) is open to injection, as on FiveM. Parameters (`?`, `@name`) are
   never read as SQL. Which resources to trust is the server owner's call.
 - **A resource is code with the server's rights**, as in FiveM: its Lua can read and write files and start
-  programs on the machine, and so can its JavaScript when `vimp_js` is on (it runs in Node.js, with all of Node) and
-  its C# when `vimp_csharp` is on (it runs in .NET, with all of .NET).
+  programs on the machine, and so can its JavaScript (it runs in Node.js, with all of Node) and
+  its C# (it runs in .NET, with all of .NET).
   Install resources from people you trust, and read what a new one does.
 - **Admin rights by name or address**: `identifier.vimp:<name>` is whatever name a player types, and
   `identifier.ip:<address>` is shared by everyone behind one router. The console warns when either is given a right.

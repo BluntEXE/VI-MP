@@ -228,8 +228,6 @@ The settings most servers touch (all of them, with defaults, are in
 | `vimp_db` | `vimp.db` | Where resources keep their data (SQLite; for MariaDB or MySQL see [RESOURCES.md](RESOURCES.md)) |
 | `vimp_db_strict` | `1` | Keeps a resource's SQL inside the database: no other files (`ATTACH`, `VACUUM`), no `load_extension`, no `vimp_kvp`. Resources still share all their tables. `0` only for a resource that needs it |
 | `vimp_server_keys` | `1` | Players with per-server keys keep their license and cannot be impersonated with a key taken elsewhere ([SERVER-KEYS.md](SERVER-KEYS.md)) |
-| `vimp_js` | `0` | `1` runs the resources' server JavaScript, in the Node.js of the `node` folder beside `vimp-server` ([JAVASCRIPT.md](JAVASCRIPT.md)) |
-| `vimp_csharp` | `0` | `1` runs the resources' server C#, in the .NET of the `dotnet` folder beside `vimp-server`, with the C# host of its `cs` folder ([CSHARP.md](CSHARP.md)) |
 
 VI:MP itself gives players no commands to make cars or teleport, and the `empty` world has no traffic: a freeroam
 server that wants them adds a resource (`CreateVehicle`, `SetEntityCoords`), for example the trainer, `vimp-trainer`.
@@ -386,15 +384,14 @@ scripts: keep secrets in server scripts, which never leave your machine.
 ### JavaScript and C# resources
 
 Most resources are Lua, which needs nothing. A resource can also have JavaScript or C# (see
-[RESOURCES.md](RESOURCES.md#lua-javascript-and-c)); both are off until you turn them on:
+[RESOURCES.md](RESOURCES.md#lua-javascript-and-c)). The server runs them as soon as it has their runtimes:
 
 1. **Get the runtimes.** Download `VI-MP-runtimes-v<version>-x64.zip` from the same release page as VI:MP and
    extract it into the server's VI:MP folder, so `node`, `dotnet` and `v8` sit beside `vimp-server`. Updates keep
    them; take the zip again only when a release's notes say the runtimes changed. (Or install Node.js 18+ or the
    .NET 10 runtime yourself and point `vimp_js_node` / `vimp_dotnet` at them.)
-2. **Turn them on** in `server.cfg`, before the `ensure` lines: `set vimp_js 1` for server JavaScript,
-   `set vimp_csharp 1` for server C#. The console then says `[js] Node.js ... runs the resources' server JavaScript`
-   (or `[cs] .NET ...`). Without them, a resource's JS or C# is skipped and its Lua still runs.
+2. **Start the resource** as any other. The console says `[js] Node.js ... runs the resources' server JavaScript`
+   (or `[cs] .NET ...`). Without the runtime, a line says what is missing and only the resource's Lua runs.
 3. **Tell your players** if your resources have client JavaScript or C#: each player needs the runtimes zip too, and
    `js=1` in `vimp.ini`; client C# also needs your server's address in their `cs=`. A player without them still
    joins, and gets only the Lua part.
