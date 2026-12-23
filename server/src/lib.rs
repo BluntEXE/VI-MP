@@ -4749,12 +4749,12 @@ impl Core {
         self.hand_over(net, id, blob::OWNER_PUSHED);
     }
 
-    /// Vehicle `net` is on the hitch of a truck another player than `id` drives (its NODE_TOW): it goes with that truck.
+    /// Vehicle `net` is on the hitch or the tow hook of a truck another player than `id` drives (its NODE_TOW): it goes with that truck.
     fn towed_by_another(&self, id: u16, net: u16) -> bool {
         self.entities.values().any(|e| {
             e.kind == ENTITY_VEHICLE
                 && e.seats.get(&-1).is_some_and(|s| s.0 != id)
-                && e.nodes.get(&vimp_proto::NODE_TOW).and_then(|(_, d)| vimp_proto::read_tow(d)) == Some(net)
+                && e.nodes.get(&vimp_proto::NODE_TOW).and_then(|(_, d)| vimp_proto::read_tow(d)).is_some_and(|t| t.0 == net)
         })
     }
 

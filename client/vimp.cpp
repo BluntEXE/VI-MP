@@ -540,6 +540,7 @@ namespace towsync {  // towsync.h, after ridesync.h
 bool onNode(uint16_t truck, uint8_t node, uint16_t version, const std::vector<uint8_t>& d);
 void step(Ped me, uint64_t now);
 void hello();
+bool hangs(uint16_t net);
 }  // namespace towsync
 namespace fuelsync {  // fuelsync.h, after towsync.h
 bool onNode(uint16_t net, uint8_t node, uint16_t version, const std::vector<uint8_t>& d, uint64_t now);
@@ -5090,10 +5091,12 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         rm.carCanTurn = !rm.carBoat && canAssistTurn(rm.spawnedModel);
     }
     bool isBoat = rm.carBoat == 1;
+    // On a tow truck's hook (V13): nose up, also at a standstill. Held at its pose, nothing left to its wheels.
+    const bool hangs = towsync::hangs(id);
     // Near ground and not rising/falling steeply: keep wheels on our terrain rather than snapping into it or
     // driving suspension downward into bump-stops.
     bool nearGround = curAgl >= 0.0f && curAgl < 1.35f;
-    bool grounded = !isBoat && (wheels || (nearGround && p.vel[2] > -2.5f && p.vel[2] < 2.5f && dz < 1.0f));
+    bool grounded = !isBoat && !hangs && (wheels || (nearGround && p.vel[2] > -2.5f && p.vel[2] < 2.5f && dz < 1.0f));
     float poseHoriz = std::hypot(p.vel[0], p.vel[1]);
     float poseSpeed = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1] + p.vel[2] * p.vel[2]);
 
@@ -5104,7 +5107,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         bool moving = poseHoriz > 2.0f;
         float wantLift = moving ? g_cfg.carSnapLiftMoving : std::min(g_cfg.carSnapLift, 0.05f);
         float placeZ = p.pos[2] + wantLift;
-        if (!isBoat) {
+        if (!isBoat && !hangs) {
             float gz = 0.0f;
             if (guardedGroundZ(p.pos[0], p.pos[1], p.pos[2] + 2.0f, gz) && std::fabs(p.pos[2] - gz) < 2.0f) {
                 float rideMin = rm.carRideH > 0.0f ? rm.carRideH : 0.22f;
@@ -5204,7 +5207,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     bool settled = isBoat || wheels || std::fabs(dz) < 0.15f || (nearGround && curAgl <= rideMax);
     bool stillBoundIn = grounded ? (settled && errH < 0.3f && std::fabs(dz) < 1.2f) : (err < 0.3f);
     bool stillBoundOut = grounded ? (errH < 0.6f && std::fabs(dz) < 1.5f) : (err < 0.6f);
-    if (snap) rm.carStill = false;
+    if (snap || hangs) rm.carStill = false;
     else if (rm.carStill) rm.carStill = poseSpeed < 0.6f && stillBoundOut;
     else rm.carStill = poseSpeed < 0.3f && stillBoundIn;
     bool still = rm.carStill;
@@ -5236,7 +5239,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
             if (g_cfg.carLift > 0.0f && wheels && dz > 0.15f && dz <= 1.0f) vz += std::clamp(dz * g_cfg.carLift, 0.0f, 1.0f);
         } else {
             if (!rm.carAirSince) rm.carAirSince = now;
-            if (isBoat || (rm.carAirSince && now - rm.carAirSince > 500)) {
+            if (isBoat || hangs || (rm.carAirSince && now - rm.carAirSince > 500)) {
                 vz = p.vel[2] + std::clamp(dz * pull, -6.0f, 6.0f);
                 ++rm.carAirN;
             } else {

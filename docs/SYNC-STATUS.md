@@ -99,7 +99,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | V10 | A car left parked | Done | A parked car whose pose is tilted as on its driver's slope now rests on our ground (only its heading is set): it rocked and crept forward in the 19-12 synctest, not yet checked in the game | 95 |
 | V11 | The owner leaves the server while driving | Done | | 100 |
 | V12 | Two players in a car, the driver with lag | Partial | To be checked | 50 |
-| V13 | Towing, hooking and unhooking a trailer | Untested | A trailer is shared by who drives the truck, goes with it in every game, and passes to whoever takes the wheel next, hooked on (#571). Measured with bots; not yet checked in the game. Tow trucks (a car on a hook) are not covered | 50 |
+| V13 | Towing, hooking and unhooking a trailer, or a car on a tow truck's hook | Untested | A trailer is shared by who drives the truck, goes with it in every game, and passes to whoever takes the wheel next, hooked on (#571). Measured with bots; not yet checked in the game. A car on a tow truck's hook goes the same way since the node says how it is held: its copy hangs at its pose, nose up, also at a standstill. The tow truck's natives were read in the exe and never seen working | 50 |
 | V14 | Pushing a stopped car by hand or with another car | Untested | A car no one drives goes to the player whose ped or car pushes it (blob PUSH, after a 3 s hold between hand-overs; #337), so it moves in their game and the others see it pushed. Not yet checked in the game | 65 |
 
 ## Vehicle state and damage
