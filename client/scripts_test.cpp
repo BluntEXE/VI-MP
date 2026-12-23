@@ -69,6 +69,13 @@ VH_API uint64_t* nativeCall() {
     } else if (g_nativeId == 0x6C660BB25792A0F9ull) {  // GET_ENTITY_COORDS
         float v[4] = {-2349.1f, -5531.3f, 7.0f, 0};
         memcpy(g_cells, v, sizeof v);
+    } else if (g_nativeId == 0x95BE623A0D24F67Eull || g_nativeId == 0x9749C5EA51F1FB46ull) {
+        // Only the two cells returned by PLAYER_PED_ID identify the ped. Echo the speed vector's flag.
+        const bool speed = g_nativeId == 0x95BE623A0D24F67Eull;
+        if (g_pushedN == (speed ? 3 : 2) && g_pushed[0] == 0x1111 && g_pushed[1] == 0x2222) {
+            float v[4] = {1, -2, speed ? static_cast<float>(g_pushed[2]) : 3.0f, 0};
+            memcpy(g_cells, v, sizeof v);
+        }
     } else if (g_nativeId == 0xD1F0E9882BD42914ull) {  // DOES_ENTITY_EXIST
         g_cells[0] = !g_goneEntity || g_pushed[0] != g_goneEntity;
     } else if (g_nativeId == 0xD21824F5CAB09D98ull && g_pushedN == 1) {  // IS_MODEL_A_VEHICLE
@@ -1205,6 +1212,12 @@ int pedTest() {
         isVehicle(0x8000000000000000)
         isVehicle('0xffffffff80000000') -- explicit 64-bit key in the ambiguous range
         isVehicle('0xffffffffffffffff') -- explicit 64-bit key, not signed JOAAT -1
+        local relative = GetEntitySpeedVector(ped, true)
+        local world = Citizen.InvokeNative(0x95BE623A0D24F67E, ped, false)
+        local rotation = GetEntityRotationVelocity(ped)
+        local rawRotation = Citizen.InvokeNative(0x9749C5EA51F1FB46, ped)
+        assert(relative == vector3(1, -2, 1) and world == vector3(1, -2, 0), 'speed vector arguments')
+        assert(rotation == vector3(1, -2, 3) and rawRotation == rotation, 'rotation velocity arguments')
         -- A coroutine of the script's own is no thread: an error, and no ped asked for that nobody would get.
         local ok, err = pcall(coroutine.wrap(function() CreatePed(4, 'player_story000_01', 1, 2, 3, 1.5) end))
         assert(not ok and err:find('outside a thread'))
