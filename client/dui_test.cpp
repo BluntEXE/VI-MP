@@ -35,7 +35,7 @@ b.onclick=()=>paint('#a01050');
 addEventListener('wheel',e=>paint(e.deltaY<0?'#0090c0':'#ff0000'));
 addEventListener('message',e=>{const d=e.data;
  if(d.color)paint(d.color);
- if(d.size)paint(innerWidth===d.size[0]&&innerHeight===d.size[1]?'#105020':'#ff0000');
+ if(d.size)paint(Math.abs(innerWidth-d.size[0])<5&&Math.abs(innerHeight-d.size[1])<5?'#105020':'#ff0000');
  if(d.ask)fetch('https://'+GetParentResourceName()+'/hello',{method:'POST',body:JSON.stringify({n:7})})
   .then(r=>r.json()).then(j=>paint(j.color))});
 </script></body></html>)html";

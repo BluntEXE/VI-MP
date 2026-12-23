@@ -51,6 +51,12 @@ fn said(h: &mut Helper) -> (String, String) {
     (call[2].trim_matches('"').to_string(), call[3].clone())
 }
 
+/// `text`'s two numbers, within the pixels a page drawn smaller is rounded to.
+fn near(text: &str, between: &str, want: [i32; 2]) -> bool {
+    let got: Vec<i32> = text.split(between).filter_map(|n| n.parse().ok()).collect();
+    got.len() == 2 && got.iter().zip(want).all(|(a, b)| (a - b).abs() <= 4)
+}
+
 fn site() -> (String, mpsc::Receiver<String>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/", listener.local_addr().unwrap());
@@ -109,7 +115,16 @@ fn a_dui_has_its_page_messages_callbacks_and_mouse() {
     h.send(TO_DUI_OPEN, &["2", "https://cfx-nui-tv/index.html", "500", "3000"]);
     assert_eq!(said(&mut h).0, "loaded");
     h.send(TO_DUI_MESSAGE, &["2", r#"{"size":1}"#]);
-    assert_eq!(said(&mut h).0, "500x3000");
+    let size = said(&mut h).0;
+    assert!(near(&size, "x", [500, 3000]), "{size}");
+    h.send(TO_DUI_MESSAGE, &["2", r#"{"drawn":1}"#]);
+    assert_eq!(said(&mut h).0, "drawn");
+    std::thread::sleep(Duration::from_secs(2));
+    h.send(TO_DUI_MOUSE, &["2", "move", "400", "2900"]);
+    h.send(TO_DUI_MOUSE, &["2", "down", "left", "0"]);
+    h.send(TO_DUI_MOUSE, &["2", "up", "left", "0"]);
+    let click = said(&mut h).0;
+    assert!(near(click.trim_start_matches("click "), ",", [400, 2900]), "{click}");
     h.send(TO_DUI_CLOSE, &["2"]);
 
     let (url, got) = site();

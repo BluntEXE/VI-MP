@@ -81,6 +81,12 @@ pub fn fit(w: u32, h: u32, max_w: i32, max_h: i32) -> f64 {
     side(w, max_w).min(side(h, max_h)).min(1.0)
 }
 
+/// `scale` as WebView2's rasterization scale, which stops at 0.5, and the page's zoom for the rest.
+fn split_scale(scale: f64) -> (f64, f64) {
+    let raster = scale.max(0.5);
+    (raster, scale / raster)
+}
+
 /// FiveM's names of the mouse buttons, as numbers of the DevTools protocol's `buttons` too.
 fn button(name: &str) -> Option<(u32, &'static str, u32)> {
     match name.to_ascii_lowercase().as_str() {
@@ -93,8 +99,9 @@ fn button(name: &str) -> Option<(u32, &'static str, u32)> {
 
 /// The mouse a script moves over a DUI (`SendDuiMouse...`), as DevTools protocol events. Its places are in the page's
 /// pixels.
-#[derive(Default)]
 pub struct Mouse {
+    /// The page's own zoom (`split_scale`): the protocol's places are before it.
+    zoom: f64,
     x: i32,
     y: i32,
     held: u32,
@@ -102,31 +109,36 @@ pub struct Mouse {
 }
 
 impl Mouse {
+    fn new(zoom: f64) -> Self {
+        Mouse { zoom, x: 0, y: 0, held: 0, clicks: Default::default() }
+    }
     /// `kind`: `move` (x, y), `down` / `up` (a button's name) or `wheel` (deltaY, deltaX; up and left are positive, as
     /// FiveM's Chromium takes them).
     pub fn event(&mut self, kind: &str, a: &str, b: &str, now_ms: u64) -> Option<String> {
         let num = |s: &str| s.parse::<f64>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(-100_000.0, 100_000.0) as i32);
         let (x, y) = (self.x, self.y);
+        let (px, py) = (f64::from(x) * self.zoom, f64::from(y) * self.zoom);
         match kind {
             "move" => {
                 (self.x, self.y) = (num(a)?, num(b)?);
-                Some(format!(r#"{{"type":"mouseMoved","x":{},"y":{},"buttons":{}}}"#, self.x, self.y, self.held))
+                let (x, y) = (f64::from(self.x) * self.zoom, f64::from(self.y) * self.zoom);
+                Some(format!(r#"{{"type":"mouseMoved","x":{x},"y":{y},"buttons":{}}}"#, self.held))
             }
             "down" => {
                 let (n, name, bit) = button(a)?;
                 self.held |= bit;
                 let count = self.clicks.press(n, x, y, now_ms, 500, 4);
-                Some(format!(r#"{{"type":"mousePressed","x":{x},"y":{y},"button":"{name}","buttons":{},"clickCount":{count}}}"#, self.held))
+                Some(format!(r#"{{"type":"mousePressed","x":{px},"y":{py},"button":"{name}","buttons":{},"clickCount":{count}}}"#, self.held))
             }
             "up" => {
                 let (_, name, bit) = button(a)?;
                 self.held &= !bit;
                 let count = self.clicks.count().max(1);
-                Some(format!(r#"{{"type":"mouseReleased","x":{x},"y":{y},"button":"{name}","buttons":{},"clickCount":{count}}}"#, self.held))
+                Some(format!(r#"{{"type":"mouseReleased","x":{px},"y":{py},"button":"{name}","buttons":{},"clickCount":{count}}}"#, self.held))
             }
             "wheel" => {
                 let (dy, dx) = (num(a)?, num(b)?);
-                Some(format!(r#"{{"type":"mouseWheel","x":{x},"y":{y},"deltaX":{},"deltaY":{},"buttons":{}}}"#, -dx, -dy, self.held))
+                Some(format!(r#"{{"type":"mouseWheel","x":{px},"y":{py},"deltaX":{},"deltaY":{},"buttons":{}}}"#, -dx, -dy, self.held))
             }
             _ => None,
         }
@@ -312,7 +324,9 @@ impl Duis {
         install_cfx_nui_protocol(&webview, self.files.clone(), self.native.clone(), self.writer.clone());
         game_like(&webview);
         ask_nothing(&webview).map_err(|e| format!("cannot turn its permissions off: {e}"))?;
-        set_page_scale(&webview, scale);
+        let (raster, zoom) = split_scale(scale);
+        set_page_scale(&webview, raster);
+        webview.zoom(zoom).map_err(|e| format!("cannot set its zoom: {e}"))?;
         cdp(&webview, "Emulation.setFocusEmulationEnabled", r#"{"enabled":true}"#);
         unsafe { ShowWindow(window.hwnd() as isize, SW_SHOWNOACTIVATE) };
 
@@ -349,7 +363,7 @@ impl Duis {
             root_ready: false,
             web_ready: false,
             queued: Vec::new(),
-            mouse: Mouse::default(),
+            mouse: Mouse::new(zoom),
         })
     }
 
@@ -567,7 +581,7 @@ mod tests {
 
     #[test]
     fn the_scripts_mouse_becomes_mouse_events() {
-        let mut m = Mouse::default();
+        let mut m = Mouse::new(1.0);
         assert_eq!(m.event("move", "10", "20.7", 0).unwrap(), r#"{"type":"mouseMoved","x":10,"y":20,"buttons":0}"#);
         assert_eq!(
             m.event("down", "left", "", 0).unwrap(),
@@ -580,6 +594,14 @@ mod tests {
         assert!(m.event("wheel", "120", "0", 200).unwrap().contains(r#""deltaY":-120"#));
         assert_eq!(m.event("move", "NaN", "1", 0), None);
         assert_eq!(m.event("down", "fourth", "", 0), None);
+    }
+
+    #[test]
+    fn a_small_scale_is_part_zoom() {
+        assert_eq!(split_scale(1.0), (1.0, 1.0));
+        assert_eq!(split_scale(0.5), (0.5, 1.0));
+        assert_eq!(split_scale(0.25), (0.5, 0.5));
+        assert!(Mouse::new(0.5).event("move", "400", "2901", 0).unwrap().contains(r#""x":200,"y":1450.5"#));
     }
 
     #[test]
