@@ -22,6 +22,7 @@
 #include "native_prompts.h"
 #include "blip_legend.h"
 #include "blip_scale.h"
+#include "kvp_namespace.h"
 #include "scripts.h"
 #include "scriptvehiclejobs.h"
 #include "voice.h"
@@ -664,6 +665,7 @@ int settingTest() {
     }
     scripts::Env env;
     env.nuiIngame = false;
+    env.serverAddress = "127.0.0.1:7788";  // storage is kept per server (kvp_namespace.h)
     env.log = [](const char* line) {
         std::printf("%s\n", line);
         if (std::strstr(line, "script error")) ++g_errors;
@@ -749,9 +751,10 @@ int settingTest() {
         assert(not GetVimpSetting("show"))
     )lua");
     scripts::reset();
-    const std::string file = std::string(dir) + "\\vimp-kvp-setting_a.txt";
-    const std::string caseFile = std::string(dir) + "\\vimp-kvp-Case.txt";
-    if (!DeleteFileA(file.c_str()) || !DeleteFileA(caseFile.c_str()) || !RemoveDirectoryA(dir)) {
+    bool cleaned = true;
+    for (const char* name : {"setting_a", "Case", "case"})
+        cleaned = DeleteFileA(kvp_namespace::file(dir, env.serverAddress, name).string().c_str()) && cleaned;
+    if (!cleaned || !RemoveDirectoryA(dir)) {
         std::printf("cannot clean isolated test directory %s\n", dir);
         ++g_errors;
     }
