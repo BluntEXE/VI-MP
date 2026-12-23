@@ -10,7 +10,7 @@
 #  ifndef NOMINMAX
 #    define NOMINMAX
 #  endif
-#  include <Windows.h>
+#  include <windows.h>
 #  include "hook_memory.hpp"
 #  define VISE_VFS_PENGVIN 0
 #elif defined(VIMP_PENGVIN) && defined(__x86_64__)
