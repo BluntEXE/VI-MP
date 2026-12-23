@@ -1715,6 +1715,7 @@ struct Remote {
     bool meleeFacedSaid = false;       // melee_at_us=0: "faces us" logged for this fight
     bool meleeOn = false;
     uint64_t meleeAt = 0, meleeTasked = 0;
+    uint64_t reactsAt = 0;             // its copy reacts to a blow since then
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
     bool meleeLeashed = false;         // fighting, but walking back to its pose (anim::meleeLeashed)
     uint32_t meleeLeashes = 0;

@@ -189,6 +189,7 @@ inline bool meleeLeashed(bool leashed, float offPoseM) { return leashed ? offPos
 constexpr uint64_t kMeleeAiAfterMs = 1500;
 constexpr uint64_t kMeleeMoveWaitMs = 900;   // a move that has not started by then is dropped
 constexpr uint64_t kMeleeMoveAskMs = 120;    // told and nothing plays yet: cut (it gets up from a fall) and told again after this
+constexpr int kMeleeMoveAsks = 5;             // told this often: a move this game does not know (it plays others instead)
 constexpr uint64_t kMeleeMoveHoldMs = 900;   // the blow is over by then; the game keeps the move for up to 2.8 s
 inline bool meleeAiFights(bool movesHeard, uint64_t sinceFightMs) { return !movesHeard && sinceFightMs >= kMeleeAiAfterMs; }
 // The copy's move is over: the game went on to another of its own, or only holds the pose after the blow.
@@ -202,6 +203,11 @@ inline bool ownMove(uint32_t current, bool reaction, uint32_t wanted, uint32_t p
     return current && !reaction && current != wanted && current != playing && !aiFights;
 }
 
+// A copy knocked down here lies for up to 6 s (23-12), whatever its player does. Once its player has gone from there it
+// gets up at once and follows.
+constexpr uint64_t kReactionKeepMs = 600;
+inline bool reactionCut(uint64_t sinceMs, float offPoseM) { return sinceMs >= kReactionKeepMs && offPoseM > kMeleeLeashM; }
+
 // What to do this frame with the move a copy is told. `plays`: it plays that move now; `current`: the move it plays (0
 // between moves, or not known); `asks`: how many times it was told this one. A copy that plays the move before it was
 // ever told is still in its player's previous one, the same (two jabs in a row): cut and told, like any other move. So is
@@ -209,7 +215,7 @@ inline bool ownMove(uint32_t current, bool reaction, uint32_t wanted, uint32_t p
 enum class MoveDo { Wait, Tell, CutAndTell, Plays, TooLate };
 inline MoveDo moveStep(bool plays, uint32_t current, int asks, uint64_t sinceMs, uint64_t sinceAskMs, bool ordersOk) {
     if (plays && asks) return MoveDo::Plays;
-    if (sinceMs > kMeleeMoveWaitMs) return MoveDo::TooLate;
+    if (sinceMs > kMeleeMoveWaitMs || (asks >= kMeleeMoveAsks && current)) return MoveDo::TooLate;
     if (!ordersOk) return MoveDo::Wait;
     if (current || plays) return MoveDo::CutAndTell;
     if (!asks) return MoveDo::Tell;

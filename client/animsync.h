@@ -1451,6 +1451,8 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         rm.movePlaying = 0;
         meleeLetGo(rm);
     }
+    if (!cur || !m.reaction) rm.reactsAt = 0;
+    else if (!rm.reactsAt) rm.reactsAt = now;
     if (rm.movePlaying && !rm.moveWant && anim::moveOver(rm.movePlaying, cur, now - rm.movePlayAt)) {
         rm.movePlaying = 0;
         meleeLetGo(rm);
@@ -1490,7 +1492,9 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         rm.movePlaying = 0;
     }
     bool person = false;
-    const Entity target = meleeTarget(rm, person);
+    Entity target = meleeTarget(rm, person);
+    // The game starts no blow at someone dead: at the air then, as its player's goes on (23-12: 0 of 11 shown).
+    if (target.valid() && ENTITY::IS_ENTITY_DEAD(target)) target = Entity{};
     // The person is shielded from the copy's blow (the real hits come as NPC_HURT and its owner's health).
     if (person) npcsync::shield(rm.melee.target, now + 2500);
     if (rm.melee.target == g_myId && !g_cfg.meleeAtUs) PED::SET_PED_RELATIONSHIP_GROUP_HASH(rm.ped, static_cast<Hash>(kCivGroup));
@@ -1757,6 +1761,14 @@ void meleeWatch(Ped me, uint64_t now) {
 // 2 s at most. True: the copy gets no walk order this frame.
 bool meleeRemote(uint16_t id, Remote& rm, const float pose[3], uint64_t now) {
     meleeMoveFrame(id, rm, now);
+    if (rm.reactsAt && !rm.moveWant && !rm.dead) {
+        Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        if (anim::reactionCut(now - rm.reactsAt, std::hypot(c.x - pose[0], c.y - pose[1])) && pedOrdersOk(rm.ped)) {
+            TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
+            rm.reactsAt = 0;
+            meleeLetGo(rm);
+        }
+    }
     // A player's fight often ends with the blow still in the air (0.5-1 s each, 21-12): the copy's move goes on to its end.
     if (rm.movePlaying && !rm.moveWant) {
         meleeSlide(rm, pose, now);

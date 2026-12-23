@@ -168,6 +168,7 @@ static void whatIsSaid() {
 
 static void steps() {
     const uint64_t never = 1'000'000;
+    CHECK(!reactionCut(5000, 1.0f) && !reactionCut(kReactionKeepMs - 1, 4.0f) && reactionCut(kReactionKeepMs, 1.6f));
     CHECK(moveStep(false, 0, 0, 0, never, true) == MoveDo::Tell);
     CHECK(moveStep(false, kHook, 0, 0, never, true) == MoveDo::CutAndTell);
     CHECK(moveStep(true, kJab, 0, 0, never, true) == MoveDo::CutAndTell);  // still in the same one from before
@@ -178,6 +179,9 @@ static void steps() {
     CHECK(moveStep(true, kJab, 1, 50, 50, true) == MoveDo::Plays);
     CHECK(moveStep(false, 0, 3, kMeleeMoveWaitMs + 1, 50, true) == MoveDo::TooLate);
     CHECK(moveStep(false, kHook, 0, 10, never, false) == MoveDo::Wait);
+    CHECK(moveStep(false, kHook, kMeleeMoveAsks - 1, 200, 35, true) == MoveDo::CutAndTell);
+    CHECK(moveStep(false, kHook, kMeleeMoveAsks, 200, 35, true) == MoveDo::TooLate);  // not a move of this game
+    CHECK(moveStep(true, kJab, kMeleeMoveAsks, 200, 35, true) == MoveDo::Plays);
 
     CHECK(!moveOver(kJab, kJab, 100));
     CHECK(moveOver(kJab, kHook, 100) && moveOver(kJab, 0, 100));  // the game's own next move, or none
