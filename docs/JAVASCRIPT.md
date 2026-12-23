@@ -146,7 +146,7 @@ FiveM's client JS API.
   - `Citizen.invokeNative(hash, ...)` calls a native by its hash.
   - A native is looked up the first time a script uses its name. A name that is none is `undefined`.
 - **NUI** through the Lua functions of the same names: `SendNUIMessage`, `RegisterNUICallback`,
-  `RegisterNuiCallbackType` with `on('__cfx_nui:name', (data, cb) => ...)`, and `SetNuiFocus`.
+  `RegisterNuiCallbackType` with `on('__cfx_nui:name', (data, cb) => ...)`, `SetNuiFocus`, and `CreateDui` with [its functions](NUI.md#pages-in-the-world-dui).
 - **The rest of the client API** of VI:MP's Lua: `RegisterCommand`, `ExecuteCommand`, `GetConvar`, KVP, key mappings...
 - **Other globals**:
   - `console`: lines go to `vimp.log` and the F8 console as `[resource] ...`;

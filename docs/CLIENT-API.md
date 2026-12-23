@@ -729,6 +729,14 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 | `GetNuiCursorPosition()` | — | `x: int, y: int` (**px**) | Cursor position in game client-area pixels. |
 | `SetCursorLocation(x, y)` | `x, y: number` (**normalized `0.0..1.0`**) | `boolean` | Moves cursor while game or NUI is foreground. |
 
+### Pages in the world (DUI)
+
+`CreateDui`, `DestroyDui`, `IsDuiAvailable`, `GetDuiHandle`, `SetDuiUrl`, `SendDuiMessage`, `SendDuiMouseMove`,
+`SendDuiMouseDown`, `SendDuiMouseUp` and `SendDuiMouseWheel` are FiveM's. In place of its runtime textures,
+`SetVimpDuiOnEntity(dui, entity)` shows the page on an object's screen, and `SetVimpDuiTexture(dui, width, height)` in
+a render target of the script. An example, the limits and what of FiveM's cannot be offered:
+[NUI.md](NUI.md#pages-in-the-world-dui).
+
 ### The server's loading screen
 
 A resource with `loadscreen 'html/index.html'` in its `fxmanifest.lua` (and `loadscreen_manual_shutdown 'yes'` when

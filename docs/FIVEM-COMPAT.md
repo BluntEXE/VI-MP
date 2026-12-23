@@ -20,7 +20,7 @@ from [FIVEM-NATIVES.md](FIVEM-NATIVES.md), which `tools/compat_report.py` genera
 | FiveM's own functions | [Counts by side](FIVEM-NATIVES.md) | Entity functions depend on which data is synced |
 | State bags | Player, global, entity | Fully possible |
 | Resources | `fxmanifest` (run as Lua), `server.cfg`, hot `restart`/`ensure`/`start`/`stop`/`refresh` | Possible. Missing: cached download |
-| NUI | WebView2 window over the game: `ui_page`, `loadscreen`, messages, callbacks, focus | Done for menus, HUDs and loading screens. No DUI, no exclusive fullscreen |
+| NUI | WebView2 window over the game: `ui_page`, `loadscreen`, messages, callbacks, focus | Done for menus, HUDs, loading screens and pages on objects (DUI). No runtime textures |
 | Voice | Functions that only keep state | Possible with our own voice. It will not be real Mumble |
 | Entities and OneSync | Players synced by hand | Partial. There is no game netcode: each thing is synced separately |
 | ACE permissions | Done | Complete |
@@ -415,7 +415,9 @@ rewriting and HTTP Range requests (`206`). `SendNUIMessage` (table), `SendNuiMes
 `RegisterRawNuiCallback`, `UnregisterRawNuiCallback`, `SetNuiFocus`,
 `SetNuiFocusKeepInput` (`WS_EX_NOACTIVATE` for cursor-only focus; key mappings and voice PTT active when keeping
 input), `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`,
-`GetParentResourceName()`, and `invokeNative('openUrl', url)` work. Missing: DUI and `SendLoadingScreenMessage`.
+`GetParentResourceName()`, and `invokeNative('openUrl', url)` work. `CreateDui` and its functions
+work too, but not FiveM's runtime textures: a page goes on an object with `SetVimpDuiOnEntity`
+([NUI.md](NUI.md#what-fivem-has-and-vimp-cannot-offer)).
 With no page, callbacks that look like "ready" are still called once. In place of the `screenshot-basic` resource,
 `TakeVimpScreenshot(options, cb)` gives a JPEG data URI of the game's frame without the pages on it
 even before a page opens. See [Game frame capture](CLIENT-API.md#game-frame-capture) for the Lua, JS and C# calls.
@@ -438,7 +440,7 @@ it can switch to option 2. Either way these have to be provided: `nui://resource
 `https://cfx-nui-resource/`, `GetParentResourceName()` in the page, callbacks through `fetch`, `SetNuiFocus`,
 `SetNuiFocusKeepInput`, `IsNuiFocused` and `SendLoadingScreenMessage`.
 
-**Not for now.** DUI and runtime textures.
+**Not possible for now.** Runtime textures (`CreateRuntimeTxd`, `AddReplaceTexture`): GTA VI has no natives for them.
 
 ## 8. Voice
 
