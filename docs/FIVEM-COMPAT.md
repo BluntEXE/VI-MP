@@ -319,7 +319,7 @@ can find on each side. Some are stubs. For example, the server's `GetPlayerToken
 | ACE, resource metadata, raw state bags, convars with change listeners, registered commands | Done |
 | Players | `GetPlayerIdentifierByType`, `DoesPlayerExist`, `GetPlayerPing`, `GetPlayerLastMsg` and `TempBanPlayer` work on the server. `SetPlayerName` and `GetPlayerTimeOnline` are not exposed. |
 | Resources | `SaveResourceFile`, `StartResource` and `StopResource` work on the server; the last two act once the calling handler has returned. `ScheduleResourceTick` is a no-op. |
-| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | `PerformHttpRequest` and `PerformHttpRequestAwait`: done (the system's `curl`, off the server's loop). `SetHttpHandler`: possible |
+| HTTP (`PerformHttpRequest`, `SetHttpHandler`) | Done. `PerformHttpRequest` and `PerformHttpRequestAwait` use the system's `curl`, off the server's loop. `SetHttpHandler` answers `/<resource>/...` on the server's TCP port ([SERVER-API.md](SERVER-API.md)) |
 | Entities on the server | `GetEntityHealth`, `GetVehiclePedIsIn` and `GetAllVehicles` already work with the server's synchronized entities. Other functions depend on which data VI:MP syncs. |
 | Buckets and culling | Server scripts can get and set a player or entity's routing bucket. Server Lua has `SetPlayerCullingRadius` and `SetEntityDistanceCullingRadius` for synced players, vehicles and NPCs. |
 | Colshapes | Done, on the server and in the game: players, NPCs and vehicles, not objects |
