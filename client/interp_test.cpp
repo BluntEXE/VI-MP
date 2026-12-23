@@ -236,6 +236,60 @@ int main(int argc, char** argv) {
         check(!interp::hermite(p0, v, p1, v, 0.0f, 0.5f, pos, vel), "a span of 0: straight");
     }
 
+    // A bend and a straight under braking both need a faster response while the pose is fresh.
+    for (float rate : {-0.5f, 0.0f, 0.5f}) {
+        auto pull = [rate](float gap, int age, uint64_t frame) {
+            return interp::bendPull(2.0f, gap, rate, frame, age, rate == 0.0f);
+        };
+        check(pull(0.1f, 100, 50) == 8 && pull(0.4f, 100, 25) == 4, "cap the closing speed on small gaps");
+        check(pull(0.1f, 125, 25) == 5 && pull(0.1f, 150, 25) == 2, "fade the extra pull as the pose ages");
+        check(pull(0.1f, -1, 25) == 2 && pull(0.1f, 70, 0) == 2 && pull(0.1f, 70, 51) == 2,
+              "no extra pull in the past or after a long frame");
+        bool bounded = true;
+        float last = 0;
+        for (int i = 0; i <= 1000; ++i) {
+            float gap = i * 0.001f, speed = gap * pull(gap, 55, 25);
+            bounded &= speed >= last - 1e-6f && speed <= gap * 2 + 1.20001f;
+            last = speed;
+        }
+        check(bounded && pull(0.8f, 55, 25) == 2, "closing speed rises smoothly into the ordinary pull");
+    }
+    check(interp::bendPull(2, 0.1f, 0, 25, 50) == 2 && interp::bendPull(2, 0.1f, 3.1f, 25, 50, true) == 2,
+          "no extra pull on a steady straight or in a spin-out");
+
+    // A copy already turning at the right rate needs no push, even across a full turn.
+    for (float sign : {-1.0f, 1.0f}) {
+        float rate = 0.5f * sign, yaw = 0.005f * sign, estimate = rate;
+        auto turn = [&](float prev, float error, float spin, uint64_t frame) {
+            return interp::turnImpulse(yaw, prev, yaw + error, spin, frame, estimate);
+        };
+        check(turn(-yaw, interp::kTwoPi, rate, 20) == 0.0f, "follow the short arc across the wrap");
+        auto correction = turn(-yaw, sign * 0.02f, rate, 20);
+        check(correction && *correction * sign > 0 && std::fabs(*correction) < 0.17f, "ease out a small heading error");
+        estimate = 0;
+        check(turn(yaw, 0, sign * 2, 55) == sign * 0.17f, "bound a large rate correction");
+        estimate = sign * 1.5f;
+        correction = turn(yaw - sign * 0.03f, 0, rate, 20);
+        check(correction && *correction * sign < 0, "slow a copy that turns too fast");
+        check(!turn(yaw, sign * 0.071f, rate, 20) && !turn(yaw, 0, sign * 3.1f, 20) && !turn(yaw, 0, 0, 20),
+              "use normal rotation for a large error, a spin-out or a straight");
+        check(!turn(yaw, 0, rate, 56) && !turn(yaw, 0, rate, 0) && estimate == 0, "skip a slow frame and reset on lost timing");
+        check(!turn(yaw + sign * 0.2f, 0, rate, 20) && estimate == 0, "discard an abrupt local rotation");
+    }
+
+    check(interp::wakeFraction(0, 1, 25) == 1 && interp::wakeFraction(0.01f, 1, 25) == 1, "never overshoot a short gap");
+    check(interp::wakeFraction(1.025f, 1, 25) == 1 && interp::wakeFraction(0.4f, 1, 101) == 1 &&
+          interp::wakeFraction(0.4f, 1, 0) == 1, "ordinary recovery for large gaps or missing timing");
+    for (float speed : {0.0f, 1.0f, 5.0f, 30.0f}) {
+        bool bounded = true;
+        for (int ms = 1; ms <= 100; ++ms) {
+            float step = interp::wakeFraction(0.65f, speed, ms) * 0.65f;
+            float travel = speed * ms * 0.001f;
+            bounded &= step >= std::min(0.65f, travel) - 1e-5f && step <= std::min(0.65f, travel + 0.01f) + 1e-5f;
+        }
+        check(bounded, "wake by this frame's travel plus at most one centimetre");
+    }
+
     // Angles with their spin (a car's pitch, roll and heading).
     {
         float rate = 0;
