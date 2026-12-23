@@ -353,6 +353,27 @@ void cancelEnter(Ped me, const char* why) {
     logf("passenger: cancelled getting into vehicle %u (%s)", net, why);
 }
 
+// A resource can put us in a passenger seat too (SetPedIntoVehicle, TaskWarpPedIntoVehicle), with no G and so nothing
+// that held the seat: the game's move to the wheel then pulled the driver's copy out, and that threw us out 1.4 to 3 s
+// after sitting down. Beside another player at the wheel, the seat is held as if we had got in by G.
+void holdScriptedSeat(Ped me, uint64_t now) {
+    if (!g_cfg.passengerStay || g.pendCar.valid() || ENTITY::IS_ENTITY_DEAD(me)) return;
+    if (!PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) return;
+    Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+    if (!v.valid() || ENTITY::IS_ENTITY_DEAD(v) || !driverOther(v)) return;
+    int seat = 0;
+    while (seat < 16 && pedInSeat(v, seat) != me) ++seat;
+    if (seat == 16) return;  // at the wheel, or not in a seat yet
+    g.car = v;
+    g.seat = seat;
+    g.since = now;
+    g.leavingUntil = 0;
+    g.leave = paxleave::Leave{};
+    g.sat = false;
+    g.putBack = 0;
+    logf("passenger: in seat %d of vehicle %u without G, #%u at the wheel: the seat is held", seat, netOfVehicle(v), driverOther(v));
+}
+
 // passenger_stay: while we sit in the car we got in by G, in the seat we asked for.
 void stay(Ped me, uint64_t now) {
     // enter_lock_door: the door back as it was once we sit, give up, or after 12 s.
@@ -361,6 +382,7 @@ void stay(Ped me, uint64_t now) {
         else if (PED::IS_PED_IN_VEHICLE(me, g.car, FALSE, FALSE, FALSE)) unlockDriverDoor("we sit");
         else if (now - g.lockedAt > 12000) unlockDriverDoor("12 s passed");
     }
+    if (!g.car.valid()) holdScriptedSeat(me, now);
     if (!g.car.valid()) return;
     bool exists = ENTITY::DOES_ENTITY_EXIST(g.car);
     // Dead, or the car a wreck: the guard would clear our tasks and put us back in the seat about every frame.
