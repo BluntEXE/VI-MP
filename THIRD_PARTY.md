@@ -30,6 +30,7 @@ the following.
 | ViceHook (Ethan Aldrich; `larp-support` branch by ACDevkit), https://github.com/ACDevkit/vicehook | MIT | `vimp.asi` is a ViceHook plugin. We build ViceHook.dll with the patches in `third_party/vicehook-patches`. The overlay keeps drawing in the background and repaints only what changed. Insert no longer reloads plugins. A native that faults releases the shared lock. The elected game script can also tick plugins when it checks whether to exit. |
 | ViceX (Draco), https://github.com/DracoZs/ViceX | All rights reserved; none of its code is included | Its findings: a native that faults keeps the lock the natives share, which freezes the game, and giving it back avoids that. `third_party/vicehook-patches/0004-*` is written anew from them. |
 | mlua and its dependencies (crates.io) | MIT | The server's Lua host; fetched by cargo (`Cargo.lock`). Its `mlua-sys` is the copy in `third_party/mlua-sys`. |
+| ed25519-dalek and its dependencies (crates.io) | BSD-3-Clause, MIT or Apache-2.0 | `vimp.exe` checks the signature of a release; fetched by cargo (`Cargo.lock`). |
 | wry and tao (Tauri Programme within The Commons Conservancy), with their dependencies (crates.io) | MIT or Apache-2.0 | The `vimp.exe` window (WebView2); fetched by cargo (`Cargo.lock`). |
 | embed-resource (nabijaczleweli) and its dependencies (crates.io) | MIT | Build tool that puts the icon into `vimp.exe`; fetched by cargo. |
 | Microsoft Edge WebView2 Runtime | Microsoft's runtime licence | Part of Windows 10 and 11; the window draws with it. Not included. |
