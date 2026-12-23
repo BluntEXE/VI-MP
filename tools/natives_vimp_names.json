@@ -604,6 +604,12 @@
       "namespace": "VEHICLE",
       "how": "Game build 1.0.2.1 (37 story script calls): returns the vehicle's localized display-name hash (or 0 for invalid handles). Verified live in game: invalid(0)=0x0, forklift=0x58E49664.",
       "by": "ShibaJr-EXE"
+    },
+    "0xE62D59D72E80E65E": {
+      "name": "SET_PLAYER_TARGETABILITY_OF_ENTITY",
+      "namespace": "PLAYER",
+      "how": "Game build 1.0.2.1: overrides player lock-on targetability on an entity (0..2, values > 2 reset to default 3). Verified live in game on spawned NPCs (s_m_m_dirtycops_00, a_m_m_aa_bigshot_beachpop_mixed_high_00) while aiming with RMB both armed and unarmed: mode 2 disables lock-on completely (IsPlayerTargettingEntity drops from ~22-26/60 ticks to 0/60, and in a 2-NPC side-by-side test forces lock-on onto the other NPC) while keeping free-aim (IsPlayerFreeAimingAtEntity / GetEntityPlayerIsFreeAimingAt) active; modes 0 and 1 allow lock-on; mode 3 restores default lock-on immediately.",
+      "by": "ShibaJr-EXE"
     }
   },
   "contributors": {

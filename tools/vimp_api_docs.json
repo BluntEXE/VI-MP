@@ -4274,6 +4274,24 @@
       "summary": "Returns whether a vehicle is currently moving in reverse.",
       "notes": "Checks whether the vehicle's velocity opposes its forward vector above a speed threshold. Useful for custom speedometers, reverse cameras, or backup-beeper scripts.",
       "example": "if IsVehicleGoingBackwards(veh) then\n  -- show reverse gear 'R' on HUD\nend"
+    },
+    "SetPlayerTargetabilityOfEntity": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Target entity handle (e.g. a ped)."
+        },
+        {
+          "name": "mode",
+          "type": "int",
+          "desc": "Targetability mode: 0 or 1 = allow lock-on, 2 = disable lock-on (free-aim still works), 3 (or > 2) = reset to default."
+        }
+      ],
+      "returns": [],
+      "summary": "Overrides whether players can lock onto an entity when aiming.",
+      "notes": "Verified in game: mode 2 disables lock-on targeting (IsPlayerTargettingEntity returns false and lock-on skips to other valid targets) while leaving free-aim (IsPlayerFreeAimingAtEntity / GetEntityPlayerIsFreeAimingAt) intact. Passing 3 (or any value > 2) clears the override and restores default targetability. Useful for shopkeepers, quest NPCs, or protected entities.",
+      "example": "-- Prevent players from locking onto a shop clerk NPC\nSetPlayerTargetabilityOfEntity(clerkPed, 2)\n-- Restore default targetability later:\nSetPlayerTargetabilityOfEntity(clerkPed, 3)"
     }
   }
 }
