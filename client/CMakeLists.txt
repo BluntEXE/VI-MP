@@ -153,7 +153,7 @@ set(OPUS_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
 add_subdirectory("${OPUS_DIR}" opus EXCLUDE_FROM_ALL)
 
 set(FRAME_CAPTURE_SOURCES frame_capture.cpp shot_jpeg.cpp)
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp voice.cpp ui_fonts.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 # Reuse ViceHook's MinHook dependency.
@@ -371,7 +371,7 @@ target_link_libraries(frame_capture_test PRIVATE d3d12 dxgi windowscodecs ole32 
 target_compile_options(shot_test PRIVATE /W4 /EHsc /utf-8)
 
 # game_view_test: synthetic D3D12 frames through the actual NUI helper. Pass the built vimp.exe as its argument.
-add_executable(game_view_test EXCLUDE_FROM_ALL game_view_test.cpp nui.cpp nui_surface.cpp nui_frame.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
+add_executable(game_view_test EXCLUDE_FROM_ALL game_view_test.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
 target_compile_options(game_view_test PRIVATE /W4 /EHsc /utf-8)
 target_link_libraries(game_view_test PRIVATE ws2_32 shcore windowscodecs ole32 d3d12 dxgi)
 
@@ -432,6 +432,12 @@ add_executable(nui_surface_test nui_surface_test.cpp)
 target_compile_options(nui_surface_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(nui_surface_generation_test nui_surface_generation_test.cpp)
 target_compile_options(nui_surface_generation_test PRIVATE /W4 /EHsc /utf-8)
+
+# page_texture_test: a page in the game's textures (page_texture.h) on a real Direct3D 12 device, with lists recorded,
+# submitted and hooked as the game's are (both kinds of barriers, the debug layer when it is there), no game.
+add_executable(page_texture_test page_texture_test.cpp page_texture_slots.c page_texture.cpp)
+target_compile_options(page_texture_test PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/W4> $<$<COMPILE_LANGUAGE:CXX>:/EHsc> /utf-8)
+target_link_libraries(page_texture_test PRIVATE d3d12 dxgi dxguid)
 
 add_executable(nui_device_diag_test nui_device_diag_test.cpp)
 target_compile_options(nui_device_diag_test PRIVATE /W4 /EHsc /utf-8)
@@ -514,7 +520,7 @@ target_compile_options(chatcmd_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(ui_preview ui_preview.cpp ui_fonts.rc)
 target_compile_options(ui_preview PRIVATE /W4 /EHsc /utf-8)
 # scripts_test: the client scripts (scripts.cpp) against a real vimp-server, natives stubbed, no game.
-add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp voice.cpp)
+add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp)
 target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_VERSION_STR="${VIMP_VERSION}")
 target_include_directories(scripts_test PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm shcore windowscodecs ole32)

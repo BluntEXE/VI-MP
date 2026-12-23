@@ -14,6 +14,7 @@
 #include "bonepreview.h"
 #include "concore.h"
 #include "resource_draw.h"
+#include "resource_settings.h"
 
 namespace scripts {
 
@@ -188,6 +189,10 @@ struct Env {
     bool (*pauseMenu)() = nullptr;
     // PressVimpPhoneButton: the game sees its phone button pressed for a moment (phone.h); false when it cannot.
     bool (*pressPhone)() = nullptr;
+    // The game sees the key `vk` (a letter, a digit, an arrow or Enter) held for a moment.
+    bool (*pressKey)(int vk) = nullptr;
+    // SetVimpPhonePose: the game's own phone in our ped's hand (pedactivity.h); null when done, else why not.
+    const char* (*phonePose)(int state) = nullptr;
     void (*blockPause)() = nullptr;
     void (*openFrontend)(bool settings) = nullptr;
     float (*measureResourceText)(const std::string& text, float size) = nullptr;
@@ -223,6 +228,8 @@ void tick();
 std::string gameMouseBlockedBy();
 void beginDrawFrame();
 const std::vector<resource_draw::Command>& drawCommands();
+std::vector<resource_settings::Row> settingRows();
+bool toggleSetting(uint64_t id);
 // The server dropped us or we joined again: stop every resource (the server sends them again).
 void reset();
 // resmon (the F8 console): each running resource, what its Lua took per frame on average over the last whole second,
