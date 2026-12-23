@@ -270,6 +270,20 @@ struct BlowProof {
 inline bool meleeAtUsSafe(bool proof, int health) { return proof || health > kMeleeSafeHealth; }
 // A grab of a copy's is stopped at once if its blows can kill us, else only if it does not let go.
 inline bool grabStops(bool proof, uint64_t heldMs) { return !proof || heldMs >= kGrabMaxMs; }
+// A move told goes on, and can turn into a grab, after its player's fight ended (21-12: 1.1 s after it began).
+constexpr uint64_t kStrikeMs = 3000;
+inline bool strikes(uint64_t toldAt, uint64_t now) { return toldAt && (toldAt >= now || now - toldAt < kStrikeMs); }
+struct GrabWatch {
+    uint64_t since = 0;  // someone has had hold of us since then
+    void look(bool held, uint64_t now) { since = !held ? 0 : since ? since : now; }
+    // Can it be the copy told to strike us at `toldAt`? As it was when the grab began: one that does not let go lasts longer
+    // than the blow it came from.
+    bool by(uint64_t toldAt, uint64_t now) const { return strikes(toldAt, since ? since : now); }
+    bool stop(bool proof, uint64_t now) const { return since && grabStops(proof, now - since); }
+    // Is the last move told, at `toldAt`, the one that grabbed us? With several copies striking us, or a move told since,
+    // it is not known.
+    bool sure(int strikers, uint64_t toldAt) const { return strikers == 1 && toldAt <= since; }
+};
 
 constexpr float kBailMps = 4.0f;
 constexpr uint64_t kBailTookMs = 200;  // still in this long after A_BAIL: told to get out instead

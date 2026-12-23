@@ -1686,8 +1686,7 @@ bool meleeStrikesUs(Remote& rm, uint64_t now) {
     return true;
 }
 
-// A move goes on, and can turn into a grab, after its player's fight ended (21-12: 1.1 s after it began).
-bool meleeStruckUs(const Remote& rm, uint64_t now) { return rm.strikeAt && now - rm.strikeAt < 3000; }
+bool meleeStruckUs(const Remote& rm, uint64_t now) { return anim::strikes(rm.strikeAt, now); }
 
 void meleeGuard(Ped me, uint64_t now) {
     MeleeGuard& g = g_meleeGuard;
@@ -1711,36 +1710,39 @@ void meleeGuard(Ped me, uint64_t now) {
 }
 
 // Every frame: the copies striking us are stopped when one grabs us and does not let go (that move is not played at us
-// again), and, only if we are not proof against blows, at once when one grabs us or our health is low.
+// again, if it is known which it was), and, only if we are not proof against blows, at once when one grabs us or our health
+// is low.
 void meleeWatch(Ped me, uint64_t now) {
     static bool broken = false;
     static int grabs = 0;
-    static uint64_t heldSince = 0;
+    static anim::GrabWatch grab;
     const bool proof = meleeProof(me, now);
-    bool any = false;
-    for (auto& [id, rm] : g_remotes) any = any || meleeStruckUs(rm, now);
-    if (!any || !me.valid()) return;
+    int strikers = 0;
+    for (auto& [id, rm] : g_remotes) strikers += grab.by(rm.strikeAt, now);
+    if (!strikers || !me.valid()) {
+        grab = {};
+        return;
+    }
     bool grabbed = false;
     if (!broken && !guardedGrabbed(me, grabbed)) {
         broken = true;
         logf("melee: GET_PED_IS_BEING_GRAPPLED failed (guarded): copies fighting us only face us");
     }
-    if (!grabbed) heldSince = 0;
-    else if (!heldSince) heldSince = now;
-    grabbed = grabbed && anim::grabStops(proof, now - heldSince);
+    grab.look(grabbed, now);
+    grabbed = grab.stop(proof, now);
     bool low = !anim::meleeAtUsSafe(proof, ENTITY::GET_ENTITY_HEALTH(me));
     if (!broken && !grabbed && !low) return;
     for (auto& [id, rm] : g_remotes) {
-        if (!meleeStruckUs(rm, now) || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
+        if (!grab.by(rm.strikeAt, now) || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
         if (grabbed) {
-            g_grabMoves.insert(rm.strikeMove);
+            if (grab.sure(strikers, rm.strikeAt)) g_grabMoves.insert(rm.strikeMove);
             logf("melee: we are grabbed while player %u (%s)'s copy fights us: it is stopped (%d so far)", id,
                  rm.name.c_str(), ++grabs);
         }
         rm.moveWant = rm.movePlaying = 0;
         rm.strikeAt = 0;
         if (grabbed || broken) rm.meleeHoldUntil = now + anim::kGrabHoldMs;
-        TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
+        if (pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
         rm.meleeTasked = 0;
         rm.follow.lastIssued = 0;
         rm.follow.lastTask = 0;

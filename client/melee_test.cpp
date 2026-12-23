@@ -248,6 +248,33 @@ static void madeAgain() {
     CHECK(!body.frozen);  // its player is dead
 }
 
+// A copy told to strike us at 1000 has hold of us from `from` to `to`: when it is stopped (0: never).
+static uint64_t grabStoppedAt(uint64_t from, uint64_t to, bool proof) {
+    GrabWatch g;
+    for (uint64_t t = 1000; t < 20'000; t += 16) {
+        if (!g.by(1000, t)) {
+            g = {};
+            continue;
+        }
+        g.look(t >= from && t < to, t);
+        if (g.stop(proof, t)) return t;
+    }
+    return 0;
+}
+static void grabbed() {
+    CHECK(!grabStoppedAt(1600, 3100, true) && !grabStoppedAt(1600, 4500, true));  // a throw lets go by itself
+    for (uint64_t from = 1016; from < 1000 + kStrikeMs - 16; from += 100) {
+        const uint64_t at = grabStoppedAt(from, 60'000, true);  // one that does not, though its player does nothing more
+        CHECK(at >= from + kGrabMaxMs && at <= from + kGrabMaxMs + 32);
+        const uint64_t open = grabStoppedAt(from, 60'000, false);
+        CHECK(open >= from && open <= from + 16);
+    }
+    CHECK(!grabStoppedAt(1000 + kStrikeMs + 16, 60'000, true));  // long after its blow: somebody else's
+    GrabWatch g;
+    g.look(true, 1600);
+    CHECK(g.sure(1, 1000) && !g.sure(2, 1000) && !g.sure(1, 2000));  // two at us; or it struck on while it held us
+}
+
 static void whatIsSaid() {
     std::vector<Sent> s = attack({{2000, kJab, 500}}, 14'000, 16);
     CHECK(s.size() >= 4 && s.front().m.phase == 1 && s.front().m.action == kJab && s.back().m.phase == 0);
@@ -366,6 +393,7 @@ int main() {
     itsOwnRival();
     heldBack();
     madeAgain();
+    grabbed();
     whatIsSaid();
     blowProof();
     steps();
