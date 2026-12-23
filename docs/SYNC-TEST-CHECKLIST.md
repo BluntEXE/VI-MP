@@ -282,3 +282,15 @@ marker changes between the coordinate blip and the nearby-copy blip without dupl
 and stop/restart `playerblips`; verify dead, stale, departed, and disabled-resource markers disappear. Check
 `vimp.log` for the 60-second `blips: global summary` counters and zero errors. Repeat with an older client: it must
 not receive `GLOBAL_BLIPS` datagrams. This game-level test remains required before enabling the convar by default.
+
+### Game events for scripts (`gameEventTriggered`)
+
+With A, B and C near each other, run in every game a resource that prints `name` and `json.encode(args)` in a
+`gameEventTriggered` handler ([CLIENT-API.md](CLIENT-API.md#game-events)).
+
+1. A shoots B once: A, B and C each print one `CEventNetworkEntityDamage` with B's ped, A's ped, `[6]` 0 and the weapon.
+2. A kills B: `[6]` is 1 once in each game, with A as the attacker. The same with fists (`[12]` 1) and with a car (`[7]` 0).
+3. B falls to their death: B prints it, and A and C print one with attacker `-1`.
+4. A hits and kills a person near them, first one A's game runs, then one B's game runs: A is the attacker both times.
+5. B gets into a vehicle as the driver, then as a passenger: each game prints one `CEventNetworkPlayerEnteredVehicle`.
+6. `vimp.log` has a `gameevents: told of` line within a minute, with 0 faults. Stop the resource: no more lines.
