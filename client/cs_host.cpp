@@ -152,6 +152,11 @@ std::string boot(const std::wstring& fxr, const std::wstring& root) {
         return "the C# API in " + narrow(assembly) + " does not match this vimp-cs.exe: " + narrow(g_hostErrors);
     if (setErrors) setErrors(nullptr);
     if (initFn(reinterpret_cast<void*>(&hostCall), reinterpret_cast<void*>(&put)) != 0) return "the C# API did not start";
+    // .NET runs, and nobody's C# does yet: from here on, no win32k (cs.cpp, isBlind).
+    PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY blind{};
+    blind.DisallowWin32kSystemCalls = 1;
+    if (!SetProcessMitigationPolicy(ProcessSystemCallDisablePolicy, &blind, sizeof blind))
+        return "closing the screen to C# failed (error " + std::to_string(GetLastError()) + ")";
     return {};
 }
 
@@ -162,6 +167,7 @@ HANDLE handleArg(const wchar_t* s) { return reinterpret_cast<HANDLE>(static_cast
 // vimp-cs.exe <shared memory> <the game's event> <this side's event> <hostfxr.dll> <.NET folder>
 int wmain(int argc, wchar_t** argv) {
     if (argc != 6) return 2;
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);  // a crash ends it at once, with no report to wait for
     g_line.s = static_cast<cslink::Shared*>(MapViewOfFile(handleArg(argv[1]), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(cslink::Shared)));
     if (!g_line.s) return 2;
     g_line.wake[cslink::kGame] = handleArg(argv[2]);

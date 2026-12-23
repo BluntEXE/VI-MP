@@ -39,6 +39,7 @@ public class BoxTest : BaseScript
 
         Try("connect to the internet", () => Connect("1.1.1.1", 443));
         Try("connect to this PC", () => Connect("127.0.0.1", 445));
+        Try("look up a name", () => string.Join(" ", Dns.GetHostAddresses("example.com").Select(a => a.ToString())));
         Try("send a datagram", () =>
         {
             using var u = new UdpClient();
@@ -70,6 +71,24 @@ public class BoxTest : BaseScript
 
         Try("see the screen", () => GetDC(IntPtr.Zero) != IntPtr.Zero ? "a screen" : null);
         Try("see the window in front", () => GetForegroundWindow() != IntPtr.Zero ? "a window" : null);
+        Try("see the screen from a new thread", () =>
+        {
+            string seen = null;
+            var t = new System.Threading.Thread(() =>
+            {
+                IntPtr desk = OpenInputDesktop(0, false, 0x0001);
+                if (desk != IntPtr.Zero) SetThreadDesktop(desk);
+                if (GetDC(IntPtr.Zero) != IntPtr.Zero || GetForegroundWindow() != IntPtr.Zero) seen = "a screen";
+            });
+            t.Start();
+            t.Join();
+            return seen;
+        });
+        Try("read the keys", () =>
+        {
+            Marshal.SetLastSystemError(0);
+            return GetKeyboardState(new byte[256]) ? "the keyboard" : null;
+        });
         Try("read the clipboard", () => OpenClipboard(IntPtr.Zero) ? "the clipboard" : null);
         Debug.WriteLine("tried " + tried);
 
@@ -131,6 +150,15 @@ public class BoxTest : BaseScript
 
     [DllImport("user32")]
     private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32")]
+    private static extern IntPtr OpenInputDesktop(int flags, bool inherit, int access);
+
+    [DllImport("user32")]
+    private static extern bool SetThreadDesktop(IntPtr desktop);
+
+    [DllImport("user32")]
+    private static extern bool GetKeyboardState(byte[] keys);
 
     [DllImport("user32")]
     private static extern bool OpenClipboard(IntPtr window);

@@ -255,6 +255,13 @@ bool isBoxed(HANDLE process) {
            reinterpret_cast<TOKEN_GROUPS*>(caps.data())->GroupCount == 0;
 }
 
+// The last wall, which vimp-cs.exe puts up itself once .NET, which cannot start behind it, runs, and before any script
+// does: no win32k, so no windows, screen, keys or clipboard, and that part of the kernel out of reach.
+bool isBlind(HANDLE process) {
+    PROCESS_MITIGATION_SYSTEM_CALL_DISABLE_POLICY p{};
+    return GetProcessMitigationPolicy(process, ProcessSystemCallDisablePolicy, &p, sizeof p) && p.DisallowWin32kSystemCalls;
+}
+
 struct Attributes {
     std::vector<uint8_t> bytes;
     LPPROC_THREAD_ATTRIBUTE_LIST list = nullptr;
@@ -297,18 +304,11 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
     HANDLE handles[] = {box.section.get(), box.wakeGame.get(), box.wakeHost.get()};
     HANDLE job = box.job.get();
     DWORD children = PROCESS_CREATION_CHILD_PROCESS_RESTRICTED;
-    // No win32k: no windows, no screen, no keys, no clipboard, and that part of the kernel out of reach.
-    DWORD64 mitigations = PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON |
-                          PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON |
+    DWORD64 mitigations = PROCESS_CREATION_MITIGATION_POLICY_EXTENSION_POINT_DISABLE_ALWAYS_ON |
                           PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_NO_REMOTE_ALWAYS_ON |
                           PROCESS_CREATION_MITIGATION_POLICY_FONT_DISABLE_ALWAYS_ON;
     // Not even what Windows lets every store app read: only what names the restricted ones (letRead).
     DWORD packages = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
-    const char* off = getenv("VIMP_BOX_OFF");  // TEMPORARY
-    const std::string o = off ? off : "";
-    if (o.find('w') != std::string::npos) mitigations &= ~PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON;
-    if (o.find('m') != std::string::npos) mitigations &= PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON;
-    if (o.find('p') != std::string::npos) packages = 0;
     Attributes attributes(6);
     attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, caps);
     attributes.set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, packages);
@@ -433,6 +433,10 @@ std::string boot() {
     if (!ask({"hello"}, answer, kBootMs)) {
         g_box.reset();
         return answer;
+    }
+    if (!isBlind(g_box->process.get())) {
+        g_box.reset();
+        return "Windows did not close the screen to it, and a server's C# does not run without that";
     }
     g_version = answer;
     return {};

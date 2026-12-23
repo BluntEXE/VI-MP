@@ -30,11 +30,6 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force out/dotnet | Out-Null
           Copy-Item "$env:ProgramFiles/dotnet/host", "$env:ProgramFiles/dotnet/shared" out/dotnet -Recurse
-          foreach ($off in 'w', 'p', 'wp', 'wpm') {
-            $env:VIMP_BOX_OFF = $off; "== without $off"
-            out/cs_test.exe out/box/BoxTest.net.dll out/dotnet
-          }
-          $env:VIMP_BOX_OFF = ''; "== whole"
           out/cs_test.exe out/box/BoxTest.net.dll out/dotnet
           "exit $LASTEXITCODE"
           $a = $LASTEXITCODE
