@@ -4,6 +4,7 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#include <winsock2.h>
 #include <windows.h>
 
 #include <cstdio>
@@ -57,6 +58,7 @@ void turn() {
         nui::reply(id, R"({"color":"#7030b0"})");
     });
     nui::flush();
+    for (MSG m; PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE);) DispatchMessageW(&m);
     Sleep(5);
 }
 bool until(const std::function<bool()>& done, unsigned ms = 30000) {
@@ -99,13 +101,21 @@ void sizes() {
 int main(int argc, char** argv) {
     sizes();
     if (argc < 2) return std::printf("usage: dui_test <vimp.exe>\n"), 2;
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa)) return 1;
+    // The game's window, which the page helper follows.
+    HWND window = CreateWindowExW(0, L"STATIC", L"DUI test", WS_POPUP, 0, 0, 640, 360, nullptr, nullptr, GetModuleHandleW(nullptr), nullptr);
+    if (!window) return 1;
+    ShowWindow(window, SW_SHOWNOACTIVATE);
     nui::init(argv[1], [](const char* line) { std::puts(line); }, true);
     std::string why;
     expect(!nui::duiCreate("tv", "nui://tv/html/index.html", 8, 300, filesOf, why), "one too small is refused");
 
     const uint32_t tv = nui::duiCreate("TV", "nui://tv/html/index.html", 400, 300, filesOf, why);
     expect(tv != 0 && !nui::duiAvailable(tv), "a DUI, not available at once");
-    expect(until([&] { return nui::duiAvailable(tv); }), "available once its page draws");
+    const bool drawn = until([&] { return nui::duiAvailable(tv); }, 60000);
+    expect(drawn, "available once its page draws");
+    if (!drawn) return nui::shutdown(), 1;  // nothing below can pass
     uint32_t w = 0, h = 0;
     const bool set = nui::duiTexture(tv, w, h, 30, why);
     if (!set) std::printf("  %s\n", why.c_str());
