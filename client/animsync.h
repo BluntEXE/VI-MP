@@ -1505,7 +1505,13 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         if (!rm.reactsAt) rm.reactsAt = now;
     } else if (rm.reactsAt) {  // over: what it was told before it was struck did not outlast it
         rm.reactsAt = 0;
-        if (anim::oldOrderGoesOn(rm.psAt || rm.follow.goToAt, rm.meleeTasked != 0) && pedOrdersOk(rm.ped)) meleeLetGo(rm);
+        if (anim::oldOrderGoesOn(rm.psAt || rm.follow.goToAt, rm.meleeTasked != 0) && pedOrdersOk(rm.ped)) {
+            meleeLetGo(rm);
+            // Without the order it still walked 2 m on (2026-12-23): if its player stands, it is told to stand too, as a
+            // runner is that stops.
+            if (!rm.samples.empty() && std::hypot(rm.samples.back().second.vel[0], rm.samples.back().second.vel[1]) < 0.3f)
+                TASK::TASK_STAND_STILL(rm.ped, 600);
+        }
         rm.guard.at = now;
         rm.follow.orderLost();
         rm.psAt = 0;
