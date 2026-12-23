@@ -624,6 +624,32 @@
       "example": "ExecuteCommand('ensure my-resource')"
     },
     {
+      "name": "RegisterConsoleListener",
+      "category": "Commands & ACE",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "listener", "type": "function", "desc": "Callback(channel, message): 'script:<resource>' or 'server', and the line ending with a newline."}
+      ],
+      "returns": [],
+      "summary": "Calls listener with every line the server's console prints, from the next server tick on.",
+      "notes": "Values of convars whose name says they are secret (password, key, token, secret, connection, webhook, license) are replaced by ***. What the listeners print is not given back to them.",
+      "example": "RegisterConsoleListener(function(channel, message)\n    if channel == 'server' then table.insert(lines, message) end\nend)"
+    },
+    {
+      "name": "GetConsoleBuffer",
+      "category": "Commands & ACE",
+      "side": "server",
+      "origin": "fivem",
+      "params": [],
+      "returns": [
+        {"name": "text", "type": "string", "desc": "The console's last lines (1000 at most, 256 KiB), one per newline."}
+      ],
+      "summary": "Returns what the server's console printed lately.",
+      "notes": "Secret convar values are hidden as in RegisterConsoleListener.",
+      "example": "local recent = GetConsoleBuffer()"
+    },
+    {
       "name": "ExecutePlayerCommand",
       "category": "Commands & ACE",
       "side": "server",
@@ -1055,7 +1081,7 @@
         {"name": "ped", "type": "integer", "desc": "Server: entity ID equal to player ID. Client: integer ped handle (0 if out of range / not spawned)."}
       ],
       "summary": "Returns the ped entity handle for a player.",
-      "notes": "On the client, remote players outside vimp_range (default 300 m) have no local ped and return 0.",
+      "notes": "On the client, remote players outside the current scope have no local ped and return 0.",
       "example": "local ped = GetPlayerPed(PlayerId())\nlocal pos = GetEntityCoords(ped)"
     },
     {
@@ -1111,7 +1137,7 @@
         {"name": "players", "type": "table", "desc": "Array of client player indices including the local player."}
       ],
       "summary": "Returns all active player indices known to the client.",
-      "notes": "Only includes remote players currently in scope (within vimp_range, default 300 m).",
+      "notes": "Only includes remote players currently in scope.",
       "example": "for _, p in ipairs(GetActivePlayers()) do\n    print(GetPlayerServerId(p), GetPlayerName(p))\nend"
     },
     {
@@ -1271,6 +1297,34 @@
       "summary": "Returns the network ID for a server entity handle.",
       "notes": "Server-only.",
       "example": "local netId = NetworkGetNetworkIdFromEntity(ent)"
+    },
+    {
+      "name": "SetPlayerCullingRadius",
+      "category": "Routing",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "playerId", "type": "integer|string", "desc": "Observer's server ID."},
+        {"name": "radius", "type": "number", "desc": "Radius in metres, or 0 to restore vimp_range."}
+      ],
+      "returns": [],
+      "summary": "Sets how far this player sees synced players, vehicles and NPCs in the same routing bucket.",
+      "notes": "An entity's own radius takes precedence. Entities leave scope 50 m beyond the entry radius.",
+      "example": "SetPlayerCullingRadius(source, 600.0)"
+    },
+    {
+      "name": "SetEntityDistanceCullingRadius",
+      "category": "Routing",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "entity", "type": "integer", "desc": "Server entity network ID."},
+        {"name": "radius", "type": "number", "desc": "Radius in metres, or 0 to use each observer's range."}
+      ],
+      "returns": [],
+      "summary": "Sets how far away observers in the same routing bucket can see this entity.",
+      "notes": "Overrides SetPlayerCullingRadius for this entity until reset or removal.",
+      "example": "SetEntityDistanceCullingRadius(vehNetId, 800.0)"
     },
     {
       "name": "SetPlayerRoutingBucket",
@@ -2604,6 +2658,36 @@
       "example": "local res = GetCurrentResourceName()"
     },
     {
+      "name": "StartResource",
+      "category": "Resources",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "resourceName", "type": "string", "desc": "Resource to start."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True if it is started or will be; false if it is not installed or the caller may not."}
+      ],
+      "summary": "Starts a resource, as ExecuteCommand('start <name>').",
+      "notes": "Runs as principal 'resource.<name>' and needs command.start (add_ace resource.myadmin command.start allow). The resource starts once the calling handler has returned, so GetResourceState still says 'stopped' until then. onResourceStarting can cancel it.",
+      "example": "if not StartResource('mapmanager') then print('mapmanager is missing') end"
+    },
+    {
+      "name": "StopResource",
+      "category": "Resources",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "resourceName", "type": "string", "desc": "Resource to stop."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True if it is started and will be stopped; false otherwise."}
+      ],
+      "summary": "Stops a resource, as ExecuteCommand('stop <name>').",
+      "notes": "Needs command.stop for principal 'resource.<name>'. The resource stops once the calling handler has returned.",
+      "example": "StopResource('race-map')"
+    },
+    {
       "name": "GetResourceState",
       "category": "Resources",
       "side": "shared",
@@ -2721,6 +2805,32 @@
       "example": "if IsVimp and IsVimp() then\n    print('Running on VI:MP (GTA VI)')\nend"
     },
     {
+      "name": "GetCurrentServerEndpoint",
+      "category": "Utilities",
+      "side": "client",
+      "origin": "fivem",
+      "params": [],
+      "returns": [
+        {"name": "endpoint", "type": "string|nil", "desc": "Numeric UDP address and port, or nil when disconnected."}
+      ],
+      "summary": "Returns the current game server's endpoint.",
+      "notes": "IPv6 addresses use brackets, as in [::1]:7788. The address may be private, so avoid sending it to telemetry.",
+      "example": "local connected = GetCurrentServerEndpoint() ~= nil"
+    },
+    {
+      "name": "GetGameBuildNumber",
+      "category": "Utilities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [],
+      "returns": [
+        {"name": "build", "type": "integer", "desc": "Unsigned PE timestamp, or 0 on the server or when the timestamp is unavailable."}
+      ],
+      "summary": "Returns the build stamp of the loaded GTA VI executable.",
+      "notes": "The stamp is not a GTA V build number or a semantic version.",
+      "example": "local build = GetGameBuildNumber()"
+    },
+    {
       "name": "GetGameName",
       "category": "Utilities",
       "side": "shared",
@@ -2827,7 +2937,7 @@
     },
     {
       "name": "FormatStackTrace",
-      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "GetGameBuildNumber", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
+      "aliases": ["DuplicateFunctionReference", "DeleteFunctionReference", "GetInstanceId", "ProfilerIsRecording", "ProfilerEnterScope", "ProfilerExitScope", "GetNumPlayerTokens", "GetPlayerToken", "GetPlayerTokens", "GetPlayerGuid", "GetHostId", "RconLog", "CanPlayerStartCommerceSession", "DoesPlayerOwnSku", "DoesPlayerOwnSkuExt", "IsPlayerCommerceInfoLoaded", "IsPlayerCommerceInfoLoadedExt", "LoadPlayerCommerceData", "LoadPlayerCommerceDataExt", "RequestPlayerCommerceSession", "FlagServerAsPrivate", "EnableEnhancedHostSupport", "ScheduleResourceTick"],
       "category": "Utilities",
       "side": "shared",
       "origin": "stub",
@@ -2954,7 +3064,7 @@
         {"name": "player", "type": "integer", "desc": "Player server ID who entered scope."},
         {"name": "forPlayer", "type": "integer", "desc": "Observer player server ID."}
       ],
-      "summary": "Fired when one player enters another player's visibility scope (vimp_range, default 300 m, same routing bucket).",
+      "summary": "Fired when one player enters another player's visibility scope in the same routing bucket.",
       "notes": "Paired with playerLeftScope.",
       "example": "AddEventHandler('playerEnteredScope', function(player, forPlayer)\n    print(player, 'visible to', forPlayer)\nend)"
     },

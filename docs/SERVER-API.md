@@ -191,6 +191,8 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `NetworkGetEntityFromNetworkId(netId)` / `NetworkGetNetworkIdFromEntity(ent)` | `id: integer` | `integer` | Identity mapping on server. |
 | `SetPlayerRoutingBucket(id, bucket)` | `id`, `bucket: integer` (default `0`) | — | Isolates player into dimension `bucket`. Proximity voice stays in it too; voice channels and targeted players do not (`docs/VOICE.md`). |
 | `GetPlayerRoutingBucket(id)` | `id` | `integer` | Current routing bucket. |
+| `SetPlayerCullingRadius(id, radius)` | `id`, `radius: number` (meters) | — | Sets how far this player sees synced players, vehicles and NPCs in the same bucket. Applies on the next scope tick, also around a spectated player. Pass `0` to restore `vimp_range`. |
+| `SetEntityDistanceCullingRadius(netId, radius)` | `netId: integer`, `radius: number` (meters) | — | Overrides each observer's range for this entity until removal. Pass `0` to use each observer's range again. Both functions ignore negative or non-finite radii and keep an entity in scope until it is more than 50 m beyond the entry radius. |
 | `VimpSpectate(id, target)` | `id`, `target: player id` (`nil` or `0` ends it) | — | VI:MP: player `id` is also shown what is around player `target`, wherever that is, at the rate of someone who stands there, and hears the proximity voices there; they keep what is around themselves. It ends when `target` leaves. Both have to be in the same routing bucket. It only decides what the server sends: the camera is the client script's (`SetFocusEntity`, a camera attached to `GetPlayerPed(GetPlayerFromServerId(target))`). Only a server script can ask for it: check who may (`IsPlayerAceAllowed`) before you do. |
 | `SetEntityRoutingBucket(netId, bucket)` | `netId: integer`, `bucket: integer` | — | Isolates synced entity into `bucket`. |
 | `GetEntityRoutingBucket(netId)` | `netId: integer` | `integer` | Entity's current routing bucket. |
@@ -264,6 +266,8 @@ end)
 | `SetConvarReplicated(name, value)` / `SetConvarServerInfo` | Server | `name: string`, `value: any` | — | Updates and replicates convar to every client. |
 | `AddConvarChangeListener(filter, fn)` | Shared | `filter: string \| nil` (`*` wildcards), `fn(name)` | `cookie: integer` | Fires when matching convar changes. |
 | `RemoveConvarChangeListener(cookie)` | Shared | `cookie: integer` | — | Removes convar listener. |
+| `RegisterConsoleListener(fn)` | Server | `fn(channel, message)` | — | Every line the server's console prints, from the next server tick on. `channel`: `script:<resource>` for what a resource printed, `server` for the rest; `message` ends with `\n`. Values of convars whose name says they are secret (`password`, `key`, `token`, `secret`, `connection`, `webhook`, `license`...) are `***`. What the listeners themselves print is not given back to them. |
+| `GetConsoleBuffer()` | Server | — | `string` | The console's last lines (1000 at most, 256 KiB), one per `\n`, secrets hidden as above. |
 
 ### Storage: KVP, files & SQLite (`VimpDbQuery` / `oxmysql`)
 
@@ -349,7 +353,7 @@ the next refresh. Client-side resource discovery is unchanged.
 | `explosionEvent` | player ID | Yes | `(senderId, data)` | An explosion in a player's game, before the others are told of it. `data = { posX, posY, posZ, explosionType, vehicle, damageScale, cameraShake, isAudible, isInvisible }` (**meters**; `explosionType` as in FiveM, `-1` not known; `vehicle`: one of the sender's vehicles was there). See [Judging what players do](#judging-what-players-do). |
 | `vehicleDamageEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player broke windows or tyres of someone else's vehicle. `data = { hitGlobalId, owner, model, posX, posY, posZ, windows, tyres }` (`model` as `"0x..."`; `windows` and `tyres`: a bit each). `CancelEvent()` leaves them whole for everyone but the sender. |
 | `propAttachEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player's script attaches a shared prop to another player, or to a vehicle that is not theirs. `data = { propId, model, target, targetType, owner, bone, posX, posY, posZ }` (`model` as `"0x..."`; `target`: network ID; `targetType`: `1` = player, `2` = vehicle; `owner`: whose it is; the position is the target's). See [Judging what players do](#judging-what-players-do). |
-| `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope (`vimp_range`, same bucket). |
+| `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope in the same bucket. |
 | `playerLeftScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` left `forPlayerId`'s scope or bucket. |
 | `onColshapeEnter`, `onColshapeExit` | — | No | `(entity, shape)`: see [Zones](#zones-colshapes-shared). |
 | `entityCreated` | owner ID | No | `(entityNetId, ownerId, kind)` | Synced entity claimed (`kind`: `2` = vehicle, `3` = NPC ped). |
@@ -362,6 +366,7 @@ the next refresh. Client-side resource discovery is unchanged.
 | `weaponPickedUp` | player ID | No | `(dropId, playerId)` | **VI:MP:** player picked up drop `dropId`. |
 | `weaponDropGone` | `nil` | No | `(dropId)` | **VI:MP:** drop expired or evicted without pickup. |
 | `onResourceStarting` | `nil` | Yes | `(resourceName: string)` | Before starting the resource. An already running server resource may call `CancelEvent()` synchronously to keep it stopped. |
+| `rconCommand` | `nil` | Yes | `(commandName: string, args: string[])` | A line typed in the server's console that no command took. `CancelEvent()` takes it: the console does not say "unknown command". |
 | `onResourceListRefresh` | `nil` | No | `()` | Fired once after each `refresh` updates the known server resource list. Does not start or stop anything. |
 | `onServerResourceStart` / `onResourceStart` | `nil` | No | `(resourceName: string)` | Resource started. |
 | `onServerResourceStop` / `onResourceStop` | `nil` | No | `(resourceName: string)` | Resource stopping (before Lua state closes). |
@@ -425,6 +430,7 @@ Commands typed in the `vimp-server` window run with `source = 0` and full permis
 | `profiler` | `record <frames>` \| `record start` \| `record stop` \| `view` \| `save <name>` | Records what each resource's scripts run, tick by tick ([profiler](CONSOLE.md#profiler)). |
 | `resmon` | — | Prints CPU time (**ms/s**, peak **ms**) and Lua memory (**KB/MB**) per resource. |
 | `say <text>` | chat message | Broadcasts a `(server)` chat line to all players. |
+| `quit [reason]` | text shown to players | Stops the server as FXServer's `quit`: every player is put out with the reason on their screen (`The server is shutting down.` without one) and `playerDropped` runs for each, then, a second later, the resources stop (`onResourceStop`, last started first) and the process exits with code 0. Ctrl+C in the window and a service manager's stop (SIGTERM, such as `systemctl stop`) do the same; a second one ends the process at once. From the chat or `ExecuteCommand` it needs ACE `command.quit`. |
 | `kick <id> [reason]` | player ID or `uid:<n>` | Disconnects player. Also usable from chat with ACE `command.kick`. |
 | `ban <id\|identifier> [minutes] [reason]` | ID, `uid:<n>` (also of a player who is not on) or `license:...`, `0` = permanent | Bans player/identifier and writes `bans.json`. ACE `command.ban`. |
 | `unban <identifier\|#n>` | identifier or `#id` | Lifts ban(s). ACE `command.unban`. |
@@ -509,7 +515,7 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_range` | `300` | **meters** (`50..1000`) | Interest culling radius within which players see each other. |
+| `vimp_range` | `300` | **meters** (`50..1000`) | Default radius within which players see each other. |
 | `vimp_stream_max_file_mb` | `64` | MB | Largest single file a resource's `stream/` folder may publish (docs/MAPS.md). |
 | `vimp_stream_max_total_mb` | `2048` | MB | Largest total of streamed files the server publishes. |
 | `vimp_spawn` | *(game default)* | `x,y,z[,heading]` (**m**, **deg**) | Freeroam initial spawn coordinates. |
