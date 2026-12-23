@@ -2691,6 +2691,17 @@ int l_set_vehicle_deformation(lua_State* L) {
     return 1;
 }
 
+int l_set_idle_cam_enabled(lua_State* L) {
+    const bool enabled = lua_toboolean(L, 1) != 0;
+    if (g_env.setIdleCamEnabled) g_env.setIdleCamEnabled(enabled);
+    return 0;
+}
+
+int l_is_idle_cam_enabled(lua_State* L) {
+    lua_pushboolean(L, (g_env.isIdleCamEnabled && g_env.isIdleCamEnabled()) ? 1 : 0);
+    return 1;
+}
+
 // ---- entities the game makes over a few frames (CreateVehicle), and what takes pointers ---------------
 bool plateText(lua_State* L, int index, std::string& text) {
     if (lua_type(L, index) != LUA_TSTRING) return false;
@@ -3773,6 +3784,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"VimpBuildingDoor", l_building_door},
         {"GetVehicleDeformationData", l_get_vehicle_deformation},
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
+        {"SetIdleCamEnabled", l_set_idle_cam_enabled},
+        {"IsIdleCamEnabled", l_is_idle_cam_enabled},
     };
     for (const auto& f : clientFns) {
         lua_pushlightuserdata(L, raw);

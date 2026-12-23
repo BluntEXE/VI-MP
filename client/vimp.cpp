@@ -11018,6 +11018,8 @@ void scriptMain() {
         env.vehicleSign = signtext::script;
         env.getDeformation = deformationgeo::capture;
         env.setDeformation = deformationsync::set;
+        env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
+        env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
         env.askObject = askScriptProp;
         env.objectResult = scriptPropResult;
         env.attached = propsync::attached;

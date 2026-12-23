@@ -720,3 +720,21 @@ vending machine interactions.
 
 `native_interactions::init` checks the game build stamp and the byte signatures above at startup; any mismatch or
 SEH fault leaves the helpers disabled without affecting the rest of the client.
+
+## Cinematic camera contexts (`client/slowmo.h`)
+
+Suppresses all built-in `camCinematicDirector` contexts (AFK idle `0x37B019E7`, in-vehicle cinematic camera
+`0x5B5279AC`, vehicle crash slow-motion cutaway `0x8EDAEADB`, kill/headshot slow-motion cutaways, etc.), while
+allowing `SetIdleCamEnabled(true)` to selectively restore only `0x37B019E7`. Addresses are for build `1794606036`
+(1.0.2.1); status *seen* on 2026-12-22 under VODKA.
+
+| RVA | Name in the client | What it is |
+|---|---|---|
+| `0x04E761D0` | `kGetCinDir` | `camCinematicDirector* ()`: loads `qword ptr [game+0x98C1478]` (8-byte signature checked) |
+| `0x098C1478` | `kCinDirPtr` | Global pointer to `camCinematicDirector` (`+0x27C` u32 context count, `+0x280` `camCinematicContext**` array) |
+| `0x05069930` | `kCtxUpdate` | `camBaseCinematicContext::Update` (16-byte signature checked); reads active-condition byte from `*(u8**)(ctx + 0x28)` |
+
+Each context entry's metadata pointer is at `*(void**)ctx` (32-bit hash at `meta + 0x00`) and its condition-result
+pointer is at `ctx + 0x28`. Redirecting `ctx + 0x28` to a static zero byte keeps `ctx + 0x18` intact so any already
+active context tears down cleanly, and `SetIdleCamEnabled(true)` restores the original `ctx + 0x28` pointer for
+`0x37B019E7`. Any signature mismatch or SEH fault leaves the cinematic contexts untouched.
