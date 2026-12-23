@@ -3926,10 +3926,10 @@
       "params": [
         {"name": "playerName", "type": "string", "desc": "Display name the connecting client sent in HELLO."},
         {"name": "setKickReason", "type": "function", "desc": "Function(reason) to set a rejection message if canceling synchronously."},
-        {"name": "deferrals", "type": "table", "desc": "Object with .defer(), .update(msg), .presentCard(card), .done(rejectReason?), .handover()."}
+        {"name": "deferrals", "type": "table", "desc": "Object with .defer(), .update(msg), .presentCard(card, function(data, rawData)), .done(rejectReason?), .handover()."}
       ],
       "summary": "Fired when a player initiates connection, before joining the session.",
-      "notes": "Call deferrals.defer() synchronously to hold the connection for async checks (whitelist, DB lookup, queue), then finish with deferrals.done() to allow or deferrals.done('reason') to reject. GetPlayerIdentifiers(source) works during this event. Adaptive Card presentCard() extracts and displays TextBlock text only.",
+      "notes": "Call deferrals.defer() synchronously to hold the connection for async checks (whitelist, DB lookup, queue), then finish with deferrals.done() to allow or deferrals.done('reason') to reject. GetPlayerIdentifiers(source) works during this event. presentCard() shows an Adaptive Card and runs its function with the player's answer: data has each input by its id, and submitId.",
       "example": "AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)\n    local src = source\n    deferrals.defer()\n    Wait(0)\n    local lic = GetPlayerIdentifierByType(src, 'license')\n    if not lic then\n        deferrals.done('Missing VI:MP identity key')\n        return\n    end\n    deferrals.done()\nend)"
     },
     {

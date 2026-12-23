@@ -184,6 +184,8 @@ pub struct Duis {
     proxy: tao::event_loop::EventLoopProxy<Ev>,
     event: Option<(Arc<crate::nui_surface::Event>, String)>,
     surface_mode: bool,
+    /// Off in cli/tests/nui_dui.rs: GitHub's Windows machines cannot capture a window.
+    pub pictures: bool,
     opened: u32,
     started: std::time::Instant,
 }
@@ -205,6 +207,7 @@ impl Duis {
             proxy,
             event: None,
             surface_mode,
+            pictures: true,
             opened: 0,
             started: std::time::Instant::now(),
         }
@@ -313,29 +316,33 @@ impl Duis {
         cdp(&webview, "Emulation.setFocusEmulationEnabled", r#"{"enabled":true}"#);
         unsafe { ShowWindow(window.hwnd() as isize, SW_SHOWNOACTIVATE) };
 
-        if self.event.is_none() {
-            let name = format!("Local\\vimp-dui-frame-{}", std::process::id());
-            self.event = Some((Arc::new(crate::nui_surface::Event::create(&name)?), name));
+        let mut capture = None;
+        if self.pictures {
+            if self.event.is_none() {
+                let name = format!("Local\\vimp-dui-frame-{}", std::process::id());
+                self.event = Some((Arc::new(crate::nui_surface::Event::create(&name)?), name));
+            }
+            let (event, event_name) = self.event.clone().expect("made above");
+            self.opened += 1;
+            let (w_surface, w_log) = (self.writer.clone(), self.writer.clone());
+            let c = crate::nui_surface::Capture::start(
+                window.hwnd() as isize,
+                format!("Local\\vimp-dui-{}-{}", std::process::id(), self.opened),
+                event,
+                PICTURE_INTERVAL_100NS,
+                move |a: crate::nui_surface::Announce| {
+                    let (id, wd, ht) = (id.to_string(), a.width.to_string(), a.height.to_string());
+                    send(&w_surface, FROM_DUI_SURFACE, &[id.as_bytes(), a.section.as_bytes(), wd.as_bytes(), ht.as_bytes(), event_name.as_bytes()]);
+                },
+                move |m: String| send(&w_log, FROM_LOG, &[b"dui", m.as_bytes()]),
+            )
+            .map_err(|e| format!("cannot capture its picture: {e}"))?;
+            capture = Some(c);
         }
-        let (event, event_name) = self.event.clone().expect("made above");
-        self.opened += 1;
-        let (w_surface, w_log) = (self.writer.clone(), self.writer.clone());
-        let capture = crate::nui_surface::Capture::start(
-            window.hwnd() as isize,
-            format!("Local\\vimp-dui-{}-{}", std::process::id(), self.opened),
-            event,
-            PICTURE_INTERVAL_100NS,
-            move |a: crate::nui_surface::Announce| {
-                let (id, wd, ht) = (id.to_string(), a.width.to_string(), a.height.to_string());
-                send(&w_surface, FROM_DUI_SURFACE, &[id.as_bytes(), a.section.as_bytes(), wd.as_bytes(), ht.as_bytes(), event_name.as_bytes()]);
-            },
-            move |m: String| send(&w_log, FROM_LOG, &[b"dui", m.as_bytes()]),
-        )
-        .map_err(|e| format!("cannot capture its picture: {e}"))?;
         Ok(Dui {
             window,
             webview,
-            capture: Some(capture),
+            capture,
             size,
             res,
             page,

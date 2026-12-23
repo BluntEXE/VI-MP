@@ -18,7 +18,7 @@ windows_only=(
   voice_local_test voice_test                         # libopus and Windows audio
   map_catalog_test                                    # C++20 (std::erase_if); run by the Windows job
   page_texture_test                                   # windows.h and a Direct3D 12 device; run by the Windows job
-  dui_test                                            # windows.h and the real vimp.exe; run by the Windows job
+  dui_test                                            # windows.h and the real vimp.exe, and a PC that can capture windows; run by hand
 )
 server=
 only=()

@@ -874,6 +874,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     install_cfx_nui_protocol(&webview, cfx_files, native.clone(), writer.clone());
     let views = game_view::install(&webview, writer.clone(), surface_mode);
     let mut duis = dui::Duis::new(files.clone(), native.clone(), writer.clone(), event_loop.create_proxy(), surface_mode);
+    duis.pictures = !args.iter().any(|a| a == "--no-dui-pictures");
     let mut media = media::install(&webview, writer.clone());
     let media_proxy = event_loop.create_proxy();
     if std::env::var_os("VIMP_NUI_DEVTOOLS").is_none() {

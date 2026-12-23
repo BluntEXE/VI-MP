@@ -190,6 +190,10 @@ Server resources can send Lua scripts and HTML pages to the players' games, as i
 - Resource names may only use `A-Z a-z 0-9 _ -`, and file paths inside a resource must be plain relative paths;
   anything else is refused and logged. Data a script stores (`SetResourceKvp`) stays in one file per resource in the
   game's `mods` folder, and the client checks that the final path is inside that folder.
+- **A form a server shows before it lets you in** (`presentCard`) is data, not a page: `client/joincard.html` draws it
+  with elements of its own, the server's words go in only as text, and it brings no HTML, script or style. It says
+  which server sent it. Its pictures are loaded from the `https:` addresses the server gives, and a link opens only
+  after you have seen where it goes. What you write goes to that server and is not encrypted on the way.
 - Natives called from scripts get copies of the strings they are given and only their own result buffers, and a
   native that returns text is read only from readable memory.
 - A client resource can [take a photo of the game frame](CLIENT-API.md#game-frame-capture) without opening a

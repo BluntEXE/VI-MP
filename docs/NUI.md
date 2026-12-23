@@ -268,8 +268,9 @@ A FiveM script therefore keeps its `CreateDui`, messages and mouse, and changes 
 The helper (`cli/src/dui.rs`) opens each DUI as a WebView2 window of its own, off every monitor, and captures it as
 the [in-game mode](#in-game-mode-always-on) does. A thread of `vimp.asi` (`client/dui_surface.cpp`) takes each new
 picture, and `client/page_texture.cpp` copies it into the game's textures of that size, as for `SetVimpPageTexture`.
-The mouse goes to the page through the browser's own protocol, so it needs no focus. `client/dui_test.cpp` runs all
-of it but the game's textures, which `client/page_texture_test.cpp` covers.
+The mouse goes to the page through the browser's own protocol, so it needs no focus.
+`cli/tests/nui_dui.rs` tests the pages, `client/page_texture_test.cpp` the copy into textures, and `dui_test
+<vimp.exe>` the pictures in between: run it by hand on a PC, because GitHub's machines cannot capture a window.
 
 ## The server's loading screen
 
