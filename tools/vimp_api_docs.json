@@ -3787,6 +3787,19 @@
       "example": "AddEventHandler('chatMessage', function(id, name, msg)\n    CancelEvent()\n    -- re-broadcast only to players within 20 m\nend)"
     },
     {
+      "name": "gameEventTriggered",
+      "side": "client",
+      "source": "none",
+      "cancelable": false,
+      "params": [
+        {"name": "name", "type": "string", "desc": "CEventNetworkEntityDamage or CEventNetworkPlayerEnteredVehicle."},
+        {"name": "args", "type": "table", "desc": "Damage: [1] victim ped, [2] attacker (-1 if none or not known), [6] 1 if it died, [7] weapon hash (signed; 0 a vehicle or not known), [12] 1 for melee, [14] health points lost (VI:MP only), the rest 0. Entered vehicle: [1] player index, [2] vehicle."}
+      ],
+      "summary": "FiveM's game events for damage, deaths and getting into a vehicle, made by VI:MP from what it knows.",
+      "notes": "Vehicles and objects raise no damage event, and no other CEvent exists. See the client API's Game events for the differences from FiveM.",
+      "example": "AddEventHandler('gameEventTriggered', function(name, args)\n    if name == 'CEventNetworkEntityDamage' and args[6] == 1 and args[1] == PlayerPedId() then\n        print('killed by', args[2], 'with', args[7])\n    end\nend)"
+    },
+    {
       "name": "weaponDamageEvent",
       "side": "server",
       "source": "attacker player ID (integer)",

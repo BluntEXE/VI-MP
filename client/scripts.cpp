@@ -73,6 +73,7 @@ extern "C" {
 #include "latent.h"
 #include "bodynames.h"
 #include "colshape.h"
+#include "gameevents.h"
 #include "mapper.h"
 #include "keyheld.h"
 
@@ -137,6 +138,7 @@ struct Vm {
     // SetGameKeyboardBlocked(true): the game reads no keyboard (nor the pad's d-pad, A and B) while this is set,
     // from the next frame until false or the resource stops. Keys bound by scripts still work.
     bool blockKeys = false;
+    bool gameEvents = false;  // it listens to gameEventTriggered
     // SetGameMouseBlocked(true): the game reads no mouse (the camera does not turn, clicks do not reach it) while
     // this is set, from the next frame until false or the resource stops (mouseblock.h).
     bool blockMouse = false;
@@ -2529,6 +2531,11 @@ int h_pause_menu(lua_State* L) {
     lua_pushboolean(L, g_env.pauseMenu && g_env.pauseMenu());
     return 1;
 }
+int h_game_event_registered(lua_State* L) {
+    vmOf(L)->gameEvents = lua_toboolean(L, 1) != 0;
+    return 0;
+}
+
 int h_block_pause(lua_State*) {
     if (g_env.blockPause) g_env.blockPause();
     return 0;
@@ -3948,6 +3955,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"colshape_create", h_colshape_create}, {"colshape_delete", h_colshape_delete}, {"colshape_kind", h_colshape_kind},
         {"colshape_data", h_colshape_data}, {"colshape_contains", h_colshape_contains}, {"colshape_detect", h_colshape_detect},
         {"colshape_detects", h_colshape_detects}, {"entities_near", h_entities_near},
+        {"game_event_registered", h_game_event_registered},
         {"set_player_model", h_set_player_model}, {"player_model_state", h_player_model_state}, {"rt_ref", h_rt_ref},
         {"prof_on", h_prof_on}, {"prof_enter", h_prof_enter}, {"prof_leave", h_prof_leave}, {"prof_exit", h_prof_exit},
         {"fn_where", h_fn_where},
@@ -4861,6 +4869,14 @@ JoinProgress joinProgress() {
     j.log.assign(g_joinLog.begin(), g_joinLog.end());
     return j;
 }
+
+bool gameEventsWanted() {
+    return std::any_of(g_vms.begin(), g_vms.end(), [](const auto& v) { return v->gameEvents; });
+}
+void gameEvent(const std::string& name, const std::vector<int64_t>& args) {
+    dispatch("gameEventTriggered", gevents::pack(name, args), 0, false, nullptr);
+}
+int handle(const Entity& e) { return handleOf(e); }
 
 uint64_t worldTouchedAgoMs() {
     uint64_t at = g_worldTouchedAt.load(std::memory_order_relaxed);
