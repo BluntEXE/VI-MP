@@ -282,9 +282,9 @@ What the server's has ([above](#what-a-script-has)), and the game's side of it:
 
 ### Limits, for now
 
-- **Speed**: SPEED_HERE
+- **Speed**: a native call from C# takes 1 to 3 µs, measured on GitHub's Windows machines with the natives stubbed.
 - **A C# script that runs for more than 10 seconds is ended**, and the C# of every resource with it, as they share the
-  process. The game goes on, the console says which resources stopped, and restarting one starts C# again.
+  process. The game goes on, the console says which resources stopped, and restarting one starts C# again. The same goes for a crash.
 - **Natives with pointer arguments** (FiveM's `ref` and `out` parameters) are not callable yet, except the few the
   API wraps (`GetGroundZFor_3dCoord`).
 - **`API.CreateVehicle`** cannot come back at once here: it says to use `await World.CreateVehicle(...)`.

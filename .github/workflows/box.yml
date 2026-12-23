@@ -33,5 +33,54 @@ jobs:
           out/cs_test.exe out/box/BoxTest.net.dll out/dotnet
           "exit $LASTEXITCODE"
           $a = $LASTEXITCODE
+          "== as an ordinary user"
+          $bat = "$PWD\out\low.cmd"
+          "@cd /d $PWD`r`n@whoami /groups > out\low.txt`r`n@out\cs_test.exe out\box\BoxTest.net.dll out\dotnet >> out\low.txt 2>&1`r`n@echo exit %errorlevel% >> out\low.txt`r`n@echo done > out\low.done" | Set-Content -Encoding ascii $bat
+          runas /trustlevel:0x20000 "cmd /c $bat"
+          for ($i = 0; $i -lt 60 -and -not (Test-Path out/low.done); $i++) { Start-Sleep 1 }
+          Get-Content out/low.txt | Where-Object { $_ -match 'Admin|Label|Logon|^ok|^FAIL|^all|^exit|OPEN|failed|native' }
           Get-WinEvent -FilterHashtable @{LogName='Application'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'vimp-cs' } | Select-Object -First 3 | Format-List TimeCreated, Message
+          exit $a
+
+  demo:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      VICEHOOK_COMMIT: ca2620d665cec897908921f0de695bd77e7951a2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/cache/restore@v4
+        with:
+          fail-on-cache-miss: true
+          path: |
+            ${{ runner.temp }}/vicehook/sdk
+            ${{ runner.temp }}/vicehook/build/Release
+            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
+          key: vicehook-tests-${{ env.VICEHOOK_COMMIT }}-${{ hashFiles('third_party/vicehook-patches/*.patch') }}
+      - name: Build
+        shell: pwsh
+        env:
+          CL: /MP
+        run: |
+          $server = Start-Job { Set-Location $using:PWD; cargo build --release --locked -p vimp-server 2>&1 | Select-Object -Last 3 }
+          ./tools/fetch-opus.ps1
+          cmake -S client -B build/client -A x64 "-DVICEHOOK_DIR=$env:RUNNER_TEMP/vicehook" -DVIMP_CSHARP=ON
+          cmake --build build/client --config Release --parallel --target scripts_test cs_test
+          if ($LASTEXITCODE) { throw 'build' }
+          dotnet build dotnet/tests/ClientDemo -c Release -nologo -v q
+          Receive-Job $server -Wait
+      - name: Run
+        shell: pwsh
+        run: |
+          Start-Process target/release/vimp-server.exe '--bind 127.0.0.1:7797 --cfg testdata/cs/server.cfg' -RedirectStandardOutput server.log -RedirectStandardError server.err
+          Start-Sleep 3
+          $env:VIMP_TEST_CS = '1'
+          build/client/Release/scripts_test.exe 127.0.0.1:7797 8
+          "exit $LASTEXITCODE"; $a = $LASTEXITCODE
+          Get-Content server.log, server.err -Tail 15
           exit $a
