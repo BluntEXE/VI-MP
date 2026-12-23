@@ -86,7 +86,9 @@ in the launcher and remove story-only mods from the load paths before playing mu
   VODKA): VIctory and newer larp builds refuse game data inside their source tree. A custom layer plays from your
   save.
 - **The game exe**: `--game`, `vimp config game`, else the one the layer knows (larp's `game-dir.txt`, Raptor's
-  `game-path.txt`).
+  `game-path.txt`), else the one chosen in AmericasLauncher
+  (`GameExe`, else `GameFolder`, in its `config.json`: two folders above the build in a portable copy, or in
+  `%LOCALAPPDATA%\AmericasLauncher`).
 - **ViceHook's loader** (`xinput1_4.dll`): for a layer that loads no mods by itself. The layer's program imports
   `xinput1_4.dll` and Windows takes the copy beside it first; the loader hands XInput on to the system's and loads
   `ViceHook.dll` from the `mods` folder above the program, else beside it. VI:MP brings it in `loader\` beside
