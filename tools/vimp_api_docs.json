@@ -2885,6 +2885,141 @@
       "example": "RegisterRawKeymap('my_toggle', function() print('pressed') end, function() print('released') end, 0x4B)"
     },
     {
+      "name": "IsRawKeyDown",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is held."}
+      ],
+      "summary": "Whether a key is held, while the game has the keyboard.",
+      "notes": "Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.",
+      "example": "if IsRawKeyDown(0x45) then print('E') end"
+    },
+    {
+      "name": "IsRawKeyPressed",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key went down this frame."}
+      ],
+      "summary": "Whether a key went down this frame, while the game has the keyboard.",
+      "notes": "Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.",
+      "example": "if IsRawKeyPressed(0x45) then print('E') end"
+    },
+    {
+      "name": "IsRawKeyReleased",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key was let go this frame."}
+      ],
+      "summary": "Whether a key was let go this frame, while the game has the keyboard.",
+      "notes": "Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.",
+      "example": "if IsRawKeyReleased(0x45) then print('E') end"
+    },
+    {
+      "name": "IsRawKeyUp",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is not held."}
+      ],
+      "summary": "Whether a key is not held, while the game has the keyboard.",
+      "notes": "A key DisableRawKeyThisFrame hid this frame is up here. An index out of range gives false.",
+      "example": "if IsRawKeyUp(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyDown",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is held."}
+      ],
+      "summary": "As IsRawKeyDown, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyDown(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyPressed",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key went down this frame."}
+      ],
+      "summary": "As IsRawKeyPressed, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyPressed(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyReleased",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key was let go this frame."}
+      ],
+      "summary": "As IsRawKeyReleased, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyReleased(0x45) then print('E') end"
+    },
+    {
+      "name": "IsDisabledRawKeyUp",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "result", "type": "boolean", "desc": "Whether the key is not held."}
+      ],
+      "summary": "As IsRawKeyUp, also for a key DisableRawKeyThisFrame hid this frame.",
+      "notes": "",
+      "example": "if IsDisabledRawKeyUp(0x45) then print('E') end"
+    },
+    {
+      "name": "DisableRawKeyThisFrame",
+      "category": "Input & Keymaps",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "vkCode", "type": "integer", "desc": "Windows virtual-key code (e.g. 0x45 for 'E')."}
+      ],
+      "returns": [
+        {"name": "down", "type": "boolean", "desc": "Whether the key is held."}
+      ],
+      "summary": "Hides a key from the IsRawKey* functions until the next frame, and says whether it is held.",
+      "notes": "Only scripts are affected: the game still gets the key (SetGameKeyboardBlocked blocks the whole keyboard). The IsDisabledRawKey* functions still see it.",
+      "example": "if DisableRawKeyThisFrame(0x47) then -- G, for this resource only\nend"
+    },
+    {
       "name": "GetVimpMovementInput",
       "category": "Input & Keymaps",
       "side": "client",
@@ -3000,6 +3135,34 @@
       "summary": "Places the local player into a voice channel.",
       "notes": "Handed to vimp.asi's Opus voice engine once per frame when changed.",
       "example": "MumbleSetVoiceChannel(10)"
+    },
+    {
+      "name": "MumbleDoesChannelExist",
+      "category": "Voice (Mumble)",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "channel", "type": "integer", "desc": "Voice channel number."}
+      ],
+      "returns": [
+        {"name": "exists", "type": "boolean", "desc": "True for every channel from 0 up."}
+      ],
+      "summary": "Whether a voice channel exists.",
+      "notes": "VI:MP's channels are numbers that need no making, so every one from 0 up exists.",
+      "example": "while not MumbleDoesChannelExist(ch) do Wait(100) end"
+    },
+    {
+      "name": "MumbleCreateChannel",
+      "category": "Voice (Mumble)",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "channel", "type": "integer", "desc": "Voice channel number."}
+      ],
+      "returns": [],
+      "summary": "Does nothing: VI:MP's voice channels need no making.",
+      "notes": "Kept so FiveM voice resources that call it run.",
+      "example": "MumbleCreateChannel(5)"
     },
     {
       "name": "MumbleClearVoiceChannel",

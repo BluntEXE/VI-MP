@@ -532,6 +532,11 @@ int voiceApiTest() {
         MumbleAddVoiceTargetPlayer(1, 1007)
         MumbleAddVoiceTargetPlayer(1, 1008)
         MumbleAddVoiceTargetChannel(1, 9)
+        assert(MumbleDoesChannelExist(12) and MumbleDoesChannelExist(0) and not MumbleDoesChannelExist(-1))
+        assert(not MumbleDoesChannelExist('x') and MumbleCreateChannel(5) == nil)
+        -- The raw keys answer booleans, and false for a key out of range (the test's keyboard is not read for them).
+        assert(type(IsRawKeyDown(0x45)) == 'boolean' and type(IsDisabledRawKeyUp(0x45)) == 'boolean')
+        assert(not IsRawKeyDown(0) and not IsRawKeyUp(256) and not DisableRawKeyThisFrame(999) and not IsRawKeyPressed('E'))
         RegisterCommand('removevoice', function()
             MumbleClearVoiceChannel()
             MumbleRemoveVoiceTargetPlayer(1, 1007)
