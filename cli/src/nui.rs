@@ -65,6 +65,8 @@ use wry::{WebContext, WebViewBuilder};
 
 #[path = "game_view.rs"]
 mod game_view;
+#[path = "nui_media.rs"]
+mod media;
 
 // Frame kinds (client/nui.cpp has the same).
 const TO_FILE: u8 = 1;
@@ -92,6 +94,12 @@ const TO_SURFACE_OFF: u8 = 16;
 const FROM_GAME_VIEW: u8 = 18;
 const TO_ZINDEX: u8 = 19;
 const TO_RAW_ROUTE: u8 = 20;
+// The microphone and the webcam (nui_media.rs). Ask: id, resource, `mic` or `cam`; answer: id, `1`/`0`; live: resource,
+// microphone `1`/`0`, webcam `1`/`0`; revoke: resource, `mic` or `cam`.
+const FROM_MEDIA_ASK: u8 = 40;
+const TO_MEDIA_ANSWER: u8 = 41;
+const FROM_MEDIA_LIVE: u8 = 42;
+const TO_MEDIA_REVOKE: u8 = 43;
 /// In-game mode: how long the capture may run, with a page shown, before its first picture; past it the window
 /// mode takes over (vimp.asi has not heard FROM_SURFACE yet, so it is still in the window mode).
 const FIRST_PICTURE_WAIT: Duration = Duration::from_secs(10);
@@ -532,6 +540,10 @@ enum Ev {
     /// In-game mode: the game's keys and mouse (nui_surface.rs).
     Input(Vec<crate::nui_surface::InputEvent>),
     RootReady,
+    /// What a resource's page says of its tracks: microphone, webcam.
+    Media(String, bool, bool),
+    /// Whether Windows sees a microphone open in WebView2's processes.
+    MicOpen(Option<bool>),
     Tick,
     Quit(String),
 }
@@ -837,7 +849,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     // slow the pages' timers).
     let builder = if surface_mode {
         use wry::WebViewBuilderExtWindows;
-        builder.with_additional_browser_args(SURFACE_BROWSER_ARGS)
+        // For cli/tests/nui_media.rs. WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS in an elevated process,
+        // which GitHub's runners are.
+        let fake = if args.iter().any(|a| a == "--fake-media") { " --use-fake-device-for-media-stream" } else { "" };
+        builder.with_additional_browser_args(format!("{SURFACE_BROWSER_ARGS}{fake}"))
     } else {
         builder
     };
@@ -846,6 +861,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .map_err(|e| format!("nui: cannot start WebView2 (is the WebView2 runtime installed?): {e}"))?;
     install_cfx_nui_protocol(&webview, cfx_files, native.clone(), writer.clone());
     let views = game_view::install(&webview, writer.clone(), surface_mode);
+    let mut media = media::install(&webview, writer.clone());
+    let media_proxy = event_loop.create_proxy();
     if std::env::var_os("VIMP_NUI_DEVTOOLS").is_none() {
         game_like(&webview);
     }
@@ -1047,11 +1064,23 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 let msg = format!("ready (flushed {n} queued)");
                 send(&writer, FROM_LOG, &[b"root", msg.as_bytes()]);
             }
+            Ev::Media(res, mic, cam) => media.report(&res, mic, cam),
+            Ev::MicOpen(open) => {
+                for m in media.opened(open) {
+                    post_root_msg(&webview, &m);
+                }
+            }
             Ev::Tick => {
                 let expired: Vec<u32> = native.borrow().pending.iter()
                     .filter(|(_, c)| c.started.elapsed() >= Duration::from_secs(30))
                     .map(|(id, _)| *id).collect();
                 for id in expired { finish_native(&native, id, b"", None, false); }
+                media.tick(|pids| {
+                    let proxy = media_proxy.clone();
+                    std::thread::spawn(move || {
+                        let _ = proxy.send_event(Ev::MicOpen(media::mic_open(&pids)));
+                    });
+                });
                 // Which window is the game's is asked again once a second (or right away if the current
                 // handle disappeared, e.g. fullscreen/borderless toggle): the one vimp.asi passed can be
                 // another window of the game (larp's monitor-sized backdrop), or the game can remake its own.
@@ -1256,6 +1285,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             .map(|(id, _)| *id).collect();
                         for id in expired { finish_native(&native, id, b"", None, false); }
                         pages.remove(&res);
+                        media.drop_page(&res);
                         views.borrow_mut().drop_page(&res);
                         files.lock().unwrap().remove(&res.to_ascii_lowercase());
                         if let Some(eff) = focus.drop_resource(&res) {
@@ -1270,6 +1300,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     }
                     TO_MESSAGE => {
                         emit(RootMsg::with_raw_data("msg", "res", &s(0), &s(1)));
+                    }
+                    TO_MEDIA_ANSWER => media.answer(s(0).parse().unwrap_or(0), s(1) == "1"),
+                    TO_MEDIA_REVOKE => {
+                        if let Some(msg) = media::Kind::parse(&s(1)).and_then(|kind| media.revoke(&s(0), kind)) {
+                            emit(msg);
+                        }
                     }
                     TO_ZINDEX => {
                         if let Some(msg) = RootMsg::zindex(&s(0), &s(1)) {
@@ -1606,6 +1642,9 @@ fn handle_ipc(calls: &Arc<Mutex<TcpStream>>, proxy: &tao::event_loop::EventLoopP
         Some(IpcMsg::OpenUrl { url }) => {
             open_external(&url);
         }
+        Some(IpcMsg::Media { res, mic, cam }) => {
+            let _ = proxy.send_event(Ev::Media(res, mic, cam));
+        }
         Some(IpcMsg::Log { res, msg, stack }) => {
             if !valid_resource_name(&res) {
                 return;
@@ -1629,6 +1668,7 @@ enum IpcMsg {
     Say { res: String, level: String, msg: String },
     Call { id: String, res: String, name: String, body: String, metadata: Option<String> },
     OpenUrl { url: String },
+    Media { res: String, mic: bool, cam: bool },
     Log { res: String, msg: String, stack: Option<String> },
 }
 
@@ -1648,6 +1688,11 @@ fn parse_ipc(raw: &str) -> Option<IpcMsg> {
             name: json_string_field(raw, "name")?,
             body: json_string_field(raw, "body").unwrap_or_else(|| "{}".to_string()),
             metadata: json_string_field(raw, "metadata"),
+        }),
+        "media" => Some(IpcMsg::Media {
+            res: json_string_field(raw, "res")?,
+            mic: json_string_or_u64_field(raw, "mic")? == "1",
+            cam: json_string_or_u64_field(raw, "cam")? == "1",
         }),
         "open_url" => Some(IpcMsg::OpenUrl { url: json_string_field(raw, "url")? }),
         "log" => Some(IpcMsg::Log {
@@ -2102,9 +2147,10 @@ fn prepare_resource_bytes(res: &str, file: &str, bytes: Vec<u8>) -> Vec<u8> {
         let raw = String::from_utf8_lossy(&bytes);
         let rewritten = rewrite_nui_urls(&raw);
         let shim = format!(
-            "<script>{}\n{}</script>",
+            "<script>{}\n{}\n{}</script>",
             SHIM.replace("__RES__", &js_str(res)),
-            include_str!("game_view.js")
+            include_str!("game_view.js"),
+            include_str!("nui_media.js")
         );
         let at = find_html_inject_offset(&rewritten);
         let mut out = String::with_capacity(rewritten.len() + shim.len());
@@ -2442,8 +2488,9 @@ const applyFrameFocus=fr=>{const on=fr.res===focusState.res&&(focusState.kb||foc
  if(on&&focusState.kb&&fr.ready){fr.el.focus();try{fr.el.contentWindow.focus()}catch(e){}}};
 const markReady=fr=>{if(fr.ready)return;fr.ready=true;for(const m of fr.q)deliver(fr,m);fr.q.length=0;applyFrameFocus(fr)};
 window.__vimpPage=(res,url,origin)=>{__vimpDrop(res);const el=document.createElement('iframe');
- el.setAttribute('allowtransparency','true');el.setAttribute('allow','clipboard-read; clipboard-write; autoplay');
- const fr={res,el,origin:origin||new URL(url,location.href).origin,ready:false,q:[],pending:new Map(),z:0,order:++order,explicit:false};
+ el.setAttribute('allowtransparency','true');el.setAttribute('allow','clipboard-read; clipboard-write; autoplay; microphone; camera');
+ el.name='vimp-res:'+res;
+ const fr={res,el,url,origin:origin||new URL(url,location.href).origin,ready:false,q:[],pending:new Map(),z:0,order:++order,explicit:false};
  frames[res]=fr;layerFrames();
  el.onload=()=>markReady(fr);
  el.src=url;document.body.appendChild(el)};
@@ -2451,6 +2498,9 @@ window.__vimpDrop=res=>{const fr=frames[res];if(fr){
  for(const id of fr.pending.values())forgetCall(id);
  fr.el.remove();delete frames[res]}
  if(focusState.res===res)focusState={res:'',kb:false,cursor:false};layerFrames()};
+window.__vimpReload=res=>{const fr=frames[res];if(!fr)return;const focus=focusState;
+ __vimpPage(res,fr.url,fr.origin);const now=frames[res];now.z=fr.z;now.order=fr.order;now.explicit=fr.explicit;
+ __vimpFocus(focus.res,focus.kb,focus.cursor)};
 window.__vimpMsg=(res,data)=>{const fr=frames[res];if(!fr)return;
  if(fr.ready)deliver(fr,data);else{if(fr.q.length>=256)fr.q.shift();fr.q.push(data)}};
 window.__vimpFocus=(res,kb,cursor)=>{focusState={res:kb||cursor?res:'',kb:!!kb,cursor:!!cursor};
@@ -2492,6 +2542,8 @@ window.addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')
   catch(e){replyCall(ipcId,'','network')}
  }else if(d.__vimpSay===1&&typeof d.msg==='string'){
   window.ipc.postMessage(JSON.stringify({t:'say',res:owner.res,level:String(d.level),msg:d.msg.slice(0,16384)}));
+ }else if(d.__vimpMedia===1){
+  window.ipc.postMessage(JSON.stringify({t:'media',res:owner.res,mic:d.mic===true?1:0,cam:d.cam===true?1:0}));
  }else if(d.__vimpOpenUrl===1&&typeof d.url==='string'){
   window.ipc.postMessage(JSON.stringify({t:'open_url',url:d.url}));
  }else if(d.__vimpLog===1&&typeof d.msg==='string'){
@@ -2514,6 +2566,8 @@ if(window.chrome&&window.chrome.webview){window.chrome.webview.addEventListener(
   case'msg':__vimpMsg(m.res,m.data);break;
   case'focus':__vimpFocus(m.res,m.kb,m.cursor);break;
   case'zindex':__vimpZindex(m.res,m.index);break;
+  case'reload':__vimpReload(m.res);break;
+  case'mediastop':if(frames[m.res])deliver(frames[m.res],{__vimpMediaStop:1});break;
   case'reply':__vimpReply(m.id,m.text,m.metadata,m.binary);break;
   case'rawroute':__vimpRawRoute(m.res,m.name,m.enabled);break;
   case'ppage':__vimpPPage(m.name,m.url);break;
@@ -2931,6 +2985,16 @@ mod tests {
         assert_eq!(parse_ipc(r#"{"t":"root_ready"}"#), Some(IpcMsg::RootReady));
         assert_eq!(parse_ipc(r#"{"t":"unknown"}"#), None);
         assert_eq!(parse_ipc("not json"), None);
+    }
+
+    #[test]
+    fn a_page_reports_its_microphone_and_webcam() {
+        assert_eq!(
+            parse_ipc(r#"{"t":"media","res":"phone","mic":1,"cam":0}"#),
+            Some(IpcMsg::Media { res: "phone".into(), mic: true, cam: false })
+        );
+        assert_eq!(parse_ipc(r#"{"t":"media","res":"phone"}"#), None);
+        assert!(ROOT.contains(&format!("el.name='{}'+res", media::FRAME_NAME)));
     }
 
     #[test]
