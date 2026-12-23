@@ -41,6 +41,14 @@ jobs:
           shared-key: tests-linux
           save-if: ${{ github.event_name == 'push' }}
 
+      # The server runs resources' JavaScript in Node.js and their C# in .NET: without these two, their tests are skipped.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
       # The server's tests read the example server in server-data/ (the submodule above).
       - name: cargo test
         run: cargo test --release --locked -p vimp-proto -p vimp-server -p vimp-bot
