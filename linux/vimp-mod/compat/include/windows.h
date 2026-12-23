@@ -275,7 +275,6 @@ struct PvGuard {
 extern "C" {
 uint64_t pv_tls_block();
 uint64_t pv_script_program();
-uint32_t pv_task_token(uint64_t type, uint32_t (*probe)(uint64_t, uint64_t));
 int pv_last_fault(uintptr_t *, uintptr_t *);
 void pv_capture_key(int);
 int pv_pad_family();

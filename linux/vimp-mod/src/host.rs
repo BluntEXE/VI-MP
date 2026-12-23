@@ -329,7 +329,27 @@ fn tick(dt: f64, player: bool) {
     draw::commit_tick();
 }
 
+unsafe extern "C" {
+    fn vimp_script_turn();
+}
+
+/// Every script program's turn: a create our own program cannot make is made in one that can.
+unsafe extern "C" fn on_script_turn(_user: usize, _thread: usize, _frame: u32) -> bool {
+    guarded(true, || {
+        // SAFETY: on the title's script thread, inside a program's turn.
+        unsafe { vimp_script_turn() };
+        true
+    })
+}
+
 unsafe extern "C" fn on_tick(_user: usize, _frame: u32, dt: f64, player_ready: bool) {
+    static TURNS: std::sync::Once = std::sync::Once::new();
+    if let Some(h) = host() {
+        TURNS.call_once(|| {
+            // SAFETY: the callback is a static function, valid until the mod is unloaded.
+            let _ = unsafe { h.memory_ext().register_script_observer(on_script_turn, 0) };
+        });
+    }
     guarded((), || tick(dt, player_ready));
 }
 

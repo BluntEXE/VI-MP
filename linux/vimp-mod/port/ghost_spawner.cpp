@@ -128,27 +128,66 @@ bool finish(uint64_t task, Entity* out, const char* what, std::string* why) {
     return false;
 }
 
+// Our fiber resumes in the same script program every time, and not every program has the create task types. Then the
+// create is made in another program's turn, and watched from there: its handle only resolves in that program.
+struct Elsewhere {
+    enum State { Free, ToCall, Running, Done } state = Free;
+    uint64_t type = 0, native = 0, program = 0;
+    uint64_t cells[14] = {};
+    int count = 0;
+    uint64_t holder[4] = {};
+    uint64_t a = 0, b = 0;
+    const char* error = nullptr;
+} g_else;
+
+uint64_t callCreate(uint64_t native, const uint64_t* cells, int count) {
+    nativeInit(native);
+    for (int i = 0; i < count; ++i) nativePush64(cells[i]);
+    return nativeCall()[0];
+}
+
+uint32_t ownToken(uint64_t type) {
+    const uint64_t program = pv_script_program();
+    return program ? tokenFor(program, type) : 0;
+}
+
+// The type token is the last cell of every create call.
+template <class Entity>
+bool create(uint64_t type, uint64_t native, uint64_t* cells, int count, Entity* out, const char* what, std::string* why) {
+    *out = Entity{};
+    if ((cells[count - 1] = ownToken(type))) return finish(callCreate(native, cells, count), out, what, why);
+    for (int frame = 0; frame < kMaxFrames && g_else.state != Elsewhere::Free; ++frame) WAIT(0);
+    if (g_else.state != Elsewhere::Free) { *why = "another create is still waiting for a script's turn"; return false; }
+    g_else = {};
+    g_else.type = type, g_else.native = native, g_else.count = count;
+    std::memcpy(g_else.cells, cells, count * sizeof *cells);
+    g_else.state = Elsewhere::ToCall;
+    for (int frame = 0; frame < kMaxFrames && g_else.state != Elsewhere::Done; ++frame) WAIT(0);
+    const Elsewhere r = g_else;
+    g_else.state = Elsewhere::Free;  // a task still running stays pinned
+    if (r.state == Elsewhere::ToCall) { *why = "no script's turn could make it"; return false; }
+    if (r.state == Elsewhere::Running) { *why = "made in another script's turn, not done in time"; return false; }
+    if (r.error) { *why = r.error; return false; }
+    out->a = r.a;
+    out->b = r.b;
+    if (!out->valid()) { *why = "the task finished with no entity"; return false; }
+    return true;
+}
+
 bool createPed(uint64_t key, Vector3 pos, float heading, Ped* out, std::string* why) {
     if (getGameVersion() != kBuild) { *why = "only build 1.0.2.1 is known"; return false; }
     if (!imageRange()) { *why = "game image not found"; return false; }
-    uint32_t token = pv_task_token(kPedTask, tokenFor);
-    if (!token) { *why = "this script program has no ped task type"; return false; }
     // The game's own call: model, position, heading, true, false, true, (unread), per-call u64 (0 works),
     // -15793149, true, two cells {0, managed object} (0, 0 work), type token.
-    uint64_t cells[14] = {key, 0, 0, 0, 1, 0, 1, 0, 0, static_cast<uint32_t>(-15793149), 1, 0, 0, token};
+    uint64_t cells[14] = {key, 0, 0, 0, 1, 0, 1, 0, 0, static_cast<uint32_t>(-15793149), 1, 0, 0};
     std::memcpy(&cells[1], &pos, 16);
     std::memcpy(&cells[3], &heading, 4);
-    nativeInit(kCreatePed);
-    for (uint64_t c : cells) nativePush64(c);
-    uint64_t task = nativeCall()[0];
-    return finish(task, out, "ped", why);
+    return create(kPedTask, kCreatePed, cells, 14, out, "ped", why);
 }
 
 bool createVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out, std::string* why) {
     if (getGameVersion() != kBuild) { *why = "only build 1.0.2.1 is known"; return false; }
     if (!imageRange()) { *why = "game image not found"; return false; }
-    uint32_t token = pv_task_token(kVehicleTask, tokenFor);
-    if (!token) { *why = "this script program has no vehicle task type"; return false; }
     // Kerosene's vspawn::vehicle: model +0x00, -1 at +0x1C, position +0x20, heading +0x30, flags 0x10100 +0x38, -1.0f at
     // +0x54, then the cancel token (0) and the type token.
     uint64_t cells[14] = {key, 0, 0, 0xFFFFFFFF00000000ull};
@@ -156,25 +195,16 @@ bool createVehicle(uint64_t key, Vector3 pos, float heading, Vehicle* out, std::
     std::memcpy(&cells[6], &heading, 4);
     cells[7] = 0x10100;
     cells[10] = 0xBF80000000000000ull;
-    cells[13] = token;
-    nativeInit(kCreateVehicle);
-    for (uint64_t c : cells) nativePush64(c);
-    uint64_t task = nativeCall()[0];
-    return finish(task, out, "vehicle", why);
+    return create(kVehicleTask, kCreateVehicle, cells, 14, out, "vehicle", why);
 }
 
 bool createObject(uint64_t key, Vector3 pos, Object* out, std::string* why) {
     if (getGameVersion() != kBuild) { *why = "only build 1.0.2.1 is known"; return false; }
     if (!imageRange()) { *why = "game image not found"; return false; }
-    uint32_t token = pv_task_token(kObjectTask, tokenFor);
-    if (!token) { *why = "this script program has no object task type"; return false; }
     // Kerosene's vspawn::object: model, position, false, true, (unread), false, false, 0, the cancel token, the type token.
-    uint64_t cells[11] = {key, 0, 0, 0, 1, 0, 0, 0, 0, 0, token};
+    uint64_t cells[11] = {key, 0, 0, 0, 1};
     std::memcpy(&cells[1], &pos, 16);
-    nativeInit(kCreateObject);
-    for (uint64_t c : cells) nativePush64(c);
-    uint64_t task = nativeCall()[0];
-    return finish(task, out, "object", why);
+    return create(kObjectTask, kCreateObject, cells, 11, out, "object", why);
 }
 
 Vector3 vec(const vimp_linux::GhostPlace& at) {
@@ -291,4 +321,37 @@ extern "C" BOOL spawnObject(uint64_t modelKey, Vector3 pos, Object* out) {
     std::snprintf(line, sizeof line, "spawnObject 0x%016llX: %s", static_cast<unsigned long long>(modelKey), why.c_str());
     logLine(line);
     return FALSE;
+}
+
+// Called in every script program's turn (src/host.rs).
+extern "C" void vimp_script_turn() {
+    if (g_else.state != Elsewhere::ToCall && g_else.state != Elsewhere::Running) return;
+    __try {
+        const uint64_t program = pv_script_program();
+        if (g_else.state == Elsewhere::ToCall) {
+            const uint32_t token = program ? tokenFor(program, g_else.type) : 0;
+            if (!token) return;
+            g_else.state = Elsewhere::Done;  // so a call that faults is not tried again
+            g_else.cells[g_else.count - 1] = token;
+            const uint64_t task = callCreate(g_else.native, g_else.cells, g_else.count);
+            if (readable(task, 0x40))
+                reinterpret_cast<void (__fastcall*)(void*, void*)>(g_imgLo + kPinRva)(g_else.holder, reinterpret_cast<void*>(task));
+            if (!uint32_t(g_else.holder[0])) { g_else.error = "the game refused it"; return; }
+            g_else.program = program;
+            g_else.state = Elsewhere::Running;
+            return;
+        }
+        if (program != g_else.program) return;
+        const uint64_t at = resolveStrong(uint32_t(g_else.holder[0]));
+        if (!at || !readable(at, 0x40)) return;
+        const uint64_t* q = reinterpret_cast<const uint64_t*>(at);
+        if (((q[2] >> 16) & 0xFF) != 5) return;
+        if (q[4]) g_else.error = "the create task failed";
+        g_else.a = q[5], g_else.b = q[6];
+        reinterpret_cast<void (__fastcall*)(void*, void*)>(g_imgLo + kUnpinRva)(g_else.holder, nullptr);
+        g_else.state = Elsewhere::Done;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_else.error = "the create faulted";
+        g_else.state = Elsewhere::Done;
+    }
 }

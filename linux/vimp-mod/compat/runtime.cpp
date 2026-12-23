@@ -264,25 +264,6 @@ void scriptWait(DWORD ms) {
     g_scope = guard;
 }
 
-// An async task and the entity commands after it must use the script program PengVIn runs
-// natives on. A program can change while the fiber waits: retry on a new frame. A program
-// pointer is used only in the frame that gave it.
-uint32_t pv_task_token(uint64_t type, uint32_t (*probe)(uint64_t, uint64_t)) {
-    if (!probe || !vhshim_in_script())
-        return 0;
-    const uint64_t start = GetTickCount64();
-    uint32_t token = 0;
-    do {
-        const uint64_t program = pv_script_program();
-        if (program && (token = probe(program, type)))
-            break;
-        scriptWait(0);
-    } while (!vhshim_stopping() && GetTickCount64() - start < 4500);
-    logf("task %016llx: token %u (%llu ms)", (unsigned long long)type, token,
-         (unsigned long long)(GetTickCount64() - start));
-    return token;
-}
-
 bool vhshim_fault_hook(VhshimFaultHook hook) {
     if (!g_installed)
         return false;
