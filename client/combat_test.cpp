@@ -448,7 +448,27 @@ void meleeFights() {
         combat::Blame gun;
         gun.note(0, fighting(kPistol, 0));
         float near[3] = {1.5f, 0, 0};
-        check(!gun.meleeHit(near, 10), "nor with a gun in hand");
+        check(!gun.meleeHit(near, 10), "nor with a gun in hand and no blow");
+        // With a gun drawn our ped strikes with its butt or its feet: the blow says so.
+        combat::Me butt = fighting(kPistol, 0);
+        butt.blow = true;
+        gun.note(20, butt);
+        check(gun.meleeHit(near, 30) && !gun.meleeHit(near, 21 + combat::kMeleeBlameMs), "a blow with a gun in hand is ours, for as long");
+        Stub hit;
+        hit.at[0] = 1.5f;
+        combat::HealthTrack h;
+        h.update(hit, cfg, gun, 200, false, 30);
+        hit.hurt(70);
+        h.update(hit, cfg, gun, 200, false, 40);
+        o = h.update(hit, cfg, gun, 200, false, 40 + combat::kHitSumMs);
+        check(o.damage == 70 && o.melee, "and is told as a blow, not as a shot");
+        butt.shot = true;
+        butt.to[0] = 5.0f;
+        gun.note(400, butt);
+        hit.hurt(30);
+        h.update(hit, cfg, gun, 200, false, 410);
+        o = h.update(hit, cfg, gun, 200, false, 410 + combat::kHitSumMs);
+        check(o.damage == 30 && !o.melee, "a shot in the middle of it stays a shot");
         combat::Blame car;
         combat::Me m = fighting(0, 0);
         m.inVehicle = true;
