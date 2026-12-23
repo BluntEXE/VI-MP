@@ -939,6 +939,21 @@ void endLocalDress() {
 
 bool dressingLocal() { return g_localDress.active && !g_localDress.job.pass; }
 
+// RebuildPlayerOutfit: what the player wears, built again as a whole.
+const char* rebuildLocal(Ped me) {
+    if (!on() || !ometa::ready()) return "not available";
+    if (g_localPiece.active || g_localRefs.state == 1 || dressingLocal() || !g_localLoose.pieces.empty()) return "busy";
+    if (!me.valid() || !hasClothes(me)) return "no clothing component";
+    outfit::List worn;
+    if (!wears(me, worn)) return "capture failed";
+    allow("us", worn, GetTickCount64());  // the build leaves out what is made for a body not on the game's list
+    // Filled by the capture, which reads everything the ped wears. Kerosene's copy (0x01905CE10F8F2159) had 7 of the 25
+    // items of a person's model, and the build then dropped the head (2026-12-23).
+    const char* why = ometa::rebuildPed(me, [](Ped p, uint32_t h) { return nCapture(p, h); });
+    if (!why) logf("outfit: our look built again as a whole: %zu items", worn.size());
+    return why;
+}
+
 const char* dressLocal(Ped me, const outfit::List& list, uint64_t now) {
     if (!on() || !g_body) return "not available";
     if (!me.valid() || !hasClothes(me)) return "no clothing component";

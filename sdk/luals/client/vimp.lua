@@ -488,6 +488,12 @@ function PlayerId() end
 ---@return boolean #False for any other key, or when no module of the game reads the keyboard through VI:MP's filter.
 function PressVimpGameKey(vk) end
 
+--- VI:MP extension: builds what the local player wears again as a whole.
+--- For pieces put on one by one with SetPlayerOutfitPiece(): a hair colour on an NPC model shows only after the build. Once a second at most ('busy' before that, or while a piece is loading). Not defined in older clients.
+---@return boolean #True once the game started the build.
+---@return string #Why not, when false.
+function RebuildPlayerOutfit() end
+
 --- Binds a keyboard key to a client command registered with RegisterCommand().
 --- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
 ---@param commandString string #Command to execute (prefix '+' runs +cmd on press and -cmd on release).
