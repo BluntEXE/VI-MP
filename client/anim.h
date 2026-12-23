@@ -630,9 +630,10 @@ struct CopyFight {
     uint64_t moveAskAt = 0;      // when its copy was last told
     int moveAsks = 0;            // ... and how many times
 
-    // Its player's MELEE. True: the fight is another one now (it starts, ends, or has another rival). Its end does not take
-    // back a blow not begun yet.
-    bool hear(const Melee& m, uint64_t now) {
+    // The MELEE of its player, `id`. True: the fight is another one now (it starts, ends, or has another rival). Its end
+    // does not take back a blow not begun yet.
+    bool hear(Melee m, uint16_t id, uint64_t now) {
+        if (m.target == id) m.target = 0;  // named as its own rival: its copy would be told to strike itself
         meleeAt = now;
         if (meleeOn && m.phase && m.target == melee.target) {  // the same fight, said again (every 4 s) or a move
             melee.weapon = m.weapon;                           // a knife drawn or put away since the fight started

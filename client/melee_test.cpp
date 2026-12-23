@@ -106,7 +106,7 @@ static Fighter watched(const std::vector<Sent>& sent, uint64_t delay, uint64_t f
             const Melee& m = sent[next].m;
             const uint32_t late = static_cast<uint32_t>(t - (sent[next].at + delay));
             if (!eventCounts(EVENT_MELEE, late)) continue;
-            copy.hear(m, t);
+            copy.hear(m, 3, t);
             if (!m.action || !copy.want(m.action, m.clips, t, late)) continue;
             CHECK(copy.moveClips == (m.action ^ kClips));  // its clips come with every blow
         }
@@ -172,15 +172,21 @@ static void itsOwnRival() {
     CopyFight c;
     Melee m;
     m.phase = 1, m.target = 7, m.weapon = 5;
-    CHECK(c.hear(m, 1000) && c.meleeOn && c.meleeSince == 1000);
+    CHECK(c.hear(m, 3, 1000) && c.meleeOn && c.meleeSince == 1000);
     m.weapon = 6;
-    CHECK(!c.hear(m, 1500) && c.melee.weapon == 6 && c.meleeAt == 1500 && c.meleeSince == 1000);
+    CHECK(!c.hear(m, 3, 1500) && c.melee.weapon == 6 && c.meleeAt == 1500 && c.meleeSince == 1000);
     c.want(kJab, 9, 1500);
     m.target = 8;  // it turns on somebody else: the blow under way was not for them
-    CHECK(c.hear(m, 1600) && c.meleeOn && c.melee.target == 8 && c.moveTarget == 7 && c.moveWant == kJab && c.moveClips == 9);
+    CHECK(c.hear(m, 3, 1600) && c.meleeOn && c.melee.target == 8 && c.moveTarget == 7 && c.moveWant == kJab && c.moveClips == 9);
     c.want(kHook, 9, 1700);
     CHECK(c.moveTarget == 8);
-    CHECK(c.hear(Melee{}, 1800) && !c.meleeOn && !c.melee.target && c.moveTarget == 8 && c.moveWant == kHook);
+    CHECK(c.hear(Melee{}, 3, 1800) && !c.meleeOn && !c.melee.target && c.moveTarget == 8 && c.moveWant == kHook);
+
+    // One that names itself (a hostile client) fights no one.
+    m.target = 3;
+    CHECK(c.hear(m, 3, 2000) && c.meleeOn && !c.melee.target);
+    c.want(kJab, 9, 2000);
+    CHECK(!c.moveTarget && !c.hear(m, 3, 2100));
 }
 
 // What was said while its copy could not be driven comes out at once. That the fight is over counts however late; a blow

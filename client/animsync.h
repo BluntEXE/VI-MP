@@ -1601,17 +1601,19 @@ void meleeOurs(Ped me, uint64_t now) {
 
 // A remote's EVENT_MELEE, `lateMs` after its moment on its timeline.
 void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t now, uint32_t lateMs) {
+    if (rm.kind != ENTITY_PLAYER) return;  // the world's people fight as their owner's game has them (npcsync.h)
     anim::Melee m;
     if (!anim::readMelee(d, m)) return;
     rm.movesHeard = rm.movesHeard || m.movesCome;
     const bool was = rm.meleeOn;
-    if (!rm.hear(m, now)) {
+    if (!rm.hear(m, id, now)) {
         meleeMoveRemote(rm, m.action, m.clips, now, lateMs);
         return;
     }
     rm.meleeFacedSaid = false;
+    const uint16_t rival = rm.melee.target;
     logf("melee: player %u (%s) %s, target %s, weapon 0x%llX", id, rm.name.c_str(), m.phase ? "fights" : "stops fighting",
-         m.target ? ("#" + std::to_string(m.target) + (m.target == g_myId ? " (us)" : "")).c_str() : "none",
+         rival ? ("#" + std::to_string(rival) + (rival == g_myId ? " (us)" : "")).c_str() : "none",
          (unsigned long long)m.weapon);
     if (rm.meleeTasked && rm.meleeOn) rm.meleeTasked = 1;  // another target: due for renewal now, not in up to 2 s
     if (rm.meleeOn) meleeMoveRemote(rm, m.action, m.clips, now, lateMs);
