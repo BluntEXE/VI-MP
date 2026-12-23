@@ -3,6 +3,8 @@ tools/gen_fivem_natives.py and tools/gen_docs_catalog.py so both see the same na
 
 - "corrections": natives the NativeDB names wrongly. Each gets its right name, or goes back to unnamed
   (_0x<hash>) when "name" is null. Only add one with evidence, written in "how".
+- "param_types": parameters the NativeDB has wrong for a native it names right.
+- "aliases": a second name for a native the NativeDB already names; both can be called.
 - "natives": names for natives the NativeDB leaves unnamed.
 - "community": names a contributor (in "contributors") brought for natives the NativeDB leaves unnamed. They are marked
   confidence "community" with "by" (the contributor), "from" and "via" (the projects in "sources" the name comes from)
@@ -47,6 +49,18 @@ def apply(natives, src_name, ours=None):
         if entry is None or int(entry["id"], 16) != int(override["id"], 16):
             raise SystemExit(f"natives_vimp_names.json: result override for {name} does not match {src_name}")
         natives[name] = dict(entry, ret=override["ret"])
+    for name, override in ours.get("param_types", {}).items():
+        entry = natives.get(name)
+        if entry is None or int(entry["id"], 16) != int(override["id"], 16):
+            raise SystemExit(f"natives_vimp_names.json: parameter override for {name} does not match {src_name}")
+        natives[name] = dict(entry, params=override["params"])
+    for alias, v in ours.get("aliases", {}).items():
+        name = next((k for k, e in natives.items() if int(e["id"], 16) == int(v["id"], 16)), None)
+        if name is None:
+            raise SystemExit(f"natives_vimp_names.json: alias {alias}: {v['id']} is not in {src_name}")
+        if alias in natives:
+            raise SystemExit(f"natives_vimp_names.json: alias {alias} is already another native")
+        natives[name] = dict(natives[name], aliases=natives[name].get("aliases", []) + [alias])
     for nid, v in ours["natives"].items():
         unnamed = f"_0x{int(nid, 16):016X}"
         old = next((k for k in natives if k.upper() == unnamed.upper()), None)
