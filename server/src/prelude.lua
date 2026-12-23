@@ -342,7 +342,7 @@ end
 -- FiveM's deferrals. The host keeps them (one per resource and connection) and decides; here they are
 -- only said. `id` is the temporary source of the player who is connecting.
 if IS_SERVER then
-	-- The text of an Adaptive Card's TextBlocks, in order: all of a card VI:MP shows.
+	-- The text of an Adaptive Card's TextBlocks, in order: what a game older than VI:MP's cards shows.
 	local function cardText(node, out, depth)
 		if type(node) ~= 'table' or depth > 16 then return out end
 		if node.type == 'TextBlock' and type(node.text) == 'string' then out[#out + 1] = node.text end
@@ -354,6 +354,18 @@ if IS_SERVER then
 		return out
 	end
 
+	-- Connecting player -> the card it was last shown and what runs with its answer.
+	local cards = {}
+
+	-- The host calls this with a player's answer. It comes from the player's game: anything can be in it.
+	function __vimp_card_answer(id, card, raw)
+		local shown = cards[id]
+		if not shown or shown.card ~= card or shown.cb == nil then return end
+		local ok, data = pcall(json.decode, raw)
+		if not ok or type(data) ~= 'table' then return end
+		spawn_for(shown.cb, function() shown.cb(data, raw) end, id)
+	end
+
 	function __vimp_connecting(playerName, id)
 		local list = handlers['playerConnecting']
 		if not list or #list == 0 then return end
@@ -362,18 +374,19 @@ if IS_SERVER then
 		local deferrals = {
 			defer = function() say('defer') end,
 			update = function(message) say('update', message) end,
-			presentCard = function(card)
+			presentCard = function(card, cb)
 				if type(card) == 'string' then
 					local ok, v = pcall(json.decode, card)
 					card = ok and v or nil
 				end
-				-- Adaptive Cards define this text for hosts that can't render the card's version.
-				-- Use it literally on the legacy connection screen. No card action is processed.
+				-- Adaptive Cards define this text for hosts that can't render the card's version: a game that draws
+				-- no cards shows it on the connection screen.
 				local fallback = type(card) == 'table' and card.fallbackText or nil
 				if type(fallback) ~= 'string' or not fallback:find('%S') then
 					fallback = table.concat(cardText(card, {}, 0), ' ')
 				end
-				say('card', fallback)
+				local sent = type(card) == 'table' and json.encode(card) or ''
+				cards[id] = { card = host.present_card(id, fallback, sent), cb = cb }
 			end,
 			done = function(reason)
 				if reason == nil then

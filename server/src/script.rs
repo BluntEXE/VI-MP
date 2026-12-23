@@ -17,7 +17,7 @@ use crate::db::{self, Db};
 use crate::fetch::{self, Fetcher};
 use crate::http;
 use crate::admin;
-use crate::deferral::{Connect, Deferrals};
+use crate::deferral::{Card, Connect, Deferrals};
 use crate::entities::{self, EntityView};
 use crate::bridge::Bridge;
 use crate::colshapes::Colshapes;
@@ -219,7 +219,7 @@ impl Host {
 
     /// Passes on where a connection stands; one that is decided is closed.
     fn decide(&mut self, id: u16, verdict: Connect) {
-        if !matches!(verdict, Connect::Wait(_)) {
+        if !matches!(verdict, Connect::Wait(..)) {
             self.connecting.remove(&id);
         }
         self.out.push(Out::Connect { id, verdict });
@@ -235,30 +235,29 @@ impl Host {
             "done" => c.deferrals.done(resource),
             "reject" => c.deferrals.reject(resource, text),
             "reason" => return c.deferrals.set_kick_reason(text),
-            "card" => {
-                if !text.is_empty() {
-                    c.deferrals.update(resource, text);
-                }
-                if !self.card_warned {
-                    self.card_warned = true;
-                    self.out.push(Out::Print(format!("[{resource}] presentCard: VI:MP only displays fallback text, with no card actions or callback")));
-                }
-                if text.is_empty() {
-                    return;
-                }
-                let Some(c) = self.connecting.get(&id) else { return };
-                if c.ran {
-                    let v = c.deferrals.state();
-                    self.decide(id, v);
-                }
-                return;
-            }
             _ => return,
         }
         if c.ran {
             let v = c.deferrals.state();
             self.decide(id, v);
         }
+    }
+
+    /// presentCard: `text` for a game that draws no cards, and the card as JSON. The card's number, for its answer.
+    fn present_card(&mut self, resource: &str, id: u16, text: &str, json: &str) -> Option<u32> {
+        let c = self.connecting.get_mut(&id)?;
+        let card = Card::new(json);
+        let number = card.as_ref().map(|c| c.id);
+        if number.is_none() && !json.is_empty() {
+            let why = format!("[{resource}] presentCard: a card of {} bytes is not sent (at most {}), only its text", json.len(), vimp_proto::card::MAX_CARD);
+            self.out.push(Out::Print(why));
+        }
+        c.deferrals.present(resource, text, card);
+        if c.ran {
+            let v = c.deferrals.state();
+            self.decide(id, v);
+        }
+        number
     }
 }
 
@@ -299,8 +298,6 @@ struct Host {
     /// Players still connecting, by their temporary id: GetPlayerName and the identifiers answer
     /// for them, GetPlayers does not list them.
     connecting: HashMap<u16, Connecting>,
-    /// presentCard was told of once.
-    card_warned: bool,
     /// bag -> key -> (packed value, replicated)
     states: HashMap<String, HashMap<String, (Vec<u8>, bool)>>,
     /// command -> (resource, restricted)
@@ -1213,6 +1210,11 @@ impl Runtime {
                 h.lock().unwrap().deferral(&r, id, &op, &text);
                 Ok(())
             })?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
+            "present_card",
+            lua.create_function(move |_, (id, text, json): (u16, String, String)| Ok(h.lock().unwrap().present_card(&r, id, &text, &json)))?,
         )?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
@@ -2266,6 +2268,19 @@ impl Runtime {
         c.ran = true;
         let verdict = c.deferrals.after_event(canceled);
         h.decide(id, verdict);
+    }
+
+    /// A connecting player answered `card`: its resource's presentCard callback runs, unless the card is gone.
+    pub fn card_answer(&mut self, id: u16, card: u32, json: &str) {
+        let owner = self.host.lock().unwrap().connecting.get(&id).and_then(|c| c.deferrals.owner_of(card)).map(str::to_string);
+        let Some(owner) = owner else { return };
+        let Some((name, lua)) = Self::all_luas(&self.vms).into_iter().find(|(n, _)| *n == owner) else { return };
+        let t = timed(&self.host, &name, || "presentCard callback".into());
+        let r = lua.globals().get::<Function>("__vimp_card_answer").and_then(|f| f.call::<()>((id, card, json)));
+        t.done(&self.host, &name);
+        if let Err(e) = r {
+            self.host.lock().unwrap().out.push(Out::Print(format!("[{name}] error: {e}")));
+        }
     }
 
     /// A connecting player will not join.
@@ -5660,6 +5675,10 @@ mod tests {
                     on('playerConnecting', (name, setKickReason, deferrals) => {
                         deferrals.defer();
                         deferrals.update(`checking ${name}`);
+                        if (name === 'Carla') {
+                            deferrals.presentCard({ type: 'AdaptiveCard', body: [] }, (data, raw) => deferrals.done(`${data.pin} ${raw} ${source}`));
+                            return;
+                        }
                         setTimeout(() => (name === 'Bad' ? deferrals.done('no entry') : deferrals.done()), 20);
                     });
                     "#,
@@ -5719,9 +5738,23 @@ mod tests {
         assert!(has("[j] state 7 police"), "{seen:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::ClientEvent { target: 7, name, .. } if name == "j:reply")), "{out:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::State { bag, key, .. } if bag == "global" && key == "fromjs")), "{out:#?}");
-        assert!(out.iter().any(|o| matches!(o, Out::Connect { id: 9, verdict: Connect::Wait(m) } if m.contains("checking Bo"))), "{out:#?}");
+        assert!(out.iter().any(|o| matches!(o, Out::Connect { id: 9, verdict: Connect::Wait(m, _) } if m.contains("checking Bo"))), "{out:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::Connect { id: 9, verdict: Connect::Allow })), "{out:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::Connect { id: 10, verdict: Connect::Deny(r) } if r == "no entry")), "{out:#?}");
+
+        // presentCard with a JavaScript callback.
+        rt.player_connecting(11, "Carla", "127.0.0.1:4", None);
+        let card = |o: &[Out]| {
+            o.iter().find_map(|x| match x {
+                Out::Connect { id: 11, verdict: Connect::Wait(_, Some(c)) } => Some(c.id),
+                _ => None,
+            })
+        };
+        run_until(&mut rt, &mut seen, &mut out, |_, o| card(o).is_some());
+        let shown = card(&out).expect("the card");
+        rt.card_answer(11, shown, r#"{"pin":7}"#);
+        run_until(&mut rt, &mut seen, &mut out, |_, o| o.iter().any(|x| matches!(x, Out::Connect { id: 11, verdict: Connect::Deny(_) })));
+        assert!(out.iter().any(|o| matches!(o, Out::Connect { id: 11, verdict: Connect::Deny(r) } if r == r#"7 {"pin":7} 11"#)), "{out:#?}");
 
         assert!(rt.stop("j"));
         let _ = rt.take_out();
