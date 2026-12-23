@@ -100,7 +100,7 @@ export 'openMenu'
 | `RegisterNetEvent(name [, fn])` | Shared | `name: string`, `fn?: function` | `cookie \| nil` | Required before a client may trigger `name` with `TriggerServerEvent`. Aliases: `RegisterServerEvent`, `AddNetEventHandler`. |
 | `TriggerEvent(name, ...)` | Shared | `name: string`, `...: any` | — | Dispatches locally to all server resources (msgpack-copied). |
 | `TriggerEventInternal(name, payload)` | Shared | `name: string`, `payload: string` | — | Pre-packed msgpack local event. |
-| `CancelEvent()` | Server | — | — | Cancels current cancelable event (`chatMessage`, `weaponDamageEvent`, `playerConnecting`, or local `TriggerEvent`). |
+| `CancelEvent()` | Server | — | — | Cancels current cancelable event (`chatMessage`, `weaponDamageEvent`, `explosionEvent`, `vehicleDamageEvent`, `propAttachEvent`, `playerConnecting`, or local `TriggerEvent`). |
 | `WasEventCanceled()` | Server | — | `boolean` | True if a handler canceled the last `TriggerEvent`. |
 | `GetInvokingResource()` | Shared | — | `string \| nil` | Calling resource name, or `nil` for same resource / host. |
 | `TriggerClientEvent(name, target, ...)` | Server | `name: string`, `target: integer` (`-1` = all), `...: any` | — | Reliable network event to one or all clients. `'chat:addMessage'` also prints in VI:MP's built-in chat (truncated at 150 chars). |
@@ -155,8 +155,10 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `GetNumPlayerIdentifiers(id)` | `id` | `integer` | Identifier count. |
 | `GetPlayerIdentifierByType(id, kind)` | `id`, `kind: 'license' \| 'license2' \| 'vimp' \| 'discord' \| 'ip' \| 'uid'` | `string \| nil` | Preferred way to fetch `license:...`. |
 | `GetPlayerEndpoint(id)` / `GetPlayerEP(id)` | `id` | `string \| nil` | Remote UDP address (`ip:port`). |
+| `GetPlayerLastMsg(id)` | `id: integer \| string` | `integer` (ms) | Time since the server last heard from this player. A temporary ID tracks HELLO retries, and the joined ID starts at admission. Returns `2147483647` for an unknown or invalid ID. |
 | `GetPlayerPed(id)` | `id` | `integer` | On server, equals the player's entity/server ID. |
 | `DoesEntityExist(ent)` | `ent: integer` | `boolean` | True for connected players or tracked vehicles/NPCs. |
+| `DeleteEntity(ent)` / `DeleteVehicle(veh)` | `ent: integer` (vehicle network id) | `boolean` | Deletes a vehicle for everyone, its owner's game included; usable inside `entityCreated`. `false` for a player's ped or an entity that does not exist. The next read of it in the same handler finds nothing. A client from before this keeps the vehicle for its own player, and no one else sees it. Props made with `CreateObject` are not entities of the server. |
 | `GetEntityCoords(ent)` | `ent: integer` | `vector3` (**meters**) | Last reported world position, or `vector3(0, 0, 0)`. |
 | `GetEntityType(ent)` | `ent: integer` | `integer` | `1` a person (a player or an NPC), `2` a vehicle, `0` nothing. |
 | `IsPedAPlayer(ped)` | `ped: integer` | `boolean` | True for a player, false for an NPC. |
@@ -189,6 +191,9 @@ Resolve again after yielding; do not cache handles across a stream-out or a reus
 | `NetworkGetEntityFromNetworkId(netId)` / `NetworkGetNetworkIdFromEntity(ent)` | `id: integer` | `integer` | Identity mapping on server. |
 | `SetPlayerRoutingBucket(id, bucket)` | `id`, `bucket: integer` (default `0`) | — | Isolates player into dimension `bucket`. Proximity voice stays in it too; voice channels and targeted players do not (`docs/VOICE.md`). |
 | `GetPlayerRoutingBucket(id)` | `id` | `integer` | Current routing bucket. |
+| `SetPlayerCullingRadius(id, radius)` | `id`, `radius: number` (meters) | — | Sets how far this player sees synced players, vehicles and NPCs in the same bucket. Applies on the next scope tick, also around a spectated player. Pass `0` to restore `vimp_range`. |
+| `SetEntityDistanceCullingRadius(netId, radius)` | `netId: integer`, `radius: number` (meters) | — | Overrides each observer's range for this entity until removal. Pass `0` to use each observer's range again. Both functions ignore negative or non-finite radii and keep an entity in scope until it is more than 50 m beyond the entry radius. |
+| `VimpSpectate(id, target)` | `id`, `target: player id` (`nil` or `0` ends it) | — | VI:MP: player `id` is also shown what is around player `target`, wherever that is, at the rate of someone who stands there, and hears the proximity voices there; they keep what is around themselves. It ends when `target` leaves. Both have to be in the same routing bucket. It only decides what the server sends: the camera is the client script's (`SetFocusEntity`, a camera attached to `GetPlayerPed(GetPlayerFromServerId(target))`). Only a server script can ask for it: check who may (`IsPlayerAceAllowed`) before you do. |
 | `SetEntityRoutingBucket(netId, bucket)` | `netId: integer`, `bucket: integer` | — | Isolates synced entity into `bucket`. |
 | `GetEntityRoutingBucket(netId)` | `netId: integer` | `integer` | Entity's current routing bucket. |
 | `DropPlayer(id, reason)` | `id`, `reason: string` | — | Kicks player immediately. |
@@ -261,6 +266,8 @@ end)
 | `SetConvarReplicated(name, value)` / `SetConvarServerInfo` | Server | `name: string`, `value: any` | — | Updates and replicates convar to every client. |
 | `AddConvarChangeListener(filter, fn)` | Shared | `filter: string \| nil` (`*` wildcards), `fn(name)` | `cookie: integer` | Fires when matching convar changes. |
 | `RemoveConvarChangeListener(cookie)` | Shared | `cookie: integer` | — | Removes convar listener. |
+| `RegisterConsoleListener(fn)` | Server | `fn(channel, message)` | — | Every line the server's console prints, from the next server tick on. `channel`: `script:<resource>` for what a resource printed, `server` for the rest; `message` ends with `\n`. Values of convars whose name says they are secret (`password`, `key`, `token`, `secret`, `connection`, `webhook`, `license`...) are `***`. What the listeners themselves print is not given back to them. |
+| `GetConsoleBuffer()` | Server | — | `string` | The console's last lines (1000 at most, 256 KiB), one per `\n`, secrets hidden as above. |
 
 ### Storage: KVP, files & SQLite (`VimpDbQuery` / `oxmysql`)
 
@@ -343,7 +350,10 @@ the next refresh. Client-side resource discovery is unchanged.
 | `playerDropped` | player ID | No | `(reason: string)` | Player disconnected; state bag still readable during handler. |
 | `chatMessage` | player ID | Yes | `(playerId, playerName, message)` | Non-command chat line. `CancelEvent()` suppresses global broadcast. |
 | `weaponDamageEvent` | attacker ID | Yes | `(senderId, data)` | Validated player-on-player hit. `data = { hitGlobalId, hitGlobalIds, weaponType, weaponDamage, willKill }`. `CancelEvent()` blocks hit delivery. |
-| `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope (`vimp_range`, same bucket). |
+| `explosionEvent` | player ID | Yes | `(senderId, data)` | An explosion in a player's game, before the others are told of it. `data = { posX, posY, posZ, explosionType, vehicle, damageScale, cameraShake, isAudible, isInvisible }` (**meters**; `explosionType` as in FiveM, `-1` not known; `vehicle`: one of the sender's vehicles was there). See [Judging what players do](#judging-what-players-do). |
+| `vehicleDamageEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player broke windows or tyres of someone else's vehicle. `data = { hitGlobalId, owner, model, posX, posY, posZ, windows, tyres }` (`model` as `"0x..."`; `windows` and `tyres`: a bit each). `CancelEvent()` leaves them whole for everyone but the sender. |
+| `propAttachEvent` | player ID | Yes | `(senderId, data)` | **VI:MP:** a player's script attaches a shared prop to another player, or to a vehicle that is not theirs. `data = { propId, model, target, targetType, owner, bone, posX, posY, posZ }` (`model` as `"0x..."`; `target`: network ID; `targetType`: `1` = player, `2` = vehicle; `owner`: whose it is; the position is the target's). See [Judging what players do](#judging-what-players-do). |
+| `playerEnteredScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` entered `forPlayerId`'s scope in the same bucket. |
 | `playerLeftScope` | `nil` | No | `(playerId, forPlayerId)` | `playerId` left `forPlayerId`'s scope or bucket. |
 | `onColshapeEnter`, `onColshapeExit` | — | No | `(entity, shape)`: see [Zones](#zones-colshapes-shared). |
 | `entityCreated` | owner ID | No | `(entityNetId, ownerId, kind)` | Synced entity claimed (`kind`: `2` = vehicle, `3` = NPC ped). |
@@ -356,9 +366,51 @@ the next refresh. Client-side resource discovery is unchanged.
 | `weaponPickedUp` | player ID | No | `(dropId, playerId)` | **VI:MP:** player picked up drop `dropId`. |
 | `weaponDropGone` | `nil` | No | `(dropId)` | **VI:MP:** drop expired or evicted without pickup. |
 | `onResourceStarting` | `nil` | Yes | `(resourceName: string)` | Before starting the resource. An already running server resource may call `CancelEvent()` synchronously to keep it stopped. |
+| `rconCommand` | `nil` | Yes | `(commandName: string, args: string[])` | A line typed in the server's console that no command took. `CancelEvent()` takes it: the console does not say "unknown command". |
 | `onResourceListRefresh` | `nil` | No | `()` | Fired once after each `refresh` updates the known server resource list. Does not start or stop anything. |
 | `onServerResourceStart` / `onResourceStart` | `nil` | No | `(resourceName: string)` | Resource started. |
 | `onServerResourceStop` / `onResourceStop` | `nil` | No | `(resourceName: string)` | Resource stopping (before Lua state closes). |
+
+### Judging what players do
+
+`weaponDamageEvent`, `explosionEvent`, `vehicleDamageEvent` and `propAttachEvent` run before anyone else is told, so a script can refuse
+what a player does. Call `CancelEvent()` before the handler returns or yields.
+
+```lua
+local booms = {}  -- when each player's last explosions were
+
+AddEventHandler('explosionEvent', function(sender, ev)
+    local now, mine = GetGameTimer(), {}
+    for _, at in ipairs(booms[sender] or {}) do
+        if now - at < 10000 then mine[#mine + 1] = at end
+    end
+    mine[#mine + 1] = now
+    booms[sender] = mine
+    if #mine > 5 then  -- more than 5 in 10 seconds
+        CancelEvent()
+        print(('%s: explosion %d at %.0f %.0f refused'):format(GetPlayerName(sender), ev.explosionType, ev.posX, ev.posY))
+    end
+end)
+AddEventHandler('playerDropped', function() booms[source] = nil end)
+```
+
+- It protects the others: the sender's own game has already done it, and shows it to them.
+- A cancelled explosion is not shown to anyone, throws no one, and takes with it the hits its player lands within 12 m
+  of it in the next 1.5 seconds. Someone who burns in its fire later is hurt by hits of their own (`weaponDamageEvent`).
+- `sender` is the player whose game had the explosion. For one nobody made (a car of the game's that blows up) that is
+  the first of the players near it.
+- An explosion past 8 a second from one player (burst 16), or 400 m from them, is dropped before the event.
+- The game's own people are not shared between players, so hits on them never reach the server.
+- A cancelled `propAttachEvent` takes the prop away for everyone but the sender, also where it stood before. The
+  sender's game asks again about every 5 seconds while its script keeps it attached, and the event runs again each time:
+  count props (`propId`), not events. A prop on the sender or their own vehicle does not raise it, nor does one that
+  stays as it was attached.
+
+```lua
+AddEventHandler('propAttachEvent', function(sender, ev)
+    if ev.targetType == 1 then CancelEvent() end  -- nothing may be stuck on another player
+end)
+```
 
 ---
 
@@ -378,6 +430,7 @@ Commands typed in the `vimp-server` window run with `source = 0` and full permis
 | `profiler` | `record <frames>` \| `record start` \| `record stop` \| `view` \| `save <name>` | Records what each resource's scripts run, tick by tick ([profiler](CONSOLE.md#profiler)). |
 | `resmon` | — | Prints CPU time (**ms/s**, peak **ms**) and Lua memory (**KB/MB**) per resource. |
 | `say <text>` | chat message | Broadcasts a `(server)` chat line to all players. |
+| `quit [reason]` | text shown to players | Stops the server as FXServer's `quit`: every player is put out with the reason on their screen (`The server is shutting down.` without one) and `playerDropped` runs for each, then, a second later, the resources stop (`onResourceStop`, last started first) and the process exits with code 0. Ctrl+C in the window and a service manager's stop (SIGTERM, such as `systemctl stop`) do the same; a second one ends the process at once. From the chat or `ExecuteCommand` it needs ACE `command.quit`. |
 | `kick <id> [reason]` | player ID or `uid:<n>` | Disconnects player. Also usable from chat with ACE `command.kick`. |
 | `ban <id\|identifier> [minutes] [reason]` | ID, `uid:<n>` (also of a player who is not on) or `license:...`, `0` = permanent | Bans player/identifier and writes `bans.json`. ACE `command.ban`. |
 | `unban <identifier\|#n>` | identifier or `#id` | Lifts ban(s). ACE `command.unban`. |
@@ -462,7 +515,7 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_range` | `300` | **meters** (`50..1000`) | Interest culling radius within which players see each other. |
+| `vimp_range` | `300` | **meters** (`50..1000`) | Default radius within which players see each other. |
 | `vimp_stream_max_file_mb` | `64` | MB | Largest single file a resource's `stream/` folder may publish (docs/MAPS.md). |
 | `vimp_stream_max_total_mb` | `2048` | MB | Largest total of streamed files the server publishes. |
 | `vimp_spawn` | *(game default)* | `x,y,z[,heading]` (**m**, **deg**) | Freeroam initial spawn coordinates. |

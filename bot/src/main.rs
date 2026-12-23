@@ -11,9 +11,21 @@
 //! a player, for the `synctest` resource (synctest.rs).
 
 mod activities;
+mod check;
+mod firetest;
 mod jumptest;
 
+mod propstest;
 mod ramtest;
+mod ridetest;
+mod blasttest;
+mod deletetest;
+mod emotetest;
+mod guardtest;
+mod fueltest;
+mod stuntest;
+mod towtest;
+mod objectstest;
 mod scenario;
 use vimp_bot::{synctest, suite::Suite};
 
@@ -82,6 +94,8 @@ struct Cfg {
     /// --hit-cars (with --synctest): the `car` lane's bot breaks a window (and every other time a tyre) of each
     /// player's car within 60 m of it every 6 s, as a player who shoots it would (KIND_VEH_HIT, C12).
     hit_cars: bool,
+    /// --check (with --synctest): a client of its own watches the lanes and says PASS or FAIL for each (check.rs).
+    check: bool,
     suite: Option<Suite>,
     lanes: Vec<synctest::Kind>,
     heading: f32,
@@ -99,12 +113,15 @@ fn usage() -> ! {
          \x20        [--synctest [--lanes shoot,reload | --suite mixed|crowd|traffic|chase|interaction|dynamic --count N] [--center x,y,z --heading deg]]   (a row of bots, each walking, running, jumping, aiming,\n\
          \x20                       shooting, fighting, drawing a rifle, driving, steering or sounding a siren on its own\n\
          \x20                       lane; the synctest resource says /synctest; --list-lanes lists names)\n\
+         \x20        [--check]   (with --synctest: all lanes, or those of --lanes, watched for a minute by one more client that says\n\
+         \x20                       PASS or FAIL for each and exits 1 if any fails; no game or resource needed)\n\
          \x20        [--hit-cars]   (with --synctest: the car lane's bot breaks windows and tyres of players' cars near it)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
 \n\
          \x20        [--replay recordings/<file>.vrec [--offset 1.5,0]]   (one bot that plays a `record` of the server, its car too, in a loop)\n\
          \x20        --scenario car --for <player> [--name botcar] [--path line|circle|park] [--speed 5] [--drive 30] [--car-model 0x..] [--wait 300]\n\
-         \x20        --scenario ram   (pairs of bots: one drives into the other's parked car; says when the car became the driver's)"
+         \x20        --scenario ram   (pairs of bots: one drives into the other's parked car; says when the car became the driver's)\n\
+         \x20        --scenario props   (bots that make props for everyone, see them, join late and leave; says how long each took)"
     );
     std::process::exit(2)
 }
@@ -141,6 +158,7 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         drops: false,
         jumptest: false,
         synctest: false,
+        check: false,
         hit_cars: false,
         suite: None,
         lanes: Vec::new(),
@@ -176,6 +194,10 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         }
         if k == "--synctest" {
             c.synctest = true;
+            continue;
+        }
+        if k == "--check" {
+            c.check = true;
             continue;
         }
         if k == "--hit-cars" {
@@ -274,6 +296,13 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
             _ => usage(),
         }
     }
+    if c.check {
+        if !c.synctest || c.suite.is_some() || c.seconds.is_some() {
+            eprintln!("--check goes with --synctest, without --suite or --seconds");
+            usage();
+        }
+        c.center = c.center.or(Some([0.0, 0.0, 30.0]));
+    }
     if let Some(suite) = c.suite {
         if !c.synctest || !c.server.ip().is_loopback() || !count_given || !(2..=200).contains(&c.count)
             || lanes_given || names_given || c.activities || c.jumptest || c.ghost.is_some() || c.replay.is_some()
@@ -295,7 +324,7 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
             usage();
         }
         if !lanes_given {
-            c.lanes = synctest::LANES.to_vec();
+            c.lanes = if c.check { synctest::available_lanes().collect() } else { synctest::LANES.to_vec() };
         }
         c.count = c.lanes.len();
         c.names = c.lanes.iter().copied().map(synctest::bot_name).collect();
@@ -363,9 +392,30 @@ fn gait(vel: [f32; 3]) -> u8 {
 fn scenario_args() -> Option<scenario::Scenario> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let i = args.iter().position(|a| a == "--scenario")?;
+    let on_off = match args.get(i + 1).map(String::as_str) {
+        Some("fire") => Some(firetest::fire()),
+        Some("indoors") => Some(firetest::inside()),
+        _ => None,
+    };
+    if let Some(what) = on_off {
+        let at = args.iter().position(|a| a == "--server").and_then(|i| args.get(i + 1)).cloned();
+        let at = at.unwrap_or_else(|| format!("127.0.0.1:{DEFAULT_PORT}"));
+        let server = at.to_socket_addrs().ok().and_then(|mut i| i.next()).unwrap_or_else(|| usage());
+        std::process::exit(firetest::run(server, DEFAULT_MODEL, what));
+    }
     let ram = args.get(i + 1).map(String::as_str) == Some("ram");
-    if !ram && args.get(i + 1).map(String::as_str) != Some("car") {
-        eprintln!("--scenario: only \"car\" and \"ram\" are known");
+    let props = args.get(i + 1).map(String::as_str) == Some("props");
+    let ride = args.get(i + 1).map(String::as_str) == Some("ride");
+    let objects = args.get(i + 1).map(String::as_str) == Some("objects");
+    let tow = args.get(i + 1).map(String::as_str) == Some("tow");
+    let stun = args.get(i + 1).map(String::as_str) == Some("stun");
+    let blast = args.get(i + 1).map(String::as_str) == Some("blast");
+    let fuel = args.get(i + 1).map(String::as_str) == Some("fuel");
+    let guard = args.get(i + 1).map(String::as_str) == Some("guard");
+    let delete = args.get(i + 1).map(String::as_str) == Some("delete");
+    let emote = args.get(i + 1).map(String::as_str) == Some("emote");
+    if !ram && !props && !ride && !stun && !blast && !delete && !emote && !guard && !fuel && !tow && !objects && args.get(i + 1).map(String::as_str) != Some("car") {
+        eprintln!("--scenario: only \"car\", \"ram\", \"props\", \"ride\", \"stun\", \"blast\", \"delete\", \"emote\", \"guard\", \"fuel\", \"tow\" and \"objects\" are known");
         std::process::exit(2)
     }
     let mut s = scenario::Scenario {
@@ -395,6 +445,36 @@ fn scenario_args() -> Option<scenario::Scenario> {
             "--model" => s.ped_model = u64::from_str_radix(v.trim_start_matches("0x"), 16).unwrap_or_else(|_| usage()),
             _ => usage(),
         }
+    }
+    if objects {
+        std::process::exit(objectstest::run(s.server, s.ped_model));
+    }
+    if tow {
+        std::process::exit(towtest::run(s.server, s.car_model, s.ped_model));
+    }
+    if guard {
+        std::process::exit(guardtest::run(s.server, s.car_model, s.ped_model));
+    }
+    if emote {
+        std::process::exit(emotetest::run(s.server, s.ped_model));
+    }
+    if fuel {
+        std::process::exit(fueltest::run(s.server, s.car_model, s.ped_model));
+    }
+    if delete {
+        std::process::exit(deletetest::run(s.server, s.car_model, s.ped_model));
+    }
+    if blast {
+        std::process::exit(blasttest::run(s.server, s.car_model, s.ped_model));
+    }
+    if stun {
+        std::process::exit(stuntest::run(s.server, s.ped_model));
+    }
+    if ride {
+        std::process::exit(ridetest::run(s.server, s.car_model, s.ped_model));
+    }
+    if props {
+        std::process::exit(propstest::run(s.server, s.ped_model));
     }
     if ram {
         std::process::exit(ramtest::run(s.server, s.car_model, s.ped_model));
@@ -480,6 +560,10 @@ fn main() {
     let mut next_send = Instant::now();
     let mut next_status = 0u64;
     let mut buf = [0u8; 1500];
+    let mut checker = c.check.then(|| {
+        let f = synctest::Field::new(c.center.unwrap_or_default(), c.heading.to_radians(), synctest::LENGTH_M, synctest::GAP_M);
+        check::Checker::new(f.middle(foot_lanes, c.count)).expect("socket")
+    });
     println!("{} bot(s) -> {}", c.count, c.server);
     loop {
         let now = ms();
@@ -494,6 +578,15 @@ fn main() {
             }
             println!("done: bye sent");
             return;
+        }
+        if let Some(judge) = &mut checker {
+            let playing = bots.iter().all(|b| b.lane.placed());
+            if let Some(code) = judge.step(c.server, &ms, playing, &c.lanes) {
+                for b in &mut bots {
+                    let _ = b.sock.send_to(&b.cl.bye(), c.server);
+                }
+                std::process::exit(code)
+            }
         }
         let n_bots = bots.len();
         if c.activities && now >= next_status {
@@ -557,6 +650,7 @@ fn main() {
                 if c.synctest {
                     // Its car's plate, and on the `car` lane a player's dents (HELLO_DEFORMATION needs HELLO_VEHICLES).
                     b.cl.send_blob(blob::KIND_HELLO_PLATES, &[]);
+                    b.lane.hello(&mut b.cl);
                     if b.lane.takes_dents() {
                         b.cl.hello_vehicles();
                         b.cl.send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
@@ -636,6 +730,7 @@ fn main() {
                     blob::KIND_HELLO_PLATES if c.synctest => b.lane.plates_ready = true,
                     blob::KIND_HELLO_DEFORMATION if c.synctest => b.lane.dents_ready = true,
                     blob::KIND_HELLO_VEH_HITS if c.synctest => b.lane.veh_hits_ready = true,
+                    _ if c.synctest && b.lane.on_blob(kind, &body) => {}
                     blob::KIND_VEH_HIT if c.synctest => b.lane.on_veh_hit(&mut b.cl, &body),
                     blob::KIND_DEFORMATION if c.synctest => b.lane.dent_echo(&body),
                     blob::KIND_EVENT => {
@@ -762,16 +857,10 @@ fn main() {
                 cl.remotes.get(&net).and_then(|r| r.nodes.get(&NODE_IDENTITY)).map(|n| String::from_utf8_lossy(&n.1).into_owned())
             };
             if c.synctest {
-                if b.lane.kind == synctest::Kind::Melee && b.lane.partner == 0 {
-                    let want = if c.suite.is_some() {
-                        c.names[bi - 1].clone() // The preceding lane is its paired partner.
-                    } else {
-                        synctest::bot_name(synctest::Kind::Shoot)
-                    };
-                    if let Some(&n) = b.cl.remotes.keys().find(|&&n| name_of(&b.cl, n).as_deref() == Some(want.as_str())) {
-                        b.lane.partner = n;
-                        println!("{}: fights {want} (#{n})", b.cl.name);
-                    }
+                // In a suite the preceding lane is its paired partner.
+                let paired = (c.suite.is_some() && b.lane.kind == synctest::Kind::Melee).then(|| c.names[bi - 1].as_str());
+                if let Some(want) = b.lane.find_partner(&b.cl, paired) {
+                    println!("{}: its partner is {want} (#{})", b.cl.name, b.lane.partner);
                 }
                 if let (Some(ctr), false) = (c.center, b.lane.placed()) {
                     let f = synctest::Field::new(ctr, c.heading.to_radians(), synctest::LENGTH_M, synctest::GAP_M);
@@ -846,7 +935,7 @@ fn main() {
                     // GTA heading: 0 = north (+y), counter-clockwise; radians, as this game build reads it
                     // (--degrees: degrees, as the bot sent before).
                     let heading = if vel[0].abs() + vel[1].abs() > 0.01 {
-                        let r = (-vel[0]).atan2(vel[1]);
+                        let r = synctest::heading_of(vel[0], vel[1]);
                         if c.degrees { r.to_degrees().rem_euclid(360.0) } else { r }
                     } else {
                         0.0

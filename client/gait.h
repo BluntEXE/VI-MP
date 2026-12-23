@@ -74,8 +74,22 @@ inline bool startsRunning(float ownMps, float drawnMps, float newestMps, uint8_t
 // Under blend 1.55 the game sets off slowly: over 1.05 m/s after 1.5 s, and the copy of a 1.75 m/s walk was 2 m behind.
 // From 1.55 up it takes 0.9 s (a person 0.4), so a walk that is over 1 m/s sets off at 1.6. A slower one does not: its
 // copy went 1.9 m ahead of a 0.8 m/s walk (measured in the game, 2026-12-21).
-constexpr float kWalkStart = 0.9f, kBriskStart = 1.6f, kBriskMps = 1.0f;
+constexpr float kWalkStart = 0.9f, kBriskStart = 1.6f, kBriskMps = 1.0f, kStoodMps = 0.15f;
 inline float walkStartBlend(float newestMps) { return newestMps > kBriskMps ? kBriskStart : kWalkStart; }
+// How fast a copy goes the way its player goes (m/s), 0 when it goes another way: one still walking back to its spot at
+// 1 m/s has not set off with its player.
+inline float ownAlong(const float own[2], const float way[2]) {
+    const float l = std::hypot(way[0], way[1]);
+    return l > 0.05f ? std::fmax(0.0f, (own[0] * way[0] + own[1] * way[1]) / l) : std::hypot(own[0], own[1]);
+}
+// The first order decides how fast a copy sets off, and no later one mends it: given at its player's first poses (blend
+// 0.4-0.9) and again at 1.6 or 3.0 0.2 s on, the copy walked at 1 m/s for 1.8 s, up to 5.6 m behind a 3.4 m/s walk. So a
+// walk's first order waits until its player goes over kBriskMps, or for kFirstPosesMs (a slow walk). A run is known from
+// its gait and does not wait: it would be 0.1-0.2 m later.
+constexpr uint64_t kFirstPosesMs = 300;
+inline bool tooSoonToTell(float newestMps, uint64_t sinceStoodMs, bool startsRun) {
+    return !startsRun && newestMps > kStoodMps && newestMps <= kBriskMps && sinceStoodMs < kFirstPosesMs;
+}
 inline float walkStart(float blend, float ownMps, float drawnMps, float newestMps) {
     return drawnMps > 0.3f && ownMps < kStartShare * drawnMps ? std::fmax(blend, walkStartBlend(newestMps)) : blend;
 }
@@ -118,8 +132,31 @@ inline float orderSpeed(float speed, uint8_t gait) {
 
 // A player lets go of the stick about 1 s and 2.3 m before standing still, and its poses say so: the gait falls to STILL
 // while it still goes 3.5-4 m/s. Its copy is to brake then, with the game's own brake, over the same way.
-inline bool lettingGo(uint8_t newestGait, float newestMps, float brakeMps2) {
-    return newestMps < 0.3f || newestGait == STILL || brakeMps2 > 3.0f;
+// A runner's speed goes up and down with every step (3.9, 3.0, 3.6 m/s in 120 ms, testdata/rec-larp1.csv), and each way
+// down was taken for a stop: 100 of 148 brakes of running copies were taken back 0.17 s later, the copy lost its stride
+// and 15 of them ended in a placing (a full server, 2026-12-22). So slowing down counts once the fastest of its last
+// kStrideMs is well under the fastest before that, or the newest pose is far under it. A real stop (6 m/s2) is known
+// about 0.16 s later than before.
+constexpr int kStrideMs = 130, kBeforeMs = 450;
+constexpr float kDropMps = 0.8f, kHardDrop = 0.6f;
+struct Peaks {
+    float recent = 0.0f, before = 0.0f;
+    void add(int agoMs, float mps) {  // each pose, agoMs before the newest
+        if (agoMs < 0 || agoMs > kBeforeMs) return;
+        float& top = agoMs <= kStrideMs ? recent : before;
+        top = std::fmax(top, mps);
+    }
+};
+inline bool slowsDown(const Peaks& p, float newestMps) {
+    return p.before - p.recent > kDropMps || newestMps < kHardDrop * p.before;
+}
+// While it may be a stop and is not known yet, a copy near its place drops to its player's newest speed (no catching up,
+// but never under 0.6 of the drawn one): the pace is held, not ordered, so a step taken for a stop costs no stride.
+inline float easedPace(float paceMps, float drawnMps, float newestMps) {
+    return std::fmin(paceMps, std::fmax(newestMps, 0.6f * drawnMps));
+}
+inline bool lettingGo(uint8_t newestGait, float newestMps, float brakeMps2, bool slowsDown) {
+    return newestMps < 0.3f || newestGait == STILL || (brakeMps2 > 3.0f && slowsDown);
 }
 inline float brakePath(float mps) { return 0.08f * mps * mps; }  // measured on a player: 1.9 m from 4.8 m/s, 0.8 from 2.9
 // wayM: from the copy to where its player will stand (its newest pose and brakePath from there).
@@ -137,6 +174,15 @@ inline bool goesOn(float newestMps, float slowestMps, uint8_t newestGait, float 
     return newestMps > slowestMps + 0.8f || (newestGait != STILL && newestMps > kBriskMps && slowsMps2 < 1.0f);
 }
 
+// A running copy that has to be placed is put at its player's newest pose, not at the one drawn (~0.25 s, 1.4 m, before
+// it): it starts from a stand, takes 0.5-1 s to run again, and from the drawn pose it was often over the limit again and
+// placed twice (11 of 49 placings within 3 s of the one before, 2026-12-22). Only while its player runs on, and never
+// further than poses can be apart.
+constexpr float kPlaceAheadMaxM = 3.0f;
+inline bool placesAtNewest(float drawnMps, float newestMps, float apartM) {
+    return drawnMps > kRunMps && newestMps > kRunMps && apartM <= kPlaceAheadMaxM;
+}
+
 // Close a standing jump's height error over about 100 ms. Limit the correction
 // after missed poses and don't keep injecting upward speed at the apex.
 inline float standingJumpVz(float heightError, float senderVz) {
@@ -152,6 +198,15 @@ inline float standingJumpGain(float distance) {
 // The copy's jump rises sooner after its order than its player does after IS_PED_JUMPING: ordered at once it was over
 // before its player reached the top (12 cm of 17).
 constexpr uint32_t kStandingJumpDelayMs = 120;
+// A running player leaves the ground only about 0.35 s after IS_PED_JUMPING (it takes its last step first), and the copy
+// rises at once when told: it was down again while its player was at the top. So a moving copy runs on, and is told to
+// jump when its player's newest pose has risen this much over the lowest one since the event, or after this long.
+constexpr float kRunJumpRiseM = 0.02f;
+constexpr uint64_t kRunJumpWaitMs = 450;
+// Not looked at for this long meanwhile (its copy climbed, fell or lay): that jump is over, it is not played late.
+constexpr uint64_t kRunJumpStaleMs = kRunJumpWaitMs + 200;
+inline bool runJumpStale(uint64_t sinceMs) { return sinceMs > kRunJumpStaleMs; }
+inline bool runJumpDue(float riseM, uint64_t sinceMs) { return riseM > kRunJumpRiseM || sinceMs >= kRunJumpWaitMs; }
 // From the first frame of the jump animation the way forward is held (standingJumpGain); the height is matched only
 // from here on, so that the take-off keeps its own rise.
 constexpr uint64_t kStandingJumpLiftMs = 80;

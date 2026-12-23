@@ -5,6 +5,18 @@
 --- Server-only. Used in cancelable server events such as chatMessage, weaponDamageEvent, and playerConnecting, or custom TriggerEvent chains checked via WasEventCanceled().
 function CancelEvent() end
 
+--- Deletes a vehicle for everyone, its owner's game included.
+--- A client from before this keeps the vehicle for its own player, and no one else sees it.
+---@param entity integer #Vehicle network id.
+---@return boolean #False for a player's ped or an entity that does not exist.
+function DeleteEntity(entity) end
+
+--- Deletes a vehicle for everyone, its owner's game included.
+--- A client from before this keeps the vehicle for its own player, and no one else sees it.
+---@param entity integer #Vehicle network id.
+---@return boolean #False for a player's ped or an entity that does not exist.
+function DeleteVehicle(entity) end
+
 --- Checks whether a tracked entity or player exists on the server.
 --- On the client, DoesEntityExist resolves directly to GTA VI's DOES_ENTITY_EXIST game native.
 ---@param entity integer #Server entity network ID or player ID.
@@ -51,6 +63,11 @@ function GetAllPeds() end
 --- Server-only.
 ---@return table #Array of server network IDs for all synced vehicles (kind == 2).
 function GetAllVehicles() end
+
+--- Returns what the server's console printed lately.
+--- Secret convar values are hidden as in RegisterConsoleListener.
+---@return string #The console's last lines (1000 at most, 256 KiB), one per newline.
+function GetConsoleBuffer() end
 
 --- Returns the last known world coordinates of a player or synced entity on the server.
 --- On the client, GetEntityCoords resolves directly to GTA VI's GET_ENTITY_COORDS game native.
@@ -113,6 +130,12 @@ function GetPlayerIdentifierByType(playerId, kind) end
 ---@param playerId integer|string #Player server ID (also works during playerConnecting with the temporary source ID).
 ---@return table #Array of identifier strings: license:<key>, license2:<key>, vimp:<name>, ip:<addr>.
 function GetPlayerIdentifiers(playerId) end
+
+--- Returns the time since the server last heard from this player.
+--- A temporary ID tracks HELLO retries. The joined ID starts at admission and remains valid during playerDropped.
+---@param playerId integer|string #Player server ID or temporary ID during playerConnecting.
+---@return integer #Milliseconds since the last packet, or 2147483647 for an unknown or invalid ID.
+function GetPlayerLastMsg(playerId) end
 
 --- Returns a player's ping in milliseconds (stub returning 0).
 --- Server-side RTT export to Lua is not wired yet; clients measure RTT directly via /ping.
@@ -204,6 +227,11 @@ function NetworkGetEntityFromNetworkId(netId) end
 ---@return integer #On the server, network IDs equal the entity handle.
 function NetworkGetNetworkIdFromEntity(entity) end
 
+--- Calls listener with every line the server's console prints, from the next server tick on.
+--- Values of convars whose name says they are secret (password, key, token, secret, connection, webhook, license) are replaced by ***. What the listeners print is not given back to them.
+---@param listener function #Callback(channel, message): 'script:<resource>' or 'server', and the line ending with a newline.
+function RegisterConsoleListener(listener) end
+
 --- Writes a file inside a started server resource directory.
 --- Server-only. Creates parent subdirectories automatically. With vimp_autoreload 1, writing inside a resource's own folder triggers a hot restart — use KVP/SQLite or a separate data resource instead.
 ---@param resourceName string #Name of a started resource.
@@ -231,10 +259,22 @@ function SetConvarReplicated(name, value) end
 ---@param value string #New value replicated to all connected and future clients.
 function SetConvarServerInfo(name, value) end
 
+--- Sets how far away observers in the same routing bucket can see this entity.
+--- Overrides SetPlayerCullingRadius for this entity until reset or removal.
+---@param entity integer #Server entity network ID.
+---@param radius number #Radius in metres, or 0 to use each observer's range.
+function SetEntityDistanceCullingRadius(entity, radius) end
+
 --- Assigns a synced entity to an isolated routing bucket.
 ---@param entity integer #Server entity network ID.
 ---@param bucket integer #Target routing bucket ID.
 function SetEntityRoutingBucket(entity, bucket) end
+
+--- Sets how far this player sees synced players, vehicles and NPCs in the same routing bucket.
+--- An entity's own radius takes precedence. Entities leave scope 50 m beyond the entry radius.
+---@param playerId integer|string #Observer's server ID.
+---@param radius number #Radius in metres, or 0 to restore vimp_range.
+function SetPlayerCullingRadius(playerId, radius) end
 
 --- Moves a player into an isolated routing bucket (dimension/instance).
 --- Players only see and sync with other players and entities in the same routing bucket.
@@ -247,6 +287,18 @@ function SetPlayerRoutingBucket(playerId, bucket) end
 ---@param prefix string #Key prefix to match ('' matches all keys of this resource).
 ---@return integer #Iterator handle for FindKvp() and EndFindKvp().
 function StartFindKvp(prefix) end
+
+--- Starts a resource, as ExecuteCommand('start <name>').
+--- Runs as principal 'resource.<name>' and needs command.start (add_ace resource.myadmin command.start allow). The resource starts once the calling handler has returned, so GetResourceState still says 'stopped' until then. onResourceStarting can cancel it.
+---@param resourceName string #Resource to start.
+---@return boolean #True if it is started or will be; false if it is not installed or the caller may not.
+function StartResource(resourceName) end
+
+--- Stops a resource, as ExecuteCommand('stop <name>').
+--- Needs command.stop for principal 'resource.<name>'. The resource stops once the calling handler has returned.
+---@param resourceName string #Resource to stop.
+---@return boolean #True if it is started and will be stopped; false otherwise.
+function StopResource(resourceName) end
 
 --- Temporarily bans a player for 10 minutes and disconnects them.
 --- Persisted in bans.json beside server.cfg when started with --cfg.

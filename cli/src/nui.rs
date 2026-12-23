@@ -724,14 +724,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .with_devtools(std::env::var_os("VIMP_NUI_DEVTOOLS").is_some())
         .with_url("http://nui.localhost/");
     // In-game mode: the window is off-screen, so Chromium must not count it as hidden (it would stop drawing and
-    // slow the pages' timers). wry's own defaults are kept.
+    // slow the pages' timers).
     let builder = if surface_mode {
         use wry::WebViewBuilderExtWindows;
-        builder.with_additional_browser_args(
-            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
-             --disable-backgrounding-occluded-windows --disable-renderer-backgrounding \
-             --disable-background-timer-throttling",
-        )
+        builder.with_additional_browser_args(SURFACE_BROWSER_ARGS)
     } else {
         builder
     };
@@ -2417,14 +2413,34 @@ var SA=Element.prototype.setAttribute;Element.prototype.setAttribute=function(k,
 if(window.CSSStyleDeclaration){
  if(CSSStyleDeclaration.prototype.setProperty){var SP=CSSStyleDeclaration.prototype.setProperty;
   CSSStyleDeclaration.prototype.setProperty=function(p,v,pr){return SP.call(this,p,rwCss(v),pr)}}
- wrapProp(CSSStyleDeclaration,'backgroundImage',rwCss);
- wrapProp(CSSStyleDeclaration,'background',rwCss);
 }
+// Chromium has no accessors for CSS properties on CSSStyleDeclaration.prototype, so `style.backgroundImage = ...` (React's
+// inline styles) cannot be wrapped: the style attribute is watched instead, before the next paint.
+function fixStyle(e){var s=e.getAttribute('style'),n=s&&rwCss(s);if(n&&n!==s&&e.style)e.style.cssText=n}
+if(window.MutationObserver)new MutationObserver(function(ms){ms.forEach(function(m){
+ if(m.type==='attributes')return fixStyle(m.target);
+ m.addedNodes.forEach(function(x){if(x.nodeType===1){fixStyle(x);x.querySelectorAll('[style*="nui:" i]').forEach(fixStyle)}})})})
+ .observe(document,{subtree:true,childList:true,attributes:true,attributeFilter:['style']});
 })();"#;
+
+/// Chromium's arguments in in-game mode. Giving any replaces wry's own, so these are wry's (`--disable-features=...`
+/// and `--autoplay-policy`, without which a page has no sound until the player clicks on one) and ours.
+const SURFACE_BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,CalculateNativeWinOcclusion \
+     --autoplay-policy=no-user-gesture-required \
+     --disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn in_game_pages_keep_what_wry_would_have_passed() {
+        // wry 0.58 webview2/mod.rs: its defaults, which with_additional_browser_args replaces.
+        for arg in ["msWebOOUI", "msPdfOOUI", "msSmartScreenProtection", "--autoplay-policy=no-user-gesture-required"] {
+            assert!(SURFACE_BROWSER_ARGS.contains(arg), "{arg}");
+        }
+        assert_eq!(SURFACE_BROWSER_ARGS.matches("--disable-features=").count(), 1, "Chromium reads only one");
+    }
 
     #[test]
     fn strings_for_javascript() {

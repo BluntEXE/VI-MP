@@ -1023,6 +1023,21 @@ bool setsWorld(const char* name) {
 constexpr uint64_t kScenarioInPlaceHash = 0xEDD6EAB0ADB4ABC9ull, kScenarioAtPosition = 0xCB50C32EB2E09E03ull;
 ScenarioAsk g_scenarioAsk;
 
+// Natives that write a float where their last argument points. Without a pointer there the game writes to address 0 and
+// closes (GET_WATER_HEIGHT, 2026-12-22), and FiveM's GTA V natives are called without one: the host gives its own, and
+// the height comes back as the second result.
+constexpr uint64_t kWritesHeight[] = {
+    0xD77EC09603574DC0ull,  // GET_WATER_HEIGHT
+    0x5D9D3FC0230C96F5ull,  // GET_WATER_HEIGHT_NO_WAVES
+    0xE1CEBD1DD4CBAE05ull,  // TEST_VERTICAL_PROBE_AGAINST_ALL_WATER
+};
+
+bool writesHeight(uint64_t id) {
+    for (uint64_t w : kWritesHeight)
+        if (w == id) return true;
+    return false;
+}
+
 // Natives a resource may not call, whatever runtime it uses: their parameters in this table are wrong and calling
 // them hangs the game. SET_AMMO_IN_CLIP takes no weapon hash in GTA VI: given one, its handler faults while it holds a
 // lock of the game's, and the game freezes and aborts 30 s later (0.3.5-beta.8, seen when another player reloaded).
@@ -1096,6 +1111,8 @@ bool givesOrder(const NativeDef* d) {
            (!strncmp(d->name, "Task", 4) || !strncmp(d->name, "ClearPedTasks", 13) || !strcmp(d->name, "StopAnimTask"));
 }
 
+constexpr uint64_t kAttachEntity = 0x54F86920946442C7ull;  // ATTACH_ENTITY_TO_ENTITY
+
 int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) {
     // Before anything is pushed or allocated, so the Lua error jumps over nothing.
     if (refusedNative(d->id)) return luaL_error(L, "%s is not available: it hangs the game with these arguments", d->name);
@@ -1119,16 +1136,39 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         refusedNumber(d, v);
         return 0;
     };
+    // What a script attaches to what, for the other players (propsync.h): the arguments as the game gets them.
+    Env::Attach att;
+    const bool attaches = g_env.attached && d->id == kAttachEntity;
+    int attInts = 0, attBools = 0, attVecs = 0, attEntities = 0;
+    auto pushPlace = [&](float x, float y, float z) {
+        if (attaches && attVecs < 2) {
+            float* to = attVecs++ ? att.rot : att.off;
+            to[0] = x, to[1] = y, to[2] = z;
+        }
+        pushVec(x, y, z);
+    };
     nativeInit(d->id);
     int i = first;
     for (const char* a = d->args; *a; ++a) {
         switch (*a) {
-        case 'i': push32(argInt(L, i++)); break;
+        case 'i': {
+            const auto v = argInt(L, i++);
+            if (attaches) (attInts++ ? att.order : att.bone) = static_cast<int>(v);
+            push32(v);
+            break;
+        }
         case 'h': nativePush64(argHash(L, i++)); break;
         case 'f': pushF(static_cast<float>(lua_tonumber(L, i++))); break;
-        case 'b': nativePush64(lua_toboolean(L, i++) ? 1 : 0); break;
+        case 'b': {
+            const bool on = lua_toboolean(L, i++) != 0;
+            if (attaches && on) att.bits |= static_cast<uint8_t>(1 << attBools);
+            ++attBools;
+            nativePush64(on ? 1 : 0);
+            break;
+        }
         case 'e': {
             Entity e = entityOf(lua_tointeger(L, i++));
+            if (attaches) (attEntities++ ? att.to : att.what) = e;
             nativePush64(e.a);
             nativePush64(e.b);
             break;
@@ -1138,7 +1178,7 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
             float nv[4];
             if (nativeVec(L, i, nv) >= 3) {
                 ++i;
-                pushVec(nv[0], nv[1], nv[2]);
+                pushPlace(nv[0], nv[1], nv[2]);
             } else if (lua_type(L, i) == LUA_TTABLE) {
                 float c[3];
                 for (int k = 0; k < 3; ++k) {
@@ -1147,16 +1187,24 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
                     lua_pop(L, 1);
                 }
                 ++i;
-                pushVec(c[0], c[1], c[2]);
+                pushPlace(c[0], c[1], c[2]);
             } else {
-                pushVec(static_cast<float>(lua_tonumber(L, i)), static_cast<float>(lua_tonumber(L, i + 1)),
-                        static_cast<float>(lua_tonumber(L, i + 2)));
+                pushPlace(static_cast<float>(lua_tonumber(L, i)), static_cast<float>(lua_tonumber(L, i + 1)),
+                          static_cast<float>(lua_tonumber(L, i + 2)));
                 i += 3;
             }
             break;
         }
         default: {  // 'a': see above
             uint64_t c = 0;
+            if (writesHeight(d->id) && !luaL_testudata(L, i, kPointerMeta)) {
+                Slot& sl = slots[nslots++];  // the only pointer these take
+                memset(sl.bytes, 0, sizeof sl.bytes);
+                sl.type = 'f';
+                nativePush64(reinterpret_cast<uint64_t>(sl.bytes));
+                ++i;
+                break;
+            }
             switch (lua_type(L, i)) {
             case LUA_TSTRING: {
                 size_t n;
@@ -1206,6 +1254,7 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
             && nslots && slots[0].type == 'i' && lua_type(L, first) == LUA_TUSERDATA)
         memcpy(&removed, slots[0].bytes, sizeof removed);
     const uint64_t* r = nativeCall();
+    if (attaches) g_env.attached(att);
     if (removed > 0) {
         int remaining;
         memcpy(&remaining, slots[0].bytes, sizeof remaining);
@@ -2680,7 +2729,7 @@ int h_spawn_object(lua_State* L) {
     if (!g_env.askObject) { lua_pushnil(L); return 1; }
     int t = g_env.askObject(static_cast<uint64_t>(luaL_checkinteger(L, 1)), static_cast<float>(luaL_checknumber(L, 2)),
                             static_cast<float>(luaL_checknumber(L, 3)), static_cast<float>(luaL_checknumber(L, 4)),
-                            lua_toboolean(L, 5) != 0);
+                            lua_toboolean(L, 5) != 0, lua_toboolean(L, 6) != 0);
     if (t <= 0) lua_pushnil(L);
     else lua_pushinteger(L, t);
     return 1;
