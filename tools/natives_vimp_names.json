@@ -15,12 +15,17 @@
   "param_types": {
     "_GET_SCENARIO_POINT_TYPE": {
       "id": "0x5197855056DBAF4A",
-      "params": ["entity"],
+      "params": [
+        "entity"
+      ],
       "how": "ShibaJr-EXE's pull request #530: the scenario point is a 128-bit handle, one entity and not (any, int). Tried in the game there on points made with CREATE_SCENARIO_POINT_HASH."
     },
     "_IS_SCENARIO_POINT_FLAG_SET": {
       "id": "0xD047F9AF7A963C72",
-      "params": ["entity", "int"],
+      "params": [
+        "entity",
+        "int"
+      ],
       "how": "ShibaJr-EXE's pull request #530: the scenario point is a 128-bit handle, one entity and not (any, int), then the flag. Tried in the game there."
     }
   },
@@ -354,6 +359,24 @@
       "name": "IS_STUNT_JUMP_IN_PROGRESS",
       "namespace": "MISC",
       "how": "Game build 1.0.2.1 (4 story script calls): returns whether a stunt jump is currently active in the stunt jump manager. Checked in game across 3 runs (returned false outside stunt jumps). Pull request #614. Read in the exe: it returns a state of one global manager, false when there is none. Nobody has seen it return true yet.",
+      "by": "ShibaJr-EXE"
+    },
+    "0x8A3BB2FCB3507760": {
+      "name": "SET_ENTITY_COORDS_NO_OFFSET_DEFERRED",
+      "namespace": "ENTITY",
+      "how": "Game build 1.0.2.1 (1297 story script calls): queues a deferred no-offset entity teleport (entity, coords, p2, p3, p4, p5). Verified live in game across 3 cycles on a spawned NPC ped: moved accurately to all 3 target coordinates (-2974.4,-565.6,5.5 -> -2976.3,-566.3,5.5 -> -2978.2,-566.9,5.5).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x2DAD857725B788D7": {
+      "name": "GET_ENTITY_LABEL_HASH",
+      "namespace": "ENTITY",
+      "how": "Game build 1.0.2.1 (8 story script calls): resolves an entity's localized text-label hash from item/entity components. Verified live in game: returned 0 for invalid handle 0 and 0x8330BF4F for a nearby world item prop (obj=3).",
+      "by": "ShibaJr-EXE"
+    },
+    "0x1F0EAFD4F24BE2A6": {
+      "name": "RELEASE_ENTITY_VISIBILITY_TRACKING",
+      "namespace": "ENTITY",
+      "how": "Game build 1.0.2.1 (778 story script calls): exact inverse of REQUEST_ENTITY_VISIBILITY_TRACKING (0xC5B54E29C0F739E9). Checked in game across 3 request/release cycles on a spawned NPC ped without error.",
       "by": "ShibaJr-EXE"
     }
   },
