@@ -1,7 +1,7 @@
 # PvP combat: who decides
 
 VI:MP does not use GTA Online's netcode. Damage between players follows the pattern **the client senses, the server
-decides** (as alt:V and many dedicated shooters do), inspired by ReVIved-MP.
+decides** (as alt:V and many dedicated shooters do).
 
 ## Flow
 

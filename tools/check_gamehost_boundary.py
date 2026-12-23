@@ -57,7 +57,7 @@ LEGACY = {
     "objsync.h": {"gta::invoke": 3},
     "outfit_metaped.h": {"gameBase": 1},
     "outfitsync.h": {"gta::invoke": 12, "gameBase": 1},
-    "passenger.h": {"gta::invoke": 26},
+    "passenger.h": {"gta::invoke": 27},
     "pausekeep.h": {"gta::invoke": 2, "gameBase": 1},
     "paxtest.h": {"gta::invoke": 4},
     "pedactivity.h": {"gta::invoke": 10},
