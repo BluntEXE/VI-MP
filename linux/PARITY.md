@@ -1028,8 +1028,8 @@ Ported 12-23 and tried once each on a local server:
 
 Creating vehicles, peds and objects: the script program our fiber runs in may lack the create task type (7 of 18
 joins for vehicles). The create is then made and watched in another program's turn. Before the fix those sessions
-could not create a vehicle. Vehicles and peds were created through the other turn in game. Objects use the same
-code and were not tried: the test's model did not load, before the create.
+could not create a vehicle. Vehicles, peds and objects were created through the other turn in game (objects in a test
+build that also skipped the client's model wait, VI-MP/VI-MP#642).
 
 The action pool has more slots than it has memory behind it; the walk skips the unreadable ones. Not checked on
 Windows.
