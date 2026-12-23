@@ -1875,7 +1875,8 @@ pub fn read_controls(d: &[u8]) -> Option<[f32; 4]> {
 
 /// MELEE event data: phase (1 fights, 0 stops), the target's net id (0: no one), weapon, where the fighter is, and
 /// the move it starts (the game's 32-bit melee action hash; 0: none, and then it is not written, for older readers'
-/// sake nothing changes: they read the first 23 bytes).
+/// sake nothing changes: they read the first 23 bytes). A client also appends the u32 set of animations its game plays
+/// the move from; it is for the copy's game only, and is not read here.
 pub fn melee(phase: u8, target: u16, weapon: u64, at: [f32; 3], action: u32) -> Vec<u8> {
     let mut v = vec![phase];
     v.extend_from_slice(&target.to_le_bytes());
@@ -3159,6 +3160,9 @@ mod tests {
         let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0x6762_E804);
         assert_eq!(e.len(), 27);
         assert_eq!(read_melee(&e), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0x6762_E804)));
+        let mut with_clips = e.clone();
+        with_clips.extend_from_slice(&0x72B9_5DA7u32.to_le_bytes());
+        assert_eq!(read_melee(&with_clips), read_melee(&e));
         assert_eq!(read_melee(&e[..23]), Some((1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0)));
         assert_eq!(read_melee(&[0, 0, 0]), Some((0, 0, 0, [0.0; 3], 0)));
         assert_eq!(read_melee(&[1]), None);

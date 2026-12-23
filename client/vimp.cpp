@@ -1758,17 +1758,24 @@ struct Remote {
     bool meleeFacedSaid = false;       // melee_at_us=0: "faces us" logged for this fight
     bool meleeOn = false;
     uint64_t meleeAt = 0, meleeTasked = 0;
+    uint64_t reactsAt = 0;             // its copy reacts to a blow since then
+    bool struck = false;               // ... and it did since the last move of its player that it played
+    int moveMisses = 0;                // moves told since then that it did not play
+    bool frozen = false;               // it plays none any more: made again (combatsync.h)
+    uint64_t frozenAt = 0;             // when that last happened
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
     bool meleeLeashed = false;         // fighting, but walking back to its pose (anim::meleeLeashed)
     uint32_t meleeLeashes = 0;
     uint64_t meleeSince = 0;           // when this fight started
     bool movesHeard = false;           // its player's moves come (anim::meleeAiFights)
     uint32_t moveWant = 0;             // the move (melee action hash) the copy is told until it plays, since moveAt
-    uint64_t moveAt = 0;
+    uint32_t moveClips = 0;            // the set of animations its player's game played the last one from
+    uint64_t moveAt = 0, moveAskAt = 0;
     int moveAsks = 0;
     uint32_t strikeMove = 0;           // the last move its copy was told against us, and when
     uint64_t strikeAt = 0;
-    uint32_t movePlaying = 0;          // the move of its player's it is playing
+    uint32_t movePlaying = 0;          // the move of its player's it is playing, since movePlayAt
+    uint64_t movePlayAt = 0, moveSlidAt = 0;
     anim::Controls controls;           // a vehicle: its driver's controls (NODE_CONTROLS)
     uint64_t controlsAt = 0;
     // Network sync (jitter.h): how far behind the shared clock it is drawn (adaptive_delay), and the news it had.
