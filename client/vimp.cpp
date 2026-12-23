@@ -36,6 +36,7 @@
 #include "trace.h"
 #include "wire.h"
 #include "tuning_replica.h"
+#include "tuning_pace.h"
 #include "globalblips.h"
 #include "follow.h"
 #include "interp.h"

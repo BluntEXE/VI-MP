@@ -4,7 +4,6 @@
 // Copyright (c) 2026 Ethan Aldrich, MIT (third_party/licenses/ViceHook-LICENSE.txt).
 // Changed: guarded RVAs, VM-owned captures, validated differences and per-call local flag undo.
 #pragma once
-#include "tuning_pace.h"
 
 namespace vehicle_shop {
 constexpr GameFn kSlots{0x03816DB0, {0x41,0x57,0x41,0x56,0x41,0x55,0x41,0x54,0x56,0x57,0x55,0x53,0x48,0x83,0xEC,0x38}, "tuning slots"};
