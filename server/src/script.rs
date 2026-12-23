@@ -5,7 +5,7 @@
 //! The runtime knows nothing of sockets: main.rs feeds it what players did (`ScriptIn`) and the
 //! players' names and positions, and takes what scripts asked for (`Out`).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -301,6 +301,11 @@ struct Host {
     /// command -> (resource, restricted)
     commands: HashMap<String, (String, bool)>,
     command_fallback_handlers: HashSet<String>,
+    /// The resources with a RegisterConsoleListener.
+    console_listeners: HashSet<String>,
+    /// The console's latest lines, secrets taken out (GetConsoleBuffer), and their bytes.
+    console: VecDeque<String>,
+    console_bytes: usize,
     /// The resources that listen to weaponDamageEvent.
     damage_handlers: HashSet<String>,
     /// The access entries RegisterCommand added: (resource, principal, object), taken away when
@@ -823,6 +828,19 @@ impl Runtime {
                 }
                 Ok(())
             })?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
+            "console_listening",
+            lua.create_function(move |_, ()| {
+                h.lock().unwrap().console_listeners.insert(r.clone());
+                Ok(())
+            })?,
+        )?;
+        let h = host.clone();
+        t.set(
+            "console_buffer",
+            lua.create_function(move |_, ()| Ok(h.lock().unwrap().console.iter().map(|l| format!("{l}\n")).collect::<String>()))?,
         )?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
@@ -1863,6 +1881,7 @@ impl Runtime {
             h.usage.remove(name);
             h.commands.retain(|_, (r, _)| r != name);
             h.command_fallback_handlers.remove(name);
+            h.console_listeners.remove(name);
             h.damage_handlers.remove(name);
             h.colshapes.resource_stopped(name);
             let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut h.command_aces).into_iter().partition(|(r, _, _)| r == name);
@@ -2259,6 +2278,58 @@ impl Runtime {
     /// Whether a resource listens to weaponDamageEvent, and so may cancel a hit.
     pub fn judges_damage(&self) -> bool {
         !self.host.lock().unwrap().damage_handlers.is_empty()
+    }
+
+    /// Lines the server's console printed (without their time): kept for GetConsoleBuffer and, with `deliver`, given
+    /// to every RegisterConsoleListener. The values of convars whose name says they are secret are taken out first.
+    pub fn console_lines(&mut self, lines: Vec<String>, deliver: bool) {
+        if lines.is_empty() {
+            return;
+        }
+        let (lines, listened) = {
+            let mut h = self.host.lock().unwrap();
+            let secrets = h.secret_values();
+            let lines: Vec<String> = lines.iter().map(|l| hide_secrets(l, &secrets)).collect();
+            for l in &lines {
+                h.console_bytes += l.len();
+                h.console.push_back(l.clone());
+            }
+            while h.console.len() > CONSOLE_LINES || h.console_bytes > CONSOLE_BYTES {
+                let Some(l) = h.console.pop_front() else { break };
+                h.console_bytes -= l.len();
+            }
+            (lines, deliver && !h.console_listeners.is_empty())
+        };
+        if !listened {
+            return;
+        }
+        for l in &lines {
+            let (channel, message) = console_channel(l);
+            Self::broadcast(&self.host, &self.vms, "__vimp_console", || "console listener".to_string(), |lua| {
+                Ok(MultiValue::from_iter([Value::String(lua.create_string(&channel)?), Value::String(lua.create_string(format!("{message}\n"))?)]))
+            });
+        }
+    }
+
+    /// A console line no command took: FiveM's rconCommand, with the command's name and its other words. True: a
+    /// handler called CancelEvent, so it was one of theirs.
+    pub fn rcon_command(&mut self, line: &str) -> bool {
+        let words = crate::resources::words(line);
+        let Some((name, rest)) = words.split_first() else { return false };
+        let mut args = vec![0x92];
+        pack_text(name, &mut args);
+        match rest.len() {
+            n if n < 16 => args.push(0x90 | n as u8),
+            n => {
+                args.push(0xdc);
+                args.extend_from_slice(&(n.min(u16::MAX as usize) as u16).to_be_bytes());
+            }
+        }
+        for w in rest.iter().take(u16::MAX as usize) {
+            pack_text(w, &mut args);
+        }
+        Self::dispatch(&self.host, &self.vms, "rconCommand", &args, None, false, None);
+        self.host.lock().unwrap().was_canceled
     }
 
     pub fn has_command_fallback(&self) -> bool {
@@ -2706,6 +2777,74 @@ fn sender_and_table(from: u16, fields: &[(&str, Packed)]) -> Vec<u8> {
     v
 }
 
+/// GetConsoleBuffer keeps at most this many lines, and bytes.
+const CONSOLE_LINES: usize = 1000;
+const CONSOLE_BYTES: usize = 256 * 1024;
+
+/// Convars whose name has one of these hold something no resource should read in the console.
+const SECRET_CONVARS: &[&str] = &["password", "secret", "token", "key", "connection", "webhook", "license", "credential", "auth"];
+
+impl Host {
+    /// The values of the convars whose name says they are secret. Not the short ones, numbers or switches, which
+    /// would hide plain words.
+    fn secret_values(&self) -> Vec<String> {
+        let mut out: Vec<String> = self
+            .convars
+            .iter()
+            .filter(|(k, _)| {
+                let k = k.to_ascii_lowercase();
+                SECRET_CONVARS.iter().any(|s| k.contains(s))
+            })
+            .map(|(_, (v, _))| v.trim().to_string())
+            .filter(|v| {
+                v.chars().count() >= 4
+                    && v.parse::<f64>().is_err()
+                    && !matches!(v.to_ascii_lowercase().as_str(), "true" | "false" | "on" | "off" | "yes" | "no")
+            })
+            .collect();
+        out.sort_by_key(|v| std::cmp::Reverse(v.len())); // the longer first: one may hold another
+        out
+    }
+}
+
+fn hide_secrets(line: &str, secrets: &[String]) -> String {
+    let mut out = line.to_string();
+    for s in secrets {
+        if out.contains(s.as_str()) {
+            out = out.replace(s.as_str(), "***");
+        }
+    }
+    out
+}
+
+/// A console line's channel, as FiveM names them: `script:<resource>` for what a resource printed ("[name] ..."),
+/// `server` for the rest. The message without the resource's mark.
+fn console_channel(line: &str) -> (String, &str) {
+    if let Some((name, rest)) = line.strip_prefix('[').and_then(|l| l.split_once("] ")) {
+        if !name.is_empty() && !name.contains([' ', ':']) {
+            return (format!("script:{name}"), rest);
+        }
+    }
+    ("server".to_string(), line)
+}
+
+/// A msgpack string.
+fn pack_text(s: &str, v: &mut Vec<u8>) {
+    let b = s.as_bytes();
+    match b.len() {
+        n if n < 32 => v.push(0xa0 | n as u8),
+        n if n <= u16::MAX as usize => {
+            v.push(0xda);
+            v.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        n => {
+            v.push(0xdb);
+            v.extend_from_slice(&(n as u32).to_be_bytes());
+        }
+    }
+    v.extend_from_slice(b);
+}
+
 fn luaval_args(s: &str) -> Vec<u8> {
     let mut v = vec![0x91];
     let b = s.as_bytes();
@@ -2786,6 +2925,58 @@ mod tests {
             std::fs::write(f, s).unwrap();
         }
         Resource::load(name, &dir).unwrap()
+    }
+
+    #[test]
+    fn console_listeners_get_the_console_without_secrets_and_rcon_commands_reach_handlers() {
+        let root = tmp("console");
+        let r = res(&root, "panel", &[
+            ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.lua'\n"),
+            ("s.lua", r#"
+                local seen = {}
+                RegisterConsoleListener(function(channel, message)
+                    seen[#seen + 1] = channel .. '|' .. message:gsub('\n', '/')
+                    print('echo')
+                end)
+                RegisterCommand('report', function()
+                    SetConvar('test_seen', table.concat(seen, ';'))
+                    SetConvar('test_buffer', (GetConsoleBuffer():gsub('\n', '/')))
+                end, false)
+                AddEventHandler('rconCommand', function(name, args)
+                    if name == 'mine' then
+                        SetConvar('test_rcon', table.concat(args, ','))
+                        CancelEvent()
+                    end
+                end)
+            "#),
+        ]);
+        let convars = HashMap::from([
+            ("sv_password".into(), ("hunter22".into(), false)),
+            ("mysql_connection_string".into(), ("mysql://u:pw@db/rp".into(), false)),
+            ("vimp_server_keys".into(), ("on".into(), false)),
+        ]);
+        let mut rt = Runtime::new(convars);
+        rt.start(&r).unwrap();
+        rt.take_out();
+        rt.console_lines(vec!["[other] joined with hunter22".into(), "db at mysql://u:pw@db/rp, server keys: on".into()], true);
+        let echo: Vec<String> = rt.take_out().into_iter().filter_map(|o| if let Out::Print(s) = o { Some(s) } else { None }).collect();
+        assert_eq!(echo, ["[panel] echo", "[panel] echo"]);
+        // main.rs gives what the listeners printed to the buffer only.
+        rt.console_lines(echo, false);
+        assert!(rt.command("report", 0));
+        assert_eq!(rt.convar("test_seen").as_deref(), Some("script:other|joined with ***/;server|db at ***, server keys: on/"));
+        assert_eq!(
+            rt.convar("test_buffer").as_deref(),
+            Some("[other] joined with ***/db at ***, server keys: on/[panel] echo/[panel] echo/")
+        );
+        assert!(rt.rcon_command("mine a \"b c\""));
+        assert_eq!(rt.convar("test_rcon").as_deref(), Some("a,b c"));
+        assert!(!rt.rcon_command("theirs x"));
+        // Stopped: no listener left, nothing is given.
+        rt.stop("panel");
+        rt.console_lines(vec!["later".into()], true);
+        assert!(rt.take_out().is_empty());
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

@@ -624,6 +624,32 @@
       "example": "ExecuteCommand('ensure my-resource')"
     },
     {
+      "name": "RegisterConsoleListener",
+      "category": "Commands & ACE",
+      "side": "server",
+      "origin": "fivem",
+      "params": [
+        {"name": "listener", "type": "function", "desc": "Callback(channel, message): 'script:<resource>' or 'server', and the line ending with a newline."}
+      ],
+      "returns": [],
+      "summary": "Calls listener with every line the server's console prints, from the next server tick on.",
+      "notes": "Values of convars whose name says they are secret (password, key, token, secret, connection, webhook, license) are replaced by ***. What the listeners print is not given back to them.",
+      "example": "RegisterConsoleListener(function(channel, message)\n    if channel == 'server' then table.insert(lines, message) end\nend)"
+    },
+    {
+      "name": "GetConsoleBuffer",
+      "category": "Commands & ACE",
+      "side": "server",
+      "origin": "fivem",
+      "params": [],
+      "returns": [
+        {"name": "text", "type": "string", "desc": "The console's last lines (1000 at most, 256 KiB), one per newline."}
+      ],
+      "summary": "Returns what the server's console printed lately.",
+      "notes": "Secret convar values are hidden as in RegisterConsoleListener.",
+      "example": "local recent = GetConsoleBuffer()"
+    },
+    {
       "name": "ExecutePlayerCommand",
       "category": "Commands & ACE",
       "side": "server",
