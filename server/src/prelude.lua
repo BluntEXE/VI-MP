@@ -996,6 +996,9 @@ if not IS_SERVER then
 		nuiFocus, nuiCursor = focus and true or false, cursor and true or false
 		if host.nui_focus then host.nui_focus(nuiFocus, nuiCursor) end
 	end
+	if host.nui_zindex then
+		function SetNuiZindex(index) host.nui_zindex(index) end
+	end
 	function SetNuiFocusKeepInput(keep)
 		nuiKeep = keep and true or false
 		if host.nui_keep_input then host.nui_keep_input(nuiKeep) end

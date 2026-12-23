@@ -1812,6 +1812,19 @@
       "example": "SetNuiFocus(true, true)"
     },
     {
+      "name": "SetNuiZindex",
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "index", "type": "integer", "desc": "Signed 32-bit drawing layer."}
+      ],
+      "returns": [],
+      "summary": "Sets the calling resource's NUI drawing layer without changing input focus.",
+      "notes": "Higher layers draw above lower ones; unset pages use layer 0 and ties follow creation order. While no page has an explicit layer, the focused page draws on top. The layer is cleared when the resource stops. Guard the function on older clients.",
+      "example": "if SetNuiZindex then SetNuiZindex(10) end"
+    },
+    {
       "name": "SetNuiFocusKeepInput",
       "category": "NUI",
       "side": "client",

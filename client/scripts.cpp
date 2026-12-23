@@ -2656,6 +2656,12 @@ int h_nui_focus(lua_State* L) {
     nui::focus(vmOf(L)->name, lua_toboolean(L, 1) != 0, lua_toboolean(L, 2) != 0);
     return 0;
 }
+int h_nui_zindex(lua_State* L) {
+    const lua_Integer layer = luaL_checkinteger(L, 1);
+    luaL_argcheck(L, layer >= INT32_MIN && layer <= INT32_MAX, 1, "z-index outside signed 32-bit range");
+    nui::zIndex(vmOf(L)->name, static_cast<int32_t>(layer));
+    return 0;
+}
 int h_nui_keep_input(lua_State* L) {
     nui::keepInput(vmOf(L)->name, lua_toboolean(L, 1) != 0);
     return 0;
@@ -3887,7 +3893,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"movement_input", h_movement_input}, {"launcher_language", h_launcher_language},
         {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
-        {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_keep_input", h_nui_keep_input},
+        {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_zindex", h_nui_zindex}, {"nui_keep_input", h_nui_keep_input},
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
         {"set_outfit_piece", h_set_outfit_piece},

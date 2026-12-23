@@ -720,6 +720,7 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 | `RegisterNUICallback(name, fn)` / `RegisterNuiCallback` | `name: string`, `fn(data, cb)` | — | Handles `fetch('https://<resource>/<name>', ...)` or `https://cfx-nui-<resource>/<name>` (non-GET). Always call `cb(responseTable)`. |
 | `RegisterNuiCallbackType(name)` | `name: string` | — | Dispatches local event `__cfx_nui:<name>(data, cb)`. |
 | `SetNuiFocus(keyboard, cursor)` | `keyboard: boolean`, `cursor: boolean` | — | Gives keyboard and/or mouse input to the NUI overlay. |
+| `SetNuiZindex(index)` | `index: signed 32-bit integer` | — | Sets the calling resource's page layer independently of input focus; guard the call on older clients. See [NUI layering](NUI.md#resource-page-layering). |
 | `SetNuiFocusKeepInput(keep)` | `keep: boolean` | — | Cursor-only (`SetNuiFocus(false, true)`) keeps full raw game keyboard movement; keyboard focus keeps `RegisterKeyMapping` and voice PTT active. |
 | `IsNuiFocused()` | — | `boolean` | True if any NUI page holds focus. |
 | `IsNuiFocusKeepingInput()` | — | `boolean` | True if keep-input is active. |
