@@ -11047,6 +11047,16 @@ void scriptMain() {
             logf("weapon: a resource gave us 0x%08X with %u rounds: %s", item, ammo, ok ? "asked" : inv ? "refused" : "no inventory");
             return ok ? 1 : 0;
         };
+        // RemoveWeaponFromPed / RemoveAllPedWeapons: our own ped only, by the item's GUID (weaponsync.h).
+        env.removeWeapon = [](Entity ped, uint32_t item) {
+            Ped me = PLAYER::PLAYER_PED_ID();
+            if (!me.valid() || ped.a != me.a || ped.b != me.b || !wsync::on()) return -2;
+            uint64_t inv = wsync::inventoryOf(pedId(me));
+            int n = inv ? wsync::removeWeaponItems(me, inv, item) : -1;
+            if (item) logf("weapon: a resource took 0x%08X from us: %s (%d items)", item, n > 0 ? "asked" : n == 0 ? "not carried" : "refused", n > 0 ? n : 0);
+            else logf("weapon: a resource took all our weapons: %s (%d items)", n >= 0 ? "asked" : "refused", n > 0 ? n : 0);
+            return n;
+        };
         env.createMarker = [](const scripts::Env::WorldMarkerSpec& m) -> int { return worldmarker::make(m); };
         env.removeMarker = [](int id) -> bool { return worldmarker::remove(id); };
         // SetPlayerOutfit: our own ped, dressed the way the copies are (osync::dressLocal; without the outfit pool with

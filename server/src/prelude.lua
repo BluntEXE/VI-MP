@@ -1128,6 +1128,15 @@ if not IS_SERVER then
 	function GiveWeaponToPed(ped, weapon, ammo)
 		return host.give_weapon(ped, weapon, math.floor(tonumber(ammo) or 120))
 	end
+	-- Takes every item of `weapon` (as GiveWeaponToPed takes it) out of the player's own ped: it leaves the weapon
+	-- wheel and the hand, and can be given again later. RemoveAllPedWeapons(ped) does it for every weapon but the hands
+	-- (FiveM's second argument is not used). Weapons a resource gave go; the game keeps the ones that came with the
+	-- save (VI:MP's base save gives five): HasPedGotWeapon says which stayed. True once the game was asked, or false
+	-- and why ("not carried", "refused", "not allowed").
+	if host.remove_weapon then
+		function RemoveWeaponFromPed(ped, weapon) return host.remove_weapon(ped, weapon) end
+		function RemoveAllPedWeapons(ped) return host.remove_all_weapons(ped) end
+	end
 	-- World markers: the game's own marker drawn in the world (VI:MP extension, 64 at most, shared with the game's
 	-- races). CreateWorldMarker(type, x, y, z, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha) returns a
 	-- handle, or false and a reason ("unsupported", "not ready", "bad argument", "too many", "refused"). `type` is a
