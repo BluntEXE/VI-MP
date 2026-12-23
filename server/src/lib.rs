@@ -154,6 +154,10 @@ pub const PUSH_HOLD_MS: u64 = 3_000;
 /// most VEH_HITS_PER_S of them a second from one player (a car has at most 8 windows and 8 tyres).
 pub const VEH_HIT_REACH: f32 = 150.0;
 pub const VEH_HITS_PER_S: u32 = 8;
+/// A door a player opens or shuts on their copy of a vehicle (blob::KIND_VEH_DOORS) counts when the player is within
+/// VEH_DOORS_REACH metres of its last pose (a client tells it from 10 m), at most VEH_DOORS_PER_S a second.
+pub const VEH_DOORS_REACH: f32 = 15.0;
+pub const VEH_DOORS_PER_S: u32 = 8;
 /// What a client may write to its own state bag (KIND_STATE): the key, the packed value, and how often (a token
 /// bucket: STATE_RATE a second, STATE_BURST at once). Each write is rebroadcast to every client.
 pub const STATE_MAX_KEY: usize = 128;
@@ -492,6 +496,10 @@ struct Player {
     veh_hits: bool,
     /// Its KIND_VEH_HIT in the current second: (when the second began, how many).
     veh_hit_window: (u64, u32),
+    /// It said HELLO_VEH_DOORS (after HELLO_VEHICLES): it tells which doors it moves on a copy, and moves its own when told.
+    veh_doors: bool,
+    /// Its KIND_VEH_DOORS in the current second, as `veh_hit_window`.
+    veh_doors_window: (u64, u32),
     plates: PlateSync,
     /// Announced `KIND_HELLO_BLANK_PLATES`: may send and be sent a plate without text.
     blank_plates: bool,
@@ -2793,6 +2801,8 @@ impl Core {
                 vehicles: false,
                 veh_hits: false,
                 veh_hit_window: (0, 0),
+                veh_doors: false,
+                veh_doors_window: (0, 0),
                 plates: PlateSync::Legacy,
                 blank_plates: false,
                 tuning: None,
@@ -3219,6 +3229,15 @@ impl Core {
                     blob::KIND_HELLO_VEH_HITS if p.vehicles && !p.veh_hits && body.is_empty() => {
                         p.veh_hits = true;
                         self.blob_to(id, blob::KIND_HELLO_VEH_HITS, &[]);
+                    }
+                    blob::KIND_HELLO_VEH_DOORS if p.vehicles && !p.veh_doors && body.is_empty() => {
+                        p.veh_doors = true;
+                        self.blob_to(id, blob::KIND_HELLO_VEH_DOORS, &[]);
+                    }
+                    blob::KIND_VEH_DOORS if p.veh_doors => {
+                        if let Some((net, moved, open)) = blob::read_veh_doors(&body) {
+                            self.on_veh_doors(id, net, moved, open);
+                        }
                     }
                     blob::KIND_VEH_HIT if p.veh_hits => {
                         if let Some((net, windows, tyres)) = blob::read_veh_hit(&body) {
@@ -4722,6 +4741,36 @@ impl Core {
         } else {
             self.deliver_veh_hit(id, net, generation, windows, tyres);
         }
+    }
+
+    /// `id` opened or shut the doors `moved` on its copy of vehicle `net` (KIND_VEH_DOORS): passed to the vehicle's owner,
+    /// whose game moves them and tells everyone in its next VEHSTATE. A vehicle no one owns needs no more: whoever comes
+    /// near one owns it within a second (hand_over). Only from the vehicle's routing bucket within VEH_DOORS_REACH of it, and fewer than VEH_DOORS_PER_S this second.
+    fn on_veh_doors(&mut self, id: u16, net: u16, moved: u8, open: u8) {
+        let now = self.now;
+        let Some(e) = self.entities.get(&net) else { return };
+        if e.kind != ENTITY_VEHICLE || e.owner == id {
+            return;
+        }
+        let (owner, bucket) = (e.owner, e.bucket);
+        let Some((_, pose)) = e.pose else { return };
+        if !self.players.get(&owner).is_some_and(|o| o.veh_doors) {
+            return;
+        }
+        let Some(at) = self.player_pos(id) else { return };
+        let d2 = (at[0] - pose.pos[0]).powi(2) + (at[1] - pose.pos[1]).powi(2) + (at[2] - pose.pos[2]).powi(2);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if p.bucket != bucket || d2 > VEH_DOORS_REACH * VEH_DOORS_REACH {
+            return;
+        }
+        if now.saturating_sub(p.veh_doors_window.0) >= 1000 {
+            p.veh_doors_window = (now, 0);
+        }
+        if p.veh_doors_window.1 >= VEH_DOORS_PER_S {
+            return;
+        }
+        p.veh_doors_window.1 += 1;
+        self.blob_to(owner, blob::KIND_VEH_DOORS, &blob::veh_doors(net, moved, open));
     }
 
     /// Windows and tyres the scripts let `id` break on someone else's vehicle (or any, with no scripts): to its owner.

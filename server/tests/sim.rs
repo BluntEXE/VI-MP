@@ -2574,6 +2574,38 @@ mod handover {
         assert!(w.cl[a].blobs.iter().all(|(k, _)| *k != blob::KIND_HELLO_VEH_HITS));
     }
 
+    /// B opens the trunk of A's car (KIND_VEH_DOORS): A, its owner, is told; not from far off, not A itself, and not an
+    /// owner that never said HELLO_VEH_DOORS.
+    #[test]
+    fn a_door_opened_on_a_copy_reaches_the_cars_owner() {
+        const TRUNK: u8 = 1 << 5;
+        let told = |w: &World, i: usize| -> Vec<Vec<u8>> {
+            w.cl[i].blobs.iter().filter(|(k, _)| *k == blob::KIND_VEH_DOORS).map(|(_, b)| b.clone()).collect()
+        };
+        for (seed, loss) in [(51, 0.0), (52, 0.10)] {
+            let xs = [0.0, 5.0];
+            let (mut w, ids, car) = setup(Conditions::bad(loss), seed, &xs);
+            let (a, b) = (ids[0], ids[1]);
+            w.cl[b].send_blob(blob::KIND_HELLO_VEH_DOORS, &[]);
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[b].send_blob(blob::KIND_VEH_DOORS, &blob::veh_doors(car, TRUNK, TRUNK));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert!(told(&w, a).is_empty(), "an older owner is told nothing");
+            w.cl[a].send_blob(blob::KIND_HELLO_VEH_DOORS, &[]);
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[b].send_blob(blob::KIND_VEH_DOORS, &blob::veh_doors(car, TRUNK, TRUNK));
+            w.cl[a].send_blob(blob::KIND_VEH_DOORS, &blob::veh_doors(car, 1, 1));  // its own: no one to tell
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(told(&w, a), vec![blob::veh_doors(car, TRUNK, TRUNK)]);
+            assert!(told(&w, b).is_empty());
+            let far = [0.0, 60.0];
+            w.run(1500, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            w.cl[b].send_blob(blob::KIND_VEH_DOORS, &blob::veh_doors(car, 1, 1));
+            w.run(1000, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            assert_eq!(told(&w, a).len(), 1, "from too far off");
+        }
+    }
+
     /// A kept vehicle goes after vimp_vehicle_keep, for everyone.
     #[test]
     fn a_kept_car_goes_after_vimp_vehicle_keep() {
