@@ -138,9 +138,13 @@ std::string boot(const std::wstring& fxr, const std::wstring& root) {
                (g_hostErrors.empty() ? "install the .NET 10 runtime or newer (x64)" : narrow(g_hostErrors));
     }
     load_assembly_and_get_function_pointer_fn load = nullptr;
-    getDelegate(ctx, hdt_load_assembly_and_get_function_pointer, reinterpret_cast<void**>(&load));
+    const int32_t got = getDelegate(ctx, hdt_load_assembly_and_get_function_pointer, reinterpret_cast<void**>(&load));
     close(ctx);
-    if (!load) return "the .NET runtime gave no way to load the API: " + narrow(g_hostErrors);
+    if (!load) {
+        char code[16];
+        snprintf(code, sizeof code, "0x%08X", static_cast<unsigned>(got));
+        return std::string("the .NET runtime did not start (") + code + "): " + narrow(g_hostErrors);
+    }
     InitFn initFn = nullptr;
     const wchar_t* type = L"Vimp.Host.Game, CitizenFX.Core.Client";
     if (load(assembly.c_str(), type, L"Init", kUnmanagedCallersOnly, nullptr, reinterpret_cast<void**>(&initFn)) != 0 || !initFn ||

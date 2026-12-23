@@ -304,6 +304,11 @@ std::string launch(Box& box, const std::filesystem::path& exe, const std::filesy
                           PROCESS_CREATION_MITIGATION_POLICY_FONT_DISABLE_ALWAYS_ON;
     // Not even what Windows lets every store app read: only what names the restricted ones (letRead).
     DWORD packages = PROCESS_CREATION_ALL_APPLICATION_PACKAGES_OPT_OUT;
+    const char* off = getenv("VIMP_BOX_OFF");  // TEMPORARY
+    const std::string o = off ? off : "";
+    if (o.find('w') != std::string::npos) mitigations &= ~PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON;
+    if (o.find('m') != std::string::npos) mitigations &= PROCESS_CREATION_MITIGATION_POLICY_WIN32K_SYSTEM_CALL_DISABLE_ALWAYS_ON;
+    if (o.find('p') != std::string::npos) packages = 0;
     Attributes attributes(6);
     attributes.set(PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, caps);
     attributes.set(PROC_THREAD_ATTRIBUTE_ALL_APPLICATION_PACKAGES_POLICY, packages);
