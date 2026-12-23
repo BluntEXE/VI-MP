@@ -239,6 +239,13 @@ inline bool frozenCopy(bool struck, int misses, uint64_t sinceRemakeMs) {
     return struck && misses >= kFrozenMisses && sinceRemakeMs >= kFrozenRemakeMs;
 }
 
+// Where a copy faces as it begins a blow (radians): as its player did. A reaction turns a copy up to 180 degrees and the
+// move told next starts from there: it struck with its back to its rival for 1 to 1.6 s (2026-12-23). A blow at us goes
+// where we are here, which is not quite where its player saw us; but not one its player throws backwards.
+constexpr float kFacesUsRad = 1.5707963f;
+inline bool facesUs(float heading, float toUs) { return std::fabs(std::remainder(toUs - heading, 6.2831853f)) <= kFacesUsRad; }
+inline float blowHeading(float heading, bool atUs, float toUs) { return atUs && facesUs(heading, toUs) ? toUs : heading; }
+
 // What to do this frame with the move a copy is told. `plays`: it plays that move now; `current`: the move it plays (0
 // between moves, or not known); `asks`: how many times it was told this one. A copy that plays the move before it was
 // ever told is still in its player's previous one, the same (two jabs in a row): cut and told, like any other move. So is

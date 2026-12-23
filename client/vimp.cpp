@@ -1736,6 +1736,7 @@ struct Remote : anim::CopyFight {
     bool meleeFacedSaid = false;       // melee_at_us=0: "faces us" logged for this fight
     uint64_t reactsAt = 0;             // its copy reacts to a blow since then
     anim::WalksOff walksOff;           // ... while its player walks away
+    float drawnHeading = 0;            // its player's heading in the pose drawn now (meleeRemote)
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
     uint32_t meleeLeashes = 0;
     uint32_t strikeMove = 0;           // the last move its copy was told against us, and when

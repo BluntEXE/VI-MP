@@ -1428,6 +1428,11 @@ Entity meleeTarget(uint16_t rival, bool& person) {
     return target.valid() && ENTITY::DOES_ENTITY_EXIST(target) ? target : Entity{};
 }
 
+float headingTo(Entity from, Entity to) {  // radians, as every heading in this build
+    const Vector3 a = ENTITY::GET_ENTITY_COORDS(from, FALSE), b = ENTITY::GET_ENTITY_COORDS(to, FALSE);
+    return std::atan2(-(b.x - a.x), b.y - a.y);
+}
+
 // The copy's tasks end and it follows its pose again.
 void meleeLetGo(Remote& rm) {
     if (pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
@@ -1504,6 +1509,9 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
     if (rm.moveTarget == g_myId && !g_cfg.meleeAtUs) PED::SET_PED_RELATIONSHIP_GROUP_HASH(rm.ped, static_cast<Hash>(kCivGroup));
     // A player fighting with fists: its copy's fists in hand first.
     if (!rm.moveAsks && arm::normalize(rm.melee.weapon) == 0 && arm::normalize(rm.weapon) == 0) guardedSetWeapon(rm.ped, arm::kUnarmed);
+    // Turned before it begins, so that the move goes the way its player's did.
+    const bool atUs = rm.moveTarget == g_myId && target.valid();
+    ENTITY::SET_ENTITY_HEADING(rm.ped, anim::blowHeading(rm.drawnHeading, atUs, atUs ? headingTo(rm.ped, target) : 0.0f));
     ++rm.moveAsks;
     rm.moveAskAt = now;
     if (!guardedPutMove(rm.ped, target, rm.moveWant)) {
@@ -1768,6 +1776,7 @@ void meleeWatch(Ped me, uint64_t now) {
 // whom it fights, renewed every 2 s at most. True: the copy gets no walk order this frame.
 bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     const float* pose = p.pos;
+    rm.drawnHeading = p.heading;
     meleeMoveFrame(id, rm, now);
     const bool walksOff = rm.walksOff.look(std::hypot(p.vel[0], p.vel[1]), now, rm.reactsAt);
     // A reaction carries the copy up to 2 m (a throw 4 m), its player's only as far as its pose goes. Left where it ended,
@@ -1810,8 +1819,8 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (rm.melee.target == g_myId && !g_cfg.meleeAtUs) {
         if (rm.meleeTasked) meleeLetGo(rm);
         Vector3 a = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE), b = ENTITY::GET_ENTITY_COORDS(target, FALSE);
-        if (std::hypot(b.x - a.x, b.y - a.y) < 4.0f)
-            ENTITY::SET_ENTITY_HEADING(rm.ped, std::atan2(-(b.x - a.x), b.y - a.y));  // radians in this build
+        const float toUs = headingTo(rm.ped, target);
+        if (std::hypot(b.x - a.x, b.y - a.y) < 4.0f && anim::facesUs(p.heading, toUs)) ENTITY::SET_ENTITY_HEADING(rm.ped, toUs);
         if (!rm.meleeFacedSaid) {
             rm.meleeFacedSaid = true;
             logf("melee: player %u (%s) fights us: its copy faces us and plays only their moves (melee_at_us=0); its hits come as HURT",

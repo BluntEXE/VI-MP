@@ -458,6 +458,16 @@ static void walksAway() {
     CHECK(meleeAiFights(false, kMeleeAiAfterMs) && !meleeAiFights(false, kMeleeAiAfterMs, true) && !meleeAiFights(true, 9000));
 }
 
+static void headings() {
+    const float deg = 0.01745329f;
+    const auto near = [&](float a, float b) { return std::fabs(std::remainder(a - b, 6.2831853f)) < 0.001f; };
+    CHECK(near(blowHeading(270 * deg, false, 90 * deg), 270 * deg));  // at another copy: as its player stood
+    CHECK(near(blowHeading(270 * deg, true, 250 * deg), 250 * deg));  // at us: where we are here
+    CHECK(near(blowHeading(350 * deg, true, 20 * deg), 20 * deg) && near(blowHeading(-170 * deg, true, 170 * deg), 170 * deg));
+    CHECK(near(blowHeading(270 * deg, true, 90 * deg), 270 * deg));   // its player throws it backwards
+    CHECK(facesUs(0, 80 * deg) && !facesUs(0, 100 * deg) && facesUs(10 * deg, 300 * deg) && !facesUs(10 * deg, 200 * deg));
+}
+
 int main() {
     everyBlowOnce();
     itsOwnRival();
@@ -469,6 +479,7 @@ int main() {
     blowProof();
     steps();
     walksAway();
+    headings();
     std::printf("melee_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
