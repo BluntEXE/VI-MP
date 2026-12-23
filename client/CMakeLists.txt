@@ -428,6 +428,10 @@ target_compile_options(blast_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(emote_test emote_test.cpp)
 target_compile_options(emote_test PRIVATE /W4 /EHsc /utf-8)
 
+# rawkeys_test: FiveM's IsRawKey* functions (rawkeys.h), no game.
+add_executable(rawkeys_test rawkeys_test.cpp)
+target_compile_options(rawkeys_test PRIVATE /W4 /EHsc /utf-8)
+
 # stun_test: the stun gun (stun.h), no game.
 add_executable(stun_test stun_test.cpp)
 target_compile_options(stun_test PRIVATE /W4 /EHsc /utf-8)

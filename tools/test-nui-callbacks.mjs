@@ -50,9 +50,16 @@ function fixture() {
         source: from, origin, data, stopImmediatePropagation() {},
     });
     events(root);
+    const webview = {};
+    events(webview);
+    root.chrome = { webview };
     root.document = {
         createElement() {
-            const frame = { style: {}, classList: { toggle() {} }, setAttribute() {}, remove() {}, focus() {} };
+            const classes = new Set();
+            const frame = { style: {}, classList: {
+                toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
+                contains(name) { return classes.has(name); },
+            }, setAttribute() {}, remove() {}, focus() {} };
             frame.contentWindow = {
                 postMessage(payload, to) {
                     if (to === frame.origin) queueMicrotask(() => {
@@ -130,8 +137,45 @@ function fixture() {
         const frame = frames.get(`https://cfx-nui-${fromName}`);
         message(root, source || frame.contentWindow, origin || frame.origin, { __vimpCancel: 1, id, gen });
     }
-    return { root, timers, calls, browser, frames, makeDocument, outstanding, sendCancel, tick, trigger };
+    return { root, webview, timers, calls, browser, frames, makeDocument, outstanding, sendCancel, tick, trigger };
 }
+
+test('resource z-index controls drawing independently of focus and is removed on restart', () => {
+    const f = fixture();
+    f.makeDocument('hud');
+    f.makeDocument('menu');
+    const hud = f.frames.get('https://cfx-nui-hud');
+    const menu = f.frames.get('https://cfx-nui-menu');
+    f.root.__vimpFocus('hud', true, true);
+    assert.equal(hud.style.zIndex, '1000000', 'legacy focus ordering without an explicit layer');
+    f.trigger(f.webview, 'message', { data: { t: 'zindex', res: 'menu', index: 5 } });
+    assert.ok(Number(menu.style.zIndex) > Number(hud.style.zIndex));
+    assert.equal(hud.classList.contains('focus'), true, 'the focused page retains input');
+    f.root.__vimpFocus('menu', true, true);
+    assert.ok(Number(menu.style.zIndex) > Number(hud.style.zIndex));
+    f.root.__vimpZindex('hud', 5);
+    assert.ok(Number(menu.style.zIndex) > Number(hud.style.zIndex), 'ties keep page creation order');
+    f.root.__vimpZindex('hud', 2147483647);
+    assert.ok(Number(hud.style.zIndex) > Number(menu.style.zIndex));
+    f.root.__vimpZindex('hud', -2147483648);
+    assert.ok(Number(hud.style.zIndex) < Number(menu.style.zIndex));
+    f.root.__vimpZindex('hud', 2147483648);
+    assert.ok(Number(hud.style.zIndex) < Number(menu.style.zIndex), 'invalid layers are ignored');
+    f.root.__vimpZindex('missing', 2147483647);
+    assert.ok(Number(hud.style.zIndex) < Number(menu.style.zIndex), 'missing pages do not alter layers');
+    f.root.__vimpDrop('menu');
+    f.root.__vimpDrop('hud');
+    f.makeDocument('hud');
+    f.makeDocument('menu');
+    f.root.__vimpFocus('hud', true, true);
+    f.root.__vimpZindex('menu', 5);
+    f.root.__vimpDrop('menu');
+    assert.equal(f.frames.get('https://cfx-nui-hud').style.zIndex, '1000000', 'legacy focus ordering resumes');
+    f.root.__vimpDrop('hud');
+    f.makeDocument('hud');
+    f.root.__vimpFocus('hud', true, true);
+    assert.equal(f.frames.get('https://cfx-nui-hud').style.zIndex, '1000000', 'restart clears explicit ordering');
+});
 
 function observe(xhr) {
     const record = [];

@@ -778,6 +778,12 @@ if not IS_SERVER then
 	MumbleRemoveVoiceTargetPlayer = function(t, p) MumbleRemoveVoiceTargetPlayerByServerId(t, GetPlayerServerId(p)) end
 	function MumbleSetVoiceChannel(ch) voice.channel = ch; changed() end
 	function MumbleClearVoiceChannel() MumbleSetVoiceChannel(0) end
+	-- VI:MP's voice channels are numbers that need no making: every one from 0 up exists.
+	function MumbleDoesChannelExist(ch)
+		ch = math.tointeger(tonumber(ch))
+		return ch ~= nil and ch >= 0
+	end
+	function MumbleCreateChannel() end
 	function MumbleGetVoiceChannelFromServerId(id)
 		if id == me() then return voice.channel end
 		return Player(id).state.assignedChannel or 0
@@ -995,6 +1001,9 @@ if not IS_SERVER then
 	function SetNuiFocus(focus, cursor)
 		nuiFocus, nuiCursor = focus and true or false, cursor and true or false
 		if host.nui_focus then host.nui_focus(nuiFocus, nuiCursor) end
+	end
+	if host.nui_zindex then
+		function SetNuiZindex(index) host.nui_zindex(index) end
 	end
 	function SetNuiFocusKeepInput(keep)
 		nuiKeep = keep and true or false
@@ -1295,6 +1304,19 @@ if not IS_SERVER then
 		rawKeys[name] = { down = onDown, up = onUp }
 		host.raw_keymap(name, tonumber(vk) or 0)
 	end
+	-- FiveM's raw keys, by Windows virtual key code (0x45 is E): down, just pressed this frame, just let go, up. Only
+	-- while the game has the keyboard. DisableRawKeyThisFrame hides a key from the IsRawKey* functions until the next
+	-- frame (the game still gets it) and says whether it is down; the IsDisabledRawKey* functions still see it.
+	local function rawKey(vk, ask, disabled) return host.raw_key(math.tointeger(tonumber(vk)) or 0, ask, disabled) end
+	function IsRawKeyDown(vk) return rawKey(vk, 0, false) end
+	function IsRawKeyPressed(vk) return rawKey(vk, 1, false) end
+	function IsRawKeyReleased(vk) return rawKey(vk, 2, false) end
+	function IsRawKeyUp(vk) return rawKey(vk, 3, false) end
+	function IsDisabledRawKeyDown(vk) return rawKey(vk, 0, true) end
+	function IsDisabledRawKeyPressed(vk) return rawKey(vk, 1, true) end
+	function IsDisabledRawKeyReleased(vk) return rawKey(vk, 2, true) end
+	function IsDisabledRawKeyUp(vk) return rawKey(vk, 3, true) end
+	function DisableRawKeyThisFrame(vk) return host.raw_key_disable(math.tointeger(tonumber(vk)) or 0) end
 	GetVimpMovementInput = host.movement_input
 	function __vimp_rawkey(name, down)
 		local k = rawKeys[name]

@@ -88,6 +88,7 @@ const FROM_SURFACE: u8 = 15;
 // the window over the game. No fields.
 const TO_SURFACE_OFF: u8 = 16;
 const FROM_GAME_VIEW: u8 = 18;
+const TO_ZINDEX: u8 = 19;
 /// In-game mode: how long the capture may run, with a page shown, before its first picture; past it the window
 /// mode takes over (vimp.asi has not heard FROM_SURFACE yet, so it is still in the window mode).
 const FIRST_PICTURE_WAIT: Duration = Duration::from_secs(10);
@@ -570,6 +571,11 @@ struct RootMsg {
 impl RootMsg {
     fn plain(json: String) -> Self {
         Self { primary: json, fallback: None }
+    }
+
+    fn zindex(res: &str, value: &str) -> Option<Self> {
+        let index = value.parse::<i32>().ok()?;
+        Some(Self::plain(format!(r#"{{"t":"zindex","res":{},"index":{index}}}"#, js_str(res))))
     }
 
     fn with_raw_data(kind: &str, key: &str, name: &str, raw_json: &str) -> Self {
@@ -1152,6 +1158,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     }
                     TO_MESSAGE => {
                         emit(RootMsg::with_raw_data("msg", "res", &s(0), &s(1)));
+                    }
+                    TO_ZINDEX => {
+                        if let Some(msg) = RootMsg::zindex(&s(0), &s(1)) {
+                            emit(msg);
+                        }
                     }
                     TO_FOCUS => {
                         let (res, kb, cursor) = (s(0), s(1) == "1", s(2) == "1");
@@ -2164,24 +2175,31 @@ const forgetCall=id=>{const c=calls.get(id);if(!c)return;
  calls.delete(id);c.frame.pending.delete(c.key);clearTimeout(c.timer);return c};
 const replyCall=(id,text,error)=>{const c=forgetCall(id);if(!c||frames[c.frame.res]!==c.frame)return;
  deliver(c.frame,{__vimpReply:1,id:c.localId,gen:c.gen,text:text==null||text===''?'{}':String(text),error})};
+const layerFrames=()=>{const list=Object.values(frames),explicit=list.some(fr=>fr.explicit);
+ if(explicit){list.sort((a,b)=>a.z-b.z||a.order-b.order);
+  list.forEach((fr,i)=>{fr.el.style.zIndex=String(i+1)})}
+ else for(const fr of list){const on=fr.res===focusState.res&&(focusState.kb||focusState.cursor);
+  fr.el.style.zIndex=on?'1000000':String(fr.order)}};
 const applyFrameFocus=fr=>{const on=fr.res===focusState.res&&(focusState.kb||focusState.cursor);
- fr.el.classList.toggle('focus',on&&focusState.cursor);fr.el.style.zIndex=on?'1000000':String(fr.z);
+ fr.el.classList.toggle('focus',on&&focusState.cursor);
  if(on&&focusState.kb&&fr.ready){fr.el.focus();try{fr.el.contentWindow.focus()}catch(e){}}};
 const markReady=fr=>{if(fr.ready)return;fr.ready=true;for(const m of fr.q)deliver(fr,m);fr.q.length=0;applyFrameFocus(fr)};
 window.__vimpPage=(res,url,origin)=>{__vimpDrop(res);const el=document.createElement('iframe');
  el.setAttribute('allowtransparency','true');el.setAttribute('allow','clipboard-read; clipboard-write; autoplay');
- const fr={res,el,origin:origin||new URL(url,location.href).origin,ready:false,q:[],pending:new Map(),z:++order};
- frames[res]=fr;el.style.zIndex=String(fr.z);
+ const fr={res,el,origin:origin||new URL(url,location.href).origin,ready:false,q:[],pending:new Map(),z:0,order:++order,explicit:false};
+ frames[res]=fr;layerFrames();
  el.onload=()=>markReady(fr);
  el.src=url;document.body.appendChild(el)};
 window.__vimpDrop=res=>{const fr=frames[res];if(fr){
  for(const id of fr.pending.values())forgetCall(id);
  fr.el.remove();delete frames[res]}
- if(focusState.res===res)focusState={res:'',kb:false,cursor:false}};
+ if(focusState.res===res)focusState={res:'',kb:false,cursor:false};layerFrames()};
 window.__vimpMsg=(res,data)=>{const fr=frames[res];if(!fr)return;
  if(fr.ready)deliver(fr,data);else{if(fr.q.length>=256)fr.q.shift();fr.q.push(data)}};
 window.__vimpFocus=(res,kb,cursor)=>{focusState={res:kb||cursor?res:'',kb:!!kb,cursor:!!cursor};
- for(const k in frames){if(frames[k])applyFrameFocus(frames[k])}};
+ for(const k in frames){if(frames[k])applyFrameFocus(frames[k])}layerFrames()};
+window.__vimpZindex=(res,index)=>{const fr=frames[res];if(!fr||!Number.isInteger(index)||index< -2147483648||index>2147483647)return;
+ fr.z=index;fr.explicit=true;layerFrames()};
 window.__vimpReply=(id,text)=>replyCall(id,text);
 window.addEventListener('message',e=>{const d=e.data;if(!d||typeof d!=='object')return;
  let owner=null;for(const k in frames){const f=frames[k];if(f&&f.el.contentWindow===e.source&&e.origin===f.origin){owner=f;break}}
@@ -2226,6 +2244,7 @@ if(window.chrome&&window.chrome.webview){window.chrome.webview.addEventListener(
   case'drop':__vimpDrop(m.res);break;
   case'msg':__vimpMsg(m.res,m.data);break;
   case'focus':__vimpFocus(m.res,m.kb,m.cursor);break;
+  case'zindex':__vimpZindex(m.res,m.index);break;
   case'reply':__vimpReply(m.id,m.text);break;
   case'ppage':__vimpPPage(m.name,m.url);break;
   case'pdrop':__vimpPDrop(m.name);break;
@@ -2557,6 +2576,15 @@ mod tests {
         assert_eq!(m.primary, r#"{"t":"msg","res":"hud","data":{"speed":120}}"#);
         let empty = RootMsg::with_raw_data("msg", "res", "hud", "   ");
         assert_eq!(empty.primary, r#"{"t":"msg","res":"hud","data":null}"#);
+    }
+
+    #[test]
+    fn zindex_messages_accept_only_signed_32_bit_layers() {
+        assert_eq!(RootMsg::zindex("hud", "-2147483648").unwrap().primary, r#"{"t":"zindex","res":"hud","index":-2147483648}"#);
+        assert_eq!(RootMsg::zindex("hud", "2147483647").unwrap().primary, r#"{"t":"zindex","res":"hud","index":2147483647}"#);
+        for invalid in ["", "2147483648", "-2147483649", "1.5", "1\n"] {
+            assert!(RootMsg::zindex("hud", invalid).is_none());
+        }
     }
 
     #[test]

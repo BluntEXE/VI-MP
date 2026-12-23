@@ -34,6 +34,7 @@
 #include "map_tooltip.h"
 #include "blip_scale.h"
 #include "voice.h"
+#include "rawkeys.h"
 #include "filecache.h"
 #include "sessionseal.h"
 #include "cs.h"
@@ -2644,6 +2645,12 @@ int h_nui_focus(lua_State* L) {
     nui::focus(vmOf(L)->name, lua_toboolean(L, 1) != 0, lua_toboolean(L, 2) != 0);
     return 0;
 }
+int h_nui_zindex(lua_State* L) {
+    const lua_Integer layer = luaL_checkinteger(L, 1);
+    luaL_argcheck(L, layer >= INT32_MIN && layer <= INT32_MAX, 1, "z-index outside signed 32-bit range");
+    nui::zIndex(vmOf(L)->name, static_cast<int32_t>(layer));
+    return 0;
+}
 int h_nui_keep_input(lua_State* L) {
     nui::keepInput(vmOf(L)->name, lua_toboolean(L, 1) != 0);
     return 0;
@@ -3574,6 +3581,27 @@ bool gameFocused();
 // GetGamepadButtons (VI:MP): the pad's XINPUT_GAMEPAD_* buttons (A is cross, B circle), or nil with no pad, the game
 // not in front, or a host without merged-pad support. These buttons are never blocked:
 // while a page holds the keyboard, blockGameInput hides the d-pad, A and B from every other reader of the pad.
+// FiveM's IsRawKey* functions (rawkeys.h): read once a frame by the tick, from a script's first ask on.
+rawkeys::State g_raw;
+bool g_rawFocused = false;  // whether keys counted at the latest tick
+bool asyncHeld(int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; }
+
+// raw_key(vk, ask, evenDisabled): ask 0 down, 1 pressed, 2 released, 3 up.
+int h_raw_key(lua_State* L) {
+    const int64_t vk = lua_isinteger(L, 1) ? lua_tointeger(L, 1) : 0;
+    const lua_Integer a = luaL_checkinteger(L, 2);
+    rawkeys::start(g_raw, g_rawFocused, asyncHeld);
+    lua_pushboolean(L, a >= 0 && a <= 3 && rawkeys::ask(g_raw, vk, static_cast<rawkeys::Ask>(a), lua_toboolean(L, 3) != 0));
+    return 1;
+}
+
+int h_raw_key_disable(lua_State* L) {
+    const int64_t vk = lua_isinteger(L, 1) ? lua_tointeger(L, 1) : 0;
+    rawkeys::start(g_raw, g_rawFocused, asyncHeld);
+    lua_pushboolean(L, rawkeys::disable(g_raw, vk));
+    return 1;
+}
+
 int h_pad_buttons(lua_State* L) {
     const bool front = nui::ingame() ? gameFocused() : gameFocused() || (nui::focused() && nui::helperFocused());
     if (const auto pad = vimp::gamehost::input::Active::readGamepad(front)) lua_pushinteger(L, pad->buttons);
@@ -3864,11 +3892,12 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"discord_presence", h_discord_presence},
         {"server_endpoint", h_server_endpoint}, {"game_build", h_game_build},
         {"voice", h_voice}, {"voice_ptt", h_voice_ptt}, {"voice_talking", h_voice_talking}, {"voice_state", h_voice_state},
-        {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
+        {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap},
+        {"raw_key", h_raw_key}, {"raw_key_disable", h_raw_key_disable}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
         {"movement_input", h_movement_input}, {"launcher_language", h_launcher_language},
         {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
-        {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_keep_input", h_nui_keep_input},
+        {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_zindex", h_nui_zindex}, {"nui_keep_input", h_nui_keep_input},
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
         {"nui_cursor_pos", h_nui_cursor_pos}, {"nui_set_cursor", h_nui_set_cursor}, {"nui_reply", h_nui_reply},
         {"set_outfit_piece", h_set_outfit_piece},
@@ -4559,6 +4588,8 @@ void tick() {
         }
     }
     const auto taps = nuisurf::sampleMovement(movement);
+    g_rawFocused = focused;
+    rawkeys::frame(g_raw, focused, asyncHeld);
     for (size_t i = 0; i < g_keys.size(); ++i) {
         KeyMap k = g_keys[i];
         const bool held = (GetAsyncKeyState(k.vk) & 0x8000) != 0;

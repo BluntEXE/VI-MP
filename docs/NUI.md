@@ -75,7 +75,7 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    directly (or encodes a table). Messages reach the page as a `message` event (`window.addEventListener('message')`).
    Messages sent before the page loads wait for it.
 6. While no page has the focus the window lets the mouse through and never takes the keyboard. `SetNuiFocus(true,
-   true)` brings it to the front (vimp.asi allows it to take the foreground) and gives the page both; the game does
+   true)` brings the NUI window to the front (vimp.asi allows it to take the foreground) and gives the page both; the game does
    not get keys meanwhile, and key mappings (`RegisterKeyMapping`) wait. `SetNuiFocus(false, false)` gives the game
    the foreground back.
 7. `SetNuiFocusKeepInput(true)`: with cursor-only focus (`SetNuiFocus(false, true)`), the NUI window takes mouse
@@ -87,6 +87,14 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    `__cfx_nui:<name>` local events. Callback errors are caught with `xpcall`, logged, and answered with `{}` so
    pending page promises never hang.
 
+### Resource page layering
+
+Client Lua can call `SetNuiZindex(index)` to set its own page's signed 32-bit drawing layer without changing
+keyboard or mouse focus. Higher values draw above lower values. Once a page sets a layer, pages without one use
+zero and equal layers follow page creation order. Until then, the focused page draws on top as before; that behavior
+resumes when all pages with explicit layers have stopped. Stopping a resource clears its layer. Calls for a resource
+without a page have no effect. Guard the function for older clients: `if SetNuiZindex then SetNuiZindex(10) end`.
+
 The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `u32 length` and bytes):
 
 | Kind | Way | Fields |
@@ -97,6 +105,7 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 4 message | to the window | resource, JSON |
 | 5 focus | to the window | resource, keyboard `1`/`0`, cursor `1`/`0`, optional keepInput `1`/`0` |
 | 6 reply | to the window | call id, text |
+| 19 z-index | to the window | resource, signed decimal layer |
 | 10 call | to the game | resource, callback name, body, call id |
 | 11 hello | to the game | (none) |
 | 13 log | to the game | resource, message (JS errors, rate-limited, max 512 chars), and for an uncaught error its stack (max 2,048 chars, may be empty), which makes it an `onClientScriptError` ([CLIENT-API.md](CLIENT-API.md#script-errors)) |
@@ -447,7 +456,7 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 
 | Function | Notes |
 |---|---|
-| `SendNUIMessage`, `SendNuiMessage`, `RegisterNUICallback`, `RegisterNuiCallback`, `RegisterNuiCallbackType`, `SetNuiFocus`, `SetNuiFocusKeepInput`, `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`, `GetParentResourceName`, `invokeNative('openUrl', url)` | See NUI above |
+| `SendNUIMessage`, `SendNuiMessage`, `RegisterNUICallback`, `RegisterNuiCallback`, `RegisterNuiCallbackType`, `SetNuiFocus`, `SetNuiZindex`, `SetNuiFocusKeepInput`, `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`, `GetParentResourceName`, `invokeNative('openUrl', url)` | See NUI above |
 | `CreateVehicle(model, x, y, z, heading)` | GTA VI makes vehicles over a few frames: the script's thread waits (call it from a thread or a callback). Returns 0 if the game would not make it |
 | `DeleteEntity`, `DeleteVehicle` | The native takes a pointer; this hides it, as FiveM does |
 | `GetGroundZFor_3dCoord(x, y, z)` | Returns `found, z`, as in FiveM |

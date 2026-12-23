@@ -5022,6 +5022,7 @@ mod tests {
         let focused = Arc::new(AtomicBool::new(false));
         let keep = Arc::new(AtomicBool::new(false));
         let cursor_set: Arc<Mutex<Option<(f64, f64)>>> = Default::default();
+        let layers: Arc<Mutex<Vec<i32>>> = Default::default();
 
         let host = lua.create_table().unwrap();
         host.set("resource_name", lua.create_function(|_, ()| Ok("hud")).unwrap()).unwrap();
@@ -5034,6 +5035,10 @@ mod tests {
             host.set("error", lua.create_function(move |_, s: String| { errs.lock().unwrap().push(s); Ok(()) }).unwrap()).unwrap();
         }
         host.set("nui_has_page", lua.create_function(|_, ()| Ok(true)).unwrap()).unwrap();
+        {
+            let layers = layers.clone();
+            host.set("nui_zindex", lua.create_function(move |_, layer: i32| { layers.lock().unwrap().push(layer); Ok(()) }).unwrap()).unwrap();
+        }
         {
             let msgs = msgs.clone();
             host.set("nui_message", lua.create_function(move |_, s: String| { msgs.lock().unwrap().push(s); Ok(()) }).unwrap()).unwrap();
@@ -5099,6 +5104,7 @@ mod tests {
             AddEventHandler('__cfx_nui:typed', function(data, cb) cb({ ok = true }) end)
             RegisterNUICallback('boom', function() error('kaboom') end)
             SetNuiFocusKeepInput(true)
+            SetNuiZindex(-42)
             SetNuiFocus(false, true)
             assert(IsNuiFocused() == true)
             assert(IsNuiFocusKeepingInput() == true)
@@ -5112,6 +5118,7 @@ mod tests {
 
         assert_eq!(*msgs.lock().unwrap(), vec!["{\"ok\":true}", "{\"raw\":1}"]);
         assert_eq!(*cursor_set.lock().unwrap(), Some((0.5, 0.25)));
+        assert_eq!(*layers.lock().unwrap(), vec![-42]);
         assert_eq!(*replies.lock().unwrap(), vec![(1, "{\"echo\":\"hi\"}".to_string()), (2, "{\"ok\":true}".to_string()), (3, "{}".to_string())]);
         assert_eq!(errs.lock().unwrap().len(), 1);
         assert!(errs.lock().unwrap()[0].contains("kaboom"), "{:?}", errs.lock().unwrap());
