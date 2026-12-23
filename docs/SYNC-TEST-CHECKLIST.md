@@ -216,7 +216,7 @@ communication is not covered.
 | --- | --- | --- | --- | --- |
 | S22 | always on | on | `polish:` | Reload weapon; remote copy plays reload |
 | C16 | always on | on | `armour took` | Put on body armour, then let another player shoot you a few times. Your health does not drop until the armour is spent (`combat: hurt by player N: our armour took X of Y`); without armour every hit reaches your health as before |
-| C5 | always on | on | `react:` | With three players: one shoots or punches another while you watch. The victim's copy cries out and is pushed a little away from the shooter (`react: ... cries, pushed away`). Your own hits are not doubled: the copy you hit shows the game's own reaction, and no `react:` line follows |
+| C5 | always on | on | `react:` | With three players: one shoots or punches another while you watch. The victim's copy cries out and flinches from the shooter's side (`react: ... cries, flinches`). Your own hits are not doubled: the copy you hit shows the game's own reaction, and no `react:` line follows |
 | C7 | none | on | `melee: player` | Let another player punch you: you see their copy throw the same blows; your health drops only by their real hits; if their copy grabs you it lets go at once (`melee: we are grabbed`); with 60 health or less it only faces you |
 | S23 | always on | on | `polish:` | Aim from a car; the copy leans out and aims at the same point (`TASK_DRIVE_BY`), stops when the player does, stays seated. Its shots are seen and heard from the car (`shot: ... fires from its car`) |
 | L6–L8 | always on | on | `gear:` | The copy carries the player's weapons on its body; binoculars raised and a lit flashlight show; holding B on foot points |
@@ -237,7 +237,7 @@ communication is not covered.
 | F11 | always on | on | `dive:` / `stance:` | Swim, then dive and swim under water, stop, come up: the copy dives where you are, at your depth, swims or floats still with you (`dives: MotionState_Diving_*`, `its copy is under water, diving`), and treads water when you surface |
 | S30 | always on | on | `polish:` / `boom:` | Throw grenade; projectile and explosion seen by both |
 | S31 | always on | on | `polish:` / `stance:` | Jump: the copy free falls (`TASK_SKY_DIVE`); open the chute: it opens its own (`TASK_PARACHUTE`); it lands and walks again |
-| F13 | always on | on | `cover:` | Take cover behind a wall and a car, move along it, aim and shoot from it, leave it: the copy takes cover where you did. `cover:` says whether your own cover ran task 413 and whether the copy's took |
+| F13 | always on | on | `cover:` | Take cover behind a wall and a car, move along it, aim and shoot from it, leave it: the copy takes cover where you did, comes up with its weapon while you aim or fire (`cover: ... aims from cover ...: its copy comes up`) and goes back down after. `cover:` says whether your own cover ran task 413 and whether the copy's took |
 | L11 | always on | on | `voice: player N talks` | With the `voice` resource, two players face each other and one talks: the other sees the copy's mouth move while the voice is heard, and stop when it ends. Talk again with the copy respawned (die, rejoin). A `facial mood faulted` line means it turned itself off |
 
 ### Vehicle deformation (D11)
