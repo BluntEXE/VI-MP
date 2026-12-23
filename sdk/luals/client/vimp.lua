@@ -111,6 +111,11 @@ function DisableControlAction(padIndex, control, disable) end
 ---@return table #Array of client player indices including the local player.
 function GetActivePlayers() end
 
+--- Returns the current game server's endpoint.
+--- IPv6 addresses use brackets, as in [::1]:7788. The address may be private, so avoid sending it to telemetry.
+---@return string|nil #Numeric UDP address and port, or nil when disconnected.
+function GetCurrentServerEndpoint() end
+
 --- Finds the ground Z elevation beneath a 3D world position.
 --- Wraps GTA VI's GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD to return (found, z) like FiveM.
 ---@param x number|VimpVector3 #X coordinate (or a vector3).
