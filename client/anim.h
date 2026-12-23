@@ -191,7 +191,10 @@ constexpr uint64_t kMeleeMoveWaitMs = 900;   // a move that has not started by t
 constexpr uint64_t kMeleeMoveAskMs = 120;    // told and nothing plays yet: cut (it gets up from a fall) and told again after this
 constexpr int kMeleeMoveAsks = 5;             // told this often: a move this game does not know (it plays others instead)
 constexpr uint64_t kMeleeMoveHoldMs = 900;   // the blow is over by then; the game keeps the move for up to 2.8 s
-inline bool meleeAiFights(bool movesHeard, uint64_t sinceFightMs) { return !movesHeard && sinceFightMs >= kMeleeAiAfterMs; }
+// Not while its player walks or runs in the fight: the AI holds the copy at its rival, and it was left up to 6 m behind.
+inline bool meleeAiFights(bool movesHeard, uint64_t sinceFightMs, bool walksOff = false) {
+    return !movesHeard && sinceFightMs >= kMeleeAiAfterMs && !walksOff;
+}
 // The copy's move is over: the game went on to another of its own, or only holds the pose after the blow.
 inline bool moveOver(uint32_t playing, uint32_t current, uint64_t sinceMs) {
     return current != playing || sinceMs >= kMeleeMoveHoldMs;

@@ -1819,7 +1819,7 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         }
         return false;
     }
-    if (!anim::meleeAiFights(rm.movesHeard, now - rm.meleeSince)) {
+    if (!anim::meleeAiFights(rm.movesHeard, now - rm.meleeSince, walksOff)) {
         if (rm.meleeTasked) meleeLetGo(rm);
         return false;
     }

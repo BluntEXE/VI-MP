@@ -454,6 +454,8 @@ static void walksAway() {
     CHECK(!cut);
     const uint64_t gap = walksAwayAt(1, 2000, 6000, 1.5f, 2300);  // not drawn for a while: counted from there
     CHECK(gap >= 2700 + kWalksOffMs);
+    // An older client's copy is the AI's only while its player stays in the fight.
+    CHECK(meleeAiFights(false, kMeleeAiAfterMs) && !meleeAiFights(false, kMeleeAiAfterMs, true) && !meleeAiFights(true, 9000));
 }
 
 int main() {
