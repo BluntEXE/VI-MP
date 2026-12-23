@@ -3,6 +3,7 @@
 // with a limited acceleration (the game's animation); a set velocity holds for that frame only and
 // the animation pulls back from it. Reports how far the ped stays from the pose, task vs blend.
 #include "follow.h"
+#include "gait.h"
 
 #include <cmath>
 #include <cstdio>
@@ -129,6 +130,15 @@ static bool snapRules() {
         expect(!early, "a copy was placed for the time it was held back in a reaction");
         for (uint64_t t = 5400; t < 7000; t += 33) stepAt(s, 1.0f, 0.0f, t);
         expect(!s.snaps && stepAt(s, 1.0f, 0.0f, 7110).place, "a copy that does not get back was not placed 3 s after it could walk");
+    }
+    {  // told to go to its player's spot, then its tasks are cleared (it got up, a blow is over): told again at once
+        follow::State s;
+        s.goToAt = s.lastIssued = s.lastTask = 1000;
+        s.standing = true;
+        auto held = [&] { return s.goToAt && gait::goToRepeats(1100 - s.goToAt, 0.0f); };
+        expect(held(), "a go-to 0.1 s old was not held");
+        s.orderLost();
+        expect(!held() && !s.lastIssued && !s.lastTask && !s.standing, "a lost go-to held the next one back");
     }
     {  // running fast (6 m/s), 4.5 m behind: a copy that cannot keep up is placed after 0.75 s, before it reaches 8 m
         follow::State s;

@@ -1513,8 +1513,6 @@ struct Remote : anim::CopyFight {
     float psTarget[2] = {}, psDir[2] = {}, psMbr = -1;  // walk_order=straight: the go-straight order now running (0 at: none)
     uint64_t psAt = 0;
     uint64_t stoodAt = 0;  // when its player's newest pose last stood (gait::tooSoonToTell)
-    uint64_t goToAt = 0;   // the last go-to its player's spot, and where (gait::goToRepeats); 0 once it stands or is placed
-    float goToPos[2]{};
     uint64_t brakeAt = 0;  // since when it brakes to a stop with its player (gait::brakeNow); 0: it does not
     float brakeLow = 0;    // the slowest its player went since
     uint64_t runningAt = 0;  // last ordinary running pose
@@ -6158,9 +6156,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             static uint32_t gated = 0;
             if (++gated <= 8 || (gated & (gated - 1)) == 0)
                 logf("task gate: player %u (%s) is %s: no order for it (%u so far)", id, rm.name.c_str(), why, gated);
-            rm.follow.lastIssued = 0;  // its orders are worked out again when it can take them
-            rm.follow.lastTask = 0;
-            rm.follow.standing = false;
+            rm.follow.orderLost();  // its orders are worked out again when it can take them
             rm.psAt = 0;
             rm.psStopping = false;
             rm.standPending = false;
@@ -6773,11 +6769,11 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
                      std::hypot(last.pos[0] - curA[0], last.pos[1] - curA[1]), sp, rm.psStopping ? "on" : "off");
             }
             if (rm.psAt) ++rm.psReset[0];
-            const bool sameGoTo = !rm.psAt && rm.goToAt && gait::goToRepeats(now - rm.goToAt, std::hypot(o.goal[0] - rm.goToPos[0], o.goal[1] - rm.goToPos[1]));
+            const bool sameGoTo = !rm.psAt && rm.follow.goToAt && gait::goToRepeats(now - rm.follow.goToAt, std::hypot(o.goal[0] - rm.follow.goToPos[0], o.goal[1] - rm.follow.goToPos[1]));
             rm.psAt = 0;
             if (!sameGoTo) {
-                rm.goToAt = now;
-                rm.goToPos[0] = o.goal[0]; rm.goToPos[1] = o.goal[1];
+                rm.follow.goToAt = now;
+                rm.follow.goToPos[0] = o.goal[0]; rm.follow.goToPos[1] = o.goal[1];
                 bb(id, "goto", o.goal, b);
                 // Near: straight there. The path-finding go-to does not move a copy for 1.2 s when the spot is 1-2 m off, and
                 // a run ordered within 0.3 s of one did not start (3 of 17 starts, 7 m behind).
@@ -6791,7 +6787,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     if (o.place && !o.caught) {  // a placing may end the order: the next one goes at once
         if (rm.psAt) ++rm.psReset[1];
         rm.psAt = 0;
-        rm.goToAt = 0;
+        rm.follow.goToAt = 0;
     }
     // How a copy whose player stopped is held (jump ways 19 and 20, for the jumptest; every other way: the endless
     // TASK_STAND_STILL as before). A standing copy did not take TASK_JUMP 2 of 3 times (12-15), and the projects whose
@@ -6806,7 +6802,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     // No CLEAR and no TASK_STAND_STILL (jump ways 19-22 keep their own holds).
     const bool noHold = holdWay == 0;
     if (standNow) {
-        rm.goToAt = 0;
+        rm.follow.goToAt = 0;
         // A go-straight order still running without stop_ahead having ended it: one short order to the stop spot
         // (it arrives and ends), else the copy would walk on to the far end of the order with nothing to stop it.
         const bool orderRuns = rm.psAt && !rm.psStopping;

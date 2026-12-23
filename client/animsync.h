@@ -941,8 +941,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             bb(id, "up");
             TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
             rm.psAt = 0;
-            rm.follow.lastIssued = 0;
-            rm.follow.lastTask = 0;
+            rm.follow.orderLost();
             if (lies) logf("stance: player %u (%s): its copy still lay 1.5 s after getting up: stood up at once", id, rm.name.c_str());
         }
         rm.upAt = 0;
@@ -1433,9 +1432,8 @@ Entity meleeTarget(uint16_t rival, bool& person) {
 void meleeLetGo(Remote& rm) {
     if (pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
     rm.meleeTasked = 0;
-    rm.follow.lastIssued = 0;
-    rm.follow.lastTask = 0;
-    rm.follow.standing = false;
+    rm.follow.orderLost();
+    rm.psAt = 0;
 }
 
 // Every frame for each remote: puts its copy in the move wanted until it plays, and lets it go when the blow is over. A
@@ -1454,8 +1452,13 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         rm.movePlaying = 0;
         meleeLetGo(rm);
     }
-    if (!cur || !m.reaction) rm.reactsAt = 0;
-    else if (!rm.reactsAt) rm.reactsAt = now;
+    if (cur && m.reaction) {
+        if (!rm.reactsAt) rm.reactsAt = now;
+    } else if (rm.reactsAt) {  // over: what it was told before it was struck did not outlast it
+        rm.reactsAt = 0;
+        rm.follow.orderLost();
+        rm.psAt = 0;
+    }
     if (rm.movePlaying && !rm.moveWant && anim::moveOver(rm.movePlaying, cur, now - rm.movePlayAt)) {
         rm.movePlaying = 0;
         meleeLetGo(rm);
@@ -1754,9 +1757,8 @@ void meleeWatch(Ped me, uint64_t now) {
         if (grabbed || broken) rm.meleeHoldUntil = now + anim::kGrabHoldMs;
         if (pedOrdersOk(rm.ped)) TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
         rm.meleeTasked = 0;
-        rm.follow.lastIssued = 0;
-        rm.follow.lastTask = 0;
-        rm.follow.standing = false;
+        rm.follow.orderLost();
+        rm.psAt = 0;
     }
 }
 

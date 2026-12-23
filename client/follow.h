@@ -139,6 +139,14 @@ struct State {
     uint64_t offSince = 0;        // snap: since when the standing copy is more than snapStandM off
     int snaps = 0;                // snap: placings because a gap lasted (for the log)
     uint64_t lastFarPlace = 0;    // when it was last placed from further than teleportM
+    uint64_t goToAt = 0;          // the last go-to its player's spot, and where (gait::goToRepeats); 0 once it stands or is placed
+    float goToPos[2] = {};
+
+    // Its tasks were cleared, or it could not take them: whatever it was told is gone, and the next order goes at once.
+    void orderLost() {
+        lastIssued = lastTask = goToAt = 0;
+        standing = false;
+    }
 };
 
 struct Step {
