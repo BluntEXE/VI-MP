@@ -192,5 +192,5 @@ Known open items, so you do not start them by accident. Ask the VI-MP team befor
 - A sync plan for players, vehicles and NPCs, worked through in batches. The first batch is in `develop`; the
   rest is paused.
 - Server-controlled time and weather (`vimp_world` and friends): in `develop`, not finished.
-- A base save so a server can open the map without each player's own savegame.
+- Freeroam with the pause map open, without shipping a save game (a save is a game file: never add one).
 - In-game testing of what 0.3.0 brought.
