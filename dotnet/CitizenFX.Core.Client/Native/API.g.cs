@@ -7022,6 +7022,7 @@ namespace CitizenFX.Core.Native
         public static void SetPlayerSwitchEstablishingShot(int p0) => Run("SetPlayerSwitchEstablishingShot", p0);
         public static void SetPlayerSwitchOutro(Vector3 p0, Vector3 p1, float p2, float p3, int p4) => Run("SetPlayerSwitchOutro", p0, p1, p2, p3, p4);
         public static void SetPlayerSwitchOutro(float p0X, float p0Y, float p0Z, float p1X, float p1Y, float p1Z, float p2, float p3, int p4) => SetPlayerSwitchOutro(new Vector3(p0X, p0Y, p0Z), new Vector3(p1X, p1Y, p1Z), p2, p3, p4);
+        public static void SetPlayerTargetabilityOfEntity(int p0, int p1) => Run("SetPlayerTargetabilityOfEntity", p0, p1);
         public static void SetPlayerTargetingMode(int p0, bool p1) => Run("SetPlayerTargetingMode", p0, p1);
         public static void SetPlayerVehicleDefenseModifier(int p0, float p1) => Run("SetPlayerVehicleDefenseModifier", p0, p1);
         public static void SetPoliceIgnorePlayer(int p0, bool p1) => Run("SetPoliceIgnorePlayer", p0, p1);

@@ -15,12 +15,17 @@
   "param_types": {
     "_GET_SCENARIO_POINT_TYPE": {
       "id": "0x5197855056DBAF4A",
-      "params": ["entity"],
+      "params": [
+        "entity"
+      ],
       "how": "ShibaJr-EXE's pull request #530: the scenario point is a 128-bit handle, one entity and not (any, int). Tried in the game there on points made with CREATE_SCENARIO_POINT_HASH."
     },
     "_IS_SCENARIO_POINT_FLAG_SET": {
       "id": "0xD047F9AF7A963C72",
-      "params": ["entity", "int"],
+      "params": [
+        "entity",
+        "int"
+      ],
       "how": "ShibaJr-EXE's pull request #530: the scenario point is a 128-bit handle, one entity and not (any, int), then the flag. Tried in the game there."
     }
   },
@@ -354,6 +359,12 @@
       "name": "IS_STUNT_JUMP_IN_PROGRESS",
       "namespace": "MISC",
       "how": "Game build 1.0.2.1 (4 story script calls): returns whether a stunt jump is currently active in the stunt jump manager. Checked in game across 3 runs (returned false outside stunt jumps). Pull request #614. Read in the exe: it returns a state of one global manager, false when there is none. Nobody has seen it return true yet.",
+      "by": "ShibaJr-EXE"
+    },
+    "0xE62D59D72E80E65E": {
+      "name": "SET_PLAYER_TARGETABILITY_OF_ENTITY",
+      "namespace": "PLAYER",
+      "how": "Game build 1.0.2.1: overrides player lock-on targetability on an entity (0..2, values > 2 reset to default 3). Verified live in game on spawned NPCs (s_m_m_dirtycops_00, a_m_m_aa_bigshot_beachpop_mixed_high_00) while aiming with RMB both armed and unarmed: mode 2 disables lock-on completely (IsPlayerTargettingEntity drops from ~22-26/60 ticks to 0/60, and in a 2-NPC side-by-side test forces lock-on onto the other NPC) while keeping free-aim (IsPlayerFreeAimingAtEntity / GetEntityPlayerIsFreeAimingAt) active; modes 0 and 1 allow lock-on; mode 3 restores default lock-on immediately.",
       "by": "ShibaJr-EXE"
     }
   },

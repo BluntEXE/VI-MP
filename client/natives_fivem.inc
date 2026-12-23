@@ -6648,6 +6648,7 @@
 {"SetPlayerSimulateAiming", 0x7E33202D1FBB8210ull, '-', "ib"},  // SET_PLAYER_SIMULATE_AIMING
 {"SetPlayerSwitchEstablishingShot", 0x072D43FA5D8F67C2ull, '-', "i"},  // SET_PLAYER_SWITCH_ESTABLISHING_SHOT
 {"SetPlayerSwitchOutro", 0xC13AA2AD9E8B21B2ull, '-', "vvffi"},  // SET_PLAYER_SWITCH_OUTRO
+{"SetPlayerTargetabilityOfEntity", 0xE62D59D72E80E65Eull, '-', "ei"},  // SET_PLAYER_TARGETABILITY_OF_ENTITY
 {"SetPlayerTargetingMode", 0xBFE18CFD29956BE0ull, '-', "ib"},  // SET_PLAYER_TARGETING_MODE
 {"SetPlayerVehicleDefenseModifier", 0x3D243633C505CAE3ull, '-', "if"},  // SET_PLAYER_VEHICLE_DEFENSE_MODIFIER
 {"SetPoliceIgnorePlayer", 0x3CDC5451252F7504ull, '-', "eb"},  // SET_POLICE_IGNORE_PLAYER
