@@ -178,6 +178,15 @@ static SimResult simulate(int lat, int jit, int way) {
 }
 
 int main(int argc, char** argv) {
+    {  // a tilted car copy's angles against its pose's
+        const float deg = interp::kTwoPi / 360.0f;
+        bool seen = true, quiet = true;
+        for (int d = 3; d <= 357; ++d) seen = seen && interp::angleOff(0.3f + d * deg, 0.3f) && interp::angleOff(0.3f, 0.3f + d * deg);
+        for (float d = -1.9f; d <= 1.9f; d += 0.1f)
+            quiet = quiet && !interp::angleOff(0.3f + d * deg, 0.3f) && !interp::angleOff(d * deg + interp::kTwoPi, 0.0f);
+        check(seen, "an angle over 2 degrees off is seen, 6 or 12 degrees too");
+        check(quiet, "under 2 degrees it is left, round a whole turn too");
+    }
     {
         float at[3] = {3.0f, -2.0f, 6.0f}, v[3] = {4.0f, 2.0f, -1.0f};
         float p[3], w[3], next[3], nextV[3];

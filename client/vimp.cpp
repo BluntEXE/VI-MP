@@ -5137,15 +5137,9 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         rotOff = false;
     } else if (keepTilt || flat) {
         // Compare headings so local suspension roll does not skew the Euler yaw.
-        const float delta = ENTITY::GET_ENTITY_HEADING(rm.ped) - p.heading;
-        rotOff = std::fabs(std::remainder(delta, interp::kTwoPi)) > 2.0f / 57.29578f;
+        rotOff = interp::angleOff(ENTITY::GET_ENTITY_HEADING(rm.ped), p.heading);
     } else if (!snap) {
-        float lim = 2.0f / 57.29578f * rotScale, full = 6.2831853f / 57.29578f * rotScale;
-        auto off = [&](float a, float b) {
-            float d = std::fmod(std::fabs(a - b), full);
-            return std::min(d, full - d) > lim;
-        };
-        rotOff = off(rRot.x, p.rot[0] * rotScale) || off(rRot.y, p.rot[1] * rotScale) || off(rRot.z, p.heading * rotScale);
+        rotOff = interp::angleOff(rRot.x, p.rot[0]) || interp::angleOff(rRot.y, p.rot[1]) || interp::angleOff(rRot.z, p.heading);
     }
     auto setHeadingRad = [&](float hRad) {
         float h = std::fmod(hRad, 6.2831853f);

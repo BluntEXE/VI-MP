@@ -107,6 +107,10 @@ constexpr float kSpinSlackRs = 1.5f;
 // An angle that moved more than this (rad) between two poses was put there (a reset, a car flipped back): straight.
 constexpr float kMaxAngleStep = 1.5f;
 
+// A copy's angle is over 2 degrees from its pose's, the short way round: it is set again.
+constexpr float kAngleOff = 2.0f / 57.29578f;
+inline bool angleOff(float a, float b) { return std::fabs(std::remainder(a - b, kTwoPi)) > kAngleOff; }
+
 // The angle and its rate at fraction f (0..1) of a span of `spanS` seconds from (a0, r0) to (a1, r1), the short way
 // round. A span hermiteOk would not draw as a curve, or a step over kMaxAngleStep: the straight way (as angleLerp).
 inline float hermiteAngle(float a0, float r0, float a1, float r1, float spanS, float f, float* rate) {
