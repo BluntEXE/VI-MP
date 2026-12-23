@@ -542,7 +542,7 @@ static void glide(float off, float carried, float player, float& most, float& en
     const float dt = 0.016f, k = 1.0f - std::exp(-8.0f * dt);
     most = fastest = 0;
     for (int i = 0; i < 62; ++i) {
-        const float s = slideStep(off, k, player, dt);
+        const float s = slides(off, 8.0f) ? slideStep(off, k, player, dt) : 0.0f;
         off += carried * dt - s;
         most = std::fmax(most, off), fastest = std::fmax(fastest, s / dt);
     }
@@ -557,6 +557,9 @@ static void glides() {
     CHECK(end < 0.05f && fastest <= kSlideMps + 0.01f);
     glide(1.0f, 7.0f, 7.0f, most, end, fastest);  // its player sprints on
     CHECK(end < 1.0f);
+    glide(3.2f, 4.6f, 4.6f, most, end, fastest);  // struck 3 m behind its running player: it comes back to it
+    CHECK(most < 3.3f && end < 1.0f);
+    CHECK(!slides(8.1f, 8.0f));
 }
 
 static void headings() {

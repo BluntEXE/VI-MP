@@ -1564,18 +1564,20 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
 }
 
 // While its player's move plays, or it reacts to a blow, the copy is slid to its pose, and turned to `heading`, without
-// ending the move (its tasks and IK are kept).
-void meleeSlide(Remote& rm, const Pose& p, float heading, uint64_t now) {
+// ending the move (its tasks and IK are kept). False: too far for that, it is to be placed (follow.h).
+bool meleeSlide(Remote& rm, const Pose& p, float heading, uint64_t now) {
     const float dt = now > rm.moveSlidAt && now - rm.moveSlidAt < 100 ? (now - rm.moveSlidAt) / 1000.0f : 0.016f;
     rm.moveSlidAt = now;
     Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
     const float dx = p.pos[0] - c.x, dy = p.pos[1] - c.y, d = std::hypot(dx, dy);
+    if (!anim::slides(d, g_cfg.teleportM)) return false;
     const float k = 1.0f - std::exp(-8.0f * dt);
     const float has = ENTITY::GET_ENTITY_HEADING(rm.ped);
     if (std::fabs(std::remainder(heading - has, 6.2831853f)) > 0.05f) ENTITY::SET_ENTITY_HEADING(rm.ped, anim::turnPart(has, heading, k));
-    if (d < 0.02f || d > 3.0f) return;
+    if (d < 0.02f) return true;
     const float part = anim::slideStep(d, k, std::hypot(p.vel[0], p.vel[1]), dt) / d;
     ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(c.x + dx * part, c.y + dy * part, c.z), TRUE, TRUE, FALSE, -1.0f);
+    return true;
 }
 
 bool guardedMelee(Ped me, bool& in, Entity& target) {
@@ -1838,15 +1840,13 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             rm.reactsAt = 0;
             meleeLetGo(rm);
         } else {
-            meleeSlide(rm, p, p.heading, now);
-            return true;
+            return meleeSlide(rm, p, p.heading, now);
         }
     }
     // A player's fight often ends with the blow still in the air (0.5-1 s each, 21-12): the copy's move goes on to its end.
     if (rm.movePlaying && !rm.moveWant) {
         const bool atUs = rm.moveTarget == g_myId;
-        meleeSlide(rm, p, anim::blowHeading(p.heading, atUs, atUs ? headingTo(rm.ped, PLAYER::PLAYER_PED_ID()) : 0.0f), now);
-        return true;
+        return meleeSlide(rm, p, anim::blowHeading(p.heading, atUs, atUs ? headingTo(rm.ped, PLAYER::PLAYER_PED_ID()) : 0.0f), now);
     }
     if (rm.moveWant && rm.moveAsks) return true;
     if (!rm.meleeOn || !rm.melee.target) return false;

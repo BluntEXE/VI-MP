@@ -274,6 +274,9 @@ inline float blowHeading(float heading, bool atUs, float toUs) { return atUs && 
 // speed than a person runs. It keeps up with a throw (4.5 m/s); 2 m left from before are glided over in 0.5 s.
 constexpr float kSlideMps = 5.0f;
 inline float slideStep(float offM, float k, float playerMps, float dt) { return std::fmin(offM * k, (kSlideMps + playerMps) * dt); }
+// Slid from as far as it is not placed at once (teleport_m). Up to 3 m only, a copy struck 3 m behind its running player
+// stayed there for the whole reaction, and was 8 m behind at its end (2026-12-23).
+inline bool slides(float offM, float placedM) { return offM <= placedM; }
 
 // Part of the way (k, 0 to 1) from one heading to another, the short way round.
 inline float turnPart(float from, float to, float k) { return from + std::remainder(to - from, 6.2831853f) * k; }
