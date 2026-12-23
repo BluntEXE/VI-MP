@@ -54,14 +54,18 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/cache/restore@v4
-        with:
-          fail-on-cache-miss: true
-          path: |
-            ${{ runner.temp }}/vicehook/sdk
-            ${{ runner.temp }}/vicehook/build/Release
-            ${{ runner.temp }}/vicehook/build/_deps/minhook-src/include
-          key: vicehook-tests-${{ env.VICEHOOK_COMMIT }}-${{ hashFiles('third_party/vicehook-patches/*.patch') }}
+      - name: ViceHook
+        shell: pwsh
+        run: |
+          $vh = Join-Path $env:RUNNER_TEMP 'vicehook'
+          git -c init.defaultBranch=main init -q $vh
+          git -C $vh config core.autocrlf false
+          git -C $vh fetch -q --depth 1 https://github.com/ACDevkit/vicehook $env:VICEHOOK_COMMIT
+          git -C $vh checkout -q FETCH_HEAD
+          Get-ChildItem third_party/vicehook-patches/*.patch | Sort-Object Name | ForEach-Object { git -C $vh apply --whitespace=nowarn $_.FullName }
+          cmake -S $vh -B "$vh/build" -A x64 | Out-Null
+          cmake --build "$vh/build" --config Release --parallel --target ViceHook | Select-Object -Last 3
+          if ($LASTEXITCODE) { throw 'vicehook' }
       - name: Build
         shell: pwsh
         env:
