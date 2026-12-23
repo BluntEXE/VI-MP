@@ -510,12 +510,21 @@ void reactStep(uint64_t now) {
 struct GameCopy : combat::CopyView {
     Ped ped, me;
     Vehicle car;
+    uint16_t id = 0;
     bool dmg = false, hp = false;
     bool quiet = false;  // a shared person's copy with no health part: no set, nothing said
     bool health(int& h) override { h = ENTITY::GET_ENTITY_HEALTH(ped); return true; }
     bool dead() override { return ENTITY::IS_ENTITY_DEAD(ped) != 0; }
     bool damagedByMe() override { return dmg && me.valid() && ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(ped, me, TRUE, TRUE); }
     bool damagedByMyCar() override { return dmg && car.valid() && ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(ped, car, TRUE, TRUE); }
+    bool damagedByOther() override {
+        if (!dmg) return false;
+        for (auto& [n, o] : g_remotes)
+            if (n != id && n != kMirrorId && (o.kind == ENTITY_PLAYER || o.kind == ENTITY_PED) && o.spawned && o.ped.valid() &&
+                ENTITY::DOES_ENTITY_EXIST(o.ped) && ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(ped, o.ped, TRUE, TRUE))
+                return true;
+        return false;
+    }
     void clearDamage() override { if (dmg) ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(ped); }
     void setHealth(int h) override {
         if (!hp) {
@@ -542,6 +551,8 @@ void noteMe(Ped me, uint64_t now) {
         m.weapon = arm::normalize(currentWeapon(me));
         m.inVehicle = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != 0;
         m.melee = g_melee.on;  // animsync.h: IS_PED_IN_MELEE_COMBAT, checked 10 times a second
+        const MeleeNow our = meleeNow(me);
+        m.blow = our.move && !our.reaction;
         if (PED::IS_PED_SHOOTING(me)) {
             m.shot = true;
             aimPoint(m.to);
@@ -662,6 +673,7 @@ void step(Ped me, uint64_t now) {
         }
         GameCopy g;
         g.ped = rm.ped;
+        g.id = id;
         g.me = me;
         g.car = car;
         g.dmg = hasDamage(rm.ped);
@@ -694,6 +706,16 @@ void step(Ped me, uint64_t now) {
             g_tracks.erase(id);
             continue;
         }
+        if (rm.frozen) {
+            logf("melee: player %u (%s)'s copy starts no move since it was struck (%d missed): made again", id, rm.name.c_str(), rm.moveMisses);
+            rm.frozen = rm.struck = false;
+            rm.moveMisses = 0;
+            rm.frozenAt = now;
+            deletePed(rm);
+            rm.nextSpawnTry = now;
+            g_tracks.erase(id);
+            continue;
+        }
         // Drops the rule from before would have sent, left out by damage_by_me (elaaabozak's VI-MP filter).
         if (o.underMin > 0 && often(++g_n.underMin))
             logf("combat: player %u (%s): its copy lost %d here, near us: NOT counted as our hit (under 2; damage_by_me=%d; %u so far)", id,
@@ -721,7 +743,7 @@ void step(Ped me, uint64_t now) {
             std::vector<uint8_t> body(12);
             uint16_t target = id, dmg = static_cast<uint16_t>(o.damage);
             uint64_t w = o.byCar ? 0 : weapon;
-            if (!w && o.melee) w = arm::kUnarmed;
+            if (o.melee) w = combat::blowWeapon(w);
             std::memcpy(body.data(), &target, 2);
             std::memcpy(body.data() + 2, &dmg, 2);
             std::memcpy(body.data() + 4, &w, 8);
@@ -736,7 +758,7 @@ void step(Ped me, uint64_t now) {
             std::vector<uint8_t> body(12);
             uint16_t target = id, dmg = static_cast<uint16_t>(o.damage);
             uint64_t w = o.byCar ? 0 : weapon;
-            if (!w && o.melee) w = arm::kUnarmed;  // fists: the victim's game takes it as a blow (APPLY_DAMAGE_TO_PED, the flinch)
+            if (o.melee) w = combat::blowWeapon(w);  // fists: the victim's game takes it as a blow (APPLY_DAMAGE_TO_PED, the flinch)
             std::memcpy(body.data(), &target, 2);
             std::memcpy(body.data() + 2, &dmg, 2);
             std::memcpy(body.data() + 4, &w, 8);

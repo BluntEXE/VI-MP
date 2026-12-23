@@ -46,6 +46,7 @@
 #include "crouch.h"
 #include "throwsync.h"
 #include "gait.h"
+#include "turns.h"
 #include "taskgate.h"
 #include "player_spawn.h"
 #include "netlost.h"
@@ -1821,17 +1822,24 @@ struct Remote {
     bool meleeFacedSaid = false;       // melee_at_us=0: "faces us" logged for this fight
     bool meleeOn = false;
     uint64_t meleeAt = 0, meleeTasked = 0;
+    uint64_t reactsAt = 0;             // its copy reacts to a blow since then
+    bool struck = false;               // ... and it did since the last move of its player that it played
+    int moveMisses = 0;                // moves told since then that it did not play
+    bool frozen = false;               // it plays none any more: made again (combatsync.h)
+    uint64_t frozenAt = 0;             // when that last happened
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
     bool meleeLeashed = false;         // fighting, but walking back to its pose (anim::meleeLeashed)
     uint32_t meleeLeashes = 0;
     uint64_t meleeSince = 0;           // when this fight started
     bool movesHeard = false;           // its player's moves come (anim::meleeAiFights)
     uint32_t moveWant = 0;             // the move (melee action hash) the copy is told until it plays, since moveAt
-    uint64_t moveAt = 0;
+    uint32_t moveClips = 0;            // the set of animations its player's game played the last one from
+    uint64_t moveAt = 0, moveAskAt = 0;
     int moveAsks = 0;
     uint32_t strikeMove = 0;           // the last move its copy was told against us, and when
     uint64_t strikeAt = 0;
-    uint32_t movePlaying = 0;          // the move of its player's it is playing
+    uint32_t movePlaying = 0;          // the move of its player's it is playing, since movePlayAt
+    uint64_t movePlayAt = 0, moveSlidAt = 0;
     anim::Controls controls;           // a vehicle: its driver's controls (NODE_CONTROLS)
     uint64_t controlsAt = 0;
     // Network sync (jitter.h): how far behind the shared clock it is drawn (adaptive_delay), and the news it had.
@@ -6540,6 +6548,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     float ownSpeed = g_cfg.trimMaxM > 0 ? ENTITY::GET_ENTITY_SPEED(rm.ped) : 0.0f;
     float ownHead = ownSpeed > 0 ? ENTITY::GET_ENTITY_HEADING(rm.ped) * 0.01745329252f : 0.0f;
     float curA[3] = {cur.x, cur.y, cur.z}, curV[3] = {-std::sin(ownHead) * ownSpeed, std::cos(ownHead) * ownSpeed, zVel};
+    const bool onFoot = rm.kind == ENTITY_PLAYER && !rm.aiming &&
+                        !(p.flags & (F_DUCK | F_SWIM | F_CLIMB | F_FALL | F_JUMP | F_VEHICLE));
+    if (onFoot && rm.psAt && !rm.samples.empty() && turns::leavesOrder(rm.psDir, rm.samples.back().second.vel, now - rm.psAt))
+        rm.follow.lastTask = 0;  // its player turned: its order is weighed now
     const follow::State followBefore = rm.follow;
     follow::Step o = follow::step(follow::LEAD, fk, rm.follow, tg, curA, curV, now);
     // order_budget: over the frame's budget (it counts walk and stand orders of all copies), this one waits for the next
@@ -6560,8 +6572,6 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         ms.slowOrders = rm.follow.slowRetasks - ms.slowBase;
         if (o.task) ++ms.orders;
     }
-    const bool onFoot = rm.kind == ENTITY_PLAYER && !rm.aiming &&
-                        !(p.flags & (F_DUCK | F_SWIM | F_CLIMB | F_FALL | F_JUMP | F_VEHICLE));
     const bool runner = onFoot && tg.gait >= gait::RUN;
     if (runner && o.place && !o.trim && !o.caught && !rm.samples.empty()) {  // gait.h, placesAtNewest
         const Pose& last = rm.samples.back().second;
@@ -6687,6 +6697,12 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     float paceFor = o.behind >= 0.0f ? gait::catchPace(spNow, o.behind) : std::fmax(spNow + 0.6f * o.behind, 0.6f * spNow);
     if (mayStop) paceFor = gait::easedPace(paceFor, spNow, std::hypot(rm.samples.back().second.vel[0], rm.samples.back().second.vel[1]));
     float straightMbr = gait::blendFor(std::fmin(paceFor, catchCap));
+    // Round a turn (turns.h): it goes by the newest pose once that one's way is another than the drawn one's, and closes
+    // a gap to the side as well as one behind.
+    const Pose& lead = !rm.samples.empty() && turns::newestLeads(p.vel, rm.samples.back().second.vel) ? rm.samples.back().second : p;
+    const float leadOff[2] = {lead.pos[0] - curA[0], lead.pos[1] - curA[1]}, leadSp = std::hypot(lead.vel[0], lead.vel[1]);
+    const turns::Way way = onFoot && !mayStop ? turns::wayTo(leadOff, lead.vel) : turns::Way{};
+    if (way.mps > 0.0f) straightMbr = gait::blendFor(way.mps);
     bool startsRun = false;  // a copy that stands (or nearly) while its player sets off into a run
     float newestSp = 0.0f, ownWay = 0.0f;  // ownWay: how fast the copy goes its player's way
     if (!rm.samples.empty()) {
@@ -6704,6 +6720,17 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     // Held at the top pace too until it runs: held at the pace of its player's first poses (1.1-1.3) some set off at a
     // walk for 1-2 s under a run's order, 5-8 m behind a sprint.
     if (onFoot) straightMbr = startsRun ? 3.0f : gait::walkStart(straightMbr, ownWay, spNow, newestSp);
+    float ownVel[3] = {};
+    bool ownVelRead = false, toCorner = false;
+    if (onFoot && !rm.samples.empty()) {
+        const Pose& last = rm.samples.back().second;
+        Vector3 v{};
+        ownVelRead = guardedPedVelocity(rm.ped, v);
+        ownVel[0] = v.x, ownVel[1] = v.y, ownVel[2] = v.z;
+        const float off[2] = {last.pos[0] - curA[0], last.pos[1] - curA[1]};
+        toCorner = rm.psAt && turns::shortOfCorner(rm.psDir, off, last.vel, std::hypot(v.x, v.y));
+        if (toCorner) straightMbr = gait::blendFor(newestSp);
+    }
     // aim_sync: an aiming copy keeps its weapon up; its walk and stand orders become aim orders.
     // The blend ratio held while it walks aiming is the one with the gap in it (straightMbr: more while behind, less while
     // ahead). With its player's speed alone the copy walked aiming at 1.0-1.1 m/s against 1.4, fell 5 m behind in a
@@ -6773,7 +6800,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     // Within 0.25 m of the spot the stop order is no longer waited for, but it still runs: the drawn pose, still slowing
     // down, would get one far ahead over it, and the copy walked 0.9 m past and stood there.
     const bool stopRuns = rm.psStopping && rm.psAt && now - rm.psStopAt < 2500;
-    if (o.task && !aimHolds && !stopping && !stopRuns && !holdStart && !brakes) {
+    if (o.task && !aimHolds && !stopping && !stopRuns && !holdStart && !brakes && !toCorner) {
         // The walk order's speed argument is the gait: 1 walk, 2 run, 3 sprint as in GTA V.
         float b = o.blend;
         float sp = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]);
@@ -6794,6 +6821,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
                 tx = o.goal[0] + p.vel[0] / sp * horizon;
                 ty = o.goal[1] + p.vel[1] / sp * horizon;
             } else if (gl > 0.1f) { tx = curA[0] + gx / gl * horizon; ty = curA[1] + gy / gl * horizon; }
+            if (way.mps > 0.0f && (way.bends || &lead != &p)) {
+                tx = curA[0] + way.dir[0] * horizon;
+                ty = curA[1] + way.dir[1] * horizon;
+            }
             float mbr = gait::orderPace(straightMbr, orderGait, startsRun);
             if (!keepStraight(rm, curA, tx, ty, mbr, startsRun || ownWay < gait::kStartShare * sp, now)) {
                 float to[3] = {tx, ty, o.goal[2]};
@@ -6935,6 +6966,14 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         ++rm.diagMove.rateN;
         rm.diagMove.rateSum += o.moveRate;
         PED::SET_PED_MOVE_RATE_OVERRIDE(rm.ped, o.moveRate);
+    }
+    // A walking copy that goes faster than it is to, out of a pivot or a quick start, is slowed (turns.h).
+    if (ownVelRead && spNow > 0.5f && newestSp < gait::kRunMps && leadSp > 0.5f && o.err < 4.0f) {
+        const Pose& last = rm.samples.back().second;
+        const float own = std::hypot(ownVel[0], ownVel[1]);
+        const bool back = ownVel[0] * last.vel[0] + ownVel[1] * last.vel[1] < -0.17f * own * newestSp;
+        const float k = turns::slowTo(own, turns::walkLimit(leadSp, (leadOff[0] * lead.vel[0] + leadOff[1] * lead.vel[1]) / leadSp), back);
+        if (k < 1.0f) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(ownVel[0] * k, ownVel[1] * k, ownVel[2]));
     }
     if (o.setVel) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(o.vel[0], o.vel[1], o.vel[2]));
 }

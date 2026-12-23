@@ -50,15 +50,6 @@ bool readText(const Interface& game, uintptr_t data, Text& out) {
     return ascii && readBytes(reinterpret_cast<uintptr_t>(ascii), out.bytes, 8);
 }
 
-// A text the game has not made yet may read as spaces too. The plate is blank only when the mod component keeps a
-// written text (flag bit 0, see change()) and that text is all spaces.
-bool blanked(const Interface& game, uint32_t id) {
-    const uintptr_t mods = game.mods(id);
-    uint8_t cache[9];
-    return plausiblePtr(mods) && readBytes(mods + 0x508, cache, sizeof cache) && (cache[8] & 1)
-        && std::memcmp(cache, kNoGlyphs, 8) == 0;
-}
-
 // This snapshot belongs to one script call. The drawable and the mod component
 // store different representations, so a failed write must preserve both.
 struct Edit {
@@ -68,6 +59,19 @@ struct Edit {
     uint8_t cache[9];  // eight decoded bytes followed by the flags
     bool encoding, applying;
 };
+
+// A text the game has not made yet may read as spaces too, and nothing the game keeps tells the two apart: it takes
+// flag bit 0 (see change()) back in the next frame, and the mod component holds eight spaces for any car. So the
+// vehicles blanked here are remembered, by id and object.
+std::unordered_map<uint32_t, uintptr_t> g_blanked;
+bool blanked(const Edit& edit) {
+    const auto it = g_blanked.find(edit.id);
+    return it != g_blanked.end() && it->second == edit.object;
+}
+void remember(const Edit& edit, bool blank) {
+    if (blank) g_blanked[edit.id] = edit.object;
+    else g_blanked.erase(edit.id);
+}
 
 // Called inside the guards below. A drawable refresh can replace a component.
 bool current(const Interface& game, Vehicle vehicle, const Edit& edit) {
@@ -123,7 +127,7 @@ const char* change(const Interface& game, Vehicle vehicle, const char* wanted, T
         }
         if (!readText(game, edit.data, before)) return "Could not read the vehicle's plate.";
         if (!wanted[0]) {
-            blank = before.matches("") && blanked(game, edit.id);
+            blank = before.matches("") && blanked(edit);
             return nullptr;
         }
         blank = plate::kBlank == wanted;
@@ -173,6 +177,7 @@ bool run(const Interface& game, Vehicle vehicle, const std::string& text, std::s
         if (disabled) logf("plate: disabled, %s", message.c_str());
         return false;
     }
+    if (!text.empty()) remember(edit, blank);
     actual = blank ? plate::kBlank : text.empty() ? before.trimmed() : after.trimmed();
     message.clear();
     return true;

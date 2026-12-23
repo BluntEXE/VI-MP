@@ -123,7 +123,11 @@ target, 0 stops), u16 the target's net id (0: no one), u64 weapon, f32 x, y, z (
 0.3.5-beta.4, only in a MELEE sent when the fighter starts a move, u32 that move (the game's melee action hash, as
 IS_PED_PERFORMING_MELEE_ACTION compares it): such a MELEE is phase 1 with the same target, so an older receiver reads
 its 23 bytes as the fight said again; a receiver that knows it gives the move to the fighter's copy
-(_SET_PED_MELEE_ACTION) and goes on as before when the copy does not play it.
+(TASK_PUT_PED_DIRECTLY_INTO_MELEE) and goes on as before when the copy does not play it; then, after
+0.3.8-beta.1, u32 the set of animations the fighter's game plays it from (0 or missing: not known; the move and the set
+are then in every MELEE, 0 in one that starts no move). A copy's game finds that set by itself only for the first blow
+of a combo, so without it most of the others are not drawn. A MELEE of 31 bytes also says that its sender tells each of
+its moves: a receiver then never lets its game's fighting AI fight for that copy. An older receiver stops at the move.
 
 MOTION (animation sync, client/anim.h) is one state, beside the pose flags (which stay as they were): 0 idle,
 1 walk, 2 run, 3 sprint, 4 jump, 5 fall, 6 swim, 7 climb, 8 ragdoll, 9 cover (sent after 0.3.4: the game's
@@ -225,7 +229,7 @@ Vehicles: the player who drives a vehicle of its own game CLAIMs it, sends its A
 its MOVE while it keeps it (near it), and GONE when it leaves it behind. A passenger of someone
 else's vehicle only says so in its VEHICLE node.
 
-Vehicles handed over (the idea comes from SixM's server-side vehicle owner and seats; no code was taken).
+Vehicles handed over.
 A client that sends blob HELLO_VEHICLES (10) after WELCOME, to a server that answers it with the same
 blob, takes part; an older client or server ignores the blob and everything stays as above.
 - The server decides whose game drives (simulates and reports) each vehicle: whoever sits at the wheel;
@@ -563,7 +567,7 @@ as any node.
 
 ## PvP
 
-Damage between players is decided by the shooter (ReVIved-MP's model; `server/src/combat.rs`, `server/src/pvp.rs`,
+Damage between players is decided by the shooter (`server/src/combat.rs`, `server/src/pvp.rs`,
 `client/combat.h`, `client/combatsync.h`). A client sends HELLO_COMBAT after WELCOME; the server answers with its
 rule, and from then on takes this client's HITs and sends it HURTs. An older client or server ignores the three
 blobs: shots stay shown, nothing is hurt. Health and damage are in the game's own points (a player has about 200).

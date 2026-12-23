@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unordered_map>
 #include "plate.h"
 
 #ifdef _MSC_VER
@@ -175,12 +176,19 @@ int exercise() {
     check(apply(" ") && actual == " " && lastText == "        ", "blank the plate with eight spaces");
     check(std::memcmp(storage + 0x508, "        ", 8) == 0 && storage[0x510] == 0x89, "keep the blank in the mod component");
     check(apply("") && actual == " ", "read a blanked plate");
-    check(apply("", Fail::MissingMods) && actual.empty(), "a blank needs the mod component");
     storage[0x510] = 0x88;
-    check(apply("") && actual.empty(), "spaces no one wrote are no blank plate");
-    storage[0x510] = 0x89;
+    check(apply("") && actual == " ", "still blank once the game took the flag back, in the next frame");
+    replaced = true;
+    check(apply("") && actual.empty(), "spaces no one wrote are no blank plate: another car took the id");
+    replaced = false;
+    setGlyphs(" DA1 75D");
+    check(apply("") && actual == "DA1 75D", "the game made the plate again: its text");
+    setGlyphs("        ");
     check(!apply(" ", Fail::Encode) && !disabled && apply("") && actual == " ", "reject a blank the font cannot encode");
     check(apply("A") && actual == "A", "one character");
+    setGlyphs("        ");
+    check(apply("") && actual.empty(), "text took the blank's place: spaces mean not made yet again");
+    check(apply("A"), "write it again");
     check(!apply("SN", Fail::Replace) && disabled && std::memcmp(storage + 0x508, "   A    ", 8) == 0
           && apply("") && actual == "CORRUPT", "never write the cache or restore onto a replaced object");
 
