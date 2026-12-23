@@ -757,7 +757,13 @@ impl Runtime {
                 }
             }
         }
-        None
+        // Last: the game chosen in AmericasLauncher, which hands it to each build at start and writes no note beside it.
+        let beside = self.root.parent().and_then(Path::parent).map(|h| h.join("config.json"));
+        let local = std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("AmericasLauncher").join("config.json"));
+        [beside, local].into_iter().flatten().find_map(|cfg| {
+            let text = std::fs::read_to_string(cfg).ok()?;
+            ["GameExe", "GameFolder"].iter().find_map(|k| from_entry(&json_string(&text, k)?))
+        })
     }
 
     /// The program and its arguments, as one Windows command line after the program.
@@ -1002,6 +1008,17 @@ fn json_string(text: &str, key: &str) -> Option<String> {
             '\\' => match chars.next()? {
                 'n' => out.push('\n'),
                 't' => out.push('\t'),
+                // .NET writes every letter outside ASCII, and ' & +, as \uXXXX.
+                'u' => {
+                    let mut unit = || u16::from_str_radix(&chars.by_ref().take(4).collect::<String>(), 16).ok();
+                    let first = unit()?;
+                    let mut units = vec![first];
+                    if (0xD800..0xDC00).contains(&first) {
+                        chars.by_ref().take(2).for_each(drop);
+                        units.push(u16::from_str_radix(&chars.by_ref().take(4).collect::<String>(), 16).ok()?);
+                    }
+                    out.push_str(&String::from_utf16_lossy(&units));
+                }
                 o => out.push(o),
             },
             c => out.push(c),
@@ -1401,6 +1418,29 @@ mod tests {
         for d in [larp, vic, flat] {
             let _ = std::fs::remove_dir_all(d);
         }
+    }
+
+    /// AmericasLauncher keeps the game's path in its config.json only: Connect said "game_scarlett_master.exe not found".
+    #[test]
+    fn known_game_from_americas_launcher() {
+        let home = tmp("americas-game");
+        let release = home.join("sources").join("vodka");
+        let game = home.join("Juegos \u{f1}").join("game");
+        std::fs::create_dir_all(&release).unwrap();
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(release.join("vodka.exe"), b"LARP_NO_MODS").unwrap();
+        std::fs::write(game.join("game_scarlett_master.exe"), b"x").unwrap();
+        // As .NET writes it.
+        let json = |p: &Path| p.display().to_string().replace('\\', "\\\\").replace('\u{f1}', "\\u00f1");
+        let rt = Runtime::open(&release, None, None, None).unwrap();
+        for cfg in [
+            format!(r#"{{ "GameFolder": "{}", "GameExe": "{}" }}"#, json(&game), json(&game.join("game_scarlett_master.exe"))),
+            format!(r#"{{ "GameFolder": "{}", "GameExe": "" }}"#, json(&game)),
+        ] {
+            std::fs::write(home.join("config.json"), cfg).unwrap();
+            assert_eq!(rt.known_game(), Some(game.join("game_scarlett_master.exe")));
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
