@@ -3508,8 +3508,16 @@ fn a_card_is_filled_in_and_its_answer_reaches_the_script() {
             pump(w, &mut rt, &mut log);
         }
     };
-    run(&mut w, 4_000);
-    assert!(w.cl[2].card.card().is_some_and(|c| c.contains("Password?")) && !w.cl[2].card.answering());
+    // The script's Wait goes by the real clock and the pieces by the simulated one, so how long this takes varies.
+    let mut again = false;
+    for _ in 0..150 {
+        run(&mut w, 100);
+        again = w.cl[2].card.card().is_some_and(|c| c.contains("Password?")) && !w.cl[2].card.answering();
+        if again {
+            break;
+        }
+    }
+    assert!(again && w.cl[2].refused.is_none());
     // Not JSON, or not an object: the script never sees it.
     assert!(w.cl[2].card.answer("nonsense"));
     run(&mut w, 3_000);
