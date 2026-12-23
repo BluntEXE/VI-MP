@@ -183,20 +183,88 @@ constexpr float kMeleeLeashM = 1.5f;
 constexpr float kMeleeBackM = 0.6f;
 inline bool meleeLeashed(bool leashed, float offPoseM) { return leashed ? offPoseM > kMeleeBackM : offPoseM > kMeleeLeashM; }
 
-// A player's own moves on its copy. The fighting AI picks moves of its own, and while it plays one it ignores the move
-// it is told (21-12: 40 % of them played). So the AI only fights here to play a move its player made: a player whose
-// moves come gets no AI between them. One whose moves never came (an older client) gets the AI after kMeleeAiAfterMs.
+// A player's own moves on its copy. The fighting AI picks moves of its own first, and its copy ends up in another one
+// (23-12: 3 of 12 of the player's played). So a move is put on the copy with no AI at all, and the AI only fights for a
+// player whose moves never came (an older client), after kMeleeAiAfterMs.
 constexpr uint64_t kMeleeAiAfterMs = 1500;
-constexpr uint64_t kMeleeMoveWaitMs = 900;  // a move that has not started by then is dropped
-constexpr float kMeleeMoveLeashM = 3.0f;    // told a move, a copy fights again from this far instead of walking back first
-inline bool meleeAiFights(bool movesHeard, bool moveWanted, uint64_t sinceFightMs) {
-    return moveWanted || (!movesHeard && sinceFightMs >= kMeleeAiAfterMs);
+constexpr uint64_t kMeleeMoveWaitMs = 900;   // a move that has not started by then is dropped
+constexpr uint64_t kMeleeMoveAskMs = 120;    // told and nothing plays yet: cut (it gets up from a fall) and told again after this
+constexpr int kMeleeMoveAsks = 5;             // told this often: a move this game does not know (it plays others instead)
+constexpr uint64_t kMeleeMoveHoldMs = 900;   // the blow is over by then; the game keeps the move for up to 2.8 s
+inline bool meleeAiFights(bool movesHeard, uint64_t sinceFightMs) { return !movesHeard && sinceFightMs >= kMeleeAiAfterMs; }
+// The copy's move is over: the game went on to another of its own, or only holds the pose after the blow.
+inline bool moveOver(uint32_t playing, uint32_t current, uint64_t sinceMs) {
+    return current != playing || sinceMs >= kMeleeMoveHoldMs;
 }
 
-// A copy's blow at us takes real health here (10 of 170, 21-12), given back a frame later (copy_hit_guard); a death
-// cannot be. So with this much health or less the copy fighting us only faces us.
+// A blow the copy's game began by itself: not one its player threw, not a reaction to a blow, and no fighting AI was asked
+// for (`aiFights`: an older client's fight).
+inline bool ownMove(uint32_t current, bool reaction, uint32_t wanted, uint32_t playing, bool aiFights) {
+    return current && !reaction && current != wanted && current != playing && !aiFights;
+}
+
+// A copy knocked out here lies for up to 6 s (23-12), whatever its player does. After the longest of the other falls (2.6 s)
+// it gets up at once if its player has gone from there, and follows.
+constexpr uint64_t kReactionKeepMs = 2600;
+inline bool reactionCut(uint64_t sinceMs, float offPoseM) { return sinceMs >= kReactionKeepMs && offPoseM > kMeleeLeashM; }
+
+// After a knock-out blow of ours that its player survives, a copy may stand and react, but its game starts none of the moves
+// it is told (4 of 11 such blows on 23-12, once for 20 s); why is not known. A copy struck since its last move that then misses this many in a row is made again.
+// One not struck is not: its player's moves may be ones that no copy plays.
+constexpr int kFrozenMisses = 2;
+constexpr uint64_t kFrozenRemakeMs = 10'000;  // at most once per player in this long
+inline bool frozenCopy(bool struck, int misses, uint64_t sinceRemakeMs) {
+    return struck && misses >= kFrozenMisses && sinceRemakeMs >= kFrozenRemakeMs;
+}
+
+// What to do this frame with the move a copy is told. `plays`: it plays that move now; `current`: the move it plays (0
+// between moves, or not known); `asks`: how many times it was told this one. A copy that plays the move before it was
+// ever told is still in its player's previous one, the same (two jabs in a row): cut and told, like any other move. So is
+// one that began another move after it was told. `sinceAskMs`: since it was last told.
+enum class MoveDo { Wait, Tell, CutAndTell, Plays, TooLate };
+inline MoveDo moveStep(bool plays, uint32_t current, int asks, uint64_t sinceMs, uint64_t sinceAskMs, bool ordersOk) {
+    if (plays && asks) return MoveDo::Plays;
+    if (sinceMs > kMeleeMoveWaitMs || (asks >= kMeleeMoveAsks && current)) return MoveDo::TooLate;
+    if (!ordersOk) return MoveDo::Wait;
+    if (current || plays) return MoveDo::CutAndTell;
+    if (!asks) return MoveDo::Tell;
+    return sinceAskMs >= kMeleeMoveAskMs ? MoveDo::CutAndTell : MoveDo::Wait;
+}
+
+// A copy's blow at us takes real health here, up to all 170 at once (23-12); what it takes is given back a frame later
+// (copy_hit_guard), a death cannot be. So our ped is proof against blows (`proof`) while copies strike it. Only if that
+// failed does a copy fighting us just face us once we have this much health or less.
 constexpr int kMeleeSafeHealth = 60;
-inline bool meleeAtUsSafe(int health) { return health > kMeleeSafeHealth; }
+constexpr int kMeleeProof = 16;             // SET_ENTITY_PROOFS: blows
+constexpr uint64_t kMeleeProofMs = 3000;    // from the last blow told; a move lasts up to 2.8 s
+constexpr uint64_t kGrabMaxMs = 3000;       // a throw lets go by itself (0.5 s, and 1.5 s on the ground: 5 of 5, 23-12)
+constexpr uint64_t kGrabHoldMs = 5000;      // a copy that had to be stopped only faces us this long
+// Whether our ped is proof against blows, and whose doing it is: a script's own proof is left as it was. A proof found the
+// first time is one that this module, reloaded in mid-fight, left behind (23-12: still there 8 s after): it goes. So does
+// ours when it came along to a new ped.
+struct BlowProof {
+    bool known = false, on = false, had = false;
+    // Is there anything to do? Only then is the ped's proof read (`bit`) and `step` called.
+    bool due(bool newPed, bool want) const { return !known || want != on || (newPed && on); }
+    // 1: make it proof, 0: take that away, -1: leave it.
+    int step(bool newPed, bool want, bool bit) {
+        const bool left = bit && (!known || (newPed && on && !had));
+        const bool gone = on && !newPed;
+        const bool hadIt = had;
+        known = true;
+        on = want;
+        if (want && gone) return -1;
+        if (want) {
+            had = bit && !left;
+            return bit ? -1 : 1;
+        }
+        if (gone) return hadIt || !bit ? -1 : 0;
+        return left ? 0 : -1;
+    }
+};
+inline bool meleeAtUsSafe(bool proof, int health) { return proof || health > kMeleeSafeHealth; }
+// A grab of a copy's is stopped at once if its blows can kill us, else only if it does not let go.
+inline bool grabStops(bool proof, uint64_t heldMs) { return !proof || heldMs >= kGrabMaxMs; }
 
 constexpr float kBailMps = 4.0f;
 constexpr uint64_t kBailTookMs = 200;  // still in this long after A_BAIL: told to get out instead
@@ -512,14 +580,17 @@ struct Melee {
     uint64_t weapon = 0;
     float pos[3] = {0, 0, 0};
     uint32_t action = 0;  // the move it starts (melee action hash), 0: none said
+    uint32_t clips = 0;   // the animations its game plays it with (the melee task's set id), 0: not known
+    bool movesCome = false;  // read: it is from a client that says each move, so a fight with none yet has had no blow
 };
 inline std::vector<uint8_t> meleeData(const Melee& m) {
-    std::vector<uint8_t> d(1 + 2 + 8 + 12 + (m.action ? 4 : 0));
+    std::vector<uint8_t> d(1 + 2 + 8 + 12 + 4 + 4);
     d[0] = m.phase;
     std::memcpy(d.data() + 1, &m.target, 2);
     std::memcpy(d.data() + 3, &m.weapon, 8);
     std::memcpy(d.data() + 11, m.pos, 12);
-    if (m.action) std::memcpy(d.data() + 23, &m.action, 4);
+    std::memcpy(d.data() + 23, &m.action, 4);
+    std::memcpy(d.data() + 27, &m.clips, 4);
     return d;
 }
 inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
@@ -530,7 +601,44 @@ inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
     if (d.size() >= 11) std::memcpy(&m.weapon, d.data() + 3, 8);
     if (d.size() >= 23) std::memcpy(m.pos, d.data() + 11, 12);
     if (d.size() >= 27) std::memcpy(&m.action, d.data() + 23, 4);
+    m.movesCome = d.size() >= 31;
+    if (m.movesCome) std::memcpy(&m.clips, d.data() + 27, 4);
     return true;
 }
+
+// Our own fight: which EVENT_MELEE goes out, and when. `starts` every frame with the move and its clips read then, so a
+// blow goes out the frame it starts and the same move twice in a row is two; `look` when it says so, and 10 times a second.
+constexpr uint64_t kMeleeSayAgainMs = 4000;
+constexpr uint64_t kMeleeClipsWaitMs = 50;  // the game names a move's clips a frame or two after the move
+struct OurFight {
+    enum class Say { Nothing, Starts, Changes, Again, Ends };
+    bool on = false;
+    uint16_t target = 0;
+    uint64_t saidAt = 0;
+    uint32_t move = 0;  // the move last seen on our ped, 0 between moves
+    uint32_t next = 0;  // a move that started, not sent yet: its clips are not known yet
+    uint64_t nextAt = 0;
+    // True: `moveNow` just started and can be sent. Until then `look` is given `move`, what we already said.
+    bool starts(uint32_t moveNow, uint32_t clips, uint64_t now) {
+        if (moveNow != next) nextAt = now;
+        next = moveNow;
+        if (!moveNow) move = 0;
+        return moveNow && moveNow != move && (clips || now - nextAt >= kMeleeClipsWaitMs);
+    }
+    // `action`: the move to send with it, 0 none.
+    Say look(bool in, uint16_t targetNow, uint32_t moveNow, uint64_t now, uint32_t& action) {
+        action = moveNow && moveNow != move ? moveNow : 0;
+        move = moveNow;
+        Say say = Say::Nothing;
+        if (in != on) say = in ? Say::Starts : Say::Ends;
+        else if (in && targetNow != target) say = Say::Changes;
+        else if (in && (action || now - saidAt >= kMeleeSayAgainMs)) say = Say::Again;
+        if (say == Say::Nothing) return say;
+        on = in;
+        target = targetNow;
+        saidAt = now;
+        return say;
+    }
+};
 
 }  // namespace anim

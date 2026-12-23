@@ -1087,6 +1087,8 @@ int main(int argc, char** argv) {
                 me.phase = phase;
                 me.target = static_cast<uint16_t>(b.id);
                 me.weapon = 0xA2719263ull;
+                me.action = phase ? 0x25DB9DECu : 0;  // the blow, and the animations its game plays it from
+                me.clips = phase ? 0x74B3B3EFu : 0;
                 Item ev;
                 ev.kind = ITEM_EVENT;
                 ev.net = static_cast<uint16_t>(a.id);
@@ -1211,6 +1213,9 @@ int main(int argc, char** argv) {
         check(r.melee.size() == 2 && r.melee[0].phase == 1 && r.melee[1].phase == 0 && r.melee[0].target == b.id &&
                   r.melee[0].weapon == 0xA2719263ull,
               "B got A's punch, start and end (EVENT_MELEE)");
+        check(r.melee.size() == 2 && r.melee[0].action == 0x25DB9DECu && r.melee[0].clips == 0x74B3B3EFu && !r.melee[1].action &&
+                  !r.melee[1].clips,
+              "with the move and its animations as they were sent");
         int32_t worst = 0;
         for (size_t i = 0; i < r.events.size() && i < jumpTimes.size(); ++i)
             worst = std::max(worst, std::abs(tdiff(r.events[i].first, jumpTimes[i])));
