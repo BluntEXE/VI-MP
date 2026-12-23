@@ -38,6 +38,7 @@ enum : uint8_t {
     TO_SURFACE_OFF = 16,  // in-game mode failed here: the helper goes back to the window over the game
     FROM_GAME_VIEW = 18,  // first local game view request, shared section named after the helper PID
     TO_ZINDEX = 19,
+    TO_RAW_ROUTE = 20,
 };
 // The player's own pages (personal.h), apart from the resources' (an older page window ignores these kinds).
 enum : uint8_t { TO_PFILE = 7, TO_PPAGE = 8, TO_PDROP = 9, TO_PMESSAGE = 12 };
@@ -53,7 +54,9 @@ DWORD g_procId = 0;
 bool g_failed = false;     // the helper could not start: no pages this session (said once)
 std::string g_out, g_in;   // bytes waiting to go, bytes read and not yet a whole frame
 size_t g_outOff = 0, g_inOff = 0;  // read cursors: O(N) drain instead of O(N^2) erase(0, ...) shifts
+ResourceStartup* g_startup = nullptr;
 std::set<std::string> g_pages;
+std::map<std::string, std::set<std::string>> g_rawRoutes;
 std::set<std::string> g_personal;  // the player's own pages shown
 std::map<std::string, bool> g_keepInputByRes;
 std::string g_focusRes;    // the resource that holds the focus ("" none)
@@ -79,14 +82,18 @@ void put(std::string& o, const std::string& field) {
     o += field;
 }
 
-void frame(uint8_t kind, std::initializer_list<const std::string*> fields) {
+void frameTo(std::string& out, uint8_t kind, std::initializer_list<const std::string*> fields) {
     size_t bodyLen = 1;
     for (const std::string* f : fields) bodyLen += 4 + f->size();
-    g_out.reserve(g_out.size() + 4 + bodyLen);
+    out.reserve(out.size() + 4 + bodyLen);
     uint32_t n = static_cast<uint32_t>(bodyLen);
-    g_out.append(reinterpret_cast<const char*>(&n), 4);
-    g_out.push_back(static_cast<char>(kind));
-    for (const std::string* f : fields) put(g_out, *f);
+    out.append(reinterpret_cast<const char*>(&n), 4);
+    out.push_back(static_cast<char>(kind));
+    for (const std::string* f : fields) put(out, *f);
+}
+
+void frame(uint8_t kind, std::initializer_list<const std::string*> fields) {
+    frameTo(g_out, kind, fields);
 }
 
 void compact(std::string& buf, size_t& off) {
@@ -175,6 +182,9 @@ void start() {
     CloseHandle(pi.hThread);
     g_proc = pi.hProcess;
     g_procId = pi.dwProcessId;
+    const std::string enabled = "1";
+    for (const auto& [res, routes] : g_rawRoutes)
+        for (const auto& route : routes) frame(TO_RAW_ROUTE, {&res, &route, &enabled});
     log(std::string("started the page window: ") + cmd);
 }
 
@@ -260,6 +270,21 @@ std::string sanitizeLog(const std::string& s) {
 
 }  // namespace
 
+ResourceStartup::ResourceStartup(const std::string& res)
+    : res_(res), offset_(g_out.size()), previous_(g_startup) {
+    g_startup = this;
+}
+
+ResourceStartup::~ResourceStartup() {
+    g_startup = previous_;
+    // Nothing is sent during resource startup. Announce its routes before opening its page.
+    g_out.insert(offset_, routes_);
+}
+
+#ifdef VIMP_NUI_TEST
+std::string pendingFramesForTest() { return g_out; }
+#endif
+
 void init(const std::string& hostExe, void (*logFn)(const char*), bool ingame, int cursorMode, bool inFrame,
           bool (*devtoolsOff)()) {
     g_exe = hostExe;
@@ -297,10 +322,38 @@ void page(const std::string& res, const std::string& path, const std::map<std::s
 
 void drop(const std::string& res) {
     g_keepInputByRes.erase(res);
+    auto routes = g_rawRoutes.find(res);
+    if (routes != g_rawRoutes.end()) {
+        const std::string disabled = "0";
+        if (g_proc && !g_failed)
+            for (const auto& route : routes->second) frame(TO_RAW_ROUTE, {&res, &route, &disabled});
+        g_rawRoutes.erase(routes);
+    }
     if (!g_pages.erase(res)) return;
     if (g_focusRes == res) focus(res, false, false);
     frame(TO_DROP, {&res});
     shownChanged();
+}
+
+void rawRoute(const std::string& res, const std::string& name, bool enabled) {
+    if (enabled) g_rawRoutes[res].insert(name);
+    else {
+        auto it = g_rawRoutes.find(res);
+        if (it != g_rawRoutes.end()) {
+            it->second.erase(name);
+            if (it->second.empty()) g_rawRoutes.erase(it);
+        }
+    }
+    if (g_proc && !g_failed) {
+        const std::string flag = enabled ? "1" : "0";
+        for (auto* startup = g_startup; startup; startup = startup->previous_) {
+            if (startup->res_ == res) {
+                frameTo(startup->routes_, TO_RAW_ROUTE, {&res, &name, &flag});
+                return;
+            }
+        }
+        frame(TO_RAW_ROUTE, {&res, &name, &flag});
+    }
 }
 
 bool hasPage(const std::string& res) { return g_pages.count(res) != 0; }
@@ -377,13 +430,14 @@ bool setCursorLocation(float x, float y) {
     return SetCursorPos(pt.x, pt.y) != 0;
 }
 
-void reply(uint32_t id, const std::string& text) {
+void reply(uint32_t id, const std::string& text, const std::string& metadata) {
     if (g_failed) return;
     std::string sid = std::to_string(id);
-    frame(TO_REPLY, {&sid, &text});
+    if (metadata.empty()) frame(TO_REPLY, {&sid, &text});
+    else frame(TO_REPLY, {&sid, &text, &metadata});
 }
 
-void poll(const std::function<void(const std::string&, const std::string&, const std::string&, uint32_t)>& call) {
+void poll(const std::function<void(const std::string&, const std::string&, const std::string&, uint32_t, const std::string&)>& call) {
     if (!g_proc || g_failed) return;
     if (g_sock == INVALID_SOCKET) {
         DWORD code = 0;
@@ -433,9 +487,11 @@ void poll(const std::function<void(const std::string&, const std::string&, const
         ++p;
         if (n) --n;
         if (kind == FROM_CALL) {
-            std::string res, name, body, id;
-            if (takeField(p, n, res) && takeField(p, n, name) && takeField(p, n, body) && takeField(p, n, id))
-                call(res, name, body, static_cast<uint32_t>(strtoul(id.c_str(), nullptr, 10)));
+            std::string res, name, body, id, metadata;
+            if (takeField(p, n, res) && takeField(p, n, name) && takeField(p, n, body) && takeField(p, n, id)) {
+                if (!n || takeField(p, n, metadata))
+                    call(res, name, body, static_cast<uint32_t>(strtoul(id.c_str(), nullptr, 10)), metadata);
+            }
         } else if (kind == FROM_SURFACE) {
             std::string section, w, h, frameEv, input, inputEv;
             if (g_ingameWanted && takeField(p, n, section) && takeField(p, n, w) && takeField(p, n, h) && takeField(p, n, frameEv) &&
@@ -532,6 +588,7 @@ bool openDevTools() {
 
 void reset(const std::string& keep) {
     std::set<std::string> pages = g_pages;
+    for (const auto& [res, routes] : g_rawRoutes) pages.insert(res);
     for (auto& r : pages)
         if (r != keep) drop(r);
     g_keepInputByRes.clear();

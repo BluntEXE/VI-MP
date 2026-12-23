@@ -411,7 +411,8 @@ unchanged. `IsVimp()` answers `true` for those who want to tell the difference.
 **Exists** (option 1 below, `docs/NUI.md`). A resource's `ui_page` shows in a transparent WebView2 window that
 `vimp.exe nui` keeps over the game's window, isolated under `https://cfx-nui-<resource>/` with `nui://` URL
 rewriting and HTTP Range requests (`206`). `SendNUIMessage` (table), `SendNuiMessage` (raw JSON string),
-`RegisterNUICallback`, `RegisterNuiCallback`, `RegisterNuiCallbackType` (`__cfx_nui:<name>`), `SetNuiFocus`,
+`RegisterNUICallback`, `RegisterNuiCallback`, `RegisterNuiCallbackType` (`__cfx_nui:<name>`),
+`RegisterRawNuiCallback`, `UnregisterRawNuiCallback`, `SetNuiFocus`,
 `SetNuiFocusKeepInput` (`WS_EX_NOACTIVATE` for cursor-only focus; key mappings and voice PTT active when keeping
 input), `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`,
 `GetParentResourceName()`, and `invokeNative('openUrl', url)` work. Missing: DUI and `SendLoadingScreenMessage`.

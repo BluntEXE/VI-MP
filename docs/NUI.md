@@ -65,7 +65,17 @@ has, in a window of its own over the game (decision of 2026-12-10, see FIVEM-COM
    `https://<resource>/<name>` (any method) and `https://cfx-nui-<resource>/<name>` (non-`GET`/`HEAD`/`OPTIONS`).
    `XMLHttpRequest` honors `responseType` (`json`, `text`, `arraybuffer`, `blob`). Calls go over verified
    `postMessage` to the root page, which assigns collision-free IDs and forwards JSON IPC to `vimp nui` and the
-   game. The answer comes back as the response body (JSON, HTTP 200; an empty reply is `{}`).
+   game. `RegisterNUICallback` answers as JSON, HTTP 200 (an empty reply is `{}`). Lua
+   `RegisterRawNuiCallback` receives the method, path and query, headers and byte-preserving body; its
+   response may supply a status, headers and byte-preserving body. It requires a matching updated page helper.
+   Registered raw routes also handle `GET`, `HEAD`, `OPTIONS`, and browser-initiated resource requests on the
+   `cfx-nui-` origin; other paths continue to serve resource files. The callback type is matched exactly first,
+   then against the first path segment. A raw callback error returns HTTP 500 and is logged. When the page
+   helper is too old to supply request metadata, the callback is not invoked and the request times out.
+   Routes registered synchronously during resource startup are announced before its page opens; registrations
+   made after a script yields or later in the resource's lifetime take effect when they are announced.
+   The optional metadata and route announcements extend local page-helper IPC only, not the client–server
+   wire protocol. Older helpers ignore the new fields and route announcements; ordinary callbacks still work.
    Callbacks are asynchronous and stop waiting after 30 seconds. `fetch` rejects with `TimeoutError` when there
    is no answer, and honors an `AbortSignal` before and during the request. `XMLHttpRequest` fires `timeout` with
    status 0 and honors a shorter nonzero `timeout` set before `send()` or an explicit `abort()`. Reopening an XHR, leaving its page,
@@ -104,9 +114,8 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 3 drop | to the window | resource |
 | 4 message | to the window | resource, JSON |
 | 5 focus | to the window | resource, keyboard `1`/`0`, cursor `1`/`0`, optional keepInput `1`/`0` |
-| 6 reply | to the window | call id, text |
-| 19 z-index | to the window | resource, signed decimal layer |
-| 10 call | to the game | resource, callback name, body, call id |
+| 6 reply | to the window | call id, response bytes, optional raw response metadata as JSON |
+| 10 call | to the game | resource, callback name, body, call id, optional raw request metadata as JSON |
 | 11 hello | to the game | (none) |
 | 13 log | to the game | resource, message (JS errors, rate-limited, max 512 chars), and for an uncaught error its stack (max 2,048 chars, may be empty), which makes it an `onClientScriptError` ([CLIENT-API.md](CLIENT-API.md#script-errors)) |
 | 14 devtools | to the window | (none; opens WebView2 DevTools from the F8 console command `nui_devtools`) |
@@ -114,6 +123,8 @@ The frames on the socket are `u32 length`, then `u8 kind` and its fields (each `
 | 16 surface off | to the window | in-game mode only: vimp.asi cannot show the pictures; back to the window over the game (none) |
 | 17 console | to the game | resource, level (0 plain, 1 warning, 2 error), text: a line of the page's `console` (max 16,384 chars; 20 lines and 20 errors every 2 s per page) |
 | 18 game view | to the game | first [live preview](#live-game-view-in-a-resource-page) request, open the shared section for this helper's process ID (none) |
+| 19 z-index | to the window | resource, signed decimal layer |
+| 20 raw route | to the window | resource, callback type, enabled `1`/`0` |
 
 ### Links out of a page
 
