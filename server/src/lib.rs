@@ -491,6 +491,8 @@ struct Player {
     /// Its KIND_VEH_HIT in the current second: (when the second began, how many).
     veh_hit_window: (u64, u32),
     plates: PlateSync,
+    /// Announced `KIND_HELLO_BLANK_PLATES`: may send and be sent a plate without text.
+    blank_plates: bool,
     /// Negotiated only after HELLO_VEHICLES.
     deformation: Option<deformation::Sync>,
     /// The session number its HELLO carried (a random number per start of the client): a HELLO from the same
@@ -2782,6 +2784,7 @@ impl Core {
                 veh_hits: false,
                 veh_hit_window: (0, 0),
                 plates: PlateSync::Legacy,
+                blank_plates: false,
                 deformation: None,
                 session,
                 replaced,
@@ -3169,6 +3172,9 @@ impl Core {
                     }
                     blob::KIND_HELLO_PLATES if p.plates == PlateSync::Legacy && body.is_empty() => {
                         p.hello_plates(id, &self.entities);
+                    }
+                    blob::KIND_HELLO_BLANK_PLATES if !p.blank_plates && body.is_empty() => {
+                        p.hello_blank_plates(id, &self.entities);
                     }
                     blob::KIND_HELLO_VEHICLES if !p.vehicles => {
                         p.vehicles = true;
@@ -5112,7 +5118,7 @@ impl Core {
                         p.tx.push(Item::Entity { net, owner: e.owner, kind: e.kind, local: 0 });
                     }
                     for (&node, (version, data)) in &e.nodes {
-                        if node == NODE_PLATE && p.plates != PlateSync::Ready {
+                        if node == NODE_PLATE && !p.takes_plate(data) {
                             continue;
                         }
                         p.tx.push(Item::Node { net, node, version: *version, data: data.clone() });

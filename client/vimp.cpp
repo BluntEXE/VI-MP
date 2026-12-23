@@ -573,6 +573,7 @@ void beforeDelete(Vehicle v);
 namespace platesync {  // platesync.h
 void afterPreset(uint16_t net, uint64_t now);
 void ready();
+void blanksReady();
 void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& data);
 void forget(uint16_t net);
 void reset();
@@ -2679,6 +2680,10 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
         if (b.empty()) platesync::ready();
         return true;
     }
+    if (kind == KIND_HELLO_BLANK_PLATES) {
+        if (b.empty()) platesync::blanksReady();
+        return true;
+    }
     if (kind == 10) {
         bool parks = !b.empty() && (b[0] & 1);  // VEHICLES_PARK; an older server sends nothing
         bool pushes = !b.empty() && (b[0] & 2);  // VEHICLES_PUSH (after 0.3.5-beta.7)
@@ -3603,6 +3608,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             if (g_cfg.netSessionToken) g_netWant |= NET_TOKEN;
             if (g_netWant != 0) sendBlob(41, {g_netWant});
             platesync::reset();
+            sendBlob(KIND_HELLO_BLANK_PLATES, {});  // answered together with the next one
             sendBlob(KIND_HELLO_PLATES, {});     // before resource downloads
             sendBlob(55, streamRevision());      // KIND_HELLO_STREAM: the streamed files the launcher got (none: empty)
             sendBlob(56, {});                    // KIND_HELLO_STREAM_LIVE: tell us when they change (STREAM_CHANGED)

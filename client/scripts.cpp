@@ -2698,15 +2698,16 @@ bool plateText(lua_State* L, int index, std::string& text) {
     const char* s = lua_tolstring(L, index, &n);
     if (n > 8) return false;
     text.assign(s, n);
-    return plate::normalize(text);
+    return plate::parse(text);
 }
 int h_vehicle_plate(lua_State* L) {
     const Entity v = entityOf(lua_tointeger(L, 1));
     std::string actual;
     bool pending = false;
-    if (g_env.vehiclePlate && v.valid() && g_env.vehiclePlate(v, {}, actual, pending) && !actual.empty())
-        lua_pushlstring(L, actual.data(), actual.size());
-    else lua_pushnil(L);
+    if (g_env.vehiclePlate && v.valid() && g_env.vehiclePlate(v, {}, actual, pending) && !actual.empty()) {
+        const std::string text = plate::plain(actual);
+        lua_pushlstring(L, text.data(), text.size());
+    } else lua_pushnil(L);
     return 1;
 }
 int h_set_vehicle_plate(lua_State* L) {
