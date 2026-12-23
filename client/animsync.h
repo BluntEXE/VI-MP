@@ -1401,15 +1401,16 @@ void meleeMoveMissed(Remote& rm, uint64_t now) {
     rm.frozen = !rm.dead && anim::frozenCopy(rm.struck, rm.moveMisses, rm.frozenAt ? now - rm.frozenAt : anim::kFrozenRemakeMs);
 }
 
-void meleeMoveRemote(Remote& rm, uint32_t move, uint32_t clips, uint64_t now) {
+void meleeMoveRemote(Remote& rm, uint32_t move, uint32_t clips, uint64_t now, uint32_t lateMs) {
     if (!move) return;
     rm.movesHeard = true;
     if (g_moveStats.broken || (rm.melee.target == g_myId && (now < rm.meleeHoldUntil || g_grabMoves.count(move)))) return;
+    const bool replaces = rm.moveWant != 0, hadTime = rm.moveAsks > 1;
+    if (!rm.want(move, clips, now, lateMs)) return;
     // One replaced before its copy was told it twice had no time to start: no sign of a frozen copy.
-    if (rm.moveWant && rm.moveAsks > 1) meleeMoveMissed(rm, now);
-    else if (rm.moveWant) ++g_moveStats.notPlayed;
+    if (replaces && hadTime) meleeMoveMissed(rm, now);
+    else if (replaces) ++g_moveStats.notPlayed;
     ++g_moveStats.tried;
-    rm.want(move, clips, now);
 }
 
 constexpr uint32_t kCivGroup = 0xE884F9B9u;  // joaat "CIV", the group copies are put in (combatsync.h kCivilians)
@@ -1598,14 +1599,14 @@ void meleeOurs(Ped me, uint64_t now) {
          target ? ("#" + std::to_string(target)).c_str() : "none", t.valid() ? "known" : "none", (unsigned long long)m.weapon);
 }
 
-// A remote's EVENT_MELEE (played on its timeline).
-void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t now) {
+// A remote's EVENT_MELEE, `lateMs` after its moment on its timeline.
+void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t now, uint32_t lateMs) {
     anim::Melee m;
     if (!anim::readMelee(d, m)) return;
     rm.movesHeard = rm.movesHeard || m.movesCome;
     const bool was = rm.meleeOn;
     if (!rm.hear(m, now)) {
-        meleeMoveRemote(rm, m.action, m.clips, now);
+        meleeMoveRemote(rm, m.action, m.clips, now, lateMs);
         return;
     }
     rm.meleeFacedSaid = false;
@@ -1613,7 +1614,7 @@ void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t
          m.target ? ("#" + std::to_string(m.target) + (m.target == g_myId ? " (us)" : "")).c_str() : "none",
          (unsigned long long)m.weapon);
     if (rm.meleeTasked && rm.meleeOn) rm.meleeTasked = 1;  // another target: due for renewal now, not in up to 2 s
-    if (rm.meleeOn) meleeMoveRemote(rm, m.action, m.clips, now);
+    if (rm.meleeOn) meleeMoveRemote(rm, m.action, m.clips, now, lateMs);
     if (was && !rm.meleeOn && rm.meleeTasked) {
         if (pedOrdersOk(rm.ped)) {
             bb(id, "melee-end");

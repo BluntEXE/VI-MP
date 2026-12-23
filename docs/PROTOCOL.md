@@ -128,6 +128,8 @@ its 23 bytes as the fight said again; a receiver that knows it gives the move to
 are then in every MELEE, 0 in one that starts no move). A copy's game finds that set by itself only for the first blow
 of a combo, so without it most of the others are not drawn. A MELEE of 31 bytes also says that its sender tells each of
 its moves: a receiver then never lets its game's fighting AI fight for that copy. An older receiver stops at the move.
+A MELEE counts however late it comes out (its copy was down, or in a vehicle), for whom its player fights and for the end
+of the fight; its move only within 0.9 s of `t`.
 
 MOTION (animation sync, client/anim.h) is one state, beside the pose flags (which stay as they were): 0 idle,
 1 walk, 2 run, 3 sprint, 4 jump, 5 fall, 6 swim, 7 climb, 8 ragdoll, 9 cover (sent after 0.3.4: the game's

@@ -5974,14 +5974,14 @@ void playShot(uint16_t id, Remote& rm, const Remote::Ev& ev, uint64_t now) {
 
 // A seated copy (seatPed) returns before drive() plays its events, so its player's shots from a car waited there
 // and were dropped 2 s late once it got out (12-16 test on 0.3.3-beta.12: 22 of a passenger's shots "waiting", none
-// seen or heard). Its shots are played here when the timeline reaches them; the rest (a jump, a blow) mean nothing
-// to a seated copy and go, as drive() would drop them 2 s late.
+// seen or heard). Its shots are played here when the timeline reaches them, and whom it fights is kept; the rest (a jump,
+// a blow) mean nothing to a seated copy and go, as drive() would drop them 2 s late.
 void playSeatedEvents(uint16_t id, Remote& rm, uint64_t now) {
     uint32_t rt = renderTime(rm, now);
     while (!rm.events.empty() && tdiff(rt, rm.events.front().t) >= 0) {
         auto ev = rm.events.front();
         rm.events.pop_front();
-        if (tdiff(rt, ev.t) > 2000) {
+        if (!anim::eventCounts(ev.kind, static_cast<uint32_t>(tdiff(rt, ev.t)))) {
             if (ev.kind == EVENT_SHOOT) {
                 if (id != kMirrorId && rm.kind == ENTITY_PLAYER) synctestAction("expire", id, ev.t);
                 csync::shotSkipped(id, rm, SKIP_LATE);
@@ -5990,6 +5990,10 @@ void playSeatedEvents(uint16_t id, Remote& rm, uint64_t now) {
             continue;
         }
         ++rm.eventsPlayed;
+        if (ev.kind == anim::EVENT_MELEE) {  // whom it fights, or that it is over; its copy plays no blow from there
+            rm.meleeTasked = 0;
+            meleeEvent(id, rm, ev.data, now, anim::kEventLateMs);
+        }
         if (ev.kind == EVENT_SHOOT) playShot(id, rm, ev, now);
         if (ev.kind == polishsync::EVENT_RELOAD)
             polishsync::playReload(id, rm, ev.data, tdiff(rt, ev.t));
@@ -6178,7 +6182,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     while (!rm.events.empty() && tdiff(rt, rm.events.front().t) >= 0) {
         auto ev = rm.events.front();
         rm.events.pop_front();
-        if (tdiff(rt, ev.t) > 2000) {
+        const uint32_t late = static_cast<uint32_t>(tdiff(rt, ev.t));
+        if (!anim::eventCounts(ev.kind, late)) {
             if (ev.kind == EVENT_SHOOT) {
                 if (id != kMirrorId && rm.kind == ENTITY_PLAYER) synctestAction("expire", id, ev.t);
                 csync::shotSkipped(id, rm, SKIP_LATE);
@@ -6188,7 +6193,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         }
         ++rm.eventsPlayed;
         if (ev.kind == EVENT_JUMP) jumpNow = true;
-        if (ev.kind == anim::EVENT_MELEE) meleeEvent(id, rm, ev.data, now);
+        if (ev.kind == anim::EVENT_MELEE) meleeEvent(id, rm, ev.data, now, late);
         if (ev.kind == EVENT_SHOOT) playShot(id, rm, ev, now);
         if (ev.kind == polishsync::EVENT_RELOAD && polishsync::playReload(id, rm, ev.data, tdiff(rt, ev.t))) {
             rm.reloadPed = rm.ped;

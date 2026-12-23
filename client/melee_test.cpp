@@ -70,6 +70,7 @@ struct Fighter {
     uint16_t toldAt = 0;
     uint64_t until = 0, len = 0;
     int deaf = 0;
+    bool fights = false;  // still in its player's fight at the end
     std::vector<uint32_t> played;
     std::vector<uint16_t> at;  // whom each was thrown at
     void frame(uint64_t t) {
@@ -89,7 +90,7 @@ struct Fighter {
     }
 };
 
-// The other's client: each event played `delay` ms after it was said, or once its copy can be driven again (not between
+// The other's client: each event comes out `delay` ms after it was said, or once its copy can be driven again (not between
 // `heldFrom` and `heldTo`: it lies on the ground, the game hangs).
 static Fighter watched(const std::vector<Sent>& sent, uint64_t delay, uint64_t frameMs, uint64_t len, int deaf = 0,
                        uint64_t heldFrom = 0, uint64_t heldTo = 0) {
@@ -103,9 +104,10 @@ static Fighter watched(const std::vector<Sent>& sent, uint64_t delay, uint64_t f
         if (t >= heldFrom && t < heldTo) continue;
         for (; next < sent.size() && sent[next].at + delay <= t; ++next) {
             const Melee& m = sent[next].m;
+            const uint32_t late = static_cast<uint32_t>(t - (sent[next].at + delay));
+            if (!eventCounts(EVENT_MELEE, late)) continue;
             copy.hear(m, t);
-            if (!m.action) continue;
-            copy.want(m.action, m.clips, t);
+            if (!m.action || !copy.want(m.action, m.clips, t, late)) continue;
             CHECK(copy.moveClips == (m.action ^ kClips));  // its clips come with every blow
         }
         if (!copy.moveWant) continue;
@@ -121,6 +123,7 @@ static Fighter watched(const std::vector<Sent>& sent, uint64_t delay, uint64_t f
                 break;
         }
     }
+    ped.fights = copy.meleeOn;
     return ped;
 }
 static std::vector<uint32_t> watch(const std::vector<Sent>& sent, uint64_t delay, uint64_t frameMs, uint64_t len) {
@@ -178,6 +181,19 @@ static void itsOwnRival() {
     c.want(kHook, 9, 1700);
     CHECK(c.moveTarget == 8);
     CHECK(c.hear(Melee{}, 1800) && !c.meleeOn && !c.melee.target && c.moveTarget == 8 && c.moveWant == kHook);
+}
+
+// What was said while its copy could not be driven comes out at once. That the fight is over counts however late; a blow
+// only while there is still time to begin it.
+static void heldBack() {
+    const std::vector<Sent> s = attack({{1200, kHook, 300}, {2000, kJab, 500}}, 2600, 16);
+    for (uint64_t held = 150; held < 3900; held += 100) {  // from 1700 on; the jab is due at 2100, the end at 2700
+        const Fighter f = watched(s, 100, 16, 300, 0, 1700, 1700 + held);
+        const bool inTime = 1700 + held < 2100 + kMeleeMoveWaitMs;
+        CHECK(!f.fights);
+        CHECK(f.played == (inTime ? std::vector<uint32_t>{kHook, kJab} : std::vector<uint32_t>{kHook}));
+    }
+    CHECK(eventCounts(EVENT_MELEE, 60'000) && eventCounts(1, kEventLateMs) && !eventCounts(1, kEventLateMs + 1));
 }
 
 static void whatIsSaid() {
@@ -277,6 +293,7 @@ static void steps() {
 int main() {
     everyBlowOnce();
     itsOwnRival();
+    heldBack();
     whatIsSaid();
     blowProof();
     steps();

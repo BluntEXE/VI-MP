@@ -608,6 +608,11 @@ inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
     return true;
 }
 
+// What still counts of an event its copy could not play at its moment (it lay on the ground, the game hung): 2 s late
+// nothing is played, but a MELEE still says whom its player fights, and that its fight is over.
+constexpr uint32_t kEventLateMs = 2000;
+constexpr bool eventCounts(uint8_t kind, uint32_t lateMs) { return lateMs <= kEventLateMs || kind == EVENT_MELEE; }
+
 // A copy's side of its player's fight: whom it fights, as last told, and the blow it is to begin. What needs the game is in
 // animsync.h.
 struct CopyFight {
@@ -638,12 +643,15 @@ struct CopyFight {
         meleeOn = m.phase != 0;
         return true;
     }
-    void want(uint32_t move, uint32_t clips, uint64_t now) {
+    // A blow of its player's, heard `lateMs` after its moment. False: the moment to begin it is over.
+    bool want(uint32_t move, uint32_t clips, uint64_t now, uint32_t lateMs = 0) {
+        if (lateMs > kMeleeMoveWaitMs) return false;
         moveWant = move;
         moveClips = clips;
         moveTarget = melee.target;
         moveAt = now;
         moveAsks = 0;
+        return true;
     }
 };
 
