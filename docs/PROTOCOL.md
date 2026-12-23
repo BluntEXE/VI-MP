@@ -598,7 +598,9 @@ blobs: shots stay shown, nothing is hurt. Health and damage are in the game's ow
   drops are its own is the shooter's `damage_by_me` (default 1: a drop of 2 or more that the game's damage record puts
   on its ped or car, or that one of its shots passed by; elaaabozak's VI-MP filter; since 0.2.7, with `melee_blame=1`,
   also one on a copy within reach while its ped fights in melee). A blow with bare fists goes with the unarmed hash
-  0xA2719263 (not 0), so the victim's game takes it as a blow (`melee_react`: a cry and a small push).
+  0xA2719263 (not 0), so the victim's game takes it as a blow (`melee_react`: a cry and a small push). A blow that wounds or
+  knocks out sets the copy's health to a third of its most, or to 10, and may do it twice; it goes as one damage, down to
+  that health (100 from 150), and the health the game gives a copy that wakes up is no damage.
 - The stun gun (C17; `client/stun.h`) needs no message of its own. Its shot can take no health, or 1 point, which is not
   told as damage: the shooter's game then sends, once per shot, a HIT of damage 1 with the stun gun's hash
   (`weaponspec_special_stungun_default`) when the shot's line met the copy, or the game says the copy is being stunned.

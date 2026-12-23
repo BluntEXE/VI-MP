@@ -1,6 +1,7 @@
 // combat_test: PvP decisions with no game (combat.h): whose damage a copy's drop is, putting it back, following its
 // player's health, and our own HURTs. Ported from gecko-vimp's crates/vimp-client/src/combat.rs tests (see combat.h).
 #include <cstdio>
+#include <initializer_list>
 
 #include "combat.h"
 
@@ -35,6 +36,10 @@ struct Stub : combat::CopyView {
         for (int i = 0; i < 3; ++i) out[i] = at[i];
         return true;
     }
+    bool lies = false;
+    int most = 200;
+    bool knockedOut() override { return lies; }
+    int maxHealth() override { return most; }
     void hurt(int d, bool me = false, bool car = false) {
         hp -= d;
         byMe = byMe || me;
@@ -572,6 +577,64 @@ void wounds() {
     check(!combat::endsWound(marked, 150, false, true), "its player is down: left alone");
 }
 
+// Our blows at a copy with 150 of 150, one drop to each health of `to` a frame apart; what its player is told in all.
+int told(std::initializer_list<int> to, bool shot = false) {
+    combat::Blame b;
+    combat::HealthTrack t;
+    combat::Config cfg;
+    Stub g;
+    g.hp = g.most = 150;
+    g.at[0] = 1;
+    combat::Me m = shot ? shotAt(1, 0, 0) : me(0);
+    m.blow = !shot;
+    b.note(0, m);
+    t.update(g, cfg, b, 150, false, 0);
+    uint64_t now = 0;
+    int sum = 0;
+    for (int hp : to) {
+        b.note(now += 17, m);
+        g.hp = hp;
+        sum += t.update(g, cfg, b, 150, false, now).damage;
+    }
+    return sum + t.update(g, cfg, b, 150, false, now + combat::kHitSumMs).damage;
+}
+
+void levelledBlows() {
+    check(told({50, 50}) == 100, "0x003280C0: 150 to 50 in two frames running is one blow of 100");
+    check(told({50}) == 100 && told({10}) == 140, "a wound and a knock-out as they come");
+    check(told({50, 10}) == 140, "a wound that ends in a knock-out: 140, not 240");
+    check(told({136, 50}) == 100, "a plain blow and then a wound: down to the wound's level, as in one body");
+    check(told({50, 136}) == 114, "a plain blow after a wound counts too");
+    check(told({143, 143}) == 14, "two plain blows are two");
+    check(told({40, 40}, true) == 220, "two bullets are two");
+
+    // Knocked out by us; 1 s later, still in the fight, it wakes and the game sets its health to 75.
+    combat::Blame b;
+    combat::HealthTrack t;
+    combat::Config cfg;
+    Stub g;
+    g.hp = g.most = 150;
+    g.at[0] = 1;
+    combat::Me m = me(0);
+    m.blow = true;
+    b.note(0, m);
+    t.update(g, cfg, b, 150, false, 0);
+    g.hp = 10;
+    g.lies = true;
+    t.update(g, cfg, b, 150, false, 17);
+    check(t.update(g, cfg, b, 150, false, 17 + combat::kHitSumMs).damage == 140 && g.hp == 150, "a knock-out is told as 140");
+    b.note(1000, m);
+    g.hp = 75;
+    g.lies = false;
+    int d = t.update(g, cfg, b, 150, false, 1000).damage;
+    d += t.update(g, cfg, b, 150, false, 1000 + combat::kHitSumMs).damage;
+    check(d == 0 && g.hp == 150, "waking up is no blow, and its health is put back");
+    b.note(2000, m);
+    g.hp = 141;
+    d = t.update(g, cfg, b, 150, false, 2000).damage;
+    check(d + t.update(g, cfg, b, 150, false, 2000 + combat::kHitSumMs).damage == 9, "the next blow counts again");
+}
+
 }  // namespace
 
 int main() {
@@ -589,6 +652,7 @@ int main() {
     armour();
     hitReacts();
     wounds();
+    levelledBlows();
     if (fails) {
         printf("%d FAILED\n", fails);
         return 1;

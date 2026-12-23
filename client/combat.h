@@ -221,6 +221,8 @@ struct CopyView {
     virtual void clearDamage() = 0;
     virtual void setHealth(int h) = 0;        // may be refused (no health part): read it back
     virtual bool pos(float out[3]) = 0;
+    virtual bool knockedOut() = 0;            // it lies knocked out (Wound::out)
+    virtual int maxHealth() = 0;
     virtual ~CopyView() = default;
 };
 
@@ -272,6 +274,7 @@ struct HealthTrack {
     bool dying = false;     // dead here while its player lives, since deadSince
     uint64_t deadSince = 0;
     bool ownerWasDead = false;  // its player was seen dead: the next life is a respawn
+    bool wasOut = false;        // it lay knocked out at our last look
     uint64_t oursAt = 0;    // the last drop here that was ours (the game played its own reaction to it here)
 
     // Its copy can be made again now: a blow of ours not told yet would be forgotten with it.
@@ -283,6 +286,10 @@ struct HealthTrack {
         Outcome out;
         int here = 0;
         bool haveHere = g.health(here);
+        // A ped knocked out has its health set to half of its most when it wakes (game+0x2B82940): no hit. Ours was put
+        // back to more before that, so it read as 75 more of our blow (23-12).
+        const bool isOut = g.knockedOut(), woke = wasOut && !isOut;
+        wasOut = isOut;
         if (haveHere && haveExpected && here < expected) {
             bool byPed = me.ped && g.damagedByMe();
             bool byCar = me.inVehicle && g.damagedByMyCar();
@@ -294,6 +301,7 @@ struct HealthTrack {
             bool blow = cfg.meleeBlame && haveAt && me.meleeHit(at, now) && (byPed || !g.damagedByOther());
             bool weapon = shot || byPed || close || blow;
             bool rammed = !weapon && (byCar || (haveAt && me.rammed(at, now)));
+            if (woke) weapon = rammed = false;
             if (cfg.byMe > 0 && (weapon || rammed)) {
                 // Only what the game says we did (and, in mode 1, our shots), never a point or so.
                 bool sure = byPed || (cfg.byMe == 1 && (shot || blow));
@@ -312,7 +320,11 @@ struct HealthTrack {
             if ((weapon || rammed) && cfg.report) {
                 oursAt = now;
                 uint32_t d = static_cast<uint32_t>(std::max(1, expected - here));
-                owed += d;
+                // A blow that wounds or knocks out does not take an amount: the game sets the health to a third of its
+                // most, or to 10. 0x003280C0 does it in two frames running: the second takes nothing more from a ped
+                // whose health was not put back in between. (150 to 50 twice was told as 200; it is 100.)
+                const bool levelled = blow && !(shot && !isMelee(me.weapon)) && here <= g.maxHealth() / 3 + 1;
+                owed = levelled ? std::max(owed, d) : owed + d;
                 if (rammed) owedByCar += d;
                 owedRecorded = owedRecorded || byPed || byCar;
                 owedMelee = owedMelee || (weapon && ((blow && (!shot || isMelee(me.weapon))) || (close && !shot)));

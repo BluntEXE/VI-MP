@@ -581,6 +581,8 @@ struct GameCopy : combat::CopyView {
     bool dmg = false, hp = false;
     bool quiet = false;  // a shared person's copy with no health part: no set, nothing said
     combat::Wound wound;  // as this frame found it
+    bool knockedOut() override { return wound.out; }
+    int maxHealth() override { return ENTITY::GET_ENTITY_MAX_HEALTH(ped, FALSE); }
     bool health(int& h) override { h = ENTITY::GET_ENTITY_HEALTH(ped); return true; }
     bool dead() override { return ENTITY::IS_ENTITY_DEAD(ped) != 0; }
     bool damagedByMe() override { return dmg && me.valid() && ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(ped, me, TRUE, TRUE); }
