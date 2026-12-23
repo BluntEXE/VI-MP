@@ -1616,6 +1616,12 @@ int tuningTest() {
     };
     env.askVehicle = [](const std::string&, uint64_t, float, float, float, float) { return 1; };
     env.vehicleResult = [](const std::string&, int, Entity* out, bool) { out->a = 1; out->b = 1; return 1; };
+    env.getDrivetrain = [](Entity v, drivetrain::Readings& out) -> const char* {
+        if (!v.valid()) return "invalid vehicle";
+        out.gear = -1, out.next = 1, out.hasReverse = true, out.ratios = {3.5f, 2.f}, out.temperature = 90.f, out.maxRpm = 6500.f;
+        out.rpm = 3250.f, out.clutch = 1.f;
+        return nullptr;
+    };
     env.getTuning = [](Entity, tuning::Snapshot& out) { return tuning::snapshot(shop, out); };
     env.restoreTuning = [](Entity, const tuning::Equipment& saved) {
         if (saved.installed != tuning::Hashes{0x80000000u, 123}) return "modified snapshot";
@@ -1631,12 +1637,23 @@ int tuningTest() {
     scripts::init(env, ".");
     startTestResource("tuning", R"lua(
         CreateThread(function()
+            local nothing, reason = GetVehicleDrivetrain(0)
+            assert(nothing == nil and reason == 'invalid vehicle')
             local empty, err = GetVehicleTuning(0)
             assert(empty == nil and err == 'invalid vehicle')
             local key = GetModelKey('thrax')
             assert(key == 0x98616824B640027A)
             local car = CreateVehicle(key, 0, 0, 0, 0)
             local max = 0xFFFFFFFF
+            local d = assert(GetVehicleDrivetrain(car))
+            assert(d.gear == -1 and d.nextGear == 1 and d.gears == 2 and #d.ratios == 2 and d.ratios[1] == 3.5 and d.turbo == nil)
+            assert(d.hasReverse and not d.electric and d.temperature == 90 and d.maxRpm == 6500 and math.type(d.gear) == 'integer')
+            assert(GetVehicleCurrentGear(car) == 0 and GetVehicleNextGear(car) == 1 and GetVehicleHighGear(car) == 2)
+            assert(GetVehicleCurrentRpm(car) == 0.5 and GetVehicleClutch(car) == 1 and GetVehicleEngineTemperature(car) == 90)
+            assert(GetVehicleGearRatio(car, 1) == 3.5 and GetVehicleGearRatio(car, 0) == 0 and GetVehicleGearRatio(car, 3) == 0)
+            for _, bad in ipairs({ 0, 'x', 1.5, {} }) do
+                assert(GetVehicleCurrentGear(bad) == 0 and GetVehicleCurrentRpm(bad) == 0 and GetVehicleGearRatio(bad, 1) == 0)
+            end
             local t = assert(GetVehicleTuning(car))
             assert(t.linkedOnly[1] == 99)
             assert(t.model == '0xFEDCBA9876543210' and t.kit == max and t.preset == 1)

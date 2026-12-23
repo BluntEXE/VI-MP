@@ -231,6 +231,37 @@ function GetRenderingCam() end
 ---@return integer|nil #Hash of the slot the item fits in, or nil if this game has no such item.
 function GetTuningPartSlot(item) end
 
+--- Reads a vehicle's clutch.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return number #1.0 engaged, 0.0 open.
+function GetVehicleClutch(vehicle) end
+
+--- Reads the gear a vehicle is in.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return integer #The gear engaged; 0 is reverse.
+function GetVehicleCurrentGear(vehicle) end
+
+--- Reads the engine speed as a fraction of its maximum.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return number #0.0 to 1.0 of the engine's maximum rpm.
+function GetVehicleCurrentRpm(vehicle) end
+
+--- Reads a vehicle's engine and gearbox.
+--- Read-only, build 1.0.2.1. turbo is the level of its sound, not a pressure.
+---@param vehicle integer #Local vehicle handle.
+---@return table|nil #gear, nextGear (-1 reverse), gears, hasReverse, ratios, finalDrive, clutch, rpm, idleRpm, maxRpm, load, temperature, electric, turbo; nil on failure.
+---@return string|nil #Reason if the read failed.
+function GetVehicleDrivetrain(vehicle) end
+
+--- Reads the engine's temperature.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return number #Celsius.
+function GetVehicleEngineTemperature(vehicle) end
+
 --- Reads litres of fuel; a valid empty tank returns zero.
 --- Local fuel only (build 1.0.2.1); no network synchronization or persistence.
 ---@param vehicle integer #Local vehicle handle.
@@ -242,6 +273,25 @@ function GetVehicleFuelLevel(vehicle) end
 ---@param vehicle integer #Local vehicle handle.
 ---@return table|nil #capacity and level in litres, fraction in 0..1; nil if unavailable.
 function GetVehicleFuelState(vehicle) end
+
+--- Reads the ratio of a forward gear.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@param gear integer #Forward gear, from 1.
+---@return number #Ratio without the final drive; 0.0 for a gear it does not have.
+function GetVehicleGearRatio(vehicle, gear) end
+
+--- Reads how many forward gears a vehicle has.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return integer #Number of forward gears.
+function GetVehicleHighGear(vehicle) end
+
+--- Reads the gear a vehicle is changing to.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return integer #The gear asked for; 0 is reverse.
+function GetVehicleNextGear(vehicle) end
 
 --- Returns the vehicle a ped is currently inside (or last used).
 --- Built on top of IsPedInAnyVehicle, GetVehiclePedIsUsing, and GetPlayersLastVehicle.

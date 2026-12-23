@@ -5927,6 +5927,7 @@ namespace {
 #include "localplate.h"
 #include "signtext.h"
 #include "dentsample.h"
+#include "drivetrainread.h"
 #include "weaponsync.h"
 #include "outfitsync.h"
 #include "aimsync.h"
@@ -11238,6 +11239,7 @@ void scriptMain() {
         env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
         env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
         env.idleCamResourceStopped = slowmo::resourceStopped;
+        env.getDrivetrain = drivetrainread::get;
         env.getTuning = vehicle_shop::get;
         env.restoreTuning = vehicle_shop::restore;
         env.getTuningSlot = vehicle_shop::getSlot;

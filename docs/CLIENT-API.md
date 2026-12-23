@@ -171,6 +171,7 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `CaptureVehicleTuning(vehicle)` | Vehicle handle | Integer token and snapshot, or `nil, reason` | Capture settled parts in this resource for a later refit. |
 | `RestoreVehicleTuning(vehicle, token)` | Target vehicle, capture token | `true` or `nil, reason` | Submit an equipment difference for the same model, kit and preset. |
 | `ReleaseVehicleTuning(token)` | Capture token | Boolean | Discard a capture. Returns false for an unknown token. |
+| `GetVehicleDrivetrain(vehicle)` | Vehicle handle | Table or `nil, reason` | Read [the engine and the gearbox](#vehicle-drivetrain): gear, ratios, maximum rpm, load, temperature. Read-only. |
 | `GetVehicleDeformationData(vehicle)` | Vehicle handle | Binary Lua string or `nil, reason` | Capture the current body shape in [VDF1](PROTOCOL.md#vehicle-deformation). |
 | `SetVehicleDeformationData(vehicle, data)` | Vehicle handle, binary string from the getter | `true` or `false, reason` | Restore the shape on a local vehicle or one this client controls. See [Vehicle deformation](#vehicle-deformation). |
 | `VimpBuildingDoor(entity [, mode [, expectedDoorId [, ratio]]])` | `entity: entity`, `mode?: 'read' \| 'unlock' \| 'lock' \| 'clear' \| 'move'` (default `'read'`), `expectedDoorId?: integer` (64-bit door ID filter, `0` = any), `ratio?: number` (target open ratio for `'move'`, default `0.0`) | `doorId: integer, locked: boolean, openRatio: number` (or nothing if entity is not a building door) | **VI:MP extension:** inspects or controls a GTA VI building door purely via game natives (`GetDoorFromEntity`, `RequestSetDoorFlags`, `ClearDoorFlagsRequest`, `IsLockedDoor`, `GetDoorOpenRatio`, `SetDoorOpenRatio`, `CloseDoor`). Local to this client. |
@@ -258,6 +259,37 @@ were installed may go undetected. Check colors on the target display.
 
 The API keeps the image local. A resource controls what happens to it next. Tell players before sharing
 photos and avoid logging the data URI. For more details see [Security](SECURITY.md#mod-loading-into-the-game).
+
+### Vehicle drivetrain
+
+`GetVehicleDrivetrain` reads what the game keeps for a vehicle's engine and gearbox. It changes nothing. It
+returns `nil` and a reason for a vehicle too far away to be simulated in full, one with no engine or gearbox, or another
+game build.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `gear`, `nextGear` | integer | The gear engaged and the one asked for: `1` is first, `-1` reverse. Neutral is not a gear: see `clutch` |
+| `gears`, `hasReverse` | integer, boolean | Forward gears, and whether there is a reverse |
+| `ratios`, `finalDrive` | array of numbers, number | Ratio of each forward gear, and the final drive |
+| `clutch` | number | `1` engaged, `0` open |
+| `rpm`, `idleRpm`, `maxRpm` | number | Engine speed now, at idle, and its maximum |
+| `load` | number | Engine load as the game keeps it, about -0.9 at idle and 1 at full throttle; the sum when there is more than one engine |
+| `temperature` | number | Engine temperature in Celsius; the mean when there is more than one engine |
+| `turbo` | number or `nil` | Level of the turbo's **sound**, 0 to 1 in what we saw: not a pressure, and no proof of a turbo. `nil`: no such sound now, which includes a stopped engine |
+| `electric` | boolean | No combustion engine |
+
+The same data under FiveM's names, `0` when the vehicle cannot be read:
+
+| Function | Returns |
+|---|---|
+| `GetVehicleCurrentGear(vehicle)`, `GetVehicleNextGear(vehicle)` | The gear; `0` is reverse |
+| `GetVehicleHighGear(vehicle)` | How many forward gears |
+| `GetVehicleCurrentRpm(vehicle)` | `rpm / maxRpm`, `0.0` to `1.0`. Idle depends on the vehicle (0.11 to 0.14 in the four cars we read), not GTA V's fixed 0.2 |
+| `GetVehicleClutch(vehicle)` | `clutch` |
+| `GetVehicleEngineTemperature(vehicle)` | `temperature` |
+| `GetVehicleGearRatio(vehicle, gear)` | Ratio of a forward gear, without the final drive; `0.0` for any other |
+
+`GetVehicleTurboPressure` is not offered: the game keeps the level of the turbo's sound, not a pressure.
 
 ### Vehicle tuning
 

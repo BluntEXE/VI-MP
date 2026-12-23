@@ -2581,6 +2581,192 @@
       "example": "SetVehicleSignText(vehicle, '041')"
     },
     {
+      "name": "GetVehicleDrivetrain",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "drivetrain",
+          "type": "table|nil",
+          "desc": "gear, nextGear (-1 reverse), gears, hasReverse, ratios, finalDrive, clutch, rpm, idleRpm, maxRpm, load, temperature, electric, turbo; nil on failure."
+        },
+        {
+          "name": "reason",
+          "type": "string|nil",
+          "desc": "Reason if the read failed."
+        }
+      ],
+      "summary": "Reads a vehicle's engine and gearbox.",
+      "notes": "Read-only, build 1.0.2.1. turbo is the level of its sound, not a pressure."
+    },
+    {
+      "name": "GetVehicleCurrentGear",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "gear",
+          "type": "integer",
+          "desc": "The gear engaged; 0 is reverse."
+        }
+      ],
+      "summary": "Reads the gear a vehicle is in.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleNextGear",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "gear",
+          "type": "integer",
+          "desc": "The gear asked for; 0 is reverse."
+        }
+      ],
+      "summary": "Reads the gear a vehicle is changing to.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleHighGear",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "gears",
+          "type": "integer",
+          "desc": "Number of forward gears."
+        }
+      ],
+      "summary": "Reads how many forward gears a vehicle has.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleCurrentRpm",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "rpm",
+          "type": "number",
+          "desc": "0.0 to 1.0 of the engine's maximum rpm."
+        }
+      ],
+      "summary": "Reads the engine speed as a fraction of its maximum.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleClutch",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "clutch",
+          "type": "number",
+          "desc": "1.0 engaged, 0.0 open."
+        }
+      ],
+      "summary": "Reads a vehicle's clutch.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleEngineTemperature",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "temperature",
+          "type": "number",
+          "desc": "Celsius."
+        }
+      ],
+      "summary": "Reads the engine's temperature.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
+      "name": "GetVehicleGearRatio",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "wrapper",
+      "params": [
+        {
+          "name": "vehicle",
+          "type": "integer",
+          "desc": "Local vehicle handle."
+        },
+        {
+          "name": "gear",
+          "type": "integer",
+          "desc": "Forward gear, from 1."
+        }
+      ],
+      "returns": [
+        {
+          "name": "ratio",
+          "type": "number",
+          "desc": "Ratio without the final drive; 0.0 for a gear it does not have."
+        }
+      ],
+      "summary": "Reads the ratio of a forward gear.",
+      "notes": "0 when the vehicle cannot be read. See GetVehicleDrivetrain."
+    },
+    {
       "name": "GetVehicleFuelState",
       "category": "Game Helpers",
       "side": "client",

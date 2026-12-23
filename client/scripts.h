@@ -13,6 +13,7 @@
 #include "bodyshape.h"
 #include "bonepreview.h"
 #include "concore.h"
+#include "drivetrain.h"
 #include "resource_draw.h"
 #include "resource_settings.h"
 #include "vehicle_tuning.h"
@@ -71,6 +72,7 @@ struct Env {
     void (*setIdleCamEnabled)(const std::string& resource, bool enabled) = nullptr;
     bool (*isIdleCamEnabled)() = nullptr;
     void (*idleCamResourceStopped)(const std::string& resource) = nullptr;
+    const char* (*getDrivetrain)(Entity, drivetrain::Readings&) = nullptr;  // null: read; otherwise why not
     const char* (*getTuning)(Entity, tuning::Snapshot&) = nullptr;
     const char* (*restoreTuning)(Entity, const tuning::Equipment&) = nullptr;
     const char* (*getTuningSlot)(Entity, uint32_t slot, uint32_t& item) = nullptr;
