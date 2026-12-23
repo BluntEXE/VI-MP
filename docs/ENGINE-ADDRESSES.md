@@ -670,7 +670,7 @@ wait, walk up first or play an opener of its own. The other fields are left at 0
 
 A copy's blow takes real health from our ped, up to all 170 at once (*seen* 2026-12-23). `SET_ENTITY_PROOFS` bit 16 stops
 that and leaves the reaction, the grabs and the falls: with it our health only fell by the
-hits the other player's game told us, but for one drop of 9 not explained; without it, it reached 0 in three of the fights against copies.
+hits the other player's game told us, but for two drops of 9 and 3 not explained; without it, it reached 0 in three of the fights against copies.
 What `APPLY_DAMAGE_TO_PED` takes with fists' hash still goes through.
 
 ## The player's Interface settings (`client/gamehud.h`)
