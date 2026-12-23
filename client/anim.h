@@ -239,6 +239,29 @@ constexpr int kMeleeProof = 16;             // SET_ENTITY_PROOFS: blows
 constexpr uint64_t kMeleeProofMs = 3000;    // from the last blow told; a move lasts up to 2.8 s
 constexpr uint64_t kGrabMaxMs = 3000;       // a throw lets go by itself (0.5 s, and 1.5 s on the ground: 5 of 5, 23-12)
 constexpr uint64_t kGrabHoldMs = 5000;      // a copy that had to be stopped only faces us this long
+// Whether our ped is proof against blows, and whose doing it is: a script's own proof is left as it was. A proof found the
+// first time is one that this module, reloaded in mid-fight, left behind (23-12: still there 8 s after): it goes. So does
+// ours when it came along to a new ped.
+struct BlowProof {
+    bool known = false, on = false, had = false;
+    // Is there anything to do? Only then is the ped's proof read (`bit`) and `step` called.
+    bool due(bool newPed, bool want) const { return !known || want != on || (newPed && on); }
+    // 1: make it proof, 0: take that away, -1: leave it.
+    int step(bool newPed, bool want, bool bit) {
+        const bool left = bit && (!known || (newPed && on && !had));
+        const bool gone = on && !newPed;
+        const bool hadIt = had;
+        known = true;
+        on = want;
+        if (want && gone) return -1;
+        if (want) {
+            had = bit && !left;
+            return bit ? -1 : 1;
+        }
+        if (gone) return hadIt || !bit ? -1 : 0;
+        return left ? 0 : -1;
+    }
+};
 inline bool meleeAtUsSafe(bool proof, int health) { return proof || health > kMeleeSafeHealth; }
 // A grab of a copy's is stopped at once if its blows can kill us, else only if it does not let go.
 inline bool grabStops(bool proof, uint64_t heldMs) { return !proof || heldMs >= kGrabMaxMs; }

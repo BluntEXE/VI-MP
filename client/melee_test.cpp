@@ -166,6 +166,26 @@ static void whatIsSaid() {
     CHECK(f.look(false, 0, 0, 700, a) == Say::Ends && !a && !f.on);
 }
 
+static void blowProof() {
+    BlowProof p;
+    CHECK(p.due(true, false) && p.step(true, false, false) == -1);                            // a fresh game: nothing to take away
+    CHECK(!p.due(false, false) && p.due(false, true) && p.step(false, true, false) == 1);     // a fight
+    CHECK(p.on && !p.due(false, true) && p.step(false, false, true) == 0 && !p.on);           // ... and its end
+    CHECK(p.step(false, true, true) == -1 && p.on && p.step(false, false, true) == -1);       // a script's own stays
+    BlowProof r;  // loaded again in mid-fight: what was left goes, with a fight on or not
+    CHECK(r.step(true, false, true) == 0 && !r.on);
+    BlowProof f;
+    CHECK(f.step(true, true, true) == -1 && f.on && f.step(false, false, true) == 0);
+    BlowProof d;  // our ped changes in mid-fight, and the proof comes along or not
+    d.step(true, false, false), d.step(false, true, false);
+    BlowProof e = d;
+    CHECK(d.due(true, false) && d.step(true, false, true) == 0 && !d.on);
+    CHECK(e.due(true, true) && e.step(true, true, true) == -1 && e.on && e.step(false, false, true) == 0);
+    BlowProof s;  // a script's proof on the new ped, no fight of ours: not looked at
+    s.step(true, false, false);
+    CHECK(!s.due(true, false));
+}
+
 static void steps() {
     const uint64_t never = 1'000'000;
     CHECK(!reactionCut(5000, 1.0f) && !reactionCut(kReactionKeepMs - 1, 4.0f) && reactionCut(kReactionKeepMs, 1.6f));
@@ -213,6 +233,7 @@ static void steps() {
 int main() {
     everyBlowOnce();
     whatIsSaid();
+    blowProof();
     steps();
     std::printf("melee_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

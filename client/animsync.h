@@ -1663,13 +1663,13 @@ void meleeGuard(Ped me, uint64_t now);
 // Our ped proof against blows while copies strike it (anim::kMeleeProof), so that every blow of theirs can be shown: it
 // still reacts to them, and its player's real hits come as HURT. Its other proofs, and this one if a script set it, are
 // left as they are.
-struct MeleeProof { bool on = false, had = false, broken = false; Ped who{}; uint64_t until = 0; } g_meleeProof;
+struct MeleeProof { anim::BlowProof is; bool broken = false; Ped who{}; uint64_t until = 0; } g_meleeProof;
 
-bool guardedMeleeProof(Ped p, bool on, bool& had) {
+bool guardedMeleeProof(Ped p, anim::BlowProof& is, bool newPed, bool want) {
     __try {
         const int proofs = vh::invoke<int>(0x05EF7715930F2528ull, p);  // GET_ENTITY_PROOFS
-        had = (proofs & anim::kMeleeProof) != 0;
-        if (had != on) ENTITY::SET_ENTITY_PROOFS(p, proofs ^ anim::kMeleeProof, FALSE);
+        const int to = is.step(newPed, want, (proofs & anim::kMeleeProof) != 0);
+        if (to >= 0) ENTITY::SET_ENTITY_PROOFS(p, to ? proofs | anim::kMeleeProof : proofs & ~anim::kMeleeProof, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -1677,20 +1677,15 @@ bool guardedMeleeProof(Ped p, bool on, bool& had) {
 // Every frame, and when a copy is about to strike us. True: our ped is proof now.
 bool meleeProof(Ped me, uint64_t now) {
     MeleeProof& g = g_meleeProof;
-    if (g.on && me != g.who) g.on = false;  // a new ped of ours (respawned)
-    const bool want = !g.broken && now < g.until && me.valid();
-    if (want == g.on || !me.valid()) return g.on;
-    bool had = false;
-    if ((want || !g.had) && !guardedMeleeProof(me, want, had)) {
+    if (g.broken || !me.valid()) return false;
+    const bool newPed = me != g.who, want = now < g.until;
+    if (g.is.due(newPed, want) && !guardedMeleeProof(me, g.is, newPed, want)) {
         g.broken = true;
-        g.on = false;
         logf("melee: SET_ENTITY_PROOFS failed (guarded): with little health a copy fighting us only faces us");
         return false;
     }
-    if (want) g.had = had;
-    g.on = want;
     g.who = me;
-    return g.on;
+    return g.is.on;
 }
 
 // A copy fighting us plays the moves its player makes, and only those (on 12-12 a copy left to the fighting AI grabbed a
