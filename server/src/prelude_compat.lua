@@ -197,6 +197,24 @@ function __vimp_convar(name)
 	end
 end
 
+-- ---- the server's console ---------------------------------------------------------------------------
+-- RegisterConsoleListener(fn(channel, message)): every line the console prints, from the next server tick on.
+-- Values of secret convars (passwords, keys, tokens) are replaced by ***. A listener's own prints are not given back.
+if IS_SERVER then
+	local consoleListeners = {}
+	function RegisterConsoleListener(fn)
+		consoleListeners[#consoleListeners + 1] = fn
+		host.console_listening()
+	end
+	function GetConsoleBuffer() return host.console_buffer() end
+	function __vimp_console(channel, message)
+		for _, fn in ipairs(consoleListeners) do
+			local ok, e = pcall(fn, channel, message)
+			if not ok then print('console listener: ' .. tostring(e)) end
+		end
+	end
+end
+
 -- ---- commands and access control (ACE) --------------------------------------------------------------
 if host.commands then
 	function GetRegisteredCommands()
@@ -356,6 +374,12 @@ if IS_SERVER then
 	function FlagServerAsPrivate() end
 	function EnableEnhancedHostSupport() end
 	function ScheduleResourceTick() end
+	function SetPlayerCullingRadius(player, radius)
+		host.set_player_culling_radius(tonumber(player), tonumber(radius))
+	end
+	function SetEntityDistanceCullingRadius(net, radius)
+		host.set_entity_distance_culling_radius(tonumber(net), tonumber(radius))
+	end
 	function SetPlayerRoutingBucket(player, bucket)
 		host.set_player_bucket(tonumber(player) or 0, tonumber(bucket) or 0)
 	end

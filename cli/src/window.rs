@@ -1159,7 +1159,7 @@ fn check_setting(key: &str, value: &str) -> Result<Option<String>, String> {
         "language" => crate::locales::check(v).map(Some),
         "name" => Ok(Some(clean_name(v)).filter(|n| !n.is_empty())),
         "larp" if crate::is_layer(std::path::Path::new(v)) => Ok(Some(v.to_string())),
-        "larp" => Err(format!("{v} is not a game folder VI:MP knows: no larp (or a fork of it), VIctory, VIctory Bogdy or Darner in it")),
+        "larp" => Err(format!("{v} is not a game folder VI:MP knows: no larp (or a fork of it), VIctory, VIctory Bogdy, VIctory Suspect or Darner in it")),
         "runtime" => crate::Family::parse(v).map(|f| f.map(|f| f.word().to_string())),
         "console" if v.eq_ignore_ascii_case("auto") => Ok(None),
         "console" => match v.to_ascii_lowercase().as_str() {
@@ -1337,6 +1337,9 @@ fn find_layers() -> Vec<crate::runtime::Runtime> {
             known.extend(entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
         }
         known.insert(0, vb);
+    }
+    if let Some(home) = crate::runtime::Runtime::suspect_home() {
+        known.extend(crate::runtime::Runtime::suspect_versions(&home));
     }
     // LarpCity / CNF builds that AmericasLauncher installed under %LOCALAPPDATA%.
     known.extend(crate::runtime::americas_launcher_layers());
@@ -1964,11 +1967,12 @@ impl Host {
                         "Pick larp.exe (in larp's bin folder) or your fork's program (vodka.exe, minixs.exe...)",
                     ),
                     Some("victory") => ("VIctory or a fork (victory.exe)\0victory.exe\0\0", "Pick victory.exe (VIctory, or a fork such as Raptor)"),
+                    Some("suspect") => ("VIctory Suspect (victory-suspect.exe)\0victory-suspect.exe\0\0", "Pick victory-suspect.exe (VIctory Suspect)"),
                     Some("bogdy") => ("VIctory Bogdy (victory-amd.exe, bogdy.exe)\0victory-amd.exe;bogdy.exe\0All programs\0*.exe\0\0", "Pick victory-amd.exe (VIctory Bogdy)"),
                     Some("darner") => ("Darner (darner.exe)\0darner.exe\0\0", "Pick darner.exe (in Darner's bin folder)"),
                     _ => (
-                        "Game layer (larp and its forks, VIctory, VIctory Bogdy, Darner)\0*.exe\0\0",
-                        "Pick the game layer's program: larp.exe or a fork's (vodka.exe, minixs.exe...), victory.exe, victory-amd.exe or darner.exe",
+                        "Game layer (larp and its forks, VIctory, VIctory Bogdy, VIctory Suspect, Darner)\0*.exe\0\0",
+                        "Pick the game layer's program: larp.exe or a fork's (vodka.exe, minixs.exe...), victory.exe, victory-amd.exe, victory-suspect.exe or darner.exe",
                     ),
                 };
                 let picked = match what.as_str() {

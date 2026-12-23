@@ -270,8 +270,10 @@ jobs:
           }
           cmake -S $vh -B "$vh/build" -A x64
           if ($LASTEXITCODE) { throw 'ViceHook configure failed' }
-          cmake --build "$vh/build" --config Release --parallel --target ViceHook overlaytest
+          cmake --build "$vh/build" --config Release --parallel --target ViceHook overlaytest nativelocktest
           if ($LASTEXITCODE) { throw 'ViceHook build failed' }
+          & "$vh/build/Release/nativelocktest.exe"
+          if ($LASTEXITCODE) { throw 'ViceHook nativelocktest failed' }
 
       - name: Save the ViceHook SDK
         if: steps.scope.outputs.changed == 'true' && github.event_name == 'push' && steps.vicehook-cache.outputs.cache-hit != 'true'

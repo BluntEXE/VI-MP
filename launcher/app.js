@@ -579,6 +579,9 @@
     // Its banner (load_server_banner): `s.banner` is the one it says it has, `s.photo` the picture once the host
     // has it. Asked for here, once for each, when the server is first looked at: the list does not carry banners.
     askBanner(s);
+    // Refreshes rebuild the panel. Only carry the password over for the same server.
+    const previous = $('#join-pw');
+    const focused = previous && previous === document.activeElement;
     d.innerHTML = `
       <div class="photo" style="${s.photo ? `background-image:url('${esc(s.photo)}')` : ''}"><div class="over"><div class="mode dmode"><i class="mdot ${m[1]}"></i>${esc([m[0], s.language].filter(Boolean).join(' · '))}${s.official ? `<span class="tag official">${esc(t('tag.official'))}</span>` : ''}</div><div class="title">${s.icon ? icon(s) : ''}<h2 class="${titleFit(s.name)}" title="${esc(s.name)}">${esc(s.name)}</h2></div></div></div>
       <div class="stripe"><i></i><i></i><i></i></div>
@@ -594,19 +597,27 @@
         ${shown.length ? `<div><h3>${esc(t('detail.playing'))}</h3><div class="who">${shown.map((p) => `<div><b title="${esc(p.name)}">${esc(p.name)}</b>${p.ping > 0 ? ` <span>${p.ping} ${esc(t('unit.ms'))}</span>` : ''}</div>`).join('')}${more > 0 ? `<div>${esc(tn('detail.more', more))}</div>` : ''}</div></div>` : ''}
       </div>
       <div class="enter">
-        ${s.locked && can ? `<label class="field pw"><input id="join-pw" type="password" placeholder="${esc(t('detail.password'))}" spellcheck="false"></label>` : ''}
+        ${s.locked && can ? `<label class="field pw"><input id="join-pw" data-server="${esc(s.id)}" type="password" placeholder="${esc(t('detail.password'))}" spellcheck="false"></label>` : ''}
         ${connectButton(s, can)}
         <div class="btn2" id="copy">${esc(t('detail.copy'))}</div>
         ${s.public || s.manual || s.fav || s.recent ? `<div class="btn2 icon" id="invite" title="${esc(t('detail.invite'))}: ${esc(t('detail.invite.title'))}" aria-label="${esc(t('detail.invite'))}">${LINK}</div>` : ''}
         ${inRecent() && s.recent ? `<div class="btn2 rm" id="rm-one" title="${esc(t('detail.forget'))}: ${esc(t('list.rm.recent'))}">${TRASH}</div>`
           : s.manual ? `<div class="btn2 rm" id="rm-one" title="${esc(t('common.remove'))}: ${esc(t('detail.remove.title'))}">${TRASH}</div>` : ''}
       </div>`;
+    const input = $('#join-pw');
+    if (input && previous && previous.dataset.server === s.id) {
+      input.value = previous.value;
+      if (focused) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
+      }
+    }
   }
 
   // ---- settings ----
   // Functions, not lists: their labels follow the language.
   const OPTS = () => ({
-    runtime: [['', t('opt.runtime.auto')], ['larp', t('opt.runtime.larp')], ['victory', t('opt.runtime.victory')], ['bogdy', t('opt.runtime.bogdy')], ['darner', 'Darner'], ['custom', t('opt.runtime.custom')]],
+    runtime: [['', t('opt.runtime.auto')], ['larp', t('opt.runtime.larp')], ['victory', t('opt.runtime.victory')], ['bogdy', t('opt.runtime.bogdy')], ['suspect', t('opt.runtime.suspect')], ['darner', 'Darner'], ['custom', t('opt.runtime.custom')]],
     console: [['', t('opt.console.auto')], ['x', t('opt.console.x')], ['s', t('opt.console.s')]],
     base_save: [['off', t('opt.base_save.off')], ['on', t('opt.base_save.on')]],
     auto_update: [['auto', t('opt.update.auto')], ['notify', t('opt.update.notify')], ['off', t('opt.update.off')]],
@@ -941,6 +952,8 @@
       window.vimp.notice({ kind: 'info', text: t('mac.windows') });
       return;
     }
+    const password = $('#join-pw');
+    if (password && view !== st.view) password.value = '';
     st.view = view;
     st.confirm = null;
     document.querySelectorAll('#nav a').forEach((a) => a.classList.toggle('on', a.dataset.view === view));
@@ -1643,11 +1656,14 @@
       return;
     }
     if (!s || !alive(s) || s.players >= s.slots || waitForGame(s)) return;
-    const pw = s.locked ? ($('#join-pw') || {}).value || '' : '';
-    if (s.locked && !pw) { $('#join-pw').focus(); return window.vimp.notice({ kind: 'info', text: t('toast.password', { name: s.name }) }); }
+    const password = $('#join-pw');
+    if (s.locked && (!password || !password.value)) { password?.focus(); return window.vimp.notice({ kind: 'info', text: t('toast.password', { name: s.name }) }); }
     startJoin(s);
     const payload = { cmd: 'play', launcherLanguage: pickLang(I18N.pref), id: s.id, serverName: s.name, resources: (s.resources || []).join('\n') };
-    if (s.locked) payload.password = pw;
+    if (s.locked) {
+      payload.password = password.value;
+      password.value = '';
+    }
     send(payload);
   };
   // Refresh: the host asks every server again and answers with a new state; the button spins until then
@@ -2247,13 +2263,13 @@
         : 'C:\\Larp';
       later(() => window.vimp.picked({ what: m.what, path }));
     } else if (m.cmd === 'setup_check') {
-      const p = m.larp.trim(), names = { larp: 'larp', victory: 'VIctory', darner: 'Darner' };
-      const fam = /vodka|larp|minixs/i.test(p) ? 'larp' : /raptor|victory/i.test(p) ? 'victory' : /darner/i.test(p) ? 'darner' : null;
+      const p = m.larp.trim(), names = { larp: 'larp', suspect: 'VIctory Suspect', victory: 'VIctory', darner: 'Darner' };
+      const fam = /suspect/i.test(p) ? 'suspect' : /vodka|larp|minixs/i.test(p) ? 'larp' : /raptor|victory/i.test(p) ? 'victory' : /darner/i.test(p) ? 'darner' : null;
       let layer;
       if (!p) layer = { ok: false, text: 'No folder yet.', other: null };
-      else if (!fam) layer = { ok: false, text: `${p} is not a game folder VI:MP knows: no bin\\larp.exe, vodka.exe, bin\\darner.exe or victory.exe`, other: null };
+      else if (!fam) layer = { ok: false, text: `${p} is not a game folder VI:MP knows: no bin\\larp.exe, vodka.exe, bin\\darner.exe, victory-suspect.exe or victory.exe`, other: null };
       else {
-        const exe = fam === 'victory' ? 'victory.exe' : fam === 'darner' ? 'bin\\darner.exe' : /vodka/i.test(p) ? 'vodka.exe' : 'bin\\larp.exe';
+        const exe = fam === 'suspect' ? 'victory-suspect.exe' : fam === 'victory' ? 'victory.exe' : fam === 'darner' ? 'bin\\darner.exe' : /vodka/i.test(p) ? 'vodka.exe' : 'bin\\larp.exe';
         const build = /vodka/i.test(p) ? 'VODKA' : /raptor/i.test(p) ? 'VIctory Raptor' : names[fam];
         layer = { ok: true, text: `${build} found: ${p}\\${exe}`, family: fam, build, label: `${build} · ${p.split('\\').pop()}`, root: p, mods: `${p}\\mods` };
       }

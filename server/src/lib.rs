@@ -43,6 +43,7 @@ pub mod stream;
 pub mod sync;
 pub mod traffic;
 pub mod uids;
+pub mod udprecv;
 pub mod upnp;
 pub mod world;
 pub mod world_objects;
@@ -369,6 +370,8 @@ impl Config {
 struct TickScratch {
     ids: Vec<u16>,
     cand: Vec<u16>,
+    /// Entities with their own radius can be outside the observer's grid search.
+    custom_range: Vec<u16>,
     moved: Vec<Moved>,
     scope_in: Vec<u16>,
     scope_out: Vec<u16>,
@@ -522,6 +525,8 @@ struct Player {
     watches: Option<u16>,
     /// Routing bucket (FiveM: SetPlayerRoutingBucket); only entities in the same bucket are visible.
     bucket: i32,
+    /// How far this player sees, independent of how far others see their ped.
+    culling_radius: Option<f32>,
     /// Dead, as its HEALTH node last said.
     dead: bool,
     /// vimp_client_logs: the file its log goes to (relative to client_logs_dir), once it offered it and was asked.
@@ -903,6 +908,8 @@ struct Entity {
     kept_since: Option<u64>,
     /// Routing bucket; player entities use the same number as their [`Player::bucket`].
     bucket: i32,
+    /// How far away observers can see this entity. Goes away with the network ID.
+    culling_radius: Option<f32>,
 }
 
 impl Entity {
@@ -928,6 +935,7 @@ impl Entity {
             jacked: BTreeMap::new(),
             kept_since: None,
             bucket: entities::DEFAULT_BUCKET,
+            culling_radius: None,
         }
     }
 }
@@ -1017,6 +1025,8 @@ pub struct Core {
     /// one since may still be listed: check `sees`). Ascending.
     seers: HashMap<u16, Vec<u16>>,
     kicked: HashMap<SocketAddr, Kicked>,
+    /// `quit [reason]` was asked for (admin.rs): main.rs puts everyone out and stops the server.
+    quit: Option<String>,
     /// By player (see `far_seat_waits`).
     far_seats: BTreeMap<u16, FarSeat>,
     /// New players are asked about before they join (see `deferral`).
@@ -1160,6 +1170,7 @@ impl Core {
             grid_min: spatial::GRID_MIN_ENTITIES,
             seers: HashMap::new(),
             kicked: HashMap::new(),
+            quit: None,
             ask: false,
             pending: BTreeMap::new(),
             next_temp: deferral::TEMP_IDS,
@@ -1349,6 +1360,23 @@ impl Core {
             r => ("kicked from the server", format!("Kicked: {r}")),
         };
         self.put_out(id, short, &full, &full)
+    }
+
+    /// Asks main.rs to stop the server (`quit`): every player is put out with `reason`, then the resources stop.
+    pub fn request_quit(&mut self, reason: &str) {
+        self.quit = Some(reason.trim().to_string());
+    }
+
+    /// The `quit` asked for since the last call, with its reason (empty: none given).
+    pub fn take_quit(&mut self) -> Option<String> {
+        self.quit.take()
+    }
+
+    /// Puts every player out, joined or still connecting, with `reason` on their screen. How many.
+    pub fn put_out_all(&mut self, reason: &str) -> usize {
+        let ids: Vec<u16> = self.players.keys().chain(self.pending.keys()).copied().collect();
+        let why = format!("server stopping: {reason}");
+        ids.into_iter().filter(|&id| self.put_out(id, "the server is shutting down", reason, &why)).count()
     }
 
     /// Game files (integrity.rs): the releases to look up, for the caller to answer with `set_official`.
@@ -1885,6 +1913,26 @@ impl Core {
 
     pub fn entity_bucket(&self, net: u16) -> Option<i32> {
         self.entities.get(&net).map(|e| e.bucket)
+    }
+
+    /// SetPlayerCullingRadius: zero restores the server range on the next scope tick.
+    pub fn set_player_culling_radius(&mut self, id: u16, metres: f32) -> bool {
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        if !metres.is_finite() || metres < 0.0 {
+            return false;
+        }
+        p.culling_radius = (metres > 0.0).then_some(metres);
+        true
+    }
+
+    /// SetEntityDistanceCullingRadius: zero lets each observer's range decide again.
+    pub fn set_entity_distance_culling_radius(&mut self, net: u16, metres: f32) -> bool {
+        let Some(e) = self.entities.get_mut(&net) else { return false };
+        if !metres.is_finite() || metres < 0.0 {
+            return false;
+        }
+        e.culling_radius = (metres > 0.0).then_some(metres);
+        true
     }
 
     pub fn set_player_routing_bucket(&mut self, id: u16, bucket: i32) -> bool {
@@ -2737,6 +2785,7 @@ impl Core {
                 state_writes: combat::Bucket::new(STATE_BURST),
                 npcs: false,
                 bucket: entities::DEFAULT_BUCKET,
+                culling_radius: None,
                 dead: false,
                 last_hurt: None,
                 death: None,
@@ -4948,7 +4997,6 @@ impl Core {
             self.log.push(format!("objects: {} tracked ({} accepted, {} deduped, {} refused)", self.world_objects.len(), o.0, o.1, o.2));
         }
 
-        let (rin, rout) = (self.cfg.range_in * self.cfg.range_in, self.cfg.range_out * self.cfg.range_out);
         // The buffers of this tick are the last tick's, emptied: no allocation per player per tick.
         let mut sc = std::mem::take(&mut self.scratch);
         sc.ids.clear();
@@ -4956,7 +5004,16 @@ impl Core {
         // Entities by place, for who is in range of whom (a world of few entities is scanned as it was).
         let grid_on = self.entities.len() >= self.grid_min;
         if grid_on {
-            self.grid.rebuild(self.entities.iter().filter_map(|(&net, e)| e.pose.map(|(_, p)| (net, p.pos))));
+            // Check custom radii separately so one far-visible entity does not widen every grid search.
+            sc.custom_range.clear();
+            self.grid.rebuild(self.entities.iter().filter_map(|(&net, e)| {
+                let (_, pose) = e.pose?;
+                if e.culling_radius.is_some() {
+                    sc.custom_range.push(net);
+                    return None;
+                }
+                Some((net, pose.pos))
+            }));
         }
         for k in 0..sc.ids.len() {
             let id = sc.ids[k];
@@ -4970,7 +5027,7 @@ impl Core {
             if p.mods == ModSync::Waiting && p.tx.bulk_waiting() == 0 {
                 p.hello_mods(id, &self.entities);
             }
-            let TickScratch { moved, scope_in, scope_out, prio_cands, prio_flat, prio_range, cand, .. } = &mut sc;
+            let TickScratch { moved, scope_in, scope_out, prio_cands, prio_flat, prio_range, cand, custom_range, .. } = &mut sc;
             moved.clear();
             scope_in.clear();
             scope_out.clear();
@@ -4982,11 +5039,17 @@ impl Core {
             // Who could be in range: from the grid cells around it (the same ones, in the same order, as all of them
             // would give), or all of them (no pose yet: it sees everyone; or too few for a grid to pay).
             cand.clear();
-            match (me, grid_on) {
+            let rin = p.culling_radius.unwrap_or(self.cfg.range_in);
+            let rout = p.culling_radius.map_or(self.cfg.range_out, |r| r + RANGE_HYSTERESIS);
+            // Resources can ask for map-wide ranges. A scan bounds the work by the entity count.
+            match (me, grid_on && rin <= MAX_RANGE) {
                 (Some(m), true) => {
-                    self.grid.near(m.pos, rout, cand);
+                    self.grid.near(m.pos, rout * rout, cand);
                     if let Some(w) = watched {
-                        self.grid.near(w.pos, rout, cand);
+                        self.grid.near(w.pos, rout * rout, cand);
+                    }
+                    if watched.is_some() || !custom_range.is_empty() {
+                        cand.extend_from_slice(custom_range);
                         cand.sort_unstable();
                         cand.dedup();
                     }
@@ -5005,7 +5068,12 @@ impl Core {
                 // A player with no pose yet sees everyone; then within range, with hysteresis.
                 // How near it is to them, or to the player they watch.
                 let near = me.map(|me| me.dist2(&pose).min(watched.map_or(f32::INFINITY, |w| w.dist2(&pose))));
-                let keep = near.is_none_or(|d| d <= if p.sees.contains(&net) { rout } else { rin });
+                let radius = if p.sees.contains(&net) {
+                    e.culling_radius.map_or(rout, |r| r + RANGE_HYSTERESIS)
+                } else {
+                    e.culling_radius.unwrap_or(rin)
+                };
+                let keep = near.is_none_or(|d| d <= radius * radius);
                 if !keep {
                     continue;
                 }

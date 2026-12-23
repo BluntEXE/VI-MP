@@ -172,9 +172,10 @@ gets the list; nothing on the server changed for it, and a 0.2.x server passes a
 0.2.x client ignores the nodes. A copy is dressed in the list only if its model is its player's (a copy made as
 `fallback_model` is not), one copy at a time: an outfit is made, given the copy's own body and filled with the items
 that have a slot (`outfit_body`), their bodies added to the game's list of allowed bodies (`outfit_allow`), requested,
-applied once
-loaded (given up after 10 s, 3 attempts 2 s apart), kept 8 s and released; 1.5 s after the apply what the copy wears
-is read back and the copy is dressed again while items are missing and each pass helps (at most 4 passes).
+applied once loaded (given up after 10 s, 3 attempts 2 s apart), kept 8 s and released; 1.5 s after the apply what the
+copy wears is read back and the copy is dressed again while items are missing and each pass helps (at most 4 passes).
+The next copy starts as soon as one is read back, not when its outfit is released (at most 6 kept at once): copies
+never dressed before those that change clothes, the nearest first, and a longer wait counts as being nearer.
 
 VEHSTATE flags: bit 0 burnout, bit 1 headlights on, bit 2 high beams, bit 3 siren, bits 4 and 5 left and
 right indicators (a copy shows them; a client does not send them yet: no reader of a vehicle's indicators is known), bit 6 the sender could read the lights, bit 7 paint items follow (u32 PAINT1 item, u32 PAINT2 item; 0: not said, the copy keeps its own).
@@ -453,7 +454,7 @@ any other stays in its own game. The game that made it owns it (`client/propsync
 
 The server (`server/src/props.rs`) keeps up to 64 props of a player and 4096 in all, none farther than 300 m from its
 player when told, and takes 40 messages a second from one (burst 400: what waited through an outage comes at once). It
-shows each to the players in the routing bucket it was made in, by the same ranges as players, looked at four times a
+shows each to the players in the routing bucket it was made in, using the server range, checked four times a
 second, so who comes later sees it where it is. It is taken away when its game says so or its player leaves. One it
 refuses is answered with PROP_GONE to its own game, which asks again after 5 s. With resources running, their
 `propAttachEvent` can refuse one attached to another player or someone else's vehicle, answered the same way and taken
@@ -744,8 +745,10 @@ choice of key was made before HELLO.
   quiet and it brakes to a stop in 0.5 s. A new pose that moves the point it follows is eased in over
   `vimp_error_blend_ms` like a person's; a step past `car_snap` (15 m) puts it there. Until then a car aimed 80 ms
   past the time people are shown at, at most 60 ms past its newest pose. Nothing changes on the wire.
-- Range: an entity enters your view within 300 m and leaves beyond 350 m (`--range`). A player with
-  no pose yet sees every entity that has one. Entering sends ENTITY and then every node; leaving
+- Range: players, vehicles and NPCs enter your view within 300 m by default (`--range`) and leave 50 m
+  beyond the entry radius. The server uses `SetEntityDistanceCullingRadius` first, then the observer's
+  `SetPlayerCullingRadius`, then the server default. A player with no pose yet sees every entity that
+  has one in the same bucket. Entering sends ENTITY and then every node; leaving
   sends GONE.
 - A player who sends nothing for 20 s is dropped, with all its entities. A client that hears nothing
   from the server for 8 s joins again. A client that gets no pose of an entity for 5 s removes it.

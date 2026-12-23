@@ -471,6 +471,11 @@ function __vimp_command(name, src, raw)
 	spawn_for(fn, function() fn(src, args, raw) end, src)
 end
 function ExecuteCommand(line) host.execute(line) end
+if IS_SERVER then
+	-- As ExecuteCommand('start name'), and whether it will be done; it is, once the calling handler has returned.
+	function StartResource(name) return host.start_stop('start', tostring(name)) end
+	function StopResource(name) return host.start_stop('stop', tostring(name)) end
+end
 
 -- ---- convars ---------------------------------------------------------------------------------------
 function GetConvar(name, def) return host.get_convar(name) or def end
