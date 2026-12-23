@@ -669,7 +669,8 @@ at `+0x40`. With the byte at `+0x21` set, the task above (type `0x89`) starts th
 wait, walk up first or play an opener of its own. The other fields are left at 0, their use is not known.
 
 A copy's blow takes real health from our ped, up to all 170 at once (*seen* 2026-12-23). `SET_ENTITY_PROOFS` bit 16 stops
-that and leaves the reaction, the grabs and the falls: 0 health lost in 230 blows with it, dead twice in 80 without it.
+that and leaves the reaction, the grabs and the falls: our health did not move in the runs with it, and we died in three
+of the runs without it.
 What `APPLY_DAMAGE_TO_PED` takes with fists' hash still goes through.
 
 ## The player's Interface settings (`client/gamehud.h`)

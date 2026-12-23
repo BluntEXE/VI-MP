@@ -203,9 +203,9 @@ inline bool ownMove(uint32_t current, bool reaction, uint32_t wanted, uint32_t p
     return current && !reaction && current != wanted && current != playing && !aiFights;
 }
 
-// A copy knocked down here lies for up to 6 s (23-12), whatever its player does. Once its player has gone from there it
-// gets up at once and follows.
-constexpr uint64_t kReactionKeepMs = 600;
+// A copy knocked out here lies for up to 6 s (23-12), whatever its player does. After the longest of the other falls (2.6 s)
+// it gets up at once if its player has gone from there, and follows.
+constexpr uint64_t kReactionKeepMs = 2600;
 inline bool reactionCut(uint64_t sinceMs, float offPoseM) { return sinceMs >= kReactionKeepMs && offPoseM > kMeleeLeashM; }
 
 // What to do this frame with the move a copy is told. `plays`: it plays that move now; `current`: the move it plays (0
