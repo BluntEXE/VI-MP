@@ -3,6 +3,7 @@
 // neighbours, straight and on the curve, and compared with where it really was. The curve must not be worse.
 //   interp_test [testdata/rec-larp1.csv]
 #include "interp.h"
+#include "jitter.h"
 
 #include <algorithm>
 #include <cmath>
@@ -51,10 +52,10 @@ static std::vector<Row> load(const char* path) {
     return rows;
 }
 
-// ---- a car drawn in the present against one drawn behind it (vimp.cpp carTime), no game ----
+// ---- compare immediate and delayed playback in a simulation ----
 // A drive scripted through a straight, a long bend, hard braking, a sharp turn and a pull away. Its driver sends a pose
 // every 50 ms (its velocity and its spin, measured since its pose before); each one comes `lat` ms later plus up to
-// `jit` ms. Every 16 ms the receiver works out the point its copy follows, the old way and the new, and how far that is
+// `jit` ms. Every 16 ms the receiver works out the point its copy follows, with different delays, and how far that is
 // from where the car really is at that moment, and how far that point jumps when a pose comes (what error_blend_ms
 // eases in). The copy's physics and its pull add their own lag to both; this is the point it follows.
 struct SimPose {
@@ -110,9 +111,12 @@ static void simPoint(const std::vector<SimPose>& known, double t, bool present, 
 }
 struct SimResult {
     double meanOff = 0, worstOff = 0, meanJump = 0, worstJump = 0;
+    double meanPathError = 0;
+    int predicted = 0;
 };
 // way 0: the old (80 ms past the shown time, at most 60 past the newest pose), 1: the present, straight past the
-// newest pose, 2: the present, turning at its spin.
+// newest pose, 2: the present, turning at its spin, 3: buffered, also turning past the newest pose.
+// Compare each with the driver now and with the path at the displayed time.
 static SimResult simulate(int lat, int jit, int way) {
     std::vector<SimCar> truth;  // every ms
     SimCar c;
@@ -137,6 +141,12 @@ static SimResult simulate(int lat, int jit, int way) {
     }
     int delay = lat + jit + 50;  // what the adaptive delay settles at: the poses' lateness and one interval
     if (delay < 70) delay = 70;
+    jitter::Params settings;
+    settings.minMs = 70;
+    const auto car = jitter::vehicleParams(settings);
+    jitter::Lateness recent;
+    jitter::Delay playback;
+    double newest = -1;
     SimResult r;
     int n = 0, jumps = 0;
     float prev[3] = {}, prevVel[3] = {};
@@ -146,14 +156,24 @@ static SimResult simulate(int lat, int jit, int way) {
         size_t before = knownN;
         std::vector<SimPose> known;
         for (size_t i = 0; i < sent.size(); ++i)
-            if (arrives[i] <= now) known.push_back(sent[i]);
+            if (arrives[i] <= now) {
+                known.push_back(sent[i]);
+                if (way == 3 && sent[i].t > newest) {
+                    newest = sent[i].t;
+                    recent.add(static_cast<int32_t>(arrives[i] - newest), static_cast<uint64_t>(now), car.window);
+                }
+            }
         std::sort(known.begin(), known.end(), [](const SimPose& a, const SimPose& b) { return a.t < b.t; });
         knownN = known.size();
+        if (way == 3)
+            delay = static_cast<int>(std::lround(playback.step(recent.target(car), static_cast<uint64_t>(now), car)));
         double rt = now - delay, t;
         if (way == 0) t = std::max(rt, std::min(rt + 80, known.back().t + 60));
+        else if (way == 3) t = rt;
         else t = std::max(rt, std::min(now, known.back().t + 300));
+        if (t > known.back().t) ++r.predicted;
         float pt[3];
-        simPoint(known, t, way != 0, way == 2, pt);
+        simPoint(known, t, way != 0, way >= 2, pt);
         const SimCar& real = truth[static_cast<size_t>(now)];
         double off = std::hypot(pt[0] - real.pos[0], pt[1] - real.pos[1]);
         r.meanOff += off;
@@ -168,10 +188,12 @@ static SimResult simulate(int lat, int jit, int way) {
         }
         // Its motion: from the truth's speed and heading at that time (near enough for the point it follows).
         const SimCar& at = truth[static_cast<size_t>(std::max(0.0, std::min(t, 13000.0)))];
+        r.meanPathError += std::hypot(pt[0] - at.pos[0], pt[1] - at.pos[1]);
         for (int k = 0; k < 3; ++k) prev[k] = pt[k];
         simVel(at, prevVel);
         have = true;
     }
+    r.meanPathError /= n;
     r.meanOff /= n;
     r.meanJump /= jumps ? jumps : 1;
     return r;
@@ -235,6 +257,87 @@ int main(int argc, char** argv) {
         check(!interp::hermite(p0, v, p1, v, 1.0f, 0.5f, pos, vel), "a span of 1 s (poses lost): straight");
         check(!interp::hermite(p0, v, p1, v, 0.0f, 0.5f, pos, vel), "a span of 0: straight");
     }
+
+    // Recorded vehicle heading and GET_ENTITY_ROTATION (order 2), in radians.
+    {
+        auto checkYaw = [](float heading, float pitch, float roll, float z) {
+            const float yaw = interp::bikeYaw(heading, pitch, roll);
+            check(std::fabs(std::remainder(yaw - z, interp::kTwoPi)) < 1e-5f, "a leaning vehicle keeps its Euler yaw");
+        };
+        checkYaw(0.630719721f, 0.078047961f, -0.866616726f, 0.882669389f);
+        checkYaw(3.85597873f, -0.0387905464f, 0.81760788f, -2.22342587f);
+        checkYaw(3.88920403f, 0.00453444477f, -0.404117048f, -2.35107231f);
+        checkYaw(5.60012007f, -0.0376819856f, -0.108774848f, -0.688080907f);
+        check(interp::bikeYaw(5.0f, 0, 0) == 5.0f, "a level vehicle keeps its heading");
+        for (float sign : {-1.0f, 1.0f}) {
+            float h = sign * 0.01f;
+            float yaw = interp::bikeYaw(h, 0.1f, 0.4f);
+            check(std::fabs(interp::bikeYaw(h + interp::kTwoPi, 0.1f, 0.4f) - interp::kTwoPi - yaw) < 1e-5f,
+                  "equivalent headings stay one turn apart");
+            check(interp::bikeYaw(h, sign * 1.25f, 0.4f) == h && interp::bikeYaw(h, 0.1f, sign * 1.57f) == h,
+                  "keep heading near a vertical pitch or roll");
+            check(std::fabs(interp::bikeYaw(h, 0.1f, sign * 1.24999f) - h) < 1e-4f,
+                  "the yaw correction fades out before the fallback");
+        }
+    }
+
+    constexpr float deg = 1.0f / 57.29578f;
+    check(!interp::carAngleOff(0.0f, 2.0f * deg), "allow exactly two degrees");
+    for (float sign : {-1.0f, 1.0f}) {
+        check(interp::carAngleOff(0.0f, sign * 6.0f * deg), "a six-degree tilt exceeds the tolerance");
+        check(!interp::carAngleOff(sign * -50.4f * deg, sign * 310.0f * deg), "same heading across a turn");
+        check(interp::carAngleOff(sign * -47.0f * deg, sign * 310.0f * deg), "three degrees across a turn");
+    }
+
+    for (float sign : {-1.0f, 1.0f}) {
+        auto lean = [sign](float roll, float prev, float target, uint64_t frame) {
+            return sign * interp::bikeLean(sign * roll, sign * prev, sign * target, frame);
+        };
+        check(lean(.72f, .72f, .8f, 20) == .72f, "leave a settled lean alone");
+        check(lean(0, 3.14f, .6f, 30) == 0 && lean(.4f, -.3f, .7f, 20) == .4f, "never undo a recovery");
+        check(lean(0, 0, .7f, 0) == 0 && lean(0, 0, .7f, 101) == 0, "ignore lost timing");
+        const float quick = lean(-.2f, -.2f, .4f, 20);
+        const float slow = lean(-.2f, -.2f, .4f, 40);
+        check(-.2f < quick && quick < slow && slow < 0, "ease into a reversal at either frame rate");
+        float estimate = 0;
+        auto push = interp::turnImpulse(0, 0, sign * .1f, sign, 60, estimate, true);
+        check(push && *push * sign > 0 && std::fabs(*push) <= .17f, "help a bike through a tight turn");
+        check(!interp::turnImpulse(0, 0, sign * .15f, sign, 30, estimate, true) &&
+              !interp::turnImpulse(0, 0, sign * .1f, sign, 71, estimate, true), "skip a lost turn or long frame");
+    }
+    check(interp::wakeFraction(4, 30, 25, true) < .23f && interp::wakeFraction(4, 30, 25) == 1,
+          "a distant bike can wake without jumping several metres");
+
+    check(std::fabs(interp::wakeFraction(1.0f, 20, 25, true) - 0.625f) < 1e-5f &&
+          interp::wakeFraction(0.5f, 20, 25, true) == 1, "only make up what a bike missed");
+
+    check(interp::bikeCompressed(.08f, .12f, interp::kTwoPi - .03f) &&
+          !interp::bikeCompressed(.02f, .12f, .03f) && !interp::bikeCompressed(-.2f, .12f, .03f) &&
+          !interp::bikeCompressed(.08f, -.27f, .02f) && !interp::bikeCompressed(.08f, .1f, -.08f),
+          "give low bikes room to settle but keep correcting large turns or banks");
+    check(interp::bikeTilt(.2f, 2, 0) == .2f && interp::bikeTilt(.2f, 2, 100) == .2f &&
+          interp::bikeTilt(.2f, -4, 20) == .2f, "ignore stale poses and spins");
+    for (float sign : {-1.0f, 1.0f}) {
+        check(std::fabs(interp::bikeTilt(0, sign, 80) - sign * .05f) < 1e-5f &&
+              interp::bikeTilt(0, sign * 3, 50) == sign * .1f, "limit tilt prediction in time and angle");
+        check(std::fabs(interp::bikePitch(0, sign * .4f, 0, 25) - sign * .04f) < 1e-5f &&
+              std::fabs(interp::bikePitch(0, sign * .4f, sign * 3, 25) - sign * .075f) < 1e-5f,
+              "ease pitch without losing a fast lift or landing");
+    }
+    check(interp::bikePitch(.1f, .12f, 1, 25) == .1f && interp::bikePitch(0, .4f, 1, 101) == 0 &&
+          interp::bikePitch(0, .04f, 1, 40) == .04f, "leave the springs free and never overshoot");
+    check(interp::bikeRise(-1, .2f, .2f, 2.4f) == 2.5f && interp::bikeRise(3, .2f, .2f, 1) == 3,
+          "follow an actual rise without slowing a faster one");
+    check(interp::bikeRise(0, 0, .2f, 1) == 0 && interp::bikeRise(0, .2f, .02f, 1) == 0 &&
+          interp::bikeRise(0, .2f, .2f, -1) == 0, "no rise for a flat pitch, a small gap or a descent");
+    check(interp::bikeOverspeed(61 * 30, 30) && !interp::bikeOverspeed(35 * 30, 30) &&
+          !interp::bikeOverspeed(-61 * 30, 30) && !interp::bikeOverspeed(8 * 4, 4), "ignore ordinary wake speed");
+
+    check(interp::bikeFall(-6, 0, .025f) == -1 && interp::bikeFall(-.3f, 0, .025f) == -.3f,
+          "a supported bike stops accumulating gravity");
+    check(interp::bikeFall(-2, -.05f, .025f) == -2 && interp::bikeFall(1, .01f, .025f) == 1,
+          "leave an actual fall or rise alone");
+    check(interp::bikeFall(-2, 0, 0) == -2 && interp::bikeFall(-2, 0, .2f) == -2, "ignore a lost frame");
 
     // A bend and a straight under braking both need a faster response while the pose is fresh.
     for (float rate : {-0.5f, 0.0f, 0.5f}) {
@@ -327,6 +430,13 @@ int main(int argc, char** argv) {
         float e2[3] = {0, 0.4f, 2.0f};
         check(near3(w, e2, 1e-5f), "the pull toward the pose's angles, held within its most");
     }
+    check(interp::carPoseFresh(-30, 0, 0) && interp::carPoseFresh(-1, 25, 300),
+          "interpolated poses support driving assists even with prediction disabled");
+    check(!interp::carPoseFresh(-30, -1, 300), "wait for the first sample");
+    check(interp::carPoseFresh(0, 30, 300) && interp::carPoseFresh(299, 320, 300) &&
+          !interp::carPoseFresh(300, 330, 300) && !interp::carPoseFresh(0, 30, 0),
+          "stop assisting at the prediction horizon");
+
     // A car past its newest pose: turning at its spin, then braking to a stop.
     {
         float p0[3] = {0, 0, 0}, v[3] = {0, 30, 0}, pos[3], vel[3];
@@ -369,6 +479,10 @@ int main(int argc, char** argv) {
                         o.worstOff, s.meanOff, s.worstOff, tr.meanOff, tr.worstOff);
             std::printf("  %-22s jump %.2f (worst %.2f) jump %.2f (worst %.2f) jump %.2f (worst %.2f)\n", "", o.meanJump,
                         o.worstJump, s.meanJump, s.worstJump, tr.meanJump, tr.worstJump);
+            const SimResult buffered = simulate(lines[l][0], lines[l][1], 3);
+            check(buffered.predicted > 0 && buffered.predicted <= tr.predicted, "predict when a short buffer runs out");
+            check(buffered.meanPathError < tr.meanPathError && buffered.meanOff > tr.meanOff,
+                  "buffering follows the recorded path more closely but falls behind the live driver");
             better = better && tr.meanOff < o.meanOff * 0.5;
             // Its worst is where a turn ends (the spin sent still turns it for a pose): about the straight way's.
             turnBetter = turnBetter && tr.meanOff <= s.meanOff && tr.worstOff <= s.worstOff * 1.1 + 0.01;

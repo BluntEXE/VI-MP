@@ -187,9 +187,9 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 #set vimp_net_budget_kbps 512
 #set vimp_max_dgram_bytes 1200
 #set vimp_delay_max_ms 700
-# Remote cars are drawn where their driver is now, carried past their newest pose by at most vimp_car_predict_ms
-# (0..500; a line slower than that shows its cars that far ahead of their newest pose). A correction a new pose makes
-# is eased in over vimp_error_blend_ms (0..1000), for cars and people.
+# Vehicles target 50 to 70 ms of delay by default. If the next pose is late, vimp_car_predict_ms
+# (0..500) limits how long the client predicts motion before braking. The client eases corrections for vehicles
+# and people over vimp_error_blend_ms (0..1000).
 #set vimp_car_predict_ms 300
 #set vimp_error_blend_ms 200
 #

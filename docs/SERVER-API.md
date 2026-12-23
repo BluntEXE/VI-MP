@@ -614,7 +614,7 @@ A kind's own convar wins over `vimp_sync_hz`.
 | `vimp_controls_hz` | `10` | `1..60` | The steering, throttle and brake of the car the player drives |
 | `vimp_motion_hz` | `10` | `1..60` | At most this many changes of motion (jump, climb, getting in) |
 | `vimp_error_blend_ms` | `200` | `0..1000` | A late pose's step eased out over this (0: followed at once); not part of `vimp_sync_hz` |
-| `vimp_car_predict_ms` | `300` | `0..500` | A remote car is drawn in the present: carried past its newest pose by at most this (80 ms past the shown time before); not part of `vimp_sync_hz` |
+| `vimp_car_predict_ms` | `300` | `0..500` | Maximum time in ms to predict a remote vehicle past its newest pose before braking. Playback targets 50 to 70 ms of delay by default, capped by `vimp_delay_ms` |
 | `vimp_ped_run_on_ms` | `150` | `0..250` | How long a person's copy keeps moving past its newest pose (250 before); not part of `vimp_sync_hz` |
 
 Distance rates (after 0.3.3-beta.3; always on, no convar, vehicles too since 0.3.3): a player is sent

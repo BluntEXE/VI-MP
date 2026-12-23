@@ -1,7 +1,6 @@
-// Standing on something that moves (F17, X6): a player on a pickup's bed, a car's roof or a boat's deck. A car is drawn
-// in the present and a player on foot a little in the past (their poses wait for the late ones), so at 20 m/s the copy
-// was metres behind the car it stands on. While a player rides, its game says on what and where on it: node RIDE, on the
-// player. The others hold the copy there, on the car as they see it.
+// Standing on a moving vehicle (F17, X6). Copies of a player and a vehicle can have different delays.
+// While a player rides, its game sends the vehicle and the player's position on it in the RIDE node.
+// Receivers hold the player there on their own copy of the vehicle.
 // No game here: ridesync.h reads and moves the peds, ride_test.exe checks this. docs/PROTOCOL.md, node 28.
 #pragma once
 #include <algorithm>

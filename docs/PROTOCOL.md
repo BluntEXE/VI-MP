@@ -18,8 +18,8 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 - **Shared clock**: the server's milliseconds since it started (u32 on the wire, wrapping). Each client
   estimates it from PING/PONG. Of the last 8 answers it keeps the one with the quickest round trip,
   and assumes the way there took half of it. Every pose and event carries the moment it happened on
-  this clock. A receiver plays them all on one timeline, `delay_ms` (120) behind; the game client goes further
-  behind for a sender whose poses come later than that (`adaptive_delay`, below).
+  this clock. The game client buffers poses of remote players and vehicles for interpolation. By default it
+  adapts the delay for each copy (`adaptive_delay`, below). Vehicles use a shorter delay than people on foot.
 - **Pose**: 37 bytes. Position x, y, z (f32, game metres); heading (f32, radians, as the game gives it: 0 to 2 pi; vimp-bot up to 0.3.7-beta.1 also sent negative ones); velocity x, y, z
   (f32, m/s); flags (u8); pitch and roll (f32, radians: a vehicle on a slope, 0 for a ped). Flags bits 0-1 are the gait: 0 still, 1 walk, 2 run, 3 sprint. The other
   bits: 2 jumping, 3 falling or ragdoll, 4 ducking, 5 in a vehicle, 6 swimming, 7 climbing.
@@ -103,7 +103,7 @@ Nodes:
 | 25 | GRIME | u8 wet (0 dry to 15 soaked), u8 flags (bit 0 bloody, bit 1 on fire, bit 2 its game tells whether it burns) | a player, about itself, while alive: when either changes, at most twice a second, and every 10 s (client/grime.h). The copy is wetted to match (`SET_PED_WETNESS_HEIGHT` 1.0, `_SET_PED_WETNESS_AMOUNT`) or dried (`CLEAR_PED_WETNESS`); it gets the game's blood damage pack when its player turns bloody and is washed (`CLEAR_PED_BLOOD_DAMAGE`) when its player is. An older client ignores it With bit 2, the copy is set on fire while its player burns (`START_ENTITY_FIRE`) and put out when it does not (`STOP_ENTITY_FIRE`; after 1.5 s when the fire is one seen only there); without it (clients up to 0.3.7-beta.2) its fire is left alone. |
 | 26 | PLATE | u8 source (0 owner, 1 server), then 1–8 ASCII bytes, uppercase A–Z, 0–9 or internal spaces; no bytes for a blank plate, after HELLO_BLANK_PLATES only | a shared vehicle after HELLO_PLATES, on first observation or change |
 | 27 | TYPING | u8 1 typing / 0 not | a player, about itself: when its chat opens or shuts (at most every 250 ms) and every 5 s while it stays open. A receiver shows three dots on that player's name tag, for 12 s after the last 1 it heard. The server passes it on as any node; an older client ignores it |
-| 28 | RIDE | u16 the vehicle (0: on none, and nothing more); f32 x, y, z from its middle (right, ahead, up), f32 the player's heading less the vehicle's (radians) | a player, about itself, on foot on a shared vehicle that takes it along (client/ride.h): once it has kept its place on it for 0.3 s at 3.5 m/s or more, standing or walking; then when it moves 10 cm or turns 0.15 rad on it, at most 5 times a second; 0 as soon as it jumps, falls or is off it, or when the vehicle has stood for 1 s. Cars are drawn in the present and players on foot a little in the past, so a receiver attaches the copy to its own copy of the vehicle there, with no collision between them. The server passes it on as any node; an older client ignores it and shows the player from their poses, as before |
+| 28 | RIDE | u16 the vehicle (0: on none, and nothing more); f32 x, y, z from its middle (right, ahead, up), f32 the player's heading less the vehicle's (radians) | a player, about itself, on foot on a shared vehicle that takes it along (client/ride.h): once it has kept its place on it for 0.3 s at 3.5 m/s or more, standing or walking; then when it moves 10 cm or turns 0.15 rad on it, at most 5 times a second; 0 as soon as it jumps, falls or is off it, or when the vehicle has stood for 1 s. The receiver attaches the player to its local copy of the vehicle and disables collision between the two copies. The server passes it on as any node; an older client ignores it and shows the player from their poses, as before |
 | 29 | INDOORS | u32 the key of the room it is in (a hash of the map's data, the same in every game), 0 outside | a player, about itself, on foot (client/indoors.h): when it changes, once it has been the same for 0.3 s. A copy that has stayed out of the interior its player is in, or in one its player left, for 1 s is put in the one it stands in (`FORCE_ROOM_FOR_ENTITY`) or out (`CLEAR_ROOM_FOR_ENTITY`), at most 3 times for one room. The server passes it on as any node; an older client ignores it |
 | 30 | TOW | u16 the trailer's net id, 0 none | a vehicle, from its owner while they drive it (client/tow.h): when what it tows changes. The trailer is shared as one of the driver's vehicles, and drawn by its poses. Who takes the wheel of a truck that tows asks for the trailer (`PUSH`) and hooks it on in their game. While the truck has a driver the server gives that trailer to no one else who pushes it. The server passes it on as any node; an older client ignores it |
 | 31 | FUEL | u16 how full its petrol tank is: 0 empty .. 65535 full | a vehicle, from its owner (client/fuel.h): once when it is shared, then when it moved 1 % of a tank or ran dry, or 0.1 % once 10 s have gone by; at most once a second. A receiver sets its copy's tank to it, so the next driver starts with what was left; a new owner whose game has not done so yet does it before it says anything. A vehicle with no tank sends none. The server passes it on as any node; an older client ignores it |
@@ -772,13 +772,13 @@ choice of key was made before HELLO.
   on the older sample until the new sample's time. A step of the point it follows that its own motion does not explain (a late pose, the end of a pause) is eased out over `vimp_error_blend_ms` (200; 0: followed at
   once, as before) instead of followed at once. A step past `teleport_m` (8 m) is not eased. Nothing changes on the
   wire.
-- Cars in the present (after 0.3.4, client/vimp.cpp `carTime`, client/interp.h `carryOn`): a remote car is drawn
-  where its driver is now on the shared clock, not `delay_ms` behind as people on foot are. Past its newest pose it
-  is carried on by its velocity, turning at its spin, for at most `vimp_car_predict_ms` (300; a line slower than that
-  shows it that far past its newest pose); once even the time people are shown at passes that, its driver has gone
-  quiet and it brakes to a stop in 0.5 s. A new pose that moves the point it follows is eased in over
-  `vimp_error_blend_ms` like a person's; a step past `car_snap` (15 m) puts it there. Until then a car aimed 80 ms
-  past the time people are shown at, at most 60 ms past its newest pose. Nothing changes on the wire.
+- Remote vehicles buffer poses for a short time (`renderTime` in `client/vimp.cpp`). Between two poses the client
+  interpolates the position and angles using the velocities and spin when available. At 30 m/s,
+  each 50 ms of delay puts a vehicle travelling straight 1.5 m behind its driver. If playback passes the newest
+  pose, the client predicts motion from its velocity and spin for up to `vimp_car_predict_ms` (300 ms by default),
+  then brakes to a stop over 0.5 s (`carryOn` in `client/interp.h`). The client eases corrections over
+  `vimp_error_blend_ms`. A horizontal gap beyond `car_snap` (15 m by default) triggers immediate placement.
+  The wire format stays the same.
 - Range: players, vehicles and NPCs enter your view within 300 m by default (`--range`) and leave 50 m
   beyond the entry radius. The server uses `SetEntityDistanceCullingRadius` first, then the observer's
   `SetPlayerCullingRadius`, then the server default. A player with no pose yet sees every entity that
@@ -799,15 +799,19 @@ choice of key was made before HELLO.
   A HELLO with the same install key and name from another address drops the old session too.
 - Playback (the game client, `client/jitter.h`): it stamps and draws with a millisecond clock from the performance
   counter (GetTickCount64 moves in 15.6 ms steps), and with the shared clock's offset reached a little at a time
-  (0.05 ms a ms; past 250 ms off at once), so a new PING/PONG estimate does not make every remote jump. Each sender's
-  newest poses are measured as they come (the shared clock then minus their time); a remote is drawn behind by the
-  90th percentile of the last 60 of them plus one pose interval (50 ms) and 10 ms, never under `delay_ms` nor over
-  `delay_max_ms` (400), moving toward it at 0.15 ms a ms up and 0.03 down. A vehicle goes with its owner's.
-  Replicas of one owner reuse the same lateness percentile until another observation arrives, not the final delay.
-  The interval in that target is each sender's own (the median gap of its last ~20 pose times, 20..100 ms). With
-  `adaptive_delay=0` a sender whose poses come further apart than ours (a person shared at `npc_rate` 10, every
-  100 ms) is drawn that much further behind than `delay_ms` (the median of its last 15 gaps, less ours, at most
-  200 ms), or its timeline runs past its newest pose between two of them (carried forward, then pulled back: it shook).
+  (0.05 ms a ms; past 250 ms off at once), so a new PING/PONG estimate does not make every remote jump. For each sender,
+  the client measures lateness by subtracting the pose time from the shared clock at arrival. Copies with the
+  same owner share the 90th percentile of up to 60 recent measurements. Each copy measures its own pose
+  interval as the median of up to 20 recent gaps, limited to 5 to 100 ms. It starts at 50 ms. The delay
+  rises by up to 0.15 ms per ms and falls by up to 0.03 ms per ms as its target changes.
+  - On foot the client adds one interval and a 10 ms margin to the percentile. The target stays between
+    `delay_ms` and `delay_max_ms` (70 and 400 ms by default). With `adaptive_delay=0` the client uses
+    `delay_ms` plus up to 200 ms for slower senders. It adds the amount by which the median of the last
+    15 gaps exceeds the local pose interval.
+  - For a vehicle the client adds half the interval, rounded up, to the percentile. The target starts
+    at 50 ms and can rise to 70 ms. A smaller `delay_ms` lowers the upper limit and, if necessary, the
+    starting value. With `adaptive_delay=0` vehicles use that upper limit as a fixed delay. When the
+    next pose is late the copy continues as described above. Controls still apply on receipt.
 - A remote with no pose for 5 s (the network stopped, then came back before the client joined again) loses its copy
   but not its record: the server still counts it in range and sends no ENTITY again, so its next pose makes it again.
   It is forgotten after 60 s without news, or at its GONE.

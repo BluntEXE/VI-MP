@@ -76,7 +76,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | C11 | Drive-by (shooting from a car) | Done | The copy leans out armed; its shots leave its muzzle | 90 |
 | C12 | Shooting a vehicle (tyres, windows, engine, tank) | Partial | Windows and tyres a player breaks on someone else's car now reach its owner, whose game breaks them (SMASH_VEHICLE_WINDOW) and shows them to everyone: in the 21-12 synctest the owner's game broke each window and tyre a bot hit and sent them (#518). The engine and the tank: only what the owner sees | 50 |
 | C13 | Shooting or hitting a shared NPC | Done | | 100 |
-| C14 | Running a player over | Untested | Damage works; the car is now drawn in the present | 70 |
+| C14 | Running a player over | Untested | Damage works. Check impact timing with delayed vehicle playback | 70 |
 | C15 | Weapons dropped and picked up | Done | | 100 |
 | C16 | Body armour, broken armour | Untested | Armour takes another player's hits before health; a broken vest is not shown | 70 |
 | C17 | Tasers, weapons that knock down | Untested | A stun gun that reaches a player puts them down for 4 s in their own game, and everyone sees it, also when it took no health; not again for 3 s after (#568). Measured with bots; not yet checked in the game. Other weapons that knock down: only what the victim's own game does with the damage | 50 |
@@ -91,8 +91,8 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | V2 | Two players race for the same seat | Done | The server ignores a claim on a seat someone else holds (#244) | 100 |
 | V3 | Pulling a driver out (jacking) | Done | Since 0.3.5-beta.7 the owner can get back into a jacked car once the thief gets out (#274) | 100 |
 | V4 | Getting out, jumping out of a moving car | Partial | Getting out works. A copy whose car still goes faster than 4 m/s is taken out of it at once, to its player's pose, and goes down with its player: the order to jump out (#316) waited for the car to slow down whatever its flags, and the copy got out about 4 s later, 13 to 14 m past its player. Checked in the game with a bot jumping out at about 8 m/s: 3 of 3 times it was out and down within 0.3 m of its player (not yet with a second real player). The copy now starts getting out when its player presses the leave key, not once its player is out (about 1 s earlier, #332): seen in the game with the mirror (it starts the same millisecond as the key, out 1.3-1.4 s later, no jump after); with the driver's door against a palm tree getting out took 3.5 s, so the signal now holds 5 s instead of 3 (#357) | 70 |
-| V5 | Driving: straights, bends, drifts, handbrake, burnouts | Untested | The car is drawn in the present, predicted along its bend, with corrections eased in. Since 0.3.5-beta.7 the copy also gets its driver's steering, throttle, brake and handbrake, so its front wheels turn as theirs (#270). A copy put down more than about 30 m away stood still when its driver moved off and jumped once it was 15 m behind; it now leaves with them. In a recorded zigzag drive at about 9 m/s, replayed by a bot, it stayed within 0.5 m from the start; in a made-up drive at up to 22 m/s with a slalom and full braking, within 0.7 m. The server no longer leaves out a tilt under 3 degrees (`SNAPSHOT_QUANT`). In a bend a nearby copy on its wheels follows the driver's turn rate with small opposing impulses. It closes small gaps through velocity and lets its suspension settle under braking. A distant copy that needs help moving off takes smaller steps. These changes exclude motorcycles and bicycles. Drifts, the handbrake and a second real player still need a game test | 80 |
-| V6 | Passing another player fast | Untested | Simulated: from 3.5 m behind to 0.04 m at 120 ms of lag | 75 |
+| V5 | Driving: straights, bends, drifts, handbrake, burnouts | Untested | The client buffers vehicle poses to interpolate turns. It predicts motion when the next pose is late and eases in corrections. Since 0.3.5-beta.7 the copy also gets its driver's steering, throttle, brake and handbrake, so its front wheels turn as theirs (#270). A copy put down more than about 30 m away stood still when its driver moved off and jumped once it was 15 m behind; it now leaves with them. In a recorded zigzag drive at about 9 m/s, replayed by a bot, it stayed within 0.5 m from the start; in a made-up drive at up to 22 m/s with a slalom and full braking, within 0.7 m. The server no longer leaves out a tilt under 3 degrees (`SNAPSHOT_QUANT`). In a bend a nearby copy on its wheels follows the driver's turn rate with small opposing impulses. It closes small gaps through velocity and lets its suspension settle under braking. A distant copy that needs help moving off takes smaller steps. The tilt check now wraps radians over a full turn. See K1 for two-wheelers. Drifts, the handbrake and a second real player still need a game test | 80 |
+| V6 | Passing another player fast | Untested | An earlier simulation reduced the gap from 3.5 m to 0.04 m at 120 ms of lag. Check passing distance and timing with buffered playback | 75 |
 | V7 | Passengers in a player's car | Done | A passenger a resource seats (`SetPedIntoVehicle`) keeps the seat too, as one who got in with G | 100 |
 | V8 | A passenger leaning out and shooting | Done | | 85 |
 | V9 | The driver gets out and the car rolls on | Done | | 100 |
@@ -129,7 +129,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| K1 | Motorbikes and bicycles: lean, wheelies, stoppies, pedalling | Untested | | 75 |
+| K1 | Motorbikes and bicycles: lean, wheelies, stoppies, pedalling | Untested | In road turns the copy converts heading to yaw at the rider's lean and eases back toward the rider's pitch and roll. When a distant bike stops advancing the client helps it move in bounded steps. A bot replayed a recorded ride on each type with one player observing in game. Check tyre contact, wheelies, stoppies and pedalling with two live players | 75 |
 | K2 | Boats: wake, pitching on the waves, running aground | Untested | | 75 |
 | K3 | Jet skis, hovercraft, airboats | Untested | | 75 |
 | K4 | Helicopters: rotor, landing, hovering | Untested | | 75 |
@@ -142,7 +142,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| X1 | Two cars driven by players crash | Partial | Each game hits the other's copy, now drawn in the present | 50 |
+| X1 | Two cars driven by players crash | Partial | Each game handles impacts against its delayed copy of the other car | 50 |
 | X2 | A car hits another player's parked car | Untested | The car goes to the driver about to hit it 0.6 s before the crash (blob PUSH from farther off; #526), so their game does the crash and the others see it thrown. With bots it came 380 ms before the touch at 200 ms of ping, 220 ms after it before. Not yet checked in the game | 50 |
 | X3 | A car hits a player on foot | Partial | Damage works; the point of contact is off | 50 |
 | X4 | A car hits a shared NPC | Partial | Damage works; the ragdoll in part | 60 |
