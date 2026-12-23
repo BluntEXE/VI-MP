@@ -246,6 +246,19 @@ void keyRows(std::vector<Opt>& o) {
     o.push_back(m);
 }
 
+// The rows of page 0 after the resources' own settings: what each resource's page may use (nui_media.h).
+kit::MenuRow mediaRow(const nui_media::Row& m) {
+    kit::MenuRow r;
+    r.group = "Resource: " + m.resource;
+    r.label = m.kind == nui_media::Kind::Mic ? "Microphone" : "Webcam";
+    r.value = m.waiting ? "Asks now" : m.answer == nui_media::Answer::Allow ? "Allowed" : m.answer == nui_media::Answer::Block ? "Blocked" : "Ask";
+    r.hint = m.waiting ? "Right allows it, left blocks it. Kept for this server and resource."
+             : m.live  ? "In use now. Left takes it back: the page stops, or is loaded again."
+                       : "For this resource on this server. The screen can never be recorded.";
+    r.plain = true;
+    return r;
+}
+
 // The debug and tests page. Each row's key is read by vimp.cpp once at start into g_cfg, and used where it counts:
 // changing g_cfg here is enough, unless `apply` says what else to do.
 void debugRows(std::vector<Opt>& o) {
@@ -585,9 +598,17 @@ void change(int dir) {
     }
     std::vector<int> r = rows(g_page);
     const auto resourceRows = g_page == 0 ? scripts::settingRows() : std::vector<resource_settings::Row>{};
-    const int count = static_cast<int>(r.size() + resourceRows.size());
+    const auto mediaRows = g_page == 0 ? nui::media().rows() : std::vector<nui_media::Row>{};
+    const int count = static_cast<int>(r.size() + resourceRows.size() + mediaRows.size());
     if (!count) return;
     const int selected = std::clamp(g_sels[g_page], 0, count - 1);
+    if (const int at = selected - static_cast<int>(r.size() + resourceRows.size()); at >= 0) {
+        if (nui::media().step(mediaRows[static_cast<size_t>(at)].id, dir)) {
+            g_status = "Saved";
+            g_statusAt = g_now;
+        }
+        return;
+    }
     if (selected >= static_cast<int>(r.size())) {
         g_status = scripts::toggleSetting(resourceRows[selected - r.size()].id) ? "Change queued" : "Change failed";
         g_statusAt = g_now;
@@ -621,6 +642,23 @@ void stepOpt(Opt& o, int dir) {
     g_statusAt = g_now;
 }
 
+bool g_forAsk = false;  // opened to answer a page: the page's keyboard waits, and the answer closes the menu
+uint64_t g_askRow = 0;   // the row it asks about
+
+// While a page asks, the menu opens on its row.
+void toAsk() {
+    const nui_media::Asking a = nui::media().asking(GetTickCount64());
+    if (!a.id) return;
+    const std::vector<nui_media::Row> list = nui::media().rows();
+    for (size_t i = 0; i < list.size(); ++i) {
+        if (list[i].id != a.id) continue;
+        g_forAsk = true;
+        g_askRow = a.id;
+        g_page = 0;
+        g_sels[0] = static_cast<int>(rows(0).size() + scripts::settingRows().size() + i);
+    }
+}
+
 void openMenu(int page) {
     g_open = true;
     ui::g_menuOpen = true;
@@ -628,6 +666,7 @@ void openMenu(int page) {
     g_page = page;
     for (auto& o : opts())
         if (o.refresh) o.refresh(o);
+    toAsk();
     // The server list is read again when it is a minute old.
     if (page == kServers && (!lobby::g_readAt || GetTickCount64() - lobby::g_readAt > 60000)) lobby::refresh();
 }
@@ -647,7 +686,7 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
         return;
     }
     int n = g_page == kServers ? static_cast<int>(serverRows().size()) + 1 : static_cast<int>(rows(g_page).size());
-    if (g_page == 0) n += static_cast<int>(scripts::settingRows().size());
+    if (g_page == 0) n += static_cast<int>(scripts::settingRows().size() + nui::media().rows().size());
     int& sel = g_sels[g_page];
     if (n) sel = std::clamp(sel, 0, n - 1);
     if ((static_cast<int>(key) == g_menuKey && !wasDown) || key == VK_ESCAPE || key == VK_GAMEPAD_B) close(key);
@@ -660,6 +699,43 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
     else if (key == VK_DOWN || key == VK_GAMEPAD_DPAD_DOWN) sel = (sel + 1) % n;
     else if (key == VK_LEFT || key == VK_GAMEPAD_DPAD_LEFT) change(-1);
     else if (key == VK_RIGHT || key == VK_GAMEPAD_DPAD_RIGHT || key == VK_RETURN || key == VK_SPACE || key == VK_GAMEPAD_A) change(1);
+    // The page has its answer: on to its next question, or back to it.
+    if (g_open && g_forAsk && g_page == 0 && (key == VK_LEFT || key == VK_RIGHT || key == VK_RETURN || key == VK_SPACE ||
+                                              key == VK_GAMEPAD_A || key == VK_GAMEPAD_DPAD_LEFT || key == VK_GAMEPAD_DPAD_RIGHT)) {
+        const uint64_t next = nui::media().asking(GetTickCount64()).id;
+        if (!next) close(key);
+        else if (next != g_askRow) toAsk();
+    }
+}
+
+std::string wanted(const nui_media::Asking& a) {
+    return a.mic && a.cam ? "your microphone and webcam" : a.mic ? "your microphone" : "your webcam";
+}
+
+// The sign of what is in use, always; the question while a page asks and the menu is closed. A page that holds the
+// keyboard keeps menu_key from onKey, so it is read here then.
+void mediaFrame() {
+    std::vector<kit::MediaLiveView> live;
+    for (const nui_media::Row& m : nui::media().rows())
+        if (m.live && live.size() < 4) live.push_back({m.kind == nui_media::Kind::Mic ? "MICROPHONE" : "WEBCAM", m.resource});
+    if (!live.empty()) kit::mediaLive(live);
+    if (g_forAsk && !g_open && !ui::g_menuOpen) g_forAsk = false;
+    nui::suspendKeyboard(g_forAsk);
+    static bool wasDown = false;
+    static uint64_t asked = 0;
+    const nui_media::Asking a = nui::media().asking(GetTickCount64());
+    if (!a.id) {
+        asked = 0;
+        wasDown = true;  // held when the question comes: not an answer to it
+        return;
+    }
+    if (a.id != asked) logf("nui: [%s] asks for %s (%s answers)", a.resource.c_str(), wanted(a).c_str(), keyName(g_menuKey).c_str());
+    asked = a.id;
+    const bool down = (GetAsyncKeyState(g_menuKey) & 0x8000) != 0;
+    if (down && !wasDown && !g_open && !g_closingKey && ((nui::keyboardTaken() && gameInFront()) || nui::helperFocused()) && !ui::g_typing && !ui::g_consoleOpen)
+        openMenu(0);
+    wasDown = down;
+    if (!g_open || !g_forAsk) kit::mediaAsk({a.resource, wanted(a), keyName(g_menuKey), a.left});
 }
 
 void load() {
@@ -675,6 +751,7 @@ void frame(uint64_t now) {
     if (!loaded) { load(); loaded = true; }
     g_now = now;
     watch(now);
+    mediaFrame();
     for (auto& o : opts())  // what a change needs done in the game, here on its thread
         if (o.due) {
             o.due = false;
@@ -746,6 +823,7 @@ void frame(uint64_t now) {
             r.plain = true;
             v.rows.push_back(std::move(r));
         }
+        for (const nui_media::Row& m : nui::media().rows()) v.rows.push_back(mediaRow(m));
     }
     if (!v.rows.empty()) g_sels[g_page] = std::clamp(g_sels[g_page], 0, static_cast<int>(v.rows.size()) - 1);
     else g_sels[g_page] = 0;

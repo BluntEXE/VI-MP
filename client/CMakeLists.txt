@@ -526,6 +526,9 @@ target_compile_options(concore_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(profiler_test profiler_test.cpp)
 target_compile_options(profiler_test PRIVATE /W4 /EHsc /utf-8)
 
+# nui_media_test: which page may use the microphone and the webcam (nui_media.h), no window, no game.
+add_executable(nui_media_test nui_media_test.cpp)
+target_compile_options(nui_media_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(nui_profile_test nui_profile_test.cpp)
 target_compile_options(nui_profile_test PRIVATE /W4 /EHsc /utf-8)
 
