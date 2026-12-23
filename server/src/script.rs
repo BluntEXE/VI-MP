@@ -5137,6 +5137,85 @@ mod tests {
     }
 
     #[test]
+    fn client_dui_functions_reach_the_host() {
+        let lua = Lua::new();
+        luaval::install(&lua).unwrap();
+        lua.load(r#"
+            calls = {}
+            local function rec(name, ...)
+                local out = { name }
+                for i = 1, select('#', ...) do out[#out + 1] = tostring((select(i, ...))) end
+                calls[#calls + 1] = table.concat(out, ' ')
+            end
+            __host = {
+                resource_name = function() return 'tv' end, is_server = function() return false end,
+                now = function() return 0 end, my_server_id = function() return 1 end,
+                print = function() end, error = function(e) error(e) end, native = function() end,
+                dui_create = function(...) rec('create', ...) return 3 end,
+                dui_destroy = function(...) rec('destroy', ...) end,
+                dui_available = function(d) return d == 3 end,
+                dui_url = function(...) rec('url', ...) end,
+                dui_message = function(...) rec('message', ...) end,
+                dui_mouse = function(...) rec('mouse', ...) end,
+                dui_texture = function(d, w, h, n)
+                    rec('texture', d, w, h, n)
+                    if d ~= 3 then return false, 'there is no such DUI' end
+                    return true, w or 1278, h or 718
+                end,
+                dui_texture_clear = function(...) rec('clear', ...) end,
+                entity_screen = function(...) rec('screen', ...) return true end,
+            }
+            host = __host -- the prelude takes the global away
+        "#).exec().unwrap();
+        lua.load(PRELUDE).exec().unwrap();
+        lua.load(r#"
+            N_0x0966bc4a9f574fc6 = function(e, i) return e == 50 and (i == 0 and -2 or 77) or 0 end
+            local dui = CreateDui('nui://tv/index.html', 1280, 720)
+            assert(dui == 3 and IsDuiAvailable(dui) and not IsDuiAvailable(9) and GetDuiHandle(dui) == 'dui_3')
+            SetDuiUrl(dui, 'https://example.org')
+            SendDuiMessage(dui, '{"a":1}')
+            SendDuiMouseMove(dui, 10, 20)
+            SendDuiMouseDown(dui, 'left')
+            SendDuiMouseUp(dui, 'left')
+            SendDuiMouseWheel(dui, 120, 0)
+            assert(SetVimpDuiOnEntity(dui, 50) == true)
+            assert(SetVimpDuiOnEntity(dui, 50, 1, 15) == true)
+            local ok, why = SetVimpDuiOnEntity(dui, 51)
+            assert(ok == false and why == 'the object has no such screen')
+            ok, why = SetVimpDuiOnEntity(9, 50)
+            assert(ok == false and why == 'there is no such DUI')
+            assert(SetVimpDuiTexture(dui, 510, 254) == true)
+            assert(SetVimpDuiTexture(dui) == true)
+            DestroyDui(dui)
+        "#).exec().unwrap();
+        let calls: Vec<String> = lua.globals().get("calls").unwrap();
+        assert_eq!(calls, [
+            "create nui://tv/index.html 1280 720",
+            "url 3 https://example.org",
+            r#"message 3 {"a":1}"#,
+            "mouse 3 move 10 20",
+            "mouse 3 down left",
+            "mouse 3 up left",
+            "mouse 3 wheel 120 0",
+            "texture 3 nil nil nil",
+            "screen 50 4294967294 718 1278", // the game takes the height first, and the hash unsigned
+            "texture 3 nil nil 15",
+            "screen 50 77 718 1278",
+            "texture 9 nil nil nil",
+            "texture 3 510 254 nil",
+            "clear 3",
+            "destroy 3",
+        ]);
+        // On a client without them the calls are answered, not errors.
+        lua.load(r#"
+            for k in pairs(host) do if k:match('^dui_') then host[k] = nil end end
+            assert(CreateDui('nui://tv/index.html', 1, 1) == 0 and IsDuiAvailable(3) == false)
+            SendDuiMessage(0, {}) SetDuiUrl(0, '') SendDuiMouseMove(0, 1, 1) DestroyDui(0)
+            assert(SetVimpDuiOnEntity(0, 50) == false and SetVimpDuiTexture(0) == false)
+        "#).exec().unwrap();
+    }
+
+    #[test]
     fn client_raw_nui_callbacks_route_and_unregister() {
         let lua = Lua::new();
         luaval::install(&lua).unwrap();
