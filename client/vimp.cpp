@@ -159,7 +159,7 @@ struct Settings {
     // normally carPull times its gap a second (capped at 12 m/s). Fixed, no vimp.ini key: 15 m covers a car at 200 km/h a
     // quarter of a second late without a jump, yet never leaves one far off for long (6 m and 3 until 0.3.3).
     float carSnap = 15.0f;
-    float carPull = 2.0f;
+    float carPull = 4.0f;
     // vimp_car_predict_ms (server): a remote car is drawn in the present, at most this far past its newest pose (carTime)
     int carPredictMs = 300;
     float carSnapLift = 0.3f;                // car_snap_lift: a car put back at once, standing, is put this far above its pose
@@ -3983,7 +3983,15 @@ bool poseAt(const Remote& rm, uint32_t t, Pose& out) {
             float rate = last.second.hasSpin ? last.second.spin[2] : 0.0f;
             if (!std::isfinite(rate) || std::fabs(rate) > interp::kMaxTurnRate) rate = 0.0f;
             float dt = static_cast<float>(ms) / 1000.0f, h = static_cast<float>(g_cfg.carPredictMs) / 1000.0f;
-            interp::carryOn(last.second.pos, last.second.vel, rate, dt, h, out.pos, out.vel);
+            // Its driver's speeding up or braking over its last 100 ms of poses goes on for a moment too.
+            float accel = 0.0f;
+            for (size_t i = rm.samples.size() - 1; i-- > 0;) {
+                const float back = static_cast<float>(tdiff(last.first, rm.samples[i].first)) / 1000.0f;
+                if (back < 0.09f) continue;
+                accel = interp::forwardAccel(rm.samples[i].second.vel, last.second.vel, back);
+                break;
+            }
+            interp::carryOn(last.second.pos, last.second.vel, rate, dt, h, out.pos, out.vel, accel);
             float turned = rate * std::min(dt, h);
             if (std::fabs(turned) > interp::kMaxTurn) turned = turned > 0.0f ? interp::kMaxTurn : -interp::kMaxTurn;
             out.heading += turned;
@@ -5274,7 +5282,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         rm.carYawRate = 0.0f;
     }
     // A car pitches back as it pulls away. Allow more pitch travel at low speed.
-    const bool turning = level && rm.carContact && now - rm.carContact >= 200 && age < 125 &&
+    const bool turning = level && rm.carContact && now - rm.carContact >= 200 &&
                          poseHoriz > 0.6f && interp::inBend(p.spin[2]) && errH < 0.8f && std::fabs(dz) < 0.12f &&
                          std::fabs(p.rot[0] - rRot.x) < (poseHoriz < 5.0f ? 0.07f : 0.035f) &&
                          std::fabs(p.rot[1] - rRot.y) < 0.12f;
@@ -5359,7 +5367,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         // Close it through horizontal velocity without writing more rotations against the springs.
         float pull = g_cfg.carPull;
         if (((onRoad && level) || steerBike) && poseHoriz > 2.0f)
-            pull = interp::bendPull(pull, errH, p.spin[2], frame, age, braking);
+            pull = interp::bendPull(pull, errH, p.spin[2], frame, age, braking, steerBike ? 150 : g_cfg.carPredictMs);  // (a bike: as measured before)
         float cx = dx * pull, cy = dy * pull, c = std::sqrt(cx * cx + cy * cy);
         if (c > 12.f) { cx *= 12.f / c; cy *= 12.f / c; }
         vx += cx;
