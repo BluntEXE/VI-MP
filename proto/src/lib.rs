@@ -108,6 +108,7 @@ pub const TOKEN_WRAP: u8 = 23;
 pub const SNAPSHOT_QUANT: u8 = 24;
 /// Unreliable, server-controlled global player positions for the optional map blips feature.
 pub const GLOBAL_BLIPS: u8 = 25;
+pub const SNAPSHOT_PACKED: u8 = 26;
 pub const GLOBAL_BLIPS_PER_PACKET: usize = 32;
 pub const GLOBAL_BLIPS_MAX_PLAYERS: usize = 255;
 
@@ -211,6 +212,7 @@ pub const NODE_LOOK: u8 = 24;
 /// ignores it, or the bits it does not know.
 pub const NODE_GRIME: u8 = 25;
 /// On a vehicle after HELLO_PLATES: u8 source (0 owner, 1 pinned by a server script), then 1..8 ASCII bytes.
+/// Without a byte of text the plate is blank: only between peers that said HELLO_BLANK_PLATES.
 pub const NODE_PLATE: u8 = 26;
 /// On a player, from its owner: the chat is open to type (client/typing.h): u8 1 / 0, on each change and every 5 s
 /// while 1. The server passes it on as any node; an older client ignores it.
@@ -674,6 +676,69 @@ pub fn utf8_or_ansi(b: &[u8]) -> String {
         '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9D}', 'ž', 'Ÿ',
     ];
     b.iter().map(|&c| if (0x80..0xA0).contains(&c) { HIGH[(c - 0x80) as usize] } else { c as char }).collect()
+}
+
+// net (2), time (4), field mask (1), position (9), heading (2), velocity (6), flags (1).
+const QUANT_PREFIX: usize = 25;
+
+fn quant_tail(mask: u8) -> Option<usize> {
+    let required = Q_POS | Q_HEADING | Q_VEL | Q_FLAGS;
+    if mask & !(Q_ROT | Q_SPIN) != required {
+        return None;
+    }
+    Some(4 * usize::from(mask & Q_ROT != 0) + 6 * usize::from(mask & Q_SPIN != 0))
+}
+
+fn pack_snapshot(b: &[u8]) -> Option<Vec<u8>> {
+    if b[7] < 2 {
+        return None;
+    }
+    let header = if b[8] & 1 != 0 { 17 } else { 9 };
+    let mut out = Vec::with_capacity(b.len());
+    out.extend_from_slice(&b[..header]);
+    out[2] = SNAPSHOT_PACKED;
+    let mut r = R(&b[header..]);
+    let mut prev = &[0u8; QUANT_PREFIX][..];
+    for _ in 0..b[7] {
+        let row = r.take(QUANT_PREFIX)?;
+        let at = out.len();
+        out.extend_from_slice(&[0; 4]);
+        let mut changed = 0u32;
+        for (i, &byte) in row.iter().enumerate() {
+            if byte != prev[i] {
+                changed |= 1 << i;
+                out.push(byte);
+            }
+        }
+        out[at..at + 4].copy_from_slice(&changed.to_le_bytes());
+        out.extend_from_slice(r.take(quant_tail(row[6])?)?);
+        prev = row;
+    }
+    (r.0.is_empty() && out.len() < b.len()).then_some(out)
+}
+
+fn unpack_snapshot(b: &[u8]) -> Option<Vec<u8>> {
+    if b.len() < 9 || b[..2] != MAGIC || b[8] > 1 {
+        return None;
+    }
+    let mut r = R(b);
+    let mut out = r.take(if b[8] == 1 { 17 } else { 9 })?.to_vec();
+    out[2] = SNAPSHOT_QUANT;
+    let mut row = [0u8; QUANT_PREFIX];
+    for _ in 0..b[7] {
+        let changed = r.u32()?;
+        if changed >> QUANT_PREFIX != 0 {
+            return None;
+        }
+        for (i, byte) in row.iter_mut().enumerate() {
+            if changed & (1 << i) != 0 {
+                *byte = r.u8()?;
+            }
+        }
+        out.extend_from_slice(&row);
+        out.extend_from_slice(r.take(quant_tail(row[6])?)?);
+    }
+    r.0.is_empty().then_some(out)
 }
 
 struct R<'a>(&'a [u8]);
@@ -1188,12 +1253,34 @@ impl Msg {
         out
     }
 
+    /// Keep the quantizer and MTU split identical. No packet depends on an earlier datagram.
+    pub fn encode_snapshot_quant_for(
+        caps: u8, tick: u32, moved: &[Moved], ack: Option<(u32, u32)>, max_bytes: usize,
+    ) -> Vec<Vec<u8>> {
+        let mut packets = Self::encode_snapshot_quant(tick, moved, ack, max_bytes);
+        if caps & blob::NET_PACKED != 0 {
+            for packet in &mut packets {
+                if let Some(smaller) = pack_snapshot(packet) {
+                    *packet = smaller;
+                }
+            }
+        }
+        packets
+    }
+
     /// Decodes a `SNAPSHOT_QUANT` datagram using `base_lookup` for the packet's `base_tick`.
     /// Returns `(tick, ack, moved)`.
     pub fn decode_snapshot_quant(
         b: &[u8],
         base_lookup: impl Fn(u32, u16) -> Option<Pose>,
     ) -> Option<(u32, Option<(u32, u32)>, Vec<Moved>)> {
+        let expanded;
+        let b = if b.get(2) == Some(&SNAPSHOT_PACKED) {
+            expanded = unpack_snapshot(b)?;
+            &expanded[..]
+        } else {
+            b
+        };
         if b.len() < 9 || b[..2] != MAGIC || b[2] != SNAPSHOT_QUANT {
             return None;
         }
@@ -1666,7 +1753,7 @@ pub struct Plate {
 
 impl Plate {
     fn new(text: &[u8], pinned: bool) -> Option<Self> {
-        if !(1..=8).contains(&text.len()) || text.first() == Some(&b' ') || text.last() == Some(&b' ')
+        if text.len() > 8 || text.first() == Some(&b' ') || text.last() == Some(&b' ')
             || !text.iter().all(|c| c.is_ascii_alphanumeric() || *c == b' ')
         {
             return None;
@@ -1682,8 +1769,14 @@ impl Plate {
         Self::new(text.as_bytes(), true)
     }
 
+    /// Empty for a blank plate.
     pub fn text(&self) -> &str {
         std::str::from_utf8(&self.bytes[..self.len as usize]).expect("validated ASCII plate")
+    }
+
+    /// The plate is on the car and shows no characters.
+    pub fn is_blank(&self) -> bool {
+        self.len == 0
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -2505,11 +2598,17 @@ mod tests {
         assert_eq!(pin.encode(), b"\x01S  1");
         assert_eq!(read_plate(&pin.encode()), Some(pin));
         assert_eq!(read_plate(b"\x019").unwrap().text(), "9");
-        for invalid in ["", " ", " A", "A ", "A\tB", "A\n", "A\0B", "AB-1", "Ä", "123456789"] {
+        for (blank, wire) in [(Plate::pinned("").unwrap(), &b"\x01"[..]), (read_plate(b"\0").unwrap(), b"\0")] {
+            assert!(blank.is_blank() && blank.text().is_empty());
+            assert_eq!(blank.encode(), wire);
+            assert_eq!(read_plate(wire), Some(blank));
+        }
+        assert!(!pin.is_blank());
+        for invalid in [" ", " A", "A ", "A\tB", "A\n", "A\0B", "AB-1", "Ä", "123456789"] {
             assert!(Plate::pinned(invalid).is_none());
             assert!(read_plate(format!("\0{invalid}").as_bytes()).is_none());
         }
-        for invalid in [&[][..], b"\0ab", b"\x01ab", b"\x02ABC", b"\0\xff"] {
+        for invalid in [&[][..], b"\0ab", b"\x01ab", b"\x02ABC", b"\x02", b"\0\xff"] {
             assert!(read_plate(invalid).is_none());
         }
     }
@@ -3118,6 +3217,51 @@ mod tests {
         }
         let rto = s.resend_after();
         assert!((80..=250).contains(&rto), "rto={rto}");
+    }
+
+    #[test]
+    fn packed_snapshot_matches_client_fixture() {
+        let moved = [7, 8].map(|net| Moved { net, t: 42, pose: Pose::default() });
+        let caps = blob::NET_QUANT | blob::NET_PACKED;
+        let packets = Msg::encode_snapshot_quant_for(caps, 8, &moved, None, 1200);
+        let packet = &packets[0];
+        assert_eq!(packet, &[b'V', b'M', 26, 8, 0, 0, 0, 2, 0, 0x45, 0, 0, 0, 7, 42, 29, 1, 0, 0, 0, 8]);
+        for n in 0..packet.len() {
+            assert!(Msg::decode_snapshot_quant(&packet[..n], |_, _| None).is_none());
+        }
+        for (index, value) in [(8, 2), (12, 2), (15, 0)] {
+            let mut bad = packet.clone();
+            bad[index] = value;
+            assert!(unpack_snapshot(&bad).is_none());
+        }
+    }
+
+    #[test]
+    fn packed_chunks_are_independent_and_never_larger() {
+        let mut moved = Vec::new();
+        for net in 1..=64 {
+            let mut pose = Pose { pos: [-2160.0, -5700.0, 7.0], ..Pose::default() };
+            if net % 2 == 0 { pose.spin = Some([1.0, -2.0, 3.0]); }
+            if net % 3 == 0 { pose.rot = [1.0, -2.0]; }
+            moved.push(Moved { net, t: 1234, pose });
+        }
+        let caps = blob::NET_QUANT | blob::NET_PACKED;
+        for n in [0, 1, 64] {
+            let ack = Some((7, 9));
+            let raw = Msg::encode_snapshot_quant(4, &moved[..n], ack, 160);
+            assert_eq!(raw, Msg::encode_snapshot_quant_for(blob::NET_QUANT, 4, &moved[..n], ack, 160));
+            let packed = Msg::encode_snapshot_quant_for(caps, 4, &moved[..n], ack, 160);
+            assert_eq!(raw.len(), packed.len());
+            if n < 2 { assert_eq!(raw, packed); }
+            for (a, b) in raw.iter().zip(&packed).rev() {
+                assert!(b.len() <= a.len());
+                if b[2] == SNAPSHOT_PACKED {
+                    assert_eq!(unpack_snapshot(b).unwrap(), *a);
+                }
+                let decode = |bytes: &[u8]| Msg::decode_snapshot_quant(bytes, |_, _| panic!()).unwrap();
+                assert_eq!(decode(a), decode(b));
+            }
+        }
     }
 
     /// An absolute quantized position is exact to 2 mm out to 8,388 m and clamped beyond (docs/PROTOCOL.md).

@@ -157,6 +157,13 @@ function GetPedBodyControls(ped) end
 ---@return table|nil #{ [id] = offset } on the ped now, or nil when nothing is held.
 function GetPedBodyShape(ped) end
 
+--- Reads the two input ids of a 3D interaction prompt.
+--- Input ids belong to the game build. On 1.0.2.1: 109 is E, 155 is Q, 205 is F, 268 is R and 416 is G.
+---@param action integer #Handle of a 3D interaction action.
+---@return integer|nil #First input id, or nil when there is no such action.
+---@return integer|nil #Second input id.
+function GetPlayerActionInput(action) end
+
 --- Converts a server ID into a client-side player index.
 ---@param serverId integer #Player server ID.
 ---@return integer #Client player index, or -1 if that player is not known on the client.
@@ -210,6 +217,13 @@ function GetVehiclePedIsIn(ped, lastVehicle) end
 ---@return string|nil #The number on the car, or nil if it has none.
 function GetVehicleSignText(vehicle) end
 
+--- Reads a movement key and short taps that would otherwise fall between client script ticks.
+--- Read after Wait(0) in a frame loop. Use tapMs in place of the frame duration for a tap. Taps require the in-game window message path. Unsupported, unbound or blocked keys return false, 0. Check for the function on older clients.
+---@param vkCode integer #Windows virtual-key code registered with RegisterRawKeymap in this resource. Supports W, A, S, D, Q, E, Space and the generic Ctrl, Shift and Alt codes.
+---@return boolean #Whether the movement key is down.
+---@return integer #Total duration in milliseconds of completed taps between polls, capped at 100. Zero while held.
+function GetVimpMovementInput(vkCode) end
+
 --- Counts the page pictures copied into game textures, so a script can tell the page really shows.
 --- 0 on a client without the feature.
 ---@param slot? integer #The slot (1 to 4, default 1).
@@ -229,6 +243,21 @@ function GetVimpPageTextureInfo() end
 ---@return boolean #True on success, false on failure.
 ---@return string|nil #Failure reason ('unknown weapon', 'refused', 'not allowed') when ok is false.
 function GiveWeaponToPed(ped, weapon, ammo) end
+
+--- Adds a literal UTF-8 item to the game's 3D list menu.
+--- Open the menu first with OpenListMenuAtCoords.
+---@param text string #1 to 64 bytes of UTF-8, under the rules of SetBlipCustomName.
+---@param visible boolean|nil #True by default.
+---@param enabled boolean|nil #True by default.
+---@param selectable boolean|nil #True by default.
+---@param index integer|nil #Position in the list, or -1 (default) for the end.
+---@return boolean #True once the game took it, false on failure.
+---@return string|nil #Why not, when ok is false (see the table in CLIENT-API.md).
+function InsertListMenuItemText(text, visible, enabled, selectable, index) end
+
+--- Says whether the idle camera is allowed.
+---@return boolean #Whether a resource turned the idle camera on.
+function IsIdleCamEnabled() end
 
 --- Returns whether NUI keep-input mode is currently enabled.
 ---@return boolean #True if SetNuiFocusKeepInput(true) is active.
@@ -465,6 +494,21 @@ function RegisterNuiCallbackType(name) end
 ---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
 function RegisterRawKeymap(name, onDown, onUp, vkCode) end
 
+--- Takes every GTA VI weapon item but the hands out of the local player's inventory.
+--- FiveM's second argument is not used. As RemoveWeaponFromPed, the game keeps the weapons that came with the save.
+---@param ped integer #Must be the local player's ped (PlayerPedId()).
+---@return boolean #True once the game was asked to take every weapon out (or there was none), false on failure.
+---@return string|nil #Failure reason ('refused', 'not allowed') when ok is false.
+function RemoveAllPedWeapons(ped) end
+
+--- Takes a GTA VI weapon item out of the local player's inventory.
+--- Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Weapons a resource gave are removed; the game keeps the ones that came with the save, so check with HasPedGotWeapon. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.
+---@param ped integer #Must be the local player's ped (PlayerPedId()).
+---@param weapon string|integer #GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash.
+---@return boolean #True once the game was asked to take the weapon out, false on failure.
+---@return string|nil #Failure reason ('not carried', 'refused', 'not allowed') when ok is false.
+function RemoveWeaponFromPed(ped, weapon) end
+
 --- VI:MP extension: gives a ped its own body shape and size back.
 --- Whichever resource set them.
 ---@param ped integer #Any ped on this client: the player's own or another player's copy.
@@ -516,6 +560,43 @@ function SetControlNormal(padIndex, control, value) end
 ---@return boolean #True if the cursor was moved (only while game or NUI is in front).
 function SetCursorLocation(x, y) end
 
+--- Selects the Discord application for this resource's Rich Presence.
+--- The launcher must have started the game. Private and Off always win. Never pass a token.
+---@param id string #Public decimal application ID. Pass it as a string to preserve precision.
+function SetDiscordAppId(id) end
+
+--- Sets one of two Discord activity buttons.
+--- Use an empty label or URL to clear the slot. Only other viewers see the buttons.
+---@param index integer #Button slot, 0 or 1.
+---@param label string #Button label, up to 32 characters.
+---@param url string #HTTPS link, up to 512 bytes.
+function SetDiscordRichPresenceAction(index, label, url) end
+
+--- Sets the large Discord image for this activity.
+--- Use an uploaded image key. An empty string clears the image.
+---@param key string #Asset key in this Discord application.
+function SetDiscordRichPresenceAsset(key) end
+
+--- Sets the small Discord image for this activity.
+--- Use an uploaded image key. An empty string clears the image.
+---@param key string #Asset key in this Discord application.
+function SetDiscordRichPresenceAssetSmall(key) end
+
+--- Sets the hover text for the small Discord image.
+--- Shown only when the corresponding image is set.
+---@param text string #Tooltip, up to 128 characters.
+function SetDiscordRichPresenceAssetSmallText(text) end
+
+--- Sets the hover text for the large Discord image.
+--- Shown only when the corresponding image is set.
+---@param text string #Tooltip, up to 128 characters.
+function SetDiscordRichPresenceAssetText(text) end
+
+--- Turns the game's idle camera on or off for the local player.
+--- Off unless a resource turns it on, and off again when that resource stops. Slow-motion crash and kill cameras stay off either way.
+---@param enabled boolean #True lets the camera circle an idle player.
+function SetIdleCamEnabled(enabled) end
+
 --- Controls keyboard and mouse focus for the resource's NUI page.
 --- Does not work in exclusive fullscreen; use windowed or borderless mode. Call SetNuiFocus(false, false) to return control to the game.
 ---@param hasFocus boolean #Give keyboard focus to the NUI window.
@@ -543,6 +624,30 @@ function SetPedBodyScale(ped, scale) end
 ---@return string|nil #Why not, when ok is false: 'no ped', 'not ready' (try again), 'bad value', 'too many peds' or 'unsupported' (an unknown game build). Also 'bad control id', 'too many controls', 'none of the controls is on this ped'.
 function SetPedBodyShape(ped, controls) end
 
+--- Changes the key a 3D interaction prompt answers to.
+--- The ids the game had go back when the resource that set them last stops, unless the game changed them since.
+---@param action integer #Handle of a 3D interaction action.
+---@param input integer #First input id (0 to 65535).
+---@param input2 integer|nil #Second input id. The first one when left out.
+---@return boolean #True once the game took it, false on failure.
+---@return string|nil #Why not, when ok is false (see the table in CLIENT-API.md).
+function SetPlayerActionInput(action, input, input2) end
+
+--- Sets a literal UTF-8 label on a 3D interaction prompt.
+--- The label stays on the action until it is set again or the action goes. Set it on actions your resource made.
+---@param action integer #Handle of a 3D interaction action.
+---@param text string #1 to 64 bytes of UTF-8, under the rules of SetBlipCustomName.
+---@return boolean #True once the game took it, false on failure.
+---@return string|nil #Why not, when ok is false (see the table in CLIENT-API.md).
+function SetPlayerActionLabelText(action, text) end
+
+--- Hides the game's own 3D interaction prompts of one name.
+--- Only actions that exist now are changed: call it again for ones the game makes later. When the last resource that hides a name stops, what it hid is shown again.
+---@param nameHash integer #32-bit name hash of the built-in actions.
+---@param hidden boolean|nil #True (default) hides them, false shows them again.
+---@return integer #Actions with that name now, or -1 when unsupported.
+function SetPlayerActionsByNameHidden(nameHash, hidden) end
+
 --- Changes the local player's ped model in freeroam.
 --- GTA VI's own SET_PLAYER_MODEL does nothing in freeroam. VI:MP creates a ped of the target model on foot and transfers player control over several frames. Poll completion with GetPlayerModelChangeState().
 ---@param player integer #Local player index (always applies to the local player).
@@ -563,6 +668,11 @@ function SetPlayerOutfit(items) end
 ---@return boolean #True once the outfit is loading.
 ---@return string #Why not, when false.
 function SetPlayerOutfitRefs(snapshot) end
+
+--- Sets the activity text shown by Discord.
+--- Only the most recently updated resource is shown. Stopping it restores the previous activity.
+---@param text string #Up to 128 characters. An empty string releases this resource's activity.
+function SetRichPresence(text) end
 
 --- Sets a locally controlled tank to a fraction of its capacity.
 --- Local fuel only (build 1.0.2.1); no network synchronization or persistence.

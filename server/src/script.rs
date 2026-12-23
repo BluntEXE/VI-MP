@@ -5630,10 +5630,12 @@ mod tests {
                     end
                     assert(SetVehicleNumberPlateText(20, 'ab  1234') == true)
                     assert(SetVehicleNumberPlateText(20, nil) == false)
-                    for _, text in ipairs({'', ' ', ' A', 'A ', 'A-B', '123456789', 'A\0B', 'A\tB', 'Ä', '\255', 12, false, {}}) do
+                    for _, text in ipairs({' ', ' A', 'A ', 'A-B', '123456789', 'A\0B', 'A\tB', 'Ä', '\255', 12, false, {}}) do
                         assert(SetVehicleNumberPlateText(20, text) == false)
                     end
                     assert(GetVehicleNumberPlateText(20) == 'AB  1234')
+                    assert(SetVehicleNumberPlateText(20, '') == true)
+                    assert(GetVehicleNumberPlateText(20) == '')
                     print('ok')
                 end)
             "#),
@@ -5649,6 +5651,7 @@ mod tests {
         fire(&rt, "check");
         assert_eq!(rt.take_out(), [
             Out::VehiclePlate { net: 20, generation: 42, plate: vimp_proto::Plate::pinned("AB  1234").unwrap() },
+            Out::VehiclePlate { net: 20, generation: 42, plate: vimp_proto::Plate::pinned("").unwrap() },
             Out::Print("[plates] ok".into()),
         ]);
         std::fs::remove_dir_all(root).unwrap();

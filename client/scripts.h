@@ -65,8 +65,13 @@ struct Env {
     int (*vehicleResult)(const std::string& resource, int ticket, Entity* out, bool consume) = nullptr;
     const char* (*getDeformation)(Entity vehicle, std::string& out) = nullptr;
     const char* (*setDeformation)(Entity vehicle, const char* data, size_t size) = nullptr;
+    // SetIdleCamEnabled / IsIdleCamEnabled: the camera that circles an idle player (slowmo.h), off unless a resource
+    // turns it on; off again when that resource stops.
+    void (*setIdleCamEnabled)(const std::string& resource, bool enabled) = nullptr;
+    bool (*isIdleCamEnabled)() = nullptr;
+    void (*idleCamResourceStopped)(const std::string& resource) = nullptr;
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
-    // Empty text reads. A write succeeds only after reading the change back from the game.
+    // Empty text reads, plate::kBlank blanks the plate. A write succeeds only after reading the change back from the game.
     bool (*vehiclePlate)(Entity vehicle, const std::string& text, std::string& actual, bool& pending) = nullptr;
     // SetVehicleSignText / GetVehicleSignText (signtext.h): an empty text reads.
     bool (*vehicleSign)(Entity vehicle, const std::string& text, std::string& actual) = nullptr;
@@ -112,6 +117,10 @@ struct Env {
     // GiveWeaponToPed: puts a weapon item with `ammo` rounds into the inventory of the player's own ped. 1 asked of
     // the game, 0 the game refused, -1 no such weapon in this game, -2 not our ped, or this build's inventory is not the dump's.
     int (*giveWeapon)(Entity ped, uint32_t item, uint32_t ammo) = nullptr;
+    // RemoveWeaponFromPed / RemoveAllPedWeapons: takes every item of the weapon `item` (0: every weapon but the hands)
+    // out of the inventory of the player's own ped. The items asked to go (0: none carried), -1 the game refused or
+    // has no way to, -2 not our ped, or this build's inventory is not the dump's.
+    int (*removeWeapon)(Entity ped, uint32_t item) = nullptr;
     // CreateWorldMarker / DeleteWorldMarker: the game's own world marker (the arrow, ring or chevron it draws at a
     // place, as in its races). createMarker returns the game's marker id (>= 0), or -1 when it was not made;
     // removeMarker takes that id back and says whether the game accepted it. Angles are radians, sizes and

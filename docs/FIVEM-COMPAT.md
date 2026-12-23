@@ -293,7 +293,7 @@ Lua functions from game natives. The overlap by group gives a first indication o
 - Clothing: there is no `SetPedComponentVariation`. There are `_GET_PERSCHAR_OUTFIT` and `_SET_PERSCHAR_OUTFIT` and
   an inventory system (ITEMDATABASE, INVENTORY). FiveM clothing resources will not work as they are: the component
   numbers belong to GTA Online's models.
-- Weapons (`GiveWeaponToPed`, ammo), animations (`TaskPlayAnim` plays on the player's own ped, seen by the others, and on
+- Weapons (`GiveWeaponToPed`, `RemoveWeaponFromPed`, `RemoveAllPedWeapons`, ammo), animations (`TaskPlayAnim` plays on the player's own ped, seen by the others, and on
   peds made by `CreatePed`, whole body, through `PLAY_ENTITY_SCRIPTED_ANIM`; the flags are missing), vehicle mods, plate styles, fuel, weather,
   sounds, screen fades (`DoScreenFadeOut`), notifications and on-screen help.
 - The 552 natives with a guide name (they start with `_`) are not exposed to scripts. They can be, with an
@@ -328,7 +328,17 @@ can find on each side. Some are stubs. For example, the server's `GetPlayerToken
 | NUI and DUI | Section 7 |
 | Mumble | Section 8 |
 | Timecycles, runtime textures, fonts, handling, doors (the `gta5` ones) | Research. They touch game memory |
-| Commerce (`DoesPlayerOwnSku`...), Discord, `GetPlayerGuid` | Do not apply. They can stay as functions that answer "no" |
+| Discord Rich Presence | Seven client Lua setters. The launcher owns the connection and applies the player's Discord setting. |
+| Commerce (`DoesPlayerOwnSku`...), `GetPlayerGuid` | Do not apply. They can stay as functions that answer "no" |
+
+When the launcher starts the game, `SetDiscordAppId` and `SetRichPresence` select the resource's application
+and text. Pass the public ID as a string. `SetDiscordRichPresenceAsset` and `SetDiscordRichPresenceAssetSmall`
+take uploaded asset keys, with hover text from `SetDiscordRichPresenceAssetText` and
+`SetDiscordRichPresenceAssetSmallText`. `SetDiscordRichPresenceAction(index, label, url)` sets slot 0 or 1
+(HTTPS only). The game sends a complete activity for the last resource to write, never a mix of two resources.
+An empty presence text or stopping the resource releases it. Disconnecting releases all overrides.
+The launcher checks for updates every five seconds. Private and Off ignore all overrides. A client without a
+matching launcher can run these calls but will not change Discord. See [SECURITY.md](SECURITY.md#discord-presence).
 
 `GetCurrentServerEndpoint()` is client-only. It returns the connected game server's numeric UDP address and
 port (`127.0.0.1:7788` or `[::1]:7788`), or `nil` if the session is not active. It does not do DNS lookups

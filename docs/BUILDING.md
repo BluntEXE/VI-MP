@@ -29,6 +29,11 @@ needs Windows, and anything that changes what players see needs a run in the gam
   The pinned [overlay fix](https://github.com/ACDevkit/vicehook/commit/ca2620d665cec897908921f0de695bd77e7951a2) creates the overlay without a window owner, so painting it does not couple its input queue to the game thread. The VI:MP patch for background drawing still applies.
   `tools\fetch-vicehook.ps1` gets it the way a release does (the commit `release.yml` pins, with
   `third_party\vicehook-patches` applied) and builds it in `vicehook` beside this repo (or `-Dest <folder>`).
+  Rebuild `ViceHook.dll` to include patch 0005. After a player model change and a teleport, the elected script
+  can call `PLAYER_PED_ID` less often than once per frame. Its `IS_THREAD_EXIT_REQUESTED` check can also drive
+  ticks on that same script. Both paths share the frame guard and only `PLAYER_PED_ID` can elect a script.
+  To check this in game, compare `Wait(0)` iterations with the change in `GetFrameCount()` before and after the
+  teleport. The number of iterations should stay close to the number of frames and never exceed it.
   Reusing a checkout verifies both the Git revision and patch state. If a patch conflicts with local changes,
   the build stops without resetting or replacing that checkout.
 - libopus for the voice chat: `tools\fetch-opus.ps1`.

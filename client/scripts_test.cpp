@@ -431,6 +431,47 @@ int blipNameTest() {
     return completed && recycled && !g_errors ? 0 : 1;
 }
 
+int presenceTest() {
+    const auto name = L"Local\\vimp-presence-test-" + std::to_wstring(GetCurrentProcessId());
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 8192, name.c_str());
+    if (!mapping) return 1;
+    char* data = static_cast<char*>(MapViewOfFile(mapping, FILE_MAP_ALL_ACCESS, 0, 0, 8192));
+    if (!data || !SetEnvironmentVariableW(L"VIMP_PRESENCE", name.c_str())) return 1;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    scripts::init(env, ".");
+    startTestResource("first", R"lua(
+        SetDiscordAppId("123456")
+        SetRichPresence("Race")
+        SetDiscordRichPresenceAsset("race")
+        SetDiscordRichPresenceAssetText("Big")
+        SetDiscordRichPresenceAssetSmall("car")
+        SetDiscordRichPresenceAssetSmallText("Small")
+        SetDiscordRichPresenceAction(0, "First", "https://example.com/a")
+        SetDiscordRichPresenceAction(1, "Second", "https://example.org")
+        SetDiscordRichPresenceAction(2, "Third", "https://example.org")
+        SetRichPresence("ignored\0injected")
+    )lua");
+    scripts::tick();
+    const char expected[] = "123456\0Race\0race\0Big\0car\0Small\0First\0https://example.com/a\0Second\0https://example.org";
+    if (std::memcmp(data+4, expected, sizeof(expected))) ++g_errors;
+    startTestResource("second", "SetRichPresence('Solo')");
+    scripts::tick();
+    if (data[4] || std::strcmp(data+5,"Solo") || data[10]) ++g_errors;
+    const std::string second = "second";
+    scripts::onBlob(5, std::vector<uint8_t>(second.begin(),second.end()));
+    if (std::memcmp(data+4, expected, sizeof(expected))) ++g_errors;
+    scripts::reset();
+    if (data[4] || data[11]) ++g_errors;
+    UnmapViewOfFile(data);
+    CloseHandle(mapping);
+    std::printf(g_errors ? "presence test failed: %d\n" : "presence test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 int sessionTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -1406,11 +1447,12 @@ int plateTest() {
             local car = CreateVehicle(1, 0, 0, 0, 0, 'sn2026')
             assert(car ~= 0 and GetVehicleNumberPlateText(car) == 'SN2026')
             assert(SetVehicleNumberPlateText(car, 'ab  1234') and GetVehicleNumberPlateText(car) == 'AB  1234')
-            for _, bad in ipairs({'', ' ', ' A', 'A ', '012345678', 'SN-1', 'A' .. string.char(0) .. 'B', 123, {}}) do
+            for _, bad in ipairs({' ', ' A', 'A ', '012345678', 'SN-1', 'A' .. string.char(0) .. 'B', 123, {}}) do
                 assert(not SetVehicleNumberPlateText(car, bad))
                 assert(CreateVehicle(1, 0, 0, 0, 0, bad) == 0)
             end
             assert(GetVehicleNumberPlateText(car) == 'AB  1234')
+            assert(SetVehicleNumberPlateText(car, '') and GetVehicleNumberPlateText(car) == '')
             assert(GetVehicleSignText(car) == nil and not SetVehicleSignText(0, '041'))
             for _, bad in ipairs({'', {}, true}) do assert(SetVehicleSignText(car, bad) == false) end
             assert(SetVehicleSignText(car, '041') == true and GetVehicleSignText(car) == '041')
@@ -1418,12 +1460,84 @@ int plateTest() {
             local second = CreateVehicle(1, vector3(0, 1, 2), 90, 'test')
             assert(second ~= 0 and GetVehicleNumberPlateText(second) == 'TEST')
             assert(CreateVehicle(1, 1, 2, 3, 0, true, true) ~= 0 and CreateVehicle(1, 1, 2, 3) ~= 0)
+            local blank = CreateVehicle(1, 1, 2, 3, 0, '')
+            assert(blank ~= 0 and GetVehicleNumberPlateText(blank) == '')
             print('plates ok')
         end)
     )lua");
     for (int i = 0; i < 10; ++i) { scripts::tick(); Sleep(10); }
     expectLines(g_shownLines, "plates ok", 1);
-    if (spawns != 4 || changes != 4) ++g_errors;
+    if (spawns != 5 || changes != 6) ++g_errors;
+    scripts::reset();
+    return g_errors ? 1 : 0;
+}
+
+// SetIdleCamEnabled / IsIdleCamEnabled: the client learns which resource asked, and when that one stops.
+int idleCamTest() {
+    static std::string owner, stopped;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.setIdleCamEnabled = [](const std::string& resource, bool enabled) { owner = enabled ? resource : ""; };
+    env.isIdleCamEnabled = [] { return !owner.empty(); };
+    env.idleCamResourceStopped = [](const std::string& resource) { stopped += resource + ";"; };
+    scripts::init(env, ".");
+    startTestResource("idlecam", R"lua(
+        assert(IsIdleCamEnabled() == false)
+        SetIdleCamEnabled(true)
+        assert(IsIdleCamEnabled() == true)
+        SetIdleCamEnabled(false)
+        assert(IsIdleCamEnabled() == false)
+        SetIdleCamEnabled(true)
+    )lua");
+    if (owner != "idlecam") ++g_errors;
+    scripts::reset();
+    if (stopped != "idlecam;") ++g_errors;
+    std::printf(g_errors ? "idle camera test failed: %d\n" : "idle camera test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
+// RemoveWeaponFromPed / RemoveAllPedWeapons: the names and hashes reach the client, and each answer becomes true or
+// false and why.
+int weaponRemoveTest() {
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+        if (std::strstr(line, "script error")) ++g_errors;
+    };
+    env.askVehicle = [](const std::string&, uint64_t, float, float, float, float) { return 1; };
+    env.vehicleResult = [](const std::string&, int ticket, Entity* out, bool) { out->a = ticket; out->b = 1; return 1; };
+    static std::vector<uint32_t> asked;
+    env.removeWeapon = [](Entity ped, uint32_t item) {
+        if (!ped.valid()) return -2;
+        asked.push_back(item);
+        if (item == 0xA0F6D6A7u) return 1;  // joaat("WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT"): carried
+        if (item == 0x29E48687u) return 0;  // not carried
+        if (item == 0) return 0;            // RemoveAllPedWeapons with nothing to take
+        return -1;
+    };
+    scripts::init(env, ".");
+    startTestResource("weapons", R"lua(
+        CreateThread(function()
+            local me = CreateVehicle(1, 0, 0, 0, 0)  -- any valid entity: the client checks it is our ped
+            assert(me ~= 0)
+            assert(RemoveWeaponFromPed(me, 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT') == true)
+            local ok, why = RemoveWeaponFromPed(me, 0x29E48687)
+            assert(ok == false and why == 'not carried')
+            ok, why = RemoveWeaponFromPed(me, 0x1234)
+            assert(ok == false and why == 'refused')
+            ok, why = RemoveWeaponFromPed(me, 0)
+            assert(ok == false and why == 'not allowed')
+            assert(RemoveAllPedWeapons(me, true) == true)
+            print('weapon removal ok')
+        end)
+    )lua");
+    for (int i = 0; i < 10; ++i) { scripts::tick(); Sleep(10); }
+    expectLines(g_shownLines, "weapon removal ok", 1);
+    if (asked != std::vector<uint32_t>{0xA0F6D6A7u, 0x29E48687u, 0x1234u, 0u}) ++g_errors;
     scripts::reset();
     return g_errors ? 1 : 0;
 }
@@ -1635,6 +1749,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--bone-test") == 0) return boneTest();
     setvbuf(stdout, nullptr, _IONBF, 0);
     if (argc > 1 && std::strcmp(argv[1], "--npc-outfit-test") == 0) return npcOutfitTest();
+    if (argc > 1 && std::strcmp(argv[1], "--presence-test") == 0) return presenceTest();
     if (argc > 1 && std::strcmp(argv[1], "--session-test") == 0) return sessionTest();
     if (argc > 1 && std::strcmp(argv[1], "--blip-name-test") == 0) return blipNameTest();
     if (argc > 1 && std::strcmp(argv[1], "--voice-api-test") == 0) return voiceApiTest();
@@ -1653,6 +1768,8 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--plate-test") == 0) return plateTest();
     if (argc > 1 && std::strcmp(argv[1], "--ped-test") == 0) return pedTest();
     if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
+    if (argc > 1 && std::strcmp(argv[1], "--weapon-remove-test") == 0) return weaponRemoveTest();
+    if (argc > 1 && std::strcmp(argv[1], "--idle-cam-test") == 0) return idleCamTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;
