@@ -3716,6 +3716,77 @@
       "summary": "Returns whether the player is currently in the middle of a stunt jump.",
       "notes": "Useful for stunt-jump tracking or preventing HUD/camera conflicts during jumps. Not seen returning true in game yet.",
       "example": "if IsStuntJumpInProgress() then\n  -- disable conflicting HUD or camera effects\nend"
+    },
+    "SetEntityCoordsNoOffsetDeferred": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Entity handle."
+        },
+        {
+          "name": "coords",
+          "type": "vector3",
+          "units": "meters",
+          "desc": "Target world coordinates (vector3 or x, y, z)."
+        },
+        {
+          "name": "p2",
+          "type": "bool",
+          "desc": "Axis/flag boolean (usually false)."
+        },
+        {
+          "name": "p3",
+          "type": "bool",
+          "desc": "Axis/flag boolean (usually false)."
+        },
+        {
+          "name": "p4",
+          "type": "bool",
+          "desc": "Axis/flag boolean (usually false)."
+        },
+        {
+          "name": "p5",
+          "type": "float",
+          "desc": "Optional float parameter (usually 0.0)."
+        }
+      ],
+      "returns": [],
+      "summary": "Queues a deferred no-offset teleport for an entity, flushed by the engine on the next update.",
+      "notes": "Moves the entity directly to the target coordinates without altering heading. Useful when repositioning multiple entities safely in a single frame.",
+      "example": "SetEntityCoordsNoOffsetDeferred(npc, vector3(100.0, -200.0, 25.0), false, false, false, 0.0)"
+    },
+    "GetEntityLabelHash": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Entity handle."
+        }
+      ],
+      "returns": [
+        {
+          "name": "labelHash",
+          "type": "int",
+          "desc": "Text-label hash for the entity/item, or 0 if none."
+        }
+      ],
+      "summary": "Resolves the localized text-label hash associated with an entity or world item prop.",
+      "notes": "Returns a non-zero label hash for props/items that carry an item label and 0 for entities without one. Useful for custom interaction prompts or item inspection.",
+      "example": "local labelHash = GetEntityLabelHash(propObj)\nif labelHash ~= 0 then print(string.format('0x%X', labelHash & 0xFFFFFFFF)) end"
+    },
+    "ReleaseEntityVisibilityTracking": {
+      "params": [
+        {
+          "name": "entity",
+          "type": "entity",
+          "desc": "Entity handle."
+        }
+      ],
+      "returns": [],
+      "summary": "Releases an entity visibility tracking request previously created with RequestEntityVisibilityTracking.",
+      "notes": "Exact counterpart to RequestEntityVisibilityTracking. Call when you no longer need visibility tracking on an entity.",
+      "example": "RequestEntityVisibilityTracking(entity)\n-- later:\nReleaseEntityVisibilityTracking(entity)"
     }
   }
 }
