@@ -608,6 +608,45 @@ inline bool readMelee(const std::vector<uint8_t>& d, Melee& m) {
     return true;
 }
 
+// A copy's side of its player's fight: whom it fights, as last told, and the blow it is to begin. What needs the game is in
+// animsync.h.
+struct CopyFight {
+    Melee melee;                 // the last EVENT_MELEE that changed the fight
+    bool meleeOn = false;
+    uint64_t meleeAt = 0;        // when the fight was last told
+    uint64_t meleeSince = 0;     // when it started
+    bool movesHeard = false;     // its player's moves come (meleeAiFights)
+    // The blow its copy is told until it plays. It keeps the rival it was thrown at: before the copy can begin it, the fight
+    // may be over (a jab and away), or go on with somebody else.
+    uint32_t moveWant = 0;       // the move (melee action hash), 0 none
+    uint32_t moveClips = 0;      // the set of animations its player's game played the last one from
+    uint16_t moveTarget = 0;     // 0: at the air
+    uint64_t moveAt = 0;         // since when it is wanted
+    uint64_t moveAskAt = 0;      // when its copy was last told
+    int moveAsks = 0;            // ... and how many times
+
+    // Its player's MELEE. True: the fight is another one now (it starts, ends, or has another rival). Its end does not take
+    // back a blow not begun yet.
+    bool hear(const Melee& m, uint64_t now) {
+        meleeAt = now;
+        if (meleeOn && m.phase && m.target == melee.target) {  // the same fight, said again (every 4 s) or a move
+            melee.weapon = m.weapon;                           // a knife drawn or put away since the fight started
+            return false;
+        }
+        if (m.phase && !meleeOn) meleeSince = now;
+        melee = m;
+        meleeOn = m.phase != 0;
+        return true;
+    }
+    void want(uint32_t move, uint32_t clips, uint64_t now) {
+        moveWant = move;
+        moveClips = clips;
+        moveTarget = melee.target;
+        moveAt = now;
+        moveAsks = 0;
+    }
+};
+
 // Our own fight: which EVENT_MELEE goes out, and when. `starts` every frame with the move and its clips read then, so a
 // blow goes out the frame it starts and the same move twice in a row is two; `look` when it says so, and 10 times a second.
 constexpr uint64_t kMeleeSayAgainMs = 4000;

@@ -1,7 +1,8 @@
 // melee_test: a fight between two players with no game: what the attacker's client says (anim::OurFight) and what the
-// other's copy does with it (anim::moveStep, meleeAiFights), against a pretend fighter that does what the game was seen
-// to do in December 2026: told a move between moves it plays it a frame later, told one during another it ignores it,
-// a cut move is gone at once, and a move whose clips it was not given shows nothing. What the game draws is not here.
+// other's copy does with it (anim::CopyFight, moveStep, meleeAiFights), against a pretend fighter that does what the game
+// was seen to do in December 2026: told a move between moves it plays it a frame later, told one during another it
+// ignores it, a cut move is gone at once, and a move whose clips it was not given shows nothing. What the game draws is
+// not here.
 #include <cstdint>
 #include <cstdio>
 #include <vector>
@@ -63,51 +64,67 @@ static std::vector<Sent> attack(const std::vector<Blow>& blows, uint64_t end, ui
     return out;
 }
 
-// The pretend fighter.
+// The pretend fighter. `deaf`: how many orders it lets pass (it was getting up, say).
 struct Fighter {
     uint32_t move = 0, told = 0;
+    uint16_t toldAt = 0;
     uint64_t until = 0, len = 0;
+    int deaf = 0;
     std::vector<uint32_t> played;
+    std::vector<uint16_t> at;  // whom each was thrown at
     void frame(uint64_t t) {
         if (move && t >= until) move = 0;
         if (!move && told) {
             move = told;
             until = t + len;
             played.push_back(move);
+            at.push_back(toldAt);
         }
         told = 0;
     }
     void cut() { move = told = 0; }
-    void tell(uint32_t m) { if (!move) told = m; }
+    void tell(uint32_t m, uint16_t whom) {
+        if (deaf && deaf--) return;
+        if (!move) told = m, toldAt = whom;
+    }
 };
 
-// The other's client: each event played `delay` ms after it was said.
-static std::vector<uint32_t> watch(const std::vector<Sent>& sent, uint64_t delay, uint64_t frameMs, uint64_t len) {
+// The other's client: each event played `delay` ms after it was said, or once its copy can be driven again (not between
+// `heldFrom` and `heldTo`: it lies on the ground, the game hangs).
+static Fighter watched(const std::vector<Sent>& sent, uint64_t delay, uint64_t frameMs, uint64_t len, int deaf = 0,
+                       uint64_t heldFrom = 0, uint64_t heldTo = 0) {
     Fighter ped;
     ped.len = len;
+    ped.deaf = deaf;
+    CopyFight copy;
     size_t next = 0;
-    uint32_t want = 0;
-    uint64_t wantAt = 0;
-    int asks = 0;
-    uint64_t askAt = 0;
     for (uint64_t t = 1000; t < sent.back().at + delay + 3000; t += frameMs) {
         ped.frame(t);
+        if (t >= heldFrom && t < heldTo) continue;
         for (; next < sent.size() && sent[next].at + delay <= t; ++next) {
-            if (const Melee& m = sent[next].m; m.action) {
-                want = m.action, wantAt = t, asks = 0;
-                CHECK(m.clips == (m.action ^ kClips));  // its clips come with every blow
-            }
+            const Melee& m = sent[next].m;
+            copy.hear(m, t);
+            if (!m.action) continue;
+            copy.want(m.action, m.clips, t);
+            CHECK(copy.moveClips == (m.action ^ kClips));  // its clips come with every blow
         }
-        if (!want) continue;
-        switch (moveStep(ped.move == want, ped.move, asks, t - wantAt, t - askAt, true)) {
+        if (!copy.moveWant) continue;
+        switch (moveStep(ped.move == copy.moveWant, ped.move, copy.moveAsks, t - copy.moveAt, t - copy.moveAskAt, true)) {
             case MoveDo::Plays:
-            case MoveDo::TooLate: want = 0; break;
+            case MoveDo::TooLate: copy.moveWant = 0; break;
             case MoveDo::Wait: break;
             case MoveDo::CutAndTell: ped.cut(); [[fallthrough]];
-            case MoveDo::Tell: ++asks; askAt = t; ped.tell(want); break;
+            case MoveDo::Tell:
+                ++copy.moveAsks;
+                copy.moveAskAt = t;
+                ped.tell(copy.moveWant, copy.moveTarget);
+                break;
         }
     }
-    return ped.played;
+    return ped;
+}
+static std::vector<uint32_t> watch(const std::vector<Sent>& sent, uint64_t delay, uint64_t frameMs, uint64_t len) {
+    return watched(sent, delay, frameMs, len).played;
 }
 
 static std::vector<uint32_t> moves(const std::vector<Blow>& b) {
@@ -134,6 +151,33 @@ static void everyBlowOnce() {
                     CHECK(watch(attack(b, t, frame), delay, frame, 700) == moves(b));
                     CHECK(watch(attack(b, t, frame, 30), delay, frame, 700) == moves(b));  // the clips named a little later
                 }
+}
+
+// One jab and away: the fight is over before its copy could begin the blow (it let the first order pass, or start and end
+// reached it in one frame). It is still thrown at its rival, not at the air.
+static void itsOwnRival() {
+    for (uint64_t end = 2020; end < 2600; end += 35) {
+        const std::vector<Sent> s = attack({{2000, kJab, 500}}, end, 16);
+        for (int deaf : {0, 1, 2}) {
+            const Fighter f = watched(s, 100, 16, 500, deaf);
+            CHECK(f.played == std::vector<uint32_t>{kJab} && f.at == std::vector<uint16_t>{7});
+        }
+        const Fighter f = watched(s, 100, 16, 500, 0, 2050, 2750);
+        CHECK(f.played == std::vector<uint32_t>{kJab} && f.at == std::vector<uint16_t>{7});
+    }
+
+    CopyFight c;
+    Melee m;
+    m.phase = 1, m.target = 7, m.weapon = 5;
+    CHECK(c.hear(m, 1000) && c.meleeOn && c.meleeSince == 1000);
+    m.weapon = 6;
+    CHECK(!c.hear(m, 1500) && c.melee.weapon == 6 && c.meleeAt == 1500 && c.meleeSince == 1000);
+    c.want(kJab, 9, 1500);
+    m.target = 8;  // it turns on somebody else: the blow under way was not for them
+    CHECK(c.hear(m, 1600) && c.meleeOn && c.melee.target == 8 && c.moveTarget == 7 && c.moveWant == kJab && c.moveClips == 9);
+    c.want(kHook, 9, 1700);
+    CHECK(c.moveTarget == 8);
+    CHECK(c.hear(Melee{}, 1800) && !c.meleeOn && !c.melee.target && c.moveTarget == 8 && c.moveWant == kHook);
 }
 
 static void whatIsSaid() {
@@ -232,6 +276,7 @@ static void steps() {
 
 int main() {
     everyBlowOnce();
+    itsOwnRival();
     whatIsSaid();
     blowProof();
     steps();

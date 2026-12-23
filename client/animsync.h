@@ -1409,28 +1409,26 @@ void meleeMoveRemote(Remote& rm, uint32_t move, uint32_t clips, uint64_t now) {
     if (rm.moveWant && rm.moveAsks > 1) meleeMoveMissed(rm, now);
     else if (rm.moveWant) ++g_moveStats.notPlayed;
     ++g_moveStats.tried;
-    rm.moveWant = move;
-    rm.moveClips = clips;
-    rm.moveAt = now;
-    rm.moveAsks = 0;
+    rm.want(move, clips, now);
 }
 
 constexpr uint32_t kCivGroup = 0xE884F9B9u;  // joaat "CIV", the group copies are put in (combatsync.h kCivilians)
 bool meleeStrikesUs(Remote& rm, uint64_t now);
 bool meleeStruckUs(const Remote& rm, uint64_t now);
 
-// Whom a remote fights, here; invalid: no one, or one we do not have. `person`: one of the world's people.
-Entity meleeTarget(const Remote& rm, bool& person) {
+// Whom a remote fights, or throws a blow at, here; invalid: no one, or one we do not have. `person`: one of the world's
+// people.
+Entity meleeTarget(uint16_t rival, bool& person) {
     person = false;
-    if (!rm.melee.target) return Entity{};
-    if (rm.melee.target == g_myId) return PLAYER::PLAYER_PED_ID();
+    if (!rival) return Entity{};
+    if (rival == g_myId) return PLAYER::PLAYER_PED_ID();
     Entity target{};
-    auto f = g_remotes.find(rm.melee.target);
+    auto f = g_remotes.find(rival);
     if (f != g_remotes.end() && (f->second.kind == ENTITY_PLAYER || (g_cfg.meleeNpc && f->second.kind == ENTITY_PED)) &&
         f->second.spawned) {
         target = f->second.ped;
         person = f->second.kind == ENTITY_PED;
-    } else if (g_cfg.meleeNpc && (target = npcsync::refOf(rm.melee.target)).valid()) {
+    } else if (g_cfg.meleeNpc && (target = npcsync::refOf(rival)).valid()) {
         person = true;
     }
     return target.valid() && ENTITY::DOES_ENTITY_EXIST(target) ? target : Entity{};
@@ -1494,7 +1492,7 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         return;
     }
     if (todo == anim::MoveDo::Wait) return;
-    if (rm.melee.target == g_myId && !g_cfg.meleeAtUs && !meleeStrikesUs(rm, now)) {  // low health, or it just grabbed us
+    if (rm.moveTarget == g_myId && !g_cfg.meleeAtUs && !meleeStrikesUs(rm, now)) {  // low health, or it just grabbed us
         rm.moveWant = 0;
         return;
     }
@@ -1504,12 +1502,12 @@ void meleeMoveFrame(uint16_t id, Remote& rm, uint64_t now) {
         rm.movePlaying = 0;
     }
     bool person = false;
-    Entity target = meleeTarget(rm, person);
+    Entity target = meleeTarget(rm.moveTarget, person);
     // The game starts no blow at someone dead: at the air then, as its player's goes on (23-12: 0 of 11 shown).
     if (target.valid() && ENTITY::IS_ENTITY_DEAD(target)) target = Entity{};
     // The person is shielded from the copy's blow (the real hits come as NPC_HURT and its owner's health).
-    if (person) npcsync::shield(rm.melee.target, now + 2500);
-    if (rm.melee.target == g_myId && !g_cfg.meleeAtUs) PED::SET_PED_RELATIONSHIP_GROUP_HASH(rm.ped, static_cast<Hash>(kCivGroup));
+    if (person) npcsync::shield(rm.moveTarget, now + 2500);
+    if (rm.moveTarget == g_myId && !g_cfg.meleeAtUs) PED::SET_PED_RELATIONSHIP_GROUP_HASH(rm.ped, static_cast<Hash>(kCivGroup));
     // A player fighting with fists: its copy's fists in hand first.
     if (!rm.moveAsks && arm::normalize(rm.melee.weapon) == 0 && arm::normalize(rm.weapon) == 0) guardedSetWeapon(rm.ped, arm::kUnarmed);
     ++rm.moveAsks;
@@ -1605,9 +1603,8 @@ void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t
     anim::Melee m;
     if (!anim::readMelee(d, m)) return;
     rm.movesHeard = rm.movesHeard || m.movesCome;
-    if (rm.meleeOn && m.phase && m.target == rm.melee.target) {  // the same fight, said again (every 4 s) or a move
-        rm.meleeAt = now;
-        rm.melee.weapon = m.weapon;  // a knife drawn or put away since the fight started
+    const bool was = rm.meleeOn;
+    if (!rm.hear(m, now)) {
         meleeMoveRemote(rm, m.action, m.clips, now);
         return;
     }
@@ -1615,13 +1612,8 @@ void meleeEvent(uint16_t id, Remote& rm, const std::vector<uint8_t>& d, uint64_t
     logf("melee: player %u (%s) %s, target %s, weapon 0x%llX", id, rm.name.c_str(), m.phase ? "fights" : "stops fighting",
          m.target ? ("#" + std::to_string(m.target) + (m.target == g_myId ? " (us)" : "")).c_str() : "none",
          (unsigned long long)m.weapon);
-    bool was = rm.meleeOn;
-    rm.melee = m;
-    rm.meleeOn = m.phase != 0;
-    rm.meleeAt = now;
-    if (rm.meleeOn && !was) rm.meleeSince = now;
     if (rm.meleeTasked && rm.meleeOn) rm.meleeTasked = 1;  // another target: due for renewal now, not in up to 2 s
-    if (rm.meleeOn) meleeMoveRemote(rm, m.action, m.clips, now);  // its end does not take back a blow not begun yet
+    if (rm.meleeOn) meleeMoveRemote(rm, m.action, m.clips, now);
     if (was && !rm.meleeOn && rm.meleeTasked) {
         if (pedOrdersOk(rm.ped)) {
             bb(id, "melee-end");
@@ -1793,7 +1785,7 @@ bool meleeRemote(uint16_t id, Remote& rm, const float pose[3], uint64_t now) {
         return false;
     }
     bool person = false;
-    const Entity target = meleeTarget(rm, person);
+    const Entity target = meleeTarget(rm.melee.target, person);
     // A person (ours or a copy) fought by another player's copy: it is shielded from the copy's blows (the real hits come
     // as NPC_HURT and its owner's health).
     if (person) npcsync::shield(rm.melee.target, now + 2500);
