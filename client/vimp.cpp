@@ -1596,6 +1596,7 @@ struct Remote : anim::CopyFight {
     Ped armPed;
     int16_t health = 0;
     bool dead = false, haveHealth = false;
+    int life = -1;             // which life of its player's that is (combat::Lives; -1: its game does not say)
     uint64_t lastShot = 0;
     Ped throwPed{};            // the copy that was told to throw what it holds
     uint64_t throwAt = 0;      // ... then (throwsync.h throwHolds; 0: none going)
@@ -1876,7 +1877,7 @@ int32_t g_sentVeh = -1;            // the VEHICLE node last sent: net << 8 | sea
 uint64_t g_sentWeapon = ~0ull;     // weapon | aiming << 63
 aim::OwnAim g_ownAim;              // our aim flag as it is sent
 struct OwnShots { uint32_t sent = 0, sentNew = 0, capped = 0; } g_ownShots;  // our SHOOT events (syncreport.h)
-int32_t g_sentHealth = INT32_MIN;  // health | dead << 16
+int32_t g_sentHealth = INT32_MIN;  // health | dead << 16 | life << 17
 uint64_t g_lastHealthSent = 0, g_lastShotSent = 0;
 uint8_t g_lastLocalFlags = 0;
 // Our buttons, read every frame (inputFrame): a crouch tap lasts ~30 ms, shorter than a pose's interval.
@@ -2243,6 +2244,7 @@ bool applyNode(Remote& rm, uint8_t node, const std::vector<uint8_t>& d) {
         }
         std::memcpy(&rm.health, d.data(), 2);
         rm.dead = d[2] != 0;
+        rm.life = combat::lifeSaid(d, combat::kHealthLifeAt);
         rm.haveHealth = true;
         return true;
     }
@@ -8847,7 +8849,8 @@ void sendStage2(Ped me, uint64_t now) {
     // Health, at most 4 times a second (a death or a respawn at once).
     int hp = ENTITY::GET_ENTITY_HEALTH(me);
     bool dead = ENTITY::IS_ENTITY_DEAD(me);
-    int32_t packedH = (hp & 0xFFFF) | (dead ? 1 << 16 : 0);
+    const uint8_t life = csync::g_lives.look(dead);
+    int32_t packedH = (hp & 0xFFFF) | (dead ? 1 << 16 : 0) | (life << 17);
     // Dying or coming back goes at once (it waited up to 250 ms with the rest): the others' copy falls when we do.
     bool deathChanged = (packedH >> 16) != (g_sentHealth >> 16);
     if (connected && packedH != g_sentHealth && (now - g_lastHealthSent >= 250 || deathChanged)) {
@@ -8855,6 +8858,7 @@ void sendStage2(Ped me, uint64_t now) {
         std::vector<uint8_t> d(3);
         std::memcpy(d.data(), &h16, 2);
         d[2] = dead ? 1 : 0;
+        combat::sayLife(d, life);
         pushNode(static_cast<uint16_t>(g_myId), NODE_HEALTH, d);
         g_sentHealth = packedH;
         g_lastHealthSent = now;

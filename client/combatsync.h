@@ -72,8 +72,9 @@ combat::HurtCheck g_hurt;
 // Damage the server's HURTs gave us since copyHitGuard last looked (APPLY_DAMAGE_TO_PED names the copy as the
 // attacker: that loss is real and stays).
 int g_hurtSinceGuard = 0;
+combat::Lives g_lives;  // which life of ours this is: told in HEALTH (vimp.cpp), and only its hurts are taken
 struct Counts { uint32_t hits = 0, damage = 0, hurts = 0, hurtSet = 0, noPart = 0, unheld = 0, tamed = 0, killed = 0, respawned = 0, underMin = 0, unconfirmed = 0,
-                copyHitsUndone = 0, npcHits = 0, npcDamage = 0, npcNoPart = 0, reacts = 0; } g_n;
+                copyHitsUndone = 0, npcHits = 0, npcDamage = 0, npcNoPart = 0, reacts = 0, hurtsLate = 0; } g_n;
 std::map<uint16_t, uint64_t> g_npcHitAt;  // a shared person's copy we hit last, and when (npcsync.h: it reacted here already)
 constexpr uint64_t kRespawnMs = 1500;  // a copy dead here while its player lives is made again after this (gecko-vimp)
 bool g_deathSaid = false;
@@ -421,6 +422,11 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     std::memcpy(&weapon, b.data() + 4, 8);
     ++g_n.hurts;
     Ped me = PLAYER::PLAYER_PED_ID();
+    const int life = combat::lifeSaid(b, combat::kHitLifeAt);
+    if (life >= 0 && me.valid() && life != g_lives.look(ENTITY::IS_ENTITY_DEAD(me) != 0)) {
+        if (often(++g_n.hurtsLate)) logf("combat: hurt by player %u (%u damage) not taken: thrown at another life of ours (%u so far)", from, dmg, g_n.hurtsLate);
+        return;
+    }
     if (!g_cfg.damageSync || !me.valid() || ENTITY::IS_ENTITY_DEAD(me)) {
         if (often(g_n.hurts)) logf("combat: hurt by player %u (%u damage) not taken: %s", from, dmg, g_cfg.damageSync ? "we are dead" : "damage_sync=0");
         return;
@@ -772,7 +778,8 @@ void step(Ped me, uint64_t now) {
             g.quiet = true;
         }
         int owner = rm.haveHealth ? rm.health : 0;
-        combat::Outcome o = t.health.update(g, cfg, g_blame, owner, ownerDead, now);
+        combat::Outcome o = t.health.update(g, cfg, g_blame, owner, ownerDead, now, rm.life);
+        if (o.nextLife) t.stunFire = stun::Fire{};
         if (o.killed && t.killedPed != rm.ped) {
             t.killedPed = rm.ped;
             if (often(++g_n.killed)) logf("death: player %u (%s) is dead: its copy falls and stays down (%u so far)", id, rm.name.c_str(), g_n.killed);
@@ -805,6 +812,7 @@ void step(Ped me, uint64_t now) {
             std::memcpy(body.data(), &target, 2);
             std::memcpy(body.data() + 2, &dmg, 2);
             std::memcpy(body.data() + 4, &w, 8);
+            combat::sayLife(body, rm.life);
             sendBlob(KIND_HIT, body);
             static uint32_t told = 0;
             if (often(++told)) logf("stun: our stun gun reached player %u (%s): told (%u so far)", id, rm.name.c_str(), told);
@@ -833,6 +841,7 @@ void step(Ped me, uint64_t now) {
             std::memcpy(body.data(), &target, 2);
             std::memcpy(body.data() + 2, &dmg, 2);
             std::memcpy(body.data() + 4, &w, 8);
+            combat::sayLife(body, rm.life);
             sendBlob(KIND_HIT, body);
             ++g_n.hits;
             g_n.damage += dmg;

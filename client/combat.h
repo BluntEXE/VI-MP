@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <deque>
+#include <vector>
 
 namespace combat {
 
@@ -211,6 +212,26 @@ inline bool endsWound(Wound w, int ownerHealth, bool ownerDead, bool ownerDown) 
     return w.marked && !w.out && ownerHealth > 0 && !ownerDead && !ownerDown;
 }
 
+// Which life a hit was thrown at. HEALTH ends with the number of the life its player is in, one more each time they come
+// back; a HIT ends with the one its copy was in, and the server passes that on at the end of the HURT. One of another life
+// was on its way while its player died and came back: it is not taken. Older games and servers say none: then as before.
+struct Lives {
+    uint8_t life = 0;
+    bool wasDead = false;
+    // Our ped, looked at before each use: a hurt may come before the first HEALTH of the new life has gone out.
+    uint8_t look(bool dead) {
+        if (wasDead && !dead) ++life;
+        wasDead = dead;
+        return life;
+    }
+};
+constexpr size_t kHealthLifeAt = 3, kHitLifeAt = 12;  // where it is in HEALTH, and in HIT and HURT
+// The life a message says; -1: none.
+inline int lifeSaid(const std::vector<uint8_t>& b, size_t at) { return b.size() > at ? b[at] : -1; }
+inline void sayLife(std::vector<uint8_t>& b, int life) {
+    if (life >= 0) b.push_back(static_cast<uint8_t>(life));
+}
+
 // What HealthTrack asks the game about one copy (combatsync.h; a stub in combat_test.cpp).
 struct CopyView {
     virtual bool health(int& h) = 0;          // false: not known
@@ -259,6 +280,7 @@ struct Outcome {
     bool unheld = false;     // its player's health was set on it and did not hold
     bool killed = false;     // its player is dead: health 0 was set on it this frame
     bool respawn = false;    // dead here kRespawnMs while its player lives: make it again
+    bool nextLife = false;   // its player is in another life than at our last look
     // A drop the rule from before (damage_by_me=0) would have called ours, left out this frame by damage_by_me:
     int underMin = 0;        // under kMinDrop
     int unconfirmed = 0;     // the game's damage record did not name us (nor, in mode 1, did our shot pass by it)
@@ -279,14 +301,23 @@ struct HealthTrack {
     bool ownerWasDead = false;  // its player was seen dead: the next life is a respawn
     bool wasOut = false;        // it lay knocked out at our last look
     uint64_t oursAt = 0;    // the last drop here that was ours (the game played its own reaction to it here)
+    int life = -1;          // which life of its player's it is in (Lives; -1: not said)
 
     // Its copy can be made again now: a blow of ours not told yet would be forgotten with it.
     bool settled() const { return !owing; }
 
-    // One frame: damage we did (see Blame) noted and put back; its player's health (`ownerHealth`, 0 unknown) and
-    // death (`ownerDead`) followed.
-    Outcome update(CopyView& g, const Config& cfg, const Blame& me, int ownerHealth, bool ownerDead, uint64_t now) {
+    // One frame: damage we did (see Blame) noted and put back; its player's health (`ownerHealth`, 0 unknown), death
+    // (`ownerDead`) and life (`ownerLife`, -1 not said) followed.
+    Outcome update(CopyView& g, const Config& cfg, const Blame& me, int ownerHealth, bool ownerDead, uint64_t now, int ownerLife = -1) {
         Outcome out;
+        // What it lost before the news of another life, told or not, was done to the one before. Told now it would name this.
+        out.nextLife = life >= 0 && ownerLife >= 0 && ownerLife != life;
+        if (ownerLife >= 0) life = ownerLife;
+        if (out.nextLife) {
+            owed = owedByCar = 0;
+            owedRecorded = owing = owedMelee = haveExpected = false;
+            g.clearDamage();
+        }
         int here = 0;
         bool haveHere = g.health(here);
         // A ped knocked out has its health set to half of its most when it wakes (game+0x2B82940): no hit. Ours was put

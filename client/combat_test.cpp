@@ -1,7 +1,10 @@
 // combat_test: PvP decisions with no game (combat.h): whose damage a copy's drop is, putting it back, following its
 // player's health, and our own HURTs. Ported from gecko-vimp's crates/vimp-client/src/combat.rs tests (see combat.h).
 #include <cstdio>
+#include <cstring>
+#include <deque>
 #include <initializer_list>
+#include <vector>
 
 #include "combat.h"
 
@@ -544,6 +547,163 @@ void hurts() {
     check(h.due(90, false, 6400, real) == 70 && real == 110, "one it took less than half of: only the rest is added");
 }
 
+void lives() {
+    combat::Lives l;
+    check(l.look(false) == 0 && l.look(true) == 0 && l.look(true) == 0, "the same life until we are back");
+    check(l.look(false) == 1 && l.look(false) == 1, "one more when we are");
+    for (int i = 0; i < 255; ++i) l.look(true), l.look(false);
+    check(l.look(false) == 0, "after 255 it starts over");
+    std::vector<uint8_t> hit(12), old(12);
+    combat::sayLife(hit, 200);
+    combat::sayLife(old, -1);
+    check(hit.size() == 13 && combat::lifeSaid(hit, combat::kHitLifeAt) == 200, "a hit says the life at its end");
+    check(old.size() == 12 && combat::lifeSaid(old, combat::kHitLifeAt) == -1, "or, when it is not known, nothing");
+}
+
+// A blow is told 0.2 s after it landed. Its player died and came back meanwhile: it is not told as one at the new life. Nor
+// is one that landed in the frame of the news.
+void blowsOfTheLifeBefore() {
+    for (bool diesHere : {true, false}) {
+        Stub g;
+        combat::Blame b;
+        b.note(0, me());
+        combat::Config cfg;
+        combat::HealthTrack t;
+        t.update(g, cfg, b, 200, false, 0, 3);
+        g.hurt(40, true);
+        t.update(g, cfg, b, 200, false, 10, 3);
+        if (diesHere) t.update(g, cfg, b, 0, true, 40, 3);
+        g.hurt(30, true);
+        int told = 0, changes = 0;
+        for (uint64_t now = 60; now < 1000; now += 16) {
+            const combat::Outcome o = t.update(g, cfg, b, 200, false, now, 4);
+            told += o.damage;
+            changes += o.nextLife;
+        }
+        check(!told && changes == 1, diesHere ? "what the life before got is not told to the next" : "nor when its death was never seen here");
+        g.hurt(25, true);
+        t.update(g, cfg, b, 200, false, 1000, 4);
+        check(t.update(g, cfg, b, 200, false, 1000 + combat::kHitSumMs, 4).damage == 25, "the next blow is");
+    }
+    {  // a shot in the frame of the news counts by its line, with no record; a record left from then blames us for nothing later
+        Stub g;
+        combat::Blame b;
+        combat::Config cfg;
+        combat::HealthTrack t;
+        t.update(g, cfg, b, 200, false, 0, 3);
+        b.note(10, shotAt(5, 0, 0));
+        g.hurt(30);
+        int told = 0;
+        for (uint64_t now = 10; now < 3000; now += 16) told += t.update(g, cfg, b, 200, false, now, 4).damage;
+        check(!told, "nor a shot that landed in the frame of the news");
+        g.byMe = true;
+        t.update(g, cfg, b, 200, false, 3000, 5);
+        g.hurt(20);
+        for (uint64_t now = 3016; now < 4000; now += 16) told += t.update(g, cfg, b, 200, false, now, 5).damage;
+        check(!told, "and what the game noted of the life before is forgotten");
+    }
+    // Its number is heard for the first time, or never (an older game).
+    for (int life : {5, -1}) {
+        Stub g;
+        combat::Blame b;
+        b.note(0, me());
+        combat::Config cfg;
+        combat::HealthTrack t;
+        t.update(g, cfg, b, 200, false, 0);
+        g.hurt(40, true);
+        t.update(g, cfg, b, 200, false, 10);
+        const combat::Outcome o = t.update(g, cfg, b, 200, false, 10 + combat::kHitSumMs, life);
+        check(o.damage == 40 && !o.nextLife, life < 0 ? "an older game's player: told as before" : "a first number is no other life");
+    }
+}
+
+// One player strikes another every 0.3 s; the other dies and is back `backMs` later, over and over. Each way takes `delay` ms,
+// and now and then the line holds everything for 0.7 s. `passed`: the server passes the life on (an older one leaves it out).
+struct Struck { int taken = 0, wrong = 0, deaths = 0; };
+Struck struckOverAndOver(uint64_t delay, uint64_t backMs, bool passed) {
+    struct News { uint64_t at; std::vector<uint8_t> data; int thrownAt; };
+    std::deque<News> toVictim, toStriker;
+    auto send = [&](std::deque<News>& line, uint64_t now, std::vector<uint8_t> data, int thrownAt = -1) {
+        uint64_t at = (now % 2300 < 700 ? now - now % 2300 + 700 : now) + delay;
+        if (!line.empty()) at = std::max(at, line.back().at);
+        line.push_back({at, std::move(data), thrownAt});
+    };
+    Struck r;
+    combat::Lives ours;  // the victim's game
+    int hp = 200;
+    uint64_t backAt = 0, saidAt = 0;
+    std::vector<uint8_t> said;
+    Stub copy;  // the striker's
+    combat::Blame b;
+    b.note(0, me());
+    combat::Config cfg;
+    cfg.death = true;
+    combat::HealthTrack t;
+    int theirHp = 0, theirLife = -1, body = -1, owedTo = -1;  // `body`: the life its copy is in, as far as it knew when it struck
+    bool theirDead = false;
+    for (uint64_t now = 1000; now < 41'000; now += 16) {
+        // The victim's game: what came, then what it says of itself.
+        if (backAt && now >= backAt) hp = 200, backAt = 0;
+        for (; !toVictim.empty() && toVictim.front().at <= now; toVictim.pop_front()) {
+            const News& n = toVictim.front();
+            const int life = combat::lifeSaid(n.data, combat::kHitLifeAt);
+            const int now1 = ours.look(hp <= 0);
+            if (hp <= 0 || (life >= 0 && life != now1)) continue;
+            uint16_t dmg = 0;
+            std::memcpy(&dmg, n.data.data() + 2, 2);
+            ++r.taken;
+            r.wrong += n.thrownAt != now1;
+            hp -= dmg;
+            if (hp <= 0) ++r.deaths, backAt = now + backMs;
+        }
+        if (now >= saidAt + 33) {
+            saidAt = now;
+            const uint8_t life = ours.look(hp <= 0);
+            std::vector<uint8_t> d(3);
+            const int16_t h = static_cast<int16_t>(std::max(hp, 0));
+            std::memcpy(d.data(), &h, 2);
+            d[2] = hp <= 0;
+            combat::sayLife(d, life);
+            if (d != said) send(toStriker, now, d);
+            said = d;
+        }
+        // The striker's: its blow lands (once it has heard of the other), then the news come, then it looks at the copy.
+        if (now % 304 < 16 && copy.hp > 0 && body >= 0) {
+            copy.hurt(60, true);
+            if (owedTo < 0) owedTo = body;
+        }
+        for (; !toStriker.empty() && toStriker.front().at <= now; toStriker.pop_front()) {
+            const std::vector<uint8_t>& d = toStriker.front().data;
+            int16_t h = 0;
+            std::memcpy(&h, d.data(), 2);
+            theirHp = h, theirDead = d[2] != 0, theirLife = combat::lifeSaid(d, combat::kHealthLifeAt);
+        }
+        const combat::Outcome o = t.update(copy, cfg, b, theirHp, theirDead, now, theirLife);
+        if (o.damage > 0) {
+            std::vector<uint8_t> hit(12);
+            const uint16_t dmg = static_cast<uint16_t>(o.damage);
+            std::memcpy(hit.data() + 2, &dmg, 2);
+            if (passed) combat::sayLife(hit, theirLife);
+            send(toVictim, now, hit, owedTo);
+        }
+        if (t.settled()) owedTo = -1;
+        if (o.respawn) copy = Stub{};
+        body = theirLife;
+    }
+    return r;
+}
+void neverInTheNextLife() {
+    int wrong = 0, wrongBefore = 0, deaths = 0, taken = 0, games = 0;
+    for (uint64_t delay : {10, 60, 150, 300})
+        for (uint64_t back : {20, 200, 1000, 3000}) {
+            const Struck s = struckOverAndOver(delay, back, true);
+            wrong += s.wrong, deaths += s.deaths, taken += s.taken, ++games;
+            wrongBefore += struckOverAndOver(delay, back, false).wrong;
+        }
+    printf("       %d hurts taken, %d deaths: %d of another life, %d with a server that leaves it out\n", taken, deaths, wrong, wrongBefore);
+    check(!wrong && deaths > 5 * games && wrongBefore > 20, "no hurt is taken that was thrown at another life");
+}
+
 void armour() {
     float none[combat::kArmourParts] = {-1, -1, -1, -1, -1, -1};
     check(combat::absorb(none, 40) == 40, "no armour: the whole hurt reaches health");
@@ -698,6 +858,9 @@ int main() {
     meleeFights();
     madeAgain();
     hurts();
+    lives();
+    blowsOfTheLifeBefore();
+    neverInTheNextLife();
     armour();
     pushes();
     hitReacts();
