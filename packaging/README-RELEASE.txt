@@ -49,9 +49,8 @@ By default you start in online freeroam from a new game with its prologue ended:
 for everyone, at the server's spawn point (the prologue locks the pause map, though). VI:MP uses a data
 folder of its own (larp\vimp\<name>\data, or %LOCALAPPDATA%\ViMP\<layer>\<name>\data for VIctory,
 Darner and a layer built from its source), cleared of saves before each start: your story save is not
-touched. Settings > "Start from" > Base save (or --base-save) starts from VI:MP's base save instead
-(past the prologue: the map opens, but the story's texts and objectives come with it). Use --save for
-freeroam from your own save, --story to play your story.
+touched. Use --save for freeroam from your own save (past the prologue the map opens, but the story's
+texts and objectives come with it), --story to play your story.
 The world has only players by default (no ambient people or traffic, which each game would make on
 its own): players_only=0 in vimp.ini brings them back.
 

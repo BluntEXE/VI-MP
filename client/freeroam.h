@@ -94,7 +94,7 @@ void load() {
     if (!peds.empty()) g.peds = peds[0];
     if (!cars.empty()) g.cars = cars[0];
     // Always ended: F024C932, the prologue (a new game starts it; the story starts it again whenever it ends), and
-    // 02FF4AE9, the story's script of a game past the prologue (a save, VI:MP's base save). freeroam_kill adds to
+    // 02FF4AE9, the story's script of a game past the prologue (a save). freeroam_kill adds to
     // them (a vimp.ini written by an older version names only the prologue).
     g.kill = {kPrologue, 0x02FF4AE9u};
     std::string kill = iniString("freeroam_kill", "");

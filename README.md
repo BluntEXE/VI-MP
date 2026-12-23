@@ -44,8 +44,8 @@ The notes of every release are in [docs/releases/](docs/releases/). The latest v
 [Releases](https://github.com/VI-MP/VI-MP/releases) page.
 
 <p align="center">
-  <img src="design/screenshots/ingame.png" alt="In the game: other players with their name tags, the player list and the connection badge" width="820"><br>
-  <sub>In the game: other players with name tags, the player list (F3) and the connection badge.</sub>
+  <img src="design/screenshots/overlay.png" alt="The in-game overlay: name tags, the player list, the chat and the connection badge" width="820"><br>
+  <sub>The in-game overlay, drawn without the game: name tags, the player list (F3), the chat and the connection badge.</sub>
 </p>
 
 ## For players
