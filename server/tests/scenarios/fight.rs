@@ -848,6 +848,18 @@ fn who_comes_back_brings_nothing_along() {
     });
 }
 
+/// Who quits in the middle of a fight is gone at once, not after the 20 s that a silent one is waited for.
+#[test]
+fn a_goodbye_is_taken_at_once() {
+    let mut r = Ring::new(&[Game::Clips; 2], net(50, 0, 0.0), 971);
+    let (quitter, other) = (r.id(0), r.id(1));
+    r.tell(0, 1, other, 5);
+    r.run(200);
+    r.quit(0, true);
+    r.run(200);
+    assert!(!r.w.cl[1].remotes.contains_key(&quitter));
+}
+
 /// Who comes in while two fight sees them fight at once, not when they next say so (up to 4 s later), and only then their
 /// next blows; who comes when it is over sees no fight.
 #[test]

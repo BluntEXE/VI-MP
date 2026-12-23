@@ -180,10 +180,16 @@ impl Client {
     }
 
     fn emit(&mut self, dgram: Vec<u8>) {
+        let dgram = self.in_token(dgram);
+        self.out.push(dgram);
+    }
+
+    /// In the session's token, once we have one: from then on the server takes nothing of ours without it.
+    fn in_token(&self, dgram: Vec<u8>) -> Vec<u8> {
         if self.session_token != 0 && (self.net_caps & blob::NET_TOKEN) != 0 {
-            self.out.push(Msg::wrap_token(self.session_token, &dgram));
+            Msg::wrap_token(self.session_token, &dgram)
         } else {
-            self.out.push(dgram);
+            dgram
         }
     }
 
@@ -549,7 +555,7 @@ impl Client {
     }
 
     pub fn bye(&mut self) -> Vec<u8> {
-        Msg::Bye.encode()
+        self.in_token(Msg::Bye.encode())
     }
 
     pub fn unacked(&self) -> usize {
