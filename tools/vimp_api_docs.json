@@ -1704,6 +1704,33 @@
       "example": "RegisterNuiCallbackType('buy')\nAddEventHandler('__cfx_nui:buy', function(data, cb) cb({ ok = true }) end)"
     },
     {
+      "name": "RegisterRawNuiCallback",
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback type or first path segment."},
+        {"name": "cb", "type": "function", "desc": "Handler called with the raw request and a response callback."}
+      ],
+      "returns": [],
+      "summary": "Registers a raw NUI HTTP callback.",
+      "notes": "The request includes method, path with query, headers, rawHeaders, body bytes and optional resource. Reply with a table containing optional status, headers and body. Requires an updated NUI helper.",
+      "example": "RegisterRawNuiCallback('api', function(req, cb)\n    cb({ status = 200, headers = { ['content-type'] = 'text/plain' }, body = req.body })\nend)"
+    },
+    {
+      "name": "UnregisterRawNuiCallback",
+      "category": "NUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback type to remove."}
+      ],
+      "returns": [],
+      "summary": "Removes every NUI callback registered for a type.",
+      "notes": "This also removes normal callbacks and callback types under the same name.",
+      "example": "UnregisterRawNuiCallback('api')"
+    },
+    {
       "name": "SetDiscordAppId",
       "category": "Discord",
       "side": "client",

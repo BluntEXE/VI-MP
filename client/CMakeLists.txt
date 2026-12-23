@@ -595,7 +595,7 @@ target_compile_options(ui_preview PRIVATE /W4 /EHsc /utf-8)
 # scripts_test: the client scripts (scripts.cpp) against a real vimp-server, natives stubbed, no game.
 add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp)
 target_sources(scripts_test PRIVATE gamehost/natives.cpp gamehost/script_cells.cpp)
-target_compile_definitions(scripts_test PRIVATE VIMP_VERSION_STR="${VIMP_VERSION}")
+target_compile_definitions(scripts_test PRIVATE VIMP_NUI_TEST VIMP_VERSION_STR="${VIMP_VERSION}")
 target_include_directories(scripts_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm shcore windowscodecs ole32)
 target_link_libraries(scripts_test PRIVATE map_categories)

@@ -719,6 +719,8 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 | `SendNUIMessage(tbl)` / `SendNuiMessage(strOrTbl)` | Lua table (JSON-encoded) or raw JSON string | — | Delivered as `window.addEventListener('message', e => ...)` (queued until page loads). |
 | `RegisterNUICallback(name, fn)` / `RegisterNuiCallback` | `name: string`, `fn(data, cb)` | — | Handles `fetch('https://<resource>/<name>', ...)` or `https://cfx-nui-<resource>/<name>` (non-GET). Always call `cb(responseTable)`. |
 | `RegisterNuiCallbackType(name)` | `name: string` | — | Dispatches local event `__cfx_nui:<name>(data, cb)`. |
+| `RegisterRawNuiCallback(name, fn)` | `name: string`, `fn(request, cb)` | — | Handles raw NUI requests. `request` has `method`, `path` (including query), `headers`, `rawHeaders`, `body` (bytes), and optional `resource`. Reply with `cb({status=200, headers={}, body=''})`; fields are optional. Requires an updated page helper. |
+| `UnregisterRawNuiCallback(name)` | `name: string` | — | Removes all callbacks registered for that type, including normal callbacks and callback types. |
 | `SetNuiFocus(keyboard, cursor)` | `keyboard: boolean`, `cursor: boolean` | — | Gives keyboard and/or mouse input to the NUI overlay. |
 | `SetNuiZindex(index)` | `index: signed 32-bit integer` | — | Sets the calling resource's page layer independently of input focus; guard the call on older clients. See [NUI layering](NUI.md#resource-page-layering). |
 | `SetNuiFocusKeepInput(keep)` | `keep: boolean` | — | Cursor-only (`SetNuiFocus(false, true)`) keeps full raw game keyboard movement; keyboard focus keeps `RegisterKeyMapping` and voice PTT active. |

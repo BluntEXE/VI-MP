@@ -588,6 +588,12 @@ function RegisterNuiCallbackType(name) end
 ---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
 function RegisterRawKeymap(name, onDown, onUp, vkCode) end
 
+--- Registers a raw NUI HTTP callback.
+--- The request includes method, path with query, headers, rawHeaders, body bytes and optional resource. Reply with a table containing optional status, headers and body. Requires an updated NUI helper.
+---@param name string #Callback type or first path segment.
+---@param cb function #Handler called with the raw request and a response callback.
+function RegisterRawNuiCallback(name, cb) end
+
 --- Frees a tuning capture without changing the vehicle.
 ---@param token integer #Token from CaptureVehicleTuning in this resource instance.
 ---@return boolean #True if the capture existed and was released.
@@ -880,6 +886,11 @@ function TriggerServerEvent(eventName, ...) end
 ---@param payload string #Pre-packed msgpack payload bytes.
 ---@param len integer #Payload length.
 function TriggerServerEventInternal(eventName, payload, len) end
+
+--- Removes every NUI callback registered for a type.
+--- This also removes normal callbacks and callback types under the same name.
+---@param name string #Callback type to remove.
+function UnregisterRawNuiCallback(name) end
 
 --- Whether the server's loading screen page still covers the game.
 --- VI:MP's own. FiveM's GetIsLoadingScreenActive() is the game's native.

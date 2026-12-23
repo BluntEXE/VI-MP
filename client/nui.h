@@ -7,6 +7,7 @@
 // length and its bytes (numbers as 4 bytes, little-endian).
 #pragma once
 #include "gamehost/presentation.h"
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -14,6 +15,20 @@
 #include <vector>
 
 namespace nui {
+
+class ResourceStartup {
+public:
+    explicit ResourceStartup(const std::string& res);
+    ~ResourceStartup();
+    ResourceStartup(const ResourceStartup&) = delete;
+    ResourceStartup& operator=(const ResourceStartup&) = delete;
+
+private:
+    friend void rawRoute(const std::string&, const std::string&, bool);
+    std::string res_, routes_;
+    std::size_t offset_;
+    ResourceStartup* previous_;
+};
 
 // The vimp.exe that shows the pages (empty: resource pages stay off) and the log. `ingame` (vimp.asi always
 // asks for it): the pages are drawn in the game's window and get the game's input there (nui_surface.h), the
@@ -37,6 +52,10 @@ bool cursorTaken();
 void page(const std::string& res, const std::string& path, const std::map<std::string, std::string>& files);
 // It stopped: its page goes, and with it the focus it held.
 void drop(const std::string& res);
+void rawRoute(const std::string& res, const std::string& name, bool enabled);
+#ifdef VIMP_NUI_TEST
+std::string pendingFramesForTest();
+#endif
 bool hasPage(const std::string& res);
 // SendNUIMessage: a JSON text, to the resource's page as a `message` event.
 void message(const std::string& res, const std::string& json);
@@ -57,10 +76,10 @@ bool cursorPosition(int& x, int& y);
 // SetCursorLocation: normalized [0..1] coordinates inside the game's client area (only while game/NUI is in front).
 bool setCursorLocation(float x, float y);
 // The answer to a page's call (the callback's cb), by the call's id.
-void reply(uint32_t id, const std::string& text);
+void reply(uint32_t id, const std::string& text, const std::string& metadata = std::string());
 // Every frame: connects, sends and reads. `call` gets each callback the pages made: resource, name,
 // body (as the page sent it) and the id to reply to.
-void poll(const std::function<void(const std::string&, const std::string&, const std::string&, uint32_t)>& call);
+void poll(const std::function<void(const std::string&, const std::string&, const std::string&, uint32_t, const std::string&)>& call);
 struct PageError {
     std::string res, text, line;
 };
