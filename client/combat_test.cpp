@@ -462,6 +462,8 @@ void meleeFights() {
         h.update(hit, cfg, gun, 200, false, 40);
         o = h.update(hit, cfg, gun, 200, false, 40 + combat::kHitSumMs);
         check(o.damage == 70 && o.melee, "and is told as a blow, not as a shot");
+        check(combat::blowWeapon(0) == 0xA2719263u && combat::blowWeapon(kPistol) == 0xA2719263u && combat::blowWeapon(0x6B992EEE) == 0x6B992EEE,
+              "with fists or the melee weapon in hand, never 0 nor a gun");
         butt.shot = true;
         butt.to[0] = 5.0f;
         gun.note(400, butt);

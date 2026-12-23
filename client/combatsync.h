@@ -733,7 +733,7 @@ void step(Ped me, uint64_t now) {
             std::vector<uint8_t> body(12);
             uint16_t target = id, dmg = static_cast<uint16_t>(o.damage);
             uint64_t w = o.byCar ? 0 : weapon;
-            if (o.melee && !combat::isMelee(static_cast<uint32_t>(w))) w = arm::kUnarmed;
+            if (o.melee) w = combat::blowWeapon(w);
             std::memcpy(body.data(), &target, 2);
             std::memcpy(body.data() + 2, &dmg, 2);
             std::memcpy(body.data() + 4, &w, 8);
@@ -748,7 +748,7 @@ void step(Ped me, uint64_t now) {
             std::vector<uint8_t> body(12);
             uint16_t target = id, dmg = static_cast<uint16_t>(o.damage);
             uint64_t w = o.byCar ? 0 : weapon;
-            if (o.melee && !combat::isMelee(static_cast<uint32_t>(w))) w = arm::kUnarmed;  // fists: the victim's game takes it as a blow (APPLY_DAMAGE_TO_PED, the flinch)
+            if (o.melee) w = combat::blowWeapon(w);  // fists: the victim's game takes it as a blow (APPLY_DAMAGE_TO_PED, the flinch)
             std::memcpy(body.data(), &target, 2);
             std::memcpy(body.data() + 2, &dmg, 2);
             std::memcpy(body.data() + 4, &w, 8);

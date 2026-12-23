@@ -77,6 +77,11 @@ inline bool isMelee(uint32_t weapon) {
     return false;
 }
 
+// What a blow is told with: the melee weapon in hand, else fists (0 is a car's, which its player does not feel as a blow).
+inline uint64_t blowWeapon(uint64_t inHand) {
+    return inHand && isMelee(static_cast<uint32_t>(inHand)) ? inHand : 0xA2719263u;
+}
+
 inline float dist2(const float a[3], const float b[3]) {
     float d[3] = {a[0] - b[0], a[1] - b[1], a[2] - b[2]};
     return d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
