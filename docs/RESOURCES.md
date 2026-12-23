@@ -570,13 +570,48 @@ end)
   A resource that stops while it defers a player refuses that player.
 - The player sees `update`'s text above the connection badge, and the reason when refused. A client of VI:MP 0.2
   keeps showing "Connecting..." and reads only the first 32 bytes of a reason.
-- `presentCard`: VI:MP draws no Adaptive Cards. It shows a non-blank
-  [`fallbackText`](https://learn.microsoft.com/en-us/adaptive-cards/schema-explorer/adaptive-card) as plain text,
-  or the card's TextBlocks when no fallback was supplied. It logs this limitation once and never calls the
-  callback: a resource that waits for a card submission keeps the player waiting until the deferral times out.
-  Use fallback text to explain how to proceed; it may not depend on submitting the card.
+- `presentCard(card, function(data, rawData) ... end)` shows an [Adaptive Card](https://adaptivecards.io/), as a table
+  or a JSON string, and runs the function with the player's answer ([below](#forms-before-the-player-is-in)).
 - `handover` does nothing (there is no loading screen that would read it).
 - `set vimp_deferral_timeout 300` in `server.cfg` gives a long queue more time (seconds; 120 by default).
+
+### Forms before the player is in
+
+```lua
+AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)
+    deferrals.defer()
+    Wait(0)
+    local card = {
+        type = 'AdaptiveCard', version = '1.5',
+        body = {
+            { type = 'TextBlock', text = 'This server is private', size = 'large', weight = 'bolder' },
+            { type = 'Input.Text', id = 'password', label = 'Password', style = 'password', isRequired = true },
+        },
+        actions = { { type = 'Action.Submit', id = 'enter', title = 'Come in' } },
+    }
+    deferrals.presentCard(card, function(data, rawData)
+        if data.password == Config.Password then deferrals.done() else deferrals.done('Wrong password.') end
+    end)
+end)
+```
+
+- `data` is a table: the button's own `data`, over it each input by its `id`, and `submitId`, the `id` of the button.
+  An input's value is text, as in FiveM (`'20'`, a toggle's `valueOn` or `valueOff`, the chosen values of a
+  multi-select with commas between them). `rawData` is the same as JSON. In the function `source` is the player's
+  temporary id, and `Wait` works.
+- The answer comes from the player's game: check it as you would a net event. `isRequired`, `regex`, `min` and `max`
+  only help the player; a modified game can send anything, up to 16 KB.
+- `presentCard` again shows another card, `update` puts text in its place, `done` ends it. If the function does none
+  of these the card stays up, and the player can send it again after a moment.
+- The player has 5 minutes for a card (or `vimp_deferral_timeout`, when that is longer).
+- What is drawn: TextBlock, RichTextBlock, Image, ImageSet, Container, ColumnSet, FactSet, Table, ActionSet, every
+  Input, and Action.Submit, Action.Execute (as Submit), Action.OpenUrl, Action.ShowCard and Action.ToggleVisibility.
+  An element of another kind shows its `fallback`, or is left out. Text takes `**bold**`, `_italic_` and
+  `[links](https://...)`. No Media.
+- Pictures come from `https:` or `data:` addresses. A card has at most 256 KB, pictures in it included.
+- A link opens in the player's browser after the player has seen its address and agreed.
+- A client older than this one shows [`fallbackText`](https://learn.microsoft.com/en-us/adaptive-cards/schema-explorer/adaptive-card),
+  or the card's TextBlocks, as plain text, and cannot answer: say there what to do.
 
 ## On the wire
 

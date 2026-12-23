@@ -176,7 +176,7 @@ command takes, the server raises `rconCommand(name, args)`; there is no RCON ser
 
 | Missing | Note |
 |---|---|
-| `presentCard` in `playerConnecting` | VI:MP shows plain-text `fallbackText` (or the card's TextBlocks), not forms, and never calls its callback |
+| `handover` in `playerConnecting` | Does nothing. `presentCard` shows its form and calls its callback ([Resources](RESOURCES.md#forms-before-the-player-is-in)) |
 
 **Depends on sync.** `entityCreating`, `onPlayerBucketChange` and `onEntityBucketChange` need the server's entity
 registry (section 9). `entityCreated` runs when a player claims a vehicle or a shared person, with the owner and the

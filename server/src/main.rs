@@ -714,6 +714,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::Connecting { id, name, endpoint, license, discord_pass, last_seen } => {
                 rt.player_connecting_with_activity(id, &name, &endpoint, license.as_deref(), discord_pass, last_seen)
             }
+            ScriptIn::CardAnswer { id, card, json } => rt.card_answer(id, card, &json),
             ScriptIn::ConnectingGone { id } => rt.connecting_gone(id),
             ScriptIn::Joined { id, name, old, last_seen } => {
                 let ep = core.player_addr(id).map(|a| a.to_string()).unwrap_or_default();

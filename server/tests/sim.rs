@@ -3340,6 +3340,7 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
             ScriptIn::Connecting { id, name, endpoint, license, last_seen, .. } => {
                 rt.player_connecting_with_activity(id, &name, &endpoint, license.as_deref(), None, last_seen)
             }
+            ScriptIn::CardAnswer { id, card, json } => rt.card_answer(id, card, &json),
             ScriptIn::ConnectingGone { id } => rt.connecting_gone(id),
             ScriptIn::Joined { id, name, old, last_seen } => {
                 rt.player_joined_with_activity(old, id, &name, "127.0.0.1:1", None, last_seen)
@@ -3377,7 +3378,7 @@ fn pump(w: &mut World, rt: &mut vimp_server::script::Runtime, log: &mut Vec<Stri
 }
 
 #[test]
-fn adaptive_card_fallback_is_plain_connecting_text_not_a_submission() {
+fn a_game_that_draws_no_cards_gets_their_text() {
     use vimp_server::{resources::Resource, script::Runtime};
     let dir = std::env::temp_dir().join(format!("vimp-sim-card-fallback-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -3425,6 +3426,105 @@ fn adaptive_card_fallback_is_plain_connecting_text_not_a_submission() {
     assert_eq!(text(3), format!("card: {}", "é".repeat(253)));
     assert!(w.cl.iter().all(|c| c.id.is_none() && c.refused.is_none()));
     assert_eq!(rt.convar("card_callback_ran"), None);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// presentCard end to end over a bad line: a form with a password asked again when it is wrong, a second card from
+/// inside the first one's callback, an answer nobody asked for, and the player's time to fill it in.
+#[test]
+fn a_card_is_filled_in_and_its_answer_reaches_the_script() {
+    use vimp_server::{resources::Resource, script::Runtime};
+    let dir = std::env::temp_dir().join(format!("vimp-sim-card-form-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fxmanifest.lua"), "fx_version 'cerulean'\nserver_script 'server.lua'").unwrap();
+    std::fs::write(dir.join("server.lua"), r#"
+        AddEventHandler('playerConnecting', function(name, _, d)
+            local src = source
+            d.defer()
+            Wait(0)
+            local form = { type = 'AdaptiveCard', version = '1.3', logo = ('x'):rep(30000), body = {
+                { type = 'TextBlock', text = 'Password?' }, { type = 'Input.Text', id = 'password' } } }
+            local function ask()
+                d.presentCard(form, function(data, raw)
+                    assert(source == src and raw:find('password'))
+                    print(('answer %s %s'):format(data.password, data.submitId))
+                    d.update('Checking...')
+                    Wait(20)
+                    if data.password ~= 'sesame' then return ask() end
+                    d.presentCard('{"type":"AdaptiveCard","body":[{"type":"TextBlock","text":"Rules"}]}', function(rules)
+                        if rules.ok then d.done() else d.done('You did not accept the rules.') end
+                    end)
+                end)
+            end
+            ask()
+        end)
+    "#).unwrap();
+    let mut rt = Runtime::new(Default::default());
+    rt.start(&Resource::load("form", &dir).unwrap()).unwrap();
+    let mut w = World::new(Conditions { loss: 0.2, ..Conditions::PERFECT }, 57);
+    w.core.ask_before_joining(true);
+    w.core.deferral_timeout_ms = 20_000;
+    for name in ["Ana", "Eve", "Away"] {
+        let mut c = Client::new(name);
+        c.draws_cards = true;
+        w.cl.push(c);
+        w.skew.push(1_000_000 * w.cl.len() as u64 + 37);
+        w.dead.push(false);
+    }
+    let mut log = Vec::new();
+    // Each player answers a card once, as it comes up.
+    let mut answered: [Vec<String>; 2] = Default::default();
+    for _ in 0..3_000 {
+        std::thread::sleep(std::time::Duration::from_micros(100));
+        w.frame();
+        pump(&mut w, &mut rt, &mut log);
+        for i in 0..2 {
+            let Some(card) = w.cl[i].card.card().map(str::to_string) else { continue };
+            if w.cl[i].card.answering() || answered[i].last() == Some(&card) {
+                continue;
+            }
+            let json = match (card.contains("Password?"), answered[i].is_empty()) {
+                (true, _) => r#"{"password":"sesame","submitId":"go"}"#.to_string(),
+                _ if i == 0 => r#"{"ok":true}"#.to_string(),
+                _ => "{}".to_string(),
+            };
+            assert!(w.cl[i].card.answer(&json));
+            answered[i].push(card);
+        }
+    }
+    assert!(w.cl[0].id.is_some(), "Ana is in: {log:?}");
+    assert_eq!(w.cl[1].refused.as_deref(), Some("You did not accept the rules."));
+    assert_eq!(log.iter().filter(|l| l.contains("answer sesame go")).count(), 2, "each answer once: {log:?}");
+    assert!(!log.iter().any(|l| l.contains("error")), "{log:?}");
+    assert!(answered[0][0].len() > 30_000);
+    // 30 s in, past the scripts' own time: the player still has the card before them.
+    assert!(w.cl[2].refused.is_none() && w.cl[2].card.card().is_some());
+    // A wrong password: the same form again, as a new card.
+    assert!(w.cl[2].card.answer(r#"{"password":"x","submitId":"go"}"#));
+    let mut run = |w: &mut World, ms: u64| {
+        for _ in 0..ms / 10 {
+            std::thread::sleep(std::time::Duration::from_micros(100));
+            w.frame();
+            pump(w, &mut rt, &mut log);
+        }
+    };
+    // The script's Wait goes by the real clock and the pieces by the simulated one, so how long this takes varies.
+    let mut again = false;
+    for _ in 0..150 {
+        run(&mut w, 100);
+        again = w.cl[2].card.card().is_some_and(|c| c.contains("Password?")) && !w.cl[2].card.answering();
+        if again {
+            break;
+        }
+    }
+    assert!(again && w.cl[2].refused.is_none());
+    // Not JSON, or not an object: the script never sees it.
+    assert!(w.cl[2].card.answer("nonsense"));
+    run(&mut w, 3_000);
+    assert!(w.cl[2].refused.is_none() && w.cl[2].id.is_none());
+    // And one left alone runs out at last.
+    run(&mut w, 310_000);
+    assert_eq!(w.cl[2].refused.as_deref(), Some("connection timed out"));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -3506,7 +3606,6 @@ fn deferrals_keep_players_waiting_until_the_scripts_decide() {
     let (carla, banned, held) = (knock(&mut w, "Carla"), knock(&mut w, "Banned"), knock(&mut w, "Held"));
     run(&mut w, &mut rt, &mut log, 700);
     assert_eq!(w.cl[carla].connecting.as_deref(), Some("allow: Rules"));
-    assert!(log.iter().any(|l| l.contains("presentCard")), "{log:?}");
     w.core.ban_identifier("vimp:Banned", Some(5), "griefing", "console").unwrap().1.unwrap();
     run(&mut w, &mut rt, &mut log, 600);
     assert!(w.cl[carla].id.is_some());
