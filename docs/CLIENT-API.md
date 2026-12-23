@@ -163,6 +163,13 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GetLoadedVehicleModels()` | — | `{ { key, nameHash, count }, ... }` | Every vehicle model in the game's vehicle pool now, once each: 64-bit `key`, name joaat `nameHash`, `count` vehicles using it. Read-only. |
 | `GetGroundZFor_3dCoord(x, y, z)` / `GetGroundZFor3dCoord` | `x, y, z` (**meters**, or `vector3`; `z` default `1000.0`) | `found: bool, groundZ: number` (**meters**) | Probes ground elevation below `(x, y, z)`. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: entity`, `last?: boolean` | `entity` (`0` if none) | Current vehicle or local player's last vehicle. |
+| `GetVehicleTuning(vehicle)` | Vehicle handle | Table or `nil, reason` | Read [the current kit, fitted items and available parts](#vehicle-tuning). |
+| `GetVehicleTuningSlot(vehicle, slot)` | Handle, nonzero slot hash | Item hash, `0` for empty or `nil, reason` | Read one slot without enumerating all its alternatives. |
+| `SetVehicleTuningPart(vehicle, slot, item)` | Handle, slot hash, item hash or `0` to remove | `true` or `nil, reason` | Queue a local change. Read the slot back after the game has processed it. |
+| `GetTuningPartSlot(item)` | Item hash | Slot hash or `nil` | Find the slot an item fits in, without a vehicle. |
+| `CaptureVehicleTuning(vehicle)` | Vehicle handle | Integer token and snapshot, or `nil, reason` | Capture settled parts in this resource for a later refit. |
+| `RestoreVehicleTuning(vehicle, token)` | Target vehicle, capture token | `true` or `nil, reason` | Submit an equipment difference for the same model, kit and preset. |
+| `ReleaseVehicleTuning(token)` | Capture token | Boolean | Discard a capture. Returns false for an unknown token. |
 | `GetVehicleDeformationData(vehicle)` | Vehicle handle | Binary Lua string or `nil, reason` | Capture the current body shape in [VDF1](PROTOCOL.md#vehicle-deformation). |
 | `SetVehicleDeformationData(vehicle, data)` | Vehicle handle, binary string from the getter | `true` or `false, reason` | Restore the shape on a local vehicle or one this client controls. See [Vehicle deformation](#vehicle-deformation). |
 | `VimpBuildingDoor(entity [, mode [, expectedDoorId [, ratio]]])` | `entity: entity`, `mode?: 'read' \| 'unlock' \| 'lock' \| 'clear' \| 'move'` (default `'read'`), `expectedDoorId?: integer` (64-bit door ID filter, `0` = any), `ratio?: number` (target open ratio for `'move'`, default `0.0`) | `doorId: integer, locked: boolean, openRatio: number` (or nothing if entity is not a building door) | **VI:MP extension:** inspects or controls a GTA VI building door purely via game natives (`GetDoorFromEntity`, `RequestSetDoorFlags`, `ClearDoorFlagsRequest`, `IsLockedDoor`, `GetDoorOpenRatio`, `SetDoorOpenRatio`, `CloseDoor`). Local to this client. |
@@ -250,6 +257,61 @@ were installed may go undetected. Check colors on the target display.
 
 The API keeps the image local. A resource controls what happens to it next. Tell players before sharing
 photos and avoid logging the data URI. For more details see [Security](SECURITY.md#mod-loading-into-the-game).
+
+### Vehicle tuning
+
+These client Lua functions run on the game script thread. They use the current vehicle's own mod shop.
+Query on demand when opening a shop or verifying a change.
+A full read enumerates every available slot and its alternatives, so avoid running it every frame.
+
+On a server that acknowledges HELLO_TUNING the client also synchronizes fitted equipment for
+shared vehicles automatically. The owner publishes changes after they settle. This includes
+changes made outside Lua. A resource does not have to send any events. See [the vehicle
+tuning protocol](PROTOCOL.md#vehicle-tuning) for scope, retention and compatibility.
+
+`GetVehicleTuning` returns the following fields. All hashes except the model are unsigned 32-bit Lua
+integers. Use hashes as identifiers. The order and contents of the arrays may change between calls.
+
+| Field | Meaning |
+| --- | --- |
+| `model` | The 64-bit model key as a fixed-width hexadecimal string including `0x`, safe to pass through JSON. |
+| `kit`, `preset` | The active mod kit and preset hashes. These identify the base configuration. |
+| `installed` | An array of item hashes read independently from the fitted item definitions. May include equipment outside the shop. |
+| `pending` | True while the vehicle has pending part removals or additions, or a script's change still waits its turn. A momentary read is not proof of completion. |
+| `linkedOnly` | Optional array of catalogue item hashes that require a preset. Absent when the catalogue cannot be cross-checked. A missing entry does not prove that a combination will fit. |
+| `slots` | An array of tables. Each has a slot `hash`, the current `item` (0 when empty), and an `options` array of hashes offered by this vehicle. An empty array is valid. |
+
+Only a local vehicle or one with confirmed local ownership can be changed. A write validates the
+requested part against a fresh slot list and rejects known preset-only records. A replacement submits
+the new item directly. Only an explicit zero requests removal. The current item can be absent
+from the offered alternatives. Record the original state before editing since some original equipment
+cannot be reinstalled through the shop. The API does not force parts from other kits.
+
+The client fits the changes of one vehicle together and at least 350 ms apart, because changing parts every
+few frames closes the game. Of several changes of one slot in between only the last is made, so a menu can
+call the setter on every step of a list. A change that the vehicle stops accepting is tried for 3 seconds
+and then written to the log. A restore replaces the changes that were waiting, and returns
+`nil, "tuning pending"` within 350 ms of the last one.
+
+A successful setter means the change was accepted into that queue. Fitting is
+asynchronous and can affect other slots. A preset can install several items without leaving its own
+hash in the target slot. Compare the complete `installed` array as a set as well. After several game
+ticks check the slot again, use a bounded timeout, and compare a new full snapshot even after errors.
+If the kit changed during a read, retry on a subsequent tick. An invalid vehicle, unavailable component,
+unsupported build or engine fault returns `nil` and an explanatory string. A guarded engine fault
+disables the tuning interface until the game restarts.
+
+Capture stores a private copy of the model, kit, preset and installed hashes. Each resource can
+hold eight tokens. Release unused tokens or stop the resource to free them. Tokens remain local
+to the client and the current resource instance. Changing the returned Lua table cannot change
+the refit. Capture and restore reject empty or ambiguous equipment and return `nil, "tuning pending"`
+if either queue is busy. Wait before retrying a fresh spawn until it is initialized and locally owned.
+
+Restore removes extra definitions in target order and requests missing definitions in capture order,
+including individual layers of a preset. It leaves matching parts alone. This is asynchronous and
+can partially apply. Read back the full `installed` set and all slot values after both queues settle.
+Compare two consecutive measurements before reporting a match. This covers fitted equipment only.
+It does not copy plates, extra switches outside the equipment list, damage, or physical state.
 
 ### Vehicle deformation
 

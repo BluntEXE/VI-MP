@@ -630,6 +630,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                         log(&format!("SetVehicleNumberPlateText: vehicle {net} no longer exists"));
                     }
                 }
+                Out::VehicleParts { net, generation, items, emptied } => {
+                    if !core.entity_view(net).is_some_and(|e| e.generation == generation) || !core.fit_vehicle_parts(net, items, emptied) {
+                        log(&format!("SetVehicleTuningParts: vehicle {net} no longer exists"));
+                    }
+                }
                 Out::DeleteEntity { net, generation } => {
                     if !core.delete_entity(net, generation) {
                         log(&format!("DeleteEntity: entity {net} no longer exists"));
@@ -800,6 +805,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::WeaponDropGone { drop, by } => rt.weapon_drop_gone(drop, by),
             ScriptIn::PlayerWeapon { id, weapon } => rt.player_weapon(id, weapon),
             ScriptIn::Model { net, owner, kind, model, was } => rt.entity_model(net, owner, kind, model, was),
+            ScriptIn::VehicleParts { net, parts } => rt.vehicle_parts(net, parts),
             ScriptIn::EntityCreated { net, owner, kind, generation } => {
                 if kind == vimp_proto::ENTITY_VEHICLE {
                     if let Some(vehicle) = core.entity_view(net).filter(|e| e.generation == generation) {

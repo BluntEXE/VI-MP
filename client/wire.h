@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "vehicle_tuning.h"
 
 namespace wire {
 
@@ -38,6 +39,56 @@ enum : uint8_t { ENTITY_PLAYER = 1, ENTITY_VEHICLE = 2, ENTITY_PED = 3 };
 constexpr uint8_t KIND_HELLO_DEFORMATION = 65, KIND_DEFORMATION = 66;
 // C12: windows and tyres broken on a copy go to the car's owner (proto/src/blob.rs).
 constexpr uint8_t KIND_HELLO_VEH_HITS = 68, KIND_VEH_HIT = 69;
+constexpr uint8_t KIND_HELLO_TUNING = 70, KIND_TUNING = 71, KIND_TUNING_ASK = 77;
+constexpr size_t kMaxTuning = 26 + 4 * tuning::kMaxInstalled;
+constexpr size_t kMaxTuningAsk = 6 + 4 * 64;
+
+// Little endian on the client. Never send a definition pointer, shop slot or Lua capture token.
+inline std::vector<uint8_t> vehicleTuning(uint16_t net, uint16_t epoch, uint32_t revision,
+                                          const tuning::Equipment& equipment) {
+    if (!net || !revision || tuning::validate(equipment)) return {};
+    const uint16_t count = static_cast<uint16_t>(equipment.installed.size());
+    std::vector<uint8_t> data(26 + count * 4);
+    std::memcpy(data.data(), &net, 2);
+    std::memcpy(data.data() + 2, &epoch, 2);
+    std::memcpy(data.data() + 4, &revision, 4);
+    std::memcpy(data.data() + 8, &equipment.model, 8);
+    std::memcpy(data.data() + 16, &equipment.kit, 4);
+    std::memcpy(data.data() + 20, &equipment.preset, 4);
+    std::memcpy(data.data() + 24, &count, 2);
+    std::memcpy(data.data() + 26, equipment.installed.data(), count * 4);
+    return data;
+}
+
+inline bool readVehicleTuning(const std::vector<uint8_t>& data, uint16_t& net, uint16_t& epoch,
+                              uint32_t& revision, tuning::Equipment& equipment) {
+    if (data.size() < 30 || data.size() > kMaxTuning) return false;
+    uint16_t count;
+    std::memcpy(&count, data.data() + 24, 2);
+    if (data.size() != 26u + 4u * count) return false;
+    std::memcpy(&net, data.data(), 2);
+    std::memcpy(&epoch, data.data() + 2, 2);
+    std::memcpy(&revision, data.data() + 4, 4);
+    std::memcpy(&equipment.model, data.data() + 8, 8);
+    std::memcpy(&equipment.kit, data.data() + 16, 4);
+    std::memcpy(&equipment.preset, data.data() + 20, 4);
+    equipment.installed.resize(count);
+    std::memcpy(equipment.installed.data(), data.data() + 26, 4u * count);
+    return net && revision && !tuning::validate(equipment);
+}
+
+// What a server script wants on our vehicle: slots to empty, then items to fit.
+inline bool readTuningAsk(const std::vector<uint8_t>& data, uint16_t& net, uint16_t& epoch,
+                          tuning::Hashes& emptied, tuning::Hashes& items) {
+    if (data.size() < 10 || data.size() > kMaxTuningAsk || data.size() != 6u + 4u * (data[4] + data[5])) return false;
+    std::memcpy(&net, data.data(), 2);
+    std::memcpy(&epoch, data.data() + 2, 2);
+    emptied.resize(data[4]);
+    items.resize(data[5]);
+    if (!emptied.empty()) std::memcpy(emptied.data(), data.data() + 6, 4 * emptied.size());
+    if (!items.empty()) std::memcpy(items.data(), data.data() + 6 + 4 * emptied.size(), 4 * items.size());
+    return net && !tuning::contains(emptied, 0) && !tuning::contains(items, 0);
+}
 constexpr size_t kMaxDeformation = 8 + 24 + 256 * 2 + 2048 * 12;
 
 inline std::vector<uint8_t> deformation(uint16_t net, uint16_t epoch, uint32_t revision, const std::string& shape) {
