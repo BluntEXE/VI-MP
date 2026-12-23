@@ -360,6 +360,7 @@ inline bool carFast(float carSpeedMps) { return carSpeedMps > kBailMps; }
 // and given its player's speed when more than kDownThrowMps (run over, an explosion, a fall), so it is thrown the same
 // way instead of dropping where it stood and being put 2.5 m further a second later.
 constexpr float kDownPlaceM = 1.0f, kDownThrowMps = 2.0f;
+constexpr uint64_t kDownTakesMs = 400;  // told to lie down, a copy does by then, or not at all
 struct DownStart {
     bool place = false;
     bool thrown = false;

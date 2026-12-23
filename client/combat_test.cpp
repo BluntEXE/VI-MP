@@ -39,6 +39,8 @@ struct Stub : combat::CopyView {
     bool lies = false;
     int most = 200;
     bool knockedOut() override { return lies; }
+    bool toldDown = false;
+    bool goesDown() override { return toldDown; }
     int maxHealth() override { return most; }
     void hurt(int d, bool me = false, bool car = false) {
         hp -= d;
@@ -635,6 +637,44 @@ void levelledBlows() {
     check(d + t.update(g, cfg, b, 150, false, 2000 + combat::kHitSumMs).damage == 9, "the next blow counts again");
 }
 
+// We fight somebody whose player falls: the copy is told to lie down, and the game knocks it out for that.
+void toldToLie() {
+    combat::Blame b;
+    combat::HealthTrack t;
+    combat::Config cfg;
+    Stub g;
+    g.at[0] = 1;
+    combat::Me m = me(0);
+    m.blow = true;
+    int sum = 0;
+    uint64_t now = 0;
+    auto frame = [&](int hp) {
+        b.note(now += 17, m);
+        g.hp = hp;
+        sum += t.update(g, cfg, b, 200, false, now).damage;
+        return g.hp;
+    };
+    frame(200);
+    g.toldDown = true;
+    check(frame(200) == 200 && frame(10) == 10 && frame(10) == 10, "left at the health the game gave it until it lies");
+    g.toldDown = false;
+    frame(10);
+    for (int i = 0; i < 60; ++i) frame(g.hp);
+    check(g.hp == 200, "it lies: its player's health again");
+    check(sum == 0, "its fall is no blow of ours");
+
+    // Our real blow as it is told to lie down still counts, and so does one after it.
+    g.toldDown = true;
+    frame(186);
+    frame(10);
+    g.toldDown = false;
+    for (int i = 0; i < 60; ++i) frame(g.hp);
+    check(sum == 14 && g.hp == 200, "a blow of ours in the same moment counts once");
+    frame(180);
+    for (int i = 0; i < 60; ++i) frame(g.hp);
+    check(sum == 34, "and the next one too");
+}
+
 }  // namespace
 
 int main() {
@@ -653,6 +693,7 @@ int main() {
     hitReacts();
     wounds();
     levelledBlows();
+    toldToLie();
     if (fails) {
         printf("%d FAILED\n", fails);
         return 1;

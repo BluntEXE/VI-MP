@@ -1581,6 +1581,8 @@ struct Remote : anim::CopyFight {
     int8_t fallTook = -1;
     uint64_t fallPlacedAt = 0;
     int8_t downTook = -1;
+    uint64_t downToldAt = 0;  // when it was last told to lie down, and how many times this fall
+    int downTold = 0;
     uint64_t weapon = 0;
     bool aiming = false;
     float aimAt[3] = {};  // where it aims (the weapon node's 21-byte form), and when that came

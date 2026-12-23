@@ -222,9 +222,12 @@ struct CopyView {
     virtual void setHealth(int h) = 0;        // may be refused (no health part): read it back
     virtual bool pos(float out[3]) = 0;
     virtual bool knockedOut() = 0;            // it lies knocked out (Wound::out)
+    virtual bool goesDown() = 0;              // told to lie down as its player does, it does not lie yet
     virtual int maxHealth() = 0;
     virtual ~CopyView() = default;
 };
+
+constexpr int kKnockedOutHealth = 10;  // the game sets it on a ped it knocks out
 
 struct Config {
     bool report = true;   // damage we do to a copy is sent (damage_sync and the server takes hits)
@@ -290,7 +293,11 @@ struct HealthTrack {
         // back to more before that, so it read as 75 more of our blow (23-12).
         const bool isOut = g.knockedOut(), woke = wasOut && !isOut;
         wasOut = isOut;
-        if (haveHere && haveExpected && here < expected) {
+        // A copy told to lie down as its player does is knocked out too: its health goes to 10, and it falls a frame or more
+        // later. That is no blow of ours (in a fight its player was told a hit of 180 or 190), and put back before it lies,
+        // the copy stayed on its feet (24 of 164 falls, 23-12).
+        const bool falls = haveHere && here <= kKnockedOutHealth && g.goesDown();
+        if (!falls && haveHere && haveExpected && here < expected) {
             bool byPed = me.ped && g.damagedByMe();
             bool byCar = me.inVehicle && g.damagedByMyCar();
             float at[3];
@@ -350,7 +357,7 @@ struct HealthTrack {
         // Its player's health (alive only), set when it changes and again while this one differs; with death_sync, at
         // least copy_health_floor.
         int want = cfg.death && cfg.floor > ownerHealth ? cfg.floor : ownerHealth;
-        if (cfg.mirror && ownerHealth > 0 && !ownerDead && haveHere && here != want &&
+        if (cfg.mirror && ownerHealth > 0 && !ownerDead && haveHere && !falls && here != want &&
             (!haveApplied || applied != want || now >= retryAt) && !g.dead()) {
             haveApplied = true;
             applied = want;

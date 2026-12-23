@@ -581,7 +581,9 @@ struct GameCopy : combat::CopyView {
     bool dmg = false, hp = false;
     bool quiet = false;  // a shared person's copy with no health part: no set, nothing said
     combat::Wound wound;  // as this frame found it
+    bool falls = false;   // told to lie down, it does not yet
     bool knockedOut() override { return wound.out; }
+    bool goesDown() override { return falls; }
     int maxHealth() override { return ENTITY::GET_ENTITY_MAX_HEALTH(ped, FALSE); }
     bool health(int& h) override { h = ENTITY::GET_ENTITY_HEALTH(ped); return true; }
     bool dead() override { return ENTITY::IS_ENTITY_DEAD(ped) != 0; }
@@ -749,6 +751,8 @@ void step(Ped me, uint64_t now) {
         g.dmg = hasDamage(rm.ped);
         g.hp = hasHealth(rm.ped);
         if (g.hp) g.wound = readWound(rm.ped);
+        // (Told by drive(), whose clock was read after ours this frame.)
+        g.falls = rm.stance == 1 && now < rm.downToldAt + anim::kDownTakesMs && !PED::IS_PED_RAGDOLL(rm.ped);
         if (npc && !g.hp) {
             // A shared person's copy the game gave no health part (12-12 test of 0.2.8-beta.1: most of them; the owner's
             // health was tried on them every pass, 1024 times in 45 s, and never held). Its owner's health is not put
