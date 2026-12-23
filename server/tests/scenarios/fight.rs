@@ -483,21 +483,27 @@ impl Ring {
 }
 
 /// Whether what a player saw of a fight (`seen`) is what was told of it: all of it, once and in order, from the moment the
-/// two met. Who comes in the middle may first be told, by the server, that they are fighting. Of a player who left (`gone`),
-/// what was still on its way may be missing at the end.
+/// two met. Who comes in the middle of one is first told by the server that it goes on: the last thing told before, without
+/// its move. Of a player who left (`gone`), what was still on its way may be missing at the end.
 fn follows(told: &[Told], seen: &[Told], met: Option<u64>, gone: bool) -> Result<(), String> {
     let met = met.unwrap_or(u64::MAX);
     let same = |a: &Told, b: &Told| (a.1, &a.2) == (b.1, &b.2);
-    let mut seen = seen;
-    if let Some((first, rest)) = seen.split_first() {
-        let known = told.iter().any(|t| same(t, first));
-        let (phase, to, _, _, mv) = read_melee(&first.2).ok_or("cannot be read")?;
-        let before = told.iter().rev().find(|t| t.0 <= first.0).and_then(|t| read_melee(&t.2));
-        if !known && phase == 1 && mv == 0 && before.is_some_and(|b| (b.0, b.1) == (1, to)) && told[0].0 < met {
-            seen = rest;
+    let find = |s: &Told| told.iter().position(|t| same(t, s));
+    let (goes_on, seen) = match seen.split_first() {
+        Some((s, rest)) if find(s).is_none() => (Some(s), rest),
+        _ => (None, seen),
+    };
+    let start = seen.first().map_or(told.len(), |s| find(s).unwrap_or(told.len()));
+    if let Some(s) = goes_on {
+        let still = |t: &Told| {
+            let mut d = t.2.clone();
+            d.iter_mut().skip(23).for_each(|b| *b = 0);
+            t.0 <= s.0 && d[0] == 1 && d == s.2
+        };
+        if !told[if gone { 0 } else { start.saturating_sub(1) }..start].iter().any(still) {
+            return Err(format!("a fight that does not go on: {:?}", read_melee(&s.2)));
         }
     }
-    let start = seen.first().map_or(told.len(), |s| told.iter().position(|t| same(t, s)).unwrap_or(told.len()));
     let run = told[start..].iter().zip(seen).take_while(|(a, b)| same(a, b)).count();
     if run < seen.len() {
         return Err(format!("told {}, seen {}: the {}th seen was not told next", told.len(), seen.len(), run + 1));
@@ -626,7 +632,7 @@ fn thirty_two_fighters_lose_no_blow() {
 fn the_judge_sees_what_is_wrong() {
     let good = || fought(3, net(100, 50, 0.05), 7, 1, 1);
     assert_eq!(good().verdict(), Ok(()));
-    let spoilt: [(&str, fn(&mut Ring)); 9] = [
+    let spoilt: [(&str, fn(&mut Ring)); 10] = [
         ("a blow lost", |r| drop(r.seen(0, 1).remove(2))),
         ("the end lost", |r| drop(r.seen(0, 1).pop())),
         ("a blow told twice", |r| {
@@ -634,6 +640,10 @@ fn the_judge_sees_what_is_wrong() {
             r.seen(0, 1).insert(2, m);
         }),
         ("two blows the other way round", |r| r.seen(0, 1).swap(1, 2)),
+        ("a fight that does not go on", |r| {
+            let m = r.seen(0, 1)[1].clone();
+            r.seen(0, 1).insert(0, (m.0, m.1 + 1, m.2));
+        }),
         ("the end before the last blow", |r| {
             let n = r.seen(0, 1).len();
             r.seen(0, 1).swap(n - 1, n - 2);
@@ -776,6 +786,66 @@ fn who_comes_back_brings_nothing_along() {
             return Err(format!("{case}: {still:?} still see the one who left"));
         }
         r.verdict().map_err(|e| format!("{case}: {e}"))
+    });
+}
+
+/// Who comes in while two fight sees them fight at once, not when they next say so (up to 4 s later), and only then their
+/// next blows; who comes when it is over sees no fight.
+#[test]
+fn who_comes_late_sees_the_fight_that_goes_on() {
+    let mut cases = Vec::new();
+    for cond in [net(0, 0, 0.0), net(100, 100, 0.05), net(300, 300, 0.15)] {
+        for wait in [0, 900, 1_700, 2_600, 3_500] {
+            cases.push((cond, wait));
+        }
+    }
+    all_good(&cases, |k, &(cond, wait)| {
+        // One flight with the fighter itself; a datagram lost makes it a resend later.
+        let soon = if cond.loss > 0.0 { 1_000 } else { 50 };
+        let mut r = Ring::new(&[Game::Clips, Game::Plain, Game::Clips, Game::Clips], cond, 501 + k as u64);
+        // Two pairs: P0 and P1 stand guard, P2 and P3 stopped fighting long ago.
+        for (who, to) in [(0, 1), (1, 0), (2, 3), (3, 2)] {
+            r.act(Act::Blow { who, to, mv: 5 });
+        }
+        r.run(500);
+        r.act(Act::Stops { who: 2, to: 3 });
+        r.act(Act::Stops { who: 3, to: 2 });
+        r.run(4_000 + wait);
+        let late = r.join(Game::Clips);
+        let (p0, p1) = (r.id(0), r.id(1));
+        let start = r.w.now;
+        while r.w.now < start + 12_000 && !(r.f[late].seen.contains_key(&p0) && r.f[late].seen.contains_key(&p1)) {
+            r.frame();
+        }
+        let mut slow = Vec::new();
+        for id in [p0, p1] {
+            let (met, seen) = (r.f[late].met[&id], r.f[late].seen.get(&id).and_then(|s| s.first()));
+            match seen {
+                Some(s) if s.0 - met <= soon => {
+                    // The copy's clock has just started: an event of long ago would be dropped.
+                    let old = (s.0 as u32).wrapping_sub(s.1) as i32;
+                    if old >= TOO_LATE_MS as i32 {
+                        slow.push(format!("id {id}: told as {old} ms old"));
+                    }
+                }
+                Some(s) => slow.push(format!("id {id}: {} ms after it was seen", s.0 - met)),
+                None => slow.push(format!("id {id}: never")),
+            }
+        }
+        r.act(Act::Blow { who: 0, to: 1, mv: 9 });
+        r.run(300);
+        r.act(Act::Stops { who: 0, to: 1 });
+        r.act(Act::Stops { who: 1, to: 0 });
+        r.all_in()?;
+        r.settle();
+        let ghosts: Vec<_> = [2, 3].into_iter().filter(|&i| r.f[late].seen.contains_key(&r.id(i))).collect();
+        if !ghosts.is_empty() {
+            slow.push(format!("a fight that is over is seen: {ghosts:?}"));
+        }
+        if let Err(e) = r.verdict() {
+            slow.push(e);
+        }
+        if slow.is_empty() { Ok(()) } else { Err(format!("{}, {wait} ms on: {}", name(&cond), slow.join("; "))) }
     });
 }
 

@@ -5198,6 +5198,10 @@ impl Core {
                         }
                         p.tx.push(Item::Node { net, node, version: *version, data: data.clone() });
                     }
+                    // Fighting now: seen at once, not when its game next says so.
+                    if let Some(data) = e.fight.goes_on(now) {
+                        p.tx.push(Item::Event { net, t: now as u32, event: vimp_proto::EVENT_MELEE, data });
+                    }
                     if p.vehicles && e.kind == ENTITY_VEHICLE {
                         p.queue_vehicle_snapshots(net, e);
                         let mut bodies = vec![(blob::KIND_OWNER, blob::owner(net, e.owner, e.epoch, 0))];

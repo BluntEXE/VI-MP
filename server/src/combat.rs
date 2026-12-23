@@ -23,6 +23,9 @@ pub const BLOW_RATE: f64 = 20.0;
 /// Blows a player may tell at once after a pause: all its game told while its line was dead (8 s of it at most: after that
 /// the game joins again).
 pub const BLOW_BURST: f64 = 40.0;
+/// How long a fight goes on for a player who hears no more of it: their copy of the fighter stops then. (A game says again
+/// that its player is fighting every 4 s.)
+pub const FIGHT_LASTS_MS: u64 = 8_000;
 /// Farthest point from the shooter a shot may be aimed at, in metres.
 pub const SHOT_TARGET_RANGE_M: f32 = 1500.0;
 /// Farthest apart shooter and victim may be, in metres.
@@ -66,13 +69,13 @@ impl Bucket {
 #[derive(Clone, Debug)]
 pub struct Fight {
     budget: Bucket,
-    /// The others were told that it fights, and not yet that it stopped.
-    on: bool,
+    /// The last event passed on, and when, of a fight whose end was not.
+    told: Option<(u64, Vec<u8>)>,
 }
 
 impl Default for Fight {
     fn default() -> Self {
-        Self { budget: Bucket::new(BLOW_BURST), on: false }
+        Self { budget: Bucket::new(BLOW_BURST), told: None }
     }
 }
 
@@ -82,12 +85,25 @@ impl Fight {
     /// The end of a fight the others know of always passes, or their copies would fight on after it.
     pub fn judge(&mut self, event: &[u8], now_ms: u64) -> bool {
         let Some((phase, ..)) = read_melee(event) else { return false };
-        let ends = phase == 0 && self.on;
+        let ends = phase == 0 && self.told.is_some();
         let passes = ends || self.budget.take(now_ms, BLOW_RATE, BLOW_BURST);
         if passes {
-            self.on = phase != 0;
+            self.told = (phase != 0).then(|| (now_ms, event.to_vec()));
         }
         passes
+    }
+
+    /// The EVENT_MELEE for a player who comes to see this one now: the fight that goes on, with whom and with what, but not
+    /// the move it was last told with, which is over. `None` when there is no fight.
+    pub fn goes_on(&self, now_ms: u64) -> Option<Vec<u8>> {
+        let (at, event) = self.told.as_ref()?;
+        if now_ms.saturating_sub(*at) > FIGHT_LASTS_MS {
+            return None;
+        }
+        let mut event = event.clone();
+        // The move and its clips are the last eight bytes, in the games that send them.
+        event.iter_mut().skip(23).take(8).for_each(|b| *b = 0);
+        Some(event)
     }
 }
 
@@ -254,6 +270,23 @@ mod tests {
         assert_eq!(told(1, 2_000), 20);
         assert_eq!(told(0, 2_000), 1);
         assert_eq!(told(1, 60_000), 40);
+    }
+
+    #[test]
+    fn a_fight_goes_on_until_its_end_or_a_long_silence() {
+        let mut fight = Fight::default();
+        assert_eq!(fight.goes_on(0), None);
+        // As told, but the move: whatever the age of the game, it is as long as it was.
+        let still = vimp_proto::melee(1, 7, 0, ORIGIN, 0);
+        for more in [&[][..], &[9, 0, 0, 0], &[9, 0, 0, 0, 5, 5, 5, 5]] {
+            assert!(fight.judge(&[&still[..], more].concat(), 1_000));
+            assert_eq!(fight.goes_on(1_000), Some([&still[..], &vec![0; more.len()]].concat()));
+        }
+        assert!(fight.goes_on(1_000 + FIGHT_LASTS_MS).is_some());
+        assert_eq!(fight.goes_on(1_001 + FIGHT_LASTS_MS), None);
+        assert!(fight.judge(&blow(1), 20_000));
+        assert!(fight.judge(&blow(0), 20_100));
+        assert_eq!(fight.goes_on(20_100), None);
     }
 
     #[test]
