@@ -777,7 +777,7 @@ namespace CitizenFX.Core.Native
         public static int GetScenarioPointEntity(int p0) => Get<int>("GetScenarioPointEntity", p0);
         public static float GetScenarioPointHeading(int p0, bool p1) => Get<float>("GetScenarioPointHeading", p0, p1);
         public static int GetScenarioPointPedIsUsing(int p0, bool p1) => Get<int>("GetScenarioPointPedIsUsing", p0, p1);
-        public static uint GetScenarioPointType(InputArgument p0, int p1) => Get<uint>("GetScenarioPointType", p0, p1);
+        public static uint GetScenarioPointType(int p0) => Get<uint>("GetScenarioPointType", p0);
         public static int GetScenarioPointTypePedIsUsing(int p0) => Get<int>("GetScenarioPointTypePedIsUsing", p0);
         public static int GetScenarioPointsInArea(Vector3 p0, float p1, InputArgument p2) => Get<int>("GetScenarioPointsInArea", p0, p1, p2);
         public static int GetScenarioPointsInArea(float p0X, float p0Y, float p0Z, float p1, InputArgument p2) => GetScenarioPointsInArea(new Vector3(p0X, p0Y, p0Z), p1, p2);
@@ -1214,7 +1214,7 @@ namespace CitizenFX.Core.Native
         public static bool IsRecipeAvailableForVehicle(int p0, int p1) => Get<bool>("IsRecipeAvailableForVehicle", p0, p1);
         public static bool IsScenarioBlockingAreaValid(int p0) => Get<bool>("IsScenarioBlockingAreaValid", p0);
         public static bool IsScenarioPointActive(int p0) => Get<bool>("IsScenarioPointActive", p0);
-        public static bool IsScenarioPointFlagSet(InputArgument p0, int p1, int p2) => Get<bool>("IsScenarioPointFlagSet", p0, p1, p2);
+        public static bool IsScenarioPointFlagSet(int p0, int p1) => Get<bool>("IsScenarioPointFlagSet", p0, p1);
         public static bool IsScreenFadedIn() => Get<bool>("IsScreenFadedIn");
         public static bool IsScreenFadedOut() => Get<bool>("IsScreenFadedOut");
         public static bool IsScreenFadingIn() => Get<bool>("IsScreenFadingIn");
@@ -7509,6 +7509,7 @@ namespace CitizenFX.Core.Native
         public static void TriggerTrainWhistle(int p0, int p1, bool p2, bool p3) => Run("TriggerTrainWhistle", p0, p1, p2, p3);
         public static void Ui3dsceneClearPatchedData() => Run("Ui3dsceneClearPatchedData");
         public static void UiPromptClearHorizontalOrientation(int p0) => Run("UiPromptClearHorizontalOrientation", p0);
+        public static void UiPromptContextSetEntity(int p0, int p1) => Run("UiPromptContextSetEntity", p0, p1);
         public static void UiPromptContextSetPoint(int p0, Vector3 p1) => Run("UiPromptContextSetPoint", p0, p1);
         public static void UiPromptContextSetPoint(int p0, float p1X, float p1Y, float p1Z) => UiPromptContextSetPoint(p0, new Vector3(p1X, p1Y, p1Z));
         public static void UiPromptContextSetRadius(int p0, float p1) => Run("UiPromptContextSetRadius", p0, p1);
