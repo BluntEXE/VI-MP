@@ -21,15 +21,15 @@ int main() {
     using namespace syncrates;
     {
         Rates r = with({});
-        check(r.hz[kPose] == 30 && r.hz[kNpc] == 0 && r.hz[kTraffic] == 10 && r.hz[kAim] == 5 && r.hz[kControls] == 10 &&
+        check(r.hz[kPose] == 30 && r.hz[kNpc] == 0 && r.hz[kTraffic] == 10 && r.hz[kAim] == 10 && r.hz[kControls] == 10 &&
                   r.hz[kMotion] == 10,
               "a server that sets nothing: the defaults");
         check(list(r).empty(), "nothing from the server in the log");
-        check(r.everyMs(kPose) == 1000.0 / 30 && r.everyMs(kNpc, 10) == 100.0 && r.everyMs(kAim) == 200.0, "their intervals");
+        check(r.everyMs(kPose) == 1000.0 / 30 && r.everyMs(kNpc, 10) == 100.0 && r.everyMs(kAim) == 100.0, "their intervals");
     }
     {
         Rates r = with({{"vimp_pose_hz", "128"}});
-        check(r.hz[kPose] == 30 && !r.server[kPose] && !r.server[kNpc] && r.hz[kAim] == 5, "vimp_pose_hz: ignored, the pose is fixed at 30");
+        check(r.hz[kPose] == 30 && !r.server[kPose] && !r.server[kNpc] && r.hz[kAim] == 10, "vimp_pose_hz: ignored, the pose is fixed at 30");
         check(list(r).empty(), "nothing from the server in the log");
     }
     {
@@ -40,8 +40,8 @@ int main() {
         check(list(r) == "npc 60, traffic 60, aim 60, controls 60, motion 60", "the log line");
     }
     {
-        Rates r = with({{"vimp_sync_hz", "30"}, {"vimp_aim_hz", "10"}, {"vimp_pose_hz", "500"}});
-        check(r.hz[kPose] == 30 && r.hz[kAim] == 10 && r.hz[kNpc] == 30, "a kind's own convar wins over vimp_sync_hz");
+        Rates r = with({{"vimp_sync_hz", "30"}, {"vimp_aim_hz", "15"}, {"vimp_pose_hz", "500"}});
+        check(r.hz[kPose] == 30 && r.hz[kAim] == 15 && r.hz[kNpc] == 30, "a kind's own convar wins over vimp_sync_hz");
     }
     {
         Rates r = with({{"vimp_sync_hz", "5"}});

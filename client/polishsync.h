@@ -8,26 +8,26 @@
 // Log: "polish:" every 60 s with per-feature counters.
 #pragma once
 
+// reloadsync.h is included at file scope by vimp.cpp.
+
 namespace polishsync {
 
 constexpr uint8_t NODE_AIRCRAFT = 18;
 constexpr uint8_t NODE_VEH_DAMAGE = 19;
 constexpr uint8_t NODE_PED_PROPS = 20;
-constexpr uint8_t EVENT_RELOAD = 8;
 constexpr uint8_t EVENT_PROJECTILE = 9;
 
 // Verified ViceHook native hashes (sdk/inc/natives.h).
 constexpr uint64_t kIsPedReloading = 0x739BA6AEDB4EFF39ull;         // IS_PED_RELOADING
 constexpr uint64_t kTaskReloadWeapon = 0xA94632D29D2D6E90ull;       // TASK_RELOAD_WEAPON
+constexpr uint64_t kGuidAtAttachPoint = 0xA71ADD9A96D61DDEull;      // GET_PED_WEAPON_GUID_AT_ATTACH_POINT (gearsync.h)
+constexpr uint64_t kSetAmmoInClip = 0x29A34B68232D56CBull;          // SET_AMMO_IN_CLIP
 constexpr uint64_t kIsPedDoingDriveby = 0xE4070D404D3F7933ull;      // IS_PED_DOING_DRIVEBY
 constexpr uint64_t kGetParachuteState = 0x833686498630267Dull;      // GET_PED_PARACHUTE_STATE
 constexpr uint64_t kIsParachuteFreeFall = 0xF0E3EDFF82317425ull;    // IS_PED_IN_PARACHUTE_FREE_FALL
 constexpr uint64_t kTaskParachute = 0x68117E542D0E3AC3ull;          // TASK_PARACHUTE
 constexpr uint64_t kForceOpenParachute = 0xF4B8DDDEE91BD17Full;     // FORCE_PED_TO_OPEN_PARACHUTE
 constexpr uint64_t kProjectileLaunchedBy = 0x45C31B9F8782A497ull;   // _GET_PROJECTILE_LAUNCHED_BY_PED (rage.tools; game+0x4A857D0)
-// _REMOVE_ALL_PROJECTILES_OWNED_BY_PED (rage.tools): its handler (game+0x3E8EF00) goes through the projectiles and
-// removes those whose owner is the ped (game+0x2568410, owner test game+0x7B28D0).
-constexpr uint64_t kRemoveProjectilesOwnedBy = 0x3D5E3D9C92683648ull;
 constexpr uint64_t kSkyDive = 0x1AC94F5F9FE8C930ull;                // TASK_SKY_DIVE (corroborated)
 constexpr uint64_t kTaskDriveBy = 0xD88C5E8ED0750F17ull;            // TASK_DRIVE_BY (corroborated)
 // The one native this build's table names for an injured walk: a third party's name, not checked in game ("guide").
@@ -36,6 +36,7 @@ constexpr uint64_t kLocoInjured = 0xA7167B7E74C34F7Eull;            // _FAKE_SET
 
 struct State {
     bool wasReloading = false;
+    Ped reloadSource{};
     bool wasDriveby = false;
     int lastChuteState = -1;
     bool wasInjured = false;
@@ -64,6 +65,7 @@ struct Thrown {
     throwsync::Flight f;
     int ticket = 0;     // its stand-in asked for (askStandIn); 0 once it came
     Object obj{};
+    bool shown = true;  // not while its copy's hand still holds one
     bool done = false;  // ended: removed as soon as its stand-in is there
 };
 std::vector<Thrown> g_thrown;
@@ -85,6 +87,7 @@ inline void reset() {
     endThrown(true);
     g_measure.on = false;
     g.wasReloading = g.wasDriveby = g.wasInjured = false;
+    g.reloadSource = Ped{};
     g.lastChuteState = -1;
     g.remoteInjured.clear();
     g.remoteDriveby.clear();
@@ -93,25 +96,67 @@ inline void reset() {
     g.remoteProps.clear();
 }
 
+// Injured locomotion is applied to a body, not a network ID. A replacement
+// under the same ID needs its own application even when MOTION is unchanged.
+inline void forgetInjuredBody(uint16_t net) { g.remoteInjured.erase(net); }
+
 inline void forget(uint16_t net) {
     endThrown(false, net);
-    g.remoteInjured.erase(net);
+    forgetInjuredBody(net);
     g.remoteDriveby.erase(net);
     g.remoteAircraft.erase(net);
     g.remoteDamage.erase(net);
     g.remoteProps.erase(net);
 }
 
+// A copy's reload. The game plays one only for an empty clip (2026-12-22, a pistol: with 12 to 15 rounds, or 1, neither
+// TASK_RELOAD_WEAPON nor _MAKE_PED_RELOAD did anything; with 0 it reloaded each time), so the clip is emptied first.
+// SET_AMMO_IN_CLIP takes the address of the weapon's 16-byte guid, not a weapon hash (its handler, game+0x4A8E1C0,
+// passes it on to game+0x4AA3F60, which reads it): given a hash it faulted while holding a lock of the game's, and the
+// game froze (#323, 0.3.5-beta.8). So it is only called with the guid of what the copy has in its hand (point 0).
+// `weapon` is the held weapon reloadsync matched; false: faulted.
+inline bool guardedReload(Ped copy, uint32_t weapon) {
+    if (!weapon) return false;
+    __try {
+        alignas(16) uint8_t guid[32] = {};
+        if (vh::invoke<BOOL>(kGuidAtAttachPoint, copy, guid, 0, FALSE)) vh::invoke<BOOL>(kSetAmmoInClip, copy, guid, 0);
+        vh::invoke<void>(kTaskReloadWeapon, copy, TRUE);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// Never use the process-wide source mapping cache to prove a specific copy's held item.
+inline uint32_t canonicalReloadWeapon(Ped ped, uint32_t raw) {
+    const uint32_t hash = arm::normalize(raw);
+    if (!hash || !wsync::on()) return 0;
+    if (wsync::weaponExists(hash)) return hash;
+    return wsync::itemOfInfo(wsync::inventoryOf(pedId(ped)), hash);
+}
+
+inline bool playReload(uint16_t net, Remote& rm, const std::vector<uint8_t>& data, int late) {
+    ++g.reloadsRx;
+    const uint32_t raw = reloadsync::decode(data.data(), data.size());
+    const bool ready = rm.spawned && !rm.stale && !rm.left && !rm.dead && rm.ped.valid()
+        && ENTITY::DOES_ENTITY_EXIST(rm.ped) && !ENTITY::IS_ENTITY_DEAD(rm.ped);
+    uint32_t sample = 0, wanted = 0, held = 0;
+    if (raw && ready && late >= 0 && late <= reloadsync::kMaxLatenessMs && readCurrentWeapon(rm.ped, sample)) {
+        wanted = canonicalReloadWeapon(rm.ped, raw);
+        held = canonicalReloadWeapon(rm.ped, sample);
+    }
+    const bool matches = reloadsync::mayPlay(late, ready, wanted, held);
+    const bool standing = rm.aimState.on ? !rm.aimState.walking : rm.follow.standing;
+    // A walking copy is left alone: the task takes its walk order's place (2 to 4 m behind in 2 s) and played the reload
+    // in only some tries, and without it an empty clip was not reloaded.
+    const bool applied = matches && standing && guardedReload(rm.ped, held);
+    if (matches && standing && !applied) ++g.errors;
+    if (g.reloadsRx <= 16 || !(g.reloadsRx & (g.reloadsRx - 1)))
+        logf("reload: player %u: native=%s event=0x%08X held=0x%08X late=%dms", net,
+             applied ? "submitted" : !matches ? "skipped" : standing ? "unavailable" : "skipped (walking)", raw, held, late);
+    return applied;
+}
+
 inline void onEvent(uint16_t net, uint8_t ev, const std::vector<uint8_t>& d) {
-    if (ev == EVENT_RELOAD) {
-        ++g.reloadsRx;
-        auto it = g_remotes.find(net);
-        if (it != g_remotes.end() && it->second.spawned && ENTITY::DOES_ENTITY_EXIST(it->second.ped)) {
-            __try {
-                vh::invoke<void>(kTaskReloadWeapon, it->second.ped, TRUE);
-            } __except (EXCEPTION_EXECUTE_HANDLER) { ++g.errors; }
-        }
-    } else if (ev == EVENT_PROJECTILE && d.size() >= throwsync::kOldSize) {
+    if (ev == EVENT_PROJECTILE && d.size() >= throwsync::kOldSize) {
         ++g.projRx;
         throwsync::Launch l;
         if (!throwsync::decode(d, l)) {
@@ -124,6 +169,14 @@ inline void onEvent(uint16_t net, uint8_t ev, const std::vector<uint8_t>& d) {
         t.net = net;
         t.f.l = l;
         t.f.start = nowMs();
+        auto who = g_remotes.find(net);
+        if (who != g_remotes.end() && who->second.spawned && who->second.kind == ENTITY_PLAYER) {
+            const float to[3] = {l.pos[0] + l.vel[0], l.pos[1] + l.vel[1], l.pos[2] + l.vel[2] + 0.5f * l.az};  // a second on
+            if (aimsync::throwIt(net, who->second, to, t.f.start)) {
+                const uint64_t since = t.f.start - who->second.throwAt;  // it may have begun at its player's shot
+                t.f.wait = since < throwsync::kReleaseMaxMs ? throwsync::kReleaseMaxMs - since : 0;
+            }
+        }
         if (live < throwsync::kMaxFlights) t.ticket = askStandIn(l.model, l.pos);
         if (!t.ticket) {
             ++g_thrownBusy;
@@ -259,13 +312,15 @@ inline bool guardedLaunched(Ped me, Entity& out) {
     __try { out = vh::invoke<Entity>(kProjectileLaunchedBy, me); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-inline bool guardedRemoveOwned(Ped p) {
-    __try { vh::invoke<void>(kRemoveProjectilesOwnedBy, p); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+inline bool guardedDeleteProjectile(Entity e) {
+    __try { deleteProp(e); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // A copy (of a player or of a shared person) never keeps a projectile of its own: a copy firing its weapon for its
 // player's shot (aimsync.h) with a grenade or a launcher in hand would throw a real one here, which would go off
-// besides the blast its player's game tells. Removed in the frame after it leaves; the stand-in shows it instead.
+// besides the blast its player's game tells. Deleted in the frame after it leaves; the stand-in shows it instead.
+// Deleted as an object: _REMOVE_ALL_PROJECTILES_OWNED_BY_PED (0x3D5E3D9C92683648) left a copy's grenade there, called
+// in that frame or later ones, and it went off 3.7 s on and was told to the others as ours (1.0.2.1, 2026-12-22).
 inline void copiesKeepNoProjectiles() {
     if (g_copyGuardBroken) return;
     for (auto& [net, rm] : g_remotes) {
@@ -278,11 +333,13 @@ inline void copiesKeepNoProjectiles() {
         }
         if (!e.valid()) continue;
         uint64_t model = modelKeyOf(e);
-        if (!guardedRemoveOwned(rm.ped)) {
+        if (!guardedDeleteProjectile(e)) {
             g_copyGuardBroken = true;
-            logf("throw: _REMOVE_ALL_PROJECTILES_OWNED_BY_PED faulted: copies' projectiles are left this session");
+            logf("throw: deleting a copy's projectile faulted: copies' projectiles are left this session");
             return;
         }
+        for (auto& t : g_thrown)
+            if (t.net == net) t.f.release(nowMs());
         ++g_copyLaunches;
         if (g_copyLaunches <= 8 || (g_copyLaunches & (g_copyLaunches - 1)) == 0)
             logf("throw: %s %u's copy launched a projectile of its own (model 0x%016llX): removed, it would go off here (%u so far)",
@@ -399,6 +456,10 @@ inline void throwStep(uint64_t now) {
             it = g_thrown.erase(it);
             continue;
         }
+        if (t.shown == t.f.hidden(now)) {
+            t.shown = !t.shown;
+            ENTITY::SET_ENTITY_VISIBLE(t.obj, t.shown ? TRUE : FALSE);
+        }
         float p[3], v[3];
         t.f.where(now, p);
         if (!t.f.resting) {
@@ -442,22 +503,34 @@ inline void step(Ped me, uint64_t now) {
     g.stepAt = now;
     uint16_t myNet = static_cast<uint16_t>(g_myId);
 
-    // S22: Reload detection.
-    bool rel = false;
-    if (!guardedReloading(me, rel)) ++g.errors;
-    if (rel && !g.wasReloading) {
-        Item it;
-        it.kind = ITEM_EVENT;
-        it.net = myNet;
-        it.t = sharedNow(now);
-        it.event = EVENT_RELOAD;
-        uint64_t w = currentWeapon(me);
-        it.data.resize(8);
-        std::memcpy(it.data.data(), &w, 8);
-        g_relSend.push(it);
-        ++g.reloadsTx;
+    // S22: a valid rising edge names the weapon that actually began reloading.
+    if (g.reloadSource != me || ENTITY::IS_ENTITY_DEAD(me)) {
+        g.reloadSource = me;
+        g.wasReloading = false;
     }
-    g.wasReloading = rel;
+    bool rel = false;
+    if (!ENTITY::IS_ENTITY_DEAD(me)) {
+        if (!guardedReloading(me, rel)) {
+            ++g.errors; // unknown preserves the edge state, so it won't fabricate a second reload
+        } else {
+            if (rel && !g.wasReloading) {
+                uint32_t raw = 0;
+                const uint64_t w = readCurrentWeapon(me, raw) ? canonicalReloadWeapon(me, raw) : 0;
+                if (arm::normalize(w)) {
+                    Item it;
+                    it.kind = ITEM_EVENT;
+                    it.net = myNet;
+                    it.t = sharedNow(now);
+                    it.event = EVENT_RELOAD;
+                    it.data.resize(8);
+                    std::memcpy(it.data.data(), &w, 8);
+                    g_relSend.push(it);
+                    ++g.reloadsTx;
+                }
+            }
+            g.wasReloading = rel;
+        }
+    }
 
     // S23: Drive-by detection.
     bool db = false;

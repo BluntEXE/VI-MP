@@ -21,6 +21,10 @@
 //    given to 0xD914996C71387FF6(id, map), map 0x36548962. 512 entries a frame (no hitch), 2 s after the screen
 //    is up, and again every 5 minutes for volumes loaded since.
 //
+// A server switches both on for everyone, with nothing to change in vimp.ini: vimp_big_map_key (a key) and
+// vimp_map_reveal (1 or 0) in its server.cfg. A key the player chose in vimp.ini stays theirs. Read once a second, so a
+// change reaches the players already in; leaving the server goes back to vimp.ini.
+//
 // Every read and every call is guarded: a fault turns that part off for the session ("map:" lines in the log).
 //
 // Included inside vimp.cpp's namespace, after clearworld.h (it uses logf, iniString, keyByName, gameInFront).
@@ -66,9 +70,13 @@ constexpr Site kSites[] = {
 constexpr uint64_t kAgainMs = 5 * 60 * 1000;
 
 struct State {
-    bool loaded = false, buildOk = false;
-    int key = 0;              // big_map_key (0: off)
-    bool reveal = true;       // map_reveal
+    bool loaded = false;
+    bool checked = false, buildOk = false;  // the game's build, looked at once something is asked for
+    int iniKey = 0;           // big_map_key (0: off)
+    bool iniReveal = false;   // map_reveal
+    int key = 0;              // in force: big_map_key, else the server's vimp_big_map_key
+    bool reveal = false;      // in force: the server's vimp_map_reveal, else map_reveal
+    uint64_t askedAt = 0;     // when the server's two were last read
     bool keyBroken = false, revealBroken = false;
     bool hotkeyDown = false;
     uint64_t upSince = 0, lastRound = 0, table = 0;
@@ -92,18 +100,12 @@ const char* badSite(const uint8_t* b) {
     return nullptr;
 }
 
-void load() {
-    if (g.loaded) return;
-    g.loaded = true;
-    std::string k = iniString("big_map_key", "none");
-    g.key = (k == "none" || k.empty()) ? 0 : keyByName(k);
-    g.reveal = iniString("map_reveal", "0") == "1";
+// Whether this game is the one the addresses are from. Looked at once, and only when a part is asked for: until then no
+// address is touched.
+void checkBuild() {
+    if (g.checked) return;
+    g.checked = true;
     g.buildOk = getGameVersion() == kBuild;
-    if (!g.key && !g.reveal) {
-        g.buildOk = false;  // nothing asked: no address is touched
-        logf("map: off (big_map_key=none, map_reveal=0)");
-        return;
-    }
     if (!g.buildOk) {
         logf("map: this game build (%u) is not 1.0.2.1: the M map and the map reveal stay off", getGameVersion());
         return;
@@ -111,9 +113,31 @@ void load() {
     if (const char* bad = badSite(base())) {
         g.buildOk = false;
         logf("map: %s is not what build 1.0.2.1 has there: the M map and the map reveal stay off", bad);
+    }
+}
+
+// What is in force: vimp.ini's two, and the server's.
+void settings(uint64_t now) {
+    bool first = !g.loaded;
+    if (first) {
+        g.loaded = true;
+        g.iniKey = keyByName(iniString("big_map_key", "none"));  // "none": no key
+        g.iniReveal = iniString("map_reveal", "0") == "1";
+    } else if (now - g.askedAt < 1000) {
         return;
     }
-    logf("map: big map key %s, fog reveal %s", g.key ? k.c_str() : "off", g.reveal ? "on" : "off (map_reveal=0)");
+    g.askedAt = now;
+    int srvKey = keyByName(scripts::serverConvar("vimp_big_map_key"));
+    int srvReveal = parseConvarBool(scripts::serverConvar("vimp_map_reveal"));
+    int key = g.iniKey ? g.iniKey : srvKey;
+    bool reveal = srvReveal >= 0 ? srvReveal != 0 : g.iniReveal;
+    if (!first && key == g.key && reveal == g.reveal) return;
+    g.key = key;
+    g.reveal = reveal;
+    if (key || reveal) checkBuild();
+    logf("map: big map key %s, fog reveal %s",
+         !key ? "off" : g.iniKey ? "on (vimp.ini's big_map_key)" : "on (the server's vimp_big_map_key)",
+         !reveal ? "off" : srvReveal >= 0 ? "on (the server's vimp_map_reveal)" : "on (vimp.ini's map_reveal)");
 }
 
 // ---- part 1 ---------------------------------------------------------------------------------------------------
@@ -279,7 +303,7 @@ void revealStep(Ped me, uint64_t now) {
 }
 
 void step(Ped me, uint64_t now) {
-    load();
+    settings(now);
     if (!g.buildOk) return;
     hotkeyStep();
     revealStep(me, now);

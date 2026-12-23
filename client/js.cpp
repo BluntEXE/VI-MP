@@ -41,7 +41,7 @@ std::atomic<bool> g_killed{false};
 
 struct Rejected {
     v8::Global<v8::Promise> promise;
-    std::string text;
+    std::string res, text;
 };
 std::vector<Rejected> g_rejected;
 
@@ -94,7 +94,10 @@ void reportRejections() {
     if (g_rejected.empty()) return;
     std::vector<Rejected> list;
     list.swap(g_rejected);
-    for (auto& r : list) log("[js] unhandled promise rejection: " + r.text);
+    for (auto& r : list) {
+        if (r.res.empty() || !g_env.error) log("[js] unhandled promise rejection: " + r.text);
+        else g_env.error(r.res, "unhandled promise rejection: " + r.text);
+    }
 }
 
 struct Enter {
@@ -140,6 +143,11 @@ void hostCall(const v8::FunctionCallbackInfo<v8::Value>& info) {
     if (op == "print") {
         if (g_env.print) g_env.print(res, a);
         info.GetReturnValue().Set(bytes({}));
+        return;
+    }
+    if (op == "error") {
+        if (g_env.error) g_env.error(res, a);
+        if (!g_iso->IsExecutionTerminating()) info.GetReturnValue().Set(bytes({}));
         return;
     }
     std::string out = "no Lua state";
@@ -206,6 +214,14 @@ v8::Intercepted lazyNative(v8::Local<v8::Name> prop, const v8::PropertyCallbackI
     return v8::Intercepted::kYes;
 }
 
+std::string ownerOf(v8::Local<v8::Object> o) {
+    v8::Local<v8::Context> made;
+    if (!o->GetCreationContext(g_iso).ToLocal(&made)) return {};
+    for (const auto& [name, r] : g_res)
+        if (r.ctx == made) return name;
+    return {};
+}
+
 void onReject(v8::PromiseRejectMessage m) {
     v8::Local<v8::Promise> p = m.GetPromise();
     if (m.GetEvent() == v8::kPromiseRejectWithNoHandler) {
@@ -219,7 +235,7 @@ void onReject(v8::PromiseRejectMessage m) {
             }
             if (t.empty()) t = str(v);
         }
-        g_rejected.push_back({v8::Global<v8::Promise>(g_iso, p), t});
+        g_rejected.push_back({v8::Global<v8::Promise>(g_iso, p), ownerOf(p), t});
     } else if (m.GetEvent() == v8::kPromiseHandlerAddedAfterReject) {
         g_rejected.erase(std::remove_if(g_rejected.begin(), g_rejected.end(), [&](const Rejected& r) { return r.promise == p; }),
                          g_rejected.end());
@@ -410,12 +426,16 @@ bool ref(const std::string& res, const std::string& id, const std::string& src, 
 
 void tick(const std::string& res) {
     if (!g_ready || !g_res.count(res)) return;
-    Enter in;
-    v8::Local<v8::Context> host = g_host.Get(g_iso);
-    v8::Context::Scope scope(host);
-    v8::TryCatch tc(g_iso);
-    v8::Local<v8::Value> argv[1] = {newStr(res)};
-    if (callApi("tick", 1, argv).IsEmpty() && g_env.print) g_env.print(res, "error: " + errText(host, tc));
+    std::string err;
+    {
+        Enter in;
+        v8::Local<v8::Context> host = g_host.Get(g_iso);
+        v8::Context::Scope scope(host);
+        v8::TryCatch tc(g_iso);
+        v8::Local<v8::Value> argv[1] = {newStr(res)};
+        if (callApi("tick", 1, argv).IsEmpty()) err = errText(host, tc);
+    }
+    if (!err.empty() && g_env.error) g_env.error(res, err);
 }
 
 }

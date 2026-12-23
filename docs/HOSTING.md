@@ -63,6 +63,57 @@ Without `--bind` (or `endpoint_add_udp` in the cfg) it listens on this PC only. 
 `VI:MP server "<name>" ... on 0.0.0.0:7788` once it runs, and takes commands (below). To keep it running after you
 log off, run it as a service or a scheduled task, or under a panel such as Pterodactyl.
 
+### Check a deployment without starting it
+
+Before the first start (or with the instance stopped), run the same binary from the same working
+directory with the same flags as normal, adding `check` first:
+
+```sh
+./vimp-server check --cfg server/server.cfg
+./vimp-server check --json --cfg server/server.cfg
+```
+
+The JSON form writes **one object** to stdout. Exit **0** means the local checks passed, **1** means
+a deployment check failed, and **2** means CLI usage was invalid (usage on stderr, no JSON). As in
+startup, a cfg is only read with `--cfg`; `exec` includes and CLI overrides are respected. With no
+cfg, `config.status` is `defaults` and no resources are resolved. `resolved_resources` lists manifest
+metadata in dependency order, not running scripts. Missing dependencies, invalid manifests, cycles and
+missing declared literal files are problems; wildcard expansion follows normal startup.
+`config.notices` counts normal config diagnostics (including fallbacks); it is not an error count.
+Values from convars, passwords, script/manifest messages and raw config diagnostics are not printed.
+
+`udp.status` and `tcp.status` are independent. Both must be `bindable` to pass; `address_in_use`
+can simply mean the server is already running. For the deployment port, do not use port 0: it asks
+the OS for arbitrary ephemeral ports. The probes are dropped immediately; check does not open the
+database, create keys/logs, run resource scripts or publish the server. A pass does **not** reserve
+a port, exercise game clients, validate firewall/NAT or establish public reachability.
+
+### Resource Doctor (opt-in)
+
+Use the same preflight to review a resource pack before starting it:
+
+```sh
+./vimp-server check --cfg server/server.cfg --resource-doctor
+./vimp-server check --cfg server/server.cfg --resource-doctor --json
+```
+
+This adds a `resource_doctor` object to the JSON without changing ordinary preflight output. It checks the
+resolved resources only; it does not execute their scripts. It reports the resource, relative file where
+available, Lua line and client/server side, not source text, command/export literals, convar values or secrets.
+
+- **Advisory:** possible case-insensitive collisions between literal `RegisterCommand` calls on the same side;
+  repeated literal exports inside a resource on the same side; literal calls to unverified exports; server
+  `@resource/file` includes without a direct dependency or without a resolved provider; patterns matching no files.
+  Exports with the same name in different resources and commands on different sides are not collisions.
+- **Error:** ambiguous case in package paths (e.g. two files differing only by case), invalid/outside package
+  paths, a missing script in a resolved server-side include, or a client-side `@resource/file` include that
+  the current runtime will not package. Errors fail the check; advisories do not.
+
+This is a conservative scan of simple Lua literals and manifest metadata, not a Luacheck replacement or a
+compatibility verdict. Dynamic names and expressions remain unknown. Non-Lua, external, oversized
+(>512 KiB) and unreadable scripts are not parsed. The scan limits how much source and how many observations
+it reads; review the skipped counts and truncation flag before interpreting a clean report.
+
 ### The server alone (Windows and Linux)
 
 Each release also has the server without the launcher or the game's files, for a VPS or a PC that only hosts:
@@ -95,7 +146,7 @@ The server uses **one port number for two protocols**:
 | Protocol | Port | What for |
 |---|---|---|
 | UDP | 7788 | The game itself, voice chat, and the launcher's ping and player count |
-| TCP | 7788 (the same number) | FiveM-style `info.json`, `players.json` and `dynamic.json`, the resources' client files the launcher downloads before joining (`/vimp/files.json`, `/vimp/file/<sha256>`), the streamed files (`/vimp/stream.json`, `/vimp/stream/<sha256>`, docs/MAPS.md), the resources' own pages (`/<resource>/...`, `SetHttpHandler`), and the masterlist's check that the server is reachable |
+| TCP | 7788 (the same number) | FiveM-style `info.json`, `players.json` and `dynamic.json`, the resources' client files the launcher downloads before joining (`/vimp/files.json`, `/vimp/file/<sha256>`; up to 6 connections per player, each kept open with several requests in flight, so a far server costs little more than a near one), the streamed files (`/vimp/stream.json`, `/vimp/stream/<sha256>`, docs/MAPS.md), the loading screen (`/vimp/loadscreen.json`, `/vimp/loadscreen/<sha256>`, docs/NUI.md), the resources' own pages (`/<resource>/...`, `SetHttpHandler`), and the masterlist's check that the server is reachable |
 
 Open **both**. With only UDP, players can still join, but the launcher cannot download the resources ahead (the
 game then gets them over the game connection, which is slower) and the server never appears in the Public tab.
@@ -103,9 +154,14 @@ game then gets them over the game connection, which is slower) and the server ne
 1. **Firewall.** The first time `vimp-server.exe` listens on `0.0.0.0`, Windows asks to allow it: allow it on
    private and public networks. If you missed the prompt, add an inbound rule for UDP and TCP 7788 in Windows
    Defender Firewall. On a VPS, open the port in the provider's firewall (security group) too.
-2. **Router (home connection).** Forward UDP 7788 and TCP 7788 to the LAN address of the PC that hosts. If your
-   provider uses CGNAT (your router's WAN address is not your public address), forwarding will not work: use a
-   VPS, or a VPN such as Tailscale, ZeroTier or Radmin VPN and give players its address.
+2. **Router (home connection).** A server listed in the Public tab (`set sv_master 1`) asks the router to forward
+   UDP and TCP 7788 to this PC by itself (UPnP), keeps it while it runs, and says in its window what came of it:
+   `upnp: the router (...) forwards UDP and TCP 7788 to this PC (...); public address ...`, or why not. Many home
+   routers have UPnP on; if yours does not answer (`upnp: no router answered`), turn UPnP on in the router or
+   forward UDP 7788 and TCP 7788 to the LAN address of the PC that hosts by hand. If your provider uses CGNAT (the
+   router's public address is not yours; the server says `CGNAT` when the router tells it), no forwarding works:
+   use a VPS, or a VPN such as Tailscale, ZeroTier or Radmin VPN and give players its address. A server that is
+   not listed opens nothing in the router.
 3. **Check it.** From another network, a friend types your public address in **Direct connect** (`IP:7788`, or just
    the IP for 7788). On your own network, the launcher's **Local** tab finds it by itself.
 
@@ -154,9 +210,12 @@ The settings most servers touch (all of them, with defaults, are in
 | `sets region` | none | Where the server is, as a two-letter country code: `sets region "UK"` (`UK` and `GB` are the same; `EU` works too). The launcher shows its flag before the name. Without it, the country of `sets locale "en-GB"` is used |
 | `sets tags` | none | Shown next to the name in the list. `roleplay` (or `rp`), `racing` or `freeroam` among them sets the mode the launcher shows and filters by |
 | `sets gametype` | none | The mode the launcher shows, when it is not one of those three: shown as written (for example `Survival`). A server that says neither is listed as freeroam |
+| `sets mapname` | none | Map name for server panels. Server resources can update this and the mode with [browser label natives](RESOURCES.md#server-browser-labels) |
 | `vimp_pvp` | `on` | `on`, `opt-in` (`/pvp`), `teams` (`/team N`) or `off` |
 | `vimp_world_mode` | `empty` | `empty`: players only; `local`: each game keeps its own people and traffic |
 | `vimp_spawn` | the game's start | Where players start: `x,y,z[,heading]` |
+| `vimp_big_map_key` | none | The key that opens the game's full map for every player, also in freeroam with no save (`M`). Game 1.0.2.1 only; a key a player set in `vimp.ini` stays theirs |
+| `vimp_map_reveal` | not set: each player's own `map_reveal` | `on` lifts the fog over the whole map for every player; `off` keeps it for every player, even one who lifted it in `vimp.ini`. Game 1.0.2.1 only |
 | `vimp_range` | `300` | Metres within which players see each other (50 to 1000) |
 | `vimp_tick_hz` | `20` | Snapshots a second (10 to 128) |
 | `setr vimp_pose_hz` | `20` | Only for clients before 0.3.3: poses a second they send. Newer clients always send 30 |
@@ -201,12 +260,20 @@ adds `/players`, `/tp`, `/bring` and `/announce`; each needs `command.<name>`, s
 
 **What resources take.** `resmon` in the server's console lists each resource with the milliseconds its Lua took in
 the last second and its memory. Admins see the same in the game: F8, then `resmon` (it needs `command.resmon`, which
-`command allow` above covers).
+`command allow` above covers). To see what makes one slow, type `profiler record 200` in the server's console and then
+`profiler view`: it writes a page with the calls of each tick ([profiler](CONSOLE.md#profiler)).
 
 **Kick and ban.** In the console, or in the chat with a slash for players who have the ACE:
-`kick <id> [reason]`, `ban <id|identifier> [minutes] [reason]` (no minutes or 0: for good),
+`kick <id|uid:n> [reason]`, `ban <id|uid:n|identifier> [minutes] [reason]` (no minutes or 0: for good),
 `unban <identifier|#n>`, `banlist`. A ban covers the player's install (`license:`) and network address (`ip:`).
 Bans are kept in `bans.json` beside `server.cfg`.
+
+**Player numbers.** A player's id (the `#3` of `kick 3`) changes every time they join. Each player also gets a number
+that stays theirs on this server: the first player ever is `uid:1`, the next new one `uid:2`, and so on, kept by their
+install's license in `player-ids.txt` beside `server.cfg` (a number is never given twice). A player types `/id` to see
+both; `kick` and `ban` take `uid:<n>` too, and `ban uid:<n>` works for someone who is not on (it bans their license).
+Scripts read it as the `uid:` identifier. A game that sends no install key has no number. Keep `player-ids.txt` with
+the rest when you move or update the server: a new one gives the numbers again from 1.
 
 **Chat moderation.** With the `admin` resource running, `/mute <id|name>` blocks ordinary chat and
 `/unmute <id|name>` restores it. Mutes do not affect commands or voice and are cleared on disconnect.
@@ -309,6 +376,10 @@ so the cache folder and the HTTP port do not give your scripts away.
 - **Losing or replacing it is not fatal**, but every player's cache for your server becomes useless and they
   download everything again.
 
+The loading screen's page (a resource with `loadscreen`, such as the default `vimp-loadscreen`) is the exception: its
+files (HTML, CSS, pictures, fonts, not its scripts) go unsealed, because the player sees it before joining. Put
+nothing in them you would not show to everyone who connects.
+
 A player who joined can still read the client scripts from the game's memory, as in any game that runs server
 scripts: keep secrets in server scripts, which never leave your machine.
 
@@ -352,7 +423,8 @@ the new one, copy your `server` folder into it, start the new one). Under Pterod
 | `off` | Any version |
 | a version, such as `0.2.9` | That version or newer |
 
-A player with an older game is refused with a message to update. The launcher's "Play vX.Y.Z" in a server's
+The server gives this version in `/info.json` (`minClient`, left out with `off`), so `vimp play` tells the player
+before it opens the game. A player with an older game is refused with a message to update. The launcher's "Play vX.Y.Z" in a server's
 details lets them switch to the server's version.
 
 ## Pterodactyl and Linux
@@ -385,6 +457,7 @@ Everything that matters is beside `server.cfg`:
 | `resources.key` | The key your resources are sealed with (private) |
 | `bans.json` | Bans |
 | `server-keys.txt` | Licenses linked to players' per-server keys ([SERVER-KEYS.md](SERVER-KEYS.md)) |
+| `player-ids.txt` | The number each player keeps on this server (`uid:<n>`) |
 | `vimp.db` | What resources saved (KVP, database) |
 
 ## When something goes wrong

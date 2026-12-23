@@ -7,6 +7,7 @@ struct Env {
     bool (*lua)(const std::string& res, const std::string& op, const std::string& a, const std::string& b,
                 const std::string& payload, std::string& out) = nullptr;
     void (*print)(const std::string& res, const std::string& line) = nullptr;
+    void (*error)(const std::string& res, const std::string& e) = nullptr;
     void (*log)(const std::string& line) = nullptr;
 };
 

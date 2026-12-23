@@ -5,7 +5,7 @@ using Vimp.Runtime;
 
 namespace CitizenFX.Core.Native
 {
-    public static class API
+    public static partial class API
     {
         private static T Get<T>(string name, params object[] args)
         {
@@ -44,11 +44,47 @@ namespace CitizenFX.Core.Native
 
         public static bool DoesEntityExist(int entity) => Get<bool>("DoesEntityExist", entity);
         public static Vector3 GetEntityCoords(int entity) => Get<Vector3>("GetEntityCoords", entity);
+        public static float GetEntityHeading(int entity) => Get<float>("GetEntityHeading", entity);
+        // Compatibility with existing compiled CitizenFX resources: keep this 32-bit signature.
+        public static uint GetEntityModel(int entity) => Get<uint>("GetEntityModel", entity);
+        public static ulong GetEntityModelKey(int entity) => Get<ulong>("GetEntityModel", entity);
+        public static int GetEntityType(int entity) => Get<int>("GetEntityType", entity);
+        public static int GetEntityHealth(int entity) => Get<int>("GetEntityHealth", entity);
+        public static bool IsPedAPlayer(int ped) => Get<bool>("IsPedAPlayer", ped);
+        public static uint GetSelectedPedWeapon(int ped) => Get<uint>("GetSelectedPedWeapon", ped);
+        public static int GetVehiclePedIsIn(int ped, bool lastVehicle) => Get<int>("GetVehiclePedIsIn", ped, lastVehicle);
+        public static int GetPedInVehicleSeat(int vehicle, int seatIndex) => Get<int>("GetPedInVehicleSeat", vehicle, seatIndex);
+        public static int NetworkGetEntityOwner(int entity) => Get<int>("NetworkGetEntityOwner", entity);
+        public static Vector3 GetEntityRotation(int entity) => Get<Vector3>("GetEntityRotation", entity);
+        public static Vector3 GetEntityVelocity(int entity) => Get<Vector3>("GetEntityVelocity", entity);
+        public static float GetEntitySpeed(int entity) => Get<float>("GetEntitySpeed", entity);
+        public static bool IsPedInAnyVehicle(int ped) => Get<bool>("IsPedInAnyVehicle", ped);
+        public static bool IsPedRagdoll(int ped) => Get<bool>("IsPedRagdoll", ped);
+        public static uint GetPedCauseOfDeath(int ped) => Get<uint>("GetPedCauseOfDeath", ped);
+        public static int GetPedSourceOfDeath(int ped) => Get<int>("GetPedSourceOfDeath", ped);
+        public static float GetVehicleEngineHealth(int vehicle) => Get<float>("GetVehicleEngineHealth", vehicle);
+        public static float GetVehicleBodyHealth(int vehicle) => Get<float>("GetVehicleBodyHealth", vehicle);
+        public static int GetVehicleDoorStatus(int vehicle, int doorIndex) => Get<int>("GetVehicleDoorStatus", vehicle, doorIndex);
+        public static int GetVehicleDoorLockStatus(int vehicle) => Get<int>("GetVehicleDoorLockStatus", vehicle);
+        public static bool IsVehicleTyreBurst(int vehicle, int wheelID, bool completely) => Get<bool>("IsVehicleTyreBurst", vehicle, wheelID, completely);
+        public static bool IsVehicleSirenOn(int vehicle) => Get<bool>("IsVehicleSirenOn", vehicle);
+
+        public static bool GetVehicleLightsState(int vehicle, ref bool lightsOn, ref bool highbeamsOn)
+        {
+            List<object> r = Resource.Current.Call("GetVehicleLightsState", vehicle);
+            lightsOn = r.Count > 1 && (bool)Conv.To(r[1], typeof(bool));
+            highbeamsOn = r.Count > 2 && (bool)Conv.To(r[2], typeof(bool));
+            return r.Count > 0 && (bool)Conv.To(r[0], typeof(bool));
+        }
+
         public static int GetEntityRoutingBucket(int entity) => Get<int>("GetEntityRoutingBucket", entity);
         public static void SetEntityRoutingBucket(int entity, int bucket) => Run("SetEntityRoutingBucket", entity, bucket);
         public static int NetworkGetEntityFromNetworkId(int netId) => Get<int>("NetworkGetEntityFromNetworkId", netId);
         public static int NetworkGetNetworkIdFromEntity(int entity) => Get<int>("NetworkGetNetworkIdFromEntity", entity);
         public static int GetEntityFromStateBagName(string bagName) => Get<int>("GetEntityFromStateBagName", bagName);
+        public static int GetEntityHandleFromStateBagName(string bagName) => Get<int>("GetEntityHandleFromStateBagName", bagName);
+        public static string GetEntityStateBagNameFromHandle(int entity) => Get<string>("GetEntityStateBagNameFromHandle", entity);
+        public static object GetGamePool(string poolName) => Get<object>("GetGamePool", poolName);
         public static object GetAllPeds() => Get<object>("GetAllPeds");
         public static object GetAllVehicles() => Get<object>("GetAllVehicles");
 
@@ -57,6 +93,8 @@ namespace CitizenFX.Core.Native
         public static float GetConvarFloat(string varName, float default_) => Get<float>("GetConvarFloat", varName, default_);
         public static bool GetConvarBool(string varName, bool default_) => Get<bool>("GetConvarBool", varName, default_);
         public static void SetConvar(string varName, string value) => Run("SetConvar", varName, value);
+        public static void SetGameType(string gametypeName) => Run("SetGameType", gametypeName);
+        public static void SetMapName(string mapName) => Run("SetMapName", mapName);
         public static void SetConvarReplicated(string varName, string value) => Run("SetConvarReplicated", varName, value);
         public static void SetConvarServerInfo(string varName, string value) => Run("SetConvarServerInfo", varName, value);
         public static int AddConvarChangeListener(string conVarFilter, InputArgument handler) => Get<int>("AddConvarChangeListener", conVarFilter, handler);
@@ -106,6 +144,16 @@ namespace CitizenFX.Core.Native
         public static void RemoveStateBagChangeHandler(int cookie) => Run("RemoveStateBagChangeHandler", cookie);
 
         public static int GetGameTimer() => Get<int>("GetGameTimer");
+        /// <summary>VI:MP extension: the server's clock in ms (since vimp-server started), the one every client
+        /// follows. Never null here; the type matches the client's.</summary>
+        public static long? GetVimpServerTime()
+        {
+            List<object> r = Resource.Current.Call("GetVimpServerTime");
+            return r.Count > 0 && r[0] != null ? Convert.ToInt64(r[0]) : null;
+        }
+        public static void ProfilerEnterScope(string scopeName) => Run("ProfilerEnterScope", scopeName);
+        public static void ProfilerExitScope() => Run("ProfilerExitScope");
+        public static bool ProfilerIsRecording() => Get<bool>("ProfilerIsRecording");
         public static uint GetHashKey(string model) => Get<uint>("GetHashKey", model);
         public static string GetGameName() => Get<string>("GetGameName");
         public static int GetGameBuildNumber() => Get<int>("GetGameBuildNumber");

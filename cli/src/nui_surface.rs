@@ -27,6 +27,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 //   4   u32 version (1)             20  u32 middle: the slot between writer and reader (bits 0-1) | FRESH (bit 2)
 //   8   u32 width                   24  u32 pictures published (for the log)
 //   12  u32 height                  32  3 x { i32 left, top, right, bottom }: what changed, per slot
+//   80  3 x { u32 publication seq, u32 QPC low, u32 QPC high }: optional diagnostics (zero in old helpers).
 //   4096 + i * stride * height: slot i, top-down BGRA, premultiplied alpha (as WGC gives it and as
 //        UpdateLayeredWindow and a D3D blend with ONE / INV_SRC_ALPHA both want it).
 
@@ -43,6 +44,8 @@ pub const OFF_STRIDE: usize = 16;
 pub const OFF_MIDDLE: usize = 20;
 pub const OFF_PUBLISHED: usize = 24;
 pub const OFF_DIRTY: usize = 32;
+pub const OFF_FRAME_META: usize = 80;
+pub const FRAME_META_BYTES: usize = 12;
 
 /// Bytes a section for a `width` x `height` picture takes.
 pub fn surface_bytes(width: u32, height: u32) -> usize {
@@ -561,9 +564,14 @@ mod platform {
         CreateFileMappingW, MapViewOfFile, UnmapViewOfFile, FILE_MAP_ALL_ACCESS, MEMORY_MAPPED_VIEW_ADDRESS,
         PAGE_READWRITE,
     };
+    use windows::Win32::System::Performance::QueryPerformanceCounter;
     use windows::Win32::System::Threading::{CreateEventW, SetEvent, WaitForSingleObject};
     use windows::Win32::System::WinRT::Direct3D11::{CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess};
     use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemInterop;
+
+    /// The least time between two pictures, in 100 ns: 4 ms, so the capture never holds the page back (the page
+    /// draws at its screen's rate at most).
+    const MIN_PICTURE_INTERVAL_100NS: i64 = 40_000;
 
     /// A named section of the paging file, mapped whole.
     pub struct Shm {
@@ -575,16 +583,28 @@ mod platform {
 
     impl Shm {
         pub fn create(name: &str, len: usize) -> Result<Shm, String> {
+            Self::mapping(name, len, false)
+        }
+        pub fn create_new(name: &str, len: usize) -> Result<Shm, String> {
+            Self::mapping(name, len, true)
+        }
+        fn mapping(name: &str, len: usize, exclusive: bool) -> Result<Shm, String> {
+            use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
             unsafe {
+                let wide = HSTRING::from(name);
                 let h = CreateFileMappingW(
                     INVALID_HANDLE_VALUE,
                     None,
                     PAGE_READWRITE,
                     (len as u64 >> 32) as u32,
                     len as u32,
-                    &HSTRING::from(name),
+                    &wide,
                 )
                 .map_err(|e| format!("cannot make {name}: {e}"))?;
+                if exclusive && GetLastError() == ERROR_ALREADY_EXISTS {
+                    let _ = CloseHandle(h);
+                    return Err(format!("{name} already exists"));
+                }
                 let view = MapViewOfFile(h, FILE_MAP_ALL_ACCESS, 0, 0, len);
                 if view.Value.is_null() {
                     let _ = CloseHandle(h);
@@ -595,6 +615,11 @@ mod platform {
         }
         pub fn bytes(&self) -> &[u8] {
             unsafe { std::slice::from_raw_parts(self.view, self.len) }
+        }
+        // The game view's control words can change while its pixel payload is locked for reading.
+        pub fn payload(&self, start: usize, len: usize) -> &[u8] {
+            assert!(start <= self.len && len <= self.len - start);
+            unsafe { std::slice::from_raw_parts(self.view.add(start), len) }
         }
         pub fn bytes_mut(&mut self) -> &mut [u8] {
             unsafe { std::slice::from_raw_parts_mut(self.view, self.len) }
@@ -686,12 +711,22 @@ mod platform {
             let at = HEADER_BYTES + self.publisher.back as usize * size;
             self.shm.bytes_mut()[at..at + size].copy_from_slice(&cur);
             let shm = &self.shm;
+            let seq = shm.u32_at(OFF_PUBLISHED).load(Ordering::Relaxed).wrapping_add(1);
             self.publisher.publish(shm.u32_at(OFF_MIDDLE), changed, |slot, r| {
                 let o = OFF_DIRTY + slot as usize * 16;
                 shm.u32_at(o).store(r.left as u32, Ordering::Relaxed);
                 shm.u32_at(o + 4).store(r.top as u32, Ordering::Relaxed);
                 shm.u32_at(o + 8).store(r.right as u32, Ordering::Relaxed);
                 shm.u32_at(o + 12).store(r.bottom as u32, Ordering::Relaxed);
+                // These words belong to the slot, not the mutable middle/global counter. The same
+                // release swap that publishes pixels also publishes their metadata to the taker.
+                let mut tick = 0i64;
+                // SAFETY: QPC only writes to this live i64. Zero denotes an unavailable timestamp.
+                let ts = if unsafe { QueryPerformanceCounter(&mut tick) }.is_ok() { tick as u64 } else { 0 };
+                let m = OFF_FRAME_META + slot as usize * FRAME_META_BYTES;
+                shm.u32_at(m).store(seq, Ordering::Relaxed);
+                shm.u32_at(m + 4).store(ts as u32, Ordering::Relaxed);
+                shm.u32_at(m + 8).store((ts >> 32) as u32, Ordering::Relaxed);
             });
             shm.u32_at(OFF_PUBLISHED).fetch_add(1, Ordering::Relaxed);
             self.spare = std::mem::replace(&mut self.prev, cur);
@@ -782,6 +817,11 @@ mod platform {
                 let _ = session.SetIsCursorCaptureEnabled(false);
                 // Windows 11: no yellow frame around the (off-screen) window. Older ones draw it where nobody looks.
                 let _ = session.SetIsBorderRequired(false);
+                // Windows 11 24H2 and later give at most ~60 pictures a second unless told otherwise, whatever the
+                // screen's rate (measured here: 54 a second with a 239 Hz screen). Older ones have no such limit
+                // (and no such property: the call fails and nothing changes). A page that does not change still
+                // costs nothing: there is no picture then.
+                let _ = session.SetMinUpdateInterval(windows::Foundation::TimeSpan { Duration: MIN_PICTURE_INTERVAL_100NS });
                 let state = Arc::new(Mutex::new(CaptureState {
                     device,
                     context,
@@ -816,7 +856,14 @@ mod platform {
         announce: &impl Fn(Announce),
     ) -> Result<(), String> {
         let e = |e: windows::core::Error| e.to_string();
-        let frame = pool.TryGetNextFrame().map_err(e)?;
+        // None waiting: the call for the one before took this one too (below).
+        let Ok(mut frame) = pool.TryGetNextFrame() else { return Ok(()) };
+        // Only the newest picture matters: one with a newer behind it (the copy before this was slow) is let go, so
+        // the game never gets an older one first.
+        while let Ok(newer) = pool.TryGetNextFrame() {
+            let _ = frame.Close();
+            frame = newer;
+        }
         let size = frame.ContentSize().map_err(e)?;
         if size.Width <= 0 || size.Height <= 0 {
             return Ok(());
@@ -850,11 +897,12 @@ mod platform {
             unsafe { st.device.CreateTexture2D(&sd, None, Some(&mut tex)) }.map_err(e)?;
             st.staging = Some((tex.ok_or("no staging texture")?, desc.Width, desc.Height));
         }
+        let mut made = None;
         if st.surface.as_ref().map(|s| (s.width, s.height)) != Some((w, h)) {
             st.generation += 1;
             let name = format!("{prefix}-{}", st.generation);
             st.surface = Some(Surface::create(&name, w, h)?);
-            announce(Announce { section: name, width: w, height: h });
+            made = Some(Announce { section: name, width: w, height: h });
         }
         let staging = st.staging.as_ref().unwrap().0.clone();
         unsafe {
@@ -863,6 +911,11 @@ mod platform {
             st.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).map_err(e)?;
             let published = st.surface.as_mut().unwrap().put(mapped.pData as *const u8, mapped.RowPitch as usize);
             st.context.Unmap(&staging, 0);
+            // Told only now, with the picture in it: the game shows the old section's until then, so the pages do not
+            // blink when the window changes size or a sprite sheet comes or goes.
+            if let Some(made) = made {
+                announce(made);
+            }
             if published {
                 frame_event.set();
             }
@@ -1139,6 +1192,8 @@ mod tests {
             "kOffMagic = {OFF_MAGIC}, kOffVersion = {OFF_VERSION}, kOffWidth = {OFF_WIDTH}, kOffHeight = {OFF_HEIGHT}, kOffStride = {OFF_STRIDE}, kOffMiddle = {OFF_MIDDLE}"
         )));
         assert!(has(&format!("kOffPublished = {OFF_PUBLISHED}, kOffDirty = {OFF_DIRTY};")));
+        assert!(has(&format!("kOffFrameMeta = {OFF_FRAME_META}, kFrameMetaBytes = {FRAME_META_BYTES};")));
+        assert!(OFF_FRAME_META + SLOTS as usize * FRAME_META_BYTES <= HEADER_BYTES);
         assert!(has(&format!("kInputMagic = 0x{INPUT_MAGIC:08X}u")));
         assert!(has(&format!(
             "kInOffCapacity = 8, kInOffHead = {IN_OFF_HEAD}, kInOffTail = {IN_OFF_TAIL}, kInOffDropped = {IN_OFF_DROPPED}, kInOffEvents = {IN_OFF_EVENTS};"

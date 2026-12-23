@@ -15,6 +15,7 @@ Start with the row that describes you. Every document is listed once, under the 
 | Document | About |
 |---|---|
 | [PLAYING.md](PLAYING.md) | Install, join a server, keys, Stable and Beta, the `vimp` command line |
+| [MACOS-INSTALL.md](MACOS-INSTALL.md) | Install and verify a staged macOS development preview |
 | [RUNTIMES.md](RUNTIMES.md) | The game layers ("builds") VI:MP runs under: larp, VIctory, Darner and their forks |
 | [SECURITY.md](SECURITY.md) | What VI:MP does on your PC, antivirus warnings, checking a download, reporting a vulnerability |
 | [VOICE.md](VOICE.md) | Voice chat |
@@ -40,6 +41,7 @@ Start with the row that describes you. Every document is listed once, under the 
 | [CLIENT-API.md](CLIENT-API.md) | Client functions, game helpers and client settings |
 | [NATIVES.md](NATIVES.md) | GTA VI natives and the VI:MP API. Searchable at [vimp.app/natives](https://vimp.app/natives) |
 | [NUI.md](NUI.md) | Resource pages (HTML menus and HUDs) |
+| [LUA-SDK.md](LUA-SDK.md) | LuaLS autocomplete and side-aware checks for Lua resources |
 | [MAPS.md](MAPS.md) | Custom maps: map files (`map` in `fxmanifest.lua`), `CreateObject`, and streamed game files (`stream/`) |
 | [JAVASCRIPT.md](JAVASCRIPT.md), [CSHARP.md](CSHARP.md) | JavaScript and C# resources (both off by default) |
 | [FIVEM-COMPAT.md](FIVEM-COMPAT.md), [FIVEM-NATIVES.md](FIVEM-NATIVES.md) | What of FiveM works today, counted from the code |
@@ -51,9 +53,14 @@ Rules first: [../CONTRIBUTING.md](../CONTRIBUTING.md) for people, [../AGENTS.md]
 | Document | About |
 |---|---|
 | [BUILDING.md](BUILDING.md) | Build, install, test, package; the repository layout |
+| [MACOS-LAUNCHER.md](MACOS-LAUNCHER.md) | Build and verify the macOS launcher, native NUI helpers and preview artifacts |
 | [PROTOCOL.md](PROTOCOL.md) | Every message on the wire. Read it before touching `proto/` or any networking |
 | [SYNC-V2.md](SYNC-V2.md) | The design of the sync: why VI:MP copies players through natives |
 | [SYNC-TEST-CHECKLIST.md](SYNC-TEST-CHECKLIST.md) | What to check in the game for each sync feature, and its switch |
+| [STATUS-SUITE.md](STATUS-SUITE.md) | Bot lane selection, evidence captures, and coverage by public sync ID |
+| [RECORDING.md](RECORDING.md) | `record` on the server and `vimp-bot --replay`: a bot that drives (or walks) the way you did |
+| [RELOAD-SYNC-VALIDATION.md](RELOAD-SYNC-VALIDATION.md) | Reload and held item identity, expected skips, and two-client test steps |
+| [ROADMAP.md](ROADMAP.md) | What the team plans next (Now, Next, Later); shown in the Discord's #roadmap |
 | [SYNC-STATUS.md](SYNC-STATUS.md) | How far the sync has got, situation by situation; published as vimp.app/status |
 | [ENGINE-ADDRESSES.md](ENGINE-ADDRESSES.md) | Every fixed game address the client depends on, and how each is checked |
 | [NATIVE-HUNT.md](NATIVE-HUNT.md) | Finding what an unnamed native does: ViceHook's tracer and `tools/native_hunt.py` |

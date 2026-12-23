@@ -96,16 +96,25 @@ bool pieceReady() {
     logf("outfit piece: on (item key, resident test and loader match the dump)");
     return true;
 }
-// The 12-byte key of `item` in `pack` (0: its default) for this ped's body; false if the game has no such piece.
-bool pieceKey(Ped p, uint32_t item, uint32_t pack, uint8_t key[16]) {
-    if (!pieceReady()) return false;
+// Which of the two bodies a ped's model has, as the key builder takes it.
+bool pieceGender(Ped p, uint32_t& gender) {
     const uint64_t ped = resolvePed(p);
     if (!ped) return false;
     __try {
         const uint64_t mi = *reinterpret_cast<const uint64_t*>(ped + kModelInfoOff);
         if (!mi) return false;
         const uint32_t h = *reinterpret_cast<const uint32_t*>(mi + kGenderOff);
-        const uint32_t gender = h != 0 && h != kGenderOther ? 1u : 0u;
+        gender = h != 0 && h != kGenderOther ? 1u : 0u;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+// The 12-byte key of `item` in `pack` (0: its default) for this ped's body; false if the game has no such piece.
+bool pieceKey(Ped p, uint32_t item, uint32_t pack, uint8_t key[16]) {
+    uint32_t gender = 0;
+    if (!pieceReady() || !pieceGender(p, gender)) return false;
+    __try {
         memset(key, 0, 16);
         reinterpret_cast<KeyFn>(g_base + kKeyRva)(key, item, gender, pack);
         key[10] = 0x0F;  // every LOD
@@ -115,6 +124,15 @@ bool pieceKey(Ped p, uint32_t item, uint32_t pack, uint8_t key[16]) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+}
+// The same, and for an item that has a slot but is not in the catalog the key builder knows (the head, the eyes or the
+// beard of a person's model), the key made by hand.
+bool anyPieceKey(Ped p, uint32_t item, uint32_t pack, bool hasSlot, uint8_t key[16]) {
+    if (pieceKey(p, item, pack, key)) return true;
+    uint32_t gender = 0;
+    if (!hasSlot || !pieceReady() || !pieceGender(p, gender)) return false;
+    outfit::plainPieceKey(key, item, pack, gender);
+    return true;
 }
 bool pieceResident(const uint8_t* key) {
     __try {
@@ -140,6 +158,22 @@ uint64_t resolvePed(Ped p) {
     alignas(16) uint64_t ref[2] = {p.a, p.b};
     __try {
         return reinterpret_cast<ResolveFn>(g_base + kResolveRva)(ref);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// Local read only. Guard the MetaPed lookup separately from the dress functions.
+uintptr_t componentOwner(Ped me) {
+    if (getGameVersion() != 1794606036u || !ready()) return 0;
+    const auto ped = resolvePed(me);
+    uint32_t ecs = 0;
+    if (!ped || !readU32(ped + kEcsOff, ecs)) return 0;
+    __try {
+        const auto fn = g_base + kMetaRva;
+        if (std::memcmp(reinterpret_cast<const void*>(fn), "\x89\xc8\x25\x00\x00\x3e\x00\x3d\x00\x00\x06\x00", 12))
+            return 0;
+        return reinterpret_cast<MetaFn>(fn)(ecs);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }

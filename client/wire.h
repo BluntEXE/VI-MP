@@ -15,6 +15,8 @@ namespace wire {
 
 // ---- protocol (same as proto/src/lib.rs) -------------------------------------------------------
 constexpr uint16_t kVersion = 2;
+constexpr uint8_t KIND_HELLO_PLATES = 64;
+constexpr uint8_t NODE_PLATE = 26;
 enum : uint8_t {
     HELLO = 1, MOVE = 2, BYE = 3, PING = 4, PONG = 5,
     WELCOME = 10, REFUSE = 11, SNAPSHOT = 12, CONNECTING = 16, REL = 20, ACK = 21,
@@ -27,9 +29,24 @@ enum : uint8_t {
 };
 enum : uint8_t {
     NET_BATCH = 1 << 0, NET_QUANT = 1 << 1, NET_DELTA = 1 << 2, NET_TOKEN = 1 << 3,
+    NET_PLAYER_BASELINE = 1 << 4,
 };
-enum : uint8_t { ITEM_ENTITY = 1, ITEM_GONE = 2, ITEM_NODE = 3, ITEM_EVENT = 4, ITEM_CLAIM = 5, ITEM_BLOB = 6 };
+enum : uint8_t { ITEM_ENTITY = 1, ITEM_GONE = 2, ITEM_NODE = 3, ITEM_EVENT = 4, ITEM_CLAIM = 5, ITEM_BLOB = 6, ITEM_PLAYER_BASELINE = 7 };
 enum : uint8_t { ENTITY_PLAYER = 1, ENTITY_VEHICLE = 2, ENTITY_PED = 3 };
+// Reliable blobs, not the small legacy NODE_VEH_DAMAGE. See proto/src/blob.rs.
+constexpr uint8_t KIND_HELLO_DEFORMATION = 65, KIND_DEFORMATION = 66;
+// C12: windows and tyres broken on a copy go to the car's owner (proto/src/blob.rs).
+constexpr uint8_t KIND_HELLO_VEH_HITS = 68, KIND_VEH_HIT = 69;
+constexpr size_t kMaxDeformation = 8 + 24 + 256 * 2 + 2048 * 12;
+
+inline std::vector<uint8_t> deformation(uint16_t net, uint16_t epoch, uint32_t revision, const std::string& shape) {
+    std::vector<uint8_t> data(8 + shape.size());
+    std::memcpy(data.data(), &net, 2);
+    std::memcpy(data.data() + 2, &epoch, 2);
+    std::memcpy(data.data() + 4, &revision, 4);
+    std::memcpy(data.data() + 8, shape.data(), shape.size());
+    return data;
+}
 enum : uint8_t { NODE_IDENTITY = 1, NODE_APPEARANCE = 2, NODE_WEAPON = 3, NODE_VEHICLE = 4, NODE_HEALTH = 5 };
 enum : uint8_t { EVENT_JUMP = 1, EVENT_ENTER_VEHICLE = 2, EVENT_LEAVE_VEHICLE = 3, EVENT_SHOOT = 4 };
 // EVENT_TELEPORT (10): f32 x, y, z, where its player was put (blend.h; teleport_mark).
@@ -66,6 +83,19 @@ inline bool unwrapToken(const uint8_t* b, size_t n, uint32_t& token, std::vector
 // `a - b` for shared-clock times (wrapping u32 milliseconds).
 int32_t tdiff(uint32_t a, uint32_t b) { return static_cast<int32_t>(a - b); }
 
+struct Pose {
+    float pos[3] = {0, 0, 0};
+    float heading = 0;
+    float vel[3] = {0, 0, 0};
+    uint8_t flags = 0;
+    float rot[2] = {0, 0};  // pitch, roll (radians, as the game gives them): a vehicle on a slope
+    // How fast pitch, roll and heading turn (rad/s), as the vehicle's owner measured them. Not in the 37 bytes of
+    // pose(): spin() writes it after a vehicle MOVE's epoch, and a snapshot carries it in its tail. hasSpin false: a
+    // ped, or from an older client.
+    bool hasSpin = false;
+    float spin[3] = {0, 0, 0};
+};
+
 // What a reliable message carries (proto/src/lib.rs, Item). Only the fields of its kind are used.
 struct Item {
     uint8_t kind = 0;
@@ -75,19 +105,7 @@ struct Item {
     uint16_t version = 0;
     uint32_t t = 0;
     std::vector<uint8_t> data;
-};
-
-struct Pose {
-    float pos[3] = {0, 0, 0};
-    float heading = 0;
-    float vel[3] = {0, 0, 0};
-    uint8_t flags = 0;
-    float rot[2] = {0, 0};  // pitch, roll (degrees): a vehicle on a slope
-    // How fast pitch, roll and heading turn (rad/s), as the vehicle's owner measured them. Not in the 37 bytes of
-    // pose(): spin() writes it after a vehicle MOVE's epoch, and a snapshot carries it in its tail. hasSpin false: a
-    // ped, or from an older client.
-    bool hasSpin = false;
-    float spin[3] = {0, 0, 0};
+    Pose baseline;
 };
 
 struct Writer {
@@ -126,6 +144,7 @@ struct Writer {
         put(it.kind);
         switch (it.kind) {
         case ITEM_ENTITY: put(it.net); put(it.owner); put(it.entityKind); put(it.local); break;
+        case ITEM_PLAYER_BASELINE: put(it.net); put(it.t); pose(it.baseline); break;
         case ITEM_GONE: put(it.net); break;
         case ITEM_NODE: put(it.net); put(it.node); put(it.version); bytes(it.data); break;
         case ITEM_EVENT: put(it.net); put(it.t); put(it.event); bytes(it.data); break;
@@ -186,6 +205,7 @@ struct Reader {
         it.kind = get<uint8_t>();
         switch (it.kind) {
         case ITEM_ENTITY: it.net = get<uint16_t>(); it.owner = get<uint16_t>(); it.entityKind = get<uint8_t>(); it.local = get<uint16_t>(); break;
+        case ITEM_PLAYER_BASELINE: it.net = get<uint16_t>(); it.t = get<uint32_t>(); it.baseline = pose(); break;
         case ITEM_GONE: it.net = get<uint16_t>(); break;
         case ITEM_NODE: it.net = get<uint16_t>(); it.node = get<uint8_t>(); it.version = get<uint16_t>(); it.data = bytes(); break;
         case ITEM_EVENT: it.net = get<uint16_t>(); it.t = get<uint32_t>(); it.event = get<uint8_t>(); it.data = bytes(); break;
@@ -201,6 +221,7 @@ inline size_t itemWireSize(const Item& it) {
     switch (it.kind) {
     case ITEM_ENTITY: return 1 + 2 + 2 + 1 + 2;
     case ITEM_GONE: return 1 + 2;
+    case ITEM_PLAYER_BASELINE: return 1 + 2 + 4 + 37;
     case ITEM_NODE: return 1 + 2 + 1 + 2 + 1 + std::min(it.data.size(), kMaxData);
     case ITEM_EVENT: return 1 + 2 + 4 + 1 + 1 + std::min(it.data.size(), kMaxData);
     case ITEM_CLAIM: return 1 + 2 + 1;

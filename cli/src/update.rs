@@ -498,9 +498,11 @@ fn api_get(url: &str, none: &str) -> Result<String, String> {
 
 /// Asks GitHub for the latest release of a channel (10 s at most).
 pub fn latest(channel: &str) -> Result<Release, String> {
-    // /releases/latest skips pre-releases: 404 there can mean "only betas so far".
-    let body = api_get(&api_url(channel), &format!("{REPO} has no {channel} release yet"))?;
-    release_from(&body, channel)
+    crate::update_health::observe(&crate::config_path(), channel, crate::now_ms, || {
+        // /releases/latest skips pre-releases: 404 there can mean "only betas so far".
+        let body = api_get(&api_url(channel), &format!("{REPO} has no {channel} release yet"))?;
+        release_from(&body, channel)
+    })
 }
 
 // ---- picking a version (Settings > Updates > Version to play, `vimp update --to`) ------------------
@@ -575,6 +577,16 @@ pub fn pick<'a>(list: &'a [Release], want: &Want) -> Result<&'a Release, String>
             }
         }),
     }
+}
+
+/// How to pick version `v` to play on a server that runs it: by its channel when it is the newest there, so VI:MP
+/// keeps following that channel; else that exact version, pinned. As the window's "Play vX.Y.Z" does.
+pub fn pick_for(list: &[Release], v: &str) -> Want {
+    ["stable", "beta"]
+        .into_iter()
+        .map(Want::Latest)
+        .find(|w| pick(list, w).is_ok_and(|r| compare(&r.tag, v) == std::cmp::Ordering::Equal))
+        .unwrap_or_else(|| Want::Exact(v.trim_start_matches(['v', 'V']).to_string()))
 }
 
 /// The releases on GitHub that can be picked (its last 100), newest first.
@@ -1119,6 +1131,10 @@ mod tests {
         assert_eq!(pick(&l, &Want::Latest("beta")).unwrap().tag, "v0.2.8-beta.10");
         assert_eq!(pick(&l, &want("0.2.7-beta.9").unwrap()).unwrap().tag, "v0.2.7-beta.9");
         assert_eq!(pick(&l, &want("v0.2.6").unwrap()).unwrap().tag, "v0.2.6");
+        // A server's version: the channel it is the newest of, else pinned.
+        assert_eq!(pick_for(&l, "0.2.7"), Want::Latest("stable"));
+        assert_eq!(pick_for(&l, "v0.2.8-beta.10"), Want::Latest("beta"));
+        assert_eq!(pick_for(&l, "v0.2.8-beta.2"), Want::Exact("0.2.8-beta.2".into()));
         assert!(pick(&l, &want("0.2.1").unwrap()).unwrap_err().contains("older than 0.2.2"));
         assert!(pick(&l, &want("0.2.8-beta.7").unwrap()).unwrap_err().contains("not among the releases"));
         // Only betas: Stable has nothing.

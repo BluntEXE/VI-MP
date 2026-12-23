@@ -18,6 +18,13 @@
 Testers pick the channel in Settings > Updates > Channel, or with `vimp config update_channel beta`
 (`stable` to go back). `vimp update --beta` / `--stable` uses a channel for one run.
 
+Settings > Updates shows the last successful release check for the selected channel and, if checks are currently
+failing, when the first failure in that series occurred. Any successful check clears that channel's failure streak.
+The launcher and `vimp update` share two small local files alongside `config.ini` (`update-health-stable.txt` and
+`update-health-beta.txt`), with timestamps only. A successful check means GitHub returned a usable release listing,
+not that a download or installation succeeded. The history is not sent anywhere, does not make any additional
+network requests, and cannot block Play, updates, or version selection.
+
 ## Picking a version (Stable, Staging, or one release)
 
 To play on a server that runs another version, or to leave a beta for Stable at once, a player picks the
@@ -37,6 +44,10 @@ this one or not, and VI:MP restarts on it.
   running version is dropped when the window or `vimp update` starts, and only then: the window that
   installs the pick still runs as the version it was until it restarts, and must not take the new pin
   away).
+- **The server's version**: `vimp play` reads the oldest game a server lets in (`minClient` in its `/info.json`,
+  from `vimp_min_client_version`) and stops before the game opens when this one is older. With `--match-version` it
+  installs the server's version and joins: by its channel when it is the newest there, else pinned. A server that
+  says no `minClient` (`off`, or older than this) is joined as always.
 - Releases older than 0.2.2 (`OLDEST_PICK` in `cli/src/update.rs`) cannot be picked: they have no updater,
   so VI:MP could not come back from them.
 - The game's client (vimp.asi, ViceHook.dll in the layer's mods) follows on the next Connect, as after any
@@ -58,7 +69,8 @@ feature branches ──> develop ──(beta pre-release v0.2.3-beta.N)──> t
 4. When it is good: merge `develop` into `main`, set `version` to `0.2.3`, commit and push `main`.
    Stable and Beta both get it.
 
-A push to `main` or `develop` that changes `version` in `cli/Cargo.toml` to one with no tag yet (or
+A push to `main` or `develop` that changes `version` in `cli/Cargo.toml` to one with no tag yet (or that changes
+`release.yml` while the version has no tag, to retry one that did not come out, or
 pushing a tag `v<version>` by hand) runs `.github/workflows/release.yml` on GitHub: it builds everything on Windows
 (`vimp.exe`, `vimp-server.exe`, `vimp-bot.exe`, `vimp.asi`, and ViceHook from `ACDevkit/vicehook` at a
 pinned commit with `third_party/vicehook-patches` applied), runs the Rust tests, packs the zip with
@@ -77,6 +89,11 @@ The same zip can be built by hand: `tools\build.cmd <ViceHook folder>`, then
 
 - One asset named `*-windows-x64.zip`, with `vimp.exe` at its root or inside one folder (as
   `VI-MP-v0.2.3-windows-x64/`), and `SHA256SUMS.txt` beside it (the workflow uploads both).
+- On exact `-beta.N` releases, an experimental `VI-MP-Launcher-v<version>-macos-universal-preview.zip`
+  may be added a few minutes after the release, with its SHA-256 in the notes (GitHub may have no Mac free: the beta
+  comes out without it, and re-running the failed job adds it). It bundles the own-source NUI helpers, is ad-hoc signed and not notarized.
+  Apple silicon gets experimental Play with a separate compatible VODKA and Windows client; Intel is browse-only.
+  It never matches the Windows updater suffix and does not replace the Windows asset. Stable is unchanged.
 - The installer `VI-MP-Setup-v<version>-windows-x64.exe` (docs/INSTALLER.md) is for new players
   (vimp.app/download hands it out). The updater never takes it: it does not end in `.zip`.
 - The server alone, for people who host without the launcher ([HOSTING.md](HOSTING.md#1-start-a-server)):
