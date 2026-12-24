@@ -7701,6 +7701,15 @@ bool scriptPedTakesOrders(Entity ped) {
     return false;
 }
 
+// SetEntityHealth of a resource: on an animal nothing has hurt yet the game hangs for good (csync::healthSettable).
+bool scriptTakesHealth(Entity e) {
+    const uint32_t id = pedId(e);
+    if (!id || (id & 0x3E0000) != 0x60000 || !csync::lookupsOk() || csync::healthSettable(e)) return true;
+    static int said = 0;
+    if (said++ < 8) logf("scripts: SetEntityHealth left out for an animal nothing has hurt yet: it would hang the game");
+    return false;
+}
+
 // Only an exact unclaimed spawn result reaches here. Keep a car if a
 // player took it in the meantime, or if its occupancy cannot be confirmed.
 bool abandonedVehicleEmpty(Vehicle v) {
@@ -11456,6 +11465,7 @@ void scriptMain() {
         env.pedsResourceStopped = scriptPedsStopped;
         env.deletePed = deleteScriptPed;
         env.pedTakesOrders = scriptPedTakesOrders;
+        env.takesHealth = scriptTakesHealth;
         env.playPedAnim = scriptPedAnim;
         env.vehicleResult = scriptCarResult;
         env.vehiclePlate = platesync::script;
