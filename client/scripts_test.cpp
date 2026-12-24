@@ -44,6 +44,7 @@ int g_pushedN = 0;
 int g_blipsAdded = 0, g_blipsRemoved = 0;
 int g_failedRemoval = 0;
 uint64_t g_lastRemoved = 0;
+int g_healthSets = 0;                 // SET_ENTITY_HEALTH calls
 int g_tasks = 0, g_deletes = 0;       // TASK_HANDS_UP and DELETE_ENTITY calls
 uint64_t g_taskPed[2] = {};           // whom the last TASK_HANDS_UP was for
 float g_fuelLevel = 15.0f;
@@ -104,6 +105,8 @@ VH_API uint64_t* nativeCall() {
     } else if (g_nativeId == 0x865806EF0D154CE6ull) {  // TASK_HANDS_UP
         ++g_tasks;
         memcpy(g_taskPed, g_pushed, sizeof g_taskPed);
+    } else if (g_nativeId == 0x742054EA53D89812ull) {  // SET_ENTITY_HEALTH
+        ++g_healthSets;
     } else if (g_nativeId == 0x42E65B68B32C7387ull) {  // DELETE_ENTITY
         ++g_deletes;
     } else if (g_nativeId == 0xF47CF152597E83EEull && g_pushedN == 2 && g_pushed[1]) {  // GET_ENTITY_PLAYER_IS_FREE_AIMING_AT
@@ -1205,6 +1208,7 @@ int pedTest() {
         return true;
     };
     env.pedTakesOrders = [](Entity e) { return e.b != 7 || !g_pedFar; };
+    env.takesHealth = env.pedTakesOrders;
     env.playPedAnim = [](Entity e, uint32_t dict, uint32_t clip, int ms) -> const char* {
         if (e.b != 7) return "not a ped CreatePed made";
         if (!dict || !clip || ms != (g_pedAnims ? 1500 : -1)) ++g_errors;
@@ -1267,6 +1271,7 @@ int pedTest() {
             print('shop done')
         end)
         RegisterCommand('far', function() TaskHandsUp(clerk, 5000, 0, -1, false) end, false)
+        RegisterCommand('health', function() SetEntityHealth(clerk, 50, 0, false, false) end, false)
     )lua");
     for (int i = 0; i < 30; ++i) scripts::tick();
     auto expect = [](bool ok, const char* what) {
@@ -1281,7 +1286,11 @@ int pedTest() {
     g_pedFar = true;
     scripts::command("far");
     expect(g_tasks == 1, "no task for a ped that cannot take one");
+    scripts::command("health");
+    expect(g_healthSets == 0, "no health set for a ped that would hang the game");
     g_pedFar = false;
+    scripts::command("health");
+    expect(g_healthSets == 1, "and set once it can be");
     scripts::command("far");
     expect(g_tasks == 2, "and again once it can");
     scripts::onBlob(5, std::vector<uint8_t>{'s', 'h', 'o', 'p'});

@@ -780,7 +780,7 @@ void onHurt(const std::vector<uint8_t>& b) {
     bool ok = guardedHurt(m->ref, dmg, by, w ? w : csync::kNoWeapon);
     int after = ENTITY::GET_ENTITY_HEALTH(m->ref);
     bool set = false;
-    if (!ok || after >= before) {  // the game did not take it: set
+    if ((!ok || after >= before) && csync::healthSettable(m->ref)) {  // the game did not take it: set
         ENTITY::SET_ENTITY_HEALTH(m->ref, std::max(0, before - static_cast<int>(dmg)), by, TRUE, TRUE);
         set = true;
         ++g.hurtsSet;
@@ -812,7 +812,8 @@ bool holdDead(Remote& rm) {
     if (!rm.haveHealth || !rm.dead) return false;
     if (!ENTITY::IS_ENTITY_DEAD(rm.ped)) {
         ENTITY::SET_ENTITY_INVINCIBLE(rm.ped, FALSE);
-        ENTITY::SET_ENTITY_HEALTH(rm.ped, 0, Entity{}, TRUE, TRUE);
+        if (csync::healthSettable(rm.ped)) ENTITY::SET_ENTITY_HEALTH(rm.ped, 0, Entity{}, TRUE, TRUE);
+        else if (csync::hasFlags(rm.ped)) csync::killBareAnimal(rm.ped);
     }
     return true;
 }

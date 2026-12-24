@@ -92,6 +92,9 @@ struct Env {
     // Whether a ped may be given a task now. False only for a ped CreatePed made that the game keeps simplified (far
     // away): its task natives would close the game.
     bool (*pedTakesOrders)(Entity ped) = nullptr;
+    // Whether an entity's health may be set now. False for an animal that nothing has hurt yet: SET_ENTITY_HEALTH on it
+    // hangs the game.
+    bool (*takesHealth)(Entity e) = nullptr;
     // CreateObject: the same for a prop (made frozen where it is asked; `dynamic` false keeps it frozen;
     // `shared`: the other players see it too, propsync.h).
     int (*askObject)(uint64_t model, float x, float y, float z, bool dynamic, bool shared) = nullptr;
