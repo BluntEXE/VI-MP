@@ -4,7 +4,8 @@
 #   VIMP_NET=net11.0 linux/cs/test.sh with another SDK
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
-work=$(mktemp -d)
+# Under the home folder, as an installed game is: the box must not even show the way there.
+work=$(mktemp -d "$HOME/.vimp-box-test.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 net=${VIMP_NET:-net10.0}
 

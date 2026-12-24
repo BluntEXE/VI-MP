@@ -227,7 +227,7 @@ std::string boot() {
         delete box;
         return "cannot name the game's program to check the box with";
     }
-    if (!spawn(cs_box::command(helper.string(), fxr.string(), root.string(), api.string(), game.string()),
+    if (!spawn(cs_box::command(root.string(), fxr.string(), api.string(), game.string()),
                box->child, why)) {
         delete box;
         return "a server's C# runs only in a box made with bwrap: " + why;

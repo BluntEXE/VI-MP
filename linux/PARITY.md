@@ -223,7 +223,7 @@ real players. Nobody on another client has described what they saw of the Linux 
 | World: time, weather, map reveal, freeroam | `worldsync.h`, `freeroam.h`, `mapreveal.h` | Time and the freeroam script run at every join. Weather, reveal and clear world COMPILED | The join freeze happens at the freeroam script's end (known issue) |
 | Objects, drops, global blips | `objsync.h`, `drops.h`, `globalblips.h` | SEEN: map-file props, a script-made object. Drops and global blips COMPILED | |
 | HELLO_NET, latent events, logs upload, cache | `wire.h`, `latent.h`, `logup.h` | COMPILED | Not exercised |
-| Scripts: Lua, JS, C# | `scripts.cpp`, `js.cpp`, `linux/core/cs_linux.cpp`, `linux/cs` | SEEN: Lua and JS run. C# runs in a bubblewrap box since 12-24; the box is tested with a hostile resource and no game (`linux/cs/test.sh`), NOT yet seen in the game | A run in the game with a C# resource. The V8 pack needs a published address |
+| Scripts: Lua, JS, C# | `scripts.cpp`, `js.cpp`, `linux/core/cs_linux.cpp`, `linux/cs` | SEEN: Lua and JS run. C# SEEN in the game 12-24, in a bubblewrap box: a hostile resource got nothing, a hung one was ended after 10 s and the game went on (also `linux/cs/test.sh`, no game). Only run with .NET 11 | A run with .NET 10, and with a real server's C# resources. The V8 pack needs a published address |
 | Resource pages (NUI) | `nui*.cpp`, `nui_surface.cpp` | SEEN: stages 1 to 3, links out, page console lines | DevTools, the player's own pages, `SetNuiFocusKeepInput`, cursor calls (G9, G18) |
 | Custom maps, streamed files | `vimp_stream.cpp`, `mapper.h` | Map files SEEN. The stream hook is built and unit-tested | Never run against a server that ships streamed files (G2) |
 | Voice chat | `voice.cpp`, `voice.h` | SEEN (G10) | |

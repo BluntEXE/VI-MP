@@ -885,12 +885,17 @@ void loadServerKeySecret() {
 }
 
 std::string runtimeDir(const char* name) {
+#ifdef _WIN32
     char buf[MAX_PATH];
     DWORD got = GetEnvironmentVariableA("VIMP_NUI_HOST", buf, sizeof buf);
-    if (got > 0 && got < sizeof buf) {
-        std::string host(buf, got);
-        std::string dir = host.substr(0, host.find_last_of("\\/") + 1) + name + "\\";
-        if (GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES) return dir;
+    const std::string host = got > 0 && got < sizeof buf ? std::string(buf, got) : std::string();
+#else
+    // The game does not get the launcher's environment here: vimp.ini says where vimp is.
+    const std::string host = iniString("nui_host", "");
+#endif
+    if (!host.empty()) {
+        const std::string dir = host.substr(0, host.find_last_of("\\/") + 1) + name;  // no separator: Linux would not find it
+        if (GetFileAttributesA(dir.c_str()) != INVALID_FILE_ATTRIBUTES) return dir + "\\";
     }
     return g_dir + name + "\\";
 }
