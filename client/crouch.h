@@ -75,6 +75,25 @@ struct Hold {
     }
 };
 
+// A crouched copy with an aim. Seen in the game (24-12, config flag 123 on all along): each time an aim order takes the
+// place of another, or ends, the game stands the copy up about 0.3 s later, and it took 1 to 2 s until Hold saw it and it
+// was down again. Given again every 100 ms, the crouch held: its head stayed within 0.28 m of the ped, 0.63 before. So
+// that is done while it aims and for a second after.
+constexpr uint64_t kKeepEveryMs = 100;
+constexpr uint64_t kKeepAfterMs = 1000;
+
+struct Keep {
+    uint64_t next = 0, until = 0;
+
+    // Every frame while the copy should be crouched; true: give the crouch again.
+    bool due(bool aims, uint64_t now) {
+        if (aims) until = now + kKeepAfterMs;
+        if (now >= until || now < next) return false;
+        next = now + kKeepEveryMs;
+        return true;
+    }
+};
+
 struct Head {
     float stand = 0;      // the head's height over the ped's position, standing
     bool have = false;    // stand is known

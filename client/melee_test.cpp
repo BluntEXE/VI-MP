@@ -754,6 +754,9 @@ static void comesBack() {
     CHECK(end > 5.0f);  // out of a fight: follow.h's matter
     runsPast(true, most, end);
     CHECK(most < 1.0f && end < 0.7f);
+    CHECK(HandOver::holds(true, 0, 4.2f, 9000) && HandOver::holds(false, 6000, 0.0f, 9000));   // in the fight, and just after it
+    CHECK(!HandOver::holds(false, 6000, 4.2f, 9000) && !HandOver::holds(false, 5000, 0.0f, 9000));  // it runs on; long over
+    CHECK(!HandOver::holds(false, 0, 0.0f, 9000));                                             // it never fought
     HandOver h;
     const float at[2] = {}, stands[2] = {};
     for (int i = 0; i < 20; ++i) CHECK(!h.slides(at, stands, 1.6f - 0.03f * i, true, 1000 + 16 * i));  // it walks up to its player

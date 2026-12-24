@@ -615,6 +615,12 @@ bool guardedAirborne(Ped p, bool& out) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Whether a copy's head is as high as standing (anim::kUpHeadM). false: no, or it cannot be read.
+bool copyHeadUp(Ped p) {
+    int bone = -1;
+    float off = 0;
+    return guardedBoneIndex(p, 2, static_cast<int>(joaatName("SKEL_Head")), bone) && guardedHeadOffset(p, bone, off) && off >= anim::kUpHeadM;
+}
 // Whether a copy plays the game's get-up (IS_PED_GETTING_UP). false: no, or it cannot be read.
 bool guardedGettingUp(Ped p) {
     static const bool have = nativeExists(0x0D0FF113D58B1E2Aull) != FALSE;
@@ -653,8 +659,9 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         rm.follow.standing = false;
     };
     // Parachute (parachute_sync): free fall is TASK_SKY_DIVE, the open chute TASK_PARACHUTE and
-    // FORCE_PED_TO_OPEN_PARACHUTE (polishsync.h). The task would fly the copy its own way: it is put at its pose every
-    // frame while it lasts. Landed (any other motion): its tasks are cleared and it walks again.
+    // FORCE_PED_TO_OPEN_PARACHUTE, with a parachute on its back for both (polishsync.h). The task would fly the copy its
+    // own way: it is steered to its pose by its speed until the chute is open (anim::ChuteOpen), then put there every frame
+    // with the canopy it hangs from. Landed (any other motion): its tasks are cleared and it walks again.
     if (m == anim::M_PARACHUTE && rm.stance != 1) {
         uint8_t want = (rm.motionShown.bits & anim::MB_CHUTE_OPEN) ? 2 : 1;
         if (rm.stance != 4 || rm.chute != want) {
@@ -664,20 +671,58 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 if (rm.stance != 4) clearTo(4, want == 2 ? "opens its parachute: TASK_PARACHUTE" : "free falls: TASK_SKY_DIVE");
                 else logf("stance: player %u (%s) opens its parachute: TASK_PARACHUTE", id, rm.name.c_str());
                 rm.chute = want;
+                rm.chuteOpening = {};
+                if (want == 2) rm.chuteOpening.start(now);
             } else {
                 return false;
             }
+        } else if (want == 2 && !rm.chuteOpening.over) {
+            const int state = polishsync::chuteState(rm.ped);
+            const auto open = rm.chuteOpening.step(now, state);
+            if (open == anim::ChuteOpen::ASK) {
+                if (pedOrdersOk(rm.ped)) {
+                    bb(id, "chute-again");
+                    polishsync::chute(rm.ped, 2);
+                }
+            } else if (open != anim::ChuteOpen::WAIT) {
+                logf("stance: player %u (%s): its parachute %s (state %d, asked %d times in %llu ms)", id, rm.name.c_str(),
+                     open == anim::ChuteOpen::OPEN ? "is open" : "did not open", state, rm.chuteOpening.tries,
+                     static_cast<unsigned long long>(now - rm.chuteOpening.at));
+            }
         }
-        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
-        ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+        const bool hung = rm.chuteCanopy.valid();
+        bool hangs = false;
+        const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        const float offX = c.x - p.pos[0], offY = c.y - p.pos[1], offZ = c.z - p.pos[2];
+        if (rm.chuteOpening.frees(std::sqrt(offX * offX + offY * offY + offZ * offZ))) {
+            rm.chuteCanopy = Entity{};
+            ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+            ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(anim::steer(p.vel[0], offX), anim::steer(p.vel[1], offY), anim::steer(p.vel[2], offZ)));
+        } else {
+            // Put back at its place from where the opening left it, not at once.
+            anim::ChuteOpen& open = rm.chuteOpening;
+            if (open.over && !open.heldAt) {
+                open.heldAt = now;
+                open.off[0] = offX;
+                open.off[1] = offY;
+                open.off[2] = offZ;
+            }
+            const float left = open.left(now);
+            const float at[3] = {p.pos[0] + open.off[0] * left, p.pos[1] + open.off[1] * left, p.pos[2] + open.off[2] * left};
+            hangs = polishsync::chutePlace(rm.ped, rm.chuteCanopy, at, p.heading, p.vel);
+        }
+        if (hangs != hung) logf("stance: player %u (%s) %s", id, rm.name.c_str(), hangs ? "hangs from its canopy" : "let go of its canopy");
         return true;
     }
     if (rm.stance == 4) {
         if (pedOrdersOk(rm.ped)) {
             bb(id, "chute-end");
             TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
+            polishsync::chuteOff(rm.ped);
         }
         rm.chute = 0;
+        rm.chuteOpening = {};
+        rm.chuteCanopy = Entity{};
         clearTo(0, "lands (parachute over)");
         return false;
     }
@@ -866,7 +911,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 rm.downAgain = 0;
                 if (!PED::IS_PED_RAGDOLL(rm.ped) && pedOrdersOk(rm.ped)) {
                     TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
-                    TASK::TASK_KNOCKED_OUT(rm.ped, -1, TRUE);
+                    TASK::TASK_KNOCKED_OUT(rm.ped, anim::kKnockedMs, FALSE);
                     rm.downToldAt = now;
                     rm.downTook = -1;
                     logf("stance: player %u (%s): its copy stands while its player lies: down again", id, rm.name.c_str());
@@ -949,10 +994,11 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // Up again: once its get-up is over (anim::GetUp) the ragdoll is off again and its tasks are cleared at once. Without
     // this it often stood there with no task at all and took no walk order until it was placed: 5 s, 6 m behind its player.
     if (rm.stance == 0 && rm.upAt && !downNow && now > rm.upAt) {
-        const anim::GetUp::Do up = rm.getUp.step(now, PED::IS_PED_RAGDOLL(rm.ped) != FALSE, guardedGettingUp(rm.ped), p.pos[0], p.pos[1]);
+        const anim::GetUp::Do up = rm.getUp.step(now, PED::IS_PED_RAGDOLL(rm.ped) != FALSE, guardedGettingUp(rm.ped), copyHeadUp(rm.ped),
+                                                   p.pos[0], p.pos[1]);
         if (up == anim::GetUp::WAIT) return true;
         if (pedOrdersOk(rm.ped)) PED::SET_PED_CAN_RAGDOLL(rm.ped, FALSE);
-        if (now - rm.upAt < 5000 && pedOrdersOk(rm.ped)) {
+        if (now - rm.upAt < anim::kUpMaxMs + 1500 && pedOrdersOk(rm.ped)) {
             bb(id, "up");
             TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
             rm.psAt = 0;
@@ -979,7 +1025,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             forcePedUpdate(rm.ped);
         }
         PED::SET_PED_CAN_RAGDOLL(rm.ped, TRUE);
-        TASK::TASK_KNOCKED_OUT(rm.ped, -1, TRUE);
+        TASK::TASK_KNOCKED_OUT(rm.ped, anim::kKnockedMs, FALSE);
         rm.downToldAt = now;
         if (ds.thrown) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
         char why[128];
@@ -1195,6 +1241,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 }
             }
         }
+        if (rm.crouchTaskOn && rm.crouchKeep.due(rm.aimState.on, now) && pedOrdersOk(rm.ped))
+            vh::invoke<void>(kSetCrouch, rm.ped, 1, FALSE);
         if (rm.crouchTask == 1 && rm.crouchTaskOn && rm.crouchHold.due(now) && pedOrdersOk(rm.ped)) {
             float head = 0;
             const bool read = rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, head);
@@ -1927,7 +1975,9 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     } else {
         Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
         const float at[2] = {c.x, c.y};
-        const bool fights = rm.meleeOn && !(p.flags & (F_JUMP | F_FALL | F_CLIMB | F_SWIM | F_VEHICLE));
+        if (rm.meleeOn) rm.meleeOverAt = now;
+        const bool fights = anim::HandOver::holds(rm.meleeOn, rm.meleeOverAt, std::hypot(p.vel[0], p.vel[1]), now) &&
+                            !(p.flags & (F_JUMP | F_FALL | F_CLIMB | F_SWIM | F_VEHICLE));
         const float way = std::hypot(p.vel[0], p.vel[1]) < anim::HandOver::kMovesMps ? p.heading : std::atan2(-p.vel[0], p.vel[1]);
         // Turned the way it is to walk. Its walk order is given in this same frame (drive, vimp.cpp).
         if (rm.handOver.slides(at, p.vel, std::hypot(p.pos[0] - c.x, p.pos[1] - c.y), fights, now)) meleeSlide(rm, p, way, now);

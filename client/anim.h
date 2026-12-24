@@ -285,6 +285,12 @@ struct HandOver {
     // on a straight), 2 m off. A slid copy does set off: its own speed in the frames between was 0.04 of its player's
     // after 0.2 s, 0.17 after 0.3 and 0.42 after 0.5 (2026-12-23).
     static constexpr float kFarM = 0.5f, kNearM = 0.25f;
+    // Its fight over, a copy whose player stands is still held for this long: half of the fights on the run ended with one that
+    // went up to 3 m past its player in the first 1.5 s, turned round and walked back (2026-12-24).
+    static constexpr uint64_t kAfterMs = 4000;
+    static bool holds(bool fights, uint64_t overAt, float playerMps, uint64_t now) {
+        return fights || (overAt && now - overAt < kAfterMs && playerMps < kMovesMps);
+    }
     uint64_t began = 0, freeAt = 0;
     int frame = 0;
     bool lags = false, back = false;
@@ -456,12 +462,21 @@ struct DownStart {
 };
 inline DownStart downStart(float offM, float speedMps) { return {offM > kDownPlaceM, speedMps > kDownThrowMps}; }
 
-// Getting up. TASK_KNOCKED_OUT plays the game's own get-up when its time ends (read from the exe: the task makes it,
-// game+0x4697270), so the copy is only told that its time is over and then left alone until it stands. Then, as before
-// the get-up was played, its tasks are cleared at once: without that it often stood there and took no walk order.
-constexpr uint64_t kUpStartMs = 800;   // still lying this long, with no get-up playing: stood up at once
+// Getting up. TASK_KNOCKED_OUT plays the game's own get-up when its time ends, so the copy is only told that its time is
+// over and then left alone until it stands. Then, as before the get-up was played, its tasks are cleared at once: without
+// that it often stood there and took no walk order.
+// The native's last argument is "for good": with TRUE the ped lies on until its tasks are cleared, also once its time is set
+// to 0, and stands without an animation. Seen in the game (24-12): with FALSE and a long time it starts to get up 0.1 s
+// after its time is set to 0, or once its ragdoll lies still, and stands 3 to 5 s after it. Not the first time a copy goes
+// down after joining (2 of 2 games): no get-up started, not in 1 s of waiting either, so that one ends as NONE. Not known why.
+constexpr int kKnockedMs = 3600000;    // lies until told, never this long
+constexpr uint64_t kUpStartMs = 2500;  // still lying this long, with no get-up playing: stood up at once
 constexpr uint64_t kUpGraceMs = 200;   // neither lying nor getting up: between the two for a moment, or done
-constexpr uint64_t kUpMaxMs = 3500;    // the whole of it, at most
+// Its get-up said to be over, it is often still half way up and goes on: over once its head has been up for a moment.
+constexpr float kUpHeadM = 0.4f;         // the head over the ped's own position; 0.5 to 0.7 standing, below 0 on the ground
+constexpr uint64_t kUpBlendMs = 400;
+constexpr uint64_t kUpSettleMs = 1500;   // or this long after, wherever its head is
+constexpr uint64_t kUpMaxMs = 6500;    // the whole of it, at most
 constexpr float kUpLeaveM = 1.5f;      // its player went this far from where it got up: cut, or the copy stays behind
 struct GetUp {
     enum Do : uint8_t { WAIT, STOOD, LEFT, NONE, LONG };  // all but WAIT: it is over now (and why)
@@ -475,8 +490,8 @@ struct GetUp {
         from[0] = x;
         from[1] = y;
     }
-    // Each frame: whether the copy lies (a ragdoll) or gets up, and where its player is.
-    Do step(uint64_t now, bool lies, bool gettingUp, float x, float y) {
+    // Each frame: whether the copy lies (a ragdoll) or gets up, whether its head is up, and where its player is.
+    Do step(uint64_t now, bool lies, bool gettingUp, bool headUp, float x, float y) {
         if (gettingUp) played = true;
         if (std::hypot(x - from[0], y - from[1]) > kUpLeaveM) return LEFT;
         if (now - at >= kUpMaxMs) return LONG;
@@ -484,8 +499,8 @@ struct GetUp {
             sinceNeither = 0;
             return !gettingUp && !played && now - at >= kUpStartMs ? NONE : WAIT;
         }
-        if (played) return STOOD;
         if (!sinceNeither) sinceNeither = now;
+        if (played) return now - sinceNeither >= (headUp ? kUpBlendMs : kUpSettleMs) ? STOOD : WAIT;
         return now - sinceNeither >= kUpGraceMs ? NONE : WAIT;
     }
 };
@@ -493,6 +508,57 @@ inline const char* getUpText(GetUp::Do d) {
     return d == GetUp::STOOD ? "got up with the game's animation" : d == GetUp::LEFT ? "was stood up at once: its player walked off"
          : d == GetUp::NONE ? "was stood up at once: no get-up animation" : "was stood up at once: its get-up took too long";
 }
+
+// Opening a copy's parachute. The game opens it by itself once the ped wears one, falls and is asked to, which can take
+// more than one try (its parachute is still being loaded): asked again every kChuteAgainMs until
+// GET_PED_PARACHUTE_STATE says it is open (1 to 3; 0 free fall, -1 none).
+// Seen in the game (24-12): put at its pose each frame, the free fall ends at once (state -1) and the chute never opens, or
+// only at the second ask, 2.9 s on. Steered there by its speed instead (steer) the fall goes on, 0.05 m off its player, and
+// the chute is open 1.0 s after the first ask, every time. So the copy is steered until it is open (frees).
+constexpr uint64_t kChuteAgainMs = 1800;
+constexpr float kChuteFarM = 12.0f;
+constexpr float kChuteSteer = 2.0f;  // of what it is off, taken back per second
+inline float steer(float playerMps, float offM) { return playerMps - offM * kChuteSteer; }
+constexpr uint64_t kChuteEaseMs = 400;  // then what it fell off its place goes away over this
+constexpr int kChuteTries = 3;
+struct ChuteOpen {
+    enum Do : uint8_t { WAIT, ASK, OPEN, REFUSED };  // OPEN and REFUSED are said once
+    uint64_t at = 0, last = 0;
+    int tries = 0;
+    bool over = false;
+    uint64_t heldAt = 0;  // the canopy open, its copy held at its place again
+    float off[3] = {};    // where it was then, from its place
+
+    // Whether the copy is steered this frame, not put at its pose: in free fall (not asked yet), or not open yet. Too far
+    // from its place (offM) it is put there all the same: one that does not open would fall to the ground.
+    bool frees(float offM) const { return !over && offM < kChuteFarM; }
+    // Open: how much of `off` is still left, 1 to 0.
+    float left(uint64_t now) const {
+        return heldAt && now - heldAt < kChuteEaseMs ? 1.0f - static_cast<float>(now - heldAt) / kChuteEaseMs : 0.0f;
+    }
+
+    // The first try goes out as it starts.
+    void start(uint64_t now) {
+        *this = ChuteOpen{};
+        at = last = now;
+        tries = 1;
+    }
+    Do step(uint64_t now, int state) {
+        if (over || !tries) return WAIT;
+        if (state >= 1 && state <= 3) {
+            over = true;
+            return OPEN;
+        }
+        if (now - last < kChuteAgainMs) return WAIT;
+        if (tries >= kChuteTries) {
+            over = true;
+            return REFUSED;
+        }
+        last = now;
+        ++tries;
+        return ASK;
+    }
+};
 
 struct BoardOut {
     Act act = A_NONE;

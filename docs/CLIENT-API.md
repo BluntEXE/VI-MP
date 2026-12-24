@@ -80,6 +80,7 @@ print(('pos=(%.2f, %.2f, %.2f) h=%.2f'):format(pos.x, pos.y, pos.z, heading))
   - Output pointer markers (up to 8 per call; written values are returned as extra Lua results):
     `Citizen.PointerValueInt()`, `Citizen.PointerValueIntInitialized(v)`, `Citizen.PointerValueFloat()`, `Citizen.PointerValueFloatInitialized(v)`, `Citizen.PointerValueVector()`, `Citizen.PointerValueEntity()`.
   - `Citizen.PointerValueEntity()` is for a native that writes an entity through a pointer (GTA VI writes a 16-byte reference there, which `PointerValueInt()` would cut to 4 bytes): the result is the entity's handle, `0` for none. Example: `local found, ped = GetEntityPlayerIsFreeAimingAt(PlayerId(), Citizen.PointerValueEntity())`.
+  - `GetCurrentPedWeapon(ped, true)` needs no pointer: `local armed, weapon = GetCurrentPedWeapon(PlayerPedId(), true)`. Other natives with output pointers do (`local min, max = GetModelDimensions(model, Citizen.PointerValueVector(), Citizen.PointerValueVector())`): without them the call is safe, but its values are lost and the log names the native.
   - Untyped return markers: `Citizen.ResultAsString()`, `Citizen.ResultAsInteger()`, `Citizen.ResultAsFloat()`, `Citizen.ResultAsVector()`, `Citizen.ResultAsLong()`, `Citizen.ReturnResultAnyway()`.
 
 See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vimp.app/natives](https://vimp.app/natives)**.
@@ -961,7 +962,7 @@ What differs from FiveM:
 - For another player the death is an event of its own, after the one of the hit that caused it. The killer is whoever hit them last in the 10 seconds before, as in the server's `playerDied`.
 - Another player's losses with nobody behind them (a fall, a person's shot) raise an event only when they die.
 - When a person or the police hurt you, the attacker is `-1` and the weapon `0` until the hit that kills you. The same goes for people hurt by other people.
-- A person your game runs is put on you when the game's own record says so, or when a shot or blow of yours went there just before the loss: the record misses many hits. A run-over needs the record.
+- A person your game runs is put on you only when the game's own record says you hurt them. That record stays: once you have hurt someone, another loss of 2 or more just after a shot, blow or car of yours near them counts as yours too. When they die, the attacker is whoever the game says killed them.
 - Another player's game tells the server of its hits. A person it kills in its own game is told here with attacker `-1`.
 - Hits a server script refused in `weaponDamageEvent` raise nothing.
 - Other players' damage needs a server that knows `HELLO_DAMAGE`. With an older one you get your own losses, those of the people your game runs, and the vehicles.

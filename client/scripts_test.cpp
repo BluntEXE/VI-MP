@@ -93,6 +93,14 @@ VH_API uint64_t* nativeCall() {
         const float height = 1.5f;
         memcpy(reinterpret_cast<void*>(g_pushed[g_pushedN - 1]), &height, sizeof height);
         g_cells[0] = 1;
+    } else if (g_nativeId == 0x465FE2ABC5781BB4ull) {  // GET_CURRENT_PED_WEAPON(ped, out, int, bool): writes, whatever it was given
+        const uint32_t pistol = 0x362C337E;
+        memcpy(reinterpret_cast<void*>(g_pushed[2]), &pistol, sizeof pistol);
+        g_cells[0] = g_pushedN == 5 && g_pushed[0] == 0x1111 && g_pushed[1] == 0x2222 && g_pushed[3] == 0 && g_pushed[4] == 1;
+    } else if (g_nativeId == 0x9CD285459F2C40F9ull) {  // GET_VEHICLE_COLOURS(vehicle, out, out)
+        const int one = 11, two = 22;
+        memcpy(reinterpret_cast<void*>(g_pushed[2]), &one, sizeof one);
+        memcpy(reinterpret_cast<void*>(g_pushed[3]), &two, sizeof two);
     } else if (g_nativeId == 0x865806EF0D154CE6ull) {  // TASK_HANDS_UP
         ++g_tasks;
         memcpy(g_taskPed, g_pushed, sizeof g_taskPed);
@@ -632,6 +640,19 @@ int sessionTest() {
         end
         local found, height = Citizen.InvokeNative(0xD77EC09603574DC0, at)
         assert(found == true and height == 1.5)
+        -- FiveM's call, VI's with a pointer, and VI's with something else in the pointer's place.
+        local me = PlayerPedId()
+        for _, given in ipairs({{me, true}, {me, Citizen.PointerValueInt(), 0, true}, {me, 0, 0, true}, {me, 5, 0, true}}) do
+            local armed, weapon = GetCurrentPedWeapon(table.unpack(given))
+            assert(armed == true and weapon == 0x362C337E)
+        end
+        local armed, weapon = Citizen.InvokeNative(0x465FE2ABC5781BB4, me, true)
+        assert(armed == true and weapon == 0x362C337E)
+        assert(GetCurrentPedWeapon(me) == false)  -- the bool as it was given: none is false
+        -- A native that needs pointers and got none: it must not write to 0, 1 or 7 (this would close the test).
+        local one, two = GetVehicleColours(me, Citizen.PointerValueInt(), Citizen.PointerValueInt())
+        assert(one == 11 and two == 22)
+        assert(GetVehicleColours(me) == nil and GetVehicleColours(me, true, 7) == nil and GetVehicleColours(me, 1.5) == nil)
         RegisterCommand('checkpeer', function(_, args)
             assert(GetCurrentServerEndpoint() == args[1])
             assert(GetGameBuildNumber() == 1794606036)

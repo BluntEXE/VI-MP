@@ -203,6 +203,13 @@ inline bool bikeCompressed(float dz, float rollError, float yawError) {
     return dz > 0.035f && std::fabs(rollError) < 0.26f && std::fabs(std::remainder(yawError, kTwoPi)) < 0.07f;
 }
 
+// The bank for this frame. With its suspension compressed a bike is not leaned further, but the bank it has is held:
+// let go, it fell 4 degrees towards upright in one frame, was leaned again in the next, and shook 20 to 35 times a second.
+inline float bikeBank(float roll, float previous, float target, uint64_t frameMs, float assist, float maxRate,
+                      bool compressed) {
+    return bikeLean(roll, previous, target, frameMs, compressed ? 0.f : assist, maxRate);
+}
+
 // Predict up to 50 ms, then ease the extra tilt back to zero by 100 ms.
 // Fade after clamping so even a fast lean loses no more than 0.002 rad per ms.
 inline float bikeTilt(float angle, float rate, int ageMs) {
@@ -258,14 +265,21 @@ inline bool inBend(float rate) {
 
 // On bends and under braking close small horizontal gaps in 1/8 s. The 1.6 m/s
 // cap meets the normal pull at 80 cm. Fade the extra pull as the pose ages.
-inline float bendPull(float base, float gap, float rate, uint64_t frameMs, int ageMs, bool braking = false) {
-    if (!frameMs || frameMs > 50 || ageMs < 0 || ageMs >= 150) return base;
+// `horizonMs`: how far past its newest pose a car is carried (car_predict_ms). It was 150 ms here, so on a line where
+// two players are 200 ms apart the help was never on.
+inline float bendPull(float base, float gap, float rate, uint64_t frameMs, int ageMs, bool braking = false,
+                      int horizonMs = 300) {
+    if (!frameMs || frameMs > 50 || ageMs < 0 || ageMs >= horizonMs) return base;
     if (!(gap >= 0.0f && gap < 0.8f && std::fabs(rate) <= kMaxTurnRate)) return base;
     if (!braking && std::fabs(rate) < kMinTurnRate) return base;
     const float gain = 1.6f / std::max(gap, 0.2f);
-    const float weight = std::min(1.0f, (150 - ageMs) / 50.0f);
+    const float weight = std::min(1.0f, (horizonMs - ageMs) / 50.0f);
     return base + weight * std::max(0.0f, gain - base);
 }
+
+// Whether a copy that does not move by itself may be carried: over 20 m from us, height counted. Seen from 60 m above, a car
+// 4 m aside was taken for one next to us: it stood for 2 s while its driver drove off, then jumped 15 m (2026-12-24).
+inline bool farToCarry(float dx, float dy, float dz) { return dx * dx + dy * dy + dz * dz > 20.0f * 20.0f; }
 
 // A distant copy can also travel its last placement step when physics wakes up.
 // Limit the extra distance to avoid a second jump when it starts moving again.
@@ -309,6 +323,36 @@ inline std::optional<float> turnImpulse(float yaw, float previous, float heading
     return std::fabs(impulse) < 0.0025f ? 0.0f : impulse;
 }
 
+// How hard its driver speeds up or brakes (m/s^2, along its way), from two poses `dtS` seconds apart. A car carried at
+// a steady speed for 200 ms while its driver brakes at 8 m/s^2 is told to go 1.6 m/s too fast the whole way: its copy
+// runs on past its driver, and falls behind while they pull away. 0 for a span too short or too long to tell, and for
+// the small changes of a steady drive. Never more than a car can do: a crash stops it in one pose, which is no braking.
+constexpr float kMaxSpeedUp = 8.0f, kMaxBraking = 10.0f, kMinAccel = 1.0f;
+inline float forwardAccel(const float older[3], const float newer[3], float dtS) {
+    if (!(dtS >= 0.06f && dtS <= 0.3f)) return 0.0f;
+    const float a = (std::hypot(newer[0], newer[1]) - std::hypot(older[0], older[1])) / dtS;
+    if (!std::isfinite(a) || std::fabs(a) < kMinAccel) return 0.0f;
+    return std::clamp(a, -kMaxBraking, kMaxSpeedUp);
+}
+
+// The part of its speed (out: kv) and of its way (returned) a car keeps after `dtS` seconds at `accel` from `speed`: the
+// acceleration fades to nothing over kAccelFadeS (its driver may let go at any moment) and never turns the car back.
+constexpr float kAccelFadeS = 0.4f;
+inline float accelWay(float speed, float accel, float dtS, float& kv) {
+    kv = 1.0f;
+    if (!(speed > 0.5f) || !(dtS > 0.0f) || accel == 0.0f) return 1.0f;
+    float t = std::min(dtS, kAccelFadeS);
+    float gained = accel * (t - t * t / (2.0f * kAccelFadeS));
+    if (speed + gained <= 0.0f) {
+        // It stops on the way: carried to the moment it does, no further.
+        t = kAccelFadeS * (1.0f - std::sqrt(std::max(0.0f, 1.0f + 2.0f * speed / (accel * kAccelFadeS))));
+        gained = -speed;
+    }
+    kv = (speed + gained) / speed;
+    const float way = accel * (t * t / 2.0f - t * t * t / (6.0f * kAccelFadeS)) + gained * (dtS - t);
+    return std::max(0.0f, 1.0f + way / (speed * dtS));
+}
+
 // The point and velocity `dtS` seconds on from (pos, vel), its velocity turning at `rate` rad/s about up
 // (counter-clockwise, as heading). A rate that is not a number or past kMaxTurnRate: straight.
 inline void turnOn(const float pos[3], const float vel[3], float rate, float dtS, float outPos[3], float outVel[3]) {
@@ -336,11 +380,18 @@ inline void turnOn(const float pos[3], const float vel[3], float rate, float dtS
 
 // A car `dtS` seconds past its newest pose: turning on (turnOn) up to `horizonS`, then braking to a stop in kCarBrakeS
 // on the way it was going. Returns how far into its braking it is (0: not braking, 1: stopped).
+// accel: its driver's (forwardAccel).
 inline float carryOn(const float pos[3], const float vel[3], float rate, float dtS, float horizonS, float outPos[3],
-                     float outVel[3]) {
+                     float outVel[3], float accel = 0.0f) {
     float h = horizonS > 0.0f ? horizonS : 0.0f;
     float t = dtS > 0.0f ? dtS : 0.0f;
     turnOn(pos, vel, rate, t < h ? t : h, outPos, outVel);
+    float kv;
+    const float way = accelWay(std::hypot(vel[0], vel[1]), accel, t < h ? t : h, kv);
+    for (int i = 0; i < 2; ++i) {
+        outPos[i] = pos[i] + (outPos[i] - pos[i]) * way;
+        outVel[i] *= kv;
+    }
     if (t <= h) return 0.0f;
     float b = t - h;
     if (b > kCarBrakeS) b = kCarBrakeS;

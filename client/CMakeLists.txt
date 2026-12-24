@@ -439,6 +439,10 @@ target_compile_options(paxleave_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(jitter_test jitter_test.cpp)
 target_compile_options(jitter_test PRIVATE /W4 /EHsc /utf-8)
 
+# standin_test: what is said of our player while our game stands still (standin.h), no game.
+add_executable(standin_test standin_test.cpp)
+target_compile_options(standin_test PRIVATE /W4 /EHsc /utf-8)
+
 # pending_test: the game's pending vehicle table and reference pool as pending.h reads them, no game.
 add_executable(pending_test pending_test.cpp)
 target_compile_options(pending_test PRIVATE /W4 /EHsc /utf-8)
@@ -532,6 +536,8 @@ target_compile_options(outfit_test PRIVATE /W4 /EHsc /utf-8)
 
 add_executable(keyheld_test keyheld_test.cpp)
 target_compile_options(keyheld_test PRIVATE /W4 /EHsc /utf-8)
+add_executable(mapkey_test mapkey_test.cpp)
+target_compile_options(mapkey_test PRIVATE /W4 /EHsc /utf-8)
 
 # aim_test: a copy that aims and fires like its player (aim.h: the weapon task's block, when it is given), no game.
 add_executable(aim_test aim_test.cpp)

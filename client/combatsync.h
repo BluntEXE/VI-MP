@@ -122,6 +122,8 @@ bool hasPart(Ped p, const GameFn& f) {
 bool hasHealth(Ped p) { return hasPart(p, kHealthPart); }
 bool hasDamage(Ped p) { return hasPart(p, kPedParts[kDamagePart]); }
 bool hasFlags(Ped p) { return hasPart(p, kPedParts[kFlagsPart]); }
+// The game may be asked who hurt it (combat.h recordReadable).
+bool canAskWhoHurt(Ped p) { return combat::recordReadable(hasDamage(p), hasHealth(p), hasFlags(p)); }
 
 // Our own ped's health, given or set.
 void setHealth(Ped p, int h, Entity killer) { ENTITY::SET_ENTITY_HEALTH(p, std::max(0, h), killer, TRUE, TRUE); }
@@ -333,7 +335,8 @@ int armourTakes(Ped me, int dmg, uint16_t from) {
 
 // ---- the stun gun (C17, stun.h) ------------------------------------------------------------------------------------
 // IS_PED_BEING_STUNNED (ped, int): 0, any stun. Down as a copy is put down (animsync.h): TASK_KNOCKED_OUT until told, then
-// its duration set to 0 and the tasks cleared. Guarded: a fault ends stuns here, and a hurt stays a hurt.
+// its duration set to 0 and the tasks cleared. Not "for good" (its last argument): seen in the game (24-12), we then lay on
+// until something else cleared our tasks. Guarded: a fault ends stuns here, and a hurt stays a hurt.
 stun::Down g_stun;
 Ped g_stunPed{};
 bool g_stunBroken = false;
@@ -351,7 +354,7 @@ bool readStunned(Ped p, bool& on) {
 bool stunOrder(Ped me, bool down) {
     __try {
         if (down) {
-            TASK::TASK_KNOCKED_OUT(me, -1, TRUE);
+            TASK::TASK_KNOCKED_OUT(me, anim::kKnockedMs, FALSE);
         } else {
             vh::invoke<void>(0x1E908484004ADF5Cull, me, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
             TASK::CLEAR_PED_TASKS(me, FALSE, FALSE);
@@ -649,7 +652,7 @@ struct GameCopy : combat::CopyView {
     Ped ped, me;
     Vehicle car;
     uint16_t id = 0;
-    bool dmg = false, hp = false;
+    bool dmg = false, hp = false;  // dmg: the game may be asked who hurt it
     bool quiet = false;  // a shared person's copy with no health part: no set, nothing said
     combat::Wound wound;  // as this frame found it
     bool falls = false;   // told to lie down, it does not yet
@@ -822,7 +825,7 @@ void step(Ped me, uint64_t now) {
         g.id = id;
         g.me = me;
         g.car = car;
-        g.dmg = hasDamage(rm.ped);
+        g.dmg = canAskWhoHurt(rm.ped);
         g.hp = hasHealth(rm.ped);
         if (g.hp) g.wound = readWound(rm.ped);
         // (Told by drive(), whose clock was read after ours this frame.)
