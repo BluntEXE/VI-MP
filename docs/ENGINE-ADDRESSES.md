@@ -103,6 +103,23 @@ The client never calls that instruction site. For a clean VDF1 packet, a clean t
 If the target has points, the client uses the same checked restore with the model's rest positions.
 This keeps body geometry separate from engine, tyre and component repairs.
 
+## Vehicle drivetrain
+
+`client/drivetrainread.h` reads the engine and the gearbox for `GetVehicleDrivetrain`, holding the script lock like the
+car controls of `client/animsync.h`. It never writes. The components, offsets and the turbo's sound part come from
+[Kerosene's drivetrain_car.cpp](https://github.com/ACDevkit/Kerosene/blob/b7c889337af42b31fd467815cd65faa8f42b17cd/src/drivetrain_car.cpp) (0.14.5). The signatures
+below were read from the local 1.0.2.1 image. A failed check of the first four turns the function off; of the others,
+only `turbo`.
+
+| RVA | Use and check | Status |
+|---|---|---|
+| 0x00575280 | Component lookup by the id at the vehicle's +0x9C. Not 0: a vehicle far away, kept in a simplified form. | seen, development build on 0.3.8 |
+| 0x05056860 | Gearbox component; its data at +0x10: ratios pointer +0x28, clutch +0x58 (float), final drive +0x78, gear +0xC4, gear asked for +0xCC, slots +0xD4, reverse slot +0xE4 (-1: none), first forward slot +0xE8. | seen, development build on 0.3.8 |
+| 0x050572A0 | Engine component: count +0xEC, array +0xF0 of 0x120 bytes each: speed +0x34, load +0x44, temperature +0x68 (Celsius), maximum speed +0x70, idle speed +0x74 (rad/s), not combustion +0xED. | seen, development build on 0.3.8 |
+| 0x03CFD7A0 | The game's own read of an engine's +0x68. Never called: it confirms the offset. | seen, development build on 0.3.8 |
+| 0x0506C3D0 | Vehicle sound object by the same id; its parts through the virtual function at +0x160, as the game does at 0x0083D711. | seen, development build on 0.3.8 |
+| 0x04DD9C70 | A sound part by name, here joaat("turbo"). Accepted only with the vtable 0x0662EF90 and the sound object at +0x40; level at +0x68, as read at 0x00A9F3B5. | seen, development build on 0.3.8 |
+
 ## References for the game's own entities
 
 `client/clearworld.h` makes the 16-byte reference natives take from an entity pointer of the pools. Only on build 1.0.2.1.

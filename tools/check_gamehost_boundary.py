@@ -41,6 +41,7 @@ LEGACY = {
     "crimesync.h": {"gta::invoke": 3},
     "dentrestore.h": {"gta::invoke": 2, "gameBase": 2},
     "dentsample.h": {"gameBase": 1},
+    "drivetrainread.h": {"gameBase": 1},
     "drops.h": {"gta::invoke": 3},
     "emotesync.h": {"gta::invoke": 1},
     "freeroam.h": {"gta::invoke": 2, "gameBase": 4},

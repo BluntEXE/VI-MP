@@ -348,8 +348,12 @@ inline void slant(float x, float y, float w, float h, uint32_t rgb, float a = 1.
 // A dark plate whose right end is slanted; `w` includes the slant.
 inline void plate(float x, float y, float w, float h, uint32_t rgb, float a) {
     x = std::round(x); y = std::round(y); w = std::round(w); h = std::round(h);
+    if (w <= 0 || h <= 0) return;
     float l = lean(h);
-    int id = shapeTex(1, static_cast<int>(l), static_cast<int>(h), rgb);
+    if (w < l) { rect(x, y, w, h, rgb, a); return; }
+    // Bound the cached bitmap size even when a resource requests a very tall plate.
+    int texH = static_cast<int>(std::min(h, 512.0f));
+    int id = shapeTex(1, static_cast<int>(lean(static_cast<float>(texH))), texH, rgb);
     if (id < 0) { rect(x, y, w, h, rgb, a); return; }
     rect(x, y, w - l, h, rgb, a);
     ::vimp::gamehost::GameRenderer::image(id, (x + w - l) / W, y / H, l / W, h / H, a);

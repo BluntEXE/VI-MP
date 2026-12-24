@@ -122,6 +122,14 @@ bool hasPart(Ped p, const GameFn& f) {
 bool hasHealth(Ped p) { return hasPart(p, kHealthPart); }
 bool hasDamage(Ped p) { return hasPart(p, kPedParts[kDamagePart]); }
 bool hasFlags(Ped p) { return hasPart(p, kPedParts[kFlagsPart]); }
+// SET_ENTITY_HEALTH may be used on it. Nobody of the street has a health part until something hurts them, and the native
+// makes it: for a person that works, for an animal the game hangs for good (24-12: every time without the part, and never
+// in 6 with it).
+bool healthSettable(Ped p) { return hasFlags(p) && (hasHealth(p) || PED::IS_PED_HUMAN(p)); }
+// The other way to kill an animal: damage of no weapon, which gives most of them the part. Asked again until it is dead.
+void killBareAnimal(Ped p) {
+    __try { PED::APPLY_DAMAGE_TO_PED(p, 1000, -1, Entity{}, TRUE, 0); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
 // The game may be asked who hurt it (combat.h recordReadable).
 bool canAskWhoHurt(Ped p) { return combat::recordReadable(hasDamage(p), hasHealth(p), hasFlags(p)); }
 
@@ -638,6 +646,7 @@ void reactStep(uint64_t now) {
 void killCopy(Ped ped, uint16_t id, bool hp) {
     if (!hp) {
         if (!hasFlags(ped)) return;  // simplified, far away: tried again next frame
+        if (!healthSettable(ped)) return killBareAnimal(ped);
         ENTITY::SET_ENTITY_HEALTH(ped, 1, Entity{}, TRUE, FALSE);
         const bool given = hasHealth(ped);
         const char* what = given ? "given one, to die with its player" : "none given yet";

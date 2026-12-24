@@ -82,7 +82,7 @@ struct State {
     std::map<uint16_t, int> copyHealth;  // each copy's health as its owner last sent it
     std::map<uint16_t, uint64_t> shielded;  // ours fought by another player's copy here (melee_npc): invincible until then
     int shields = 0;
-    int reacted = 0, reactBroken = 0;
+    int reacted = 0, reactBroken = 0, fled = 0;
     uint64_t outfitReadAt = 0;
     int outfitsSent = 0, outfitsFailed = 0, refsSent = 0;
     // S9/S10/S11/S12/S18/S19 counters
@@ -745,6 +745,20 @@ void copiesReact(uint64_t now) {
     }
 }
 
+// Damage alone frightens nobody: a person sitting, leaning or chatting (a scenario) hurt this way went on as if nothing
+// had happened, and the flinch does not show on them either (tried in the game). So one of our people hurt in another
+// game runs from who did it, as the arguments 18, 0 of the game's own scripts have it, and the others see them flee
+// (NODE_NPC_REACT). Not an animal, nor one who is armed, fighting, fleeing already or in a vehicle: these flinch.
+// 1: told to flee, 0: left alone, -1: faulted.
+int fleeFrom(Ped p, Entity by) {
+    __try {
+        if (!PED::IS_PED_HUMAN(p) || arm::normalize(currentWeapon(p))) return 0;
+        if (pedread::read(p, pedread::State::in_any_vehicle) || PED::IS_PED_FLEEING(p) || PED::IS_PED_IN_COMBAT(p, Entity{})) return 0;
+        TASK::TASK_FLEE_PED(p, by, 18, 0);
+        return 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
 // NPC_HURT: someone hurt the copy of one of our people; our game hurts the person, from the copy of who did it.
 bool guardedHurt(Ped p, int dmg, Entity by, Hash w) {
     __try {
@@ -780,7 +794,7 @@ void onHurt(const std::vector<uint8_t>& b) {
     bool ok = guardedHurt(m->ref, dmg, by, w ? w : csync::kNoWeapon);
     int after = ENTITY::GET_ENTITY_HEALTH(m->ref);
     bool set = false;
-    if (!ok || after >= before) {  // the game did not take it: set
+    if ((!ok || after >= before) && csync::healthSettable(m->ref)) {  // the game did not take it: set
         ENTITY::SET_ENTITY_HEALTH(m->ref, std::max(0, before - static_cast<int>(dmg)), by, TRUE, TRUE);
         set = true;
         ++g.hurtsSet;
@@ -788,7 +802,14 @@ void onHurt(const std::vector<uint8_t>& b) {
     if (shieldedNow && ENTITY::GET_ENTITY_HEALTH(m->ref) > 0) ENTITY::SET_ENTITY_INVINCIBLE(m->ref, TRUE);
     if (by.valid() && ENTITY::GET_ENTITY_HEALTH(m->ref) > 0) {
         Vector3 byAt = ENTITY::GET_ENTITY_COORDS(by, FALSE);
-        react(m->ref, &byAt);
+        int ran = g.fled >= 0 ? fleeFrom(m->ref, by) : 0;
+        if (ran < 0) {
+            g.fled = -1;
+            logf("npcs: TASK_FLEE_PED faulted (guarded): people hurt in another game no longer run away");
+        } else if (ran && csync::often(++g.fled)) {
+            logf("npcs: person %u runs from player %u, who hurt them in another game (%d so far)", npc, from, g.fled);
+        }
+        if (ran <= 0) react(m->ref, &byAt);  // the flinch holds up the start of a run
     } else if (ENTITY::GET_ENTITY_HEALTH(m->ref) > 0) {
         react(m->ref, nullptr);
     }
@@ -812,7 +833,8 @@ bool holdDead(Remote& rm) {
     if (!rm.haveHealth || !rm.dead) return false;
     if (!ENTITY::IS_ENTITY_DEAD(rm.ped)) {
         ENTITY::SET_ENTITY_INVINCIBLE(rm.ped, FALSE);
-        ENTITY::SET_ENTITY_HEALTH(rm.ped, 0, Entity{}, TRUE, TRUE);
+        if (csync::healthSettable(rm.ped)) ENTITY::SET_ENTITY_HEALTH(rm.ped, 0, Entity{}, TRUE, TRUE);
+        else if (csync::hasFlags(rm.ped)) csync::killBareAnimal(rm.ped);
     }
     return true;
 }

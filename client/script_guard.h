@@ -103,9 +103,11 @@ inline bool pathInside(const std::filesystem::path& base, const std::filesystem:
     return *rel.begin() != "..";
 }
 
-// The blob kinds the script host handles (proto/src/blob.rs): FILE, EVENT, START, STOP, STATE, CONVAR.
+// The blob kinds the script host handles (proto/src/blob.rs): FILE, EVENT, START, STOP, STATE, CONVAR,
+// HELLO_LATENT and LATENT (scripts.cpp puts a latent event's pieces back together), FILE_REF, FILE_KEY,
+// HELLO_SEAL..FILE_SEALED.
 inline bool isScriptBlob(uint8_t kind) {
-    return (kind >= 2 && kind <= 7) || kind == 33 || kind == 35 || (kind >= 61 && kind <= 63);  // FILE_REF, FILE_KEY, HELLO_SEAL..FILE_SEALED
+    return (kind >= 2 && kind <= 7) || kind == 14 || kind == 15 || kind == 33 || kind == 35 || (kind >= 61 && kind <= 63);
 }
 
 // Whether the script host takes a blob: never while scripts are off (scripts=0 in vimp.ini).
