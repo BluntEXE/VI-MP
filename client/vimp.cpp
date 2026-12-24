@@ -1515,6 +1515,8 @@ struct Remote : anim::CopyFight {
     uint64_t stoodAt = 0;  // when its player's newest pose last stood (gait::tooSoonToTell)
     uint64_t brakeAt = 0;  // since when it brakes to a stop with its player (gait::brakeNow); 0: it does not
     float brakeLow = 0;    // the slowest its player went since
+    float brakeTo[2] = {};  // the spot of that order
+    bool brakeStood = false;  // it was told to stand instead (gait::brakeTooLate)
     uint64_t runningAt = 0;  // last ordinary running pose
     bool psStopping = false;  // stop_ahead: the go-to toward where its player stopped is on
     uint64_t psStopAt = 0;    // since when
@@ -6555,10 +6557,19 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             const float to[3] = {last.pos[0] + last.vel[0] * on, last.pos[1] + last.vel[1] * on, last.pos[2]};
             bb(id, "brake", to, own);
             goStraightCells(rm.ped, to[0], to[1], to[2], gait::blendFor(own), -1, g_cfg.stopSlide, 40000.0f);
+            rm.brakeTo[0] = to[0], rm.brakeTo[1] = to[1];
+            rm.brakeStood = false;
         } else if (rm.brakeAt && (gait::goesOn(lastSp, rm.brakeLow, last.flags & GAIT_MASK, slows) || (own < 0.3f && lastSp < 0.3f) || now - rm.brakeAt > 2500)) {
             rm.psAt = rm.brakeAt = 0;
         }
         if (rm.brakeAt) rm.brakeLow = std::min(rm.brakeLow, lastSp);
+        // In a fight, where a copy is kept right by its player and has no way left to stop in: once per brake.
+        if (rm.brakeAt && rm.meleeOn && !rm.brakeStood &&
+            gait::brakeTooLate(own, (rm.brakeTo[0] - curA[0]) * rm.psDir[0] + (rm.brakeTo[1] - curA[1]) * rm.psDir[1])) {
+            rm.brakeStood = true;
+            bb(id, "brake-stand", rm.brakeTo, own);
+            TASK::TASK_STAND_STILL(rm.ped, 600);
+        }
     } else {
         rm.brakeAt = 0;
     }
