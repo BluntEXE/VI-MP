@@ -620,6 +620,16 @@ bool guardedAirborne(Ped p, bool& out) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Whether a copy plays the game's get-up (IS_PED_GETTING_UP). false: no, or it cannot be read.
+bool guardedGettingUp(Ped p) {
+    constexpr vimp::gamehost::NativeId native{0x0D0FF113D58B1E2Aull};
+    static const bool have = vimp::gamehost::has_native(native) != FALSE;
+    if (!have) return false;
+    __try {
+        return gta::invoke<BOOL>(0x0D0FF113D58B1E2Aull, p) != FALSE;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (!rm.haveMotionShown || id == kMirrorId) return false;
     uint8_t m = rm.motionShown.motion;
@@ -869,14 +879,15 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         rm.downTook = -1;
         rm.downAgain = 0;
         rm.upAt = now;
+        rm.getUp.start(now, p.pos[0], p.pos[1]);
+        // Only its time ends here: the task then gets it up. Clearing the task takes that get-up away, and turning the
+        // ragdoll off stands a lying ped up in that frame (game+0x4BE1B40), so both wait until it is up (below).
         if (pedOrdersOk(rm.ped)) {
             bb(id, "get-up");
             gta::invoke<void>(0x1E908484004ADF5Cull, rm.ped, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
-            TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
-            PED::SET_PED_CAN_RAGDOLL(rm.ped, FALSE);
         }
-        clearTo(0, "gets up (knocked out ended, ragdoll off again)");
-        return false;
+        clearTo(0, "gets up (knocked out ended)");
+        return true;
     }
     // Falling (after 0.3.4): its player falls (off a roof, a ledge, a long drop). Until now a fall over 1 s
     // knocked the copy out (TASK_KNOCKED_OUT), so it lay down even when its player landed on its feet or rolled. Now the
@@ -937,18 +948,22 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         clearTo(8, air ? "falls (in the air already): left to fall and land" : "falls: put at its pose with its player's speed");
         return true;
     }
-    // Up again: once it is out of the ragdoll (1.5 s at most) its tasks are cleared at once. Without this it often stood
-    // there with no task at all and took no walk order until it was placed: 5 s, 6 m behind its player.
+    // Up again: once its get-up is over (anim::GetUp) the ragdoll is off again and its tasks are cleared at once. Without
+    // this it often stood there with no task at all and took no walk order until it was placed: 5 s, 6 m behind its player.
     if (rm.stance == 0 && rm.upAt && !downNow && now > rm.upAt) {
-        const bool lies = pedread::read(rm.ped, pedread::State::ragdoll) != FALSE;
-        if (lies && now - rm.upAt < 1500) return true;
+        const anim::GetUp::Do up = rm.getUp.step(now, pedread::read(rm.ped, pedread::State::ragdoll) != FALSE, guardedGettingUp(rm.ped), p.pos[0], p.pos[1]);
+        if (up == anim::GetUp::WAIT) return true;
+        if (pedOrdersOk(rm.ped)) PED::SET_PED_CAN_RAGDOLL(rm.ped, FALSE);
         if (now - rm.upAt < 5000 && pedOrdersOk(rm.ped)) {
             bb(id, "up");
             TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
             rm.psAt = 0;
             rm.follow.lastIssued = 0;
             rm.follow.lastTask = 0;
-            if (lies) logf("stance: player %u (%s): its copy still lay 1.5 s after getting up: stood up at once", id, rm.name.c_str());
+            static int lines = 0;
+            if (lines < 60)
+                logf("stance: player %u (%s): its copy %s (%llu ms)%s", id, rm.name.c_str(), anim::getUpText(up),
+                     (unsigned long long)(now - rm.upAt), ++lines == 60 ? " (last such line)" : "");
         }
         rm.upAt = 0;
     }

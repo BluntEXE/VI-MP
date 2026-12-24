@@ -1608,6 +1608,7 @@ struct Remote {
     // (while down: when it was last put at its pose)
     uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
     Vehicle bailedFrom{};    // ...and that car
+    anim::GetUp getUp;       // while upAt, not down any more: its get-up animation
     uint64_t downAgain = 0;  // while down: when to look whether being put at its pose stood it up
     // Falling (stance 8): -1 not checked yet, 1 the copy falls itself, 0 it is not in the air; when it was last placed
     int8_t fallTook = -1;

@@ -32,7 +32,7 @@ OWNERS.update(dict.fromkeys(("hostLog", "showNotification", "gameBase"), ()))
 LEGACY = {
     "actionprobe.h": {"gta::invoke": 4},
     "aimsync.h": {"gta::invoke": 7},
-    "animsync.h": {"gta::invoke": 25, "gameBase": 4},
+    "animsync.h": {"gta::invoke": 26, "gameBase": 4},
     "blips.h": {"gta::invoke": 2},
     "boom.h": {"gta::invoke": 4},
     "carry.h": {"gta::invoke": 10},
