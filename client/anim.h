@@ -467,9 +467,12 @@ inline DownStart downStart(float offM, float speedMps) { return {offM > kDownPla
 // that it often stood there and took no walk order.
 // The native's last argument is "for good": with TRUE the ped lies on until its tasks are cleared, also once its time is set
 // to 0, and stands without an animation. Seen in the game (24-12): with FALSE and a long time it starts to get up 0.1 s
-// after its time is set to 0, or once its ragdoll lies still, and stands 3 to 5 s after it. Not the first time a copy goes
-// down after joining (2 of 2 games): no get-up started, not in 1 s of waiting either, so that one ends as NONE. Not known why.
+// after its time is set to 0, or once its ragdoll lies still, and stands 3 to 5 s after it. Not the first time a ped is
+// knocked out: it then lies on for good (11 of 11 peds; our own player's gets up), and now and then a later time too (2 of
+// 12). Told to lie down again before its time ends, it gets up, the first time or not (19 falls, none lay on); told twice
+// in the same frame it does not (0 of 2), so its time ends kAgainMs later.
 constexpr int kKnockedMs = 3600000;    // lies until told, never this long
+constexpr uint64_t kAgainMs = 40;      // two frames or more
 constexpr uint64_t kUpStartMs = 2500;  // still lying this long, with no get-up playing: stood up at once
 constexpr uint64_t kUpGraceMs = 200;   // neither lying nor getting up: between the two for a moment, or done
 // Its get-up said to be over, it is often still half way up and goes on: over once its head has been up for a moment.

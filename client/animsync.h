@@ -935,9 +935,12 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         rm.getUp.start(now, p.pos[0], p.pos[1]);
         // Only its time ends here: the task then gets it up. Clearing the task takes that get-up away, and turning the
         // ragdoll off stands a lying ped up in that frame (game+0x4BE1B40), so both wait until it is up (below).
+        // It is told to lie down once more just before that: without it a ped's first time never gets it up (anim::kAgainMs).
+        rm.downEndAt = 0;
         if (pedOrdersOk(rm.ped)) {
             bb(id, "get-up");
-            gta::invoke<void>(0x1E908484004ADF5Cull, rm.ped, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
+            rm.downEndAt = now + anim::kAgainMs;
+            TASK::TASK_KNOCKED_OUT(rm.ped, anim::kKnockedMs, FALSE);
         }
         clearTo(0, "gets up (knocked out ended)");
         return true;
@@ -1004,6 +1007,11 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // Up again: once its get-up is over (anim::GetUp) the ragdoll is off again and its tasks are cleared at once. Without
     // this it often stood there with no task at all and took no walk order until it was placed: 5 s, 6 m behind its player.
     if (rm.stance == 0 && rm.upAt && !downNow && now > rm.upAt) {
+        if (rm.downEndAt) {
+            if (now < rm.downEndAt) return true;
+            rm.downEndAt = 0;
+            if (pedOrdersOk(rm.ped)) gta::invoke<void>(0x1E908484004ADF5Cull, rm.ped, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
+        }
         const anim::GetUp::Do up = rm.getUp.step(now, pedread::read(rm.ped, pedread::State::ragdoll) != FALSE, guardedGettingUp(rm.ped), copyHeadUp(rm.ped),
                                                    p.pos[0], p.pos[1]);
         if (up == anim::GetUp::WAIT) return true;
