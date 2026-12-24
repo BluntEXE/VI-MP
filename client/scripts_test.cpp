@@ -968,29 +968,40 @@ int drawingTest() {
         assert(not pcall(DrawVimpRect, 0/0, 0, 1, 1, 0, 1))
         assert(not pcall(DrawVimpRect, 0, 0, -1, 1, 0, 1))
         assert(not pcall(DrawVimpRect, 0, 0, 1, 1, 0, 2))
+        assert(not pcall(DrawVimpPlate, 0/0, 0, 1, 1, 0, 1))
+        assert(not pcall(DrawVimpPlate, 0, 0, -1, 1, 0, 1))
+        assert(not pcall(DrawVimpPlate, 0, 0, 1, 1, 0x1000000, 1))
+        assert(not pcall(DrawVimpPlate, 0, 0, 1, 1, 0, 2))
         assert(not pcall(DrawVimpText, "a", 0, 0, 10, "plain", 0, 1, 3))
         DrawVimpRect(1, 2, 30, 40, 0xabcdef, 0.5)
         DrawVimpText("hello", 3, 4, 12, "plain", 0xffffff, 1, 2)
-        AddEventHandler("onResourceStop", function() DrawVimpRect(0, 0, 1, 1, 0, 1) end)
+        DrawVimpPlate(-2, 4, 30, 40, 0x123456, 0.5)
+        AddEventHandler("onResourceStop", function() DrawVimpPlate(0, 0, 1, 1, 0, 1) end)
     )lua");
     startTestResource("second", "DrawVimpRect(5, 6, 7, 8, 0, 1)");
     const auto& cmds = scripts::drawCommands();
-    if (cmds.size() != 3 || cmds[0].resource != "first" || cmds[0].kind != resource_draw::Command::Rect ||
-        cmds[0].width != 30 || cmds[1].text != "hello" || cmds[1].align != 2 || cmds[2].resource != "second") ++g_errors;
+    if (cmds.size() != 4 || cmds[0].resource != "first" || cmds[0].kind != resource_draw::Command::Rect ||
+        cmds[0].width != 30 || cmds[1].text != "hello" || cmds[1].align != 2 ||
+        cmds[2].kind != resource_draw::Command::Plate || cmds[2].resource != "first" ||
+        cmds[2].x != -2 || cmds[2].y != 4 || cmds[2].width != 30 || cmds[2].height != 40 ||
+        cmds[2].colour != 0x123456 || cmds[2].alpha != 0.5f || cmds[3].resource != "second") ++g_errors;
     scripts::onBlob(5, std::vector<uint8_t>{'f','i','r','s','t'});
     if (cmds.size() != 1 || cmds[0].resource != "second") ++g_errors;
     scripts::beginDrawFrame();
     if (!cmds.empty()) ++g_errors;
     startTestResource("limit", R"lua(
         for i = 1, 256 do MeasureVimpText("x", 10, "plain") end
-        assert(not pcall(DrawVimpRect, 0, 0, 1, 1, 0, 1))
+        assert(not pcall(DrawVimpPlate, 0, 0, 1, 1, 0, 1))
     )lua");
     if (!cmds.empty()) ++g_errors;
     scripts::reset();
     startTestResource("reset_limit", "assert(not pcall(DrawVimpRect, 0, 0, 1, 1, 0, 1))");
     scripts::beginDrawFrame();
     startTestResource("again", R"lua(
-        for i = 1, 256 do DrawVimpRect(0, 0, 1, 1, 0, 1) end
+        for i = 1, 128 do
+            DrawVimpPlate(0, 0, 1, 1, 0, 1)
+            DrawVimpRect(0, 0, 1, 1, 0, 1)
+        end
         assert(not pcall(MeasureVimpText, "x", 10, "plain"))
     )lua");
     if (cmds.size() != 256) ++g_errors;

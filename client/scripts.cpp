@@ -1810,7 +1810,7 @@ int l_measure_text(lua_State* L) {
     return 1;
 }
 
-int l_draw_rect(lua_State* L) {
+int draw_box(lua_State* L, resource_draw::Command::Kind kind) {
     const double x = drawNumber(L, 1, -8192, 8192), y = drawNumber(L, 2, -8192, 8192);
     const double w = drawNumber(L, 3, 0, 8192), h = drawNumber(L, 4, 0, 8192);
     const lua_Integer colour = luaL_checkinteger(L, 5);
@@ -1818,7 +1818,7 @@ int l_draw_rect(lua_State* L) {
     const double alpha = drawNumber(L, 6, 0, 1);
     drawReserve(L);
     resource_draw::Command c;
-    c.kind = resource_draw::Command::Rect;
+    c.kind = kind;
     c.resource = vmOf(L)->name;
     c.x = static_cast<float>(x); c.y = static_cast<float>(y);
     c.width = static_cast<float>(w); c.height = static_cast<float>(h);
@@ -1826,6 +1826,9 @@ int l_draw_rect(lua_State* L) {
     g_drawFrame.add(std::move(c));
     return 0;
 }
+
+int l_draw_rect(lua_State* L) { return draw_box(L, resource_draw::Command::Rect); }
+int l_draw_plate(lua_State* L) { return draw_box(L, resource_draw::Command::Plate); }
 
 int h_trigger_local(lua_State* L) {
     size_t n;
@@ -4136,6 +4139,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"GetSharedNpcs", l_shared_npcs}, {"GetSharedNpcOutfit", l_npc_outfit},
         {"RemoveSharedNpcOutfitPiece", l_remove_npc_piece},
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
+        {"DrawVimpPlate", l_draw_plate},
         {"RegisterVimpSetting", l_register_setting}, {"GetVimpSetting", l_get_setting},
         {"VimpBuildingDoor", l_building_door},
         {"GetVehicleTuning", l_get_vehicle_tuning},
