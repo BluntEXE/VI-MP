@@ -8,7 +8,7 @@
 //   back, combatsync.h) kPeopleEveryMs apart, within kPeopleM.
 // - CEventNetworkPlayerEnteredVehicle: us and the copies of the other players, kSeatsEveryMs apart.
 // - Who a person was hurt by is asked of any that is not simplified (canAsk): the game answers right for people with no
-//   damage part (measured 2026-12-24: every person hurt had none). How they died is only read with that part.
+//   damage part (measured 2026-12-24: every person hurt had none). Who killed them, too.
 #pragma once
 
 namespace gesync {
@@ -126,6 +126,26 @@ void ownStep(Ped me, uint64_t now) {
 // of the simplified far ones, which take the game down.
 bool canAsk(Ped p) { return csync::hasDamage(p) || (csync::hasHealth(p) && csync::hasFlags(p)); }
 
+// A person here died: who the game says did it goes before what we worked out (`by`, `weapon`), as its record of who hurt
+// them keeps naming us when someone else finishes them. Nobody named, or themselves (a fall): what we worked out stays.
+void personDeath(Ped p, Ped me, Entity& by, uint32_t& weapon) {
+    if (!canAsk(p)) return;
+    Entity who{};
+    uint32_t what = 0;
+    if (!guardedDeath(p, who, what)) {
+        ++g_told.faults;
+        return;
+    }
+    if (!who.valid() || who == p) return;
+    Vehicle car{};
+    if (who == me || (guardedVehicle(me, car) && car.valid() && who == car)) {
+        by = me;  // the weapon stays ours: 0 for a car
+        return;
+    }
+    by = who;
+    weapon = what == csync::kNoWeapon ? 0 : what;
+}
+
 // Whether we did something lately that can have hurt a ped at `at`, and with what (a car: weapon 0).
 bool didLately(Ped me, const Vector3& at, uint64_t now, uint32_t& weapon) {
     const float p[3] = {at.x, at.y, at.z};
@@ -176,6 +196,7 @@ void peopleStep(Ped me, uint64_t now) {
                 if (!lately && csync::g_blame.shotLately(now)) weapon = static_cast<uint32_t>(wsync::sendable(me, currentWeapon(me)));
                 l.weapon = weapon;
             }
+            if (s.died) personDeath(p, me, by, l.weapon);
             // Why it was or was not put on us, the first few times and then ever less.
             static uint32_t said = 0;
             if (csync::often(++said))
@@ -184,7 +205,6 @@ void peopleStep(Ped me, uint64_t now) {
                      by == me ? "ours" : by.valid() ? "someone else's" : "nobody known", asked, recorded, csync::hasDamage(p),
                      lately, csync::g_blame.shots.size(), said);
         }
-        if (s.died) fillDeath(p, by, l.weapon);
         ++g_told.people;
         tell(p, by, l);
     }
