@@ -500,6 +500,57 @@ inline const char* getUpText(GetUp::Do d) {
          : d == GetUp::NONE ? "was stood up at once: no get-up animation" : "was stood up at once: its get-up took too long";
 }
 
+// Opening a copy's parachute. The game opens it by itself once the ped wears one, falls and is asked to, which can take
+// more than one try (its parachute is still being loaded): asked again every kChuteAgainMs until
+// GET_PED_PARACHUTE_STATE says it is open (1 to 3; 0 free fall, -1 none).
+// Seen in the game (24-12): put at its pose each frame, the free fall ends at once (state -1) and the chute never opens, or
+// only at the second ask, 2.9 s on. Steered there by its speed instead (steer) the fall goes on, 0.05 m off its player, and
+// the chute is open 1.0 s after the first ask, every time. So the copy is steered until it is open (frees).
+constexpr uint64_t kChuteAgainMs = 1800;
+constexpr float kChuteFarM = 12.0f;
+constexpr float kChuteSteer = 2.0f;  // of what it is off, taken back per second
+inline float steer(float playerMps, float offM) { return playerMps - offM * kChuteSteer; }
+constexpr uint64_t kChuteEaseMs = 400;  // then what it fell off its place goes away over this
+constexpr int kChuteTries = 3;
+struct ChuteOpen {
+    enum Do : uint8_t { WAIT, ASK, OPEN, REFUSED };  // OPEN and REFUSED are said once
+    uint64_t at = 0, last = 0;
+    int tries = 0;
+    bool over = false;
+    uint64_t heldAt = 0;  // the canopy open, its copy held at its place again
+    float off[3] = {};    // where it was then, from its place
+
+    // Whether the copy is steered this frame, not put at its pose: in free fall (not asked yet), or not open yet. Too far
+    // from its place (offM) it is put there all the same: one that does not open would fall to the ground.
+    bool frees(float offM) const { return !over && offM < kChuteFarM; }
+    // Open: how much of `off` is still left, 1 to 0.
+    float left(uint64_t now) const {
+        return heldAt && now - heldAt < kChuteEaseMs ? 1.0f - static_cast<float>(now - heldAt) / kChuteEaseMs : 0.0f;
+    }
+
+    // The first try goes out as it starts.
+    void start(uint64_t now) {
+        *this = ChuteOpen{};
+        at = last = now;
+        tries = 1;
+    }
+    Do step(uint64_t now, int state) {
+        if (over || !tries) return WAIT;
+        if (state >= 1 && state <= 3) {
+            over = true;
+            return OPEN;
+        }
+        if (now - last < kChuteAgainMs) return WAIT;
+        if (tries >= kChuteTries) {
+            over = true;
+            return REFUSED;
+        }
+        last = now;
+        ++tries;
+        return ASK;
+    }
+};
+
 struct BoardOut {
     Act act = A_NONE;
     uint16_t veh = 0;

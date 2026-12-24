@@ -1702,6 +1702,8 @@ struct Remote : anim::CopyFight {
     uint64_t diveAt = 0, diveCheckAt = 0;
     int8_t ladderTook = -1;            // ladder_sync: -1 not checked yet, 1 the copy is on the ladder itself, 0 it is not (followed)
     uint8_t chute = 0;                 // stance 4: 1 free fall, 2 chute open
+    anim::ChuteOpen chuteOpening;      // ... and whether the game opened it
+    Entity chuteCanopy{};              // ... and what the copy hangs from (0: nothing)
     uint32_t scenario = 0;             // stance 5: the scenario it plays
     uint64_t stanceAt = 0, fallSince = 0, duckRenew = 0;
     int8_t climbTook = -1;  // climb_follow=anim: -1 not checked yet, 1 the copy plays the climb, 0 it does not (followed)
@@ -2658,6 +2660,9 @@ void onNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& d);
 bool isChuting();
 bool chuteOpen();
 bool chute(Ped copy, int state);
+int chuteState(Ped copy);
+bool chutePlace(Ped copy, Entity& canopy, const float pos[3], float heading, const float vel[3]);
+void chuteOff(Ped copy);
 void forgetInjuredBody(uint16_t net);
 void injuredRemote(uint16_t net, Ped copy, bool injured);
 void drivebyRemote(uint16_t net, Ped copy, bool aiming, const float at[3], uint64_t now);
@@ -4466,6 +4471,8 @@ void dropBlip(Remote& rm) {
 
 void forgetBodyPlayback(Remote& rm) {
     anim::forgetPersistentTasks(rm.stance, rm.chute, rm.scenario);
+    rm.chuteOpening = {};
+    rm.chuteCanopy = Entity{};
     // These observations belong to the materialized body's skeleton, not the
     // player ID. In particular a fallback must not survive a model swap.
     rm.crouchBone = -2;
