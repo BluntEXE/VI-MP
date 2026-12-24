@@ -573,7 +573,11 @@ void reset();
 bool onBlob(uint8_t kind, uint64_t now);
 void step(uint64_t now);
 }
-namespace clearworld { bool command(const std::string& line); }
+namespace clearworld {
+bool command(const std::string& line);
+void doom(Entity ref, bool vehicle);
+std::string peopleHeld(Ped me);
+}
 namespace population { bool carsTheirs(); }
 namespace actionprobe { bool command(const std::string& line); }
 namespace newcars {  // pendingguard.h
@@ -4535,7 +4539,8 @@ void deletePed(Remote& rm) {
             ref = rm.ped;
             ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&ref));
         }
-        // Never clean up by a bare saved handle later: it can be reused by the engine.
+        // Asked again if it stays: not by a bare saved handle, the engine can reuse it (doomStep checks it is the same).
+        if (rm.kind != ENTITY_PLAYER) clearworld::doom(rm.ped, rm.kind == ENTITY_VEHICLE);
         if (rm.kind == ENTITY_PLAYER && ENTITY::DOES_ENTITY_EXIST(rm.ped))
             logf("player copy: disappearance not confirmed (scope=%llu)", (unsigned long long)rm.playerSpawn.occurrence);
     }
@@ -5987,6 +5992,11 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
         // at once: 24 Dec 2026), not a bad model. Marked as one, everybody with it was missing until a restart.
         if (rm.kind == ENTITY_PED) {
             rm.nextSpawnTry = after + (rm.spawnFails >= 8 ? 30000 : rm.spawnFails >= 4 ? 10000 : 3000);
+            static uint64_t heldSaidAt = 0;
+            if (!heldSaidAt || after - heldSaidAt >= 5000) {
+                heldSaidAt = after;
+                logf("person %u refused: %s", id, clearworld::peopleHeld(PLAYER::PLAYER_PED_ID()).c_str());
+            }
             if (rm.spawnFails == 1 || rm.spawnFails % 4 == 0)
                 logf("person %u: spawnPed 0x%016llX refused after %llu ms (try %d), again in %llu s", id, (unsigned long long)model,
                      (unsigned long long)(after - now), rm.spawnFails, (unsigned long long)((rm.nextSpawnTry - after) / 1000));
