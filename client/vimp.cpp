@@ -4649,7 +4649,7 @@ void setState(uint16_t id, Remote& rm, const std::string& st, uint64_t now) {
 
 // Someone where a remote car's copy would appear: the game's create task then waits for the spot and never ends
 // (two tries of 12 s each, 15:07 on 2026-12-10, with us 0.9 m away; ViceHook gives up after 300 ticks and our
-// script stands still meanwhile). Its own driver does not count.
+// script stands still meanwhile). Its own riders do not count.
 const char* spotTaken(uint16_t id, const float at[3]) {
     auto near3 = [&](const Vector3& c) {
         float dx = c.x - at[0], dy = c.y - at[1], dz = c.z - at[2];
@@ -4662,7 +4662,7 @@ const char* spotTaken(uint16_t id, const float at[3]) {
         if (ENTITY::DOES_ENTITY_EXIST(mv.veh) && near3(ENTITY::GET_ENTITY_COORDS(mv.veh, FALSE))) return "our own car is there";
     for (auto& [oid, o] : g_remotes) {
         if (oid == id || !o.spawned || !ENTITY::DOES_ENTITY_EXIST(o.ped)) continue;
-        if (o.kind == ENTITY_PLAYER && o.vehNet == id) continue;
+        if (o.kind != ENTITY_VEHICLE && o.vehNet == id) continue;  // its riders, shared people too
         if (near3(ENTITY::GET_ENTITY_COORDS(o.ped, FALSE))) return o.kind == ENTITY_VEHICLE ? "another car is there" : "a player stands there";
     }
     return nullptr;
@@ -4933,14 +4933,19 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
                 rm.nextSpawnTry = now + 1000;
                 return true;
             }
-            at[2] += 4.0f;
-            float above[3] = {at[0], at[1], at[2]};
-            if (spotTaken(id, above)) {
+            // Higher up when 4 m is taken too: with 40 people and 40 cars at once a car waited 13 to 20 s for it.
+            int up = 0;
+            for (int m = 4; m <= 16 && !up; m += 4) {
+                const float above[3] = {p.pos[0], p.pos[1], p.pos[2] + m};
+                if (!spotTaken(id, above) && !makingAt(id, above)) up = m;
+            }
+            at[2] += static_cast<float>(up);
+            if (!up) {
                 setState(id, rm, std::string("waiting: ") + why, now);
                 rm.nextSpawnTry = now + 1000;
                 return true;
             }
-            logf("vehicle %u: a player's copy stands where it goes: made 4 m above, then put in place", id);
+            logf("vehicle %u: a player's copy stands where it goes: made %d m above, then put in place", id, up);
         }
         uint64_t model = rm.model;
         if (!newcars::room("a player's car copy")) {
