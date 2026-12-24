@@ -7,12 +7,12 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **291** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **250** FiveM-compatible & VI:MP scripting API functions and **24** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 291 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
-| Built-in events | 25 | Server & client lifecycle, player, combat, entity, and NUI events |
+| CFX / VI:MP scripting API | 250 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| Built-in events | 24 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,558 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 63 named by VI:MP |
 | Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
 | Guide-named GTA VI natives | 551 | Unreviewed community guide names (`_...` in NativeDB), also callable in PascalCase |
@@ -45,9 +45,6 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 
 | Function | Why VI:MP wraps/extends it |
 |---|---|
-| `RegisterClientCallback` | Registers a Lua callback that the server can call in this resource. |
-| `TriggerServerCallback` | Calls a server Lua callback and passes the result to fn. Timeout and cooldown are optional. |
-| `TriggerServerCallbackAwait` | Calls a server Lua callback with optional timeout and cooldown, waiting in the current coroutine. |
 | `GetEntityHandleFromStateBagName` | Resolves an entity state bag name against the current entity registry. |
 | `GetEntityStateBagNameFromHandle` | Resolves the state bag name for a live entity without creating a bag. |
 | `PlayerId` | Returns the local player's client-side player index. |
@@ -96,8 +93,6 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `SetVehicleFuelFraction` | Sets a locally controlled tank to a fraction of its capacity. |
 | `GetVehiclePedIsIn` | Returns the vehicle a ped is currently inside (or last used). |
 | `IsPauseMenuActive` | Returns whether the GTA VI pause menu is currently open. |
-| `SetVimpDuiOnEntity` | Shows a DUI on the screen of an object, in place of FiveM's runtime textures. |
-| `SetVimpDuiTexture` | Shows a DUI in every game texture of the given size, for a render target the script made itself. |
 | `SetVimpPageTexture` | Shows a rectangle of the resource pages inside every game texture of the given size instead of over the screen. |
 | `PressVimpGameKey` | The game sees a key held for a moment, as if the player pressed it. |
 | `SetVimpPhonePose` | Puts the game's own phone in the local player's hand in one of the game's phone states, or away. |
@@ -107,6 +102,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `GetVimpPageTextureInfo` | Describes what SetVimpPageTexture is doing: pictures, copies, the kept texture and why a copy was skipped. |
 | `GetVimpPageTextureCopies` | Counts the page pictures copied into game textures, so a script can tell the page really shows. |
 | `SetControlNormal` | Partial wrapper supporting control 249 (INPUT_PUSH_TO_TALK) for voice resources such as pma-voice. |
+| `GetGamepadAxes` | Reads the two controller sticks from ViceHook in the range -1 to 1. |
 | `GetVimpMovementInput` | Reads a movement key and short taps that would otherwise fall between client script ticks. |
 | `IsVimp` | VI:MP extension: reliably detects that a resource is running on VI:MP. |
 | `GetVimpServerTime` | VI:MP extension: returns the shared server clock, the same on the server and on every connected client. |
