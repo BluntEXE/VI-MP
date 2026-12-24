@@ -4639,13 +4639,18 @@ impl Core {
                 }
             }
         }
+        let mut body_of = None;  // the dead player who sat there (names_a_held_seat)
         if vnet != 0 {
             if let Some(e) = self.entities.get_mut(&vnet).filter(|e| e.kind == ENTITY_VEHICLE) {
                 let had = e.seats.insert(seat, (id, now, true));
                 if had.map(|h| h.0) != Some(id) {
                     news.push((vnet, seat, id));
+                    body_of = had.map(|h| h.0).filter(|h| self.players.get(h).is_some_and(|p| p.dead));
                 }
             }
+        }
+        if let Some(h) = body_of {
+            self.seat_taken_from(h, vnet, seat, id);
         }
         for (net, s, p) in news {
             self.seat_news(net, s, p);
@@ -4668,7 +4673,7 @@ impl Core {
         // is the vehicle: its game may have mistaken that vehicle for one of its own (a parked car of the same model
         // close by), and taking it would hand the car over and wreck it for the one who drives it.
         let held = self.entities.get(&vnet).and_then(|e| e.seats.get(&seat)).and_then(|&(h, since, said)| {
-            (h != id && self.players.contains_key(&h) && (said || now.saturating_sub(since) < SEAT_HOLD_MS)).then_some(h)
+            (h != id && self.players.get(&h).is_some_and(|p| !p.dead) && (said || now.saturating_sub(since) < SEAT_HOLD_MS)).then_some(h)
         });
         let Some(h) = held else { return false };
         let (who, holder) = (self.who(id), self.who(h));
@@ -4905,7 +4910,7 @@ impl Core {
     }
 
     /// A player asks for (or leaves) a seat: refused if the vehicle is unknown, the player is beyond
-    /// SEAT_REACH of it, or someone else holds the seat; else it is theirs (told to all who see the vehicle),
+    /// SEAT_REACH of it, or someone else who is alive holds the seat; else it is theirs (told to all who see the vehicle),
     /// and the driver's seat of a vehicle with no driver makes them its owner.
     fn on_seat_request(&mut self, id: u16, net: u16, seat: i8, take: bool) {
         let now = self.now;
@@ -4943,16 +4948,37 @@ impl Core {
         if !near {
             return refuse(self, blob::SEAT_TOO_FAR, 0);
         }
+        let mut body_of = None;
         if let Some(&(h, since, said)) = e.seats.get(&seat) {
-            if h != id && self.players.contains_key(&h) && (said || now.saturating_sub(since) < SEAT_HOLD_MS) {
-                return refuse(self, blob::SEAT_TAKEN, h);
+            if h != id && (said || now.saturating_sub(since) < SEAT_HOLD_MS) {
+                match self.players.get(&h) {
+                    Some(p) if p.dead => body_of = Some(h),
+                    Some(_) => return refuse(self, blob::SEAT_TAKEN, h),
+                    None => {}
+                }
             }
         }
         self.entities.get_mut(&net).unwrap().seats.insert(seat, (id, now, false));
+        if let Some(h) = body_of {
+            self.seat_taken_from(h, net, seat, id);
+        }
         self.seat_news(net, seat, id);
         if seat == -1 {
             self.driver_takes(net, id);
         }
+    }
+
+    /// `id` has the seat `victim` sat in, pulled out by a jack or dead there: its game is told (blob::SEAT_JACKED, it gets
+    /// its ped out), and may go on naming the seat for JACK_HOLD_MS.
+    fn seat_taken_from(&mut self, victim: u16, net: u16, seat: i8, id: u16) {
+        let now = self.now;
+        if let Some(e) = self.entities.get_mut(&net) {
+            e.jacked.insert(seat, (victim, now + JACK_HOLD_MS));
+        }
+        let how = if self.players.get(&victim).is_some_and(|p| p.dead) { "who is dead" } else { "a jack" };
+        let (a, b) = (self.who(id), self.who(victim));
+        self.log.push(format!("vehicle {net}: {a} takes seat {seat} from {b} ({how})"));
+        self.blob_to(victim, blob::KIND_SEAT, &blob::seat(net, seat, id, blob::SEAT_JACKED));
     }
 
     /// A player asks to take a seat from the player in it (a jack). With vimp_jacking on and the asker within
@@ -4966,7 +4992,7 @@ impl Core {
             Some((h, since, said)) if h != id && self.players.contains_key(&h) && (said || now.saturating_sub(since) < SEAT_HOLD_MS) => h,
             _ => return self.on_seat_request(id, net, seat, true),
         };
-        if !self.cfg.jacking {
+        if !self.cfg.jacking && !self.players.get(&victim).is_some_and(|p| p.dead) {
             let name = self.who(id);
             self.log.push(format!("vehicle {net}: seat {seat} refused to {name}: jacking is off (vimp_jacking)"));
             self.blob_to(id, blob::KIND_SEAT, &blob::seat(net, seat, victim, blob::SEAT_TAKEN));
@@ -4983,10 +5009,7 @@ impl Core {
         }
         let e = self.entities.get_mut(&net).unwrap();
         e.seats.insert(seat, (id, now, false));
-        e.jacked.insert(seat, (victim, now + JACK_HOLD_MS));
-        let (a, b) = (self.who(id), self.who(victim));
-        self.log.push(format!("vehicle {net}: {a} takes seat {seat} from {b} (a jack)"));
-        self.blob_to(victim, blob::KIND_SEAT, &blob::seat(net, seat, id, blob::SEAT_JACKED));
+        self.seat_taken_from(victim, net, seat, id);
         self.seat_news(net, seat, id);
         if seat == -1 {
             self.driver_takes(net, id);

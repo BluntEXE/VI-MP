@@ -625,7 +625,7 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 | Convar | Type | Default | Values | Description |
 |---|---|---|---|---|
 | `vimp_pvp` | `set` | `on` | `on` \| `opt-in` \| `teams` \| `off` | Built-in player damage rule. |
-| `vimp_jacking` | `set` | `on` | `on` \| `off` | Allow pulling another player out of a vehicle seat. |
+| `vimp_jacking` | `set` | `on` | `on` \| `off` | Allow pulling another player out of a vehicle seat. The seat of a dead player can always be taken. |
 | `vimp_weapon_drops` | `set` | `on` | `on` \| `off` | Synced ground weapon drops on death/drop. |
 | `vimp_features` | (automatic) | from the resources | names with commas, or `none` | Replicated by the server itself: which of `chat`, `playerlist`, `playernames`, `playerblips` are on for every client (a started resource of that name, or `provide`). Not for `server.cfg`. |
 | `vimp_builtin_ui` | `setr` | `on` | `on` \| `off` | Turn **all** built-in VI:MP HUD elements off on clients. |

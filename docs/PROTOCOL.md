@@ -263,7 +263,8 @@ blob, takes part; an older client or server ignores the blob and everything stay
   vehicle, i8 seat, u16 player (0: free), u8 result: 0 the seat's state (to everyone who takes part and
   sees the vehicle), or to the asker alone 1 taken (by player), 2 too far (over 12 m), 3 no such vehicle;
   4 jacked, to the player pulled out alone (player: who took it; their game gets them out).
-  A jack is given when the server's `vimp_jacking` is on (default) and the asker is within 12 m; else it is
+  A player who is dead (its HEALTH node) holds no seat: any of these takes it, whatever `vimp_jacking` says, and its
+  game is told as after a jack. A jack is given when the server's `vimp_jacking` is on (default) and the asker is within 12 m; else it is
   refused as a take would be (an older server reads 2 as a take). For 6 s after, the VEHICLE node of the
   player pulled out naming that seat does not take it back.
   A seat asked for is held 10 s for the player's VEHICLE node to say they sit there; the VEHICLE node

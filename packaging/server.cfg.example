@@ -61,7 +61,7 @@
 # Players change it with /passive, /pvp, /pvp status (and /team N).
 #set vimp_pvp "on"
 # Whether a player may pull another player out of a car seat and take it (as in the game): on or off.
-# Off: that seat is refused, and the player is sent to a free seat. Default: on.
+# Off: that seat is refused, and the player is sent to a free seat. A dead player's seat can always be taken. Default: on.
 #set vimp_jacking "on"
 # Weapons dropped by players lie on the ground for everyone and the first to pick one up gets it: on or off.
 # Default: on.
