@@ -1961,7 +1961,7 @@
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const v = visible(); const i = v.findIndex((s) => s.id === st.sel);
       const n = v[Math.min(v.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))];
-      if (n) { st.sel = n.id; drawList(); e.preventDefault(); }
+      if (n) { st.sel = n.id; drawList(); $('#rows tr.sel').scrollIntoView({ block: 'nearest' }); e.preventDefault(); }
     }
   });
 
