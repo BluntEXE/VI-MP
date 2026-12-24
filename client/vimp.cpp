@@ -4935,11 +4935,16 @@ void spawnFiber() {
 
 // The remote's own model, never another one; never given up: every 3 s, then every 10 s after four failures and
 // every 30 s after eight. Not while someone stands where it goes.
+// While the game refuses cars (it stopped at some 85 copies on 24 Dec 2026) each asked for holds a fiber for 300 frames,
+// 7 s, and seven at once left none for the people: then one car at a time, until one is made again.
+bool g_carsRefused = false;
+
 bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     SpawnJob got;
     if (!spawnResult(id, rm, got)) {
         if (beingMade(id, rm)) return false;
         if (!rm.haveInfo) return false;  // its model first
+        if (g_carsRefused && jobsOf(true) > 0) return false;
         // Asked for while the slots are taken too, so it is in when its turn comes.
         const player_spawn::Load load = prepareModel(g_worldModels, rm.model, now);
         if (load == player_spawn::Load::retry) {
@@ -5000,6 +5005,7 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     uint64_t after = got.done;
     if (!ok || !v.valid()) {
         ++rm.spawnFails;
+        g_carsRefused = true;
         // The waits grow: the same model is not worth asking for every 3 s.
         rm.nextSpawnTry = after + (rm.spawnFails >= 8 ? 30000 : rm.spawnFails >= 4 ? 10000 : 3000);
         logf("vehicle %u: spawnVehicle 0x%016llX failed after %llu ms (try %d); trying again in %d s, its driver hidden meanwhile",
@@ -5025,6 +5031,7 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     rm.carBoat = -1;
     rm.carAirSince = 0;
     rm.spawnFails = 0;
+    g_carsRefused = false;
     newcars::made(v);
     setState(id, rm, "made", after);
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
