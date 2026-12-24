@@ -116,6 +116,77 @@ export 'openMenu'
 - Exported functions may call `Wait()`, and Lua functions/callbacks can be passed across resource boundaries as function references.
 - An export or a passed function that waits still gives its results to the caller: a caller in a thread waits for them, a JavaScript or C# caller gets a promise or task. As in FiveM, a caller outside a thread (such as the top of a script file) cannot wait and gets the `__cfx_async_retval` table instead.
 
+### Network callbacks (Lua)
+
+Use the same resource on both sides. A server handler gets the player's ID from the connection as its first
+argument. Check permissions and validate all client arguments and results on the server, just as for network
+events. Never use a client response as proof of ownership or permission.
+
+```lua
+-- server.lua
+RegisterServerCallback('myName', function(playerId)
+    return GetPlayerName(playerId)
+end)
+
+RegisterCommand('display', function(playerId)
+    if playerId == 0 then return end
+    TriggerClientCallback({ name = 'displayMode', timeout = 1500 }, playerId, function(mode, reason)
+        if mode == 'compact' or mode == 'full' then print(mode)
+        elseif mode == nil then print(reason) end
+    end)
+end)
+```
+
+| Server function | Behavior |
+|---|---|
+| `RegisterServerCallback(name, fn)` | Run `fn(playerId, ...)` when the [client](CLIENT-API.md#network-callbacks-lua) requests this method. The handler may use `Wait` and return multiple values. |
+| `TriggerClientCallback(name, playerId, fn, ...)` | Ask one connected player. The completion runs in its own script thread. Capture the ID locally if needed. |
+| `TriggerClientCallbackAwait(name, playerId, ...)` | Yield the calling script thread until completion. Use inside a thread or a handler that can call `Wait`. |
+
+Both forms deliver the handler's return values in order, including `false`, intervening or trailing `nil` and
+zero results. Failure delivers `nil, reason`. Reserve that pair for failures in your own return convention.
+
+All four trigger functions accept either a method name or an options table in the **first** argument.
+Use `{ name = 'displayMode', timeout = 1500, cooldown = 300 }` to wait up to 1,500 ms and suppress
+repeated requests for 300 ms. The caller handles both options locally. User arguments, including tables
+with the same keys, are passed through as usual.
+
+| Option | Meaning |
+|---|---|
+| `name` | Required method name. Register the handler with this string. |
+| `timeout` | Optional integer from 1 to 2,147,483,647 ms. Takes precedence over `vimp_callback_timeout_ms` for this request. |
+| `cooldown` | Optional integer from 0 to 2,147,483,647 ms. Zero or omitted disables the check for this call. |
+
+The cooldown starts when a request is sent. Calls opting in share a window for the same resource,
+method and destination. A suppressed call sends no event and does not extend the window. Receiving
+a reply or timing out does not clear it. A disconnect clears that player's windows. Enforce server-side
+limits independently of the caller's cooldown.
+
+Use `setr vimp_callback_timeout_ms 8000` in `server.cfg` to change the default on both sides.
+`set` only changes the server default. Each call reads the current value when it starts. A missing or
+out-of-range value falls back to 5,000 ms. A reply starts the completion function during event dispatch.
+An `Await` call resumes on a script tick. A busy runtime can delay either.
+
+| Reason | Meaning |
+|---|---|
+| `timeout` | No valid reply before the deadline. This includes older peers or resources that have never used the callback API. |
+| `cooldown` | A previous request is still within its local cooldown. The completion runs on the next script tick. |
+| `disconnected` | The server's target is unavailable or has left. Calls made to an unavailable player complete on the next script tick. |
+| `not_found` | The remote resource has initialized callbacks but has no handler with this name. |
+| `busy` | This peer already has 64 running handlers in the receiving resource. |
+| `handler_error` | The handler failed or could not encode its result. The details stay on the side that ran it. |
+
+Names are case-sensitive strings of 1–128 bytes. Invalid arguments, duplicate registrations, broadcast
+targets and more than 1,024 pending calls in a resource raise a local error. Send data supported by network
+events. Do not send functions or function references. The usual [event limits](PROTOCOL.md#limits-on-a-clients-events)
+apply to requests and replies. Wait for the client resource to signal that it is ready before calling it.
+At `playerJoining` the client may still be loading scripts. If an ID is reused in the same receive batch
+as a disconnect, callback traffic for that ID is discarded for that batch. A new request can time out.
+Stopping a resource discards its pending calls. Replies from another player and late or duplicate replies are
+ignored. A timeout or disconnect ends the wait on the caller's side. The remote code can still run, so take
+care when retrying operations with side effects. A handler that never returns holds a slot until disconnection
+or resource shutdown.
+
 ### State bags
 
 | API | Side | Arguments & units | Returns | Notes |
@@ -651,6 +722,7 @@ The `jumptest` resource (`server-data/resources/jumptest`) goes through several 
 | `vimp_tick_hz` | `20` | **Hz** (`10..128`) | Server snapshot tick rate. |
 | `vimp_relay_batch_ms` | `10` | **ms** (`0..50`) | Relay coalescing window (`0` = no batching). |
 | `vimp_recv_batch` | `64` | datagrams (`1..1024`) | Max UDP datagrams drained per server loop pass. |
+| `vimp_callback_timeout_ms` | `5000` | ms (`1..2147483647`) | Default wait for [Lua callback replies](#network-callbacks-lua). Use `setr` to apply it on clients too. |
 | `vimp_net_budget_kbps` | `512` | **kbit/s** (`0` = uncapped) | Per-client outbound bandwidth cap for entity poses (the priority scheduler). |
 | `vimp_max_dgram_bytes` | `1200` | **bytes** (`512..1400`) | Max UDP payload size per datagram. |
 | `vimp_move_max_speed` | `150` | **m/s** (`>0`) | Always-on, detection-only player movement report threshold. Accepted poses are sampled using server time over windows of at least one second; exceeding the threshold logs and emits `playerMoveSuspicious` without changing the relay. |
