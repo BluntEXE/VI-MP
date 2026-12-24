@@ -684,7 +684,24 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             }
         }
         const bool hung = rm.chuteCanopy.valid();
-        const bool hangs = polishsync::chutePlace(rm.ped, rm.chuteCanopy, p.pos, p.heading, p.vel);
+        bool hangs = false;
+        const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+        const float offX = c.x - p.pos[0], offY = c.y - p.pos[1], offZ = c.z - p.pos[2];
+        if (rm.chuteOpening.frees(std::sqrt(offX * offX + offY * offY + offZ * offZ))) {
+            rm.chuteCanopy = Entity{};
+        } else {
+            // Put back at its place from where the opening left it, not at once.
+            anim::ChuteOpen& open = rm.chuteOpening;
+            if (open.over && !open.heldAt) {
+                open.heldAt = now;
+                open.off[0] = offX;
+                open.off[1] = offY;
+                open.off[2] = offZ;
+            }
+            const float left = open.left(now);
+            const float at[3] = {p.pos[0] + open.off[0] * left, p.pos[1] + open.off[1] * left, p.pos[2] + open.off[2] * left};
+            hangs = polishsync::chutePlace(rm.ped, rm.chuteCanopy, at, p.heading, p.vel);
+        }
         if (hangs != hung) logf("stance: player %u (%s) %s", id, rm.name.c_str(), hangs ? "hangs from its canopy" : "let go of its canopy");
         return true;
     }

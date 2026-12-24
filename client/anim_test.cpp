@@ -493,10 +493,14 @@ void chuteOpenTests() {
     C c;
     CHECK(c.step(500, 0) == C::WAIT);  // not asked yet
     c.start(1000);
-    CHECK(c.tries == 1 && c.step(1016, 0) == C::WAIT && c.step(1699, -1) == C::WAIT);
-    CHECK(c.step(1700, 0) == C::ASK && c.tries == 2 && c.step(1716, 0) == C::WAIT);
-    CHECK(c.step(1900, 1) == C::OPEN && c.over);
-    CHECK(c.step(1916, 1) == C::WAIT && c.step(9000, 0) == C::WAIT);  // over: never asked again
+    CHECK(c.tries == 1 && c.step(1016, 0) == C::WAIT && c.step(999 + kChuteAgainMs, -1) == C::WAIT);
+    CHECK(c.frees(0.0f) && c.frees(kChuteFarM - 1.0f) && !c.frees(kChuteFarM));  // falling by itself while it opens
+    CHECK(c.step(1000 + kChuteAgainMs, 0) == C::ASK && c.tries == 2 && c.step(1016 + kChuteAgainMs, 0) == C::WAIT);
+    CHECK(c.step(3000, 1) == C::OPEN && c.over && !c.frees(0.0f));
+    CHECK(c.left(3000) == 0.0f);  // not held yet
+    c.heldAt = 3000;
+    CHECK(c.left(3000) == 1.0f && c.left(3000 + kChuteEaseMs / 2) == 0.5f && c.left(3000 + kChuteEaseMs) == 0.0f);
+    CHECK(c.step(3016, 1) == C::WAIT && c.step(9000, 0) == C::WAIT);  // over: never asked again
     for (int open : {1, 2, 3}) {
         c.start(1000);
         CHECK(c.step(1050, open) == C::OPEN);
