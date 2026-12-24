@@ -12,7 +12,7 @@ body:
     attributes:
       label: VI:MP version
       description: The same for the game, the server and the bots.
-      placeholder: "0.3.9-beta.2"
+      placeholder: "0.3.9-beta.3"
     validations:
       required: true
   - type: input
