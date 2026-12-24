@@ -227,7 +227,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | R1 | A player dies (any cause) | Done | | 100 |
-| R2 | Dying in a car, on a bike, in the water, in the air | Partial | | 50 |
+| R2 | Dying in a car, on a bike, in the water, in the air | Partial | The body stays in its seat or falls as each game has it. A dead player no longer holds the seat: the car or bike can be taken at once, also with `vimp_jacking` off, and the copy of who takes it sits down instead of standing where it was while the car drove off. Checked on a simulated network (six ways of taking the wheel); not yet checked in the game | 55 |
 | R3 | Respawning somewhere else | Done | | 100 |
 | R4 | Kill feed | Done | | 100 |
 | R5 | A player joins near me | Done | | 100 |
@@ -240,7 +240,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | Q1 | A steady 30–80 ms | Done | | 100 |
-| Q2 | 150–300 ms | Partial | Cars: what helps a copy through bends and braking (#626) fades out once its newest pose is 0.1 to 0.15 s old, so at about 190 ms of ping a player saw little of it. A passenger seated by a resource keeps the seat at 300 ms (6 of 6 rides, with a bot) | 50 |
+| Q2 | 150–300 ms | Partial | Cars: what helps a copy through bends and braking (#626) now works for as long as the car is carried past its newest pose (300 ms by default, #697); it stopped at 0.15 s before, so at about 190 ms of ping a player saw little of it. A passenger seated by a resource keeps the seat at 300 ms (6 of 6 rides, with a bot) | 50 |
 | Q3 | Jitter (10–150 ms swings) | Done | The delay adapts to the line | 100 |
 | Q4 | 5–30 % packet loss | Done | Tested at 30 % in simulation | 100 |
 | Q5 | A spike: 1–3 s with nothing | Untested | A player stops in 150 ms; a car carries on briefly, brakes, then is eased back | 80 |

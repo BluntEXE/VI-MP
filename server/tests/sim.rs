@@ -2877,6 +2877,51 @@ mod handover {
         assert_eq!(w.core.seat_holder(car, 0), Some(w.id(b)));
     }
 
+    /// The one at the wheel dies there. Its body may have fallen out in the other's game, so it asks for a seat it sees
+    /// free (`way` 0), pulls the body out (1), or is in it already and only its VEHICLE node says so (2).
+    #[test]
+    fn a_dead_player_does_not_hold_its_seat() {
+        for (way, jacking) in [(0, true), (1, true), (2, true), (0, false), (1, false), (2, false)] {
+            let xs = [0.0, 4.0, 6.0];
+            let (mut w, ids, car) = setup(Conditions::PERFECT, 10, &xs);
+            w.core.cfg.jacking = jacking;
+            let (a, b, c) = (ids[0], ids[1], ids[2]);
+            let (ida, idb) = (w.id(a), w.id(b));
+            let ask = |w: &mut World| {
+                match way {
+                    0 => w.cl[b].request_seat(car, -1, true),
+                    1 => w.cl[b].request_seat_jack(car, -1),
+                    _ => w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, -1)),
+                }
+                w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            };
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[a].set_node(ida, NODE_HEALTH, vimp_proto::health(200, false));
+            w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            // Alive, it keeps its seat (a jack aside).
+            if way != 1 {
+                ask(&mut w);
+                assert_eq!(w.core.seat_holder(car, -1), Some(ida), "way {way}: {:?}", w.core.log);
+                w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(0, 0));
+            }
+            w.cl[a].set_node(ida, NODE_HEALTH, vimp_proto::health(0, true));
+            w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(w.core.seat_holder(car, -1), Some(ida), "dead, it still sits there until someone wants the seat");
+            ask(&mut w);
+            assert_eq!(w.core.seat_holder(car, -1), Some(idb), "way {way}, jacking {jacking}: {:?}", w.core.log);
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "the new driver drives it");
+            assert_eq!(w.cl[a].jacked, vec![(car, -1, idb)], "the dead one's game is told");
+            assert_eq!(w.cl[c].seats.get(&(car, -1)), Some(&idb), "and so is everyone else's");
+            // It is revived where it lay, its game still naming the seat: the new driver keeps it.
+            w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, -1));
+            w.run(8000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[a].set_node(ida, NODE_HEALTH, vimp_proto::health(200, false));
+            w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(car, -1));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(w.core.seat_holder(car, -1), Some(idb), "way {way}: {:?}", w.core.log);
+        }
+    }
+
     #[test]
     fn an_older_client_keeps_its_car_and_is_sent_none_of_this() {
         let mut w = World::new(Conditions::PERFECT, 7);
