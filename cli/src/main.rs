@@ -1350,8 +1350,6 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         env.insert("VIMP_NAME".into(), n.clone());
     }
     env.insert("VIMP_FREEROAM".into(), if freeroam { "1" } else { "0" }.into());
-    // The client lifts the map's fog early only when it is not the player's own save (client/mapreveal.h).
-    env.insert("VIMP_NEW_GAME".into(), if freeroam && fresh && !own_save { "1" } else { "0" }.into());
     // vimp.asi starts this vimp.exe (`vimp nui`) to show resource pages.
     if let Ok(me) = std::env::current_exe() {
         env.insert("VIMP_NUI_HOST".into(), me.display().to_string());
