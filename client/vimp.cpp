@@ -11297,7 +11297,9 @@ void tickBody() {
             const float x = kit::u(c.x), y = kit::u(c.y);
             if (c.kind == resource_draw::Command::Rect) {
                 kit::rect(x, y, kit::u(c.width), kit::u(c.height), c.colour, c.alpha);
-            } else {
+            } else if (c.kind == resource_draw::Command::Plate) {
+                kit::plate(x, y, kit::u(c.width), kit::u(c.height), c.colour, c.alpha);
+            } else if (c.kind == resource_draw::Command::Text) {
                 const float size = kit::u(c.size);
                 const float width = kit::plainMeasure(c.text, size);
                 const float left = c.align == 1 ? x - width / 2 : (c.align == 2 ? x - width : x);
