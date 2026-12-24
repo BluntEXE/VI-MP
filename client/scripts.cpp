@@ -3010,6 +3010,30 @@ int l_set_vehicle_tuning_part(lua_State* L) {
     return 1;
 }
 
+int l_get_vehicle_drivetrain(lua_State* L) {
+    const Entity v = entityOf(luaL_checkinteger(L, 1));
+    drivetrain::Readings r;
+    if (const char* reason = g_env.getDrivetrain ? g_env.getDrivetrain(v, r) : "not available") {
+        lua_pushnil(L);
+        lua_pushstring(L, reason);
+        return 2;
+    }
+    lua_createtable(L, 0, 14);
+    const std::pair<const char*, int> whole[] = {{"gear", r.gear}, {"nextGear", r.next}, {"gears", static_cast<int>(r.ratios.size())}};
+    for (const auto& f : whole) { lua_pushinteger(L, f.second); lua_setfield(L, -2, f.first); }
+    const std::pair<const char*, float> numbers[] = {
+        {"finalDrive", r.finalDrive}, {"clutch", r.clutch}, {"rpm", r.rpm}, {"idleRpm", r.idleRpm}, {"maxRpm", r.maxRpm},
+        {"load", r.load}, {"temperature", r.temperature}};
+    for (const auto& f : numbers) { lua_pushnumber(L, f.second); lua_setfield(L, -2, f.first); }
+    if (r.turbo >= 0) { lua_pushnumber(L, r.turbo); lua_setfield(L, -2, "turbo"); }
+    lua_pushboolean(L, r.hasReverse); lua_setfield(L, -2, "hasReverse");
+    lua_pushboolean(L, r.electric); lua_setfield(L, -2, "electric");
+    lua_createtable(L, static_cast<int>(r.ratios.size()), 0);
+    for (size_t i = 0; i < r.ratios.size(); ++i) { lua_pushnumber(L, r.ratios[i]); lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1)); }
+    lua_setfield(L, -2, "ratios");
+    return 1;
+}
+
 // Garage storage uses the same opaque VDF1 bytes as the built-in vehicle sync.
 int l_get_vehicle_deformation(lua_State* L) {
     Entity v = entityOf(luaL_checkinteger(L, 1));
@@ -4233,6 +4257,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"GetVehicleTuningSlot", l_get_vehicle_tuning_slot},
         {"SetVehicleTuningPart", l_set_vehicle_tuning_part},
         {"GetTuningPartSlot", l_get_tuning_part_slot},
+        {"GetVehicleDrivetrain", l_get_vehicle_drivetrain},
         {"GetVehicleDeformationData", l_get_vehicle_deformation},
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
         {"SetIdleCamEnabled", l_set_idle_cam_enabled},

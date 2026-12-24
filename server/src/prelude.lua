@@ -1634,6 +1634,40 @@ if not IS_SERVER then
 	end
 	function SetVehicleFuelLevel(vehicle, litres) return setFuel(vehicle, litres, true) end
 	function SetVehicleFuelFraction(vehicle, fraction) return setFuel(vehicle, fraction, false) end
+	-- FiveM's readings of the engine and the gearbox, out of GetVehicleDrivetrain (client/drivetrain.h). As FiveM's:
+	-- reverse is gear 0, the rpm is a fraction of the highest, and a vehicle that cannot be read gives 0.
+	local function drivetrain(vehicle)
+		return math.type(vehicle) == 'integer' and GetVehicleDrivetrain(vehicle) or nil
+	end
+	function GetVehicleCurrentGear(vehicle)
+		local d = drivetrain(vehicle)
+		return d and math.max(0, d.gear) or 0
+	end
+	function GetVehicleNextGear(vehicle)
+		local d = drivetrain(vehicle)
+		return d and math.max(0, d.nextGear) or 0
+	end
+	function GetVehicleHighGear(vehicle)
+		local d = drivetrain(vehicle)
+		return d and d.gears or 0
+	end
+	function GetVehicleCurrentRpm(vehicle)
+		local d = drivetrain(vehicle)
+		return d and math.min(1.0, d.rpm / d.maxRpm) or 0.0
+	end
+	function GetVehicleClutch(vehicle)
+		local d = drivetrain(vehicle)
+		return d and d.clutch or 0.0
+	end
+	function GetVehicleEngineTemperature(vehicle)
+		local d = drivetrain(vehicle)
+		return d and d.temperature or 0.0
+	end
+	-- Forward gears only.
+	function GetVehicleGearRatio(vehicle, gear)
+		local d = drivetrain(vehicle)
+		return d and d.ratios[gear] or 0.0
+	end
 	function GetVehiclePedIsIn(ped, last)
 		if last then
 			local f = nat('GetPlayersLastVehicle')

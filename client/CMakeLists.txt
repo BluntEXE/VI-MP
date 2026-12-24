@@ -384,6 +384,10 @@ target_compile_options(trains_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(fuel_test fuel_test.cpp)
 target_compile_options(fuel_test PRIVATE /W4 /EHsc /utf-8)
 
+# drivetrain_test: a vehicle's engine and gearbox readings (drivetrain.h), no game.
+add_executable(drivetrain_test drivetrain_test.cpp)
+target_compile_options(drivetrain_test PRIVATE /W4 /EHsc /utf-8)
+
 # blast_test: an explosion that throws our ped (blast.h), no game.
 add_executable(blast_test blast_test.cpp)
 target_compile_options(blast_test PRIVATE /W4 /EHsc /utf-8)
