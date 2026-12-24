@@ -212,7 +212,7 @@ The settings most servers touch (all of them, with defaults, are in
 | `sets gametype` | none | The mode the launcher shows, when it is not one of those three: shown as written (for example `Survival`). A server that says neither is listed as freeroam |
 | `sets mapname` | none | Map name for server panels. Server resources can update this and the mode with [browser label natives](RESOURCES.md#server-browser-labels) |
 | `vimp_pvp` | `on` | `on`, `opt-in` (`/pvp`), `teams` (`/team N`) or `off` |
-| `vimp_worldsync` | `off` | The game's own people, traffic and parked cars. `on`: shared, every player sees the same ones; `off`: none, only players and their cars |
+| `vimp_worldsync` | `off` | The game's own people, traffic, parked cars and trains. `on`: shared, every player sees the same ones; `off`: none, only players and their cars |
 | `vimp_npc_density` | `0.5` | With `vimp_worldsync` on, how many people: a share of the game's usual number (0 to 1; 0: none) |
 | `vimp_traffic_density` | `0.5` | The same for moving and parked cars |
 | `vimp_spawn` | the game's start | Where players start: `x,y,z[,heading]` |

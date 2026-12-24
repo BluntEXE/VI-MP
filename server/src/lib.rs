@@ -3250,7 +3250,7 @@ impl Core {
                         p.veh_doors = true;
                         self.blob_to(id, blob::KIND_HELLO_VEH_DOORS, &[]);
                     }
-                    blob::KIND_HELLO_TRAINS if !p.trains.on && body.is_empty() => {
+                    blob::KIND_HELLO_TRAINS if !p.trains.on && self.cfg.worldsync && body.is_empty() => {
                         p.trains.on = true;
                         self.blob_to(id, blob::KIND_HELLO_TRAINS, &[]);
                     }

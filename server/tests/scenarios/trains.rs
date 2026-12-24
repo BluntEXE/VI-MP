@@ -16,6 +16,7 @@ fn told(w: &World, i: usize) -> Vec<(u16, f32)> {
 fn everyone_near_gets_the_trains_of_the_lowest_id() {
     for seed in 1..=6 {
         let mut w = World::new(Conditions::bad(0.30), seed);
+        w.core.cfg.worldsync = true;
         let i: Vec<usize> = ["A", "B", "C", "Far", "Old"].iter().map(|n| w.add(n)).collect();
         for k in 0..4 {
             w.cl[i[k]].send_blob(blob::KIND_HELLO_TRAINS, &[]);

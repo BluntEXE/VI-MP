@@ -135,7 +135,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | K4 | Helicopters: rotor, landing, hovering | Untested | | 75 |
 | K5 | Planes: take-off, landing gear, flaps, landing | Untested | | 75 |
 | K6 | Jumping out of a plane, parachute | Untested | | 75 |
-| K7 | Trains, trams | Untested | The game runs its trains again (they were off), and of the players near each other the one with the lowest id has theirs shown: the other games put their own trains on the track there and keep them there by their speed. In a test with no game, 150 ms late and with a stop at a station, a train is about 1 m off at most. A game with no train of its own yet shows none until one appears, and it can look different (other cars). The trains' natives were read in the exe and never seen working in the game. A player inside a train is shown without a seat; one who walks on it is not held to it | 50 |
+| K7 | Trains, trams | Off | With the server's `vimp_worldsync` on (off by default: no trains at all). The game runs its trains again, and of the players near each other the one with the lowest id has theirs shown: the other games put their own trains on the track there and keep them there by their speed. In a test with no game, 150 ms late and with a stop at a station, a train is about 1 m off at most. A game with no train of its own yet shows none until one appears, and it can look different (other cars). The trains' natives were read in the exe and never seen working in the game. A player inside a train is shown without a seat; one who walks on it is not held to it | 50 |
 | K8 | Lowriders, hydraulics, special vehicles | Missing | | 0 |
 
 ## Collisions between what two games control

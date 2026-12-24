@@ -484,7 +484,7 @@ pub const KIND_HELLO_DAMAGE: u8 = 84;
 /// the victim, nor to the player whose game runs the person: they see it themselves.
 pub const KIND_DAMAGE: u8 = 85;
 /// Empty both ways, after WELCOME. Client: "I tell where my game's trains are, and
-/// put them where I am told". Server, in answer: "I pass KIND_TRAINS on". With an older server the game runs no trains.
+/// put them where I am told". Server, in answer: "I pass KIND_TRAINS on", only with vimp_worldsync on. With no answer the game runs no trains.
 pub const KIND_HELLO_TRAINS: u8 = 86;
 /// Client to server, about four times a second (see `trains`): where my game's trains are. The server passes it, with
 /// `u16` the sender's id before it, to the players who follow the sender: for each, the lowest id of those in its routing
