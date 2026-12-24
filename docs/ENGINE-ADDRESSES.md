@@ -127,6 +127,7 @@ is called; without the picker, carried weapons are only left off the copies' bod
 |---|---|---|
 | `0x532BD0` | Picks the attach point to carry an item at: (ped, item GUID, weapon data, 2) -> point, -1 none | `56 57 53 48 81 EC D0 01 00 00 41 83 F9 02 0F 85` |
 | `0x532B80` | Equip request: (equip component + `0x10`, item GUID, point, request) -> taken. Point 0 draws the weapon | `48 83 EC 68 C4 C1 7C 10 01 48 8D 44 24 30 C5 FC` |
+| `0xBA2F00` | Whether an entity is drawn, for one reason: (entity, reason, drawn, 1). Reason 4 is the stowed weapon's: the game's stowing (`0x19F1E48`) sets it to what `0x255FD10` says, no for a ped that is not our player | `41 57 41 56 41 54 56 57 55 53 48 83 EC 20 44 8B` |
 
 - The GUID is at `+0x20` of an inventory item, its weapon data at `+0x78`.
 - The game's own stowing (`0x532810`) calls both, with a request of zeros but `3` at `+0x04` and `1` at `+0x11`.
