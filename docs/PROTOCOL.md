@@ -564,7 +564,7 @@ makes it anew, and leave it to their own game once it rests or nothing was said 
 ## The game's own people (NPCs)
 
 A client that sends blob HELLO_NPCS and is answered shares the people its game made near it (`client/npcsync.h`):
-the nearest on foot within `npc_radius`, at most the number in the answer (`vimp_npc_max`, 24 by default and up to 48 with `vimp_npc_dense` over 50; apart from
+the nearest on foot within `npc_radius`, at most the number in the answer (`vimp_npc_max`, by default 24 to 255 with `vimp_npc_dense`; apart from
 the 16 vehicles a player may claim). Each is an ENTITY_PED (kind 3) the client CLAIMs (its local numbers start at
 0x1000); it sends its APPEARANCE (model key, outfit 0), its MOVE (`npc_rate` a second, no epoch) and a HEALTH node
 when it dies, and GONE when its game removes it or it is left behind. The server passes them on as any entity: to

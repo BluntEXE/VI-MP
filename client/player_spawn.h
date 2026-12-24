@@ -79,6 +79,7 @@ inline float leadDist2(const float me[3], const float myVel[3], const float at[3
 }
 
 // Copies are made kSlots at a time (the game takes 0.1 to 0.3 s for each); the last free slot is a player's.
-constexpr int kSlots = 4;
+// Eight, for a full street of vimp_worldsync (some 250 people and 100 cars): with four it took up to half a minute.
+constexpr int kSlots = 8;
 inline bool mayTakeSlot(int freeSlots, bool player) { return freeSlots >= (player ? 1 : 2); }
 }  // namespace player_spawn

@@ -54,6 +54,19 @@ inline bool company(const float mine[3], const float other[3], float radius) {
     return reaches(other, mine, radius + kCompanyM, 0.0f);
 }
 
+// How many times slower the poses of a person go when the nearest other player is this far from them (squared metres):
+// a full street is some 250 people, and a step a third of a second late is not seen from 150 m.
+inline int slower(float nearest2) { return nearest2 <= 60.0f * 60.0f ? 1 : nearest2 <= 120.0f * 120.0f ? 2 : 3; }
+
+// The poses of our people a second, in all: the server takes 2000 a second from one player (vimp_flood_move; 1000 before
+// 0.3.9-beta.3), cars and ourselves included, and each is a datagram. Over it everyone's go slower by the same.
+constexpr double kPosesASecond = 700.0;
+inline double stretch(double asked) { return asked > kPosesASecond ? asked / kPosesASecond : 1.0; }
+
+// New ones shared in one look over the street, people (4 looks a second) and cars (2): each brings a few NODEs, and
+// those over what the server takes a second (vimp_flood_node) are lost for good.
+constexpr int kClaimsALook = 20;
+
 // Players seen owning a shared person lately.
 struct Sharers {
     std::unordered_map<uint16_t, uint64_t> seen;

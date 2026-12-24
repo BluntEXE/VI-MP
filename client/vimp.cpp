@@ -16,6 +16,7 @@
 
 #include "server_endpoint.h"
 
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdarg>
@@ -23,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <algorithm>
 #include <atomic>
 #include <map>
@@ -347,7 +349,6 @@ struct Settings {
     bool carrySync = true;                   // carry_sync=0: a body someone carries is not shown carried, as before
     float npcRadius = 120.0f;                // npc_radius: metres around us
     int npcRate = 10;                        // npc_rate: poses a second of each
-    int npcShowMax = 64;                     // npc_show_max: the most copies of others' people we show
     float npcDensity = 0.5f;                 // vimp_npc_dense (server, 0 to 100): this share of the game's usual people
     bool npcOwn = false, trafficOwn = false; // the server said that one and vimp_worldsync off: our game makes its own
     int weaponDropKey = 0;                   // weapon_drop_key: lets the weapon in hand go (none by default)
@@ -357,7 +358,7 @@ struct Settings {
     int mapLift = 200;                       // map_lift: how far the badge and the chat go up meanwhile (0: as before)
     bool mapLiftVehicle = true;              // map_lift_vehicle=0: not lifted in a vehicle (the minimap is up there)
     int passengerKey = 'G';                  // passenger_key: into the nearest car's free passenger seat (none: off)
-    int carCopiesMax = 96;                   // car_copies_max: the most car copies made at once; the farthest stay uncreated
+    int carCopiesMax = 256;                  // car_copies_max: the most car copies made at once; the farthest stay uncreated
     bool carPark = true;                     // car_park=0: a car of ours left behind goes from the others' games, as before
     bool explosionSync = true;               // explosion_sync=0: explosions are neither told nor shown, as before (boom.h)
     bool vehWreck = true;                    // veh_wreck=0: a car that blew up stays whole in the others' games, as before
@@ -1185,7 +1186,7 @@ void loadSettings() {
     g_cfg.meleeBlame = iniString("melee_blame", "1") != "0";
     g_cfg.meleeReact = iniString("melee_react", "1") == "0" ? 0 : 1;
     g_cfg.carPark = iniString("car_park", "1") != "0";
-    g_cfg.carCopiesMax = std::clamp(std::atoi(iniString("car_copies_max", "96").c_str()), 1, 500);
+    g_cfg.carCopiesMax = std::clamp(std::atoi(iniString("car_copies_max", "256").c_str()), 1, 500);
     g_cfg.explosionSync = iniString("explosion_sync", "1") != "0";
     g_cfg.vehWreck = iniString("veh_wreck", "1") != "0";
     g_cfg.worldSync = iniString("world_sync", "1") != "0";
@@ -1215,7 +1216,6 @@ void loadSettings() {
     g_cfg.npcOutfitRef = std::max(0, std::min(2, std::atoi(iniString("npc_outfit_ref", "0").c_str())));
     g_cfg.npcRadius = std::max(20.0f, std::min(300.0f, static_cast<float>(std::atof(iniString("npc_radius", "120").c_str()))));
     g_cfg.npcRate = std::max(1, std::min(20, std::atoi(iniString("npc_rate", "10").c_str())));
-    g_cfg.npcShowMax = std::max(0, std::min(256, std::atoi(iniString("npc_show_max", "64").c_str())));
     g_cfg.pauseWorldRuns = iniString("pause_world_runs", "1") != "0";
     g_cfg.pauseBlock = iniString("pause_block", "1") != "0";
     g_cfg.pauseHideHud = iniString("pause_hide_hud", "1") != "0";
@@ -1378,8 +1378,8 @@ void loadSettings() {
     logf("rp-sync-v2: ahead_cap %d (the server may change it: vimp_ahead_cap)", (int)g_cfg.aheadCap);
     logf("pause: pause_keep_running %d, pause_world_runs %d, pause_block %d; world: world_sweep %d s within %.0f m",
          (int)g_cfg.pauseKeepRunning, (int)g_cfg.pauseWorldRuns, (int)g_cfg.pauseBlock, g_cfg.worldSweep, g_cfg.worldSweepRadius);
-    logf("npcs: npc_damage %d, npc_outfit %d, npc_radius %.0f m, npc_rate %d, npc_show_max %d",
-         (int)g_cfg.npcDamage, (int)g_cfg.npcOutfit, g_cfg.npcRadius, g_cfg.npcRate, g_cfg.npcShowMax);
+    logf("npcs: npc_damage %d, npc_outfit %d, npc_radius %.0f m, npc_rate %d",
+         (int)g_cfg.npcDamage, (int)g_cfg.npcOutfit, g_cfg.npcRadius, g_cfg.npcRate);
     logf("lead: rate_cap %.2f, lead_goal_min_m %.1f, blend_gain %.1f; a copy is never slid, only placed when a gap lasts",
          g_cfg.rateCap, g_cfg.leadGoalMinM, g_cfg.blendGain);
     logf("placing: car_snap_lift %.2f, car_snap_lift_moving %.2f", g_cfg.carSnapLift, g_cfg.carSnapLiftMoving);
@@ -4859,7 +4859,7 @@ bool spawnResult(uint16_t id, const Remote& rm, SpawnJob& got) {
 }
 
 player_spawn::Models<4> g_playerModels;
-player_spawn::Models<12> g_worldModels;  // vehicles' and shared people's: apart, so a street's never hold up a player's
+player_spawn::Models<24> g_worldModels;  // vehicles' and shared people's: apart, so a street's never hold up a player's
 
 template <std::size_t N>
 player_spawn::Load prepareModel(player_spawn::Models<N>& models, uint64_t model, uint64_t now) {
@@ -11835,6 +11835,11 @@ void scriptMain() {
     scriptRegister(g_self, spawnFiber<1>);
     scriptRegister(g_self, spawnFiber<2>);
     scriptRegister(g_self, spawnFiber<3>);
+    scriptRegister(g_self, spawnFiber<4>);
+    scriptRegister(g_self, spawnFiber<5>);
+    scriptRegister(g_self, spawnFiber<6>);
+    scriptRegister(g_self, spawnFiber<7>);
+    static_assert(player_spawn::kSlots == 8, "a fiber for each slot");
     scriptRegister(g_self, mapWorker);    // the props of resources' map files (mapper.h)
     while (true) {
         tick();

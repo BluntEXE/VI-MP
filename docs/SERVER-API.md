@@ -670,7 +670,7 @@ server logs a line if one is set). Players, their vehicles and what scripts crea
 | `vimp_worldsync` | `off` | `on` \| `off` | Share the game's own people, traffic and parked cars. Read when the server starts. |
 | `vimp_npc_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | How many people the games make: 0 none, 100 their usual number. Replicated. `vimp_npc_density` (`0..1`, 0.3.9-beta.1) still works with `vimp_worldsync` on, when this one is not set. |
 | `vimp_traffic_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | The same for moving and parked cars; `vimp_traffic_density` as above. Replicated. |
-| `vimp_npc_max` | `24`; grows to `48` | peds (`1..64`) | The most people one player shares at once, so the most seen near a player alone. Not set: 24 up to `vimp_npc_dense 50`, then in proportion, 48 at 100. Clients before 0.3.9-beta.3 share 24 at most. The limit is for the network: with no other player within about 400 m, a player keeps seeing everyone the game makes; when one comes near, those over the limit go, so both see the same street. |
+| `vimp_npc_max` | with `vimp_npc_dense`: 128 at 50, 255 at 100 | peds (`1..255`) | The most people one player shares at once. Not set, enough for what the game makes, and never under 24. With no other player within about 400 m a player keeps seeing everyone the game makes; when one is near, those over the limit go, so both see the same street. Clients before 0.3.9-beta.3 share 24 at most. |
 | `vimp_npc_damage` | `on` | `on` \| `off` | Route hits on remote NPC copies to their owner. |
 | `vimp_vehicle_keep` | `30` | **minutes** (`0` = until stop) | How long unoccupied synced vehicles persist (up to 256). |
 
@@ -679,8 +679,8 @@ shared cars (`vimp_worldsync` on):
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_traffic_max` | `12`; grows to `24` | vehicles (`1..48`) | The most moving cars one player shares. Not set: 12 up to `vimp_traffic_dense 50`, then in proportion, 24 at 100. |
-| `vimp_parked_max` | `16`; grows to `32` | vehicles (`1..48`) | The same for parked cars: 32 at 100. |
+| `vimp_traffic_max` | with `vimp_traffic_dense`: 32 at 50, 64 at 100 | vehicles (`1..255`) | The most moving cars one player shares; never under 12 when not set. |
+| `vimp_parked_max` | with `vimp_traffic_dense`: 80 at 50, 160 at 100 | vehicles (`1..255`) | The same for parked cars (their pose goes once a second); never under 16 when not set. |
 
 ### Sync rates
 
@@ -730,10 +730,10 @@ The `jumptest` resource (`server-data/resources/jumptest`) goes through several 
 | `vimp_relay_batch_ms` | `10` | **ms** (`0..50`) | Relay coalescing window (`0` = no batching). |
 | `vimp_recv_batch` | `64` | datagrams (`1..1024`) | Max UDP datagrams drained per server loop pass. |
 | `vimp_callback_timeout_ms` | `5000` | ms (`1..2147483647`) | Default wait for [Lua callback replies](#network-callbacks-lua). Use `setr` to apply it on clients too. |
-| `vimp_net_budget_kbps` | `512` | **kbit/s** (`0` = uncapped) | Per-client outbound bandwidth cap for entity poses (the priority scheduler). |
+| `vimp_net_budget_kbps` | `512`; `2048` with `vimp_worldsync` on | **kbit/s** (`0` = uncapped) | Per-client outbound bandwidth cap for entity poses (the priority scheduler). |
 | `vimp_max_dgram_bytes` | `1200` | **bytes** (`512..1400`) | Max UDP payload size per datagram. |
 | `vimp_move_max_speed` | `150` | **m/s** (`>0`) | Always-on, detection-only player movement report threshold. Accepted poses are sampled using server time over windows of at least one second; exceeding the threshold logs and emits `playerMoveSuspicious` without changing the relay. |
-| `vimp_flood_move` | `1000` | **MOVE/s** per player (`0` = no limit) | Anti-flood: all the poses one player sends (its own, its vehicle, the people it shares), burst 0.5 s. Excess is dropped; one log line per player every 10 s. A client sends at most 128 a second per entity. |
+| `vimp_flood_move` | `2000` | **MOVE/s** per player (`0` = no limit) | Anti-flood: all the poses one player sends (its own, its vehicle, the people it shares), burst 0.5 s. Excess is dropped; one log line per player every 10 s. A client sends at most 128 a second per entity. |
 | `vimp_flood_move_entity` | `150` | **MOVE/s** per entity (`0` = no limit) | Anti-flood: poses for one entity (burst 0.25 s). |
 | `vimp_flood_node` | `600` | **NODE/s** per player (`0` = no limit) | Anti-flood: node changes one player sends (burst 0.5 s). |
 | `vimp_flood_node_key` | `30` | **NODE/s** per (entity, node) (`0` = no limit) | Anti-flood: one node of one entity (burst 1 s). |

@@ -697,10 +697,18 @@ pub fn world_density(name: &str, dense: Option<&str>, old: Option<&str>, worldsy
     }
 }
 
-/// The most people or cars one player shares when the server sets no limit of its own (`vimp_npc_max`...): `usual` up to
-/// the default density of 50, and in proportion over it, or 100 would show no more near a player than 50.
-pub fn shared_limit(usual: usize, ceiling: usize, dense: f32) -> usize {
-    ((usual as f32 * dense / 50.0).round() as usize).clamp(usual.min(ceiling), ceiling)
+/// What one player shares at 100 when the server sets no limit of its own (`vimp_npc_max`...): enough for a full street,
+/// so what one player sees the others see. Within 150 m on a street of Washington Beach the game alone had 293 people,
+/// 8 to 15 cars with a driver and 100 to 106 parked (2026-12-24).
+pub const FULL_PEOPLE: usize = 255;
+pub const FULL_DRIVEN: usize = 64;
+pub const FULL_PARKED: usize = 160;
+/// Pose traffic a player may be sent with a world that full, in kbit/s (`vimp_net_budget_kbps` not set).
+pub const FULL_BUDGET_KBPS: u32 = 2048;
+
+/// The limit at a density of `dense` (0 to 100), never under `least`.
+pub fn shared_limit(full: usize, least: usize, dense: f32) -> usize {
+    ((full as f32 * dense / 100.0).ceil() as usize).clamp(least, full)
 }
 
 /// Whether `name` is a server-driven client sync convar that should always replicate to clients.
@@ -1047,12 +1055,12 @@ while true do end"), "fxmanifest.lua:2: the manifest runs for too long");
 
     #[test]
     fn a_fuller_world_shares_more() {
-        for (dense, people, driven, parked) in [(0.0, 24, 12, 16), (30.0, 24, 12, 16), (50.0, 24, 12, 16), (75.0, 36, 18, 24), (100.0, 48, 24, 32)] {
-            assert_eq!(shared_limit(24, 64, dense), people, "{dense}");
-            assert_eq!(shared_limit(12, 48, dense), driven, "{dense}");
-            assert_eq!(shared_limit(16, 48, dense), parked, "{dense}");
+        for (dense, people, driven, parked) in [(0.0, 24, 12, 16), (5.0, 24, 12, 16), (50.0, 128, 32, 80), (100.0, 255, 64, 160)] {
+            assert_eq!(shared_limit(FULL_PEOPLE, 24, dense), people, "{dense}");
+            assert_eq!(shared_limit(FULL_DRIVEN, 12, dense), driven, "{dense}");
+            assert_eq!(shared_limit(FULL_PARKED, 16, dense), parked, "{dense}");
         }
-        assert_eq!(shared_limit(40, 48, 100.0), 48);
+        assert!(FULL_PEOPLE <= crate::MAX_NPC_CLAIMS && FULL_PARKED <= crate::traffic::MAX_TRAFFIC_CLAIMS);
     }
 
     #[test]

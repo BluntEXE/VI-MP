@@ -187,7 +187,7 @@ pause_world_runs=1
 ; pauses. 0: the game pauses under the menu, as before. vimp.log: "pause: the game asked to pause ...".
 pause_block=1
 ; The game's own people (NPCs) are shared with a server that has vimp_worldsync on (no setting here). The nearest people on foot within npc_radius m of you, up to the server's vimp_npc_max, go to
-; the others, npc_rate poses a second each, and you see theirs (up to npc_show_max copies), so players near each
+; the others, npc_rate poses a second each, and you see theirs, so players near each
 ; other see the same people: where two players' areas meet, one game makes them (docs/SERVER-API.md). How
 ; many people and cars the games make is the server's to say (vimp_npc_dense, vimp_traffic_dense); world_sweep
 ; removes the ones near you that are not shared. vimp.log: "npcs:" every 60 s. [npcs:]
@@ -218,7 +218,6 @@ outfit_ref=0
 carry_sync=1
 npc_radius=120
 npc_rate=10
-npc_show_max=64
 ; car_lift: how hard a copy on its wheels is pulled to its driver's height (1/s, 1 m/s at most; 0: off).
 car_lift=2
 ; Every *_key is set in the launcher's Settings (Keys) and in the F2 menu; the names they take: a letter or a digit,
@@ -368,11 +367,11 @@ veh_wreck=1
 ; the server (vimp_vehicle_keep) or driven by the nearest player, and anyone can take its wheel. 0: it goes from the
 ; others' games, as before. An older server: as before.
 car_park=1
-; car_copies_max=96: the most cars of other players made in your game at once. Copies are made the nearest to you
+; car_copies_max=256: the most cars of other players made in your game at once. Copies are made the nearest to you
 ; first; once that many exist the farthest cars stay uncreated until one goes (also in the launcher's settings, under
 ; Advanced, and in the F2 menu). 1 to 500. A car whose model will not load is asked for again with its own model, the
 ; waits growing to 30 s; no other car stands in its place.
-car_copies_max=96
+car_copies_max=256
 
 ; Weapons, always on: the weapon another player holds is given to their copy here (into its inventory, 120 rounds,
 ; with the game's own function, checked against the dump first), drawn, and put away when they hold none; when the

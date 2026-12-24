@@ -12,7 +12,7 @@
 // - Once: no random trains, boats or police cars (back with a traffic of our own; trainsync.h turns the trains on again with vimp_worldsync on).
 // - Once the world is up, then every 60 s: CLEAR_AREA around us (the game's own people and cars; mission entities,
 //   which our copies of players and their cars and the cars we drive are, stay).
-// - Also every frame the ambient traffic's range at 0, and once DISABLE_AMBIENT_ROAD_POPULATION (VI's own
+// - Also every frame the ambient traffic's range at 0, and once in a server without traffic DISABLE_AMBIENT_ROAD_POPULATION (VI's own
 //   natives; guarded, their arguments are a guess). The density natives alone did not lower anything in the test
 //   of 2026-12-10 (52 people and 42 vehicles in the pools at the start, 191 and 278 an hour later).
 // - Once the world is up, a population sphere over the whole map with
@@ -42,6 +42,7 @@ struct State {
     int beforePeds = 0, beforeVehs = 0;  // within 150 m just before a clear, for "cleared: N fewer"
     bool oneSecLogged = true;
     bool roadsOff = false;
+    uint64_t joinedAt = 0;  // when a server let us in (roadsMayGo)
     bool ownTraffic = false;
     int howSaid = 0;  // people and traffic: none, our own or shared, as last logged
 } g;
@@ -123,6 +124,17 @@ bool guardedRoads(bool disable) {
         vh::invoke<void>(0x577DA37A39233D5Cull, disable ? TRUE : FALSE, disable ? TRUE : FALSE);  // DISABLE_AMBIENT_ROAD_POPULATION
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// DISABLE_AMBIENT_ROAD_POPULATION is not called until the server has had time to say whether there is traffic: a server
+// with it had the roads turned off and on again at every start, and what the game does with that is not known.
+constexpr uint64_t kRoadsWaitMs = 15000;
+bool roadsMayGo(uint64_t now) {
+    if (g_myId < 0) {
+        g.joinedAt = 0;
+        return false;
+    }
+    if (!g.joinedAt) g.joinedAt = now;
+    return now - g.joinedAt >= kRoadsWaitMs;
 }
 bool guardedRoadsOff() { return guardedRoads(true); }
 // The population sphere (its id, -1 none) and the vehicle generators.
@@ -219,7 +231,7 @@ void clearAround(Ped me) {
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     float p[3] = {at.x, at.y, at.z};
     bool ok = clearArea(p, 400.0f);
-    guardedRoadsOff();  // again: a script may have turned it back on
+    if (g.roadsOff) guardedRoadsOff();  // again: a script may have turned it back on
     ++g.clears;
     if (!ok || g.clears <= 2) logf("population: cleared 400 m around us%s", ok ? "" : " (CLEAR_AREA failed, guarded)");
 }
@@ -265,7 +277,7 @@ void step(Ped me, uint64_t now) {
             rangeOk = false;
             logf("population: SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME failed (guarded); not called again");
         }
-        if (!g.roadsOff) {
+        if (!g.roadsOff && roadsMayGo(now)) {
             g.roadsOff = true;
             logf("population: DISABLE_AMBIENT_ROAD_POPULATION %s", guardedRoadsOff() ? "called" : "failed (guarded)");
         }

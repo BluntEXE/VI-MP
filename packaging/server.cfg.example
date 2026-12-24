@@ -184,7 +184,7 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # Phase 0 — Network transport, quantization, priority budget and anti-spoofing. Batching, adaptive retransmit,
 # quantized poses, the priority scheduler and the session token are always on (each is negotiated with the player's
 # game, so older games are served as before). What can be tuned:
-#set vimp_net_budget_kbps 512
+#set vimp_net_budget_kbps 512   # 2048 when not set and vimp_worldsync is on
 #set vimp_max_dgram_bytes 1200
 #set vimp_delay_max_ms 700
 # Remote cars are drawn where their driver is now, carried past their newest pose by at most vimp_car_predict_ms
@@ -201,10 +201,10 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 #set vimp_player_outfit_ref 0   # players' copies are dressed from their outfit asset by default (1); 0: from the items, 2: both
 #
 # With vimp_worldsync on: the most people, moving cars and parked cars one player shares, and from how far (metres).
-# Not set, the three grow with vimp_npc_dense and vimp_traffic_dense: these numbers up to 50, twice them at 100.
-#set vimp_npc_max 24
-#set vimp_traffic_max 12
-#set vimp_parked_max 16
+# Not set, they follow vimp_npc_dense and vimp_traffic_dense: at 100 these numbers, at 50 half of them.
+#set vimp_npc_max 255
+#set vimp_traffic_max 64
+#set vimp_parked_max 160
 #set vimp_traffic_radius 150
 #
 # Phase 6 — Live F4 diagnostic scoreboard (logs RTT, remotes, vehicles, NPCs, traffic, objects, crime):

@@ -142,8 +142,8 @@ inline void hello() {
 inline bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
     if (kind != KIND_HELLO_TRAFFIC) return false;
     if (b.size() < 3) return true;
-    g.maxDriven = std::min<int>(b[0], 48);
-    g.maxParked = std::min<int>(b[1], 48);
+    g.maxDriven = b[0];
+    g.maxParked = b[1];
     g.handover = (b[2] & 1) != 0;
     g.parkedOk = g.maxParked > 0 && (b[2] & 2) != 0;
     g.drivenOk = g.maxDriven > 0;
@@ -373,7 +373,7 @@ inline void step(Ped me, uint64_t now) {
         }
         const float r2 = g_cfg.trafficRadius * g_cfg.trafficRadius;
         constexpr int kYieldDeletes = 8;  // the game's own cars removed a scan where another game makes them
-        int deletes = 0;
+        int deletes = 0, claims = 0;
         for (uintptr_t ptr : poolEntries(2, 2048)) {
             if (skip.count(ptr) || g.byPtr.count(ptr) || trainsync::isTrainAt(ptr)) continue;
             float x = 0, y = 0, z = 0;
@@ -394,8 +394,10 @@ inline void step(Ped me, uint64_t now) {
             Entity driver = pedInSeat(ref, -1);
             bool hasDriver = driver.valid() && ENTITY::DOES_ENTITY_EXIST(driver);
             uint8_t k = hasDriver ? TRAFFIC_DRIVEN : TRAFFIC_PARKED;
+            if (claims >= npcowner::kClaimsALook) break;
             if (k == TRAFFIC_DRIVEN && (!g.drivenOk || driven >= g.maxDriven)) continue;
             if (k == TRAFFIC_PARKED && (!g.parkedOk || parked >= g.maxParked)) continue;
+            ++claims;
             uint16_t local = static_cast<uint16_t>(kLocalTrafficBase + g.nextLocal);
             g.nextLocal = static_cast<uint16_t>((g.nextLocal + 1) % 0x1FFF);
             SharedVeh& sv = g.mine[local];
