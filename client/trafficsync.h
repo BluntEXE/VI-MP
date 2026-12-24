@@ -374,7 +374,7 @@ inline void step(Ped me, uint64_t now) {
         constexpr int kYieldDeletes = 8;  // the game's own cars removed a scan where another game makes them
         int deletes = 0;
         for (uintptr_t ptr : poolEntries(2, 2048)) {
-            if (skip.count(ptr) || g.byPtr.count(ptr)) continue;
+            if (skip.count(ptr) || g.byPtr.count(ptr) || trainsync::isTrainAt(ptr)) continue;
             float x = 0, y = 0, z = 0;
             if (!population::entityPos(ptr, x, y, z)) continue;
             float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);

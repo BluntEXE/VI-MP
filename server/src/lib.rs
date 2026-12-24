@@ -41,6 +41,7 @@ pub mod script;
 pub mod stream;
 pub mod sync;
 pub mod traffic;
+mod trains;
 mod tuning;
 pub mod uids;
 pub mod udprecv;
@@ -562,6 +563,7 @@ struct Player {
     objects_moves: bool,
     /// S13-S16: announced `KIND_HELLO_TRAFFIC`.
     traffic: bool,
+    trains: trains::TrainSync,
     /// S17-S21: announced `KIND_HELLO_CRIME`.
     crime: bool,
 }
@@ -2837,6 +2839,7 @@ impl Core {
                 veh_hits: false,
                 veh_hit_window: (0, 0),
                 veh_doors: false,
+                trains: Default::default(),
                 veh_doors_window: (0, 0),
                 plates: PlateSync::Legacy,
                 blank_plates: false,
@@ -3278,6 +3281,11 @@ impl Core {
                         p.veh_doors = true;
                         self.blob_to(id, blob::KIND_HELLO_VEH_DOORS, &[]);
                     }
+                    blob::KIND_HELLO_TRAINS if !p.trains.on && self.cfg.worldsync && body.is_empty() => {
+                        p.trains.on = true;
+                        self.blob_to(id, blob::KIND_HELLO_TRAINS, &[]);
+                    }
+                    blob::KIND_TRAINS => self.on_trains(id, &body),
                     blob::KIND_VEH_DOORS if p.veh_doors => {
                         if let Some((net, moved, open)) = blob::read_veh_doors(&body) {
                             self.on_veh_doors(id, net, moved, open);
@@ -4790,12 +4798,12 @@ impl Core {
         self.hand_over(net, id, blob::OWNER_PUSHED);
     }
 
-    /// Vehicle `net` is on the hitch of a truck another player than `id` drives (its NODE_TOW): it goes with that truck.
+    /// Vehicle `net` is on the hitch or the tow hook of a truck another player than `id` drives (its NODE_TOW): it goes with that truck.
     fn towed_by_another(&self, id: u16, net: u16) -> bool {
         self.entities.values().any(|e| {
             e.kind == ENTITY_VEHICLE
                 && e.seats.get(&-1).is_some_and(|s| s.0 != id)
-                && e.nodes.get(&vimp_proto::NODE_TOW).and_then(|(_, d)| vimp_proto::read_tow(d)) == Some(net)
+                && e.nodes.get(&vimp_proto::NODE_TOW).and_then(|(_, d)| vimp_proto::read_tow(d)).is_some_and(|t| t.0 == net)
         })
     }
 
