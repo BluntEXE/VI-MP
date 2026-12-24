@@ -1723,6 +1723,7 @@ struct Remote : anim::CopyFight {
     bool crouchTaskOn = false;
     uint64_t crouchTaskCheckAt = 0, crouchTaskCheckUntil = 0;
     crouch::Verify crouchVerify;
+    crouch::Keep crouchKeep;  // a crouched copy with an aim: its crouch given again and again
     crouch::Hold crouchHold;  // a crouched copy the game stood up is crouched again
     int crouchAgain = 0;      // how many times, for the log
     uint64_t crouchCheckUntil = 0;

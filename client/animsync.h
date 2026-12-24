@@ -1195,6 +1195,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 }
             }
         }
+        if (rm.crouchTaskOn && rm.crouchKeep.due(rm.aimState.on, now) && pedOrdersOk(rm.ped))
+            vh::invoke<void>(kSetCrouch, rm.ped, 1, FALSE);
         if (rm.crouchTask == 1 && rm.crouchTaskOn && rm.crouchHold.due(now) && pedOrdersOk(rm.ped)) {
             float head = 0;
             const bool read = rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, head);
