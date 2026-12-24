@@ -56,6 +56,7 @@ struct State {
     uint64_t since = 0, leavingUntil = 0;
     paxleave::Leave leave;  // getting out, while leavingUntil is ahead of us
     bool sat = false, flagSet = false, saidOurs = false, saidKept = false;
+    paxleave::Moved moved;  // a resource moves us to another seat of `car` (noteSeated)
     int putBack = 0, driversSeated = 0;
     int jackStops = 0;  // the guard: times we started pulling the driver out from our seat and were put back
     // enter_lock_door: the driver's door locked here while we get in past a player at the wheel, and how it was.
@@ -302,6 +303,13 @@ void noteLeaving(Ped me, uint64_t now, const char* why) {
     beginLeave(now, why, true);
 }
 
+// The passenger seat `me` sits in, -1 for none.
+int passengerSeatOf(Ped me, Vehicle v) {
+    for (int seat = 0; seat < 16; ++seat)
+        if (pedInSeat(v, seat) == me) return seat;
+    return -1;
+}
+
 // The car and seat we got in by G are no longer ours to hold.
 void forget(Ped me) {
     clearExclusive();
@@ -309,11 +317,25 @@ void forget(Ped me) {
     g.jackStops = 0;
     g.leavingUntil = 0;
     g.leave = paxleave::Leave{};
+    g.moved = paxleave::Moved{};
     g.car = Vehicle{};
     g.seat = -3;
     g.sat = false;
     g.putBack = 0;
     g.saidOurs = g.saidKept = false;
+}
+
+// A resource moves us within the car whose seat we hold (SetPedIntoVehicle, TaskWarpPedIntoVehicle). To the wheel no
+// other player holds: the seat is let go, or we would be put back in it, as after the game's own move there. The wheel
+// another player holds stays theirs. To another seat: stay() holds that one once we sit in it.
+void noteSeated(Ped ped, Vehicle v, int seat) {
+    Ped me = PLAYER::PLAYER_PED_ID();
+    if (ped != me || !g.car.valid() || v != g.car) return;
+    if (seat != -1) return g.moved.ask(nowMs());
+    if (driverOther(v)) return;
+    logf("passenger: a script moves us to the wheel of vehicle %u: seat %d no longer held", netOfVehicle(v), g.seat);
+    unlockDriverDoor("no longer getting in");
+    forget(me);
 }
 
 // Getting out, each frame while we still sit in the car.
@@ -361,9 +383,8 @@ void holdScriptedSeat(Ped me, uint64_t now) {
     if (!PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) return;
     Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
     if (!v.valid() || ENTITY::IS_ENTITY_DEAD(v) || !driverOther(v)) return;
-    int seat = 0;
-    while (seat < 16 && pedInSeat(v, seat) != me) ++seat;
-    if (seat == 16) return;  // at the wheel, or not in a seat yet
+    int seat = passengerSeatOf(me, v);
+    if (seat < 0) return;  // at the wheel, or not in a seat yet
     g.car = v;
     g.seat = seat;
     g.since = now;
@@ -444,6 +465,11 @@ void stay(Ped me, uint64_t now) {
     if (g.leavingUntil > now) return leaveStep(me, now);
     g.leavingUntil = 0;
     if (!g_cfg.passengerStay || g.seat < 0) return;
+    if (int in = g.moved.until ? passengerSeatOf(me, g.car) : -1; g.moved.arrived(in, g.seat, now)) {
+        logf("passenger: a script moved us from seat %d to seat %d of vehicle %u: that one is held now", g.seat, in, netOfVehicle(g.car));
+        g.seat = in;
+        g.putBack = 0;
+    }
     guard(me, now);
     uint16_t driver = driverOther(g.car);
     if (pedInSeat(g.car, -1) == me && pedInSeat(g.car, g.seat) != me) {

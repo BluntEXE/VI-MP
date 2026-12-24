@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **267** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **301** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 267 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 301 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 25 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,558 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 63 named by VI:MP |
 | Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
@@ -56,6 +56,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `CreateVehicle` | Spawns a GTA VI vehicle asynchronously and yields the script thread until ready. |
 | `GiveWeaponToPed` | Adds a GTA VI weapon item to the local player's inventory. |
 | `RemoveWeaponFromPed` | Takes a GTA VI weapon item out of the local player's inventory. |
+| `DrawPedWeapon` | Puts a weapon the local player carries in the hand, by the inventory item itself. |
 | `RemoveAllPedWeapons` | Takes every GTA VI weapon item but the hands out of the local player's inventory. |
 | `SetPlayerActionLabelText` | Sets a literal UTF-8 label on a 3D interaction prompt. |
 | `GetPlayerActionInput` | Reads the two input ids of a 3D interaction prompt. |
@@ -90,6 +91,14 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `ReleaseVehicleTuning` | Frees a tuning capture without changing the vehicle. |
 | `GetVehicleSignText` | Reads the number on a police car. |
 | `SetVehicleSignText` | Writes the number on a police car: roof, sides and plate. |
+| `GetVehicleDrivetrain` | Reads a vehicle's engine and gearbox. |
+| `GetVehicleCurrentGear` | Reads the gear a vehicle is in. |
+| `GetVehicleNextGear` | Reads the gear a vehicle is changing to. |
+| `GetVehicleHighGear` | Reads how many forward gears a vehicle has. |
+| `GetVehicleCurrentRpm` | Reads the engine speed as a fraction of its maximum. |
+| `GetVehicleClutch` | Reads a vehicle's clutch. |
+| `GetVehicleEngineTemperature` | Reads the engine's temperature. |
+| `GetVehicleGearRatio` | Reads the ratio of a forward gear. |
 | `GetVehicleFuelState` | Reads tank capacity, fuel level and fraction from a local vehicle. |
 | `GetVehicleFuelLevel` | Reads litres of fuel; a valid empty tank returns zero. |
 | `SetVehicleFuelLevel` | Sets litres in a locally controlled tank and verifies the result. |
@@ -107,6 +116,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `GetVimpPageTextureInfo` | Describes what SetVimpPageTexture is doing: pictures, copies, the kept texture and why a copy was skipped. |
 | `GetVimpPageTextureCopies` | Counts the page pictures copied into game textures, so a script can tell the page really shows. |
 | `SetControlNormal` | Partial wrapper supporting control 249 (INPUT_PUSH_TO_TALK) for voice resources such as pma-voice. |
+| `GetGamepadAxes` | Reads the two controller sticks from ViceHook in the range -1 to 1. |
 | `GetVimpMovementInput` | Reads a movement key and short taps that would otherwise fall between client script ticks. |
 | `IsVimp` | VI:MP extension: reliably detects that a resource is running on VI:MP. |
 | `GetVimpServerTime` | VI:MP extension: returns the shared server clock, the same on the server and on every connected client. |

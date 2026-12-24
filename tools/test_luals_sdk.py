@@ -46,6 +46,10 @@ class MetadataTest(unittest.TestCase):
         self.assertRegex(lib["client"], r"---@return string\|nil .*\nfunction GetCurrentServerEndpoint\(\) end")
         self.assertNotIn("GetCurrentServerEndpoint", lib["shared"] + lib["server"])
         self.assertRegex(lib["shared"], r"---@return integer .*\nfunction GetGameBuildNumber\(\) end")
+        for shape in ("Circle", "Sphere", "Cylinder", "Cuboid", "Rectangle", "Polygon"):
+            self.assertRegex(lib["shared"], rf"---@return integer .*\nfunction CreateColshape{shape}\(")
+            self.assertRegex(lib["shared"], rf"---@return boolean .*\nfunction IsColshape{shape}\(shape\) end")
+            self.assertRegex(lib["shared"], rf"---@return number\|nil .*\nfunction GetColshape{shape}Data\(shape\) end")
         self.assertIn("function PlayerPedId()", lib["client"])
         self.assertNotIn("function PlayerPedId(", lib["shared"] + lib["server"])
         self.assertNotIn("function DropPlayer(", lib["shared"] + lib["client"])

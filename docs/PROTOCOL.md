@@ -425,7 +425,9 @@ gets none.
 The receiver resolves the current vehicle again, waits for the base configuration, checks
 the difference against its local mod kit, and applies removals before additions. The client
 uses two stable readings of the fitted list and up to three submissions per revision. Pending
-work delays geometry and part damage. An incompatible kit or a failed refit is logged and
+work delays geometry and part damage. A part the local mod kit does not offer is left out (what
+its slot holds stays), and a fitted one it does not offer stays; the rest is still applied, and a new owner reports the
+vehicle again only when its equipment changes. An incompatible kit or a failed refit is logged and
 releases the damage path. Legacy paint is suppressed while full equipment is in use. Tokens
 from the local Lua API, raw definition pointers, shop labels and option lists never go on the wire.
 
