@@ -810,14 +810,12 @@ void onHurt(const std::vector<uint8_t>& b) {
              ENTITY::GET_ENTITY_HEALTH(m->ref), set ? " (set: the game did not take it)" : "", g.hurts);
 }
 
-// trySpawn asks: may this person's copy be made now? Players' copies first, a known model, at most npc_show_max.
-bool mayMake(const Remote& rm) {
+// trySpawn asks: may this person's copy be made now? A known model, at most npc_show_max (making: being made now).
+bool mayMake(const Remote& rm, int making) {
     if (!rm.haveInfo || !rm.model || badModel(rm.model)) return false;
-    int shown = 0;
-    for (auto& [id, o] : g_remotes) {
-        if (o.kind == ENTITY_PLAYER && id != kMirrorId && !o.spawned && !o.left && !o.stale) return false;
+    int shown = making;
+    for (auto& [id, o] : g_remotes)
         if (o.kind == ENTITY_PED && o.spawned) ++shown;
-    }
     return shown < g_cfg.npcShowMax;
 }
 

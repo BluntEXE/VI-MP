@@ -4688,7 +4688,7 @@ bool g_modelNativesBroken = false;
 constexpr uint64_t kModelWaitMs = 60000;
 
 // True when the model is in (or the natives failed: then spawnVehicle's own wait is all there is).
-bool waitModel(uint64_t model, const char* what, bool (*cancelled)() = nullptr, bool* timedOut = nullptr) {
+bool waitModel(uint64_t model, const char* what, const std::function<bool()>& cancelled = nullptr, bool* timedOut = nullptr) {
     if (cancelled && cancelled()) return false;
     if (g_modelNativesBroken) return true;
     bool in = false;
@@ -4731,10 +4731,13 @@ bool waitModel(uint64_t model, const char* what, bool (*cancelled)() = nullptr, 
     }
 }
 
-// Remote copies are made on spawnWorker's script fiber: spawnVehicle and spawnPed wait frames (up to 300), and our
-// pass (poses, the interface, notices) must go on meanwhile. One at a time. trySpawn* asks (state "creating"), the
-// worker makes it, and the next trySpawn* for that remote takes the result. A player worker result must still match
-// its scope, desired appearance and life. The vehicle/NPC path retains its firstSeen check.
+// Remote copies are made on script fibers of their own (spawnFiber): spawnVehicle and spawnPed wait frames (up to 300),
+// and our pass (poses, the interface, notices) must go on meanwhile. player_spawn::kSlots at a time, a fiber each: one
+// took 0.1 to 0.3 s in the logs with its model already in, so one at a time the 50 people and cars of a street took
+// about 8 s, over 200 m at 100 km/h, and a model still streaming held up all the others. trySpawn* asks for the model,
+// and once it is in for the copy (state "creating"); the fiber makes it, and the next trySpawn* for that remote takes
+// the result. A player's result must still match its scope, desired appearance and life; a vehicle's or a person's,
+// its firstSeen.
 struct SpawnJob {
     int state = 0;            // 0 free, 1 asked, 2 being made, 3 made or refused
     uint16_t id = 0;
@@ -4749,97 +4752,153 @@ struct SpawnJob {
     BOOL ok = FALSE;
     Entity out{};
     uint64_t asked = 0, done = 0;
-} g_job;
+};
+SpawnJob g_jobs[player_spawn::kSlots];
 
-void askSpawn(uint16_t id, const Remote& rm, bool vehicle, uint64_t model, const float pos[3], float heading,
-              uint64_t now) {
-    g_job = SpawnJob{};
-    g_job.state = 1;
-    g_job.id = id;
-    g_job.firstSeen = rm.firstSeen;
-    g_job.vehicle = vehicle;
-    g_job.player = rm.kind == ENTITY_PLAYER;
-    g_job.playerStamp = rm.playerSpawn;
-    g_job.model = model;
-    g_job.pos = vec(pos[0], pos[1], pos[2]);
-    g_job.heading = heading;
-    g_job.asked = now;
+int freeJobs() {
+    int n = 0;
+    for (const SpawnJob& j : g_jobs) n += j.state == 0;
+    return n;
+}
+// Copies being made now, or made and not taken yet: vehicles, or people someone shares.
+int jobsOf(bool vehicle) {
+    int n = 0;
+    for (const SpawnJob& j : g_jobs) n += j.state && !j.player && j.vehicle == vehicle;
+    return n;
 }
 
-bool playerJobCurrent(const Remote& rm) {
-    return player_spawn::complete(g_job.playerStamp, rm.playerSpawn,
+// Only with a free one (freeJobs).
+void askSpawn(uint16_t id, const Remote& rm, bool vehicle, uint64_t model, const float pos[3], float heading,
+              uint64_t now) {
+    SpawnJob* slot = nullptr;
+    for (SpawnJob& j : g_jobs)
+        if (!j.state) slot = &j;
+    if (!slot) return;
+    SpawnJob& job = *slot;
+    job = SpawnJob{};
+    job.state = 1;
+    job.id = id;
+    job.firstSeen = rm.firstSeen;
+    job.vehicle = vehicle;
+    job.player = rm.kind == ENTITY_PLAYER;
+    job.playerStamp = rm.playerSpawn;
+    job.model = model;
+    job.pos = vec(pos[0], pos[1], pos[2]);
+    job.heading = heading;
+    job.asked = now;
+}
+
+bool playerJobCurrent(const SpawnJob& job, const Remote& rm) {
+    return player_spawn::complete(job.playerStamp, rm.playerSpawn,
                                    rm.kind == ENTITY_PLAYER && !rm.left && !rm.stale && !rm.spawned,
                                    true) == player_spawn::Outcome::adopt;
 }
 
-bool playerJobCancelled() {
-    auto f = g_remotes.find(g_job.id);
-    return f == g_remotes.end() || !playerJobCurrent(f->second);
+// Whether another copy is being made within 3 m of where a car goes (spotTaken: the game's create would wait for the
+// spot and never end). Not its own riders.
+bool makingAt(uint16_t car, const float at[3]) {
+    for (const SpawnJob& j : g_jobs) {
+        if (!j.state || j.id == car) continue;
+        auto f = g_remotes.find(j.id);
+        if (f != g_remotes.end() && !j.vehicle && f->second.vehNet == car) continue;
+        const float dx = j.pos.x - at[0], dy = j.pos.y - at[1], dz = j.pos.z - at[2];
+        if (dx * dx + dy * dy + dz * dz < 3.0f * 3.0f) return true;
+    }
+    return false;
+}
+
+// Whether a job is this remote's as it is now.
+bool jobIsFor(const SpawnJob& j, uint16_t id, const Remote& rm) {
+    return j.state && j.id == id && (j.player ? playerJobCurrent(j, rm) : j.firstSeen == rm.firstSeen);
+}
+bool beingMade(uint16_t id, const Remote& rm) {
+    for (const SpawnJob& j : g_jobs)
+        if (jobIsFor(j, id, rm)) return true;
+    return false;
 }
 
 // The job's result for this remote: true and the job freed when it is there (ok, out, asked, done copied out).
 bool spawnResult(uint16_t id, const Remote& rm, SpawnJob& got) {
-    if (g_job.state != 3 || g_job.id != id ||
-        (g_job.player ? !playerJobCurrent(rm) : g_job.firstSeen != rm.firstSeen)) return false;
-    got = g_job;
-    g_job = SpawnJob{};
-    return true;
+    for (SpawnJob& j : g_jobs) {
+        if (j.state != 3 || !jobIsFor(j, id, rm)) continue;
+        got = j;
+        j = SpawnJob{};
+        return true;
+    }
+    return false;
 }
 
-player_spawn::Models g_playerModels;
+player_spawn::Models<4> g_playerModels;
+player_spawn::Models<12> g_worldModels;  // vehicles' and shared people's: apart, so a street's never hold up a player's
 
-player_spawn::Load preparePlayerModel(uint64_t model, uint64_t now) {
+template <std::size_t N>
+player_spawn::Load prepareModel(player_spawn::Models<N>& models, uint64_t model, uint64_t now) {
     bool loaded = false;
     if (g_modelNativesBroken || !model) return player_spawn::Load::ready;  // existing engine-side fallback
     if (!guardedHasModel(model, loaded)) {
         g_modelNativesBroken = true;
-        logf("player models: HAS_MODEL_LOADED failed; using the creation worker");
+        logf("models: HAS_MODEL_LOADED failed; the creation fibers wait instead");
         return player_spawn::Load::ready;
     }
-    auto load = g_playerModels.poll(model, loaded, now, [](uint64_t m) {
+    auto load = models.poll(model, loaded, now, [](uint64_t m) {
         if (!guardedRequestModel(m)) g_modelNativesBroken = true;
     });
     return g_modelNativesBroken ? player_spawn::Load::ready : load;
 }
 
-// Called by the worker, on its fiber.
-void spawnJobStep() {
-    if (g_job.state != 1) return;
-    g_job.state = 2;
+// Called by each fiber, for its own slot.
+void spawnJobStep(SpawnJob& job) {
+    if (job.state != 1) return;
+    job.state = 2;
     Entity e{};
     char what[48];
-    snprintf(what, sizeof what, "%s %u", g_job.vehicle ? "vehicle" : "player", g_job.id);
-    if (!waitModel(g_job.model, what, g_job.player ? playerJobCancelled : nullptr, &g_job.modelTimedOut)) g_job.ok = FALSE;
+    snprintf(what, sizeof what, "%s %u", job.vehicle ? "vehicle" : "player", job.id);
+    auto cancelled = [&job] {
+        auto f = g_remotes.find(job.id);
+        return f == g_remotes.end() || !jobIsFor(job, job.id, f->second);
+    };
+    if (!waitModel(job.model, what, cancelled, &job.modelTimedOut)) job.ok = FALSE;
     else
-        g_job.ok = g_job.vehicle ? spawnVehicle(g_job.model, g_job.pos, g_job.heading, &e)
-                                 : spawnPed(g_job.model, g_job.pos, g_job.heading, &e);
-    g_job.out = e;
-    g_job.done = nowMs();
-    g_job.state = 3;
+        job.ok = job.vehicle ? spawnVehicle(job.model, job.pos, job.heading, &e)
+                                 : spawnPed(job.model, job.pos, job.heading, &e);
+    job.out = e;
+    job.done = nowMs();
+    job.state = 3;
 }
 
 // A made copy nobody is waiting for any more (its remote left): deleted, and the job freed.
-void spawnOrphans() {
-    if (g_job.state != 3) return;
-    auto f = g_remotes.find(g_job.id);
-    // A remote with no news (stale) takes no copy until its news comes again: its job would hold every other one.
+void spawnOrphan(SpawnJob& job) {
+    if (job.state != 3) return;
+    auto f = g_remotes.find(job.id);
+    // A remote with no news (stale) takes no copy until its news comes again: its job would hold a slot.
     if (f != g_remotes.end() &&
-        (g_job.player ? playerJobCurrent(f->second)
-                      : f->second.firstSeen == g_job.firstSeen && !f->second.spawned && !f->second.stale)) return;
-    if (g_job.player)
-        logf("player %u: discarded obsolete spawn (scope=%llu appearance=%llu life=%llu)", g_job.id,
-             (unsigned long long)g_job.playerStamp.occurrence, (unsigned long long)g_job.playerStamp.appearance,
-             (unsigned long long)g_job.playerStamp.life);
-    if ((g_job.ok || g_job.player) && g_job.out.valid() && ENTITY::DOES_ENTITY_EXIST(g_job.out)) {
+        (job.player ? playerJobCurrent(job, f->second)
+                      : f->second.firstSeen == job.firstSeen && !f->second.spawned && !f->second.stale)) return;
+    if (job.player)
+        logf("player %u: discarded obsolete spawn (scope=%llu appearance=%llu life=%llu)", job.id,
+             (unsigned long long)job.playerStamp.occurrence, (unsigned long long)job.playerStamp.appearance,
+             (unsigned long long)job.playerStamp.life);
+    if ((job.ok || job.player) && job.out.valid() && ENTITY::DOES_ENTITY_EXIST(job.out)) {
         Remote gone;
-        gone.playerSpawn = g_job.playerStamp;
-        gone.kind = g_job.vehicle ? ENTITY_VEHICLE : ENTITY_PLAYER;
-        gone.ped = g_job.out;
+        gone.playerSpawn = job.playerStamp;
+        gone.kind = job.vehicle ? ENTITY_VEHICLE : ENTITY_PLAYER;
+        gone.ped = job.out;
         gone.spawned = true;
         deletePed(gone);
-        logf("%s %u: its copy was made after it left; deleted", g_job.vehicle ? "vehicle" : "player", g_job.id);
+        logf("%s %u: its copy was made after it left; deleted", job.vehicle ? "vehicle" : "player", job.id);
     }
-    g_job = SpawnJob{};
+    job = SpawnJob{};
+}
+void spawnOrphans() {
+    for (SpawnJob& j : g_jobs) spawnOrphan(j);
+}
+
+template <int I>
+void spawnFiber() {
+    while (true) {
+        spawnJobStep(g_jobs[I]);
+        WAIT(0);
+    }
 }
 
 // The remote's own model, never another one; never given up: every 3 s, then every 10 s after four failures and
@@ -4847,11 +4906,23 @@ void spawnOrphans() {
 bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     SpawnJob got;
     if (!spawnResult(id, rm, got)) {
-        if (g_job.state) return false;  // one being made (this one or another): one at a time
+        if (beingMade(id, rm)) return false;
         if (!rm.haveInfo) return false;  // its model first
+        // Asked for while the slots are taken too, so it is in when its turn comes.
+        const player_spawn::Load load = prepareModel(g_worldModels, rm.model, now);
+        if (load == player_spawn::Load::retry) {
+            rm.nextSpawnTry = now + 3000;
+            logf("vehicle %u: model 0x%016llX still streaming after 15 s; asked for again in 3 s", id, (unsigned long long)rm.model);
+        }
+        if (load == player_spawn::Load::queued) rm.nextSpawnTry = now + 100;
+        if (load != player_spawn::Load::ready || !player_spawn::mayTakeSlot(freeJobs(), false)) return false;
         Pose p;
         if (!poseAt(rm, renderTime(rm, now), p)) return false;
         float at[3] = {p.pos[0], p.pos[1], p.pos[2]};
+        if (makingAt(id, at)) {
+            rm.nextSpawnTry = now + 100;
+            return false;
+        }
         if (const char* why = spotTaken(id, p.pos)) {
             // Beta 4b: a car whose owner stood beside it waited 84 s for a player joining late ("a player stands
             // there": its owner's copy) and only came when its owner got in. A remote player's copy at the spot: the
@@ -5636,19 +5707,20 @@ namespace csync { void tame(uint16_t id, Remote& rm); }  // combatsync.h
 
 namespace npcsync {  // npcsync.h
 void applyReact(Remote& rm);
-bool mayMake(const Remote& rm);
+bool mayMake(const Remote& rm, int making);
 bool holdDead(Remote& rm);
 }
 
 bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
     if (rm.spawned) return false;
-    if (rm.kind == ENTITY_VEHICLE) return now >= rm.nextSpawnTry || g_job.id == id ? trySpawnVehicle(id, rm, now) : false;
+    if (rm.kind == ENTITY_VEHICLE) return now >= rm.nextSpawnTry || beingMade(id, rm) ? trySpawnVehicle(id, rm, now) : false;
     if (rm.kind == ENTITY_PED) {
-        // A person someone shares: players' copies first, its own model only (no fallback: a crowd of our model).
-        if (!g_job.state && !npcsync::mayMake(rm)) return false;
+        // A person someone shares: its own model only (no fallback: a crowd of our model).
+        const bool making = beingMade(id, rm);
+        if (!making && !npcsync::mayMake(rm, jobsOf(false))) return false;
         // S11: adopt a matching local ambient ped within 2.5 m instead of double-spawning.
         Ped adopted;
-        if (!g_job.state && npcsync::adoptAmbient(rm, adopted)) {
+        if (!making && npcsync::adoptAmbient(rm, adopted)) {
             polishsync::forgetInjuredBody(id);
             rm.ped = adopted;
             rm.spawned = true;
@@ -5665,7 +5737,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
     } else if (rm.kind != ENTITY_PLAYER) return false;
     SpawnJob got;
     if (!spawnResult(id, rm, got)) {
-        if (now < rm.nextSpawnTry || (g_job.state && rm.kind != ENTITY_PLAYER)) return false;
+        if (now < rm.nextSpawnTry || beingMade(id, rm)) return false;
         // Wait up to 2 s for the name and model; then go with ours.
         if (!rm.haveInfo && now - rm.firstSeen < 2000) return false;
         Pose p;
@@ -5673,7 +5745,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
         // Their own model (Jason, Lucia, a skin...) unless it already failed this session; then ours.
         uint64_t model = (rm.model && !badModel(rm.model) && !rm.playerSpawn.useFallback()) ? rm.model : g_cfg.model;
         if (rm.kind == ENTITY_PLAYER) {
-            switch (preparePlayerModel(model, now)) {
+            switch (prepareModel(g_playerModels, model, now)) {
             case player_spawn::Load::queued:
                 rm.nextSpawnTry = now + 100;
                 return false;
@@ -5684,10 +5756,16 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
                      rm.playerSpawn.useFallback() && model != g_cfg.model ? "try fallback" : "retry");
                 return false;
             case player_spawn::Load::ready:
-                if (g_job.state) return false;  // creation itself is still serialized
                 break;
             }
+        } else {
+            const player_spawn::Load load = prepareModel(g_worldModels, model, now);
+            if (load != player_spawn::Load::ready) {
+                rm.nextSpawnTry = now + (load == player_spawn::Load::retry ? 3000 : 100);
+                return false;
+            }
         }
+        if (!player_spawn::mayTakeSlot(freeJobs(), rm.kind == ENTITY_PLAYER)) return false;
         setState(id, rm, "creating", now);
         askSpawn(id, rm, false, model, p.pos, p.heading, now);
         return true;
@@ -7963,14 +8041,13 @@ void playerModelKeep(Ped me, uint64_t now) {
     if (ENTITY::IS_ENTITY_VISIBLE(g_storyPed)) hideBody(g_storyPed, true);
 }
 
-// The script fiber that waits frames for the game: the autotest's car, the scripts' cars and peds, the remotes' copies
-// (spawnJobStep) and the player's own model (playerModelStep).
+// The script fiber that waits frames for the game: the autotest's car, the scripts' cars and peds, and the player's own
+// model (playerModelStep). The remotes' copies have their own (spawnFiber).
 void spawnWorker() {
     while (true) {
         if (g_carAsk && g_carMe.valid()) carStep(g_carMe);
         scriptCarStep();
         scriptPropStep();
-        spawnJobStep();
         playerModelStep();
         WAIT(0);
     }
@@ -10867,12 +10944,26 @@ void tickBody() {
     g_step = "remotes";
     spawnOrphans();
     if (me.valid()) {
-        // Copies are made one a frame, the nearest to us first (not in net-id order: a crowd of far cars made before
-        // the one beside us). car_copies_max leaves the farthest car copies uncreated once that many are
+        // Copies are asked for one a frame, first the ones nearest to where we will be in a moment (leadDist2; not in
+        // net-id order: a crowd of far cars made before the one beside us). car_copies_max leaves the farthest car copies uncreated once that many are
         // made; those near us come first, so it is the far ones that wait.
         Vector3 mine = ENTITY::GET_ENTITY_COORDS(me, FALSE);
         std::vector<std::pair<float, uint16_t>> pending;
-        int carsMade = 0;
+        int carsMade = jobsOf(true);
+        const float myPos[3] = {mine.x, mine.y, mine.z};
+        static float lastPos[3] = {}, myVel[3] = {};  // our own way over the last quarter of a second or more
+        static uint64_t lastPosAt = 0;
+        if (now - lastPosAt >= 250) {
+            const float dt = (now - lastPosAt) / 1000.0f;
+            float v2 = 0;
+            for (int k = 0; k < 3; ++k) {
+                myVel[k] = (myPos[k] - lastPos[k]) / dt;
+                lastPos[k] = myPos[k];
+                v2 += myVel[k] * myVel[k];
+            }
+            if (dt > 2.0f || v2 > 200.0f * 200.0f) myVel[0] = myVel[1] = myVel[2] = 0;  // the first time, or a teleport
+            lastPosAt = now;
+        }
         g_orderBudget.reset(g_cfg.orderBudget);
         for (auto& [id, rm] : g_remotes) {
             delayStep(rm, now);
@@ -10881,8 +10972,7 @@ void tickBody() {
                 float d = 0.0f;
                 if (!rm.samples.empty()) {
                     const Pose& at = rm.samples.back().second;
-                    d = (at.pos[0] - mine.x) * (at.pos[0] - mine.x) + (at.pos[1] - mine.y) * (at.pos[1] - mine.y) +
-                        (at.pos[2] - mine.z) * (at.pos[2] - mine.z);
+                    d = player_spawn::leadDist2(myPos, myVel, at.pos, at.vel);
                 }
                 pending.emplace_back(d, id);
                 continue;
@@ -11555,7 +11645,12 @@ void scriptMain() {
         }
     }).detach();
     integrity::start(g_self, &g_keepAlive);  // scans only once a server asks (HELLO_INTEGRITY)
-    scriptRegister(g_self, spawnWorker);  // the test car, the scripts' cars and the remotes' copies, on a fiber of their own
+    scriptRegister(g_self, spawnWorker);  // the test car and the scripts' cars, on a fiber of their own
+    static_assert(player_spawn::kSlots == 4, "a fiber for each slot");
+    scriptRegister(g_self, spawnFiber<0>);  // the remotes' copies, one each
+    scriptRegister(g_self, spawnFiber<1>);
+    scriptRegister(g_self, spawnFiber<2>);
+    scriptRegister(g_self, spawnFiber<3>);
     scriptRegister(g_self, mapWorker);    // the props of resources' map files (mapper.h)
     while (true) {
         tick();
