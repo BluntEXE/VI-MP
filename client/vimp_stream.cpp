@@ -196,7 +196,7 @@ extern "C" __declspec(dllexport) int vimp_stream_add(const char* dir, char* out,
         int added = 0, changed = 0, removed = 0;
         std::string addedNames, rejoinNames;
         std::vector<std::string> seen;
-        for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        for (std::filesystem::recursive_directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_regular_file(ec)) continue;
             const auto rel = it->path().filename();
             std::string stem, ext;
