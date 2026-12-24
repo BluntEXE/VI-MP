@@ -114,6 +114,9 @@ take FiveM's *architecture* and drive it with what we can reach: natives through
   stays at `delay_ms`.
 - A remote with no news for 5 s comes back when its poses do (it was forgotten for good: the server sends no
   ENTITY again for something still in range).
+- A player whose game stands still (loading, the window lost, a stall) is not taken away after those 5 s: past 1.5 s
+  without a pass, the thread that pings says its last poses again, still, once a second (`client/standin.h`,
+  `standin_test.exe`).
 
 **Outfit sync (shipped 0.2.7+, Kerosene pass 2026-12):** `NODE_OUTFIT` via the outfit pool (`outfitsync.h`); optional
 `outfit_mode` 1/2 adds MetaPed inventory dress from [Kerosene](https://github.com/ACDevkit/Kerosene); format 2 sends
