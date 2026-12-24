@@ -373,7 +373,8 @@ int main(int argc, char** argv) {
             return interp::bendPull(2.0f, gap, rate, frame, age, rate == 0.0f);
         };
         check(pull(0.1f, 100, 50) == 8 && pull(0.4f, 100, 25) == 4, "cap the closing speed on small gaps");
-        check(pull(0.1f, 125, 25) == 5 && pull(0.1f, 150, 25) == 2, "fade the extra pull as the pose ages");
+        check(pull(0.1f, 200, 25) == 8, "still on when the two players are 200 ms apart");
+        check(pull(0.1f, 275, 25) == 5 && pull(0.1f, 300, 25) == 2, "fade the extra pull near the end of the prediction");
         check(pull(0.1f, -1, 25) == 2 && pull(0.1f, 70, 0) == 2 && pull(0.1f, 70, 51) == 2,
               "no extra pull in the past or after a long frame");
         bool bounded = true;
@@ -408,6 +409,8 @@ int main(int argc, char** argv) {
         check(!turn(yaw + sign * 0.2f, 0, rate, 20) && estimate == 0, "discard an abrupt local rotation");
     }
 
+    check(interp::farToCarry(4, 0, -60) && interp::farToCarry(15, 15, 0), "a car far below us is carried as one far aside");
+    check(!interp::farToCarry(4, 0, -5) && !interp::farToCarry(12, 12, 3), "never one next to us");
     check(interp::wakeFraction(0, 1, 25) == 1 && interp::wakeFraction(0.01f, 1, 25) == 1, "never overshoot a short gap");
     check(interp::wakeFraction(1.025f, 1, 25) == 1 && interp::wakeFraction(0.4f, 1, 101) == 1 &&
           interp::wakeFraction(0.4f, 1, 0) == 1, "ordinary recovery for large gaps or missing timing");
@@ -485,6 +488,32 @@ int main(int argc, char** argv) {
               "past the horizon: braking (half way, at half its speed)");
         interp::carryOn(p0, v, 0.0f, 5.0f, 0.3f, pos, vel);
         check(std::fabs(pos[1] - 16.5f) < 1e-3f && std::fabs(vel[1]) < 1e-6f, "long past it: stopped 7.5 m on, not running on");
+    }
+    // A driver speeding up or braking: the car is carried on the same way.
+    {
+        const float o[3] = {0, 0, 0}, v20[3] = {0, 20, 0}, v19[3] = {0, 19.2f, 0}, v0[3] = {0, 0, 0}, left[3] = {-20, 0, 0};
+        check(std::fabs(interp::forwardAccel(v20, v19, 0.1f) + 8.0f) < 1e-3f, "braking at 8 m/s2");
+        check(interp::forwardAccel(v20, left, 0.1f) == 0.0f, "a bend at a steady speed is no acceleration");
+        check(interp::forwardAccel(v20, v0, 0.1f) == -interp::kMaxBraking, "a crash: no more than a car can brake");
+        check(interp::forwardAccel(v19, v20, 0.03f) == 0.0f && interp::forwardAccel(v19, v20, 0.5f) == 0.0f,
+              "poses too close or too far apart tell nothing");
+        float pos[3], vel[3];
+        interp::carryOn(o, v20, 0.0f, 0.2f, 0.3f, pos, vel, -8.0f);
+        // 20 m/s for 0.2 s less 8 m/s2 fading over 0.4 s: 4 - 0.1333 m, 20 - 1.2 m/s.
+        check(std::fabs(pos[1] - 3.8667f) < 1e-3f && std::fabs(vel[1] - 18.8f) < 1e-3f, "braking goes on for a moment, fading");
+        const float slow[3] = {0, 1, 0};
+        interp::carryOn(o, slow, 0.0f, 0.3f, 0.3f, pos, vel, -10.0f);
+        check(vel[1] == 0.0f && pos[1] >= 0.0f && pos[1] < 0.06f, "a car that brakes to a stop does not go back");
+        bool forward = true;
+        for (float s : {0.6f, 2.0f, 8.0f, 30.0f})
+            for (float a : {-10.0f, -3.0f, 8.0f})
+                for (int ms = 0; ms <= 300; ms += 10) {
+                    const float v[3] = {0, s, 0};
+                    float before = pos[1];
+                    interp::carryOn(o, v, 0.0f, ms / 1000.0f, 0.3f, pos, vel, a);
+                    forward = forward && vel[1] >= 0.0f && (ms == 0 || pos[1] >= before - 1e-5f);
+                }
+        check(forward, "never backwards, at any speed");
     }
     // A car drawn in the present against behind it, on a scripted drive (simulate).
     {
