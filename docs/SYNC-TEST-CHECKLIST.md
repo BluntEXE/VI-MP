@@ -117,9 +117,10 @@ stop simulating between updates. Cross a kerb, then lift the front wheel on clea
 Watch from the side for a flickering lean, tyres dipping into the road or a jump as the rider
 comes back. Compare the two recordings with the logs from that run. Separate assisted steps
 ('carried') from full resets ('put back at once'). Record any seat change or collision separately.
-Repeat with variable latency so the newest pose crosses 150 ms in both directions. Check for
-abrupt changes in lean and heading, including as the pose nears the prediction limit.
-Cross that limit several times in one bend. Watch for an extra hop by the copy on the kerb.
+Repeat with variable latency so the newest pose crosses 100 and 150 ms in both directions.
+Look for a pitch step and for the nose swinging as the copy leans in or straightens up.
+Cross the prediction limit in a bend and while a distant bike is still being carried.
+Check for a jump across the remaining gap and an extra hop by the copy on the kerb.
 Check wheelies, stoppies and pedalling on both clients.
 
 ## Freeroam: a resource's scripted camera

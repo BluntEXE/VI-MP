@@ -129,7 +129,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| K1 | Motorbikes and bicycles: lean, wheelies, stoppies, pedalling | Untested | The tilt check wraps radians over a full turn. In road turns the copy converts heading to yaw at the rider's lean and eases back toward the rider's pitch and roll. The assist fades as the prediction limit approaches. When a distant bike stops advancing the client helps it move in bounded steps. A bot replayed a recorded ride on each type with one player observing in game. Check tyre contact, wheelies, stoppies and pedalling with two live players | 75 |
+| K1 | Motorbikes and bicycles: lean, wheelies, stoppies, pedalling | Untested | The tilt check wraps radians over a full turn. In road turns the copy preserves heading at each step toward the rider's pitch and roll. The assist fades as the prediction limit approaches. A distant bike already moving in bounded steps keeps that limit when the next pose is late. A bot replayed a recorded ride on each type with one player observing in game. The latest heading, tilt and wake changes still need an in-game check. Check tyre contact, wheelies, stoppies and pedalling with two live players | 75 |
 | K2 | Boats: wake, pitching on the waves, running aground | Untested | | 75 |
 | K3 | Jet skis, hovercraft, airboats | Untested | | 75 |
 | K4 | Helicopters: rotor, landing, hovering | Untested | | 75 |

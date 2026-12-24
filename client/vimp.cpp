@@ -5109,8 +5109,10 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     const bool fresh = age >= 0 && age < g_cfg.carPredictMs;
     const bool atLimit = bike && wheels && errH < 2.4f && g_cfg.carPredictMs > 0 &&
                          age >= std::min(g_cfg.carPredictMs, 300);
+    // Losing the next pose must not turn a bounded wake into a jump across the remaining gap.
+    const bool keepWaking = bike && rm.carCarried && grounded && g_cfg.carPredictMs > 0 && age >= g_cfg.carPredictMs;
     const bool driver = rm.carBike.has_value() && !snap && !rm.localClock && p.hasSpin &&
-                        (fresh || atLimit) && remoteDriver(id);
+                        (fresh || atLimit || keepWaking) && remoteDriver(id);
     const bool freshDriver = fresh && driver;
     const bool driven = grounded && freshDriver;
     const bool nearby = !bike && driven && !rm.carCarried && frame && frame <= 100 && distance2 < 60.0f * 60.0f;
@@ -5154,12 +5156,10 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     }
     const bool tilt = riding && std::fabs(p.rot[0]) > 0.07f && std::fabs(p.rot[0] - rRot.x) > 0.06f;
     const bool steerBike = riding && !missedStep && wheels && smallGap && distance2 < 150.0f * 150.0f;
-    float yaw = p.heading;
-    if (bike) {
-        const float weight = (flat || resting || coast) ? (riding ? assist : 0.f) : 1.f;
-        yaw = interp::bikeYaw(p.heading, interp::bikeBlend(rRot.x, p.rot[0], weight),
-                              interp::bikeBlend(rRot.y, p.rot[1], weight));
-    }
+    // Compare the heading at the copy's current tilt while its lean catches up.
+    const bool localTilt = flat || resting || riding || coast;
+    float yaw = bike ? interp::bikeYaw(p.heading, localTilt ? rRot.x : p.rot[0], localTilt ? rRot.y : p.rot[1])
+                     : p.heading;
     std::optional<float> impulse;
     if ((onRoad || steerBike) && rm.carHaveYaw) {
         if (!rm.carContact) rm.carContact = now;
@@ -5168,7 +5168,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
             // The driver sends heading rate. Measure the same interval in Euler Z.
             constexpr float dt = 0.03f;
             float prior = interp::bikeYaw(p.heading - rate * dt, p.rot[0] - p.spin[0] * dt, p.rot[1] - p.spin[1] * dt);
-            const float current = flat && assist < 1.f ? interp::bikeYaw(p.heading, p.rot[0], p.rot[1]) : yaw;
+            const float current = interp::bikeYaw(p.heading, p.rot[0], p.rot[1]);
             rate = std::remainder(current - prior, interp::kTwoPi) / dt;
         }
         impulse = interp::turnImpulse(rRot.z, rm.carPrevYaw, yaw, rate, frame, rm.carYawRate, steerBike);
@@ -5247,9 +5247,9 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
                 setPitch = interp::bikeBlend(rRot.x, pitch, assist);
             }
             float setRoll = (keepTilt || flat) ? bank : p.rot[1] * rotScale;
-            // At the limit the yaw check uses the local lean. If we keep a
-            // different bank, preserve the heading at the angles we write.
-            if (coast && bank != rRot.y) yaw = interp::bikeYaw(p.heading, setPitch, setRoll);
+            // Preserve heading at the pitch and roll we actually write this frame.
+            if ((riding || coast) && (setPitch != rRot.x || setRoll != rRot.y))
+                yaw = interp::bikeYaw(p.heading, setPitch, setRoll);
             vh::invoke<void>(0x0121BBE16337CEB2ull, rm.ped, vec(setPitch, setRoll, yaw * rotScale), 2,
                              TRUE);  // SET_ENTITY_ROTATION
         }
@@ -5341,7 +5341,8 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     if (rm.carCarried) {
         // Waking a distant vehicle can take several frames. Advance by its motion and
         // a bounded catch-up each frame instead of jumping to the end of the gap.
-        const float part = driven && std::fabs(dz) < 0.4f ? interp::wakeFraction(errH, poseHoriz, frame, bike) : 1.0f;
+        const bool limitStep = driven || (keepWaking && driver);
+        const float part = limitStep && std::fabs(dz) < 0.4f ? interp::wakeFraction(errH, poseHoriz, frame, bike) : 1.0f;
         const Vector3 next = part < 1.0f ? vec(cur.x + part * dx, cur.y + part * dy, cur.z + part * dz)
                                           : vec(p.pos[0], p.pos[1], p.pos[2]);
         ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, next, FALSE, FALSE, FALSE, -1.0f);

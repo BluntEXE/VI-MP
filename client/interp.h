@@ -203,19 +203,22 @@ inline bool bikeCompressed(float dz, float rollError, float yawError) {
     return dz > 0.035f && std::fabs(rollError) < 0.26f && std::fabs(std::remainder(yawError, kTwoPi)) < 0.07f;
 }
 
-// Only predict a short gap on a fresh pose. Do not extend a spin-out.
+// Predict up to 50 ms, then ease the extra tilt back to zero by 100 ms.
+// Fade after clamping so even a fast lean loses no more than 0.002 rad per ms.
 inline float bikeTilt(float angle, float rate, int ageMs) {
     if (ageMs <= 0 || ageMs >= 100 || !(std::fabs(rate) < 4.0f)) return angle;
-    return angle + std::clamp(rate * std::min(ageMs, 50) * 0.001f, -0.10f, 0.10f);
+    const float extra = std::clamp(rate * std::min(ageMs, 50) * 0.001f, -0.10f, 0.10f);
+    return angle + extra * std::min(1.0f, (100 - ageMs) / 50.0f);
 }
 
-// Allow the suspension two degrees of travel. Follow a lifting front
-// wheel faster than ordinary pitching over a bump.
+// Close only the error beyond the suspension's two degrees of travel.
+// Follow a lifting front wheel faster than ordinary pitching over a bump.
 inline float bikePitch(float pitch, float target, float rate, uint64_t frameMs) {
     const float gap = target - pitch;
-    if (!frameMs || frameMs > 100 || std::fabs(gap) <= 0.035f) return pitch;
+    constexpr float slack = 0.035f;
+    if (!frameMs || frameMs > 100 || std::fabs(gap) <= slack) return pitch;
     const float step = frameMs * bikeTiltRate(rate);
-    return pitch + std::clamp(gap, -step, step);
+    return pitch + std::clamp(gap - std::copysign(slack, gap), -step, step);
 }
 
 // A kerb can launch only the copy even while the rider is climbing.

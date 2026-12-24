@@ -290,6 +290,14 @@ int main(int argc, char** argv) {
         const float quick = lean(-.2f, -.2f, .4f, 20);
         const float slow = lean(-.2f, -.2f, .4f, 40);
         check(-.2f < quick && quick < slow && slow < 0, "ease into a reversal at either frame rate");
+        // A single step into a bend writes much less bank than the rider sent.
+        const float h = interp::kTwoPi / 8;
+        const float bank = interp::bikeLean(0, 0, sign * .7f, 16);
+        const float pitch = interp::bikePitch(0, sign * .12f, sign, 16);
+        const float z = interp::bikeYaw(h, pitch, bank);
+        const float heading = std::atan2(std::sin(z) * std::cos(bank) + std::cos(z) * std::sin(pitch) * std::sin(bank),
+                                         std::cos(z) * std::cos(pitch));
+        check(std::fabs(heading - h) < 1e-5f, "preserve heading through a partial lean and pitch step");
         float estimate = 0;
         auto push = interp::turnImpulse(0, 0, sign * .1f, sign, 60, estimate, true);
         check(push && *push * sign > 0 && std::fabs(*push) <= .17f, "help a bike through a tight turn");
@@ -331,14 +339,21 @@ int main(int argc, char** argv) {
     check(interp::bikeTilt(.2f, 2, 0) == .2f && interp::bikeTilt(.2f, 2, 100) == .2f &&
           interp::bikeTilt(.2f, -4, 20) == .2f, "ignore stale poses and spins");
     for (float sign : {-1.0f, 1.0f}) {
-        check(std::fabs(interp::bikeTilt(0, sign, 80) - sign * .05f) < 1e-5f &&
-              interp::bikeTilt(0, sign * 3, 50) == sign * .1f, "limit tilt prediction in time and angle");
+        check(std::fabs(interp::bikeTilt(0, sign, 80) - sign * .02f) < 1e-5f &&
+              interp::bikeTilt(0, sign * 3, 50) == sign * .1f &&
+              std::fabs(interp::bikeTilt(0, sign * 3, 75) - sign * .05f) < 1e-5f,
+              "fade the bounded tilt prediction after 50 ms");
+        const float last = interp::bikeTilt(sign * .2f, sign * 2, 99);
+        check(std::fabs(last - interp::bikeTilt(sign * .2f, sign * 2, 100)) < .00201f,
+              "no tilt step when the prediction expires");
         check(std::fabs(interp::bikePitch(0, sign * .4f, 0, 25) - sign * .04f) < 1e-5f &&
               std::fabs(interp::bikePitch(0, sign * .4f, sign * 3, 25) - sign * .075f) < 1e-5f,
               "ease pitch without losing a fast lift or landing");
     }
     check(interp::bikePitch(.1f, .12f, 1, 25) == .1f && interp::bikePitch(0, .4f, 1, 101) == 0 &&
-          interp::bikePitch(0, .04f, 1, 40) == .04f, "leave the springs free and never overshoot");
+          std::fabs(interp::bikePitch(0, .04f, 1, 40) - .005f) < 1e-6f &&
+          std::fabs(interp::bikePitch(.3f, .2f, 2, 33) - .235f) < 1e-6f,
+          "leave suspension travel in both directions even when the frame allows a larger step");
     check(interp::bikeRise(-1, .2f, .2f, 2.4f) == 2.5f && interp::bikeRise(3, .2f, .2f, 1) == 3,
           "follow an actual rise without slowing a faster one");
     check(interp::bikeRise(0, 0, .2f, 1) == 0 && interp::bikeRise(0, .2f, .02f, 1) == 0 &&
