@@ -307,7 +307,7 @@ bool adoptAmbient(const Remote& rm, Ped& out) {
     for (uintptr_t ptr : poolEntries(3, 4096)) {
         if (g.byPtr.count(ptr)) continue;
         float x = 0, y = 0, z = 0;
-        if (!population::entityPos(ptr, x, y, z)) continue;
+        if (!clearworld::personPos(ptr, x, y, z)) continue;
         float d2 = (x - p.pos[0]) * (x - p.pos[0]) + (y - p.pos[1]) * (y - p.pos[1]) + (z - p.pos[2]) * (z - p.pos[2]);
         if (d2 > r2) continue;
         Entity ref;
@@ -380,7 +380,7 @@ void scan(Ped me, uint64_t now) {
         Mine& m = it->second;
         float x = 0, y = 0, z = 0;
         bool same = resolveEntity(&m.ref) == m.ptr && ENTITY::DOES_ENTITY_EXIST(m.ref);
-        bool inReach = same && population::entityPos(m.ptr, x, y, z) &&
+        bool inReach = same && clearworld::personPos(m.ptr, x, y, z) &&
                     (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z) <= out2;
         if (inReach && yieldsAt(x, y, z)) {  // another game makes the people here: ours goes, its copy stays
             Entity ref = m.ref;
@@ -413,9 +413,9 @@ void scan(Ped me, uint64_t now) {
     };
     std::vector<Near> close;
     for (uintptr_t p : poolEntries(3, 8192)) {
-        if (skip.count(p) || g.byPtr.count(p) || g.notOurs.count(p)) continue;
+        if (skip.count(p) || g.byPtr.count(p) || g.notOurs.count(p) || clearworld::stillNew(p)) continue;
         float x = 0, y = 0, z = 0;
-        if (!population::entityPos(p, x, y, z)) continue;
+        if (!clearworld::personPos(p, x, y, z)) continue;
         float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);
         if (d2 <= r2) close.push_back({d2, p, {x, y, z}});
     }
@@ -428,6 +428,8 @@ void scan(Ped me, uint64_t now) {
         if (yield ? deletes >= kYieldDeletes : full()) continue;
         Entity ref;
         if (!clearworld::refOf(p, ref)) continue;
+        // vimp_npc_density 0: only who sits in the traffic (ridesUnshared), nobody on foot.
+        if (!yield && !makes() && !PED::IS_PED_IN_ANY_VEHICLE(ref, FALSE, FALSE, FALSE)) continue;
         bool mission = false, player = false;
         if (ridesUnshared(ref)) {  // looked at again soon: its car may be shared by then (trafficsync.h)
             g.notOurs[p] = now + 1000;
@@ -463,15 +465,15 @@ void scan(Ped me, uint64_t now) {
     }
 }
 
-// world_sweep_new (clearworld.h): a person the game just made near us stays while we can still share it, unless
-// another game makes the people there.
+// world_sweep_new (clearworld.h): a person the game just made stays while we can still share it, and farther off than
+// npc_radius (it may walk in; the 2 s world sweep leaves those too), unless another game makes the people there.
 bool keepsNew(uintptr_t p, Ped me) {
-    if (!makes() || full() || population::g.posAt < 0) return false;
+    if (!makes() || population::g.posAt < 0) return false;
     float x = 0, y = 0, z = 0;
-    if (!population::entityPos(p, x, y, z)) return false;
+    if (!clearworld::personPos(p, x, y, z)) return false;
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);
-    return d2 <= radius() * radius() && !yieldsAt(x, y, z);
+    return (d2 > radius() * radius() || !full()) && !yieldsAt(x, y, z);
 }
 
 // Every pass, from tick().

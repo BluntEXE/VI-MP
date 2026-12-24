@@ -122,6 +122,21 @@ bool refOf(uintptr_t obj, Entity& out, refbudget::For who = refbudget::For::Clie
     return resolveEntity(&out) == obj && ENTITY::DOES_ENTITY_EXIST(out);
 }
 
+bool stillNew(uintptr_t p);  // below: a person made a moment ago, not judged yet
+
+// Where a person is. Most of a street's crowd has no body of its own yet, and population::entityPos knows only those
+// that do (17 of 226 people within 150 m on 2026-12-23, over 40 more of them in sight): the game is asked for the rest.
+bool personPos(uintptr_t p, float& x, float& y, float& z) {
+    if (population::entityPos(p, x, y, z)) return true;
+    Entity ref;
+    if (!refOf(p, ref)) return false;
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(ref, FALSE);
+    x = at.x;
+    y = at.y;
+    z = at.z;
+    return true;
+}
+
 bool guardedBool(uint64_t hash, Entity e, bool& out) {
     __try {
         out = vh::invoke<BOOL>(hash, e) != 0;
@@ -229,7 +244,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
         if ((type == 3 && !peds) || (type == 2 && !cars)) continue;
         for (uintptr_t p : poolEntries(type, 8192)) {
             float x = 0, y = 0, z = 0;
-            if (population::g.posAt < 0 || !population::entityPos(p, x, y, z)) {
+            if (population::g.posAt < 0 || !(type == 3 ? personPos(p, x, y, z) : population::entityPos(p, x, y, z))) {
                 ++j.skipBad;
                 continue;
             }
@@ -245,7 +260,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
             // Sharing people (npcsync.h) / traffic (trafficsync.h): a world sweep leaves what we share, and
             // ambient candidates while we still have room to claim them.
             bool sharing = quiet && type == 3 && npcsync::makes();
-            if (sharing && npcsync::shares(p)) {
+            if ((sharing && npcsync::shares(p)) || (quiet && type == 3 && stillNew(p))) {
                 ++j.skipOwn;
                 continue;
             }
@@ -342,8 +357,9 @@ bool guardedDelete(Entity ref, bool vehicle) {
 // a few hundred slots); a pointer not there the frame before is new, and if it is the game's own person (not ours,
 // not a remote player's copy or a person in one of their cars, not shared, not a mission entity, not a player) it is
 // deleted that same frame, wherever it is: no radius, so none is seen walking far off either. Up to kNewPerFrame a
-// frame; the rest the next. With traffic made and shared (vimp_worldsync) a new person is judged kNewPedWaitMs later:
-// it may be a driver not yet in its car. world_sweep stays for whatever this misses. "world sweep new:" every 60 s in the log.
+// frame; the rest the next. With people or traffic made and shared (vimp_worldsync) a new person is judged kNewPedWaitMs
+// later: it may be a driver not yet in its car, and the game takes most back at once (3 in 4 within 0.1 s of some 430 a
+// second on 2026-12-23). Until then nobody shares or sweeps it (stillNew). world_sweep stays for whatever this misses. "world sweep new:" every 60 s in the log.
 constexpr int kNewPerFrame = 16;
 constexpr uint64_t kNewPedWaitMs = 300;
 struct NewPeds {
@@ -353,6 +369,12 @@ struct NewPeds {
     int deleted = 0, kept = 0, failed = 0, failSaid = 0;
     bool startSaid = false;
 } g_new;
+
+bool stillNew(uintptr_t p) {
+    for (const auto& w : g_new.waiting)
+        if (w.first == p) return true;
+    return false;
+}
 
 void newPedsStep(Ped me, uint64_t now) {
     if (g_refBroken) return;
@@ -386,7 +408,7 @@ void newPedsStep(Ped me, uint64_t now) {
         auto keep = keptPointers(me, keptN, ours);
         int done = 0;
         size_t i = 0;
-        const uint64_t wait = trafficsync::makes() ? kNewPedWaitMs : 0;
+        const uint64_t wait = trafficsync::makes() || npcsync::makes() ? kNewPedWaitMs : 0;
         for (; i < g_new.waiting.size() && done < kNewPerFrame; ++i) {
             const auto [p, since] = g_new.waiting[i];
             if (now - since < wait) break;  // oldest first: the rest are newer
