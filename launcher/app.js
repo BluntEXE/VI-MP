@@ -874,8 +874,19 @@
           <i data-mv="-1" title="${esc(t('host.res.up'))}">▲</i><i data-mv="1" title="${esc(t('host.res.down'))}">▼</i><i class="x" data-rm title="${esc(t('host.res.rm'))}">✕</i></div>`).join('')
       : `<div class="none">${esc(t('host.res.none'))}</div>`;
     const rest = avail.filter((r) => !f.ensure.includes(r));
+    // Each host state rebuilds this list, so carry over the name being typed.
+    const previous = $('#h-addres');
+    const focused = previous && previous === document.activeElement;
     $('#h-avail').innerHTML = `<small>${esc(t(avail.length ? 'host.res.avail' : 'host.res.empty'))}</small>${rest.map((r) => `<span data-add="${esc(r)}">${esc(r)}</span>`).join('')}
       <label class="field"><input id="h-addres" placeholder="${esc(t('host.res.add'))}" spellcheck="false"></label>`;
+    if (previous) {
+      const input = $('#h-addres');
+      input.value = previous.value;
+      if (focused) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
+      }
+    }
   }
   function syncConvars() {
     document.querySelectorAll('#h-convars .cv').forEach((row, i) => { st.hf.convars[i] = [row.querySelector('.k').value, row.querySelector('.v').value]; });
@@ -1948,7 +1959,7 @@
     }
     if (e.target.id === 'h-addres' && e.key === 'Enter') {
       const n = e.target.value.trim();
-      if (n && !st.hf.ensure.includes(n)) { st.hf.ensure.push(n); drawEnsure(); $('#h-addres').focus(); }
+      if (n && !st.hf.ensure.includes(n)) { st.hf.ensure.push(n); e.target.value = ''; drawEnsure(); $('#h-addres').focus(); }
       return;
     }
     if (e.target.closest && e.target.closest('#addsrv')) { if (e.key === 'Enter') addServer(); if (e.key === 'Escape') toggleAdd(false); return; }
