@@ -472,7 +472,7 @@
     if (inRecent()) send({ cmd: 'recent_remove', addr: s.addr });
     else if (s.manual) send({ cmd: 'manual', addr: s.manual, on: false });
     // Gone from the list now; the host's next state agrees (see hide()).
-    const i = st.servers.indexOf(s);
+    const i = visible().indexOf(s);
     if (inRecent()) { st.gone.recent.add(s.addr); s.recent = false; } else { st.gone.manual.add(s.manual); s.manual = null; }
     if (st.sel === s.id) { const v = visible(); st.sel = v.length ? v[Math.min(i, v.length - 1)].id : null; }
     drawList();
