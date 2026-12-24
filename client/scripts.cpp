@@ -1155,6 +1155,8 @@ bool givesOrder(const NativeDef* d) {
 
 constexpr uint64_t kAttachEntity = 0x54F86920946442C7ull;  // ATTACH_ENTITY_TO_ENTITY
 constexpr uint64_t kSetEntityHealth = 0x742054EA53D89812ull;  // SET_ENTITY_HEALTH
+constexpr uint64_t kIntoVehicle = 0x61E3F9C208A4F29Dull;   // SET_PED_INTO_VEHICLE
+constexpr uint64_t kWarpIntoVehicle = 0xEE3A097B6582F6EBull;  // TASK_WARP_PED_INTO_VEHICLE
 
 int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) {
     // Before anything is pushed or allocated, so the Lua error jumps over nothing.
@@ -1167,6 +1169,9 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         g_scenarioAsk.hash = static_cast<uint32_t>(argHash(L, first + 1));
         ++g_scenarioAsk.seq;
     }
+    if (g_env.seated && (d->id == kIntoVehicle || d->id == kWarpIntoVehicle))
+        g_env.seated(entityOf(lua_tointeger(L, first)), entityOf(lua_tointeger(L, first + 1)),
+                     static_cast<int>(lua_tointeger(L, first + 2)));
     // Nothing here raises a Lua error before the results: it would jump over `strs`.
     struct Slot {
         alignas(16) uint8_t bytes[32];
@@ -1867,7 +1872,7 @@ int l_measure_text(lua_State* L) {
     return 1;
 }
 
-int l_draw_rect(lua_State* L) {
+int draw_box(lua_State* L, resource_draw::Command::Kind kind) {
     const double x = drawNumber(L, 1, -8192, 8192), y = drawNumber(L, 2, -8192, 8192);
     const double w = drawNumber(L, 3, 0, 8192), h = drawNumber(L, 4, 0, 8192);
     const lua_Integer colour = luaL_checkinteger(L, 5);
@@ -1875,7 +1880,7 @@ int l_draw_rect(lua_State* L) {
     const double alpha = drawNumber(L, 6, 0, 1);
     drawReserve(L);
     resource_draw::Command c;
-    c.kind = resource_draw::Command::Rect;
+    c.kind = kind;
     c.resource = vmOf(L)->name;
     c.x = static_cast<float>(x); c.y = static_cast<float>(y);
     c.width = static_cast<float>(w); c.height = static_cast<float>(h);
@@ -1883,6 +1888,9 @@ int l_draw_rect(lua_State* L) {
     g_drawFrame.add(std::move(c));
     return 0;
 }
+
+int l_draw_rect(lua_State* L) { return draw_box(L, resource_draw::Command::Rect); }
+int l_draw_plate(lua_State* L) { return draw_box(L, resource_draw::Command::Plate); }
 
 int h_trigger_local(lua_State* L) {
     size_t n;
@@ -3002,6 +3010,30 @@ int l_set_vehicle_tuning_part(lua_State* L) {
     return 1;
 }
 
+int l_get_vehicle_drivetrain(lua_State* L) {
+    const Entity v = entityOf(luaL_checkinteger(L, 1));
+    drivetrain::Readings r;
+    if (const char* reason = g_env.getDrivetrain ? g_env.getDrivetrain(v, r) : "not available") {
+        lua_pushnil(L);
+        lua_pushstring(L, reason);
+        return 2;
+    }
+    lua_createtable(L, 0, 14);
+    const std::pair<const char*, int> whole[] = {{"gear", r.gear}, {"nextGear", r.next}, {"gears", static_cast<int>(r.ratios.size())}};
+    for (const auto& f : whole) { lua_pushinteger(L, f.second); lua_setfield(L, -2, f.first); }
+    const std::pair<const char*, float> numbers[] = {
+        {"finalDrive", r.finalDrive}, {"clutch", r.clutch}, {"rpm", r.rpm}, {"idleRpm", r.idleRpm}, {"maxRpm", r.maxRpm},
+        {"load", r.load}, {"temperature", r.temperature}};
+    for (const auto& f : numbers) { lua_pushnumber(L, f.second); lua_setfield(L, -2, f.first); }
+    if (r.turbo >= 0) { lua_pushnumber(L, r.turbo); lua_setfield(L, -2, "turbo"); }
+    lua_pushboolean(L, r.hasReverse); lua_setfield(L, -2, "hasReverse");
+    lua_pushboolean(L, r.electric); lua_setfield(L, -2, "electric");
+    lua_createtable(L, static_cast<int>(r.ratios.size()), 0);
+    for (size_t i = 0; i < r.ratios.size(); ++i) { lua_pushnumber(L, r.ratios[i]); lua_rawseti(L, -2, static_cast<lua_Integer>(i + 1)); }
+    lua_setfield(L, -2, "ratios");
+    return 1;
+}
+
 // Garage storage uses the same opaque VDF1 bytes as the built-in vehicle sync.
 int l_get_vehicle_deformation(lua_State* L) {
     Entity v = entityOf(luaL_checkinteger(L, 1));
@@ -3167,6 +3199,17 @@ int h_remove_weapon(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
     uint32_t item = argInt(L, 2);
     int r = (g_env.removeWeapon && e.valid() && item) ? g_env.removeWeapon(e, item) : -2;
+    lua_pushboolean(L, r > 0);
+    if (r > 0) return 1;
+    lua_pushstring(L, r == 0 ? "not carried" : r == -1 ? "refused" : "not allowed");
+    return 2;
+}
+// DrawPedWeapon(ped, item): true once the game was asked to put that carried weapon in the hand; false and why otherwise
+// ("not carried", "refused", "not allowed").
+int h_draw_weapon(lua_State* L) {
+    Entity e = entityOf(luaL_checkinteger(L, 1));
+    uint32_t item = argInt(L, 2);
+    int r = (g_env.drawWeapon && e.valid() && item) ? g_env.drawWeapon(e, item) : -2;
     lua_pushboolean(L, r > 0);
     if (r > 0) return 1;
     lua_pushstring(L, r == 0 ? "not carried" : r == -1 ? "refused" : "not allowed");
@@ -3755,9 +3798,6 @@ int h_block_keys(lua_State* L) {
 }
 
 bool gameFocused();
-// GetGamepadButtons (VI:MP): the pad's XINPUT_GAMEPAD_* buttons (A is cross, B circle), or nil with no pad, the game
-// not in front, or a ViceHook without getPadState. ViceHook's merged pads (XInput, and larp's SDL pads), never blocked:
-// while a page holds the keyboard, blockGameInput hides the d-pad, A and B from every other reader of the pad.
 // FiveM's IsRawKey* functions (rawkeys.h): read once a frame by the tick, from a script's first ask on.
 rawkeys::State g_raw;
 bool g_rawFocused = false;  // whether keys counted at the latest tick
@@ -3779,14 +3819,38 @@ int h_raw_key_disable(lua_State* L) {
     return 1;
 }
 
-int h_pad_buttons(lua_State* L) {
+// Both queries use ViceHook's merged XInput and SDL pads. Even a focused
+// resource page can read the pad, but background games cannot.
+bool readGamepad(VhPad& pad) {
     using PadFn = BOOL (*)(VhPad*);  // looked up: getPadState is newer than ViceHook 0.3.2 (sdk/inc/main.h)
     static const PadFn get = reinterpret_cast<PadFn>(GetProcAddress(GetModuleHandleW(L"ViceHook.dll"), "getPadState"));
-    VhPad pad{};
     const bool front = nui::ingame() ? gameFocused() : gameFocused() || (nui::focused() && nui::helperFocused());
-    if (front && get && get(&pad)) lua_pushinteger(L, pad.buttons);
+    return front && get && get(&pad);
+}
+
+int h_pad_buttons(lua_State* L) {
+    VhPad pad{};
+    if (readGamepad(pad)) lua_pushinteger(L, pad.buttons);
     else lua_pushnil(L);
     return 1;
+}
+
+constexpr double stickAxis(SHORT value) {
+    return value / (value < 0 ? 32768.0 : 32767.0);
+}
+static_assert(stickAxis(-32768) == -1.0 && stickAxis(0) == 0.0 && stickAxis(32767) == 1.0);
+
+int h_pad_axes(lua_State* L) {
+    VhPad pad{};
+    if (!readGamepad(pad)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushnumber(L, stickAxis(pad.thumbLX));
+    lua_pushnumber(L, stickAxis(pad.thumbLY));
+    lua_pushnumber(L, stickAxis(pad.thumbRX));
+    lua_pushnumber(L, stickAxis(pad.thumbRY));
+    return 4;
 }
 
 int h_block_mouse(lua_State* L) {
@@ -4079,7 +4143,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"server_endpoint", h_server_endpoint}, {"game_build", h_game_build},
         {"voice", h_voice}, {"voice_ptt", h_voice_ptt}, {"voice_talking", h_voice_talking}, {"voice_state", h_voice_state},
         {"key_mapping", h_key_mapping}, {"raw_keymap", h_raw_keymap},
-        {"raw_key", h_raw_key}, {"raw_key_disable", h_raw_key_disable}, {"block_keys", h_block_keys}, {"pad_buttons", h_pad_buttons},
+        {"raw_key", h_raw_key}, {"raw_key_disable", h_raw_key_disable}, {"block_keys", h_block_keys},
+        {"pad_buttons", h_pad_buttons}, {"pad_axes", h_pad_axes},
         {"movement_input", h_movement_input}, {"launcher_language", h_launcher_language},
         {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
@@ -4097,7 +4162,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"reset_ped_body", h_reset_ped_body},
         {"vehicle_plate", h_vehicle_plate}, {"set_vehicle_plate", h_set_vehicle_plate},
         {"vehicle_sign", h_vehicle_sign},
-        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"remove_weapon", h_remove_weapon}, {"remove_all_weapons", h_remove_all_weapons}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
+        {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"remove_weapon", h_remove_weapon}, {"draw_weapon", h_draw_weapon}, {"remove_all_weapons", h_remove_all_weapons}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
         {"delete_entity", h_delete_entity}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"dui_create", h_dui_create}, {"dui_destroy", h_dui_destroy}, {"dui_available", h_dui_available}, {"dui_url", h_dui_url}, {"dui_message", h_dui_message}, {"dui_mouse", h_dui_mouse}, {"dui_texture", h_dui_texture}, {"dui_texture_clear", h_dui_texture_clear}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
@@ -4193,6 +4258,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"GetSharedNpcs", l_shared_npcs}, {"GetSharedNpcOutfit", l_npc_outfit},
         {"RemoveSharedNpcOutfitPiece", l_remove_npc_piece},
         {"DrawVimpText", l_draw_text}, {"MeasureVimpText", l_measure_text}, {"DrawVimpRect", l_draw_rect},
+        {"DrawVimpPlate", l_draw_plate},
         {"RegisterVimpSetting", l_register_setting}, {"GetVimpSetting", l_get_setting},
         {"VimpBuildingDoor", l_building_door},
         {"GetVehicleTuning", l_get_vehicle_tuning},
@@ -4202,6 +4268,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"GetVehicleTuningSlot", l_get_vehicle_tuning_slot},
         {"SetVehicleTuningPart", l_set_vehicle_tuning_part},
         {"GetTuningPartSlot", l_get_tuning_part_slot},
+        {"GetVehicleDrivetrain", l_get_vehicle_drivetrain},
         {"GetVehicleDeformationData", l_get_vehicle_deformation},
         {"SetVehicleDeformationData", l_set_vehicle_deformation},
         {"SetIdleCamEnabled", l_set_idle_cam_enabled},

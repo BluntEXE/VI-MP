@@ -472,7 +472,7 @@
     if (inRecent()) send({ cmd: 'recent_remove', addr: s.addr });
     else if (s.manual) send({ cmd: 'manual', addr: s.manual, on: false });
     // Gone from the list now; the host's next state agrees (see hide()).
-    const i = st.servers.indexOf(s);
+    const i = visible().indexOf(s);
     if (inRecent()) { st.gone.recent.add(s.addr); s.recent = false; } else { st.gone.manual.add(s.manual); s.manual = null; }
     if (st.sel === s.id) { const v = visible(); st.sel = v.length ? v[Math.min(i, v.length - 1)].id : null; }
     drawList();
@@ -582,6 +582,10 @@
     // Refreshes rebuild the panel. Only carry the password over for the same server.
     const previous = $('#join-pw');
     const focused = previous && previous === document.activeElement;
+    // The same for how far down the player scrolled.
+    const pane = d.querySelector('.body-pane');
+    const top = pane && d.dataset.server === s.id ? pane.scrollTop : 0;
+    d.dataset.server = s.id;
     d.innerHTML = `
       <div class="photo" style="${s.photo ? `background-image:url('${esc(s.photo)}')` : ''}"><div class="over"><div class="mode dmode"><i class="mdot ${m[1]}"></i>${esc([m[0], s.language].filter(Boolean).join(' · '))}${s.official ? `<span class="tag official">${esc(t('tag.official'))}</span>` : ''}</div><div class="title">${s.icon ? icon(s) : ''}<h2 class="${titleFit(s.name)}" title="${esc(s.name)}">${esc(s.name)}</h2></div></div></div>
       <div class="stripe"><i></i><i></i><i></i></div>
@@ -612,6 +616,7 @@
         input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
       }
     }
+    if (top) d.querySelector('.body-pane').scrollTop = top;
   }
 
   // ---- settings ----
@@ -810,6 +815,7 @@
     const h = st.info.host || {};
     const sp = String(h.spawn || h.defaultSpawn || '').split(',').map((x) => x.trim());
     st.hf = { ...h, advOpen: !!st.advOpen, spawnParts: [0, 1, 2, 3].map((i) => sp[i] ?? (i === 3 ? '0' : '')), ensure: [...(h.ensure || [])], convars: (h.convars || []).map((c) => [...c]), errors: {} };
+    $('#host-status').innerHTML = ''; // a hidden log loses its scroll: draw it again, at its end
     drawHost();
   }
   function drawHost() {
@@ -874,8 +880,19 @@
           <i data-mv="-1" title="${esc(t('host.res.up'))}">▲</i><i data-mv="1" title="${esc(t('host.res.down'))}">▼</i><i class="x" data-rm title="${esc(t('host.res.rm'))}">✕</i></div>`).join('')
       : `<div class="none">${esc(t('host.res.none'))}</div>`;
     const rest = avail.filter((r) => !f.ensure.includes(r));
+    // Each host state rebuilds this list, so carry over the name being typed.
+    const previous = $('#h-addres');
+    const focused = previous && previous === document.activeElement;
     $('#h-avail').innerHTML = `<small>${esc(t(avail.length ? 'host.res.avail' : 'host.res.empty'))}</small>${rest.map((r) => `<span data-add="${esc(r)}">${esc(r)}</span>`).join('')}
       <label class="field"><input id="h-addres" placeholder="${esc(t('host.res.add'))}" spellcheck="false"></label>`;
+    if (previous) {
+      const input = $('#h-addres');
+      input.value = previous.value;
+      if (focused) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
+      }
+    }
   }
   function syncConvars() {
     document.querySelectorAll('#h-convars .cv').forEach((row, i) => { st.hf.convars[i] = [row.querySelector('.k').value, row.querySelector('.v').value]; });
@@ -891,7 +908,8 @@
     const run = h && h.running;
     const srv = run && st.servers.find((s) => s.local && String(s.addr).endsWith(`:${h.port}`));
     const state = run ? ['on', t('host.st.running')] : h && h.exit ? ['bad', t('host.st.stopped')] : ['', t('host.st.stopped')];
-    $('#host-status').innerHTML = `
+    const next = document.createElement('div');
+    next.innerHTML = `
       <div class="head"><small>${esc(t('host.st.yours'))}</small><div class="state ${state[0]}"><i></i>${esc(state[1])}</div>
         <span class="who">${run ? `<b>${esc(h.name)}</b> · ${esc(h.addr)}` : h && h.exit ? `${esc(h.name)} ${esc(h.exit)}.` : esc(t('host.st.off'))}</span></div>
       <div class="stripe"><i></i><i></i><i></i></div>
@@ -902,7 +920,14 @@
         ${h && h.log && h.log.length ? `<h3>${esc(t('host.st.log'))}</h3><div class="log">${h.log.map((l) => `<span>${esc(l)}</span>`).join('')}</div>` : ''}
       </div>
       <div class="enter">${run ? `<div class="btn2" id="h-play">${esc(t('host.st.play'))}</div><div class="btn2 stop" id="h-stop">${esc(t('host.st.stop'))}</div>` : ''}</div>`;
-    const lg = document.querySelector('#host-status .log'); if (lg) lg.scrollTop = lg.scrollHeight;
+    const panel = $('#host-status'), old = panel.querySelector('.log');
+    // At its end the log follows new lines; scrolled up, it stays where the player left it.
+    const top = old && old.scrollHeight - old.clientHeight - old.scrollTop > 4 ? old.scrollTop : null;
+    // Drawn on every host state: replace only the parts that changed, or text selected in the log is lost.
+    const parts = [...next.children];
+    if (panel.children.length !== parts.length) panel.replaceChildren(...parts);
+    else parts.forEach((el, i) => { if (!el.isEqualNode(panel.children[i])) panel.children[i].replaceWith(el); });
+    const lg = panel.querySelector('.log'); if (lg && lg !== old) lg.scrollTop = top ?? lg.scrollHeight;
   }
   // Reads the form into st.hf, checks it here (the host checks again), and marks what is wrong.
   function readHost() {
@@ -1948,12 +1973,13 @@
     }
     if (e.target.id === 'h-addres' && e.key === 'Enter') {
       const n = e.target.value.trim();
-      if (n && !st.hf.ensure.includes(n)) { st.hf.ensure.push(n); drawEnsure(); $('#h-addres').focus(); }
+      if (n && !st.hf.ensure.includes(n)) { st.hf.ensure.push(n); e.target.value = ''; drawEnsure(); $('#h-addres').focus(); }
       return;
     }
     if (e.target.closest && e.target.closest('#addsrv')) { if (e.key === 'Enter') addServer(); if (e.key === 'Escape') toggleAdd(false); return; }
     if (e.target.id === 'join-pw') { if (e.key === 'Enter') connect(); return; }
-    if (st.view === 'settings' || st.view === 'host') return;
+    // The keys below act on the server list: on any other page the picked server is not in sight.
+    if (st.view !== 'all') return;
     // Remove all waits for its button: Escape cancels, nothing else does anything meanwhile.
     if (st.confirm) { if (e.key === 'Escape') { st.confirm = null; drawConfirm(); } return; }
     if (e.key === 'Delete' && e.target.tagName !== 'INPUT') { const s = st.servers.find((x) => x.id === st.sel); if (s && removable(s)) removeOne(s); return; }
@@ -1961,7 +1987,7 @@
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const v = visible(); const i = v.findIndex((s) => s.id === st.sel);
       const n = v[Math.min(v.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))];
-      if (n) { st.sel = n.id; drawList(); e.preventDefault(); }
+      if (n) { st.sel = n.id; drawList(); $('#rows tr.sel').scrollIntoView({ block: 'nearest' }); e.preventDefault(); }
     }
   });
 

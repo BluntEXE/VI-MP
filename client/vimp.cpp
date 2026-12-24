@@ -6102,6 +6102,7 @@ namespace {
 #include "localplate.h"
 #include "signtext.h"
 #include "dentsample.h"
+#include "drivetrainread.h"
 #include "weaponsync.h"
 #include "outfitsync.h"
 #include "aimsync.h"
@@ -11297,7 +11298,9 @@ void tickBody() {
             const float x = kit::u(c.x), y = kit::u(c.y);
             if (c.kind == resource_draw::Command::Rect) {
                 kit::rect(x, y, kit::u(c.width), kit::u(c.height), c.colour, c.alpha);
-            } else {
+            } else if (c.kind == resource_draw::Command::Plate) {
+                kit::plate(x, y, kit::u(c.width), kit::u(c.height), c.colour, c.alpha);
+            } else if (c.kind == resource_draw::Command::Text) {
                 const float size = kit::u(c.size);
                 const float width = kit::plainMeasure(c.text, size);
                 const float left = c.align == 1 ? x - width / 2 : (c.align == 2 ? x - width : x);
@@ -11475,6 +11478,7 @@ void scriptMain() {
         env.setIdleCamEnabled = slowmo::setIdleCamEnabled;
         env.isIdleCamEnabled = slowmo::isIdleCamEnabled;
         env.idleCamResourceStopped = slowmo::resourceStopped;
+        env.getDrivetrain = drivetrainread::get;
         env.getTuning = vehicle_shop::get;
         env.restoreTuning = vehicle_shop::restore;
         env.getTuningSlot = vehicle_shop::getSlot;
@@ -11483,6 +11487,7 @@ void scriptMain() {
         env.askObject = askScriptProp;
         env.objectResult = scriptPropResult;
         env.attached = propsync::attached;
+        env.seated = passenger::noteSeated;
         env.mapLoad = loadMap;
         env.mapUnload = [](const std::string& res) { g_maps.unload(res); };
         env.modelNameHash = [](Entity e) { return modelNameHashOf(e); };
@@ -11503,9 +11508,16 @@ void scriptMain() {
             if (!me.valid() || ped.a != me.a || ped.b != me.b || !wsync::on()) return -2;
             if (!wsync::weaponExists(item)) return -1;
             uint64_t inv = wsync::inventoryOf(pedId(me));
-            bool ok = inv && wsync::addWeaponItem(inv, item, ammo);
-            logf("weapon: a resource gave us 0x%08X with %u rounds: %s", item, ammo, ok ? "asked" : inv ? "refused" : "no inventory");
-            return ok ? 1 : 0;
+            const int took = inv ? wsync::giveOwn(inv, item, ammo) : -1;
+            logf("weapon: a resource gave us 0x%08X with %u rounds: %s", item, ammo,
+                 took == 0 ? "asked" : took == 1 ? "asked with no ammo" : took == 2 ? "asked with 0 rounds" : inv ? "refused" : "no inventory");
+            return took >= 0 ? 1 : 0;
+        };
+        // DrawPedWeapon: our own ped only, by the inventory item itself (weaponsync.h).
+        env.drawWeapon = [](Entity ped, uint32_t item) {
+            Ped me = PLAYER::PLAYER_PED_ID();
+            if (!me.valid() || ped.a != me.a || ped.b != me.b || !wsync::on()) return -2;
+            return wsync::drawOwn(me, item);
         };
         // RemoveWeaponFromPed / RemoveAllPedWeapons: our own ped only, by the item's GUID (weaponsync.h).
         env.removeWeapon = [](Entity ped, uint32_t item) {

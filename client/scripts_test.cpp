@@ -71,6 +71,13 @@ VH_API uint64_t* nativeCall() {
     } else if (g_nativeId == 0x6C660BB25792A0F9ull) {  // GET_ENTITY_COORDS
         float v[4] = {-2349.1f, -5531.3f, 7.0f, 0};
         memcpy(g_cells, v, sizeof v);
+    } else if (g_nativeId == 0x95BE623A0D24F67Eull || g_nativeId == 0x9749C5EA51F1FB46ull) {
+        // Only the two cells returned by PLAYER_PED_ID identify the ped. Echo the speed vector's flag.
+        const bool speed = g_nativeId == 0x95BE623A0D24F67Eull;
+        if (g_pushedN == (speed ? 3 : 2) && g_pushed[0] == 0x1111 && g_pushed[1] == 0x2222) {
+            float v[4] = {1, -2, speed ? static_cast<float>(g_pushed[2]) : 3.0f, 0};
+            memcpy(g_cells, v, sizeof v);
+        }
     } else if (g_nativeId == 0xD1F0E9882BD42914ull) {  // DOES_ENTITY_EXIST
         g_cells[0] = !g_goneEntity || g_pushed[0] != g_goneEntity;
     } else if (g_nativeId == 0xD21824F5CAB09D98ull && g_pushedN == 1) {  // IS_MODEL_A_VEHICLE
@@ -696,6 +703,8 @@ int voiceApiTest() {
         assert(not MumbleDoesChannelExist('x') and MumbleCreateChannel(5) == nil)
         -- The raw keys answer booleans, and false for a key out of range (the test's keyboard is not read for them).
         assert(type(IsRawKeyDown(0x45)) == 'boolean' and type(IsDisabledRawKeyUp(0x45)) == 'boolean')
+        -- The test host has no ViceHook or foreground game window.
+        assert(type(GetGamepadAxes) == 'function' and GetGamepadAxes() == nil and GetGamepadButtons() == nil)
         assert(not IsRawKeyDown(0) and not IsRawKeyUp(256) and not DisableRawKeyThisFrame(999) and not IsRawKeyPressed('E'))
         RegisterCommand('removevoice', function()
             MumbleClearVoiceChannel()
@@ -997,29 +1006,40 @@ int drawingTest() {
         assert(not pcall(DrawVimpRect, 0/0, 0, 1, 1, 0, 1))
         assert(not pcall(DrawVimpRect, 0, 0, -1, 1, 0, 1))
         assert(not pcall(DrawVimpRect, 0, 0, 1, 1, 0, 2))
+        assert(not pcall(DrawVimpPlate, 0/0, 0, 1, 1, 0, 1))
+        assert(not pcall(DrawVimpPlate, 0, 0, -1, 1, 0, 1))
+        assert(not pcall(DrawVimpPlate, 0, 0, 1, 1, 0x1000000, 1))
+        assert(not pcall(DrawVimpPlate, 0, 0, 1, 1, 0, 2))
         assert(not pcall(DrawVimpText, "a", 0, 0, 10, "plain", 0, 1, 3))
         DrawVimpRect(1, 2, 30, 40, 0xabcdef, 0.5)
         DrawVimpText("hello", 3, 4, 12, "plain", 0xffffff, 1, 2)
-        AddEventHandler("onResourceStop", function() DrawVimpRect(0, 0, 1, 1, 0, 1) end)
+        DrawVimpPlate(-2, 4, 30, 40, 0x123456, 0.5)
+        AddEventHandler("onResourceStop", function() DrawVimpPlate(0, 0, 1, 1, 0, 1) end)
     )lua");
     startTestResource("second", "DrawVimpRect(5, 6, 7, 8, 0, 1)");
     const auto& cmds = scripts::drawCommands();
-    if (cmds.size() != 3 || cmds[0].resource != "first" || cmds[0].kind != resource_draw::Command::Rect ||
-        cmds[0].width != 30 || cmds[1].text != "hello" || cmds[1].align != 2 || cmds[2].resource != "second") ++g_errors;
+    if (cmds.size() != 4 || cmds[0].resource != "first" || cmds[0].kind != resource_draw::Command::Rect ||
+        cmds[0].width != 30 || cmds[1].text != "hello" || cmds[1].align != 2 ||
+        cmds[2].kind != resource_draw::Command::Plate || cmds[2].resource != "first" ||
+        cmds[2].x != -2 || cmds[2].y != 4 || cmds[2].width != 30 || cmds[2].height != 40 ||
+        cmds[2].colour != 0x123456 || cmds[2].alpha != 0.5f || cmds[3].resource != "second") ++g_errors;
     scripts::onBlob(5, std::vector<uint8_t>{'f','i','r','s','t'});
     if (cmds.size() != 1 || cmds[0].resource != "second") ++g_errors;
     scripts::beginDrawFrame();
     if (!cmds.empty()) ++g_errors;
     startTestResource("limit", R"lua(
         for i = 1, 256 do MeasureVimpText("x", 10, "plain") end
-        assert(not pcall(DrawVimpRect, 0, 0, 1, 1, 0, 1))
+        assert(not pcall(DrawVimpPlate, 0, 0, 1, 1, 0, 1))
     )lua");
     if (!cmds.empty()) ++g_errors;
     scripts::reset();
     startTestResource("reset_limit", "assert(not pcall(DrawVimpRect, 0, 0, 1, 1, 0, 1))");
     scripts::beginDrawFrame();
     startTestResource("again", R"lua(
-        for i = 1, 256 do DrawVimpRect(0, 0, 1, 1, 0, 1) end
+        for i = 1, 128 do
+            DrawVimpPlate(0, 0, 1, 1, 0, 1)
+            DrawVimpRect(0, 0, 1, 1, 0, 1)
+        end
         assert(not pcall(MeasureVimpText, "x", 10, "plain"))
     )lua");
     if (cmds.size() != 256) ++g_errors;
@@ -1236,6 +1256,12 @@ int pedTest() {
         isVehicle(0x8000000000000000)
         isVehicle('0xffffffff80000000') -- explicit 64-bit key in the ambiguous range
         isVehicle('0xffffffffffffffff') -- explicit 64-bit key, not signed JOAAT -1
+        local relative = GetEntitySpeedVector(ped, true)
+        local world = Citizen.InvokeNative(0x95BE623A0D24F67E, ped, false)
+        local rotation = GetEntityRotationVelocity(ped)
+        local rawRotation = Citizen.InvokeNative(0x9749C5EA51F1FB46, ped)
+        assert(relative == vector3(1, -2, 1) and world == vector3(1, -2, 0), 'speed vector arguments')
+        assert(rotation == vector3(1, -2, 3) and rawRotation == rotation, 'rotation velocity arguments')
         -- A coroutine of the script's own is no thread: an error, and no ped asked for that nobody would get.
         local ok, err = pcall(coroutine.wrap(function() CreatePed(4, 'player_story000_01', 1, 2, 3, 1.5) end))
         assert(not ok and err:find('outside a thread'))
@@ -1743,6 +1769,12 @@ int tuningTest() {
     };
     env.askVehicle = [](const std::string&, uint64_t, float, float, float, float) { return 1; };
     env.vehicleResult = [](const std::string&, int, Entity* out, bool) { out->a = 1; out->b = 1; return 1; };
+    env.getDrivetrain = [](Entity v, drivetrain::Readings& out) -> const char* {
+        if (!v.valid()) return "invalid vehicle";
+        out.gear = -1, out.next = 1, out.hasReverse = true, out.ratios = {3.5f, 2.f}, out.temperature = 90.f, out.maxRpm = 6500.f;
+        out.rpm = 3250.f, out.clutch = 1.f;
+        return nullptr;
+    };
     env.getTuning = [](Entity, tuning::Snapshot& out) { return tuning::snapshot(shop, out); };
     env.restoreTuning = [](Entity, const tuning::Equipment& saved) {
         if (saved.installed != tuning::Hashes{0x80000000u, 123}) return "modified snapshot";
@@ -1758,12 +1790,23 @@ int tuningTest() {
     scripts::init(env, ".");
     startTestResource("tuning", R"lua(
         CreateThread(function()
+            local nothing, reason = GetVehicleDrivetrain(0)
+            assert(nothing == nil and reason == 'invalid vehicle')
             local empty, err = GetVehicleTuning(0)
             assert(empty == nil and err == 'invalid vehicle')
             local key = GetModelKey('thrax')
             assert(key == 0x98616824B640027A)
             local car = CreateVehicle(key, 0, 0, 0, 0)
             local max = 0xFFFFFFFF
+            local d = assert(GetVehicleDrivetrain(car))
+            assert(d.gear == -1 and d.nextGear == 1 and d.gears == 2 and #d.ratios == 2 and d.ratios[1] == 3.5 and d.turbo == nil)
+            assert(d.hasReverse and not d.electric and d.temperature == 90 and d.maxRpm == 6500 and math.type(d.gear) == 'integer')
+            assert(GetVehicleCurrentGear(car) == 0 and GetVehicleNextGear(car) == 1 and GetVehicleHighGear(car) == 2)
+            assert(GetVehicleCurrentRpm(car) == 0.5 and GetVehicleClutch(car) == 1 and GetVehicleEngineTemperature(car) == 90)
+            assert(GetVehicleGearRatio(car, 1) == 3.5 and GetVehicleGearRatio(car, 0) == 0 and GetVehicleGearRatio(car, 3) == 0)
+            for _, bad in ipairs({ 0, 'x', 1.5, {} }) do
+                assert(GetVehicleCurrentGear(bad) == 0 and GetVehicleCurrentRpm(bad) == 0 and GetVehicleGearRatio(bad, 1) == 0)
+            end
             local t = assert(GetVehicleTuning(car))
             assert(t.linkedOnly[1] == 99)
             assert(t.model == '0xFEDCBA9876543210' and t.kit == max and t.preset == 1)
@@ -1960,6 +2003,10 @@ int weaponRemoveTest() {
         if (item == 0) return 0;            // RemoveAllPedWeapons with nothing to take
         return -1;
     };
+    env.drawWeapon = [](Entity ped, uint32_t item) {
+        if (!ped.valid()) return -2;
+        return item == 0xCCCA787Du ? 1 : item == 0xA0F6D6A7u ? 2 : item == 0x29E48687u ? 0 : -1;  // the fishing rod, ...
+    };
     scripts::init(env, ".");
     startTestResource("weapons", R"lua(
         CreateThread(function()
@@ -1973,6 +2020,14 @@ int weaponRemoveTest() {
             ok, why = RemoveWeaponFromPed(me, 0)
             assert(ok == false and why == 'not allowed')
             assert(RemoveAllPedWeapons(me, true) == true)
+            assert(DrawPedWeapon(me, 'WEAPONSPEC_SPORTS_FISHINGROD_DEFAULT') == true)
+            assert(DrawPedWeapon(me, 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT') == true)
+            ok, why = DrawPedWeapon(me, 0x29E48687)
+            assert(ok == false and why == 'not carried')
+            ok, why = DrawPedWeapon(me, 0x1234)
+            assert(ok == false and why == 'refused')
+            ok, why = DrawPedWeapon(me, 0)
+            assert(ok == false and why == 'not allowed')
             print('weapon removal ok')
         end)
     )lua");
@@ -2166,6 +2221,7 @@ int gameEventTest() {
 // CreateObject: which props the other players see too (isNetwork, propsync.h), in both ways of giving the place.
 std::vector<std::pair<bool, bool>> g_propAsks;  // dynamic, shared
 std::vector<scripts::Env::Attach> g_propAttaches;
+std::vector<std::pair<std::pair<uint64_t, uint64_t>, int>> g_scriptSeats;  // ped, vehicle, seat
 int propTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -2183,6 +2239,7 @@ int propTest() {
         return 1;
     };
     env.attached = [](const scripts::Env::Attach& a) { g_propAttaches.push_back(a); };
+    env.seated = [](Entity ped, Entity vehicle, int seat) { g_scriptSeats.push_back({{ped.a, vehicle.a}, seat}); };
     scripts::init(env, ".");
     startTestResource("props", R"lua(
         CreateThread(function()
@@ -2199,6 +2256,10 @@ int propTest() {
             AttachEntityToEntity(box, other, 57, 0.1, 0.2, 0.3, 4.0, 5.0, 6.0, true, false, true, false, 2)
             AttachEntityToEntity(box, other, -1, vector3(0.1, 0.2, 0.3), vector3(4.0, 5.0, 6.0), false, true, false, true, 1)
             IsEntityAttached(box)
+            -- Both ways of putting a ped in a seat; reading a seat is neither.
+            SetPedIntoVehicle(box, other, -1)
+            TaskWarpPedIntoVehicle(box, other, 2)
+            GetPedInVehicleSeat(other, -1)
         end)
     )lua");
     for (int i = 0; i < 20; ++i) scripts::tick();
@@ -2211,6 +2272,11 @@ int propTest() {
         return a.what.a == 0x6006 && a.to.a == 0x6007 && a.bone == bone && a.bits == bits && a.order == order && a.off[0] == 0.1f &&
                a.off[2] == 0.3f && a.rot[0] == 4.0f && a.rot[2] == 6.0f;
     };
+    if (g_scriptSeats.size() != 2 || g_scriptSeats[0].second != -1 || g_scriptSeats[1].second != 2 ||
+        g_scriptSeats[0].first != std::pair<uint64_t, uint64_t>{0x6006, 0x6007} || g_scriptSeats[1].first != g_scriptSeats[0].first) {
+        std::printf("FAIL: %zu peds seated by a script, or not with its arguments\n", g_scriptSeats.size());
+        ++g_errors;
+    }
     if (g_propAttaches.size() != 2 || !same(g_propAttaches[0], 57, 5, 2) || !same(g_propAttaches[1], -1, 10, 1)) {
         std::printf("FAIL: %zu attached, or not with the script's arguments\n", g_propAttaches.size());
         ++g_errors;

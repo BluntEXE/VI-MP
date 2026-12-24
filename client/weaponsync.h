@@ -495,6 +495,49 @@ int removeWeaponItems(Ped p, uint64_t inv, uint32_t hash) {
     return asked;
 }
 
+// Our own ped's items of the weapon `hash`.
+std::vector<uint64_t> ownItems(uint64_t inv, uint32_t hash) {
+    std::vector<uint64_t> items;
+    bool walked = eachItem(inv, [&](uint64_t item, uint32_t h) {
+        if (h == hash) items.push_back(item);
+        return items.size() < 16;
+    });
+    if (!walked)
+        if (uint64_t item = askFindItem(inv, hash)) items.push_back(item);
+    return items;
+}
+
+// GiveWeaponToPed's give: the rounds asked for, then no ammo (-1), then 0, until the inventory takes one, as the copies
+// are given theirs (arm::kGiveAmmo). An item that has no ammo is refused with rounds. Which of the three it took, -1 none.
+int giveOwn(uint64_t inv, uint32_t hash, uint32_t ammo) {
+    const uint32_t asks[3] = {ammo, 0xFFFFFFFFu, 0};
+    for (int i = 0; i < 3; ++i)
+        if (addWeaponItem(inv, hash, asks[i])) return i;
+    return -1;
+}
+
+// DrawPedWeapon: puts a weapon our own ped carries in its hand, as a copy's is (drawItem). SET_CURRENT_PED_WEAPON does
+// nothing for an item that is in the inventory and on no place of the body. Seen in the game (0.3.8, 2026-12-24): a
+// fishing rod taken off by _REMOVE_PED_WEAPONS_OF_TYPE left the hand and the weapon wheel but stayed in the inventory;
+// SET_CURRENT_PED_WEAPON did not bring it back and this did. With several items of the weapon each call starts at the
+// next one, in case the game takes the request for one that never comes up. 1: the equip request took it, 2: the equip
+// function was called, 0: not carried, -1: neither.
+int drawOwn(Ped me, uint32_t hash) {
+    const uint32_t id = pedId(me);
+    const uint64_t inv = inventoryOf(id);
+    if (!inv) return -1;
+    const std::vector<uint64_t> items = ownItems(inv, hash);
+    if (items.empty()) return 0;
+    if (weaponsEnabled(id) == 0) enableWeapons(me);
+    static size_t turn = 0;
+    const size_t first = turn++ % items.size();
+    int how = 0;
+    for (size_t k = 0; k < items.size() && how != 1; ++k) how = drawItem(resolveEntity(&me), id, items[(first + k) % items.size()]);
+    logf("weapon: a resource drew 0x%08X: %zu carried, from number %zu: %s", hash, items.size(), first + 1,
+         how == 1 ? "equip request" : how == 2 ? "equip function" : "refused");
+    return how ? how : -1;
+}
+
 uint64_t weaponInfo(uint32_t hash) { return call1(kWeaponInfoFind.rva, hash); }
 
 // An info hash (what GET_CURRENT_PED_WEAPON or the HUD may give) back to the weapon item the ped carries (0: none).
