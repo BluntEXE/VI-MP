@@ -74,7 +74,7 @@ LEGACY = {
     "slowmo.h": {"gameBase": 2},
     "speechlog.h": {"gta::invoke": 3},
     "towsync.h": {"gta::invoke": 11},
-    "trainsync.h": {"gta::invoke": 7},
+    "trainsync.h": {"gta::invoke": 6},
     "trafficsync.h": {"gta::invoke": 3},
     "tuningsync.h": {"gameBase": 1},
     "vehicle_shop.h": {"gta::invoke": 2, "gameBase": 1},

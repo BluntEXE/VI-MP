@@ -651,7 +651,7 @@
     ['debug_key', KEY(['F11', 'F12', 'F1'])],
     ['scoreboard_key', KEY(['F4', 'F1', 'F12', 'none'])],
     ['map_key', KEY(['DOWN', 'UP', 'LEFT', 'RIGHT', 'none'])],
-    ['big_map_key', KEY(['none', 'M'])],
+    ['big_map_key', KEY(['M', 'J', 'K', 'L'])],
     ['weapon_pickup_key', KEY(['E', 'F', 'G', 'Q', 'none'])],
     ['weapon_drop_key', KEY(['none', 'X', 'Z', 'Q', 'G'])],
     ['passenger_key', KEY(['G', 'F', 'E', 'none'])],
@@ -2200,7 +2200,7 @@
     const d = st.sample;
     // ?setup: a first run, with the quick setup.
     if (st.sampleSetup == null) st.sampleSetup = new URLSearchParams(location.search).has('setup');
-    window.vimp.state({ profile: 'Alex', setup: st.sampleSetup, settings: { language: st.sampleLang ?? I18N.pref, name: 'Alex', update_channel: (st.update || {}).channel || 'stable', ingame: { debug: '0', tag_range: '150', ui_scale: '1', voice: '1', voice_mode: 'ptt', voice_volume: '1', mic_gain: '1', voice_input_device: 'mic-2', voice_output_device: '', trace: '', trace_level: 'info', trace_snapshot_hz: '', trace_legacy_log: '1', trace_csv: '', car_copies_max: '96', stand_heading_deg: '6', jump_turn_pause_ms: '300', order_budget: '16', jump_vz_air: '1.2', duck_drop_m: '0.28', chat_lines: '7', chat_lines_typing: '12', chat_key: 'Enter', players_key: 'F3', voice_key: 'N', menu_key: 'F2', console_key: 'F8', debug_key: 'F11', scoreboard_key: 'F4', map_key: 'DOWN', big_map_key: 'none', weapon_pickup_key: 'E', weapon_drop_key: 'none', passenger_key: 'G', point_key: 'K'} },
+    window.vimp.state({ profile: 'Alex', setup: st.sampleSetup, settings: { language: st.sampleLang ?? I18N.pref, name: 'Alex', update_channel: (st.update || {}).channel || 'stable', ingame: { debug: '0', tag_range: '150', ui_scale: '1', voice: '1', voice_mode: 'ptt', voice_volume: '1', mic_gain: '1', voice_input_device: 'mic-2', voice_output_device: '', trace: '', trace_level: 'info', trace_snapshot_hz: '', trace_legacy_log: '1', trace_csv: '', car_copies_max: '96', stand_heading_deg: '6', jump_turn_pause_ms: '300', order_budget: '16', jump_vz_air: '1.2', duck_drop_m: '0.28', chat_lines: '7', chat_lines_typing: '12', chat_key: 'Enter', players_key: 'F3', voice_key: 'N', menu_key: 'F2', console_key: 'F8', debug_key: 'F11', scoreboard_key: 'F4', map_key: 'DOWN', big_map_key: 'M', weapon_pickup_key: 'E', weapon_drop_key: 'none', passenger_key: 'G', point_key: 'K'} },
       // ?client=missing (or other, changed, absent): the footer's word for the client.
       ...((c) => (c ? { game: 'vodka · vodka-release', client: `vimp.asi ${c === 'missing' ? 'missing, installs on Connect' : c}`, clientParts: [{ name: 'vimp.asi', state: c }] }
         : { game: 'larp 1.3.0 · GTA VI 1.0.2.1', client: 'vimp.asi ready', clientParts: [{ name: 'vimp.asi', state: 'ready' }] }))(new URLSearchParams(location.search).get('client')),

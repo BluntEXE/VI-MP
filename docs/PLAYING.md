@@ -82,7 +82,7 @@ menu): VI:MP does not set them.
 ## How you start: freeroam, your save
 
 By default you start in online freeroam from a new game with its prologue ended: no story, so no texts, calls or
-objectives, the same for everyone, at the server's spawn point (the prologue locks the pause map, though). VI:MP uses
+objectives, the same for everyone, at the server's spawn point (M opens the full map). VI:MP uses
 a data folder of its own (`<larp>\vimp\<name>\data`, or `%LOCALAPPDATA%\ViMP\<layer>\<name>\data` for VIctory,
 Darner and a layer built from its source), cleared of saves before each start, so your story save is never
 touched. `--save` starts from your own save instead (past the prologue the map opens, but the story's texts and

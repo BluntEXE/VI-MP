@@ -239,8 +239,12 @@ void keyRows(std::vector<Opt>& o) {
                        {{"F8", "F8"}, {"F1", "F1"}, {"F12", "F12"}});
     c.page = 0;
     o.push_back(c);
-    Opt m = restartRow("big_map_key", "Keys", "Big map", "Opens the game's map (game 1.0.2.1). Takes effect when the game starts again.", "none",
-                       {{"none", "None"}, {"M", "M"}});
+    Opt m = restartRow("big_map_key", "Keys", "Big map", "Opens and closes the game's map (game 1.0.2.1). Takes effect when the game starts again.", "M",
+                       {{"M", "M"}, {"J", "J"}, {"K", "K"}, {"L", "L"}});
+    m.get = [get = m.get] {  // none, what a vimp.ini from before had: M (mapkey.h)
+        std::string v = get();
+        return keyByName(v) ? v : std::string("M");
+    };
     m.page = 0;
     o.push_back(m);
 }

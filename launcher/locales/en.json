@@ -134,7 +134,7 @@
   "game.map_key": "Minimap",
   "game.map_key.hint": "Brings the game's minimap up for a few seconds.",
   "game.big_map_key": "Big map",
-  "game.big_map_key.hint": "Opens the game's map (game 1.0.2.1). Takes effect when the game starts again.",
+  "game.big_map_key.hint": "Opens and closes the game's full map (game 1.0.2.1). A server can change M to another key. Takes effect when the game starts again.",
   "game.weapon_pickup_key": "Pick up a weapon",
   "game.weapon_drop_key": "Drop the weapon in hand",
   "game.passenger_key": "Get in as a passenger",
