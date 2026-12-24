@@ -810,6 +810,7 @@
     const h = st.info.host || {};
     const sp = String(h.spawn || h.defaultSpawn || '').split(',').map((x) => x.trim());
     st.hf = { ...h, advOpen: !!st.advOpen, spawnParts: [0, 1, 2, 3].map((i) => sp[i] ?? (i === 3 ? '0' : '')), ensure: [...(h.ensure || [])], convars: (h.convars || []).map((c) => [...c]), errors: {} };
+    $('#host-status').innerHTML = ''; // a hidden log loses its scroll: draw it again, at its end
     drawHost();
   }
   function drawHost() {
@@ -891,7 +892,8 @@
     const run = h && h.running;
     const srv = run && st.servers.find((s) => s.local && String(s.addr).endsWith(`:${h.port}`));
     const state = run ? ['on', t('host.st.running')] : h && h.exit ? ['bad', t('host.st.stopped')] : ['', t('host.st.stopped')];
-    $('#host-status').innerHTML = `
+    const next = document.createElement('div');
+    next.innerHTML = `
       <div class="head"><small>${esc(t('host.st.yours'))}</small><div class="state ${state[0]}"><i></i>${esc(state[1])}</div>
         <span class="who">${run ? `<b>${esc(h.name)}</b> · ${esc(h.addr)}` : h && h.exit ? `${esc(h.name)} ${esc(h.exit)}.` : esc(t('host.st.off'))}</span></div>
       <div class="stripe"><i></i><i></i><i></i></div>
@@ -902,7 +904,14 @@
         ${h && h.log && h.log.length ? `<h3>${esc(t('host.st.log'))}</h3><div class="log">${h.log.map((l) => `<span>${esc(l)}</span>`).join('')}</div>` : ''}
       </div>
       <div class="enter">${run ? `<div class="btn2" id="h-play">${esc(t('host.st.play'))}</div><div class="btn2 stop" id="h-stop">${esc(t('host.st.stop'))}</div>` : ''}</div>`;
-    const lg = document.querySelector('#host-status .log'); if (lg) lg.scrollTop = lg.scrollHeight;
+    const panel = $('#host-status'), old = panel.querySelector('.log');
+    // At its end the log follows new lines; scrolled up, it stays where the player left it.
+    const top = old && old.scrollHeight - old.clientHeight - old.scrollTop > 4 ? old.scrollTop : null;
+    // Drawn on every host state: replace only the parts that changed, or text selected in the log is lost.
+    const parts = [...next.children];
+    if (panel.children.length !== parts.length) panel.replaceChildren(...parts);
+    else parts.forEach((el, i) => { if (!el.isEqualNode(panel.children[i])) panel.children[i].replaceWith(el); });
+    const lg = panel.querySelector('.log'); if (lg && lg !== old) lg.scrollTop = top ?? lg.scrollHeight;
   }
   // Reads the form into st.hf, checks it here (the host checks again), and marks what is wrong.
   function readHost() {
