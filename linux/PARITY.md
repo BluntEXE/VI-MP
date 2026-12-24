@@ -223,7 +223,7 @@ real players. Nobody on another client has described what they saw of the Linux 
 | World: time, weather, map reveal, freeroam | `worldsync.h`, `freeroam.h`, `mapreveal.h` | Time and the freeroam script run at every join. Weather, reveal and clear world COMPILED | The join freeze happens at the freeroam script's end (known issue) |
 | Objects, drops, global blips | `objsync.h`, `drops.h`, `globalblips.h` | SEEN: map-file props, a script-made object. Drops and global blips COMPILED | |
 | HELLO_NET, latent events, logs upload, cache | `wire.h`, `latent.h`, `logup.h` | COMPILED | Not exercised |
-| Scripts: Lua, JS, C# | `scripts.cpp`, `js.cpp`, `cs.cpp` | SEEN: all three run. C# crashed once in 10 runs, cause unknown | The V8 pack needs a published address |
+| Scripts: Lua, JS, C# | `scripts.cpp`, `js.cpp`, `cs.cpp` | SEEN: Lua and JS run. C# is OFF on Linux since 12-24: upstream only runs a server's C# in a locked process, and Linux has none yet. The in-game host that ran before is in git history (`client/cs.cpp` at `0dc59712`) | A Linux box for C#. The V8 pack needs a published address |
 | Resource pages (NUI) | `nui*.cpp`, `nui_surface.cpp` | SEEN: stages 1 to 3, links out, page console lines | DevTools, the player's own pages, `SetNuiFocusKeepInput`, cursor calls (G9, G18) |
 | Custom maps, streamed files | `vimp_stream.cpp`, `mapper.h` | Map files SEEN. The stream hook is built and unit-tested | Never run against a server that ships streamed files (G2) |
 | Voice chat | `voice.cpp`, `voice.h` | SEEN (G10) | |

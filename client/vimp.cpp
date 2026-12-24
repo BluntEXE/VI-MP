@@ -895,21 +895,6 @@ std::string runtimeDir(const char* name) {
     return g_dir + name + "\\";
 }
 
-#ifndef _WIN32
-bool csharpFor(const std::string& list, const std::string& server) {
-    if (list == "1") return true;
-    const std::string want = serverkeys::normalize(server);
-    size_t at = 0;
-    while (at <= list.size() && !want.empty()) {
-        size_t comma = list.find(',', at);
-        if (comma == std::string::npos) comma = list.size();
-        if (serverkeys::normalize(list.substr(at, comma - at)) == want) return true;
-        at = comma + 1;
-    }
-    return false;
-}
-#endif
-
 // The Discord pass for g_cfg.server (docs/DISCORD.md): the launcher sets VIMP_DISCORD_PASS to "<server>|<64 hex>" when
 // this PC is linked to Discord; resources.vimp.app made it for that server's address only, so another server gets
 // none. Empty: none.
@@ -11824,11 +11809,7 @@ void scriptMain() {
         env.enabled = g_cfg.scripts;
         env.js = g_cfg.js;
         env.jsDir = runtimeDir("v8");
-#ifdef _WIN32
         env.cs = true;
-#else
-        env.cs = csharpFor(iniString("cs", "0"), g_cfg.server);
-#endif
         env.csDir = runtimeDir("cs");
         env.dotnetDir = runtimeDir("dotnet");
         env.serverAddress = g_cfg.server;
