@@ -335,7 +335,8 @@ int armourTakes(Ped me, int dmg, uint16_t from) {
 
 // ---- the stun gun (C17, stun.h) ------------------------------------------------------------------------------------
 // IS_PED_BEING_STUNNED (ped, int): 0, any stun. Down as a copy is put down (animsync.h): TASK_KNOCKED_OUT until told, then
-// its duration set to 0 and the tasks cleared. Guarded: a fault ends stuns here, and a hurt stays a hurt.
+// its duration set to 0 and the tasks cleared. Not "for good" (its last argument): seen in the game (24-12), we then lay on
+// until something else cleared our tasks. Guarded: a fault ends stuns here, and a hurt stays a hurt.
 stun::Down g_stun;
 Ped g_stunPed{};
 bool g_stunBroken = false;
@@ -353,7 +354,7 @@ bool readStunned(Ped p, bool& on) {
 bool stunOrder(Ped me, bool down) {
     __try {
         if (down) {
-            TASK::TASK_KNOCKED_OUT(me, -1, TRUE);
+            TASK::TASK_KNOCKED_OUT(me, anim::kKnockedMs, FALSE);
         } else {
             vh::invoke<void>(0x1E908484004ADF5Cull, me, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
             TASK::CLEAR_PED_TASKS(me, FALSE, FALSE);
