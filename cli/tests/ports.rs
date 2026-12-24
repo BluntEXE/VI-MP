@@ -208,6 +208,7 @@ fn every_port_is_found_and_started_on_connect() {
         check(env_is("VIMP_SERVER").as_deref() == Some("127.0.0.1:7788"), "the server to connect to");
         check(env_is("VIMP_NAME").as_deref() == Some("Ana"), "the player's name");
         check(env_is("VIMP_FREEROAM").as_deref() == Some("1"), "freeroam");
+        check(env_is("VIMP_NEW_GAME").as_deref() == Some("1"), "a new game, not the player's save");
         check(env_is(&format!("{}DATA_DIR", p.prefix)).is_some_and(|d| Path::new(&d).join("settings.ini").is_file()), "a data folder of its own, with the layer's settings");
         check(env_is(&format!("{}CACHE_DIR", p.prefix)).is_some(), "the layer's cache, which the client's file report reads");
         if p.prefix == "SUSPECT_" {

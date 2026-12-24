@@ -19,9 +19,11 @@
 //    open-addressing table (capacity, a power of two, at +0xAB5D228; the 16-byte entries at +0xAB5D230, the
 //    volume's id at +0, 0: empty). After _SET_MINIMAP_FOW_SHOULD_UPDATE(1, map) (0x0815AC2C9CD55EF4) each id is
 //    given to 0xD914996C71387FF6(id, map), map 0x36548962. 2 s after the screen is up, and again every 5 minutes for
-//    volumes loaded since. The first native has a frame of its own and the volumes take 2 ms a frame at most, 512
-//    entries at most: in the game (2026-12-24) one frame of about 0.5 s came with the start of the work and none of
-//    100 ms after it, and which call it came from is not known. The "fog lifted" line says how long each part took.
+//    volumes loaded since. The volumes take 2 ms a frame at most, 512 entries at most.
+//    The first volume lifted makes the game stand still for 0.45 s in the frame after it, once; the calls themselves
+//    take no time (seen in the game, 2026-12-24, 3 joins). So in a new game (VIMP_NEW_GAME=1, from the launcher) one
+//    volume is lifted while the loading screen still covers the game (firstVolume), and the rest once it is up.
+//    The "first volume" and "fog lifted" lines say how long the game took.
 //    By itself only in a new game (freeroam ended its prologue): the player's own save (vimp play --save, --story)
 //    keeps the map as they uncovered it, since the game may write what we lift into it.
 //
@@ -93,9 +95,11 @@ struct State {
     uint64_t upSince = 0, lastRound = 0, table = 0;
     uint32_t cap = 0, next = 0, ids = 0;
     int rounds = 0, opened = 0, closed = 0;
-    // How long this round's parts took, in ms: the first native, the first volume, the slowest volume, the longest
-    // time from one of our passes to the next (what the game did with it).
-    uint64_t updateMs = 0, firstMs = 0, slowestMs = 0, gapMs = 0, lastPass = 0;
+    // This round, in ms: the slowest volume, and the longest time from one of our passes to the next (what the game did).
+    uint64_t slowestMs = 0, gapMs = 0, lastPass = 0;
+    // The one volume lifted behind the loading screen (firstVolume).
+    bool newGame = false, firstDone = false;
+    uint64_t firstTry = 0, firstAt = 0;  // when it was last tried; when it was lifted (0: said, or not yet)
     mapkey::Closing closing;
 };
 State g;
@@ -137,6 +141,8 @@ void settings(uint64_t now) {
     if (first) {
         g.loaded = true;
         g.iniKey = keyByName(iniString("big_map_key", "M"));
+        char v[4] = {};
+        g.newGame = GetEnvironmentVariableA("VIMP_NEW_GAME", v, sizeof v) == 1 && v[0] == '1';
     } else if (now - g.askedAt < 1000) {
         return;
     }
@@ -275,8 +281,45 @@ bool reveal(uint32_t id) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// One volume, while the loading screen (or the faded-out screen) covers the game: its long frame is not seen. Only in a
+// new game, and not when the server keeps the fog.
+void firstVolume(Ped me, bool up, uint64_t now) {
+    if (g.firstAt) {  // the frame after it
+        logf("map: first volume lifted %s; the next frame came after %llu ms", up ? "as the screen came up" : "behind the loading screen",
+             (unsigned long long)(nowMs() - g.firstAt));
+        g.firstAt = 0;
+    }
+    if (g.firstDone || !g.newGame || !freeroam::g.on || g.revealBroken) return;
+    if (up) {
+        g.firstDone = true;
+        logf("map: no volume was there to lift behind the loading screen");
+        return;
+    }
+    if (!me.valid() || now - g.firstTry < 250) return;
+    g.firstTry = now;
+    if (parseConvarBool(scripts::serverConvar("vimp_map_reveal")) == 0) return;
+    checkBuild();
+    uint32_t cap = 0;
+    uint64_t table = 0;
+    if (!g.buildOk || !readTable(cap, table)) return;  // no table yet: tried again
+    for (uint32_t i = 0; i < cap; ++i) {
+        uint32_t id = 0;
+        if (!idAt(table, i, id)) return;
+        if (!id) continue;
+        g.firstDone = true;
+        if (!shouldUpdate() || !reveal(id)) {
+            g.revealBroken = true;
+            logf("map: lifting the first volume faulted: the map stays as the game left it");
+            return;
+        }
+        g.firstAt = nowMs();
+        return;
+    }
+}
+
 void revealStep(Ped me, uint64_t now) {
     bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    firstVolume(me, up, now);
     if (!up) {
         g.upSince = 0;
         return;
@@ -286,7 +329,6 @@ void revealStep(Ped me, uint64_t now) {
     if (now - g.upSince < 2000 || !g.reveal || g.revealBroken) return;
     if (!g.table) {
         if (g.lastRound && now - g.lastRound < kAgainMs) return;
-        const uint64_t t0 = nowMs();
         if (!readTable(g.cap, g.table) || !shouldUpdate()) {
             g.revealBroken = true;
             g.table = 0;
@@ -296,8 +338,7 @@ void revealStep(Ped me, uint64_t now) {
         g.next = 0;
         g.ids = 0;
         g.lastPass = nowMs();
-        g.updateMs = g.lastPass - t0;
-        g.firstMs = g.slowestMs = g.gapMs = 0;
+        g.slowestMs = g.gapMs = 0;
         return;  // the volumes from the next frame on
     } else {
         uint32_t cap = 0;
@@ -329,16 +370,16 @@ void revealStep(Ped me, uint64_t now) {
         }
         if (!id) continue;
         const uint64_t took = nowMs() - t0;
-        if (!g.ids++) g.firstMs = took;
+        ++g.ids;
         if (took > g.slowestMs) g.slowestMs = took;
     }
     g.lastPass = nowMs();
     if (g.next >= g.cap) {
         if (++g.rounds <= 2 || g.rounds % 12 == 0)
-            logf("map: fog lifted from %u volumes (table of %u; round %d, again in %llu min; update asked in %llu ms, "
-                 "first volume %llu ms, slowest %llu ms, longest wait between passes %llu ms)",
-                 g.ids, g.cap, g.rounds, (unsigned long long)(kAgainMs / 60000), (unsigned long long)g.updateMs,
-                 (unsigned long long)g.firstMs, (unsigned long long)g.slowestMs, (unsigned long long)g.gapMs);
+            logf("map: fog lifted from %u volumes (table of %u; round %d, again in %llu min; slowest volume %llu ms, "
+                 "longest wait between passes %llu ms)",
+                 g.ids, g.cap, g.rounds, (unsigned long long)(kAgainMs / 60000), (unsigned long long)g.slowestMs,
+                 (unsigned long long)g.gapMs);
         g.table = 0;
         g.lastRound = now;
     }
