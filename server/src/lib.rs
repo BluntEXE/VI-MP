@@ -65,6 +65,8 @@ use vimp_proto::{
 pub const TICK_HZ: u16 = DEFAULT_TICK_HZ;
 /// Long enough for a game that stalls while it loads or makes a ped (the client pings from its own thread).
 pub const TIMEOUT_MS: u64 = 20_000;
+/// How long a network id rests after what had it is gone: longer than the hits of a player gone silent can still come.
+const ID_RESTS_MS: u64 = 30_000;
 /// The drop reason of a session replaced by the same player joining again (FiveM: "Reconnecting").
 pub const RECONNECTED: &str = "reconnecting";
 /// Session numbers of earlier starts remembered per address (a HELLO with one of them is ignored).
@@ -213,11 +215,12 @@ pub struct Config {
     /// PER_PACKET poses), not one per pose. With 32 players a client got ~640 datagrams a second, the server ~20 000;
     /// 10 ms: at most ~100 a second per client, and no wait at all with a few players. 0: each at once.
     pub relay_batch_ms: u64,
-    /// Players whose game says HELLO_NPCS share the game's own people near them (ENTITY_PED claims) and see the
-    /// others'. Off for now, no server.cfg setting (2026-12-20, with the traffic: each game keeps a world of players
-    /// only): no answer to HELLO_NPCS, so no one shares any. true (tests only) is the old behaviour: where two players
-    /// meet, the client of the lower id makes the people and the other removes its own (client/npcowner.h).
-    pub npc_sync: bool,
+    /// vimp_worldsync (off by default): the game's own people, traffic and parked cars, shared between players or not
+    /// there at all; there is no world of each game's own. On, a game that says HELLO_NPCS and HELLO_TRAFFIC is answered,
+    /// shares those near it (ENTITY_PED and vehicle claims) and sees the others'; where two players meet, the client of
+    /// the lower id makes them and the other removes its own (client/npcowner.h). Off, neither gets an answer, and each
+    /// client keeps its world to players, their vehicles and what scripts make.
+    pub worldsync: bool,
     /// vimp_npc_max: the most people one player shares at once (1..=MAX_NPC_CLAIMS, default 24); apart from the
     /// MAX_CLAIMS vehicles.
     pub npc_max: usize,
@@ -276,13 +279,7 @@ pub struct Config {
     /// S10 (vimp_npc_handover, off by default): hand over shared NPCs to the nearest capable player when their
     /// owner disconnects or releases them instead of deleting them.
     pub npc_handover: bool,
-    /// S13–S15: shared traffic and parked cars, off for now (no server.cfg setting; 2026-12-20: a police car one player
-    /// saw stood in the other's game too, and the shared cars brought more trouble than they solved). Off, HELLO_TRAFFIC
-    /// gets no answer, so no client shares the game's own cars. true (tests only) is the old behaviour: where two
-    /// players meet, the client of the lower id makes the cars and the other removes its own (client/npcowner.h).
-    /// S16, handing a car over when its owner leaves, stays off.
-    pub traffic_sync: bool,
-    pub parked_sync: bool,
+    /// S16: handing a shared car over when its owner leaves; off, not available for now.
     pub traffic_handover: bool,
     /// vimp_traffic_max: shared traffic cars a player may own on top of its own vehicles.
     pub traffic_max: usize,
@@ -326,7 +323,7 @@ impl Default for Config {
             recv_batch: 64,
             min_client: None,
             server_keys: true,
-            npc_sync: false,
+            worldsync: false,
             npc_max: DEFAULT_NPC_CLAIMS,
             npc_damage: true,
             vehicle_keep_ms: DEFAULT_VEHICLE_KEEP_MS,
@@ -340,8 +337,6 @@ impl Default for Config {
             max_dgram_bytes: vimp_proto::SNAPSHOT_MAX_BYTES,
             net_budget_kbps: 512,
             npc_handover: false,
-            traffic_sync: false,
-            parked_sync: false,
             traffic_handover: false,
             traffic_max: traffic::DEFAULT_TRAFFIC_MAX,
             parked_max: traffic::DEFAULT_PARKED_MAX,
@@ -652,7 +647,7 @@ pub enum ScriptIn {
     Devtools { from: u16 },
     /// A hit that passed the caps and the PvP rule, for the scripts' weaponDamageEvent (FiveM: cancelable).
     /// Delivered with `Core::deliver_hurt` unless a handler cancelled it.
-    WeaponDamage { from: u16, target: u16, damage: u16, weapon: u64 },
+    WeaponDamage { from: u16, target: u16, damage: u16, weapon: u64, life: Option<u8> },
     /// An explosion a player's game had, for the scripts' explosionEvent (FiveM: cancelable). Told to the others with
     /// `Core::tell_explosion` unless a handler cancelled it (`Core::explosion_canceled`).
     Explosion { from: u16, t: u32, data: Vec<u8> },
@@ -948,6 +943,8 @@ struct Entity {
     bucket: i32,
     /// How far away observers can see this entity. Goes away with the network ID.
     culling_radius: Option<f32>,
+    /// A player's: the fight it is in, as the others are told of it.
+    fight: combat::Fight,
 }
 
 impl Entity {
@@ -977,6 +974,7 @@ impl Entity {
             kept_since: None,
             bucket: entities::DEFAULT_BUCKET,
             culling_radius: None,
+            fight: combat::Fight::default(),
         }
     }
 }
@@ -999,6 +997,8 @@ pub struct Core {
     players: BTreeMap<u16, Player>,
     by_addr: HashMap<SocketAddr, u16>,
     entities: BTreeMap<u16, Entity>,
+    /// When each network id that nothing has now was given back.
+    given_back: HashMap<u16, u64>,
     next_id: u16,
     next_generation: u64,
     tick: u32,
@@ -1019,6 +1019,8 @@ pub struct Core {
     rate_held: u64,
     rate_log_at: u64,
     relay_due: Option<u64>,
+    /// relay_instant: a HURT was queued and nothing was flushed since.
+    hurt_queued: bool,
     /// Lines for the console, for the caller to take.
     pub log: Vec<String>,
     /// The client side of the started resources, in start order: their files, then they start.
@@ -1172,6 +1174,7 @@ impl Core {
             players: BTreeMap::new(),
             by_addr: HashMap::new(),
             entities: BTreeMap::new(),
+            given_back: HashMap::new(),
             next_id: 0,
             next_generation: 0,
             tick: 0,
@@ -1186,6 +1189,7 @@ impl Core {
             rate_held: 0,
             rate_log_at: 0,
             relay_due: None,
+            hurt_queued: false,
             log: Vec::new(),
             client_resources: Vec::new(),
             files: Arc::new(FileIndex::default()),
@@ -1943,7 +1947,7 @@ impl Core {
     /// the smoothed RTT the reliability layer already keeps. 0 while nothing has been measured
     /// yet, and for a player who is not connected.
     pub fn player_ping(&self, id: u16) -> i64 {
-        self.players.get(&id).and_then(|p| p.tx.srtt).map_or(0, |r| r.round() as i64)
+        self.players.get(&id).and_then(|p| p.tx.round_trip()).map_or(0, |r| r.round() as i64)
     }
 
     pub fn entity_count(&self) -> usize {
@@ -2111,11 +2115,17 @@ impl Core {
         }
     }
 
-    /// Network ids are shared by players and entities: a player's entity has its id.
+    /// Network ids are shared by players and entities: a player's entity has its id. One that was given back rests first (if
+    /// any other is free): what is thrown at who had it may still be on its way.
     fn free_id(&mut self) -> (u16, u64) {
+        let mut tried = 0;
         loop {
             self.next_id = if self.next_id >= deferral::TEMP_IDS - 1 { 1 } else { self.next_id + 1 };
-            if !self.entities.contains_key(&self.next_id) && !self.players.contains_key(&self.next_id) {
+            let id = self.next_id;
+            tried += 1;
+            let rests = tried < deferral::TEMP_IDS && self.given_back.get(&id).is_some_and(|at| self.now.saturating_sub(*at) < ID_RESTS_MS);
+            if !rests && !self.entities.contains_key(&id) && !self.players.contains_key(&id) {
+                self.given_back.remove(&id);
                 self.next_generation = self.next_generation.wrapping_add(1);
                 return (self.next_id, self.next_generation);
             }
@@ -2180,6 +2190,9 @@ impl Core {
                     self.spoof_dropped += 1;
                     return;
                 }
+            } else if pkt_token.is_some() {
+                // This session was given no token yet: late, and of the one this address had before.
+                return;
             }
             // A HELLO from a replaced session is not activity on the current connection.
             if !late_hello {
@@ -2413,6 +2426,10 @@ impl Core {
         if self.relay_due.is_some_and(|d| now >= d) {
             self.flush_relay(now);
         }
+        // The scripts had the hits after their datagrams were done with.
+        if self.cfg.relay_instant && self.hurt_queued {
+            self.flush_reliable(now, None);
+        }
         self.global_blips_step(now);
     }
 
@@ -2498,7 +2515,9 @@ impl Core {
     }
 
     fn flush_relay(&mut self, now: u64) {
-        let ready: Vec<u16> = self.relay_out.iter().filter(|(_, (_, due))| *due <= now).map(|(&i, _)| i).collect();
+        let mut ready: Vec<u16> = self.relay_out.iter().filter(|(_, (_, due))| *due <= now).map(|(&i, _)| i).collect();
+        // The order of a hash is another one each time, and a simulation could not be run again as it was.
+        ready.sort_unstable();
         self.relay_last.retain(|i, _| self.players.contains_key(i));
         let max_dgram = self.cfg.max_dgram_bytes.clamp(512, vimp_proto::SNAPSHOT_MAX_BYTES);
         for i in ready {
@@ -2538,6 +2557,7 @@ impl Core {
     /// relay_instant: the reliable items queued by this datagram (events, nodes, seats) go now, not at the next tick,
     /// and its sender gets its ack now (its resend wait follows the round trip it measures).
     fn flush_reliable(&mut self, now: u64, from: Option<u16>) {
+        self.hurt_queued = false;
         let max_dgram = self.cfg.max_dgram_bytes.clamp(512, vimp_proto::SNAPSHOT_MAX_BYTES);
         let mut sends: Vec<(SocketAddr, u32, Vec<u8>)> = Vec::new();
         for (&i, p) in self.players.iter_mut() {
@@ -3035,6 +3055,9 @@ impl Core {
                             return;
                         }
                     }
+                    if event == vimp_proto::EVENT_MELEE && !self.blow_passes(id, net, &data) {
+                        return;
+                    }
                     if event == vimp_proto::EVENT_EXPLOSION {
                         let from = self.player_pos(id);
                         let now = self.now;
@@ -3066,8 +3089,7 @@ impl Core {
                 let npc = kind == ENTITY_PED;
                 let claimed = self.entities.values().filter(|e| e.owner == id && e.kind != ENTITY_PLAYER && (e.kind == ENTITY_PED) == npc).count();
                 let extra_veh = if !npc && self.players.get(&id).is_some_and(|p| p.traffic) {
-                    (if self.cfg.traffic_sync { self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) } else { 0 })
-                        + (if self.cfg.parked_sync { self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS) } else { 0 })
+                    self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) + self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS)
                 } else {
                     0
                 };
@@ -3224,7 +3246,8 @@ impl Core {
                         p.vehicles = true;
                         self.blob_to(id, blob::KIND_HELLO_VEHICLES, &[blob::VEHICLES_PARK | blob::VEHICLES_PUSH | blob::VEHICLES_RAM]);
                         // What it sees now, as it is (it learns of the others as they come into range).
-                        let seen: Vec<u16> = self.players[&id].sees.iter().copied().collect();
+                        let mut seen: Vec<u16> = self.players[&id].sees.iter().copied().collect();
+                        seen.sort_unstable();
                         for net in seen {
                             self.vehicle_state_to(id, net);
                         }
@@ -3358,7 +3381,7 @@ impl Core {
                     }
                     blob::KIND_HIT if p.combat => {
                         if let Some((target, damage, weapon)) = blob::read_hit(&body) {
-                            self.on_hit(id, target, damage, weapon);
+                            self.on_hit(id, target, damage, weapon, blob::hit_life(&body));
                         }
                     }
                     blob::KIND_HELLO_LOGS if p.log_file.is_none() && self.cfg.client_logs => {
@@ -3378,7 +3401,7 @@ impl Core {
                         self.log.push(format!("client log: {name} (id {id}) sends its log to {file}"));
                         self.chat_to(id, 0, "", "This server keeps your game's log (vimp.log) to fix problems. log_upload=0 in vimp.ini stops it.");
                     }
-                    blob::KIND_HELLO_NPCS if !p.npcs && self.cfg.npc_sync => {
+                    blob::KIND_HELLO_NPCS if !p.npcs && self.cfg.worldsync => {
                         p.npcs = true;
                         let name = p.name.clone();
                         let max = self.cfg.npc_max.min(MAX_NPC_CLAIMS) as u8;
@@ -3394,16 +3417,13 @@ impl Core {
                             self.on_npc_release(id, net);
                         }
                     }
-                    blob::KIND_HELLO_TRAFFIC if !p.traffic && (self.cfg.traffic_sync || self.cfg.parked_sync) => {
+                    blob::KIND_HELLO_TRAFFIC if !p.traffic && self.cfg.worldsync => {
                         p.traffic = true;
-                        let max_t = if self.cfg.traffic_sync { self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8 } else { 0 };
-                        let max_p = if self.cfg.parked_sync { self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8 } else { 0 };
-                        let mut flags = 0u8;
+                        let max_t = self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8;
+                        let max_p = self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8;
+                        let mut flags = blob::TRAFFIC_PARKED;
                         if self.cfg.traffic_handover {
                             flags |= blob::TRAFFIC_HANDOVER;
-                        }
-                        if self.cfg.parked_sync {
-                            flags |= blob::TRAFFIC_PARKED;
                         }
                         self.blob_to(id, blob::KIND_HELLO_TRAFFIC, &blob::hello_traffic(max_t, max_p, flags));
                     }
@@ -3781,23 +3801,37 @@ impl Core {
         passes
     }
 
+    /// Whether the MELEE `data` that player `id` sent of `net` goes on to the others (`combat::Fight`): it tells the fights
+    /// of the player alone.
+    fn blow_passes(&mut self, id: u16, net: u16, data: &[u8]) -> bool {
+        let now = self.now;
+        let passes = net == id && self.entities.get_mut(&id).is_some_and(|e| e.fight.judge(data, now));
+        let counter = if passes { &mut self.combat.blows_relayed } else { &mut self.combat.blows_dropped };
+        *counter += 1;
+        passes
+    }
+
     /// Player `id` says it hit player `target`. What is left of the damage goes to the scripts' weaponDamageEvent, or
     /// to the target at once when no script listens.
-    fn on_hit(&mut self, id: u16, target: u16, damage: u16, weapon: u64) {
-        let Some(damage) = self.judge_player_hit(id, target, damage) else {
+    fn on_hit(&mut self, id: u16, target: u16, damage: u16, weapon: u64, life: Option<u8>) {
+        // Thrown at a life of theirs that is over: no one has heard of a newer one than we have.
+        let lives = self.entities.get(&target).and_then(|e| e.nodes.get(&NODE_HEALTH)).and_then(|(_, d)| vimp_proto::read_life(d));
+        let over = life.zip(lives).is_some_and(|(hit, now)| hit != now);
+        let Some(damage) = (!over).then(|| self.judge_player_hit(id, target, damage)).flatten() else {
             self.combat.hits_dropped += 1;
             return;
         };
         if self.script_damage {
-            self.script_in.push(ScriptIn::WeaponDamage { from: id, target, damage, weapon });
+            self.script_in.push(ScriptIn::WeaponDamage { from: id, target, damage, weapon, life });
         } else {
-            self.deliver_hurt(id, target, damage, weapon);
+            self.deliver_hurt(id, target, damage, weapon, life);
         }
     }
 
-    /// The damage a hit between two players may do; None: refused, by the limits of `combat` or by the PvP rule.
+    /// The damage a hit between two players may do; None: refused, by the limits of `combat` or by the PvP rule, or because
+    /// its target is dead.
     fn judge_player_hit(&mut self, id: u16, target: u16, damage: u16) -> Option<u16> {
-        let takes_hits = self.players.get(&target).is_some_and(|p| p.combat);
+        let takes_hits = self.players.get(&target).is_some_and(|p| p.combat && !p.dead);
         if id == target || !takes_hits {
             return None;
         }
@@ -3835,22 +3869,26 @@ impl Core {
         self.tell_damage(npc, id, verdict.damage, false, weapon);
     }
 
-    /// Tells `target` that `from` hurt them (KIND_HURT), unless one of them is gone or the target takes no hits. A
-    /// script may have changed the damage since it was judged, so the cap is applied again.
-    pub fn deliver_hurt(&mut self, from: u16, target: u16, damage: u16, weapon: u64) {
+    /// Tells `target` that `from` hurt them (KIND_HURT), unless one of them is gone, or the target takes no hits or has
+    /// died since the hit was judged: it waited for the scripts. A script may have changed the damage, so the cap is
+    /// applied again. `life`: as the HIT said it.
+    pub fn deliver_hurt(&mut self, from: u16, target: u16, damage: u16, weapon: u64, life: Option<u8>) {
         let shooter_on = self.players.contains_key(&from);
         let now = self.now;
-        let Some(victim) = self.players.get_mut(&target).filter(|p| shooter_on && p.combat) else {
+        let Some(victim) = self.players.get_mut(&target).filter(|p| shooter_on && p.combat && !p.dead) else {
             self.combat.hits_dropped += 1;
             return;
         };
         victim.last_hurt = Some((from, now, weapon));
+        let mut data = blob::hurt(from, damage.min(combat::DAMAGE_CAP), weapon);
+        data.extend(life);
+        // Ahead of the files that are on their way to them, if any.
+        victim.tx.push_ahead(Item::Blob { kind: blob::KIND_HURT, more: false, data });
+        self.hurt_queued = true;
         self.combat.hits_delivered += 1;
         let shooter = self.pvp_key(from);
         self.pvp.hurt_someone(&shooter, now);
-        let damage = damage.min(combat::DAMAGE_CAP);
-        self.blob_to(target, blob::KIND_HURT, &blob::hurt(from, damage, weapon));
-        self.tell_damage(target, from, damage, false, weapon);
+        self.tell_damage(target, from, damage.min(combat::DAMAGE_CAP), false, weapon);
     }
 
     /// Tells the players whose scripts listen (HELLO_DAMAGE) and who see `victim`, or hit it, that it was hurt or died.
@@ -3903,6 +3941,8 @@ impl Core {
         if was {
             return;
         }
+        // The hits still on their way to them were for this life: one that is lost and sent again could reach the next.
+        p.tx.void_blobs(blob::KIND_HURT);
         let victim = p.name.clone();
         let by = p.last_hurt.take().filter(|&(k, at, _)| k != id && now.saturating_sub(at) <= KILL_CREDIT_MS);
         p.death = Some(by.map_or((0, 0), |(k, _, w)| (k, w)));
@@ -3931,8 +3971,8 @@ impl Core {
         self.combat_logged = (self.combat, self.pvp.stats);
         let (c, p) = (self.combat, self.pvp.stats);
         self.log.push(format!(
-            "combat: shots relayed {} dropped {}; hits delivered {} dropped {} cancelled {} capped {}; on people {} dropped {} (pvp {}: refused off {}, passive {}, same team {})",
-            c.shots_relayed, c.shots_dropped, c.hits_delivered, c.hits_dropped, c.hits_canceled, c.damage_capped,
+            "combat: shots relayed {} dropped {}; blows relayed {} dropped {}; hits delivered {} dropped {} cancelled {} capped {}; on people {} dropped {} (pvp {}: refused off {}, passive {}, same team {})",
+            c.shots_relayed, c.shots_dropped, c.blows_relayed, c.blows_dropped, c.hits_delivered, c.hits_dropped, c.hits_canceled, c.damage_capped,
             c.npc_hits_delivered, c.npc_hits_dropped,
             self.pvp.rule.name(), p.refused_rule_off, p.refused_passive, p.refused_same_team
         ));
@@ -4136,6 +4176,7 @@ impl Core {
 
     fn remove_entity(&mut self, net: u16, reason: &'static str) {
         if let Some(e) = self.entities.remove(&net) {
+            self.given_back.insert(net, self.now);
             self.script_in.push(ScriptIn::EntityRemoved { net, owner: e.owner, kind: e.kind, reason });
         }
         self.traffic.remove(net);
@@ -5246,6 +5287,10 @@ impl Core {
                         }
                         p.tx.push(Item::Node { net, node, version: *version, data: data.clone() });
                     }
+                    // Fighting now: seen at once, not when its game next says so.
+                    if let Some(data) = e.fight.goes_on(now) {
+                        p.tx.push(Item::Event { net, t: now as u32, event: vimp_proto::EVENT_MELEE, data });
+                    }
                     if p.vehicles && e.kind == ENTITY_VEHICLE {
                         p.queue_vehicle_snapshots(net, e);
                         let mut bodies = vec![(blob::KIND_OWNER, blob::owner(net, e.owner, e.epoch, 0))];
@@ -5260,7 +5305,9 @@ impl Core {
                     }
                 }
             }
-            for &net in p.sees.difference(&sees) {
+            let mut gone: Vec<u16> = p.sees.difference(&sees).copied().collect();
+            gone.sort_unstable();
+            for net in gone {
                 p.tx.push(Item::Gone { net });
                 vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
                 self.rate_next.remove(&(id, net));
@@ -5360,4 +5407,64 @@ impl Core {
 /// A recording's file name, for the lines `record` answers with.
 fn file_of(p: &std::path::Path) -> String {
     p.file_name().map(|f| f.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn addr(n: u16) -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], 10_000 + n))
+    }
+
+    fn blob(seq: u32, kind: u8, data: Vec<u8>) -> Vec<u8> {
+        Msg::Rel { seq, item: Item::Blob { kind, more: false, data } }.encode()
+    }
+
+    /// Player `n`, whose hits are taken and who takes them; its id.
+    fn join(core: &mut Core, n: u16, now: u64) -> u16 {
+        core.on_datagram(addr(n), &Msg::Hello { version: VERSION, name: format!("P{n}") }.encode(), now);
+        core.on_datagram(addr(n), &blob(1, blob::KIND_HELLO_COMBAT, vec![]), now);
+        core.by_addr[&addr(n)]
+    }
+
+    /// A hit that says it was thrown at a life that is over does nothing; one at this life, or that does not say, does.
+    #[test]
+    fn a_hit_at_an_earlier_life_is_refused() {
+        let mut core = Core::new(Config::default());
+        join(&mut core, 1, 0);
+        let victim = join(&mut core, 2, 0);
+        let hit = |life: Option<u8>| [blob::hit(victim, 50, 1), Vec::from_iter(life)].concat();
+        core.on_datagram(addr(1), &blob(2, blob::KIND_HIT, hit(Some(4))), 100);
+        assert_eq!((core.combat.hits_delivered, core.combat.hits_dropped), (1, 0), "its game does not say its lives");
+        let data = [vimp_proto::health(200, false), vec![5]].concat();
+        let alive = Msg::Rel { seq: 2, item: Item::Node { net: victim, node: NODE_HEALTH, version: 1, data } }.encode();
+        core.on_datagram(addr(2), &alive, 100);
+        for (seq, life, after) in [(3, Some(5), (2, 0)), (4, Some(4), (2, 1)), (5, None, (3, 1))] {
+            core.on_datagram(addr(1), &blob(seq, blob::KIND_HIT, hit(life)), 200);
+            assert_eq!((core.combat.hits_delivered, core.combat.hits_dropped), after, "{life:?}");
+        }
+    }
+
+    /// A player leaves in the middle of a fight, and the count of the ids comes round to theirs as someone else joins: the
+    /// hit still on its way to who left hurts no one.
+    #[test]
+    fn a_net_id_rests_before_someone_else_gets_it() {
+        let mut core = Core::new(Config::default());
+        join(&mut core, 1, 0);
+        let left = join(&mut core, 2, 0);
+        core.on_datagram(addr(2), &Msg::Bye.encode(), 100);
+        core.next_id = left - 1;
+        assert_ne!(join(&mut core, 3, 200), left);
+        core.on_datagram(addr(1), &blob(2, blob::KIND_HIT, blob::hit(left, 50, 1)), 300);
+        assert_eq!((core.combat.hits_delivered, core.combat.hits_dropped), (0, 1));
+
+        core.next_id = left - 1;
+        assert_eq!(join(&mut core, 4, 100 + ID_RESTS_MS), left, "free again");
+        // With every other one resting too, they are given out all the same.
+        for id in (1..deferral::TEMP_IDS).filter(|id| !core.players.contains_key(id)) {
+            core.given_back.insert(id, 100 + ID_RESTS_MS);
+        }
+        assert_eq!(join(&mut core, 5, 200 + ID_RESTS_MS), left + 2);
+    }
 }

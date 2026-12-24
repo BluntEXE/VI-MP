@@ -67,10 +67,11 @@ Every program VI:MP starts is one of these, started with ordinary user rights.
 - **Resource pages**: `vimp.asi` listens on a random port on `127.0.0.1` only, for its own `vimp nui` window
   (`client/nui.cpp`). The launcher window serves its page from inside `vimp.exe` (`http://vimp.localhost`), not from
   a port.
-- **Updates**: `https://api.github.com/repos/VI-MP/VI-MP/releases...` to ask for the latest release, then the
+- **Updates**: `https://updates.vimp.app/v1/...` to ask for the latest release (on Cloudflare, which sees your IP address
+  as any site does), or `https://api.github.com/repos/VI-MP/VI-MP/releases...` when it does not answer, then the
   release's files from `https://github.com/VI-MP/VI-MP/releases/download/...` (GitHub redirects to its own
   download host). Versions made before the repo moved to the VI-MP organization ask `bcortezf/VI-MP`, which GitHub
-  redirects there. The request says `VI-MP-updater/<version>` as its user agent.
+  redirects there. A signed release may also come from `https://updates.vimp.app/download/...`. The request says `VI-MP-updater/<version>` as its user agent.
 
 #### Public server list (masterlist)
 
@@ -202,12 +203,25 @@ Server resources can send Lua scripts and HTML pages to the players' games, as i
   to its server through script events.
 - Client JavaScript (`js=1`) runs in V8, which has no files, network or programs:
   only what the Lua sandbox gives it ([JAVASCRIPT.md](JAVASCRIPT.md)).
-- **Client C# is not sandboxed.** A server's `.net.dll` runs in .NET with the game's rights: it can read and write
-  your files, reach the network and start programs. So it runs only for the servers `cs` in `vimp.ini` names (`0`,
-  none, by default; `1`, every server). The client says
-  `HELLO_CS` only to those servers, and the others are never sent it ([CSHARP.md](CSHARP.md)). The game
-  does not rely on that: before it loads a resource's C# it checks the server it is playing on against `cs` itself,
-  so a server that sends `.net.dll` files anyway gets nothing run (the log says they were left out).
+- **Client C# runs in a box.** .NET itself keeps nothing from a program, so a server's `.net.dll` does not run in the
+  game: it runs in a process of its own, `vimp-cs.exe`, that Windows locks up (`client/cs.cpp`). It is an AppContainer
+  with no capabilities, of the kind that is not even let into what Windows opens to every store app, with none of the
+  player's administrator rights, in a job that allows one process and 2 GB:
+  - it cannot read or change the player's files, nor the registry of their account, except an empty folder of its own
+    that is made again each time;
+  - it cannot reach the network, this PC's own ports included, start a program or open another one;
+  - it is on a hidden desktop of its own, and cannot see the player's screen, windows, keys or clipboard;
+  - it can read VI:MP's `cs` and `dotnet` folders, and Windows' own files, to run. For that the client adds a right to
+    read ("all restricted application packages") on those two folders, as Windows' own programs have it.
+
+  What it can do is what a resource's Lua can: ask the game for natives, events and exports. The game takes what it
+  answers as data that may be false (`client/cs_link.h`), and ends it when it runs for more than 10 seconds. It still
+  sees some things about the PC, as any program does: its name, the account's name, the kind of processor.
+
+  A flaw in Windows itself could still open the box, as it could a browser's.
+
+  If Windows does not lock it up, no C# runs, and the log says why. That is always so under Wine, Proton and CrossOver.
+  A resource that tries to get out (`dotnet/tests/BoxTest`) is a test of every change to the client.
 - Node.js, the .NET runtime and V8 are in the release's runtimes zip as their makers publish them: `tools\fetch-node.ps1`,
   `tools\fetch-dotnet.ps1` and `tools\fetch-v8.ps1` download them when VI:MP is built, and check each against the
   SHA-256 or SHA-512 that nodejs.org, Microsoft and nuget.org publish for it.
@@ -271,9 +285,11 @@ address, so whoever runs that address later gets the answers given before.
 `auto_update` in `config.ini` (Settings > Updates): `auto` (default: install when the window opens), `notify` (only
 tell you) or `off`. An update:
 
-1. asks GitHub for the latest release of your channel (Stable or Beta, `docs/UPDATES.md`);
+1. asks updates.vimp.app, or GitHub when it does not answer, for the latest release of your channel (Stable or Beta,
+   `docs/UPDATES.md`);
 2. refuses any download address outside `https://github.com/VI-MP/VI-MP/releases/download/` (or the names the repo
-   had or was to have: `bcortezf/VI-MP`, `VI-MP/vimp`), and makes `curl.exe` use HTTPS for redirects too;
+   had or was to have: `bcortezf/VI-MP`, `VI-MP/vimp`), unless it is on `https://updates.vimp.app/download/` and the
+   release's `SHA256SUMS.txt` is signed with VI:MP's release key, whose private half is not on that site; and makes `curl.exe` use HTTPS for redirects too;
 3. downloads the zip and the release's `SHA256SUMS.txt`, works out the zip's SHA-256 itself and compares it with
    GitHub's digest of the asset and with `SHA256SUMS.txt`. If the two published values disagree, if neither exists,
    or if the file does not match, nothing is installed and the download is deleted;

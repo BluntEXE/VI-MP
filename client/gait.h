@@ -167,6 +167,11 @@ constexpr float kWalkBrakeMps = 1.0f, kRunBrakeMps = 2.4f;
 inline bool brakeNow(float ownMps, float wayM, bool released) {
     return ownMps > kRunBrakeMps ? wayM <= brakePath(ownMps) + 0.1f * ownMps : released && ownMps > kWalkBrakeMps;
 }
+// Too near the spot to stop at it with the go-to: that one passes it and runs on under the same order until its player
+// moves again. Of the brakes watched for 0.7 s with under half of brakePath left, 22 of 25 runners went over 0.8 m past the
+// spot, 4.8 m at most; with more left, 3 of 9 (fights, 2026-12-23). It is told to stand instead. leftM: along its way,
+// under 0 once past.
+inline bool brakeTooLate(float ownMps, float leftM) { return ownMps > kWalkBrakeMps && leftM < 0.5f * brakePath(ownMps); }
 // Its player goes on after all: over the slowest it went since. (Any single pose that slows less is not that.)
 // Or it slowed down to a walk and walks on at a steady pace (slowsMps2 under 1): that copy stopped with its brake and
 // stood 2.5 s, until the brake timed out, 4 m behind. (With no brake at all for it, the copy went 1.5 m ahead.)

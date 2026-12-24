@@ -20,7 +20,6 @@
 // Included by vimp.cpp inside its anonymous namespace, after ui.h (it uses g_cfg, g_voice, voiceStart, ui::).
 #pragma once
 
-namespace population { void emptyWorld(); }  // population.h, included later
 namespace settings {
 
 struct Choice { std::string value, label; };
@@ -263,10 +262,6 @@ kit::MenuRow mediaRow(const nui_media::Row& m) {
 // changing g_cfg here is enough, unless `apply` says what else to do.
 void debugRows(std::vector<Opt>& o) {
     const char* P = "Players and world";
-    o.push_back(dtoggle("players_only", P, "Players only", "None of the game's own people or traffic.", &g_cfg.playersOnly,
-                        [] { if (g_cfg.playersOnly) population::emptyWorld(); }));
-    o.push_back(dtoggle("empty_world", P, "Empty world", "No people, traffic or parked cars over the whole map (with players_only=1).",
-                        &g_cfg.emptyWorld, [] { if (g_cfg.playersOnly) population::emptyWorld(); }));
     o.push_back(dtoggle("world_sync", P, "Server's clock and weather", "The time and weather the server says, the same for everyone.",
                         &g_cfg.worldSync, [] { if (g_cfg.worldSync) wsync::hello(); }));
     o.push_back(dtoggle("explosion_sync", P, "Explosions", "Explosions in your game are shown in the others' games, and theirs in yours.",

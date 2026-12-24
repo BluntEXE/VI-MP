@@ -135,6 +135,24 @@ cell's origin, `+0x78` z, `+0x7C`, `+0x7E` the cell (int16, 32 m each; -32768: n
 with `GET_ENTITY_COORDS` in the running game, seconds apart: 1382 of 1497 entities within 0.1 m; the others were mostly
 attached, empty or moving. Only read.
 
+## Carried weapons on a copy's body (`client/weaponsync.h`, `client/gearsync.h`)
+
+Read from the exe on 2026-12-23, *not yet run in the game*. The first 16 bytes of each function are checked before it
+is called; without the picker, carried weapons are only left off the copies' bodies.
+
+| RVA | What | First bytes |
+|---|---|---|
+| `0x532BD0` | Picks the attach point to carry an item at: (ped, item GUID, weapon data, 2) -> point, -1 none | `56 57 53 48 81 EC D0 01 00 00 41 83 F9 02 0F 85` |
+| `0x532B80` | Equip request: (equip component + `0x10`, item GUID, point, request) -> taken. Point 0 draws the weapon | `48 83 EC 68 C4 C1 7C 10 01 48 8D 44 24 30 C5 FC` |
+
+- The GUID is at `+0x20` of an inventory item, its weapon data at `+0x78`.
+- The game's own stowing (`0x532810`) calls both, with a request of zeros but `3` at `+0x04` and `1` at `+0x11`.
+- Only points 0, 1, 2, 3, 9 and 10 can hold a weapon object (mask `0x60F`). `GET_PED_WEAPON_GUID_AT_ATTACH_POINT` reads
+  the weapon a point is meant for, which stays set with no object there; `GET_CURRENT_PED_WEAPON_ENTITY_INDEX` gives
+  the object.
+- `_HIDE_PED_WEAPONS` goes through every one of those points, not only the hands.
+- `_SET_PED_WEAPON_ATTACH_POINT_VISIBILITY` only changes a mask whose bits all start set.
+
 ## Rules for using an address
 
 1. **Check before the first call.** A function is used only if the bytes at its RVA equal its signature below, and
@@ -716,6 +734,35 @@ A copy's blow takes real health from our ped, up to all 170 at once (*seen* 2026
 that and leaves the reaction, the grabs and the falls: with it our health only fell by the
 hits the other player's game told us, but for two drops of 9 and 3 not explained; without it, it reached 0 in three of the fights against copies.
 What `APPLY_DAMAGE_TO_PED` takes with fists' hash still goes through.
+
+## A copy that a blow leaves wounded (`client/combatsync.h`, `kWoundFns`)
+
+The move `0x003280C0` leaves the game's wounded mark on the ped it hits. The client puts a copy's health back, but the
+mark stays, and from then on the game refuses every order a script gives that ped: the copy stood still for the rest of
+its life.
+
+Source: our disassembly of the 1.0.2.1 exe, from the gate those orders go through (`0x026EB8C0`), which asks the wounded
+test, to the function with which the game itself ends a wound. No native is known to call it: `REVIVE_INJURED_PED`
+(`0x04BE3EC0`) does nothing for a ped that is not dead or dying.
+Status: *seen* on 2026-12-23, on 1.0.2.1. After that blow a copy played none of the 4 moves it was told and did not walk
+(2 of 2 tries); with `0x03BB59C0` called as soon as it was marked it played all 4 and walked (2 of 2, and 3 of 3 with the
+client's own call).
+
+| Name | RVA | Signature and notes | First bytes |
+|---|---|---|---|
+| wounded test | `0x01B975D0` | `bool (u32 pedId)`; the ped's id is the u32 at the ped's `+0x9C`. True if one of the bits `0x08001C00` is set in the u32 at the health part's `+0x14`, else what the knocked-out test says | `56 57 48 83 EC 28 89 CF E8 A3 05 22 03 48 89 C6` |
+| knocked-out state | `0x00447A25` | Inside the knocked-out test (`0x00447A10`, `bool (u32 pedId)`: that state, or bit 31 of the health part's `+0x10`). Not called: these bytes hold the two offsets the client reads, the u64 at the health part's `+0x20` and in it the u32 at `+0xA8`, 4 while the ped is knocked out | `48 8B 48 20 83 B9 A8 00 00 00 04 74 08 8B 40 10` |
+| end of a wound | `0x03BB59C0` | `void (ped object)`. Takes the bits `0x80800000` off the health part's `+0x10` and `0x28001C00` off its `+0x14`, raises the health to the wounded level if it is lower, and has the ped's state worked out again (`0x01FC7960`) | `56 48 83 EC 30 C5 F8 29 74 24 20 48 89 CE 8B 89` |
+| health part | `0x05049640` | `u64 (u32 pedId)`, 0: none. Also looked up before a copy's health is set | `B8 11 05 00 00 48 8D 15 64 5D B7 05 C4 E2 78 F7` |
+
+After the blow the u32s at `+0x10` and `+0x14` read `0x58000000` and `0x08000000`, after the end of the wound `0x58000000`
+and 0. Bit 31 of `+0x10` set by hand, with no blow, stopped a copy the same way (2 of 2). The ped's config flag 209 is no
+way round it: with it the blow knocked the copy out, and the mark was there all the same (2 of 2).
+
+**Check:** the first bytes of all four, once, before the first call; one that differs keeps all of it off, with one `combat:`
+line in `vimp.log`. Reads and calls are inside an SEH guard; a fault turns it off for the session. The wound is ended only
+on a copy that is not knocked out and whose player is alive and on their feet (`combat::endsWound`), and the copy's health
+is put back to what it was.
 
 ## A vehicle's controls, indicators and burnout (`client/animsync.h`, `client/vehsync.h`)
 

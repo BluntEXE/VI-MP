@@ -342,6 +342,8 @@ jobs:
           if ($LASTEXITCODE) { throw "Client blip name API test failed" }
           & "build/client/Release/scripts_test.exe" --network-test
           if ($LASTEXITCODE) { throw "Client network API test failed" }
+          & "build/client/Release/scripts_test.exe" --callback-test
+          if ($LASTEXITCODE) { throw "Client callback API test failed" }
           & "build/client/Release/scripts_test.exe" --vehicle-jobs-test
           if ($LASTEXITCODE) { throw "Client vehicle job lifecycle test failed" }
           & "build/client/Release/scripts_test.exe" --weapon-remove-test
@@ -350,6 +352,20 @@ jobs:
           if ($LASTEXITCODE) { throw "Client idle camera API test failed" }
           & "build/client/Release/scripts_test.exe" --game-event-test
           if ($LASTEXITCODE) { throw "Client gameEventTriggered test failed" }
+
+      # A resource's C# that tries to read files, reach the network, start programs... must get nowhere. .NET is copied
+      # out of Program Files to where a player has it: a folder of their own.
+      - name: Client C# cannot get out of its box
+        if: steps.scope.outputs.changed == 'true'
+        run: |
+          cmake --build build/client --config Release --target cs_test
+          if ($LASTEXITCODE) { throw 'cs_test build failed' }
+          dotnet build dotnet/tests/BoxTest -c Release -nologo -v q -o build/boxtest
+          if ($LASTEXITCODE) { throw 'BoxTest build failed' }
+          New-Item -ItemType Directory -Force build/dotnet | Out-Null
+          Copy-Item "$env:ProgramFiles/dotnet/host", "$env:ProgramFiles/dotnet/shared" build/dotnet -Recurse
+          & build/client/Release/cs_test.exe build/boxtest/BoxTest.net.dll build/dotnet
+          if ($LASTEXITCODE) { throw 'cs_test failed' }
 
       - name: Test bounded NUI device-loss diagnostics (no game)
         if: steps.scope.outputs.changed == 'true'

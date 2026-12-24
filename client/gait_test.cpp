@@ -98,6 +98,8 @@ int main() {
     check(!goesOn(1.75f, 1.75f, STILL, 0.2f), "a player letting go does not");
     check(brakeNow(1.7f, 0.9f, true) && !brakeNow(0.8f, 0.1f, true), "a walk brakes as soon as its player lets go, a crawl does not");
     check(!brakeNow(2.2f, 0.1f, false), "a run slowing down to a walk is not stopped");
+    check(brakeTooLate(4.86f, 0.53f) && brakeTooLate(2.5f, 0.09f) && brakeTooLate(5.5f, -0.4f), "a spot it cannot stop at, or that it ran past, is no order to stop");
+    check(!brakeTooLate(4.8f, 1.9f) && !brakeTooLate(2.9f, 0.7f) && !brakeTooLate(0.6f, -0.1f), "one that brakes in time is left to it, and one that hardly moves");
     check(!orderDead(0.0f, 700, true) && orderDead(0.0f, 1400, true), "a copy setting off has time to turn and go");
     check(orderDead(0.0f, 700, false) && !orderDead(1.0f, 5000, false), "an order that no longer moves a copy is given again");
     check(goToRepeats(200, 0.05f) && !goToRepeats(200, 1.0f) && !goToRepeats(1400, 0.05f), "a go-to its spot is not asked again at once");
