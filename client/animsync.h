@@ -620,11 +620,15 @@ bool guardedAirborne(Ped p, bool& out) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Apart from the read below: MSVC takes no static with a call in its start beside a __try.
+bool haveGettingUp() {
+    static const bool have = vimp::gamehost::has_native({0x0D0FF113D58B1E2Aull});
+    return have;
+}
+
 // Whether a copy plays the game's get-up (IS_PED_GETTING_UP). false: no, or it cannot be read.
 bool guardedGettingUp(Ped p) {
-    constexpr vimp::gamehost::NativeId native{0x0D0FF113D58B1E2Aull};
-    static const bool have = vimp::gamehost::has_native(native) != FALSE;
-    if (!have) return false;
+    if (!haveGettingUp()) return false;
     __try {
         return gta::invoke<BOOL>(0x0D0FF113D58B1E2Aull, p) != FALSE;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
