@@ -1651,6 +1651,13 @@ void kvpSave(Vm* vm) {
 int h_resource_name(lua_State* L) { lua_pushstring(L, vmOf(L)->name.c_str()); return 1; }
 int h_is_server(lua_State* L) { lua_pushboolean(L, 0); return 1; }
 int h_now(lua_State* L) { lua_pushinteger(L, static_cast<lua_Integer>(GetTickCount64() - g_start)); return 1; }
+
+// Keep callback IDs distinct across resource restarts, including restarts in the same tick.
+int h_next_callback_id(lua_State* L) {
+    static std::atomic<int64_t> next{1};
+    lua_pushinteger(L, next.fetch_add(1, std::memory_order_relaxed));
+    return 1;
+}
 // GetVimpServerTime(): the server's clock, nil until the game has heard from it.
 int h_server_time(lua_State* L) {
     int64_t ms = 0;
@@ -4003,6 +4010,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"cancel_event", h_cancel_event}, {"was_canceled", h_was_canceled},
         {"trigger_server_latent", h_trigger_server_latent},
         {"call_export", h_call_export}, {"call_ref", h_call_ref}, {"register_command", h_register_command},
+        {"next_callback_id", h_next_callback_id},
         {"execute", h_execute}, {"get_convar", h_get_convar}, {"set_convar", h_set_convar},
         {"state_get", h_state_get}, {"state_set", h_state_set}, {"players", h_players},
         {"player_name", h_player_name}, {"player_ped", h_player_ped}, {"native", h_native},
