@@ -17,6 +17,9 @@ observer and run `/synctest`. Exactly one `sync-shoot` bot joins and runs the sa
 include its partner (`--lanes melee,shoot`); the same goes for `duel,victim`, `brawl,rival`, `grab,held` and
 `gunner,driveby`. `--count` and `--names` do not apply in sync test mode.
 
+`--fps 8` makes the bots send as a game at that many frames a second does (1 to 20, the frames not even): the client's
+`sync: player` line says how many frames their copies were drawn past their newest pose (Q6).
+
 ### Without a game: PASS or FAIL for each lane
 
     vimp-server --bind 127.0.0.1:7788 --max 64

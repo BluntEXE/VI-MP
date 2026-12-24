@@ -102,6 +102,15 @@ struct Cfg {
     suite: Option<Suite>,
     lanes: Vec<synctest::Kind>,
     heading: f32,
+    /// --fps N (with --synctest): the bots send as a game at N frames a second does, one pose a frame at most and the
+    /// frames not even (Q6). 0: 20 a second.
+    fps: f32,
+}
+
+/// How long the `n`th frame of a game at `fps` takes (ms): up to 30 % shorter or longer.
+fn frame_ms(fps: f32, n: u64) -> u64 {
+    let r = (n.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40) as f32 / (1u64 << 24) as f32;
+    (1000.0 / fps * (0.7 + 0.6 * r)).round() as u64
 }
 
 fn usage() -> ! {
@@ -119,6 +128,7 @@ fn usage() -> ! {
          \x20        [--check]   (with --synctest: all lanes, or those of --lanes, watched for a minute by one more client that says\n\
          \x20                       PASS or FAIL for each and exits 1 if any fails; no game or resource needed)\n\
          \x20        [--hit-cars]   (with --synctest: the car lane's bot breaks windows and tyres of players' cars near it)\n\
+         \x20        [--fps 8]   (with --synctest: the bots send as a game at that many frames a second, 1 to 20)\n\
          \x20        [--open-doors]   (with --synctest: the doors lane's bot opens and shuts the trunk of players' cars near it)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
 \n\
@@ -168,6 +178,7 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         suite: None,
         lanes: Vec::new(),
         heading: 0.0,
+        fps: 0.0,
     };
     let mut count_given = false;
     let mut names_given = false;
@@ -287,6 +298,7 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
                 c.latents.push((name, bytes.parse().unwrap_or_else(|_| usage()), rate.unwrap_or_else(|| usage())));
                 c.scripts = true;
             }
+            "--fps" => c.fps = v.parse().ok().filter(|f| (1.0..=20.0).contains(f)).unwrap_or_else(|| usage()),
             "--seconds" => c.seconds = Some(v.parse().unwrap_or_else(|_| usage())),
             "--car-model" => {
                 c.car_model = u64::from_str_radix(v.trim_start_matches("0x"), 16).unwrap_or_else(|_| usage())
@@ -388,6 +400,9 @@ struct Bot {
     jt: jumptest::JumpTest,
     /// --synctest: its lane.
     lane: synctest::Lane,
+    /// --fps: when its next frame comes, and how many it had.
+    frame_at: u64,
+    frames: u64,
 }
 
 /// The gait flags a client sends (bits 0-1: 1 walk, 2 run, 3 sprint).
@@ -557,6 +572,8 @@ fn main() {
                     Some(&lane) => synctest::Lane::selected(lane, i, c.count, foot_lanes, c.car_model),
                     None => synctest::Lane::new(i, c.car_model),
                 },
+                frame_at: 0,
+                frames: i as u64 * 1000,
             }
         })
         .collect();
@@ -881,7 +898,13 @@ fn main() {
                     let f = synctest::Field::new(ctr, c.heading.to_radians(), synctest::LENGTH_M, synctest::GAP_M);
                     b.lane.go(&mut b.cl, id, layout(f), now);
                 }
-                b.lane.step(&mut b.cl, id, now);
+                if c.fps <= 0.0 {
+                    b.lane.step(&mut b.cl, id, now);
+                } else if now >= b.frame_at {
+                    b.frames += 1;
+                    b.frame_at = b.frame_at.max(now.saturating_sub(100)) + frame_ms(c.fps, b.frames);
+                    b.lane.step(&mut b.cl, id, now);
+                }
                 if c.open_doors {
                     b.lane.open_doors(&mut b.cl, now);
                 }
