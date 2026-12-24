@@ -165,7 +165,8 @@ void peopleStep(Ped me, uint64_t now) {
             bool recorded = false, aimed = false;
             uint32_t weapon = 0;
             const bool lately = didLately(me, at, now, weapon, aimed);
-            if (csync::hasDamage(p) && !guardedByMe(p, me, recorded)) ++g_told.faults;
+            const bool part = csync::hasDamage(p);
+            if (part && !guardedByMe(p, me, recorded)) ++g_told.faults;
             // Dead, and the game knows who did it: that goes before our shot's line.
             if (s.died && !recorded) fillDeath(p, by, l.weapon);
             if (g_people.ours(key, recorded, lately, aimed, s.damage) && !by.valid()) {
@@ -173,6 +174,13 @@ void peopleStep(Ped me, uint64_t now) {
                 l.weapon = weapon;
                 if (!recorded) ++g_told.byLine;
             }
+            // Why it was or was not put on us, the first few times and then ever less.
+            static uint32_t said = 0;
+            if (csync::often(++said))
+                logf("gameevents: a person lost %d%s: %s (damage part %d, record names us %d, health part %d; lately ours %d, "
+                     "shot or blow there %d, %zu shots noted; %u so far)", s.damage, s.died ? " and died" : "",
+                     by == me ? "ours" : by.valid() ? "someone else's" : "nobody known", part, recorded, csync::hasHealth(p),
+                     lately, aimed, csync::g_blame.shots.size(), said);
         }
         if (s.died) fillDeath(p, by, l.weapon);
         ++g_told.people;
