@@ -79,7 +79,7 @@ pub const KIND_LOG: u8 = 26;
 /// The most a KIND_LOG carries: small, so that a lost piece holds back little of the reliable channel behind it.
 pub const LOG_CHUNK: usize = 1024;
 /// Both ways. Client to server (empty): we share the game's own people near us as ENTITY_PED entities (CLAIM, MOVE,
-/// APPEARANCE, HEALTH) and show the others'. Server to client, the answer of a server with vimp_npc_sync on: u8 the
+/// APPEARANCE, HEALTH) and show the others'. Server to client, the answer of a server with vimp_worldsync on: u8 the
 /// most people one player may share at once. Without it the client keeps its people to itself, as before.
 pub const KIND_HELLO_NPCS: u8 = 27;
 /// HELLO_NPCS answer flag (its second byte):
@@ -468,6 +468,21 @@ pub const KIND_HELLO_VEH_HITS: u8 = 68;
 /// sender is in its routing bucket within VEH_HIT_REACH of it, at most VEH_HITS_PER_S a second from one sender.
 /// Server to client: break them on your vehicle (its next VEHSTATE takes them to everyone).
 pub const KIND_VEH_HIT: u8 = 69;
+/// Empty both ways, after HELLO_VEHICLES (78 is taken by a pending feature). Client: "I tell the owner of a car which
+/// doors I open or shut on my copy of it, and move mine as others tell me". Server, in answer: "I pass KIND_VEH_DOORS
+/// on". Sent and passed only between sides that said it: with an older
+/// one a door moved on a copy moves in that player's game only, as before.
+pub const KIND_HELLO_VEH_DOORS: u8 = 79;
+/// Both ways (see `veh_doors`). Client to server: I opened or shut these doors on my copy of someone else's vehicle. The
+/// server passes it, as it came, to the vehicle's owner when the sender is in its routing bucket within VEH_DOORS_REACH
+/// of it, at most VEH_DOORS_PER_S a second from one sender. Server to client: move them on your vehicle (its next VEHSTATE takes them to everyone).
+pub const KIND_VEH_DOORS: u8 = 80;
+/// Empty both ways. Client, once a script of its listens to `gameEventTriggered`: "tell me of the damage around me".
+/// Server, in answer: "I send KIND_DAMAGE". Only a client that said it is sent any.
+pub const KIND_HELLO_DAMAGE: u8 = 84;
+/// Server to client (see `damage`): a player or a shared person you see, or that you hit, was hurt or died. Never to
+/// the victim, nor to the player whose game runs the person: they see it themselves.
+pub const KIND_DAMAGE: u8 = 85;
 /// Empty both ways after HELLO_VEHICLES. The session can exchange full vehicle equipment.
 pub const KIND_HELLO_TUNING: u8 = 70;
 /// Both ways, reliable. Owner's proposal or server's accepted revision (see `tuning`).
@@ -1184,6 +1199,22 @@ pub fn read_veh_hit(b: &[u8]) -> Option<(u16, u8, u8)> {
     Some((u16::from_le_bytes([h[0], h[1]]), windows, tyres))
 }
 
+/// KIND_VEH_DOORS: u16 the vehicle's net id, u8 the doors moved (bit = door index 0..5, as VEHSTATE's: 4 the hood, 5 the
+/// trunk), u8 which of them are open now. Longer data is read as far as it is known.
+pub fn veh_doors(net: u16, moved: u8, open: u8) -> Vec<u8> {
+    let mut v = net.to_le_bytes().to_vec();
+    v.push(moved);
+    v.push(open);
+    v
+}
+
+/// None: too short, or no door moved. Bits of doors that did not move are cleared from the open ones.
+pub fn read_veh_doors(b: &[u8]) -> Option<(u16, u8, u8)> {
+    let h: &[u8; 4] = b.get(..4)?.try_into().ok()?;
+    let moved = h[2] & 0x3F;
+    (moved != 0).then_some((u16::from_le_bytes([h[0], h[1]]), moved, h[3] & moved))
+}
+
 /// KIND_WORLD: u8 hour (0..23), u8 minute, u8 second, u8 flags (bit 0: the clock stands still; bit 1: no clock,
 /// each game keeps its own), u16 the real milliseconds a game minute lasts (the game's own: 2000; real time: 60000),
 /// u32 the weather (joaat of its id, as SET_WEATHER_TYPE takes it; 0: each game keeps its own), u16 the seconds a
@@ -1292,6 +1323,26 @@ pub fn hurt(attacker: u16, damage: u16, weapon: u64) -> Vec<u8> {
 
 pub fn read_hurt(b: &[u8]) -> Option<(u16, u16, u64)> {
     read_hit(b)
+}
+
+/// KIND_DAMAGE's flags: it died.
+pub const DAMAGE_FATAL: u8 = 1 << 0;
+
+/// KIND_DAMAGE: u16 the player or person hurt, u16 the player who did it (0: nobody known), u16 damage (0 for a death:
+/// the hit that did it was told before), u8 flags, u64 the weapon (as in KIND_HIT).
+pub fn damage(victim: u16, attacker: u16, damage: u16, fatal: bool, weapon: u64) -> Vec<u8> {
+    let mut v = Vec::with_capacity(15);
+    for n in [victim, attacker, damage] {
+        v.extend_from_slice(&n.to_le_bytes());
+    }
+    v.push(if fatal { DAMAGE_FATAL } else { 0 });
+    v.extend_from_slice(&weapon.to_le_bytes());
+    v
+}
+
+pub fn read_damage(b: &[u8]) -> Option<(u16, u16, u16, bool, u64)> {
+    let n = |i: usize| Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?));
+    Some((n(0)?, n(2)?, n(4)?, b.get(6)? & DAMAGE_FATAL != 0, u64::from_le_bytes(b.get(7..15)?.try_into().ok()?)))
 }
 
 /// KIND_DROP: u64 the weapon (its item hash, as NODE_WEAPON has it), u16 rounds (0: the game's usual), f32 x, y, z.
@@ -1524,6 +1575,14 @@ mod tests {
     }
 
     #[test]
+    fn veh_doors_round_trip() {
+        assert_eq!(read_veh_doors(&veh_doors(0x1234, 0b10_0001, 0b10_0000)), Some((0x1234, 0b10_0001, 0b10_0000)));
+        assert_eq!(read_veh_doors(&veh_doors(7, 0, 0b1)), None, "nothing moved");
+        assert_eq!(read_veh_doors(&veh_doors(7, 0b1100_0001, 0b1111)), Some((7, 1, 1)), "only the six doors, only those moved");
+        assert_eq!(read_veh_doors(&[7, 0, 1]), None, "cut short");
+    }
+
+    #[test]
     fn veh_hit_round_trip() {
         use super::*;
         assert_eq!(read_veh_hit(&veh_hit(0x1234, 0b101, 0b10)), Some((0x1234, 0b101, 0b10)));
@@ -1728,6 +1787,14 @@ mod tests {
         long.push(0);
         assert_eq!(read_resmon(&long), None, "bytes left over");
         assert_eq!(read_resmon(&[0]), None);
+    }
+
+    #[test]
+    fn damage_round_trip_and_layout() {
+        let b = damage(5, 7, 34, true, 0x1B06_D571);
+        assert_eq!(b, [5, 0, 7, 0, 34, 0, 1, 0x71, 0xD5, 0x06, 0x1B, 0, 0, 0, 0]);
+        assert_eq!(read_damage(&b), Some((5, 7, 34, true, 0x1B06_D571)));
+        assert_eq!(read_damage(&b[..14]), None, "cut short");
     }
 
     #[test]

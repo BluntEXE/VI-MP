@@ -118,6 +118,24 @@ cell's origin, `+0x78` z, `+0x7C`, `+0x7E` the cell (int16, 32 m each; -32768: n
 with `GET_ENTITY_COORDS` in the running game, seconds apart: 1382 of 1497 entities within 0.1 m; the others were mostly
 attached, empty or moving. Only read.
 
+## Carried weapons on a copy's body (`client/weaponsync.h`, `client/gearsync.h`)
+
+Read from the exe on 2026-12-23, *not yet run in the game*. The first 16 bytes of each function are checked before it
+is called; without the picker, carried weapons are only left off the copies' bodies.
+
+| RVA | What | First bytes |
+|---|---|---|
+| `0x532BD0` | Picks the attach point to carry an item at: (ped, item GUID, weapon data, 2) -> point, -1 none | `56 57 53 48 81 EC D0 01 00 00 41 83 F9 02 0F 85` |
+| `0x532B80` | Equip request: (equip component + `0x10`, item GUID, point, request) -> taken. Point 0 draws the weapon | `48 83 EC 68 C4 C1 7C 10 01 48 8D 44 24 30 C5 FC` |
+
+- The GUID is at `+0x20` of an inventory item, its weapon data at `+0x78`.
+- The game's own stowing (`0x532810`) calls both, with a request of zeros but `3` at `+0x04` and `1` at `+0x11`.
+- Only points 0, 1, 2, 3, 9 and 10 can hold a weapon object (mask `0x60F`). `GET_PED_WEAPON_GUID_AT_ATTACH_POINT` reads
+  the weapon a point is meant for, which stays set with no object there; `GET_CURRENT_PED_WEAPON_ENTITY_INDEX` gives
+  the object.
+- `_HIDE_PED_WEAPONS` goes through every one of those points, not only the hands.
+- `_SET_PED_WEAPON_ATTACH_POINT_VISIBILITY` only changes a mask whose bits all start set.
+
 ## Rules for using an address
 
 1. **Check before the first call.** A function is used only if the bytes at its RVA equal its signature below, and
@@ -699,6 +717,35 @@ A copy's blow takes real health from our ped, up to all 170 at once (*seen* 2026
 that and leaves the reaction, the grabs and the falls: with it our health only fell by the
 hits the other player's game told us, but for two drops of 9 and 3 not explained; without it, it reached 0 in three of the fights against copies.
 What `APPLY_DAMAGE_TO_PED` takes with fists' hash still goes through.
+
+## A vehicle's controls, indicators and burnout (`client/animsync.h`, `client/vehsync.h`)
+
+Game build 1.0.2.1, checked in the exe and in the game (2026-12-23). A vehicle's controls live in a store of their own,
+found by the vehicle's id (its object's +0x9C). `kCarFns` holds every function called, each compared with its first 16
+bytes before the first call.
+
+| RVA / offset | What it is |
+|---|---|
+| `0x4EC2D10` | The controls store of a vehicle id. Used for a copy's pedals and its burnout. |
+| store `+0xFC` | A word of flags. `4`: in a burnout, what `IS_VEHICLE_IN_BURNOUT` reads. `2`: set by `0x7DC679BC88D6D0F1`, which the lists call `SET_VEHICLE_BURNOUT`; with it set the game **refuses** a burnout. |
+| store `+0xF9` | Bit 0: the controls written go to the car at its next step. Without it a copy's wait in a batch, up to about 0.8 s (`0x51D74F0` decides). The client sets it during a burnout only. |
+| control `0x6C30709D` | The gear, an int (tag 1). A copy stands in neutral (0), where the engine does not turn its wheels: the client writes 1 during a burnout, as the game does for its own drivers (`0x3D1F3E0`). |
+| `0x515D910` | The wheels of a vehicle id. |
+| `0x519BFF0` | `(wheels, 0)`: how many of them touch the ground. |
+| `0x3D1F570` | `(store, seconds, steering -1..1, wheels on the ground)`: the burnout of a car. It marks the car as burning out, lets the steering swing its tail (which takes the engine's force from the wheels: at full lock they hardly spin) and ends by itself: throttle and brake pressed, no handbrake, upright, a wheel on the ground. The game calls it at the end of the driver's own controller (`0x381B130`), which does not run for a copy, so the client calls it there. |
+| `0x140A660` | The same for motorcycles (types 7 and 8). Not used: a copy of a motorcycle does not burn out. |
+
+The indicators are three variables of the vehicle's own store: left `0xE91D4563`, right `0xF9C8D7FC`, hazard lights
+`0x45497C0D`. They are read and written with natives: `0x72108D977846C5D0(vehicle, side)` reads one (both read as on while
+the hazard lights are), `0x1561A233A564614A(vehicle, side, on)` sets one (side `TRUE` is the left), and
+`0x88638E3B8C6873BA(vehicle, on)` the hazard lights (the community's list calls it `SET_VEHICLE_HEADLIGHT_SHADOWS`). A
+model without indicator lights ignores them.
+
+The tyres of a car burning out smoke only while they slide over the ground: a copy held perfectly still gave one puff and no more, so
+the client rocks it by 5 mm. The game turns the drawn wheels only of a car it is drawing.
+
+A car far from the player runs a simplified physics step without real wheels: in one session a copy 7 m away ran the full
+one and those from 32 m on the simplified one. Nothing the wheels do can be measured on a copy that far away.
 
 ## The player's Interface settings (`client/gamehud.h`)
 

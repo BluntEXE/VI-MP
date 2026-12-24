@@ -94,6 +94,9 @@ struct Cfg {
     /// --hit-cars (with --synctest): the `car` lane's bot breaks a window (and every other time a tyre) of each
     /// player's car within 60 m of it every 6 s, as a player who shoots it would (KIND_VEH_HIT, C12).
     hit_cars: bool,
+    /// --open-doors (with --synctest): the `doors` lane's bot opens and shuts the trunk of each player's car within 12 m
+    /// of it every 6 s, as a player who does it on their copy would (KIND_VEH_DOORS, D2).
+    open_doors: bool,
     /// --check (with --synctest): a client of its own watches the lanes and says PASS or FAIL for each (check.rs).
     check: bool,
     suite: Option<Suite>,
@@ -116,6 +119,7 @@ fn usage() -> ! {
          \x20        [--check]   (with --synctest: all lanes, or those of --lanes, watched for a minute by one more client that says\n\
          \x20                       PASS or FAIL for each and exits 1 if any fails; no game or resource needed)\n\
          \x20        [--hit-cars]   (with --synctest: the car lane's bot breaks windows and tyres of players' cars near it)\n\
+         \x20        [--open-doors]   (with --synctest: the doors lane's bot opens and shuts the trunk of players' cars near it)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
 \n\
          \x20        [--replay recordings/<file>.vrec [--offset 1.5,0]]   (one bot that plays a `record` of the server, its car too, in a loop)\n\
@@ -160,6 +164,7 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         synctest: false,
         check: false,
         hit_cars: false,
+        open_doors: false,
         suite: None,
         lanes: Vec::new(),
         heading: 0.0,
@@ -202,6 +207,10 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         }
         if k == "--hit-cars" {
             c.hit_cars = true;
+            continue;
+        }
+        if k == "--open-doors" {
+            c.open_doors = true;
             continue;
         }
         if k == "--drops" {
@@ -651,6 +660,10 @@ fn main() {
                     // Its car's plate, and on the `car` lane a player's dents (HELLO_DEFORMATION needs HELLO_VEHICLES).
                     b.cl.send_blob(blob::KIND_HELLO_PLATES, &[]);
                     b.lane.hello(&mut b.cl);
+                    if b.lane.has_doors() {
+                        b.cl.hello_vehicles();
+                        b.cl.send_blob(blob::KIND_HELLO_VEH_DOORS, &[]);
+                    }
                     if b.lane.takes_dents() {
                         b.cl.hello_vehicles();
                         b.cl.send_blob(blob::KIND_HELLO_DEFORMATION, &[]);
@@ -730,6 +743,8 @@ fn main() {
                     blob::KIND_HELLO_PLATES if c.synctest => b.lane.plates_ready = true,
                     blob::KIND_HELLO_DEFORMATION if c.synctest => b.lane.dents_ready = true,
                     blob::KIND_HELLO_VEH_HITS if c.synctest => b.lane.veh_hits_ready = true,
+                    blob::KIND_HELLO_VEH_DOORS if c.synctest => b.lane.veh_doors_ready = true,
+                    blob::KIND_VEH_DOORS if c.synctest => b.lane.on_veh_doors(&body),
                     _ if c.synctest && b.lane.on_blob(kind, &body) => {}
                     blob::KIND_VEH_HIT if c.synctest => b.lane.on_veh_hit(&mut b.cl, &body),
                     blob::KIND_DEFORMATION if c.synctest => b.lane.dent_echo(&body),
@@ -867,6 +882,9 @@ fn main() {
                     b.lane.go(&mut b.cl, id, layout(f), now);
                 }
                 b.lane.step(&mut b.cl, id, now);
+                if c.open_doors {
+                    b.lane.open_doors(&mut b.cl, now);
+                }
                 if c.hit_cars {
                     b.lane.hit_cars(&mut b.cl, now);
                 }

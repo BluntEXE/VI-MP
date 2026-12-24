@@ -172,7 +172,7 @@
   "set.console": "Console profile",
   "set.console.hint": "Follow launcher reads AmericasLauncher (OneClickCnfConsole) and VODKA's launcher, or falls back to Series X. Pick Series S or Series X to override.",
   "set.game": "Game",
-  "set.game.hint": "game_scarlett_master.exe (1.0.2.1). Empty: the one the build knows (game-dir.txt or game-path.txt).",
+  "set.game.hint": "game_scarlett_master.exe (1.0.2.1). Empty: the one the build knows (game-dir.txt or game-path.txt), or the one chosen in AmericasLauncher.",
   "set.h.updates": "Updates",
   "set.auto_update": "New versions",
   "set.auto_update.hint": "VI:MP looks for a new release when it opens. Your config.ini, vimp.ini and server.cfg are never touched.",

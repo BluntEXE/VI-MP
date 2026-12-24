@@ -13,7 +13,8 @@
 //   at once, as ReVIved does).
 // - Before reading a copy's damage record or setting its health, the ped's damage or health part is looked up with
 //   the game's own lookup (its first 16 bytes checked against the dump): a far ped without it would take the game
-//   down (ReVIved-MP's A112).
+//   down (ReVIved-MP's A112). An unhurt copy next to us has neither part, and still has to die with its player
+//   (killCopy).
 //
 // Ported from gecko-vimp (https://github.com/Geckomacabre/vimp, commit c4a47fe), crates/vimp-asi/src/game.rs (`tame`,
 // `set_health`, `apply_damage`, `damaged_by`) and crates/vimp-asi/src/pedguard.rs (the health part lookup at RVA
@@ -40,6 +41,7 @@ constexpr Hash kNoWeapon = 0x4C9EF866;                  // what APPLY_DAMAGE_TO_
 // The health part lookup (gecko-vimp's pedguard.rs; the dump has these bytes, checked 2026-12-11).
 const GameFn kHealthPart = {
     0x5049640, {0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15, 0x64, 0x5D, 0xB7, 0x05, 0xC4, 0xE2, 0x78, 0xF7}, "health part"};
+constexpr int kFlagsPart = 1;   // kPedParts[1] in animsync.h: SET_ENTITY_HEALTH reads it on a ped without a check
 constexpr int kDamagePart = 4;  // kPedParts[4] in animsync.h: what HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY reads
 
 bool g_srv = false;      // the server answered HELLO_COMBAT
@@ -72,7 +74,7 @@ combat::HurtCheck g_hurt;
 // attacker: that loss is real and stays).
 int g_hurtSinceGuard = 0;
 struct Counts { uint32_t hits = 0, damage = 0, hurts = 0, hurtSet = 0, noPart = 0, unheld = 0, tamed = 0, killed = 0, respawned = 0, underMin = 0, unconfirmed = 0,
-                copyHitsUndone = 0, npcHits = 0, npcDamage = 0, npcNoPart = 0, reacts = 0; } g_n;
+                copyHitsUndone = 0, npcHits = 0, npcDamage = 0, npcNoPart = 0, reacts = 0, killedBare = 0, stands = 0; } g_n;
 std::map<uint16_t, uint64_t> g_npcHitAt;  // a shared person's copy we hit last, and when (npcsync.h: it reacted here already)
 constexpr uint64_t kRespawnMs = 1500;  // a copy dead here while its player lives is made again after this (gecko-vimp)
 bool g_deathSaid = false;
@@ -96,7 +98,7 @@ bool lookupsOk() {
     if (g_lookups >= 0) return g_lookups == 1;
     g_base = reinterpret_cast<uintptr_t>(getGameBase());
     if (!g_base) { g_lookups = 0; logf("combat: no game image: copies' damage and health are left alone"); return false; }
-    for (const GameFn* f : {&kHealthPart, &kPedParts[kDamagePart]})
+    for (const GameFn* f : {&kHealthPart, &kPedParts[kFlagsPart], &kPedParts[kDamagePart]})
         if (!headMatches(g_base, *f)) {
             g_lookups = 0;
             logf("combat: the %s lookup at +0x%X is not what the dump has (%s): copies' damage and health are left alone",
@@ -117,6 +119,7 @@ bool hasPart(Ped p, const GameFn& f) {
 }
 bool hasHealth(Ped p) { return hasPart(p, kHealthPart); }
 bool hasDamage(Ped p) { return hasPart(p, kPedParts[kDamagePart]); }
+bool hasFlags(Ped p) { return hasPart(p, kPedParts[kFlagsPart]); }
 
 // Our own ped's health, given or set.
 void setHealth(Ped p, int h, Entity killer) { ENTITY::SET_ENTITY_HEALTH(p, std::max(0, h), killer, TRUE, TRUE); }
@@ -353,6 +356,7 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
         if (often(g_n.hurts)) logf("combat: hurt by player %u (%u damage) not taken: %s", from, dmg, g_cfg.damageSync ? "we are dead" : "damage_sync=0");
         return;
     }
+    gevents::g_own.hurt(from, static_cast<uint32_t>(weapon), dmg, now);  // gameEventTriggered
     Entity by{};
     auto f = g_remotes.find(from);
     if (f != g_remotes.end() && f->second.spawned && ENTITY::DOES_ENTITY_EXIST(f->second.ped)) by = f->second.ped;
@@ -426,12 +430,44 @@ void forget(uint16_t id) {
 }
 
 // ---- C5: a copy feels its player's hits ---------------------------------------------------------------------------
-// Its player's health dropping (not by us) plays on the copy what melee_react plays on our own ped: PLAY_PAIN, and a
-// push away from where the hit came from, when that is known: another player's copy whose last shot (within
-// kReactShotMs) went within kReactShotM of it, or one within kReactReachM (a blow). A seated, climbing, swimming or
-// fallen copy only cries. Both natives looked up and guarded as blowFelt does.
+// Its player's health dropping (not by us) makes the copy cry (PLAY_PAIN) and flinch (_TOGGLE_PLAYER_PED_FLINCH, which
+// costs it no health) from where the hit came from, when that is known: another player's copy whose last shot (within
+// kReactShotMs) went within kReactShotM of it, or one within kReactReachM (a blow). Else from its front. A seated,
+// climbing, swimming or fallen copy only cries. The natives are looked up and guarded as blowFelt does.
+// The flinch's Vector3 is where the hit came from, a place and not a direction: the exe takes the ped's position from it
+// (game+0x4BDE000) for the side it came from and how far off it was, less its last argument, and hands both to the ped's
+// animation (game+0x43BF7C0). The place given is always kFlinchFromM off, as tried in the game.
+// Before, the copy was pushed as melee_react pushes our own ped. That hardly showed, and given with the flinch it stops
+// it (measured on a standing copy, 12 of each: the flinch alone moved its upper body 25 cm or more 10 times, with the
+// push 2), so the push is only for a game where the flinch is not there.
 constexpr uint64_t kReactShotMs = 800;
-constexpr float kReactShotM = 2.5f, kReactReachM = 2.2f;
+constexpr float kReactShotM = 2.5f, kReactReachM = 2.2f, kFlinchFromM = 6.0f;
+constexpr uint64_t kFlinch = 0xD4EBCC4AF61C873Aull;
+bool guardedFlinch(Ped p, Vector3 from) {
+    __try {
+        vh::invoke<void>(kFlinch, p, from, 0.0f);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+bool pushAway(Ped p, const Vector3& v, const Vector3& from, int drop) {
+    float dx = v.x - from.x, dy = v.y - from.y, l = std::max(0.1f, std::sqrt(dx * dx + dy * dy));
+    float f = drop >= 40 ? 5.0f : 3.0f;  // softer than melee_react's: the copy is also being led to its player's pose
+    Vector3 force{};
+    force.x = dx / l * f, force.y = dy / l * f, force.z = f * 0.25f;
+    return guardedPush(p, force);
+}
+// `p` (at `v`) flinches from a hit that came from `from` (null: from its front). False: the native faulted.
+bool flinch(Ped p, const Vector3& v, const Vector3* from) {
+    float h = ENTITY::GET_ENTITY_HEADING(p) * 0.01745329252f;
+    float dx = -std::sin(h), dy = std::cos(h);
+    if (from) {
+        float x = from->x - v.x, y = from->y - v.y, l = std::sqrt(x * x + y * y);
+        if (l > 0.01f) dx = x / l, dy = y / l;
+    }
+    Vector3 at = v;
+    at.x += dx * kFlinchFromM, at.y += dy * kFlinchFromM;
+    return guardedFlinch(p, at);
+}
 
 // Who a hit on `victim` (at `v`) came from: another copy (its position in `from`), or false when not known.
 bool hitFrom(uint16_t victim, const Vector3& v, uint64_t now, Vector3& from) {
@@ -456,13 +492,14 @@ bool hitFrom(uint16_t victim, const Vector3& v, uint64_t now, Vector3& from) {
 }
 
 void hitReact(uint16_t id, Remote& rm, Track& t, uint64_t now) {
-    static int pain = -1, push = -1;  // -1 not looked up, 0 off, 1 on
+    static int pain = -1, push = -1, bend = -1;  // -1 not looked up, 0 off, 1 on
     int owner = rm.haveHealth ? rm.health : 0;
     int drop = t.react.update(owner, rm.haveHealth && rm.dead, t.health.oursAt, now);
     if (!drop || ENTITY::IS_ENTITY_DEAD(rm.ped)) return;
     if (pain < 0) pain = nativeExists(kPlayPain) ? 1 : 0;
     if (push < 0) push = nativeExists(kApplyForce) ? 1 : 0;
-    bool cried = false, pushed = false;
+    if (bend < 0) bend = nativeExists(kFlinch) ? 1 : 0;
+    bool cried = false, pushed = false, flinched = false;
     if (pain == 1) {
         cried = guardedPain(rm.ped);
         if (!cried) {
@@ -472,31 +509,36 @@ void hitReact(uint16_t id, Remote& rm, Track& t, uint64_t now) {
     }
     Vector3 v = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE), from{};
     bool known = hitFrom(id, v, now, from);
-    bool still = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) || PED::IS_PED_RAGDOLL(rm.ped) ||
-                 PED::IS_PED_CLIMBING(rm.ped) || PED::IS_PED_SWIMMING(rm.ped) || rm.stance != 0;
-    if (push == 1 && known && !still) {
-        float dx = v.x - from.x, dy = v.y - from.y, l = std::max(0.1f, std::sqrt(dx * dx + dy * dy));
-        float f = drop >= 40 ? 5.0f : 3.0f;  // softer than melee_react's: the copy is also being led to its player's pose
-        Vector3 force{};
-        force.x = dx / l * f, force.y = dy / l * f, force.z = f * 0.25f;
-        pushed = guardedPush(rm.ped, force);
+    bool busy = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) || PED::IS_PED_RAGDOLL(rm.ped) ||
+                PED::IS_PED_CLIMBING(rm.ped) || PED::IS_PED_SWIMMING(rm.ped);
+    bool still = busy || rm.stance != 0;
+    if (bend == 1 && !busy) {
+        flinched = flinch(rm.ped, v, known ? &from : nullptr);
+        if (!flinched) {
+            bend = 0;
+            logf("react: _TOGGLE_PLAYER_PED_FLINCH faulted on a copy (guarded): no flinch on a copy's hit from now on");
+        }
+    }
+    if (push == 1 && bend != 1 && known && !still) {
+        pushed = pushAway(rm.ped, v, from, drop);
         if (!pushed) {
             push = 0;
             logf("react: APPLY_FORCE_TO_ENTITY faulted on a copy (guarded): no push on a copy's hit from now on");
         }
     }
-    if (often(++g_n.reacts))
-        logf("react: player %u (%s) lost %d health (not by us): its copy %s%s (%u so far)", id, rm.name.c_str(), drop,
-             cried ? "cries" : "does not cry", pushed ? ", pushed away from where the hit came from"
-                                                     : (known ? (still ? ", not pushed (seated, down, climbing or swimming)" : "") : ", not pushed (where from is not known)"),
-             g_n.reacts);
+    if (!often(++g_n.reacts)) return;
+    const char* where = pushed ? ", pushed away from where the hit came from" : "";
+    if (busy) where = " (seated, down, climbing or swimming)";
+    else if (!known) where = " (where the hit came from is not known)";
+    logf("react: player %u (%s) lost %d health (not by us): its copy %s%s%s (%u so far)", id, rm.name.c_str(), drop,
+         cried ? "cries" : "does not cry", flinched ? ", flinches" : "", where, g_n.reacts);
 }
 
 void reactStep(uint64_t now) {
     static bool said = false;
     if (!said) {
         said = true;
-        logf("react: on: a player's health dropping by %d or more, not by us, makes its copy cry and step back from the hit",
+        logf("react: on: a player's health dropping by %d or more, not by us, makes its copy cry and flinch from the hit",
              combat::kReactMinDrop);
     }
     for (auto& [id, rm] : g_remotes) {
@@ -506,6 +548,24 @@ void reactStep(uint64_t now) {
 }
 
 // ---- D2: our hits on copies ---------------------------------------------------------------------------------------
+// Its player died: the copy dies too. `hp`: it has the health part.
+// A health or damage part that is missing does not mean a simplified far ped: the game gives them to a ped when
+// something first needs them (a hit), so an unhurt copy next to us has neither. Waiting for the health part left a dead
+// player's copy on its feet, 15 deaths of 15 filmed on 2026-12-23. SET_ENTITY_HEALTH makes the health part itself (its
+// setter at +0x191D9B0), and with its last argument FALSE it does not go through the damage code: so health 1 that way
+// first, then the kill as ever. What the native reads on any ped without a check is the flags part.
+void killCopy(Ped ped, uint16_t id, bool hp) {
+    if (!hp) {
+        if (!hasFlags(ped)) return;  // simplified, far away: tried again next frame
+        ENTITY::SET_ENTITY_HEALTH(ped, 1, Entity{}, TRUE, FALSE);
+        const bool given = hasHealth(ped);
+        const char* what = given ? "given one, to die with its player" : "none given yet";
+        if (often(++g_n.killedBare)) logf("death: player %u's copy had no health part: %s (%u so far)", id, what, g_n.killedBare);
+        if (!given) return;
+    }
+    setHealth(ped, 0, Entity{});
+}
+
 // One copy as combat.h asks about it; its damage record and health only through its parts.
 struct GameCopy : combat::CopyView {
     Ped ped, me;
@@ -534,6 +594,7 @@ struct GameCopy : combat::CopyView {
         }
         csync::setHealth(ped, h, Entity{});
     }
+    void kill() override { killCopy(ped, id, hp); }
     bool pos(float out[3]) override {
         Vector3 c = ENTITY::GET_ENTITY_COORDS(ped, FALSE);
         out[0] = c.x, out[1] = c.y, out[2] = c.z;
@@ -630,6 +691,9 @@ void step(Ped me, uint64_t now) {
     if (g_myId) reactStep(now);
     bool report = g_cfg.damageSync && pvpOn();
     bool npcReport = g_cfg.damageSync && npcsync::damage();  // hits on shared people's copies (npcsync.h)
+    // What we did, for the blame: of our hits on copies, and of gameEventTriggered's on people (gameeventsync.h), which
+    // needs no PvP.
+    if (g_myId && (report || npcReport || scripts::gameEventsWanted())) noteMe(me, now);
     if ((!report && !npcReport && !g_cfg.deathSync) || !g_myId) return;
     if (g_cfg.deathSync && !g_deathSaid) {
         g_deathSaid = true;
@@ -640,7 +704,6 @@ void step(Ped me, uint64_t now) {
     uint64_t weapon = 0;
     Vehicle car{};
     if (report || npcReport) {
-        noteMe(me, now);
         weapon = wsync::sendable(me, currentWeapon(me));
         if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) car = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
     }
@@ -698,6 +761,9 @@ void step(Ped me, uint64_t now) {
             t.killedPed = rm.ped;
             if (often(++g_n.killed)) logf("death: player %u (%s) is dead: its copy falls and stays down (%u so far)", id, rm.name.c_str(), g_n.killed);
         }
+        if (o.stands && often(++g_n.stands))
+            logf("death: player %u (%s) is dead but its copy is still standing after %u ms (health part %d, damage part %d, %u so far)", id,
+                 rm.name.c_str(), static_cast<unsigned>(combat::kStandsMs), g.hp ? 1 : 0, g.dmg ? 1 : 0, g_n.stands);
         if (o.respawn) {
             if (often(++g_n.respawned))
                 logf("death: player %u (%s) is alive but its copy is dead here: made again (%u so far)", id, rm.name.c_str(), g_n.respawned);
@@ -849,9 +915,10 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
                  at[1], at[2], w ? w : kDefaultGun, g_shots.played);
         return;
     }
-    // In cover (stance 9): no weapon task and no turning, either would take the copy out of its cover task.
+    // In cover (stance 9) the copy comes up to fire its own weapon too, and goes back into cover after (aimsync.h
+    // coverFrame). If it cannot, it is not turned: that would take it out of its cover task.
     bool covered = rm.stance == 9;
-    if (!covered && aimsync::shot(id, rm, at, now)) {
+    if (aimsync::shot(id, rm, at, now)) {
         if (often(++g_shots.played))
             logf("shot: player %u (%s) fires at %.1f %.1f %.1f with its own weapon (%u shown so far)", id, rm.name.c_str(), at[0], at[1], at[2], g_shots.played);
         return;

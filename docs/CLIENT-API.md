@@ -140,7 +140,7 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. |
 | `RemoveWeaponFromPed(ped, weapon)` | `ped` (must be `PlayerPedId()`), `weapon` (as `GiveWeaponToPed`) | `ok: bool, reason?: string` | Takes every item of that weapon out of the inventory: it leaves the weapon wheel and the hand, and can be given again later. Weapons a resource gave go; the game keeps the ones that came with the save, so check with `HasPedGotWeapon`. `true` means the game was asked. Reasons: `not carried`, `refused`, `not allowed`. |
 | `RemoveAllPedWeapons(ped)` | `ped` (must be `PlayerPedId()`); FiveM's second argument is not used | `ok: bool, reason?: string` | Takes every weapon item but the hands out of the inventory, as `RemoveWeaponFromPed` (the save's own weapons stay). `true` also when there was none. Reasons: `refused`, `not allowed`. |
-| `CreateWorldMarker(type, x, y, z [, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha])` | `type: int\|string` (marker type hash or name; `0x0C5B4035` is the race chevron), coords (meters), rotations (**degrees**, default `0`), scales (`0.01..500`, default `1`), `colour: string\|int` (game colour name such as `'COLOR_RED'`, or its hash; default `COLOR_RED`), `alpha` (`0..255`, default `255`) | `handle: integer \| false, reason?: string` | **VI:MP extension:** the game's own world marker, drawn until `DeleteWorldMarker` or the resource stops (also on rejoin and disconnect). Reasons: `unsupported`, `not ready`, `bad argument`, `too many` (32 per resource, 48 in all; the game allows 64 shared with its races), `refused`. A marker cannot be moved: delete it and make a new one. Wraps unnamed native `0x3EE3A8EDB00C611A`; the object layout is from another mod's comment and not yet confirmed. |
+| `CreateWorldMarker(type, x, y, z [, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha])` | `type: int\|string` (marker type hash or name: `'markertype_arrow'`, `'markertype_cylinder'` or `'markertype_ring'`, the three the game has), coords (meters), rotations (**degrees**, default `0`), scales (`0.01..500`, default `1`), `colour: string\|int` (game colour name such as `'COLOR_RED'`, or its hash; default `COLOR_RED`), `alpha` (`0..255`, default `255`) | `handle: integer \| false, reason?: string` | **VI:MP extension:** the game's own world marker, drawn until `DeleteWorldMarker` or the resource stops (also on rejoin and disconnect). Reasons: `unsupported`, `not ready`, `bad argument`, `too many` (32 per resource, 48 in all; the game allows 64 shared with its races), `refused`. A marker cannot be moved: delete it and make a new one. Wraps unnamed native `0x3EE3A8EDB00C611A`. See [World markers](#world-markers). |
 | `DeleteWorldMarker(handle)` | `handle` from `CreateWorldMarker` | `boolean` | **VI:MP extension:** removes one of this resource's markers (`0xAD5DE3C4D6CD6A2C`). |
 | `SetIdleCamEnabled(enabled)`, `IsIdleCamEnabled()` | `enabled: boolean` | — / `boolean` | **VI:MP extension:** the camera that circles an idle player. Off unless a resource turns it on, and off again when that resource stops. The slow-motion crash and kill cameras stay off either way. |
 | `SetPlayerModel(player, model)` | `player`, `model` (**64-bit hex key** `'0x...'` or int) | `started: boolean` | **On foot only.** Spawns target ped and transfers control over several frames. Poll with `GetPlayerModelChangeState()`. |
@@ -466,6 +466,53 @@ a change to allow for deferred sprites. Remove your blips as usual when stopping
 | `registration_failed`, `removal_failed` | The requested list change could not be verified. |
 | `game_fault` | A game call faulted. Further requests are disabled for the session. |
 
+### World markers
+
+`CreateWorldMarker` draws the game's own marker in the world: a shape on the ground or in the air that stays where it is
+while the camera moves, with nothing to redraw each frame. Game build 1.0.2.1 has three types for it:
+
+| Type | Hash | Shape | Rotation to use |
+|---|---|---|---|
+| `markertype_arrow` | `0x0C5B4035` | The race chevron | `0, 0, 0` stands; `rotx = 180` points down, to float above a place; `rotx = 90` lies flat |
+| `markertype_cylinder` | `0x94FDAE17` | A tube, open at the top, that fades out upwards | `0, 0, 0`, standing on the ground |
+| `markertype_ring` | `0xEC032ADD` | A flat ring with a hole in the middle | `0, 0, 0` lies flat on the ground; `rotx = 90` stands it up, half buried at ground height |
+
+```lua
+local TUBE, RING = 0x94FDAE17, 0xEC032ADD
+
+-- A blue tube, 1.2 m wide and 0.5 high, on the ground under `at` (a vector3).
+local function tubeAt(at)
+    local found, ground = GetGroundZFor_3dCoord(at.x, at.y, at.z + 0.35)
+    local z = (found and ground or at.z - 0.85) + 0.05
+    return CreateWorldMarker(TUBE, at.x, at.y, z, 0.0, 0.0, 0.0, 1.2, 1.2, 0.5, 'COLOR_BLUE', 220)
+end
+
+RegisterCommand('markertest', function()
+    local id, reason = tubeAt(GetEntityCoords(PlayerPedId(), true))
+    if not id then return print('no marker: ' .. reason) end
+    SetTimeout(10000, function() DeleteWorldMarker(id) end)
+end, false)
+```
+
+- **Size:** `scalex` and `scaley` are the width, `scalez` the height. On a tube, a `scalez` of `0.05` leaves a thin circle
+  on the ground, `0.2` a circle with a low glow, `0.5` to `1` a tube. A ring takes the same number for all three; `0.5`
+  to `3` was tried.
+- **Colour:** a name of the game's, not an RGB value. Seen in the game: `COLOR_RED`, `COLOR_GREEN`, `COLOR_BLUE`,
+  `COLOR_YELLOW`, `COLOR_ORANGE`, `COLOR_PURPLE`, `COLOR_PINK`, `COLOR_WHITE`, `COLOR_OBJECTIVE` (a pinkish red) and
+  `COLOR_GREYLIGHT`.
+- **Height:** a marker does not drop to the ground by itself. Far away the ground may not be loaded yet, and
+  `GetGroundZFor_3dCoord` finds nothing: draw it at a guessed height and measure again when the player is closer. A marker
+  stays level, so on a slope one side goes into the ground.
+- **A type the game does not have gives a handle too, and draws nothing.** The game answers id `0` for it, and VI:MP only
+  takes a negative id as refused. A handle does not prove that a type exists; `vimp.log` shows the id
+  (`marker: type 0x... -> id 0`) for the first markers of a session.
+- **Limits:** 32 markers a resource and 48 in all. One marker a place, only for the places near the player, is enough for
+  shops, garages and job points.
+- To move or recolour one, delete it and make another.
+
+The other marker structures the game has, and the type names that do not exist in it, are in
+[notes/WORLD-MARKERS.md](notes/WORLD-MARKERS.md).
+
 ### 3D interaction prompts and list menus (client Lua)
 
 The natives make the prompts and menus (`AddInteractionOption`, `OpenListMenuAtCoords`...). These add what they lack:
@@ -729,6 +776,14 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 | `GetNuiCursorPosition()` | — | `x: int, y: int` (**px**) | Cursor position in game client-area pixels. |
 | `SetCursorLocation(x, y)` | `x, y: number` (**normalized `0.0..1.0`**) | `boolean` | Moves cursor while game or NUI is foreground. |
 
+### Pages in the world (DUI)
+
+`CreateDui`, `DestroyDui`, `IsDuiAvailable`, `GetDuiHandle`, `SetDuiUrl`, `SendDuiMessage`, `SendDuiMouseMove`,
+`SendDuiMouseDown`, `SendDuiMouseUp` and `SendDuiMouseWheel` are FiveM's. In place of its runtime textures,
+`SetVimpDuiOnEntity(dui, entity)` shows the page on an object's screen, and `SetVimpDuiTexture(dui, width, height)` in
+a render target of the script. An example, the limits and what of FiveM's cannot be offered:
+[NUI.md](NUI.md#pages-in-the-world-dui).
+
 ### The server's loading screen
 
 A resource with `loadscreen 'html/index.html'` in its `fxmanifest.lua` (and `loadscreen_manual_shutdown 'yes'` when
@@ -744,6 +799,7 @@ only its script closes it) is shown from the first moment of the join until the 
 
 - `GetParentResourceName()` → current resource name string.
 - `window.invokeNative('openUrl', url)` / `window.open(url)` → opens `https:`, `http:`, or `discord:` links in Windows (rate-limited to 1/s, max 2048 chars).
+- `navigator.mediaDevices.getUserMedia(...)` → the microphone or the webcam, once the player allows it for this server and resource ([NUI.md](NUI.md#microphone-and-webcam)). `getDisplayMedia` is always refused.
 - Runtime JS errors are forwarded (rate-limited) to `vimp.log` and the F8 console. The uncaught ones also trigger [`onClientScriptError`](#script-errors).
 - Type `nui_devtools` in the **F8 console** to inspect your live NUI DOM, network callbacks, and console in WebView2 DevTools.
 - The page's `console.log`, `console.warn`, `console.error` and the like also go to `vimp.log` and the F8 console, as `nui: [resource] ...` (rate-limited).
@@ -806,8 +862,49 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 | `__cfx_nui:<name>` | `(data: table, cb: function)` | When a resource's NUI page POSTs to a callback registered via `RegisterNuiCallbackType(name)`. |
 | `chat:addMessage` | `(msg: string \| table)` | Triggered from server via `TriggerClientEvent('chat:addMessage', target, msg)` to display a line in built-in chat. |
 | `onClientScriptError` | `(error: table)` | A client script or a NUI page of any resource failed and nothing caught it. See [Script errors](#script-errors). |
+| `gameEventTriggered` | `(name: string, args: table)` | Damage, deaths and getting into a vehicle, as FiveM scripts expect them. See [Game events](#game-events). |
 
 `CancelEvent()` inside a handler cancels the event, and `WasEventCanceled()` after a `TriggerEvent` says whether a handler did.
+
+### Game events
+
+`gameEventTriggered` has FiveM's name and arguments, but not its source: GTA V raises it from its own network events, and VI:MP makes it from the damage it knows of. Two events exist, and the same code works in Lua, JavaScript (where `args` starts at 0) and C#.
+
+**`CEventNetworkEntityDamage`**: a player or a person was hurt or died. The places are those of FiveM since GTA V's build 2189:
+
+| `args` (Lua) | What it holds |
+|---|---|
+| `[1]` | The victim's ped. |
+| `[2]` | Who did it: a ped, or a vehicle if the game says so of a death. `-1`: nobody, or not known. |
+| `[6]` | `1` if the victim died, else `0`. |
+| `[7]` | The weapon's hash, signed as `GetHashKey` gives it. `0`: a vehicle, or not known. Hashes are GTA VI's, not GTA V's. |
+| `[12]` | `1` for fists or a melee weapon. |
+| `[14]` | **VI:MP only:** the damage in health points (`0` in the death of another player, or of a person of another player's game). |
+| `[3]` `[4]` `[5]` `[8]` to `[11]` `[13]` | Always `0`: GTA VI gives nothing for them. |
+
+**`CEventNetworkPlayerEnteredVehicle`**: `args[1]` is the player (an index, for `GetPlayerServerId`) and `args[2]` the vehicle. It fires when the player starts using the vehicle, for you and for the players near you.
+
+```lua
+AddEventHandler('gameEventTriggered', function(name, args)
+    if name ~= 'CEventNetworkEntityDamage' then return end
+    local victim, attacker, died, weapon = args[1], args[2], args[6] == 1, args[7]
+    if died and victim == PlayerPedId() then
+        print(('killed by %s with 0x%08X'):format(attacker, weapon & 0xFFFFFFFF))
+    end
+end)
+```
+
+What differs from FiveM:
+
+- **Vehicles and objects raise nothing** when they are damaged, and there is no `CEventNetworkVehicleUndrivable` nor any other `CEvent...`. On the server, `vehicleDamageEvent` tells of windows and tyres.
+- For another player the death is an event of its own, after the one of the hit that caused it. The killer is whoever hit them last in the 10 seconds before, as in the server's `playerDied`.
+- Another player's losses with nobody behind them (a fall, a person's shot) raise an event only when they die.
+- When a person or the police hurt you, the attacker is `-1` and the weapon `0` until the hit that kills you. The same goes for people hurt by other people.
+- A person your game runs is put on you when the game's own record says so, or when a shot or blow of yours went there just before the loss: the record misses many hits. A run-over needs the record.
+- Another player's game tells the server of its hits. A person it kills in its own game is told here with attacker `-1`.
+- Hits a server script refused in `weaponDamageEvent` raise nothing.
+- Other players' damage needs a server that knows `HELLO_DAMAGE`. With an older one you get your own losses, those of the people your game runs, and the vehicles.
+- It comes from the players' games: do not pay out or punish on it alone.
 
 ### Script errors
 
@@ -911,7 +1008,6 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 | `name` | *(PC name)* | string | Player display name. |
 | `scripts` | `1` | `0` \| `1` | `0` refuses all server-sent client Lua scripts and NUI pages. |
 | `js` | `0` | `0` \| `1` | `1` runs the resources' client JavaScript, in V8, from the release's runtimes zip ([JAVASCRIPT.md](JAVASCRIPT.md#the-runtimes-zip)). |
-| `cs` | `0` | `0` \| `1` \| servers | The servers whose client C# runs here: `1` every server's, or their addresses, comma separated. Runs in .NET 10, from the release's runtimes zip ([JAVASCRIPT.md](JAVASCRIPT.md#the-runtimes-zip)). C# is not sandboxed: only for servers you trust ([CSHARP.md](CSHARP.md)). |
 | `personal_pages` | `1` | `0` \| `1` | Enable/disable personal HUD pages from `resources.vimp.app`. |
 | `theme` | *(last installed)* | name \| `none` | Active personal UI color theme. |
 | `console` / `console_key` | `1` / `F8` | bool / key | Enable/key for the F8 developer console. |
@@ -940,8 +1036,7 @@ Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.
 |---|---|---|---|
 | `delay_ms` / `delay_max_ms` / `adaptive_delay` | `70` / `400` / `1` | **ms** / **ms** / bool | Remote player interpolation buffer bounds. |
 | `teleport_m` | `8` | **meters** | Distance threshold to snap a lagging remote ped. |
-| `players_only` / `empty_world` | `1` / `1` | bool | Suppress local single-player ambient peds/traffic/generators. |
-| `world_sweep` / `world_sweep_radius` | `2` / `300` | **s** / **meters** | Periodic cleanup of stray local entities when `players_only=1`. |
+| `world_sweep` / `world_sweep_radius` | `2` / `300` | **s** / **meters** | Periodic cleanup of the game's own people and cars that nobody shares. |
 | `pause_block` / `pause_keep_running` / `pause_world_runs` | `1` / `1` / `1` | bool | Keep multiplayer world & sync running while Escape pause menu is open. |
 | `world_sync` | `1` | `0` \| `1` | Accept server-synced clock and weather (`vimp_world`). |
 | `sync_log` / `sync_stats` | `1` / `0` | bool | Periodic sync telemetry lines in `vimp.log`. |

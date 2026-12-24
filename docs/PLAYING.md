@@ -68,7 +68,7 @@ runs, as before, and puts theirs back after.
 | `Enter` | Text chat (Enter sends, Esc closes). `/help` lists the chat commands: yours and the server's |
 | `N` | Hold to talk (or "Open microphone" in F2) |
 | `G` | Get in a car as a passenger |
-| `F2` | The VI:MP menu: Servers (Enter twice restarts the game on one), Settings (interface, chat, voice; saved at once), Debug. Tab switches pages |
+| `F2` | The VI:MP menu: Servers (Enter twice restarts the game on one), Settings (interface, chat, voice; saved at once), Debug. Tab switches pages. When a server's page asks for your microphone or webcam, it opens on the answer |
 | `Esc` | The game's pause menu, with two entries after Settings, each asking first: Disconnect (on a server: leaves it and stays in the game) and Quit Game, in the game's language. Not there with modsdk's loader, which has its own entry there |
 | `F3` | Show or hide the player list |
 | `F8` | The console ([CONSOLE.md](CONSOLE.md)) |
@@ -88,8 +88,8 @@ Darner and a layer built from its source), cleared of saves before each start, s
 touched. `--save` starts from your own save instead (past the prologue the map opens, but the story's texts and
 objectives come with it). In freeroam the story's missions and the side characters' jobs are off the map, the
 minimap and the pause map's Story list; shops, races, robberies and the other activities stay.
-The world has only players by default; `players_only=0` in `vimp.ini` brings back the game's own people and
-traffic.
+The world has only players by default. The server decides: with `vimp_worldsync` on in its `server.cfg`, the game's own
+people and traffic are there too, the same for every player.
 
 ## Updates: Stable and Beta
 

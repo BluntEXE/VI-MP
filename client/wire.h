@@ -23,6 +23,7 @@ enum : uint8_t {
     HELLO = 1, MOVE = 2, BYE = 3, PING = 4, PONG = 5,
     WELCOME = 10, REFUSE = 11, SNAPSHOT = 12, CONNECTING = 16, REL = 20, ACK = 21,
     REL_BATCH = 22, TOKEN_WRAP = 23, SNAPSHOT_QUANT = 24, GLOBAL_BLIPS = 25, SNAPSHOT_PACKED = 26,
+    CARD = 27,  // joincard.h
 };
 enum : uint8_t { SNAP_SPIN = 1, SNAP_ACK = 2 };
 enum : uint8_t {
@@ -39,6 +40,8 @@ enum : uint8_t { ENTITY_PLAYER = 1, ENTITY_VEHICLE = 2, ENTITY_PED = 3 };
 constexpr uint8_t KIND_HELLO_DEFORMATION = 65, KIND_DEFORMATION = 66;
 // C12: windows and tyres broken on a copy go to the car's owner (proto/src/blob.rs).
 constexpr uint8_t KIND_HELLO_VEH_HITS = 68, KIND_VEH_HIT = 69;
+// D2: doors opened or shut on a copy go to the car's owner (proto/src/blob.rs).
+constexpr uint8_t KIND_HELLO_VEH_DOORS = 79, KIND_VEH_DOORS = 80;
 constexpr uint8_t KIND_HELLO_TUNING = 70, KIND_TUNING = 71, KIND_TUNING_ASK = 77;
 constexpr size_t kMaxTuning = 26 + 4 * tuning::kMaxInstalled;
 constexpr size_t kMaxTuningAsk = 6 + 4 * 64;

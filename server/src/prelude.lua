@@ -292,6 +292,7 @@ local handlers, netSafe, nextKey = {}, {}, 0
 local invoking = nil
 local FALLBACK_EVENT = '__cfx_internal:commandFallback'
 local DAMAGE_EVENT = 'weaponDamageEvent'
+local GAME_EVENT = 'gameEventTriggered'
 
 function AddEventHandler(name, fn)
 	nextKey = nextKey + 1
@@ -299,6 +300,7 @@ function AddEventHandler(name, fn)
 	handlers[name][#handlers[name] + 1] = { key = nextKey, fn = fn }
 	if IS_SERVER and name == FALLBACK_EVENT then host.command_fallback_registered(true) end
 	if IS_SERVER and name == DAMAGE_EVENT then host.damage_event_registered(true) end
+	if not IS_SERVER and name == GAME_EVENT and host.game_event_registered then host.game_event_registered(true) end
 	return { key = nextKey, name = name }
 end
 function RemoveEventHandler(h)
@@ -309,6 +311,7 @@ function RemoveEventHandler(h)
 			table.remove(list, i)
 			if IS_SERVER and h.name == FALLBACK_EVENT and #list == 0 then host.command_fallback_registered(false) end
 			if IS_SERVER and h.name == DAMAGE_EVENT and #list == 0 then host.damage_event_registered(false) end
+			if not IS_SERVER and h.name == GAME_EVENT and #list == 0 and host.game_event_registered then host.game_event_registered(false) end
 			return
 		end
 	end
@@ -342,7 +345,7 @@ end
 -- FiveM's deferrals. The host keeps them (one per resource and connection) and decides; here they are
 -- only said. `id` is the temporary source of the player who is connecting.
 if IS_SERVER then
-	-- The text of an Adaptive Card's TextBlocks, in order: all of a card VI:MP shows.
+	-- The text of an Adaptive Card's TextBlocks, in order: what a game older than VI:MP's cards shows.
 	local function cardText(node, out, depth)
 		if type(node) ~= 'table' or depth > 16 then return out end
 		if node.type == 'TextBlock' and type(node.text) == 'string' then out[#out + 1] = node.text end
@@ -354,6 +357,18 @@ if IS_SERVER then
 		return out
 	end
 
+	-- Connecting player -> the card it was last shown and what runs with its answer.
+	local cards = {}
+
+	-- The host calls this with a player's answer. It comes from the player's game: anything can be in it.
+	function __vimp_card_answer(id, card, raw)
+		local shown = cards[id]
+		if not shown or shown.card ~= card or shown.cb == nil then return end
+		local ok, data = pcall(json.decode, raw)
+		if not ok or type(data) ~= 'table' then return end
+		spawn_for(shown.cb, function() shown.cb(data, raw) end, id)
+	end
+
 	function __vimp_connecting(playerName, id)
 		local list = handlers['playerConnecting']
 		if not list or #list == 0 then return end
@@ -362,18 +377,19 @@ if IS_SERVER then
 		local deferrals = {
 			defer = function() say('defer') end,
 			update = function(message) say('update', message) end,
-			presentCard = function(card)
+			presentCard = function(card, cb)
 				if type(card) == 'string' then
 					local ok, v = pcall(json.decode, card)
 					card = ok and v or nil
 				end
-				-- Adaptive Cards define this text for hosts that can't render the card's version.
-				-- Use it literally on the legacy connection screen. No card action is processed.
+				-- Adaptive Cards define this text for hosts that can't render the card's version: a game that draws
+				-- no cards shows it on the connection screen.
 				local fallback = type(card) == 'table' and card.fallbackText or nil
 				if type(fallback) ~= 'string' or not fallback:find('%S') then
 					fallback = table.concat(cardText(card, {}, 0), ' ')
 				end
-				say('card', fallback)
+				local sent = type(card) == 'table' and json.encode(card) or ''
+				cards[id] = { card = host.present_card(id, fallback, sent), cb = cb }
 			end,
 			done = function(reason)
 				if reason == nil then
@@ -865,6 +881,48 @@ if not IS_SERVER then
 	function SetVimpEntityScreen(entity, nameHash, a, b, flagA, flagB)
 		if not host.entity_screen then return false end
 		return host.entity_screen(entity, nameHash & 0xFFFFFFFF, a, b, flagA, flagB)
+	end
+	-- DUI, as FiveM's: a page in a browser of its own, for a texture of the game. The page is a resource's
+	-- (nui://<resource>/<file>, with its callbacks) or any http(s) address. 0 and why when refused (8 at once at most).
+	function CreateDui(url, width, height)
+		if not host.dui_create then return 0 end
+		return host.dui_create(tostring(url), width, height)
+	end
+	function DestroyDui(dui) if host.dui_destroy then host.dui_destroy(dui) end end
+	function IsDuiAvailable(dui) return host.dui_available and host.dui_available(dui) or false end
+	-- FiveM's name of the picture for CreateRuntimeTextureFromDuiHandle, which GTA VI has no equivalent of.
+	function GetDuiHandle(dui) return 'dui_' .. tostring(dui) end
+	function SetDuiUrl(dui, url) if host.dui_url then host.dui_url(dui, tostring(url)) end end
+	function SendDuiMessage(dui, msg)
+		if host.dui_message then host.dui_message(dui, type(msg) == 'string' and msg or json.encode(msg)) end
+	end
+	function SendDuiMouseMove(dui, x, y) if host.dui_mouse then host.dui_mouse(dui, 'move', x, y) end end
+	function SendDuiMouseDown(dui, button) if host.dui_mouse then host.dui_mouse(dui, 'down', button) end end
+	function SendDuiMouseUp(dui, button) if host.dui_mouse then host.dui_mouse(dui, 'up', button) end end
+	function SendDuiMouseWheel(dui, deltaY, deltaX) if host.dui_mouse then host.dui_mouse(dui, 'wheel', deltaY, deltaX) end end
+	-- VI:MP extension, in place of FiveM's runtime textures: the DUI on the screen of an object (a television made with
+	-- CreateObject). The same DUI can be on several. target: which of the object's screens (default 0). -> ok, error
+	function SetVimpDuiOnEntity(dui, entity, target, perSecond)
+		if not host.dui_texture or not host.entity_screen then return false, 'not supported by this client' end
+		-- _GET_RENDERTARGET_HASH_OF_ENTITY
+		local hash = N_0x0966bc4a9f574fc6(entity, target or 0)
+		if not hash or hash == 0 then return false, 'the object has no such screen' end
+		local ok, w, h = host.dui_texture(dui, nil, nil, perSecond)
+		if not ok then return false, w end
+		if not host.entity_screen(entity, hash & 0xFFFFFFFF, h, w) then return false, 'the game refused the object' end
+		return true
+	end
+	-- VI:MP extension: the DUI in every texture of the game of that size, for a render target the script made itself
+	-- (as SetVimpPageTexture). Without a size: in none, to be called before the texture or its object goes. -> ok, error
+	function SetVimpDuiTexture(dui, texWidth, texHeight, perSecond)
+		if not host.dui_texture then return false, 'not supported by this client' end
+		if not texWidth then
+			host.dui_texture_clear(dui)
+			return true
+		end
+		local ok, why = host.dui_texture(dui, texWidth, texHeight, perSecond)
+		if ok then return true end
+		return false, why
 	end
 	function GetVimpPageTextureInfo() return host.page_texture_info and host.page_texture_info() or '' end
 	function GetVimpPageTextureCopies(slot) return host.page_texture_copies and host.page_texture_copies(slot) or 0 end

@@ -18,7 +18,7 @@ use vimp_proto::blob;
 use vimp_server::manager::Manager;
 use vimp_server::script::{Out, Runtime};
 use vimp_server::bans::Bans;
-use vimp_server::{admin, entities, features, Config, Core, ScriptIn};
+use vimp_server::{admin, features, Config, Core, ScriptIn};
 
 /// The resources' server side: the Lua runtime, and what starts and stops resources in it.
 struct Scripts {
@@ -42,7 +42,7 @@ fn usage() -> ! {
          --name: what the server list shows. --spawn: where freeroam players start.
          --password: players must give it to join (the server list shows the server as locked).
          --cfg: a FiveM-style server.cfg (ensure/start, set/setr/sets, exec, sv_hostname, sv_maxclients,
-         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_world, vimp_move_max_speed, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js, vimp_js_node, vimp_csharp, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
+         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_worldsync, vimp_npc_density, vimp_traffic_density, vimp_world, vimp_move_max_speed, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js_node, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
          --resources, else vimp_resources, else the resources folder next to it. Flags win over the cfg.
          Public list: off by default; set sv_master 1 in the cfg to send a heartbeat to the masterlist
          (sv_masterUrl changes where to).
@@ -164,10 +164,28 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                         _ => log(&format!("server.cfg: vimp_client_logs {d} is not on or off: keeping {}", if c.client_logs { "on" } else { "off" })),
                     }
                 }
-                // The game's own people, traffic and parked cars are not shared for now; there is no switch.
-                for gone in ["vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
+                if let Some(d) = cfg.var("vimp_worldsync").filter(|s| !s.trim().is_empty()) {
+                    match d.trim().to_ascii_lowercase().as_str() {
+                        "on" | "1" | "true" | "yes" => c.worldsync = true,
+                        "off" | "0" | "false" | "no" => c.worldsync = false,
+                        _ => log(&format!("server.cfg: vimp_worldsync {d} is not on or off: keeping {}", if c.worldsync { "on" } else { "off" })),
+                    }
+                }
+                // How much of it: the client reads both (CLIENT_SYNC_CONVARS), here they are only checked.
+                for name in ["vimp_npc_density", "vimp_traffic_density"] {
+                    if let Some(v) = cfg.var(name).filter(|s| !s.trim().is_empty()) {
+                        if !v.trim().parse::<f32>().is_ok_and(|n| (0.0..=1.0).contains(&n)) {
+                            log(&format!("server.cfg: {name} {v} is not 0.0 to 1.0"));
+                        } else if !c.worldsync {
+                            log(&format!("server.cfg: {name} does nothing while vimp_worldsync is off"));
+                        }
+                    }
+                }
+                // Settings of before vimp_worldsync. A world of each game's own (vimp_world_mode local) is gone: what
+                // one player saw, and was run over by, was not there for the others.
+                for gone in ["vimp_world_mode", "players_only", "empty_world", "vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
                     if cfg.var(gone).is_some_and(|s| !s.trim().is_empty()) {
-                        log(&format!("server.cfg: {gone} is ignored: the game's own people, traffic and parked cars are not shared in this version"));
+                        log(&format!("server.cfg: {gone} is ignored: use vimp_worldsync, on (people and traffic shared) or off (none)"));
                     }
                 }
                 // Handing people and cars over is not available for now. These settings do nothing.
@@ -440,12 +458,9 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>,
     if let Some(s) = loaded.convars.get("vimp_deferral_timeout").and_then(|v| v.0.trim().parse::<u64>().ok()) {
         core.deferral_timeout_ms = s.max(1).saturating_mul(1000);
     }
-    // vimp_world_mode: empty (default) or local — drives replicated players_only and empty_world on clients.
-    if let Some(mode) = loaded.convars.get("vimp_world_mode") {
-        let (po, ew) = entities::world_mode_convars(&mode.0);
-        loaded.convars.insert("players_only".into(), (po.into(), true));
-        loaded.convars.insert("empty_world".into(), (ew.into(), true));
-    }
+    // A client from before vimp_worldsync takes these from the server, and would keep a world of its own.
+    loaded.convars.remove("players_only");
+    loaded.convars.remove("empty_world");
     // With scripts running, a new player waits for their playerConnecting, and a hit for weaponDamageEvent.
     core.ask_before_joining(true);
     core.script_damage = true;
@@ -714,6 +729,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::Connecting { id, name, endpoint, license, discord_pass, last_seen } => {
                 rt.player_connecting_with_activity(id, &name, &endpoint, license.as_deref(), discord_pass, last_seen)
             }
+            ScriptIn::CardAnswer { id, card, json } => rt.card_answer(id, card, &json),
             ScriptIn::ConnectingGone { id } => rt.connecting_gone(id),
             ScriptIn::Joined { id, name, old, last_seen } => {
                 let ep = core.player_addr(id).map(|a| a.to_string()).unwrap_or_default();
