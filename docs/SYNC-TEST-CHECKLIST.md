@@ -2,6 +2,8 @@
 
 Every feature in Phases 0–6 is **on by default**, with no switch: it is tested in game on `develop` and verified via its 60-second `vimp.log` counter line. If it fails, it is fixed or removed. Each `HELLO_*` capability is negotiated with the player's game, so older games are served as before. The convars left below only tune a feature (a radius, a limit, a rate).
 
+New to this? [SYNC-TESTING.md](SYNC-TESTING.md) is the same with bots, round by round, for anyone who can play.
+
 ## Quick look: everything a player does, side by side
 
 `ensure synctest` on the server, `vimp-bot --synctest --server <ip>:7788`, then `/synctest` in game (on foot).
@@ -27,8 +29,8 @@ include its partner (`--lanes melee,shoot`); the same goes for `duel,victim`, `b
 
 One more client joins, watches every lane (or those of `--lanes`) for a minute as another player's game would, and
 says for each whether what arrived is what its bot set out to do: speeds, stances, shots in order and aimed, health
-after each hit, seats, lights and so on (`bot/src/judge.rs`). It exits with 1 if any fails. All 49 lanes and the
-watcher need 50 places on the server. Run it without the `synctest`
+after each hit, seats, lights and so on (`bot/src/judge.rs`). It exits with 1 if any fails. All 50 lanes and the
+watcher need 51 places on the server. Run it without the `synctest`
 resource, which sends `swim` to the sea, out of the watcher's sight. `cargo test -p vimp-bot --test lanes_observed` does the same in memory in seconds,
 also with 30 % loss, outages and a player who joins late; `VIMP_SEEDS=100-160` tries more networks. Both check what the
 protocol delivers. What the game draws from it still has to be looked at, with the table below.

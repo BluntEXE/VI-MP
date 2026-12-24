@@ -97,6 +97,8 @@ foreach ($f in $copied) { Write-Crlf $f.FullName "$dir\licenses\$($f.Name)" }
 $cfg = [IO.File]::ReadAllText("$root\server-data\server.cfg") -replace "`r`n", "`n"
 $cfg = $cfg -replace '(?m)^# Example: .*$', '# Example: vimp-server --cfg server\server.cfg --bind 0.0.0.0:7788'
 [IO.File]::WriteAllText("$dir\server\server.cfg", ($cfg -replace "`n", "`r`n"), (New-Object Text.UTF8Encoding $false))
+# The private server for testing the sync with bots (docs/SYNC-TESTING.md).
+Write-Crlf "$root\packaging\sync-test.cfg" "$dir\server\sync-test.cfg"
 # The resources an example server ships (packaging\server-resources.txt, shared with tools/package-server.sh).
 $resources = @(Get-Content "$root\packaging\server-resources.txt" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
 if (-not $resources) { throw "no resources in $root\packaging\server-resources.txt" }

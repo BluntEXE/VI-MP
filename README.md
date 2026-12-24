@@ -154,6 +154,8 @@ Pull requests are welcome. In short: branch from `develop`, keep everything in E
 bumping the version. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** first. AI coding agents also follow
 **[AGENTS.md](AGENTS.md)**.
 
+No code needed to help: **[test the sync with bots](docs/SYNC-TESTING.md)** on your own PC and tell us what looks wrong.
+
 Bugs and ideas go to [GitHub issues](https://github.com/VI-MP/VI-MP/issues). Security problems go privately, as
 [docs/SECURITY.md](docs/SECURITY.md) explains. The launcher can be translated into your language:
 [docs/TRANSLATING.md](docs/TRANSLATING.md).
