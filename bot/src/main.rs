@@ -25,6 +25,8 @@ mod guardtest;
 mod fueltest;
 mod stuntest;
 mod towtest;
+mod hooktest;
+mod traintest;
 mod objectstest;
 mod scenario;
 use vimp_bot::{synctest, suite::Suite};
@@ -135,7 +137,9 @@ fn usage() -> ! {
          \x20        [--replay recordings/<file>.vrec [--offset 1.5,0]]   (one bot that plays a `record` of the server, its car too, in a loop)\n\
          \x20        --scenario car --for <player> [--name botcar] [--path line|circle|park] [--speed 5] [--drive 30] [--car-model 0x..] [--wait 300]\n\
          \x20        --scenario ram   (pairs of bots: one drives into the other's parked car; says when the car became the driver's)\n\
-         \x20        --scenario props   (bots that make props for everyone, see them, join late and leave; says how long each took)"
+         \x20        --scenario props   (bots that make props for everyone, see them, join late and leave; says how long each took)\n\
+         \x20        --scenario hook --for <player> --car-model <a tow truck's>   (drives a tow truck with a car on its hook near the player, then leaves both)\n\
+         \x20        --scenario trains [--for <player>] [--drive 60]   (joined before the player: tells their game's trains back to it, says how far off its own are)"
     );
     std::process::exit(2)
 }
@@ -432,14 +436,16 @@ fn scenario_args() -> Option<scenario::Scenario> {
     let ride = args.get(i + 1).map(String::as_str) == Some("ride");
     let objects = args.get(i + 1).map(String::as_str) == Some("objects");
     let tow = args.get(i + 1).map(String::as_str) == Some("tow");
+    let hook = args.get(i + 1).map(String::as_str) == Some("hook");
+    let trains = args.get(i + 1).map(String::as_str) == Some("trains");
     let stun = args.get(i + 1).map(String::as_str) == Some("stun");
     let blast = args.get(i + 1).map(String::as_str) == Some("blast");
     let fuel = args.get(i + 1).map(String::as_str) == Some("fuel");
     let guard = args.get(i + 1).map(String::as_str) == Some("guard");
     let delete = args.get(i + 1).map(String::as_str) == Some("delete");
     let emote = args.get(i + 1).map(String::as_str) == Some("emote");
-    if !ram && !props && !ride && !stun && !blast && !delete && !emote && !guard && !fuel && !tow && !objects && args.get(i + 1).map(String::as_str) != Some("car") {
-        eprintln!("--scenario: only \"car\", \"ram\", \"props\", \"ride\", \"stun\", \"blast\", \"delete\", \"emote\", \"guard\", \"fuel\", \"tow\" and \"objects\" are known");
+    if !ram && !props && !ride && !stun && !blast && !delete && !emote && !guard && !fuel && !tow && !hook && !trains && !objects && args.get(i + 1).map(String::as_str) != Some("car") {
+        eprintln!("--scenario: only \"car\", \"ram\", \"props\", \"ride\", \"stun\", \"blast\", \"delete\", \"emote\", \"guard\", \"fuel\", \"tow\", \"hook\", \"trains\" and \"objects\" are known");
         std::process::exit(2)
     }
     let mut s = scenario::Scenario {
@@ -503,9 +509,15 @@ fn scenario_args() -> Option<scenario::Scenario> {
     if ram {
         std::process::exit(ramtest::run(s.server, s.car_model, s.ped_model));
     }
+    if trains {
+        std::process::exit(traintest::run(s.server, &s.target, s.drive_s, s.wait_s, s.ped_model));
+    }
     if s.target.is_empty() {
-        eprintln!("--scenario car needs --for <player name>");
+        eprintln!("--scenario car and hook need --for <player name>");
         std::process::exit(2)
+    }
+    if hook {
+        std::process::exit(hooktest::run(s.server, &s.target, s.car_model, s.ped_model, s.speed, s.drive_s, s.wait_s));
     }
     Some(s)
 }
