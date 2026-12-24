@@ -341,6 +341,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
     return true;
 }
 
+// A person goes at once, a car on the next frame (297 of 297, 24 Dec 2026): do not ask whether a car is still there.
 bool guardedDelete(Entity ref, bool vehicle) {
     __try {
         ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ref, TRUE, TRUE);
@@ -445,6 +446,13 @@ void newPedsStep(Ped me, uint64_t now) {
                     ++g_new.kept;
                     continue;
                 }
+                // With its car: a car left without its driver stays where it stopped, and the game sends another.
+                bool script = true;
+                if (vp && trafficsync::makes() && !trainsync::isTrainAt(vp) && guardedBool(0xB24B442EEC7E6F09ull, v, script) && !script) {
+                    if (trafficsync::removeCar(v)) g_new.deleted++;
+                    else ++g_new.failed;
+                    continue;
+                }
             }
             if (!guardedDelete(ref, false) || ENTITY::DOES_ENTITY_EXIST(ref)) {
                 ++g_new.failed;
@@ -486,8 +494,9 @@ struct NewCars {
 } g_newCars;
 
 void newCarsStep(Ped me, uint64_t now) {
-    if (g_refBroken || trafficsync::makes()) return;
-    if (trafficsync::local()) {
+    if (g_refBroken) return;
+    // Where another player's game makes all the cars around us, ours are as unwanted as in a server without any.
+    if (trafficsync::local() || (trafficsync::makes() && !population::carsTheirs())) {
         g_newCars.seen.clear();
         g_newCars.waiting.clear();
         return;
@@ -529,7 +538,7 @@ void newCarsStep(Ped me, uint64_t now) {
             continue;
         }
         ++done;
-        if (keep.count(p) || trainsync::isTrainAt(p)) {  // a train goes whole or not at all
+        if (keep.count(p) || trafficsync::shares(p) || trainsync::isTrainAt(p)) {  // a train goes whole or not at all
             ++g_newCars.kept;
             continue;
         }
@@ -572,7 +581,7 @@ void newCarsStep(Ped me, uint64_t now) {
         for (Entity& r : riders)
             if (guardedDelete(r, false) && !ENTITY::DOES_ENTITY_EXIST(r)) ++g_newCars.people;
         uint64_t model = modelOf(ref);
-        if (!guardedDelete(ref, true) || ENTITY::DOES_ENTITY_EXIST(ref)) {
+        if (!guardedDelete(ref, true)) {
             ++g_newCars.failed;
             if (g_newCars.failSaid++ < 5) logf("world sweep cars: a car (model 0x%016llX) could not be deleted", (unsigned long long)model);
             continue;
@@ -627,7 +636,7 @@ void step(Ped me, uint64_t now) {
                      (unsigned long long)t.model, t.dist);
                 continue;
             }
-            if (ENTITY::DOES_ENTITY_EXIST(t.ref)) {
+            if (!t.vehicle && ENTITY::DOES_ENTITY_EXIST(t.ref)) {
                 ++g.failed;
                 if (g.quiet && g_sweep.failSaid++ >= 5) continue;
                 logf("clearworld: %s model 0x%016llX at %.1f m is still there after DELETE", t.vehicle ? "vehicle" : "ped",
