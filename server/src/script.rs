@@ -17,7 +17,7 @@ use crate::db::{self, Db};
 use crate::fetch::{self, Fetcher};
 use crate::http;
 use crate::admin;
-use crate::deferral::{Connect, Deferrals};
+use crate::deferral::{Card, Connect, Deferrals};
 use crate::entities::{self, EntityView};
 use crate::bridge::Bridge;
 use crate::colshapes::Colshapes;
@@ -219,7 +219,7 @@ impl Host {
 
     /// Passes on where a connection stands; one that is decided is closed.
     fn decide(&mut self, id: u16, verdict: Connect) {
-        if !matches!(verdict, Connect::Wait(_)) {
+        if !matches!(verdict, Connect::Wait(..)) {
             self.connecting.remove(&id);
         }
         self.out.push(Out::Connect { id, verdict });
@@ -235,30 +235,29 @@ impl Host {
             "done" => c.deferrals.done(resource),
             "reject" => c.deferrals.reject(resource, text),
             "reason" => return c.deferrals.set_kick_reason(text),
-            "card" => {
-                if !text.is_empty() {
-                    c.deferrals.update(resource, text);
-                }
-                if !self.card_warned {
-                    self.card_warned = true;
-                    self.out.push(Out::Print(format!("[{resource}] presentCard: VI:MP only displays fallback text, with no card actions or callback")));
-                }
-                if text.is_empty() {
-                    return;
-                }
-                let Some(c) = self.connecting.get(&id) else { return };
-                if c.ran {
-                    let v = c.deferrals.state();
-                    self.decide(id, v);
-                }
-                return;
-            }
             _ => return,
         }
         if c.ran {
             let v = c.deferrals.state();
             self.decide(id, v);
         }
+    }
+
+    /// presentCard: `text` for a game that draws no cards, and the card as JSON. The card's number, for its answer.
+    fn present_card(&mut self, resource: &str, id: u16, text: &str, json: &str) -> Option<u32> {
+        let c = self.connecting.get_mut(&id)?;
+        let card = Card::new(json);
+        let number = card.as_ref().map(|c| c.id);
+        if number.is_none() && !json.is_empty() {
+            let why = format!("[{resource}] presentCard: a card of {} bytes is not sent (at most {}), only its text", json.len(), vimp_proto::card::MAX_CARD);
+            self.out.push(Out::Print(why));
+        }
+        c.deferrals.present(resource, text, card);
+        if c.ran {
+            let v = c.deferrals.state();
+            self.decide(id, v);
+        }
+        number
     }
 }
 
@@ -294,13 +293,13 @@ struct Host {
     /// Public overrides set explicitly by SetGameType and SetMapName, not by private SetConvar.
     browser_labels: [Option<String>; BROWSER_LABELS.len()],
     players: BTreeMap<u16, PlayerInfo>,
+    /// Still visible to playerDropped handlers, but no longer able to answer requests.
+    dropping: Option<u16>,
     /// Discovered resource folders, including those without a running VM.
     resource_catalog: BTreeMap<String, PathBuf>,
     /// Players still connecting, by their temporary id: GetPlayerName and the identifiers answer
     /// for them, GetPlayers does not list them.
     connecting: HashMap<u16, Connecting>,
-    /// presentCard was told of once.
-    card_warned: bool,
     /// bag -> key -> (packed value, replicated)
     states: HashMap<String, HashMap<String, (Vec<u8>, bool)>>,
     /// command -> (resource, restricted)
@@ -775,6 +774,19 @@ impl Runtime {
         self.http_server_functions(lua, &t, &res)?;
         t.set("now", lua.create_function(move |_, ()| Ok(start.elapsed().as_millis() as i64))?)?;
         t.set("server_time", lua.create_function(move |_, ()| Ok(clock.elapsed().as_millis() as i64))?)?;
+        let h = host.clone();
+        t.set("dropping_player", lua.create_function(move |_, ()| Ok(h.lock().unwrap().dropping))?)?;
+        // A resource can restart with replies in flight. Keep request IDs unique across Lua states.
+        let h = host.clone();
+        t.set(
+            "next_callback_id",
+            lua.create_function(move |_, peer: u16| {
+                use std::sync::atomic::{AtomicI64, Ordering};
+                static NEXT: AtomicI64 = AtomicI64::new(1);
+                let h = h.lock().unwrap();
+                Ok((h.dropping != Some(peer) && h.players.contains_key(&peer)).then(|| NEXT.fetch_add(1, Ordering::Relaxed)))
+            })?,
+        )?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
             "print",
@@ -1216,6 +1228,11 @@ impl Runtime {
         )?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
+            "present_card",
+            lua.create_function(move |_, (id, text, json): (u16, String, String)| Ok(h.lock().unwrap().present_card(&r, id, &text, &json)))?,
+        )?;
+        let (h, r) = (host.clone(), res.clone());
+        t.set(
             "temp_ban",
             lua.create_function(move |_, (id, reason): (u16, String)| {
                 h.lock().unwrap().out.push(Out::TempBan { id, reason, by: format!("resource {r}") });
@@ -1534,8 +1551,15 @@ impl Runtime {
         }
     }
 
-    fn wanted(&self, lang: Lang) -> bool {
-        matches!(self.convar(lang.convar()).map(|v| v.trim().to_ascii_lowercase()).as_deref(), Some("1" | "true" | "on" | "yes"))
+    /// `vimp_js` and `vimp_csharp` turned these on before 0.3.9. Now they always run: a server.cfg that says no is told.
+    fn old_switch(&self, lang: Lang) {
+        let off = self.convar(lang.convar()).is_some_and(|v| !matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"));
+        if off && !self.bridge(lang).running() {
+            self.print(format!(
+                "[{}] {} is ignored: the resources' server {} always runs; do not start a resource you do not want",
+                lang.tag(), lang.convar(), lang.name()
+            ));
+        }
     }
 
     fn rt_call(host: &Arc<Mutex<Host>>, vms: &Arc<Mutex<Vec<Vm>>>, bridge: &Bridge, fields: &[&[u8]]) -> Result<Vec<u8>, String> {
@@ -1577,11 +1601,11 @@ impl Runtime {
             match lang {
                 Lang::Js => {
                     let version = bridge.start(&self.program("vimp_js_node", SHIPPED_NODE, "node"))?;
-                    self.print(format!("[js] Node.js {version} runs the resources' server JavaScript (vimp_js)"));
+                    self.print(format!("[js] Node.js {version} runs the resources' server JavaScript"));
                 }
                 Lang::Cs => {
                     let version = bridge.start_dotnet(&self.program("vimp_dotnet", SHIPPED_DOTNET, "dotnet"), &self.csharp_host())?;
-                    self.print(format!("[cs] .NET {version} runs the resources' server C# (vimp_csharp)"));
+                    self.print(format!("[cs] .NET {version} runs the resources' server C#"));
                 }
             }
         }
@@ -1869,7 +1893,6 @@ impl Runtime {
         self.vms.lock().unwrap().push(Vm { name: r.name.clone(), dir: r.dir.clone(), lua: lua.clone(), manifest: r.manifest.clone(), langs: Vec::new() });
         let files = staged.map_or_else(|| r.server_files(), |s| s.iter().map(|f| f.name.clone()).collect());
         let has: Vec<Lang> = Lang::ALL.into_iter().filter(|l| files.iter().any(|f| l.owns(f))).collect();
-        let on: Vec<Lang> = has.iter().copied().filter(|l| self.wanted(*l)).collect();
         let setup = (|| -> mlua::Result<()> {
             luaval::install(&lua)?;
             let host = self.host_table(&lua, &r.name)?;
@@ -1878,7 +1901,7 @@ impl Runtime {
             // The prelude takes `__host` away; the second layer gets it again, and takes it away too.
             lua.globals().set("__host", host.clone())?;
             lua.load(PRELUDE_COMPAT).set_name("@vimp/prelude_compat.lua").exec()?;
-            if !on.is_empty() {
+            if !has.is_empty() {
                 lua.globals().set("__host", host)?;
                 lua.load(PRELUDE_RUNTIMES).set_name("@vimp/prelude_runtimes.lua").exec()?;
             }
@@ -1890,14 +1913,7 @@ impl Runtime {
         }
         let mut runs = Vec::new();
         for lang in has {
-            if !on.contains(&lang) {
-                let what = match lang {
-                    Lang::Js => "JS scripts",
-                    Lang::Cs => "C# assemblies",
-                };
-                self.print(format!("[{}] {what} skipped: they run with `set {} 1` in server.cfg", r.name, lang.convar()));
-                continue;
-            }
+            self.old_switch(lang);
             match self.rt_start(lang, r, &lua) {
                 Ok(()) => runs.push(lang),
                 Err(e) => self.print(format!("[{}] its {} does not run: {e}", r.name, lang.name())),
@@ -2268,6 +2284,19 @@ impl Runtime {
         h.decide(id, verdict);
     }
 
+    /// A connecting player answered `card`: its resource's presentCard callback runs, unless the card is gone.
+    pub fn card_answer(&mut self, id: u16, card: u32, json: &str) {
+        let owner = self.host.lock().unwrap().connecting.get(&id).and_then(|c| c.deferrals.owner_of(card)).map(str::to_string);
+        let Some(owner) = owner else { return };
+        let Some((name, lua)) = Self::all_luas(&self.vms).into_iter().find(|(n, _)| *n == owner) else { return };
+        let t = timed(&self.host, &name, || "presentCard callback".into());
+        let r = lua.globals().get::<Function>("__vimp_card_answer").and_then(|f| f.call::<()>((id, card, json)));
+        t.done(&self.host, &name);
+        if let Err(e) = r {
+            self.host.lock().unwrap().out.push(Out::Print(format!("[{name}] error: {e}")));
+        }
+    }
+
     /// A connecting player will not join.
     pub fn connecting_gone(&mut self, id: u16) {
         let mut h = self.host.lock().unwrap();
@@ -2313,10 +2342,12 @@ impl Runtime {
     }
 
     pub fn player_dropped(&mut self, id: u16, reason: &str) {
+        self.host.lock().unwrap().dropping = Some(id);
         Self::dispatch(&self.host, &self.vms, "playerDropped", &luaval_args(reason), Some(id), false, None);
         {
             let mut h = self.host.lock().unwrap();
             h.players.remove(&id);
+            h.dropping = None;
             h.uids.remove(&id);
         }
         self.clear_bag(&format!("player:{id}"));
@@ -3276,7 +3307,7 @@ mod tests {
             ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"),
             ("s.js", "SetGameType('Races'); SetMapName('Beach'); console.log('browser labels ready');"),
         ]);
-        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        let mut rt = Runtime::new(HashMap::new());
         rt.start(&r).unwrap();
         let (mut seen, mut out) = (Vec::new(), Vec::new());
         run_until(&mut rt, &mut seen, &mut out, |logs, _| logs.iter().any(|l| l.contains("browser labels ready")));
@@ -3323,7 +3354,7 @@ mod tests {
             ("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"),
             ("s.js", "const t = GetVimpServerTime(); console.log('server time ' + (Number.isInteger(t) && t >= 5000));"),
         ]);
-        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        let mut rt = Runtime::new(HashMap::new());
         rt.share_clock(Instant::now() - std::time::Duration::from_secs(5));
         rt.start(&r).unwrap();
         let (mut seen, mut out) = (Vec::new(), Vec::new());
@@ -3510,8 +3541,7 @@ mod tests {
             });
         "#;
         let r = res(&root, "jsweb", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"), ("s.js", script)]);
-        let mut conv = HashMap::new();
-        conv.insert("vimp_js".to_string(), ("1".to_string(), false));
+        let conv = HashMap::new();
         let mut rt = Runtime::new(conv);
         rt.start(&r).unwrap();
         assert_eq!(rt.http_handlers(), vec!["jsweb".to_string()]);
@@ -3956,7 +3986,8 @@ mod tests {
         core.on_datagram(addr, &hello, 100);
         core.on_datagram(addr, &Msg::Ping { t: 0 }.encode(), 200);
         core.drop_player(1, "left");
-        core.next_id = 0; // Force the allocator to wrap.
+        core.next_id = 0; // Force the allocator to wrap, and the id to have rested.
+        core.given_back.clear();
         core.on_datagram(addr, &hello, 900);
         let mut joins = core.take_script_in().into_iter().filter_map(|event| match event {
             crate::ScriptIn::Joined { id: 1, last_seen, .. } => Some(last_seen),
@@ -4255,7 +4286,6 @@ mod tests {
         assert!(has("[b] read back 30 7.0 nil"), "{p:#?}");
         assert!(has(r#"{"x":[1,2,{"y":true}]}"#) == false);
         assert!(has("true"), "{p:#?}");
-        assert!(has("[b] JS scripts skipped: they run with `set vimp_js 1`"), "{p:#?}");
         assert!(has("[a] joining 7 Ana"), "{p:#?}");
         assert!(has("[a] net from 7: vec3(3.000000, 4.000000, 0.000000) v 5.0"), "{p:#?}");
         assert!(has("[a] cmd 0 world hello world"), "{p:#?}");
@@ -4673,7 +4703,7 @@ mod tests {
         let mut core = crate::Core::new(crate::Config::default());
         core.on_datagram("127.0.0.1:10001".parse().unwrap(), &Msg::Hello { version: VERSION, name: "Ana".into() }.encode(), 0);
         let seed = core.entity_view(core.player_ids()[0]).unwrap();
-        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        let mut rt = Runtime::new(HashMap::new());
         rt.start(&r).unwrap();
         rt.sync_entities(vec![EntityView { net: 42, kind: ENTITY_VEHICLE, ..seed }]);
         for (phase, js_command) in [("live", "jslive"), ("gone", "jsgone"), ("reused", "jsreused")] {
@@ -5125,6 +5155,85 @@ mod tests {
     }
 
     #[test]
+    fn client_dui_functions_reach_the_host() {
+        let lua = Lua::new();
+        luaval::install(&lua).unwrap();
+        lua.load(r#"
+            calls = {}
+            local function rec(name, ...)
+                local out = { name }
+                for i = 1, select('#', ...) do out[#out + 1] = tostring((select(i, ...))) end
+                calls[#calls + 1] = table.concat(out, ' ')
+            end
+            __host = {
+                resource_name = function() return 'tv' end, is_server = function() return false end,
+                now = function() return 0 end, my_server_id = function() return 1 end,
+                print = function() end, error = function(e) error(e) end, native = function() end,
+                dui_create = function(...) rec('create', ...) return 3 end,
+                dui_destroy = function(...) rec('destroy', ...) end,
+                dui_available = function(d) return d == 3 end,
+                dui_url = function(...) rec('url', ...) end,
+                dui_message = function(...) rec('message', ...) end,
+                dui_mouse = function(...) rec('mouse', ...) end,
+                dui_texture = function(d, w, h, n)
+                    rec('texture', d, w, h, n)
+                    if d ~= 3 then return false, 'there is no such DUI' end
+                    return true, w or 1278, h or 718
+                end,
+                dui_texture_clear = function(...) rec('clear', ...) end,
+                entity_screen = function(...) rec('screen', ...) return true end,
+            }
+            host = __host -- the prelude takes the global away
+        "#).exec().unwrap();
+        lua.load(PRELUDE).exec().unwrap();
+        lua.load(r#"
+            N_0x0966bc4a9f574fc6 = function(e, i) return e == 50 and (i == 0 and -2 or 77) or 0 end
+            local dui = CreateDui('nui://tv/index.html', 1280, 720)
+            assert(dui == 3 and IsDuiAvailable(dui) and not IsDuiAvailable(9) and GetDuiHandle(dui) == 'dui_3')
+            SetDuiUrl(dui, 'https://example.org')
+            SendDuiMessage(dui, '{"a":1}')
+            SendDuiMouseMove(dui, 10, 20)
+            SendDuiMouseDown(dui, 'left')
+            SendDuiMouseUp(dui, 'left')
+            SendDuiMouseWheel(dui, 120, 0)
+            assert(SetVimpDuiOnEntity(dui, 50) == true)
+            assert(SetVimpDuiOnEntity(dui, 50, 1, 15) == true)
+            local ok, why = SetVimpDuiOnEntity(dui, 51)
+            assert(ok == false and why == 'the object has no such screen')
+            ok, why = SetVimpDuiOnEntity(9, 50)
+            assert(ok == false and why == 'there is no such DUI')
+            assert(SetVimpDuiTexture(dui, 510, 254) == true)
+            assert(SetVimpDuiTexture(dui) == true)
+            DestroyDui(dui)
+        "#).exec().unwrap();
+        let calls: Vec<String> = lua.globals().get("calls").unwrap();
+        assert_eq!(calls, [
+            "create nui://tv/index.html 1280 720",
+            "url 3 https://example.org",
+            r#"message 3 {"a":1}"#,
+            "mouse 3 move 10 20",
+            "mouse 3 down left",
+            "mouse 3 up left",
+            "mouse 3 wheel 120 0",
+            "texture 3 nil nil nil",
+            "screen 50 4294967294 718 1278", // the game takes the height first, and the hash unsigned
+            "texture 3 nil nil 15",
+            "screen 50 77 718 1278",
+            "texture 9 nil nil nil",
+            "texture 3 510 254 nil",
+            "clear 3",
+            "destroy 3",
+        ]);
+        // On a client without them the calls are answered, not errors.
+        lua.load(r#"
+            for k in pairs(host) do if k:match('^dui_') then host[k] = nil end end
+            assert(CreateDui('nui://tv/index.html', 1, 1) == 0 and IsDuiAvailable(3) == false)
+            SendDuiMessage(0, {}) SetDuiUrl(0, '') SendDuiMouseMove(0, 1, 1) DestroyDui(0)
+            assert(SetVimpDuiOnEntity(0, 50) == false and SetVimpDuiTexture(0) == false)
+        "#).exec().unwrap();
+    }
+
+    #[test]
     fn client_raw_nui_callbacks_route_and_unregister() {
         let lua = Lua::new();
         luaval::install(&lua).unwrap();
@@ -5312,6 +5421,286 @@ mod tests {
         v.as_bytes().to_vec()
     }
 
+    fn callback_clock() -> mlua::Result<Lua> {
+        let lua = Lua::new();
+        luaval::install(&lua)?;
+        lua.load(r#"
+            now, seq = 0, 0
+            __host = {
+                resource_name = function() return 'clock' end,
+                is_server = function() return true end,
+                now = function() return now end,
+                get_convar = function(key) assert(key == 'vimp_callback_timeout_ms') return config end,
+                dropping_player = function() return dropping end,
+                next_callback_id = function() seq = seq + 1 return seq end,
+                trigger_client = function() end,
+                error = error,
+            }
+        "#).exec()?;
+        lua.load(PRELUDE).exec()?;
+        Ok(lua)
+    }
+
+    #[test]
+    fn callback_await_times_out_on_the_first_due_tick_without_resuming_new_threads() -> mlua::Result<()> {
+        callback_clock()?.load(r#"
+            local awaited, completed, later
+            local opt = {name='probe', timeout=20}
+            TriggerClientCallback(opt, 7, function(value, reason)
+                assert(value == nil and reason == 'timeout')
+                completed = true
+                Wait(0)
+                later = true
+            end)
+            CreateThreadNow(function()
+                local value, reason = TriggerClientCallbackAwait(opt, 7)
+                assert(value == nil and reason == 'timeout')
+                awaited = true
+            end)
+            now = 19
+            __vimp_tick()
+            assert(not awaited and not completed and not later)
+            now = 20
+            __vimp_tick()
+            assert(awaited and completed and not later)
+            __vimp_tick()
+            assert(later)
+        "#).exec()
+    }
+
+    #[test]
+    fn callback_options_keep_independent_deadlines_and_local_cooldowns() -> mlua::Result<()> {
+        callback_clock()?.load(r#"
+            local function tick(t)
+                now = t
+                __vimp_tick()
+            end
+            local results = {}
+            local function expect(label)
+                return function(value, reason)
+                    assert(value == nil and not results[label])
+                    results[label] = reason
+                end
+            end
+            for _, bad in ipairs({
+                {timeout=0}, {timeout=1.5}, {timeout='20'}, {timeout=false}, {timeout=2147483648},
+                {cooldown=-1}, {cooldown=0.1}, {cooldown=true}, {cooldown=2147483648}, {timout=10},
+            }) do
+                bad.name = 'probe'
+                assert(not pcall(TriggerClientCallback, bad, 7, error))
+            end
+            assert(seq == 0)
+            config = 'invalid'
+            TriggerClientCallback('default', 9, expect('fallback'))
+            config = '90'
+            TriggerClientCallback('configured', 9, expect('configured'))
+            config = '0'
+            TriggerClientCallback('zero', 9, expect('zero'))
+            local opt = {name='probe', timeout=20, cooldown=50}
+            local cycle = {}
+            cycle.self = cycle
+            assert(not pcall(TriggerClientCallback, opt, 7, error, cycle))
+            TriggerClientCallback(opt, 7, expect('first'))
+            TriggerClientCallback(opt, 8, expect('other'))
+            assert(seq == 6)
+            tick(19)
+            assert(not next(results))
+            tick(20)
+            assert(results.first == 'timeout' and results.other == 'timeout')
+            now = 49
+            TriggerClientCallback(opt, 7, expect('limited'))
+            assert(seq == 6 and not results.limited)
+            tick(49)
+            assert(results.limited == 'cooldown')
+            now = 50
+            TriggerClientCallback(opt, 7, expect('accepted'))
+            assert(seq == 7)
+            dropping = 7
+            __vimp_dispatch('playerDropped', msgpack.pack_args('gone'), 7, false)
+            dropping = nil
+            assert(results.accepted == 'disconnected')
+            TriggerClientCallback(opt, 7, expect('new'))
+            assert(seq == 8)
+            tick(70)
+            assert(results.new == 'timeout')
+            tick(89)
+            assert(not results.configured)
+            tick(90)
+            assert(results.configured == 'timeout')
+            tick(4999)
+            assert(not results.fallback and not results.zero)
+            tick(5000)
+            assert(results.fallback == 'timeout' and results.zero == 'timeout')
+        "#).exec()
+    }
+
+    #[test]
+    fn callback_timeouts_cover_late_replies_reentrant_calls_and_capacity_recovery() -> mlua::Result<()> {
+        let lua = callback_clock()?;
+        lua.load(r#"
+            local function reply(id)
+                __vimp_dispatch('__vimp_cb:res:clock', msgpack.pack_args(id, true, 'ok'), 7, true)
+            end
+            local expired, completed = 0, 0
+            local function done(result, reason)
+                if result == 'ok' then completed = completed + 1 return end
+                assert(result == nil and reason == 'timeout')
+                expired = expired + 1
+                if expired == 2 then TriggerClientCallback('again', 7, done) end
+            end
+            assert(not pcall(TriggerClientCallbackAwait, 'no-thread', 7))
+            local cycle = {}
+            cycle.self = cycle
+            assert(not pcall(TriggerClientCallback, 'bad', 7, done, cycle))
+            for i = 1, 1024 do TriggerClientCallback('test', 7, done) end
+            assert(not pcall(TriggerClientCallback, 'full', 7, done))
+            now = 4999
+            __vimp_tick()
+            reply(seq)
+            assert(completed == 1 and expired == 0)
+            TriggerClientCallback('later', 7, done)
+            local later = seq
+            now = 5000
+            reply(later - 2) -- The deadline applies even before the next timer tick.
+            assert(expired == 1 and completed == 1)
+            __vimp_tick()
+            assert(expired == 1023 and seq == later + 1)
+            reply(later - 2)
+            now = 9999
+            __vimp_tick()
+            assert(expired == 1024 and completed == 1)
+            reply(seq)
+            now = 10000
+            __vimp_tick()
+            assert(expired == 1024 and completed == 2)
+        "#).exec()
+    }
+
+    #[test]
+    fn server_callbacks_reply_only_to_the_caller_and_keep_nil_results_after_wait() {
+        let root = tmp("callback-serve");
+        let resource = res(&root, "bank", &[
+            ("fxmanifest.lua", "server_script 's.lua'"),
+            ("s.lua", r#"
+                RegisterServerCallback('get', function(player, a, b, c)
+                    assert(player == source and a == nil and b == false and c.x == 9)
+                    Wait(0)
+                    assert(source == player)
+                    return nil, false, player, nil
+                end)
+                RegisterServerCallback('fail', function() error('internal detail') end)
+                assert(not pcall(RegisterServerCallback, 'get', function() end))
+                assert(not pcall(RegisterServerCallback, '', function() end))
+                assert(not pcall(TriggerClientCallback, 'get', -1, function() end))
+                assert(not pcall(TriggerClientCallback, 'get', 1.5, function() end))
+                assert(RegisterClientCallback == nil and TriggerServerCallback == nil)
+                TriggerEvent('__vimp_cb:req:bank', 5, 'fail')
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        let event = "__vimp_cb:req:bank";
+        let ask = packed("return msgpack.pack_args(5,'get',nil,false,{x=9})");
+        let response = |target, expr| Out::ClientEvent {
+            target, name: "__vimp_cb:res:bank".into(), args: packed(expr),
+        };
+        rt.net_event(3, "__vimp_cb:req:other", &ask);
+        rt.net_event(3, event, &packed("return msgpack.pack_args(-1,'fail')"));
+        rt.net_event(3, event, &packed("return msgpack.pack_args(3, {})"));
+        for id in [3, 3, 4] {
+            rt.net_event(id, event, &ask);
+        }
+        rt.net_event(3, event, &packed("return msgpack.pack_args(5,'missing')"));
+        assert_eq!(rt.take_out(), []);
+        rt.tick();
+        assert_eq!(rt.take_out(), [
+            response(3, "return msgpack.pack_args(5,true,nil,false,3,nil)"),
+            response(4, "return msgpack.pack_args(5,true,nil,false,4,nil)"),
+        ]);
+        rt.net_event(3, event, &packed("return msgpack.pack_args(6,'missing')"));
+        rt.net_event(3, event, &packed("return msgpack.pack_args(7,'fail')"));
+        let out = rt.take_out();
+        assert_eq!(out[0], response(3, "return msgpack.pack_args(6,false,'not_found')"));
+        assert_eq!(out[1], response(3, "return msgpack.pack_args(7,false,'handler_error')"));
+        assert!(matches!(&out[2], Out::Print(s) if s.contains("internal detail")));
+        rt.net_event(3, event, &ask);
+        rt.player_dropped(3, "gone");
+        rt.player_joined(3, "replacement", "local", None);
+        rt.tick();
+        assert_eq!(rt.take_out(), [], "a late reply must not go to a new connection");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn client_callbacks_match_the_peer_and_request_across_reordering_and_restart() {
+        let root = tmp("callback-match");
+        let resource = res(&root, "bank", &[
+            ("fxmanifest.lua", "server_script 's.lua'"),
+            ("s.lua", r#"
+                RegisterNetEvent('playerDropped')
+                TriggerClientCallback('first', '7', function(...)
+                    assert(select('#', ...) == 2)
+                    local a,b = ...
+                    print('first', tostring(a), tostring(b))
+                    if b == 'disconnected' then
+                        assert(GetPlayerName(7) == 'player')
+                        TriggerClientCallback('retry', 7, function(value, reason)
+                            assert(value == nil and reason == 'disconnected')
+                            print('retry finished')
+                        end)
+                    end
+                end)
+                local a,b,c = TriggerClientCallbackAwait('second', 7, nil, 12)
+                print('second', tostring(a), tostring(b), tostring(c))
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.player_joined(7, "player", "local", None);
+        let start = |rt: &mut Runtime| {
+            rt.start(&resource).unwrap();
+            let lua = Runtime::lua_of(&rt.vms, "bank").unwrap();
+            let calls = rt.take_out();
+            assert_eq!(calls.len(), 2, "{calls:?}");
+            let mut ids = Vec::new();
+            for (i, call) in calls.iter().enumerate() {
+                let Out::ClientEvent {target: 7, name, args} = call else { panic!("{call:?}") };
+                assert_eq!(name, "__vimp_cb:req:bank");
+                let data = luaval::unpack_args(&lua, args).unwrap();
+                let Value::Integer(id) = data[0] else { panic!("no id") };
+                let tail = ["'first'", "'second',nil,12"][i];
+                assert_eq!(*args, packed(&format!("return msgpack.pack_args({id},{tail})")));
+                ids.push(id);
+            }
+            assert_ne!(ids[0], ids[1]);
+            ids
+        };
+        let old = start(&mut rt);
+        assert!(rt.stop("bank"));
+        let ids = start(&mut rt);
+        let answer = |rt: &mut Runtime, peer, id, args: &str| {
+            rt.net_event(peer, "__vimp_cb:res:bank", &packed(&format!("return msgpack.pack_args({id},{args})")));
+        };
+        rt.net_event(7, "playerDropped", &luaval_args("not a disconnect"));
+        answer(&mut rt, 7, old[0], "true,'old',2");
+        answer(&mut rt, 8, ids[0], "true,'other',2");
+        answer(&mut rt, 7, ids[0], "false,'unexpected'");
+        answer(&mut rt, 7, ids[1], "true,42,nil,false");
+        answer(&mut rt, 7, ids[1], "true,100");
+        assert_eq!(rt.take_out(), []);
+        rt.tick();
+        let lines = prints(&mut rt);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("second") && lines[0].contains("42") && lines[0].contains("nil") && lines[0].contains("false"));
+        rt.player_dropped(7, "gone");
+        answer(&mut rt, 7, ids[0], "true,'late',2");
+        let out = rt.take_out();
+        assert!(matches!(out.as_slice(), [Out::Print(s)] if s.contains("disconnected")), "{out:?}");
+        rt.tick();
+        let out = rt.take_out();
+        assert!(matches!(out.as_slice(), [Out::Print(s)] if s.contains("retry finished")), "{out:?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn a_nil_in_the_self_place_of_an_export_call_is_not_an_argument() {
         let root = tmp("export-self");
@@ -5374,8 +5763,7 @@ mod tests {
                 ("server.js", "console.log(`from js ${exports.a.seen(null, 'q')}`);"),
             ],
         );
-        let mut conv = HashMap::new();
-        conv.insert("vimp_js".to_string(), ("1".to_string(), false));
+        let conv = HashMap::new();
         let mut rt = Runtime::new(conv);
         rt.start(&a).unwrap();
         rt.start(&j).unwrap();
@@ -5402,7 +5790,7 @@ mod tests {
                 ("tick.js", "setTick(function notInTheTrace() {}); setTick(() => new Promise(() => {}));"),
             ],
         );
-        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        let mut rt = Runtime::new(HashMap::new());
         rt.start(&noisy).unwrap();
         rt.start(&target).unwrap();
         let prof = rt.profiler();
@@ -5438,7 +5826,7 @@ mod tests {
             }, false);
         "#;
         let target = res(&root, "target", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
-        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        let mut rt = Runtime::new(HashMap::new());
         rt.start(&target).unwrap();
         assert_eq!(rt.profiler_command(&["profiler", "resource", "target"], &root), ["Started recording: profiler record stop ends it"]);
         rt.tick();
@@ -5495,7 +5883,7 @@ mod tests {
             }, false);
         "#;
         let target = res(&root, "target", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
-        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        let mut rt = Runtime::new(HashMap::new());
         rt.start(&target).unwrap();
         rt.profiler_command(&["profiler", "record", "start"], &root);
         rt.tick();
@@ -5576,7 +5964,7 @@ mod tests {
         let script = "RegisterCommand('fire_' + GetCurrentResourceName(), () => { setTimeout(() => console.log('timer fired'), 1); }, false);";
         let target = res(&root, "target", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
         let noise = res(&root, "noise", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'"), ("s.js", script)]);
-        let mut rt = Runtime::new(HashMap::from([("vimp_js".into(), ("1".into(), false))]));
+        let mut rt = Runtime::new(HashMap::new());
         rt.start(&target).unwrap();
         rt.start(&noise).unwrap();
         rt.profiler_command(&["profiler", "resource", "target", "1"], &root);
@@ -5660,6 +6048,10 @@ mod tests {
                     on('playerConnecting', (name, setKickReason, deferrals) => {
                         deferrals.defer();
                         deferrals.update(`checking ${name}`);
+                        if (name === 'Carla') {
+                            deferrals.presentCard({ type: 'AdaptiveCard', body: [] }, (data, raw) => deferrals.done(`${data.pin} ${raw} ${source}`));
+                            return;
+                        }
                         setTimeout(() => (name === 'Bad' ? deferrals.done('no entry') : deferrals.done()), 20);
                     });
                     "#,
@@ -5684,8 +6076,7 @@ mod tests {
                 ),
             ],
         );
-        let mut conv = HashMap::new();
-        conv.insert("vimp_js".to_string(), ("1".to_string(), false));
+        let conv = HashMap::new();
         let mut rt = Runtime::new(conv);
         rt.start(&a).unwrap();
         rt.start(&j).unwrap();
@@ -5719,9 +6110,23 @@ mod tests {
         assert!(has("[j] state 7 police"), "{seen:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::ClientEvent { target: 7, name, .. } if name == "j:reply")), "{out:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::State { bag, key, .. } if bag == "global" && key == "fromjs")), "{out:#?}");
-        assert!(out.iter().any(|o| matches!(o, Out::Connect { id: 9, verdict: Connect::Wait(m) } if m.contains("checking Bo"))), "{out:#?}");
+        assert!(out.iter().any(|o| matches!(o, Out::Connect { id: 9, verdict: Connect::Wait(m, _) } if m.contains("checking Bo"))), "{out:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::Connect { id: 9, verdict: Connect::Allow })), "{out:#?}");
         assert!(out.iter().any(|o| matches!(o, Out::Connect { id: 10, verdict: Connect::Deny(r) } if r == "no entry")), "{out:#?}");
+
+        // presentCard with a JavaScript callback.
+        rt.player_connecting(11, "Carla", "127.0.0.1:4", None);
+        let card = |o: &[Out]| {
+            o.iter().find_map(|x| match x {
+                Out::Connect { id: 11, verdict: Connect::Wait(_, Some(c)) } => Some(c.id),
+                _ => None,
+            })
+        };
+        run_until(&mut rt, &mut seen, &mut out, |_, o| card(o).is_some());
+        let shown = card(&out).expect("the card");
+        rt.card_answer(11, shown, r#"{"pin":7}"#);
+        run_until(&mut rt, &mut seen, &mut out, |_, o| o.iter().any(|x| matches!(x, Out::Connect { id: 11, verdict: Connect::Deny(_) })));
+        assert!(out.iter().any(|o| matches!(o, Out::Connect { id: 11, verdict: Connect::Deny(r) } if r == r#"7 {"pin":7} 11"#)), "{out:#?}");
 
         assert!(rt.stop("j"));
         let _ = rt.take_out();
@@ -5751,8 +6156,7 @@ mod tests {
                 ("fine.js", "console.log('fine ran');\n"),
             ],
         );
-        let mut conv = HashMap::new();
-        conv.insert("vimp_js".to_string(), ("on".to_string(), false));
+        let conv = HashMap::new();
         let mut rt = Runtime::new(conv);
         rt.start(&bad).unwrap();
         fire(&rt, "boom");
@@ -6063,8 +6467,7 @@ mod tests {
                 ),
             ],
         );
-        let mut conv = HashMap::new();
-        conv.insert("vimp_js".to_string(), ("1".to_string(), false));
+        let conv = HashMap::new();
         let mut rt = Runtime::new(conv);
         rt.start(&j).unwrap();
         let (mut seen, mut out) = (Vec::new(), Vec::new());
@@ -6092,7 +6495,7 @@ mod tests {
             console.log(`js made ${zone} ${yard} ${JSON.stringify(GetColshapeSphereData(zone))} ${IsPointInsideColshape(yard, 8, 1, 2)} ${IsColshapeEntityTypeSet(zone, 0)}`);
         "#;
         let j = res(&root, "j", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'server.js'\n"), ("server.js", script)]);
-        let mut rt = Runtime::new(HashMap::from([("vimp_js".to_string(), ("1".to_string(), false))]));
+        let mut rt = Runtime::new(HashMap::new());
         rt.start(&j).unwrap();
         let (mut seen, mut out) = (Vec::new(), Vec::new());
         run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("js made")));
@@ -6109,7 +6512,6 @@ mod tests {
         let root = tmp("jsnonode");
         let r = res(&root, "r", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 's.js'\n"), ("s.js", "console.log('no');\n")]);
         let mut conv = HashMap::new();
-        conv.insert("vimp_js".to_string(), ("1".to_string(), false));
         conv.insert("vimp_js_node".to_string(), ("vimp-no-such-node-here".to_string(), false));
         let mut rt = Runtime::new(conv);
         rt.start(&r).unwrap();
@@ -6145,8 +6547,7 @@ mod tests {
                 ),
             ],
         );
-        let mut conv = HashMap::new();
-        conv.insert("vimp_js".to_string(), ("1".to_string(), false));
+        let conv = HashMap::new();
         let mut rt = Runtime::new(conv);
         rt.start(&r).unwrap();
         let p = prints(&mut rt);
@@ -6154,6 +6555,73 @@ mod tests {
         assert!(has("[r] a:1:function:true:true"), "{p:#?}");
         assert!(has("[r] b:true:true:true"), "{p:#?}");
         assert!(!p.iter().any(|x| x.contains("ReferenceError")), "{p:#?}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn javascript_files_share_the_resources_world() {
+        if !node_here() {
+            return;
+        }
+        let root = tmp("jsworld");
+        let r = res(
+            &root,
+            "r",
+            &[
+                ("fxmanifest.lua", "fx_version 'cerulean'\nserver_scripts { 'a.lua', 'dist/a.js' }\n"),
+                (
+                    "a.lua",
+                    r#"
+                    exports('kind', function(v) return type(v) .. ':' .. (type(v) == 'string' and v or tostring(v.x or v[1])) end)
+                    exports('list', function() return { 1, 2, { a = 1 } } end)
+                    exports('boom', function() error('lua boom') end)
+                    "#,
+                ),
+                (
+                    "dist/a.js",
+                    r#"
+                    const E = exports.r;
+                    const util = require('./lib/util');
+                    console.log('required', util.name(), util.count(), require('./lib/util').count(), require(require('path').join(__dirname, '../lib/util')) === util);
+                    console.log('values', E.kind(new Map([['x', 1]])), E.kind(new Uint8Array([65, 66])), E.kind(new Uint8Array([67]).buffer), E.kind(new Float32Array([1.5])));
+                    const list = E.list();
+                    console.log('classes', list instanceof Array, list[2].constructor === Object, Buffer.from('a') instanceof Uint8Array, new TextEncoder().encode('a') instanceof Uint8Array);
+                    const thrown = (f) => { try { f(); } catch (e) { return e; } };
+                    class Mine extends Error {}
+                    console.log('errors', thrown(() => E.boom()) instanceof Error, thrown(() => require('fs').readFileSync('/no/such')) instanceof Error, new Error('x') instanceof Mine, new Mine('x') instanceof Mine);
+                    console.log('node', typeof ReadableStream, typeof CustomEvent, typeof DOMException, require('fs').promises.stat('.') instanceof Promise);
+                    console.log('json', require('./lib/data.json').v, thrown(() => require('./lib/bad.json')).name);
+                    import('../lib/esm.mjs').then((m) => console.log('esm', m.v, require('./lib/esm.mjs').v), (e) => console.log('esm failed', e.message));
+                    "#,
+                ),
+                ("lib/util.js", "let n = 0;\nmodule.exports = { name: () => `${GetCurrentResourceName()} ${typeof on} ${typeof global.exports}`, count: () => ++n };\n"),
+                ("lib/data.json", "{ \"v\": 1 }"),
+                ("lib/bad.json", "{ v"),
+                ("lib/esm.mjs", "export const v = 5;\n"),
+            ],
+        );
+        let mut conv = HashMap::new();
+        conv.insert("vimp_js".to_string(), ("0".to_string(), false));
+        let mut rt = Runtime::new(conv);
+        rt.start(&r).unwrap();
+        let (mut seen, mut out) = (Vec::new(), Vec::new());
+        run_until(&mut rt, &mut seen, &mut out, |p, _| p.iter().any(|s| s.contains("] esm")));
+        let has = |s: &str| seen.iter().any(|x| x == s);
+        assert!(seen.iter().any(|s| s.starts_with("[js] vimp_js is ignored")), "{seen:#?}");
+        assert!(has("[r] required r function function 1 2 true"), "{seen:#?}");
+        assert!(has("[r] values table:1 string:AB string:C table:1.5"), "{seen:#?}");
+        assert!(has("[r] classes true true true true"), "{seen:#?}");
+        assert!(has("[r] errors true true false true"), "{seen:#?}");
+        assert!(has("[r] node function function function true"), "{seen:#?}");
+        assert!(has("[r] json 1 SyntaxError"), "{seen:#?}");
+        assert!(has("[r] esm 5 5"), "{seen:#?}");
+
+        // A restart reads the files it requires again.
+        assert!(rt.stop("r"));
+        std::fs::write(r.dir.join("lib/util.js"), "module.exports = { name: () => 'edited', count: () => 7 };\n").unwrap();
+        rt.start(&r).unwrap();
+        let p = prints(&mut rt);
+        assert!(p.iter().any(|s| s == "[r] required edited 7 7 true"), "{p:#?}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -6200,6 +6668,7 @@ mod tests {
                         TriggerEvent('csdemo:fromLua', { name = 'ana', list = { 1, 2, 3 } }, function(x) print('lua got', x) end)
                         print('lua calls cs export', exports.csdemo:csTriple(5))
                         TriggerEvent('csdemo:callLua')
+                        TriggerEvent('csdemo:ask', 9, function(n, same) print('lua answers', n, same) return 'thanks' end)
                         TriggerEvent('csdemo:boom')
                         print('after boom still fine')
                         CreateThread(function() print('lua waits for cs async export', exports.csdemo:csLater(5)) end)
@@ -6216,7 +6685,6 @@ mod tests {
 
     fn csharp_on(built: &std::path::Path) -> HashMap<String, (String, bool)> {
         let mut conv = HashMap::new();
-        conv.insert("vimp_csharp".to_string(), ("1".to_string(), false));
         let host = built.join("CitizenFX.Core.Server.dll").to_string_lossy().to_string();
         conv.insert("vimp_csharp_host".to_string(), (host, false));
         conv
@@ -6259,6 +6727,8 @@ mod tests {
         assert!(has("[csdemo] lua got answer from cs"), "{seen:#?}");
         assert!(has("[csdemo] lua calls cs export 15"), "{seen:#?}");
         assert!(has("[csdemo] lua waits for cs async export 6"), "{seen:#?}");
+        assert!(has("[csdemo] lua answers 3 true"), "{seen:#?}");
+        assert!(has("[csdemo] cs heard thanks -1216765807 True"), "{seen:#?}");
         assert!(has("[csdemo] lua export 42 vec 1.5 2 3"), "{seen:#?}");
         assert!(has("[csdemo] error: event csdemo:boom: System.InvalidOperationException: kaboom from cs"), "{seen:#?}");
         assert!(has("[csdemo] after boom still fine"), "{seen:#?}");
@@ -6290,13 +6760,7 @@ mod tests {
     fn csharp_says_why_it_does_not_run() {
         let root = tmp("csno");
         let r = res(&root, "r", &[("fxmanifest.lua", "fx_version 'cerulean'\nserver_script 'r.net.dll'\n"), ("r.net.dll", "not an assembly")]);
-        let mut rt = Runtime::new(HashMap::new());
-        rt.start(&r).unwrap();
-        let p = prints(&mut rt);
-        assert!(p.iter().any(|s| s.contains("[r] C# assemblies skipped: they run with `set vimp_csharp 1`")), "{p:#?}");
-        rt.stop("r");
         let mut conv = HashMap::new();
-        conv.insert("vimp_csharp".to_string(), ("1".to_string(), false));
         conv.insert("vimp_csharp_host".to_string(), (root.join("nothing.dll").to_string_lossy().to_string(), false));
         let mut rt = Runtime::new(conv);
         rt.start(&r).unwrap();
@@ -6405,8 +6869,7 @@ mod tests {
                 ),
             ],
         );
-        let mut conv = HashMap::new();
-        conv.insert("vimp_js".to_string(), ("1".to_string(), false));
+        let conv = HashMap::new();
         let mut rt = Runtime::new(conv);
         rt.start(&a).unwrap();
         rt.start(&j).unwrap();

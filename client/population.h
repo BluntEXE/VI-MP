@@ -1,18 +1,21 @@
-// players_only=1 (VIMP_PLAYERS_ONLY, on by default): a world with players only, so sync work sees players and
-// nothing else. Each game has its own people and traffic: what one player sees parked or driving by is not in
-// the other's game, and a car one of them takes is still parked in the other's (two cars in one spot).
+// How many people and cars the game makes of its own. A game's people and traffic are never its own only: what one
+// player saw parked or driving by was not in the other's game, and a car one of them took was still parked in the
+// other's (two cars in one spot). So they are shared, or there are none; the server says which (vimp_worldsync):
+// - Off (its default), or no server: a world of players and their cars. All of the below.
+// - On (it answers HELLO_NPCS and HELLO_TRAFFIC; npcsync.h, trafficsync.h): the game makes them again, at
+//   vimp_npc_density and vimp_traffic_density of its usual number (0 to 1, 0.5 by default). Each at 0: none of
+//   that kind, as with worldsync off.
 //
-// Included inside vimp.cpp's namespace, after freeroam.h (it reads freeroam's settings so it does not undo them).
-// What it does:
-// - Every frame: people, scenario people, ambient people, traffic, random and parked car densities at 0
-//   (freeroam_peds / freeroam_cars, when freeroam=1 sets them, win).
-// - Once: no random trains, boats or police cars.
+// Included inside vimp.cpp's namespace, after freeroam.h.
+// What it does while none are made:
+// - Every frame: people, scenario people, ambient people, traffic, random and parked car densities at 0.
+// - Once: no random trains, boats or police cars (trainsync.h turns the trains on again with vimp_worldsync on).
 // - Once the world is up, then every 60 s: CLEAR_AREA around us (the game's own people and cars; mission entities,
 //   which our copies of players and their cars and the cars we drive are, stay).
 // - Also every frame the ambient traffic's range at 0, and once DISABLE_AMBIENT_ROAD_POPULATION (VI's own
 //   natives; guarded, their arguments are a guess). The density natives alone did not lower anything in the test
 //   of 2026-12-10 (52 people and 42 vehicles in the pools at the start, 191 and 278 an hour later).
-// - empty_world=1 (default), with players_only=1: once the world is up, a population sphere over the whole map with
+// - Once the world is up, a population sphere over the whole map with
 //   no people and no traffic (_INSERT_POP_MULTIPLIER_SPHERE, radius 30 km) and the vehicle generators (the cars
 //   parked along the streets) off over the whole map (SET_ALL_VEHICLE_GENERATORS_ACTIVE_IN_AREA), the generators
 //   again with every clear. Both are GTA V's signatures: each is looked up in this game's native table first and
@@ -25,7 +28,7 @@
 // The population sphere and the generators (StopPopulationGuarded) are taken from elaaabozak's VI-MP
 // (https://github.com/elaaabozak/VI-MP, commit 6a80b04, plugin/vimp_sync.cpp), GPL-3.0-or-later, Copyright (c)
 // elaaabozak and the VI-MP contributors. Changed: each native is checked with nativeExists first, the two are guarded
-// apart, and the sphere is removed again if empty_world is turned off while playing (players_only=0 never adds it).
+// apart, and the sphere is removed when the server shares people or traffic.
 #pragma once
 
 namespace population {
@@ -120,7 +123,7 @@ bool guardedRoads(bool disable) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedRoadsOff() { return guardedRoads(true); }
-// empty_world: the population sphere (its id, -1 none) and the vehicle generators.
+// The population sphere (its id, -1 none) and the vehicle generators.
 constexpr uint64_t kInsertPopSphere = 0x2E89A454BD6A8373ull;  // _INSERT_POP_MULTIPLIER_SPHERE(pos, radius, peds, cars, bool, bool) -> id
 constexpr uint64_t kRemovePopSphere = 0xE6869BECDD8F2403ull;  // _REMOVE_POP_MULTIPLIER_SPHERE(id, bool)
 constexpr uint64_t kGeneratorsInArea = 0x62AF3F33444ECB04ull;  // SET_ALL_VEHICLE_GENERATORS_ACTIVE_IN_AREA(min, max, bool, bool)
@@ -153,15 +156,7 @@ bool guardedGenerators(bool on) {
 
 // Once the world is up, and again with every clear (the generators; the sphere stays).
 void emptyWorld() {
-    if (!g_cfg.emptyWorld) {
-        if (g_empty.sphere >= 0) {
-            bool ok = nativeExists(kRemovePopSphere) && guardedRemovePopSphere(g_empty.sphere);
-            logf("population: empty_world off: the population sphere %d %s", g_empty.sphere, ok ? "removed" : "could not be removed");
-            g_empty.sphere = -1;
-        }
-        return;
-    }
-    if (g_empty.sphere < 0 && !g_empty.sphereBroken && !npcsync::active() && !trafficsync::active()) {
+    if (g_empty.sphere < 0 && !g_empty.sphereBroken && !npcsync::makes() && !trafficsync::makes()) {
         int id = -1;
         if (!nativeExists(kInsertPopSphere)) {
             g_empty.sphereBroken = true;
@@ -183,7 +178,7 @@ void emptyWorld() {
         }
     }
     if (!g_empty.generatorsBroken) {
-        if (trafficsync::parkedActive()) {
+        if (trafficsync::makes() && trafficsync::parkedActive()) {
             if (g_empty.said && nativeExists(kGeneratorsInArea) && guardedGenerators(true)) {
                 g_empty.said = false;
                 logf("population: parked cars are shared: vehicle generators re-enabled");
@@ -217,63 +212,47 @@ void clearAround(Ped me) {
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     float p[3] = {at.x, at.y, at.z};
     bool ok = clearArea(p, 400.0f);
-    if (!(freeroam::g.on && freeroam::g.cars >= 0)) guardedRoadsOff();  // again: a script may have turned it back on
+    guardedRoadsOff();  // again: a script may have turned it back on
     ++g.clears;
     if (!ok || g.clears <= 2) logf("population: cleared 400 m around us%s", ok ? "" : " (CLEAR_AREA failed, guarded)");
 }
 
 // Every frame, from tick().
 void step(Ped me, uint64_t now) {
-    if (!g_cfg.playersOnly) {
-        if (g_empty.sphere >= 0) {  // players_only turned off while playing: the game's own people come back
-            bool was = g_cfg.emptyWorld;
-            g_cfg.emptyWorld = false;
-            emptyWorld();
-            g_cfg.emptyWorld = was;
-        }
-        return;
-    }
-    bool ourPeds = !(freeroam::g.on && freeroam::g.peds >= 0);
-    bool ourCars = !(freeroam::g.on && freeroam::g.cars >= 0);
-    if (ourPeds) {
-        // Sharing people with the server (npcsync.h): the game makes them again, npc_density of its usual number.
-        float d = npcsync::active() ? g_cfg.npcDensity : 0.0f;
-        PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
-        PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
-        vh::invoke<void>(0x1DF591DA54F2AAC0ull, d);  // _SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME (rage.tools)
-    }
+    const float d = npcsync::makes() ? g_cfg.npcDensity : 0.0f;
+    PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
+    PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
+    vh::invoke<void>(0x1DF591DA54F2AAC0ull, d);  // _SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME (rage.tools)
     // Sharing people or traffic: no population sphere (world_sweep and densities handle unshared entities).
-    if ((npcsync::active() || trafficsync::active()) && g_empty.sphere >= 0) {
+    if ((npcsync::makes() || trafficsync::makes()) && g_empty.sphere >= 0) {
         bool ok = nativeExists(kRemovePopSphere) && guardedRemovePopSphere(g_empty.sphere);
         logf("population: shared world active: the population sphere %d %s", g_empty.sphere, ok ? "removed" : "could not be removed");
         g_empty.sphere = -1;
     }
-    if (ourCars) {
-        float vd = trafficsync::drivenActive() ? 0.5f : 0.0f;
-        float pd = trafficsync::parkedActive() ? 0.5f : 0.0f;
-        VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
-        VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
-        VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(pd);
-        if (trafficsync::parkedActive() && g_empty.said && !g_empty.generatorsBroken && nativeExists(kGeneratorsInArea) &&
-            guardedGenerators(true)) {
-            g_empty.said = false;
-            logf("population: parked cars are shared: vehicle generators re-enabled");
+    const bool driven = trafficsync::makes() && trafficsync::drivenActive(), parked = trafficsync::makes() && trafficsync::parkedActive();
+    const float vd = driven ? g_cfg.trafficDensity : 0.0f, pd = parked ? g_cfg.trafficDensity : 0.0f;
+    VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
+    VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
+    VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(pd);
+    if (parked && g_empty.said && !g_empty.generatorsBroken && nativeExists(kGeneratorsInArea) &&
+        guardedGenerators(true)) {
+        g_empty.said = false;
+        logf("population: parked cars are shared: vehicle generators re-enabled");
+    }
+    if (driven && g.roadsOff) {
+        g.roadsOff = false;
+        logf("population: driven traffic is shared: DISABLE_AMBIENT_ROAD_POPULATION(FALSE) %s",
+             guardedRoads(false) ? "called" : "failed (guarded)");
+    }
+    if (!driven && !parked) {
+        static bool rangeOk = true;
+        if (rangeOk && !guardedVehicleRange()) {
+            rangeOk = false;
+            logf("population: SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME failed (guarded); not called again");
         }
-        if (trafficsync::drivenActive() && g.roadsOff) {
-            g.roadsOff = false;
-            logf("population: driven traffic is shared: DISABLE_AMBIENT_ROAD_POPULATION(FALSE) %s",
-                 guardedRoads(false) ? "called" : "failed (guarded)");
-        }
-        if (!trafficsync::drivenActive() && !trafficsync::parkedActive()) {
-            static bool rangeOk = true;
-            if (rangeOk && !guardedVehicleRange()) {
-                rangeOk = false;
-                logf("population: SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME failed (guarded); not called again");
-            }
-            if (!g.roadsOff) {
-                g.roadsOff = true;
-                logf("population: DISABLE_AMBIENT_ROAD_POPULATION %s", guardedRoadsOff() ? "called" : "failed (guarded)");
-            }
+        if (!g.roadsOff) {
+            g.roadsOff = true;
+            logf("population: DISABLE_AMBIENT_ROAD_POPULATION %s", guardedRoadsOff() ? "called" : "failed (guarded)");
         }
     }
     if (!g.started) {
@@ -281,8 +260,7 @@ void step(Ped me, uint64_t now) {
         vh::invoke<void>(0x817D5675EEA93911ull, FALSE);  // SET_RANDOM_TRAINS
         vh::invoke<void>(0xB1C924780BB2BB92ull, FALSE);  // SET_RANDOM_BOATS
         vh::invoke<void>(0xFDB2AC92EFD1974Dull, FALSE);  // SET_CREATE_RANDOM_COPS
-        logf("population: players only (people %s, cars %s; players_only=0 for the game's own)",
-             ourPeds ? "off" : "as freeroam_peds says", ourCars ? "off" : "as freeroam_cars says");
+        logf("population: players only, until a server with vimp_worldsync on shares people and traffic");
     }
     // The world is up: our ped exists, no loading screen, the screen faded in, for 3 s.
     bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
@@ -295,7 +273,7 @@ void step(Ped me, uint64_t now) {
     if (!g.lastClear || now - g.lastClear >= 60000) {
         count(me, g.lastClear ? "before clearing again" : "world up, before clearing");
         emptyWorld();
-        if (!npcsync::active() && !trafficsync::active()) clearAround(me);  // sharing: CLAIM'd ones would go (world_sweep clears the rest)
+        if (!npcsync::makes() && !trafficsync::makes()) clearAround(me);  // sharing: CLAIM'd ones would go (world_sweep clears the rest)
         g.lastClear = g.lastCount = now;
         g.afterLogged = false;
         g.oneSecLogged = false;

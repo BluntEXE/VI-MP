@@ -228,6 +228,98 @@
       "example": "exports('doWork', function()\n    print('called by:', GetInvokingResource() or 'self')\nend)"
     },
     {
+      "name": "RegisterServerCallback",
+      "category": "Events",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback name in this resource, 1 to 128 bytes."},
+        {"name": "fn", "type": "function", "desc": "Handler receiving (playerId, ...). May yield and return multiple values."}
+      ],
+      "returns": [],
+      "summary": "Registers a Lua callback that the client can call in this resource.",
+      "notes": "Validate all input on the server.",
+      "example": "RegisterServerCallback('ready', function(playerId, ...) return true end)"
+    },
+    {
+      "name": "TriggerClientCallback",
+      "category": "Events",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "target", "type": "integer|string", "desc": "One connected player ID. Broadcasting is not supported."},
+        {"name": "fn", "type": "function", "desc": "Receives the returned values or nil and an error code."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [],
+      "summary": "Calls a client Lua callback and passes the result to fn. Timeout and cooldown are optional.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown calls fn(nil, 'cooldown') without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "TriggerClientCallback('ready', source, function(ready, err) print(ready, err) end)"
+    },
+    {
+      "name": "TriggerClientCallbackAwait",
+      "category": "Events",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "target", "type": "integer|string", "desc": "One connected player ID. Broadcasting is not supported."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [
+        {"name": "result", "type": "any", "desc": "Returned values, or nil and an error code."}
+      ],
+      "summary": "Calls a client Lua callback with optional timeout and cooldown, waiting in the current coroutine.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown returns nil, 'cooldown' without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "local ready, err = TriggerClientCallbackAwait({ name = 'ready', timeout = 1500, cooldown = 300 }, source)"
+    },
+    {
+      "name": "RegisterClientCallback",
+      "category": "Events",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback name in this resource, 1 to 128 bytes."},
+        {"name": "fn", "type": "function", "desc": "Handler receiving (...). May yield and return multiple values."}
+      ],
+      "returns": [],
+      "summary": "Registers a Lua callback that the server can call in this resource.",
+      "notes": "The server must treat client results as untrusted.",
+      "example": "RegisterClientCallback('ready', function(...) return true end)"
+    },
+    {
+      "name": "TriggerServerCallback",
+      "category": "Events",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "fn", "type": "function", "desc": "Receives the returned values or nil and an error code."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [],
+      "summary": "Calls a server Lua callback and passes the result to fn. Timeout and cooldown are optional.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown calls fn(nil, 'cooldown') without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "TriggerServerCallback('ready', function(ready, err) print(ready, err) end)"
+    },
+    {
+      "name": "TriggerServerCallbackAwait",
+      "category": "Events",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [
+        {"name": "result", "type": "any", "desc": "Returned values, or nil and an error code."}
+      ],
+      "summary": "Calls a server Lua callback with optional timeout and cooldown, waiting in the current coroutine.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown returns nil, 'cooldown' without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "local ready, err = TriggerServerCallbackAwait({ name = 'ready', timeout = 1500, cooldown = 300 })"
+    },
+    {
       "name": "TriggerClientEvent",
       "category": "Events",
       "side": "server",
@@ -2708,6 +2800,190 @@
       "example": "if IsPauseMenuActive() then return end"
     },
     {
+      "name": "CreateDui",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "url", "type": "string", "desc": "nui://<resource>/<file>, https://cfx-nui-<resource>/<file>, or any http(s) address."},
+        {"name": "width", "type": "integer", "desc": "Pixels, 16 to 4096."},
+        {"name": "height", "type": "integer", "desc": "Pixels, 16 to 4096."}
+      ],
+      "returns": [
+        {"name": "dui", "type": "integer", "desc": "The DUI, or 0 when it could not be made (the reason is in vimp.log)."}
+      ],
+      "summary": "Opens a web page that is not on the screen, to be shown on an object of the world.",
+      "notes": "Up to 8 at once for all the resources together. It goes with the resource that made it. GTA VI has no runtime textures: put it on an object with SetVimpDuiOnEntity.",
+      "example": "local dui = CreateDui('nui://tv/html/index.html', 1280, 720)\nwhile not IsDuiAvailable(dui) do Wait(50) end"
+    },
+    {
+      "name": "DestroyDui",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."}
+      ],
+      "returns": [],
+      "summary": "Closes the page of a DUI.",
+      "notes": "Call it before you delete the object that shows it: the game frees the object's texture with it.",
+      "example": "DestroyDui(dui)"
+    },
+    {
+      "name": "IsDuiAvailable",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."}
+      ],
+      "returns": [
+        {"name": "available", "type": "boolean", "desc": "True once its page has loaded and draws."}
+      ],
+      "summary": "Whether a DUI has a picture to show.",
+      "notes": "Messages sent earlier wait for the page.",
+      "example": "while not IsDuiAvailable(dui) do Wait(50) end"
+    },
+    {
+      "name": "GetDuiHandle",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."}
+      ],
+      "returns": [
+        {"name": "handle", "type": "string", "desc": "'dui_' and the number."}
+      ],
+      "summary": "FiveM's name for the picture of a DUI.",
+      "notes": "In FiveM it goes to CreateRuntimeTextureFromDuiHandle, which VI:MP does not have; use SetVimpDuiOnEntity.",
+      "example": "local handle = GetDuiHandle(dui)"
+    },
+    {
+      "name": "SetDuiUrl",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "url", "type": "string", "desc": "As in CreateDui."}
+      ],
+      "returns": [],
+      "summary": "Opens another address in a DUI.",
+      "notes": "An address that is not allowed changes nothing.",
+      "example": "SetDuiUrl(dui, 'https://example.com')"
+    },
+    {
+      "name": "SendDuiMessage",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "jsonString", "type": "string", "desc": "JSON text. VI:MP also takes a table."}
+      ],
+      "returns": [],
+      "summary": "Sends a message event to the page of a DUI.",
+      "notes": "The page receives it as window's 'message' event, with the value in event.data.",
+      "example": "SendDuiMessage(dui, json.encode({ channel = 3 }))"
+    },
+    {
+      "name": "SendDuiMouseMove",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "x", "type": "integer", "desc": "Pixels from the left of the DUI."},
+        {"name": "y", "type": "integer", "desc": "Pixels from its top."}
+      ],
+      "returns": [],
+      "summary": "Moves the mouse of a DUI.",
+      "notes": "The page sees a mouse of its own; the player's cursor does not move.",
+      "example": "SendDuiMouseMove(dui, 640, 360)"
+    },
+    {
+      "name": "SendDuiMouseDown",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "button", "type": "string", "desc": "'left', 'right' or 'middle'."}
+      ],
+      "returns": [],
+      "summary": "Presses a mouse button in a DUI, where its mouse is.",
+      "notes": "A click is a SendDuiMouseDown and a SendDuiMouseUp.",
+      "example": "SendDuiMouseDown(dui, 'left')"
+    },
+    {
+      "name": "SendDuiMouseUp",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "button", "type": "string", "desc": "'left', 'right' or 'middle'."}
+      ],
+      "returns": [],
+      "summary": "Lets go of a mouse button in a DUI.",
+      "notes": "A click is a SendDuiMouseDown and a SendDuiMouseUp.",
+      "example": "SendDuiMouseUp(dui, 'left')"
+    },
+    {
+      "name": "SendDuiMouseWheel",
+      "category": "DUI",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "deltaY", "type": "integer", "desc": "Vertical: 120 is a step up."},
+        {"name": "deltaX", "type": "integer", "desc": "Horizontal."}
+      ],
+      "returns": [],
+      "summary": "Turns the mouse wheel in a DUI, where its mouse is.",
+      "notes": "120 is one step of a wheel.",
+      "example": "SendDuiMouseWheel(dui, -120, 0)"
+    },
+    {
+      "name": "SetVimpDuiOnEntity",
+      "category": "DUI",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "entity", "type": "integer", "desc": "An object with a screen, such as a television made with CreateObject."},
+        {"name": "target", "type": "integer", "optional": true, "desc": "Which of the object's screens (default 0)."},
+        {"name": "perSecond", "type": "integer", "optional": true, "desc": "New pictures a second (default 30)."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when it is set."},
+        {"name": "error", "type": "string", "desc": "Why not, when ok is false."}
+      ],
+      "summary": "Shows a DUI on the screen of an object, in place of FiveM's runtime textures.",
+      "notes": "The object's model must have a screen the game can draw on (_GET_RENDERTARGET_HASH_OF_ENTITY). One DUI can be on several objects. Before you delete the object call SetVimpDuiTexture(dui) or DestroyDui(dui).",
+      "example": "local ok, err = SetVimpDuiOnEntity(dui, tv)"
+    },
+    {
+      "name": "SetVimpDuiTexture",
+      "category": "DUI",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "dui", "type": "integer", "desc": "What CreateDui returned."},
+        {"name": "texWidth", "type": "integer", "optional": true, "desc": "Width in pixels of the game textures to fill; nothing takes the DUI off every texture."},
+        {"name": "texHeight", "type": "integer", "optional": true, "desc": "Height in pixels of the game textures to fill."},
+        {"name": "perSecond", "type": "integer", "optional": true, "desc": "New pictures a second (default 30)."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True when it is set."},
+        {"name": "error", "type": "string", "desc": "Why not, when ok is false."}
+      ],
+      "summary": "Shows a DUI in every game texture of the given size, for a render target the script made itself.",
+      "notes": "Use a size nothing else in the game has (not 1280x720, for one). The whole DUI is shown, scaled to it. Without a size it takes the DUI off, which is needed before the object that shows it is deleted.",
+      "example": "SetVimpDuiTexture(dui, 1022, 574)"
+    },
+    {
       "name": "SetVimpPageTexture",
       "category": "Game Helpers",
       "side": "client",
@@ -3742,10 +4018,10 @@
       "params": [
         {"name": "playerName", "type": "string", "desc": "Display name the connecting client sent in HELLO."},
         {"name": "setKickReason", "type": "function", "desc": "Function(reason) to set a rejection message if canceling synchronously."},
-        {"name": "deferrals", "type": "table", "desc": "Object with .defer(), .update(msg), .presentCard(card), .done(rejectReason?), .handover()."}
+        {"name": "deferrals", "type": "table", "desc": "Object with .defer(), .update(msg), .presentCard(card, function(data, rawData)), .done(rejectReason?), .handover()."}
       ],
       "summary": "Fired when a player initiates connection, before joining the session.",
-      "notes": "Call deferrals.defer() synchronously to hold the connection for async checks (whitelist, DB lookup, queue), then finish with deferrals.done() to allow or deferrals.done('reason') to reject. GetPlayerIdentifiers(source) works during this event. Adaptive Card presentCard() extracts and displays TextBlock text only.",
+      "notes": "Call deferrals.defer() synchronously to hold the connection for async checks (whitelist, DB lookup, queue), then finish with deferrals.done() to allow or deferrals.done('reason') to reject. GetPlayerIdentifiers(source) works during this event. presentCard() shows an Adaptive Card and runs its function with the player's answer: data has each input by its id, and submitId.",
       "example": "AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)\n    local src = source\n    deferrals.defer()\n    Wait(0)\n    local lic = GetPlayerIdentifierByType(src, 'license')\n    if not lic then\n        deferrals.done('Missing VI:MP identity key')\n        return\n    end\n    deferrals.done()\nend)"
     },
     {
@@ -3785,6 +4061,19 @@
       "summary": "Fired for non-command chat lines sent by a player; cancelable to filter or replace chat routing.",
       "notes": "Call CancelEvent() to prevent VI:MP from broadcasting the line globally (for example, to implement proximity RP chat or mute filtering). Built-in PvP/admin/registered commands do not raise chatMessage.",
       "example": "AddEventHandler('chatMessage', function(id, name, msg)\n    CancelEvent()\n    -- re-broadcast only to players within 20 m\nend)"
+    },
+    {
+      "name": "gameEventTriggered",
+      "side": "client",
+      "source": "none",
+      "cancelable": false,
+      "params": [
+        {"name": "name", "type": "string", "desc": "CEventNetworkEntityDamage or CEventNetworkPlayerEnteredVehicle."},
+        {"name": "args", "type": "table", "desc": "Damage: [1] victim ped, [2] attacker (-1 if none or not known), [6] 1 if it died, [7] weapon hash (signed; 0 a vehicle or not known), [12] 1 for melee, [14] health points lost (VI:MP only), the rest 0. Entered vehicle: [1] player index, [2] vehicle."}
+      ],
+      "summary": "FiveM's game events for damage, deaths and getting into a vehicle, made by VI:MP from what it knows.",
+      "notes": "Vehicles and objects raise no damage event, and no other CEvent exists. See the client API's Game events for the differences from FiveM.",
+      "example": "AddEventHandler('gameEventTriggered', function(name, args)\n    if name == 'CEventNetworkEntityDamage' and args[6] == 1 and args[1] == PlayerPedId() then\n        print('killed by', args[2], 'with', args[7])\n    end\nend)"
     },
     {
       "name": "weaponDamageEvent",

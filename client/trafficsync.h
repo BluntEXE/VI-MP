@@ -1,6 +1,6 @@
 // S13-S16: Shared traffic (driven cars + parked cars, separate quotas/rates, parked car matching on entry,
 // and seamless handover when owner moves away; the handover is off for now).
-// Always on with a server that answers HELLO_TRAFFIC. Where two players' areas meet, one game makes the cars
+// On with a server that answers HELLO_TRAFFIC (vimp_worldsync on, with the people: npcsync.h). Where two players' areas meet, one game makes the cars
 // (npcowner.h, as for people): of the players who share cars, the one with the lowest id whose keep range
 // (traffic_radius + 25 m) reaches a place. Every other game there drops the cars it shares (GONE), removes them and
 // its game's own (with the people in them who are not players) and shows that player's copies instead: two games on
@@ -58,6 +58,7 @@ bool ours(const Entity& e) {
 constexpr float kKeepMargin = 25.0f;  // a shared car is kept up to traffic_radius + 25 m from its player
 
 inline bool active() { return g.active; }
+inline bool makes() { return g.active && g_cfg.trafficDensity > 0.0f; }  // our game makes cars to share (vimp_traffic_density)
 inline bool drivenActive() { return g.active && g.drivenOk; }
 inline bool parkedActive() { return g.active && g.parkedOk; }
 inline bool shares(uintptr_t p) { return g.byPtr.count(p) != 0; }
@@ -104,6 +105,12 @@ bool yieldsAt(float x, float y, float z) {
     return npcowner::yields(g_myId, g.myPos, at, g.others, g_cfg.trafficRadius, kKeepMargin);
 }
 
+// Whether the world sweeps leave a car of the game's own at a place, d metres from us, and who sits in it: it is shared
+// once it is near, unless another game makes the cars there or we share all we may.
+bool keepsAt(float x, float y, float z, float d) {
+    return makes() && (d > radius() || !full()) && !yieldsAt(x, y, z);
+}
+
 // A car of the game's own where another game makes the cars: the people in it who are not players, then the car.
 // false: one sits in it who is a player or a script's, so it stays.
 inline bool removeCar(Vehicle v) {
@@ -127,10 +134,8 @@ inline void onNode(uint16_t net, const std::vector<uint8_t>& d) {
 
 inline void hello() {
     reset();
-    if (g_cfg.trafficSync || g_cfg.parkedSync) {
-        g.asked = true;
-        sendBlob(KIND_HELLO_TRAFFIC, {});
-    }
+    g.asked = true;
+    sendBlob(KIND_HELLO_TRAFFIC, {});
 }
 
 inline bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
@@ -369,7 +374,7 @@ inline void step(Ped me, uint64_t now) {
         constexpr int kYieldDeletes = 8;  // the game's own cars removed a scan where another game makes them
         int deletes = 0;
         for (uintptr_t ptr : poolEntries(2, 2048)) {
-            if (skip.count(ptr) || g.byPtr.count(ptr)) continue;
+            if (skip.count(ptr) || g.byPtr.count(ptr) || trainsync::isTrainAt(ptr)) continue;
             float x = 0, y = 0, z = 0;
             if (!population::entityPos(ptr, x, y, z)) continue;
             float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);

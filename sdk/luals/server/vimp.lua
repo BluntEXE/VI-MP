@@ -238,6 +238,12 @@ function NetworkGetNetworkIdFromEntity(entity) end
 ---@param listener function #Callback(channel, message): 'script:<resource>' or 'server', and the line ending with a newline.
 function RegisterConsoleListener(listener) end
 
+--- Registers a Lua callback that the client can call in this resource.
+--- Validate all input on the server.
+---@param name string #Callback name in this resource, 1 to 128 bytes.
+---@param fn function #Handler receiving (playerId, ...). May yield and return multiple values.
+function RegisterServerCallback(name, fn) end
+
 --- Writes a file inside a started server resource directory.
 --- Server-only. Creates parent subdirectories automatically. With vimp_autoreload 1, writing inside a resource's own folder triggers a hot restart — use KVP/SQLite or a separate data resource instead.
 ---@param resourceName string #Name of a started resource.
@@ -324,6 +330,22 @@ function StopResource(resourceName) end
 ---@param playerId integer|string #Player server ID.
 ---@param reason string #Ban reason.
 function TempBanPlayer(playerId, reason) end
+
+--- Calls a client Lua callback and passes the result to fn. Timeout and cooldown are optional.
+--- Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown calls fn(nil, 'cooldown') without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.
+---@param name string|VimpCallbackOptions #Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds.
+---@param target integer|string #One connected player ID. Broadcasting is not supported.
+---@param fn function #Receives the returned values or nil and an error code.
+---@param ... any #MessagePack arguments.
+function TriggerClientCallback(name, target, fn, ...) end
+
+--- Calls a client Lua callback with optional timeout and cooldown, waiting in the current coroutine.
+--- Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown returns nil, 'cooldown' without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.
+---@param name string|VimpCallbackOptions #Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds.
+---@param target integer|string #One connected player ID. Broadcasting is not supported.
+---@param ... any #MessagePack arguments.
+---@return any #Returned values, or nil and an error code.
+function TriggerClientCallbackAwait(name, target, ...) end
 
 --- Sends a reliable network event from the server to one client or all clients (-1).
 --- TriggerClientEvent('chat:addMessage', target, msg) also prints directly into VI:MP's built-in chat (string or table with args, truncated at 150 chars).

@@ -116,7 +116,7 @@
         "entity",
         "bool"
       ],
-      "how": "Game build 1.0.2.1, read in the exe (2026-12-16, client/vehsync.h putBurnout): its handler sets bit 1 of the vehicle's word at +0xFC, next to the bit 2 that IS_VEHICLE_IN_BURNOUT reads. VI:MP's client uses it for a copy's burnout."
+      "how": "Game build 1.0.2.1, read in the exe (2026-12-16, client/vehsync.h putBurnout): its handler sets bit 1 of the vehicle's word at +0xFC, next to the bit 2 that IS_VEHICLE_IN_BURNOUT reads. With bit 1 set the game's own burnout (game+0x3D1F570) refuses to start (2026-12-23), so VI:MP's client no longer calls it."
     },
     "0x720E1FEEB8C2F549": {
       "name": "IS_SYSTEM_PAUSED",

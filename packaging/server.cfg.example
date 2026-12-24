@@ -48,8 +48,12 @@
 #sets gametype "Survival"
 
 # ---------------------------------------------------------------- Gameplay
-# World on each client: empty (default, players only + empty map sphere) or local (the game's own NPCs/traffic).
-#set vimp_world_mode "empty"
+# The game's own people (NPCs), traffic, parked cars and trains: on, the players share them and everyone sees the same ones;
+# off, there are none, only players and their cars. Default: off.
+#set vimp_worldsync "on"
+# With it on, how many there are, as a share of the game's usual number (0 to 1). 0: none of that kind. Default: 0.5.
+#set vimp_npc_density 0.5
+#set vimp_traffic_density 0.5
 # Who may hurt whom: on, opt-in, teams or off. Default: on.
 #   on = everyone can shoot everyone; opt-in = only players who typed /pvp;
 #   teams = /team N groups players and friendly fire is off; off = nobody gets hurt.
@@ -76,11 +80,7 @@
 #set vimp_server_log_dir "server-logs"
 #set vimp_server_log_total_mb 500
 
-# The game's own people (NPCs), traffic and parked cars are not shared for now: each game deletes its own, so every
-# player sees players and their cars only. vimp_npc_sync, vimp_traffic_sync and vimp_parked_sync are ignored, and so
-# are vimp_npc_handover, vimp_npc_in_vehicles and vimp_traffic_handover (handing them over to another player is not
-# available for now).
-# Hits on a shared person's copy go to its owner, whose game hurts it (on by default; off: copies are invincible).
+# Hits on a shared person's copy (vimp_worldsync) go to its owner, whose game hurts it (on by default; off: copies are invincible).
 #set vimp_npc_damage "on"
 # Minutes a vehicle no one drives stays in everyone's game, kept by the server (left parked, or its owner left).
 # 0: until the server stops (256 at most). Default: 30.
@@ -200,7 +200,8 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 #set vimp_npc_outfit_ref 1
 #set vimp_player_outfit_ref 0   # players' copies are dressed from their outfit asset by default (1); 0: from the items, 2: both
 #
-# Shared traffic and parked cars are off for now (see above); their limits, for when they come back:
+# With vimp_worldsync on: the most people, moving cars and parked cars one player shares, and from how far (metres):
+#set vimp_npc_max 24
 #set vimp_traffic_max 12
 #set vimp_parked_max 16
 #set vimp_traffic_radius 150
@@ -214,7 +215,10 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # 1 restarts a started resource when its files change. For development; leave off in production.
 #set vimp_autoreload 0
 # Seconds a resource's playerConnecting handler has to let a player in (deferrals). Default: 120.
+# A player filling in a form (presentCard) has at least 300.
 #set vimp_deferral_timeout 120
+# Default wait in milliseconds for Lua callback replies. Use setr for both server and clients.
+#setr vimp_callback_timeout_ms 5000
 
 # Resources to start, in this order. Each is a folder in the resources folder with an fxmanifest.lua.
 # "[category]" folders may group them. `stop <name>` here removes one from the list.

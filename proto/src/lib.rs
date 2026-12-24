@@ -17,6 +17,7 @@
 
 pub mod action_trace;
 pub mod blob;
+pub mod card;
 pub mod client;
 pub mod latent;
 mod queue;
@@ -226,8 +227,8 @@ pub const NODE_RIDE: u8 = 28;
 /// On a player, from its owner: the room of an interior it is in (`indoors`; client/indoors.h). The server passes it on
 /// as any node; an older client ignores it.
 pub const NODE_INDOORS: u8 = 29;
-/// On a vehicle, from its owner: the trailer it tows (`tow`; client/tow.h). The server passes it on as any node, and lets
-/// no one push that trailer away while the truck has a driver; an older client ignores it.
+/// On a vehicle, from its owner: the trailer it tows, or the car on its tow truck hook (`tow`; client/tow.h). The server
+/// passes it on as any node, and lets no one push that vehicle away while the truck has a driver; an older client ignores it.
 pub const NODE_TOW: u8 = 30;
 /// On a vehicle, from its owner: how full its petrol tank is (`fuel`; client/fuel.h). The server passes it on as any node;
 /// an older client ignores it.
@@ -257,13 +258,20 @@ pub fn read_emote(b: &[u8]) -> Option<(u32, u32, u32, u32)> {
     Some((v(0)?, v(1)?, v(2)?, v(3)?)).filter(|e| e.0 != 0 && e.1 != 0)
 }
 
-/// NODE_TOW: `u16` the trailer's net id, 0 none.
-pub fn tow(trailer: u16) -> Vec<u8> {
-    trailer.to_le_bytes().to_vec()
+/// How a NODE_TOW holds what it tows: a trailer's hitch, or a tow truck's hook.
+pub const TOW_TRAILER: u8 = 0;
+pub const TOW_HOOK: u8 = 1;
+
+/// NODE_TOW: `u16` the net id of what it tows, 0 none; `u8` TOW_TRAILER or TOW_HOOK (absent from an older client: a trailer).
+pub fn tow(towed: u16, how: u8) -> Vec<u8> {
+    let id = towed.to_le_bytes();
+    vec![id[0], id[1], how]
 }
 
-pub fn read_tow(b: &[u8]) -> Option<u16> {
-    Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]))
+/// The id and how it is held; a kind this build does not know reads as TOW_TRAILER.
+pub fn read_tow(b: &[u8]) -> Option<(u16, u8)> {
+    let how = if b.get(2) == Some(&TOW_HOOK) { TOW_HOOK } else { TOW_TRAILER };
+    Some((u16::from_le_bytes([*b.first()?, *b.get(1)?]), how))
 }
 
 pub const GRIME_BLOODY: u8 = 1;
@@ -323,8 +331,9 @@ mod ride_tests {
     /// The bytes client/tow_test.cpp checks too.
     #[test]
     fn tow_bytes() {
-        assert_eq!(tow(0x0102), [2, 1]);
-        assert_eq!((read_tow(&[2, 1]), read_tow(&[2])), (Some(0x0102), None));
+        assert_eq!(tow(0x0102, TOW_HOOK), [2, 1, 1]);
+        assert_eq!(read_tow(&tow(0x0102, TOW_HOOK)), Some((0x0102, TOW_HOOK)));
+        assert_eq!((read_tow(&[3, 1]), read_tow(&[3, 1, 77]), read_tow(&[2])), (Some((0x0103, 0)), Some((0x0103, 0)), None));
     }
 
     /// The bytes client/emote_test.cpp checks too.
@@ -1683,7 +1692,8 @@ pub fn read_weapon(d: &[u8]) -> Option<(u64, bool)> {
     Some((u64::from_le_bytes(d.get(0..8)?.try_into().ok()?), d.get(8).is_some_and(|b| b & 1 != 0)))
 }
 
-/// HEALTH: health points and dead.
+/// HEALTH: health points and dead. Then, from a game that counts its lives, u8 the number of this one: another after each
+/// death, so that a hit can say which it was thrown at (`blob::hit_life`).
 pub fn health(hp: i16, dead: bool) -> Vec<u8> {
     let mut v = hp.to_le_bytes().to_vec();
     v.push(dead as u8);
@@ -1692,6 +1702,11 @@ pub fn health(hp: i16, dead: bool) -> Vec<u8> {
 
 pub fn read_health(d: &[u8]) -> Option<(i16, bool)> {
     Some((i16::from_le_bytes(d.get(0..2)?.try_into().ok()?), *d.get(2)? != 0))
+}
+
+/// Which life of theirs a player's HEALTH is about; None: their game does not count them.
+pub fn read_life(d: &[u8]) -> Option<u8> {
+    d.get(3).copied()
 }
 
 /// SHOOT event data: where the shot went (x, y, z). Nothing is hit: it is shown, not simulated.
@@ -2082,8 +2097,16 @@ pub struct RelSend {
     pub srtt: Option<f64>,
     /// Round-trip variance (ms) for RFC 6298 RTO.
     pub rttvar: Option<f64>,
+    /// The round trip as items that went out more than once tell it, for when no other does (see `round_trip`).
+    rough: Option<f64>,
+    /// How many acks in a row covered only such items.
+    blind: u32,
     last_now: u64,
 }
+
+/// After this many acks in a row that covered only items sent more than once, the measured round trip is given up: the wait
+/// it makes is too short for any ack to come in time, and each item goes out again and again.
+const BLIND_ACKS: u32 = 4;
 
 #[derive(Debug)]
 struct Flight {
@@ -2092,8 +2115,9 @@ struct Flight {
     bulk: bool,
     /// When it last went out.
     sent: u64,
-    /// When it first went out, while it went out only once (an ack of a resent item says nothing of the round trip).
-    first: Option<u64>,
+    /// When it first went out, and whether it did again since (an ack does not say which of them it answers).
+    first: u64,
+    again: bool,
     /// Flagged for fast retransmit (a higher sequence was acked while this one was not): since when.
     fast: Option<u64>,
 }
@@ -2124,6 +2148,8 @@ impl Default for RelSend {
             coalesced: 0,
             srtt: None,
             rttvar: None,
+            rough: None,
+            blind: 0,
             last_now: 0,
         }
     }
@@ -2155,6 +2181,37 @@ impl RelSend {
             return;
         }
         self.bulk.extend(items);
+    }
+
+    /// Queues a blob of one piece that has nothing to do with the others and must not wait for them (a hit): ahead of every
+    /// bulk blob that has not begun and of all that waits behind it, after those of its kind.
+    pub fn push_ahead(&mut self, item: Item) {
+        let Item::Blob { kind, more: false, .. } = item else {
+            self.push(item);
+            return;
+        };
+        let whole = |i: &Item| matches!(i, Item::Blob { more: false, .. });
+        // Not into one half sent.
+        let mut at = if self.bulk_open { self.bulk.iter().position(whole).map_or(self.bulk.len(), |last| last + 1) } else { 0 };
+        at += self.bulk.range(at..).take_while(|i| whole(i) && matches!(i, Item::Blob { kind: k, .. } if *k == kind)).count();
+        if at == 0 {
+            self.unsent.push(item);
+        } else {
+            self.bulk.insert(at, item);
+        }
+    }
+
+    /// Empties the blobs of `kind` that were not acked yet: one that goes out from now on, again or for the first time, says
+    /// nothing. They keep their numbers, which what is behind them waits for.
+    pub fn void_blobs(&mut self, kind: u8) {
+        let flight = self.flight.values_mut().map(|f| &mut f.item);
+        for item in flight.chain(self.unsent.iter_mut()).chain(&mut self.bulk) {
+            if let Item::Blob { kind: k, data, .. } = item {
+                if *k == kind {
+                    data.clear();
+                }
+            }
+        }
     }
 
     /// How many bulk pieces wait to go (not counting those on the wire).
@@ -2218,7 +2275,7 @@ impl RelSend {
                     self.fast_resents += 1;
                     f.fast = None;
                 }
-                f.first = None;
+                f.again = true;
                 self.loss_ema = self.loss_ema * 0.9 + 0.1;
                 self.sent_total += 1;
                 f.sent = now_ms;
@@ -2263,7 +2320,7 @@ impl RelSend {
         self.loss_ema *= 0.95;
         self.sent_total += 1;
         self.next_check = self.next_check.min(now_ms + self.resend_after());
-        self.flight.insert(seq, Flight { item: item.clone(), bulk, sent: now_ms, first: Some(now_ms), fast: None });
+        self.flight.insert(seq, Flight { item: item.clone(), bulk, sent: now_ms, first: now_ms, again: false, fast: None });
         out.push((seq, item));
     }
 
@@ -2312,47 +2369,62 @@ impl RelSend {
         self.on_ack_at(upto, mask, now);
     }
 
-    fn acked(&mut self, s: u32, now: u64) {
-        if let Some(f) = self.flight.remove(&s) {
-            if f.bulk {
-                self.bulk_in_flight = self.bulk_in_flight.saturating_sub(1);
+    /// The round trip (ms), once an ack came: measured, or from when an item first went out if no wait is long enough to
+    /// measure it (200 ms or more: the server's far players), which is too long by a wait when that first one was lost.
+    pub fn round_trip(&self) -> Option<f64> {
+        self.srtt.or(self.rough)
+    }
+
+    /// A round trip measured (RFC 6298).
+    fn measured(&mut self, rtt: f64) {
+        match (self.srtt, self.rttvar) {
+            (Some(sr), Some(rv)) => {
+                let err = (sr - rtt).abs();
+                self.rttvar = Some(rv * 0.75 + err * 0.25);
+                self.srtt = Some(sr * 0.875 + rtt * 0.125);
             }
-            if let Some(t) = f.first {
-                let rtt = now.saturating_sub(t) as f64;
-                match (self.srtt, self.rttvar) {
-                    (Some(sr), Some(rv)) => {
-                        let err = (sr - rtt).abs();
-                        self.rttvar = Some(rv * 0.75 + err * 0.25);
-                        self.srtt = Some(sr * 0.875 + rtt * 0.125);
-                    }
-                    (Some(sr), None) => {
-                        self.rttvar = Some((sr - rtt).abs());
-                        self.srtt = Some(sr * 0.875 + rtt * 0.125);
-                    }
-                    _ => {
-                        self.srtt = Some(rtt);
-                        self.rttvar = Some(rtt * 0.5);
-                    }
-                }
-                // The wait changed with the round trip: look at what is in flight again.
-                self.next_check = 0;
+            (Some(sr), None) => {
+                self.rttvar = Some((sr - rtt).abs());
+                self.srtt = Some(sr * 0.875 + rtt * 0.125);
+            }
+            _ => {
+                self.srtt = Some(rtt);
+                self.rttvar = Some(rtt * 0.5);
             }
         }
+        // The wait changed with the round trip: look at what is in flight again.
+        self.next_check = 0;
     }
 
     /// An ACK that came at `now`: the items it covers are done, and those sent only once measure the round trip.
     pub fn on_ack_at(&mut self, upto: u32, mask: u32, now: u64) {
         self.last_now = self.last_now.max(now);
-        let covered: Vec<u32> = self.flight.range(..=upto).map(|(&s, _)| s).collect();
-        let mut highest_acked = upto;
+        let mut covered: Vec<u32> = self.flight.range(..=upto).map(|(&s, _)| s).collect();
+        covered.extend((0..32).filter(|i| mask & (1 << i) != 0).map(|i| upto.wrapping_add(2 + i)));
+        let highest_acked = if mask == 0 { upto } else { covered[covered.len() - 1] };
+        // An item that went out more than once measures nothing: the ack does not say which of the times it answers. The
+        // shortest of their waits, from the first, is as near as they get.
+        let (mut measured, mut rough) = (false, None);
         for s in covered {
-            self.acked(s, now);
+            let Some(f) = self.flight.remove(&s) else { continue };
+            if f.bulk {
+                self.bulk_in_flight = self.bulk_in_flight.saturating_sub(1);
+            }
+            let took = now.saturating_sub(f.first) as f64;
+            if f.again {
+                rough = Some(rough.map_or(took, |r: f64| r.min(took)));
+            } else {
+                measured = true;
+                self.measured(took);
+            }
         }
-        for i in 0..32 {
-            if mask & (1 << i) != 0 {
-                let s = upto.wrapping_add(2 + i);
-                self.acked(s, now);
-                highest_acked = s;
+        if measured {
+            (self.blind, self.rough) = (0, None);
+        } else if let Some(r) = rough {
+            self.blind += 1;
+            self.rough = Some(self.rough.map_or(r, |o| o * 0.875 + r * 0.125));
+            if self.blind >= BLIND_ACKS {
+                (self.srtt, self.rttvar) = (None, None);
             }
         }
         // Wrapped sequence numbers below `upto` (the range above misses them): as before, everything up to it.
@@ -3058,6 +3130,99 @@ mod tests {
         for (net, t) in &node_at {
             assert!(*t < (*net as u64 - 1) * 100 + 1500, "node {net} came at {t}");
         }
+    }
+
+    /// A round trip that grows past the wait it made (a line that fills up): every item went out again before its ack, so no
+    /// ack measured anything any more and the wait stayed as it was, ten copies of each. And one longer than any wait is
+    /// known all the same.
+    #[test]
+    fn a_round_trip_longer_than_the_wait_is_seen() {
+        let mut tx = RelSend { rto_mode: true, fast_retransmit: true, ..RelSend::default() };
+        let mut rx = RelRecv::default();
+        let mut wire: VecDeque<(u64, Msg)> = VecDeque::new();
+        // An item every 50 ms for `ms`, over a line this long there and back; how many copies went out of each.
+        let mut run = |tx: &mut RelSend, from: u64, ms: u64, trip: u64| {
+            let before = tx.sent_total;
+            for now in (from..from + ms).step_by(5) {
+                while wire.front().is_some_and(|w| w.0 <= now) {
+                    match wire.pop_front().unwrap().1 {
+                        Msg::Rel { seq, item } => drop(rx.on_rel(seq, item)),
+                        Msg::Ack { upto, mask } => tx.on_ack_at(upto, mask, now),
+                        _ => {}
+                    }
+                }
+                if now % 50 == 0 {
+                    tx.push(Item::Event { net: 1, t: now as u32, event: 1, data: vec![] });
+                }
+                let sent = tx.due(now, 64).into_iter().chain(rx.take_ack());
+                wire.extend(sent.map(|m| (now + trip / 2, m)));
+                wire.make_contiguous().sort_by_key(|w| w.0);
+            }
+            (tx.sent_total - before) as f64 / (ms / 50) as f64
+        };
+        assert!(run(&mut tx, 0, 5_000, 20) < 1.1);
+        assert_eq!(tx.round_trip().map(f64::round), Some(20.0));
+        let copies = run(&mut tx, 5_000, 10_000, 400);
+        assert!(copies < 3.5, "{copies:.1} copies of each");
+        assert_eq!(tx.round_trip().map(f64::round), Some(400.0));
+        assert!(run(&mut tx, 15_000, 5_000, 40) < 1.5);
+        assert!(tx.round_trip().is_some_and(|r| r < 60.0), "{:?}", tx.round_trip());
+    }
+
+    /// A blob queued ahead goes before the bulk ones that have not begun and before what waits behind them, but never between
+    /// the pieces of one half sent, nor before those of its kind queued so earlier.
+    #[test]
+    fn a_blob_queued_ahead_passes_the_bulk_that_waits() {
+        let mut tx = RelSend { bulk_bps: 1_000_000, bulk_window: 2, ..RelSend::default() };
+        let piece = |kind: u8, n: u8, more: bool| Item::Blob { kind, more, data: vec![n; 200] };
+        let mut now = 0;
+        // What goes out next, and its acks.
+        let mut next = |tx: &mut RelSend| -> Vec<u8> {
+            now += 100;
+            let out = tx.due(now, 64);
+            tx.on_ack_at(tx.next.wrapping_sub(1), 0, now);
+            out.iter().map(|m| if let Msg::Rel { item: Item::Blob { data, .. }, .. } = m { data[0] } else { panic!() }).collect()
+        };
+        tx.push_bulk(vec![piece(3, 1, true), piece(3, 2, true), piece(3, 3, false)]);
+        tx.push_bulk(vec![piece(3, 4, true), piece(3, 5, false)]);
+        tx.push(piece(4, 6, false));
+        tx.push_ahead(piece(18, 101, false));
+        assert_eq!(next(&mut tx), [101, 1, 2]);
+        tx.push_ahead(piece(18, 102, false));
+        tx.push_ahead(piece(18, 103, false));
+        assert_eq!(next(&mut tx), [3, 102]);
+        tx.push_ahead(piece(18, 104, false));
+        assert_eq!([next(&mut tx), next(&mut tx), next(&mut tx)].concat(), [103, 104, 4, 5, 6]);
+        tx.push_ahead(piece(18, 105, false));
+        assert_eq!(next(&mut tx), [105]);
+    }
+
+    #[test]
+    fn a_voided_blob_says_nothing_when_it_comes_and_holds_nothing_back() {
+        let blob = |kind, n: u8| Item::Blob { kind, more: false, data: vec![n; 4] };
+        let mut tx = RelSend { bulk_bps: 1_000_000, ..RelSend::default() };
+        let mut rx = RelRecv::default();
+        for it in [blob(18, 1), blob(8, 2), blob(18, 3)] {
+            tx.push(it);
+        }
+        // The first comes; the second and third are lost.
+        let sent = tx.due(0, 64);
+        let Msg::Rel { seq, item } = sent[0].clone() else { panic!() };
+        assert_eq!(rx.on_rel(seq, item), [blob(18, 1)]);
+        // One more waits its turn, and one behind a big blob.
+        tx.push(blob(18, 4));
+        tx.push_bulk((0..2).map(|n| Item::Blob { kind: 15, more: n == 0, data: vec![n; 200] }).collect());
+        tx.push(blob(18, 5));
+        tx.void_blobs(18);
+        let came: Vec<Item> = (1..20).flat_map(|n| tx.due(n * 200, 64)).flat_map(|m| {
+            let Msg::Rel { seq, item } = m else { panic!() };
+            rx.on_rel(seq, item)
+        }).collect();
+        let empty = Item::Blob { kind: 18, more: false, data: vec![] };
+        let of = |kind: u8| came.iter().filter(|i| matches!(i, Item::Blob { kind: k, .. } if *k == kind)).cloned().collect::<Vec<_>>();
+        assert_eq!(of(18), [empty.clone(), empty.clone(), empty]);
+        assert_eq!(of(8), [blob(8, 2)]);
+        assert_eq!(of(15).len(), 2);
     }
 
     #[test]

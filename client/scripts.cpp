@@ -73,6 +73,7 @@ extern "C" {
 #include "latent.h"
 #include "bodynames.h"
 #include "colshape.h"
+#include "gameevents.h"
 #include "mapper.h"
 #include "keyheld.h"
 
@@ -137,6 +138,7 @@ struct Vm {
     // SetGameKeyboardBlocked(true): the game reads no keyboard (nor the pad's d-pad, A and B) while this is set,
     // from the next frame until false or the resource stops. Keys bound by scripts still work.
     bool blockKeys = false;
+    bool gameEvents = false;  // it listens to gameEventTriggered
     // SetGameMouseBlocked(true): the game reads no mouse (the camera does not turn, clicks do not reach it) while
     // this is set, from the next frame until false or the resource stops (mouseblock.h).
     bool blockMouse = false;
@@ -1649,6 +1651,13 @@ void kvpSave(Vm* vm) {
 int h_resource_name(lua_State* L) { lua_pushstring(L, vmOf(L)->name.c_str()); return 1; }
 int h_is_server(lua_State* L) { lua_pushboolean(L, 0); return 1; }
 int h_now(lua_State* L) { lua_pushinteger(L, static_cast<lua_Integer>(GetTickCount64() - g_start)); return 1; }
+
+// Keep callback IDs distinct across resource restarts, including restarts in the same tick.
+int h_next_callback_id(lua_State* L) {
+    static std::atomic<int64_t> next{1};
+    lua_pushinteger(L, next.fetch_add(1, std::memory_order_relaxed));
+    return 1;
+}
 // GetVimpServerTime(): the server's clock, nil until the game has heard from it.
 int h_server_time(lua_State* L) {
     int64_t ms = 0;
@@ -2529,6 +2538,11 @@ int h_pause_menu(lua_State* L) {
     lua_pushboolean(L, g_env.pauseMenu && g_env.pauseMenu());
     return 1;
 }
+int h_game_event_registered(lua_State* L) {
+    vmOf(L)->gameEvents = lua_toboolean(L, 1) != 0;
+    return 0;
+}
+
 int h_block_pause(lua_State*) {
     if (g_env.blockPause) g_env.blockPause();
     return 0;
@@ -2632,6 +2646,86 @@ int h_page_texture_copies(lua_State* L) {
     const int slot = pageSlot(L, 1);
     lua_pushinteger(L, slot >= 0 ? pagetex::copies(slot) : 0);
     return 1;
+}
+
+// ---- DUI (nui.h, dui_surface.h): CreateDui and what goes with it ----------------------------------------
+const std::map<std::string, std::string>* duiFiles(const std::string& asked, std::string& name) {
+    for (const auto& [res, files] : g_files)
+        if (_stricmp(res.c_str(), asked.c_str()) == 0) {
+            name = res;
+            return &files;
+        }
+    return nullptr;
+}
+// A DUI's number from Lua; 0 (none) for anything else.
+uint32_t duiId(lua_State* L) {
+    int ok = 0;
+    const lua_Integer v = lua_tointegerx(L, 1, &ok);
+    return ok && v > 0 && v <= 0xFFFFFFFFll ? static_cast<uint32_t>(v) : 0;
+}
+int duiSide(lua_State* L, int i) {
+    const lua_Number v = lua_tonumber(L, i);
+    return v >= 1 && v <= 65535 ? static_cast<int>(v) : 0;
+}
+int h_dui_create(lua_State* L) {
+    size_t n = 0;
+    const char* url = luaL_checklstring(L, 1, &n);
+    std::string why;
+    const uint32_t id = nui::duiCreate(vmOf(L)->name, std::string(url, n), duiSide(L, 2), duiSide(L, 3), duiFiles, why);
+    lua_pushinteger(L, id);
+    if (!id) logLine("scripts: " + vmOf(L)->name + ": CreateDui: " + why);
+    return 1;
+}
+int h_dui_destroy(lua_State* L) {
+    nui::duiDestroy(duiId(L));
+    return 0;
+}
+int h_dui_available(lua_State* L) {
+    lua_pushboolean(L, nui::duiAvailable(duiId(L)));
+    return 1;
+}
+int h_dui_url(lua_State* L) {
+    size_t n = 0;
+    const char* url = luaL_checklstring(L, 2, &n);
+    nui::duiUrl(duiId(L), std::string(url, n), duiFiles);
+    return 0;
+}
+int h_dui_message(lua_State* L) {
+    size_t n = 0;
+    const char* json = luaL_checklstring(L, 2, &n);
+    nui::duiMessage(duiId(L), std::string(json, n));
+    return 0;
+}
+int h_dui_mouse(lua_State* L) {
+    const char* kind = luaL_checkstring(L, 2);
+    nui::duiMouse(duiId(L), kind, luaL_optstring(L, 3, "0"), luaL_optstring(L, 4, "0"));
+    return 0;
+}
+// (dui[, width, height[, perSecond]]) -> true, width, height; or false, why. No size: one of its own.
+int h_dui_texture(lua_State* L) {
+    std::string why;
+    uint32_t w = 0, h = 0;
+    bool ok = true;
+    if (!lua_isnoneornil(L, 2) || !lua_isnoneornil(L, 3)) {
+        w = static_cast<uint32_t>(duiSide(L, 2));
+        h = static_cast<uint32_t>(duiSide(L, 3));
+        ok = w && h;
+        if (!ok) why = "the texture is 16 to 4096 pixels a side";
+    }
+    const lua_Number rate = luaL_optnumber(L, 4, 30);
+    ok = ok && nui::duiTexture(duiId(L), w, h, rate >= 0 && rate <= 120 ? static_cast<uint32_t>(rate) : 30u, why);
+    lua_pushboolean(L, ok);
+    if (!ok) {
+        lua_pushstring(L, why.c_str());
+        return 2;
+    }
+    lua_pushinteger(L, w);
+    lua_pushinteger(L, h);
+    return 3;
+}
+int h_dui_texture_clear(lua_State* L) {
+    nui::duiClearTexture(duiId(L));
+    return 0;
 }
 
 // ---- NUI (nui.h) -------------------------------------------------------------------------------------
@@ -3818,6 +3912,10 @@ bool csFile(const std::string& res, const std::string& name, std::string& out) {
 
 void stopResource(const std::string& name);
 
+// onOwnPage.
+std::string g_ownPage;
+void (*g_ownPageCalled)(const std::string&, const std::string&) = nullptr;
+
 // Shows the loading screen's page (loadscreen.h): from the launcher's folder as the game starts, or as its resource
 // starts when the player came without it.
 void openLoadscreen(const std::string& res, const std::string& page, const std::map<std::string, std::string>& files,
@@ -3912,6 +4010,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"cancel_event", h_cancel_event}, {"was_canceled", h_was_canceled},
         {"trigger_server_latent", h_trigger_server_latent},
         {"call_export", h_call_export}, {"call_ref", h_call_ref}, {"register_command", h_register_command},
+        {"next_callback_id", h_next_callback_id},
         {"execute", h_execute}, {"get_convar", h_get_convar}, {"set_convar", h_set_convar},
         {"state_get", h_state_get}, {"state_set", h_state_set}, {"players", h_players},
         {"player_name", h_player_name}, {"player_ped", h_player_ped}, {"native", h_native},
@@ -3943,11 +4042,12 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"vehicle_sign", h_vehicle_sign},
         {"nui_has_page", h_nui_has_page}, {"screenshot", h_screenshot}, {"spawn_ped", h_spawn_ped}, {"play_ped_anim", h_play_ped_anim}, {"spawn_vehicle", h_spawn_vehicle}, {"give_weapon", h_give_weapon}, {"remove_weapon", h_remove_weapon}, {"remove_all_weapons", h_remove_all_weapons}, {"create_world_marker", h_create_world_marker}, {"delete_world_marker", h_delete_world_marker}, {"set_player_outfit", h_set_player_outfit}, {"get_player_outfit", h_get_player_outfit},
         {"get_player_outfit_now", readOutfit<false>}, {"get_player_outfit_components", readOutfit<true>}, {"spawn_result", h_spawn_result}, {"spawn_object", h_spawn_object}, {"object_result", h_object_result}, {"model_key", h_model_key},
-        {"delete_entity", h_delete_entity}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
+        {"delete_entity", h_delete_entity}, {"entity_screen", h_entity_screen}, {"pause_menu", h_pause_menu}, {"press_phone", h_press_phone}, {"phone_pose", h_phone_pose}, {"press_game_key", h_press_game_key}, {"page_texture", h_page_texture}, {"dui_create", h_dui_create}, {"dui_destroy", h_dui_destroy}, {"dui_available", h_dui_available}, {"dui_url", h_dui_url}, {"dui_message", h_dui_message}, {"dui_mouse", h_dui_mouse}, {"dui_texture", h_dui_texture}, {"dui_texture_clear", h_dui_texture_clear}, {"page_texture_copies", h_page_texture_copies}, {"page_texture_info", h_page_texture_info}, {"page_texture_pause", h_page_texture_pause}, {"page_texture_clear", h_page_texture_clear}, {"block_pause", h_block_pause}, {"open_frontend", h_open_frontend}, {"ground_z", h_ground_z}, {"entity_model", h_entity_model}, {"entity_model_name_hash", h_entity_model_name_hash},
         {"loaded_vehicle_models", h_loaded_vehicle_models},
         {"colshape_create", h_colshape_create}, {"colshape_delete", h_colshape_delete}, {"colshape_kind", h_colshape_kind},
         {"colshape_data", h_colshape_data}, {"colshape_contains", h_colshape_contains}, {"colshape_detect", h_colshape_detect},
         {"colshape_detects", h_colshape_detects}, {"entities_near", h_entities_near},
+        {"game_event_registered", h_game_event_registered},
         {"set_player_model", h_set_player_model}, {"player_model_state", h_player_model_state}, {"rt_ref", h_rt_ref},
         {"prof_on", h_prof_on}, {"prof_enter", h_prof_enter}, {"prof_leave", h_prof_leave}, {"prof_exit", h_prof_exit},
         {"fn_where", h_fn_where},
@@ -3977,11 +4077,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     const bool hasJs = std::any_of(scriptsList.begin(), scriptsList.end(), isJsFile);
     const bool hasCs = std::any_of(scriptsList.begin(), scriptsList.end(), isCsFile);
     if (hasJs && !js::ready()) logLine("scripts: " + name + ": its JavaScript files are left out (JavaScript is off here)");
-    // Client C# has no sandbox: it runs only for a server the player named in `cs`, checked here on the client,
-    // not trusted from the server (which could send .net.dll files to a game that never said HELLO_CS).
-    const bool csHere = hasCs && cs::ready() && g_env.csAllowed && g_env.csAllowed();
-    if (hasCs && !cs::ready()) logLine("scripts: " + name + ": its C# assemblies are left out (C# is off here)");
-    else if (hasCs && !csHere) logLine("scripts: " + name + ": its C# assemblies are left out (this server is not in cs= of vimp.ini)");
+    const bool csHere = hasCs && cs::ready();
+    if (hasCs && !csHere) logLine("scripts: " + name + ": its C# assemblies are left out (C# does not run here)");
     if ((hasJs && js::ready()) || csHere) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, hostRef);
         lua_setglobal(L, "__host");
@@ -4317,6 +4414,7 @@ void init(const Env& env, const std::string& dataDir) {
     g_dataDir = dataDir;
     g_enabled = env.enabled;
     nui::init(env.nuiHost, env.log, env.nuiIngame, env.nuiCursor, env.nuiFrame, env.devtoolsOff);
+    nui::mediaInit(dataDir + "vimp-nui-media.txt", env.serverAddress);  // no resource's data folder: the dot is in no name
     nui::onConsole([](const std::string& res, int level, const std::string& text) {
         const std::string line = "nui: [" + res + "] " + text;
         if (g_env.say) g_env.say(line, level == 2 ? concore::ERR : level == 1 ? concore::WARN : concore::INFO);
@@ -4356,6 +4454,11 @@ void init(const Env& env, const std::string& dataDir) {
             openLoadscreen(f.res, f.page, f.files, f.manual, f.message, "from the launcher's folder");
         else logLine("loadscreen: the launcher's folder is not usable: " + why);
     }
+}
+
+void onOwnPage(const std::string& page, void (*called)(const std::string&, const std::string&)) {
+    g_ownPage = page;
+    g_ownPageCalled = called;
 }
 
 bool caching() { return g_enabled && !g_cacheDir.empty(); }
@@ -4571,6 +4674,10 @@ void tick() {
         });
     }
     nui::poll([&](const std::string& res, const std::string& name, const std::string& body, uint32_t id, const std::string& metadata) {
+        if (g_ownPageCalled && res == g_ownPage) {
+            nui::reply(id, "");
+            return g_ownPageCalled(name, body);
+        }
         Vm* vm = pageVm(res);
         if (!vm) return nui::reply(id, "");
         callIn(vm, "NUI callback", name, "__vimp_nui_call", [&](lua_State* L) {
@@ -4861,6 +4968,14 @@ JoinProgress joinProgress() {
     j.log.assign(g_joinLog.begin(), g_joinLog.end());
     return j;
 }
+
+bool gameEventsWanted() {
+    return std::any_of(g_vms.begin(), g_vms.end(), [](const auto& v) { return v->gameEvents; });
+}
+void gameEvent(const std::string& name, const std::vector<int64_t>& args) {
+    dispatch("gameEventTriggered", gevents::pack(name, args), 0, false, nullptr);
+}
+int handle(const Entity& e) { return handleOf(e); }
 
 uint64_t worldTouchedAgoMs() {
     uint64_t at = g_worldTouchedAt.load(std::memory_order_relaxed);

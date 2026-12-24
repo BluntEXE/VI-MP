@@ -999,7 +999,7 @@ fn server_address(ctx: &Ctx, given: Option<String>) -> String {
     }
 }
 
-/// The game exe: --game, the config's, the one the layer knows (larp's game-dir.txt, Raptor's game-path.txt).
+/// The game exe: --game, the config's, the one the layer knows (larp's game-dir.txt, Raptor's game-path.txt) or AmericasLauncher's.
 fn game_exe(ctx: &Ctx, rt: &Runtime, given: Option<String>) -> Result<PathBuf, String> {
     if let Some(g) = given {
         let p = PathBuf::from(g);
@@ -1911,7 +1911,7 @@ fn drop_stale_pin_at(ctx: &mut Ctx, cur: &str) -> bool {
 /// newest there (update::pick_for).
 fn cmd_pick(ctx: &mut Ctx, to: Option<String>, check: bool, force: bool, for_server: bool) -> ExitCode {
     let cur = update::current();
-    println!("VI:MP {cur}: asking GitHub ({}) for its releases...", update::REPO);
+    println!("VI:MP {cur}: asking for its releases...");
     let list = match update::releases() {
         Ok(l) => l,
         Err(e) => return fail(e),
@@ -2034,7 +2034,7 @@ fn cmd_update(ctx: &mut Ctx, a: &mut Args) -> ExitCode {
     }
     // --check says only its answer: other launchers show it as it is.
     if !check {
-        println!("VI:MP {cur}: asking GitHub ({}) for the latest {channel} release...", update::REPO);
+        println!("VI:MP {cur}: asking for the latest {channel} release...");
     }
     let rel = match update::latest(channel) {
         Ok(r) => r,

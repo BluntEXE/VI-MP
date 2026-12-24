@@ -77,6 +77,14 @@ function ClearVimpPageTexture(slot) end
 ---@return integer #Unique incrementing submix handle usable with MumbleSetSubmixForServerId().
 function CreateAudioSubmix(name) end
 
+--- Opens a web page that is not on the screen, to be shown on an object of the world.
+--- Up to 8 at once for all the resources together. It goes with the resource that made it. GTA VI has no runtime textures: put it on an object with SetVimpDuiOnEntity.
+---@param url string #nui://<resource>/<file>, https://cfx-nui-<resource>/<file>, or any http(s) address.
+---@param width integer #Pixels, 16 to 4096.
+---@param height integer #Pixels, 16 to 4096.
+---@return integer #The DUI, or 0 when it could not be made (the reason is in vimp.log).
+function CreateDui(url, width, height) end
+
 --- Spawns a GTA VI vehicle asynchronously and yields the script thread until ready.
 --- Call from a thread that can yield. Both (model, x, y, z, heading, plate) and (model, vector3, heading, plate) accept an optional plate. FiveM's networking booleans after heading are ignored. A vehicle without plate support still spawns. Check the result with GetVehicleNumberPlateText.
 ---@overload fun(model: VimpModelKey|string, pos: VimpVector3, heading?: number, plate?: string): integer
@@ -111,6 +119,11 @@ function DeletePed(entity) end
 ---@param entity integer #Entity handle to delete.
 function DeleteVehicle(entity) end
 
+--- Closes the page of a DUI.
+--- Call it before you delete the object that shows it: the game frees the object's texture with it.
+---@param dui integer #What CreateDui returned.
+function DestroyDui(dui) end
+
 --- Compatibility no-op stub for FiveM scripts.
 --- Use GTA VI's native DisableControlAction / PAD natives via Citizen.InvokeNative when available for specific inputs.
 ---@param padIndex integer #Pad index.
@@ -133,6 +146,12 @@ function GetActivePlayers() end
 --- IPv6 addresses use brackets, as in [::1]:7788. The address may be private, so avoid sending it to telemetry.
 ---@return string|nil #Numeric UDP address and port, or nil when disconnected.
 function GetCurrentServerEndpoint() end
+
+--- FiveM's name for the picture of a DUI.
+--- In FiveM it goes to CreateRuntimeTextureFromDuiHandle, which VI:MP does not have; use SetVimpDuiOnEntity.
+---@param dui integer #What CreateDui returned.
+---@return string #'dui_' and the number.
+function GetDuiHandle(dui) end
 
 --- Finds the ground Z elevation beneath a 3D world position.
 --- Wraps GTA VI's GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD to return (found, z) like FiveM.
@@ -307,6 +326,12 @@ function IsDisabledRawKeyReleased(vkCode) end
 ---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
 ---@return boolean #Whether the key is not held.
 function IsDisabledRawKeyUp(vkCode) end
+
+--- Whether a DUI has a picture to show.
+--- Messages sent earlier wait for the page.
+---@param dui integer #What CreateDui returned.
+---@return boolean #True once its page has loaded and draws.
+function IsDuiAvailable(dui) end
 
 --- Says whether the idle camera is allowed.
 ---@return boolean #Whether a resource turned the idle camera on.
@@ -555,6 +580,12 @@ function PressVimpGameKey(vk) end
 ---@return string #Why not, when false.
 function RebuildPlayerOutfit() end
 
+--- Registers a Lua callback that the server can call in this resource.
+--- The server must treat client results as untrusted.
+---@param name string #Callback name in this resource, 1 to 128 bytes.
+---@param fn function #Handler receiving (...). May yield and return multiple values.
+function RegisterClientCallback(name, fn) end
+
 --- Binds a keyboard key to a client command registered with RegisterCommand().
 --- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
 ---@param commandString string #Command to execute (prefix '+' runs +cmd on press and -cmd on release).
@@ -628,6 +659,38 @@ function ResetPedBody(ped) end
 ---@return boolean|nil #True if the equipment already matched or the refit was submitted.
 ---@return string|nil #Reason if the request failed.
 function RestoreVehicleTuning(vehicle, token) end
+
+--- Sends a message event to the page of a DUI.
+--- The page receives it as window's 'message' event, with the value in event.data.
+---@param dui integer #What CreateDui returned.
+---@param jsonString string #JSON text. VI:MP also takes a table.
+function SendDuiMessage(dui, jsonString) end
+
+--- Presses a mouse button in a DUI, where its mouse is.
+--- A click is a SendDuiMouseDown and a SendDuiMouseUp.
+---@param dui integer #What CreateDui returned.
+---@param button string #'left', 'right' or 'middle'.
+function SendDuiMouseDown(dui, button) end
+
+--- Moves the mouse of a DUI.
+--- The page sees a mouse of its own; the player's cursor does not move.
+---@param dui integer #What CreateDui returned.
+---@param x integer #Pixels from the left of the DUI.
+---@param y integer #Pixels from its top.
+function SendDuiMouseMove(dui, x, y) end
+
+--- Lets go of a mouse button in a DUI.
+--- A click is a SendDuiMouseDown and a SendDuiMouseUp.
+---@param dui integer #What CreateDui returned.
+---@param button string #'left', 'right' or 'middle'.
+function SendDuiMouseUp(dui, button) end
+
+--- Turns the mouse wheel in a DUI, where its mouse is.
+--- 120 is one step of a wheel.
+---@param dui integer #What CreateDui returned.
+---@param deltaY integer #Vertical: 120 is a step up.
+---@param deltaX integer #Horizontal.
+function SendDuiMouseWheel(dui, deltaY, deltaX) end
 
 --- Sends a message to the server's loading screen page (the resource with `loadscreen` in its fxmanifest).
 --- The page shows from the first moment of the join (docs/NUI.md). Received in JS via window.addEventListener('message', ...).
@@ -704,6 +767,12 @@ function SetDiscordRichPresenceAssetSmallText(text) end
 --- Shown only when the corresponding image is set.
 ---@param text string #Tooltip, up to 128 characters.
 function SetDiscordRichPresenceAssetText(text) end
+
+--- Opens another address in a DUI.
+--- An address that is not allowed changes nothing.
+---@param dui integer #What CreateDui returned.
+---@param url string #As in CreateDui.
+function SetDuiUrl(dui, url) end
 
 --- Turns the game's idle camera on or off for the local player.
 --- Off unless a resource turns it on, and off again when that resource stops. Slow-motion crash and kill cameras stay off either way.
@@ -823,6 +892,26 @@ function SetVehicleSignText(vehicle, text) end
 ---@return string|nil #Reason if the request failed.
 function SetVehicleTuningPart(vehicle, slot, item) end
 
+--- Shows a DUI on the screen of an object, in place of FiveM's runtime textures.
+--- The object's model must have a screen the game can draw on (_GET_RENDERTARGET_HASH_OF_ENTITY). One DUI can be on several objects. Before you delete the object call SetVimpDuiTexture(dui) or DestroyDui(dui).
+---@param dui integer #What CreateDui returned.
+---@param entity integer #An object with a screen, such as a television made with CreateObject.
+---@param target? integer #Which of the object's screens (default 0).
+---@param perSecond? integer #New pictures a second (default 30).
+---@return boolean #True when it is set.
+---@return string #Why not, when ok is false.
+function SetVimpDuiOnEntity(dui, entity, target, perSecond) end
+
+--- Shows a DUI in every game texture of the given size, for a render target the script made itself.
+--- Use a size nothing else in the game has (not 1280x720, for one). The whole DUI is shown, scaled to it. Without a size it takes the DUI off, which is needed before the object that shows it is deleted.
+---@param dui integer #What CreateDui returned.
+---@param texWidth? integer #Width in pixels of the game textures to fill; nothing takes the DUI off every texture.
+---@param texHeight? integer #Height in pixels of the game textures to fill.
+---@param perSecond? integer #New pictures a second (default 30).
+---@return boolean #True when it is set.
+---@return string #Why not, when ok is false.
+function SetVimpDuiTexture(dui, texWidth, texHeight, perSecond) end
+
 --- Gives one object a screen texture of its own (_SET_ENTITY_RENDER_TARGETS), which the game renders every frame.
 --- Script render targets (_ALLOCATE_RENDER_TARGET) are one texture for every object of a script; this one is the object's. With SetVimpPageTexture slots of the same sizes, each television shows its own page. Clear the slot before deleting the object: the game frees the texture with it.
 ---@param entity integer #The object, such as a television made with CreateObject.
@@ -873,6 +962,20 @@ function TriggerLatentServerEvent(eventName, bps, ...) end
 ---@param len integer #Payload length.
 ---@param bps integer #Maximum upload rate in bytes per second (0 defaults to 25000).
 function TriggerLatentServerEventInternal(eventName, payload, len, bps) end
+
+--- Calls a server Lua callback and passes the result to fn. Timeout and cooldown are optional.
+--- Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown calls fn(nil, 'cooldown') without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.
+---@param name string|VimpCallbackOptions #Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds.
+---@param fn function #Receives the returned values or nil and an error code.
+---@param ... any #MessagePack arguments.
+function TriggerServerCallback(name, fn, ...) end
+
+--- Calls a server Lua callback with optional timeout and cooldown, waiting in the current coroutine.
+--- Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown returns nil, 'cooldown' without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.
+---@param name string|VimpCallbackOptions #Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds.
+---@param ... any #MessagePack arguments.
+---@return any #Returned values, or nil and an error code.
+function TriggerServerCallbackAwait(name, ...) end
 
 --- Sends a reliable network event from the client to the server.
 --- Subject to server rate limiters (rateLimiter_netEvent_rate, rateLimiter_netEventFlood_rate, rateLimiter_netEventSize_rate).

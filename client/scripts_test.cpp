@@ -23,6 +23,7 @@
 #include "nui.h"
 #include "blip_legend.h"
 #include "blip_scale.h"
+#include "gameevents.h"
 #include "kvp_namespace.h"
 #include "scripts.h"
 #include "scriptvehiclejobs.h"
@@ -1347,6 +1348,98 @@ void expectLines(const std::vector<std::string>& lines, const char* text, int n)
     ++g_errors;
 }
 
+// Requests and replies use the same event format in both directions. Feed the client's outgoing
+// blobs back as server events so both halves run through the real serializer and script scheduler.
+int callbackTest() {
+    using Blob = std::vector<uint8_t>;
+    static std::vector<Blob> sent;
+    scripts::Env env;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        g_shownLines.push_back(line);
+    };
+    env.sendBlob = [](uint8_t kind, const Blob& body) {
+        if (kind == 2) sent.push_back(body);
+    };
+    auto deliver = [](const char* name, size_t count) {
+        std::vector<Blob> batch;
+        batch.swap(sent);
+        if (batch.size() != count) {
+            std::printf("expected %zu %s events, got %zu\n", count, name, batch.size());
+            ++g_errors;
+        }
+        Blob prefix;
+        putTestString(prefix, name);
+        for (const auto& body : batch) {
+            if (body.size() <= prefix.size() || std::memcmp(body.data(), prefix.data(), prefix.size())) ++g_errors;
+            scripts::onBlob(2, body);
+        }
+        scripts::tick();
+        return batch;
+    };
+    scripts::init(env, ".");
+    startTestResource("other", "RegisterClientCallback('echo', function() error('wrong resource') end)");
+    startTestResource("cb", R"lua(
+        RegisterClientCallback('echo', function(...) Wait(0) return ... end)
+        local options = { name = 'echo', timeout = 1500, cooldown = 300 }
+        TriggerServerCallback(options, function(...)
+            local r = table.pack(...)
+            assert(r.n == 4 and r[1] == false and r[2] == nil and r[3] == 'ok' and r[4] == nil)
+            print('async result')
+        end, false, nil, 'ok', nil)
+        TriggerServerCallback(options, function(value, why)
+            assert(value == nil and why == 'cooldown')
+            print('async cooldown')
+        end)
+        local value, why = TriggerServerCallbackAwait(options)
+        assert(value == nil and why == 'cooldown')
+        print('await cooldown')
+        TriggerServerCallback('missing', function(value, why)
+            assert(value == nil and why == 'not_found')
+            print('missing method')
+        end)
+        local r = table.pack(TriggerServerCallbackAwait('echo', 42, nil, true, nil))
+        assert(r.n == 4 and r[1] == 42 and r[2] == nil and r[3] == true and r[4] == nil)
+        print('await result')
+    )lua");
+    expectLines(g_shownLines, "cooldown", 0);
+    scripts::tick();
+    expectLines(g_shownLines, "async cooldown", 1);
+    expectLines(g_shownLines, "await cooldown", 1);
+    deliver("__vimp_cb:req:cb", 3);  // 'missing' replies first, the echo handlers yield.
+    const auto replies = deliver("__vimp_cb:res:cb", 3);
+    for (const auto& body : replies) scripts::onBlob(2, body);
+    scripts::tick();
+    expectLines(g_shownLines, "async result", 1);
+    expectLines(g_shownLines, "missing method", 1);
+    expectLines(g_shownLines, "await result", 1);
+
+    scripts::onBlob(5, Blob{'c', 'b'});
+    startTestResource("cb", R"lua(
+        RegisterClientCallback('echo', function(v) return v end)
+        assert(TriggerServerCallbackAwait('echo', 'fresh') == 'fresh')
+        print('after restart')
+        local value, why = TriggerServerCallbackAwait({ name = 'echo', timeout = 1 })
+        assert(value == nil and why == 'timeout')
+        print('custom timeout')
+    )lua");
+    scripts::tick();
+    for (const auto& body : replies) scripts::onBlob(2, body);
+    scripts::tick();
+    expectLines(g_shownLines, "after restart", 0);
+    deliver("__vimp_cb:req:cb", 1);
+    deliver("__vimp_cb:res:cb", 1);
+    expectLines(g_shownLines, "after restart", 1);
+    Sleep(32);  // Past the short deadline even with a coarse tick clock.
+    scripts::tick();
+    expectLines(g_shownLines, "custom timeout", 1);
+    deliver("__vimp_cb:req:cb", 1);
+    deliver("__vimp_cb:res:cb", 1);
+    expectLines(g_shownLines, "script error", 0);
+    scripts::reset();
+    return g_errors ? 1 : 0;
+}
+
 std::vector<scripts::Env::Shared> g_around;
 
 Entity fakeEntity(uint64_t n) {
@@ -2013,6 +2106,41 @@ int networkTest() {
 
 }  // namespace
 
+// gameEventTriggered: wanted only while a resource listens, and its arguments as FiveM's scripts read them.
+int gameEventTest() {
+    scripts::Env env;
+    int seen = 0;
+    static int* count = &seen;
+    env.log = [](const char* line) {
+        std::printf("%s\n", line);
+        if (std::strstr(line, "script error")) ++g_errors;
+        if (std::strstr(line, "damage seen")) ++*count;
+    };
+    scripts::init(env, ".");
+    if (scripts::gameEventsWanted()) ++g_errors;
+    startTestResource("deaths", R"lua(
+        local h
+        h = AddEventHandler('gameEventTriggered', function(name, args)
+            assert(name == 'CEventNetworkEntityDamage' and #args == 14)
+            assert(args[1] > 0 and args[2] == -1 and args[6] == 1 and args[7] == GetHashKey('weapon_unarmed') and args[12] == 1)
+            assert(args[3] == 0 and args[14] == 25)
+            print('damage seen')
+            RemoveEventHandler(h)
+        end)
+    )lua");
+    if (!scripts::gameEventsWanted()) ++g_errors;
+    Entity ped{};
+    ped.a = 0x5000, ped.b = 7;
+    const auto args = gevents::damageArgs(scripts::handle(ped), 0, {0, 0xA2719263u, 25, true}, true);
+    scripts::gameEvent("CEventNetworkEntityDamage", args);
+    if (scripts::gameEventsWanted()) ++g_errors;
+    scripts::gameEvent("CEventNetworkEntityDamage", args);
+    if (seen != 1) ++g_errors;
+    scripts::reset();
+    std::printf(g_errors ? "game event test failed: %d\n" : "game event test passed\n", g_errors);
+    return g_errors ? 1 : 0;
+}
+
 // CreateObject: which props the other players see too (isNetwork, propsync.h), in both ways of giving the place.
 std::vector<std::pair<bool, bool>> g_propAsks;  // dynamic, shared
 std::vector<scripts::Env::Attach> g_propAttaches;
@@ -2084,6 +2212,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--language-test") == 0) return languageTest();
     if (argc > 1 && std::strcmp(argv[1], "--quit-test") == 0) return quitTest();
     if (argc > 1 && std::strcmp(argv[1], "--network-test") == 0) return networkTest();
+    if (argc > 1 && std::strcmp(argv[1], "--callback-test") == 0) return callbackTest();
     if (argc > 1 && std::strcmp(argv[1], "--draw-test") == 0) return drawingTest();
     if (argc > 1 && std::strcmp(argv[1], "--setting-test") == 0) return settingTest();
     if (argc > 1 && std::strcmp(argv[1], "--outfit-refs-test") == 0) return outfitRefsTest();
@@ -2098,6 +2227,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--vehicle-jobs-test") == 0) return vehicleJobsTest();
     if (argc > 1 && std::strcmp(argv[1], "--weapon-remove-test") == 0) return weaponRemoveTest();
     if (argc > 1 && std::strcmp(argv[1], "--idle-cam-test") == 0) return idleCamTest();
+    if (argc > 1 && std::strcmp(argv[1], "--game-event-test") == 0) return gameEventTest();
     std::string addr = argc > 1 ? argv[1] : "127.0.0.1:7799";
     int seconds = argc > 2 ? atoi(argv[2]) : 12;
     WSADATA wsa;
@@ -2160,9 +2290,6 @@ int main(int argc, char** argv) {
         GetModuleFileNameA(nullptr, exe, MAX_PATH);
         std::string dir = exe;
         env.cs = true;
-        // VIMP_TEST_CS_DENY: the test server is not one C# may run for (cs= names another): its .net.dll files
-        // must be left out, as a server that sends C# to a game whose player did not name it.
-        env.csAllowed = getenv("VIMP_TEST_CS_DENY") ? +[]() { return false; } : +[]() { return true; };
         env.csDir = dir.substr(0, dir.find_last_of("\\/") + 1) + "cs\\";
         if (const char* root = getenv("VIMP_TEST_DOTNET")) {
             // hostfxr is loaded by full path: a relative one (third_party\dotnet, as CSHARP.md says) is made whole here.
