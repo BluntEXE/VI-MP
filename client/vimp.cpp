@@ -4945,6 +4945,7 @@ bool g_carsRefused = false;
 bool g_carRoom = false;       // a far copy just went for a nearer car (carGivesWay): that one may be asked for beside a try under way
 uint64_t g_nextGiveWay = 0;
 
+std::vector<uintptr_t> poolEntries(int type, int maxSlots);  // below
 // What the game holds when it refuses a car: what sets the number it stops at is not known.
 void logCarsAtRefusal(uint16_t id, const Vector3& at) {
     static uint64_t last = 0;
