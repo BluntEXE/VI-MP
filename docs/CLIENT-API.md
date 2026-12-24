@@ -80,6 +80,7 @@ print(('pos=(%.2f, %.2f, %.2f) h=%.2f'):format(pos.x, pos.y, pos.z, heading))
   - Output pointer markers (up to 8 per call; written values are returned as extra Lua results):
     `Citizen.PointerValueInt()`, `Citizen.PointerValueIntInitialized(v)`, `Citizen.PointerValueFloat()`, `Citizen.PointerValueFloatInitialized(v)`, `Citizen.PointerValueVector()`, `Citizen.PointerValueEntity()`.
   - `Citizen.PointerValueEntity()` is for a native that writes an entity through a pointer (GTA VI writes a 16-byte reference there, which `PointerValueInt()` would cut to 4 bytes): the result is the entity's handle, `0` for none. Example: `local found, ped = GetEntityPlayerIsFreeAimingAt(PlayerId(), Citizen.PointerValueEntity())`.
+  - `GetCurrentPedWeapon(ped, true)` needs no pointer: `local armed, weapon = GetCurrentPedWeapon(PlayerPedId(), true)`. Other natives with output pointers do (`local min, max = GetModelDimensions(model, Citizen.PointerValueVector(), Citizen.PointerValueVector())`): without them the call is safe, but its values are lost and the log names the native.
   - Untyped return markers: `Citizen.ResultAsString()`, `Citizen.ResultAsInteger()`, `Citizen.ResultAsFloat()`, `Citizen.ResultAsVector()`, `Citizen.ResultAsLong()`, `Citizen.ReturnResultAnyway()`.
 
 See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vimp.app/natives](https://vimp.app/natives)**.

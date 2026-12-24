@@ -1036,6 +1036,38 @@ bool writesHeight(uint64_t id) {
     return false;
 }
 
+// GET_CURRENT_PED_WEAPON(ped, out, int, bool). FiveM's is (ped, bool) and gives the weapon as a second result.
+constexpr uint64_t kCurrentWeapon = 0x465FE2ABC5781BB4ull;
+
+// The parameters a native's handler uses as an address without a test for 0 (native_pointers.inc). Given a plain value there
+// the handler faults half done. A host that does not give the natives' lock back after a fault (VI:MP before 0.3.8) then freezes
+// the game: seen with GET_CURRENT_PED_WEAPON called as in FiveM. Without a pointer the native works on g_spare instead.
+struct PointerParams {
+    uint64_t id;
+    uint32_t mask;
+};
+constexpr PointerParams kPointerParams[] = {
+#include "native_pointers.inc"
+};
+alignas(16) uint8_t g_spare[4096];
+
+uint32_t pointerParams(uint64_t id) {
+    const auto it = std::lower_bound(std::begin(kPointerParams), std::end(kPointerParams), id,
+                                     [](const PointerParams& p, uint64_t v) { return p.id < v; });
+    return it != std::end(kPointerParams) && it->id == id ? it->mask : 0;
+}
+
+// Said at most 8 times, as refusedNumber.
+void missingPointer(const NativeDef* d, int param) {
+    static int said = 0;
+    if (said >= 8) return;
+    ++said;
+    char b[200];
+    snprintf(b, sizeof b, "scripts: %s: parameter %d is a pointer (Citizen.PointerValue*); none was given, so what the native writes there is lost",
+             d->name, param + 1);
+    logLine(b);
+}
+
 // Natives a resource may not call, whatever runtime it uses: their parameters in this table are wrong and calling
 // them hangs the game. SET_AMMO_IN_CLIP takes no weapon hash in GTA VI: given one, its handler faults while it holds a
 // lock of the game's, and the game freezes and aborts 30 s later (0.3.5-beta.8, seen when another player reloaded).
@@ -1146,8 +1178,23 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         }
         call.push_vec3(x, y, z);
     };
+    const uint32_t pointers = pointerParams(d->id);
+    bool spareClean = false;
+    // As in FiveM: the ped, then a bool or nothing. VI's int in between is 0, as our own reads give it.
+    const bool fivemWeapon = d->id == kCurrentWeapon && lua_type(L, first + 1) <= LUA_TBOOLEAN && lua_gettop(L) <= first + 1;
     int i = first;
-    for (const char* a = d->args; *a; ++a) {
+    if (fivemWeapon) {
+        const Entity e = entityOf(lua_tointeger(L, i++));
+        call.push(e.a);
+        call.push(e.b);
+        Slot& sl = slots[nslots++];
+        memset(sl.bytes, 0, sizeof sl.bytes);
+        sl.type = 'i';
+        call.push(reinterpret_cast<uint64_t>(sl.bytes));
+        call.push(0);
+        call.push(lua_toboolean(L, i++) ? 1 : 0);
+    }
+    for (const char* a = fivemWeapon ? "" : d->args; *a; ++a) {
         switch (*a) {
         case 'i': {
             const auto v = argInt(L, i++);
@@ -1195,10 +1242,10 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         }
         default: {  // 'a': see above
             uint64_t c = 0;
-            if (writesHeight(d->id) && !luaL_testudata(L, i, kPointerMeta)) {
+            if ((writesHeight(d->id) || d->id == kCurrentWeapon) && !luaL_testudata(L, i, kPointerMeta)) {
                 Slot& sl = slots[nslots++];  // the only pointer these take
                 memset(sl.bytes, 0, sizeof sl.bytes);
-                sl.type = 'f';
+                sl.type = d->id == kCurrentWeapon ? 'i' : 'f';
                 call.push(reinterpret_cast<uint64_t>(sl.bytes));
                 ++i;
                 break;
@@ -1239,6 +1286,14 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
                 }
                 break;
             default: break;
+            }
+            // Neither a string nor a marker: not memory of ours, so not an address the native may use.
+            const int param = static_cast<int>(a - d->args), given = lua_type(L, i);
+            if ((pointers >> param & 1) && (!c || (given != LUA_TSTRING && given != LUA_TUSERDATA))) {
+                if (!spareClean) memset(g_spare, 0, sizeof g_spare);
+                spareClean = true;
+                missingPointer(d, param);
+                c = reinterpret_cast<uint64_t>(g_spare);
             }
             ++i;
             call.push(c);

@@ -171,6 +171,10 @@ struct Stow {
 // The attach points that can hold an object besides the hands (0, 1): the exe's mask of them is 0x60F.
 constexpr int kObjectPoints[4] = {2, 3, 9, 10};
 inline bool objectPoint(int p) { return p == 2 || p == 3 || p == 9 || p == 10; }
+// The long guns' places, on the back: the game draws what is there on our own player, not on a copy. A pistol's (2) it draws
+// on nobody.
+constexpr int kBackPoints[2] = {9, 10};
+constexpr uint64_t kDrawnLookMs = 100;  // whether they are drawn is looked at this often
 constexpr uint64_t kBodySettleMs = 1000;  // after its hand changed: the put-away or draw has ended
 constexpr uint64_t kBodyLookMs = 500;     // one look, and at most one weapon put, this often
 constexpr int kBodyTries = 3;             // a weapon the game does not take on the body is left after this many
@@ -179,6 +183,7 @@ struct Body {
     uint64_t copy = 0;
     uint32_t hand = 0, last = 0;  // in its hand now (0: none), and what it held before
     uint64_t next = 0;
+    uint64_t nextDrawn = 0;
     bool seen = false;
     std::vector<std::pair<uint32_t, int>> tries;  // since its hand last changed
 
@@ -196,6 +201,11 @@ struct Body {
     bool due(uint64_t now) {
         if (!seen || now < next) return false;
         next = now + kBodyLookMs;
+        return true;
+    }
+    bool drawnDue(uint64_t now) {
+        if (now < nextDrawn) return false;
+        nextDrawn = now + kDrawnLookMs;
         return true;
     }
     // Which to look at, in order: what it held last first (it gets its place before the others), never the one in hand.

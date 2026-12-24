@@ -59,6 +59,12 @@ const GameFn kWeaponInfoFind = {
 // exe 2026-12-23: the game's own stowing (0x532810) asks it, then gives the item to the equip request at that point.
 const GameFn kPickBodyPoint = {
     0x532BD0, {0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xD0, 0x01, 0x00, 0x00, 0x41, 0x83, 0xF9, 0x02, 0x0F, 0x85}, "body point picker"};
+// Whether an entity is drawn, one reason at a time: (entity, reason, drawn, TRUE). Reason 4 is the stowed weapon's own: the
+// game's stowing (0x19F1E48) sets it to what its rule (0x255FD10) says, which for a ped that is not our player is no.
+// SET_ENTITY_VISIBLE sets another reason, so it changes nothing here (tried in the game, 2026-12-24).
+const GameFn kSetDrawn = {
+    0xBA2F00, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x44, 0x8B}, "entity visibility"};
+constexpr uint32_t kStowedReason = 4;
 constexpr uint32_t kItemWeaponData = 0x78;  // an inventory item's weapon data, the picker's third argument
 
 // Inventory layout (viper-layout game::inventory).
@@ -400,6 +406,29 @@ bool bodyOn() {
     on = g_base && headMatches(g_base, kPickBodyPoint) ? 1 : 0;
     if (!on) logf("gear: carried weapons are not put on a copy's body: the %s at +0x%X is not what the dump has", kPickBodyPoint.what, kPickBodyPoint.rva);
     return on == 1;
+}
+
+// Draws a stowed weapon's object. false: not this build's function, or a fault.
+bool guardedDraw(uint64_t object) {
+    __try {
+        using Fn = void (*)(uint64_t, uint32_t, uint32_t, uint8_t);
+        reinterpret_cast<Fn>(g_base + kSetDrawn.rva)(object, kStowedReason, 1, 1);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+bool drawStowed(uint64_t object) {
+    static int on = -1;
+    if (on < 0) {
+        on = g_base && headMatches(g_base, kSetDrawn) ? 1 : 0;
+        if (!on) logf("gear: a copy's stowed weapons stay hidden: the %s at +0x%X is not what the dump has", kSetDrawn.what, kSetDrawn.rva);
+    }
+    if (on != 1 || !object) return false;
+    if (guardedDraw(object)) return true;
+    on = 0;
+    logf("gear: drawing a copy's stowed weapon faulted (guarded): not tried again");
+    return false;
 }
 
 // The attach point the game would carry `item` at on this ped (-1: none, or a fault).
