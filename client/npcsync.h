@@ -78,7 +78,7 @@ struct State {
     uint64_t lastScan = 0, saidAt = 0;
     int claimed = 0, dropped = 0, deaths = 0, unanswered = 0;
     uint32_t hurts = 0, hurtsLost = 0, hurtsSet = 0;  // NPC_HURTs taken, for people no longer ours, set by hand
-    // npc_react: a person hurt in another game flinches here (ours when the hit comes, a copy when its health drops)
+    // A person hurt in another game flinches here (ours when the hit comes, a copy when its health drops)
     std::map<uint16_t, int> copyHealth;  // each copy's health as its owner last sent it
     std::map<uint16_t, uint64_t> shielded;  // ours fought by another player's copy here (melee_npc): invincible until then
     int shields = 0;
@@ -704,35 +704,21 @@ void step(Ped me, uint64_t now) {
     }
 }
 
-// npc_react=1: the hit is seen where it did not happen. In the 12-12 test the hits went through (health and death),
+// The hit is seen where it did not happen. In the 12-12 test the hits went through (health and death),
 // but a person hurt by another player only lost health here, no reaction, until it fell dead. The game's flinch
-// (_TOGGLE_PLAYER_PED_FLINCH, toward who hit when we know it) is played on our person when NPC_HURT comes, and on a
-// copy when its owner's health for it drops (not on a copy we hit ourselves: the game made it react already). Guarded:
-// a fault turns it off. npc_react=0: as before.
-constexpr uint64_t kFlinch = 0xD4EBCC4AF61C873Aull;  // _TOGGLE_PLAYER_PED_FLINCH(ped, Vector3 direction, float)
-bool guardedFlinch(Ped p, Vector3 dir, float strength) {
-    __try {
-        gta::invoke<void>(kFlinch, p, dir, strength);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
-void react(Ped p, const Vector3* from, int damage) {
-    if (!g_cfg.npcReact || g.reactBroken || !p.valid() || !ENTITY::DOES_ENTITY_EXIST(p) || ENTITY::IS_ENTITY_DEAD(p)) return;
-    if (!vimp::gamehost::has_native({kFlinch})) {
+// (_TOGGLE_PLAYER_PED_FLINCH, from where who hit stands when we know it) is played on our person when NPC_HURT comes,
+// and on a copy when its owner's health for it drops (not on a copy we hit ourselves: the game made it react already).
+// Guarded: a fault turns it off.
+// It is the players' copies' own flinch (csync::flinch): its Vector3 is the place the hit came from. A direction was given
+// here before, which the game took as a place by the middle of the map: every person flinched from there.
+void react(Ped p, const Vector3* from) {
+    if (g.reactBroken || !p.valid() || !ENTITY::DOES_ENTITY_EXIST(p) || ENTITY::IS_ENTITY_DEAD(p)) return;
+    if (!vimp::gamehost::has_native({csync::kFlinch})) {
         g.reactBroken = 1;
         logf("npcs: _TOGGLE_PLAYER_PED_FLINCH is not in this game: hits on people are not shown where they did not happen");
         return;
     }
-    Vector3 at = ENTITY::GET_ENTITY_COORDS(p, FALSE), dir{};
-    if (from) {
-        dir.x = at.x - from->x, dir.y = at.y - from->y;
-    } else {  // toward its back: struck from the front
-        float h = ENTITY::GET_ENTITY_HEADING(p) * 0.01745329252f;
-        dir.x = std::sin(h), dir.y = -std::cos(h);
-    }
-    float l = std::sqrt(dir.x * dir.x + dir.y * dir.y);
-    if (l > 0.01f) dir.x /= l, dir.y /= l;
-    if (!guardedFlinch(p, dir, std::fmin(1.0f, 0.3f + damage / 100.0f))) {
+    if (!csync::flinch(p, ENTITY::GET_ENTITY_COORDS(p, FALSE), from)) {
         g.reactBroken = 2;
         logf("npcs: _TOGGLE_PLAYER_PED_FLINCH faulted (guarded): hits on people are no longer shown where they did not happen");
         return;
@@ -755,7 +741,7 @@ void copiesReact(uint64_t now) {
         if (rm.health >= before || rm.dead || !rm.spawned) continue;
         auto ours = csync::g_npcHitAt.find(id);
         if (ours != csync::g_npcHitAt.end() && now - ours->second < 1500) continue;
-        react(rm.ped, nullptr, before - rm.health);
+        react(rm.ped, nullptr);
     }
 }
 
@@ -802,9 +788,9 @@ void onHurt(const std::vector<uint8_t>& b) {
     if (shieldedNow && ENTITY::GET_ENTITY_HEALTH(m->ref) > 0) ENTITY::SET_ENTITY_INVINCIBLE(m->ref, TRUE);
     if (by.valid() && ENTITY::GET_ENTITY_HEALTH(m->ref) > 0) {
         Vector3 byAt = ENTITY::GET_ENTITY_COORDS(by, FALSE);
-        react(m->ref, &byAt, dmg);
+        react(m->ref, &byAt);
     } else if (ENTITY::GET_ENTITY_HEALTH(m->ref) > 0) {
-        react(m->ref, nullptr, dmg);
+        react(m->ref, nullptr);
     }
     if (csync::often(g.hurts))
         logf("npcs: person %u hurt by player %u (%s): %u damage, weapon 0x%llX, health %d -> %d%s (%u so far)", npc, from,

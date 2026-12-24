@@ -198,9 +198,6 @@ npc_damage=1
 ; npc_outfit=1 (with outfit_sync=1): the clothes each shared person wears go with it, and the copies of others' people
 ; are dressed in theirs (after the players' copies). 0: a copy wears what its model picks, as before.
 npc_outfit=1
-; npc_react=1: a person hurt in another game (by its owner or another player) flinches here too; before, only its
-; health went down until it fell dead. 0: as before.
-npc_react=1
 ; npc_outfit_fallback=1: a person's copy the game would not dress in a quarter or more of its owner's clothes (it was
 ; seen half naked: 11 of 23 items refused) is dressed back in what it wore before; it looks like another person, but
 ; dressed. 0: left as it is.
