@@ -1122,6 +1122,8 @@ bool givesOrder(const NativeDef* d) {
 }
 
 constexpr uint64_t kAttachEntity = 0x54F86920946442C7ull;  // ATTACH_ENTITY_TO_ENTITY
+constexpr uint64_t kIntoVehicle = 0x61E3F9C208A4F29Dull;   // SET_PED_INTO_VEHICLE
+constexpr uint64_t kWarpIntoVehicle = 0xEE3A097B6582F6EBull;  // TASK_WARP_PED_INTO_VEHICLE
 
 int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) {
     // Before anything is pushed or allocated, so the Lua error jumps over nothing.
@@ -1133,6 +1135,9 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         g_scenarioAsk.hash = static_cast<uint32_t>(argHash(L, first + 1));
         ++g_scenarioAsk.seq;
     }
+    if (g_env.seated && (d->id == kIntoVehicle || d->id == kWarpIntoVehicle))
+        g_env.seated(entityOf(lua_tointeger(L, first)), entityOf(lua_tointeger(L, first + 1)),
+                     static_cast<int>(lua_tointeger(L, first + 2)));
     // Nothing here raises a Lua error before the results: it would jump over `strs`.
     struct Slot {
         alignas(16) uint8_t bytes[32];
