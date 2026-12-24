@@ -182,4 +182,16 @@ inline int senderInterval(const uint32_t* times, size_t n) {
     return std::max(5, std::min(gaps[m / 2], 100));
 }
 
+// The remotes whose newest pose one snapshot brought, each once, however many it holds: over 50 fit in a datagram. It
+// was an array of 32, so in a crowd the lateness of those past it was never measured and they were drawn at the
+// shortest delay. Kept between snapshots so that its memory is reused.
+struct Newest {
+    std::vector<uint16_t> ids;
+
+    void clear() { ids.clear(); }
+    void add(uint16_t net) {
+        if (std::find(ids.begin(), ids.end(), net) == ids.end()) ids.push_back(net);
+    }
+};
+
 }  // namespace jitter

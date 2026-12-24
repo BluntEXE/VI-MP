@@ -275,6 +275,22 @@ static void gapTests() {
     CHECK(slow.extraMs(k) == 200);  // capped
 }
 
+// Every sender of a crowded snapshot is measured, and one with several poses in it only once.
+static void newestTests() {
+    Newest n;
+    for (uint16_t net = 1; net <= 60; ++net) {
+        n.add(net);
+        n.add(net);
+    }
+    CHECK(n.ids.size() == 60 && n.ids.front() == 1 && n.ids.back() == 60);
+    n.add(33);
+    CHECK(n.ids.size() == 60);
+    n.clear();
+    CHECK(n.ids.empty());
+    n.add(33);
+    CHECK(n.ids.size() == 1 && n.ids[0] == 33);
+}
+
 int main() {
     intervalTests();
     gapTests();
@@ -283,6 +299,7 @@ int main() {
     sharedLatenessTests();
     delayTests();
     slewTests();
+    newestTests();
     networkTests();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
