@@ -62,6 +62,7 @@
 #include "activity_choice.h"
 #include "handheld.h"
 #include "jitter.h"
+#include "standin.h"
 #include "gamewindow.h"
 #include "ui_kit.h"
 #include "concore.h"
@@ -1862,6 +1863,7 @@ uint64_t newSession() {
     return h ? h : 1;
 }
 uint32_t g_seq = 0;
+standin::Keeper g_standIn;  // says our last poses while the game stands still (standin.h)
 RelSend g_relSend;
 RelRecv g_relRecv;
 ClockSync g_clock;
@@ -8909,13 +8911,15 @@ void sendStage2(Ped me, uint64_t now) {
             Writer w(MOVE);
             w.put<uint16_t>(mv.net);
             w.put<uint32_t>(++g_seq);
-            w.put<uint32_t>(sharedNow(now));
+            const uint32_t sentT = sharedNow(now);
+            w.put<uint32_t>(sentT);
             w.pose(vp);
             if (g_srvVehicles) {
                 w.put<uint16_t>(mv.epoch);  // an older server does not read past the pose
                 if (vp.hasSpin) w.spin(vp.spin);  // nor past the epoch: its spin goes after it
             }
             sendMsg(w);
+            g_standIn.sent(mv.net, {vp, sentT, now, g_srvVehicles, mv.epoch});
         }
         if (g_cfg.mirror) feedMirrorVehicle(local, mv.model, vp, now);
         ++it;
@@ -10261,6 +10265,7 @@ void netDisconnect(uint64_t now) {
         it = g_remotes.erase(it);
     }
     g_myId = -1;
+    g_standIn.clear();
     g_srvGlobalBlips = false;
     pblips::clearGlobal();
     g_lastFromServer = 0;
@@ -10719,6 +10724,9 @@ void tick() {
 
 void tickBody() {
     uint64_t now = nowMs();
+    if (standin::Stood s = g_standIn.pass(now, g_myId); s.sent)
+        logf("still: our game stood for %llu ms: our last poses were said %d times meanwhile, so the others keep seeing us",
+             static_cast<unsigned long long>(s.ms), s.sent);
     ui::prepareFrame(now);
     scripts::beginDrawFrame();
     Ped me = PLAYER::PLAYER_PED_ID();
@@ -10794,6 +10802,7 @@ void tickBody() {
             it = g_remotes.erase(it);
         }
         g_myId = -1;
+        g_standIn.clear();
         g_srvGlobalBlips = false;
         pblips::clearGlobal();
         g_lastFromServer = 0;
@@ -10952,9 +10961,11 @@ void tickBody() {
             Writer w(MOVE);
             w.put<uint16_t>(static_cast<uint16_t>(g_myId));
             w.put<uint32_t>(++g_seq);
-            w.put<uint32_t>(sharedNow(now));
+            const uint32_t sentT = sharedNow(now);
+            w.put<uint32_t>(sentT);
             w.pose(p);
             sendMsg(w);
+            g_standIn.sent(static_cast<uint16_t>(g_myId), {p, sentT, now, false, 0});
         }
         g_lastPose = now;
         static uint64_t myModel = 0;
@@ -11752,6 +11763,19 @@ void scriptMain() {
             Writer w(PING);
             w.put<uint64_t>(nowMs());
             sendMsg(w);
+            // And our last poses when the game itself stands (standin.h). g_seq is the pass's, which cannot run now.
+            g_standIn.step(nowMs(), [](uint16_t net, const standin::Kept& k) {
+                Writer m(MOVE);
+                m.put<uint16_t>(net);
+                m.put<uint32_t>(++g_seq);
+                m.put<uint32_t>(k.t);
+                m.pose(k.pose);
+                if (k.hasEpoch) {
+                    m.put<uint16_t>(k.epoch);
+                    if (k.pose.hasSpin) m.spin(k.pose.spin);
+                }
+                sendMsg(m);
+            });
         }
     }).detach();
     integrity::start(g_self, &g_keepAlive);  // scans only once a server asks (HELLO_INTEGRITY)
