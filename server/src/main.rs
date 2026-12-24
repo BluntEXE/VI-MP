@@ -42,7 +42,7 @@ fn usage() -> ! {
          --name: what the server list shows. --spawn: where freeroam players start.
          --password: players must give it to join (the server list shows the server as locked).
          --cfg: a FiveM-style server.cfg (ensure/start, set/setr/sets, exec, sv_hostname, sv_maxclients,
-         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_world, vimp_move_max_speed, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js, vimp_js_node, vimp_csharp, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
+         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_world, vimp_move_max_speed, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js_node, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
          --resources, else vimp_resources, else the resources folder next to it. Flags win over the cfg.
          Public list: off by default; set sv_master 1 in the cfg to send a heartbeat to the masterlist
          (sv_masterUrl changes where to).
@@ -701,7 +701,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 ScriptIn::CommandFallback { from, .. } if !dropped.contains(&from) => core.tell(from, "Unknown command."),
                 ScriptIn::Resmon { from } => core.send_blob(from as i32, blob::KIND_RESMON, &blob::resmon(blob::RESMON_NO_SCRIPTS, &[])),
                 ScriptIn::Devtools { from } => core.send_blob(from as i32, blob::KIND_DEVTOOLS, &[0]),
-                ScriptIn::WeaponDamage { from, target, damage, weapon } => core.deliver_hurt(from, target, damage, weapon),
+                ScriptIn::WeaponDamage { from, target, damage, weapon, life } => core.deliver_hurt(from, target, damage, weapon, life),
                 ScriptIn::Chat { from, name, line } if !dropped.contains(&from) => core.deliver_chat(from, &name, &line),
                 _ => {}
             }
@@ -714,6 +714,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::Connecting { id, name, endpoint, license, discord_pass, last_seen } => {
                 rt.player_connecting_with_activity(id, &name, &endpoint, license.as_deref(), discord_pass, last_seen)
             }
+            ScriptIn::CardAnswer { id, card, json } => rt.card_answer(id, card, &json),
             ScriptIn::ConnectingGone { id } => rt.connecting_gone(id),
             ScriptIn::Joined { id, name, old, last_seen } => {
                 let ep = core.player_addr(id).map(|a| a.to_string()).unwrap_or_default();
@@ -753,11 +754,11 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 };
                 core.send_blob(from as i32, blob::KIND_RESMON, &body);
             }
-            ScriptIn::WeaponDamage { from, target, damage, weapon } => {
+            ScriptIn::WeaponDamage { from, target, damage, weapon, life } => {
                 if core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     core.hurt_canceled();
                 } else {
-                    core.deliver_hurt(from, target, damage, weapon);
+                    core.deliver_hurt(from, target, damage, weapon, life);
                 }
             }
             ScriptIn::Explosion { from, t, data } => {

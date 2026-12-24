@@ -93,6 +93,7 @@ embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/prelude_runtimes.lua" prel
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/profiler.html" profiler_html kProfilerHtml)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/../server/src/js_api.js" js_api_js kJsApi)
 embed_text("${CMAKE_CURRENT_SOURCE_DIR}/js_client.js" js_client_js kJsClient)
+embed_text("${CMAKE_CURRENT_SOURCE_DIR}/joincard.html" joincard_html kJoinCardHtml)
 
 option(VIMP_JS "Build vimp.asi with JavaScript for client scripts (V8)" OFF)
 set(V8_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/v8" CACHE PATH "V8 13.0 folder (tools/fetch-v8.ps1)")
@@ -152,8 +153,12 @@ set(OPUS_INSTALL_CMAKE_CONFIG_MODULE OFF CACHE BOOL "" FORCE)
 set(OPUS_STATIC_RUNTIME ON CACHE BOOL "" FORCE)
 add_subdirectory("${OPUS_DIR}" opus EXCLUDE_FROM_ALL)
 
+# The pause menu's layout builder, from modsdk (MIT, third_party/modsdk).
+set(MODSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/modsdk")
+set(MODSDK_MENU "${MODSDK_DIR}/rbf.cpp" "${MODSDK_DIR}/pause_menu.cpp")
+
 set(FRAME_CAPTURE_SOURCES frame_capture.cpp shot_jpeg.cpp)
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp ui_fonts.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 # Reuse ViceHook's MinHook dependency.
@@ -232,6 +237,10 @@ target_compile_options(filecache_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(loadscreen_test loadscreen_test.cpp)
 target_compile_options(loadscreen_test PRIVATE /W4 /EHsc /utf-8)
 
+# joincard_test: joincard.h (the card of presentCard: its pieces, the answer, what comes late), no game.
+add_executable(joincard_test joincard_test.cpp)
+target_compile_options(joincard_test PRIVATE /W4 /EHsc /utf-8)
+
 # sessionseal_test: sessionseal.h (X25519, HMAC-SHA256, the session key and the wrapped file key), no game.
 add_executable(sessionseal_test sessionseal_test.cpp)
 target_compile_options(sessionseal_test PRIVATE /W4 /EHsc /utf-8)
@@ -280,6 +289,16 @@ target_compile_options(personal_test PRIVATE /W4 /EHsc /utf-8)
 # serverlist_test: serverlist.h (the in-game server list as text), no game.
 add_executable(serverlist_test serverlist_test.cpp)
 target_compile_options(serverlist_test PRIVATE /W4 /EHsc /utf-8)
+
+# rbf_test, pause_menu_test: the pause menu's layout builder (third_party/modsdk), no game. VIMP_SAMPLE_PAUSE_MENU
+# may name the game's pause_menu_main layout, extracted from your own copy, for the full build test.
+add_executable(rbf_test rbf_test.cpp)
+target_compile_options(rbf_test PRIVATE /W4 /EHsc /utf-8)
+add_executable(pause_menu_test pause_menu_test.cpp)
+target_compile_options(pause_menu_test PRIVATE /W4 /EHsc /utf-8)
+# pausemenu_lang_test: the entries' words in each language of the game, no game.
+add_executable(pausemenu_lang_test pausemenu_lang_test.cpp)
+target_compile_options(pausemenu_lang_test PRIVATE /W4 /EHsc /utf-8)
 
 # serverui_test: serverui.h (the parts of the built-in interface a server turns off), no game.
 add_executable(serverui_test serverui_test.cpp)
@@ -361,6 +380,10 @@ target_compile_options(blast_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(emote_test emote_test.cpp)
 target_compile_options(emote_test PRIVATE /W4 /EHsc /utf-8)
 
+# rawkeys_test: FiveM's IsRawKey* functions (rawkeys.h), no game.
+add_executable(rawkeys_test rawkeys_test.cpp)
+target_compile_options(rawkeys_test PRIVATE /W4 /EHsc /utf-8)
+
 # stun_test: the stun gun (stun.h), no game.
 add_executable(stun_test stun_test.cpp)
 target_compile_options(stun_test PRIVATE /W4 /EHsc /utf-8)
@@ -373,9 +396,15 @@ target_link_libraries(frame_capture_test PRIVATE d3d12 dxgi windowscodecs ole32 
 target_compile_options(shot_test PRIVATE /W4 /EHsc /utf-8)
 
 # game_view_test: synthetic D3D12 frames through the actual NUI helper. Pass the built vimp.exe as its argument.
-add_executable(game_view_test EXCLUDE_FROM_ALL game_view_test.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
+add_executable(game_view_test EXCLUDE_FROM_ALL game_view_test.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
 target_compile_options(game_view_test PRIVATE /W4 /EHsc /utf-8)
 target_link_libraries(game_view_test PRIVATE ws2_32 shcore windowscodecs ole32 d3d12 dxgi)
+
+# dui_test: CreateDui's pages through the actual NUI helper. Pass the built vimp.exe as its argument.
+add_executable(dui_test EXCLUDE_FROM_ALL dui_test.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
+target_compile_definitions(dui_test PRIVATE VIMP_NUI_TEST)
+target_compile_options(dui_test PRIVATE /W4 /EHsc /utf-8)
+target_link_libraries(dui_test PRIVATE ws2_32 shcore windowscodecs ole32 d3d12 dxgi)
 
 # The example's Lua handlers with controlled delivery of client and server events.
 add_executable(game_view_calls_test game_view_calls_test.cpp)
@@ -494,6 +523,9 @@ target_compile_options(aim_test PRIVATE /W4 /EHsc /utf-8)
 
 # combat_test: PvP decisions with no game (combat.h: whose damage a copy's drop is, health that follows, HURTs).
 add_executable(combat_test combat_test.cpp)
+# gameevents_test: which losses become gameEventTriggered (gameevents.h), no game.
+add_executable(gameevents_test gameevents_test.cpp)
+target_compile_options(gameevents_test PRIVATE /W4 /EHsc /utf-8)
 target_compile_options(combat_test PRIVATE /W4 /EHsc /utf-8)
 
 # chatedit_test: the chat's entry line as a text field (chatedit.h: cursor, selection, words, paste, history), no game.
@@ -508,6 +540,9 @@ target_compile_options(concore_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(profiler_test profiler_test.cpp)
 target_compile_options(profiler_test PRIVATE /W4 /EHsc /utf-8)
 
+# nui_media_test: which page may use the microphone and the webcam (nui_media.h), no window, no game.
+add_executable(nui_media_test nui_media_test.cpp)
+target_compile_options(nui_media_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(nui_profile_test nui_profile_test.cpp)
 target_compile_options(nui_profile_test PRIVATE /W4 /EHsc /utf-8)
 
@@ -522,8 +557,8 @@ target_compile_options(chatcmd_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(ui_preview ui_preview.cpp ui_fonts.rc)
 target_compile_options(ui_preview PRIVATE /W4 /EHsc /utf-8)
 # scripts_test: the client scripts (scripts.cpp) against a real vimp-server, natives stubbed, no game.
-add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp)
-target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_VERSION_STR="${VIMP_VERSION}")
+add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp)
+target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_NUI_TEST VIMP_VERSION_STR="${VIMP_VERSION}")
 target_include_directories(scripts_test PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm shcore windowscodecs ole32)
 target_link_libraries(scripts_test PRIVATE map_categories)

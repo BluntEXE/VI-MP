@@ -77,6 +77,14 @@ function ClearVimpPageTexture(slot) end
 ---@return integer #Unique incrementing submix handle usable with MumbleSetSubmixForServerId().
 function CreateAudioSubmix(name) end
 
+--- Opens a web page that is not on the screen, to be shown on an object of the world.
+--- Up to 8 at once for all the resources together. It goes with the resource that made it. GTA VI has no runtime textures: put it on an object with SetVimpDuiOnEntity.
+---@param url string #nui://<resource>/<file>, https://cfx-nui-<resource>/<file>, or any http(s) address.
+---@param width integer #Pixels, 16 to 4096.
+---@param height integer #Pixels, 16 to 4096.
+---@return integer #The DUI, or 0 when it could not be made (the reason is in vimp.log).
+function CreateDui(url, width, height) end
+
 --- Spawns a GTA VI vehicle asynchronously and yields the script thread until ready.
 --- Call from a thread that can yield. Both (model, x, y, z, heading, plate) and (model, vector3, heading, plate) accept an optional plate. FiveM's networking booleans after heading are ignored. A vehicle without plate support still spawns. Check the result with GetVehicleNumberPlateText.
 ---@overload fun(model: VimpModelKey|string, pos: VimpVector3, heading?: number, plate?: string): integer
@@ -111,12 +119,23 @@ function DeletePed(entity) end
 ---@param entity integer #Entity handle to delete.
 function DeleteVehicle(entity) end
 
+--- Closes the page of a DUI.
+--- Call it before you delete the object that shows it: the game frees the object's texture with it.
+---@param dui integer #What CreateDui returned.
+function DestroyDui(dui) end
+
 --- Compatibility no-op stub for FiveM scripts.
 --- Use GTA VI's native DisableControlAction / PAD natives via Citizen.InvokeNative when available for specific inputs.
 ---@param padIndex integer #Pad index.
 ---@param control integer #Control ID.
 ---@param disable boolean #Disable flag.
 function DisableControlAction(padIndex, control, disable) end
+
+--- Hides a key from the IsRawKey* functions until the next frame, and says whether it is held.
+--- Only scripts are affected: the game still gets the key (SetGameKeyboardBlocked blocks the whole keyboard). The IsDisabledRawKey* functions still see it.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is held.
+function DisableRawKeyThisFrame(vkCode) end
 
 --- Returns all active player indices known to the client.
 --- Only includes remote players currently in scope.
@@ -127,6 +146,12 @@ function GetActivePlayers() end
 --- IPv6 addresses use brackets, as in [::1]:7788. The address may be private, so avoid sending it to telemetry.
 ---@return string|nil #Numeric UDP address and port, or nil when disconnected.
 function GetCurrentServerEndpoint() end
+
+--- FiveM's name for the picture of a DUI.
+--- In FiveM it goes to CreateRuntimeTextureFromDuiHandle, which VI:MP does not have; use SetVimpDuiOnEntity.
+---@param dui integer #What CreateDui returned.
+---@return string #'dui_' and the number.
+function GetDuiHandle(dui) end
 
 --- Finds the ground Z elevation beneath a 3D world position.
 --- Wraps GTA VI's GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD to return (found, z) like FiveM.
@@ -282,6 +307,32 @@ function GiveWeaponToPed(ped, weapon, ammo) end
 ---@return string|nil #Why not, when ok is false (see the table in CLIENT-API.md).
 function InsertListMenuItemText(text, visible, enabled, selectable, index) end
 
+--- As IsRawKeyDown, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is held.
+function IsDisabledRawKeyDown(vkCode) end
+
+--- As IsRawKeyPressed, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key went down this frame.
+function IsDisabledRawKeyPressed(vkCode) end
+
+--- As IsRawKeyReleased, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key was let go this frame.
+function IsDisabledRawKeyReleased(vkCode) end
+
+--- As IsRawKeyUp, also for a key DisableRawKeyThisFrame hid this frame.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is not held.
+function IsDisabledRawKeyUp(vkCode) end
+
+--- Whether a DUI has a picture to show.
+--- Messages sent earlier wait for the page.
+---@param dui integer #What CreateDui returned.
+---@return boolean #True once its page has loaded and draws.
+function IsDuiAvailable(dui) end
+
 --- Says whether the idle camera is allowed.
 ---@return boolean #Whether a resource turned the idle camera on.
 function IsIdleCamEnabled() end
@@ -304,6 +355,30 @@ function IsPauseMenuActive() end
 ---@param playerIndex integer #Client player index (-1 or PlayerId() for local player).
 ---@return boolean #True if the local player is dead; currently returns false for remote indices.
 function IsPlayerDead(playerIndex) end
+
+--- Whether a key is held, while the game has the keyboard.
+--- Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is held.
+function IsRawKeyDown(vkCode) end
+
+--- Whether a key went down this frame, while the game has the keyboard.
+--- Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key went down this frame.
+function IsRawKeyPressed(vkCode) end
+
+--- Whether a key was let go this frame, while the game has the keyboard.
+--- Read once a frame from the first call on; a key held when the game gets the keyboard back counts as up until it is let go. A key DisableRawKeyThisFrame hid this frame is up here.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key was let go this frame.
+function IsRawKeyReleased(vkCode) end
+
+--- Whether a key is not held, while the game has the keyboard.
+--- A key DisableRawKeyThisFrame hid this frame is up here. An index out of range gives false.
+---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
+---@return boolean #Whether the key is not held.
+function IsRawKeyUp(vkCode) end
 
 --- Shorthand for Player(-1) on the client, exposing LocalPlayer.state.
 ---@type VimpStateOwner
@@ -341,6 +416,17 @@ function MumbleClearVoiceTargetChannels(targetId) end
 --- Documented with MumbleClearVoiceTargetChannels; this alias has no separate typed signature.
 ---@type function
 MumbleClearVoiceTargetPlayers = function(...) end
+
+--- Does nothing: VI:MP's voice channels need no making.
+--- Kept so FiveM voice resources that call it run.
+---@param channel integer #Voice channel number.
+function MumbleCreateChannel(channel) end
+
+--- Whether a voice channel exists.
+--- VI:MP's channels are numbers that need no making, so every one from 0 up exists.
+---@param channel integer #Voice channel number.
+---@return boolean #True for every channel from 0 up.
+function MumbleDoesChannelExist(channel) end
 
 --- Returns the current script-configured proximity voice distance.
 ---@return number #Current talker proximity distance in meters (default 3.0 when script-driven).
@@ -488,6 +574,12 @@ function PlayerId() end
 ---@return boolean #False for any other key, or when no module of the game reads the keyboard through VI:MP's filter.
 function PressVimpGameKey(vk) end
 
+--- VI:MP extension: builds what the local player wears again as a whole.
+--- For pieces put on one by one with SetPlayerOutfitPiece(): a hair colour on an NPC model shows only after the build. Once a second at most ('busy' before that, or while a piece is loading). Not defined in older clients.
+---@return boolean #True once the game started the build.
+---@return string #Why not, when false.
+function RebuildPlayerOutfit() end
+
 --- Binds a keyboard key to a client command registered with RegisterCommand().
 --- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
 ---@param commandString string #Command to execute (prefix '+' runs +cmd on press and -cmd on release).
@@ -520,6 +612,12 @@ function RegisterNuiCallbackType(name) end
 ---@param onUp function #Callback fired when the virtual key is released.
 ---@param vkCode integer #Windows virtual-key code (e.g. 0x45 for 'E').
 function RegisterRawKeymap(name, onDown, onUp, vkCode) end
+
+--- Registers a raw NUI HTTP callback.
+--- The request includes method, path with query, headers, rawHeaders, body bytes and optional resource. Reply with a table containing optional status, headers and body. Requires an updated NUI helper.
+---@param name string #Callback type or first path segment.
+---@param cb function #Handler called with the raw request and a response callback.
+function RegisterRawNuiCallback(name, cb) end
 
 --- Frees a tuning capture without changing the vehicle.
 ---@param token integer #Token from CaptureVehicleTuning in this resource instance.
@@ -555,6 +653,38 @@ function ResetPedBody(ped) end
 ---@return boolean|nil #True if the equipment already matched or the refit was submitted.
 ---@return string|nil #Reason if the request failed.
 function RestoreVehicleTuning(vehicle, token) end
+
+--- Sends a message event to the page of a DUI.
+--- The page receives it as window's 'message' event, with the value in event.data.
+---@param dui integer #What CreateDui returned.
+---@param jsonString string #JSON text. VI:MP also takes a table.
+function SendDuiMessage(dui, jsonString) end
+
+--- Presses a mouse button in a DUI, where its mouse is.
+--- A click is a SendDuiMouseDown and a SendDuiMouseUp.
+---@param dui integer #What CreateDui returned.
+---@param button string #'left', 'right' or 'middle'.
+function SendDuiMouseDown(dui, button) end
+
+--- Moves the mouse of a DUI.
+--- The page sees a mouse of its own; the player's cursor does not move.
+---@param dui integer #What CreateDui returned.
+---@param x integer #Pixels from the left of the DUI.
+---@param y integer #Pixels from its top.
+function SendDuiMouseMove(dui, x, y) end
+
+--- Lets go of a mouse button in a DUI.
+--- A click is a SendDuiMouseDown and a SendDuiMouseUp.
+---@param dui integer #What CreateDui returned.
+---@param button string #'left', 'right' or 'middle'.
+function SendDuiMouseUp(dui, button) end
+
+--- Turns the mouse wheel in a DUI, where its mouse is.
+--- 120 is one step of a wheel.
+---@param dui integer #What CreateDui returned.
+---@param deltaY integer #Vertical: 120 is a step up.
+---@param deltaX integer #Horizontal.
+function SendDuiMouseWheel(dui, deltaY, deltaX) end
 
 --- Sends a message to the server's loading screen page (the resource with `loadscreen` in its fxmanifest).
 --- The page shows from the first moment of the join (docs/NUI.md). Received in JS via window.addEventListener('message', ...).
@@ -632,6 +762,12 @@ function SetDiscordRichPresenceAssetSmallText(text) end
 ---@param text string #Tooltip, up to 128 characters.
 function SetDiscordRichPresenceAssetText(text) end
 
+--- Opens another address in a DUI.
+--- An address that is not allowed changes nothing.
+---@param dui integer #What CreateDui returned.
+---@param url string #As in CreateDui.
+function SetDuiUrl(dui, url) end
+
 --- Turns the game's idle camera on or off for the local player.
 --- Off unless a resource turns it on, and off again when that resource stops. Slow-motion crash and kill cameras stay off either way.
 ---@param enabled boolean #True lets the camera circle an idle player.
@@ -647,6 +783,11 @@ function SetNuiFocus(hasFocus, hasCursor) end
 --- With SetNuiFocus(false, true), the NUI window takes mouse clicks via WS_EX_NOACTIVATE while the game keeps raw keyboard movement. With SetNuiFocus(true, ...), RegisterKeyMapping and voice PTT remain active.
 ---@param keepInput boolean #True to keep game/keymap input flowing while NUI has focus.
 function SetNuiFocusKeepInput(keepInput) end
+
+--- Sets the calling resource's NUI drawing layer without changing input focus.
+--- Higher layers draw above lower ones; unset pages use layer 0 and ties follow creation order. While no page has an explicit layer, the focused page draws on top. The layer is cleared when the resource stops. Guard the function on older clients.
+---@param index integer #Signed 32-bit drawing layer.
+function SetNuiZindex(index) end
 
 --- VI:MP extension: holds a ped's size on this client.
 --- The result stays between 0.942 and 1.15 of a full-sized body. Held until the ped is gone or the resource stops. Not defined in older clients.
@@ -745,6 +886,26 @@ function SetVehicleSignText(vehicle, text) end
 ---@return string|nil #Reason if the request failed.
 function SetVehicleTuningPart(vehicle, slot, item) end
 
+--- Shows a DUI on the screen of an object, in place of FiveM's runtime textures.
+--- The object's model must have a screen the game can draw on (_GET_RENDERTARGET_HASH_OF_ENTITY). One DUI can be on several objects. Before you delete the object call SetVimpDuiTexture(dui) or DestroyDui(dui).
+---@param dui integer #What CreateDui returned.
+---@param entity integer #An object with a screen, such as a television made with CreateObject.
+---@param target? integer #Which of the object's screens (default 0).
+---@param perSecond? integer #New pictures a second (default 30).
+---@return boolean #True when it is set.
+---@return string #Why not, when ok is false.
+function SetVimpDuiOnEntity(dui, entity, target, perSecond) end
+
+--- Shows a DUI in every game texture of the given size, for a render target the script made itself.
+--- Use a size nothing else in the game has (not 1280x720, for one). The whole DUI is shown, scaled to it. Without a size it takes the DUI off, which is needed before the object that shows it is deleted.
+---@param dui integer #What CreateDui returned.
+---@param texWidth? integer #Width in pixels of the game textures to fill; nothing takes the DUI off every texture.
+---@param texHeight? integer #Height in pixels of the game textures to fill.
+---@param perSecond? integer #New pictures a second (default 30).
+---@return boolean #True when it is set.
+---@return string #Why not, when ok is false.
+function SetVimpDuiTexture(dui, texWidth, texHeight, perSecond) end
+
 --- Gives one object a screen texture of its own (_SET_ENTITY_RENDER_TARGETS), which the game renders every frame.
 --- Script render targets (_ALLOCATE_RENDER_TARGET) are one texture for every object of a script; this one is the object's. With SetVimpPageTexture slots of the same sizes, each television shows its own page. Clear the slot before deleting the object: the game frees the texture with it.
 ---@param entity integer #The object, such as a television made with CreateObject.
@@ -808,6 +969,11 @@ function TriggerServerEvent(eventName, ...) end
 ---@param payload string #Pre-packed msgpack payload bytes.
 ---@param len integer #Payload length.
 function TriggerServerEventInternal(eventName, payload, len) end
+
+--- Removes every NUI callback registered for a type.
+--- This also removes normal callbacks and callback types under the same name.
+---@param name string #Callback type to remove.
+function UnregisterRawNuiCallback(name) end
 
 --- Whether the server's loading screen page still covers the game.
 --- VI:MP's own. FiveM's GetIsLoadingScreenActive() is the game's native.

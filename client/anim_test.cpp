@@ -465,6 +465,25 @@ void downTests() {
     d = downStart(0.2f, 9.0f);  // run over: thrown with its player's speed
     CHECK(!d.place && d.thrown);
     d = downStart(kDownPlaceM, kDownThrowMps);  // at the limits: neither
+    {
+        using G = GetUp;
+        G g;
+        g.start(1000, 5, 5);
+        CHECK(g.step(1016, true, false, 5, 5) == G::WAIT);   // still lies
+        CHECK(g.step(1100, false, false, 5, 5) == G::WAIT);  // between lying and getting up
+        CHECK(g.step(1150, true, true, 5, 5) == G::WAIT && g.played);
+        CHECK(g.step(2600, false, true, 5.5f, 5) == G::WAIT);  // the animation is left alone
+        CHECK(g.step(2616, false, false, 5.5f, 5) == G::STOOD);
+        g.start(1000, 5, 5);
+        CHECK(!g.played && g.step(1799, true, false, 5, 5) == G::WAIT && g.step(1800, true, false, 5, 5) == G::NONE);  // never gets up
+        g.start(1000, 5, 5);
+        CHECK(g.step(1016, false, false, 5, 5) == G::WAIT && g.step(1215, false, false, 5, 5) == G::WAIT);
+        CHECK(g.step(1216, false, false, 5, 5) == G::NONE);  // it stands already
+        g.start(1000, 5, 5);
+        CHECK(g.step(1500, false, true, 6.4f, 5) == G::WAIT && g.step(1600, false, true, 6.6f, 5) == G::LEFT);  // its player walks off
+        g.start(1000, 5, 5);
+        CHECK(g.step(4499, false, true, 5, 5) == G::WAIT && g.step(4500, false, true, 5, 5) == G::LONG);
+    }
     CHECK(!d.place && !d.thrown);
 }
 

@@ -1,12 +1,11 @@
-# C# (`vimp_csharp`, `VIMP_CSHARP`)
+# C#
 
 A resource's C# runs as it does in FiveM, on the server and in the players' games. It uses FiveM's C# API
 (`CitizenFX.Core`): `BaseScript`, `EventHandlers`, `Exports`, `[Tick]`, `[Command]`, `API.*`. It runs next to the
-resource's Lua and JavaScript and talks to them. It runs in .NET 10 instead of Mono. Both sides are **off by
-default** until they have been tested with real resources:
+resource's Lua and JavaScript and talks to them. It runs in .NET 10 instead of Mono.
 
-- the server's with `vimp_csharp` in `server.cfg` ([Server C#](#server-c));
-- the game's with `cs` in `vimp.ini` ([Client C#](#client-c)).
+- [Server C#](#server-c): always on. It needs the .NET 10 runtime.
+- [Client C#](#client-c): off by default; `cs` in `vimp.ini` says for which servers.
 
 VI:MP's main zip carries the C# API (a `cs` folder) and the `vimp.asi` built for it. The .NET 10 runtime (a
 `dotnet` folder) is in the release's [runtimes zip](JAVASCRIPT.md#the-runtimes-zip): extract it once into the VI:MP
@@ -14,7 +13,7 @@ folder, on the server and on each player's PC that runs C#.
 
 ## Server C#
 
-### Turning it on
+### What it needs
 
 1. Extract the [runtimes zip](JAVASCRIPT.md#the-runtimes-zip) into the server's VI:MP folder: the .NET 10 runtime
    goes into a `dotnet` folder beside `vimp-server`
@@ -28,29 +27,24 @@ folder, on the server and on each player's PC that runs C#.
    dotnet build dotnet\CitizenFX.Core.Server -c Release -o <the server's folder>\cs
    ```
 
-3. In `server.cfg`, before the `ensure` lines:
-
-   ```
-   set vimp_csharp 1
-   ```
-
-4. A resource names its assemblies as in FiveM, with the `.net.dll` ending:
+3. A resource names its assemblies as in FiveM, with the `.net.dll` ending:
    `server_script 'MyResource.Server.net.dll'`. A library it uses (Newtonsoft.Json...) goes beside it, in the same
    folder.
 
-When the first C# resource starts, the console says `[cs] .NET 10.0.16 runs the resources' server C# (vimp_csharp)`.
+When the first C# resource starts, the console says `[cs] .NET 10.0.16 runs the resources' server C#`.
+When .NET cannot start, the resource's Lua still runs and a line says why its C# does not. Two examples:
 
-- Without `vimp_csharp`, a resource's assemblies are skipped, and a line says how to turn it on.
-- When .NET cannot start, the line says why. Two examples:
-  - `.NET not found (dotnet): extract the release's VI-MP-runtimes zip into VI:MP's folder (its dotnet folder goes beside vimp-server), install the .NET 10 runtime or newer, or
-    set vimp_dotnet`;
-  - `the C# host is not there (...)`.
+- `.NET not found (dotnet): extract the release's VI-MP-runtimes zip into VI:MP's folder (its dotnet folder goes beside vimp-server), install the .NET 10 runtime or newer, or
+  set vimp_dotnet`;
+- `the C# host is not there (...)`.
 
 | Convar | Default | What it does |
 |---|---|---|
-| `vimp_csharp` | `0` | `1` runs the resources' server C# in .NET. Read when each resource starts |
 | `vimp_dotnet` | `dotnet\dotnet.exe` beside `vimp-server` (on Linux `dotnet/dotnet`, the .NET runtime's own archive extracted as `dotnet`), else `dotnet` on the PATH | Another .NET program |
 | `vimp_csharp_host` | `cs\CitizenFX.Core.Server.dll` beside `vimp-server` | Where the C# host is |
+
+There is no switch: to leave a resource's C# out, do not start the resource. `vimp_csharp`, which turned it on up to
+0.3.8, is ignored.
 
 ### Writing a resource
 
@@ -104,7 +98,7 @@ public class Bank : BaseScript
 
 A FiveM resource's `.net.dll`, already built against FiveM's package, loads too. Its references to
 `CitizenFX.Core.Server` and `CitizenFX.Core` lead to VI:MP's assembly. What it uses must exist here, under the same
-name and signature (below).
+name and signature (below). A method that uses something missing throws when it is called; the rest of the resource runs.
 
 ### What a script has
 
@@ -120,7 +114,7 @@ FiveM's server C# API, the common part of it:
 - **Arguments** become the handler's parameter types, as in FiveM:
   - numbers become any number type, and a map becomes an `ExpandoObject` (use `dynamic`) or a `Dictionary`;
   - an array becomes a `List<object>`, a `List<T>` or a `T[]`;
-  - a function becomes a `CallbackDelegate`, and a vector becomes a `Vector3`.
+  - a function becomes a `CallbackDelegate` or a `NetworkCallbackDelegate` (whose answer is awaited), and a vector becomes a `Vector3`.
 - **Exports**, both ways with Lua and JS:
   - `Exports.Add("name", fn)` adds one, and `Exports["res"].name(args)` calls one, with `dynamic`;
   - an export that returns a `Task` answers later, as FiveM's `__cfx_async_retval`: a Lua caller in a thread waits
@@ -136,7 +130,8 @@ FiveM's server C# API, the common part of it:
   - `Function.Call(Hash.NAME, ...)` calls any other one.
 - **Other classes**:
   - `Debug.WriteLine` writes to the server console as `[resource] ...`;
-  - `Vector2`, `Vector3`, `Vector4`, `Quaternion`, and `Entity`, `Ped`, `Vehicle`, `Prop`;
+  - `Vector2`, `Vector3`, `Vector4`, `Quaternion`, `MathUtil`, and `Entity` (`Position`, `Rotation`, `Heading`, `Velocity`,
+    `Model`, `Type`, `Owner`...), `Ped`, `Vehicle`, `Prop`;
   - all of .NET 10: `HttpClient`, files, sockets...
 - **Threads**: a script's code runs on one thread, the script thread, as in FiveM.
   - `await` comes back to it, in the same tick or the next one.
@@ -160,14 +155,13 @@ FiveM's server C# API, the common part of it:
 
 - **Speed.** A native call goes to another process and back: about 36 µs, measured on Windows with .NET 10. That is
   as fast as server JavaScript, but slower than FiveM's natives, which are calls inside one process.
-- **The API** is FiveM's common part (above). Missing, for example: `Player.Tokens`, `Entity.Heading` and
-  `Entity.Model`, and the natives VI:MP's server does not have.
+- **The API** is FiveM's common part (above). Missing, for example: `Player.Tokens`, and the natives VI:MP's server does not have.
 - **`Function.Call` by FiveM's hash value**: a FiveM assembly built with FiveM's `Hash` values does not find
   VI:MP's natives that way. `API.*` and `Hash` built against VI:MP work.
 - **resmon** counts a C# resource's ticks with its Lua. Its memory column is still the Lua state's only.
 - **If .NET stops** (a crash), the C# of every resource stops until the server restarts. The console says so once.
 - **Numbers as text** are the same on every server, whatever its Windows language: `1.5`, not `1,5`.
-- Not yet tried with big real C# resources.
+- **Tried with** vMenu's server, unmodified: built for .NET Framework against FiveM's own package.
 
 ### Tests
 
@@ -176,7 +170,7 @@ FiveM's server C# API, the common part of it:
 - It builds the host and `dotnet/tests/Demo`, whose C# and Lua halves call each other: events both ways, net
   events with `[FromSource]`, exports both ways, async ones too, commands, `[Tick]`, `Delay`, state bags, KVP, a
   vector, and an error that does not stop the rest.
-- It stops and restarts the resource, and checks the messages for a missing host or a missing switch.
+- It stops and restarts the resource, and checks the message for a missing host.
 
 The tests need a .NET 10 SDK and are skipped with a note when there is none.
 

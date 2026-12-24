@@ -27,6 +27,7 @@
 #include <atomic>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <thread>
 #include <unordered_set>
@@ -65,6 +66,8 @@
 #include "ui_kit.h"
 #include "concore.h"
 #include "native_prompts.h"
+#include "pausemenu.h"
+#include "pausemenu_lang.h"
 #include "native_blip_names.h"
 #include "native_interactions.h"
 #include "blip_legend.h"
@@ -77,6 +80,8 @@
 #include "scriptpeds.h"
 #include "scriptvehiclejobs.h"
 #include "nui.h"
+#include "joincard.h"
+#include "joincard_html.h"  // kJoinCardHtml: client/joincard.html
 #include "loadscreen.h"
 #include "nui_frame.h"
 #include "mouseblock.h"
@@ -94,6 +99,7 @@
 #include "outfit_reader.h"
 #include "bodyshape.h"
 #include "combat.h"
+#include "gameevents.h"
 #include "speclists.h"
 #include "stun.h"
 #include "emote.h"
@@ -281,7 +287,6 @@ struct Settings {
     bool vehLook = true;                     // veh_look=0: the preset (variant, paint, parts) is left alone
     bool vehParts = true;                    // veh_parts=0: doors, tyres, windows and health are left alone
     bool vehLights = true;                   // veh_lights=0: headlights and high beams are not read or put on
-    bool vehBurnout = true;                  // veh_burnout=0: a copy does not burn out
     // The weapon in a copy's hand (weaponsync.h).
     // What a player carries and does with their hands (gear.h, gearsync.h); off until tested in game.
     bool bodyWeapons = true;                 // body_weapons=0 (with loadout_sync): carried weapons not shown on the body
@@ -584,6 +589,7 @@ void reset();
 namespace vsync {  // vehsync.h
 void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& d);
 void onHit(uint16_t net, uint8_t windows, uint8_t tyres);
+void onDoors(uint16_t net, uint8_t moved, uint8_t open);
 void forget(uint16_t net);
 void reset();
 }
@@ -615,6 +621,10 @@ void onNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& d);
 void onRefsNode(uint16_t net, const std::vector<uint8_t>& d);
 void forgetCopy(uint16_t net, uint64_t now);
 void reset();
+}
+namespace gesync {  // gameeventsync.h
+void reset();
+bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 }
 namespace csync {  // combatsync.h
 bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now);
@@ -1277,7 +1287,6 @@ void loadSettings() {
     g_cfg.vehState = iniString("veh_state", "1") != "0";
     g_cfg.vehLook = iniString("veh_look", "1") != "0";
     g_cfg.vehParts = iniString("veh_parts", "1") != "0";
-    g_cfg.vehBurnout = iniString("veh_burnout", "1") != "0";
     g_cfg.vehLights = iniString("veh_lights", "1") != "0";
     g_cfg.bodyWeapons = iniString("body_weapons", "1") != "0";
     g_cfg.lookSync = iniString("look_sync", "1") != "0";
@@ -1405,10 +1414,10 @@ void loadSettings() {
     if (!iniString("duck_detect", "").empty() || !iniString("duck_height", "").empty())
         logf("duck options: duck_detect and duck_height in vimp.ini are no longer read: the crouch button, checked by the "
              "head, always tells a crouch");
-    logf("port options: pending_guard %s, veh_state %d, veh_look %d, veh_parts %d, veh_burnout %d, veh_lights %d, "
+    logf("port options: pending_guard %s, veh_state %d, veh_look %d, veh_parts %d, veh_lights %d, "
          "outfit_sync %d, outfit_body %d, outfit_allow %d, outfit_mode %d",
          g_cfg.pendingGuard == 2 ? "watch" : g_cfg.pendingGuard ? "1" : "0", (int)g_cfg.vehState, (int)g_cfg.vehLook,
-         (int)g_cfg.vehParts, (int)g_cfg.vehBurnout, (int)g_cfg.vehLights,
+         (int)g_cfg.vehParts, (int)g_cfg.vehLights,
          (int)g_cfg.outfitSync, g_cfg.outfitBody, (int)g_cfg.outfitAllow, g_cfg.outfitMode);
     logf("pvp options: copy_target %d, damage_sync %d, damage_by_me %d, hurt_apply %d, shot_sync %d, death_sync %d, aim_sync %d",
          (int)g_cfg.copyTarget, (int)g_cfg.damageSync, g_cfg.damageByMe, g_cfg.hurtApply, (int)g_cfg.shotSync, (int)g_cfg.deathSync, (int)g_cfg.aimSync);
@@ -1458,6 +1467,7 @@ struct NetCount { uint32_t sent = 0, got = 0; uint64_t sentBytes = 0, gotBytes =
 // Phase 0 negotiated transport state (N1/N3/N4/N12).
 uint8_t g_netWant = 0, g_netCaps = 0;
 std::atomic<uint32_t> g_sessionToken{0};
+wire::SessionTokens g_tokens;
 wire::QuantDecoder g_quantDec;
 
 void sendMsg(const Writer& w) {
@@ -1502,7 +1512,7 @@ struct SyncCounts {
 
 uint64_t g_playerOccurrences = 0;  // independent of clock granularity and reused network IDs
 
-struct Remote {
+struct Remote : anim::CopyFight {
     player_spawn::Stamp playerSpawn;
     std::optional<uint32_t> playerBaselineAt;
     SyncCounts sync;
@@ -1511,10 +1521,10 @@ struct Remote {
     float psTarget[2] = {}, psDir[2] = {}, psMbr = -1;  // walk_order=straight: the go-straight order now running (0 at: none)
     uint64_t psAt = 0;
     uint64_t stoodAt = 0;  // when its player's newest pose last stood (gait::tooSoonToTell)
-    uint64_t goToAt = 0;   // the last go-to its player's spot, and where (gait::goToRepeats); 0 once it stands or is placed
-    float goToPos[2]{};
     uint64_t brakeAt = 0;  // since when it brakes to a stop with its player (gait::brakeNow); 0: it does not
     float brakeLow = 0;    // the slowest its player went since
+    float brakeTo[2] = {};  // the spot of that order
+    bool brakeStood = false;  // it was told to stand instead (gait::brakeTooLate)
     uint64_t runningAt = 0;  // last ordinary running pose
     bool psStopping = false;  // stop_ahead: the go-to toward where its player stopped is on
     uint64_t psStopAt = 0;    // since when
@@ -1576,11 +1586,13 @@ struct Remote {
     // (while down: when it was last put at its pose)
     uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
     Vehicle bailedFrom{};    // ...and that car
+    anim::GetUp getUp;       // while upAt, not down any more: its get-up animation
     uint64_t downAgain = 0;  // while down: when to look whether being put at its pose stood it up
     // Falling (stance 8): -1 not checked yet, 1 the copy falls itself, 0 it is not in the air; when it was last placed
     int8_t fallTook = -1;
     uint64_t fallPlacedAt = 0;
     int8_t downTook = -1;
+    uint64_t downToldAt = 0;  // when it was last told to lie down
     uint64_t weapon = 0;
     bool aiming = false;
     float aimAt[3] = {};  // where it aims (the weapon node's 21-byte form), and when that came
@@ -1595,6 +1607,7 @@ struct Remote {
     Ped armPed;
     int16_t health = 0;
     bool dead = false, haveHealth = false;
+    int life = -1;             // which life of its player's that is (combat::Lives; -1: its game does not say)
     uint64_t lastShot = 0;
     Ped throwPed{};            // the copy that was told to throw what it holds
     uint64_t throwAt = 0;      // ... then (throwsync.h throwHolds; 0: none going)
@@ -1715,6 +1728,7 @@ struct Remote {
     // Cover is stance 9.
     int8_t coverTook = -1;             // stance 9: -1 not checked yet, 1 the copy is in cover (task 413), 0 it is not
     uint64_t coverPutAt = 0;           // stance 9: when the copy was last put into cover
+    bool coverPeek = false;            // stance 9: up with its weapon out, its player aims or fires from cover (aimsync.h)
     float duckHeadBefore = 0;  // the copy's head over it just before TASK_DUCK (0: not measured)
     uint64_t duckCheckAt = 0;  // when to see whether TASK_DUCK lowered it (0: done)
     // The crouched motion state given to the copy (0 none, else its hash), when, and the head check
@@ -1728,32 +1742,23 @@ struct Remote {
     bool crouchTaskOn = false;
     uint64_t crouchTaskCheckAt = 0, crouchTaskCheckUntil = 0;
     crouch::Verify crouchVerify;
+    crouch::Hold crouchHold;  // a crouched copy the game stood up is crouched again
+    int crouchAgain = 0;      // how many times, for the log
     uint64_t crouchCheckUntil = 0;
     uint64_t crouchAt = 0, crouchCheckAt = 0;
     float crouchHeadBefore = 0;
     uint8_t prevMotion = 0;
-    anim::Melee melee;                 // its last EVENT_MELEE
+    // Its player's fight and what its copy does of it: anim::CopyFight.
     bool meleeFacedSaid = false;       // melee_at_us=0: "faces us" logged for this fight
-    bool meleeOn = false;
-    uint64_t meleeAt = 0, meleeTasked = 0;
-    uint64_t reactsAt = 0;             // its copy reacts to a blow since then
-    bool struck = false;               // ... and it did since the last move of its player that it played
-    int moveMisses = 0;                // moves told since then that it did not play
-    bool frozen = false;               // it plays none any more: made again (combatsync.h)
-    uint64_t frozenAt = 0;             // when that last happened
+    anim::WalksOff walksOff;           // its copy reacts to a blow while its player walks away
+    anim::GuardLeft guard;             // ... and is let go of its guard afterwards
+    anim::HandOver handOver;           // ... and slid on until it walks by itself
+    float drawnHeading = 0;            // its player's heading in the pose drawn now (meleeRemote)
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
-    bool meleeLeashed = false;         // fighting, but walking back to its pose (anim::meleeLeashed)
     uint32_t meleeLeashes = 0;
-    uint64_t meleeSince = 0;           // when this fight started
-    bool movesHeard = false;           // its player's moves come (anim::meleeAiFights)
-    uint32_t moveWant = 0;             // the move (melee action hash) the copy is told until it plays, since moveAt
-    uint32_t moveClips = 0;            // the set of animations its player's game played the last one from
-    uint64_t moveAt = 0, moveAskAt = 0;
-    int moveAsks = 0;
     uint32_t strikeMove = 0;           // the last move its copy was told against us, and when
     uint64_t strikeAt = 0;
-    uint32_t movePlaying = 0;          // the move of its player's it is playing, since movePlayAt
-    uint64_t movePlayAt = 0, moveSlidAt = 0;
+    uint64_t moveSlidAt = 0;
     anim::Controls controls;           // a vehicle: its driver's controls (NODE_CONTROLS)
     uint64_t controlsAt = 0;
     // Network sync (jitter.h): how far behind the shared clock it is drawn (adaptive_delay), and the news it had.
@@ -1835,10 +1840,14 @@ uint64_t g_lastFromServer = 0;
 uint64_t g_lastHeard = 0;
 bool g_everJoined = false;
 netlost::Watch g_lost;
+bool g_leftByChoice = false;  // the player left the server (the pause menu's Disconnect); g_lost.dropped is set too
 uint64_t g_lostAt = 0;  // when we left at the end of the countdown (the box stays a while)
 std::atomic<bool> g_keepAlive{true};
 std::string g_refused;
 std::string g_connecting;  // what the server's scripts show while they decide about us (CONNECTING)
+joincard::Card g_card;      // the form they show meanwhile (presentCard; cardStep)
+uint32_t g_cardShown = 0;   // the card on the screen, 0 none
+bool g_cardAnswered = false;  // its answer is on its way
 std::map<uint16_t, Remote> g_remotes;
 uint64_t g_lastHello = 0, g_lastPose = 0, g_lastPong = 0;
 double g_nextPose = 0;  // when our next pose goes: every g_poseEvery ms on average, whatever the frame rate
@@ -1878,15 +1887,15 @@ RelRecv g_relRecv;
 ClockSync g_clock;
 uint64_t g_sentModel = 0;   // the model our appearance node last said (0: say it again)
 uint64_t g_heldItem = 0;    // what our WEAPON node says we hold (its item hash, 0 none): gearsync.h reads it
-uint16_t g_nodeVersion = 0;
-// A vehicle's CONTROLS node is versioned per vehicle: after a hand-over the new driver's has to be newer than the
-// last driver's, and g_nodeVersion counts only our own.
+NodeVersions g_nodeVersions;
+// A vehicle's CONTROLS node has its own count: after a hand-over the new driver's has to be newer than the last
+// driver's, and g_nodeVersions counts only our own.
 std::map<uint16_t, uint16_t> g_controlsVersion;
 int32_t g_sentVeh = -1;            // the VEHICLE node last sent: net << 8 | seat (-1: send again)
 uint64_t g_sentWeapon = ~0ull;     // weapon | aiming << 63
 aim::OwnAim g_ownAim;              // our aim flag as it is sent
 struct OwnShots { uint32_t sent = 0, sentNew = 0, capped = 0; } g_ownShots;  // our SHOOT events (syncreport.h)
-int32_t g_sentHealth = INT32_MIN;  // health | dead << 16
+int32_t g_sentHealth = INT32_MIN;  // health | dead << 16 | life << 17
 uint64_t g_lastHealthSent = 0, g_lastShotSent = 0;
 uint8_t g_lastLocalFlags = 0;
 // Our buttons, read every frame (inputFrame): a crouch tap lasts ~30 ms, shorter than a pose's interval.
@@ -2253,6 +2262,7 @@ bool applyNode(Remote& rm, uint8_t node, const std::vector<uint8_t>& d) {
         }
         std::memcpy(&rm.health, d.data(), 2);
         rm.dead = d[2] != 0;
+        rm.life = combat::lifeSaid(d, combat::kHealthLifeAt);
         rm.haveHealth = true;
         return true;
     }
@@ -2317,6 +2327,7 @@ bool g_srvVehicles = false;  // the server answered HELLO_VEHICLES
 bool g_srvParks = false;     // ... and said it takes KIND_PARK (a car we leave behind stays, kept by it)
 bool g_srvPushes = false;    // ... and said it takes KIND_PUSH (a car no one drives is ours while we push it)
 bool g_srvRams = false;      // ... also from farther off, when our car is about to hit it (VEHICLES_RAM)
+bool g_srvVehDoors = false;  // the server answered HELLO_VEH_DOORS: doors we open or shut on a copy go to its owner
 bool g_srvVehHits = false;   // the server answered HELLO_VEH_HITS: windows and tyres we break on a copy go to its owner
 struct VehInfo {
     uint16_t owner = 0, epoch = 0;   // owner 0: the server keeps it, still
@@ -2722,6 +2733,15 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
     if (kind == KIND_HELLO_VEH_HITS) {
         if (b.empty() && !g_srvVehHits) logf("veh hits: the server passes windows and tyres we break on a car to its owner");
         if (b.empty()) g_srvVehHits = true;
+        return true;
+    }
+    if (kind == KIND_HELLO_VEH_DOORS) {
+        if (b.empty() && !g_srvVehDoors) logf("veh doors: the server passes doors we open or shut on a car to its owner");
+        if (b.empty()) g_srvVehDoors = true;
+        return true;
+    }
+    if (kind == KIND_VEH_DOORS) {
+        if (b.size() >= 4) vsync::onDoors(rd16(b, 0), b[2], b[3]);
         return true;
     }
     if (kind == KIND_VEH_HIT) {
@@ -3204,6 +3224,8 @@ void onItem(const Item& it, uint64_t now) {
             }
             else if (npcsync::onBlob(it.blobKind, body)) {
             }
+            else if (gesync::onBlob(it.blobKind, body)) {
+            }
             else if (wsync::onBlob(it.blobKind, body, now)) {
             }
             else if (it.blobKind == 49 /* KIND_HELLO_KEYS */) {
@@ -3558,12 +3580,12 @@ void applySnapshotEntries(const std::vector<wire::QuantEntry>& entries, uint64_t
 
 void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
     if (n < 3 || b[0] != 'V' || b[1] != 'M') return;
+    if (g_leftByChoice) return;  // the server is well and what it sent before our BYE still comes: nothing of it is ours
     std::vector<uint8_t> unwrapped;
     if (b[2] == TOKEN_WRAP) {
         uint32_t tok = 0;
         if (!wire::unwrapToken(b, n, tok, unwrapped)) return;
-        uint32_t expect = g_sessionToken.load(std::memory_order_relaxed);
-        if (expect != 0 && tok != expect) return;
+        if (!g_tokens.takes(tok, g_sessionToken.load(std::memory_order_relaxed), now)) return;
         b = unwrapped.data();
         n = unwrapped.size();
         if (n < 3) return;
@@ -3633,6 +3655,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             // Phase 0 (N1/N2/N3/N4/N12): reset transport caps and negotiate enabled switches via KIND_HELLO_NET (41).
             g_netCaps = 0;
             g_sessionToken.store(0, std::memory_order_relaxed);
+            g_tokens.welcomed = now;
             g_quantDec.reset();
             g_relSend.rtoMode = true;
             g_relSend.fastRetransmit = true;
@@ -3668,15 +3691,19 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             g_srvPushes = false;
             g_srvRams = false;
             g_srvVehHits = false;
+            g_srvVehDoors = false;
             g_deferredVehicleGrants.clear();
             g_vehInfo.clear();
             g_netOwner.clear();
             sendBlob(10, {});                    // KIND_HELLO_VEHICLES: we take vehicles handed over
-            if (g_cfg.vehState && g_cfg.vehParts)
+            if (g_cfg.vehState && g_cfg.vehParts) {
                 sendBlob(KIND_HELLO_VEH_HITS, {});  // we tell a car's owner what we break on it, and break what we are told
+                sendBlob(KIND_HELLO_VEH_DOORS, {});  // and the doors we open or shut on it
+            }
             tuningsync::hello();
             deformationsync::hello();
             csync::hello();                      // KIND_HELLO_COMBAT: we report hits and take hurts
+            gesync::reset();                    // KIND_HELLO_DAMAGE goes once a script listens
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground
             logsend::hello();                    // KIND_HELLO_LOGS: we can send our log
             integrity::stop();                   // until this server asks:
@@ -3754,6 +3781,9 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
         g_connecting = std::move(text);
         break;
     }
+    case CARD:
+        if (g_myId < 0 && g_refused.empty()) g_card.on(b + 3, n - 3, g_session);
+        break;
     case PONG: {
         uint64_t t = r.get<uint64_t>(), serverMs = r.get<uint64_t>();
         if (r.ok) g_clock.onPong(t, serverMs, now);
@@ -4454,11 +4484,15 @@ void forgetBodyPlayback(Remote& rm) {
     rm.crouchTaskOn = false;
     rm.crouchTaskCheckAt = rm.crouchTaskCheckUntil = 0;
     rm.crouchVerify = {};
+    rm.crouchHold = {};
+    rm.crouchAgain = 0;
     rm.crouchState = 0;
     rm.crouchAt = rm.crouchCheckAt = rm.crouchCheckUntil = 0;
     rm.crouchHeadBefore = rm.duckHeadBefore = 0;
     rm.duckCheckAt = rm.duckRenew = 0;
     if (rm.stance == 2) rm.stance = 0;
+    rm.newBody();
+    rm.guard.at = 0;
 }
 
 void deletePed(Remote& rm) {
@@ -5256,7 +5290,14 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         vz = p.vel[2];
         ++rm.car.carried;
     }
-    if (!still || arrestDrift) vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(vx, vy, vz));  // SET_ENTITY_VELOCITY
+    // V5: a copy left alone falls asleep, and the game runs no wheels on a car that sleeps: it burnt nothing out with its
+    // driver's pedals in it. ACTIVATE_PHYSICS does not wake it; the pull to its place, written every frame, does.
+    const bool burning = grounded && rm.controlsAt && now - rm.controlsAt <= 2000 && anim::burnoutPedals(rm.controls);
+    // The tyres smoke only while they slide over the ground: on a car held perfectly still they gave one puff and no more
+    // (seen in the game, the same car on the same spot). So one that burns out where it stands rocks by 5 mm.
+    if (burning && poseHoriz < 0.5f) vx += 0.15f * static_cast<float>(std::sin(static_cast<double>(now) * 0.03));
+    if (!still || arrestDrift || burning)
+        vh::invoke<void>(0x91692E90E3664484ull, rm.ped, vec(vx, vy, vz));  // SET_ENTITY_VELOCITY
     // Its owner's spin shapes its angles between poses and past the newest (above); its angular velocity is never
     // written (in 0.2.9-beta.4 two players could not get out of their cars while it was written on the other's copy
     // near them, and ViceHook has SET_ENTITY_ANGULAR_VELOCITY as inferred, not checked).
@@ -5705,6 +5746,9 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
     ENTITY::SET_ENTITY_VISIBLE(ped, TRUE);
     ENTITY::SET_ENTITY_ALPHA(ped, 255, FALSE);
     csync::tame(id, rm);  // copy_target: can be aimed at, and hurt while the server's PvP is on
+    // Made 1 m above the spot asked for, it hung there until it was first moved, up to 10 s for a player who stands. It
+    // came down during its first blow: a lunge then went on 2 m through its rival (2026-12-23).
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(ped, vec(asked[0], asked[1], asked[2]), FALSE, FALSE, FALSE, -1.0f);
     Vector3 at = ENTITY::GET_ENTITY_COORDS(ped, FALSE);
     logf("player %u (%s): ped 0x%016llX created in %llu ms at %.1f %.1f %.1f (asked %.1f %.1f %.1f), visible %d", id,
          rm.name.c_str(), (unsigned long long)model, (unsigned long long)(after - now), at.x, at.y, at.z, asked[0], asked[1], asked[2],
@@ -5863,6 +5907,12 @@ uint64_t currentWeapon(Ped me);
 void pushNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& data);
 void pushControls(uint16_t net, const std::vector<uint8_t>& data);
 void pushEvent(uint8_t event, const std::vector<uint8_t>& data, uint64_t now);
+// A copy in cover whose player aims or fires over it (aimsync.h, included after animsync.h, which asks it). Down: it
+// stays in cover; Up: it is up with its weapon out; Back: that is over, it goes into cover again.
+namespace aimsync {
+enum class CoverStep { Down, Up, Back };
+CoverStep coverFrame(uint16_t id, Remote& rm, const float pose[3], uint64_t now);
+}  // namespace aimsync
 }  // namespace
 #include "animsync.h"
 namespace {
@@ -5958,14 +6008,14 @@ void playShot(uint16_t id, Remote& rm, const Remote::Ev& ev, uint64_t now) {
 
 // A seated copy (seatPed) returns before drive() plays its events, so its player's shots from a car waited there
 // and were dropped 2 s late once it got out (12-16 test on 0.3.3-beta.12: 22 of a passenger's shots "waiting", none
-// seen or heard). Its shots are played here when the timeline reaches them; the rest (a jump, a blow) mean nothing
-// to a seated copy and go, as drive() would drop them 2 s late.
+// seen or heard). Its shots are played here when the timeline reaches them, and whom it fights is kept; the rest (a jump,
+// a blow) mean nothing to a seated copy and go, as drive() would drop them 2 s late.
 void playSeatedEvents(uint16_t id, Remote& rm, uint64_t now) {
     uint32_t rt = renderTime(rm, now);
     while (!rm.events.empty() && tdiff(rt, rm.events.front().t) >= 0) {
         auto ev = rm.events.front();
         rm.events.pop_front();
-        if (tdiff(rt, ev.t) > 2000) {
+        if (!anim::eventCounts(ev.kind, static_cast<uint32_t>(tdiff(rt, ev.t)))) {
             if (ev.kind == EVENT_SHOOT) {
                 if (id != kMirrorId && rm.kind == ENTITY_PLAYER) synctestAction("expire", id, ev.t);
                 csync::shotSkipped(id, rm, SKIP_LATE);
@@ -5974,6 +6024,10 @@ void playSeatedEvents(uint16_t id, Remote& rm, uint64_t now) {
             continue;
         }
         ++rm.eventsPlayed;
+        if (ev.kind == anim::EVENT_MELEE) {  // whom it fights, or that it is over; its copy plays no blow from there
+            rm.meleeTasked = 0;
+            meleeEvent(id, rm, ev.data, now, anim::kEventLateMs);
+        }
         if (ev.kind == EVENT_SHOOT) playShot(id, rm, ev, now);
         if (ev.kind == polishsync::EVENT_RELOAD)
             polishsync::playReload(id, rm, ev.data, tdiff(rt, ev.t));
@@ -6142,9 +6196,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             static uint32_t gated = 0;
             if (++gated <= 8 || (gated & (gated - 1)) == 0)
                 logf("task gate: player %u (%s) is %s: no order for it (%u so far)", id, rm.name.c_str(), why, gated);
-            rm.follow.lastIssued = 0;  // its orders are worked out again when it can take them
-            rm.follow.lastTask = 0;
-            rm.follow.standing = false;
+            rm.follow.orderLost();  // its orders are worked out again when it can take them
             rm.psAt = 0;
             rm.psStopping = false;
             rm.standPending = false;
@@ -6162,7 +6214,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     while (!rm.events.empty() && tdiff(rt, rm.events.front().t) >= 0) {
         auto ev = rm.events.front();
         rm.events.pop_front();
-        if (tdiff(rt, ev.t) > 2000) {
+        const uint32_t late = static_cast<uint32_t>(tdiff(rt, ev.t));
+        if (!anim::eventCounts(ev.kind, late)) {
             if (ev.kind == EVENT_SHOOT) {
                 if (id != kMirrorId && rm.kind == ENTITY_PLAYER) synctestAction("expire", id, ev.t);
                 csync::shotSkipped(id, rm, SKIP_LATE);
@@ -6172,7 +6225,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         }
         ++rm.eventsPlayed;
         if (ev.kind == EVENT_JUMP) jumpNow = true;
-        if (ev.kind == anim::EVENT_MELEE) meleeEvent(id, rm, ev.data, now);
+        if (ev.kind == anim::EVENT_MELEE) meleeEvent(id, rm, ev.data, now, late);
         if (ev.kind == EVENT_SHOOT) playShot(id, rm, ev, now);
         if (ev.kind == polishsync::EVENT_RELOAD && polishsync::playReload(id, rm, ev.data, tdiff(rt, ev.t))) {
             rm.reloadPed = rm.ped;
@@ -6424,7 +6477,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
 
     // Stances (down, ducking, climbing) and punches: while one plays, no walk order and no placing.
     if (stanceRemote(id, rm, p, now)) return;
-    if (meleeRemote(id, rm, p.pos, now)) return;
+    if (meleeRemote(id, rm, p, now)) return;
 
     // Where it is and how fast it falls (for blend: the vertical speed stays the game's).
     float zVel = 0;
@@ -6533,10 +6586,19 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             const float to[3] = {last.pos[0] + last.vel[0] * on, last.pos[1] + last.vel[1] * on, last.pos[2]};
             bb(id, "brake", to, own);
             goStraightCells(rm.ped, to[0], to[1], to[2], gait::blendFor(own), -1, g_cfg.stopSlide, 40000.0f);
+            rm.brakeTo[0] = to[0], rm.brakeTo[1] = to[1];
+            rm.brakeStood = false;
         } else if (rm.brakeAt && (gait::goesOn(lastSp, rm.brakeLow, last.flags & GAIT_MASK, slows) || (own < 0.3f && lastSp < 0.3f) || now - rm.brakeAt > 2500)) {
             rm.psAt = rm.brakeAt = 0;
         }
         if (rm.brakeAt) rm.brakeLow = std::min(rm.brakeLow, lastSp);
+        // In a fight, where a copy is kept right by its player and has no way left to stop in: once per brake.
+        if (rm.brakeAt && rm.meleeOn && !rm.brakeStood &&
+            gait::brakeTooLate(own, (rm.brakeTo[0] - curA[0]) * rm.psDir[0] + (rm.brakeTo[1] - curA[1]) * rm.psDir[1])) {
+            rm.brakeStood = true;
+            bb(id, "brake-stand", rm.brakeTo, own);
+            TASK::TASK_STAND_STILL(rm.ped, 600);
+        }
     } else {
         rm.brakeAt = 0;
     }
@@ -6756,11 +6818,11 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
                      std::hypot(last.pos[0] - curA[0], last.pos[1] - curA[1]), sp, rm.psStopping ? "on" : "off");
             }
             if (rm.psAt) ++rm.psReset[0];
-            const bool sameGoTo = !rm.psAt && rm.goToAt && gait::goToRepeats(now - rm.goToAt, std::hypot(o.goal[0] - rm.goToPos[0], o.goal[1] - rm.goToPos[1]));
+            const bool sameGoTo = !rm.psAt && rm.follow.goToAt && gait::goToRepeats(now - rm.follow.goToAt, std::hypot(o.goal[0] - rm.follow.goToPos[0], o.goal[1] - rm.follow.goToPos[1]));
             rm.psAt = 0;
             if (!sameGoTo) {
-                rm.goToAt = now;
-                rm.goToPos[0] = o.goal[0]; rm.goToPos[1] = o.goal[1];
+                rm.follow.goToAt = now;
+                rm.follow.goToPos[0] = o.goal[0]; rm.follow.goToPos[1] = o.goal[1];
                 bb(id, "goto", o.goal, b);
                 // Near: straight there. The path-finding go-to does not move a copy for 1.2 s when the spot is 1-2 m off, and
                 // a run ordered within 0.3 s of one did not start (3 of 17 starts, 7 m behind).
@@ -6774,7 +6836,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     if (o.place && !o.caught) {  // a placing may end the order: the next one goes at once
         if (rm.psAt) ++rm.psReset[1];
         rm.psAt = 0;
-        rm.goToAt = 0;
+        rm.follow.goToAt = 0;
     }
     // How a copy whose player stopped is held (jump ways 19 and 20, for the jumptest; every other way: the endless
     // TASK_STAND_STILL as before). A standing copy did not take TASK_JUMP 2 of 3 times (12-15), and the projects whose
@@ -6789,7 +6851,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     // No CLEAR and no TASK_STAND_STILL (jump ways 19-22 keep their own holds).
     const bool noHold = holdWay == 0;
     if (standNow) {
-        rm.goToAt = 0;
+        rm.follow.goToAt = 0;
         // A go-straight order still running without stop_ahead having ended it: one short order to the stop spot
         // (it arrives and ends), else the copy would walk on to the far end of the order with nothing to stop it.
         const bool orderRuns = rm.psAt && !rm.psStopping;
@@ -7255,6 +7317,19 @@ void step(uint64_t now) {
 #include "crashwatch.h"
 #include "lobby.h"
 #include "settings.h"
+
+// The game closes because the player said so (the pause menu's Quit): TerminateProcess runs no DllMain, so what that
+// does for the others goes first: the BYE (else they see us stand until the server times us out) and the session
+// marker (else the next start takes this one for a crash). From any thread.
+void closeGame(const char* who) {
+    static std::atomic<bool> once{false};
+    if (once.exchange(true)) return;
+    logf("%s: the game closes", who);
+    if (!lobby::g_on && !g_lost.dropped) sendMsg(Writer(BYE));
+    if (g_ownLogMarker) DeleteFileA(g_sessionMark.c_str());
+    TerminateProcess(GetCurrentProcess(), 0);
+}
+#include "pausemenu_rows.h"
 
 // A car in front of us, with us at the wheel: only for the autotest (autotest_enter). The chat's /car is gone
 // (0.3.0): a server that wants players to make cars gives them a resource for it (vimp-trainer, or its own).
@@ -8435,7 +8510,7 @@ void pushNode(uint16_t net, uint8_t node, const std::vector<uint8_t>& data) {
     it.kind = ITEM_NODE;
     it.net = net;
     it.node = node;
-    it.version = ++g_nodeVersion;
+    it.version = g_nodeVersions.next(net, node);
     it.data = data;
     g_relSend.push(it);
 }
@@ -8815,7 +8890,8 @@ void sendStage2(Ped me, uint64_t now) {
     // Health, at most 4 times a second (a death or a respawn at once).
     int hp = ENTITY::GET_ENTITY_HEALTH(me);
     bool dead = ENTITY::IS_ENTITY_DEAD(me);
-    int32_t packedH = (hp & 0xFFFF) | (dead ? 1 << 16 : 0);
+    const uint8_t life = csync::g_lives.look(dead);
+    int32_t packedH = (hp & 0xFFFF) | (dead ? 1 << 16 : 0) | (life << 17);
     // Dying or coming back goes at once (it waited up to 250 ms with the rest): the others' copy falls when we do.
     bool deathChanged = (packedH >> 16) != (g_sentHealth >> 16);
     if (connected && packedH != g_sentHealth && (now - g_lastHealthSent >= 250 || deathChanged)) {
@@ -8823,6 +8899,7 @@ void sendStage2(Ped me, uint64_t now) {
         std::vector<uint8_t> d(3);
         std::memcpy(d.data(), &h16, 2);
         d[2] = dead ? 1 : 0;
+        combat::sayLife(d, life);
         pushNode(static_cast<uint16_t>(g_myId), NODE_HEALTH, d);
         g_sentHealth = packedH;
         g_lastHealthSent = now;
@@ -9975,6 +10052,7 @@ std::vector<Entity> entityPool(int type) {
 }
 
 #include "crimesync.h"
+#include "gameeventsync.h"
 #include "polishsync.h"
 #include "passenger.h"
 #include "paxtest.h"
@@ -10011,9 +10089,13 @@ const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int duration
 
 // conn_lost: the countdown ran out. A BYE (the server would drop us anyway), the other players' copies taken away, our
 // lanes reset; no more HELLOs (g_lost.dropped).
+// Also the pause menu's Disconnect (g_leftByChoice).
 void netDisconnect(uint64_t now) {
-    logf("net: the server sent nothing for %llu s: disconnected%s", (unsigned long long)((now - g_lastHeard) / 1000),
-         " (join again from the launcher)");
+    if (g_leftByChoice)
+        logf("net: disconnected: the player left the server");
+    else
+        logf("net: the server sent nothing for %llu s: disconnected%s", (unsigned long long)((now - g_lastHeard) / 1000),
+             " (join again from the launcher)");
     sendMsg(Writer(BYE));
     for (auto it = g_remotes.begin(); it != g_remotes.end();) {
         if (it->first == kMirrorId) { ++it; continue; }
@@ -10030,6 +10112,7 @@ void netDisconnect(uint64_t now) {
     g_relRecv = RelRecv{};
     g_netCaps = 0;
     g_sessionToken.store(0, std::memory_order_relaxed);
+    g_tokens.rejoin();
     g_quantDec.reset();
     vsync::reset();
     platesync::reset();
@@ -10042,14 +10125,72 @@ void netDisconnect(uint64_t now) {
     polishsync::reset();
     tuningsync::reset();
     deformationsync::reset();
+    wsync::reset();  // a clock the server stopped runs again
     g_controlsVersion.clear();
     scripts::reset();
+    gesync::reset();
     propsync::leave();
     drops::reset();
     logsend::reset();
     integrity::stop();
     ui::rosterReset();
     g_lostAt = now;
+}
+
+// ---- the server's form while we wait to be let in (presentCard; joincard.h, joincard.html) -------------------------
+bool cardsUsable() { return g_cfg.scripts && nui::usable(); }
+
+// The page's buttons.
+void cardCall(const std::string& name, const std::string& body) {
+    if (!g_cardShown || g_myId >= 0) return;
+    if (name == "submit") {
+        uint32_t id = 0;
+        std::string answer;
+        // What the player wrote is not logged: it may be a password.
+        if (joincard::readSubmit(body, id, answer) && id == g_card.id() && g_card.answer(answer)) {
+            g_cardAnswered = true;
+            logf("card: the player answered (%zu bytes)", answer.size());
+        }
+    } else if (name == "leave") {
+        logf("card: the player leaves the server");
+        g_leftByChoice = true;
+        g_lost.dropped = true;
+        g_lost.lostSince = 0;
+        netDisconnect(GetTickCount64());
+    }
+}
+
+// Every frame: asks for the card's pieces, sends the answer, and shows or takes away the page.
+void cardStep(uint64_t now) {
+    const std::string& page = joincard::kPage;
+    if (g_myId >= 0 || !g_refused.empty() || g_lost.dropped || !cardsUsable()) {
+        g_card = joincard::Card();
+        g_cardShown = 0;
+        g_cardAnswered = false;
+        if (nui::hasPage(page)) nui::drop(page);
+        return;
+    }
+    for (const auto& w : g_card.due(now, g_session)) sendMsg(w);
+    if (const std::string* json = g_card.json()) {
+        if (g_cardShown != g_card.id()) {
+            if (!nui::hasPage(page)) nui::page(page, "index.html", {{"index.html", kJoinCardHtml}});
+            if (!nui::hasPage(page)) return;  // no page window: the card's text stays on the join screen
+            nui::message(page, joincard::pageMessage(g_card.id(), *json, g_cfg.server, scripts::loadscreenUp()));
+            nui::focus(page, true, true);
+            g_cardShown = g_card.id();
+            g_cardAnswered = false;
+            logf("card: the server shows a form (%zu bytes)", json->size());
+        } else if (g_cardAnswered && !g_card.answering()) {
+            g_cardAnswered = false;
+            nui::message(page, "{\"type\":\"sent\"}");
+        }
+    } else if (g_cardShown) {
+        // Gone, or another one is on its way: the page stays for it, empty.
+        g_cardShown = 0;
+        g_cardAnswered = false;
+        nui::message(page, "{\"type\":\"hide\"}");
+        nui::focus(page, false, false);
+    }
 }
 
 // ---- the player's own pages and theme (personal.h) -----------------------------------------------------------
@@ -10429,6 +10570,8 @@ void tickBody() {
         g_step = "lobby";
         console::step(now);
         lobby::draw(pausekeep::menuUp());
+        pausemenu_rows::step(pausekeep::menuUp());
+        pausemenu_rows::frame(now);
         settings::frame(now);
         console::frame(now);
         return;
@@ -10501,6 +10644,7 @@ void tickBody() {
         g_relRecv = RelRecv{};
         g_netCaps = 0;
         g_sessionToken.store(0, std::memory_order_relaxed);
+        g_tokens.rejoin();
         g_quantDec.reset();
         vsync::reset();
         platesync::reset();
@@ -10532,6 +10676,12 @@ void tickBody() {
         break;
     default:
         break;
+    }
+    if (pausemenu_rows::takeLeave() && !g_lost.dropped && g_myId >= 0) {
+        g_leftByChoice = true;
+        g_lost.dropped = true;  // and stay out, as at the end of the countdown
+        g_lost.lostSince = 0;
+        netDisconnect(now);
     }
     if (g_myId < 0 && g_refused.empty() && !g_lost.dropped && now - g_lastHello >= 1000) {
         Writer w(HELLO);
@@ -10571,6 +10721,8 @@ void tickBody() {
             for (char c : pass) w.put<uint8_t>(static_cast<uint8_t>(c));
         }
         sendMsg(w);
+        // While its scripts decide about us: we can draw the forms they show (joincard.h).
+        if (!g_connecting.empty() && cardsUsable()) sendMsg(joincard::hello(g_session));
         g_lastHello = now;
     }
     g_step = "our pose";
@@ -10656,7 +10808,7 @@ void tickBody() {
             it.kind = ITEM_NODE;
             it.net = static_cast<uint16_t>(g_myId);
             it.node = NODE_APPEARANCE;
-            it.version = ++g_nodeVersion;
+            it.version = g_nodeVersions.next(it.net, it.node);
             it.data.resize(16, 0);
             std::memcpy(it.data.data(), &model, 8);
             g_relSend.push(it);
@@ -10824,7 +10976,7 @@ void tickBody() {
                 else if (r.kind == ENTITY_PED) ++rPed;
             }
             logf("scoreboard(F4): id=%d rtt=%.0fms remotes(pl=%d veh=%d ped=%d) mine(veh=%zu npc=%zu traffic=%zu) obj=%zu crime=%zu",
-                 g_myId, g_relSend.srtt >= 0 ? g_relSend.srtt : 0.0, rPl, rVeh, rPed,
+                 g_myId, std::max(0.0, g_relSend.roundTrip()), rPl, rVeh, rPed,
                  g_myVehicles.size(), npcsync::g.mine.size(), trafficsync::g.mine.size(),
                  objsync::g.remote.size(), crimesync::g.crimeStates.size());
         }
@@ -10832,6 +10984,7 @@ void tickBody() {
     }
     osync::step(me, now);
     csync::step(me, now);
+    gesync::step(me, now);
     drops::step(me, now);
     logsend::step(now);
     {
@@ -10901,6 +11054,7 @@ void tickBody() {
     // Name tags, the player list and the connection badge (ui.h).
     g_step = "ui";
     ui::g_pauseHud = g_cfg.pauseHideHud && pausekeep::menuUp();
+    cardStep(now);
     // The server's loading screen (loadscreen.h): it closes once we are in (VI:MP's join screen would close), or at
     // once when we are refused or the connection drops, so our join screen says why. While it shows nothing of ours is
     // drawn over it and the game gets no keys (the player would walk off behind it).
@@ -10911,7 +11065,7 @@ void tickBody() {
         const loadscreen::Close c = loadscreen::decide(scripts::loadscreenManual(), out, inAt, now);
         if (c != loadscreen::Close::No) scripts::loadscreenClose(loadscreen::closeWhy(c));
     }
-    ui::g_loadscreen = scripts::loadscreenUp();
+    ui::g_loadscreen = scripts::loadscreenUp() || g_cardShown;  // a card covers the screen as well
     if (ui::g_loadscreen) {
         ui::g_pauseHud = true;
         blockGameInput(VH_BLOCK_KEYBOARD);
@@ -10932,6 +11086,8 @@ void tickBody() {
     }
     // The settings menu (menu_key, F2) on top, and vimp.ini changes while playing (settings.h).
     g_step = "settings";
+    pausemenu_rows::step(pausekeep::menuUp());
+    pausemenu_rows::frame(now);  // the VI:MP entry of the game's pause menu (pausemenu_rows.h)
     settings::frame(now);
     // The F8 console and resmon on top of everything (console.h).
     g_step = "console";
@@ -11216,6 +11372,16 @@ void scriptMain() {
             if (!remove) osync::allow("us", {{hash, variant, 0}}, GetTickCount64());  // as SetPlayerOutfit
             return osync::changeLocalPiece(PLAYER::PLAYER_PED_ID(), hash, variant, remove);
         };
+        env.rebuildOutfit = []() -> const char* {
+            if (!g_cfg.outfitEdit) return "disabled";
+            static uint64_t nextBuild = 0;  // shared across all resources
+            const auto now = GetTickCount64();
+            if (now < nextBuild) return "busy";
+            const char* why = osync::rebuildLocal(PLAYER::PLAYER_PED_ID());
+            if (!why) nextBuild = now + 1000;
+            else if (strcmp(why, "busy") != 0) logf("outfit: our look not built again: %s", why);
+            return why;
+        };
         env.replaceOutfitItem = [](uint32_t hash, uint32_t variant) -> const char* {
             if (!g_cfg.outfitEdit) return "disabled";
             if (!osync::on() || !osync::g_body || !ometa::ready()) return "not available";
@@ -11357,6 +11523,7 @@ void scriptMain() {
         env.dotnetDir = runtimeDir("dotnet");
         env.serverAddress = g_cfg.server;
         scripts::init(env, g_dir);
+        scripts::onOwnPage(joincard::kPage, cardCall);
     }
     // Voice starts when a resource uses it (voiceFollowResources).
     crashwatch::start(g_cfg.crashLog, g_cfg.hangLogMs);
@@ -11372,6 +11539,8 @@ void scriptMain() {
     if (getGameVersion() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
     native_prompts::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion(), [](const char* line) { logf("%s", line); },
                          g_cfg.promptDebug);
+    // Escape > VI:MP: servers and settings in the game's own pause menu (pausemenu.h).
+    pausemenu_rows::start();
     if (const char* reason = native_blip_names::init(reinterpret_cast<uintptr_t>(getGameBase()), getGameVersion()))
         logf("blips: custom labels unavailable, check %s", reason);
     else
@@ -11456,6 +11625,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         if (!reserved) pads::restore();  // unloaded while the game goes on: its imports point back at XInput
         if (!reserved) keyfilter::restore();  // and GetAsyncKeyState's at user32 (phone_key)
         if (!reserved) mouseblock::restore();  // and GetRawInputData's and GetRawInputBuffer's
+        if (!reserved) pausemenu::stop();  // the pause menu's two functions back (ViceHook's reload)
         if (!reserved) nui::shutdown();  // and the page window goes (ViceHook's reload: else two of each page)
         if (!reserved) syscursor::restore();  // after the pages: the cursor's functions at user32
         // Delete only this writer's marker, while it still owns the log file.

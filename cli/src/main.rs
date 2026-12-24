@@ -999,7 +999,7 @@ fn server_address(ctx: &Ctx, given: Option<String>) -> String {
     }
 }
 
-/// The game exe: --game, the config's, the one the layer knows (larp's game-dir.txt, Raptor's game-path.txt).
+/// The game exe: --game, the config's, the one the layer knows (larp's game-dir.txt, Raptor's game-path.txt) or AmericasLauncher's.
 fn game_exe(ctx: &Ctx, rt: &Runtime, given: Option<String>) -> Result<PathBuf, String> {
     if let Some(g) = given {
         let p = PathBuf::from(g);

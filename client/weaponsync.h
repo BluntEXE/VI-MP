@@ -55,6 +55,11 @@ const GameFn kEquipWeapon = {
     0x4AA3160, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x48, 0x48, 0x85, 0xC9}, "equip inventory weapon"};
 const GameFn kWeaponInfoFind = {
     0x81790, {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x28, 0x85, 0xC9, 0x0F}, "weapon info lookup"};
+// Where on the body the game would carry an item: (ped, item GUID, weapon data, 2) -> attach point, -1 none. Read from the
+// exe 2026-12-23: the game's own stowing (0x532810) asks it, then gives the item to the equip request at that point.
+const GameFn kPickBodyPoint = {
+    0x532BD0, {0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xD0, 0x01, 0x00, 0x00, 0x41, 0x83, 0xF9, 0x02, 0x0F, 0x85}, "body point picker"};
+constexpr uint32_t kItemWeaponData = 0x78;  // an inventory item's weapon data, the picker's third argument
 
 // Inventory layout (viper-layout game::inventory).
 constexpr uint32_t kQuery = 0x190, kContainer = 0x10, kGroupCount = 0x60, kGroups = 0x68, kGroupSize = 400;
@@ -335,10 +340,10 @@ bool enableWeapons(const Ped& p) {
     }
 }
 
-uint8_t askEquip(uint64_t target, uint64_t key, uint8_t* req) {
+uint8_t askEquip(uint64_t target, uint64_t key, uint8_t* req, uint32_t point = 0) {
     __try {
         using Fn = uint8_t (*)(uint64_t, uint64_t, uint32_t, uint8_t*);
-        return reinterpret_cast<Fn>(g_base + kEquipRequest.rva)(target, key, 0, req);
+        return reinterpret_cast<Fn>(g_base + kEquipRequest.rva)(target, key, point, req);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
@@ -385,6 +390,39 @@ int drawItem(uint64_t pedObject, uint32_t id, uint64_t item) {
     uint32_t key4[4] = {};
     if (!pedObject || !itemGuid(item, key4)) return 0;
     return askEquipWeapon(pedObject, key4) ? 2 : 0;
+}
+
+// ---- a weapon on the body (gearsync.h's bodyTheirs) ---------------------------------------------------------------
+// Its own check: a build without the picker only leaves carried weapons off the copy's body.
+bool bodyOn() {
+    static int on = -1;
+    if (on >= 0) return on == 1;
+    on = g_base && headMatches(g_base, kPickBodyPoint) ? 1 : 0;
+    if (!on) logf("gear: carried weapons are not put on a copy's body: the %s at +0x%X is not what the dump has", kPickBodyPoint.what, kPickBodyPoint.rva);
+    return on == 1;
+}
+
+// The attach point the game would carry `item` at on this ped (-1: none, or a fault).
+int bodyPointOf(uint64_t pedObject, uint64_t item) {
+    uint64_t data = 0;
+    if (!pedObject || !item || !readU64(static_cast<uintptr_t>(item) + kItemWeaponData, data) || !plausiblePtr(data)) return -1;
+    __try {
+        using Fn = int32_t (*)(uint64_t, uint64_t, uint64_t, uint32_t);
+        return reinterpret_cast<Fn>(g_base + kPickBodyPoint.rva)(pedObject, item + kItemKey, data, 2);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+// Carries `item` at `point`, with the request the game's stowing makes: at once, no animation.
+bool putOnBody(uint32_t id, uint64_t item, int point) {
+    uint64_t equip = call1(kEquipComp.rva, id);
+    if (!equip || !item || point < 2) return false;
+    alignas(16) uint8_t req[kEquipReqSize] = {};
+    uint32_t second = 3;
+    std::memcpy(req + 4, &second, 4);
+    req[0x11] = 1;
+    return askEquip(equip + kEquipTarget, item + kItemKey, req, static_cast<uint32_t>(point)) != 0;
 }
 
 // _REMOVE_WEAPON_FROM_PED_BY_GUID(ped, item GUID, reason): takes one item out of a ped's inventory, with joaat("default")
