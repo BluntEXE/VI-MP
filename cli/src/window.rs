@@ -1004,13 +1004,19 @@ const SETTINGS: [&str; 10] = ["language", "name", "larp", "runtime", "console", 
 /// the settings takes them out.
 const OLD_SETTINGS: [&str; 7] = ["resolution", "upscaler", "quality", "fg", "controls", "skip_intro", "base_save"];
 
+/// One in-game setting as the page shows it: the client's vimp.ini, else its default. A `big_map_key=none` is what every
+/// vimp.ini had before the map key was on by default: the client takes it as M (client/mapkey.h), so M is shown.
+fn game_setting(ini: &Ini, key: &str, default: &str) -> String {
+    ini.get("vimp", key).filter(|v| key != "big_map_key" || !v.trim().eq_ignore_ascii_case("none")).unwrap_or_else(|| default.to_string())
+}
+
 fn settings_json(ctx: &Ctx) -> String {
     let mut fields: Vec<String> = SETTINGS.iter().map(|k| format!("{}:{}", jstr(k), jstr(&ctx.get(k).unwrap_or_default()))).collect();
     // The in-game ones, from the client's vimp.ini; null when there is no larp folder yet.
     match game_ini(ctx) {
         Some(path) => {
             let ini = Ini::load(&path);
-            let g: Vec<String> = GAME_SETTINGS.iter().map(|(k, d)| format!("{}:{}", jstr(k), jstr(&ini.get("vimp", k).unwrap_or_else(|| d.to_string())))).collect();
+            let g: Vec<String> = GAME_SETTINGS.iter().map(|(k, d)| format!("{}:{}", jstr(k), jstr(&game_setting(&ini, k, d)))).collect();
             fields.push(format!("\"ingame\":{{{}}}", g.join(",")));
         }
         None => fields.push("\"ingame\":null".into()),
@@ -1042,7 +1048,7 @@ const GAME_SETTINGS: [(&str, &str); 35] = [
     ("debug_key", "F11"),
     ("scoreboard_key", "F4"),
     ("map_key", "DOWN"),
-    ("big_map_key", "none"),
+    ("big_map_key", "M"),
     ("weapon_pickup_key", "E"),
     ("weapon_drop_key", "none"),
     ("passenger_key", "G"),
@@ -1111,7 +1117,7 @@ fn check_game_setting(key: &str, value: &str) -> Result<String, String> {
         "chat_lines_typing" => Err(format!("chat_lines_typing: {v} is not a number from 1 to 40")),
         k if k.ends_with("_key") && GAME_SETTINGS.iter().any(|(g, _)| *g == k) => {
             // Only these may be none (no key): the others must have one.
-            let none_ok = matches!(k, "scoreboard_key" | "map_key" | "big_map_key" | "weapon_pickup_key" | "weapon_drop_key" | "passenger_key" | "point_key");
+            let none_ok = matches!(k, "scoreboard_key" | "map_key" | "weapon_pickup_key" | "weapon_drop_key" | "passenger_key" | "point_key");
             key_name(v, none_ok).ok_or_else(|| format!("{key}: {v} is not a key (a letter, a digit, F1-F24, Enter, an arrow, CAPSLOCK or LALT)"))
         }
         _ => Err(format!("unknown setting {key}")),
@@ -3917,6 +3923,15 @@ mod tests {
         assert_eq!(check_game_setting("voice_key", "CapsLock"), Ok("CAPSLOCK".into()));
         assert_eq!(check_game_setting("map_key", "none"), Ok("none".into()));
         assert_eq!(check_game_setting("map_key", "down"), Ok("DOWN".into()));
+        assert!(check_game_setting("big_map_key", "none").is_err(), "a server decides whether M is free");
+        let mut ini = Ini::default();
+        assert_eq!(game_setting(&ini, "big_map_key", "M"), "M");
+        ini.set("vimp", "big_map_key", "none");
+        assert_eq!(game_setting(&ini, "big_map_key", "M"), "M");
+        ini.set("vimp", "big_map_key", "K");
+        assert_eq!(game_setting(&ini, "big_map_key", "M"), "K");
+        ini.set("vimp", "map_key", "none");
+        assert_eq!(game_setting(&ini, "map_key", "DOWN"), "none");
         assert!(check_game_setting("point_key", "Space").is_err());
         assert!(check_game_setting("phone_key", "T").is_err(), "not a setting the launcher has");
     }

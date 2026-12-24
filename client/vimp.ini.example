@@ -328,14 +328,9 @@ passenger_key=G
 ; map_key (DOWN; none: off): that key; map_show_s (8): how long the badge and the chat stay up after it;
 ; map_lift (200; 0: as before): how far they go up, in 1080p pixels. [hud: the minimap key]
 map_key=DOWN
-; big_map_key: opens and closes the game's full map, also in freeroam with no save, where the pause menu has no
-; map tab. none (the default, until it is tried in a game): off; M or another key: on. Game 1.0.2.1 only. [map:]
-; A server gives everyone a key with vimp_big_map_key; a key set here stays yours.
-big_map_key=none
-; map_reveal=1: the fog over the map is lifted everywhere, a little each frame, 2 s after the screen is up and again
-; every 5 minutes. 0 (the default, until it is tried in a game): the map stays as the game uncovers it. Game
-; 1.0.2.1 only. A server sets it for everyone with vimp_map_reveal. [map:]
-map_reveal=0
+; big_map_key (M): opens and closes the game's full map in freeroam. Game 1.0.2.1 only. A server can choose another key,
+; or none, with vimp_big_map_key; a key set here other than M stays yours. [map:]
+big_map_key=M
 map_show_s=8
 map_lift=200
 ; In a vehicle the game shows its minimap the whole time, with status icons over its top: the badge and the chat stay
