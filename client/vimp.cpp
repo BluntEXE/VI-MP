@@ -349,7 +349,8 @@ struct Settings {
     float npcRadius = 120.0f;                // npc_radius: metres around us
     int npcRate = 10;                        // npc_rate: poses a second of each
     int npcShowMax = 64;                     // npc_show_max: the most copies of others' people we show
-    float npcDensity = 0.5f;                 // vimp_npc_density (server), with vimp_worldsync: this share of the game's usual people
+    float npcDensity = 0.5f;                 // vimp_npc_dense (server, 0 to 100): this share of the game's usual people
+    bool npcOwn = false, trafficOwn = false; // the server said that one and vimp_worldsync off: our game makes its own
     int weaponDropKey = 0;                   // weapon_drop_key: lets the weapon in hand go (none by default)
     int weaponPickupKey = 'E';               // weapon_pickup_key: picks up the weapon at our feet (none: off)
     int mapKey = VK_DOWN;                    // map_key: the game's key for its minimap (none: the badge never moves)
@@ -373,7 +374,7 @@ struct Settings {
     // negotiated with the server in its HELLO_*. Only these tune it.
     // S13-S15 shared ambient traffic and parked cars: with a server that says HELLO_TRAFFIC (vimp_worldsync on), as the
     // people above; no setting.
-    float trafficDensity = 0.5f;             // vimp_traffic_density (server): this share of the game's usual cars
+    float trafficDensity = 0.5f;             // vimp_traffic_dense (server, 0 to 100): this share of the game's usual cars
     int trafficMax = 12;                     // S13: traffic_max
     int parkedMax = 16;                      // S14: parked_max
     float trafficRadius = 150.0f;            // S13: traffic_radius
@@ -547,6 +548,7 @@ namespace npcsync {
 bool full();
 float radius();
 bool makes();
+bool local();
 void step(Ped me, uint64_t now);
 }
 namespace trafficsync {
@@ -554,6 +556,7 @@ bool active();
 bool yieldsAt(float x, float y, float z);
 void takenByUs(Vehicle v);
 bool makes();
+bool local();
 bool keepsAt(float x, float y, float z, float d);
 bool drivenActive();
 bool parkedActive();
@@ -2046,6 +2049,26 @@ void serverFloat(const char* name, float lo, float hi, float& value, float& ini)
     }
 }
 
+// vimp_npc_dense, vimp_traffic_dense: 0 (none) to 100 (the game's usual number). own: the server said it and shares none
+// (vimp_worldsync off), so our game makes its own. A server before it says only `old`, 0 to 1, for a shared world.
+void serverDense(const char* name, const char* old, float& value, float& ini, bool& own) {
+    const std::string raw = scripts::serverConvar(name);
+    char* end = nullptr;
+    const float parsed = std::strtof(raw.c_str(), &end);
+    const bool said = !raw.empty() && end != raw.c_str() && std::isfinite(parsed);
+    own = said && scripts::serverConvar("vimp_worldsync") == "off";
+    if (!said) {
+        serverFloat(old, 0.0f, 1.0f, value, ini);
+        return;
+    }
+    const float share = std::max(0.0f, std::min(100.0f, parsed)) / 100.0f;
+    if (ini < 0.0f) ini = value;
+    if (value != share) {
+        logf("sync: %s %g of 100 (server's)", name, share * 100.0f);
+        value = share;
+    }
+}
+
 // Saved vimp.ini values while a server's replicated sync/net convars are in force (-1: none).
 struct ServerSyncIni {
     int delayMaxMs = -1, maxDgramBytes = -1, npcOutfitRef = -1, outfitRef = -1;
@@ -2143,9 +2166,9 @@ void applyServerSync(uint64_t now) {
     serverBool("vimp_stand_turn", g_cfg.standTurn, g_srvIni.standTurn);
     serverBool("vimp_path_aim", g_cfg.pathAim, g_srvIni.pathAim);
     serverFloat("vimp_straight_turn_deg", 2.0f, 45.0f, g_cfg.straightTurnDeg, g_srvIni.straightTurnDeg);
-    // How many of the game's own people and cars, with vimp_worldsync on (population.h). No vimp.ini keys.
-    serverFloat("vimp_npc_density", 0.0f, 1.0f, g_cfg.npcDensity, g_srvIni.npcDensity);
-    serverFloat("vimp_traffic_density", 0.0f, 1.0f, g_cfg.trafficDensity, g_srvIni.trafficDensity);
+    // How many of the game's own people and cars, shared or not (population.h). No vimp.ini keys.
+    serverDense("vimp_npc_dense", "vimp_npc_density", g_cfg.npcDensity, g_srvIni.npcDensity, g_cfg.npcOwn);
+    serverDense("vimp_traffic_dense", "vimp_traffic_density", g_cfg.trafficDensity, g_srvIni.trafficDensity, g_cfg.trafficOwn);
     // Phase 0 (client-side transport tuning from server.cfg).
     serverInt("vimp_delay_max_ms", 100, 2000, g_cfg.delayMaxMs, g_srvIni.delayMaxMs);
     g_cfg.delayMaxMs = std::max(g_cfg.delayMaxMs, g_cfg.delayMs);

@@ -595,7 +595,7 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_stream_max_file_mb` | `64` | MB | Largest single file a resource's `stream/` folder may publish (docs/MAPS.md). |
 | `vimp_stream_max_total_mb` | `2048` | MB | Largest total of streamed files the server publishes. |
 | `vimp_spawn` | *(game default)* | `x,y,z[,heading]` (**m**, **deg**) | Freeroam initial spawn coordinates. |
-| `vimp_worldsync` | `off` | `on` \| `off` | The game's own people, traffic and parked cars: `on`, shared between the players; `off`, none. See [Entity synchronization](#entity-synchronization). Not the clock and weather, which are `vimp_world`. |
+| `vimp_worldsync` | `off` | `on` \| `off` | Whether the game's own people, traffic and parked cars are shared between the players. See [Entity synchronization](#entity-synchronization). Not the clock and weather, which are `vimp_world`. |
 | `vimp_world` | `on` | `on` \| `off` | Enables server-synced clock, weather, and explosion broadcast. |
 | `vimp_time` | `12:00` | `HH:MM` \| `real` \| `off` | Initial clock time, real UTC+offset clock, or per-client clock. |
 | `vimp_time_scale` | `2000` | Integer **ms** per game minute (`0..65535`; `0` = frozen) | Fixed clock speed; see day-length examples below. |
@@ -645,9 +645,16 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 
 ### Entity synchronization
 
-The game's own people, traffic and parked cars are all shared or not there at all; `vimp_worldsync` says which. There is
-no world of each player's own: two players on one street would see different people and cars, and be hit by cars the
-other cannot see. Off (the default), every game deletes its own and players see players and their vehicles only.
+`vimp_npc_dense` and `vimp_traffic_dense` say how many of the game's own people and cars there are, from 0 (none) to 100
+(the game's usual number), and `vimp_worldsync` whether the players share them. Every combination works:
+
+| | `vimp_worldsync` off | `vimp_worldsync` on |
+|---|---|---|
+| Both at 0 | Players and their vehicles only (the default) | The same |
+| Over 0 | Each player's game makes its own, and the others do not see them | Everyone sees the same ones, up to the limits below |
+
+Not shared, two players on one street see different people and cars, and one can be hit by a car the other cannot see.
+With traffic not shared, a game also runs its own police cars, boats and trains.
 
 With `vimp_worldsync` on, where two players' areas meet, the game of the
 player with the lower id makes the people and the other game removes its own and shows those copies, so nobody sees
@@ -660,9 +667,9 @@ server logs a line if one is set). Players, their vehicles and what scripts crea
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_worldsync` | `off` | `on` \| `off` | Share the game's own people, traffic and parked cars, or have none. Read when the server starts. |
-| `vimp_npc_density` | `0.5` | `0..1` | With `vimp_worldsync` on: how many people the games make, as a share of their usual number. `0`: none. Replicated. |
-| `vimp_traffic_density` | `0.5` | `0..1` | The same for moving and parked cars. `0`: none. Replicated. |
+| `vimp_worldsync` | `off` | `on` \| `off` | Share the game's own people, traffic and parked cars. Read when the server starts. |
+| `vimp_npc_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | How many people the games make: 0 none, 100 their usual number. Replicated. `vimp_npc_density` (`0..1`, 0.3.9-beta.1) still works with `vimp_worldsync` on, when this one is not set. |
+| `vimp_traffic_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | The same for moving and parked cars; `vimp_traffic_density` as above. Replicated. |
 | `vimp_npc_max` | `24` | peds (`1..64`) | Max NPCs one player may claim at once. |
 | `vimp_npc_damage` | `on` | `on` \| `off` | Route hits on remote NPC copies to their owner. |
 | `vimp_vehicle_keep` | `30` | **minutes** (`0` = until stop) | How long unoccupied synced vehicles persist (up to 256). |

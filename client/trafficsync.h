@@ -58,7 +58,8 @@ bool ours(const Entity& e) {
 constexpr float kKeepMargin = 25.0f;  // a shared car is kept up to traffic_radius + 25 m from its player
 
 inline bool active() { return g.active; }
-inline bool makes() { return g.active && g_cfg.trafficDensity > 0.0f; }  // our game makes cars to share (vimp_traffic_density)
+inline bool makes() { return g.active && g_cfg.trafficDensity > 0.0f; }  // our game makes cars to share (vimp_traffic_dense)
+inline bool local() { return !g.active && g_cfg.trafficOwn && g_cfg.trafficDensity > 0.0f; }  // it makes its own, nobody else's
 inline bool drivenActive() { return g.active && g.drivenOk; }
 inline bool parkedActive() { return g.active && g.parkedOk; }
 inline bool shares(uintptr_t p) { return g.byPtr.count(p) != 0; }

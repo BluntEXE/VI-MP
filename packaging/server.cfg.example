@@ -48,12 +48,13 @@
 #sets gametype "Survival"
 
 # ---------------------------------------------------------------- Gameplay
-# The game's own people (NPCs), traffic, parked cars and trains: on, the players share them and everyone sees the same ones;
-# off, there are none, only players and their cars. Default: off.
+# The game's own people (NPCs) and traffic (moving and parked cars, trains). How many: 0 is none, 100 the game's usual
+# number. Default: 0 with vimp_worldsync off, 50 with it on.
+#set vimp_npc_dense 100
+#set vimp_traffic_dense 100
+# Whether the players share them: on, everyone sees the same ones; off, each player has their own, which the others do
+# not see (a car of your traffic can hit you and nobody else sees it). Default: off.
 #set vimp_worldsync "on"
-# With it on, how many there are, as a share of the game's usual number (0 to 1). 0: none of that kind. Default: 0.5.
-#set vimp_npc_density 0.5
-#set vimp_traffic_density 0.5
 # Who may hurt whom: on, opt-in, teams or off. Default: on.
 #   on = everyone can shoot everyone; opt-in = only players who typed /pvp;
 #   teams = /team N groups players and friendly fire is off; off = nobody gets hurt.

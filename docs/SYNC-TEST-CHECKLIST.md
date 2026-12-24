@@ -181,7 +181,7 @@ communication is not covered.
 
 ## Phase 2 — NPC Behavior & Handover (S9–S12)
 
-> People and traffic (phases 2 and 3) need `set vimp_worldsync on`: it is off by default, and then there are none.
+> People and traffic (phases 2 and 3) need `set vimp_worldsync on`: it is off by default, and then nothing is shared.
 
 | Id | `server.cfg` convar | Default | 60 s log prefix | In-game test |
 | --- | --- | --- | --- | --- |

@@ -97,7 +97,8 @@ struct State {
 } g;
 
 bool active() { return g.active; }
-bool makes() { return g.active && g_cfg.npcDensity > 0.0f; }  // our game makes people to share (vimp_npc_density)
+bool makes() { return g.active && g_cfg.npcDensity > 0.0f; }  // our game makes people to share (vimp_npc_dense)
+bool local() { return !g.active && g_cfg.npcOwn && g_cfg.npcDensity > 0.0f; }  // it makes its own, nobody else's (vimp_worldsync off)
 bool damage() { return active() && g.damage && g_cfg.npcDamage; }
 constexpr uint8_t KIND_NPC_HIT = 28, KIND_NPC_HURT = 29;
 bool shares(uintptr_t p) { return g.byPtr.count(p) != 0; }
