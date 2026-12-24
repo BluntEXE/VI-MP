@@ -356,11 +356,16 @@ int rawNuiTest(const char* helper) {
         scripts::tick();
         Sleep(10);
     }
+    // A page that goes away with the focus gives it back: the game gets its keys again.
+    nui::focus("rawtest", true, true);
+    const bool held = nui::focused();
     scripts::reset();
+    const bool released = !nui::focused();
     nui::shutdown();
     WSACleanup();
     if (!passed) std::puts("FAIL: raw NUI integration did not finish");
-    return passed && !g_errors ? 0 : 1;
+    if (!held || !released) std::puts("FAIL: a dropped page kept the focus");
+    return passed && held && released && !g_errors ? 0 : 1;
 }
 
 int npcOutfitTest() {
