@@ -236,6 +236,137 @@ int main(int argc, char** argv) {
         check(!interp::hermite(p0, v, p1, v, 0.0f, 0.5f, pos, vel), "a span of 0: straight");
     }
 
+    // Recorded vehicle heading and GET_ENTITY_ROTATION (order 2), in radians.
+    {
+        auto checkYaw = [](float heading, float pitch, float roll, float z) {
+            const float yaw = interp::bikeYaw(heading, pitch, roll);
+            check(std::fabs(std::remainder(yaw - z, interp::kTwoPi)) < 1e-5f, "a leaning vehicle keeps its Euler yaw");
+        };
+        checkYaw(0.630719721f, 0.078047961f, -0.866616726f, 0.882669389f);
+        checkYaw(3.85597873f, -0.0387905464f, 0.81760788f, -2.22342587f);
+        checkYaw(3.88920403f, 0.00453444477f, -0.404117048f, -2.35107231f);
+        checkYaw(5.60012007f, -0.0376819856f, -0.108774848f, -0.688080907f);
+        check(interp::bikeYaw(5.0f, 0, 0) == 5.0f, "a level vehicle keeps its heading");
+        for (float sign : {-1.0f, 1.0f}) {
+            float h = sign * 0.01f;
+            float yaw = interp::bikeYaw(h, 0.1f, 0.4f);
+            check(std::fabs(interp::bikeYaw(h + interp::kTwoPi, 0.1f, 0.4f) - interp::kTwoPi - yaw) < 1e-5f,
+                  "equivalent headings stay one turn apart");
+            check(interp::bikeYaw(h, sign * 1.25f, 0.4f) == h && interp::bikeYaw(h, 0.1f, sign * 1.57f) == h,
+                  "keep heading near a vertical pitch or roll");
+            check(std::fabs(interp::bikeYaw(h, 0.1f, sign * 1.24999f) - h) < 1e-4f,
+                  "the yaw correction fades out before the fallback");
+        }
+    }
+
+    constexpr float deg = 1.0f / 57.29578f;
+    check(!interp::carAngleOff(0.0f, 2.0f * deg), "allow exactly two degrees");
+    for (float sign : {-1.0f, 1.0f}) {
+        check(interp::carAngleOff(0.0f, sign * 6.0f * deg), "a six-degree tilt exceeds the tolerance");
+        check(!interp::carAngleOff(sign * -50.4f * deg, sign * 310.0f * deg), "same heading across a turn");
+        check(interp::carAngleOff(sign * -47.0f * deg, sign * 310.0f * deg), "three degrees across a turn");
+    }
+
+    for (float sign : {-1.0f, 1.0f}) {
+        auto lean = [sign](float roll, float prev, float target, uint64_t frame) {
+            return sign * interp::bikeLean(sign * roll, sign * prev, sign * target, frame);
+        };
+        check(lean(.72f, .72f, .8f, 20) == .72f, "leave a settled lean alone");
+        check(lean(0, 3.14f, .6f, 30) == 0 && lean(.4f, -.3f, .7f, 20) == .4f, "never undo a recovery");
+        check(lean(0, 0, .7f, 0) == 0 && lean(0, 0, .7f, 101) == 0, "ignore lost timing");
+        const float eased = sign * interp::bikeLean(sign * .2f, sign * .4f, sign * .8f, 20, .5f);
+        check(std::fabs(eased - .435f) < 1e-6f, "a weaker assist does not erase the previous bank");
+        const float ahead = sign * interp::bikeLean(sign * .55f, sign * .4f, sign * .8f, 20, .5f);
+        check(ahead == .55f, "keep natural motion faster than the reduced step");
+        check(sign * interp::bikeLean(sign * .2f, sign * .4f, sign * .8f, 20, 0.f) == .4f &&
+              sign * interp::bikeLean(sign * .55f, sign * .4f, sign * .8f, 20, 0.f) == .55f &&
+              sign * interp::bikeLean(sign * .5f, sign * .6f, sign * .1f, 20, 0.f) == .5f,
+              "at the limit, hold a previous bank only between the local lean and the target");
+        check(std::fabs(sign * interp::bikeLean(sign * .2f, sign * .7f, sign * .4f, 20, 0.f) - .308f) < 1e-6f,
+              "release a previous bank past the target even when no new step is available");
+        const float resumed = sign * interp::bikeLean(sign * .2f, sign * .4f, sign * .8f, 20, .5f,
+                                                       interp::bikeTiltRate(sign * 1.f));
+        check(std::fabs(resumed - .423f) < 1e-6f, "limit the first lean step after suspension travel");
+        const float quick = lean(-.2f, -.2f, .4f, 20);
+        const float slow = lean(-.2f, -.2f, .4f, 40);
+        check(-.2f < quick && quick < slow && slow < 0, "ease into a reversal at either frame rate");
+        // A single step into a bend writes much less bank than the rider sent.
+        const float h = interp::kTwoPi / 8;
+        const float bank = interp::bikeLean(0, 0, sign * .7f, 16);
+        const float pitch = interp::bikePitch(0, sign * .12f, sign, 16);
+        const float z = interp::bikeYaw(h, pitch, bank);
+        const float heading = std::atan2(std::sin(z) * std::cos(bank) + std::cos(z) * std::sin(pitch) * std::sin(bank),
+                                         std::cos(z) * std::cos(pitch));
+        check(std::fabs(heading - h) < 1e-5f, "preserve heading through a partial lean and pitch step");
+        float estimate = 0;
+        auto push = interp::turnImpulse(0, 0, sign * .1f, sign, 60, estimate, true);
+        check(push && *push * sign > 0 && std::fabs(*push) <= .17f, "help a bike through a tight turn");
+        check(!interp::turnImpulse(0, 0, sign * .15f, sign, 30, estimate, true) &&
+              !interp::turnImpulse(0, 0, sign * .1f, sign, 71, estimate, true), "skip a lost turn or long frame");
+    }
+    check(interp::wakeFraction(4, 30, 25, true) < .23f && interp::wakeFraction(4, 30, 25) == 1,
+          "a distant bike can wake without jumping several metres");
+
+    check(std::fabs(interp::wakeFraction(1.0f, 20, 25, true) - 0.625f) < 1e-5f &&
+          interp::wakeFraction(0.5f, 20, 25, true) == 1, "only make up what a bike missed");
+
+    check(interp::bikeCompressed(.08f, .12f, interp::kTwoPi - .03f) &&
+          !interp::bikeCompressed(.02f, .12f, .03f) && !interp::bikeCompressed(-.2f, .12f, .03f) &&
+          !interp::bikeCompressed(.08f, -.27f, .02f) && !interp::bikeCompressed(.08f, .1f, -.08f),
+          "give low bikes room to settle but keep correcting large turns or banks");
+    for (int end : {1, 120, 300, 450}) {
+        float prev = 1.f;
+        bool decreasing = true;
+        for (int t = 0; t <= end; ++t) {
+            const float w = interp::bikeAssist(t, end, .3f, true);
+            decreasing &= w >= 0.f && w <= prev;
+            prev = w;
+        }
+        check(decreasing && prev == 0.f, "the bike assist fades through the prediction window");
+    }
+    check(interp::bikeAssist(150, 300, .5f, false) == 1.f && interp::bikeAssist(225, 300, .5f, true) == .5f &&
+          interp::bikeAssist(299, 300, .5f, true) > 0.f && interp::bikeAssist(300, 450, .5f, true) == 0.f &&
+          interp::bikeAssist(-1, 300, .5f, true) == 0.f && interp::bikeAssist(0, 0, .5f, true) == 0.f &&
+          interp::bikeAssist(90, 120, .5f, true) == .5f, "respect shorter limits and stop at 300 ms");
+    check(interp::bikeAssist(10, 300, 1.2f, false) == 0.f && interp::bikeAssist(10, 300, 1.2f, true) == 1.f &&
+          std::fabs(interp::bikeAssist(10, 300, 1.8f, true) - .5f) < 1e-6f &&
+          interp::bikeAssist(10, 300, 2.4f, true) == 0.f, "only soften the gap limit on the wheels");
+    check(interp::bikeBlend(-.5f, .5f, 1) == .5f && interp::bikeBlend(-.5f, .5f, 0) == -.5f &&
+          interp::bikeBlend(-.5f, .5f, .5f) == 0, "return to the local tilt");
+    check(interp::bikeExtraRise(5.f, .7f) && !interp::bikeExtraRise(5.f, 4.f) &&
+          !interp::bikeExtraRise(1.f, -1.5f) && !interp::bikeExtraRise(2.5f, 1.f),
+          "leave a shared climb and a descent alone");
+    check(interp::bikeTilt(.2f, 2, 0) == .2f && interp::bikeTilt(.2f, 2, 100) == .2f &&
+          interp::bikeTilt(.2f, -4, 20) == .2f, "ignore stale poses and spins");
+    for (float sign : {-1.0f, 1.0f}) {
+        check(std::fabs(interp::bikeTilt(0, sign, 80) - sign * .02f) < 1e-5f &&
+              interp::bikeTilt(0, sign * 3, 50) == sign * .1f &&
+              std::fabs(interp::bikeTilt(0, sign * 3, 75) - sign * .05f) < 1e-5f,
+              "fade the bounded tilt prediction after 50 ms");
+        const float last = interp::bikeTilt(sign * .2f, sign * 2, 99);
+        check(std::fabs(last - interp::bikeTilt(sign * .2f, sign * 2, 100)) < .00201f,
+              "no tilt step when the prediction expires");
+        check(std::fabs(interp::bikePitch(0, sign * .4f, 0, 25) - sign * .04f) < 1e-5f &&
+              std::fabs(interp::bikePitch(0, sign * .4f, sign * 3, 25) - sign * .075f) < 1e-5f,
+              "ease pitch without losing a fast lift or landing");
+    }
+    check(interp::bikePitch(.1f, .12f, 1, 25) == .1f && interp::bikePitch(0, .4f, 1, 101) == 0 &&
+          std::fabs(interp::bikePitch(0, .04f, 1, 40) - .005f) < 1e-6f &&
+          std::fabs(interp::bikePitch(.3f, .2f, 2, 33) - .235f) < 1e-6f,
+          "leave suspension travel in both directions even when the frame allows a larger step");
+    check(interp::bikeRise(-1, .2f, .2f, 2.4f) == 2.5f && interp::bikeRise(3, .2f, .2f, 1) == 3,
+          "follow an actual rise without slowing a faster one");
+    check(interp::bikeRise(0, 0, .2f, 1) == 0 && interp::bikeRise(0, .2f, .02f, 1) == 0 &&
+          interp::bikeRise(0, .2f, .2f, -1) == 0, "no rise for a flat pitch, a small gap or a descent");
+    check(interp::bikeOverspeed(61 * 30, 30) && !interp::bikeOverspeed(35 * 30, 30) &&
+          !interp::bikeOverspeed(-61 * 30, 30) && !interp::bikeOverspeed(8 * 4, 4), "ignore ordinary wake speed");
+
+    check(interp::bikeFall(-6, 0, .025f) == -1 && interp::bikeFall(-.3f, 0, .025f) == -.3f,
+          "a supported bike stops accumulating gravity");
+    check(interp::bikeFall(-2, -.05f, .025f) == -2 && interp::bikeFall(1, .01f, .025f) == 1,
+          "leave an actual fall or rise alone");
+    check(interp::bikeFall(-2, 0, 0) == -2 && interp::bikeFall(-2, 0, .2f) == -2, "ignore a lost frame");
+
     // A bend and a straight under braking both need a faster response while the pose is fresh.
     for (float rate : {-0.5f, 0.0f, 0.5f}) {
         auto pull = [rate](float gap, int age, uint64_t frame) {
