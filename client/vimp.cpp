@@ -166,8 +166,6 @@ struct Settings {
     float carSnapLiftMoving = 0.05f;         // car_snap_lift_moving: and moving (over 2 m/s); 0.3 as before lifted it off its wheels
     float carLift = 2.0f;                    // car_lift: the same up and down, for a copy on its wheels (1/s; 0: off)
     bool autotestEnter = false;              // autotest_enter=1: makes a car and gets into it again and again (F, a task)
-    // players_only=1 (default): no people or traffic of the game's own, so what moves is players (population.h).
-    bool playersOnly = true;
     // Voice chat (docs/VOICE.md): the transport only. A server's resource (voice, pma-voice...) decides who hears whom
     // through the Mumble natives; without one the microphone stays closed.
     bool voice = true;                       // voice=0: no microphone, no speakers, no voice (the player's own switch)
@@ -312,8 +310,6 @@ struct Settings {
     // Copies that aim (aimsync.h).
     bool aimSync = true;                     // aim_sync=0: an aiming copy is only turned to the aim, its weapon stays down
     int aimExtrapMs = 80;                    // aim_extrap_ms: ahead along the last two aim points (0: as received)
-    // A world with no one but players (population.h).
-    bool emptyWorld = true;                  // empty_world=0: no population sphere, the vehicle generators left on
     // The server going quiet (netlost.h).
     int connLostAfterMs = 3000;              // conn_lost_after: seconds of silence before the box shows (0: never)
     int connLostSeconds = 15;                // conn_lost_countdown: seconds the box counts down before we disconnect
@@ -333,17 +329,15 @@ struct Settings {
     bool pauseBlock = true;                  // pause_block=0: the game's own pause is let in, as before
     bool pauseHideHud = true;                // pause_hide_hud=0: our interface stays over the pause menu, as before
     int mapLiftCar = 250;                    // map_lift_vehicle: how far up in a vehicle (1080p px; 0 off)
-    // world_sweep (seconds, 0: off), with players_only=1 and empty_world=1: the game's own people and cars still there
+    // world_sweep (seconds, 0: off): the game's own people and cars still there
     // are deleted around us (clearworld.h), quietly, so every player sees the same world: players and their cars.
     int worldSweep = 2;
     float worldSweepRadius = 300.0f;         // world_sweep_radius: metres around us
-    // world_sweep_new (clearworld.h), with players_only=1 and empty_world=1: every frame, a person the game has just
+    // world_sweep_new (clearworld.h): every frame, a person the game has just
     // made (a pointer new in its ped pool) is deleted at once, wherever it is, before it is seen walking about.
     // The server's vimp_world_sweep_new sets it for everyone.
-    // npcsync.h, with a server that says HELLO_NPCS: the game's own people near us are shared, and the others' shown.
-    // Off for now, no setting (2026-12-20, with the traffic): we never say HELLO_NPCS, show no one's people, and the
-    // world sweep takes the game's own away. true brings back the sharing (one game makes the people, npcowner.h).
-    bool npcSync = false;
+    // npcsync.h, with a server that says HELLO_NPCS (vimp_worldsync on): the game's own people near us are shared, and
+    // the others' shown. No setting: with a server that does not, nobody has any (population.h).
     bool npcDamage = true;                   // npc_damage=0: copies of shared people stay invincible, as before
     bool npcOutfit = true;                   // npc_outfit=0: shared people's clothes are not sent or put on, as before
     bool npcOutfitFallback = true;           // npc_outfit_fallback=0: a person's copy left half undressed stays so, as before
@@ -356,7 +350,7 @@ struct Settings {
     float npcRadius = 120.0f;                // npc_radius: metres around us
     int npcRate = 10;                        // npc_rate: poses a second of each
     int npcShowMax = 64;                     // npc_show_max: the most copies of others' people we show
-    float npcDensity = 0.5f;                 // npc_density: with players_only=1 and sharing, this share of the game's usual people
+    float npcDensity = 0.5f;                 // vimp_npc_density (server), with vimp_worldsync: this share of the game's usual people
     int weaponDropKey = 0;                   // weapon_drop_key: lets the weapon in hand go (none by default)
     int weaponPickupKey = 'E';               // weapon_pickup_key: picks up the weapon at our feet (none: off)
     int mapKey = VK_DOWN;                    // map_key: the game's key for its minimap (none: the badge never moves)
@@ -378,14 +372,9 @@ struct Settings {
     std::string theme;                       // theme: a theme's name, none, or empty: the one installed last
     // Phase 1-6 sync plan: every feature is always on (objects, NPCs, traffic, crime, vehicle and player polish), each
     // negotiated with the server in its HELLO_*. Only these tune it.
-    // S13-S15 shared ambient traffic and parked cars: off for now, no setting (2026-12-20: sharing the game's own cars
-    // brought more trouble than it solved; a police car one player saw stood in the other's game too). We never say
-    // HELLO_TRAFFIC (nor HELLO_NPCS, above), so even a server that still shares them shares none of ours and sends us
-    // none; every game keeps its world to players and their cars, and the world sweep (clearworld.h) takes the game's
-    // own people and cars away. The code
-    // stays (trafficsync.h, npcowner.h): true again here and on the server brings it back.
-    bool trafficSync = false;
-    bool parkedSync = false;
+    // S13-S15 shared ambient traffic and parked cars: with a server that says HELLO_TRAFFIC (vimp_worldsync on), as the
+    // people above; no setting.
+    float trafficDensity = 0.5f;             // vimp_traffic_density (server): this share of the game's usual cars
     int trafficMax = 12;                     // S13: traffic_max
     int parkedMax = 16;                      // S14: parked_max
     float trafficRadius = 150.0f;            // S13: traffic_radius
@@ -550,20 +539,20 @@ void hello();
 namespace npcsync {
 bool full();
 float radius();
+bool makes();
 void step(Ped me, uint64_t now);
 }
 namespace trafficsync {
 bool active();
 bool yieldsAt(float x, float y, float z);
 void takenByUs(Vehicle v);
+bool makes();
+bool keepsAt(float x, float y, float z, float d);
 bool drivenActive();
 bool parkedActive();
 bool shares(uintptr_t p);
 bool full();
 float radius();
-}
-namespace population {
-void emptyWorld();
 }
 namespace logsend {  // below, after drops.h
 void hello();
@@ -1127,7 +1116,6 @@ void loadSettings() {
     g_cfg.clearWorldEvery = std::atoi(iniString("clear_world_every", "0").c_str());
     g_cfg.carSnapLift = std::clamp(static_cast<float>(std::atof(iniString("car_snap_lift", "0.3").c_str())), 0.0f, 1.0f);
     g_cfg.carSnapLiftMoving = std::clamp(static_cast<float>(std::atof(iniString("car_snap_lift_moving", "0.05").c_str())), 0.0f, 1.0f);
-    g_cfg.playersOnly = iniString("players_only", "1") != "0";
     g_cfg.autotestBump = iniString("autotest_bump", "0") == "1";
     g_cfg.carLift = std::clamp(static_cast<float>(std::atof(iniString("car_lift", "2").c_str())), 0.0f, 10.0f);
     g_cfg.autotestCar = iniString("autotest_car", "0") == "1";
@@ -1197,7 +1185,6 @@ void loadSettings() {
     g_cfg.personalDir = iniText("personal_dir", "");  // UTF-8: see personalPath()
     g_cfg.personalPages = iniString("personal_pages", "1") != "0";
     g_cfg.theme = iniString("theme", "");
-    g_cfg.emptyWorld = iniString("empty_world", "1") != "0";
     g_cfg.connLostAfterMs = std::max(0, std::min(60, std::atoi(iniString("conn_lost_after", "3").c_str()))) * 1000;
     g_cfg.connLostSeconds = std::max(1, std::min(300, std::atoi(iniString("conn_lost_countdown", "15").c_str())));
     g_cfg.meleeBlame = iniString("melee_blame", "1") != "0";
@@ -1236,7 +1223,6 @@ void loadSettings() {
     g_cfg.npcRadius = std::max(20.0f, std::min(300.0f, static_cast<float>(std::atof(iniString("npc_radius", "120").c_str()))));
     g_cfg.npcRate = std::max(1, std::min(20, std::atoi(iniString("npc_rate", "10").c_str())));
     g_cfg.npcShowMax = std::max(0, std::min(256, std::atoi(iniString("npc_show_max", "64").c_str())));
-    g_cfg.npcDensity = std::max(0.0f, std::min(1.0f, static_cast<float>(std::atof(iniString("npc_density", "0.5").c_str()))));
     g_cfg.pauseWorldRuns = iniString("pause_world_runs", "1") != "0";
     g_cfg.pauseBlock = iniString("pause_block", "1") != "0";
     g_cfg.pauseHideHud = iniString("pause_hide_hud", "1") != "0";
@@ -1392,16 +1378,15 @@ void loadSettings() {
          ""
 #endif
     );
-    logf("options: players_only %d, car_clear %.1f, car_snap %.1f, car_pull %.1f, "
+    logf("options: car_clear %.1f, car_snap %.1f, car_pull %.1f, "
          "ahead_ms %d, lead_ms %d, voice %d, debug %d, dev %d",
-         (int)g_cfg.playersOnly, g_cfg.carClear, g_cfg.carSnap,
+         g_cfg.carClear, g_cfg.carSnap,
          g_cfg.carPull, g_cfg.aheadMs, g_cfg.leadMs, (int)g_cfg.voice, (int)g_cfg.debug, (int)g_cfg.dev);
     logf("rp-sync-v2: ahead_cap %d (the server may change it: vimp_ahead_cap)", (int)g_cfg.aheadCap);
-    logf("pause: pause_keep_running %d, pause_world_runs %d, pause_block %d; world: world_sweep %d s within %.0f m (players_only %d, "
-         "empty_world %d)", (int)g_cfg.pauseKeepRunning, (int)g_cfg.pauseWorldRuns, (int)g_cfg.pauseBlock, g_cfg.worldSweep, g_cfg.worldSweepRadius,
-         (int)g_cfg.playersOnly, (int)g_cfg.emptyWorld);
-    logf("npcs: npc_sync %d, npc_damage %d, npc_outfit %d, npc_react %d, npc_max %d, npc_radius %.0f m, npc_rate %d, npc_show_max %d, npc_density %.2f", (int)g_cfg.npcSync,
-         (int)g_cfg.npcDamage, (int)g_cfg.npcOutfit, (int)g_cfg.npcReact, g_cfg.npcMax, g_cfg.npcRadius, g_cfg.npcRate, g_cfg.npcShowMax, g_cfg.npcDensity);
+    logf("pause: pause_keep_running %d, pause_world_runs %d, pause_block %d; world: world_sweep %d s within %.0f m",
+         (int)g_cfg.pauseKeepRunning, (int)g_cfg.pauseWorldRuns, (int)g_cfg.pauseBlock, g_cfg.worldSweep, g_cfg.worldSweepRadius);
+    logf("npcs: npc_damage %d, npc_outfit %d, npc_react %d, npc_max %d, npc_radius %.0f m, npc_rate %d, npc_show_max %d",
+         (int)g_cfg.npcDamage, (int)g_cfg.npcOutfit, (int)g_cfg.npcReact, g_cfg.npcMax, g_cfg.npcRadius, g_cfg.npcRate, g_cfg.npcShowMax);
     logf("lead: rate_cap %.2f, lead_goal_min_m %.1f, blend_gain %.1f; a copy is never slid, only placed when a gap lasts",
          g_cfg.rateCap, g_cfg.leadGoalMinM, g_cfg.blendGain);
     logf("placing: car_snap_lift %.2f, car_snap_lift_moving %.2f", g_cfg.carSnapLift, g_cfg.carSnapLiftMoving);
@@ -2072,7 +2057,7 @@ void serverFloat(const char* name, float lo, float hi, float& value, float& ini)
 struct ServerSyncIni {
     int delayMaxMs = -1, maxDgramBytes = -1, npcOutfitRef = -1, outfitRef = -1;
     float trafficRadius = -1.0f;
-    int playersOnly = -1, emptyWorld = -1;
+    float npcDensity = -1.0f, trafficDensity = -1.0f;
     int errorBlendMs = -1, pedRunOnMs = -1, carPredictMs = -1;
     int ladderSync = -1;
     int lookSync = -1;
@@ -2165,10 +2150,9 @@ void applyServerSync(uint64_t now) {
     serverBool("vimp_stand_turn", g_cfg.standTurn, g_srvIni.standTurn);
     serverBool("vimp_path_aim", g_cfg.pathAim, g_srvIni.pathAim);
     serverFloat("vimp_straight_turn_deg", 2.0f, 45.0f, g_cfg.straightTurnDeg, g_srvIni.straightTurnDeg);
-    // World mode (vimp_world_mode -> players_only / empty_world).
-    bool worldChanged = serverBool("players_only", g_cfg.playersOnly, g_srvIni.playersOnly);
-    worldChanged |= serverBool("empty_world", g_cfg.emptyWorld, g_srvIni.emptyWorld);
-    if (worldChanged && g_cfg.playersOnly) population::emptyWorld();
+    // How many of the game's own people and cars, with vimp_worldsync on (population.h). No vimp.ini keys.
+    serverFloat("vimp_npc_density", 0.0f, 1.0f, g_cfg.npcDensity, g_srvIni.npcDensity);
+    serverFloat("vimp_traffic_density", 0.0f, 1.0f, g_cfg.trafficDensity, g_srvIni.trafficDensity);
     // Phase 0 (client-side transport tuning from server.cfg).
     serverInt("vimp_delay_max_ms", 100, 2000, g_cfg.delayMaxMs, g_srvIni.delayMaxMs);
     g_cfg.delayMaxMs = std::max(g_cfg.delayMaxMs, g_cfg.delayMs);

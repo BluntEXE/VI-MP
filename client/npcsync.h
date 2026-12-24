@@ -1,18 +1,18 @@
 // People of the game's own (NPCs) shared between players: what the people near me do, everyone near me sees.
 //
-// Each game makes its own people around its player, so before this every player saw others (or, with players_only,
+// Each game makes its own people around its player, so before this every player saw others (or, with none made,
 // nobody but each player's leftovers: 22 to 39 people within 150 m on 2026-12-12) and no two saw the same. FiveM
 // (OneSync) does it with GTA Online's own network objects, which this game does not give us; the idea is the same:
 // - Whose game makes a person drives it: it CLAIMs an ENTITY_PED entity for it, sends its model (APPEARANCE), its
 //   pose (MOVE, npc_rate a second, or the server's vimp_npc_rate) and its death (HEALTH), and GONE when its game removes it or it is left behind.
 // - Everyone else makes a copy (a mission entity, as a player's copy) and drives it with the same follow and gait
 //   code as a player's copy. The server passes it to whoever is in range, as any entity.
-// - Only with a server that answers blob HELLO_NPCS (always, since vimp_npc_sync is ignored): an older server keeps
-//   the people to each game, as before. There is no client setting.
+// - Only with a server that answers blob HELLO_NPCS (vimp_worldsync on, with the traffic: trafficsync.h). With no
+//   answer nobody has any of the game's own people (population.h). There is no client setting.
 // What is shared: the people on foot within npc_radius (120 m) of us, the nearest npc_max (24, and no more than the
 // server allows) of them; not players, not our or anyone's copies, not people a script made (mission entities),
-// not people in a vehicle (npc_in_vehicles=1: those in a car the others see too, ours or shared traffic). With players_only=1 the game makes people again
-// (npc_density of its usual number, so two players together do not see twice as many), and world_sweep deletes the
+// people in a vehicle only when the others see it too (ours or shared traffic). The game makes people again
+// (vimp_npc_density of its usual number, so two players together do not see twice as many), and world_sweep deletes the
 // people within npc_radius that are not shared once we share all we may (clearworld.h): near us, everyone sees the
 // same people. Further off, a game's own people stay its own (the game culls them anyway).
 // Damage (npc_damage=1, with a server that says so: vimp_npc_damage on): a copy can be hurt. What our shot, blow or
@@ -96,7 +96,8 @@ struct State {
     int yieldedOut = 0, yieldedDeleted = 0, yieldFailed = 0;
 } g;
 
-bool active() { return g.active && g_cfg.npcSync; }
+bool active() { return g.active; }
+bool makes() { return g.active && g_cfg.npcDensity > 0.0f; }  // our game makes people to share (vimp_npc_density)
 bool damage() { return active() && g.damage && g_cfg.npcDamage; }
 constexpr uint8_t KIND_NPC_HIT = 28, KIND_NPC_HURT = 29;
 bool shares(uintptr_t p) { return g.byPtr.count(p) != 0; }
@@ -176,8 +177,8 @@ void hello() {
     g.active = false;
     g.damage = false;
     g.handover = false;
-    g.asked = g_cfg.npcSync;
-    if (g.asked) sendBlob(KIND_HELLO_NPCS, {});
+    g.asked = true;
+    sendBlob(KIND_HELLO_NPCS, {});
 }
 
 // The latest reaction is state, not an event: apply it on change, or once on a newly made/adopted copy.
@@ -280,7 +281,7 @@ inline bool guardedVehOfPed(Ped ref, Vehicle& v) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-// In a vehicle the others do not see (npc_in_vehicles off: any vehicle): not shared, as its copy would ride the
+// In a vehicle the others do not see: not shared, as its copy would ride the
 // air where the others have no car.
 inline bool ridesUnshared(Ped ref) {
     if (!PED::IS_PED_IN_ANY_VEHICLE(ref, FALSE, FALSE, FALSE)) return false;
@@ -339,9 +340,8 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
                                     : g_cfg.npcDamage ? "go to their owner (copies can be hurt)" : "off here (npc_damage=0)");
     for (auto& [id, rm] : g_remotes) csync::tame(id, rm);
     logf("npcs: the server shares the game's own people (up to %d a player): we share the nearest %d on foot within %.0f m, "
-         "%d times a second, and show the others' (up to %d copies)%s",
-         server, g.max, g_cfg.npcRadius, g_cfg.npcRate, g_cfg.npcShowMax,
-         g_cfg.playersOnly ? "; the game makes people again (npc_density)" : "");
+         "%d times a second, and show the others' (up to %d copies)",
+         server, g.max, g_cfg.npcRadius, g_cfg.npcRate, g_cfg.npcShowMax);
     return true;
 }
 
@@ -429,9 +429,11 @@ void scan(Ped me, uint64_t now) {
         Entity ref;
         if (!clearworld::refOf(p, ref)) continue;
         bool mission = false, player = false;
-        if (!guardedMission(ref, mission, player) || mission || player ||
-            ridesUnshared(ref) ||
-            ENTITY::IS_ENTITY_DEAD(ref)) {
+        if (ridesUnshared(ref)) {  // looked at again soon: its car may be shared by then (trafficsync.h)
+            g.notOurs[p] = now + 1000;
+            continue;
+        }
+        if (!guardedMission(ref, mission, player) || mission || player || ENTITY::IS_ENTITY_DEAD(ref)) {
             g.notOurs[p] = now + 5000;
             continue;
         }
@@ -464,7 +466,7 @@ void scan(Ped me, uint64_t now) {
 // world_sweep_new (clearworld.h): a person the game just made near us stays while we can still share it, unless
 // another game makes the people there.
 bool keepsNew(uintptr_t p, Ped me) {
-    if (!active() || full() || population::g.posAt < 0) return false;
+    if (!makes() || full() || population::g.posAt < 0) return false;
     float x = 0, y = 0, z = 0;
     if (!population::entityPos(p, x, y, z)) return false;
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
@@ -810,7 +812,7 @@ void onHurt(const std::vector<uint8_t>& b) {
 
 // trySpawn asks: may this person's copy be made now? Players' copies first, a known model, at most npc_show_max.
 bool mayMake(const Remote& rm) {
-    if (!g_cfg.npcSync || !rm.haveInfo || !rm.model || badModel(rm.model)) return false;
+    if (!rm.haveInfo || !rm.model || badModel(rm.model)) return false;
     int shown = 0;
     for (auto& [id, o] : g_remotes) {
         if (o.kind == ENTITY_PLAYER && id != kMirrorId && !o.spawned && !o.left && !o.stale) return false;

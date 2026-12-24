@@ -524,7 +524,7 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_stream_max_file_mb` | `64` | MB | Largest single file a resource's `stream/` folder may publish (docs/MAPS.md). |
 | `vimp_stream_max_total_mb` | `2048` | MB | Largest total of streamed files the server publishes. |
 | `vimp_spawn` | *(game default)* | `x,y,z[,heading]` (**m**, **deg**) | Freeroam initial spawn coordinates. |
-| `vimp_world_mode` | `empty` | `empty` \| `local` | Replicated (`players_only`): `empty` clears ambient game NPCs/traffic; `local` keeps each client's local world. |
+| `vimp_worldsync` | `off` | `on` \| `off` | The game's own people, traffic and parked cars: `on`, shared between the players; `off`, none. See [Entity synchronization](#entity-synchronization). Not the clock and weather, which are `vimp_world`. |
 | `vimp_world` | `on` | `on` \| `off` | Enables server-synced clock, weather, and explosion broadcast. |
 | `vimp_time` | `12:00` | `HH:MM` \| `real` \| `off` | Initial clock time, real UTC+offset clock, or per-client clock. |
 | `vimp_time_scale` | `2000` | Integer **ms** per game minute (`0..65535`; `0` = frozen) | Fixed clock speed; see day-length examples below. |
@@ -574,26 +574,34 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 
 ### Entity synchronization
 
-The game's own people on foot are shared between players, always: where two players' areas meet, the game of the
+The game's own people, traffic and parked cars are all shared or not there at all; `vimp_worldsync` says which. There is
+no world of each player's own: two players on one street would see different people and cars, and be hit by cars the
+other cannot see. Off (the default), every game deletes its own and players see players and their vehicles only.
+
+With `vimp_worldsync` on, where two players' areas meet, the game of the
 player with the lower id makes the people and the other game removes its own and shows those copies, so nobody sees
 them twice (`docs/PROTOCOL.md`, "The game's own people"). Traffic and parked cars follow the same rule, with
 `traffic_radius` (150 m) + 25 m as each game's keep range: the same parked car is not shown twice on the same spot.
-`vimp_npc_sync`, `vimp_traffic_sync` and `vimp_parked_sync` are ignored. Handing people or cars over to another player
+`vimp_world_mode`, `vimp_npc_sync`, `vimp_traffic_sync` and `vimp_parked_sync` are gone and ignored (the server logs a
+line if one is set). Handing people or cars over to another player
 is not available for now: `vimp_npc_handover`, `vimp_npc_in_vehicles` and `vimp_traffic_handover` are ignored (the
 server logs a line if one is set). Players, their vehicles and what scripts create are shared as before.
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
+| `vimp_worldsync` | `off` | `on` \| `off` | Share the game's own people, traffic and parked cars, or have none. Read when the server starts. |
+| `vimp_npc_density` | `0.5` | `0..1` | With `vimp_worldsync` on: how many people the games make, as a share of their usual number. `0`: none. Replicated. |
+| `vimp_traffic_density` | `0.5` | `0..1` | The same for moving and parked cars. `0`: none. Replicated. |
 | `vimp_npc_max` | `24` | peds (`1..64`) | Max NPCs one player may claim at once. |
 | `vimp_npc_damage` | `on` | `on` \| `off` | Route hits on remote NPC copies to their owner. |
 | `vimp_vehicle_keep` | `30` | **minutes** (`0` = until stop) | How long unoccupied synced vehicles persist (up to 256). |
 
-Broken world objects and police and crime sync are always on, each negotiated with the player's game. The limits
-below are kept for when shared traffic and parked cars come back:
+Broken world objects and police and crime sync are always on, each negotiated with the player's game. The limits of the
+shared cars (`vimp_worldsync` on):
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_traffic_max` | `16` | vehicles | Max active traffic vehicles claimed per player. |
+| `vimp_traffic_max` | `12` | vehicles | Max active traffic vehicles claimed per player. |
 | `vimp_parked_max` | `16` | vehicles | Max parked vehicles claimed per player. |
 
 ### Sync rates
