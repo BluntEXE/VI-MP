@@ -46,6 +46,7 @@ needs Windows, and anything that changes what players see needs a run in the gam
   `tools\package-release.ps1` read it.
 - Only for client JavaScript (`-DVIMP_JS=ON`, as the release builds it): V8, with `tools\fetch-v8.ps1`
   ([JAVASCRIPT.md](JAVASCRIPT.md)).
+- On Linux, `linux/cs/test.sh` tries the box a server's C# runs in (needs `bwrap`, g++ and the .NET SDK).
 - Only for C# (`-DVIMP_CSHARP=ON`, as the release builds it): the .NET 10 SDK. `tools\build.cmd` then builds the
   server's C# host into `target\release\cs`, and a client built with C# gets its API in a `cs` folder
   ([CSHARP.md](CSHARP.md)).

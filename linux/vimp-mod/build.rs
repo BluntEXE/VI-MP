@@ -131,7 +131,10 @@ fn main() {
         .files(sources("stream"))
         .file("../../client/third_party/vise_vfs/stream_hook.cpp")
         .compile("vimp_stream");
+    let mut cs = build(&root);
+    cs.std("c++20").define("VIMP_CSHARP", None).flag("-fPIC").file("../core/cs_linux.cpp").compile("vimp_cs");
     let mut main = build(&root);
+    main.define("VIMP_CSHARP", None);
     main.std("c++20").flag("-fno-char8_t");
     main.include(out.join("gen")).include("../js").define("VIMP_JS", None);
     for d in LUA_PUBLIC {
@@ -156,11 +159,13 @@ fn main() {
     let archive = out.join("libvimp_cpp.a");
     let lua_archive = out.join("libcfxlua.a");
     let stream_archive = out.join("libvimp_stream.a");
+    let cs_archive = out.join("libvimp_cs.a");
     for arg in [
         "-Wl,--whole-archive".to_owned(),
         archive.display().to_string(),
         lua_archive.display().to_string(),
         stream_archive.display().to_string(),
+        cs_archive.display().to_string(),
         "-Wl,--no-whole-archive".to_owned(),
         "-lstdc++".to_owned(),
         "-lm".to_owned(),

@@ -21,6 +21,7 @@
 #include <map>
 #include <set>
 
+#include "../../core/cs_spawn.hpp"
 #include "../../nui/nui_core.hpp"
 
 extern "C" {
@@ -234,6 +235,30 @@ void drainErrors() {
     }
 }
 }  // namespace
+
+// linux/core/cs_linux.cpp's way to start the C# box: the same programs API, without the network.
+bool cs::spawn(const std::vector<std::string> &argv, cs::Spawned &child, std::string &why) {
+    if (!g_have_programs || !g_programs.run) return why = "this PengVIn has no programs API (ABI 1.4)", false;
+    int to_box[2];
+    if (pipe2(to_box, O_CLOEXEC) != 0) return why = std::strerror(errno), false;
+    std::vector<const char *> args;
+    for (const auto &a : argv) args.push_back(a.c_str());
+    pengvin_program_run_t run{};
+    run.size = sizeof run;
+    run.argc = static_cast<uint32_t>(args.size());
+    run.argv = args.data();
+    run.input = to_box[0];
+    pengvin_program_started_t started{};
+    started.size = sizeof started;
+    const int rc = g_programs.run(g_programs.ctx, &run, &started);
+    close(to_box[0]);
+    if (rc != 0) {
+        close(to_box[1]);
+        return why = argv[0] + ": " + std::strerror(rc), false;
+    }
+    child = {to_box[1], started.output, started.errors, static_cast<int>(started.pid)};
+    return true;
+}
 
 void nuiLinuxConfigure(const pengvin_programs_api_t &programs, const std::string &helper_path) {
     g_programs = programs;

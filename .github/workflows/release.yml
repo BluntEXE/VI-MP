@@ -232,9 +232,12 @@ jobs:
           cmake --build build/linux --parallel
           ctest --test-dir build/linux --output-on-failure -R '_unit$'
           test -x build/linux/vimp-linux-nui
+          test -x build/linux/vimp-linux-cs
 
       - name: Build the client C# API
-        run: dotnet build dotnet/CitizenFX.Core.Client -c Release -nologo -v q -o build/cs
+        run: |
+          dotnet build dotnet/CitizenFX.Core.Client -c Release -nologo -v q -o build/cs
+          install -m 755 build/linux/vimp-linux-cs build/cs/
 
       - name: Fetch the V8 pack
         env:

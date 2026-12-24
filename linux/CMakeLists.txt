@@ -44,6 +44,14 @@ add_executable(vimp-linux-helper core/helper_main.cpp)
 target_link_libraries(vimp-linux-helper PRIVATE vimp_linux_core)
 target_compile_options(vimp-linux-helper PRIVATE -Wall -Wextra -Wpedantic)
 
+# The box a server's C# runs in (linux/cs): the helper inside it, and the game side run against it with no game.
+add_executable(vimp-linux-cs cs/cs_helper.cpp)
+target_link_libraries(vimp-linux-cs PRIVATE ${CMAKE_DL_LIBS})
+target_compile_options(vimp-linux-cs PRIVATE -Wall -Wextra -Wpedantic)
+add_executable(vimp-cs-box-test cs/cs_box_test.cpp core/cs_linux.cpp)
+target_compile_definitions(vimp-cs-box-test PRIVATE VIMP_CSHARP)
+target_compile_options(vimp-cs-box-test PRIVATE -Wall -Wextra)
+
 add_executable(vimp-linux-ghost-probe tests/ghost_probe.cpp)
 target_link_libraries(vimp-linux-ghost-probe PRIVATE vimp_linux_core)
 target_compile_options(vimp-linux-ghost-probe PRIVATE -Wall -Wextra -Wpedantic)
