@@ -88,8 +88,8 @@ Darner and a layer built from its source), cleared of saves before each start, s
 touched. `--save` starts from your own save instead (past the prologue the map opens, but the story's texts and
 objectives come with it). In freeroam the story's missions and the side characters' jobs are off the map, the
 minimap and the pause map's Story list; shops, races, robberies and the other activities stay.
-The world has only players by default. The server decides: with `vimp_worldsync` on in its `server.cfg`, the game's own
-people and traffic are there too, the same for every player.
+The world has only players by default. The server decides in its `server.cfg`: `vimp_npc_dense` and `vimp_traffic_dense`
+(0 to 100) bring the game's own people and traffic, and with `vimp_worldsync` on they are the same for every player.
 
 ## Updates: Stable and Beta
 

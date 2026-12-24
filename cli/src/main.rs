@@ -1749,6 +1749,7 @@ fn fresh_data(from: &Path, to: &Path, build: &str) -> Result<(), String> {
     }
     let mut p = Progress { files: 0, bytes: 0, said: Instant::now() };
     copy(from, to, &mut p).map_err(|e| format!("cannot copy {} to {}: {e}", from.display(), to.display()))?;
+    copy_settings(from, to).map_err(|e| format!("cannot copy the settings from {}: {e}", from.display()))?;
     println!("  copied the game's data: {} files, {} MB", p.files, p.bytes / (1024 * 1024));
     std::fs::write(&mark, from.display().to_string()).map_err(|e| e.to_string())?;
     println!("  made {} (no save game) from {}", to.display(), from.display());
@@ -1768,9 +1769,34 @@ fn no_game_data(build: &str, from: &Path) -> String {
     )
 }
 
+/// `settings.ini` with VODKA's own "Crowd density" and "Traffic density" sliders at 100 %. They multiply what the game
+/// makes, so at 0 % a player would see, and make for the others, nobody on a server that asks for people and traffic
+/// (`vimp_npc_dense`, `vimp_traffic_dense`). In VI:MP the server decides; the player's own file is not touched.
+/// Only a value written as a percentage is changed; every other byte stays.
+fn full_density(ini: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(ini.len() + 8);
+    for line in ini.split_inclusive(|b| *b == b'\n') {
+        let text = std::str::from_utf8(line).unwrap_or("");
+        let density = text.split_once('=').filter(|(key, value)| {
+            let key = key.trim();
+            (key.eq_ignore_ascii_case("crowd_density") || key.eq_ignore_ascii_case("traffic_density"))
+                && value.trim().strip_suffix('%').is_some_and(|n| n.trim().parse::<f32>().is_ok())
+        });
+        match density {
+            Some((key, value)) => {
+                let end = &value[value.trim_end().len()..];
+                out.extend_from_slice(format!("{key}= 100%{end}").as_bytes());
+            }
+            None => out.extend_from_slice(line),
+        }
+    }
+    out
+}
+
 /// Copies the layer's settings files (settings.ini, wherever they are under `from`: larp keeps one per title) over
 /// VI:MP's copy of its data folder when they differ, so the game plays with the layer's current settings (its F10
-/// menu, its own launcher). Returns how many it copied.
+/// menu, its own launcher). VODKA's own crowd and traffic sliders are left out (`full_density`). Returns how many it
+/// copied.
 fn copy_settings(from: &Path, to: &Path) -> std::io::Result<usize> {
     let mut n = 0;
     for e in std::fs::read_dir(from)? {
@@ -1781,7 +1807,7 @@ fn copy_settings(from: &Path, to: &Path) -> std::io::Result<usize> {
                 n += copy_settings(&e.path(), &to.join(&name))?;
             }
         } else if name.eq_ignore_ascii_case("settings.ini") {
-            let new = std::fs::read(e.path())?;
+            let new = full_density(&std::fs::read(e.path())?);
             if std::fs::read(to.join(&name)).ok().as_deref() != Some(new.as_slice()) {
                 std::fs::create_dir_all(to)?;
                 std::fs::write(to.join(&name), new)?;
@@ -2615,6 +2641,30 @@ mod tests {
         let e = fresh_data(&root.join("never-opened"), &root.join("to"), "larp").unwrap_err();
         assert!(e.starts_with(&format!("larp{NO_GAME_DATA}")), "{e}");
         assert!(e.contains("main menu") && e.contains("never-opened"), "{e}");
+    }
+
+    #[test]
+    fn vodkas_density_sliders_do_not_empty_a_server() {
+        let own = b"crowd_density = 0%\r\nresolution = 1080p\r\ntraffic_density=35 %\r\nname = \xff\r\n";
+        let ours = b"crowd_density = 100%\r\nresolution = 1080p\r\ntraffic_density= 100%\r\nname = \xff\r\n";
+        assert_eq!(full_density(own), ours);
+        assert_eq!(full_density(ours), ours);
+        // Not a percentage, another key, a comment: as they were.
+        let other = b"crowd_density = 0.5\n; traffic_density = 0%\nmy_crowd_density = 0%\ncrowd_density = low%";
+        assert_eq!(full_density(other), other);
+
+        // From the first start on, and the player's own file stays as it was.
+        let root = std::env::temp_dir().join(format!("vimp-density-{}-{}", std::process::id(), now_ms()));
+        let (from, to) = (root.join("vodka-data"), root.join("vimp").join("p").join("data"));
+        std::fs::create_dir_all(from.join("ID")).unwrap();
+        std::fs::write(from.join("ID").join("settings.ini"), own).unwrap();
+        for _ in 0..2 {
+            fresh_data(&from, &to, "VODKA").unwrap();
+            assert_eq!(std::fs::read(to.join("ID").join("settings.ini")).unwrap(), ours);
+        }
+        assert_eq!(copy_settings(&from, &to).unwrap(), 0);
+        assert_eq!(std::fs::read(from.join("ID").join("settings.ini")).unwrap(), own);
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

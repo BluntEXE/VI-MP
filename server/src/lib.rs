@@ -102,9 +102,10 @@ fn identifiers_of(from: SocketAddr, name: &str, license: Option<&str>) -> Vec<St
 pub const PER_PACKET: usize = 27;
 /// Entities a player may claim besides its own.
 pub const MAX_CLAIMS: usize = 16;
-/// People (ENTITY_PED) one player may share at once: vimp_npc_max, default and ceiling.
+/// People (ENTITY_PED) one player may share at once: vimp_npc_max, the least by default (`resources::shared_limit`) and
+/// the ceiling (a byte in HELLO_NPCS).
 pub const DEFAULT_NPC_CLAIMS: usize = 24;
-pub const MAX_NPC_CLAIMS: usize = 64;
+pub const MAX_NPC_CLAIMS: usize = 255;
 /// The most poses of one entity a snapshot carries besides its newest (those that came since the last tick).
 pub const FRESH_KEPT: usize = 3;
 /// Chat: at most this many lines from one player in `CHAT_WINDOW_MS`.
@@ -4378,6 +4379,14 @@ impl Core {
         let owned: Vec<u16> = self.entities.iter().filter(|(_, e)| e.owner == id).map(|(&n, _)| n).collect();
         for net in owned {
             let e = &self.entities[&net];
+            // The street of its game (traffic, parked cars) goes with it, as its people do: the next player's game fills it.
+            // Handed over as players' cars, 80 parked ones flooded who got them (24 Dec 2026). A car a player drove is no
+            // longer traffic (driver_takes) and stays.
+            let street = e.kind == ENTITY_VEHICLE && self.traffic.kind(net) != traffic::TRAFFIC_PLAYER;
+            if street && !self.cfg.traffic_handover && e.seats.is_empty() {
+                self.remove_entity(net, removal::LEFT);
+                continue;
+            }
             match e.pose {
                 Some((_, pose)) if e.kind == ENTITY_VEHICLE && (anyone || e.has_vehicle_snapshot()) => {
                     let to = self.nearest_capable(pose.pos, &[], net).unwrap_or(0);

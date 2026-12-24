@@ -25,7 +25,9 @@ What is in this zip
   server.cfg.example  every server setting with its default, commented: copy it to server.cfg
   vimp-bot.exe      test players for a server
   server\           an example server.cfg with the default resources (player blips, admin commands, hardcap...)
-                    and two optional ones, off in server.cfg (a speedometer, and hello, an example)
+                    and three optional ones, off in server.cfg (a speedometer, hello, an example, and synctest);
+                    sync-test.cfg is a private server for checking with bots how other players look:
+                    https://github.com/VI-MP/VI-MP/blob/develop/docs/SYNC-TESTING.md
   licenses\, LICENSE, THIRD_PARTY.md   licences
 
 Play (join a friend's server)
@@ -52,8 +54,9 @@ folder of its own (larp\vimp\<name>\data, or %LOCALAPPDATA%\ViMP\<layer>\<name>\
 Darner and a layer built from its source), cleared of saves before each start: your story save is not
 touched. Use --save for freeroam from your own save (past the prologue the map opens, but the story's
 texts and objectives come with it), --story to play your story.
-The world has only players by default. A server brings the game's own people and traffic, the same
-for every player, with vimp_worldsync "on" in its server.cfg.
+The world has only players by default. A server brings the game's own people and traffic with
+vimp_npc_dense and vimp_traffic_dense (0 to 100) in its server.cfg, and makes them the same for every
+player with vimp_worldsync "on".
 
 Admin commands (the example server.cfg has the lines that give them to you, commented out):
   /players, /tp <id or name>, /bring <id or name>, /announce <text>, /kick, /ban, /unban, /banlist

@@ -155,7 +155,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| N1 | Pedestrians walking near a player | Off | With the server's `vimp_worldsync` on (off by default: no people at all). Up to 24 each, `vimp_npc_density` of the game's usual number. Not tested with two people since it came back | 75 |
+| N1 | Pedestrians walking near a player | Off | With the server's `vimp_worldsync` on (off by default: no people, or each player's own). Up to 24 each, `vimp_npc_dense` percent of the game's usual number. Not tested with two people since it came back | 75 |
 | N2 | Two players on the same street, both games made people | Off | With `vimp_worldsync` on: one game makes the people where two players meet (the lower id); the other removes its own and shows those copies | 70 |
 | N3 | The owner walks away or leaves | Off | | 75 |
 | N4 | An NPC in a scenario (sitting, smoking, on the phone) | Off | | 75 |
@@ -175,7 +175,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| T1 | Moving traffic near a player | Off | With the server's `vimp_worldsync` on (off by default: no traffic at all). `vimp_traffic_density` of the game's usual number, up to 12 cars within 150 m, poses with velocity, pitch and roll (#361) | 75 |
+| T1 | Moving traffic near a player | Off | With the server's `vimp_worldsync` on (off by default: no traffic, or each player's own). `vimp_traffic_dense` percent of the game's usual number, up to 12 cars within 150 m, poses with velocity, pitch and roll (#361) | 75 |
 | T2 | Parked cars | Off | With `vimp_worldsync` on, with the moving traffic: up to 16, a parked car that gets a driver or moves is driven traffic from then on (#361) | 75 |
 | T3 | A player takes a car from the traffic (pulls the NPC driver out) | Partial | Shown once: the car becomes that player's, no longer traffic | 50 |
 | T4 | Traffic reacts to a player (horn, swerve, brake, crash) | Partial | Seen through the cars' poses | 50 |
