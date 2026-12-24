@@ -94,6 +94,9 @@ struct Cfg {
     /// --hit-cars (with --synctest): the `car` lane's bot breaks a window (and every other time a tyre) of each
     /// player's car within 60 m of it every 6 s, as a player who shoots it would (KIND_VEH_HIT, C12).
     hit_cars: bool,
+    /// --hit-people (with --synctest, on a server with vimp_worldsync): the `walk` lane's bot hurts a little one of the
+    /// people a player's game shares within 60 m of it every 4 s, each in turn, as a player who hits their copy would (KIND_NPC_HIT, N5).
+    hit_people: bool,
     /// --open-doors (with --synctest): the `doors` lane's bot opens and shuts the trunk of each player's car within 12 m
     /// of it every 6 s, as a player who does it on their copy would (KIND_VEH_DOORS, D2).
     open_doors: bool,
@@ -128,6 +131,7 @@ fn usage() -> ! {
          \x20        [--check]   (with --synctest: all lanes, or those of --lanes, watched for a minute by one more client that says\n\
          \x20                       PASS or FAIL for each and exits 1 if any fails; no game or resource needed)\n\
          \x20        [--hit-cars]   (with --synctest: the car lane's bot breaks windows and tyres of players' cars near it)\n\
+         \x20        [--hit-people]   (with --synctest: the walk lane's bot hurts people of the street near it; needs vimp_worldsync)\n\
          \x20        [--fps 8]   (with --synctest: the bots send as a game at that many frames a second, 1 to 20)\n\
          \x20        [--open-doors]   (with --synctest: the doors lane's bot opens and shuts the trunk of players' cars near it)\n\
          \x20        [--ghost <player name> [--delay 3] [--offset 1.5,0]]   (one bot that repeats that player)
@@ -174,6 +178,7 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         synctest: false,
         check: false,
         hit_cars: false,
+        hit_people: false,
         open_doors: false,
         suite: None,
         lanes: Vec::new(),
@@ -218,6 +223,10 @@ fn parse_cfg(mut a: impl Iterator<Item = String>) -> Cfg {
         }
         if k == "--hit-cars" {
             c.hit_cars = true;
+            continue;
+        }
+        if k == "--hit-people" {
+            c.hit_people = true;
             continue;
         }
         if k == "--open-doors" {
@@ -910,6 +919,9 @@ fn main() {
                 }
                 if c.hit_cars {
                     b.lane.hit_cars(&mut b.cl, now);
+                }
+                if c.hit_people {
+                    b.lane.hit_people(&mut b.cl, now);
                 }
             } else if c.jumptest {
                 if !b.jt.placed() {
