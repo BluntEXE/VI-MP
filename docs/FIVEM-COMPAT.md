@@ -106,7 +106,12 @@ for them, as untrusted.
   come back as extra results, as in FiveM. `PointerValueEntity()` is VI:MP's own: an entity written through a
   pointer is a 16-byte reference in GTA VI, and comes back as a handle (`PointerValueInt()` would give 4 bytes
   of it). `GetWaterHeight`, `GetWaterHeightNoWaves` and `TestVerticalProbeAgainstAllWater` need no pointer: the height
-  comes back as the second result either way. A plain integer is a value, cut to its low 32 bits, as the game's script values are. A string result
+  comes back as the second result either way. `GetCurrentPedWeapon(ped, bool)` works as in FiveM (`armed, weapon`), though
+  GTA VI's takes a pointer and an int in between. For the other natives whose handler uses an *any* argument as an
+  address without a test for 0 (`client/native_pointers.inc`, read from build 1.0.2.1), a call without a string or a
+  pointer there gives the native zeroed memory of the client's: what it writes is lost, and the log says so. Before,
+  the native faulted (and up to 0.3.7 that froze the game). `GetVehicleColours` gives no colours in this build: its handler
+  writes two vectors, close to the model's bounds. A plain integer is a value, cut to its low 32 bits, as the game's script values are. A string result
   (`Citizen.ResultAsString()` on an *any* result) is read only from committed, readable memory, at most 4 KB.
 
   **Limits.** Cutting integers to 32 bits keeps a script from naming addresses above 4 GB (where the game's image is

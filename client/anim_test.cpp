@@ -469,20 +469,28 @@ void downTests() {
         using G = GetUp;
         G g;
         g.start(1000, 5, 5);
-        CHECK(g.step(1016, true, false, 5, 5) == G::WAIT);   // still lies
-        CHECK(g.step(1100, false, false, 5, 5) == G::WAIT);  // between lying and getting up
-        CHECK(g.step(1150, true, true, 5, 5) == G::WAIT && g.played);
-        CHECK(g.step(2600, false, true, 5.5f, 5) == G::WAIT);  // the animation is left alone
-        CHECK(g.step(2616, false, false, 5.5f, 5) == G::STOOD);
+        CHECK(g.step(1016, true, false, false, 5, 5) == G::WAIT);   // still lies
+        CHECK(g.step(1100, false, false, false, 5, 5) == G::WAIT);  // between lying and getting up
+        CHECK(g.step(1150, true, true, false, 5, 5) == G::WAIT && g.played);
+        CHECK(g.step(2600, false, true, false, 5.5f, 5) == G::WAIT);  // the animation is left alone
+        // Said to be over with its head half way up: left until the head is up, and a moment more.
+        CHECK(g.step(2616, false, false, false, 5.5f, 5) == G::WAIT && g.step(3100, false, false, false, 5.5f, 5) == G::WAIT);
+        CHECK(g.step(3116, false, false, true, 5.5f, 5) == G::STOOD);
         g.start(1000, 5, 5);
-        CHECK(!g.played && g.step(1799, true, false, 5, 5) == G::WAIT && g.step(1800, true, false, 5, 5) == G::NONE);  // never gets up
+        CHECK(g.step(2000, false, true, true, 5, 5) == G::WAIT && g.step(2016, false, false, true, 5, 5) == G::WAIT);
+        CHECK(g.step(2415, false, false, true, 5, 5) == G::WAIT && g.step(2416, false, false, true, 5, 5) == G::STOOD);
+        g.start(1000, 5, 5);  // its head never comes up
+        CHECK(g.step(2000, false, true, false, 5, 5) == G::WAIT && g.step(2016, false, false, false, 5, 5) == G::WAIT);
+        CHECK(g.step(3515, false, false, false, 5, 5) == G::WAIT && g.step(3516, false, false, false, 5, 5) == G::STOOD);
+        g.start(1000, 5, 5);  // never gets up
+        CHECK(!g.played && g.step(3499, true, false, false, 5, 5) == G::WAIT && g.step(3500, true, false, false, 5, 5) == G::NONE);
         g.start(1000, 5, 5);
-        CHECK(g.step(1016, false, false, 5, 5) == G::WAIT && g.step(1215, false, false, 5, 5) == G::WAIT);
-        CHECK(g.step(1216, false, false, 5, 5) == G::NONE);  // it stands already
+        CHECK(g.step(1016, false, false, true, 5, 5) == G::WAIT && g.step(1215, false, false, true, 5, 5) == G::WAIT);
+        CHECK(g.step(1216, false, false, true, 5, 5) == G::NONE);  // it stands already
+        g.start(1000, 5, 5);  // its player walks off
+        CHECK(g.step(1500, false, true, false, 6.4f, 5) == G::WAIT && g.step(1600, false, true, false, 6.6f, 5) == G::LEFT);
         g.start(1000, 5, 5);
-        CHECK(g.step(1500, false, true, 6.4f, 5) == G::WAIT && g.step(1600, false, true, 6.6f, 5) == G::LEFT);  // its player walks off
-        g.start(1000, 5, 5);
-        CHECK(g.step(4499, false, true, 5, 5) == G::WAIT && g.step(4500, false, true, 5, 5) == G::LONG);
+        CHECK(g.step(7499, false, true, false, 5, 5) == G::WAIT && g.step(7500, false, true, false, 5, 5) == G::LONG);
     }
     CHECK(!d.place && !d.thrown);
 }
