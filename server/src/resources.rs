@@ -697,6 +697,12 @@ pub fn world_density(name: &str, dense: Option<&str>, old: Option<&str>, worldsy
     }
 }
 
+/// The most people or cars one player shares when the server sets no limit of its own (`vimp_npc_max`...): `usual` up to
+/// the default density of 50, and in proportion over it, or 100 would show no more near a player than 50.
+pub fn shared_limit(usual: usize, ceiling: usize, dense: f32) -> usize {
+    ((usual as f32 * dense / 50.0).round() as usize).clamp(usual.min(ceiling), ceiling)
+}
+
 /// Whether `name` is a server-driven client sync convar that should always replicate to clients.
 pub fn is_client_sync_convar(name: &str) -> bool {
     CLIENT_SYNC_CONVARS.iter().any(|c| c.eq_ignore_ascii_case(name))
@@ -1037,6 +1043,16 @@ while true do end"), "fxmanifest.lua:2: the manifest runs for too long");
             assert!(said.is_some(), "{bad}");
         }
         assert!(d(Some("0.5"), None, false).1.unwrap().contains("less than 1 %"));
+    }
+
+    #[test]
+    fn a_fuller_world_shares_more() {
+        for (dense, people, driven, parked) in [(0.0, 24, 12, 16), (30.0, 24, 12, 16), (50.0, 24, 12, 16), (75.0, 36, 18, 24), (100.0, 48, 24, 32)] {
+            assert_eq!(shared_limit(24, 64, dense), people, "{dense}");
+            assert_eq!(shared_limit(12, 48, dense), driven, "{dense}");
+            assert_eq!(shared_limit(16, 48, dense), parked, "{dense}");
+        }
+        assert_eq!(shared_limit(40, 48, 100.0), 48);
     }
 
     #[test]

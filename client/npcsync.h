@@ -9,10 +9,10 @@
 //   code as a player's copy. The server passes it to whoever is in range, as any entity.
 // - Only with a server that answers blob HELLO_NPCS (vimp_worldsync on, with the traffic: trafficsync.h). With no
 //   answer nobody has any of the game's own people (population.h). There is no client setting.
-// What is shared: the people on foot within npc_radius (120 m) of us, the nearest npc_max (24, and no more than the
-// server allows) of them; not players, not our or anyone's copies, not people a script made (mission entities),
+// What is shared: the people on foot within npc_radius (120 m) of us, the nearest ones up to the server's
+// limit (vimp_npc_max); not players, not our or anyone's copies, not people a script made (mission entities),
 // people in a vehicle only when the others see it too (ours or shared traffic). The game makes people again
-// (vimp_npc_density of its usual number, so two players together do not see twice as many), and world_sweep deletes the
+// (vimp_npc_dense of its usual number, so two players together do not see twice as many), and world_sweep deletes the
 // people within npc_radius that are not shared once we share all we may (clearworld.h): near us, everyone sees the
 // same people. Further off, a game's own people stay its own (the game culls them anyway).
 // Damage (npc_damage=1, with a server that says so: vimp_npc_damage on): a copy can be hurt. What our shot, blow or
@@ -70,7 +70,7 @@ struct Mine {
 
 struct State {
     bool asked = false, active = false, damage = false, handover = false;  // damage: NPCS_DAMAGE, handover: NPCS_HANDOVER
-    int max = 0;                      // the most we share: the server's limit and npc_max
+    int max = 0;                      // the most we share: the server's limit (vimp_npc_max)
     std::map<uint16_t, Mine> mine;    // by CLAIM number
     std::unordered_map<uintptr_t, uint16_t> byPtr;
     std::unordered_map<uintptr_t, uint64_t> notOurs;  // a script's or in a vehicle: not looked at again until then
@@ -333,7 +333,7 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
     }
     if (kind != KIND_HELLO_NPCS) return false;
     int server = b.empty() ? 24 : b[0];
-    g.max = std::max(0, std::min(server, g_cfg.npcMax));
+    g.max = std::min(server, 64);
     g.active = g.asked && g.max > 0;
     g.damage = b.size() >= 2 && (b[1] & 1);
     g.handover = b.size() >= 2 && (b[1] & 2);

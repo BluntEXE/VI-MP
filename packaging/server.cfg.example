@@ -200,7 +200,8 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 #set vimp_npc_outfit_ref 1
 #set vimp_player_outfit_ref 0   # players' copies are dressed from their outfit asset by default (1); 0: from the items, 2: both
 #
-# With vimp_worldsync on: the most people, moving cars and parked cars one player shares, and from how far (metres):
+# With vimp_worldsync on: the most people, moving cars and parked cars one player shares, and from how far (metres).
+# Not set, the three grow with vimp_npc_dense and vimp_traffic_dense: these numbers up to 50, twice them at 100.
 #set vimp_npc_max 24
 #set vimp_traffic_max 12
 #set vimp_parked_max 16

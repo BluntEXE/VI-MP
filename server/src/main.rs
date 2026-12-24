@@ -460,6 +460,21 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>,
         if let Some(said) = said {
             log(&said);
         }
+        // A limit the server sets itself stays.
+        let set = |k: &str| get(k).is_some_and(|v| !v.trim().is_empty());
+        if name == "vimp_npc_dense" {
+            if !set("vimp_npc_max") {
+                core.cfg.npc_max = resources::shared_limit(core.cfg.npc_max, vimp_server::MAX_NPC_CLAIMS, n);
+            }
+        } else {
+            let most = vimp_server::traffic::MAX_TRAFFIC_CLAIMS;
+            if !set("vimp_traffic_max") {
+                core.cfg.traffic_max = resources::shared_limit(core.cfg.traffic_max, most, n);
+            }
+            if !set("vimp_parked_max") {
+                core.cfg.parked_max = resources::shared_limit(core.cfg.parked_max, most, n);
+            }
+        }
         loaded.convars.insert(name.to_string(), (n.to_string(), true));
         loaded.convars.insert(old.to_string(), ((n / 100.0).to_string(), true));
     }

@@ -186,7 +186,7 @@ pause_world_runs=1
 ; world, the other players and your car go on, as in GTA Online. Out of a game it pauses as before. Alt-tab still
 ; pauses. 0: the game pauses under the menu, as before. vimp.log: "pause: the game asked to pause ...".
 pause_block=1
-; The game's own people (NPCs) are shared with a server that has vimp_worldsync on (no setting here). The nearest npc_max people on foot within npc_radius m of you go to
+; The game's own people (NPCs) are shared with a server that has vimp_worldsync on (no setting here). The nearest people on foot within npc_radius m of you, up to the server's vimp_npc_max, go to
 ; the others, npc_rate poses a second each, and you see theirs (up to npc_show_max copies), so players near each
 ; other see the same people: where two players' areas meet, one game makes them (docs/SERVER-API.md). How
 ; many people and cars the games make is the server's to say (vimp_npc_dense, vimp_traffic_dense); world_sweep
@@ -216,7 +216,6 @@ outfit_ref=0
 ; carry_sync=1: a body a player picks up from the ground is seen carried in the other games too (before, it stayed
 ; where it lay there until it was put down). 0: as before. [carry:]
 carry_sync=1
-npc_max=24
 npc_radius=120
 npc_rate=10
 npc_show_max=64

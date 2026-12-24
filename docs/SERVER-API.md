@@ -670,7 +670,7 @@ server logs a line if one is set). Players, their vehicles and what scripts crea
 | `vimp_worldsync` | `off` | `on` \| `off` | Share the game's own people, traffic and parked cars. Read when the server starts. |
 | `vimp_npc_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | How many people the games make: 0 none, 100 their usual number. Replicated. `vimp_npc_density` (`0..1`, 0.3.9-beta.1) still works with `vimp_worldsync` on, when this one is not set. |
 | `vimp_traffic_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | The same for moving and parked cars; `vimp_traffic_density` as above. Replicated. |
-| `vimp_npc_max` | `24` | peds (`1..64`) | Max NPCs one player may claim at once. |
+| `vimp_npc_max` | `24`; grows to `48` | peds (`1..64`) | The most people one player shares at once, so the most seen near a player alone. Not set: 24 up to `vimp_npc_dense 50`, then in proportion, 48 at 100. Clients before 0.3.9-beta.3 share 24 at most. |
 | `vimp_npc_damage` | `on` | `on` \| `off` | Route hits on remote NPC copies to their owner. |
 | `vimp_vehicle_keep` | `30` | **minutes** (`0` = until stop) | How long unoccupied synced vehicles persist (up to 256). |
 
@@ -679,8 +679,8 @@ shared cars (`vimp_worldsync` on):
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_traffic_max` | `12` | vehicles | Max active traffic vehicles claimed per player. |
-| `vimp_parked_max` | `16` | vehicles | Max parked vehicles claimed per player. |
+| `vimp_traffic_max` | `12`; grows to `24` | vehicles (`1..48`) | The most moving cars one player shares. Not set: 12 up to `vimp_traffic_dense 50`, then in proportion, 24 at 100. |
+| `vimp_parked_max` | `16`; grows to `32` | vehicles (`1..48`) | The same for parked cars: 32 at 100. |
 
 ### Sync rates
 
