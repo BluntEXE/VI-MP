@@ -125,8 +125,7 @@ updates.vimp.app only says where files are; it does not decide what is safe to i
 (`https://updates.vimp.app/download/<tag>/<file>`) only when the release's `SHA256SUMS.txt` has a valid signature beside
 it, `SHA256SUMS.txt.sig`: Ed25519 over the file's exact bytes, in hex, by one of `RELEASE_KEYS` in `cli/src/update.rs`.
 The zip must be named after the version offered (`VI-MP-v<version>-windows-x64.zip`), so an old signed release cannot be
-passed off as a new one. Files on this repo's GitHub releases need no signature, as always. While `RELEASE_KEYS` is
-empty, only GitHub's files are installed.
+passed off as a new one. Files on this repo's GitHub releases need no signature, as always.
 
 ### The release key
 
@@ -142,6 +141,7 @@ openssl pkey -in vimp-release-key.pem -pubout -outform DER | tail -c 32 | od -An
 1. The second command prints the public key: put it in `RELEASE_KEYS`.
 2. The whole text of `vimp-release-key.pem` is the secret `RELEASE_SIGNING_KEY` (Settings > Secrets and variables >
    Actions). Keep a copy of the file offline: without it, players on updates.vimp.app's files get no more updates.
+   A release fails to publish when the secret is not the private half of one of `RELEASE_KEYS`.
 3. Release a version with that `RELEASE_KEYS`. Only players on it or newer can take files that are not on GitHub.
 
 To change the key, add the new one to `RELEASE_KEYS` in a release signed with the old one.

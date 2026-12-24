@@ -39,9 +39,9 @@ pub const REPO_FINAL: &str = "VI-MP/vimp";
 /// Where VI:MP asks first which releases there are. Released versions call it, so it never changes.
 const HOST: &str = "https://updates.vimp.app";
 /// The public keys (Ed25519, hex) that sign a release's SHA256SUMS.txt (docs/UPDATES.md, "The release key"). A release
-/// file that is not on GitHub is installed only with a signature by one of them; while there is none, only GitHub's
-/// are. To change keys, a release signed with the old one adds the new one here.
-const RELEASE_KEYS: &[&str] = &[];
+/// file that is not on GitHub is installed only with a signature by one of them. To change keys, a release signed with
+/// the old one adds the new one here.
+const RELEASE_KEYS: &[&str] = &["1a580cfa5da30432e79d58a92c3f0f53ec328f2563d3cac3a9ad005685750943"];
 
 /// The version of this vimp.exe. VIMP_FAKE_VERSION pretends another one (to test updates).
 pub fn current() -> String {

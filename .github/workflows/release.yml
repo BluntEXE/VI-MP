@@ -520,6 +520,8 @@ jobs:
         run: |
           if [ -z "$RELEASE_SIGNING_KEY" ]; then echo '::notice::no RELEASE_SIGNING_KEY: SHA256SUMS.txt is not signed'; exit 0; fi
           set -euo pipefail
+          pub=$(openssl pkey -in <(printf '%s\n' "$RELEASE_SIGNING_KEY") -pubout -outform DER | tail -c 32 | od -An -v -tx1 | tr -d ' \n')
+          grep -q "^const RELEASE_KEYS.*\"$pub\"" cli/src/update.rs || { echo '::error::RELEASE_SIGNING_KEY is not the private half of any of RELEASE_KEYS: launchers would refuse this release'; exit 1; }
           openssl pkeyutl -sign -rawin -inkey <(printf '%s\n' "$RELEASE_SIGNING_KEY") -in dist/SHA256SUMS.txt -out "$RUNNER_TEMP/sums.sig"
           od -An -v -tx1 "$RUNNER_TEMP/sums.sig" | tr -d ' \n' > dist/SHA256SUMS.txt.sig
 
