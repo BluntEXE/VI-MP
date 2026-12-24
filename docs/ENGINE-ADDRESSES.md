@@ -118,6 +118,24 @@ cell's origin, `+0x78` z, `+0x7C`, `+0x7E` the cell (int16, 32 m each; -32768: n
 with `GET_ENTITY_COORDS` in the running game, seconds apart: 1382 of 1497 entities within 0.1 m; the others were mostly
 attached, empty or moving. Only read.
 
+## Carried weapons on a copy's body (`client/weaponsync.h`, `client/gearsync.h`)
+
+Read from the exe on 2026-12-23, *not yet run in the game*. The first 16 bytes of each function are checked before it
+is called; without the picker, carried weapons are only left off the copies' bodies.
+
+| RVA | What | First bytes |
+|---|---|---|
+| `0x532BD0` | Picks the attach point to carry an item at: (ped, item GUID, weapon data, 2) -> point, -1 none | `56 57 53 48 81 EC D0 01 00 00 41 83 F9 02 0F 85` |
+| `0x532B80` | Equip request: (equip component + `0x10`, item GUID, point, request) -> taken. Point 0 draws the weapon | `48 83 EC 68 C4 C1 7C 10 01 48 8D 44 24 30 C5 FC` |
+
+- The GUID is at `+0x20` of an inventory item, its weapon data at `+0x78`.
+- The game's own stowing (`0x532810`) calls both, with a request of zeros but `3` at `+0x04` and `1` at `+0x11`.
+- Only points 0, 1, 2, 3, 9 and 10 can hold a weapon object (mask `0x60F`). `GET_PED_WEAPON_GUID_AT_ATTACH_POINT` reads
+  the weapon a point is meant for, which stays set with no object there; `GET_CURRENT_PED_WEAPON_ENTITY_INDEX` gives
+  the object.
+- `_HIDE_PED_WEAPONS` goes through every one of those points, not only the hands.
+- `_SET_PED_WEAPON_ATTACH_POINT_VISIBILITY` only changes a mask whose bits all start set.
+
 ## Rules for using an address
 
 1. **Check before the first call.** A function is used only if the bytes at its RVA equal its signature below, and
