@@ -49,6 +49,7 @@ uint8_t g_rule = PVP_OFF;
 bool g_said = false;     // the start line
 int g_lookups = -1;      // -1 not checked, 0 the lookups are not the dump's (nothing on copies), 1 checked
 uintptr_t g_base = 0;
+int g_wounds = -1;       // the wounded mark (readWound): -1 not checked, 0 off, 1 checked
 
 struct Track {
     Ped ped;             // the copy these are about (made again: all starts over)
@@ -73,8 +74,9 @@ combat::HurtCheck g_hurt;
 // Damage the server's HURTs gave us since copyHitGuard last looked (APPLY_DAMAGE_TO_PED names the copy as the
 // attacker: that loss is real and stays).
 int g_hurtSinceGuard = 0;
+combat::Lives g_lives;  // which life of ours this is: told in HEALTH (vimp.cpp), and only its hurts are taken
 struct Counts { uint32_t hits = 0, damage = 0, hurts = 0, hurtSet = 0, noPart = 0, unheld = 0, tamed = 0, killed = 0, respawned = 0, underMin = 0, unconfirmed = 0,
-                copyHitsUndone = 0, npcHits = 0, npcDamage = 0, npcNoPart = 0, reacts = 0, killedBare = 0, stands = 0; } g_n;
+                copyHitsUndone = 0, npcHits = 0, npcDamage = 0, npcNoPart = 0, reacts = 0, hurtsLate = 0, killedBare = 0, stands = 0; } g_n;
 std::map<uint16_t, uint64_t> g_npcHitAt;  // a shared person's copy we hit last, and when (npcsync.h: it reacted here already)
 constexpr uint64_t kRespawnMs = 1500;  // a copy dead here while its player lives is made again after this (gecko-vimp)
 bool g_deathSaid = false;
@@ -123,6 +125,72 @@ bool hasFlags(Ped p) { return hasPart(p, kPedParts[kFlagsPart]); }
 
 // Our own ped's health, given or set.
 void setHealth(Ped p, int h, Entity killer) { ENTITY::SET_ENTITY_HEALTH(p, std::max(0, h), killer, TRUE, TRUE); }
+
+// ---- a copy left "wounded" by a blow ------------------------------------------------------------------------------
+// Some blows (the move 0x003280C0, every time) wound a ped: the game marks it, and refuses every script order to it from
+// then on (game+0x26EB8C0). The copy's health is put back, the mark is not: it stood still for the rest of its life. The
+// game takes the mark off itself, for a ped that recovers, with game+0x3BB59C0(ped): marks off, health at the wounded
+// level at least, its state worked out again. No native does: REVIVE_INJURED_PED wants a ped that is dead or dying, and
+// goes elsewhere (game+0x4BE3EC0). Tried in the game on 23-12: with it a copy played 4 of 4 moves after the blow, 0 of 4
+// without.
+const GameFn kWoundFns[] = {
+    {0x1B975D0, {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x89, 0xCF, 0xE8, 0xA3, 0x05, 0x22, 0x03, 0x48, 0x89, 0xC6}, "wounded test"},
+    // Inside that test: the health part's +0x20, its state at +0xA8, 4 while knocked out.
+    {0x447A25, {0x48, 0x8B, 0x48, 0x20, 0x83, 0xB9, 0xA8, 0x00, 0x00, 0x00, 0x04, 0x74, 0x08, 0x8B, 0x40, 0x10}, "knocked-out state"},
+    {0x3BB59C0, {0x56, 0x48, 0x83, 0xEC, 0x30, 0xC5, 0xF8, 0x29, 0x74, 0x24, 0x20, 0x48, 0x89, 0xCE, 0x8B, 0x89}, "end of a wound"},
+};
+bool woundsOk() {
+    if (g_wounds >= 0) return g_wounds == 1;
+    g_wounds = 0;
+    if (!lookupsOk()) return false;
+    for (const GameFn& f : kWoundFns)
+        if (!headMatches(g_base, f)) {
+            logf("combat: the %s at +0x%X is not what the dump has (%s): a copy that a blow leaves wounded stays so", f.what, f.rva,
+                 headText(g_base, f.rva).c_str());
+            return false;
+        }
+    g_wounds = 1;
+    return true;
+}
+void woundsBroke(const char* what) {
+    g_wounds = 0;
+    logf("combat: %s faulted (guarded): a copy that a blow leaves wounded stays so from now on", what);
+}
+// `p` has a health part (hasHealth).
+bool guardedWound(uint32_t id, combat::Wound& w) {
+    __try {
+        w.marked = (reinterpret_cast<uint32_t (*)(uint32_t)>(g_base + kWoundFns[0].rva)(id) & 0xFF) != 0;
+        if (!w.marked) return true;
+        const uint64_t part = reinterpret_cast<uint64_t (*)(uint32_t)>(g_base + kHealthPart.rva)(id);
+        const uint64_t state = part ? *reinterpret_cast<const uint64_t*>(part + 0x20) : 0;
+        w.out = state && *reinterpret_cast<const uint32_t*>(state + 0xA8) == 4;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+combat::Wound readWound(Ped p) {
+    combat::Wound w;
+    if (woundsOk() && !guardedWound(pedId(p), w)) {
+        woundsBroke("reading a copy's wounds");
+        return combat::Wound{};
+    }
+    return w;
+}
+bool guardedEndWound(uintptr_t ped) {
+    __try {
+        reinterpret_cast<void (*)(uintptr_t)>(g_base + kWoundFns[2].rva)(ped);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// Its health stays as it was.
+void endWound(uint16_t id, const Remote& rm) {
+    const uintptr_t ped = resolveEntity(&rm.ped);
+    if (!ped || !hasHealth(rm.ped)) return;
+    const int h = ENTITY::GET_ENTITY_HEALTH(rm.ped);
+    if (!guardedEndWound(ped)) return woundsBroke("ending a copy's wound");
+    if (ENTITY::GET_ENTITY_HEALTH(rm.ped) != h) setHealth(rm.ped, h, Entity{});
+    static uint32_t said = 0;
+    if (often(++said)) logf("combat: player %u (%s): a blow left its copy wounded, its player is not: ended (%u so far)", id, rm.name.c_str(), said);
+}
 
 constexpr uint64_t kOnlyDamagedByPlayer = 0xCF6A2BCFB8CA6797ull;  // SET_ENTITY_ONLY_DAMAGED_BY_PLAYER(entity, bool)
 
@@ -193,6 +261,11 @@ bool guardedPush(Ped me, Vector3 force) {
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
+// Whether a blow pushes this ped (combat::blowPushes).
+bool onItsFeet(Ped p) {
+    return combat::blowPushes(pedread::read(p, pedread::State::in_any_vehicle) != 0, pedread::read(p, pedread::State::ragdoll) != 0,
+                              pedread::read(p, pedread::State::climbing) != 0, pedread::read(p, pedread::State::swimming) != 0);
+}
 void blowFelt(Ped me, Entity by, int dmg) {
     static int pain = -1, push = -1;  // -1 not looked up, 0 off, 1 on
     if (g_cfg.meleeReact <= 0) return;
@@ -202,7 +275,7 @@ void blowFelt(Ped me, Entity by, int dmg) {
         pain = 0;
         logf("combat: PLAY_PAIN faulted (guarded): no cry on a blow from now on");
     }
-    if (push != 1 || !by.valid() || pedread::read(me, pedread::State::in_any_vehicle)) return;
+    if (push != 1 || !by.valid() || !onItsFeet(me)) return;
     Vector3 a = ENTITY::GET_ENTITY_COORDS(by, FALSE), b = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     float dx = b.x - a.x, dy = b.y - a.y, l = std::max(0.1f, std::sqrt(dx * dx + dy * dy));
     float f = dmg >= 40 ? 8.0f : 4.0f;  // a hard blow pushes harder
@@ -352,6 +425,11 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     std::memcpy(&weapon, b.data() + 4, 8);
     ++g_n.hurts;
     Ped me = pedread::local_ped();
+    const int life = combat::lifeSaid(b, combat::kHitLifeAt);
+    if (life >= 0 && me.valid() && life != g_lives.look(ENTITY::IS_ENTITY_DEAD(me) != 0)) {
+        if (often(++g_n.hurtsLate)) logf("combat: hurt by player %u (%u damage) not taken: thrown at another life of ours (%u so far)", from, dmg, g_n.hurtsLate);
+        return;
+    }
     if (!g_cfg.damageSync || !me.valid() || ENTITY::IS_ENTITY_DEAD(me)) {
         if (often(g_n.hurts)) logf("combat: hurt by player %u (%u damage) not taken: %s", from, dmg, g_cfg.damageSync ? "we are dead" : "damage_sync=0");
         return;
@@ -573,6 +651,11 @@ struct GameCopy : combat::CopyView {
     uint16_t id = 0;
     bool dmg = false, hp = false;
     bool quiet = false;  // a shared person's copy with no health part: no set, nothing said
+    combat::Wound wound;  // as this frame found it
+    bool falls = false;   // told to lie down, it does not yet
+    bool knockedOut() override { return wound.out; }
+    bool goesDown() override { return falls; }
+    int maxHealth() override { return ENTITY::GET_ENTITY_MAX_HEALTH(ped, FALSE); }
     bool health(int& h) override { h = ENTITY::GET_ENTITY_HEALTH(ped); return true; }
     bool dead() override { return ENTITY::IS_ENTITY_DEAD(ped) != 0; }
     bool damagedByMe() override { return dmg && me.valid() && ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(ped, me, TRUE, TRUE); }
@@ -680,7 +763,7 @@ void step(Ped me, uint64_t now) {
     copyHitGuard(me, now);
     // A HURT the game's damage did not take: set.
     if (me.valid()) {
-        int want = g_hurt.due(ENTITY::GET_ENTITY_HEALTH(me), ENTITY::IS_ENTITY_DEAD(me) != 0, now);
+        int want = g_hurt.due(ENTITY::GET_ENTITY_HEALTH(me), ENTITY::IS_ENTITY_DEAD(me) != 0, now, g_hurtSinceGuard);
         if (want >= 0) {
             setHealth(me, want, Entity{});
             if (often(++g_n.hurtSet)) logf("combat: the game did not take a hurt: our health set to %d (%u so far)", want, g_n.hurtSet);
@@ -741,6 +824,9 @@ void step(Ped me, uint64_t now) {
         g.car = car;
         g.dmg = hasDamage(rm.ped);
         g.hp = hasHealth(rm.ped);
+        if (g.hp) g.wound = readWound(rm.ped);
+        // (Told by drive(), whose clock was read after ours this frame.)
+        g.falls = rm.stance == 1 && now < rm.downToldAt + anim::kDownTakesMs && !pedread::read(rm.ped, pedread::State::ragdoll);
         if (npc && !g.hp) {
             // A shared person's copy the game gave no health part (12-12 test of 0.2.8-beta.1: most of them; the owner's
             // health was tried on them every pass, 1024 times in 45 s, and never held). Its owner's health is not put
@@ -756,7 +842,8 @@ void step(Ped me, uint64_t now) {
             g.quiet = true;
         }
         int owner = rm.haveHealth ? rm.health : 0;
-        combat::Outcome o = t.health.update(g, cfg, g_blame, owner, ownerDead, now);
+        combat::Outcome o = t.health.update(g, cfg, g_blame, owner, ownerDead, now, rm.life);
+        if (o.nextLife) t.stunFire = stun::Fire{};
         if (o.killed && t.killedPed != rm.ped) {
             t.killedPed = rm.ped;
             if (often(++g_n.killed)) logf("death: player %u (%s) is dead: its copy falls and stays down (%u so far)", id, rm.name.c_str(), g_n.killed);
@@ -772,16 +859,8 @@ void step(Ped me, uint64_t now) {
             g_tracks.erase(id);
             continue;
         }
-        if (rm.frozen) {
-            logf("melee: player %u (%s)'s copy starts no move since it was struck (%d missed): made again", id, rm.name.c_str(), rm.moveMisses);
-            rm.frozen = rm.struck = false;
-            rm.moveMisses = 0;
-            rm.frozenAt = now;
-            deletePed(rm);
-            rm.nextSpawnTry = now;
-            g_tracks.erase(id);
-            continue;
-        }
+        const bool ownerDown = rm.stance == 1 || rm.ragdollSince;
+        if (!npc && combat::endsWound(g.wound, owner, ownerDead, ownerDown) && !ENTITY::IS_ENTITY_DEAD(rm.ped)) endWound(id, rm);
         // Drops the rule from before would have sent, left out by damage_by_me (elaaabozak's VI-MP filter).
         if (o.underMin > 0 && often(++g_n.underMin))
             logf("combat: player %u (%s): its copy lost %d here, near us: NOT counted as our hit (under 2; damage_by_me=%d; %u so far)", id,
@@ -800,6 +879,7 @@ void step(Ped me, uint64_t now) {
             std::memcpy(body.data(), &target, 2);
             std::memcpy(body.data() + 2, &dmg, 2);
             std::memcpy(body.data() + 4, &w, 8);
+            combat::sayLife(body, rm.life);
             sendBlob(KIND_HIT, body);
             static uint32_t told = 0;
             if (often(++told)) logf("stun: our stun gun reached player %u (%s): told (%u so far)", id, rm.name.c_str(), told);
@@ -828,12 +908,21 @@ void step(Ped me, uint64_t now) {
             std::memcpy(body.data(), &target, 2);
             std::memcpy(body.data() + 2, &dmg, 2);
             std::memcpy(body.data() + 4, &w, 8);
+            combat::sayLife(body, rm.life);
             sendBlob(KIND_HIT, body);
             ++g_n.hits;
             g_n.damage += dmg;
             if (often(g_n.hits))
                 logf("combat: hit player %u (%s): %d damage by %s (damage record named us: %s; %u hits, %u damage so far)", id,
                      rm.name.c_str(), o.damage, o.byCar ? "our car" : o.melee ? "our blow" : "our weapon", o.recorded ? "yes" : "no", g_n.hits, g_n.damage);
+        }
+        if (!t.health.settled()) continue;
+        if (rm.frozen) {
+            logf("melee: player %u (%s)'s copy starts no move since it was struck (%d missed): made again", id, rm.name.c_str(), rm.moveMisses);
+            rm.frozenAt = now;
+            deletePed(rm);
+            rm.nextSpawnTry = now;
+            g_tracks.erase(id);
         }
     }
 }
