@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Mutex, MutexGuard, OnceLock,
-        atomic::{AtomicBool, AtomicI32, Ordering::*},
+        atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::*},
     },
 };
 
@@ -331,13 +331,27 @@ fn tick(dt: f64, player: bool) {
 
 unsafe extern "C" {
     fn vimp_script_turn();
+    fn vimp_thread_id() -> i32;
 }
+
+const PASS_THREAD: i32 = 2;
+const PASS_PATIENCE: u32 = 300;
+static DEFERRED: Mutex<Option<(f64, bool)>> = Mutex::new(None);
+static WAITED: AtomicU32 = AtomicU32::new(0);
 
 /// Every script program's turn: a create our own program cannot make is made in one that can.
 unsafe extern "C" fn on_script_turn(_user: usize, _thread: usize, _frame: u32) -> bool {
     guarded(true, || {
         // SAFETY: on the title's script thread, inside a program's turn.
         unsafe { vimp_script_turn() };
+        // SAFETY: as above.
+        if unsafe { vimp_thread_id() } == PASS_THREAD {
+            let due = lock(&DEFERRED).take();
+            if let Some((dt, player_ready)) = due {
+                WAITED.store(0, Relaxed);
+                tick(dt, player_ready);
+            }
+        }
         true
     })
 }
@@ -350,7 +364,20 @@ unsafe extern "C" fn on_tick(_user: usize, _frame: u32, dt: f64, player_ready: b
             let _ = unsafe { h.memory_ext().register_script_observer(on_script_turn, 0) };
         });
     }
-    guarded((), || tick(dt, player_ready));
+    guarded((), || {
+        // SAFETY: on the title's script thread.
+        if unsafe { vimp_thread_id() } != 0 || WAITED.load(Relaxed) >= PASS_PATIENCE {
+            tick(dt, player_ready);
+            return;
+        }
+        static MOVED: std::sync::Once = std::sync::Once::new();
+        MOVED.call_once(|| log("script pass: our thread is 0, running it in thread 2's turn"));
+        let missed = lock(&DEFERRED).take().map_or(0.0, |(dt, _)| dt);
+        *lock(&DEFERRED) = Some((missed + dt, player_ready));
+        if WAITED.fetch_add(1, Relaxed) + 1 == PASS_PATIENCE {
+            log("script pass: thread 2 gets no turn, running on thread 0");
+        }
+    });
 }
 
 unsafe extern "C" fn on_overlay(_user: usize, surface: *const Overlay) {

@@ -323,6 +323,12 @@ extern "C" BOOL spawnObject(uint64_t modelKey, Vector3 pos, Object* out) {
     return FALSE;
 }
 
+extern "C" int vimp_thread_id() {
+    __try {
+        return vh::invoke<int>(0x9410969FAAADA3CBull);  // GET_ID_OF_THIS_THREAD
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
 // Called in every script program's turn (src/host.rs).
 extern "C" void vimp_script_turn() {
     if (g_else.state != Elsewhere::ToCall && g_else.state != Elsewhere::Running) return;
