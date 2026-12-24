@@ -97,6 +97,35 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `TriggerLatentServerEvent(name, bps, ...)` | `name`, `bps: integer` (**bytes/sec**, `0` = 25,000), `...: any` | Rate-limited chunked upload for large payloads. |
 | `TriggerLatentServerEventInternal(name, payload, len, bps)` | `name`, `payload`, `len` (**bytes**), `bps` (**bytes/sec**) | Pre-packed latent upload. |
 
+### Network callbacks (Lua)
+
+Use the [server example and failure codes](SERVER-API.md#network-callbacks-lua) with this client script in
+the same resource. A handler can yield and return multiple values. The completion function receives those
+values or `nil, reason` on failure.
+
+```lua
+-- client.lua
+RegisterClientCallback('displayMode', function()
+    return 'compact'
+end)
+
+TriggerServerCallback('myName', function(name, reason)
+    print(name or reason)
+end)
+
+CreateThread(function()
+    local name, reason = TriggerServerCallbackAwait({ name = 'myName', timeout = 1500, cooldown = 300 })
+    print(name or reason)
+end)
+```
+
+`TriggerServerCallback(name, fn, ...)` returns without waiting. `TriggerServerCallbackAwait(name, ...)`
+yields the current script thread, resuming on a script tick. Use it where `Wait` is allowed.
+Both accept a name or an options table as the first argument. The example waits up to 1,500 ms for
+a reply. During the first 300 ms, repeating the same call with a positive cooldown returns
+`nil, 'cooldown'` without sending another request. Omitting `cooldown` skips this check.
+The default timeout is 5,000 ms unless the server replicates `vimp_callback_timeout_ms`.
+
 ### Players & state
 
 | Function | Arguments & units | Returns | Notes |
@@ -140,7 +169,7 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. |
 | `RemoveWeaponFromPed(ped, weapon)` | `ped` (must be `PlayerPedId()`), `weapon` (as `GiveWeaponToPed`) | `ok: bool, reason?: string` | Takes every item of that weapon out of the inventory: it leaves the weapon wheel and the hand, and can be given again later. Weapons a resource gave go; the game keeps the ones that came with the save, so check with `HasPedGotWeapon`. `true` means the game was asked. Reasons: `not carried`, `refused`, `not allowed`. |
 | `RemoveAllPedWeapons(ped)` | `ped` (must be `PlayerPedId()`); FiveM's second argument is not used | `ok: bool, reason?: string` | Takes every weapon item but the hands out of the inventory, as `RemoveWeaponFromPed` (the save's own weapons stay). `true` also when there was none. Reasons: `refused`, `not allowed`. |
-| `CreateWorldMarker(type, x, y, z [, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha])` | `type: int\|string` (marker type hash or name; `0x0C5B4035` is the race chevron), coords (meters), rotations (**degrees**, default `0`), scales (`0.01..500`, default `1`), `colour: string\|int` (game colour name such as `'COLOR_RED'`, or its hash; default `COLOR_RED`), `alpha` (`0..255`, default `255`) | `handle: integer \| false, reason?: string` | **VI:MP extension:** the game's own world marker, drawn until `DeleteWorldMarker` or the resource stops (also on rejoin and disconnect). Reasons: `unsupported`, `not ready`, `bad argument`, `too many` (32 per resource, 48 in all; the game allows 64 shared with its races), `refused`. A marker cannot be moved: delete it and make a new one. Wraps unnamed native `0x3EE3A8EDB00C611A`; the object layout is from another mod's comment and not yet confirmed. |
+| `CreateWorldMarker(type, x, y, z [, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha])` | `type: int\|string` (marker type hash or name: `'markertype_arrow'`, `'markertype_cylinder'` or `'markertype_ring'`, the three the game has), coords (meters), rotations (**degrees**, default `0`), scales (`0.01..500`, default `1`), `colour: string\|int` (game colour name such as `'COLOR_RED'`, or its hash; default `COLOR_RED`), `alpha` (`0..255`, default `255`) | `handle: integer \| false, reason?: string` | **VI:MP extension:** the game's own world marker, drawn until `DeleteWorldMarker` or the resource stops (also on rejoin and disconnect). Reasons: `unsupported`, `not ready`, `bad argument`, `too many` (32 per resource, 48 in all; the game allows 64 shared with its races), `refused`. A marker cannot be moved: delete it and make a new one. Wraps unnamed native `0x3EE3A8EDB00C611A`. See [World markers](#world-markers). |
 | `DeleteWorldMarker(handle)` | `handle` from `CreateWorldMarker` | `boolean` | **VI:MP extension:** removes one of this resource's markers (`0xAD5DE3C4D6CD6A2C`). |
 | `SetIdleCamEnabled(enabled)`, `IsIdleCamEnabled()` | `enabled: boolean` | — / `boolean` | **VI:MP extension:** the camera that circles an idle player. Off unless a resource turns it on, and off again when that resource stops. The slow-motion crash and kill cameras stay off either way. |
 | `SetPlayerModel(player, model)` | `player`, `model` (**64-bit hex key** `'0x...'` or int) | `started: boolean` | **On foot only.** Spawns target ped and transfers control over several frames. Poll with `GetPlayerModelChangeState()`. |
@@ -465,6 +494,53 @@ a change to allow for deferred sprites. Remove your blips as usual when stopping
 | `invalid_styles` | The game's style list is unavailable. |
 | `registration_failed`, `removal_failed` | The requested list change could not be verified. |
 | `game_fault` | A game call faulted. Further requests are disabled for the session. |
+
+### World markers
+
+`CreateWorldMarker` draws the game's own marker in the world: a shape on the ground or in the air that stays where it is
+while the camera moves, with nothing to redraw each frame. Game build 1.0.2.1 has three types for it:
+
+| Type | Hash | Shape | Rotation to use |
+|---|---|---|---|
+| `markertype_arrow` | `0x0C5B4035` | The race chevron | `0, 0, 0` stands; `rotx = 180` points down, to float above a place; `rotx = 90` lies flat |
+| `markertype_cylinder` | `0x94FDAE17` | A tube, open at the top, that fades out upwards | `0, 0, 0`, standing on the ground |
+| `markertype_ring` | `0xEC032ADD` | A flat ring with a hole in the middle | `0, 0, 0` lies flat on the ground; `rotx = 90` stands it up, half buried at ground height |
+
+```lua
+local TUBE, RING = 0x94FDAE17, 0xEC032ADD
+
+-- A blue tube, 1.2 m wide and 0.5 high, on the ground under `at` (a vector3).
+local function tubeAt(at)
+    local found, ground = GetGroundZFor_3dCoord(at.x, at.y, at.z + 0.35)
+    local z = (found and ground or at.z - 0.85) + 0.05
+    return CreateWorldMarker(TUBE, at.x, at.y, z, 0.0, 0.0, 0.0, 1.2, 1.2, 0.5, 'COLOR_BLUE', 220)
+end
+
+RegisterCommand('markertest', function()
+    local id, reason = tubeAt(GetEntityCoords(PlayerPedId(), true))
+    if not id then return print('no marker: ' .. reason) end
+    SetTimeout(10000, function() DeleteWorldMarker(id) end)
+end, false)
+```
+
+- **Size:** `scalex` and `scaley` are the width, `scalez` the height. On a tube, a `scalez` of `0.05` leaves a thin circle
+  on the ground, `0.2` a circle with a low glow, `0.5` to `1` a tube. A ring takes the same number for all three; `0.5`
+  to `3` was tried.
+- **Colour:** a name of the game's, not an RGB value. Seen in the game: `COLOR_RED`, `COLOR_GREEN`, `COLOR_BLUE`,
+  `COLOR_YELLOW`, `COLOR_ORANGE`, `COLOR_PURPLE`, `COLOR_PINK`, `COLOR_WHITE`, `COLOR_OBJECTIVE` (a pinkish red) and
+  `COLOR_GREYLIGHT`.
+- **Height:** a marker does not drop to the ground by itself. Far away the ground may not be loaded yet, and
+  `GetGroundZFor_3dCoord` finds nothing: draw it at a guessed height and measure again when the player is closer. A marker
+  stays level, so on a slope one side goes into the ground.
+- **A type the game does not have gives a handle too, and draws nothing.** The game answers id `0` for it, and VI:MP only
+  takes a negative id as refused. A handle does not prove that a type exists; `vimp.log` shows the id
+  (`marker: type 0x... -> id 0`) for the first markers of a session.
+- **Limits:** 32 markers a resource and 48 in all. One marker a place, only for the places near the player, is enough for
+  shops, garages and job points.
+- To move or recolour one, delete it and make another.
+
+The other marker structures the game has, and the type names that do not exist in it, are in
+[notes/WORLD-MARKERS.md](notes/WORLD-MARKERS.md).
 
 ### 3D interaction prompts and list menus (client Lua)
 
@@ -853,6 +929,7 @@ What differs from FiveM:
 - For another player the death is an event of its own, after the one of the hit that caused it. The killer is whoever hit them last in the 10 seconds before, as in the server's `playerDied`.
 - Another player's losses with nobody behind them (a fall, a person's shot) raise an event only when they die.
 - When a person or the police hurt you, the attacker is `-1` and the weapon `0` until the hit that kills you. The same goes for people hurt by other people.
+- A person your game runs is put on you when the game's own record says so, or when a shot or blow of yours went there just before the loss: the record misses many hits. A run-over needs the record.
 - Another player's game tells the server of its hits. A person it kills in its own game is told here with attacker `-1`.
 - Hits a server script refused in `weaponDamageEvent` raise nothing.
 - Other players' damage needs a server that knows `HELLO_DAMAGE`. With an older one you get your own losses, those of the people your game runs, and the vehicles.

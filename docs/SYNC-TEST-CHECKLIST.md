@@ -112,6 +112,20 @@ These bots emit replication stimuli, not a game-level verdict. Record the observ
 same-run client and server logs before marking an in-game result. A stimulus missing from the sender log makes
 that interval inconclusive, not a pass.
 
+## K1 — Motorbikes and bicycles
+
+With two players, ride both a motorbike and a bicycle through left and right bends, switch lean,
+brake to a stop and move off. Repeat near the observer and far enough away for the vehicle to
+stop simulating between updates. Cross a kerb, then lift the front wheel on clear pavement.
+Watch from the side for a flickering lean, tyres dipping into the road or a jump as the rider
+comes back. Compare the two recordings with the logs from that run. Separate assisted steps
+('carried') from full resets ('put back at once'). Record any seat change or collision separately.
+Repeat with variable latency so the newest pose crosses 100 and 150 ms in both directions.
+Look for a pitch step and for the nose swinging as the copy leans in or straightens up.
+Cross the prediction limit in a bend and while a distant bike is still being carried.
+Check for a jump across the remaining gap and an extra hop by the copy on the kerb.
+Check wheelies, stoppies and pedalling on both clients.
+
 ## Freeroam: a resource's scripted camera
 
 1. Start freeroam from a save with an opening shot. Confirm the first story-script termination releases

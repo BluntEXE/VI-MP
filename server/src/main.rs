@@ -543,6 +543,14 @@ fn handle_out(s: &mut Scripts, core: &mut Core) {
     handle_out_with_dropped(s, core, &HashSet::new());
 }
 
+// The core may already have reused an ID before Lua sees playerDropped in this batch.
+// Neither side of a callback may cross that boundary. Other events keep their usual routing.
+fn dropped_callback(dropped: &HashSet<u16>, peer: i32, name: &str) -> bool {
+    !dropped.is_empty()
+        && (name.starts_with("__vimp_cb:req:") || name.starts_with("__vimp_cb:res:"))
+        && u16::try_from(peer).is_ok_and(|id| dropped.contains(&id))
+}
+
 fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u16>) {
     // A resource that restarts another from its onResourceStart could go on forever.
     for _ in 0..16 {
@@ -550,7 +558,11 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
         for o in s.rt.take_out() {
             match o {
                 Out::Print(t) => log(&t),
-                Out::ClientEvent { target, name, args } => core.trigger_client(target, &name, &args),
+                Out::ClientEvent { target, name, args } => {
+                    if !dropped_callback(dropped, target, &name) {
+                        core.trigger_client(target, &name, &args);
+                    }
+                }
                 Out::LatentClientEvent { target, name, args, rate } => core.trigger_client_latent(target, &name, &args, rate),
                 Out::State { bag, key, value } => core.send_state(&bag, &key, &value),
                 Out::Convar { name, value } => core.send_blob(-1, blob::KIND_CONVAR, &blob::convar(&name, &value)),
@@ -716,7 +728,7 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 ScriptIn::CommandFallback { from, .. } if !dropped.contains(&from) => core.tell(from, "Unknown command."),
                 ScriptIn::Resmon { from } => core.send_blob(from as i32, blob::KIND_RESMON, &blob::resmon(blob::RESMON_NO_SCRIPTS, &[])),
                 ScriptIn::Devtools { from } => core.send_blob(from as i32, blob::KIND_DEVTOOLS, &[0]),
-                ScriptIn::WeaponDamage { from, target, damage, weapon } => core.deliver_hurt(from, target, damage, weapon),
+                ScriptIn::WeaponDamage { from, target, damage, weapon, life } => core.deliver_hurt(from, target, damage, weapon, life),
                 ScriptIn::Chat { from, name, line } if !dropped.contains(&from) => core.deliver_chat(from, &name, &line),
                 _ => {}
             }
@@ -752,7 +764,11 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 }
                 core.send_resources(id);
             }
-            ScriptIn::Event { from, name, args } => rt.net_event(from, &name, &args),
+            ScriptIn::Event { from, name, args } => {
+                if !dropped_callback(&dropped, i32::from(from), &name) {
+                    rt.net_event(from, &name, &args);
+                }
+            }
             ScriptIn::State { from, bag, key, value } => rt.client_state(from, &bag, &key, value),
             ScriptIn::Command { from, line } => {
                 rt.command(&line, from);
@@ -769,11 +785,11 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                 };
                 core.send_blob(from as i32, blob::KIND_RESMON, &body);
             }
-            ScriptIn::WeaponDamage { from, target, damage, weapon } => {
+            ScriptIn::WeaponDamage { from, target, damage, weapon, life } => {
                 if core.hit_of_canceled_explosion(from, target) || rt.weapon_damage_event(from, target, damage, weapon) {
                     core.hurt_canceled();
                 } else {
-                    core.deliver_hurt(from, target, damage, weapon);
+                    core.deliver_hurt(from, target, damage, weapon, life);
                 }
             }
             ScriptIn::Explosion { from, t, data } => {
@@ -1630,6 +1646,58 @@ mod resource_lifecycle_tests {
         rt.share_clock(Instant::now() - Duration::from_secs(5));
         rt.start(&probe).unwrap();
         Scripts { rt, mgr: Manager::new(root.to_path_buf(), vec![probe]) }
+    }
+
+    #[test]
+    fn callback_events_do_not_cross_a_reused_player_id_in_either_direction() {
+        use vimp_proto::{Item, Msg};
+        let root = std::env::temp_dir().join(format!("vimp-callback-reuse-{}", std::process::id()));
+        resource(&root, "probe", "", r#"
+            for _, name in ipairs({'__vimp_cb:req:probe', '__vimp_cb:res:probe'}) do
+                RegisterNetEvent(name, function()
+                    SetConvar(name, GetConvar(name, '') .. source)
+                end)
+            end
+            -- A similar name is an ordinary event. Its handler can send to the old ID
+            -- before playerDropped runs, independently of the inbound callback guard.
+            RegisterNetEvent('__vimp_cb:request', function()
+                TriggerClientEvent('__vimp_cb:req:probe', source)
+                TriggerClientEvent('__vimp_cb:res:probe', source)
+                TriggerClientEvent('__vimp_cb:request', source)
+            end)
+        "#);
+        let probe = resources::Resource::load("probe", &root.join("resources/probe")).unwrap();
+        let mut rt = Runtime::new(Default::default());
+        rt.start(&probe).unwrap();
+        rt.player_joined(1, "Original", "local", None);
+        let mut scripts = Scripts { rt, mgr: Manager::new(root.clone(), vec![probe]) };
+        let mut core = Core::new(Config::default());
+        let addr = "127.0.0.1:10001".parse().unwrap();
+        core.on_datagram(addr, &Msg::Hello { version: VERSION, name: "Replacement".into() }.encode(), 0);
+        core.on_datagram(addr, &Msg::Rel {
+            seq: 1, item: Item::Blob { kind: blob::KIND_HELLO_SCRIPTS, more: false, data: vec![] },
+        }.encode(), 1);
+        assert_eq!(core.player_name(1), Some("Replacement"));
+
+        // The script queue still contains events from the original player and another peer.
+        let event = |from, name: &str| ScriptIn::Event { from, name: name.into(), args: vec![0x90] };
+        let mut batch = vec![
+            event(1, "__vimp_cb:req:probe"), event(1, "__vimp_cb:res:probe"), event(1, "__vimp_cb:request"),
+            event(2, "__vimp_cb:req:probe"), event(2, "__vimp_cb:res:probe"),
+            ScriptIn::Dropped { id: 1, reason: "left".into() },
+        ];
+        batch.extend(core.take_script_in());
+        handle_in_batch(Some(&mut scripts), &mut core, batch);
+        for name in ["__vimp_cb:req:probe", "__vimp_cb:res:probe"] {
+            assert_eq!(scripts.rt.convar(name).as_deref(), Some("2"));
+        }
+        core.step(10);
+        let sent: Vec<_> = core.take_out().into_iter().filter_map(|(_, bytes)| match Msg::decode(&bytes)? {
+            Msg::Rel { item: Item::Blob { kind: blob::KIND_EVENT, data, .. }, .. } => Some(blob::read_event(&data)?.0),
+            _ => None,
+        }).collect();
+        assert_eq!(sent, ["__vimp_cb:request"]);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

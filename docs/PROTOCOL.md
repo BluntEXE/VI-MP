@@ -14,7 +14,8 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 
 - **Entity**: anything the network knows. It has a network id (`net`, u16) and an owner (the player whose
   game drives it). A player's own entity has the player's id as its `net`. A client gets more entities
-  (its car, later) with a CLAIM.
+  (its car, later) with a CLAIM. An id given back rests for 30 s before it is given out again, unless no other is
+  free: what is still on its way for the old one must not reach the new.
 - **Shared clock**: the server's milliseconds since it started (u32 on the wire, wrapping). Each client
   estimates it from PING/PONG. Of the last 8 answers it keeps the one with the quickest round trip,
   and assumes the way there took half of it. Every pose and event carries the moment it happened on
@@ -32,13 +33,16 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 - **Reliable lane**: REL carries one *item* with a sequence number (from 1, one counter per direction
   and per client). The receiver hands items over once each and in order, and answers ACK. The sender
   sends again until an ACK covers the item: after twice the round trip the ACKs measure plus 30 ms, 60 to 200 ms (200
-  before the first measure; it was always 200 ms before 0.2.7-beta.5).
+  before the first measure; it was always 200 ms before 0.2.7-beta.5). Only an item that went out once measures it. After
+  four ACKs in a row that covered none, the measure is given up and the wait is 200 ms again until one does: a round trip
+  that has grown past the wait is never measured otherwise, and everything goes out many times.
   The number is given when an item first goes out, not when it is queued; the wire format is the same. Two things
   follow for the sender, neither needs the receiver's help: a NODE still waiting to go out is replaced by a newer
   version of the same (entity, node) (newest wins; one already on the wire is never rewritten, only resent as the
   newest version waiting), and the pieces of a big blob (a resource's files, a long event, 2 kB and up) go at
   `vimp_bulk_kbps`, so entities, nodes and events queued meanwhile are numbered ahead of the rest of it. Blobs keep
   their order and their pieces stay together, as the receiver's assembler requires (it starts over on a change of kind).
+  Only a HURT does not wait its turn: it goes ahead of every big blob that has not begun, after the HURTs before it.
 
 ## Messages
 
@@ -70,7 +74,7 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 |---|---|---|---|
 | 1 | ENTITY | u16 net, u16 owner, u8 kind, u16 local | server: this entity is in your range (kind 1 player, 2 vehicle, 3 ped). `local` echoes the owner's CLAIM, only to the owner |
 | 2 | GONE | u16 net | server: it left, or is out of your range; for a vehicle of yours, a script of the server's deleted it (`DeleteEntity`): your game deletes it (an older client keeps it, for itself alone). Client: I drop this entity of mine |
-| 3 | NODE | u16 net, u8 node, u16 version, data | a state node of the entity (below). The server keeps the newest version of each and gives them all to whoever starts to see the entity |
+| 3 | NODE | u16 net, u8 node, u16 version, data | a state node of the entity (below). The server keeps the newest version of each and gives them all to whoever starts to see the entity. Newer is 1 to 32767 ahead of the last version of that node, wrapping; any other is dropped, so the owner counts each node of each entity apart |
 | 4 | EVENT | u16 net, u32 t, u8 event, data | something that happened at `t`: 1 jump, 2 enter vehicle, 3 leave vehicle, 4 shoot, 5 melee |
 | 5 | CLAIM | u16 local, u8 kind | client: give me a network id for an entity of mine |
 | 6 | BLOB | u8 kind, u8 more, data | a piece of a blob (below); `more` 1: further pieces follow |
@@ -91,7 +95,7 @@ Nodes:
 | 2 | APPEARANCE | u64 model key, u64 outfit (0: unknown) | the owner, when it changes |
 | 3 | WEAPON | u64 weapon (0: unarmed), u8 flags (bit 0 aiming); while aiming also f32 x, y, z (where it aims) | the owner, when it changes and the new weapon has lasted 200 ms (a passenger's game can flip it every frame; client/aim.h, OwnWeapon); the weapon is the game's item hash (low 32 bits; client/weaponsync.h maps an info hash back to its item and sends empty hands as 0) |
 | 4 | VEHICLE | u16 vehicle net (0: on foot), i8 seat (-1 driver) | the owner, when it changes |
-| 5 | HEALTH | i16 health, u8 dead | the owner, when it changes (at most 4 times a second; a death or a respawn at once) |
+| 5 | HEALTH | i16 health, u8 dead; then, after 0.3.8, for a player u8 life (one more at each respawn, see [PvP](#pvp)) | the owner, when it changes (at most 4 times a second; a death or a respawn at once) |
 | 6 | MOTION | u8 motion, u8 bits, u16 vehicle net, i8 seat; then (0.2.8) u32 t | the owner, when it changes (at most 10 times a second) |
 | 7 | CONTROLS | i8 steering (-127..127), u8 throttle, u8 brake, u8 handbrake (0..255) | a vehicle's owner while driving it, when they change (at most 10 times a second) and once a second besides; versioned per vehicle; a receiver writes them into the car's copy |
 | 8 | VEHSTATE | u8 doors open, u8 doors broken, u8 tyres burst, u8 windows gone (bit = index), u8 body health x 250, u8 engine health x 250, u8 flags (see below), u32 preset (0: not known) | a vehicle's owner, when it changes (`veh_state`) |
@@ -121,14 +125,21 @@ from them: another client keeps the last text it was sent, or the game's own, un
 Event data: JUMP none; ENTER_VEHICLE u16 vehicle net, i8 seat; LEAVE_VEHICLE u16 vehicle net;
 SHOOT f32 x, y, z, then, after 0.3.5-beta.2, u8 count (the shots it stands for, this one included: an automatic weapon fires faster than the 8 SHOOT a second a game sends; a receiver that knows it fires the rest as bullets of 0 damage from the copy's muzzle, evenly over the time since that player's previous SHOOT; an older one reads the 12 bytes and plays one) (where the shot went: a standing copy fires its own weapon there, else a bullet of 0 damage, `shot_sync`, and keeps its weapon up at it for a moment, `aim_sync`; damage goes as HIT and HURT, see PvP); MELEE u8 phase (1 fights or changes
 target, 0 stops), u16 the target's net id (0: no one), u64 weapon, f32 x, y, z (where the fighter is), then, after
-0.3.5-beta.4, only in a MELEE sent when the fighter starts a move, u32 that move (the game's melee action hash, as
-IS_PED_PERFORMING_MELEE_ACTION compares it): such a MELEE is phase 1 with the same target, so an older receiver reads
+0.3.5-beta.4, only in a MELEE sent when the fighter starts a move (the same one again right after it too), u32 that move
+(the game's melee action hash, as IS_PED_PERFORMING_MELEE_ACTION compares it): such a MELEE is phase 1 with the same target, so an older receiver reads
 its 23 bytes as the fight said again; a receiver that knows it gives the move to the fighter's copy
 (TASK_PUT_PED_DIRECTLY_INTO_MELEE) and goes on as before when the copy does not play it; then, after
 0.3.8-beta.1, u32 the set of animations the fighter's game plays it from (0 or missing: not known; the move and the set
 are then in every MELEE, 0 in one that starts no move). A copy's game finds that set by itself only for the first blow
 of a combo, so without it most of the others are not drawn. A MELEE of 31 bytes also says that its sender tells each of
-its moves: a receiver then never lets its game's fighting AI fight for that copy. An older receiver stops at the move.
+its moves: a receiver then never lets its game's fighting AI fight for that copy, and a sender that cannot read its moves
+(another build of the game) sends the 23 bytes alone. An older receiver stops at the move.
+The server passes on a player's MELEE about themselves only, within 20 a second (burst 40), and always the end (phase 0)
+of a fight it passed on. Who comes to see a player in the middle of a fight is told at once: the last MELEE again, in the
+length its sender uses, with the move and the set 0, unless it is more than 8 s old (a game says every 4 s that its player
+still fights).
+A MELEE counts however late it comes out (its copy was down, or in a vehicle), for whom its player fights and for the end
+of the fight; its move only within 0.9 s of `t`.
 
 MOTION (animation sync, client/anim.h) is one state, beside the pose flags (which stay as they were): 0 idle,
 1 walk, 2 run, 3 sprint, 4 jump, 5 fall, 6 swim, 7 climb, 8 ragdoll, 9 cover (sent after 0.3.4: the game's
@@ -313,8 +324,8 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 14 | HELLO_LATENT | (none) | both ways: I put latent events back together (below) |
 | 15 | LATENT | u32 transfer number, u32 total, u32 offset, bytes | both ways: a piece of a latent event |
 | 16 | HELLO_COMBAT | client: (none). Server: u8 PvP rule (0 off, 1 opt-in, 2 on, 3 teams) | both ways: I report hits and take hurts (PvP, below) |
-| 17 | HIT | u16 player hit, u16 damage, u64 weapon | client: our shot or blow took that much health from their copy here |
-| 18 | HURT | u16 player who did it, u16 damage, u64 weapon | server: take that much health off your own player |
+| 17 | HIT | u16 player hit, u16 damage, u64 weapon; then, if that player's HEALTH says it, u8 the life it was thrown at | client: our shot or blow took that much health from their copy here |
+| 18 | HURT | u16 player who did it, u16 damage, u64 weapon; then the u8 of the HIT, if it had one | server: take that much health off your own player. One of 0 bytes was taken back (PvP, below) and says nothing |
 | 19 | SYNC_REPORT | u8 version (1), u32 own SHOOT events sent, u16 count, then per other player: u16 id, u16 its shots arrived, u16 shown, u16 not shown, u32 the weapon its copy holds, u8 flags (1 copy exists, 2 hand compared, 4 weapon could not be given, 8 its player aims, 16 copy has an aim order, 32 copy was not aiming with an order), u8 aim orders refused | client, every 5 s: counts since its last report. The server compares them with what it relayed and with each player's WEAPON node and writes what does not match to its console as `sync:` lines (a shot lost on the way, a shot that arrived and was not shown, a copy holding another weapon than its player, a copy not aiming while its player does), and a count per shooter once a minute. An older server ignores it; a client that sends none is listed as such |
 | 20 | HELLO_DROPS | (none) | both ways: I take part in weapons on the ground (below); the server then sends a DROPPED for each |
 | 21 | DROP | u64 weapon, u16 ammo (0: the game's default), f32 x, y, z | client: we dropped this weapon here |
@@ -600,7 +611,9 @@ blobs: shots stay shown, nothing is hurt. Health and damage are in the game's ow
   drops are its own is the shooter's `damage_by_me` (default 1: a drop of 2 or more that the game's damage record puts
   on its ped or car, or that one of its shots passed by; elaaabozak's VI-MP filter; since 0.2.7, with `melee_blame=1`,
   also one on a copy within reach while its ped fights in melee). A blow with bare fists goes with the unarmed hash
-  0xA2719263 (not 0), so the victim's game takes it as a blow (`melee_react`: a cry and a small push).
+  0xA2719263 (not 0), so the victim's game takes it as a blow (`melee_react`: a cry and a small push). A blow that wounds or
+  knocks out sets the copy's health to a third of its most, or to 10, and may do it twice; it goes as one damage, down to
+  that health (100 from 150), and the health the game gives a copy that wakes up is no damage.
 - The stun gun (C17; `client/stun.h`) needs no message of its own. Its shot can take no health, or 1 point, which is not
   told as damage: the shooter's game then sends, once per shot, a HIT of damage 1 with the stun gun's hash
   (`weaponspec_special_stungun_default`) when the shot's line met the copy, or the game says the copy is being stunned.
@@ -615,6 +628,16 @@ blobs: shots stay shown, nothing is hurt. Health and damage are in the game's ow
   it with CancelEvent. What is left goes to the victim alone as HURT, and its game takes the health off its player. The shooter's copy of
   the victim wears no armour, so a HURT is the whole damage: the victim's game takes it from its own armour first
   (the torso, then the other body parts that have a piece) and only the rest from its health.
+- A hit is for the life it was thrown at. The server drops one on a player whose HEALTH says dead, also when the news
+  of the death came while the scripts had the hit, and when a player dies it takes back the HURTs they have not
+  acknowledged yet: they go out empty (every client ignores a HURT of less than 12 bytes) and keep their place in the
+  reliable lane. What is left are the hits and the deaths that cross on their way. For those a game counts its player's
+  lives (after 0.3.8): the number goes at the end of its HEALTH, the shooter's game puts the one its copy had at the end
+  of the HIT, the server drops a HIT with another number than the victim's HEALTH and passes it on in the HURT, and
+  the victim's game takes no HURT of another life than its own. A hit is told up to 200 ms after it landed; if the HEALTH
+  of its player says another life by then, it is not told. An older game or server reads the longer messages as before,
+  and without the number a hit that crosses a death can still hurt the next life of a player who is back within a few
+  seconds.
 - When a player's HEALTH node says they died, the server tells its scripts (`playerDied`) and the default `chat` resource says so in the chat to everyone: "A killed B" for the last player whose hit reached them within 10 s, "A ran over B" when that hit came with no weapon (a car), else "B died".
 - The victim's HEALTH node then tells everyone; a copy whose player is dead is killed and stays down until its
   player is alive again, and is then made again where they are (`death_sync`). A copy that died here of something
@@ -677,6 +700,19 @@ A server's owner can keep its players' logs to find what went wrong in their gam
 - The server's own console: `vimp_server_log on` (off by default) writes it to
   `<vimp_server_log_dir>/<UTC date>_<UTC time>.log` (default `server-logs`), one file per start, the lines before
   the cfg was read included; `vimp_server_log_total_mb` (500) for the folder.
+
+## Lua network callbacks
+
+The [callback API](SERVER-API.md#network-callbacks-lua) uses two ordinary reliable EVENT names per resource.
+Reserve `__vimp_cb:req:<resource>` for `(id, method, ...arguments)` and `__vimp_cb:res:<resource>` for
+`(id, true, ...results)` or `(id, false, reason)`. The caller allocates a positive integer ID. The receiver
+replies to the sender of the request. The caller checks the resource, ID and sending peer. Each side
+registers these events on first use of the API. A peer without a listener ignores the event.
+Timeouts and cooldowns are local to the caller. Neither value is part of the EVENT payload.
+
+The server can reuse a player ID before it delivers a whole receive batch to scripts. For an ID
+with a disconnect in the batch, it discards incoming and outgoing callback events in that batch.
+This includes callbacks for a replacement connection if they arrive in the same batch.
 
 ## Limits on a client's events
 
@@ -845,7 +881,8 @@ choice of key was made before HELLO.
   another number the old session goes ("reconnecting") and a new one begins. The server remembers the last 4 numbers an
   address replaced. A late HELLO with one of those numbers is ignored. It triggers no WELCOME or drop and
   does not refresh the current session's timeout. A client takes no WELCOME that
-  repeats another number (one for an earlier start, late). An older client sends none and is answered as
+  repeats another number (one for an earlier start, late), and nothing that still comes in the token of the
+  session before (`TOKEN_WRAP`) until 2 s after its WELCOME. An older client sends no number and is answered as
   before; an older server reads the key and the password where they always were and nothing after them (a
   client with no password then hears "wrong password" from an older locked server, not "needs a password").
   A HELLO with the same install key and name from another address drops the old session too.
@@ -887,6 +924,12 @@ All extensions below are negotiated via capability blobs or added as new node/ev
 | 23 | `TOKEN_WRAP` | `u32 session_token`, then inner message type byte + body | `NET_TOKEN` (bit 3) |
 | 24 | `SNAPSHOT_QUANT` | `u32 seq`, `u8 count`, `u8 flags` (bit 0: `u32 ack_upto, u32 ack_mask`; bit 1: `u32 base_seq`, delta snapshots only), then `count × (u16 net, u32 t, u8 mask, quantized fields)` | `NET_QUANT` (bit 1) |
 | 26 | `SNAPSHOT_PACKED` | Full quantized snapshot with packet-local byte masks | `NET_QUANT` and `NET_PACKED` (bit 5) |
+
+**Late datagrams of the session before.** A client that joins again on the same address gets another token. Until it has
+been given one, the server ignores what comes from that address in a `TOKEN_WRAP`: it is late, of the session before. The
+client has to do the same with what still comes in its old token, or takes it for the new session's. The client in
+`vimp-proto` does, and so does the game until 2 s after its WELCOME (client/wire.h, `SessionTokens`): a server that was
+started again gives the same tokens again.
 
 The client requests bit 5 in HELLO_NET alongside bit 1. The server sends type 26 only to peers
 that requested both and only when smaller than type 24. Otherwise it sends the original packet.

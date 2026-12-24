@@ -293,6 +293,8 @@ struct Host {
     /// Public overrides set explicitly by SetGameType and SetMapName, not by private SetConvar.
     browser_labels: [Option<String>; BROWSER_LABELS.len()],
     players: BTreeMap<u16, PlayerInfo>,
+    /// Still visible to playerDropped handlers, but no longer able to answer requests.
+    dropping: Option<u16>,
     /// Discovered resource folders, including those without a running VM.
     resource_catalog: BTreeMap<String, PathBuf>,
     /// Players still connecting, by their temporary id: GetPlayerName and the identifiers answer
@@ -772,6 +774,19 @@ impl Runtime {
         self.http_server_functions(lua, &t, &res)?;
         t.set("now", lua.create_function(move |_, ()| Ok(start.elapsed().as_millis() as i64))?)?;
         t.set("server_time", lua.create_function(move |_, ()| Ok(clock.elapsed().as_millis() as i64))?)?;
+        let h = host.clone();
+        t.set("dropping_player", lua.create_function(move |_, ()| Ok(h.lock().unwrap().dropping))?)?;
+        // A resource can restart with replies in flight. Keep request IDs unique across Lua states.
+        let h = host.clone();
+        t.set(
+            "next_callback_id",
+            lua.create_function(move |_, peer: u16| {
+                use std::sync::atomic::{AtomicI64, Ordering};
+                static NEXT: AtomicI64 = AtomicI64::new(1);
+                let h = h.lock().unwrap();
+                Ok((h.dropping != Some(peer) && h.players.contains_key(&peer)).then(|| NEXT.fetch_add(1, Ordering::Relaxed)))
+            })?,
+        )?;
         let (h, r) = (host.clone(), res.clone());
         t.set(
             "print",
@@ -2327,10 +2342,12 @@ impl Runtime {
     }
 
     pub fn player_dropped(&mut self, id: u16, reason: &str) {
+        self.host.lock().unwrap().dropping = Some(id);
         Self::dispatch(&self.host, &self.vms, "playerDropped", &luaval_args(reason), Some(id), false, None);
         {
             let mut h = self.host.lock().unwrap();
             h.players.remove(&id);
+            h.dropping = None;
             h.uids.remove(&id);
         }
         self.clear_bag(&format!("player:{id}"));
@@ -3969,7 +3986,8 @@ mod tests {
         core.on_datagram(addr, &hello, 100);
         core.on_datagram(addr, &Msg::Ping { t: 0 }.encode(), 200);
         core.drop_player(1, "left");
-        core.next_id = 0; // Force the allocator to wrap.
+        core.next_id = 0; // Force the allocator to wrap, and the id to have rested.
+        core.given_back.clear();
         core.on_datagram(addr, &hello, 900);
         let mut joins = core.take_script_in().into_iter().filter_map(|event| match event {
             crate::ScriptIn::Joined { id: 1, last_seen, .. } => Some(last_seen),
@@ -5401,6 +5419,286 @@ mod tests {
         luaval::install(&lua).unwrap();
         let v: mlua::LuaString = lua.load(lua_src).eval().unwrap();
         v.as_bytes().to_vec()
+    }
+
+    fn callback_clock() -> mlua::Result<Lua> {
+        let lua = Lua::new();
+        luaval::install(&lua)?;
+        lua.load(r#"
+            now, seq = 0, 0
+            __host = {
+                resource_name = function() return 'clock' end,
+                is_server = function() return true end,
+                now = function() return now end,
+                get_convar = function(key) assert(key == 'vimp_callback_timeout_ms') return config end,
+                dropping_player = function() return dropping end,
+                next_callback_id = function() seq = seq + 1 return seq end,
+                trigger_client = function() end,
+                error = error,
+            }
+        "#).exec()?;
+        lua.load(PRELUDE).exec()?;
+        Ok(lua)
+    }
+
+    #[test]
+    fn callback_await_times_out_on_the_first_due_tick_without_resuming_new_threads() -> mlua::Result<()> {
+        callback_clock()?.load(r#"
+            local awaited, completed, later
+            local opt = {name='probe', timeout=20}
+            TriggerClientCallback(opt, 7, function(value, reason)
+                assert(value == nil and reason == 'timeout')
+                completed = true
+                Wait(0)
+                later = true
+            end)
+            CreateThreadNow(function()
+                local value, reason = TriggerClientCallbackAwait(opt, 7)
+                assert(value == nil and reason == 'timeout')
+                awaited = true
+            end)
+            now = 19
+            __vimp_tick()
+            assert(not awaited and not completed and not later)
+            now = 20
+            __vimp_tick()
+            assert(awaited and completed and not later)
+            __vimp_tick()
+            assert(later)
+        "#).exec()
+    }
+
+    #[test]
+    fn callback_options_keep_independent_deadlines_and_local_cooldowns() -> mlua::Result<()> {
+        callback_clock()?.load(r#"
+            local function tick(t)
+                now = t
+                __vimp_tick()
+            end
+            local results = {}
+            local function expect(label)
+                return function(value, reason)
+                    assert(value == nil and not results[label])
+                    results[label] = reason
+                end
+            end
+            for _, bad in ipairs({
+                {timeout=0}, {timeout=1.5}, {timeout='20'}, {timeout=false}, {timeout=2147483648},
+                {cooldown=-1}, {cooldown=0.1}, {cooldown=true}, {cooldown=2147483648}, {timout=10},
+            }) do
+                bad.name = 'probe'
+                assert(not pcall(TriggerClientCallback, bad, 7, error))
+            end
+            assert(seq == 0)
+            config = 'invalid'
+            TriggerClientCallback('default', 9, expect('fallback'))
+            config = '90'
+            TriggerClientCallback('configured', 9, expect('configured'))
+            config = '0'
+            TriggerClientCallback('zero', 9, expect('zero'))
+            local opt = {name='probe', timeout=20, cooldown=50}
+            local cycle = {}
+            cycle.self = cycle
+            assert(not pcall(TriggerClientCallback, opt, 7, error, cycle))
+            TriggerClientCallback(opt, 7, expect('first'))
+            TriggerClientCallback(opt, 8, expect('other'))
+            assert(seq == 6)
+            tick(19)
+            assert(not next(results))
+            tick(20)
+            assert(results.first == 'timeout' and results.other == 'timeout')
+            now = 49
+            TriggerClientCallback(opt, 7, expect('limited'))
+            assert(seq == 6 and not results.limited)
+            tick(49)
+            assert(results.limited == 'cooldown')
+            now = 50
+            TriggerClientCallback(opt, 7, expect('accepted'))
+            assert(seq == 7)
+            dropping = 7
+            __vimp_dispatch('playerDropped', msgpack.pack_args('gone'), 7, false)
+            dropping = nil
+            assert(results.accepted == 'disconnected')
+            TriggerClientCallback(opt, 7, expect('new'))
+            assert(seq == 8)
+            tick(70)
+            assert(results.new == 'timeout')
+            tick(89)
+            assert(not results.configured)
+            tick(90)
+            assert(results.configured == 'timeout')
+            tick(4999)
+            assert(not results.fallback and not results.zero)
+            tick(5000)
+            assert(results.fallback == 'timeout' and results.zero == 'timeout')
+        "#).exec()
+    }
+
+    #[test]
+    fn callback_timeouts_cover_late_replies_reentrant_calls_and_capacity_recovery() -> mlua::Result<()> {
+        let lua = callback_clock()?;
+        lua.load(r#"
+            local function reply(id)
+                __vimp_dispatch('__vimp_cb:res:clock', msgpack.pack_args(id, true, 'ok'), 7, true)
+            end
+            local expired, completed = 0, 0
+            local function done(result, reason)
+                if result == 'ok' then completed = completed + 1 return end
+                assert(result == nil and reason == 'timeout')
+                expired = expired + 1
+                if expired == 2 then TriggerClientCallback('again', 7, done) end
+            end
+            assert(not pcall(TriggerClientCallbackAwait, 'no-thread', 7))
+            local cycle = {}
+            cycle.self = cycle
+            assert(not pcall(TriggerClientCallback, 'bad', 7, done, cycle))
+            for i = 1, 1024 do TriggerClientCallback('test', 7, done) end
+            assert(not pcall(TriggerClientCallback, 'full', 7, done))
+            now = 4999
+            __vimp_tick()
+            reply(seq)
+            assert(completed == 1 and expired == 0)
+            TriggerClientCallback('later', 7, done)
+            local later = seq
+            now = 5000
+            reply(later - 2) -- The deadline applies even before the next timer tick.
+            assert(expired == 1 and completed == 1)
+            __vimp_tick()
+            assert(expired == 1023 and seq == later + 1)
+            reply(later - 2)
+            now = 9999
+            __vimp_tick()
+            assert(expired == 1024 and completed == 1)
+            reply(seq)
+            now = 10000
+            __vimp_tick()
+            assert(expired == 1024 and completed == 2)
+        "#).exec()
+    }
+
+    #[test]
+    fn server_callbacks_reply_only_to_the_caller_and_keep_nil_results_after_wait() {
+        let root = tmp("callback-serve");
+        let resource = res(&root, "bank", &[
+            ("fxmanifest.lua", "server_script 's.lua'"),
+            ("s.lua", r#"
+                RegisterServerCallback('get', function(player, a, b, c)
+                    assert(player == source and a == nil and b == false and c.x == 9)
+                    Wait(0)
+                    assert(source == player)
+                    return nil, false, player, nil
+                end)
+                RegisterServerCallback('fail', function() error('internal detail') end)
+                assert(not pcall(RegisterServerCallback, 'get', function() end))
+                assert(not pcall(RegisterServerCallback, '', function() end))
+                assert(not pcall(TriggerClientCallback, 'get', -1, function() end))
+                assert(not pcall(TriggerClientCallback, 'get', 1.5, function() end))
+                assert(RegisterClientCallback == nil and TriggerServerCallback == nil)
+                TriggerEvent('__vimp_cb:req:bank', 5, 'fail')
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.start(&resource).unwrap();
+        let event = "__vimp_cb:req:bank";
+        let ask = packed("return msgpack.pack_args(5,'get',nil,false,{x=9})");
+        let response = |target, expr| Out::ClientEvent {
+            target, name: "__vimp_cb:res:bank".into(), args: packed(expr),
+        };
+        rt.net_event(3, "__vimp_cb:req:other", &ask);
+        rt.net_event(3, event, &packed("return msgpack.pack_args(-1,'fail')"));
+        rt.net_event(3, event, &packed("return msgpack.pack_args(3, {})"));
+        for id in [3, 3, 4] {
+            rt.net_event(id, event, &ask);
+        }
+        rt.net_event(3, event, &packed("return msgpack.pack_args(5,'missing')"));
+        assert_eq!(rt.take_out(), []);
+        rt.tick();
+        assert_eq!(rt.take_out(), [
+            response(3, "return msgpack.pack_args(5,true,nil,false,3,nil)"),
+            response(4, "return msgpack.pack_args(5,true,nil,false,4,nil)"),
+        ]);
+        rt.net_event(3, event, &packed("return msgpack.pack_args(6,'missing')"));
+        rt.net_event(3, event, &packed("return msgpack.pack_args(7,'fail')"));
+        let out = rt.take_out();
+        assert_eq!(out[0], response(3, "return msgpack.pack_args(6,false,'not_found')"));
+        assert_eq!(out[1], response(3, "return msgpack.pack_args(7,false,'handler_error')"));
+        assert!(matches!(&out[2], Out::Print(s) if s.contains("internal detail")));
+        rt.net_event(3, event, &ask);
+        rt.player_dropped(3, "gone");
+        rt.player_joined(3, "replacement", "local", None);
+        rt.tick();
+        assert_eq!(rt.take_out(), [], "a late reply must not go to a new connection");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn client_callbacks_match_the_peer_and_request_across_reordering_and_restart() {
+        let root = tmp("callback-match");
+        let resource = res(&root, "bank", &[
+            ("fxmanifest.lua", "server_script 's.lua'"),
+            ("s.lua", r#"
+                RegisterNetEvent('playerDropped')
+                TriggerClientCallback('first', '7', function(...)
+                    assert(select('#', ...) == 2)
+                    local a,b = ...
+                    print('first', tostring(a), tostring(b))
+                    if b == 'disconnected' then
+                        assert(GetPlayerName(7) == 'player')
+                        TriggerClientCallback('retry', 7, function(value, reason)
+                            assert(value == nil and reason == 'disconnected')
+                            print('retry finished')
+                        end)
+                    end
+                end)
+                local a,b,c = TriggerClientCallbackAwait('second', 7, nil, 12)
+                print('second', tostring(a), tostring(b), tostring(c))
+            "#),
+        ]);
+        let mut rt = Runtime::new(HashMap::new());
+        rt.player_joined(7, "player", "local", None);
+        let start = |rt: &mut Runtime| {
+            rt.start(&resource).unwrap();
+            let lua = Runtime::lua_of(&rt.vms, "bank").unwrap();
+            let calls = rt.take_out();
+            assert_eq!(calls.len(), 2, "{calls:?}");
+            let mut ids = Vec::new();
+            for (i, call) in calls.iter().enumerate() {
+                let Out::ClientEvent {target: 7, name, args} = call else { panic!("{call:?}") };
+                assert_eq!(name, "__vimp_cb:req:bank");
+                let data = luaval::unpack_args(&lua, args).unwrap();
+                let Value::Integer(id) = data[0] else { panic!("no id") };
+                let tail = ["'first'", "'second',nil,12"][i];
+                assert_eq!(*args, packed(&format!("return msgpack.pack_args({id},{tail})")));
+                ids.push(id);
+            }
+            assert_ne!(ids[0], ids[1]);
+            ids
+        };
+        let old = start(&mut rt);
+        assert!(rt.stop("bank"));
+        let ids = start(&mut rt);
+        let answer = |rt: &mut Runtime, peer, id, args: &str| {
+            rt.net_event(peer, "__vimp_cb:res:bank", &packed(&format!("return msgpack.pack_args({id},{args})")));
+        };
+        rt.net_event(7, "playerDropped", &luaval_args("not a disconnect"));
+        answer(&mut rt, 7, old[0], "true,'old',2");
+        answer(&mut rt, 8, ids[0], "true,'other',2");
+        answer(&mut rt, 7, ids[0], "false,'unexpected'");
+        answer(&mut rt, 7, ids[1], "true,42,nil,false");
+        answer(&mut rt, 7, ids[1], "true,100");
+        assert_eq!(rt.take_out(), []);
+        rt.tick();
+        let lines = prints(&mut rt);
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].contains("second") && lines[0].contains("42") && lines[0].contains("nil") && lines[0].contains("false"));
+        rt.player_dropped(7, "gone");
+        answer(&mut rt, 7, ids[0], "true,'late',2");
+        let out = rt.take_out();
+        assert!(matches!(out.as_slice(), [Out::Print(s)] if s.contains("disconnected")), "{out:?}");
+        rt.tick();
+        let out = rt.take_out();
+        assert!(matches!(out.as_slice(), [Out::Print(s)] if s.contains("retry finished")), "{out:?}");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

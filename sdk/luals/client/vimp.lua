@@ -580,6 +580,12 @@ function PressVimpGameKey(vk) end
 ---@return string #Why not, when false.
 function RebuildPlayerOutfit() end
 
+--- Registers a Lua callback that the server can call in this resource.
+--- The server must treat client results as untrusted.
+---@param name string #Callback name in this resource, 1 to 128 bytes.
+---@param fn function #Handler receiving (...). May yield and return multiple values.
+function RegisterClientCallback(name, fn) end
+
 --- Binds a keyboard key to a client command registered with RegisterCommand().
 --- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
 ---@param commandString string #Command to execute (prefix '+' runs +cmd on press and -cmd on release).
@@ -956,6 +962,20 @@ function TriggerLatentServerEvent(eventName, bps, ...) end
 ---@param len integer #Payload length.
 ---@param bps integer #Maximum upload rate in bytes per second (0 defaults to 25000).
 function TriggerLatentServerEventInternal(eventName, payload, len, bps) end
+
+--- Calls a server Lua callback and passes the result to fn. Timeout and cooldown are optional.
+--- Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown calls fn(nil, 'cooldown') without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.
+---@param name string|VimpCallbackOptions #Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds.
+---@param fn function #Receives the returned values or nil and an error code.
+---@param ... any #MessagePack arguments.
+function TriggerServerCallback(name, fn, ...) end
+
+--- Calls a server Lua callback with optional timeout and cooldown, waiting in the current coroutine.
+--- Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown returns nil, 'cooldown' without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.
+---@param name string|VimpCallbackOptions #Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds.
+---@param ... any #MessagePack arguments.
+---@return any #Returned values, or nil and an error code.
+function TriggerServerCallbackAwait(name, ...) end
 
 --- Sends a reliable network event from the client to the server.
 --- Subject to server rate limiters (rateLimiter_netEvent_rate, rateLimiter_netEventFlood_rate, rateLimiter_netEventSize_rate).
