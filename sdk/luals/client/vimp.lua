@@ -288,7 +288,7 @@ function GetVimpPageTextureCopies(slot) end
 function GetVimpPageTextureInfo() end
 
 --- Adds a GTA VI weapon item to the local player's inventory.
---- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn.
+--- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none.
 ---@param ped integer #Must be the local player's ped (PlayerPedId()).
 ---@param weapon string|integer #GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash.
 ---@param ammo? integer #Ammo count (default 120).

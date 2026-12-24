@@ -466,6 +466,15 @@ int removeWeaponItems(Ped p, uint64_t inv, uint32_t hash) {
     return asked;
 }
 
+// GiveWeaponToPed's give: the rounds asked for, then no ammo (-1), then 0, until the inventory takes one, as the copies
+// are given theirs (arm::kGiveAmmo). An item that has no ammo is refused with rounds. Which of the three it took, -1 none.
+int giveOwn(uint64_t inv, uint32_t hash, uint32_t ammo) {
+    const uint32_t asks[3] = {ammo, 0xFFFFFFFFu, 0};
+    for (int i = 0; i < 3; ++i)
+        if (addWeaponItem(inv, hash, asks[i])) return i;
+    return -1;
+}
+
 uint64_t weaponInfo(uint32_t hash) { return call1(kWeaponInfoFind.rva, hash); }
 
 // An info hash (what GET_CURRENT_PED_WEAPON or the HUD may give) back to the weapon item the ped carries (0: none).
