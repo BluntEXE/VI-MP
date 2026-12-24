@@ -455,7 +455,7 @@ void doomStep(Ped me, uint64_t now) {
 
 // The people the game holds, for the log when it refuses one: copies and ours, a script's or marked for deletion, its own.
 std::string peopleHeld(Ped me) {
-    int n = 0, kept = 0, mission = 0, own = 0, dead = 0, far = 0;
+    int n = 0, kept = 0, mission = 0, own = 0, dead = 0, away = 0;
     std::unordered_set<uintptr_t> ours;
     const auto keep = keptPointers(me, n, ours);
     const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
@@ -471,11 +471,11 @@ std::string peopleHeld(Ped me) {
         ++(script ? mission : own);
         dead += ENTITY::IS_ENTITY_DEAD(ref) != 0;
         float x = 0, y = 0, z = 0;
-        if (personPos(p, x, y, z) && (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) > 150.0f * 150.0f) ++far;
+        if (personPos(p, x, y, z) && (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) > 150.0f * 150.0f) ++away;
     }
     char b[200];
     snprintf(b, sizeof b, "%zu people in the game: %d copies and ours, %d mission entities, %d the game's own (%d of those two dead, "
-             "%d over 150 m away); %zu deletes under way", pool.size(), kept, mission, own, dead, far, g_doom.list.size());
+             "%d over 150 m away); %zu deletes under way", pool.size(), kept, mission, own, dead, away, g_doom.list.size());
     return b;
 }
 
