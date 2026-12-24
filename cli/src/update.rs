@@ -554,6 +554,8 @@ fn curl(url: &str) -> Command {
 fn api_get(url: &str, none: &str) -> Result<String, String> {
     let out = curl(url)
         .args(["-H", "Accept: application/vnd.github+json", "--connect-timeout", "5", "--max-time", "10"])
+        // GitHub is asked next: no waiting for updates.vimp.app to come back.
+        .args(if url.starts_with(HOST) { &["--retry", "0"][..] } else { &[] })
         .output()
         .map_err(|e| format!("cannot run curl.exe ({e}); it comes with Windows 10 and 11"))?;
     if !out.status.success() {
