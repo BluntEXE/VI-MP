@@ -106,6 +106,11 @@ bool yieldsAt(float x, float y, float z) {
     return npcowner::yields(g_myId, g.myPos, at, g.others, g_cfg.trafficRadius, kKeepMargin);
 }
 
+// Whether all the street around us is another game's to fill: ours makes no cars (population.h).
+bool yieldsAround() {
+    return g.active && npcowner::yieldsAround(g_myId, g.myPos, g.others, g_cfg.trafficRadius, kKeepMargin);
+}
+
 // Whether the world sweeps leave a car of the game's own at a place, d metres from us, and who sits in it: it is shared
 // once it is near, unless another game makes the cars there or we share all we may.
 bool keepsAt(float x, float y, float z, float d) {

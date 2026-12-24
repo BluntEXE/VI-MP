@@ -32,6 +32,12 @@ int main() {
     check(yields(2, afar, nearIt, others, r), "a higher id far away: the people beside it are its, not our unshared own");
     check(!yields(2, me, nearIt, others, r), "the same place within our reach: ours (the lower id)");
 
+    float close[3] = {30, 0, 0}, apart[3] = {120, 0, 0};
+    check(yieldsAround(5, close, others, r), "30 m from the lower id: all the street around us is its, ours makes none");
+    check(!yieldsAround(5, apart, others, r), "120 m from it: the far side of our street is ours to fill");
+    check(!yieldsAround(2, close, others, r), "the lower id fills the street as usual");
+    check(!yieldsAround(5, close, {}, r), "nobody shares: ours");
+
     check(slower(59 * 59) == 1 && slower(61 * 61) == 2 && slower(121 * 121) == 3, "people far from every player: fewer poses");
     check(stretch(300) == 1.0 && stretch(1400) == 2.0, "no more poses a second than the server takes");
     float beside[3] = {250, 0, 0}, away[3] = {500, 0, 0}, origin[3] = {0, 0, 0};

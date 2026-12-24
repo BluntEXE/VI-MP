@@ -549,6 +549,7 @@ bool keepsMore();
 float radius();
 bool makes();
 bool local();
+bool yieldsAround();
 void step(Ped me, uint64_t now);
 }
 namespace trafficsync {
@@ -557,6 +558,7 @@ bool yieldsAt(float x, float y, float z);
 void takenByUs(Vehicle v);
 bool makes();
 bool local();
+bool yieldsAround();
 bool keepsAt(float x, float y, float z, float d);
 bool drivenActive();
 bool parkedActive();
@@ -5873,8 +5875,9 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
         if (!rm.haveInfo && now - rm.firstSeen < 2000) return false;
         Pose p;
         if (!poseAt(rm, renderTime(rm, now), p)) return false;
-        // Their own model (Jason, Lucia, a skin...) unless it already failed this session; then ours.
-        uint64_t model = (rm.model && !badModel(rm.model) && !rm.playerSpawn.useFallback()) ? rm.model : g_cfg.model;
+        // Their own model (Jason, Lucia, a skin...) unless it already failed this session; then ours. A person of the
+        // street: always its own, asked for again until it comes (below).
+        uint64_t model = rm.kind == ENTITY_PED ? rm.model : (rm.model && !badModel(rm.model) && !rm.playerSpawn.useFallback()) ? rm.model : g_cfg.model;
         if (rm.kind == ENTITY_PLAYER) {
             switch (prepareModel(g_playerModels, model, now)) {
             case player_spawn::Load::queued:
@@ -5913,6 +5916,15 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
         if (got.player && got.modelTimedOut) {
             if (model != g_cfg.model) rm.playerSpawn.timeout();
             rm.nextSpawnTry = after + (rm.spawnFails >= 4 ? 30000 : 3000);
+            return true;
+        }
+        // A person someone shares: a refusal is a busy moment of the game (300 frames, 7 s, with a full street coming in
+        // at once: 24 Dec 2026), not a bad model. Marked as one, everybody with it was missing until a restart.
+        if (rm.kind == ENTITY_PED) {
+            rm.nextSpawnTry = after + (rm.spawnFails >= 8 ? 30000 : rm.spawnFails >= 4 ? 10000 : 3000);
+            if (rm.spawnFails == 1 || rm.spawnFails % 4 == 0)
+                logf("person %u: spawnPed 0x%016llX refused after %llu ms (try %d), again in %llu s", id, (unsigned long long)model,
+                     (unsigned long long)(after - now), rm.spawnFails, (unsigned long long)((rm.nextSpawnTry - after) / 1000));
             return true;
         }
         if (model != g_cfg.model && !badModel(model)) {

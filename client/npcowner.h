@@ -47,6 +47,21 @@ inline bool yields(int me, const float mine[3], const float at[3], const std::ve
     return false;
 }
 
+// Whether all the street around us is another game's to make: here and, on two circles, everywhere our game would put
+// someone we see. Then ours makes none of its own there, instead of making them and removing them at once (some 1,900
+// people a minute, 427 of them on screen, 24 Dec 2026).
+inline bool yieldsAround(int me, const float mine[3], const std::vector<Sharer>& others, float radius, float margin = kMargin) {
+    if (!yields(me, mine, mine, others, radius, margin)) return false;
+    static constexpr float kAround[8][2] = {{1, 0}, {.7071f, .7071f}, {0, 1}, {-.7071f, .7071f},
+                                            {-1, 0}, {-.7071f, -.7071f}, {0, -1}, {.7071f, -.7071f}};
+    for (const float part : {0.35f, 0.7f})
+        for (const auto& a : kAround) {
+            const float at[3] = {mine[0] + a[0] * part * radius, mine[1] + a[1] * part * radius, mine[2]};
+            if (!yields(me, mine, at, others, radius, margin)) return false;
+        }
+    return true;
+}
+
 // Whether another player is near enough that the people we do not share would be missing from its game. Our own are
 // within `radius` of us, and it sees people as far from it as it sees players.
 constexpr float kCompanyM = 300.0f;

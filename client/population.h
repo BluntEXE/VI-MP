@@ -246,7 +246,8 @@ void randoms(bool on) {
 
 // Every frame, from tick().
 void step(Ped me, uint64_t now) {
-    const float d = people() ? g_cfg.npcDensity : 0.0f;
+    // None where another player's game fills the street around us: its copies are there (npcowner::yieldsAround).
+    const float d = people() && !npcsync::yieldsAround() ? g_cfg.npcDensity : 0.0f;
     PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
     PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
     vh::invoke<void>(0x1DF591DA54F2AAC0ull, d);  // _SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME (rage.tools)
@@ -257,7 +258,8 @@ void step(Ped me, uint64_t now) {
         g_empty.sphere = -1;
     }
     const bool driven = driving(), parked = parking();
-    const float vd = driven ? g_cfg.trafficDensity : 0.0f, pd = parked ? g_cfg.trafficDensity : 0.0f;
+    const bool theirs = trafficsync::yieldsAround();
+    const float vd = driven && !theirs ? g_cfg.trafficDensity : 0.0f, pd = parked && !theirs ? g_cfg.trafficDensity : 0.0f;
     VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
     VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(vd);
     VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME(pd);
@@ -296,8 +298,8 @@ void step(Ped me, uint64_t now) {
     if (how != g.howSaid) {
         static const char* const kHow[] = {"none", "of our own", "shared"};
         g.howSaid = how;
-        logf("population: people %s (%g of 100), traffic %s (%g of 100)", kHow[how % 3], d * 100.0f, kHow[how / 3],
-             std::max(vd, pd) * 100.0f);
+        logf("population: people %s (%g of 100), traffic %s (%g of 100)", kHow[how % 3], people() ? g_cfg.npcDensity * 100.0f : 0.0f,
+             kHow[how / 3], driven || parked ? g_cfg.trafficDensity * 100.0f : 0.0f);
     }
     // The world is up: our ped exists, no loading screen, the screen faded in, for 3 s.
     bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();

@@ -157,6 +157,9 @@ bool yieldsAt(float x, float y, float z) {
     return npcowner::yields(g_myId, g.myPos, at, g.others, radius());
 }
 
+// Whether all the street around us is another game's to fill: ours makes nobody (population.h).
+bool yieldsAround() { return active() && npcowner::yieldsAround(g_myId, g.myPos, g.others, radius()); }
+
 // A node of one of our people, versioned per person and node (see Mine::version).
 void node(Mine& m, uint8_t kind, const std::vector<uint8_t>& data) {
     Item it;
