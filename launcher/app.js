@@ -582,6 +582,10 @@
     // Refreshes rebuild the panel. Only carry the password over for the same server.
     const previous = $('#join-pw');
     const focused = previous && previous === document.activeElement;
+    // The same for how far down the player scrolled.
+    const pane = d.querySelector('.body-pane');
+    const top = pane && d.dataset.server === s.id ? pane.scrollTop : 0;
+    d.dataset.server = s.id;
     d.innerHTML = `
       <div class="photo" style="${s.photo ? `background-image:url('${esc(s.photo)}')` : ''}"><div class="over"><div class="mode dmode"><i class="mdot ${m[1]}"></i>${esc([m[0], s.language].filter(Boolean).join(' · '))}${s.official ? `<span class="tag official">${esc(t('tag.official'))}</span>` : ''}</div><div class="title">${s.icon ? icon(s) : ''}<h2 class="${titleFit(s.name)}" title="${esc(s.name)}">${esc(s.name)}</h2></div></div></div>
       <div class="stripe"><i></i><i></i><i></i></div>
@@ -612,6 +616,7 @@
         input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
       }
     }
+    if (top) d.querySelector('.body-pane').scrollTop = top;
   }
 
   // ---- settings ----
