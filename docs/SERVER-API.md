@@ -26,8 +26,8 @@ Every resource runs in its own isolated **CfxLua (Lua 5.4 + LuaGLM)** state:
 - **Extra FiveM syntax:** compound assignments (`+=`, `-=`, `..=`), safe navigation (`a?.b`), `/* */` block comments, backtick compile-time JOAAT hashes (`` `INPUT_ENTER` ``), and `in` table unpacking.
 - **Native vectors:** `vector2(x, y)`, `vector3(x, y, z)`, `vector4(x, y, z, w)`, and `quat(w, x, y, z)` are first-class Lua types (`type(v) == 'vector3'`, `#v` magnitude in meters, `v.xy` swizzling) serialized natively across `msgpack`, `json`, events, exports, and state bags.
 - **Serialization:** global `msgpack` (`pack`, `unpack`, `pack_args`, `unpack_args`) and `json` (`encode`, `decode`).
-- **JavaScript:** server scripts run in Node.js with FiveM's server JS API when `set vimp_js 1` is in `server.cfg` (off by default; [JAVASCRIPT.md](JAVASCRIPT.md)). Otherwise `.js` scripts are skipped with a warning.
-- **C#:** server assemblies (`.net.dll`) run in .NET 10 with FiveM's server C# API when `set vimp_csharp 1` is in `server.cfg` (off by default; [CSHARP.md](CSHARP.md)). Otherwise they are skipped with a warning.
+- **JavaScript:** server scripts run in Node.js with FiveM's server JS API ([JAVASCRIPT.md](JAVASCRIPT.md)). Without Node.js on the server, `.js` scripts are skipped and the console says so.
+- **C#:** server assemblies (`.net.dll`) run in .NET 10 with FiveM's server C# API ([CSHARP.md](CSHARP.md)). Without .NET on the server, they are skipped and the console says so.
 
 ### Resource layout (`fxmanifest.lua`)
 
@@ -351,7 +351,7 @@ the next refresh. Client-side resource discovery is unchanged.
 
 | Event | `source` | Cancelable | Arguments & units | Description |
 |---|---|---|---|---|
-| `playerConnecting` | temp ID | Yes | `(name, setKickReason, deferrals)` | Connection gate before join. `deferrals`: `.defer()`, `.update(msg)`, `.presentCard(card)` *(plain `fallbackText` or TextBlocks, no actions)*, `.done(rejectReason?)`, `.handover()`. |
+| `playerConnecting` | temp ID | Yes | `(name, setKickReason, deferrals)` | Connection gate before join. `deferrals`: `.defer()`, `.update(msg)`, `.presentCard(card, function(data, rawData))` ([forms](RESOURCES.md#forms-before-the-player-is-in)), `.done(rejectReason?)`, `.handover()`. |
 | `playerJoining` | player ID | No | `(oldTempId: string)` | Player entered the session. |
 | `playerDropped` | player ID | No | `(reason: string)` | Player disconnected; state bag still readable during handler. |
 | `chatMessage` | player ID | Yes | `(playerId, playerName, message)` | Non-command chat line. `CancelEvent()` suppresses global broadcast. |
@@ -511,10 +511,8 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_server_keys` | `1` | `1` \| `0` | Per-server keys ([SERVER-KEYS.md](SERVER-KEYS.md)): `0` ignores the key at the end of HELLO, as an older server does. Read at start. |
 | `vimp_db_strict` | `1` | `1` \| `0` | `0` lets a resource's SQL ATTACH, DETACH and VACUUM files, call `load_extension`, set `PRAGMA writable_schema` and reach `vimp_kvp` ([Storage](#storage-kvp-files--sqlite-vimpdbquery--oxmysql)). Read at start. |
 | `vimp_autoreload` | `0` | `0` \| `1` | Watches started resources and hot-restarts 300 ms after file edits. |
-| `vimp_js` | `0` | `0` \| `1` | `1` runs the resources' server JavaScript in Node.js ([JAVASCRIPT.md](JAVASCRIPT.md)). Read when each resource starts. |
-| `vimp_js_node` | `node\node.exe` beside `vimp-server`, else `node` | path | Another Node.js program (18 or newer). |
-| `vimp_csharp` | `0` | `0` \| `1` | `1` runs the resources' server C# in .NET ([CSHARP.md](CSHARP.md)). Read when each resource starts. |
-| `vimp_dotnet` | `dotnet\dotnet.exe` beside `vimp-server`, else `dotnet` | path | Another .NET program (10 or newer). |
+| `vimp_js_node` | `node\node.exe` beside `vimp-server`, else `node` | path | Another Node.js program (18 or newer) for the resources' server JavaScript ([JAVASCRIPT.md](JAVASCRIPT.md)). |
+| `vimp_dotnet` | `dotnet\dotnet.exe` beside `vimp-server`, else `dotnet` | path | Another .NET program (10 or newer) for the resources' server C# ([CSHARP.md](CSHARP.md)). |
 | `vimp_csharp_host` | `cs\CitizenFX.Core.Server.dll` | path | The C# host, when it is not in a `cs` folder beside `vimp-server`. |
 | `vimp_min_client_version` | `server` | `server` \| `off` \| `x.y.z` | Minimum allowed client version (`server` = require this server's version). |
 

@@ -17,6 +17,7 @@
 
 pub mod action_trace;
 pub mod blob;
+pub mod card;
 pub mod client;
 pub mod latent;
 mod queue;

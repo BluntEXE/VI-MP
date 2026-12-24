@@ -517,6 +517,8 @@ struct Player {
     replaced: Vec<u64>,
     /// It said it reports hits and takes hurts (HELLO_COMBAT): its hits are taken and it is sent KIND_HURT.
     combat: bool,
+    /// A script of its listens to gameEventTriggered (HELLO_DAMAGE): it is sent KIND_DAMAGE.
+    damage_told: bool,
     /// Its SHOOT events and HITs, rate limited (`combat`).
     shots: combat::Bucket,
     hits: combat::Bucket,
@@ -628,6 +630,8 @@ pub enum ScriptIn {
     WeaponDropGone { drop: u32, by: u16 },
     /// A player said HELLO and waits to be let in (FiveM: playerConnecting). `id` is temporary.
     Connecting { id: u16, name: String, endpoint: String, license: Option<String>, discord_pass: Option<String>, last_seen: LastSeen },
+    /// A connecting player answered the card it was shown (presentCard): the JSON its game sent.
+    CardAnswer { id: u16, card: u32, json: String },
     /// A connecting player will not join: it was refused, left or took too long.
     ConnectingGone { id: u16 },
     /// A player joined (FiveM: playerJoining). `old`: the id it was connecting with.
@@ -920,6 +924,9 @@ struct Entity {
     /// A MOVE from the owner came since it got the entity: `seq` is its own count.
     seq_known: bool,
     nodes: BTreeMap<u8, (u16, Vec<u8>)>,
+    /// A shared person: who hit it last, when and with what, and whether its owner says it is dead.
+    last_hurt: Option<(u16, u64, u64)>,
+    dead: bool,
     /// Vehicles: one more at every hand-over. A MOVE that carries another epoch is from an earlier owner.
     epoch: u16,
     /// Survives ownership changes and parking for the lifetime of this vehicle and model.
@@ -961,6 +968,8 @@ impl Entity {
             seq: 0,
             seq_known: false,
             nodes,
+            last_hurt: None,
+            dead: false,
             epoch: 0,
             tuning: None,
             deformation: None,
@@ -2167,6 +2176,12 @@ impl Core {
                 return;
             }
         }
+        if let Some((session, card)) = vimp_proto::card::CardMsg::decode(b) {
+            if let Some(waiting) = self.pending_at(from) {
+                self.on_card(waiting, session, card, now);
+            }
+            return;
+        }
         let Some(m) = Msg::decode(b) else { return };
         let key = Msg::hello_key(b);
         self.hello_pass = Msg::hello_discord_pass(b);
@@ -2851,6 +2866,7 @@ impl Core {
                 culling_radius: None,
                 dead: false,
                 last_hurt: None,
+                damage_told: false,
                 death: None,
                 log_file: None,
                 log_window: (0, 0),
@@ -3017,8 +3033,13 @@ impl Core {
                     self.log.push(if w == 0 { format!("weapon: {name} (id {id}) holds nothing") } else { format!("weapon: {name} (id {id}) holds 0x{w:08X}") });
                 }
                 let player_health = node == NODE_HEALTH && net == id && e.kind == ENTITY_PLAYER;
+                let person = e.kind == ENTITY_PED;
                 if player_health && data.len() >= 3 {
                     self.on_health_node(id, data[2] != 0);
+                }
+                let person_health = node == NODE_HEALTH && person && data.len() >= 3;
+                if person_health {
+                    self.on_person_health(net, data[2] != 0);
                 }
                 self.rec_node(id, net, node, &data);
                 self.to_seers(net, Item::Node { net, node, version, data });
@@ -3361,6 +3382,10 @@ impl Core {
                         p.combat = true;
                         let rule = self.pvp.rule.byte();
                         self.blob_to(id, blob::KIND_HELLO_COMBAT, &[rule]);
+                    }
+                    blob::KIND_HELLO_DAMAGE if !p.damage_told => {
+                        p.damage_told = true;
+                        self.blob_to(id, blob::KIND_HELLO_DAMAGE, &[]);
                     }
                     blob::KIND_HIT if p.combat => {
                         if let Some((target, damage, weapon)) = blob::read_hit(&body) {
@@ -3849,6 +3874,10 @@ impl Core {
         self.combat.damage_capped += u64::from(verdict.capped);
         self.combat.npc_hits_delivered += 1;
         self.blob_to(owner, blob::KIND_NPC_HURT, &blob::npc_hurt(npc, id, verdict.damage, weapon));
+        if let Some(e) = self.entities.get_mut(&npc) {
+            e.last_hurt = Some((id, now, weapon));
+        }
+        self.tell_damage(npc, id, verdict.damage, false, weapon);
     }
 
     /// Tells `target` that `from` hurt them (KIND_HURT), unless one of them is gone, or the target takes no hits or has
@@ -3870,6 +3899,39 @@ impl Core {
         self.combat.hits_delivered += 1;
         let shooter = self.pvp_key(from);
         self.pvp.hurt_someone(&shooter, now);
+        self.tell_damage(target, from, damage.min(combat::DAMAGE_CAP), false, weapon);
+    }
+
+    /// Tells the players whose scripts listen (HELLO_DAMAGE) and who see `victim`, or hit it, that it was hurt or died.
+    /// Not the game that runs it: it knows.
+    fn tell_damage(&mut self, victim: u16, attacker: u16, damage: u16, fatal: bool, weapon: u64) {
+        let Some(e) = self.entities.get(&victim) else { return };
+        let (owner, bucket) = (e.owner, e.bucket);
+        let to: Vec<u16> = self
+            .players
+            .iter()
+            .filter(|(&i, p)| p.damage_told && i != owner && (i == attacker || (p.bucket == bucket && p.sees.contains(&victim))))
+            .map(|(&i, _)| i)
+            .collect();
+        if to.is_empty() {
+            return;
+        }
+        let body = blob::damage(victim, attacker, damage, fatal, weapon);
+        for i in to {
+            self.blob_to(i, blob::KIND_DAMAGE, &body);
+        }
+    }
+
+    /// The HEALTH node of a shared person: when it says they died, who is told of it (KIND_DAMAGE).
+    fn on_person_health(&mut self, net: u16, dead: bool) {
+        let now = self.now;
+        let Some(e) = self.entities.get_mut(&net) else { return };
+        if std::mem::replace(&mut e.dead, dead) || !dead {
+            return;
+        }
+        let by = e.last_hurt.take().filter(|&(_, at, _)| now.saturating_sub(at) <= KILL_CREDIT_MS);
+        let (killer, weapon) = by.map_or((0, 0), |(k, _, w)| (k, w));
+        self.tell_damage(net, killer, 0, true, weapon);
     }
 
     /// A player's HEALTH node: when it says they died, the scripts' playerDied and the console's line.
@@ -3895,6 +3957,7 @@ impl Core {
         let victim = p.name.clone();
         let by = p.last_hurt.take().filter(|&(k, at, _)| k != id && now.saturating_sub(at) <= KILL_CREDIT_MS);
         p.death = Some(by.map_or((0, 0), |(k, _, w)| (k, w)));
+        self.tell_damage(id, by.map_or(0, |(k, _, _)| k), 0, true, by.map_or(0, |(_, _, w)| w));
         self.script_in.push(ScriptIn::Life { id, dead: true, killer: by.map(|(k, _, _)| k), weapon: by.map_or(0, |(_, _, w)| w) });
         let line = match by.and_then(|(k, _, w)| self.players.get(&k).map(|kp| (kp.name.clone(), w))) {
             Some((killer, 0)) => format!("{killer} ran over {victim}"),

@@ -615,6 +615,15 @@ bool guardedAirborne(Ped p, bool& out) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Whether a copy plays the game's get-up (IS_PED_GETTING_UP). false: no, or it cannot be read.
+bool guardedGettingUp(Ped p) {
+    static const bool have = nativeExists(0x0D0FF113D58B1E2Aull) != FALSE;
+    if (!have) return false;
+    __try {
+        return vh::invoke<BOOL>(0x0D0FF113D58B1E2Aull, p) != FALSE;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (!rm.haveMotionShown || id == kMirrorId) return false;
     uint8_t m = rm.motionShown.motion;
@@ -868,14 +877,15 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         rm.downTook = -1;
         rm.downAgain = 0;
         rm.upAt = now;
+        rm.getUp.start(now, p.pos[0], p.pos[1]);
+        // Only its time ends here: the task then gets it up. Clearing the task takes that get-up away, and turning the
+        // ragdoll off stands a lying ped up in that frame (game+0x4BE1B40), so both wait until it is up (below).
         if (pedOrdersOk(rm.ped)) {
             bb(id, "get-up");
             vh::invoke<void>(0x1E908484004ADF5Cull, rm.ped, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
-            TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
-            PED::SET_PED_CAN_RAGDOLL(rm.ped, FALSE);
         }
-        clearTo(0, "gets up (knocked out ended, ragdoll off again)");
-        return false;
+        clearTo(0, "gets up (knocked out ended)");
+        return true;
     }
     // Falling (after 0.3.4): its player falls (off a roof, a ledge, a long drop). Until now a fall over 1 s
     // knocked the copy out (TASK_KNOCKED_OUT), so it lay down even when its player landed on its feet or rolled. Now the
@@ -936,17 +946,21 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         clearTo(8, air ? "falls (in the air already): left to fall and land" : "falls: put at its pose with its player's speed");
         return true;
     }
-    // Up again: once it is out of the ragdoll (1.5 s at most) its tasks are cleared at once. Without this it often stood
-    // there with no task at all and took no walk order until it was placed: 5 s, 6 m behind its player.
+    // Up again: once its get-up is over (anim::GetUp) the ragdoll is off again and its tasks are cleared at once. Without
+    // this it often stood there with no task at all and took no walk order until it was placed: 5 s, 6 m behind its player.
     if (rm.stance == 0 && rm.upAt && !downNow && now > rm.upAt) {
-        const bool lies = PED::IS_PED_RAGDOLL(rm.ped) != FALSE;
-        if (lies && now - rm.upAt < 1500) return true;
+        const anim::GetUp::Do up = rm.getUp.step(now, PED::IS_PED_RAGDOLL(rm.ped) != FALSE, guardedGettingUp(rm.ped), p.pos[0], p.pos[1]);
+        if (up == anim::GetUp::WAIT) return true;
+        if (pedOrdersOk(rm.ped)) PED::SET_PED_CAN_RAGDOLL(rm.ped, FALSE);
         if (now - rm.upAt < 5000 && pedOrdersOk(rm.ped)) {
             bb(id, "up");
             TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
             rm.psAt = 0;
             rm.follow.orderLost();
-            if (lies) logf("stance: player %u (%s): its copy still lay 1.5 s after getting up: stood up at once", id, rm.name.c_str());
+            static int lines = 0;
+            if (lines < 60)
+                logf("stance: player %u (%s): its copy %s (%llu ms)%s", id, rm.name.c_str(), anim::getUpText(up),
+                     (unsigned long long)(now - rm.upAt), ++lines == 60 ? " (last such line)" : "");
         }
         rm.upAt = 0;
     }
@@ -978,11 +992,20 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // Cover (motion 9, stance 9): its player's cover task runs. The copy is put where its player took cover, facing
     // the same way, and given TASK_PUT_PED_DIRECTLY_INTO_COVER (the same task, 413), which finds the cover there. 400
     // ms on, "cover:" says whether it took. While its player stays in cover: no walk order; put into cover again where
-    // its player is when 1.5 m off (it moved along the cover), at most once a second. Out of cover: its tasks cleared.
+    // its player is when 1.5 m off (it moved along the cover), at most once a second. While its player aims or fires from
+    // there the copy is up with its weapon out (coverFrame), then in cover again. Out of cover: its tasks cleared.
     bool inCover = m == anim::M_COVER;
     if (rm.stance == 9) {
         uint64_t held = now - rm.stanceAt;
-        if (rm.coverTook < 0 && held >= 400) {
+        const bool stays = inCover && held < 300000 && pedOrdersOk(rm.ped);
+        const aimsync::CoverStep step = stays ? aimsync::coverFrame(id, rm, p.pos, now) : aimsync::CoverStep::Down;
+        if (step == aimsync::CoverStep::Back) {
+            rm.coverPutAt = now;
+            rm.coverTook = -1;
+            ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+            guardedCoverTask(rm.ped, p.pos);
+        }
+        if (rm.coverTook < 0 && !rm.coverPeek && now - rm.coverPutAt >= 400) {
             bool in = false;
             guardedInCover(rm.ped, in);
             rm.coverTook = in ? 1 : 0;
@@ -999,11 +1022,17 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             if (std::hypot(c.x - p.pos[0], c.y - p.pos[1]) > 1.5f && now - rm.coverPutAt >= 1000 && pedOrdersOk(rm.ped)) {
                 rm.coverPutAt = now;
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
-                ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
-                guardedCoverTask(rm.ped, p.pos);
+                if (rm.coverPeek) {
+                    rm.aimState.given = 0;  // still up: it aims again from there
+                } else {
+                    ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+                    guardedCoverTask(rm.ped, p.pos);
+                }
             }
             return true;
         }
+        rm.coverPeek = false;
+        rm.aimState = aim::State{};  // its cleared tasks take the aim with them: given again if its player still aims
         if (pedOrdersOk(rm.ped)) {
             bb(id, "cover-end");
             TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
@@ -1025,6 +1054,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         }
         rm.coverTook = -1;
         rm.coverPutAt = now;
+        rm.coverPeek = false;
+        rm.aimState = aim::State{};
         clearTo(9, "takes cover: placed there, TASK_PUT_PED_DIRECTLY_INTO_COVER");
         return true;
     }
@@ -1112,6 +1143,12 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // every 1.5 s (142 times in 6 minutes of the crouch lane on 21-12, their head check rarely saw it low), and at every
     // turn of the lane the copy ran ahead at 2.5 m/s whatever pace it was given, 6 m past its player. Whether it lowers
     // this body's head is checked as for them (two readings from 700 ms on); if not, it is taken back and they go on.
+    // Aiming stood it up again 2-3 s into shooting (kit run of 23-12, 4 of 4). Read from the exe: the code that ends an
+    // aim (0x4ae8590) puts a crouched ped back to standing, and so do two more places of the gun code (0x4b38980,
+    // 0x4b39310), all three unless the ped's config flag 123 is set. The task sets the crouch and not the flag;
+    // 0xD1E1C64DF6DEA04F (PED, (ped, int, BOOL), no name in our tables) sets the same crouch (0xa00f00) and the flag,
+    // and takes the flag off when it is given 0. So it goes with the task both times, and the head is watched after it.
+    constexpr uint64_t kSetCrouch = 0xD1E1C64DF6DEA04Full;
     if (g_cfg.duckSync && rm.crouchTask != 2) {
         const bool want = ducking && m <= anim::M_WALK && speed < 3.0f;
         if (want != rm.crouchTaskOn) {
@@ -1127,7 +1164,9 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             if (!want) rm.crouchTaskCheckAt = 0;
             bb(id, want ? "crouch-task" : "crouch-task-end");
             vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, want ? 1 : 0, FALSE);  // TASK_SET_CROUCH_MOVEMENT
+            vh::invoke<void>(kSetCrouch, rm.ped, want ? 1 : 0, FALSE);
             rm.crouchTaskOn = want;
+            rm.crouchHold.given(now);
             logf("duck: player %u (%s) %s: TASK_SET_CROUCH_MOVEMENT", id, rm.name.c_str(), want ? "crouches" : "stands up");
         }
         if (rm.crouchTask == 0 && rm.crouchTaskCheckAt && now >= rm.crouchTaskCheckAt) {
@@ -1147,10 +1186,24 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                     rm.crouchTask = 1;
                 } else {
                     rm.crouchTask = 2;
-                    if (pedOrdersOk(rm.ped)) vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, 0, FALSE);  // taken back
+                    if (pedOrdersOk(rm.ped)) {  // taken back
+                        vh::invoke<void>(0x19790927DA74AB5Dull, rm.ped, 0, FALSE);
+                        vh::invoke<void>(kSetCrouch, rm.ped, 0, FALSE);
+                    }
                     rm.crouchTaskOn = false;
                     rm.crouchState = 0;
                 }
+            }
+        }
+        if (rm.crouchTask == 1 && rm.crouchTaskOn && rm.crouchHold.due(now) && pedOrdersOk(rm.ped)) {
+            float head = 0;
+            const bool read = rm.crouchHeadBefore > 0 && guardedHeadOffset(rm.ped, rm.crouchBone, head);
+            if (rm.crouchHold.step(read, rm.crouchHeadBefore, head, now)) {
+                // Only the crouch itself: the task again would cut the aim or the walk it is in.
+                vh::invoke<void>(kSetCrouch, rm.ped, 1, FALSE);
+                if (++rm.crouchAgain <= 20)
+                    logf("duck: player %u (%s): its copy stood up while its player is crouched (head %.2f m over it, %.2f standing): crouched again (%d)",
+                         id, rm.name.c_str(), head, rm.crouchHeadBefore, rm.crouchAgain);
             }
         }
         if (rm.crouchTask != 2) return false;

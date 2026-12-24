@@ -729,6 +729,14 @@ Declare `ui_page 'web/index.html'` and `files { 'web/**/*' }` in `fxmanifest.lua
 | `GetNuiCursorPosition()` | — | `x: int, y: int` (**px**) | Cursor position in game client-area pixels. |
 | `SetCursorLocation(x, y)` | `x, y: number` (**normalized `0.0..1.0`**) | `boolean` | Moves cursor while game or NUI is foreground. |
 
+### Pages in the world (DUI)
+
+`CreateDui`, `DestroyDui`, `IsDuiAvailable`, `GetDuiHandle`, `SetDuiUrl`, `SendDuiMessage`, `SendDuiMouseMove`,
+`SendDuiMouseDown`, `SendDuiMouseUp` and `SendDuiMouseWheel` are FiveM's. In place of its runtime textures,
+`SetVimpDuiOnEntity(dui, entity)` shows the page on an object's screen, and `SetVimpDuiTexture(dui, width, height)` in
+a render target of the script. An example, the limits and what of FiveM's cannot be offered:
+[NUI.md](NUI.md#pages-in-the-world-dui).
+
 ### The server's loading screen
 
 A resource with `loadscreen 'html/index.html'` in its `fxmanifest.lua` (and `loadscreen_manual_shutdown 'yes'` when
@@ -744,6 +752,7 @@ only its script closes it) is shown from the first moment of the join until the 
 
 - `GetParentResourceName()` → current resource name string.
 - `window.invokeNative('openUrl', url)` / `window.open(url)` → opens `https:`, `http:`, or `discord:` links in Windows (rate-limited to 1/s, max 2048 chars).
+- `navigator.mediaDevices.getUserMedia(...)` → the microphone or the webcam, once the player allows it for this server and resource ([NUI.md](NUI.md#microphone-and-webcam)). `getDisplayMedia` is always refused.
 - Runtime JS errors are forwarded (rate-limited) to `vimp.log` and the F8 console. The uncaught ones also trigger [`onClientScriptError`](#script-errors).
 - Type `nui_devtools` in the **F8 console** to inspect your live NUI DOM, network callbacks, and console in WebView2 DevTools.
 - The page's `console.log`, `console.warn`, `console.error` and the like also go to `vimp.log` and the F8 console, as `nui: [resource] ...` (rate-limited).
@@ -806,8 +815,48 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 | `__cfx_nui:<name>` | `(data: table, cb: function)` | When a resource's NUI page POSTs to a callback registered via `RegisterNuiCallbackType(name)`. |
 | `chat:addMessage` | `(msg: string \| table)` | Triggered from server via `TriggerClientEvent('chat:addMessage', target, msg)` to display a line in built-in chat. |
 | `onClientScriptError` | `(error: table)` | A client script or a NUI page of any resource failed and nothing caught it. See [Script errors](#script-errors). |
+| `gameEventTriggered` | `(name: string, args: table)` | Damage, deaths and getting into a vehicle, as FiveM scripts expect them. See [Game events](#game-events). |
 
 `CancelEvent()` inside a handler cancels the event, and `WasEventCanceled()` after a `TriggerEvent` says whether a handler did.
+
+### Game events
+
+`gameEventTriggered` has FiveM's name and arguments, but not its source: GTA V raises it from its own network events, and VI:MP makes it from the damage it knows of. Two events exist, and the same code works in Lua, JavaScript (where `args` starts at 0) and C#.
+
+**`CEventNetworkEntityDamage`**: a player or a person was hurt or died. The places are those of FiveM since GTA V's build 2189:
+
+| `args` (Lua) | What it holds |
+|---|---|
+| `[1]` | The victim's ped. |
+| `[2]` | Who did it: a ped, or a vehicle if the game says so of a death. `-1`: nobody, or not known. |
+| `[6]` | `1` if the victim died, else `0`. |
+| `[7]` | The weapon's hash, signed as `GetHashKey` gives it. `0`: a vehicle, or not known. Hashes are GTA VI's, not GTA V's. |
+| `[12]` | `1` for fists or a melee weapon. |
+| `[14]` | **VI:MP only:** the damage in health points (`0` in the death of another player, or of a person of another player's game). |
+| `[3]` `[4]` `[5]` `[8]` to `[11]` `[13]` | Always `0`: GTA VI gives nothing for them. |
+
+**`CEventNetworkPlayerEnteredVehicle`**: `args[1]` is the player (an index, for `GetPlayerServerId`) and `args[2]` the vehicle. It fires when the player starts using the vehicle, for you and for the players near you.
+
+```lua
+AddEventHandler('gameEventTriggered', function(name, args)
+    if name ~= 'CEventNetworkEntityDamage' then return end
+    local victim, attacker, died, weapon = args[1], args[2], args[6] == 1, args[7]
+    if died and victim == PlayerPedId() then
+        print(('killed by %s with 0x%08X'):format(attacker, weapon & 0xFFFFFFFF))
+    end
+end)
+```
+
+What differs from FiveM:
+
+- **Vehicles and objects raise nothing** when they are damaged, and there is no `CEventNetworkVehicleUndrivable` nor any other `CEvent...`. On the server, `vehicleDamageEvent` tells of windows and tyres.
+- For another player the death is an event of its own, after the one of the hit that caused it. The killer is whoever hit them last in the 10 seconds before, as in the server's `playerDied`.
+- Another player's losses with nobody behind them (a fall, a person's shot) raise an event only when they die.
+- When a person or the police hurt you, the attacker is `-1` and the weapon `0` until the hit that kills you. The same goes for people hurt by other people.
+- Another player's game tells the server of its hits. A person it kills in its own game is told here with attacker `-1`.
+- Hits a server script refused in `weaponDamageEvent` raise nothing.
+- Other players' damage needs a server that knows `HELLO_DAMAGE`. With an older one you get your own losses, those of the people your game runs, and the vehicles.
+- It comes from the players' games: do not pay out or punish on it alone.
 
 ### Script errors
 

@@ -20,11 +20,11 @@ resources there, then move the submodule to the new commit.
 ## Lua, JavaScript and C#
 
 Lua is the language every VI:MP server runs. A resource may also have JavaScript and C#, as in FiveM, with FiveM's
-APIs; both are **off by default** on servers and in games until they have been tried with real resources.
+APIs. Servers always run them; in players' games they are **off by default** for now.
 
 | | Lua | JavaScript | C# |
 |---|---|---|---|
-| Server | always | `set vimp_js 1` (Node.js) | `set vimp_csharp 1` (.NET 10) |
+| Server | always | always (Node.js) | always (.NET 10) |
 | Players' games | always | the player's `js=1` (V8) | only for the servers the player names in `cs=` |
 | Needs | nothing | the release's runtimes zip, on the server and for client JS on each player's PC | the same zip |
 
@@ -41,8 +41,8 @@ client_scripts { 'client.lua', 'client.js', 'MyResource.Client.net.dll' }
 - **One resource, one state.** JavaScript and C# run on top of the resource's Lua: the same events, exports,
   commands, state bags and KVP. A JS `on('x')` sees a Lua `TriggerEvent('x')`, and a C# export is called from Lua
   like any other (`exports.myres:triple(5)`).
-- **Where it is off, it is skipped, not broken.** A server with `vimp_js 0` starts the resource's Lua and says in the
-  console that its JavaScript was left out; the same in a game with `js=0`. So keep what a server cannot do without
+- **Where it cannot run, it is skipped, not broken.** A server without Node.js starts the resource's Lua and says in
+  the console what its JavaScript needs; a game with `js=0` runs the Lua only. So keep what a server cannot do without
   (checks, saving, permissions) in Lua or on the server side, and let JS or C# add to it.
 - **Client C# is not sandboxed**: a `.net.dll` in the game can read the player's files. That is why it runs only for
   servers each player names, and why most players will not run it. Prefer Lua or JavaScript for client code.
@@ -340,7 +340,6 @@ oxmysql in place of VI:MP's:
 2. In `server.cfg`, before the resources that use it:
 
    ```
-   set vimp_js 1
    set mysql_connection_string "mysql://user:password@127.0.0.1:3306/database"
    ensure oxmysql
    ```
@@ -570,13 +569,48 @@ end)
   A resource that stops while it defers a player refuses that player.
 - The player sees `update`'s text above the connection badge, and the reason when refused. A client of VI:MP 0.2
   keeps showing "Connecting..." and reads only the first 32 bytes of a reason.
-- `presentCard`: VI:MP draws no Adaptive Cards. It shows a non-blank
-  [`fallbackText`](https://learn.microsoft.com/en-us/adaptive-cards/schema-explorer/adaptive-card) as plain text,
-  or the card's TextBlocks when no fallback was supplied. It logs this limitation once and never calls the
-  callback: a resource that waits for a card submission keeps the player waiting until the deferral times out.
-  Use fallback text to explain how to proceed; it may not depend on submitting the card.
+- `presentCard(card, function(data, rawData) ... end)` shows an [Adaptive Card](https://adaptivecards.io/), as a table
+  or a JSON string, and runs the function with the player's answer ([below](#forms-before-the-player-is-in)).
 - `handover` does nothing (there is no loading screen that would read it).
 - `set vimp_deferral_timeout 300` in `server.cfg` gives a long queue more time (seconds; 120 by default).
+
+### Forms before the player is in
+
+```lua
+AddEventHandler('playerConnecting', function(name, setKickReason, deferrals)
+    deferrals.defer()
+    Wait(0)
+    local card = {
+        type = 'AdaptiveCard', version = '1.5',
+        body = {
+            { type = 'TextBlock', text = 'This server is private', size = 'large', weight = 'bolder' },
+            { type = 'Input.Text', id = 'password', label = 'Password', style = 'password', isRequired = true },
+        },
+        actions = { { type = 'Action.Submit', id = 'enter', title = 'Come in' } },
+    }
+    deferrals.presentCard(card, function(data, rawData)
+        if data.password == Config.Password then deferrals.done() else deferrals.done('Wrong password.') end
+    end)
+end)
+```
+
+- `data` is a table: the button's own `data`, over it each input by its `id`, and `submitId`, the `id` of the button.
+  An input's value is text, as in FiveM (`'20'`, a toggle's `valueOn` or `valueOff`, the chosen values of a
+  multi-select with commas between them). `rawData` is the same as JSON. In the function `source` is the player's
+  temporary id, and `Wait` works.
+- The answer comes from the player's game: check it as you would a net event. `isRequired`, `regex`, `min` and `max`
+  only help the player; a modified game can send anything, up to 16 KB.
+- `presentCard` again shows another card, `update` puts text in its place, `done` ends it. If the function does none
+  of these the card stays up, and the player can send it again after a moment.
+- The player has 5 minutes for a card (or `vimp_deferral_timeout`, when that is longer).
+- What is drawn: TextBlock, RichTextBlock, Image, ImageSet, Container, ColumnSet, FactSet, Table, ActionSet, every
+  Input, and Action.Submit, Action.Execute (as Submit), Action.OpenUrl, Action.ShowCard and Action.ToggleVisibility.
+  An element of another kind shows its `fallback`, or is left out. Text takes `**bold**`, `_italic_` and
+  `[links](https://...)`. No Media.
+- Pictures come from `https:` or `data:` addresses. A card has at most 256 KB, pictures in it included.
+- A link opens in the player's browser after the player has seen its address and agreed.
+- A client older than this one shows [`fallbackText`](https://learn.microsoft.com/en-us/adaptive-cards/schema-explorer/adaptive-card),
+  or the card's TextBlocks, as plain text, and cannot answer: say there what to do.
 
 ## On the wire
 

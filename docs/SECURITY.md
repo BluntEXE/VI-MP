@@ -147,8 +147,8 @@ Nothing else is contacted: no analytics, no telemetry, no crash reporting, no ac
   text into its SQL (`'; DROP TABLE users; --`) is open to injection, as on FiveM. Parameters (`?`, `@name`) are
   never read as SQL. Which resources to trust is the server owner's call.
 - **A resource is code with the server's rights**, as in FiveM: its Lua can read and write files and start
-  programs on the machine, and so can its JavaScript when `vimp_js` is on (it runs in Node.js, with all of Node) and
-  its C# when `vimp_csharp` is on (it runs in .NET, with all of .NET).
+  programs on the machine, and so can its JavaScript (it runs in Node.js, with all of Node) and
+  its C# (it runs in .NET, with all of .NET).
   Install resources from people you trust, and read what a new one does.
 - **Admin rights by name or address**: `identifier.vimp:<name>` is whatever name a player types, and
   `identifier.ip:<address>` is shared by everyone behind one router. The console warns when either is given a right.
@@ -190,6 +190,10 @@ Server resources can send Lua scripts and HTML pages to the players' games, as i
 - Resource names may only use `A-Z a-z 0-9 _ -`, and file paths inside a resource must be plain relative paths;
   anything else is refused and logged. Data a script stores (`SetResourceKvp`) stays in one file per resource in the
   game's `mods` folder, and the client checks that the final path is inside that folder.
+- **A form a server shows before it lets you in** (`presentCard`) is data, not a page: `client/joincard.html` draws it
+  with elements of its own, the server's words go in only as text, and it brings no HTML, script or style. It says
+  which server sent it. Its pictures are loaded from the `https:` addresses the server gives, and a link opens only
+  after you have seen where it goes. What you write goes to that server and is not encrypted on the way.
 - Natives called from scripts get copies of the strings they are given and only their own result buffers, and a
   native that returns text is read only from readable memory.
 - A client resource can [take a photo of the game frame](CLIENT-API.md#game-frame-capture) without opening a
@@ -235,6 +239,11 @@ WebView2 source against the registered resource page and returns read-only pixel
 have no game view. The built-in transport stays on this PC. As with screenshots, a resource could itself record
 or forward what it receives. CSS cropping does not restrict which pixels a resource can read or transmit.
 
+A [DUI](NUI.md#pages-in-the-world-dui) (`CreateDui`) is a page a server resource puts on an object of the world, and it
+can be any web address. It opens in its own browser window, off the screen, with no prompt it could show: permissions
+(microphone, camera, location, screen), downloads, dialogs and pop-ups are refused, and only a resource's own page
+reaches the resource's callbacks. As with any web page, the site it opens sees the player's IP address.
+
 The `game-view` example lets a player start a public or restricted one-way stream. Any player on the server
 can tune in to a public stream without further approval. Use `/viewstop` to take it offline. The local
 `/viewrtc` test keeps both endpoints and their session descriptions inside the page.
@@ -246,8 +255,16 @@ The other player sees relay endpoints. The game server and TURN operator still s
 The TURN credentials sent to each client are readable by that client. Use short-lived credentials and
 keep the signing key on a trusted service. Other resources control their own WebRTC configuration and sharing.
 
-The microphone is opened only for voice chat (`voice=0` in `vimp.ini` turns it off) and by the Settings screen's
-level meter.
+The microphone is opened only for voice chat (`voice=0` in `vimp.ini` turns it off), by the Settings screen's level
+meter, and by a resource page the player allowed.
+
+A resource's page can ask for the microphone or the webcam ([NUI.md](NUI.md#microphone-and-webcam)). Nothing opens
+until the player allows it in the F2 menu, for that server and that resource; no answer is a refusal. A sign the page
+cannot hide shows while they are in use, and the same menu takes the permission back. What an allowed page records it
+can send anywhere, as any web page can, so allow only servers you trust. The webcam's sign relies on the page saying
+that it stopped; the microphone's comes from Windows. The screen can never be captured by a page: the frames'
+permissions policy refuses it and WebView2's `ScreenCaptureStarting` is cancelled. A server is told apart by its
+address, so whoever runs that address later gets the answers given before.
 
 ### Updates
 

@@ -227,6 +227,8 @@ struct Env {
 };
 
 void init(const Env& env, const std::string& dataDir);
+// A call from a page of VI:MP's own (not a resource's): its name and body, on the script thread.
+void onOwnPage(const std::string& page, void (*called)(const std::string& name, const std::string& body));
 // Whether we keep the server's files on disk (VIMP_CACHE_DIR): then we say KIND_HELLO_CACHE before HELLO_SCRIPTS,
 // and the server sends the files' hashes (KIND_FILE_REF) for us to take from the cache or ask for.
 bool caching();
@@ -302,5 +304,12 @@ struct ScenarioAsk {
     uint32_t seq = 0;
 };
 ScenarioAsk lastScenarioAsk();
+// gameEventTriggered (gameevents.h): whether a resource listens to it, the event itself (its name and arguments), and
+// the handle scripts know an entity by (0: none). A remote player's index is kRemotePlayer + its server id, as
+// prelude.lua's REMOTE.
+constexpr int kRemotePlayer = 1000;
+bool gameEventsWanted();
+void gameEvent(const std::string& name, const std::vector<int64_t>& args);
+int handle(const Entity& e);
 
 }  // namespace scripts

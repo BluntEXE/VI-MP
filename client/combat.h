@@ -241,6 +241,7 @@ struct CopyView {
     virtual bool damagedByOther() = 0;        // ... or another player's copy (two of them fight each other here)
     virtual void clearDamage() = 0;
     virtual void setHealth(int h) = 0;        // may be refused (no health part): read it back
+    virtual void kill() { setHealth(0); }     // its player died: also for a copy whose health may not be set
     virtual bool pos(float out[3]) = 0;
     virtual bool knockedOut() = 0;            // it lies knocked out (Wound::out)
     virtual bool goesDown() = 0;              // told to lie down as its player does, it does not lie yet
@@ -279,12 +280,15 @@ struct Outcome {
     bool melee = false;      // a blow of ours in a melee fight did some of it (sent as fists when no weapon is in hand)
     bool unheld = false;     // its player's health was set on it and did not hold
     bool killed = false;     // its player is dead: health 0 was set on it this frame
+    bool stands = false;     // ... and has been for kStandsMs without it dying (said once per death)
     bool respawn = false;    // dead here kRespawnMs while its player lives: make it again
     bool nextLife = false;   // its player is in another life than at our last look
     // A drop the rule from before (damage_by_me=0) would have called ours, left out this frame by damage_by_me:
     int underMin = 0;        // under kMinDrop
     int unconfirmed = 0;     // the game's damage record did not name us (nor, in mode 1, did our shot pass by it)
 };
+
+constexpr uint64_t kStandsMs = 1000;  // a dead player's copy still alive here after this long is told of
 
 // A copy's health as we last left it, and its player's.
 struct HealthTrack {
@@ -300,6 +304,8 @@ struct HealthTrack {
     uint64_t deadSince = 0;
     bool ownerWasDead = false;  // its player was seen dead: the next life is a respawn
     bool wasOut = false;        // it lay knocked out at our last look
+    uint64_t killSince = 0;     // its player died: the first try at killing it, this death (ownerWasDead)
+    bool standsSaid = false;
     uint64_t oursAt = 0;    // the last drop here that was ours (the game played its own reaction to it here)
     int life = -1;          // which life of its player's it is in (Lives; -1: not said)
 
@@ -408,9 +414,14 @@ struct HealthTrack {
         bool deadHere = g.dead();
         if (ownerDead) {
             dying = false;
+            if (!ownerWasDead) {
+                killSince = now;
+                standsSaid = false;
+            }
             ownerWasDead = true;
             if (!deadHere) {
-                g.setHealth(0);
+                if (!standsSaid && now - killSince >= kStandsMs) out.stands = standsSaid = true;
+                g.kill();
                 out.killed = true;
                 int back = 0;
                 haveExpected = g.health(back);

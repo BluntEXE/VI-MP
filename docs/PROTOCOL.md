@@ -50,6 +50,7 @@ A v1 client (HELLO with version 1) is answered REFUSE "protocol 1, server speaks
 |---|---|---|---|
 | 1 | HELLO | u16 version (2), string name; then (each optional, in this order) u8 + install key, u8 + password, u64 session number, u8 + client version, u8 + per-server key ([below](#per-server-keys)), u8 + Discord pass ([DISCORD.md](DISCORD.md): 64 hex digits; the per-server key is then written even when empty) | client: every 1 s until WELCOME or REFUSE. The name and the password are UTF-8; one that is not is read as Windows-1252, which is what clients up to 0.3.5-beta.1 sent for a name with an accent (they were dropped unanswered before) |
 | 16 | CONNECTING | u64 the HELLO's session number (0: it had none), u16 + text (UTF-8, at most 512 bytes) | server: not let in yet (below); an older client ignores it |
+| 27 | CARD | u64 the HELLO's session number, u8 what it says, then its fields | both ways, before WELCOME only: a form the server's scripts show ([below](#cards-while-waiting)); an older client or server ignores it |
 | 2 | MOVE | u16 net, u32 seq, u32 t, pose | client: 20 Hz, for each entity it owns; the server drops a seq not newer than the last |
 | 3 | BYE | (none) | client, on leaving |
 | 4 | PING | u64 client time (ms) | client: every 1 s (from its own thread: also keeps it alive) |
@@ -374,6 +375,8 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 77 | TUNING_ASK | u16 net, u16 epoch, u8 emptied, u8 items, u32 slot hash for each emptied, u32 item hash for each item (1 to 64 hashes in all, none 0 or repeated within its kind) | Server to a vehicle's owner after HELLO_TUNING, when a server script calls `SetVehicleTuningParts`. See [Vehicle tuning](#vehicle-tuning). |
 | 79 | HELLO_VEH_DOORS | empty | Client after HELLO_VEHICLES ("I tell a car's owner which doors I move on my copy of it, and move mine when I am told"), then server reply ("I pass VEH_DOORS on"). 78 is kept for a pending feature. See [Doors others open](#doors-others-open). |
 | 80 | VEH_DOORS | u16 vehicle net, u8 doors moved, u8 which of them are open (bit = index 0..5, as in VEHSTATE: 4 the hood, 5 the trunk) | Client to a server that answered HELLO_VEH_DOORS: I moved these on my copy of this vehicle. Server to the vehicle's owner, as it came, when that owner said HELLO_VEH_DOORS. |
+| 84 | HELLO_DAMAGE | empty | Client once a script of its listens to `gameEventTriggered`, then server reply. 81 to 83 are not used. |
+| 85 | DAMAGE | u16 victim (a player or a shared person), u16 attacker (0: nobody known), u16 damage, u8 flags (1: it died), u64 weapon (as in HIT) | Server to a client that said HELLO_DAMAGE. See [PvP](#pvp). |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -637,6 +640,11 @@ blobs: shots stay shown, nothing is hurt. Health and damage are in the game's ow
 - The victim's HEALTH node then tells everyone; a copy whose player is dead is killed and stays down until its
   player is alive again, and is then made again where they are (`death_sync`). A copy that died here of something
   else while its player lives is made again too.
+- DAMAGE tells the players around, for their scripts' `gameEventTriggered`: only those that said HELLO_DAMAGE and see
+  the victim or hit it, never the game that runs the victim (it sees the loss itself). One goes for each HURT and
+  NPC_HURT, and one with flag 1 and damage 0 when the victim's HEALTH says it died, with the last to hit it in the 10 s
+  before. An older client never asks; an older server never answers, and the scripts then get only what their own
+  game sees.
 - SHOOT events of a player's own ped are relayed only within 20 a second (burst 30), with a finite target no
   farther than 1500 m from the shooter.
 
@@ -706,9 +714,33 @@ A server with resources asks them about every new player (`playerConnecting`, `s
 answers WELCOME. Meanwhile the player is *connecting*: no entity, no slot, a temporary id from 65000. While the
 resources defer, the server sends CONNECTING (a line `resource: message` for each one still at work), at once and
 again for each repeated HELLO. It ends with WELCOME or with REFUSE and the reason. A connecting player is given
-up after 20 s without a HELLO, and refused ("connection timed out") after `vimp_deferral_timeout` seconds (120).
+up after 20 s without a HELLO, and refused ("connection timed out") after `vimp_deferral_timeout` seconds (120; more
+while it has a form to fill in, below).
 At most 32 connect at once, 4 from one address; past that a HELLO is not answered yet. "server full" is said
 only once the resources have let the player in, so that they can keep a queue.
+
+### Cards while waiting
+
+`deferrals.presentCard` shows the player an Adaptive Card (JSON) and gives its answer to the script. There is no
+reliable lane before WELCOME, so the client asks for what it is missing and repeats what the server has not said it
+has (`proto/src/card.rs`, `client/joincard.h`, `server/src/deferral.rs`). A CARD says one of these:
+
+| u8 | Name | Fields | Direction, when |
+|---|---|---|---|
+| 0 | HELLO_CARD | (none) | client: with each HELLO once a CONNECTING came: "I draw cards". Without it the server sends no CARD, and the player has the card's text in CONNECTING, which goes to every client |
+| 3 | OFFER | u32 card (0: none is shown), u32 its size in bytes (at most 262,144), u16 change | server: when what is shown changes, and in answer to each HELLO and HELLO_CARD. `change` rises with each change; the client ignores an OFFER with an older one (wrapping comparison) |
+| 1 | GET | u32 card, u16 first piece, u8 how many (at most 16) | client: the next pieces it is missing, as soon as those before are in, or again after 250 ms |
+| 4 | PIECE | u32 card, u16 piece, 1 to 1,000 bytes | server, answer to GET. Every piece but the last has 1,000 bytes |
+| 2 | ANSWER | u32 card, u16 number (from 1, for each card), u8 piece, u8 pieces (at most 16), 1 to 1,000 bytes | client: the player's answer (a JSON object), the missing pieces again every 250 ms |
+| 5 | GOT | u32 card, u16 number, u16 the pieces the server has (bit = index) | server, answer to ANSWER |
+
+- The card's number is random (32 bits), so only who was offered a card can ask for its pieces: a forged address
+  gets no more than the OFFER.
+- The server takes a CARD only from a player who is connecting, with the session of its HELLO, and an ANSWER only for
+  the card it shows now; two answers to one card at least 500 ms apart.
+- While a card is up the player has 300 s, or `vimp_deferral_timeout` when that is longer. From the first answer, and
+  when the card goes, the scripts have `vimp_deferral_timeout` again.
+- Like the password in HELLO, a card and its answer are not encrypted.
 
 ## Putting players out
 
