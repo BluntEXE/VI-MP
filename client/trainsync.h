@@ -21,6 +21,8 @@ struct Mine {
     Entity first;
     uint8_t slot = 0, cars = 0;
     bool held = false, seen = false, through = false;  // through: told not to stop at stations
+    float tail = 0;  // how far ahead of its first car its last one is, the way the first one faces (m; under 0: behind)
+    float ahead = 1;  // SET_TRAIN_SPEED goes by the way the train runs: -1 when its first car faces the other way
 };
 struct State {
     bool on = false, broken = false, random = false, said = false;
@@ -84,7 +86,7 @@ void random(bool on) {
 
 // The trains our game has.
 void scan(Ped me) {
-    for (Mine& m : g.mine) m.seen = m.held = false, m.cars = 0;
+    for (Mine& m : g.mine) m.seen = m.held = false, m.cars = 0, m.tail = 0;
     const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     const bool inside = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != 0;
     const Entity ride = inside ? vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE) : Entity{};  // GET_VEHICLE_PED_IS_USING
@@ -104,7 +106,9 @@ void scan(Ped me) {
         }
         m->seen = true;
         ++m->cars;
-        const Vector3 c = ENTITY::GET_ENTITY_COORDS(car, FALSE);
+        const Vector3 c = ENTITY::GET_ENTITY_COORDS(car, FALSE), f = ENTITY::GET_ENTITY_COORDS(first, FALSE);
+        const float h = ENTITY::GET_ENTITY_HEADING(first), tail = -std::sin(h) * (c.x - f.x) + std::cos(h) * (c.y - f.y);
+        if (std::fabs(tail) > std::fabs(m->tail)) m->tail = tail;
         if (inside ? ride == car : std::hypot(c.x - at.x, c.y - at.y, c.z - at.z) < kOnItM) m->held = true;
     }
     for (auto it = g.mine.begin(); it != g.mine.end();) it = it->seen ? std::next(it) : g.mine.erase(it);
@@ -112,7 +116,7 @@ void scan(Ped me) {
 
 std::vector<trains::Ours> read() {
     std::vector<trains::Ours> out;
-    for (const Mine& m : g.mine) {
+    for (Mine& m : g.mine) {
         if (!ENTITY::DOES_ENTITY_EXIST(m.first)) continue;
         trains::Ours o;
         const Vector3 at = ENTITY::GET_ENTITY_COORDS(m.first, FALSE);
@@ -122,6 +126,7 @@ std::vector<trains::Ours> read() {
         o.t.pos[0] = at.x, o.t.pos[1] = at.y, o.t.pos[2] = at.z;
         o.t.heading = ENTITY::GET_ENTITY_HEADING(m.first);
         o.t.speed = -std::sin(o.t.heading) * vel.x + std::cos(o.t.heading) * vel.y;
+        if (!m.through && std::fabs(o.t.speed) > 1.0f) m.ahead = o.t.speed < 0 ? -1.0f : 1.0f;  // the game still runs it
         o.held = m.held;
         out.push_back(o);
     }
@@ -172,12 +177,9 @@ void step(Ped me, uint64_t now) {
     if (following) {
         bool more = false, wipe = false;
         const auto orders = g.follow.step(now, sharedNow(now), ours, more, wipe);
-        random(more);
-        if (wipe) {
-            logf("trains: player %u has %zu, we had %zu: ours are removed", g.whose, g.follow.theirs(), ours.size());
-            deleteAll();
-            return;
-        }
+        // Never SET_RANDOM_TRAINS(false) here: it also takes away the trains there are, those that follow too.
+        random(true);
+        if (wipe) logf("trains: player %u has %zu, we have %zu: the rest run on their own", g.whose, g.follow.theirs(), ours.size());
         for (const trains::Order& o : orders)
             for (Mine& m : g.mine) {
                 if (m.slot != o.slot) continue;
@@ -185,9 +187,13 @@ void step(Ped me, uint64_t now) {
                 m.through = true;
                 if (o.put) {
                     logf("trains: train %u put at %.0f %.0f %.0f", m.slot, o.pos[0], o.pos[1], o.pos[2]);
-                    if (!put(m.first, vec(o.pos[0], o.pos[1], o.pos[2]), o.heading)) return;
+                    // Seen in the game: the place is its last car's, and the heading the way it runs, not the way its first
+                    // car faces (with those a train of four cars came down 70 m off, or running the other way).
+                    const float x = o.pos[0] - std::sin(o.heading) * m.tail, y = o.pos[1] + std::cos(o.heading) * m.tail;
+                    if (!put(m.first, vec(x, y, o.pos[2]), o.heading + (o.speed < 0 ? 3.14159265f : 0.0f))) return;
+                    m.ahead = o.speed < 0 ? -1.0f : 1.0f;
                 }
-                if (!setSpeed(m.first, o.speed)) return;
+                if (!setSpeed(m.first, o.speed * m.ahead)) return;
             }
     } else {
         random(true);
@@ -197,9 +203,9 @@ void step(Ped me, uint64_t now) {
             m.through = false;
         }
     }
-    // Where ours are, also while they follow: who follows us sees the same ones.
-    const bool alone = std::none_of(g_remotes.begin(), g_remotes.end(), [](const auto& r) { return r.second.kind == ENTITY_PLAYER && !r.second.left; });
-    if (!alone && now - g.tellAt >= (ours.empty() ? 1000 : trains::kTellMs)) {
+    // Where ours are, also while they follow: who follows us sees the same ones. Told with nobody in sight too: the server
+    // passes them on to followers up to 1500 m away, further than it shows us players (vimp_range).
+    if (now - g.tellAt >= (ours.empty() ? 1000 : trains::kTellMs)) {
         g.tellAt = now;
         std::vector<trains::Train> list;
         for (const trains::Ours& o : ours) list.push_back(o.t);
