@@ -21,6 +21,7 @@ struct Mine {
     Entity first;
     uint8_t slot = 0, cars = 0;
     bool held = false, seen = false, through = false;  // through: told not to stop at stations
+    bool whole = false;  // seen in two looks: while the game puts a train together, each car is a train of its own for a moment
     float tail = 0;  // how far ahead of its first car its last one is, the way the first one faces (m; under 0: behind)
     float ahead = 1;  // SET_TRAIN_SPEED goes by the way the train runs: -1 when its first car faces the other way
 };
@@ -80,7 +81,7 @@ void random(bool on) {
 
 // The trains our game has.
 void scan(Ped me) {
-    for (Mine& m : g.mine) m.seen = m.held = false, m.cars = 0, m.tail = 0;
+    for (Mine& m : g.mine) m.whole = m.seen, m.seen = m.held = false, m.cars = 0, m.tail = 0;
     const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     const bool inside = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != 0;
     const Entity ride = inside ? vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE) : Entity{};  // GET_VEHICLE_PED_IS_USING
@@ -111,7 +112,7 @@ void scan(Ped me) {
 std::vector<trains::Ours> read() {
     std::vector<trains::Ours> out;
     for (Mine& m : g.mine) {
-        if (!ENTITY::DOES_ENTITY_EXIST(m.first)) continue;
+        if (!m.whole || !ENTITY::DOES_ENTITY_EXIST(m.first)) continue;
         trains::Ours o;
         const Vector3 at = ENTITY::GET_ENTITY_COORDS(m.first, FALSE);
         Vector3 vel{};
