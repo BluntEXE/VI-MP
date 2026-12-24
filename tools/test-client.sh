@@ -12,7 +12,7 @@ set -u
 cd "$(dirname "$0")/.."
 
 windows_only=(
-  crashwatch_test frame_capture_test mouseblock_test nui_surface_test pads_test roster_test script_guard_test
+  crashwatch_test cs_test frame_capture_test mouseblock_test nui_surface_test pads_test roster_test script_guard_test
   shot_test signtext_test syscursor_test trace_test   # windows.h
   game_view_calls_test game_view_test scripts_test    # windows.h and the scripts' Lua
   voice_local_test voice_test                         # libopus and Windows audio

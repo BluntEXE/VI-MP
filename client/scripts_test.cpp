@@ -2184,9 +2184,6 @@ int main(int argc, char** argv) {
         GetModuleFileNameA(nullptr, exe, MAX_PATH);
         std::string dir = exe;
         env.cs = true;
-        // VIMP_TEST_CS_DENY: the test server is not one C# may run for (cs= names another): its .net.dll files
-        // must be left out, as a server that sends C# to a game whose player did not name it.
-        env.csAllowed = getenv("VIMP_TEST_CS_DENY") ? +[]() { return false; } : +[]() { return true; };
         env.csDir = dir.substr(0, dir.find_last_of("\\/") + 1) + "cs\\";
         if (const char* root = getenv("VIMP_TEST_DOTNET")) {
             // hostfxr is loaded by full path: a relative one (third_party\dotnet, as CSHARP.md says) is made whole here.

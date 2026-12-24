@@ -218,10 +218,6 @@ struct Env {
     bool js = false;
     std::string jsDir;
     bool cs = false;
-    // Whether this server's C# may run here (`cs` in vimp.ini names it, or is 1). Asked before each resource's C#
-    // is loaded, whatever the server announced: a server that sends .net.dll files without HELLO_CS still gets
-    // nothing run. None: no C# runs.
-    bool (*csAllowed)() = nullptr;
     std::string csDir;
     std::string dotnetDir;
 };

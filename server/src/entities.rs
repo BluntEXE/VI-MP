@@ -160,14 +160,6 @@ pub fn entity_type_label(kind: u8) -> &'static str {
     }
 }
 
-/// Maps `vimp_world_mode` to replicated client convars (`players_only`, `empty_world`).
-pub fn world_mode_convars(mode: &str) -> (&'static str, &'static str) {
-    match mode.trim().to_ascii_lowercase().as_str() {
-        "local" => ("0", "0"),
-        _ => ("1", "1"), // `empty` and anything else: players only, empty world sphere
-    }
-}
-
 #[derive(Debug, Default)]
 pub struct ScriptEntities {
     rows: BTreeMap<u16, EntityView>,
@@ -379,11 +371,5 @@ mod tests {
         near(thinned(100, 50, 0), 30);
         near(thinned(50, 200, 0), 15);
         near(thinned(50, 100, u32::MAX - 1000), 30);
-    }
-
-    #[test]
-    fn world_mode_maps() {
-        assert_eq!(world_mode_convars("empty"), ("1", "1"));
-        assert_eq!(world_mode_convars("local"), ("0", "0"));
     }
 }

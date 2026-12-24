@@ -111,6 +111,20 @@ These bots emit replication stimuli, not a game-level verdict. Record the observ
 same-run client and server logs before marking an in-game result. A stimulus missing from the sender log makes
 that interval inconclusive, not a pass.
 
+## K1 — Motorbikes and bicycles
+
+With two players, ride both a motorbike and a bicycle through left and right bends, switch lean,
+brake to a stop and move off. Repeat near the observer and far enough away for the vehicle to
+stop simulating between updates. Cross a kerb, then lift the front wheel on clear pavement.
+Watch from the side for a flickering lean, tyres dipping into the road or a jump as the rider
+comes back. Compare the two recordings with the logs from that run. Separate assisted steps
+('carried') from full resets ('put back at once'). Record any seat change or collision separately.
+Repeat with variable latency so the newest pose crosses 100 and 150 ms in both directions.
+Look for a pitch step and for the nose swinging as the copy leans in or straightens up.
+Cross the prediction limit in a bend and while a distant bike is still being carried.
+Check for a jump across the remaining gap and an extra hop by the copy on the kerb.
+Check wheelies, stoppies and pedalling on both clients.
+
 ## Freeroam: a resource's scripted camera
 
 1. Start freeroam from a save with an opening shot. Confirm the first story-script termination releases
@@ -163,25 +177,27 @@ communication is not covered.
 
 ## Phase 2 — NPC Behavior & Handover (S9–S12)
 
+> People and traffic (phases 2 and 3) need `set vimp_worldsync on`: it is off by default, and then there are none.
+
 | Id | `server.cfg` convar | Default | 60 s log prefix | In-game test |
 | --- | --- | --- | --- | --- |
-| S9 | always on | on | `npcs:` | Knock down or scare a shared NPC; remote copy reacts |
+| S9 | `set vimp_worldsync on` | off | `npcs:` | Knock down or scare a shared NPC; remote copy reacts |
 | S10 | `set vimp_npc_handover on` | `off` | `npcs:` | Owner walks away or disconnects; nearby player takes over NPC without respawn |
-| S11 | always on | on | `npcs:` | Two players walk into same crowd; verify no double-spawned identical peds |
-| N2 | always on | on | `npcs:` | Two players, far apart, each with people around: walk together. The player with the higher id sees their own people go and the other's take their place (`npcs: player N shares people too and has the lower id`); count the people within 50 m on both screens: the same people, not twice as many. Walk apart again: each game fills its own area |
-| S12 | always on | on | `npcs:` | NPC seated in shared vehicle appears seated in remote copy |
+| S11 | `set vimp_worldsync on` | off | `npcs:` | Two players walk into same crowd; verify no double-spawned identical peds |
+| N2 | `set vimp_worldsync on` | off | `npcs:` | Two players, far apart, each with people around: walk together. The player with the higher id sees their own people go and the other's take their place (`npcs: player N shares people too and has the lower id`); count the people within 50 m on both screens: the same people, not twice as many. Walk apart again: each game fills its own area |
+| S12 | `set vimp_worldsync on` | off | `npcs:` | NPC seated in shared vehicle appears seated in remote copy |
 
 ## Phase 3 — Shared Traffic (S13–S16)
 
-> Handing people and cars over (S10, S12, S16) is not available for now, and its convars are ignored. Traffic and
-> parked cars are shared again, with one game making the cars where two players meet (T7).
+> Handing people and cars over (S10, S12, S16) is not available for now, and its convars are ignored. With
+> `vimp_worldsync` on, one game makes the cars where two players meet (T7).
 
 | Id | `server.cfg` convar | Default | 60 s log prefix | In-game test |
 | --- | --- | --- | --- | --- |
-| S13 | always on (`set vimp_traffic_max 12`, `set vimp_traffic_radius 150` tune it) | on | `traffic:` | Driven ambient traffic shared up to `vimp_traffic_max` (12); its driver is seated in the copy when the driver is among the people shared (`vimp_npc_max`) |
-| S14/S15 | always on (`set vimp_parked_max 16` tunes it) | on | `traffic:` | Parked cars shared up to `vimp_parked_max` (16); entering one matches existing entity |
-| T3 | always on | on | `traffic:` | A gets into a parked car near B and drives off: B sees one car leave, none stays behind (`traffic: we got into parked car N we shared`). B gets into a parked car of A's: the server logs `a player's car now, no longer traffic`; B walks off and A, near it, takes it over like any player's car |
-| T7 | always on | on | `traffic:` | Two players, far apart, walk together on a street with parked cars and traffic. The higher id sees its own cars go and the other's take their place (`traffic: player N shares cars too and has the lower id`); no two cars on the same parking spot, no car twice on the road. Walk apart again: each game fills its own area |
+| S13 | `set vimp_worldsync on` (`set vimp_traffic_max 12`, `set vimp_traffic_radius 150` tune it) | off | `traffic:` | Driven ambient traffic shared up to `vimp_traffic_max` (12); its driver is seated in the copy when the driver is among the people shared (`vimp_npc_max`) |
+| S14/S15 | `set vimp_worldsync on` (`set vimp_parked_max 16` tunes it) | off | `traffic:` | Parked cars shared up to `vimp_parked_max` (16); entering one matches existing entity |
+| T3 | `set vimp_worldsync on` | off | `traffic:` | A gets into a parked car near B and drives off: B sees one car leave, none stays behind (`traffic: we got into parked car N we shared`). B gets into a parked car of A's: the server logs `a player's car now, no longer traffic`; B walks off and A, near it, takes it over like any player's car |
+| T7 | `set vimp_worldsync on` | off | `traffic:` | Two players, far apart, walk together on a street with parked cars and traffic. The higher id sees its own cars go and the other's take their place (`traffic: player N shares cars too and has the lower id`); no two cars on the same parking spot, no car twice on the road. Walk apart again: each game fills its own area |
 | S16 | `set vimp_traffic_handover on` | `off` | `traffic:` | Owner drives away; nearby player takes over traffic vehicle |
 
 ## Phase 4 — Police & Crime (S17–S21)

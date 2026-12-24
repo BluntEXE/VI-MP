@@ -2051,7 +2051,7 @@ mod handover {
         use vimp_proto::{VehState, NODE_MOTION, NODE_NPC_REACT, NODE_VEHSTATE};
         let xs = [0.0, 200.0];
         let (mut w, ids, car) = setup(Conditions::PERFECT, 5, &xs);
-        w.core.cfg.npc_sync = true;  // off as the server ships for now; this reads a shared person's reaction
+        w.core.cfg.worldsync = true;  // off as the server ships for now; this reads a shared person's reaction
         let (a, ida) = (ids[0], w.id(ids[0]));
         let see = |w: &World, net: u16| w.core.entity_view(net).unwrap();
         let drive = |w: &mut World| {
@@ -4487,10 +4487,10 @@ fn utc_dates_and_file_safe_names() {
 
 /// People shared (HELLO_NPCS): a client that says so is answered with the most it may share, may claim that many
 /// ENTITY_PED entities (apart from its vehicles), and the others see them; one that did not say so claims none.
-/// `npc_sync` is off as the server ships for now (no answer, no people); on (tests only): shared.
+/// Only with `worldsync` on; off, as the server ships: no answer, no people.
 #[test]
 fn people_are_shared_after_hello_npcs_within_their_own_limit() {
-    assert!(!Config::default().npc_sync, "the game's own people are not shared for now");
+    assert!(!Config::default().worldsync, "no people or traffic unless the server asks for them");
     use vimp_proto::{blob, Item, ENTITY_PED};
     fn items(core: &mut Core, to: SocketAddr) -> Vec<Item> {
         core.take_out()
@@ -4504,7 +4504,7 @@ fn people_are_shared_after_hello_npcs_within_their_own_limit() {
     }
     for on in [true, false] {
         let mut cfg = Config::default();
-        cfg.npc_sync = on;
+        cfg.worldsync = on;
         cfg.npc_max = 3;
         let mut core = Core::new(cfg);
         core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 1), 0);
@@ -4530,7 +4530,7 @@ fn people_are_shared_after_hello_npcs_within_their_own_limit() {
         let answer = items(&mut core, addr(1))
             .into_iter()
             .any(|i| matches!(i, Item::Blob { kind: blob::KIND_HELLO_NPCS, ref data, .. } if data == &vec![3u8, blob::NPCS_DAMAGE]));
-        assert_eq!(answer, on, "answered with the limit only when npc_sync is on");
+        assert_eq!(answer, on, "answered with the limit only when worldsync is on");
         // Five people and a vehicle: three people (the limit) and the vehicle.
         for l in 0..5u16 {
             send(&mut core, Item::Claim { local: 0x1001 + l, kind: ENTITY_PED }, 110);
@@ -5239,7 +5239,7 @@ fn broken_world_objects_persist_for_late_joiners() {
 fn npc_handover_preserves_entity_when_owner_releases() {
     use vimp_proto::{blob, ENTITY_PED};
     let mut w = World::new(Conditions::PERFECT, 42);
-    w.core.cfg.npc_sync = true;
+    w.core.cfg.worldsync = true;
     w.core.cfg.npc_handover = true;
     let a = w.add("Ana");
     let b = w.add("Bea");
@@ -5279,8 +5279,7 @@ fn npc_handover_preserves_entity_when_owner_releases() {
 fn traffic_and_crime_sync_end_to_end() {
     use vimp_proto::blob;
     let mut w = World::new(Conditions::PERFECT, 43);
-    w.core.cfg.traffic_sync = true;
-    w.core.cfg.parked_sync = true;
+    w.core.cfg.worldsync = true;
     w.core.cfg.traffic_handover = true;
     let a = w.add("Ana");
     w.run(400, |w| w.walk(a, at(0.0)));
@@ -5358,7 +5357,7 @@ fn soak_one_hour_keeps_counters_bounded() {
 fn npc_silent_handover_removes_when_no_one_reports() {
     use vimp_proto::{blob, ENTITY_PED};
     let mut w = World::new(Conditions::PERFECT, 45);
-    w.core.cfg.npc_sync = true;
+    w.core.cfg.worldsync = true;
     w.core.cfg.npc_handover = true;
     let a = w.add("Ana");
     let b = w.add("Bea");
@@ -5395,8 +5394,7 @@ fn npc_silent_handover_removes_when_no_one_reports() {
 fn traffic_claims_expand_vehicle_quota() {
     use vimp_proto::{blob, ENTITY_VEHICLE};
     let mut w = World::new(Conditions::PERFECT, 46);
-    w.core.cfg.traffic_sync = true;
-    w.core.cfg.parked_sync = true;
+    w.core.cfg.worldsync = true;
     let a = w.add("Ana");
     w.run(400, |w| w.walk(a, at(0.0)));
     w.cl[a].send_blob(blob::KIND_HELLO_TRAFFIC, &[]);
@@ -5738,14 +5736,20 @@ fn a_game_that_never_reports_is_put_out_but_not_on_the_server_s_own_machine() {
     assert!(not_taken(&r).is_some_and(|s| s.contains("cannot be read")), "{:?}", r.core.log);
 }
 
-/// As the server ships for now: the game's own people, traffic and parked cars are not shared (HELLO_NPCS and
-/// HELLO_TRAFFIC get no answer); players' vehicles still are. Handing over stays off.
+/// vimp_worldsync, off as the server ships: HELLO_NPCS and HELLO_TRAFFIC get no answer, so no game shares its people,
+/// traffic or parked cars; on: both are answered. Players' vehicles are shared either way. Handing over stays off.
 #[test]
-fn ambient_people_and_traffic_are_not_shared_by_default() {
-    use vimp_proto::{blob, Item};
+fn worldsync_shares_people_and_traffic_together_or_neither() {
     let cfg = Config::default();
-    assert!(!cfg.npc_sync && !cfg.npc_handover && !cfg.traffic_sync && !cfg.parked_sync && !cfg.traffic_handover);
-    let mut core = Core::new(cfg);
+    assert!(!cfg.worldsync && !cfg.npc_handover && !cfg.traffic_handover);
+    for on in [false, true] {
+        worldsync_answers(on);
+    }
+}
+
+fn worldsync_answers(on: bool) {
+    use vimp_proto::{blob, Item};
+    let mut core = Core::new(Config { worldsync: on, ..Config::default() });
     core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 1), 0);
     let _ = core.take_out();
     let mut seq = 0u32;
@@ -5765,8 +5769,8 @@ fn ambient_people_and_traffic_are_not_shared_by_default() {
         })
         .collect();
     assert!(answered.contains(&blob::KIND_HELLO_VEHICLES), "players' vehicles are still shared");
-    assert!(!answered.contains(&blob::KIND_HELLO_NPCS), "the game's own people are not shared");
-    assert!(!answered.contains(&blob::KIND_HELLO_TRAFFIC), "the game's own traffic and parked cars are not shared");
+    assert_eq!(answered.contains(&blob::KIND_HELLO_NPCS), on, "the game's own people, worldsync {on}");
+    assert_eq!(answered.contains(&blob::KIND_HELLO_TRAFFIC), on, "its traffic and parked cars, worldsync {on}");
 }
 
 #[test]

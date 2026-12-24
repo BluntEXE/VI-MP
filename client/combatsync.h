@@ -774,6 +774,9 @@ void step(Ped me, uint64_t now) {
     if (g_myId) reactStep(now);
     bool report = g_cfg.damageSync && pvpOn();
     bool npcReport = g_cfg.damageSync && npcsync::damage();  // hits on shared people's copies (npcsync.h)
+    // What we did, for the blame: of our hits on copies, and of gameEventTriggered's on people (gameeventsync.h), which
+    // needs no PvP.
+    if (g_myId && (report || npcReport || scripts::gameEventsWanted())) noteMe(me, now);
     if ((!report && !npcReport && !g_cfg.deathSync) || !g_myId) return;
     if (g_cfg.deathSync && !g_deathSaid) {
         g_deathSaid = true;
@@ -784,7 +787,6 @@ void step(Ped me, uint64_t now) {
     uint64_t weapon = 0;
     Vehicle car{};
     if (report || npcReport) {
-        noteMe(me, now);
         weapon = wsync::sendable(me, currentWeapon(me));
         if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) car = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
     }

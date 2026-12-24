@@ -4069,11 +4069,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     const bool hasJs = std::any_of(scriptsList.begin(), scriptsList.end(), isJsFile);
     const bool hasCs = std::any_of(scriptsList.begin(), scriptsList.end(), isCsFile);
     if (hasJs && !js::ready()) logLine("scripts: " + name + ": its JavaScript files are left out (JavaScript is off here)");
-    // Client C# has no sandbox: it runs only for a server the player named in `cs`, checked here on the client,
-    // not trusted from the server (which could send .net.dll files to a game that never said HELLO_CS).
-    const bool csHere = hasCs && cs::ready() && g_env.csAllowed && g_env.csAllowed();
-    if (hasCs && !cs::ready()) logLine("scripts: " + name + ": its C# assemblies are left out (C# is off here)");
-    else if (hasCs && !csHere) logLine("scripts: " + name + ": its C# assemblies are left out (this server is not in cs= of vimp.ini)");
+    const bool csHere = hasCs && cs::ready();
+    if (hasCs && !csHere) logLine("scripts: " + name + ": its C# assemblies are left out (C# does not run here)");
     if ((hasJs && js::ready()) || csHere) {
         lua_rawgeti(L, LUA_REGISTRYINDEX, hostRef);
         lua_setglobal(L, "__host");

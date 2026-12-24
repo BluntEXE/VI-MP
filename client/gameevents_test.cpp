@@ -74,10 +74,13 @@ void people() {
     p.begin();
     auto s = p.look(a, 70, false);
     check(s.changed && s.damage == 30 && !s.died && !s.byPlayer, "a person lost 30");
-    check(p.ours(a, true, false), "the record names us for the first time");
-    check(!p.ours(a, true, false), "an old record is not a new hit");
-    check(p.ours(a, true, true), "unless we did something lately");
-    check(!p.ours(a, false, true), "no record: not ours");
+    check(p.ours(a, true, false, false, 30), "the record names us for the first time");
+    check(!p.ours(a, true, false, false, 30), "an old record is not a new hit");
+    check(p.ours(a, true, true, false, 30), "unless we did something lately");
+    check(!p.ours(a, false, false, false, 30), "no record and nothing of ours: not ours");
+    check(!p.ours(a, false, true, false, 30), "no record, a car of ours went by: not ours");
+    check(p.ours(a, false, true, true, 30), "no record, but our shot went there: ours");
+    check(!p.ours(a, false, true, true, 1), "a point lost with our shot near: not ours");
     p.end();
     check(p.size() == 1, "one that is gone is forgotten");
     p.hurt(a, 7, kPistol, 70);

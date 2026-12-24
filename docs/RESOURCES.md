@@ -20,12 +20,12 @@ resources there, then move the submodule to the new commit.
 ## Lua, JavaScript and C#
 
 Lua is the language every VI:MP server runs. A resource may also have JavaScript and C#, as in FiveM, with FiveM's
-APIs. Servers always run them; in players' games they are **off by default** for now.
+APIs. Servers always run them. In players' games C# is always on too, and JavaScript is **off by default** for now.
 
 | | Lua | JavaScript | C# |
 |---|---|---|---|
 | Server | always | always (Node.js) | always (.NET 10) |
-| Players' games | always | the player's `js=1` (V8) | only for the servers the player names in `cs=` |
+| Players' games | always | the player's `js=1` (V8) | always (.NET 10, in a locked process) |
 | Needs | nothing | the release's runtimes zip, on the server and for client JS on each player's PC | the same zip |
 
 A resource names its files in `fxmanifest.lua` the same way, whatever the language:
@@ -44,8 +44,8 @@ client_scripts { 'client.lua', 'client.js', 'MyResource.Client.net.dll' }
 - **Where it cannot run, it is skipped, not broken.** A server without Node.js starts the resource's Lua and says in
   the console what its JavaScript needs; a game with `js=0` runs the Lua only. So keep what a server cannot do without
   (checks, saving, permissions) in Lua or on the server side, and let JS or C# add to it.
-- **Client C# is not sandboxed**: a `.net.dll` in the game can read the player's files. That is why it runs only for
-  servers each player names, and why most players will not run it. Prefer Lua or JavaScript for client code.
+- **Client C# is locked up**: it has no files, network or programs of the player's PC, only what the game gives it
+  ([SECURITY.md](SECURITY.md)). It needs the runtimes zip and Windows: a player without them gets the Lua only.
 - **Publishing on resources.vimp.app:** a server resource may hold `.js` files. Compiled C# (`.dll`) is not accepted
   there, nor installed from there by the launcher, for now: share C# resources as source, or from your own site.
 - The guides: [JAVASCRIPT.md](JAVASCRIPT.md) (Node and npm packages, the client's V8, what is supported) and
@@ -126,8 +126,8 @@ to do without one.
 | `oxmysql` | FiveM's `MySQL.*` (oxmysql's and mysql-async's names) and `exports.oxmysql`, on the server's own database (below). Ensure it before the resources that use it |
 | `vimp-speedometer` | A speedometer for whoever drives, bottom right: the speed, a rev counter with shift lights and the gear (worked out from the speed and the car's top speed, like an automatic: GTA VI has no natives for either), and the engine's and body's health. `config.lua`: units, place, size, colour, passengers. A page (NUI): not in exclusive fullscreen |
 | `mysql-async` | Not ensured: only there so that `@mysql-async/lib/MySQL.lua` is found. The same as `oxmysql` |
-| `spawnmanager` | FiveM's exports (`addSpawnPoint`, `spawnPlayer`, `setAutoSpawn`...) for gamemodes that call them. It does nothing until a script uses it. A spawn point's `model` (a 64-bit key, `'0x...'`) is applied with `SetPlayerModel` |
-| `basic-gamemode` | The server's say on where players start (`Config.spawn`), which body they get (`Config.model`) and that they come back there after dying (`Config.respawn`), through `spawnmanager`. `config.lua`; with both nil that part does nothing and `vimp_spawn` alone places players. A player the game brings back on a hospital's roof after dying is put at that hospital's door (`Config.hospitals`). A server with its own spawn logic stops it |
+| `spawnmanager` | FiveM's exports (`addSpawnPoint`, `spawnPlayer`, `setAutoSpawn`...) for gamemodes that call them. It does nothing until a script uses it. A spawn point's `model` (a 64-bit key, `'0x...'`) is applied with `SetPlayerModel`. With auto-spawn on, a player who died on foot is brought back at the spawn point after `Config.RespawnDelay` (`config.lua`, 2 s) instead of waiting for the game's hospital; one who died in a vehicle or in the water waits for the game first |
+| `basic-gamemode` | The server's say on where players start (`Config.spawn`), which body they get (`Config.model`) and that they come back there after dying (`Config.respawn`), through `spawnmanager`. The player is moved as soon as the world is up, and the body follows about 4 s later. `config.lua`; with both nil that part does nothing and `vimp_spawn` alone places players. A player the game brings back on a hospital's roof after dying is put at that hospital's door (`Config.hospitals`). A server with its own spawn logic stops it |
 
 `playerblips`, `hardcap`, `sessionmanager` and `spawnmanager` are adapted from vimp (gecko-vimp), GPL-3.0-or-later
 (`THIRD_PARTY.md`). Its other resources are not included: `chat` and `playernames` are part of VI:MP itself;

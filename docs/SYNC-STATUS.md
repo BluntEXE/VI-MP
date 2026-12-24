@@ -129,7 +129,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| K1 | Motorbikes and bicycles: lean, wheelies, stoppies, pedalling | Untested | | 75 |
+| K1 | Motorbikes and bicycles: lean, wheelies, stoppies, pedalling | Untested | The tilt check wraps radians over a full turn. In road turns the copy preserves heading at each step toward the rider's pitch and roll. The assist fades as the prediction limit approaches. A distant bike already moving in bounded steps keeps that limit when the next pose is late. A bot replayed a recorded ride on each type with one player observing in game. The latest heading, tilt and wake changes still need an in-game check. Check tyre contact, wheelies, stoppies and pedalling with two live players | 75 |
 | K2 | Boats: wake, pitching on the waves, running aground | Untested | | 75 |
 | K3 | Jet skis, hovercraft, airboats | Untested | | 75 |
 | K4 | Helicopters: rotor, landing, hovering | Untested | | 75 |
@@ -155,8 +155,8 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| N1 | Pedestrians walking near a player | Off | Not shared for now (2026-12-20): each game deletes the game's own people, so every player sees players only. The code stays: up to 24 | 75 |
-| N2 | Two players on the same street, both games made people | Off | No people are shared for now, and each game deletes its own. When it comes back: one game makes the people where two players meet (the lower id); the other removes its own and shows those copies | 70 |
+| N1 | Pedestrians walking near a player | Off | With the server's `vimp_worldsync` on (off by default: no people at all). Up to 24 each, `vimp_npc_density` of the game's usual number. Not tested with two people since it came back | 75 |
+| N2 | Two players on the same street, both games made people | Off | With `vimp_worldsync` on: one game makes the people where two players meet (the lower id); the other removes its own and shows those copies | 70 |
 | N3 | The owner walks away or leaves | Off | | 75 |
 | N4 | An NPC in a scenario (sitting, smoking, on the phone) | Off | | 75 |
 | N5 | An NPC reacts to a player (flinch, hands up, flee, cower) | Off | | 75 |
@@ -175,13 +175,13 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
-| T1 | Moving traffic near a player | Off | Not shared for now (2026-12-20): each game keeps a world of players and their cars, and the game's own cars are deleted wherever they appear. The code stays: up to 12 cars within 150 m, poses with velocity, pitch and roll (#361) | 75 |
-| T2 | Parked cars | Off | Not shared for now (2026-12-20), with the moving traffic. The code stays: up to 16, a parked car that gets a driver or moves is driven traffic from then on (#361) | 75 |
+| T1 | Moving traffic near a player | Off | With the server's `vimp_worldsync` on (off by default: no traffic at all). `vimp_traffic_density` of the game's usual number, up to 12 cars within 150 m, poses with velocity, pitch and roll (#361) | 75 |
+| T2 | Parked cars | Off | With `vimp_worldsync` on, with the moving traffic: up to 16, a parked car that gets a driver or moves is driven traffic from then on (#361) | 75 |
 | T3 | A player takes a car from the traffic (pulls the NPC driver out) | Partial | Shown once: the car becomes that player's, no longer traffic | 50 |
 | T4 | Traffic reacts to a player (horn, swerve, brake, crash) | Partial | Seen through the cars' poses | 50 |
 | T5 | Traffic lights | Missing | | 0 |
 | T6 | Police, ambulances, fire trucks answering a call | Off | | 75 |
-| T7 | The traffic of two games overlaps | Off | No traffic is shared for now, and each game deletes its own. When it comes back: one game makes the cars where two players meet (the lower id); the other removes its own and shows those copies | 70 |
+| T7 | The traffic of two games overlaps | Off | With `vimp_worldsync` on: one game makes the cars where two players meet (the lower id); the other removes its own and shows those copies | 70 |
 
 ## The world
 
