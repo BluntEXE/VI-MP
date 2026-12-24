@@ -2047,7 +2047,7 @@
         {"name": "reason", "type": "string|nil", "desc": "Failure reason ('unknown weapon', 'refused', 'not allowed') when ok is false."}
       ],
       "summary": "Adds a GTA VI weapon item to the local player's inventory.",
-      "notes": "GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn.",
+      "notes": "GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none.",
       "example": "local ok, err = GiveWeaponToPed(PlayerPedId(), 'WEAPONSPEC_PISTOL', 120)"
     },
     {
@@ -2066,6 +2066,23 @@
       "summary": "Takes a GTA VI weapon item out of the local player's inventory.",
       "notes": "Every item of that weapon goes: it leaves the weapon wheel and the hand, and can be given again later with GiveWeaponToPed. Weapons a resource gave are removed; the game keeps the ones that came with the save, so check with HasPedGotWeapon. Removed by the item's GUID with _REMOVE_WEAPON_FROM_PED_BY_GUID.",
       "example": "local ok, err = RemoveWeaponFromPed(PlayerPedId(), 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT')"
+    },
+    {
+      "name": "DrawPedWeapon",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Must be the local player's ped (PlayerPedId())."},
+        {"name": "weapon", "type": "string|integer", "desc": "GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game was asked to put the weapon in the hand, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason ('not carried', 'refused', 'not allowed') when ok is false."}
+      ],
+      "summary": "Puts a weapon the local player carries in the hand, by the inventory item itself.",
+      "notes": "For an item that is in the inventory but on no place of the body, for which SetCurrentPedWeapon does nothing. True means the game was asked: read GetCurrentPedWeapon a moment later. With several items of the weapon each call starts at the next one. Not defined in older clients.",
+      "example": "local ok, err = DrawPedWeapon(PlayerPedId(), 'WEAPONSPEC_SPORTS_FISHINGROD_DEFAULT')"
     },
     {
       "name": "RemoveAllPedWeapons",

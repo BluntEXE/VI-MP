@@ -167,9 +167,10 @@ The default timeout is 5,000 ms unless the server replicates `vimp_callback_time
 | `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, ...)` | `ped`: `PlayerPedId()` or one `CreatePed` made, `dict`, `name: string\|hash`, `duration` (**ms**, `-1`: until stopped) | `ok: bool, reason?: string` | Whole body, with the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). On `PlayerPedId()`, on foot, the other players see it too. Blends, flag, rate and locks are not used. See [Emotes](#emotes) and [Peds](#peds). |
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
 | `CreateObject(model, x, y, z [, isNetwork, netMissionEntity, dynamic])`, `CreateObjectNoOffset` | `model: int\|string` (**64-bit model key**, or a name such as `'prop_bench_01a'`), coords (**meters**, or `vector3`), `dynamic` (default `false`: frozen) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. With `isNetwork` `true` the other players see it too, solid and where it is as it moves, until it is deleted or this player leaves; without it, it is in this game only. Attached to a player, a person or a vehicle (`AttachEntityToEntity`), it is attached there in the other games too. At most 64 shared a player. `GetModelKey(name)` gives a name's key. Map files: docs/MAPS.md. |
-| `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. |
+| `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. When the inventory refuses it with `ammo` rounds, it is asked again with no ammo, for an item that has none (a flashlight, binoculars, a fishing rod). Reasons: `unknown weapon`, `refused`, `not allowed`. |
 | `RemoveWeaponFromPed(ped, weapon)` | `ped` (must be `PlayerPedId()`), `weapon` (as `GiveWeaponToPed`) | `ok: bool, reason?: string` | Takes every item of that weapon out of the inventory: it leaves the weapon wheel and the hand, and can be given again later. Weapons a resource gave go; the game keeps the ones that came with the save, so check with `HasPedGotWeapon`. `true` means the game was asked. Reasons: `not carried`, `refused`, `not allowed`. |
 | `RemoveAllPedWeapons(ped)` | `ped` (must be `PlayerPedId()`); FiveM's second argument is not used | `ok: bool, reason?: string` | Takes every weapon item but the hands out of the inventory, as `RemoveWeaponFromPed` (the save's own weapons stay). `true` also when there was none. Reasons: `refused`, `not allowed`. |
+| `DrawPedWeapon(ped, weapon)` | `ped` (must be `PlayerPedId()`), `weapon` (as `GiveWeaponToPed`) | `ok: bool, reason?: string` | **VI:MP extension:** puts a weapon the player carries in the hand, by the inventory item itself, when `SetCurrentPedWeapon` does nothing for it. `true` means the game was asked. Reasons: `not carried`, `refused`, `not allowed`. See [Weapons in the inventory and on the body](#weapons-in-the-inventory-and-on-the-body). |
 | `CreateWorldMarker(type, x, y, z [, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha])` | `type: int\|string` (marker type hash or name: `'markertype_arrow'`, `'markertype_cylinder'` or `'markertype_ring'`, the three the game has), coords (meters), rotations (**degrees**, default `0`), scales (`0.01..500`, default `1`), `colour: string\|int` (game colour name such as `'COLOR_RED'`, or its hash; default `COLOR_RED`), `alpha` (`0..255`, default `255`) | `handle: integer \| false, reason?: string` | **VI:MP extension:** the game's own world marker, drawn until `DeleteWorldMarker` or the resource stops (also on rejoin and disconnect). Reasons: `unsupported`, `not ready`, `bad argument`, `too many` (32 per resource, 48 in all; the game allows 64 shared with its races), `refused`. A marker cannot be moved: delete it and make a new one. Wraps unnamed native `0x3EE3A8EDB00C611A`. See [World markers](#world-markers). |
 | `DeleteWorldMarker(handle)` | `handle` from `CreateWorldMarker` | `boolean` | **VI:MP extension:** removes one of this resource's markers (`0xAD5DE3C4D6CD6A2C`). |
 | `SetIdleCamEnabled(enabled)`, `IsIdleCamEnabled()` | `enabled: boolean` | — / `boolean` | **VI:MP extension:** the camera that circles an idle player. Off unless a resource turns it on, and off again when that resource stops. The slow-motion crash and kill cameras stay off either way. |
@@ -527,6 +528,43 @@ a change to allow for deferred sprites. Remove your blips as usual when stopping
 | `invalid_styles` | The game's style list is unavailable. |
 | `registration_failed`, `removal_failed` | The requested list change could not be verified. |
 | `game_fault` | A game call faulted. Further requests are disabled for the session. |
+
+### Weapons in the inventory and on the body
+
+In GTA VI a weapon is an inventory item, and it is also carried somewhere: in the hand or at a place on the body. The two
+can come apart: an item can stay in the inventory while it is on no place of the body. It is then not in the weapon wheel,
+and `SetCurrentPedWeapon` does nothing for it. Seen with a fishing rod after `N_0xea2bb98924c11e6c`
+(`_REMOVE_PED_WEAPONS_OF_TYPE`) took it off the player.
+
+`DrawPedWeapon(ped, weapon)` puts such an item in the hand, with the equip request the client already uses for the copies
+of the other players. This is for resources that take an item off the player and hand it back: job tools, duty weapons,
+rented gear, a holster or an inventory of the server's own.
+
+```lua
+local function inHand(weapon, ms)
+    local stop = GetGameTimer() + ms
+    repeat
+        Wait(50)
+        local _, held = GetCurrentPedWeapon(PlayerPedId(), Citizen.PointerValueInt(), 0, true)
+        if held and held & 0xFFFFFFFF == weapon then return true end
+    until GetGameTimer() > stop
+    return false
+end
+
+-- In a thread; `weapon` is the item's hash (0..0xFFFFFFFF). The usual way first, then by the item.
+local function draw(weapon)
+    SetCurrentPedWeapon(PlayerPedId(), weapon, true, 0, false, false)
+    if inHand(weapon, 600) then return true end
+    if type(DrawPedWeapon) ~= 'function' then return false, 'unsupported' end  -- an older client
+    local ok, why = DrawPedWeapon(PlayerPedId(), weapon)
+    if not ok then return false, why end
+    return inHand(weapon, 1000)
+end
+```
+
+- `true` means that the game was asked, not that the weapon is in the hand: read `GetCurrentPedWeapon` a moment later.
+- When the player carries several items of that weapon, each call starts at the next one, so asking again is worth it.
+- It gives nothing: a weapon the player does not carry answers `not carried`. Give it first with `GiveWeaponToPed`.
 
 ### World markers
 

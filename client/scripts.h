@@ -134,6 +134,9 @@ struct Env {
     // out of the inventory of the player's own ped. The items asked to go (0: none carried), -1 the game refused or
     // has no way to, -2 not our ped, or this build's inventory is not the dump's.
     int (*removeWeapon)(Entity ped, uint32_t item) = nullptr;
+    // DrawPedWeapon: puts the weapon `item`, which the player's own ped carries, in its hand. 1 or 2 asked of the game,
+    // 0 not carried, -1 the game refused, -2 not our ped, or this build's inventory is not the dump's.
+    int (*drawWeapon)(Entity ped, uint32_t item) = nullptr;
     // CreateWorldMarker / DeleteWorldMarker: the game's own world marker (the arrow, ring or chevron it draws at a
     // place, as in its races). createMarker returns the game's marker id (>= 0), or -1 when it was not made;
     // removeMarker takes that id back and says whether the game accepted it. Angles are radians, sizes and
