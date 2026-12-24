@@ -420,11 +420,12 @@ void drop(const std::string& res) {
             for (const auto& route : routes->second) frame(TO_RAW_ROUTE, {&res, &route, &disabled});
         g_rawRoutes.erase(routes);
     }
+    // While it is still in g_pages: focus() ignores a resource without a page, and the game would never get its keys back.
+    if (g_focusRes == res) focus(res, false, false);
     if (!g_pages.erase(res)) {
         if (duiFiles && !g_failed) frame(TO_DROP, {&res});
         return;
     }
-    if (g_focusRes == res) focus(res, false, false);
     g_media.drop(res);
     frame(TO_DROP, {&res});
     shownChanged();
