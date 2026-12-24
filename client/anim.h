@@ -280,6 +280,44 @@ struct DownStart {
 };
 inline DownStart downStart(float offM, float speedMps) { return {offM > kDownPlaceM, speedMps > kDownThrowMps}; }
 
+// Getting up. TASK_KNOCKED_OUT plays the game's own get-up when its time ends (read from the exe: the task makes it,
+// game+0x4697270), so the copy is only told that its time is over and then left alone until it stands. Then, as before
+// the get-up was played, its tasks are cleared at once: without that it often stood there and took no walk order.
+constexpr uint64_t kUpStartMs = 800;   // still lying this long, with no get-up playing: stood up at once
+constexpr uint64_t kUpGraceMs = 200;   // neither lying nor getting up: between the two for a moment, or done
+constexpr uint64_t kUpMaxMs = 3500;    // the whole of it, at most
+constexpr float kUpLeaveM = 1.5f;      // its player went this far from where it got up: cut, or the copy stays behind
+struct GetUp {
+    enum Do : uint8_t { WAIT, STOOD, LEFT, NONE, LONG };  // all but WAIT: it is over now (and why)
+    uint64_t at = 0, sinceNeither = 0;
+    float from[2] = {};
+    bool played = false;  // the get-up animation was seen
+
+    void start(uint64_t now, float x, float y) {
+        *this = GetUp{};
+        at = now;
+        from[0] = x;
+        from[1] = y;
+    }
+    // Each frame: whether the copy lies (a ragdoll) or gets up, and where its player is.
+    Do step(uint64_t now, bool lies, bool gettingUp, float x, float y) {
+        if (gettingUp) played = true;
+        if (std::hypot(x - from[0], y - from[1]) > kUpLeaveM) return LEFT;
+        if (now - at >= kUpMaxMs) return LONG;
+        if (gettingUp || lies) {
+            sinceNeither = 0;
+            return !gettingUp && !played && now - at >= kUpStartMs ? NONE : WAIT;
+        }
+        if (played) return STOOD;
+        if (!sinceNeither) sinceNeither = now;
+        return now - sinceNeither >= kUpGraceMs ? NONE : WAIT;
+    }
+};
+inline const char* getUpText(GetUp::Do d) {
+    return d == GetUp::STOOD ? "got up with the game's animation" : d == GetUp::LEFT ? "was stood up at once: its player walked off"
+         : d == GetUp::NONE ? "was stood up at once: no get-up animation" : "was stood up at once: its get-up took too long";
+}
+
 struct BoardOut {
     Act act = A_NONE;
     uint16_t veh = 0;
