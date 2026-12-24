@@ -285,6 +285,12 @@ struct HandOver {
     // on a straight), 2 m off. A slid copy does set off: its own speed in the frames between was 0.04 of its player's
     // after 0.2 s, 0.17 after 0.3 and 0.42 after 0.5 (2026-12-23).
     static constexpr float kFarM = 0.5f, kNearM = 0.25f;
+    // Its fight over, a copy whose player stands is still held for this long: half of the fights on the run ended with one that
+    // went up to 3 m past its player in the first 1.5 s, turned round and walked back (2026-12-24).
+    static constexpr uint64_t kAfterMs = 4000;
+    static bool holds(bool fights, uint64_t overAt, float playerMps, uint64_t now) {
+        return fights || (overAt && now - overAt < kAfterMs && playerMps < kMovesMps);
+    }
     uint64_t began = 0, freeAt = 0;
     int frame = 0;
     bool lags = false, back = false;
