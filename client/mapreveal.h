@@ -19,9 +19,10 @@
 //    open-addressing table (capacity, a power of two, at +0xAB5D228; the 16-byte entries at +0xAB5D230, the
 //    volume's id at +0, 0: empty). After _SET_MINIMAP_FOW_SHOULD_UPDATE(1, map) (0x0815AC2C9CD55EF4) each id is
 //    given to 0xD914996C71387FF6(id, map), map 0x36548962. 2 s after the screen is up, and again every 5 minutes for
-//    volumes loaded since. The first native has a frame of its own and the volumes take 2 ms a frame at most, 512
-//    entries at most: in the game (2026-12-24) one frame of about 0.5 s came with the start of the work and none of
-//    100 ms after it, and which call it came from is not known. The "fog lifted" line says how long each part took.
+//    volumes loaded since. The volumes take 2 ms a frame at most, 512 entries at most.
+//    The game still stands still for about 0.45 s, once, in the frame after the first pass that uncovers something;
+//    the calls themselves take no time. Lifting one volume behind the loading screen did not take it away: it came
+//    back with the rest (both seen in the game, 2026-12-24, 3 joins each). "fog lifted" says how long each part took.
 //    By itself only in a new game (freeroam ended its prologue): the player's own save (vimp play --save, --story)
 //    keeps the map as they uncovered it, since the game may write what we lift into it.
 //
