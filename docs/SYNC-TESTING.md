@@ -21,7 +21,7 @@ You do not have to do everything: **one round, well looked at, is a useful repor
 
 1. Take the `VI-MP-v<version>-windows-x64.zip` of the newest beta from
    [Releases](https://github.com/VI-MP/VI-MP/releases) and unzip it in a new folder. It has everything this page
-   uses. The first version with `server\sync-test.cfg` is the one after 0.3.9-beta.1.
+   uses. No `server\sync-test.cfg` in it? That version is too old (0.3.9-beta.2 and before): take a newer one.
 2. Open `vimp.exe` once and finish the quick setup ([PLAYING.md](PLAYING.md)). Back up your saves.
 3. Run `.\vimp.exe config auto_update notify`, so the version does not change halfway (`auto` puts it back): the game,
    the server and the bots must be the same one.
