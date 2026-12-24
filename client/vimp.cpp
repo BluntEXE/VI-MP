@@ -11852,7 +11852,7 @@ void scriptMain() {
     }).detach();
     integrity::start(g_self, &g_keepAlive);  // scans only once a server asks (HELLO_INTEGRITY)
     scriptRegister(g_self, spawnWorker);  // the test car and the scripts' cars, on a fiber of their own
-    static_assert(player_spawn::kSlots == 4, "a fiber for each slot");
+    static_assert(player_spawn::kSlots == 8, "a fiber for each slot");
     scriptRegister(g_self, spawnFiber<0>);  // the remotes' copies, one each
     scriptRegister(g_self, spawnFiber<1>);
     scriptRegister(g_self, spawnFiber<2>);
@@ -11861,7 +11861,6 @@ void scriptMain() {
     scriptRegister(g_self, spawnFiber<5>);
     scriptRegister(g_self, spawnFiber<6>);
     scriptRegister(g_self, spawnFiber<7>);
-    static_assert(player_spawn::kSlots == 8, "a fiber for each slot");
     scriptRegister(g_self, mapWorker);    // the props of resources' map files (mapper.h)
     while (true) {
         tick();
