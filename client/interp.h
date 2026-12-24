@@ -203,6 +203,13 @@ inline bool bikeCompressed(float dz, float rollError, float yawError) {
     return dz > 0.035f && std::fabs(rollError) < 0.26f && std::fabs(std::remainder(yawError, kTwoPi)) < 0.07f;
 }
 
+// The bank for this frame. With its suspension compressed a bike is not leaned further, but the bank it has is held:
+// let go, it fell 4 degrees towards upright in one frame, was leaned again in the next, and shook 20 to 35 times a second.
+inline float bikeBank(float roll, float previous, float target, uint64_t frameMs, float assist, float maxRate,
+                      bool compressed) {
+    return bikeLean(roll, previous, target, frameMs, compressed ? 0.f : assist, maxRate);
+}
+
 // Predict up to 50 ms, then ease the extra tilt back to zero by 100 ms.
 // Fade after clamping so even a fast lean loses no more than 0.002 rad per ms.
 inline float bikeTilt(float angle, float rate, int ageMs) {

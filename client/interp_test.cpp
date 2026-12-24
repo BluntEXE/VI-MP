@@ -314,6 +314,29 @@ int main(int argc, char** argv) {
           !interp::bikeCompressed(.02f, .12f, .03f) && !interp::bikeCompressed(-.2f, .12f, .03f) &&
           !interp::bikeCompressed(.08f, -.27f, .02f) && !interp::bikeCompressed(.08f, .1f, -.08f),
           "give low bikes room to settle but keep correcting large turns or banks");
+    // A compressed bike in a long bend. Its own physics takes 2.5 degrees off a bank just written and 4.4 off one it was
+    // left with (recorded in the game). The bank shown must settle, not fall and be put back.
+    for (float sign : {-1.0f, 1.0f}) {
+        const float target = sign * 41.4f * deg;
+        float shown = sign * 29.0f * deg, prev = shown, least = 1e9f, most = -1e9f;
+        bool held = false;
+        for (int i = 0; i < 120; ++i) {
+            const bool low = interp::bikeCompressed(.2f, shown - target, .01f);
+            const float rate = held ? interp::bikeTiltRate(0) : 0.0035f;
+            const float bank = interp::bikeBank(shown, prev, target, 17, 1.f, rate, low);
+            const bool write = std::fabs(bank - shown) > 0.015f;
+            held = low;
+            prev = write ? bank : shown;
+            shown = prev - sign * (write ? 2.5f : 4.4f) * deg;
+            if (i < 60) continue;
+            least = std::min(least, std::fabs(shown));
+            most = std::max(most, std::fabs(shown));
+        }
+        check(most - least < 0.5f * deg && least > 24.0f * deg, "a compressed bike holds its bank through a bend");
+        // The rider straightens: the copy is left to come up by itself.
+        const float up = interp::bikeBank(sign * .4f, sign * .45f, sign * .2f, 17, 1.f, 0.0035f, true);
+        check(sign * up == .4f, "a held bank does not keep a bike down");
+    }
     for (int end : {1, 120, 300, 450}) {
         float prev = 1.f;
         bool decreasing = true;
