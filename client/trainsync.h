@@ -2,18 +2,18 @@
 // our game's trains are. Theirs: while the server passes us another player's, ours go where theirs are. The game runs
 // trains again (population.h turns them off) once the server has said HELLO_TRAINS (vimp_worldsync on). A train is never shared as a vehicle,
 // and nothing here makes one. Included by vimp.cpp. Log: "trains:" lines.
-// The natives, each read in this build's exe (none seen in the game yet); all do nothing with what is no train:
+// The natives, each read in this build's exe (seen in the game: the first three and the last); all do nothing with what is no train:
 // GET_TRAIN_CAR (any of its cars) -> the first one; SET_TRAIN_SPEED (car, m/s): the whole train, at once;
 // SET_MISSION_TRAIN_COORDS (car, position, heading): the game puts the train on the track there a little later, any
-// train and not only a script's; SET_TRAIN_STOPS_FOR_STATIONS (car, bool); SET_RANDOM_TRAINS (bool); DELETE_ALL_TRAINS:
-// the game's own, not a script's.
+// train and not only a script's; SET_TRAIN_STOPS_FOR_STATIONS (car, bool); SET_RANDOM_TRAINS (bool): off, it
+// also takes away the trains there are.
 #pragma once
 #include "trains.h"
 
 namespace trainsync {
 
 constexpr uint64_t kFirst = 0x5E32AF5A98E5F836ull, kSpeed = 0x0833504420459440ull, kPut = 0xADCBB200795B4854ull,
-                   kStations = 0x55E0FF6EBE7D3FC8ull, kRandom = 0x817D5675EEA93911ull, kDeleteAll = 0x7A0E80085CEDF5ECull;
+                   kStations = 0x55E0FF6EBE7D3FC8ull, kRandom = 0x817D5675EEA93911ull;
 constexpr uintptr_t kTypeAt = 0xFA;  // docs/ENGINE-ADDRESSES.md
 constexpr float kOnItM = 16.0f;      // on foot this close to a car's middle: we may stand on it
 
@@ -71,12 +71,6 @@ bool stations(Entity car, bool stop) {
         vh::invoke<void>(kStations, car, stop ? TRUE : FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return fault("SET_TRAIN_STOPS_FOR_STATIONS"), false; }
-}
-bool deleteAll() {
-    __try {
-        vh::invoke<void>(kDeleteAll);
-        return true;
-    } __except (EXCEPTION_EXECUTE_HANDLER) { return fault("DELETE_ALL_TRAINS"), false; }
 }
 void random(bool on) {
     if (g.random == on) return;
@@ -175,11 +169,10 @@ void step(Ped me, uint64_t now) {
     }
     const std::vector<trains::Ours> ours = read();
     if (following) {
-        bool more = false, wipe = false;
-        const auto orders = g.follow.step(now, sharedNow(now), ours, more, wipe);
+        const Vector3 p = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+        const auto orders = g.follow.step(now, sharedNow(now), {p.x, p.y, p.z}, ours);
         // Never SET_RANDOM_TRAINS(false) here: it also takes away the trains there are, those that follow too.
         random(true);
-        if (wipe) logf("trains: player %u has %zu, we have %zu: the rest run on their own", g.whose, g.follow.theirs(), ours.size());
         for (const trains::Order& o : orders)
             for (Mine& m : g.mine) {
                 if (m.slot != o.slot) continue;
