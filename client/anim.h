@@ -465,6 +465,8 @@ inline DownStart downStart(float offM, float speedMps) { return {offM > kDownPla
 // Getting up. TASK_KNOCKED_OUT plays the game's own get-up when its time ends (read from the exe: the task makes it,
 // game+0x4697270), so the copy is only told that its time is over and then left alone until it stands. Then, as before
 // the get-up was played, its tasks are cleared at once: without that it often stood there and took no walk order.
+// Seen in the game (24-12): that get-up never starts on a ped knocked out by a script. It lies on for as long as it is left,
+// whatever it is told, so what ends this is NONE, and it stands without an animation.
 constexpr uint64_t kUpStartMs = 800;   // still lying this long, with no get-up playing: stood up at once
 constexpr uint64_t kUpGraceMs = 200;   // neither lying nor getting up: between the two for a moment, or done
 constexpr uint64_t kUpMaxMs = 3500;    // the whole of it, at most
