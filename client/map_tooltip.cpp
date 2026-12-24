@@ -18,7 +18,7 @@
 namespace map_tooltip {
 namespace {
 using Caption = void(__fastcall*)(void*, const char*, uint32_t);
-using Resolve = const char* (*)(const char*, uint32_t);
+using Resolve = const char* (__fastcall*)(const char*, uint32_t);
 std::atomic<void*> original{};
 std::atomic<bool> ready{}, active{};
 Resolve resolve = nullptr;
