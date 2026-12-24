@@ -1973,7 +1973,8 @@
     }
     if (e.target.closest && e.target.closest('#addsrv')) { if (e.key === 'Enter') addServer(); if (e.key === 'Escape') toggleAdd(false); return; }
     if (e.target.id === 'join-pw') { if (e.key === 'Enter') connect(); return; }
-    if (st.view === 'settings' || st.view === 'host') return;
+    // The keys below act on the server list: on any other page the picked server is not in sight.
+    if (st.view !== 'all') return;
     // Remove all waits for its button: Escape cancels, nothing else does anything meanwhile.
     if (st.confirm) { if (e.key === 'Escape') { st.confirm = null; drawConfirm(); } return; }
     if (e.key === 'Delete' && e.target.tagName !== 'INPUT') { const s = st.servers.find((x) => x.id === st.sel); if (s && removable(s)) removeOne(s); return; }
