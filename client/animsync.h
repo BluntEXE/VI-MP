@@ -1875,8 +1875,9 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
         const float at[2] = {c.x, c.y};
         const bool fights = rm.meleeOn && !(p.flags & (F_JUMP | F_FALL | F_CLIMB | F_SWIM | F_VEHICLE));
+        const float way = std::hypot(p.vel[0], p.vel[1]) < anim::HandOver::kMovesMps ? p.heading : std::atan2(-p.vel[0], p.vel[1]);
         // Turned the way it is to walk. Its walk order is given in this same frame (drive, vimp.cpp).
-        if (rm.handOver.slides(at, p.vel, std::hypot(p.pos[0] - c.x, p.pos[1] - c.y), fights, now)) meleeSlide(rm, p, std::atan2(-p.vel[0], p.vel[1]), now);
+        if (rm.handOver.slides(at, p.vel, std::hypot(p.pos[0] - c.x, p.pos[1] - c.y), fights, now)) meleeSlide(rm, p, way, now);
     }
     if (!rm.meleeOn || !rm.melee.target) return false;
     if (now - rm.meleeAt > 8000) {  // no news for 8 s: its end was lost (or it left)

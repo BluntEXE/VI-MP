@@ -287,26 +287,33 @@ struct HandOver {
     static constexpr float kFarM = 0.5f, kNearM = 0.25f;
     uint64_t began = 0, freeAt = 0;
     int frame = 0;
-    bool lags = false;
+    bool lags = false, back = false;
     float freeFrom[2] = {};
+    uint64_t seenAt = 0;
+    float seenOff = 0;
 
     void begin(uint64_t now) { *this = {}, began = now; }
     // Every frame, with where the copy is, how fast its player goes, how far off it is and if they fight. True: slide it
     // this frame.
     bool slides(const float at[2], const float vel[2], float offM, bool fights, uint64_t now) {
         const float mps = std::hypot(vel[0], vel[1]);
-        if (lags && (!fights || offM < kNearM || mps < kMovesMps)) return *this = {}, false;
-        if (!lags && fights && offM > kFarM && mps >= kMovesMps) {
+        // It runs away from its player, who stands: every overrun of the fights was one (4.9 m at most), whatever became
+        // of its order to stop. One that comes nearer is left to walk.
+        const bool leaves = seenAt && now > seenAt && now - seenAt < 100 && (offM - seenOff) * 1000.0f >= kMovesMps * static_cast<float>(now - seenAt);
+        seenAt = now, seenOff = offM;
+        if (lags && (!fights || offM < kNearM || (mps < kMovesMps && !back))) return *this = {}, false;
+        if (!lags && fights && offM > kFarM && (mps >= kMovesMps || leaves)) {
             if (!began) begin(now);
             lags = true;
+            back = mps < kMovesMps;
         }
         if (!began) return false;
         if (!lags && now - began >= kMs) return began = 0, false;
-        if (mps < kMovesMps) return frame = 0, freeAt = 0, false;
+        if (mps < kMovesMps && !back) return frame = 0, freeAt = 0, false;
         const int f = frame++ % 6;
-        if (f == 0 && freeAt && now > freeAt) {
+        if (!lags && f == 0 && freeAt && now > freeAt) {
             const float own = ((at[0] - freeFrom[0]) * vel[0] + (at[1] - freeFrom[1]) * vel[1]) / mps * 1000.0f / static_cast<float>(now - freeAt);
-            if (!lags && own >= kOwnShare * mps) return began = 0, false;
+            if (own >= kOwnShare * mps) return began = 0, false;
         }
         if (f == 4) freeAt = now, freeFrom[0] = at[0], freeFrom[1] = at[1];
         return f < 4;

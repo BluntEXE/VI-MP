@@ -734,6 +734,32 @@ static void keepsUp() {
     CHECK(h.slides(at, runs, 0.6f, true, 3000) && !h.slides(at, stands, 0.6f, true, 3016));  // its player stands
 }
 
+// Its player stands and it runs on past them at 5.5 m/s for 1 s, whatever it was told: how far at the most, and at the end.
+static void runsPast(bool fights, float& most, float& end) {
+    HandOver h;
+    const float stands[2] = {};
+    float off = most = 0;
+    for (uint64_t t = 0; t < 1200; t += 16) {
+        const float at[2] = {off, 0};
+        if (h.slides(at, stands, off, fights, 1000 + t)) off -= slideStep(off, 0.12f, 0, 0.016f);
+        else if (t < 1000) off += 5.5f * 0.016f;
+        most = std::fmax(most, off);
+    }
+    end = off;
+}
+
+static void comesBack() {
+    float most, end;
+    runsPast(false, most, end);
+    CHECK(end > 5.0f);  // out of a fight: follow.h's matter
+    runsPast(true, most, end);
+    CHECK(most < 1.0f && end < 0.7f);
+    HandOver h;
+    const float at[2] = {}, stands[2] = {};
+    for (int i = 0; i < 20; ++i) CHECK(!h.slides(at, stands, 1.6f - 0.03f * i, true, 1000 + 16 * i));  // it walks up to its player
+    for (int i = 0; i < 20; ++i) CHECK(!h.slides(at, stands, 0.6f + 0.002f * i, true, 2000 + 16 * i));  // it drifts
+}
+
 static void oldOrder() {
     CHECK(oldOrderGoesOn(true, false));    // struck as it walked: that order is ended with the reaction
     CHECK(!oldOrderGoesOn(false, false));  // struck standing: nothing to end
@@ -769,6 +795,7 @@ int main() {
     headings();
     handOver();
     keepsUp();
+    comesBack();
     oldOrder();
     guardLeft();
     glides();
