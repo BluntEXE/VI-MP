@@ -21,6 +21,11 @@
 ---@field reject fun(self: VimpPromise, reason?: any)
 ---@field next fun(self: VimpPromise, callback: function)
 
+---@class (exact) VimpCallbackOptions
+---@field name string #Callback name in this resource, 1 to 128 bytes.
+---@field timeout? integer #1 to 2147483647 ms. Defaults to vimp_callback_timeout_ms or 5000.
+---@field cooldown? integer #0 to 2147483647 ms per resource, callback name and peer. Omit or set to 0 to bypass the cooldown.
+
 ---@class VimpStateBag
 ---@field [string] any
 ---@field set fun(self: VimpStateBag, key: string, value: any, replicate: boolean)

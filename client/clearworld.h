@@ -517,7 +517,7 @@ void newCarsStep(Ped me, uint64_t now) {
             continue;
         }
         ++done;
-        if (keep.count(p)) {
+        if (keep.count(p) || trainsync::isTrainAt(p)) {  // a train goes whole or not at all
             ++g_newCars.kept;
             continue;
         }

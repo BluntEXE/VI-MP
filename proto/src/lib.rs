@@ -227,8 +227,8 @@ pub const NODE_RIDE: u8 = 28;
 /// On a player, from its owner: the room of an interior it is in (`indoors`; client/indoors.h). The server passes it on
 /// as any node; an older client ignores it.
 pub const NODE_INDOORS: u8 = 29;
-/// On a vehicle, from its owner: the trailer it tows (`tow`; client/tow.h). The server passes it on as any node, and lets
-/// no one push that trailer away while the truck has a driver; an older client ignores it.
+/// On a vehicle, from its owner: the trailer it tows, or the car on its tow truck hook (`tow`; client/tow.h). The server
+/// passes it on as any node, and lets no one push that vehicle away while the truck has a driver; an older client ignores it.
 pub const NODE_TOW: u8 = 30;
 /// On a vehicle, from its owner: how full its petrol tank is (`fuel`; client/fuel.h). The server passes it on as any node;
 /// an older client ignores it.
@@ -258,13 +258,20 @@ pub fn read_emote(b: &[u8]) -> Option<(u32, u32, u32, u32)> {
     Some((v(0)?, v(1)?, v(2)?, v(3)?)).filter(|e| e.0 != 0 && e.1 != 0)
 }
 
-/// NODE_TOW: `u16` the trailer's net id, 0 none.
-pub fn tow(trailer: u16) -> Vec<u8> {
-    trailer.to_le_bytes().to_vec()
+/// How a NODE_TOW holds what it tows: a trailer's hitch, or a tow truck's hook.
+pub const TOW_TRAILER: u8 = 0;
+pub const TOW_HOOK: u8 = 1;
+
+/// NODE_TOW: `u16` the net id of what it tows, 0 none; `u8` TOW_TRAILER or TOW_HOOK (absent from an older client: a trailer).
+pub fn tow(towed: u16, how: u8) -> Vec<u8> {
+    let id = towed.to_le_bytes();
+    vec![id[0], id[1], how]
 }
 
-pub fn read_tow(b: &[u8]) -> Option<u16> {
-    Some(u16::from_le_bytes([*b.first()?, *b.get(1)?]))
+/// The id and how it is held; a kind this build does not know reads as TOW_TRAILER.
+pub fn read_tow(b: &[u8]) -> Option<(u16, u8)> {
+    let how = if b.get(2) == Some(&TOW_HOOK) { TOW_HOOK } else { TOW_TRAILER };
+    Some((u16::from_le_bytes([*b.first()?, *b.get(1)?]), how))
 }
 
 pub const GRIME_BLOODY: u8 = 1;
@@ -324,8 +331,9 @@ mod ride_tests {
     /// The bytes client/tow_test.cpp checks too.
     #[test]
     fn tow_bytes() {
-        assert_eq!(tow(0x0102), [2, 1]);
-        assert_eq!((read_tow(&[2, 1]), read_tow(&[2])), (Some(0x0102), None));
+        assert_eq!(tow(0x0102, TOW_HOOK), [2, 1, 1]);
+        assert_eq!(read_tow(&tow(0x0102, TOW_HOOK)), Some((0x0102, TOW_HOOK)));
+        assert_eq!((read_tow(&[3, 1]), read_tow(&[3, 1, 77]), read_tow(&[2])), (Some((0x0103, 0)), Some((0x0103, 0)), None));
     }
 
     /// The bytes client/emote_test.cpp checks too.

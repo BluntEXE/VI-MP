@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **261** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **267** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 261 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 267 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 25 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,558 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 63 named by VI:MP |
 | Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
@@ -45,6 +45,9 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 
 | Function | Why VI:MP wraps/extends it |
 |---|---|
+| `RegisterClientCallback` | Registers a Lua callback that the server can call in this resource. |
+| `TriggerServerCallback` | Calls a server Lua callback and passes the result to fn. Timeout and cooldown are optional. |
+| `TriggerServerCallbackAwait` | Calls a server Lua callback with optional timeout and cooldown, waiting in the current coroutine. |
 | `GetEntityHandleFromStateBagName` | Resolves an entity state bag name against the current entity registry. |
 | `GetEntityStateBagNameFromHandle` | Resolves the state bag name for a live entity without creating a bag. |
 | `PlayerId` | Returns the local player's client-side player index. |

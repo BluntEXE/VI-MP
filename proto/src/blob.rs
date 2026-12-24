@@ -483,6 +483,13 @@ pub const KIND_HELLO_DAMAGE: u8 = 84;
 /// Server to client (see `damage`): a player or a shared person you see, or that you hit, was hurt or died. Never to
 /// the victim, nor to the player whose game runs the person: they see it themselves.
 pub const KIND_DAMAGE: u8 = 85;
+/// Empty both ways, after WELCOME. Client: "I tell where my game's trains are, and
+/// put them where I am told". Server, in answer: "I pass KIND_TRAINS on", only with vimp_worldsync on. With no answer the game runs no trains.
+pub const KIND_HELLO_TRAINS: u8 = 86;
+/// Client to server, about four times a second (see `trains`): where my game's trains are. The server passes it, with
+/// `u16` the sender's id before it, to the players who follow the sender: for each, the lowest id of those in its routing
+/// bucket who share trains and are within 1500 m of it (server/src/trains.rs).
+pub const KIND_TRAINS: u8 = 87;
 /// Empty both ways after HELLO_VEHICLES. The session can exchange full vehicle equipment.
 pub const KIND_HELLO_TUNING: u8 = 70;
 /// Both ways, reliable. Owner's proposal or server's accepted revision (see `tuning`).
@@ -1215,6 +1222,54 @@ pub fn read_veh_doors(b: &[u8]) -> Option<(u16, u8, u8)> {
     (moved != 0).then_some((u16::from_le_bytes([h[0], h[1]]), moved, h[3] & moved))
 }
 
+/// One of a game's trains, by its first car.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Train {
+    /// Which one, for as long as its game has it.
+    pub slot: u8,
+    pub model: u64,
+    pub cars: u8,
+    pub pos: [f32; 3],
+    /// Radians.
+    pub heading: f32,
+    /// m/s the way its first car faces; under 0: backwards.
+    pub speed: f32,
+}
+
+pub const MAX_TRAINS: usize = 8;
+const TRAIN_BYTES: usize = 30;
+
+/// KIND_TRAINS: u32 when (the server's clock, ms), u8 how many (at most MAX_TRAINS), then for each u8 slot, u64 the first
+/// car's model, u8 cars, 3 f32 position, f32 heading, f32 speed. Longer data is read as far as it is known.
+pub fn trains(at: u32, list: &[Train]) -> Vec<u8> {
+    let list = &list[..list.len().min(MAX_TRAINS)];
+    let mut v = at.to_le_bytes().to_vec();
+    v.push(list.len() as u8);
+    for t in list {
+        v.push(t.slot);
+        v.extend(t.model.to_le_bytes());
+        v.push(t.cars);
+        v.extend(t.pos.iter().chain([&t.heading, &t.speed]).flat_map(|f| f.to_le_bytes()));
+    }
+    v
+}
+
+/// None: cut short, too many, or a number that is none.
+pub fn read_trains(b: &[u8]) -> Option<(u32, Vec<Train>)> {
+    let at = u32::from_le_bytes(b.get(..4)?.try_into().ok()?);
+    let n = *b.get(4)? as usize;
+    if n > MAX_TRAINS {
+        return None;
+    }
+    let one = |r: &[u8]| {
+        let f = |i: usize| f32::from_le_bytes(std::array::from_fn(|k| r[10 + 4 * i + k]));
+        let t = Train { slot: r[0], model: u64::from_le_bytes(std::array::from_fn(|k| r[1 + k])), cars: r[9], pos: [f(0), f(1), f(2)], heading: f(3), speed: f(4) };
+        (0..5).all(|i| f(i).is_finite()).then_some(t)
+    };
+    let list = b.get(5..5 + n * TRAIN_BYTES)?.chunks_exact(TRAIN_BYTES).map(one).collect::<Option<Vec<_>>>()?;
+    Some((at, list))
+}
+
 /// KIND_WORLD: u8 hour (0..23), u8 minute, u8 second, u8 flags (bit 0: the clock stands still; bit 1: no clock,
 /// each game keeps its own), u16 the real milliseconds a game minute lasts (the game's own: 2000; real time: 60000),
 /// u32 the weather (joaat of its id, as SET_WEATHER_TYPE takes it; 0: each game keeps its own), u16 the seconds a
@@ -1578,6 +1633,20 @@ mod tests {
         assert_eq!(read_hello_integrity(&[INTEGRITY_LAYER, 0xFF]) & INTEGRITY_LAYER, INTEGRITY_LAYER, "later bytes are not read");
         let upper = vec![IntegrityFile { place: PLACE_MODS, flags: 0, sha256: [0; 32], name: "Trainer.ASI".into() }];
         assert_eq!(read_integrity(&integrity(&upper)).unwrap()[0].name, "trainer.asi");
+    }
+
+    /// The bytes client/trains_test.cpp checks too.
+    #[test]
+    fn trains_round_trip() {
+        let t = Train { slot: 3, model: 0x0102_0304_0506_0708, cars: 4, pos: [0.0, 2.0, 0.0], heading: 0.0, speed: -1.0 };
+        let b = trains(0x0102_0304, &[t]);
+        assert_eq!((b.len(), b[0], b[4], b[5], b[6], b[14]), (35, 4, 1, 3, 8, 4));
+        assert_eq!(read_trains(&b), Some((0x0102_0304, vec![t])));
+        assert_eq!(read_trains(&trains(1, &[])), Some((1, vec![])));
+        assert_eq!(read_trains(&b[..34]), None, "cut short");
+        assert_eq!(read_trains(&trains(1, &[Train { speed: f32::NAN, ..t }])), None);
+        assert_eq!(read_trains(&trains(1, &[t; 9])).unwrap().1.len(), MAX_TRAINS);
+        assert_eq!(read_trains(&[0, 0, 0, 0, 9]), None);
     }
 
     #[test]

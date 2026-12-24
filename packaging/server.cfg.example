@@ -48,7 +48,7 @@
 #sets gametype "Survival"
 
 # ---------------------------------------------------------------- Gameplay
-# The game's own people (NPCs), traffic and parked cars: on, the players share them and everyone sees the same ones;
+# The game's own people (NPCs), traffic, parked cars and trains: on, the players share them and everyone sees the same ones;
 # off, there are none, only players and their cars. Default: off.
 #set vimp_worldsync "on"
 # With it on, how many there are, as a share of the game's usual number (0 to 1). 0: none of that kind. Default: 0.5.
@@ -217,6 +217,8 @@ set vimp_spawn "-2283.9,-5936.5,2.9,0"
 # Seconds a resource's playerConnecting handler has to let a player in (deferrals). Default: 120.
 # A player filling in a form (presentCard) has at least 300.
 #set vimp_deferral_timeout 120
+# Default wait in milliseconds for Lua callback replies. Use setr for both server and clients.
+#setr vimp_callback_timeout_ms 5000
 
 # Resources to start, in this order. Each is a folder in the resources folder with an fxmanifest.lua.
 # "[category]" folders may group them. `stop <name>` here removes one from the list.

@@ -1947,7 +1947,7 @@ fn drop_stale_pin_at(ctx: &mut Ctx, cur: &str) -> bool {
 /// newest there (update::pick_for).
 fn cmd_pick(ctx: &mut Ctx, to: Option<String>, check: bool, force: bool, for_server: bool) -> ExitCode {
     let cur = update::current();
-    println!("VI:MP {cur}: asking GitHub ({}) for its releases...", update::REPO);
+    println!("VI:MP {cur}: asking for its releases...");
     let list = match update::releases() {
         Ok(l) => l,
         Err(e) => return fail(e),
@@ -2070,7 +2070,7 @@ fn cmd_update(ctx: &mut Ctx, a: &mut Args) -> ExitCode {
     }
     // --check says only its answer: other launchers show it as it is.
     if !check {
-        println!("VI:MP {cur}: asking GitHub ({}) for the latest {channel} release...", update::REPO);
+        println!("VI:MP {cur}: asking for the latest {channel} release...");
     }
     let rel = match update::latest(channel) {
         Ok(r) => r,

@@ -67,10 +67,11 @@ Every program VI:MP starts is one of these, started with ordinary user rights.
 - **Resource pages**: `vimp.asi` listens on a random port on `127.0.0.1` only, for its own `vimp nui` window
   (`client/nui.cpp`). The launcher window serves its page from inside `vimp.exe` (`http://vimp.localhost`), not from
   a port.
-- **Updates**: `https://api.github.com/repos/VI-MP/VI-MP/releases...` to ask for the latest release, then the
+- **Updates**: `https://updates.vimp.app/v1/...` to ask for the latest release (on Cloudflare, which sees your IP address
+  as any site does), or `https://api.github.com/repos/VI-MP/VI-MP/releases...` when it does not answer, then the
   release's files from `https://github.com/VI-MP/VI-MP/releases/download/...` (GitHub redirects to its own
   download host). Versions made before the repo moved to the VI-MP organization ask `bcortezf/VI-MP`, which GitHub
-  redirects there. The request says `VI-MP-updater/<version>` as its user agent.
+  redirects there. A signed release may also come from `https://updates.vimp.app/download/...`. The request says `VI-MP-updater/<version>` as its user agent.
 
 #### Public server list (masterlist)
 
@@ -283,9 +284,11 @@ address, so whoever runs that address later gets the answers given before.
 `auto_update` in `config.ini` (Settings > Updates): `auto` (default: install when the window opens), `notify` (only
 tell you) or `off`. An update:
 
-1. asks GitHub for the latest release of your channel (Stable or Beta, `docs/UPDATES.md`);
+1. asks updates.vimp.app, or GitHub when it does not answer, for the latest release of your channel (Stable or Beta,
+   `docs/UPDATES.md`);
 2. refuses any download address outside `https://github.com/VI-MP/VI-MP/releases/download/` (or the names the repo
-   had or was to have: `bcortezf/VI-MP`, `VI-MP/vimp`), and makes `curl.exe` use HTTPS for redirects too;
+   had or was to have: `bcortezf/VI-MP`, `VI-MP/vimp`), unless it is on `https://updates.vimp.app/download/` and the
+   release's `SHA256SUMS.txt` is signed with VI:MP's release key, whose private half is not on that site; and makes `curl.exe` use HTTPS for redirects too;
 3. downloads the zip and the release's `SHA256SUMS.txt`, works out the zip's SHA-256 itself and compares it with
    GitHub's digest of the asset and with `SHA256SUMS.txt`. If the two published values disagree, if neither exists,
    or if the file does not match, nothing is installed and the download is deleted;

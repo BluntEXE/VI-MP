@@ -156,7 +156,7 @@ to `main` first so the workflow tags that commit, then merge `main` into `develo
 ## 4. Rules that must not be broken
 
 **The updater's trusted repos.** Installed launchers only download updates from the GitHub releases of the repos
-listed in `cli/src/update.rs` (`REPO`, `REPO_OLD`, `REPO_MOVED`, `REPO_FINAL`, checked by `trusted_url`). The repo
+listed in `cli/src/update.rs` (`REPO`, `REPO_OLD`, `REPO_MOVED`, `REPO_FINAL`, checked by `origin`). The repo
 used to be `bcortezf/VI-MP` (`REPO_OLD`) and now lives at `VI-MP/VI-MP` (`REPO`, the one asked); GitHub redirects the
 old name. Never create a new repo named `bcortezf/VI-MP`: it would take over that redirect and break updates for
 everyone on an old version. Do not remove names from that list, and do not rename or move this repo without adding

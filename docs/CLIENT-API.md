@@ -97,6 +97,35 @@ See [NATIVES.md](NATIVES.md) or browse all 6,829 entries interactively at **[vim
 | `TriggerLatentServerEvent(name, bps, ...)` | `name`, `bps: integer` (**bytes/sec**, `0` = 25,000), `...: any` | Rate-limited chunked upload for large payloads. |
 | `TriggerLatentServerEventInternal(name, payload, len, bps)` | `name`, `payload`, `len` (**bytes**), `bps` (**bytes/sec**) | Pre-packed latent upload. |
 
+### Network callbacks (Lua)
+
+Use the [server example and failure codes](SERVER-API.md#network-callbacks-lua) with this client script in
+the same resource. A handler can yield and return multiple values. The completion function receives those
+values or `nil, reason` on failure.
+
+```lua
+-- client.lua
+RegisterClientCallback('displayMode', function()
+    return 'compact'
+end)
+
+TriggerServerCallback('myName', function(name, reason)
+    print(name or reason)
+end)
+
+CreateThread(function()
+    local name, reason = TriggerServerCallbackAwait({ name = 'myName', timeout = 1500, cooldown = 300 })
+    print(name or reason)
+end)
+```
+
+`TriggerServerCallback(name, fn, ...)` returns without waiting. `TriggerServerCallbackAwait(name, ...)`
+yields the current script thread, resuming on a script tick. Use it where `Wait` is allowed.
+Both accept a name or an options table as the first argument. The example waits up to 1,500 ms for
+a reply. During the first 300 ms, repeating the same call with a positive cooldown returns
+`nil, 'cooldown'` without sending another request. Omitting `cooldown` skips this check.
+The default timeout is 5,000 ms unless the server replicates `vimp_callback_timeout_ms`.
+
 ### Players & state
 
 | Function | Arguments & units | Returns | Notes |

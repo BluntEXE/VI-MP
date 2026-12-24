@@ -536,7 +536,7 @@ bool enterNearest(Ped me, uint64_t now, const EnterOpts& o) {
     std::vector<std::pair<float, uintptr_t>> close;
     for (uintptr_t p : poolEntries(2, 4096)) {
         float x = 0, y = 0, z = 0;
-        if (!population::entityPos(p, x, y, z)) continue;
+        if (trainsync::isTrainAt(p) || !population::entityPos(p, x, y, z)) continue;
         float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);
         if (d2 <= kReachM * kReachM) close.push_back({d2, p});
     }

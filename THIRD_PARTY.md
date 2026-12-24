@@ -31,6 +31,7 @@ the following.
 |---|---|---|
 | ViceX (Draco), https://github.com/DracoZs/ViceX | All rights reserved; none of its code is included | Its findings: a native that faults keeps the lock the natives share, which freezes the game, and giving it back avoids that. `client/host/native_lock.h` is written anew from them. |
 | mlua and its dependencies (crates.io) | MIT | The server's Lua host; fetched by cargo (`Cargo.lock`). Its `mlua-sys` is the copy in `third_party/mlua-sys`. |
+| ed25519-dalek and its dependencies (crates.io) | BSD-3-Clause, MIT or Apache-2.0 | `vimp.exe` checks the signature of a release; fetched by cargo (`Cargo.lock`). |
 | wry and tao (Tauri Programme within The Commons Conservancy), with their dependencies (crates.io) | MIT or Apache-2.0 | The `vimp.exe` window (WebView2); fetched by cargo (`Cargo.lock`). |
 | embed-resource (nabijaczleweli) and its dependencies (crates.io) | MIT | Build tool that puts the icon into `vimp.exe`; fetched by cargo. |
 | Microsoft Edge WebView2 Runtime | Microsoft's runtime licence | Part of Windows 10 and 11; the window draws with it. Not included. |

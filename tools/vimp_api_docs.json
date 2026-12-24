@@ -228,6 +228,98 @@
       "example": "exports('doWork', function()\n    print('called by:', GetInvokingResource() or 'self')\nend)"
     },
     {
+      "name": "RegisterServerCallback",
+      "category": "Events",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback name in this resource, 1 to 128 bytes."},
+        {"name": "fn", "type": "function", "desc": "Handler receiving (playerId, ...). May yield and return multiple values."}
+      ],
+      "returns": [],
+      "summary": "Registers a Lua callback that the client can call in this resource.",
+      "notes": "Validate all input on the server.",
+      "example": "RegisterServerCallback('ready', function(playerId, ...) return true end)"
+    },
+    {
+      "name": "TriggerClientCallback",
+      "category": "Events",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "target", "type": "integer|string", "desc": "One connected player ID. Broadcasting is not supported."},
+        {"name": "fn", "type": "function", "desc": "Receives the returned values or nil and an error code."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [],
+      "summary": "Calls a client Lua callback and passes the result to fn. Timeout and cooldown are optional.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown calls fn(nil, 'cooldown') without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "TriggerClientCallback('ready', source, function(ready, err) print(ready, err) end)"
+    },
+    {
+      "name": "TriggerClientCallbackAwait",
+      "category": "Events",
+      "side": "server",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "target", "type": "integer|string", "desc": "One connected player ID. Broadcasting is not supported."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [
+        {"name": "result", "type": "any", "desc": "Returned values, or nil and an error code."}
+      ],
+      "summary": "Calls a client Lua callback with optional timeout and cooldown, waiting in the current coroutine.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown returns nil, 'cooldown' without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "local ready, err = TriggerClientCallbackAwait({ name = 'ready', timeout = 1500, cooldown = 300 }, source)"
+    },
+    {
+      "name": "RegisterClientCallback",
+      "category": "Events",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string", "desc": "Callback name in this resource, 1 to 128 bytes."},
+        {"name": "fn", "type": "function", "desc": "Handler receiving (...). May yield and return multiple values."}
+      ],
+      "returns": [],
+      "summary": "Registers a Lua callback that the server can call in this resource.",
+      "notes": "The server must treat client results as untrusted.",
+      "example": "RegisterClientCallback('ready', function(...) return true end)"
+    },
+    {
+      "name": "TriggerServerCallback",
+      "category": "Events",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "fn", "type": "function", "desc": "Receives the returned values or nil and an error code."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [],
+      "summary": "Calls a server Lua callback and passes the result to fn. Timeout and cooldown are optional.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown calls fn(nil, 'cooldown') without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "TriggerServerCallback('ready', function(ready, err) print(ready, err) end)"
+    },
+    {
+      "name": "TriggerServerCallbackAwait",
+      "category": "Events",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "name", "type": "string|VimpCallbackOptions", "desc": "Callback name in this resource (1 to 128 bytes) or a table with name and optional timeout and cooldown in milliseconds."},
+        {"name": "...", "type": "any", "optional": true, "desc": "MessagePack arguments."}
+      ],
+      "returns": [
+        {"name": "result", "type": "any", "desc": "Returned values, or nil and an error code."}
+      ],
+      "summary": "Calls a server Lua callback with optional timeout and cooldown, waiting in the current coroutine.",
+      "notes": "Timeout accepts 1 to 2147483647 ms and defaults to vimp_callback_timeout_ms or 5000 ms. A positive cooldown (up to 2147483647 ms) limits calls locally per resource, callback name and peer. While it is active, another call with a positive cooldown returns nil, 'cooldown' without sending a request. Omit cooldown or set it to 0 to bypass it. Both durations must be integers.",
+      "example": "local ready, err = TriggerServerCallbackAwait({ name = 'ready', timeout = 1500, cooldown = 300 })"
+    },
+    {
       "name": "TriggerClientEvent",
       "category": "Events",
       "side": "server",
