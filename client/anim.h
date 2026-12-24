@@ -280,21 +280,33 @@ struct HandOver {
     static constexpr uint64_t kMs = 600;
     static constexpr float kMovesMps = 1.0f;  // its player goes; slower, there is nothing to keep up with
     static constexpr float kOwnShare = 0.5f;  // this share of its player's speed is a walk of its own
+    // In a fight also whenever it falls this far behind, until it is this near again: as its player sets off, and round a
+    // bend. At 90 deg/s its walk order is renewed 4-5 times a second, and it made 0.55-0.66 of its player's speed (1.07
+    // on a straight), 2 m off. A slid copy does set off: its own speed in the frames between was 0.04 of its player's
+    // after 0.2 s, 0.17 after 0.3 and 0.42 after 0.5 (2026-12-23).
+    static constexpr float kFarM = 0.5f, kNearM = 0.25f;
     uint64_t began = 0, freeAt = 0;
     int frame = 0;
+    bool lags = false;
     float freeFrom[2] = {};
 
     void begin(uint64_t now) { *this = {}, began = now; }
-    // Every frame, with where the copy is and how fast its player goes. True: slide it this frame.
-    bool slides(const float at[2], const float vel[2], uint64_t now) {
-        if (!began) return false;
-        if (now - began >= kMs) return began = 0, false;
+    // Every frame, with where the copy is, how fast its player goes, how far off it is and if they fight. True: slide it
+    // this frame.
+    bool slides(const float at[2], const float vel[2], float offM, bool fights, uint64_t now) {
         const float mps = std::hypot(vel[0], vel[1]);
+        if (lags && (!fights || offM < kNearM || mps < kMovesMps)) return *this = {}, false;
+        if (!lags && fights && offM > kFarM && mps >= kMovesMps) {
+            if (!began) begin(now);
+            lags = true;
+        }
+        if (!began) return false;
+        if (!lags && now - began >= kMs) return began = 0, false;
         if (mps < kMovesMps) return frame = 0, freeAt = 0, false;
         const int f = frame++ % 6;
         if (f == 0 && freeAt && now > freeAt) {
             const float own = ((at[0] - freeFrom[0]) * vel[0] + (at[1] - freeFrom[1]) * vel[1]) / mps * 1000.0f / static_cast<float>(now - freeAt);
-            if (own >= kOwnShare * mps) return began = 0, false;
+            if (!lags && own >= kOwnShare * mps) return began = 0, false;
         }
         if (f == 4) freeAt = now, freeFrom[0] = at[0], freeFrom[1] = at[1];
         return f < 4;

@@ -1869,12 +1869,14 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (rm.moveWant && rm.moveAsks) return true;
     const bool stands = rm.follow.standing && !rm.moveWant && !rm.reactsAt && !rm.dead && !rm.aimState.on && !rm.reloadAt && !rm.throwAt;
     if (rm.guard.due(rm.meleeOn, stands, now)) meleeLetGo(rm);
-    if (rm.moveWant || rm.meleeTasked || rm.dead || rm.aimState.on) rm.handOver.began = 0;
-    if (rm.handOver.began) {
+    if (rm.moveWant || rm.meleeTasked || rm.dead || rm.aimState.on) {
+        rm.handOver = {};
+    } else {
         Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
         const float at[2] = {c.x, c.y};
-        // Turned the way it is to walk. Its walk order is given below, in this same frame.
-        if (rm.handOver.slides(at, p.vel, now)) meleeSlide(rm, p, std::atan2(-p.vel[0], p.vel[1]), now);
+        const bool fights = rm.meleeOn && !(p.flags & (F_JUMP | F_FALL | F_CLIMB | F_SWIM | F_VEHICLE));
+        // Turned the way it is to walk. Its walk order is given in this same frame (drive, vimp.cpp).
+        if (rm.handOver.slides(at, p.vel, std::hypot(p.pos[0] - c.x, p.pos[1] - c.y), fights, now)) meleeSlide(rm, p, std::atan2(-p.vel[0], p.vel[1]), now);
     }
     if (!rm.meleeOn || !rm.melee.target) return false;
     if (now - rm.meleeAt > 8000) {  // no news for 8 s: its end was lost (or it left)

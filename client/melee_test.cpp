@@ -682,7 +682,7 @@ static float handedOver(float mps, uint64_t walksAt, uint64_t ms, uint64_t& slid
     slidUntil = 0;
     for (uint64_t t = 0; t < ms; t += 16) {
         const float at[2] = {copy, 0};
-        const bool slid = h.slides(at, vel, 1000 + t);
+        const bool slid = h.slides(at, vel, player - copy, false, 1000 + t);
         if (slid) copy += slideStep(player - copy, 0.12f, mps, 0.016f), slidUntil = t;
         else if (t >= walksAt) copy += mps * 0.016f;
         player += mps * 0.016f;
@@ -700,7 +700,38 @@ static void handOver() {
     CHECK(handedOver(0.5f, 5000, 700, until) > 0.3f && until == 0);  // its player hardly moves: left alone
     HandOver none;
     const float at[2] = {}, vel[2] = {4.6f, 0};
-    CHECK(!none.slides(at, vel, 5000));                     // no blow before it
+    CHECK(!none.slides(at, vel, 0.4f, true, 5000));                     // no blow before it
+}
+
+// Running at 4.2 m/s for 3 s, in a fight or not, a copy that sets off after 0.6 s and then makes `share` of its player's
+// speed: how far off it is at the most, and at the end.
+static void runsAlong(bool fights, float share, float& most, float& end) {
+    HandOver h;
+    const float v = 4.2f, vel[2] = {v, 0};
+    float copy = 0, player = 0;
+    most = 0;
+    for (uint64_t t = 0; t < 3000; t += 16) {
+        const float at[2] = {copy, 0};
+        if (h.slides(at, vel, player - copy, fights, 1000 + t)) copy += slideStep(player - copy, 0.18f, v, 0.016f);
+        else if (t > 600) copy += share * v * 0.016f;
+        player += v * 0.016f;
+        most = std::fmax(most, player - copy);
+    }
+    end = player - copy;
+}
+
+static void keepsUp() {
+    float most, end;
+    runsAlong(false, 0.6f, most, end);
+    CHECK(end > 4.0f);  // the game's own walk, out of a fight: follow.h's matter
+    runsAlong(true, 0.6f, most, end);
+    CHECK(most < 1.0f && end < 1.0f);
+    HandOver h;
+    const float at[2] = {}, runs[2] = {4.2f, 0}, stands[2] = {};
+    CHECK(h.slides(at, runs, 0.6f, true, 1000) && h.slides(at, runs, 0.3f, true, 1016));
+    CHECK(!h.slides(at, runs, 0.2f, true, 1032) && !h.slides(at, runs, 0.3f, true, 1048));  // near: it walks by itself
+    CHECK(h.slides(at, runs, 0.6f, true, 2000) && !h.slides(at, runs, 0.6f, false, 2016));  // the fight is over
+    CHECK(h.slides(at, runs, 0.6f, true, 3000) && !h.slides(at, stands, 0.6f, true, 3016));  // its player stands
 }
 
 static void oldOrder() {
@@ -737,6 +768,7 @@ int main() {
     walksAway();
     headings();
     handOver();
+    keepsUp();
     oldOrder();
     guardLeft();
     glides();
