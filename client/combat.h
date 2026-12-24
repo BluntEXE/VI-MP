@@ -232,6 +232,11 @@ inline void sayLife(std::vector<uint8_t>& b, int life) {
     if (life >= 0) b.push_back(static_cast<uint8_t>(life));
 }
 
+// Whether the game may be asked who hurt a ped, by the parts it has. A ped with a health part and a flags part answers right
+// without a damage part (measured 2026-12-24 on people a script made). Without this our copies were not asked (all 40 hits
+// logged that night said "named us: no"). A simplified far ped has no flags part, and asking about it takes the game down.
+inline bool recordReadable(bool damagePart, bool healthPart, bool flagsPart) { return damagePart || (healthPart && flagsPart); }
+
 // What HealthTrack asks the game about one copy (combatsync.h; a stub in combat_test.cpp).
 struct CopyView {
     virtual bool health(int& h) = 0;          // false: not known
