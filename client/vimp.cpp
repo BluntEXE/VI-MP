@@ -3527,8 +3527,8 @@ void lipsFrame(uint64_t now) {
 
 void applySnapshotEntries(const std::vector<wire::QuantEntry>& entries, uint64_t now) {
     // The remotes whose newest pose this snapshot brought (a server may send several poses of one, oldest first).
-    uint16_t newer[32];
-    int newerN = 0;
+    static jitter::Newest newer;
+    newer.clear();
     for (const wire::QuantEntry& e : entries) {
         uint16_t net = e.net;
         uint32_t t = e.t;
@@ -3550,15 +3550,13 @@ void applySnapshotEntries(const std::vector<wire::QuantEntry>& entries, uint64_t
         }
         bool fresh = pushSample(rm, t, p, 64);
         rm.lastSeen = now;
-        if (fresh && rm.samples.back().first == t && newerN < 32 &&
-            std::find(newer, newer + newerN, net) == newer + newerN)
-            newer[newerN++] = net;
+        if (fresh && rm.samples.back().first == t) newer.add(net);
     }
     if (g_clock.have && !jitter::ownStall(g_passGap, jitterParams())) {
         uint32_t sn = sharedNow(now);
         jitter::Params k = jitterParams();
-        for (int i = 0; i < newerN; ++i) {
-            auto f = g_remotes.find(newer[i]);
+        for (uint16_t net : newer.ids) {
+            auto f = g_remotes.find(net);
             if (f == g_remotes.end() || f->second.localClock || f->second.samples.empty()) continue;
             g_lateness[f->second.owner].add(tdiff(sn, f->second.samples.back().first), now, k.window);
         }

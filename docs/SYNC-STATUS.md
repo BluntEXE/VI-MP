@@ -247,5 +247,5 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | Q6 | The sender's frame rate drops (20 fps) | Partial | | 50 |
 | Q7 | The receiver's frame rate drops | Done | | 100 |
 | Q8 | Two players in a car with very different pings | Partial | | 50 |
-| Q9 | Many players (32–64) and NPCs in one place | Untested | Farther players are sent less often | 85 |
+| Q9 | Many players (32–64) and NPCs in one place | Untested | Farther players are sent less often. The delay each player is drawn at follows how late their poses come also past the 32nd of a snapshot; before, those were drawn at the shortest delay. Checked in tests, not in the game | 85 |
 | Q10 | An older client or server | Done | Older clients and servers keep working (AGENTS.md) | 100 |
