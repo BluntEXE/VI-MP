@@ -492,6 +492,8 @@ void chuteOpenTests() {
     using C = ChuteOpen;
     C c;
     CHECK(c.step(500, 0) == C::WAIT);  // not asked yet
+    CHECK(c.frees(0.0f) && !c.frees(kChuteFarM));  // free fall: steered, unless far off
+    CHECK(steer(-5.0f, 0.0f) == -5.0f && steer(-5.0f, 1.0f) < -5.0f && steer(-5.0f, -1.0f) > -5.0f);
     c.start(1000);
     CHECK(c.tries == 1 && c.step(1016, 0) == C::WAIT && c.step(999 + kChuteAgainMs, -1) == C::WAIT);
     CHECK(c.frees(0.0f) && c.frees(kChuteFarM - 1.0f) && !c.frees(kChuteFarM));  // falling by itself while it opens

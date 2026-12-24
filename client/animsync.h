@@ -654,7 +654,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     };
     // Parachute (parachute_sync): free fall is TASK_SKY_DIVE, the open chute TASK_PARACHUTE and
     // FORCE_PED_TO_OPEN_PARACHUTE, with a parachute on its back for both (polishsync.h). The task would fly the copy its
-    // own way: it is put at its pose every frame while it lasts, with the canopy it hangs from. Landed (any other motion): its tasks are cleared and it walks again.
+    // own way: it is steered to its pose by its speed until the chute is open (anim::ChuteOpen), then put there every frame
+    // with the canopy it hangs from. Landed (any other motion): its tasks are cleared and it walks again.
     if (m == anim::M_PARACHUTE && rm.stance != 1) {
         uint8_t want = (rm.motionShown.bits & anim::MB_CHUTE_OPEN) ? 2 : 1;
         if (rm.stance != 4 || rm.chute != want) {
@@ -689,6 +690,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         const float offX = c.x - p.pos[0], offY = c.y - p.pos[1], offZ = c.z - p.pos[2];
         if (rm.chuteOpening.frees(std::sqrt(offX * offX + offY * offY + offZ * offZ))) {
             rm.chuteCanopy = Entity{};
+            ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+            ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(anim::steer(p.vel[0], offX), anim::steer(p.vel[1], offY), anim::steer(p.vel[2], offZ)));
         } else {
             // Put back at its place from where the opening left it, not at once.
             anim::ChuteOpen& open = rm.chuteOpening;
