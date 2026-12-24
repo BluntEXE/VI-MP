@@ -30,7 +30,8 @@
 // N s within world_sweep_radius (300 m), so the game's own people and cars that the densities, the population sphere
 // and CLEAR_AREA leave (22 to 39 people within 150 m after every clear on 2026-12-12; the sphere's id was -1) go
 // too, and every player sees the same world: players and their cars, and with the server's vimp_worldsync on the
-// people and traffic that are shared (those stay, and those near us we can still share). No chat lines and no line per entity: "world sweep:" every 60 s with
+// people and traffic that are shared (those stay, and those near us we can still share). With a world of our own
+// (vimp_worldsync off and vimp_npc_dense or vimp_traffic_dense over 0) that kind is not swept. No chat lines and no line per entity: "world sweep:" every 60 s with
 // what it deleted (and the first failures). A clearworld typed in the chat takes over from a sweep under way.
 #pragma once
 #include "refbudget.h"
@@ -297,7 +298,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
                     continue;
                 }
                 if (sharing && !PED::IS_PED_IN_ANY_VEHICLE(t.ref, FALSE, FALSE, FALSE) &&
-                    (d > npcsync::radius() || !npcsync::full()) && !npcsync::yieldsAt(x, y, z)) {
+                    (d > npcsync::radius() || npcsync::keepsMore()) && !npcsync::yieldsAt(x, y, z)) {
                     ++j.skipShared;
                     continue;
                 }
@@ -305,7 +306,8 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
                 if (PED::IS_PED_IN_ANY_VEHICLE(t.ref, FALSE, FALSE, FALSE)) {
                     Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, t.ref, FALSE);
                     uintptr_t vp = v.valid() ? resolveEntity(&v) : 0;
-                    if (vp && (keep.count(vp) || trafficsync::shares(vp) || (quiet && trafficsync::keepsAt(x, y, z, d)))) {
+                    if (vp && (keep.count(vp) || trafficsync::shares(vp) ||
+                               (quiet && (trafficsync::local() || trafficsync::keepsAt(x, y, z, d))))) {
                         ++j.skipRemote;
                         continue;
                     }
@@ -378,6 +380,11 @@ bool stillNew(uintptr_t p) {
 
 void newPedsStep(Ped me, uint64_t now) {
     if (g_refBroken) return;
+    if (npcsync::local()) {  // our game's own people stay; judged as new if that ends
+        g_new.seen.clear();
+        g_new.waiting.clear();
+        return;
+    }
     if (getGameVersion() != 1794606036u) {
         if (!g_new.startSaid) logf("world sweep new: only build 1.0.2.1 is known (0x2A6520); off");
         g_new.startSaid = true;
@@ -408,7 +415,7 @@ void newPedsStep(Ped me, uint64_t now) {
         auto keep = keptPointers(me, keptN, ours);
         int done = 0;
         size_t i = 0;
-        const uint64_t wait = trafficsync::makes() || npcsync::makes() ? kNewPedWaitMs : 0;
+        const uint64_t wait = trafficsync::makes() || trafficsync::local() || npcsync::makes() ? kNewPedWaitMs : 0;
         for (; i < g_new.waiting.size() && done < kNewPerFrame; ++i) {
             const auto [p, since] = g_new.waiting[i];
             if (now - since < wait) break;  // oldest first: the rest are newer
@@ -434,7 +441,7 @@ void newPedsStep(Ped me, uint64_t now) {
                 uintptr_t vp = v.valid() ? resolveEntity(&v) : 0;
                 Vector3 at = ENTITY::GET_ENTITY_COORDS(ref, FALSE), mine = ENTITY::GET_ENTITY_COORDS(me, FALSE);
                 float d = std::sqrt((at.x - mine.x) * (at.x - mine.x) + (at.y - mine.y) * (at.y - mine.y) + (at.z - mine.z) * (at.z - mine.z));
-                if (vp && (keep.count(vp) || trafficsync::shares(vp) || trafficsync::keepsAt(at.x, at.y, at.z, d))) {
+                if (vp && (keep.count(vp) || trafficsync::shares(vp) || trafficsync::local() || trafficsync::keepsAt(at.x, at.y, at.z, d))) {
                     ++g_new.kept;
                     continue;
                 }
@@ -480,6 +487,11 @@ struct NewCars {
 
 void newCarsStep(Ped me, uint64_t now) {
     if (g_refBroken || trafficsync::makes()) return;
+    if (trafficsync::local()) {
+        g_newCars.seen.clear();
+        g_newCars.waiting.clear();
+        return;
+    }
     if (getGameVersion() != 1794606036u) {
         if (!g_newCars.startSaid) logf("world sweep cars: only build 1.0.2.1 is known (0x2A6520); off");
         g_newCars.startSaid = true;
@@ -659,7 +671,8 @@ void step(Ped me, uint64_t now) {
         if (!g_sweep.last) g_sweep.last = g_sweep.saidAt = now;  // the first one N s after the world is up
         if (now - g_sweep.last >= static_cast<uint64_t>(g_cfg.worldSweep) * 1000) {
             g_sweep.last = now;
-            start(me, true, true, "world_sweep", g_cfg.worldSweepRadius, true);
+            const bool peds = !npcsync::local(), cars = !trafficsync::local();  // a world of our own stays
+            if (peds || cars) start(me, peds, cars, "world_sweep", g_cfg.worldSweepRadius, true);
         }
         if (now - g_sweep.saidAt >= 60000) {
             if (g_sweep.peds || g_sweep.cars || g_sweep.failed)

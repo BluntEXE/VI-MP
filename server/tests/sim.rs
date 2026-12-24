@@ -1944,6 +1944,25 @@ mod handover {
     }
 
     #[test]
+    fn a_parked_car_goes_with_the_player_whose_game_made_it() {
+        for shared in [true, false] {
+            let xs = [0.0, 5.0];
+            let (mut w, ids, car) = setup(Conditions::PERFECT, 7, &xs);
+            let (a, b) = (ids[0], ids[1]);
+            if shared {
+                w.cl[a].set_node(car, vimp_proto::NODE_TRAFFIC, vimp_proto::traffic_meta(2, 0));
+            }
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.net.send(w.now, a + 1, SERVER, w.cl[a].bye());
+            w.dead[a] = true;
+            w.run(1000, |_| {});
+            // A's own car stays, B's now; one of its street's is gone, not B's to simulate.
+            let left = w.core.vehicle_owner(car).map(|o| o.0);
+            assert_eq!(left, (!shared).then(|| w.id(b)), "{:?}", w.core.log);
+        }
+    }
+
+    #[test]
     fn a_vehicle_plate_and_its_revision_survive_a_driver_change() {
         use vimp_proto::NODE_PLATE;
         let xs = [0.0, 5.0];

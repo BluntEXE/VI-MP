@@ -1062,7 +1062,7 @@ const GAME_SETTINGS: [(&str, &str); 35] = [
     ("trace_legacy_log", "1"),
     ("trace_csv", ""),
     // Advanced: the most car copies of other players made at once (client/vimp.cpp).
-    ("car_copies_max", "96"),
+    ("car_copies_max", "256"),
     // Advanced: tuning of how the copies of other players are ordered and told apart (client/vimp.cpp).
     ("stand_heading_deg", "6"),
     ("jump_turn_pause_ms", "300"),

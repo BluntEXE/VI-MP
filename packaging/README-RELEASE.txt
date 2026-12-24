@@ -53,8 +53,9 @@ folder of its own (larp\vimp\<name>\data, or %LOCALAPPDATA%\ViMP\<layer>\<name>\
 Darner and a layer built from its source), cleared of saves before each start: your story save is not
 touched. Use --save for freeroam from your own save (past the prologue the map opens, but the story's
 texts and objectives come with it), --story to play your story.
-The world has only players by default. A server brings the game's own people and traffic, the same
-for every player, with vimp_worldsync "on" in its server.cfg.
+The world has only players by default. A server brings the game's own people and traffic with
+vimp_npc_dense and vimp_traffic_dense (0 to 100) in its server.cfg, and makes them the same for every
+player with vimp_worldsync "on".
 
 Admin commands (the example server.cfg has the lines that give them to you, commented out):
   /players, /tp <id or name>, /bring <id or name>, /announce <text>, /kick, /ban, /unban, /banlist

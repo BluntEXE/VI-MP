@@ -16,6 +16,7 @@
 
 #include "server_endpoint.h"
 
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdarg>
@@ -23,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <limits>
 #include <algorithm>
 #include <atomic>
 #include <map>
@@ -345,11 +347,10 @@ struct Settings {
     // now, until tested in game): from the items, as before; 1: the asset alone; 2: the asset, then the items on top.
     int npcOutfitRef = 0;
     bool carrySync = true;                   // carry_sync=0: a body someone carries is not shown carried, as before
-    int npcMax = 24;                         // npc_max: the most we share at once (the server may allow fewer)
     float npcRadius = 120.0f;                // npc_radius: metres around us
     int npcRate = 10;                        // npc_rate: poses a second of each
-    int npcShowMax = 64;                     // npc_show_max: the most copies of others' people we show
-    float npcDensity = 0.5f;                 // vimp_npc_density (server), with vimp_worldsync: this share of the game's usual people
+    float npcDensity = 0.5f;                 // vimp_npc_dense (server, 0 to 100): this share of the game's usual people
+    bool npcOwn = false, trafficOwn = false; // the server said that one and vimp_worldsync off: our game makes its own
     int weaponDropKey = 0;                   // weapon_drop_key: lets the weapon in hand go (none by default)
     int weaponPickupKey = 'E';               // weapon_pickup_key: picks up the weapon at our feet (none: off)
     int mapKey = VK_DOWN;                    // map_key: the game's key for its minimap (none: the badge never moves)
@@ -357,7 +358,7 @@ struct Settings {
     int mapLift = 200;                       // map_lift: how far the badge and the chat go up meanwhile (0: as before)
     bool mapLiftVehicle = true;              // map_lift_vehicle=0: not lifted in a vehicle (the minimap is up there)
     int passengerKey = 'G';                  // passenger_key: into the nearest car's free passenger seat (none: off)
-    int carCopiesMax = 96;                   // car_copies_max: the most car copies made at once; the farthest stay uncreated
+    int carCopiesMax = 256;                  // car_copies_max: the most car copies made at once; the farthest stay uncreated
     bool carPark = true;                     // car_park=0: a car of ours left behind goes from the others' games, as before
     bool explosionSync = true;               // explosion_sync=0: explosions are neither told nor shown, as before (boom.h)
     bool vehWreck = true;                    // veh_wreck=0: a car that blew up stays whole in the others' games, as before
@@ -373,7 +374,7 @@ struct Settings {
     // negotiated with the server in its HELLO_*. Only these tune it.
     // S13-S15 shared ambient traffic and parked cars: with a server that says HELLO_TRAFFIC (vimp_worldsync on), as the
     // people above; no setting.
-    float trafficDensity = 0.5f;             // vimp_traffic_density (server): this share of the game's usual cars
+    float trafficDensity = 0.5f;             // vimp_traffic_dense (server, 0 to 100): this share of the game's usual cars
     int trafficMax = 12;                     // S13: traffic_max
     int parkedMax = 16;                      // S14: parked_max
     float trafficRadius = 150.0f;            // S13: traffic_radius
@@ -544,9 +545,11 @@ void step(uint64_t now);
 void hello();
 }  // namespace fuelsync
 namespace npcsync {
-bool full();
+bool keepsMore();
 float radius();
 bool makes();
+bool local();
+bool yieldsAround();
 void step(Ped me, uint64_t now);
 }
 namespace trafficsync {
@@ -554,6 +557,8 @@ bool active();
 bool yieldsAt(float x, float y, float z);
 void takenByUs(Vehicle v);
 bool makes();
+bool local();
+bool yieldsAround();
 bool keepsAt(float x, float y, float z, float d);
 bool drivenActive();
 bool parkedActive();
@@ -1183,7 +1188,7 @@ void loadSettings() {
     g_cfg.meleeBlame = iniString("melee_blame", "1") != "0";
     g_cfg.meleeReact = iniString("melee_react", "1") == "0" ? 0 : 1;
     g_cfg.carPark = iniString("car_park", "1") != "0";
-    g_cfg.carCopiesMax = std::clamp(std::atoi(iniString("car_copies_max", "96").c_str()), 1, 500);
+    g_cfg.carCopiesMax = std::clamp(std::atoi(iniString("car_copies_max", "256").c_str()), 1, 500);
     g_cfg.explosionSync = iniString("explosion_sync", "1") != "0";
     g_cfg.vehWreck = iniString("veh_wreck", "1") != "0";
     g_cfg.worldSync = iniString("world_sync", "1") != "0";
@@ -1211,10 +1216,8 @@ void loadSettings() {
     g_cfg.carrySync = iniString("carry_sync", "1") != "0";
     g_cfg.npcOutfitFallback = iniString("npc_outfit_fallback", "1") != "0";
     g_cfg.npcOutfitRef = std::max(0, std::min(2, std::atoi(iniString("npc_outfit_ref", "0").c_str())));
-    g_cfg.npcMax = std::max(1, std::min(64, std::atoi(iniString("npc_max", "24").c_str())));
     g_cfg.npcRadius = std::max(20.0f, std::min(300.0f, static_cast<float>(std::atof(iniString("npc_radius", "120").c_str()))));
     g_cfg.npcRate = std::max(1, std::min(20, std::atoi(iniString("npc_rate", "10").c_str())));
-    g_cfg.npcShowMax = std::max(0, std::min(256, std::atoi(iniString("npc_show_max", "64").c_str())));
     g_cfg.pauseWorldRuns = iniString("pause_world_runs", "1") != "0";
     g_cfg.pauseBlock = iniString("pause_block", "1") != "0";
     g_cfg.pauseHideHud = iniString("pause_hide_hud", "1") != "0";
@@ -1377,8 +1380,8 @@ void loadSettings() {
     logf("rp-sync-v2: ahead_cap %d (the server may change it: vimp_ahead_cap)", (int)g_cfg.aheadCap);
     logf("pause: pause_keep_running %d, pause_world_runs %d, pause_block %d; world: world_sweep %d s within %.0f m",
          (int)g_cfg.pauseKeepRunning, (int)g_cfg.pauseWorldRuns, (int)g_cfg.pauseBlock, g_cfg.worldSweep, g_cfg.worldSweepRadius);
-    logf("npcs: npc_damage %d, npc_outfit %d, npc_max %d, npc_radius %.0f m, npc_rate %d, npc_show_max %d",
-         (int)g_cfg.npcDamage, (int)g_cfg.npcOutfit, g_cfg.npcMax, g_cfg.npcRadius, g_cfg.npcRate, g_cfg.npcShowMax);
+    logf("npcs: npc_damage %d, npc_outfit %d, npc_radius %.0f m, npc_rate %d",
+         (int)g_cfg.npcDamage, (int)g_cfg.npcOutfit, g_cfg.npcRadius, g_cfg.npcRate);
     logf("lead: rate_cap %.2f, lead_goal_min_m %.1f, blend_gain %.1f; a copy is never slid, only placed when a gap lasts",
          g_cfg.rateCap, g_cfg.leadGoalMinM, g_cfg.blendGain);
     logf("placing: car_snap_lift %.2f, car_snap_lift_moving %.2f", g_cfg.carSnapLift, g_cfg.carSnapLiftMoving);
@@ -2047,6 +2050,26 @@ void serverFloat(const char* name, float lo, float hi, float& value, float& ini)
     }
 }
 
+// vimp_npc_dense, vimp_traffic_dense: 0 (none) to 100 (the game's usual number). own: the server said it and shares none
+// (vimp_worldsync off), so our game makes its own. A server before it says only `old`, 0 to 1, for a shared world.
+void serverDense(const char* name, const char* old, float& value, float& ini, bool& own) {
+    const std::string raw = scripts::serverConvar(name);
+    char* end = nullptr;
+    const float parsed = std::strtof(raw.c_str(), &end);
+    const bool said = !raw.empty() && end != raw.c_str() && std::isfinite(parsed);
+    own = said && scripts::serverConvar("vimp_worldsync") == "off";
+    if (!said) {
+        serverFloat(old, 0.0f, 1.0f, value, ini);
+        return;
+    }
+    const float share = std::max(0.0f, std::min(100.0f, parsed)) / 100.0f;
+    if (ini < 0.0f) ini = value;
+    if (value != share) {
+        logf("sync: %s %g of 100 (server's)", name, share * 100.0f);
+        value = share;
+    }
+}
+
 // Saved vimp.ini values while a server's replicated sync/net convars are in force (-1: none).
 struct ServerSyncIni {
     int delayMaxMs = -1, maxDgramBytes = -1, npcOutfitRef = -1, outfitRef = -1;
@@ -2144,9 +2167,9 @@ void applyServerSync(uint64_t now) {
     serverBool("vimp_stand_turn", g_cfg.standTurn, g_srvIni.standTurn);
     serverBool("vimp_path_aim", g_cfg.pathAim, g_srvIni.pathAim);
     serverFloat("vimp_straight_turn_deg", 2.0f, 45.0f, g_cfg.straightTurnDeg, g_srvIni.straightTurnDeg);
-    // How many of the game's own people and cars, with vimp_worldsync on (population.h). No vimp.ini keys.
-    serverFloat("vimp_npc_density", 0.0f, 1.0f, g_cfg.npcDensity, g_srvIni.npcDensity);
-    serverFloat("vimp_traffic_density", 0.0f, 1.0f, g_cfg.trafficDensity, g_srvIni.trafficDensity);
+    // How many of the game's own people and cars, shared or not (population.h). No vimp.ini keys.
+    serverDense("vimp_npc_dense", "vimp_npc_density", g_cfg.npcDensity, g_srvIni.npcDensity, g_cfg.npcOwn);
+    serverDense("vimp_traffic_dense", "vimp_traffic_density", g_cfg.trafficDensity, g_srvIni.trafficDensity, g_cfg.trafficOwn);
     // Phase 0 (client-side transport tuning from server.cfg).
     serverInt("vimp_delay_max_ms", 100, 2000, g_cfg.delayMaxMs, g_srvIni.delayMaxMs);
     g_cfg.delayMaxMs = std::max(g_cfg.delayMaxMs, g_cfg.delayMs);
@@ -4839,7 +4862,7 @@ bool spawnResult(uint16_t id, const Remote& rm, SpawnJob& got) {
 }
 
 player_spawn::Models<4> g_playerModels;
-player_spawn::Models<12> g_worldModels;  // vehicles' and shared people's: apart, so a street's never hold up a player's
+player_spawn::Models<24> g_worldModels;  // vehicles' and shared people's: apart, so a street's never hold up a player's
 
 template <std::size_t N>
 player_spawn::Load prepareModel(player_spawn::Models<N>& models, uint64_t model, uint64_t now) {
@@ -4913,11 +4936,16 @@ void spawnFiber() {
 
 // The remote's own model, never another one; never given up: every 3 s, then every 10 s after four failures and
 // every 30 s after eight. Not while someone stands where it goes.
+// While the game refuses cars (it stopped at some 85 copies on 24 Dec 2026) each asked for holds a fiber for 300 frames,
+// 7 s, and seven at once left none for the people: then one car at a time, until one is made again.
+bool g_carsRefused = false;
+
 bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     SpawnJob got;
     if (!spawnResult(id, rm, got)) {
         if (beingMade(id, rm)) return false;
         if (!rm.haveInfo) return false;  // its model first
+        if (g_carsRefused && jobsOf(true) > 0) return false;
         // Asked for while the slots are taken too, so it is in when its turn comes.
         const player_spawn::Load load = prepareModel(g_worldModels, rm.model, now);
         if (load == player_spawn::Load::retry) {
@@ -4978,6 +5006,7 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     uint64_t after = got.done;
     if (!ok || !v.valid()) {
         ++rm.spawnFails;
+        g_carsRefused = true;
         // The waits grow: the same model is not worth asking for every 3 s.
         rm.nextSpawnTry = after + (rm.spawnFails >= 8 ? 30000 : rm.spawnFails >= 4 ? 10000 : 3000);
         logf("vehicle %u: spawnVehicle 0x%016llX failed after %llu ms (try %d); trying again in %d s, its driver hidden meanwhile",
@@ -5003,6 +5032,7 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     rm.carBoat = -1;
     rm.carAirSince = 0;
     rm.spawnFails = 0;
+    g_carsRefused = false;
     newcars::made(v);
     setState(id, rm, "made", after);
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
@@ -5853,8 +5883,9 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
         if (!rm.haveInfo && now - rm.firstSeen < 2000) return false;
         Pose p;
         if (!poseAt(rm, renderTime(rm, now), p)) return false;
-        // Their own model (Jason, Lucia, a skin...) unless it already failed this session; then ours.
-        uint64_t model = (rm.model && !badModel(rm.model) && !rm.playerSpawn.useFallback()) ? rm.model : g_cfg.model;
+        // Their own model (Jason, Lucia, a skin...) unless it already failed this session; then ours. A person of the
+        // street: always its own, asked for again until it comes (below).
+        uint64_t model = rm.kind == ENTITY_PED ? rm.model : (rm.model && !badModel(rm.model) && !rm.playerSpawn.useFallback()) ? rm.model : g_cfg.model;
         if (rm.kind == ENTITY_PLAYER) {
             switch (prepareModel(g_playerModels, model, now)) {
             case player_spawn::Load::queued:
@@ -5893,6 +5924,15 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
         if (got.player && got.modelTimedOut) {
             if (model != g_cfg.model) rm.playerSpawn.timeout();
             rm.nextSpawnTry = after + (rm.spawnFails >= 4 ? 30000 : 3000);
+            return true;
+        }
+        // A person someone shares: a refusal is a busy moment of the game (300 frames, 7 s, with a full street coming in
+        // at once: 24 Dec 2026), not a bad model. Marked as one, everybody with it was missing until a restart.
+        if (rm.kind == ENTITY_PED) {
+            rm.nextSpawnTry = after + (rm.spawnFails >= 8 ? 30000 : rm.spawnFails >= 4 ? 10000 : 3000);
+            if (rm.spawnFails == 1 || rm.spawnFails % 4 == 0)
+                logf("person %u: spawnPed 0x%016llX refused after %llu ms (try %d), again in %llu s", id, (unsigned long long)model,
+                     (unsigned long long)(after - now), rm.spawnFails, (unsigned long long)((rm.nextSpawnTry - after) / 1000));
             return true;
         }
         if (model != g_cfg.model && !badModel(model)) {
@@ -11832,11 +11872,15 @@ void scriptMain() {
     }).detach();
     integrity::start(g_self, &g_keepAlive);  // scans only once a server asks (HELLO_INTEGRITY)
     scriptRegister(g_self, spawnWorker);  // the test car and the scripts' cars, on a fiber of their own
-    static_assert(player_spawn::kSlots == 4, "a fiber for each slot");
+    static_assert(player_spawn::kSlots == 8, "a fiber for each slot");
     scriptRegister(g_self, spawnFiber<0>);  // the remotes' copies, one each
     scriptRegister(g_self, spawnFiber<1>);
     scriptRegister(g_self, spawnFiber<2>);
     scriptRegister(g_self, spawnFiber<3>);
+    scriptRegister(g_self, spawnFiber<4>);
+    scriptRegister(g_self, spawnFiber<5>);
+    scriptRegister(g_self, spawnFiber<6>);
+    scriptRegister(g_self, spawnFiber<7>);
     scriptRegister(g_self, mapWorker);    // the props of resources' map files (mapper.h)
     while (true) {
         tick();

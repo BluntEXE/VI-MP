@@ -212,9 +212,9 @@ The settings most servers touch (all of them, with defaults, are in
 | `sets gametype` | none | The mode the launcher shows, when it is not one of those three: shown as written (for example `Survival`). A server that says neither is listed as freeroam |
 | `sets mapname` | none | Map name for server panels. Server resources can update this and the mode with [browser label natives](RESOURCES.md#server-browser-labels) |
 | `vimp_pvp` | `on` | `on`, `opt-in` (`/pvp`), `teams` (`/team N`) or `off` |
-| `vimp_worldsync` | `off` | The game's own people, traffic, parked cars and trains. `on`: shared, every player sees the same ones; `off`: none, only players and their cars |
-| `vimp_npc_density` | `0.5` | With `vimp_worldsync` on, how many people: a share of the game's usual number (0 to 1; 0: none) |
-| `vimp_traffic_density` | `0.5` | The same for moving and parked cars |
+| `vimp_worldsync` | `off` | The game's own people, traffic, parked cars and trains. `on`: shared, every player sees the same ones; `off`: each player has their own, which the others do not see |
+| `vimp_npc_dense` | `0`; `50` with `vimp_worldsync` on | How many people: 0 none, 100 the game's usual number |
+| `vimp_traffic_dense` | `0`; `50` with `vimp_worldsync` on | The same for traffic: moving and parked cars |
 | `vimp_spawn` | the game's start | Where players start: `x,y,z[,heading]` |
 | `vimp_big_map_key` | not set: `M` | The key that opens and closes the game's full map in freeroam. `none` leaves M to your resources. Game 1.0.2.1 only; a key other than M that a player chose stays theirs |
 | `vimp_map_reveal` | not set: lifted in a new game | `on` lifts the fog over the whole map for every player, also over their own save; `off` keeps it for every player. Game 1.0.2.1 only |

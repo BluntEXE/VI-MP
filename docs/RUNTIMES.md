@@ -77,7 +77,10 @@ in the launcher and remove story-only mods from the load paths before playing mu
   off. A game build that does not know the switch plays them; other layers get nothing.
 - **Graphics and controls**: the layer's own. VI:MP sets none of them: the game plays with what the
   layer's menu (larp's F10) and its settings.ini say, as when it starts by itself. In freeroam without a save game,
-  every start takes the layer's settings.ini files over VI:MP's copy of its data folder. VI:MP only points the layer
+  every start takes the layer's settings.ini files over VI:MP's copy of its data folder. One thing is changed in that copy: VODKA's own
+  "Crowd density" and "Traffic density" sliders (`crowd_density`, `traffic_density`) go to 100 %, because the server
+  decides how many people and cars there are (`vimp_npc_dense`, `vimp_traffic_dense`) and a slider at 0 % would empty
+  it for that player. The layer's own file is not touched, and a start from your own save plays with it as it is. VI:MP only points the layer
   at its own files, as its own launcher does: `<prefix>DLSS_PATH` (its `bin\dlss`), `LARP_FSR_PATH` (its `bin\fsr`), and, for larp, `LARP_CONTROLS_INI`
   (its `controls.ini`). Settings > Console profile (or `vimp config console auto|x|s`) follows the layer's launcher by default and can override it. `vimp play --set KEY=VALUE` still passes any of the layer's variables for one start.
 - **Saves**: freeroam without a save game copies the layer's data folder (without the saves) to a folder of VI:MP's
