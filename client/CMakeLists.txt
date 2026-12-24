@@ -376,6 +376,10 @@ target_compile_options(moved_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(tow_test tow_test.cpp)
 target_compile_options(tow_test PRIVATE /W4 /EHsc /utf-8)
 
+# trains_test: the game's trains, the same for everyone (trains.h), no game.
+add_executable(trains_test trains_test.cpp)
+target_compile_options(trains_test PRIVATE /W4 /EHsc /utf-8)
+
 # fuel_test: the petrol in a shared vehicle (fuel.h), no game.
 add_executable(fuel_test fuel_test.cpp)
 target_compile_options(fuel_test PRIVATE /W4 /EHsc /utf-8)

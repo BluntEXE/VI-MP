@@ -38,7 +38,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | F14 | Walking hurt (low health) | Partial | The copy limps under 30 % health; seen in the game with bots (23-12), not yet with a second real player | 60 |
 | F15 | Teleports (scripts, respawn, `/tp`) | Untested | The copy is placed there without drawing the way, with its AI and animation brought up to date in the same frame (`FORCE_PED_AI_AND_ANIMATION_UPDATE`, #315) | 85 |
 | F16 | Going in and out of an interior | Untested | A player tells the room they are in, and a copy left out of the interior, or in it, is put right within about 1 s (#570). Measured with bots; not yet checked in the game. Interiors that only one player has loaded are not covered | 50 |
-| F17 | Walking on something that moves (a train roof, a boat deck, a pickup's bed) | Untested | On a shared vehicle a player's game says on which and where, and the others hold the copy there (node RIDE, #567). With bots at 20 m/s and 40 ms of ping: 2.5 m off their place before, at most 0.25 m now, and only while walking on it. The copy slides rather than steps while its player walks on it. Trains are not shared. Not yet checked in the game | 50 |
+| F17 | Walking on something that moves (a train roof, a boat deck, a pickup's bed) | Untested | On a shared vehicle a player's game says on which and where, and the others hold the copy there (node RIDE, #567). With bots at 20 m/s and 40 ms of ping: 2.5 m off their place before, at most 0.25 m now, and only while walking on it. The copy slides rather than steps while its player walks on it. Trains are not vehicles anyone owns: nobody is held to one. Not yet checked in the game | 50 |
 
 ## Look, gear and small actions
 
@@ -99,7 +99,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | V10 | A car left parked | Done | A parked car whose pose is tilted as on its driver's slope now rests on our ground (only its heading is set): it rocked and crept forward in the 19-12 synctest, not yet checked in the game | 95 |
 | V11 | The owner leaves the server while driving | Done | | 100 |
 | V12 | Two players in a car, the driver with lag | Partial | To be checked | 50 |
-| V13 | Towing, hooking and unhooking a trailer | Untested | A trailer is shared by who drives the truck, goes with it in every game, and passes to whoever takes the wheel next, hooked on (#571). Measured with bots; not yet checked in the game. Tow trucks (a car on a hook) are not covered | 50 |
+| V13 | Towing, hooking and unhooking a trailer, or a car on a tow truck's hook | Untested | A trailer is shared by who drives the truck, goes with it in every game, and passes to whoever takes the wheel next, hooked on (#571). Measured with bots; not yet checked in the game. A car on a tow truck's hook goes the same way since the node says how it is held: its copy hangs at its pose, nose up, also at a standstill. The tow truck's natives were read in the exe and never seen working | 50 |
 | V14 | Pushing a stopped car by hand or with another car | Untested | A car no one drives goes to the player whose ped or car pushes it (blob PUSH, after a 3 s hold between hand-overs; #337), so it moves in their game and the others see it pushed. Not yet checked in the game | 65 |
 
 ## Vehicle state and damage
@@ -135,7 +135,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | K4 | Helicopters: rotor, landing, hovering | Untested | | 75 |
 | K5 | Planes: take-off, landing gear, flaps, landing | Untested | | 75 |
 | K6 | Jumping out of a plane, parachute | Untested | | 75 |
-| K7 | Trains, trams | Missing | | 0 |
+| K7 | Trains, trams | Off | With the server's `vimp_worldsync` on (off by default: no trains at all). The game runs its trains again, and of the players near each other the one with the lowest id has theirs shown: the other games put their own trains on the track there and keep them there by their speed. In a test with no game, 150 ms late and with a stop at a station, a train is about 1 m off at most. A game with no train of its own yet shows none until one appears, and it can look different (other cars). The trains' natives were read in the exe and never seen working in the game. A player inside a train is shown without a seat; one who walks on it is not held to it | 50 |
 | K8 | Lowriders, hydraulics, special vehicles | Missing | | 0 |
 
 ## Collisions between what two games control

@@ -935,3 +935,9 @@ Each context entry's metadata pointer is at `*(void**)ctx` (32-bit hash at `meta
 pointer is at `ctx + 0x28`. Pointing it at a zero byte of the client keeps `ctx + 0x18` intact, so a context already
 running ends cleanly. The array is read again each frame, and every pointer goes back before `vimp.asi` unloads. Any
 signature mismatch or SEH fault leaves the cinematic contexts untouched.
+
+## A train's cars (`client/trainsync.h`)
+
+| Where | What it is | Status |
+|---|---|---|
+| byte at `entity + 0xFA` of a vehicle in the vehicle pool | What kind of vehicle it is: 12, 13 and 14 are the cars of a train. The handlers of `GET_TRAIN_CAR`, `SET_TRAIN_SPEED`, `SET_MISSION_TRAIN_COORDS` and `SET_TRAIN_STOPS_FOR_STATIONS` check it that way before they do anything. Only read, guarded, and only on build `1794606036` | source: read in the exe, build 1.0.2.1 |

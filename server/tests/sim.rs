@@ -28,6 +28,8 @@ mod fuel;
 mod spectate;
 #[path = "scenarios/tow.rs"]
 mod tow;
+#[path = "scenarios/trains.rs"]
+mod trains;
 #[path = "scenarios/moved.rs"]
 mod moved;
 #[path = "scenarios/snapshot_budget.rs"]
@@ -5753,7 +5755,7 @@ fn worldsync_answers(on: bool) {
     core.on_datagram(addr(1), &Msg::hello_with_session("Ana", "", "", 1), 0);
     let _ = core.take_out();
     let mut seq = 0u32;
-    for kind in [blob::KIND_HELLO_NPCS, blob::KIND_HELLO_TRAFFIC, blob::KIND_HELLO_VEHICLES] {
+    for kind in [blob::KIND_HELLO_NPCS, blob::KIND_HELLO_TRAFFIC, blob::KIND_HELLO_TRAINS, blob::KIND_HELLO_VEHICLES] {
         for item in blob::split(kind, &[]) {
             seq += 1;
             core.on_datagram(addr(1), &Msg::Rel { seq, item }.encode(), 10);
@@ -5771,6 +5773,7 @@ fn worldsync_answers(on: bool) {
     assert!(answered.contains(&blob::KIND_HELLO_VEHICLES), "players' vehicles are still shared");
     assert_eq!(answered.contains(&blob::KIND_HELLO_NPCS), on, "the game's own people, worldsync {on}");
     assert_eq!(answered.contains(&blob::KIND_HELLO_TRAFFIC), on, "its traffic and parked cars, worldsync {on}");
+    assert_eq!(answered.contains(&blob::KIND_HELLO_TRAINS), on, "its trains, worldsync {on}");
 }
 
 #[test]
