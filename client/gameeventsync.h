@@ -7,7 +7,8 @@
 // - CEventNetworkEntityDamage: our own ped every frame, the people this game runs (not the copies: their losses are put
 //   back, combatsync.h) kPeopleEveryMs apart, within kPeopleM.
 // - CEventNetworkPlayerEnteredVehicle: us and the copies of the other players, kSeatsEveryMs apart.
-// - A ped's damage record is only read when it has that part (csync::hasDamage): a far ped without it takes the game down.
+// - Who a person was hurt by is asked of any that is not simplified (canAsk): the game answers right for people with no
+//   damage part (measured 2026-12-24: every person hurt had none). Who killed them, too.
 #pragma once
 
 namespace gesync {
@@ -21,7 +22,7 @@ constexpr uint64_t kSourceOfDeath = 0x147B8D736C3749B2ull, kCauseOfDeath = 0x4D2
 bool g_said = false, g_answered = false;  // HELLO_DAMAGE this session: ours, and the server's
 uint64_t g_peopleAt = 0, g_seatsAt = 0, g_logAt = 0;
 Seats g_seats;
-struct Told { uint32_t own = 0, people = 0, server = 0, noCopy = 0, seats = 0, faults = 0, byLine = 0; } g_told, g_logged;
+struct Told { uint32_t own = 0, people = 0, server = 0, noCopy = 0, seats = 0, faults = 0; } g_told, g_logged;
 
 PersonLosses::Key keyOf(const Entity& e) { return {e.a, e.b}; }
 
@@ -121,14 +122,36 @@ void ownStep(Ped me, uint64_t now) {
     }
 }
 
-// Whether we did something lately that can have hurt a ped at `at`, and with what (a car: weapon 0). `aimed`: it was a
-// shot or a blow.
-bool didLately(Ped me, const Vector3& at, uint64_t now, uint32_t& weapon, bool& aimed) {
+// The game may be asked who hurt it: a person that lost health has a health part, and one with a flags part is not one
+// of the simplified far ones, which take the game down.
+bool canAsk(Ped p) { return csync::hasDamage(p) || (csync::hasHealth(p) && csync::hasFlags(p)); }
+
+// A person here died: who the game says did it goes before what we worked out (`by`, `weapon`), as its record of who hurt
+// them keeps naming us when someone else finishes them. Nobody named, or themselves (a fall): what we worked out stays.
+void personDeath(Ped p, Ped me, Entity& by, uint32_t& weapon) {
+    if (!canAsk(p)) return;
+    Entity who{};
+    uint32_t what = 0;
+    if (!guardedDeath(p, who, what)) {
+        ++g_told.faults;
+        return;
+    }
+    if (!who.valid() || who == p) return;
+    Vehicle car{};
+    if (who == me || (guardedVehicle(me, car) && car.valid() && who == car)) {
+        by = me;  // the weapon stays ours: 0 for a car
+        return;
+    }
+    by = who;
+    weapon = what == csync::kNoWeapon ? 0 : what;
+}
+
+// Whether we did something lately that can have hurt a ped at `at`, and with what (a car: weapon 0).
+bool didLately(Ped me, const Vector3& at, uint64_t now, uint32_t& weapon) {
     const float p[3] = {at.x, at.y, at.z};
     const combat::Blame& b = csync::g_blame;
     const bool shot = b.shotAt(p, now), blow = b.meleeHit(p, now);
-    aimed = shot || blow;
-    if (aimed) {
+    if (shot || blow) {
         const uint64_t held = wsync::sendable(me, currentWeapon(me));
         weapon = static_cast<uint32_t>(blow && !shot ? combat::blowWeapon(held) : held);
         return true;
@@ -162,27 +185,26 @@ void peopleStep(Ped me, uint64_t now) {
             l.weapon = s.hurt.weapon;
             by = pedOf(s.hurt.attacker, me);
         } else {
-            bool recorded = false, aimed = false;
+            bool recorded = false;
             uint32_t weapon = 0;
-            const bool lately = didLately(me, at, now, weapon, aimed);
-            const bool part = csync::hasDamage(p);
-            if (part && !guardedByMe(p, me, recorded)) ++g_told.faults;
-            // Dead, and the game knows who did it: that goes before our shot's line.
-            if (s.died && !recorded) fillDeath(p, by, l.weapon);
-            if (g_people.ours(key, recorded, lately, aimed, s.damage) && !by.valid()) {
+            const bool lately = didLately(me, at, now, weapon);
+            const bool asked = canAsk(p);
+            if (asked && !guardedByMe(p, me, recorded)) ++g_told.faults;
+            if (g_people.ours(key, recorded, lately, s.damage, s.died)) {
                 by = me;
+                // Ours for sure: a shot of ours whose line we had wrong still gives the weapon.
+                if (!lately && csync::g_blame.shotLately(now)) weapon = static_cast<uint32_t>(wsync::sendable(me, currentWeapon(me)));
                 l.weapon = weapon;
-                if (!recorded) ++g_told.byLine;
             }
+            if (s.died) personDeath(p, me, by, l.weapon);
             // Why it was or was not put on us, the first few times and then ever less.
             static uint32_t said = 0;
             if (csync::often(++said))
-                logf("gameevents: a person lost %d%s: %s (damage part %d, record names us %d, health part %d; lately ours %d, "
-                     "shot or blow there %d, %zu shots noted; %u so far)", s.damage, s.died ? " and died" : "",
-                     by == me ? "ours" : by.valid() ? "someone else's" : "nobody known", part, recorded, csync::hasHealth(p),
-                     lately, aimed, csync::g_blame.shots.size(), said);
+                logf("gameevents: a person lost %d%s: %s (asked %d, record names us %d, damage part %d; lately ours %d, "
+                     "%zu shots noted; %u so far)", s.damage, s.died ? " and died" : "",
+                     by == me ? "ours" : by.valid() ? "someone else's" : "nobody known", asked, recorded, csync::hasDamage(p),
+                     lately, csync::g_blame.shots.size(), said);
         }
-        if (s.died) fillDeath(p, by, l.weapon);
         ++g_told.people;
         tell(p, by, l);
     }
@@ -234,8 +256,8 @@ void step(Ped me, uint64_t now) {
     if (now - g_logAt >= 60000 && std::memcmp(&g_told, &g_logged, sizeof g_told) != 0) {
         g_logAt = now;
         g_logged = g_told;
-        logf("gameevents: told of %u losses of ours, %u of people here (%u ours by our shot or blow alone), %u from the server (%u with no copy here, server %s), "
-             "%u times into a vehicle; %u faults", g_told.own, g_told.people, g_told.byLine, g_told.server, g_told.noCopy,
+        logf("gameevents: told of %u losses of ours, %u of people here, %u from the server (%u with no copy here, server %s), "
+             "%u times into a vehicle; %u faults", g_told.own, g_told.people, g_told.server, g_told.noCopy,
              g_answered ? "answered" : "did not answer", g_told.seats, g_told.faults);
     }
 }
