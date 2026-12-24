@@ -900,6 +900,7 @@ What differs from FiveM:
 - For another player the death is an event of its own, after the one of the hit that caused it. The killer is whoever hit them last in the 10 seconds before, as in the server's `playerDied`.
 - Another player's losses with nobody behind them (a fall, a person's shot) raise an event only when they die.
 - When a person or the police hurt you, the attacker is `-1` and the weapon `0` until the hit that kills you. The same goes for people hurt by other people.
+- A person your game runs is put on you when the game's own record says so, or when a shot or blow of yours went there just before the loss: the record misses many hits. A run-over needs the record.
 - Another player's game tells the server of its hits. A person it kills in its own game is told here with attacker `-1`.
 - Hits a server script refused in `weaponDamageEvent` raise nothing.
 - Other players' damage needs a server that knows `HELLO_DAMAGE`. With an older one you get your own losses, those of the people your game runs, and the vehicles.
