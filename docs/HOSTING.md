@@ -395,12 +395,10 @@ Most resources are Lua, which needs nothing. A resource can also have JavaScript
 2. **Start the resource** as any other. The console says `[js] Node.js ... runs the resources' server JavaScript`
    (or `[cs] .NET ...`). Without the runtime, a line says what is missing and only the resource's Lua runs.
 3. **Tell your players** if your resources have client JavaScript or C#: each player needs the runtimes zip too, and
-   `js=1` in `vimp.ini`; client C# also needs your server's address in their `cs=`. A player without them still
-   joins, and gets only the Lua part.
+   client JavaScript also needs `js=1` in `vimp.ini`. A player without them still joins, and gets only the Lua part.
 
 Server JavaScript and C# run with the server's rights on your machine (files, network), as a Lua resource with
-`io` would: install them only from authors you trust. Client C# is not sandboxed in the players' games, which is why
-each player has to name your server before it runs there.
+`io` would: install them only from authors you trust.
 
 ## 7. Versions and updates
 
