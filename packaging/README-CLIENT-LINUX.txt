@@ -13,7 +13,8 @@ What you need
 - For voice chat: libopus (libopus0), and PulseAudio or PipeWire (their pulse server) or ALSA for the microphone.
   Without them the game runs and voice stays off. Others are heard through PengVIn's own audio.
 - curl, for the public server list. The .NET runtime and bubblewrap (the bwrap program), only for resources with
-  client C#. It runs locked in a box; where that cannot be made, no C# runs and the log says why.
+  client C#. It runs locked in a box; where that cannot be made (a system that forbids unprivileged user namespaces,
+  as Ubuntu 24.04 can), no C# runs and the log says why.
 - Optional: Noto Sans CJK or DejaVu Sans installed, for server names in other scripts (otherwise they are left out).
 
 Install and play

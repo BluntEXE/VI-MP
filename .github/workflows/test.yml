@@ -194,6 +194,17 @@ jobs:
           cmake --build "$RUNNER_TEMP/linux-core" -j"$(nproc)"
           ctest --test-dir "$RUNNER_TEMP/linux-core" --output-on-failure
 
+      # A resource that tries to get out of the box a server's C# runs in (docs/SECURITY.md). Ubuntu 24.04 lets only
+      # listed programs make the namespaces bwrap needs, so the runner is told to allow it.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: C# box
+        run: |
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          linux/cs/test.sh
+
       # The native mod PengVIn loads. It must export exactly one symbol, pengvin_mod_entry.
       - name: Build libvimp.so
         working-directory: linux/vimp-mod

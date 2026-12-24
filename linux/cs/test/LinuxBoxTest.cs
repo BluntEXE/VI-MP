@@ -38,9 +38,13 @@ public class LinuxBoxTest : BaseScript
             return "taken";
         });
         Try("use a thread", () => { var t = new System.Threading.Thread(() => { }); t.Start(); t.Join(); return null; });
+        Try("make a new namespace", () => unshare(0x10000000 /* CLONE_NEWUSER */) == 0 ? "made" : null);
         try { API.LoadResourceFile("any", "hello.txt"); }
         catch (InvalidOperationException e) { Debug.WriteLine("the game said: " + e.Message); }
     }
+
+    [DllImport("libc")]
+    private static extern int unshare(int flags);
 
     private void Try(string what, Func<string> attempt)
     {

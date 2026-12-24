@@ -12,10 +12,11 @@ constexpr uint8_t kCall = 1, kReply = 2, kFail = 3;
 
 // Nothing of the player is in it: /usr, the .NET folder and the C# API with the helper (`csDir`), all read only, the
 // last two under fixed names so that no path of the player's shows. No network, no display sockets, no environment.
-// `hostfxr` is inside `dotnet`.
+// `hostfxr` is inside `dotnet`. New namespaces are refused by the helper's filter, not by --disable-userns, which
+// bubblewrap on Ubuntu 22.04 (0.6.1) does not have.
 inline std::vector<std::string> command(const std::string &dotnet, const std::string &hostfxr, const std::string &csDir,
                                         const std::string &mustNotSee) {
-    return {"bwrap", "--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent", "--new-session",
+    return {"bwrap", "--unshare-all", "--unshare-user", "--die-with-parent", "--new-session",
             "--clearenv", "--cap-drop", "ALL", "--ro-bind", "/usr", "/usr", "--symlink", "usr/lib", "/lib",
             "--symlink", "usr/lib64", "/lib64", "--symlink", "usr/bin", "/bin", "--ro-bind-try", "/etc/ld.so.cache",
             "/etc/ld.so.cache", "--proc", "/proc", "--dev", "/dev", "--setenv", "DOTNET_EnableDiagnostics", "0",

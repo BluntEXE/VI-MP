@@ -117,7 +117,7 @@ fn main() {
         lua.define(d, None);
     }
     lua.file("../../third_party/cfxlua/cfxlua_c.cpp").compile("cfxlua");
-    for dir in ["../../client", "../core"] {
+    for dir in ["../../client", "../core", "../cs"] {
         println!("cargo::rerun-if-changed={dir}");
     }
     let mut stream = build(&root);
