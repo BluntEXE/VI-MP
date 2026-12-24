@@ -212,7 +212,9 @@ The settings most servers touch (all of them, with defaults, are in
 | `sets gametype` | none | The mode the launcher shows, when it is not one of those three: shown as written (for example `Survival`). A server that says neither is listed as freeroam |
 | `sets mapname` | none | Map name for server panels. Server resources can update this and the mode with [browser label natives](RESOURCES.md#server-browser-labels) |
 | `vimp_pvp` | `on` | `on`, `opt-in` (`/pvp`), `teams` (`/team N`) or `off` |
-| `vimp_world_mode` | `empty` | `empty`: players only; `local`: each game keeps its own people and traffic |
+| `vimp_worldsync` | `off` | The game's own people, traffic and parked cars. `on`: shared, every player sees the same ones; `off`: none, only players and their cars |
+| `vimp_npc_density` | `0.5` | With `vimp_worldsync` on, how many people: a share of the game's usual number (0 to 1; 0: none) |
+| `vimp_traffic_density` | `0.5` | The same for moving and parked cars |
 | `vimp_spawn` | the game's start | Where players start: `x,y,z[,heading]` |
 | `vimp_big_map_key` | none | The key that opens the game's full map for every player, also in freeroam with no save (`M`). Game 1.0.2.1 only; a key a player set in `vimp.ini` stays theirs |
 | `vimp_map_reveal` | not set: each player's own `map_reveal` | `on` lifts the fog over the whole map for every player; `off` keeps it for every player, even one who lifted it in `vimp.ini`. Game 1.0.2.1 only |
@@ -393,12 +395,10 @@ Most resources are Lua, which needs nothing. A resource can also have JavaScript
 2. **Start the resource** as any other. The console says `[js] Node.js ... runs the resources' server JavaScript`
    (or `[cs] .NET ...`). Without the runtime, a line says what is missing and only the resource's Lua runs.
 3. **Tell your players** if your resources have client JavaScript or C#: each player needs the runtimes zip too, and
-   `js=1` in `vimp.ini`; client C# also needs your server's address in their `cs=`. A player without them still
-   joins, and gets only the Lua part.
+   client JavaScript also needs `js=1` in `vimp.ini`. A player without them still joins, and gets only the Lua part.
 
 Server JavaScript and C# run with the server's rights on your machine (files, network), as a Lua resource with
-`io` would: install them only from authors you trust. Client C# is not sandboxed in the players' games, which is why
-each player has to name your server before it runs there.
+`io` would: install them only from authors you trust.
 
 ## 7. Versions and updates
 
