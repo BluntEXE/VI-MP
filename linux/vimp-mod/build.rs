@@ -29,13 +29,14 @@ const LUA_PUBLIC: [&str; 16] = [
     "GRIT_POWER_BLOB",
 ];
 
-const EMBEDDED: [(&str, &str, &str); 6] = [
+const EMBEDDED: [(&str, &str, &str); 7] = [
     ("../../server/src/prelude.lua", "prelude_lua", "kPreludeLua"),
     ("../../server/src/prelude_compat.lua", "prelude_compat_lua", "kPreludeCompatLua"),
     ("../../server/src/prelude_runtimes.lua", "prelude_runtimes_lua", "kPreludeRuntimesLua"),
     ("../../server/src/profiler.html", "profiler_html", "kProfilerHtml"),
     ("../../server/src/js_api.js", "js_api_js", "kJsApi"),
     ("../../client/js_client.js", "js_client_js", "kJsClient"),
+    ("../../client/joincard.html", "joincard_html", "kJoinCardHtml"),
 ];
 
 fn embed(out: &Path) {
@@ -121,7 +122,7 @@ fn main() {
     }
     let mut cs = build(&root);
     cs.std("c++20").define("VIMP_CSHARP", None).flag("-fPIC").flag("-Wno-unknown-pragmas");
-    cs.file("../../client/cs.cpp").compile("vimp_cs");
+    cs.file("../core/cs_linux.cpp").compile("vimp_cs");
     let mut stream = build(&root);
     stream
         .std("c++20")

@@ -146,6 +146,112 @@ constexpr float kMaxTurnRate = 3.0f;  // rad/s: a sent heading rate past this is
 constexpr float kMaxTurn = 1.5f;      // rad: the most a car is turned past its newest pose
 constexpr float kCarBrakeS = 0.5f;    // s: past the horizon, from its speed to a stop
 
+// GET_ENTITY_HEADING is the angle of (cos(z) cos(pitch),
+// sin(z) cos(roll) + cos(z) sin(pitch) sin(roll)) on recorded vehicles.
+// Invert it for the Z angle of SET_ENTITY_ROTATION (order 2). Keep the
+// nearest turn and fade back to heading before either cosine vanishes.
+inline float bikeYaw(float heading, float pitch, float roll) {
+    if (!(std::fabs(pitch) < 1.25f && std::fabs(roll) < 1.25f)) return heading;
+    const float tilt = std::max(std::fabs(pitch), std::fabs(roll));
+    if (tilt == 0.0f) return heading;
+    const float h = std::cos(heading);
+    const float x = h * std::cos(roll);
+    const float y = std::sin(heading) * std::cos(pitch) - h * std::sin(pitch) * std::sin(roll);
+    const float weight = std::min(1.0f, (1.25f - tilt) * 4.0f);
+    return heading + weight * std::remainder(std::atan2(y, x) - heading, kTwoPi);
+}
+
+// Give fresh poses the full assist. Fade it over the second half of the
+// prediction window. On the wheels, allow one more correction width for
+// the suspension to settle instead of switching on a small change in gap.
+inline float bikeAssist(int ageMs, int predictMs, float gap, bool wheels) {
+    const int end = std::min(predictMs, 300);
+    if (ageMs < 0 || ageMs >= end) return 0.f;
+    const float age = std::min(1.f, 2.f * (end - ageMs) / end);
+    if (gap < 1.2f) return age;
+    return wheels ? std::min(age, std::max(0.f, 2.f - gap / 1.2f)) : 0.f;
+}
+
+inline float bikeBlend(float local, float target, float weight) {
+    if (weight >= 1.f) return target;
+    return local + weight * (target - local);
+}
+
+// Leave room for the rider to balance the bike. The suspension on a banked
+// copy can settle several degrees short of the driver's lean. Close only the
+// excess and limit the change from the previous frame, even on a reversal.
+inline float bikeLean(float roll, float previous, float target, uint64_t frameMs, float assist = 1.f,
+                      float maxRate = 0.0035f) {
+    if (!frameMs || frameMs > 100 || !(std::fabs(previous) < 1.05f)) return roll;
+    const float slack = 0.06f + 0.08f * std::fabs(target);
+    const float gap = target - roll;
+    if (std::fabs(gap) <= slack) return roll;
+    const float aim = target - std::copysign(slack, gap);
+    // Fade the step from the previous bank. Scaling the correction from
+    // the current reading instead can undo that bank on every rebound.
+    const float step = std::min(frameMs * maxRate, 0.16f) * assist;
+    const float next = previous + std::clamp(aim - previous, -step, step);
+    // Never undo progress the bike made on its own.
+    return std::clamp(next, std::min(roll, aim), std::max(roll, aim));
+}
+
+inline float bikeTiltRate(float rate) {
+    return 0.0016f + 0.0007f * std::min(2.0f, std::fabs(rate));
+}
+
+inline bool bikeCompressed(float dz, float rollError, float yawError) {
+    return dz > 0.035f && std::fabs(rollError) < 0.26f && std::fabs(std::remainder(yawError, kTwoPi)) < 0.07f;
+}
+
+// Predict up to 50 ms, then ease the extra tilt back to zero by 100 ms.
+// Fade after clamping so even a fast lean loses no more than 0.002 rad per ms.
+inline float bikeTilt(float angle, float rate, int ageMs) {
+    if (ageMs <= 0 || ageMs >= 100 || !(std::fabs(rate) < 4.0f)) return angle;
+    const float extra = std::clamp(rate * std::min(ageMs, 50) * 0.001f, -0.10f, 0.10f);
+    return angle + extra * std::min(1.0f, (100 - ageMs) / 50.0f);
+}
+
+// Close only the error beyond the suspension's two degrees of travel.
+// Follow a lifting front wheel faster than ordinary pitching over a bump.
+inline float bikePitch(float pitch, float target, float rate, uint64_t frameMs) {
+    const float gap = target - pitch;
+    constexpr float slack = 0.035f;
+    if (!frameMs || frameMs > 100 || std::fabs(gap) <= slack) return pitch;
+    const float step = frameMs * bikeTiltRate(rate);
+    return pitch + std::clamp(gap - std::copysign(slack, gap), -step, step);
+}
+
+// A kerb can launch only the copy even while the rider is climbing.
+// Allow the same spare speed above a climb as above a level road.
+inline bool bikeExtraRise(float vz, float targetVz) {
+    return vz > std::max(targetVz, 0.f) + 1.5f;
+}
+
+inline float bikeRise(float vz, float pitch, float dz, float targetVz) {
+    if (pitch <= 0.07f || dz <= 0.025f || targetVz <= 0.5f) return vz;
+    return std::max(vz, std::min(2.5f, targetVz + 2.0f * dz));
+}
+
+// Project onto the rider's direction. Ignore sideways movement and
+// small differences while the bike is being advanced by hand.
+inline bool bikeOverspeed(float dot, float speed) {
+    return dot > speed * std::max(speed + 5.0f, speed * 1.5f);
+}
+
+// A bike can report no wheel contact yet stop descending. Its vertical
+// speed then accumulates another gravity step each frame. Retain the fall
+// actually observed. Leave 1 m/s for suspension travel and uneven frames
+// (about one 100 ms step of gravity). Never add downward speed.
+inline float bikeFall(float vz, float dz, float dt) {
+    if (!(dt > 0.0f && dt <= 0.1f)) return vz;
+    return std::max(vz, std::min(dz / dt, 0.0f) - 1.0f);
+}
+
+// Compare angles in radians along the short arc, with two degrees of slack.
+inline bool carAngleOff(float actual, float target) {
+    return std::fabs(std::remainder(actual - target, kTwoPi)) > 2.0f / 57.29578f;
+}
+
 inline bool inBend(float rate) {
     return std::fabs(rate) >= kMinTurnRate && std::fabs(rate) <= kMaxTurnRate;
 }
@@ -162,11 +268,17 @@ inline float bendPull(float base, float gap, float rate, uint64_t frameMs, int a
 }
 
 // A distant copy can also travel its last placement step when physics wakes up.
-// Add at most a centimetre to this frame's travel. Keep full recovery for large gaps.
-inline float wakeFraction(float gap, float speed, uint64_t frameMs) {
+// Limit the extra distance to avoid a second jump when it starts moving again.
+inline float wakeFraction(float gap, float speed, uint64_t frameMs, bool bike = false) {
     if (!(gap > 0.0f) || !frameMs || frameMs > 100) return 1.0f;
     const float dt = static_cast<float>(frameMs) * 0.001f;
     const float travel = speed * dt;
+    // A fast bike can miss several metres while its physics sleeps.
+    // Close the remaining gap over a tenth of a second, up to 6 m/s.
+    if (bike) {
+        const float extra = std::clamp(10.0f * (gap - travel), 0.35f, 6.0f);
+        return std::min(1.0f, (travel + extra * dt) / gap);
+    }
     if (gap >= travel + 1.0f) return 1.0f;
     return std::min(1.0f, (travel + std::min(0.35f * dt, 0.01f)) / gap);
 }
@@ -174,7 +286,7 @@ inline float wakeFraction(float gap, float speed, uint64_t frameMs) {
 // Estimate the copy's yaw rate from successive readbacks, excluding rotation writes.
 // Zero means it already follows the bend. No value leaves the usual correction in charge.
 inline std::optional<float> turnImpulse(float yaw, float previous, float heading, float rate,
-                                        uint64_t frameMs, float& filtered) {
+                                        uint64_t frameMs, float& filtered, bool bike = false) {
     if (!frameMs || frameMs > 80) {
         filtered = 0.0f;
         return std::nullopt;
@@ -186,11 +298,12 @@ inline std::optional<float> turnImpulse(float yaw, float previous, float heading
         return std::nullopt;
     }
     filtered += (actual - filtered) * (dt / (dt + 0.022f));
-    if (frameMs > 55 || !inBend(rate)) return std::nullopt;
+    if (frameMs > (bike ? 70u : 55u) || !inBend(rate)) return std::nullopt;
 
     // Follow the driver's rate and ease out a small heading error in radians.
     const float error = std::remainder(heading - yaw, kTwoPi);
-    if (!(std::fabs(error) < 4.0f / 57.29578f)) return std::nullopt;
+    // Allow a bike to finish a tighter turn before resorting to a direct write.
+    if (!(std::fabs(error) < (bike ? 8.0f : 4.0f) / 57.29578f)) return std::nullopt;
     const float change = 0.55f * (rate - filtered) + 5.6f * error;
     const float impulse = std::clamp(std::min(45.0f * dt, 1.3f) * change, -0.17f, 0.17f);
     return std::fabs(impulse) < 0.0025f ? 0.0f : impulse;

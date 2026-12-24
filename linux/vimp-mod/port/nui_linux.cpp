@@ -8,6 +8,7 @@
 
 #include "nui.h"
 #include "nui_linux.hpp"
+#include "pausemenu.h"
 
 #include <fcntl.h>
 #include <signal.h>
@@ -323,9 +324,9 @@ bool cursorPosition(int &x, int &y) {
 }
 bool setCursorLocation(float, float) { return false; }
 
-void reply(uint32_t id, const std::string &text) { send(vimp_nui::TO_REPLY, {std::to_string(id), text}); }
+void reply(uint32_t id, const std::string &text, const std::string &) { send(vimp_nui::TO_REPLY, {std::to_string(id), text}); }
 
-void poll(const std::function<void(const std::string &, const std::string &, const std::string &, uint32_t)> &call) {
+void poll(const std::function<void(const std::string &, const std::string &, const std::string &, uint32_t, const std::string &)> &call) {
     if (g_out < 0) return;
     followWindow();
     forwardInput();
@@ -351,7 +352,7 @@ void poll(const std::function<void(const std::string &, const std::string &, con
             vimp_nui_pixels(r[0], r[1], r[2], r[3], reinterpret_cast<const uint8_t *>(f.fields[1].data()), f.fields[1].size());
         } else if (f.kind == vimp_nui::FROM_CALL) {
             const std::string id = field(3);
-            call(field(0), field(1), field(2), static_cast<uint32_t>(std::strtoul(id.c_str(), nullptr, 10)));
+            call(field(0), field(1), field(2), static_cast<uint32_t>(std::strtoul(id.c_str(), nullptr, 10)), field(4));
         } else if (f.kind == vimp_nui::FROM_CONSOLE) {
             static uint64_t since = 0;
             static int count[2] = {};
@@ -371,6 +372,33 @@ void poll(const std::function<void(const std::string &, const std::string &, con
     else if (!alive) fail("the helper has ended");
 }
 
+ResourceStartup::ResourceStartup(const std::string &) : offset_(0), previous_(nullptr) {}
+ResourceStartup::~ResourceStartup() = default;
+void rawRoute(const std::string &, const std::string &, bool) {}
+void zIndex(const std::string &, int32_t) {}
+void suspendKeyboard(bool) {}
+
+uint32_t duiCreate(const std::string &, const std::string &, int, int, const FilesOf &, std::string &why) {
+    why = "DUI is not in the Linux client yet";
+    return 0;
+}
+void duiDestroy(uint32_t) {}
+bool duiAvailable(uint32_t) { return false; }
+bool duiUrl(uint32_t, const std::string &, const FilesOf &) { return false; }
+bool duiMessage(uint32_t, const std::string &) { return false; }
+bool duiMouse(uint32_t, const char *, const std::string &, const std::string &) { return false; }
+bool duiTexture(uint32_t, uint32_t &, uint32_t &, uint32_t, std::string &why) {
+    why = "DUI is not in the Linux client yet";
+    return false;
+}
+void duiClearTexture(uint32_t) {}
+
+void mediaInit(const std::string &, const std::string &) {}
+nui_media::Permissions &media() {
+    static nui_media::Permissions none;
+    return none;
+}
+
 void onConsole(void (*said)(const std::string &, int, const std::string &)) { g_said = said; }
 
 void flush() {}
@@ -387,3 +415,12 @@ void reset(const std::string &keep) {
     g_errors.clear();
 }
 }  // namespace nui
+
+namespace pausemenu {
+bool start(uintptr_t, uint32_t, LogFn log, Hooks) {
+    log("pause menu: not in the Linux client yet");
+    return false;
+}
+bool on() { return false; }
+void stop() {}
+}  // namespace pausemenu

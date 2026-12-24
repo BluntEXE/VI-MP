@@ -26,8 +26,8 @@ Every resource runs in its own isolated **CfxLua (Lua 5.4 + LuaGLM)** state:
 - **Extra FiveM syntax:** compound assignments (`+=`, `-=`, `..=`), safe navigation (`a?.b`), `/* */` block comments, backtick compile-time JOAAT hashes (`` `INPUT_ENTER` ``), and `in` table unpacking.
 - **Native vectors:** `vector2(x, y)`, `vector3(x, y, z)`, `vector4(x, y, z, w)`, and `quat(w, x, y, z)` are first-class Lua types (`type(v) == 'vector3'`, `#v` magnitude in meters, `v.xy` swizzling) serialized natively across `msgpack`, `json`, events, exports, and state bags.
 - **Serialization:** global `msgpack` (`pack`, `unpack`, `pack_args`, `unpack_args`) and `json` (`encode`, `decode`).
-- **JavaScript:** server scripts run in Node.js with FiveM's server JS API when `set vimp_js 1` is in `server.cfg` (off by default; [JAVASCRIPT.md](JAVASCRIPT.md)). Otherwise `.js` scripts are skipped with a warning.
-- **C#:** server assemblies (`.net.dll`) run in .NET 10 with FiveM's server C# API when `set vimp_csharp 1` is in `server.cfg` (off by default; [CSHARP.md](CSHARP.md)). Otherwise they are skipped with a warning.
+- **JavaScript:** server scripts run in Node.js with FiveM's server JS API ([JAVASCRIPT.md](JAVASCRIPT.md)). Without Node.js on the server, `.js` scripts are skipped and the console says so.
+- **C#:** server assemblies (`.net.dll`) run in .NET 10 with FiveM's server C# API ([CSHARP.md](CSHARP.md)). Without .NET on the server, they are skipped and the console says so.
 
 ### Resource layout (`fxmanifest.lua`)
 
@@ -115,6 +115,77 @@ export 'openMenu'
 - **Bridge compatibility:** `exports()` automatically registers `__cfx_export_<resource>_<name>` so bridge resources posing as another framework work unchanged.
 - Exported functions may call `Wait()`, and Lua functions/callbacks can be passed across resource boundaries as function references.
 - An export or a passed function that waits still gives its results to the caller: a caller in a thread waits for them, a JavaScript or C# caller gets a promise or task. As in FiveM, a caller outside a thread (such as the top of a script file) cannot wait and gets the `__cfx_async_retval` table instead.
+
+### Network callbacks (Lua)
+
+Use the same resource on both sides. A server handler gets the player's ID from the connection as its first
+argument. Check permissions and validate all client arguments and results on the server, just as for network
+events. Never use a client response as proof of ownership or permission.
+
+```lua
+-- server.lua
+RegisterServerCallback('myName', function(playerId)
+    return GetPlayerName(playerId)
+end)
+
+RegisterCommand('display', function(playerId)
+    if playerId == 0 then return end
+    TriggerClientCallback({ name = 'displayMode', timeout = 1500 }, playerId, function(mode, reason)
+        if mode == 'compact' or mode == 'full' then print(mode)
+        elseif mode == nil then print(reason) end
+    end)
+end)
+```
+
+| Server function | Behavior |
+|---|---|
+| `RegisterServerCallback(name, fn)` | Run `fn(playerId, ...)` when the [client](CLIENT-API.md#network-callbacks-lua) requests this method. The handler may use `Wait` and return multiple values. |
+| `TriggerClientCallback(name, playerId, fn, ...)` | Ask one connected player. The completion runs in its own script thread. Capture the ID locally if needed. |
+| `TriggerClientCallbackAwait(name, playerId, ...)` | Yield the calling script thread until completion. Use inside a thread or a handler that can call `Wait`. |
+
+Both forms deliver the handler's return values in order, including `false`, intervening or trailing `nil` and
+zero results. Failure delivers `nil, reason`. Reserve that pair for failures in your own return convention.
+
+All four trigger functions accept either a method name or an options table in the **first** argument.
+Use `{ name = 'displayMode', timeout = 1500, cooldown = 300 }` to wait up to 1,500 ms and suppress
+repeated requests for 300 ms. The caller handles both options locally. User arguments, including tables
+with the same keys, are passed through as usual.
+
+| Option | Meaning |
+|---|---|
+| `name` | Required method name. Register the handler with this string. |
+| `timeout` | Optional integer from 1 to 2,147,483,647 ms. Takes precedence over `vimp_callback_timeout_ms` for this request. |
+| `cooldown` | Optional integer from 0 to 2,147,483,647 ms. Zero or omitted disables the check for this call. |
+
+The cooldown starts when a request is sent. Calls opting in share a window for the same resource,
+method and destination. A suppressed call sends no event and does not extend the window. Receiving
+a reply or timing out does not clear it. A disconnect clears that player's windows. Enforce server-side
+limits independently of the caller's cooldown.
+
+Use `setr vimp_callback_timeout_ms 8000` in `server.cfg` to change the default on both sides.
+`set` only changes the server default. Each call reads the current value when it starts. A missing or
+out-of-range value falls back to 5,000 ms. A reply starts the completion function during event dispatch.
+An `Await` call resumes on a script tick. A busy runtime can delay either.
+
+| Reason | Meaning |
+|---|---|
+| `timeout` | No valid reply before the deadline. This includes older peers or resources that have never used the callback API. |
+| `cooldown` | A previous request is still within its local cooldown. The completion runs on the next script tick. |
+| `disconnected` | The server's target is unavailable or has left. Calls made to an unavailable player complete on the next script tick. |
+| `not_found` | The remote resource has initialized callbacks but has no handler with this name. |
+| `busy` | This peer already has 64 running handlers in the receiving resource. |
+| `handler_error` | The handler failed or could not encode its result. The details stay on the side that ran it. |
+
+Names are case-sensitive strings of 1–128 bytes. Invalid arguments, duplicate registrations, broadcast
+targets and more than 1,024 pending calls in a resource raise a local error. Send data supported by network
+events. Do not send functions or function references. The usual [event limits](PROTOCOL.md#limits-on-a-clients-events)
+apply to requests and replies. Wait for the client resource to signal that it is ready before calling it.
+At `playerJoining` the client may still be loading scripts. If an ID is reused in the same receive batch
+as a disconnect, callback traffic for that ID is discarded for that batch. A new request can time out.
+Stopping a resource discards its pending calls. Replies from another player and late or duplicate replies are
+ignored. A timeout or disconnect ends the wait on the caller's side. The remote code can still run, so take
+care when retrying operations with side effects. A handler that never returns holds a slot until disconnection
+or resource shutdown.
 
 ### State bags
 
@@ -351,7 +422,7 @@ the next refresh. Client-side resource discovery is unchanged.
 
 | Event | `source` | Cancelable | Arguments & units | Description |
 |---|---|---|---|---|
-| `playerConnecting` | temp ID | Yes | `(name, setKickReason, deferrals)` | Connection gate before join. `deferrals`: `.defer()`, `.update(msg)`, `.presentCard(card)` *(plain `fallbackText` or TextBlocks, no actions)*, `.done(rejectReason?)`, `.handover()`. |
+| `playerConnecting` | temp ID | Yes | `(name, setKickReason, deferrals)` | Connection gate before join. `deferrals`: `.defer()`, `.update(msg)`, `.presentCard(card, function(data, rawData))` ([forms](RESOURCES.md#forms-before-the-player-is-in)), `.done(rejectReason?)`, `.handover()`. |
 | `playerJoining` | player ID | No | `(oldTempId: string)` | Player entered the session. |
 | `playerDropped` | player ID | No | `(reason: string)` | Player disconnected; state bag still readable during handler. |
 | `chatMessage` | player ID | Yes | `(playerId, playerName, message)` | Non-command chat line. `CancelEvent()` suppresses global broadcast. |
@@ -511,10 +582,8 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_server_keys` | `1` | `1` \| `0` | Per-server keys ([SERVER-KEYS.md](SERVER-KEYS.md)): `0` ignores the key at the end of HELLO, as an older server does. Read at start. |
 | `vimp_db_strict` | `1` | `1` \| `0` | `0` lets a resource's SQL ATTACH, DETACH and VACUUM files, call `load_extension`, set `PRAGMA writable_schema` and reach `vimp_kvp` ([Storage](#storage-kvp-files--sqlite-vimpdbquery--oxmysql)). Read at start. |
 | `vimp_autoreload` | `0` | `0` \| `1` | Watches started resources and hot-restarts 300 ms after file edits. |
-| `vimp_js` | `0` | `0` \| `1` | `1` runs the resources' server JavaScript in Node.js ([JAVASCRIPT.md](JAVASCRIPT.md)). Read when each resource starts. |
-| `vimp_js_node` | `node\node.exe` beside `vimp-server`, else `node` | path | Another Node.js program (18 or newer). |
-| `vimp_csharp` | `0` | `0` \| `1` | `1` runs the resources' server C# in .NET ([CSHARP.md](CSHARP.md)). Read when each resource starts. |
-| `vimp_dotnet` | `dotnet\dotnet.exe` beside `vimp-server`, else `dotnet` | path | Another .NET program (10 or newer). |
+| `vimp_js_node` | `node\node.exe` beside `vimp-server`, else `node` | path | Another Node.js program (18 or newer) for the resources' server JavaScript ([JAVASCRIPT.md](JAVASCRIPT.md)). |
+| `vimp_dotnet` | `dotnet\dotnet.exe` beside `vimp-server`, else `dotnet` | path | Another .NET program (10 or newer) for the resources' server C# ([CSHARP.md](CSHARP.md)). |
 | `vimp_csharp_host` | `cs\CitizenFX.Core.Server.dll` | path | The C# host, when it is not in a `cs` folder beside `vimp-server`. |
 | `vimp_min_client_version` | `server` | `server` \| `off` \| `x.y.z` | Minimum allowed client version (`server` = require this server's version). |
 
@@ -526,7 +595,7 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_stream_max_file_mb` | `64` | MB | Largest single file a resource's `stream/` folder may publish (docs/MAPS.md). |
 | `vimp_stream_max_total_mb` | `2048` | MB | Largest total of streamed files the server publishes. |
 | `vimp_spawn` | *(game default)* | `x,y,z[,heading]` (**m**, **deg**) | Freeroam initial spawn coordinates. |
-| `vimp_world_mode` | `empty` | `empty` \| `local` | Replicated (`players_only`): `empty` clears ambient game NPCs/traffic; `local` keeps each client's local world. |
+| `vimp_worldsync` | `off` | `on` \| `off` | The game's own people, traffic and parked cars: `on`, shared between the players; `off`, none. See [Entity synchronization](#entity-synchronization). Not the clock and weather, which are `vimp_world`. |
 | `vimp_world` | `on` | `on` \| `off` | Enables server-synced clock, weather, and explosion broadcast. |
 | `vimp_time` | `12:00` | `HH:MM` \| `real` \| `off` | Initial clock time, real UTC+offset clock, or per-client clock. |
 | `vimp_time_scale` | `2000` | Integer **ms** per game minute (`0..65535`; `0` = frozen) | Fixed clock speed; see day-length examples below. |
@@ -576,26 +645,34 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 
 ### Entity synchronization
 
-The game's own people on foot are shared between players, always: where two players' areas meet, the game of the
+The game's own people, traffic and parked cars are all shared or not there at all; `vimp_worldsync` says which. There is
+no world of each player's own: two players on one street would see different people and cars, and be hit by cars the
+other cannot see. Off (the default), every game deletes its own and players see players and their vehicles only.
+
+With `vimp_worldsync` on, where two players' areas meet, the game of the
 player with the lower id makes the people and the other game removes its own and shows those copies, so nobody sees
 them twice (`docs/PROTOCOL.md`, "The game's own people"). Traffic and parked cars follow the same rule, with
 `traffic_radius` (150 m) + 25 m as each game's keep range: the same parked car is not shown twice on the same spot.
-`vimp_npc_sync`, `vimp_traffic_sync` and `vimp_parked_sync` are ignored. Handing people or cars over to another player
+`vimp_world_mode`, `vimp_npc_sync`, `vimp_traffic_sync` and `vimp_parked_sync` are gone and ignored (the server logs a
+line if one is set). Handing people or cars over to another player
 is not available for now: `vimp_npc_handover`, `vimp_npc_in_vehicles` and `vimp_traffic_handover` are ignored (the
 server logs a line if one is set). Players, their vehicles and what scripts create are shared as before.
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
+| `vimp_worldsync` | `off` | `on` \| `off` | Share the game's own people, traffic and parked cars, or have none. Read when the server starts. |
+| `vimp_npc_density` | `0.5` | `0..1` | With `vimp_worldsync` on: how many people the games make, as a share of their usual number. `0`: none. Replicated. |
+| `vimp_traffic_density` | `0.5` | `0..1` | The same for moving and parked cars. `0`: none. Replicated. |
 | `vimp_npc_max` | `24` | peds (`1..64`) | Max NPCs one player may claim at once. |
 | `vimp_npc_damage` | `on` | `on` \| `off` | Route hits on remote NPC copies to their owner. |
 | `vimp_vehicle_keep` | `30` | **minutes** (`0` = until stop) | How long unoccupied synced vehicles persist (up to 256). |
 
-Broken world objects and police and crime sync are always on, each negotiated with the player's game. The limits
-below are kept for when shared traffic and parked cars come back:
+Broken world objects and police and crime sync are always on, each negotiated with the player's game. The limits of the
+shared cars (`vimp_worldsync` on):
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_traffic_max` | `16` | vehicles | Max active traffic vehicles claimed per player. |
+| `vimp_traffic_max` | `12` | vehicles | Max active traffic vehicles claimed per player. |
 | `vimp_parked_max` | `16` | vehicles | Max parked vehicles claimed per player. |
 
 ### Sync rates
@@ -645,6 +722,7 @@ The `jumptest` resource (`server-data/resources/jumptest`) goes through several 
 | `vimp_tick_hz` | `20` | **Hz** (`10..128`) | Server snapshot tick rate. |
 | `vimp_relay_batch_ms` | `10` | **ms** (`0..50`) | Relay coalescing window (`0` = no batching). |
 | `vimp_recv_batch` | `64` | datagrams (`1..1024`) | Max UDP datagrams drained per server loop pass. |
+| `vimp_callback_timeout_ms` | `5000` | ms (`1..2147483647`) | Default wait for [Lua callback replies](#network-callbacks-lua). Use `setr` to apply it on clients too. |
 | `vimp_net_budget_kbps` | `512` | **kbit/s** (`0` = uncapped) | Per-client outbound bandwidth cap for entity poses (the priority scheduler). |
 | `vimp_max_dgram_bytes` | `1200` | **bytes** (`512..1400`) | Max UDP payload size per datagram. |
 | `vimp_move_max_speed` | `150` | **m/s** (`>0`) | Always-on, detection-only player movement report threshold. Accepted poses are sampled using server time over windows of at least one second; exceeding the threshold logs and emits `playerMoveSuspicious` without changing the relay. |
