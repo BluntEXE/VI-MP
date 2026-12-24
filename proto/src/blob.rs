@@ -1300,7 +1300,7 @@ pub fn read_seat(b: &[u8]) -> Option<(u16, i8, u16, u8)> {
 }
 
 /// KIND_HIT: u16 the player hit, u16 damage (the game's health points), u64 the weapon in hand (its item hash as
-/// NODE_WEAPON sends it; 0 none).
+/// NODE_WEAPON sends it; 0 none). Then, if that player's HEALTH says it (`read_life`), u8 the life it was thrown at.
 pub fn hit(target: u16, damage: u16, weapon: u64) -> Vec<u8> {
     let mut v = target.to_le_bytes().to_vec();
     v.extend_from_slice(&damage.to_le_bytes());
@@ -1316,7 +1316,13 @@ pub fn read_hit(b: &[u8]) -> Option<(u16, u16, u64)> {
     ))
 }
 
-/// KIND_HURT: u16 the player who did it, u16 damage, u64 the weapon (as in KIND_HIT).
+/// The life of the player hit that a HIT or a HURT was thrown at; None: it does not say.
+pub fn hit_life(b: &[u8]) -> Option<u8> {
+    b.get(12).copied()
+}
+
+/// KIND_HURT: u16 the player who did it, u16 damage, u64 the weapon (as in KIND_HIT). Then the u8 of the HIT, if it had one:
+/// a game that counts its lives takes no hurt of another.
 pub fn hurt(attacker: u16, damage: u16, weapon: u64) -> Vec<u8> {
     hit(attacker, damage, weapon)
 }
@@ -1643,6 +1649,10 @@ mod tests {
         assert_eq!(read_hit(&b), Some((7, 34, 0x1B06_D571_0000_0001)));
         assert_eq!(read_hurt(&hurt(3, 250, 0)), Some((3, 250, 0)));
         assert_eq!(read_hit(&b[..11]), None);
+        // The life it was thrown at, after what an older game or server reads.
+        assert_eq!(hit_life(&b), None);
+        let told = [b, vec![200]].concat();
+        assert_eq!((read_hit(&told), hit_life(&told)), (Some((7, 34, 0x1B06_D571_0000_0001)), Some(200)));
     }
 
     fn feed(a: &mut Asm, items: Vec<Item>) -> Vec<(u8, Vec<u8>)> {
