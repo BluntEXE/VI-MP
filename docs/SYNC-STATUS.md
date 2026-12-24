@@ -233,7 +233,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | R5 | A player joins near me | Done | | 100 |
 | R6 | A player comes into range (300 m) or leaves it (350 m) | Done | Default distances. Server Lua can override the range per observer or entity. | 100 |
 | R7 | A player leaves or loses the connection | Done | | 90 |
-| R8 | A player alt-tabs or pauses | Partial | The menu does not stop the world. When the game itself stops (loading, the window lost, a stall; 5 to 125 s in players' logs), the ping's thread goes on saying the last pose, standing still, so the copy and its car stay where they were; before, they went after 5 s. Checked in tests, not in the game | 50 |
+| R8 | A player alt-tabs or pauses | Partial | The menu does not stop the world. When the game itself stops (loading, the window lost, a stall; 5 to 125 s in players' logs), the ping's thread goes on saying the last pose, standing still, so the copy and its car stay where they were; before, they went after 5 s. Checked in the game (24-12): a game held still for 12 s, twice; another client never went over 2.5 s without a pose from it. The people and traffic a stopped game shares still go after 5 s | 60 |
 
 ## Network conditions (everything above, under them)
 
@@ -247,5 +247,5 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | Q6 | The sender's frame rate drops (20 fps) | Partial | A game under 30 fps sends one pose a frame, and its frames are not even. Its copy was drawn as far behind as its median gap needs, 100 ms at most, so at each longer gap it ran past its newest pose and was pulled back (in players' logs of 22-12, a quarter of the reports of the slowest senders). It now fits 8 in 10 gaps, up to 250 ms; in simulation a sender at 6 fps goes from 24 % of frames past its newest pose to none, and one at 60 fps is drawn where it was. The drawn delay is 5 to 30 ms more at 15 to 35 fps, up to 90 ms at 6. In the game a bot sprinting at 8 fps had 0 % of frames past its newest pose, 205 ms behind (24-12); not yet with a real slow game | 90 |
 | Q7 | The receiver's frame rate drops | Done | | 100 |
 | Q8 | Two players in a car with very different pings | Partial | | 50 |
-| Q9 | Many players (32–64) and NPCs in one place | Untested | Farther players are sent less often. The delay each player is drawn at follows how late their poses come also past the 32nd of a snapshot; before, those were drawn at the shortest delay. Checked in tests, not in the game | 85 |
+| Q9 | Many players (32–64) and NPCs in one place | Done | Farther players are sent less often. The delay each player is drawn at follows how late their poses come also past the 32nd of a snapshot; before, those were drawn at the shortest delay. Seen in the game (24-12) with 40 bots sending 8 times a second, all near: every one drawn about 220 ms behind, and without a pose to show in under 2 % of the frames. Not yet with 40 real players, nor with shared people and traffic around | 90 |
 | Q10 | An older client or server | Done | Older clients and servers keep working (AGENTS.md) | 100 |
