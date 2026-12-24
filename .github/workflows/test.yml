@@ -351,6 +351,20 @@ jobs:
           & "build/client/Release/scripts_test.exe" --game-event-test
           if ($LASTEXITCODE) { throw "Client gameEventTriggered test failed" }
 
+      # A resource's C# that tries to read files, reach the network, start programs... must get nowhere. .NET is copied
+      # out of Program Files to where a player has it: a folder of their own.
+      - name: Client C# cannot get out of its box
+        if: steps.scope.outputs.changed == 'true'
+        run: |
+          cmake --build build/client --config Release --target cs_test
+          if ($LASTEXITCODE) { throw 'cs_test build failed' }
+          dotnet build dotnet/tests/BoxTest -c Release -nologo -v q -o build/boxtest
+          if ($LASTEXITCODE) { throw 'BoxTest build failed' }
+          New-Item -ItemType Directory -Force build/dotnet | Out-Null
+          Copy-Item "$env:ProgramFiles/dotnet/host", "$env:ProgramFiles/dotnet/shared" build/dotnet -Recurse
+          & build/client/Release/cs_test.exe build/boxtest/BoxTest.net.dll build/dotnet
+          if ($LASTEXITCODE) { throw 'cs_test failed' }
+
       - name: Test bounded NUI device-loss diagnostics (no game)
         if: steps.scope.outputs.changed == 'true'
         run: |
@@ -358,3 +372,12 @@ jobs:
           if ($LASTEXITCODE) { throw 'NUI device-loss diagnostic build failed' }
           & "build/client/Release/nui_device_diag_test.exe"
           if ($LASTEXITCODE) { throw 'NUI device-loss diagnostics failed' }
+
+      - name: Resource pages in the game's textures (Direct3D 12, no game)
+        if: steps.scope.outputs.changed == 'true'
+        run: |
+          # dui_test needs Windows' capture, which these machines refuse: it is only built here.
+          cmake --build build/client --config Release --parallel --target page_texture_test dui_test
+          if ($LASTEXITCODE) { throw 'Page texture tests build failed' }
+          & "build/client/Release/page_texture_test.exe"
+          if ($LASTEXITCODE) { throw 'page_texture_test failed' }

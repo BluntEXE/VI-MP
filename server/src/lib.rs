@@ -214,11 +214,12 @@ pub struct Config {
     /// PER_PACKET poses), not one per pose. With 32 players a client got ~640 datagrams a second, the server ~20 000;
     /// 10 ms: at most ~100 a second per client, and no wait at all with a few players. 0: each at once.
     pub relay_batch_ms: u64,
-    /// Players whose game says HELLO_NPCS share the game's own people near them (ENTITY_PED claims) and see the
-    /// others'. Off for now, no server.cfg setting (2026-12-20, with the traffic: each game keeps a world of players
-    /// only): no answer to HELLO_NPCS, so no one shares any. true (tests only) is the old behaviour: where two players
-    /// meet, the client of the lower id makes the people and the other removes its own (client/npcowner.h).
-    pub npc_sync: bool,
+    /// vimp_worldsync (off by default): the game's own people, traffic and parked cars, shared between players or not
+    /// there at all; there is no world of each game's own. On, a game that says HELLO_NPCS and HELLO_TRAFFIC is answered,
+    /// shares those near it (ENTITY_PED and vehicle claims) and sees the others'; where two players meet, the client of
+    /// the lower id makes them and the other removes its own (client/npcowner.h). Off, neither gets an answer, and each
+    /// client keeps its world to players, their vehicles and what scripts make.
+    pub worldsync: bool,
     /// vimp_npc_max: the most people one player shares at once (1..=MAX_NPC_CLAIMS, default 24); apart from the
     /// MAX_CLAIMS vehicles.
     pub npc_max: usize,
@@ -277,13 +278,7 @@ pub struct Config {
     /// S10 (vimp_npc_handover, off by default): hand over shared NPCs to the nearest capable player when their
     /// owner disconnects or releases them instead of deleting them.
     pub npc_handover: bool,
-    /// S13–S15: shared traffic and parked cars, off for now (no server.cfg setting; 2026-12-20: a police car one player
-    /// saw stood in the other's game too, and the shared cars brought more trouble than they solved). Off, HELLO_TRAFFIC
-    /// gets no answer, so no client shares the game's own cars. true (tests only) is the old behaviour: where two
-    /// players meet, the client of the lower id makes the cars and the other removes its own (client/npcowner.h).
-    /// S16, handing a car over when its owner leaves, stays off.
-    pub traffic_sync: bool,
-    pub parked_sync: bool,
+    /// S16: handing a shared car over when its owner leaves; off, not available for now.
     pub traffic_handover: bool,
     /// vimp_traffic_max: shared traffic cars a player may own on top of its own vehicles.
     pub traffic_max: usize,
@@ -327,7 +322,7 @@ impl Default for Config {
             recv_batch: 64,
             min_client: None,
             server_keys: true,
-            npc_sync: false,
+            worldsync: false,
             npc_max: DEFAULT_NPC_CLAIMS,
             npc_damage: true,
             vehicle_keep_ms: DEFAULT_VEHICLE_KEEP_MS,
@@ -341,8 +336,6 @@ impl Default for Config {
             max_dgram_bytes: vimp_proto::SNAPSHOT_MAX_BYTES,
             net_budget_kbps: 512,
             npc_handover: false,
-            traffic_sync: false,
-            parked_sync: false,
             traffic_handover: false,
             traffic_max: traffic::DEFAULT_TRAFFIC_MAX,
             parked_max: traffic::DEFAULT_PARKED_MAX,
@@ -3069,8 +3062,7 @@ impl Core {
                 let npc = kind == ENTITY_PED;
                 let claimed = self.entities.values().filter(|e| e.owner == id && e.kind != ENTITY_PLAYER && (e.kind == ENTITY_PED) == npc).count();
                 let extra_veh = if !npc && self.players.get(&id).is_some_and(|p| p.traffic) {
-                    (if self.cfg.traffic_sync { self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) } else { 0 })
-                        + (if self.cfg.parked_sync { self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS) } else { 0 })
+                    self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) + self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS)
                 } else {
                     0
                 };
@@ -3386,7 +3378,7 @@ impl Core {
                         self.log.push(format!("client log: {name} (id {id}) sends its log to {file}"));
                         self.chat_to(id, 0, "", "This server keeps your game's log (vimp.log) to fix problems. log_upload=0 in vimp.ini stops it.");
                     }
-                    blob::KIND_HELLO_NPCS if !p.npcs && self.cfg.npc_sync => {
+                    blob::KIND_HELLO_NPCS if !p.npcs && self.cfg.worldsync => {
                         p.npcs = true;
                         let name = p.name.clone();
                         let max = self.cfg.npc_max.min(MAX_NPC_CLAIMS) as u8;
@@ -3402,16 +3394,13 @@ impl Core {
                             self.on_npc_release(id, net);
                         }
                     }
-                    blob::KIND_HELLO_TRAFFIC if !p.traffic && (self.cfg.traffic_sync || self.cfg.parked_sync) => {
+                    blob::KIND_HELLO_TRAFFIC if !p.traffic && self.cfg.worldsync => {
                         p.traffic = true;
-                        let max_t = if self.cfg.traffic_sync { self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8 } else { 0 };
-                        let max_p = if self.cfg.parked_sync { self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8 } else { 0 };
-                        let mut flags = 0u8;
+                        let max_t = self.cfg.traffic_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8;
+                        let max_p = self.cfg.parked_max.min(traffic::MAX_TRAFFIC_CLAIMS) as u8;
+                        let mut flags = blob::TRAFFIC_PARKED;
                         if self.cfg.traffic_handover {
                             flags |= blob::TRAFFIC_HANDOVER;
-                        }
-                        if self.cfg.parked_sync {
-                            flags |= blob::TRAFFIC_PARKED;
                         }
                         self.blob_to(id, blob::KIND_HELLO_TRAFFIC, &blob::hello_traffic(max_t, max_p, flags));
                     }

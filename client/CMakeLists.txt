@@ -107,6 +107,13 @@ if(VIMP_JS)
 endif()
 option(VIMP_CSHARP "Build vimp.asi with C# for client scripts (.NET)" OFF)
 find_program(DOTNET_EXE dotnet)
+if(VIMP_CSHARP)
+  # vimp-cs.exe: the process client C# runs in, which cs.cpp starts and locks up.
+  add_executable(vimp_cs WIN32 cs_host.cpp)
+  target_compile_options(vimp_cs PRIVATE /W4 /EHsc /utf-8)
+  target_link_options(vimp_cs PRIVATE /ENTRY:wmainCRTStartup)
+  set_target_properties(vimp_cs PROPERTIES OUTPUT_NAME vimp-cs RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIG>/cs")
+endif()
 function(vimp_use_cs TARGET)
   if(NOT VIMP_CSHARP)
     return()
@@ -114,6 +121,7 @@ function(vimp_use_cs TARGET)
   target_sources(${TARGET} PRIVATE cs.cpp)
   target_compile_definitions(${TARGET} PRIVATE VIMP_CSHARP)
   set_source_files_properties(cs.cpp PROPERTIES COMPILE_OPTIONS "/std:c++20")
+  add_dependencies(${TARGET} vimp_cs)
   if(DOTNET_EXE)
     add_custom_command(TARGET ${TARGET} POST_BUILD
       COMMAND "${DOTNET_EXE}" build "${CMAKE_CURRENT_SOURCE_DIR}/../dotnet/CitizenFX.Core.Client" -c Release -nologo -v q
@@ -158,7 +166,7 @@ set(MODSDK_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/modsdk")
 set(MODSDK_MENU "${MODSDK_DIR}/rbf.cpp" "${MODSDK_DIR}/pause_menu.cpp")
 
 set(FRAME_CAPTURE_SOURCES frame_capture.cpp shot_jpeg.cpp)
-add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
+add_library(vimp SHARED vimp.cpp trace.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp pausemenu.cpp ${MODSDK_MENU} ui_fonts.rc
             "${CMAKE_CURRENT_BINARY_DIR}/gen/version.rc")
 target_include_directories(vimp PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 # Reuse ViceHook's MinHook dependency.
@@ -400,9 +408,15 @@ target_link_libraries(frame_capture_test PRIVATE d3d12 dxgi windowscodecs ole32 
 target_compile_options(shot_test PRIVATE /W4 /EHsc /utf-8)
 
 # game_view_test: synthetic D3D12 frames through the actual NUI helper. Pass the built vimp.exe as its argument.
-add_executable(game_view_test EXCLUDE_FROM_ALL game_view_test.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
+add_executable(game_view_test EXCLUDE_FROM_ALL game_view_test.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
 target_compile_options(game_view_test PRIVATE /W4 /EHsc /utf-8)
 target_link_libraries(game_view_test PRIVATE ws2_32 shcore windowscodecs ole32 d3d12 dxgi)
+
+# dui_test: CreateDui's pages through the actual NUI helper. Pass the built vimp.exe as its argument.
+add_executable(dui_test EXCLUDE_FROM_ALL dui_test.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
+target_compile_definitions(dui_test PRIVATE VIMP_NUI_TEST)
+target_compile_options(dui_test PRIVATE /W4 /EHsc /utf-8)
+target_link_libraries(dui_test PRIVATE ws2_32 shcore windowscodecs ole32 d3d12 dxgi)
 
 # The example's Lua handlers with controlled delivery of client and server events.
 add_executable(game_view_calls_test game_view_calls_test.cpp)
@@ -555,7 +569,7 @@ target_compile_options(chatcmd_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(ui_preview ui_preview.cpp ui_fonts.rc)
 target_compile_options(ui_preview PRIVATE /W4 /EHsc /utf-8)
 # scripts_test: the client scripts (scripts.cpp) against a real vimp-server, natives stubbed, no game.
-add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp)
+add_executable(scripts_test scripts_test.cpp scripts.cpp script_sandbox.cpp nui.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp dui_surface.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp native_prompts.cpp native_blip_names.cpp native_interactions.cpp voice.cpp)
 target_compile_definitions(scripts_test PRIVATE VICEHOOK_BUILDING VIMP_NUI_TEST VIMP_VERSION_STR="${VIMP_VERSION}")
 target_include_directories(scripts_test PRIVATE "${VICEHOOK_DIR}/sdk/inc" "${CMAKE_CURRENT_BINARY_DIR}/gen")
 target_link_libraries(scripts_test PRIVATE ws2_32 lua54 opus winmm shcore windowscodecs ole32)
@@ -593,3 +607,10 @@ target_compile_options(handheld_runtime_off_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(handheld_runtime_on_test handheld_runtime_test.cpp)
 target_compile_definitions(handheld_runtime_on_test PRIVATE VIMP_EXPERIMENTAL_HANDHELD_PHONE=1)
 target_compile_options(handheld_runtime_on_test PRIVATE /W4 /EHsc /utf-8)
+
+# cs_test: a resource whose C# tries to get out of its box, no game (see cs_test.cpp).
+if(VIMP_CSHARP)
+  add_executable(cs_test cs_test.cpp)
+  target_compile_options(cs_test PRIVATE /W4 /EHsc /utf-8)
+  vimp_use_cs(cs_test)
+endif()

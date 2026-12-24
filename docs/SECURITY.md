@@ -202,12 +202,25 @@ Server resources can send Lua scripts and HTML pages to the players' games, as i
   to its server through script events.
 - Client JavaScript (`js=1`) runs in V8, which has no files, network or programs:
   only what the Lua sandbox gives it ([JAVASCRIPT.md](JAVASCRIPT.md)).
-- **Client C# is not sandboxed.** A server's `.net.dll` runs in .NET with the game's rights: it can read and write
-  your files, reach the network and start programs. So it runs only for the servers `cs` in `vimp.ini` names (`0`,
-  none, by default; `1`, every server). The client says
-  `HELLO_CS` only to those servers, and the others are never sent it ([CSHARP.md](CSHARP.md)). The game
-  does not rely on that: before it loads a resource's C# it checks the server it is playing on against `cs` itself,
-  so a server that sends `.net.dll` files anyway gets nothing run (the log says they were left out).
+- **Client C# runs in a box.** .NET itself keeps nothing from a program, so a server's `.net.dll` does not run in the
+  game: it runs in a process of its own, `vimp-cs.exe`, that Windows locks up (`client/cs.cpp`). It is an AppContainer
+  with no capabilities, of the kind that is not even let into what Windows opens to every store app, with none of the
+  player's administrator rights, in a job that allows one process and 2 GB:
+  - it cannot read or change the player's files, nor the registry of their account, except an empty folder of its own
+    that is made again each time;
+  - it cannot reach the network, this PC's own ports included, start a program or open another one;
+  - it is on a hidden desktop of its own, and cannot see the player's screen, windows, keys or clipboard;
+  - it can read VI:MP's `cs` and `dotnet` folders, and Windows' own files, to run. For that the client adds a right to
+    read ("all restricted application packages") on those two folders, as Windows' own programs have it.
+
+  What it can do is what a resource's Lua can: ask the game for natives, events and exports. The game takes what it
+  answers as data that may be false (`client/cs_link.h`), and ends it when it runs for more than 10 seconds. It still
+  sees some things about the PC, as any program does: its name, the account's name, the kind of processor.
+
+  A flaw in Windows itself could still open the box, as it could a browser's.
+
+  If Windows does not lock it up, no C# runs, and the log says why. That is always so under Wine, Proton and CrossOver.
+  A resource that tries to get out (`dotnet/tests/BoxTest`) is a test of every change to the client.
 - Node.js, the .NET runtime and V8 are in the release's runtimes zip as their makers publish them: `tools\fetch-node.ps1`,
   `tools\fetch-dotnet.ps1` and `tools\fetch-v8.ps1` download them when VI:MP is built, and check each against the
   SHA-256 or SHA-512 that nodejs.org, Microsoft and nuget.org publish for it.
@@ -238,6 +251,11 @@ pages. This does not capture the desktop, microphone or webcam. The NUI helper c
 WebView2 source against the registered resource page and returns read-only pixels to that frame. Personal pages
 have no game view. The built-in transport stays on this PC. As with screenshots, a resource could itself record
 or forward what it receives. CSS cropping does not restrict which pixels a resource can read or transmit.
+
+A [DUI](NUI.md#pages-in-the-world-dui) (`CreateDui`) is a page a server resource puts on an object of the world, and it
+can be any web address. It opens in its own browser window, off the screen, with no prompt it could show: permissions
+(microphone, camera, location, screen), downloads, dialogs and pop-ups are refused, and only a resource's own page
+reaches the resource's callbacks. As with any web page, the site it opens sees the player's IP address.
 
 The `game-view` example lets a player start a public or restricted one-way stream. Any player on the server
 can tune in to a public stream without further approval. Use `/viewstop` to take it offline. The local

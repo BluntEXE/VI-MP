@@ -13,14 +13,14 @@ from [FIVEM-NATIVES.md](FIVEM-NATIVES.md), which `tools/compat_report.py` genera
 |---|---|---|
 | Lua (server and client) | CfxLua, FiveM's own Lua: its syntax and native vectors. Runs pma-voice unchanged | Done. Matrices and the `glm` library are left out |
 | JavaScript | Server JS in Node.js, always on; client JS in V8, in a `vimp.asi` built with `VIMP_JS` and `js=1` in `vimp.ini` (off by default): [JAVASCRIPT.md](JAVASCRIPT.md) | Server: done, tried with screenshot-basic and npwd. Client: done, to be tried with real resources in the game |
-| C# | In .NET 10, with FiveM's C# API: the server's always on, the game's behind `VIMP_CSHARP` and `cs` in `vimp.ini` (off by default): [CSHARP.md](CSHARP.md) | Server: done, tried with vMenu's. Client: done, to be tried with real resources in the game |
+| C# | In .NET 10, with FiveM's C# API: the server's always on, the game's too, in a locked process: [CSHARP.md](CSHARP.md) | Server: done, tried with vMenu's. Client: done, to be tried with real resources in the game |
 | Events | The basics, `playerConnecting` with deferrals | Fully possible. Missing: resource and game events |
 | Exports | Done between Lua resources | Fully possible, including the `__cfx_export_` scheme bridges use |
 | Game natives | 1501 by name | Partial forever: GTA VI shares only 26 % of GTA V's names |
 | FiveM's own functions | [Counts by side](FIVEM-NATIVES.md) | Entity functions depend on which data is synced |
 | State bags | Player, global, entity | Fully possible |
 | Resources | `fxmanifest` (run as Lua), `server.cfg`, hot `restart`/`ensure`/`start`/`stop`/`refresh` | Possible. Missing: cached download |
-| NUI | WebView2 window over the game: `ui_page`, `loadscreen`, messages, callbacks, focus | Done for menus, HUDs and loading screens. No DUI, no exclusive fullscreen |
+| NUI | WebView2 window over the game: `ui_page`, `loadscreen`, messages, callbacks, focus | Done for menus, HUDs, loading screens and pages on objects (DUI). No runtime textures |
 | Voice | Functions that only keep state | Possible with our own voice. It will not be real Mumble |
 | Entities and OneSync | Players synced by hand | Partial. There is no game netcode: each thing is synced separately |
 | ACE permissions | Done | Complete |
@@ -149,11 +149,11 @@ exports, ticks, commands, `API.*`). Each resource has its own load context, as e
 AppDomain. As for JavaScript, the API is the resource's Lua state underneath, so C#, Lua and JS share events, exports,
 commands and state bags. A native call costs about 36 µs. [CSHARP.md](CSHARP.md) has the details and limits.
 
-**Client: exists, off by default.** VI:MP's `vimp.asi` starts the .NET 10 runtime of the release's runtimes zip (through hostfxr, on a thread of its own that hands every native back to the script fiber), and runs a
-resource's `.net.dll` client scripts with FiveM's client C# API: every native of the game by its FiveM name
-(generated from `client/natives_fivem.inc`), `Game`, `World.CreateVehicle`, `Player`, `Entity`, `Ped`, `Vehicle`.
-Unlike Lua and JS it has no sandbox, so a player turns it on per server (`cs` in `vimp.ini`), and the server sends the
-C# only to games that said `HELLO_CS`. A native call costs about 2 µs. Tested with `scripts_test` and in game.
+**Client: exists, always on.** VI:MP's `vimp.asi` starts the .NET 10 runtime of the release's runtimes zip in a process
+that Windows locks up (no files, network or programs: [SECURITY.md](SECURITY.md)), and runs a resource's `.net.dll`
+client scripts with FiveM's client C# API: every native of the game by its FiveM name (generated from
+`client/natives_fivem.inc`), `Game`, `World.CreateVehicle`, `Player`, `Entity`, `Ped`, `Vehicle`. FiveM does the same job
+with Mono's own security, which .NET 10 no longer has. The server sends the C# only to games that said `HELLO_CS`.
 
 ## 2. Events
 
@@ -416,7 +416,9 @@ rewriting and HTTP Range requests (`206`). `SendNUIMessage` (table), `SendNuiMes
 `RegisterRawNuiCallback`, `UnregisterRawNuiCallback`, `SetNuiFocus`,
 `SetNuiFocusKeepInput` (`WS_EX_NOACTIVATE` for cursor-only focus; key mappings and voice PTT active when keeping
 input), `IsNuiFocused`, `IsNuiFocusKeepingInput`, `GetNuiCursorPosition`, `SetCursorLocation`,
-`GetParentResourceName()`, and `invokeNative('openUrl', url)` work. Missing: DUI and `SendLoadingScreenMessage`.
+`GetParentResourceName()`, and `invokeNative('openUrl', url)` work. `CreateDui` and its functions
+work too, but not FiveM's runtime textures: a page goes on an object with `SetVimpDuiOnEntity`
+([NUI.md](NUI.md#what-fivem-has-and-vimp-cannot-offer)).
 With no page, callbacks that look like "ready" are still called once. In place of the `screenshot-basic` resource,
 `TakeVimpScreenshot(options, cb)` gives a JPEG data URI of the game's frame without the pages on it
 even before a page opens. `getUserMedia` works, and the player allows the microphone and the webcam per server and
@@ -440,7 +442,7 @@ it can switch to option 2. Either way these have to be provided: `nui://resource
 `https://cfx-nui-resource/`, `GetParentResourceName()` in the page, callbacks through `fetch`, `SetNuiFocus`,
 `SetNuiFocusKeepInput`, `IsNuiFocused` and `SendLoadingScreenMessage`.
 
-**Not for now.** DUI and runtime textures.
+**Not possible for now.** Runtime textures (`CreateRuntimeTxd`, `AddReplaceTexture`): GTA VI has no natives for them.
 
 ## 8. Voice
 
@@ -585,7 +587,7 @@ Tested with `cargo test`, the pma-voice server with a bot joining radio 5, and t
 6. NUI with WebView2: done (`docs/NUI.md`).
 7. Emulated natives in batches: entity creation, blips, text and markers, controls.
 8. JavaScript ([JAVASCRIPT.md](JAVASCRIPT.md)): done, server in Node and client in V8 (`js`, off by default). C#
-   ([CSHARP.md](CSHARP.md)): done, server and client (`cs`, off by default), in .NET 10. Then txAdmin.
+   ([CSHARP.md](CSHARP.md)): done, server and client, in .NET 10. Then txAdmin.
 
 ## Decisions taken
 

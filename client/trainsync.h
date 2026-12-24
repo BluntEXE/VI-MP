@@ -1,6 +1,6 @@
 // The game's trains, the same for everyone (K7): trains.h has the messages and the rules. Ours: four times a second, where
 // our game's trains are. Theirs: while the server passes us another player's, ours go where theirs are. The game runs
-// trains again (population.h turns them off) once the server has said HELLO_TRAINS. A train is never shared as a vehicle,
+// trains again (population.h turns them off) once the server has said HELLO_TRAINS (vimp_worldsync on). A train is never shared as a vehicle,
 // and nothing here makes one. Included by vimp.cpp. Log: "trains:" lines.
 // The natives, each read in this build's exe (none seen in the game yet); all do nothing with what is no train:
 // GET_TRAIN_CAR (any of its cars) -> the first one; SET_TRAIN_SPEED (car, m/s): the whole train, at once;
@@ -154,7 +154,7 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
 void step(Ped me, uint64_t now) {
     if (g.broken) return;
     if (!g.on || g_myId < 0 || !me.valid()) {
-        if (g_cfg.playersOnly) random(false);
+        random(false);
         return;
     }
     if (now - g.scanAt >= 500) {

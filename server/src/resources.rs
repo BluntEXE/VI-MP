@@ -646,8 +646,9 @@ pub const CLIENT_SYNC_CONVARS: &[&str] = &[
     "vimp_ahead_cap",
     // How a remote player's jump is played (0-25, jump_mode's ways): the jumptest resource's A/B
     "vimp_jump_style",
-    "players_only",
-    "empty_world",
+    // With vimp_worldsync on: how many people and cars the games make, as a share of the game's usual number
+    "vimp_npc_density",
+    "vimp_traffic_density",
     // Phase 0 (client-side transport tuning)
     "vimp_max_dgram_bytes",
     // Phase 1 (cheap & visible)
@@ -987,12 +988,13 @@ while true do end"), "fxmanifest.lua:2: the manifest runs for too long");
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
             root.join("server.cfg"),
-            "set vimp_traffic_radius 120\nset VIMP_SYNC_SCOREBOARD 1\nset vimp_delay_max_ms 700\nset vimp_big_map_key M\nset vimp_map_reveal 1\nset sv_hostname \"Private\"\n",
+            "set vimp_traffic_radius 120\nset vimp_npc_density 0.3\nset VIMP_SYNC_SCOREBOARD 1\nset vimp_delay_max_ms 700\nset vimp_big_map_key M\nset vimp_map_reveal 1\nset sv_hostname \"Private\"\n",
         )
         .unwrap();
         let cfg = ServerCfg::load(&root.join("server.cfg")).unwrap();
         let l = load(&cfg, &root.join("resources"));
         assert_eq!(l.convars.get("vimp_traffic_radius"), Some(&("120".to_string(), true)));
+        assert_eq!(l.convars.get("vimp_npc_density"), Some(&("0.3".to_string(), true)));
         assert_eq!(l.convars.get("vimp_sync_scoreboard"), Some(&("1".to_string(), true)));
         assert_eq!(l.convars.get("vimp_delay_max_ms"), Some(&("700".to_string(), true)));
         assert_eq!(l.convars.get("vimp_big_map_key"), Some(&("M".to_string(), true)));
