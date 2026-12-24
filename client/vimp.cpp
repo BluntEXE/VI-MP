@@ -159,7 +159,7 @@ struct Settings {
     // normally carPull times its gap a second (capped at 12 m/s). Fixed, no vimp.ini key: 15 m covers a car at 200 km/h a
     // quarter of a second late without a jump, yet never leaves one far off for long (6 m and 3 until 0.3.3).
     float carSnap = 15.0f;
-    float carPull = 2.0f;
+    float carPull = 4.0f;
     // vimp_car_predict_ms (server): a remote car is drawn in the present, at most this far past its newest pose (carTime)
     int carPredictMs = 300;
     float carSnapLift = 0.3f;                // car_snap_lift: a car put back at once, standing, is put this far above its pose
@@ -1562,6 +1562,7 @@ struct Remote : anim::CopyFight {
     bool hiddenNoCar = false;  // in a vehicle we have no copy of: hidden, not walking in the air (seatPed)
     // Going down: since when its player is in a ragdoll, whether the copy went down (-1 not checked), and when it got up
     // (while down: when it was last put at its pose)
+    taskgate::UpCut upCut;  // a get-up of the copy's that its player does not make
     uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
     Vehicle bailedFrom{};    // ...and that car
     anim::GetUp getUp;       // while upAt, not down any more: its get-up animation
@@ -1732,6 +1733,7 @@ struct Remote : anim::CopyFight {
     bool meleeFacedSaid = false;       // melee_at_us=0: "faces us" logged for this fight
     anim::WalksOff walksOff;           // its copy reacts to a blow while its player walks away
     anim::GuardLeft guard;             // ... and is let go of its guard afterwards
+    uint64_t meleeOverAt = 0;          // its player's last frame in a fight (anim::HandOver::holds)
     anim::HandOver handOver;           // ... and slid on until it walks by itself
     float drawnHeading = 0;            // its player's heading in the pose drawn now (meleeRemote)
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
@@ -3982,7 +3984,15 @@ bool poseAt(const Remote& rm, uint32_t t, Pose& out) {
             float rate = last.second.hasSpin ? last.second.spin[2] : 0.0f;
             if (!std::isfinite(rate) || std::fabs(rate) > interp::kMaxTurnRate) rate = 0.0f;
             float dt = static_cast<float>(ms) / 1000.0f, h = static_cast<float>(g_cfg.carPredictMs) / 1000.0f;
-            interp::carryOn(last.second.pos, last.second.vel, rate, dt, h, out.pos, out.vel);
+            // Its driver's speeding up or braking over its last 100 ms of poses goes on for a moment too.
+            float accel = 0.0f;
+            for (size_t i = rm.samples.size() - 1; i-- > 0;) {
+                const float back = static_cast<float>(tdiff(last.first, rm.samples[i].first)) / 1000.0f;
+                if (back < 0.09f) continue;
+                accel = interp::forwardAccel(rm.samples[i].second.vel, last.second.vel, back);
+                break;
+            }
+            interp::carryOn(last.second.pos, last.second.vel, rate, dt, h, out.pos, out.vel, accel);
             float turned = rate * std::min(dt, h);
             if (std::fabs(turned) > interp::kMaxTurn) turned = turned > 0.0f ? interp::kMaxTurn : -interp::kMaxTurn;
             out.heading += turned;
@@ -5273,7 +5283,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         rm.carYawRate = 0.0f;
     }
     // A car pitches back as it pulls away. Allow more pitch travel at low speed.
-    const bool turning = level && rm.carContact && now - rm.carContact >= 200 && age < 125 &&
+    const bool turning = level && rm.carContact && now - rm.carContact >= 200 &&
                          poseHoriz > 0.6f && interp::inBend(p.spin[2]) && errH < 0.8f && std::fabs(dz) < 0.12f &&
                          std::fabs(p.rot[0] - rRot.x) < (poseHoriz < 5.0f ? 0.07f : 0.035f) &&
                          std::fabs(p.rot[1] - rRot.y) < 0.12f;
@@ -5358,7 +5368,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         // Close it through horizontal velocity without writing more rotations against the springs.
         float pull = g_cfg.carPull;
         if (((onRoad && level) || steerBike) && poseHoriz > 2.0f)
-            pull = interp::bendPull(pull, errH, p.spin[2], frame, age, braking);
+            pull = interp::bendPull(pull, errH, p.spin[2], frame, age, braking, steerBike ? 150 : g_cfg.carPredictMs);  // (a bike: as measured before)
         float cx = dx * pull, cy = dy * pull, c = std::sqrt(cx * cx + cy * cy);
         if (c > 12.f) { cx *= 12.f / c; cy *= 12.f / c; }
         vx += cx;
@@ -5420,7 +5430,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         rm.carSpot[0] = cur.x;
         rm.carSpot[1] = cur.y;
         rm.carSpotAt = now;
-    } else if (!rm.carCarried && (stuck || missedStep) && distance2 > 20.0f * 20.0f && std::hypot(vx, vy) > 0.3f &&
+    } else if (!rm.carCarried && (stuck || missedStep) && interp::farToCarry(ox, oy, cur.z - observer.z) && std::hypot(vx, vy) > 0.3f &&
                (!stopping || now - rm.carSpotAt >= 500)) {
         rm.carCarried = true;
         logf("car %u: does not move by itself: carried (%.2f m off)", id, errH);
@@ -6350,6 +6360,19 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         // A copy knocked down by its player's ragdoll is down because of an order of ours (stanceRemote), which only another
         // order ends: held back with the rest, it lay there until the game let go of it, seconds after its player got up.
         if (why && (rm.stance == 1 || rm.upAt) && !ENTITY::IS_ENTITY_DEAD(rm.ped) && stanceRemote(id, rm, p, now)) return;
+        if (why && taskGateAsk(rm.ped, taskgate::GETTING_UP) == taskgate::kYes && taskGateAsk(rm.ped, taskgate::RAGDOLL) == taskgate::kNo &&
+            taskGateAsk(rm.ped, taskgate::DEAD) == taskgate::kNo) {
+            const bool upright = rm.meleeOn && rm.stance == 0 && !rm.upAt && rm.motionShown.motion != anim::M_RAGDOLL && rm.motionShown.motion != anim::M_FALL;
+            const bool blowDue = !rm.events.empty() && rm.events.front().kind == anim::EVENT_MELEE && !rm.events.front().data.empty() &&
+                                 rm.events.front().data[0] == 1 && tdiff(renderTime(rm, now), rm.events.front().t) >= 0;
+            if (rm.upCut.due(upright, std::hypot(p.vel[0], p.vel[1]), blowDue, now) && pedOrdersOk(rm.ped)) {
+                logf("task gate: player %u (%s) was getting up for %llu ms with its player on its feet (%s): stood up at once", id, rm.name.c_str(),
+                     static_cast<unsigned long long>(now - rm.upCut.since), blowDue ? "a blow is due" : "they go");
+                bb(id, "up-cut", p.pos);
+                TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
+                rm.handOver.begin(now);  // slid on until it walks
+            }
+        }
         if (why) {
             static uint32_t gated = 0;
             if (++gated <= 8 || (gated & (gated - 1)) == 0)
