@@ -1733,6 +1733,7 @@ struct Remote : anim::CopyFight {
     bool meleeFacedSaid = false;       // melee_at_us=0: "faces us" logged for this fight
     anim::WalksOff walksOff;           // its copy reacts to a blow while its player walks away
     anim::GuardLeft guard;             // ... and is let go of its guard afterwards
+    uint64_t meleeOverAt = 0;          // its player's last frame in a fight (anim::HandOver::holds)
     anim::HandOver handOver;           // ... and slid on until it walks by itself
     float drawnHeading = 0;            // its player's heading in the pose drawn now (meleeRemote)
     uint64_t meleeHoldUntil = 0;       // this copy only faces us until then (it grabbed us)
