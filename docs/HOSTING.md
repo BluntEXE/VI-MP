@@ -216,8 +216,8 @@ The settings most servers touch (all of them, with defaults, are in
 | `vimp_npc_density` | `0.5` | With `vimp_worldsync` on, how many people: a share of the game's usual number (0 to 1; 0: none) |
 | `vimp_traffic_density` | `0.5` | The same for moving and parked cars |
 | `vimp_spawn` | the game's start | Where players start: `x,y,z[,heading]` |
-| `vimp_big_map_key` | none | The key that opens the game's full map for every player, also in freeroam with no save (`M`). Game 1.0.2.1 only; a key a player set in `vimp.ini` stays theirs |
-| `vimp_map_reveal` | not set: each player's own `map_reveal` | `on` lifts the fog over the whole map for every player; `off` keeps it for every player, even one who lifted it in `vimp.ini`. Game 1.0.2.1 only |
+| `vimp_big_map_key` | not set: `M` | The key that opens and closes the game's full map in freeroam. `none` leaves M to your resources. Game 1.0.2.1 only; a key other than M that a player chose stays theirs |
+| `vimp_map_reveal` | not set: lifted in a new game | `on` lifts the fog over the whole map for every player, also over their own save; `off` keeps it for every player. Game 1.0.2.1 only |
 | `vimp_range` | `300` | Metres within which players see each other (50 to 1000) |
 | `vimp_tick_hz` | `20` | Snapshots a second (10 to 128) |
 | `setr vimp_pose_hz` | `20` | Only for clients before 0.3.3: poses a second they send. Newer clients always send 30 |

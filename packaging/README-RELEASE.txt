@@ -46,7 +46,7 @@ Same from a terminal:
     vimp play 203.0.113.10:7788      (add --password P for a locked server)
 
 By default you start in online freeroam from a new game with its prologue ended: no story, the same
-for everyone, at the server's spawn point (the prologue locks the pause map, though). VI:MP uses a data
+for everyone, at the server's spawn point (M opens the full map). VI:MP uses a data
 folder of its own (larp\vimp\<name>\data, or %LOCALAPPDATA%\ViMP\<layer>\<name>\data for VIctory,
 Darner and a layer built from its source), cleared of saves before each start: your story save is not
 touched. Use --save for freeroam from your own save (past the prologue the map opens, but the story's
