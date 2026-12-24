@@ -254,27 +254,6 @@ void intervalTests() {
     CHECK(jitter::senderInterval(t.data(), t.size()) == 50);
 }
 
-// jitter::Interval: the sender's pose interval from the gaps between its poses, and the delay it needs over a player's.
-static void gapTests() {
-    jitter::Params k;
-    jitter::Interval player, person;
-    for (int i = 0; i < 20; ++i) player.add(i % 2 ? 44 : 56);  // 20 Hz from a game at 45 fps
-    CHECK(player.ms >= 44 && player.ms <= 56);
-    CHECK(player.extraMs(k) <= 6);
-    int lost = 0;
-    for (int i = 0; i < 20; ++i) lost += person.add(i == 10 ? 200 : 100) ? 1 : 0;  // npc_rate 10, one pose lost
-    CHECK(person.ms == 100);
-    CHECK(person.extraMs(k) == 50);
-    CHECK(lost == 1);
-    jitter::Interval p2;
-    for (int i = 0; i < 20; ++i) p2.add(50);
-    CHECK(!p2.add(60) && p2.add(100));  // a late pose is no loss; one missing is
-    CHECK(!p2.add(0) && !p2.add(-5) && !p2.add(5000));  // a repeat, out of order, a stall: not counted
-    jitter::Interval slow;
-    for (int i = 0; i < 20; ++i) slow.add(1000);
-    CHECK(slow.extraMs(k) == 200);  // capped
-}
-
 // A sender whose game runs at `fps` (each frame up to `wobble` longer or shorter), sending as vimp.cpp does: every 33 ms,
 // at most one a frame. The share of our frames drawn past its newest pose, on a line of `oneWayMs` each way.
 // medianOf100: with the interval as it was taken before (the median gap, 100 ms at most).
@@ -348,8 +327,29 @@ static void slowSenderTests() {
     CHECK(jitter::senderInterval(t.data(), t.size()) == 33);
 }
 
-int main() {
+// jitter::Interval: the sender's pose interval from the gaps between its poses, and the delay it needs over a player's.
+static void gapTests() {
     slowSenderTests();
+    jitter::Params k;
+    jitter::Interval player, person;
+    for (int i = 0; i < 20; ++i) player.add(i % 2 ? 44 : 56);  // 20 Hz from a game at 45 fps
+    CHECK(player.ms >= 44 && player.ms <= 56);
+    CHECK(player.extraMs(k) <= 6);
+    int lost = 0;
+    for (int i = 0; i < 20; ++i) lost += person.add(i == 10 ? 200 : 100) ? 1 : 0;  // npc_rate 10, one pose lost
+    CHECK(person.ms == 100);
+    CHECK(person.extraMs(k) == 50);
+    CHECK(lost == 1);
+    jitter::Interval p2;
+    for (int i = 0; i < 20; ++i) p2.add(50);
+    CHECK(!p2.add(60) && p2.add(100));  // a late pose is no loss; one missing is
+    CHECK(!p2.add(0) && !p2.add(-5) && !p2.add(5000));  // a repeat, out of order, a stall: not counted
+    jitter::Interval slow;
+    for (int i = 0; i < 20; ++i) slow.add(1000);
+    CHECK(slow.extraMs(k) == 200);  // capped
+}
+
+int main() {
     intervalTests();
     gapTests();
     stallTests();
