@@ -1927,7 +1927,9 @@ bool meleeRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     } else {
         Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
         const float at[2] = {c.x, c.y};
-        const bool fights = rm.meleeOn && !(p.flags & (F_JUMP | F_FALL | F_CLIMB | F_SWIM | F_VEHICLE));
+        if (rm.meleeOn) rm.meleeOverAt = now;
+        const bool fights = anim::HandOver::holds(rm.meleeOn, rm.meleeOverAt, std::hypot(p.vel[0], p.vel[1]), now) &&
+                            !(p.flags & (F_JUMP | F_FALL | F_CLIMB | F_SWIM | F_VEHICLE));
         const float way = std::hypot(p.vel[0], p.vel[1]) < anim::HandOver::kMovesMps ? p.heading : std::atan2(-p.vel[0], p.vel[1]);
         // Turned the way it is to walk. Its walk order is given in this same frame (drive, vimp.cpp).
         if (rm.handOver.slides(at, p.vel, std::hypot(p.pos[0] - c.x, p.pos[1] - c.y), fights, now)) meleeSlide(rm, p, way, now);
