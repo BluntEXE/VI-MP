@@ -2177,6 +2177,7 @@ int gameEventTest() {
 // CreateObject: which props the other players see too (isNetwork, propsync.h), in both ways of giving the place.
 std::vector<std::pair<bool, bool>> g_propAsks;  // dynamic, shared
 std::vector<scripts::Env::Attach> g_propAttaches;
+std::vector<std::pair<std::pair<uint64_t, uint64_t>, int>> g_scriptSeats;  // ped, vehicle, seat
 int propTest() {
     scripts::Env env;
     env.log = [](const char* line) {
@@ -2194,6 +2195,7 @@ int propTest() {
         return 1;
     };
     env.attached = [](const scripts::Env::Attach& a) { g_propAttaches.push_back(a); };
+    env.seated = [](Entity ped, Entity vehicle, int seat) { g_scriptSeats.push_back({{ped.a, vehicle.a}, seat}); };
     scripts::init(env, ".");
     startTestResource("props", R"lua(
         CreateThread(function()
@@ -2210,6 +2212,10 @@ int propTest() {
             AttachEntityToEntity(box, other, 57, 0.1, 0.2, 0.3, 4.0, 5.0, 6.0, true, false, true, false, 2)
             AttachEntityToEntity(box, other, -1, vector3(0.1, 0.2, 0.3), vector3(4.0, 5.0, 6.0), false, true, false, true, 1)
             IsEntityAttached(box)
+            -- Both ways of putting a ped in a seat; reading a seat is neither.
+            SetPedIntoVehicle(box, other, -1)
+            TaskWarpPedIntoVehicle(box, other, 2)
+            GetPedInVehicleSeat(other, -1)
         end)
     )lua");
     for (int i = 0; i < 20; ++i) scripts::tick();
@@ -2222,6 +2228,11 @@ int propTest() {
         return a.what.a == 0x6006 && a.to.a == 0x6007 && a.bone == bone && a.bits == bits && a.order == order && a.off[0] == 0.1f &&
                a.off[2] == 0.3f && a.rot[0] == 4.0f && a.rot[2] == 6.0f;
     };
+    if (g_scriptSeats.size() != 2 || g_scriptSeats[0].second != -1 || g_scriptSeats[1].second != 2 ||
+        g_scriptSeats[0].first != std::pair<uint64_t, uint64_t>{0x6006, 0x6007} || g_scriptSeats[1].first != g_scriptSeats[0].first) {
+        std::printf("FAIL: %zu peds seated by a script, or not with its arguments\n", g_scriptSeats.size());
+        ++g_errors;
+    }
     if (g_propAttaches.size() != 2 || !same(g_propAttaches[0], 57, 5, 2) || !same(g_propAttaches[1], -1, 10, 1)) {
         std::printf("FAIL: %zu attached, or not with the script's arguments\n", g_propAttaches.size());
         ++g_errors;
