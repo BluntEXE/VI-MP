@@ -90,7 +90,7 @@ the car columns, not in the on-foot ones (the driver sits a metre from its pose 
 | F8 | `climb` | Climbs onto the roof of its own car, parked across the lane, walks to the edge and drops off. The bot stands 1.7 m up, the default car's roof: that of another `--car-model` may be higher or lower. |
 | F13 | `cover` | Runs to its own car, parked across the lane, takes cover behind it, shoots over it, leaves it. `cover:` lines in `vimp.log` say whether the copy's took. |
 | F11 | `swim` | Swims 12 m to and fro. It is in the water at `Config.water`, away from the other lanes: `/synctest water` takes you there. Without the resource, `--center` a place in the water. |
-| F12 | `chute` | 60 m up: 2 s of free fall, the parachute opens, 5 m/s down, on foot at the ground. |
+| F12 | `chute` | 60 m up: 2 s of free fall, the parachute opens, 5 m/s down, on foot at the ground. The copy wears a parachute in the free fall, hangs from the canopy until it lands, and has neither after. In the log: `its parachute is open (state N, ...)`, `hangs from its canopy`; `did not open` is a fault. |
 | C4, C5, C6 | `duel`, `victim` | Do not judge the victim's clothes after it stands up: the bots say no OUTFIT. Two shots in the body, one in the head. The victim's health goes 164, 134, 104, 0; it lies dead 4 s and stands up again. There is no mark for a headshot in the protocol: it is a hit that takes all the health. |
 | C7 | `brawl`, `rival` | Face to face at 1.1 m, blows both ways, then a knife. Only two moves a copy is known to play are sent. |
 | C7 | `grab`, `held` | One drags the other 3 m and throws them down. The protocol has no grab: they are two players who move together, so the copies are not expected to hold each other. |

@@ -487,6 +487,32 @@ void downTests() {
     CHECK(!d.place && !d.thrown);
 }
 
+// A copy's parachute is asked for until the game says it is open, a few times at most, and its end is said once.
+void chuteOpenTests() {
+    using C = ChuteOpen;
+    C c;
+    CHECK(c.step(500, 0) == C::WAIT);  // not asked yet
+    c.start(1000);
+    CHECK(c.tries == 1 && c.step(1016, 0) == C::WAIT && c.step(1699, -1) == C::WAIT);
+    CHECK(c.step(1700, 0) == C::ASK && c.tries == 2 && c.step(1716, 0) == C::WAIT);
+    CHECK(c.step(1900, 1) == C::OPEN && c.over);
+    CHECK(c.step(1916, 1) == C::WAIT && c.step(9000, 0) == C::WAIT);  // over: never asked again
+    for (int open : {1, 2, 3}) {
+        c.start(1000);
+        CHECK(c.step(1050, open) == C::OPEN);
+    }
+    c.start(1000);
+    int asked = 1;
+    uint64_t now = 1000;
+    C::Do d = C::WAIT;
+    while (now < 20000 && d != C::REFUSED) {
+        d = c.step(now += 50, -1);
+        asked += d == C::ASK;
+    }
+    CHECK(d == C::REFUSED && asked == kChuteTries && now == 1000 + kChuteTries * kChuteAgainMs);
+    CHECK(c.step(now + 5000, -1) == C::WAIT);
+}
+
 // A car shared as parked becomes driven traffic once someone drives it or it moves.
 void parkedCarTests() {
     CHECK(!parkedCarDriven(false, 0.0f));
@@ -515,6 +541,7 @@ int main() {
     meleeLeashTests();
     parkedCarTests();
     downTests();
+    chuteOpenTests();
     bailTests();
     leaveSignalTests();
     timelineTests();

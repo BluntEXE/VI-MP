@@ -494,6 +494,40 @@ inline const char* getUpText(GetUp::Do d) {
          : d == GetUp::NONE ? "was stood up at once: no get-up animation" : "was stood up at once: its get-up took too long";
 }
 
+// Opening a copy's parachute. The game opens it by itself once the ped wears one, falls and is asked to, which can take
+// more than one try (its parachute is still being loaded): asked again every kChuteAgainMs until
+// GET_PED_PARACHUTE_STATE says it is open (1 to 3; 0 free fall, -1 none).
+constexpr uint64_t kChuteAgainMs = 700;
+constexpr int kChuteTries = 6;
+struct ChuteOpen {
+    enum Do : uint8_t { WAIT, ASK, OPEN, REFUSED };  // OPEN and REFUSED are said once
+    uint64_t at = 0, last = 0;
+    int tries = 0;
+    bool over = false;
+
+    // The first try goes out as it starts.
+    void start(uint64_t now) {
+        *this = ChuteOpen{};
+        at = last = now;
+        tries = 1;
+    }
+    Do step(uint64_t now, int state) {
+        if (over || !tries) return WAIT;
+        if (state >= 1 && state <= 3) {
+            over = true;
+            return OPEN;
+        }
+        if (now - last < kChuteAgainMs) return WAIT;
+        if (tries >= kChuteTries) {
+            over = true;
+            return REFUSED;
+        }
+        last = now;
+        ++tries;
+        return ASK;
+    }
+};
+
 struct BoardOut {
     Act act = A_NONE;
     uint16_t veh = 0;
