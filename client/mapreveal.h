@@ -18,8 +18,11 @@
 // 2. The fog. The game uncovers its map volume by volume: every volume loaded is in one
 //    open-addressing table (capacity, a power of two, at +0xAB5D228; the 16-byte entries at +0xAB5D230, the
 //    volume's id at +0, 0: empty). After _SET_MINIMAP_FOW_SHOULD_UPDATE(1, map) (0x0815AC2C9CD55EF4) each id is
-//    given to 0xD914996C71387FF6(id, map), map 0x36548962. 512 entries a frame (no hitch), 2 s after the screen
-//    is up, and again every 5 minutes for volumes loaded since.
+//    given to 0xD914996C71387FF6(id, map), map 0x36548962. 2 s after the screen is up, and again every 5 minutes for
+//    volumes loaded since. The volumes take 2 ms a frame at most, 512 entries at most.
+//    The game still stands still for about 0.45 s, once, in the frame after the first pass that uncovers something;
+//    the calls themselves take no time. Lifting one volume behind the loading screen did not take it away: it came
+//    back with the rest (both seen in the game, 2026-12-24, 3 joins each). "fog lifted" says how long each part took.
 //    By itself only in a new game (freeroam ended its prologue): the player's own save (vimp play --save, --story)
 //    keeps the map as they uncovered it, since the game may write what we lift into it.
 //
@@ -56,6 +59,7 @@ constexpr uint32_t kMap = 0x36548962u;
 constexpr uint64_t kRevealVolume = 0xD914996C71387FF6ull;  // (volume id, map)
 constexpr uint64_t kShouldUpdate = 0x0815AC2C9CD55EF4ull;  // _SET_MINIMAP_FOW_SHOULD_UPDATE(bool, map)
 constexpr uint32_t kPerPass = 512;
+constexpr uint64_t kPassMs = 2;  // the volumes' share of a frame
 
 // The first bytes of each function called, as build 1.0.2.1 has them (docs/ENGINE-ADDRESSES.md).
 struct Site {
@@ -90,6 +94,9 @@ struct State {
     uint64_t upSince = 0, lastRound = 0, table = 0;
     uint32_t cap = 0, next = 0, ids = 0;
     int rounds = 0, opened = 0, closed = 0;
+    // How long this round's parts took, in ms: the first native, the first volume, the slowest volume, the longest
+    // time from one of our passes to the next (what the game did with it).
+    uint64_t updateMs = 0, firstMs = 0, slowestMs = 0, gapMs = 0, lastPass = 0;
     mapkey::Closing closing;
 };
 State g;
@@ -270,16 +277,17 @@ bool reveal(uint32_t id) {
 }
 
 void revealStep(Ped me, uint64_t now) {
-    if (!g.reveal || g.revealBroken) return;
     bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
     if (!up) {
         g.upSince = 0;
         return;
     }
     if (!g.upSince) g.upSince = now;
-    if (now - g.upSince < 2000) return;
+    // Counted from the screen, not from when the reveal came on (a new game: its prologue ended, 3 s after the screen).
+    if (now - g.upSince < 2000 || !g.reveal || g.revealBroken) return;
     if (!g.table) {
         if (g.lastRound && now - g.lastRound < kAgainMs) return;
+        const uint64_t t0 = nowMs();
         if (!readTable(g.cap, g.table) || !shouldUpdate()) {
             g.revealBroken = true;
             g.table = 0;
@@ -288,6 +296,10 @@ void revealStep(Ped me, uint64_t now) {
         }
         g.next = 0;
         g.ids = 0;
+        g.lastPass = nowMs();
+        g.updateMs = g.lastPass - t0;
+        g.firstMs = g.slowestMs = g.gapMs = 0;
+        return;  // the volumes from the next frame on
     } else {
         uint32_t cap = 0;
         uint64_t table = 0;
@@ -303,8 +315,12 @@ void revealStep(Ped me, uint64_t now) {
             g.ids = 0;
         }
     }
+    const uint64_t start = nowMs();
+    if (start - g.lastPass > g.gapMs) g.gapMs = start - g.lastPass;
     uint32_t end = g.next + kPerPass < g.cap ? g.next + kPerPass : g.cap;
     for (; g.next < end; ++g.next) {
+        const uint64_t t0 = nowMs();
+        if (t0 - start >= kPassMs) break;
         uint32_t id = 0;
         if (!idAt(g.table, g.next, id) || (id && !reveal(id))) {
             g.revealBroken = true;
@@ -312,12 +328,18 @@ void revealStep(Ped me, uint64_t now) {
             logf("map: revealing faulted at entry %u: the rest of the map stays covered", g.next);
             return;
         }
-        if (id) ++g.ids;
+        if (!id) continue;
+        const uint64_t took = nowMs() - t0;
+        if (!g.ids++) g.firstMs = took;
+        if (took > g.slowestMs) g.slowestMs = took;
     }
+    g.lastPass = nowMs();
     if (g.next >= g.cap) {
         if (++g.rounds <= 2 || g.rounds % 12 == 0)
-            logf("map: fog lifted from %u volumes (table of %u; round %d, again in %llu min)", g.ids, g.cap, g.rounds,
-                 (unsigned long long)(kAgainMs / 60000));
+            logf("map: fog lifted from %u volumes (table of %u; round %d, again in %llu min; update asked in %llu ms, "
+                 "first volume %llu ms, slowest %llu ms, longest wait between passes %llu ms)",
+                 g.ids, g.cap, g.rounds, (unsigned long long)(kAgainMs / 60000), (unsigned long long)g.updateMs,
+                 (unsigned long long)g.firstMs, (unsigned long long)g.slowestMs, (unsigned long long)g.gapMs);
         g.table = 0;
         g.lastRound = now;
     }

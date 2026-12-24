@@ -5345,16 +5345,18 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     // With no assist left, the step is zero. Keep the last bank only
     // while it is still between the local lean and the rider's lean.
     const float rate = rm.carLeanHeld ? interp::bikeTiltRate(p.spin[1]) : 0.0035f;
-    const float bank = riding || coast ? interp::bikeLean(rRot.y, rm.carPrevRoll, p.rot[1], frame, assist, rate) : rRot.y;
+    const bool compressed = (riding || coast) && wheels && interp::bikeCompressed(dz, rRot.y - p.rot[1], rRot.z - yaw);
+    const float bank = riding || coast ? interp::bikeBank(rRot.y, rm.carPrevRoll, p.rot[1], frame, assist, rate, compressed)
+                                       : rRot.y;
     bool rotOff = true;
     const bool correctLean = std::fabs(bank - rRot.y) > 0.015f;
     if (!tilt && !correctLean && (turning || steerBike) && impulse && applyTurnImpulse(rm.ped, *impulse)) {
         rotOff = false;
     } else if (riding || coast) {
         // Even with wheel contact, repeated rotation writes can keep the
-        // tires in the road. Let the springs recover under a small error.
-        rotOff = bounce || tilt || ((correctLean || interp::carAngleOff(rRot.z, yaw)) &&
-                                     !(wheels && interp::bikeCompressed(dz, rRot.y - p.rot[1], rRot.z - yaw)));
+        // tires in the road. Let the springs recover under a small error,
+        // but hold the bank (bikeBank): the game stands the copy up at once.
+        rotOff = bounce || tilt || correctLean || (interp::carAngleOff(rRot.z, yaw) && !compressed);
     } else if (keepTilt || flat) {
         // Compare headings so local suspension roll does not skew the Euler yaw.
         rotOff = interp::carAngleOff(entity_view::heading(rm.ped), p.heading);
@@ -5363,7 +5365,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
                  interp::carAngleOff(rRot.z, yaw);
     }
     // Ease back into the lean on the first frame after a compressed suspension.
-    rm.carLeanHeld = riding && !rotOff && correctLean;
+    rm.carLeanHeld = riding && compressed;
     // On wake the game can reuse the previous placement's speed
     // instead of the velocity we set. A rotation write clears it.
     if (!rotOff && bike && driven && rm.carCarried && moved < 0.01f && poseHoriz > 2.0f &&
