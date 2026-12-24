@@ -483,10 +483,10 @@
 {"GetEntityProofs", 0x05EF7715930F2528ull, 'h', "e"},  // GET_ENTITY_PROOFS
 {"GetEntityQuaternion", 0x2EDAE1E0ED4ED0A7ull, '-', "vaaaa"},  // GET_ENTITY_QUATERNION
 {"GetEntityRotation", 0x3CD34B701F635079ull, 'v', "ei"},  // GET_ENTITY_ROTATION
-{"GetEntityRotationVelocity", 0x9749C5EA51F1FB46ull, 'v', "v"},  // GET_ENTITY_ROTATION_VELOCITY
+{"GetEntityRotationVelocity", 0x9749C5EA51F1FB46ull, 'v', "e"},  // GET_ENTITY_ROTATION_VELOCITY
 {"GetEntityScript", 0x5B4D4934A2E49B9Eull, 'h', "e"},  // GET_ENTITY_SCRIPT
 {"GetEntitySpeed", 0x5ACC207E04945AEFull, 'f', "e"},  // GET_ENTITY_SPEED
-{"GetEntitySpeedVector", 0x95BE623A0D24F67Eull, 'v', "vb"},  // GET_ENTITY_SPEED_VECTOR
+{"GetEntitySpeedVector", 0x95BE623A0D24F67Eull, 'v', "eb"},  // GET_ENTITY_SPEED_VECTOR
 {"GetEntitySubmergedLevel", 0xC02617CEB5883C08ull, 'f', "e"},  // GET_ENTITY_SUBMERGED_LEVEL
 {"GetEntityType", 0x5B994B1F68096953ull, 'h', "e"},  // GET_ENTITY_TYPE
 {"GetEntityUprightValue", 0xAE9F3C41A9C67419ull, 'f', "e"},  // GET_ENTITY_UPRIGHT_VALUE
