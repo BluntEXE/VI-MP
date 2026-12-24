@@ -270,6 +270,10 @@ inline float bendPull(float base, float gap, float rate, uint64_t frameMs, int a
     return base + weight * std::max(0.0f, gain - base);
 }
 
+// Whether a copy that does not move by itself may be carried: over 20 m from us, height counted. Seen from 60 m above, a car
+// 4 m aside was taken for one next to us: it stood for 2 s while its driver drove off, then jumped 15 m (2026-12-24).
+inline bool farToCarry(float dx, float dy, float dz) { return dx * dx + dy * dy + dz * dz > 20.0f * 20.0f; }
+
 // A distant copy can also travel its last placement step when physics wakes up.
 // Limit the extra distance to avoid a second jump when it starts moving again.
 inline float wakeFraction(float gap, float speed, uint64_t frameMs, bool bike = false) {

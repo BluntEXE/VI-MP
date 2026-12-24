@@ -5429,7 +5429,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         rm.carSpot[0] = cur.x;
         rm.carSpot[1] = cur.y;
         rm.carSpotAt = now;
-    } else if (!rm.carCarried && (stuck || missedStep) && distance2 > 20.0f * 20.0f && std::hypot(vx, vy) > 0.3f &&
+    } else if (!rm.carCarried && (stuck || missedStep) && interp::farToCarry(ox, oy, cur.z - observer.z) && std::hypot(vx, vy) > 0.3f &&
                (!stopping || now - rm.carSpotAt >= 500)) {
         rm.carCarried = true;
         logf("car %u: does not move by itself: carried (%.2f m off)", id, errH);

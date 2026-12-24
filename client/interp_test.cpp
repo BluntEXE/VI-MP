@@ -409,6 +409,8 @@ int main(int argc, char** argv) {
         check(!turn(yaw + sign * 0.2f, 0, rate, 20) && estimate == 0, "discard an abrupt local rotation");
     }
 
+    check(interp::farToCarry(4, 0, -60) && interp::farToCarry(15, 15, 0), "a car far below us is carried as one far aside");
+    check(!interp::farToCarry(4, 0, -5) && !interp::farToCarry(12, 12, 3), "never one next to us");
     check(interp::wakeFraction(0, 1, 25) == 1 && interp::wakeFraction(0.01f, 1, 25) == 1, "never overshoot a short gap");
     check(interp::wakeFraction(1.025f, 1, 25) == 1 && interp::wakeFraction(0.4f, 1, 101) == 1 &&
           interp::wakeFraction(0.4f, 1, 0) == 1, "ordinary recovery for large gaps or missing timing");
