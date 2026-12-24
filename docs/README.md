@@ -8,6 +8,7 @@ Start with the row that describes you. Every document is listed once, under the 
 | Host a server | [HOSTING.md](HOSTING.md) |
 | Write a resource (scripts) for a server | [RESOURCES.md](RESOURCES.md) |
 | Change VI:MP itself | [../CONTRIBUTING.md](../CONTRIBUTING.md), then [BUILDING.md](BUILDING.md) |
+| Test how other players look, with bots | [SYNC-TESTING.md](SYNC-TESTING.md) |
 | See what changed in a version | [releases/](releases/) |
 
 ## Players
@@ -56,6 +57,7 @@ Rules first: [../CONTRIBUTING.md](../CONTRIBUTING.md) for people, [../AGENTS.md]
 | [MACOS-LAUNCHER.md](MACOS-LAUNCHER.md) | Build and verify the macOS launcher, native NUI helpers and preview artifacts |
 | [PROTOCOL.md](PROTOCOL.md) | Every message on the wire. Read it before touching `proto/` or any networking |
 | [SYNC-V2.md](SYNC-V2.md) | The design of the sync: why VI:MP copies players through natives |
+| [SYNC-TESTING.md](SYNC-TESTING.md) | Testing the sync with bots or a friend, round by round, and sending the results. No code needed |
 | [SYNC-TEST-CHECKLIST.md](SYNC-TEST-CHECKLIST.md) | What to check in the game for each sync feature, and its switch |
 | [STATUS-SUITE.md](STATUS-SUITE.md) | Bot lane selection, evidence captures, and coverage by public sync ID |
 | [RECORDING.md](RECORDING.md) | `record` on the server and `vimp-bot --replay`: a bot that drives (or walks) the way you did |
