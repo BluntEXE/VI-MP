@@ -326,6 +326,15 @@ void bodyTheirs(uint16_t id, Remote& rm, Theirs& t, uint64_t now) {
     uint32_t pid = pedId(rm.ped);
     if (!pid) return;
     t.body.holds(pid, rm.arm.shown, now);
+    if (t.body.drawnDue(now))
+        for (int point : gear::kBackPoints) {
+            Entity o;
+            if (!weaponObject(rm.ped, o, point) || !o.valid() || ENTITY::IS_ENTITY_VISIBLE(o)) continue;
+            static int lines = 0;
+            if (wsync::drawStowed(resolveEntity(&o)) && lines < 30)
+                logf("gear: player %u (%s): the weapon on its copy's back, point %d: %s%s", id, rm.name.c_str(), point,
+                     ENTITY::IS_ENTITY_VISIBLE(o) ? "drawn" : "still hidden", ++lines == 30 ? " (last such line)" : "");
+        }
     if (rm.arm.arming || !t.body.due(now)) return;
     uint64_t inv = wsync::inventoryOf(pid), ped = resolveEntity(&rm.ped);
     if (!inv || !ped) return;
