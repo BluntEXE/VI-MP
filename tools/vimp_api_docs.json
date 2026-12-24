@@ -2378,6 +2378,421 @@
       "example": "for _, item in ipairs(GetPlayerOutfit()) do\n    print(('0x%X cat=%d var=%d'):format(item.hash, item.category, item.variant))\nend"
     },
     {
+      "name": "CreateColshapeCircle",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "radius", "type": "number", "units": "meters", "desc": "Radius."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a flat circular zone.",
+      "notes": "Any height is inside. It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapeCircle(215.0, -810.0, 6.0)"
+    },
+    {
+      "name": "CreateColshapeSphere",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "desc": "World Z coordinate."},
+        {"name": "radius", "type": "number", "units": "meters", "desc": "Radius."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a spherical zone.",
+      "notes": "It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapeSphere(215.0, -810.0, 30.0, 6.0)"
+    },
+    {
+      "name": "CreateColshapeCylinder",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "desc": "Middle of the height."},
+        {"name": "radius", "type": "number", "units": "meters", "desc": "Radius."},
+        {"name": "height", "type": "number", "units": "meters", "desc": "Whole height."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a cylindrical zone.",
+      "notes": "It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapeCylinder(215.0, -810.0, 30.0, 6.0, 4.0)"
+    },
+    {
+      "name": "CreateColshapeCuboid",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "desc": "Middle of the height."},
+        {"name": "width", "type": "number", "units": "meters", "desc": "Whole size along x."},
+        {"name": "depth", "type": "number", "units": "meters", "desc": "Whole size along y."},
+        {"name": "height", "type": "number", "units": "meters", "desc": "Whole height."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a box zone that is not turned.",
+      "notes": "The coordinates are its middle. It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapeCuboid(215.0, -810.0, 30.0, 10.0, 6.0, 4.0)"
+    },
+    {
+      "name": "CreateColshapeRectangle",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "desc": "Kept, but any height is inside."},
+        {"name": "width", "type": "number", "units": "meters", "desc": "Whole width."},
+        {"name": "depth", "type": "number", "units": "meters", "desc": "Whole depth, the way an entity with that heading looks."},
+        {"name": "heading", "type": "number", "units": "radians", "desc": "Turned as GetEntityHeading."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a flat rectangular zone that can be turned.",
+      "notes": "Any height is inside. It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapeRectangle(215.0, -810.0, 30.0, 10.0, 6.0, 1.57)"
+    },
+    {
+      "name": "CreateColshapePolygon",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "minZ", "type": "number", "units": "meters", "desc": "Lowest height inside."},
+        {"name": "maxZ", "type": "number", "units": "meters", "desc": "Highest height inside."},
+        {"name": "points", "type": "table", "units": "meters", "desc": "Flat list { x1, y1, x2, y2, x3, y3, ... } of 3 points or more."}
+      ],
+      "returns": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id, or -1 when the zone cannot be made."}
+      ],
+      "summary": "Creates a polygonal zone between two heights.",
+      "notes": "It goes with the resource that made it. onColshapeEnter and onColshapeExit tell when an entity enters or leaves.",
+      "example": "local zone = CreateColshapePolygon(28.0, 34.0, { 210.0, -815.0, 220.0, -815.0, 215.0, -805.0 })"
+    },
+    {
+      "name": "IsColshapeCircle",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a circle."}
+      ],
+      "summary": "Checks whether a colshape is a circle.",
+      "notes": "",
+      "example": "if IsColshapeCircle(zone) then print('circle') end"
+    },
+    {
+      "name": "IsColshapeSphere",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a sphere."}
+      ],
+      "summary": "Checks whether a colshape is a sphere.",
+      "notes": "",
+      "example": "if IsColshapeSphere(zone) then print('sphere') end"
+    },
+    {
+      "name": "IsColshapeCylinder",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a cylinder."}
+      ],
+      "summary": "Checks whether a colshape is a cylinder.",
+      "notes": "",
+      "example": "if IsColshapeCylinder(zone) then print('cylinder') end"
+    },
+    {
+      "name": "IsColshapeCuboid",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a cuboid."}
+      ],
+      "summary": "Checks whether a colshape is a cuboid.",
+      "notes": "",
+      "example": "if IsColshapeCuboid(zone) then print('cuboid') end"
+    },
+    {
+      "name": "IsColshapeRectangle",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a rectangle."}
+      ],
+      "summary": "Checks whether a colshape is a rectangle.",
+      "notes": "",
+      "example": "if IsColshapeRectangle(zone) then print('rectangle') end"
+    },
+    {
+      "name": "IsColshapePolygon",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "matches", "type": "boolean", "desc": "True when the colshape exists and is a polygon."}
+      ],
+      "summary": "Checks whether a colshape is a polygon.",
+      "notes": "",
+      "example": "if IsColshapePolygon(zone) then print('polygon') end"
+    },
+    {
+      "name": "GetColshapeCircleData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no circle with that id."},
+        {"name": "x", "type": "number|nil", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number|nil", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "radius", "type": "number|nil", "units": "meters", "desc": "Radius."}
+      ],
+      "summary": "Returns the numbers a circle colshape was made with.",
+      "notes": "",
+      "example": "local found, x, y, radius = GetColshapeCircleData(zone)"
+    },
+    {
+      "name": "GetColshapeSphereData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no sphere with that id."},
+        {"name": "x", "type": "number|nil", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number|nil", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number|nil", "units": "meters", "desc": "World Z coordinate."},
+        {"name": "radius", "type": "number|nil", "units": "meters", "desc": "Radius."}
+      ],
+      "summary": "Returns the numbers a sphere colshape was made with.",
+      "notes": "",
+      "example": "local found, x, y, z, radius = GetColshapeSphereData(zone)"
+    },
+    {
+      "name": "GetColshapeCylinderData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no cylinder with that id."},
+        {"name": "x", "type": "number|nil", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number|nil", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number|nil", "units": "meters", "desc": "Middle of the height."},
+        {"name": "radius", "type": "number|nil", "units": "meters", "desc": "Radius."},
+        {"name": "height", "type": "number|nil", "units": "meters", "desc": "Whole height."}
+      ],
+      "summary": "Returns the numbers a cylinder colshape was made with.",
+      "notes": "",
+      "example": "local found, x, y, z, radius, height = GetColshapeCylinderData(zone)"
+    },
+    {
+      "name": "GetColshapeCuboidData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no cuboid with that id."},
+        {"name": "x", "type": "number|nil", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number|nil", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number|nil", "units": "meters", "desc": "Middle of the height."},
+        {"name": "width", "type": "number|nil", "units": "meters", "desc": "Whole size along x."},
+        {"name": "depth", "type": "number|nil", "units": "meters", "desc": "Whole size along y."},
+        {"name": "height", "type": "number|nil", "units": "meters", "desc": "Whole height."}
+      ],
+      "summary": "Returns the numbers a cuboid colshape was made with.",
+      "notes": "",
+      "example": "local found, x, y, z, width, depth, height = GetColshapeCuboidData(zone)"
+    },
+    {
+      "name": "GetColshapeRectangleData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no rectangle with that id."},
+        {"name": "x", "type": "number|nil", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number|nil", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number|nil", "units": "meters", "desc": "Kept, but any height is inside."},
+        {"name": "width", "type": "number|nil", "units": "meters", "desc": "Whole width."},
+        {"name": "depth", "type": "number|nil", "units": "meters", "desc": "Whole depth, the way an entity with that heading looks."},
+        {"name": "heading", "type": "number|nil", "units": "radians", "desc": "Turned as GetEntityHeading."}
+      ],
+      "summary": "Returns the numbers a rectangle colshape was made with.",
+      "notes": "",
+      "example": "local found, x, y, z, width, depth, heading = GetColshapeRectangleData(zone)"
+    },
+    {
+      "name": "GetColshapePolygonData",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "found", "type": "boolean", "desc": "False alone when there is no polygon with that id."},
+        {"name": "minZ", "type": "number|nil", "units": "meters", "desc": "Lowest height inside."},
+        {"name": "maxZ", "type": "number|nil", "units": "meters", "desc": "Highest height inside."}
+      ],
+      "summary": "Returns the numbers a polygon colshape was made with.",
+      "notes": "The points are not returned.",
+      "example": "local found, minZ, maxZ = GetColshapePolygonData(zone)"
+    },
+    {
+      "name": "DeleteColshape",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [],
+      "summary": "Deletes a colshape.",
+      "notes": "onColshapeExit does not fire for what was inside.",
+      "example": "DeleteColshape(zone)"
+    },
+    {
+      "name": "DoesColshapeExist",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."}
+      ],
+      "returns": [
+        {"name": "exists", "type": "boolean", "desc": "True when the colshape exists."}
+      ],
+      "summary": "Checks whether a colshape exists.",
+      "notes": "",
+      "example": "if DoesColshapeExist(zone) then DeleteColshape(zone) end"
+    },
+    {
+      "name": "IsPointInsideColshape",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."},
+        {"name": "x", "type": "number|vector3", "units": "meters", "desc": "World X coordinate or a vector3 position."},
+        {"name": "y", "type": "number", "units": "meters", "optional": true, "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "optional": true, "desc": "World Z coordinate."}
+      ],
+      "returns": [
+        {"name": "inside", "type": "boolean", "desc": "True when the point is inside."}
+      ],
+      "summary": "Checks whether a position is inside a colshape.",
+      "notes": "Answers at once, whatever entity types the colshape sees.",
+      "example": "local inside = IsPointInsideColshape(zone, vector3(215.0, -810.0, 30.0))"
+    },
+    {
+      "name": "SetColshapeEntityType",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."},
+        {"name": "entityType", "type": "integer", "desc": "11 a player, 6 an NPC, 0 a vehicle of any class. Others up to 13 are kept and match nothing."},
+        {"name": "on", "type": "boolean", "desc": "False leaves the type out."}
+      ],
+      "returns": [],
+      "summary": "Chooses whether a colshape sees an entity type.",
+      "notes": "A new colshape sees every type.",
+      "example": "SetColshapeEntityType(zone, 0, false) -- no vehicles"
+    },
+    {
+      "name": "IsColshapeEntityTypeSet",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "shape", "type": "integer", "desc": "Colshape id."},
+        {"name": "entityType", "type": "integer", "desc": "11 a player, 6 an NPC, 0 a vehicle of any class. Others up to 13 are kept and match nothing."}
+      ],
+      "returns": [
+        {"name": "on", "type": "boolean", "desc": "True when the colshape sees that type."}
+      ],
+      "summary": "Checks whether a colshape sees an entity type.",
+      "notes": "",
+      "example": "local vehicles = IsColshapeEntityTypeSet(zone, 0)"
+    },
+    {
+      "name": "GetEntitiesInRadius",
+      "category": "Entities",
+      "side": "shared",
+      "origin": "fivem",
+      "params": [
+        {"name": "x", "type": "number", "units": "meters", "desc": "World X coordinate."},
+        {"name": "y", "type": "number", "units": "meters", "desc": "World Y coordinate."},
+        {"name": "z", "type": "number", "units": "meters", "desc": "World Z coordinate."},
+        {"name": "radius", "type": "number", "units": "meters", "desc": "Radius."},
+        {"name": "entityType", "type": "integer", "desc": "1 people, 2 vehicles. Any other type gives an empty list."},
+        {"name": "sort", "type": "any", "optional": true, "desc": "Ignored: the nearest always comes first."},
+        {"name": "models", "type": "table", "optional": true, "desc": "Only these models, as GetEntityModel gives them."}
+      ],
+      "returns": [
+        {"name": "entities", "type": "table", "desc": "Entity handles, the nearest first."}
+      ],
+      "summary": "Lists the people or vehicles around a position.",
+      "notes": "No colshape needed.",
+      "example": "local vehicles = GetEntitiesInRadius(215.0, -810.0, 30.0, 20.0, 2)"
+    },
+    {
       "name": "DeleteEntity",
       "aliases": ["DeleteVehicle", "DeletePed", "DeleteObject"],
       "category": "Game Helpers",
