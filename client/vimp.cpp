@@ -343,7 +343,6 @@ struct Settings {
     // npc_outfit_ref (outfitsync.h): a person's copy dressed from the outfit asset its original was dressed from. 0 (for
     // now, until tested in game): from the items, as before; 1: the asset alone; 2: the asset, then the items on top.
     int npcOutfitRef = 0;
-    bool npcReact = true;                    // npc_react=0: a person hurt in another game does not flinch here, as before
     bool carrySync = true;                   // carry_sync=0: a body someone carries is not shown carried, as before
     int npcMax = 24;                         // npc_max: the most we share at once (the server may allow fewer)
     float npcRadius = 120.0f;                // npc_radius: metres around us
@@ -1209,7 +1208,6 @@ void loadSettings() {
     g_cfg.npcDamage = iniString("npc_damage", "1") != "0";
     g_cfg.npcOutfit = iniString("npc_outfit", "1") != "0";
     g_cfg.carrySync = iniString("carry_sync", "1") != "0";
-    g_cfg.npcReact = iniString("npc_react", "1") != "0";
     g_cfg.npcOutfitFallback = iniString("npc_outfit_fallback", "1") != "0";
     g_cfg.npcOutfitRef = std::max(0, std::min(2, std::atoi(iniString("npc_outfit_ref", "0").c_str())));
     g_cfg.npcMax = std::max(1, std::min(64, std::atoi(iniString("npc_max", "24").c_str())));
@@ -1378,8 +1376,8 @@ void loadSettings() {
     logf("rp-sync-v2: ahead_cap %d (the server may change it: vimp_ahead_cap)", (int)g_cfg.aheadCap);
     logf("pause: pause_keep_running %d, pause_world_runs %d, pause_block %d; world: world_sweep %d s within %.0f m",
          (int)g_cfg.pauseKeepRunning, (int)g_cfg.pauseWorldRuns, (int)g_cfg.pauseBlock, g_cfg.worldSweep, g_cfg.worldSweepRadius);
-    logf("npcs: npc_damage %d, npc_outfit %d, npc_react %d, npc_max %d, npc_radius %.0f m, npc_rate %d, npc_show_max %d",
-         (int)g_cfg.npcDamage, (int)g_cfg.npcOutfit, (int)g_cfg.npcReact, g_cfg.npcMax, g_cfg.npcRadius, g_cfg.npcRate, g_cfg.npcShowMax);
+    logf("npcs: npc_damage %d, npc_outfit %d, npc_max %d, npc_radius %.0f m, npc_rate %d, npc_show_max %d",
+         (int)g_cfg.npcDamage, (int)g_cfg.npcOutfit, g_cfg.npcMax, g_cfg.npcRadius, g_cfg.npcRate, g_cfg.npcShowMax);
     logf("lead: rate_cap %.2f, lead_goal_min_m %.1f, blend_gain %.1f; a copy is never slid, only placed when a gap lasts",
          g_cfg.rateCap, g_cfg.leadGoalMinM, g_cfg.blendGain);
     logf("placing: car_snap_lift %.2f, car_snap_lift_moving %.2f", g_cfg.carSnapLift, g_cfg.carSnapLiftMoving);
