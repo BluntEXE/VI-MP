@@ -7,11 +7,11 @@ For server-side and client-side APIs, events, commands, and configuration, see [
 
 ## Overview
 
-VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **267** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
+VI:MP exposes **6,829** GTA VI game natives (build `1.0.2.1`) to client Lua scripts, plus **268** FiveM-compatible & VI:MP scripting API functions and **25** built-in events:
 
 | Category | Count | Notes |
 |---|---:|---|
-| CFX / VI:MP scripting API | 267 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
+| CFX / VI:MP scripting API | 268 | Server, client, and shared framework functions (`prelude.lua` / `prelude_compat.lua`) |
 | Built-in events | 25 | Server & client lifecycle, player, combat, entity, and NUI events |
 | Confirmed GTA VI natives | 1,558 | Reviewed names exposed in FiveM PascalCase (`GET_ENTITY_COORDS` -> `GetEntityCoords`), including 63 named by VI:MP |
 | Community-named GTA VI natives | 360 | Names from community databases, brought by contributors (both credited below); not tested in game. Also callable as `N_0x<hash>` |
@@ -56,6 +56,7 @@ Where GTA VI differs from GTA V (async spawning, 64-bit model keys, inventory we
 | `CreateVehicle` | Spawns a GTA VI vehicle asynchronously and yields the script thread until ready. |
 | `GiveWeaponToPed` | Adds a GTA VI weapon item to the local player's inventory. |
 | `RemoveWeaponFromPed` | Takes a GTA VI weapon item out of the local player's inventory. |
+| `DrawPedWeapon` | Puts a weapon the local player carries in the hand, by the inventory item itself. |
 | `RemoveAllPedWeapons` | Takes every GTA VI weapon item but the hands out of the local player's inventory. |
 | `SetPlayerActionLabelText` | Sets a literal UTF-8 label on a 3D interaction prompt. |
 | `GetPlayerActionInput` | Reads the two input ids of a 3D interaction prompt. |

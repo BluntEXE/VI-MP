@@ -137,6 +137,14 @@ function DisableControlAction(padIndex, control, disable) end
 ---@return boolean #Whether the key is held.
 function DisableRawKeyThisFrame(vkCode) end
 
+--- Puts a weapon the local player carries in the hand, by the inventory item itself.
+--- For an item that is in the inventory but on no place of the body, for which SetCurrentPedWeapon does nothing. True means the game was asked: read GetCurrentPedWeapon a moment later. With several items of the weapon each call starts at the next one. Not defined in older clients.
+---@param ped integer #Must be the local player's ped (PlayerPedId()).
+---@param weapon string|integer #GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash.
+---@return boolean #True once the game was asked to put the weapon in the hand, false on failure.
+---@return string|nil #Failure reason ('not carried', 'refused', 'not allowed') when ok is false.
+function DrawPedWeapon(ped, weapon) end
+
 --- Returns all active player indices known to the client.
 --- Only includes remote players currently in scope.
 ---@return table #Array of client player indices including the local player.

@@ -1925,6 +1925,10 @@ int weaponRemoveTest() {
         if (item == 0) return 0;            // RemoveAllPedWeapons with nothing to take
         return -1;
     };
+    env.drawWeapon = [](Entity ped, uint32_t item) {
+        if (!ped.valid()) return -2;
+        return item == 0xCCCA787Du ? 1 : item == 0xA0F6D6A7u ? 2 : item == 0x29E48687u ? 0 : -1;  // the fishing rod, ...
+    };
     scripts::init(env, ".");
     startTestResource("weapons", R"lua(
         CreateThread(function()
@@ -1938,6 +1942,14 @@ int weaponRemoveTest() {
             ok, why = RemoveWeaponFromPed(me, 0)
             assert(ok == false and why == 'not allowed')
             assert(RemoveAllPedWeapons(me, true) == true)
+            assert(DrawPedWeapon(me, 'WEAPONSPEC_SPORTS_FISHINGROD_DEFAULT') == true)
+            assert(DrawPedWeapon(me, 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT') == true)
+            ok, why = DrawPedWeapon(me, 0x29E48687)
+            assert(ok == false and why == 'not carried')
+            ok, why = DrawPedWeapon(me, 0x1234)
+            assert(ok == false and why == 'refused')
+            ok, why = DrawPedWeapon(me, 0)
+            assert(ok == false and why == 'not allowed')
             print('weapon removal ok')
         end)
     )lua");

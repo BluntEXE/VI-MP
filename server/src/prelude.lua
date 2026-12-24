@@ -1502,6 +1502,13 @@ if not IS_SERVER then
 		function RemoveWeaponFromPed(ped, weapon) return host.remove_weapon(ped, weapon) end
 		function RemoveAllPedWeapons(ped) return host.remove_all_weapons(ped) end
 	end
+	-- Puts a weapon the player's own ped carries in its hand, by the inventory item itself. SetCurrentPedWeapon is the
+	-- first choice; this is for an item that is in the inventory but on no place of the body, for which it does nothing.
+	-- True once the game was asked (read GetCurrentPedWeapon a moment later; each call starts at the next item when there
+	-- are several), or false and why ("not carried", "refused", "not allowed"). Missing in older clients.
+	if host.draw_weapon then
+		function DrawPedWeapon(ped, weapon) return host.draw_weapon(ped, weapon) end
+	end
 	-- World markers: the game's own marker drawn in the world (VI:MP extension, 64 at most, shared with the game's
 	-- races). CreateWorldMarker(type, x, y, z, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha) returns a
 	-- handle, or false and a reason ("unsupported", "not ready", "bad argument", "too many", "refused"). `type` is a

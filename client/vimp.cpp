@@ -11458,6 +11458,12 @@ void scriptMain() {
                  took == 0 ? "asked" : took == 1 ? "asked with no ammo" : took == 2 ? "asked with 0 rounds" : inv ? "refused" : "no inventory");
             return took >= 0 ? 1 : 0;
         };
+        // DrawPedWeapon: our own ped only, by the inventory item itself (weaponsync.h).
+        env.drawWeapon = [](Entity ped, uint32_t item) {
+            Ped me = PLAYER::PLAYER_PED_ID();
+            if (!me.valid() || ped.a != me.a || ped.b != me.b || !wsync::on()) return -2;
+            return wsync::drawOwn(me, item);
+        };
         // RemoveWeaponFromPed / RemoveAllPedWeapons: our own ped only, by the item's GUID (weaponsync.h).
         env.removeWeapon = [](Entity ped, uint32_t item) {
             Ped me = PLAYER::PLAYER_PED_ID();

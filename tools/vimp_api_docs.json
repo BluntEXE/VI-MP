@@ -2068,6 +2068,23 @@
       "example": "local ok, err = RemoveWeaponFromPed(PlayerPedId(), 'WEAPONSPEC_PISTOL_CIVILIAN_DEFAULT')"
     },
     {
+      "name": "DrawPedWeapon",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "ped", "type": "integer", "desc": "Must be the local player's ped (PlayerPedId())."},
+        {"name": "weapon", "type": "string|integer", "desc": "GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash."}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once the game was asked to put the weapon in the hand, false on failure."},
+        {"name": "reason", "type": "string|nil", "desc": "Failure reason ('not carried', 'refused', 'not allowed') when ok is false."}
+      ],
+      "summary": "Puts a weapon the local player carries in the hand, by the inventory item itself.",
+      "notes": "For an item that is in the inventory but on no place of the body, for which SetCurrentPedWeapon does nothing. True means the game was asked: read GetCurrentPedWeapon a moment later. With several items of the weapon each call starts at the next one. Not defined in older clients.",
+      "example": "local ok, err = DrawPedWeapon(PlayerPedId(), 'WEAPONSPEC_SPORTS_FISHINGROD_DEFAULT')"
+    },
+    {
       "name": "RemoveAllPedWeapons",
       "category": "Game Helpers",
       "side": "client",
