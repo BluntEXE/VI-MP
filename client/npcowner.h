@@ -47,6 +47,13 @@ inline bool yields(int me, const float mine[3], const float at[3], const std::ve
     return false;
 }
 
+// Whether another player is near enough that the people we do not share would be missing from its game. Our own are
+// within `radius` of us, and it sees people as far from it as it sees players.
+constexpr float kCompanyM = 300.0f;
+inline bool company(const float mine[3], const float other[3], float radius) {
+    return reaches(other, mine, radius + kCompanyM, 0.0f);
+}
+
 // Players seen owning a shared person lately.
 struct Sharers {
     std::unordered_map<uint16_t, uint64_t> seen;

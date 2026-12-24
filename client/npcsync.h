@@ -13,7 +13,7 @@
 // limit (vimp_npc_max); not players, not our or anyone's copies, not people a script made (mission entities),
 // people in a vehicle only when the others see it too (ours or shared traffic). The game makes people again
 // (vimp_npc_dense of its usual number, so two players together do not see twice as many), and world_sweep deletes the
-// people within npc_radius that are not shared once we share all we may (clearworld.h): near us, everyone sees the
+// people within npc_radius that are not shared once we share all we may and another player is near (keepsMore): near us, everyone sees the
 // same people. Further off, a game's own people stay its own (the game culls them anyway).
 // Damage (npc_damage=1, with a server that says so: vimp_npc_damage on): a copy can be hurt. What our shot, blow or
 // car takes from it is found the way a player copy's is (combat.h, damage_by_me) and goes to the server as NPC_HIT;
@@ -93,6 +93,7 @@ struct State {
     std::vector<npcowner::Sharer> others;  // sharing players and where they are, every scan
     std::unordered_set<uint16_t> yieldSaid;
     float myPos[3] = {};  // where we were at the last scan
+    bool alone = true;    // no other player near enough to miss the people we do not share (npcowner::company)
     int yieldedOut = 0, yieldedDeleted = 0, yieldFailed = 0;
 } g;
 
@@ -104,6 +105,9 @@ constexpr uint8_t KIND_NPC_HIT = 28, KIND_NPC_HURT = 29;
 bool shares(uintptr_t p) { return g.byPtr.count(p) != 0; }
 bool full() { return static_cast<int>(g.mine.size()) >= g.max; }
 float radius() { return g_cfg.npcRadius; }
+// Whether the game's own people near us stay though we share no more: with nobody else there to see a different street,
+// the server's limit (it is for the network) must not empty ours.
+bool keepsMore() { return !full() || g.alone; }
 
 // Who shares people, and where they are: a player who owns a shared person lately (an older game shares none).
 void lookAtSharers(uint64_t now) {
@@ -111,8 +115,11 @@ void lookAtSharers(uint64_t now) {
         if (rm.kind == ENTITY_PED && !rm.left && rm.owner && static_cast<int>(rm.owner) != g_myId) g.sharers.saw(rm.owner, now);
     g.sharers.forget(now);
     g.others.clear();
+    g.alone = true;
     for (auto& [id, rm] : g_remotes) {
-        if (rm.kind != ENTITY_PLAYER || id == kMirrorId || rm.stale || rm.samples.empty() || !g.sharers.is(id, now)) continue;
+        if (rm.kind != ENTITY_PLAYER || id == kMirrorId || rm.stale || rm.samples.empty()) continue;
+        if (npcowner::company(g.myPos, rm.samples.back().second.pos, radius())) g.alone = false;
+        if (!g.sharers.is(id, now)) continue;
         npcowner::Sharer s;
         s.id = id;
         std::memcpy(s.pos, rm.samples.back().second.pos, sizeof s.pos);
@@ -474,7 +481,7 @@ bool keepsNew(uintptr_t p, Ped me) {
     if (!clearworld::personPos(p, x, y, z)) return false;
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);
-    return (d2 > radius() * radius() || !full()) && !yieldsAt(x, y, z);
+    return (d2 > radius() * radius() || keepsMore()) && !yieldsAt(x, y, z);
 }
 
 // Every pass, from tick().

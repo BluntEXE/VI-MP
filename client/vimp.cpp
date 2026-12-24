@@ -544,7 +544,7 @@ void step(uint64_t now);
 void hello();
 }  // namespace fuelsync
 namespace npcsync {
-bool full();
+bool keepsMore();
 float radius();
 bool makes();
 bool local();

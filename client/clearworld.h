@@ -298,7 +298,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
                     continue;
                 }
                 if (sharing && !PED::IS_PED_IN_ANY_VEHICLE(t.ref, FALSE, FALSE, FALSE) &&
-                    (d > npcsync::radius() || !npcsync::full()) && !npcsync::yieldsAt(x, y, z)) {
+                    (d > npcsync::radius() || npcsync::keepsMore()) && !npcsync::yieldsAt(x, y, z)) {
                     ++j.skipShared;
                     continue;
                 }

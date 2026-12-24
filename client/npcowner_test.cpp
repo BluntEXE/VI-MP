@@ -32,6 +32,10 @@ int main() {
     check(yields(2, afar, nearIt, others, r), "a higher id far away: the people beside it are its, not our unshared own");
     check(!yields(2, me, nearIt, others, r), "the same place within our reach: ours (the lower id)");
 
+    float beside[3] = {250, 0, 0}, away[3] = {500, 0, 0}, origin[3] = {0, 0, 0};
+    check(company(origin, beside, r), "a player who sees the people around us: company");
+    check(!company(origin, away, r), "one too far off to see any of them: we are alone");
+
     // Two players, ids 1 and 2: exactly one game makes each person, wherever it stands.
     float p1[3] = {0, 0, 0}, p2[3] = {100, 0, 0};
     std::vector<Sharer> one = {Sharer{1, {0, 0, 0}}}, two = {Sharer{2, {100, 0, 0}}};

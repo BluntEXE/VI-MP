@@ -670,7 +670,7 @@ server logs a line if one is set). Players, their vehicles and what scripts crea
 | `vimp_worldsync` | `off` | `on` \| `off` | Share the game's own people, traffic and parked cars. Read when the server starts. |
 | `vimp_npc_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | How many people the games make: 0 none, 100 their usual number. Replicated. `vimp_npc_density` (`0..1`, 0.3.9-beta.1) still works with `vimp_worldsync` on, when this one is not set. |
 | `vimp_traffic_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | The same for moving and parked cars; `vimp_traffic_density` as above. Replicated. |
-| `vimp_npc_max` | `24`; grows to `48` | peds (`1..64`) | The most people one player shares at once, so the most seen near a player alone. Not set: 24 up to `vimp_npc_dense 50`, then in proportion, 48 at 100. Clients before 0.3.9-beta.3 share 24 at most. |
+| `vimp_npc_max` | `24`; grows to `48` | peds (`1..64`) | The most people one player shares at once, so the most seen near a player alone. Not set: 24 up to `vimp_npc_dense 50`, then in proportion, 48 at 100. Clients before 0.3.9-beta.3 share 24 at most. The limit is for the network: with no other player within about 400 m, a player keeps seeing everyone the game makes; when one comes near, those over the limit go, so both see the same street. |
 | `vimp_npc_damage` | `on` | `on` \| `off` | Route hits on remote NPC copies to their owner. |
 | `vimp_vehicle_keep` | `30` | **minutes** (`0` = until stop) | How long unoccupied synced vehicles persist (up to 256). |
 
