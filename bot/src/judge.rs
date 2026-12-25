@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use vimp_proto::client::Client;
 use vimp_proto::{
-    read_controls, read_emote, read_explosion, read_health, read_melee, read_motion, read_projectile, read_shot, read_vehicle, read_weapon,
+    read_controls, read_emote, read_emote_how, read_explosion, read_health, read_melee, read_motion, read_projectile, read_shot, read_vehicle, read_weapon,
     Pose, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE, EVENT_EXPLOSION, EVENT_JUMP, EVENT_LEAVE_VEHICLE, EVENT_MELEE, EVENT_PROJECTILE,
     EVENT_RELOAD, EVENT_SHOOT, EVENT_TELEPORT, F_CLIMB, F_DUCK, F_FALL, F_JUMP, F_SWIM, F_VEHICLE, MB_CHUTE_OPEN, MB_DUCK,
     MB_ENTERING, MB_INJURED, MB_LEAVING, MOTION_CLIMB, MOTION_COVER, MOTION_DEAD, MOTION_FALL, MOTION_IDLE, MOTION_JUMP,
@@ -406,8 +406,14 @@ impl Watch {
                 c.want(v > 4.0, || format!("jumps out at {v:.1} m/s"));
                 c.want(me.states().contains(&MOTION_RAGDOLL), || "never rolls".into());
             }
-            Kind::Emote | Kind::Pose => {
-                c.want(me.span() < 0.1, || "moves while it plays an animation".into());
+            Kind::Emote | Kind::Pose | Kind::Wave => {
+                if k == Kind::Wave {
+                    c.want(me.span() > 5.0 && me.states().contains(&MOTION_WALK), || format!("walks {:.1} m while it waves", me.span()));
+                    let upper = me.values(NODE_EMOTE, read_emote_how).iter().any(|e| e.1.flags & 16 != 0);
+                    c.want(upper, || "waves with its whole body".into());
+                } else {
+                    c.want(me.span() < 0.1, || "moves while it plays an animation".into());
+                }
                 let told = me.values(NODE_EMOTE, |d| Some(read_emote(d)));
                 for (_, clip, ms, _) in stunts::emotes(k) {
                     let is = |e: &(u32, u32, u32, u32)| (e.0, e.1, e.3) == (stunts::joaat(clip.dict), stunts::joaat(clip.name), ms);

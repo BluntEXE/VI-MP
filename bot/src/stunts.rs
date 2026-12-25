@@ -96,8 +96,8 @@ pub enum Cue {
     Boom,
     /// It is somewhere else at once.
     Teleport,
-    /// NODE_EMOTE: this clip starts, for `ms` (0: until it is stopped).
-    Emote { clip: Clip, ms: u32 },
+    /// NODE_EMOTE: this clip starts, for `ms` (0: until it is stopped), `upper`: on the upper body only.
+    Emote { clip: Clip, ms: u32, upper: bool },
     /// ... and it is over.
     EmoteEnd,
 }
@@ -133,6 +133,9 @@ pub const POSES: [Clip; 6] = [
     clip("ambient@scenarios@kneel@pushups@ground@male_a@average@base", "base", 4_800),
 ];
 pub const POSE_MS: u32 = 7_000;
+/// wave: a greeting, again and again on the upper body, while it walks down its lane and back.
+pub const WAVE_MS: u32 = 11_000;
+const WAVE_M: f32 = 6.0;
 /// A player's game says an animation is over this long after it ended (client/emote.h, kGoneMs); then it stands a while.
 const EMOTE_GONE_MS: u64 = 300;
 const EMOTE_REST_MS: u64 = 1_500;
@@ -151,6 +154,7 @@ pub fn emotes(k: Kind) -> Vec<(u64, Clip, u32, u64)> {
             one(*c, ms, ms)
         }).collect(),
         Kind::Pose => POSES.iter().map(|c| one(*c, 0, POSE_MS)).collect(),
+        Kind::Wave => vec![one(EMOTES[1], 0, WAVE_MS)],
         _ => Vec::new(),
     }
 }
@@ -174,7 +178,7 @@ pub fn round_ms(k: Kind) -> u64 {
         Kind::Drift => 16_000,
         Kind::DriveBy | Kind::Gunner => 20_000,
         Kind::JumpOut => 24_000,
-        Kind::Emote | Kind::Pose => emotes(k).last().map_or(1_000, |e| e.3 + EMOTE_REST_MS),
+        Kind::Emote | Kind::Pose | Kind::Wave => emotes(k).last().map_or(1_000, |e| e.3 + EMOTE_REST_MS),
         _ => 1_000,
     }
 }
@@ -505,6 +509,14 @@ pub fn act(k: Kind, elapsed: u64, length: f32, gap: f32) -> Act {
         }
         // On its spot, facing the player.
         Kind::Emote | Kind::Pose => a.yaw = PI,
+        // Walks off waving, turns, comes back: the wave begins and ends while it stands.
+        Kind::Wave => {
+            a.along = WAVE_M.min(length) * there_and_back(t, [2_000, 6_500, 7_000, 11_500]);
+            if (2_000..6_500).contains(&t) || (7_000..11_500).contains(&t) {
+                walk(&mut a);
+            }
+            a.yaw = if t < 6_750 { 0.0 } else { PI };
+        }
         _ => {}
     }
     a
@@ -587,8 +599,9 @@ pub fn cues(k: Kind) -> Vec<(u64, Cue)> {
         Kind::Cover => shots(4_700, 3, 400).collect(),
         Kind::DriveBy => shots(3_200, 23, 600).collect(),
         Kind::Gunner => shots(4_100, 24, 500).collect(),
-        Kind::Emote | Kind::Pose => {
-            emotes(k).into_iter().flat_map(|(from, clip, ms, to)| [(from, Cue::Emote { clip, ms }), (to, Cue::EmoteEnd)]).collect()
+        Kind::Emote | Kind::Pose | Kind::Wave => {
+            let upper = k == Kind::Wave;
+            emotes(k).into_iter().flat_map(|(from, clip, ms, to)| [(from, Cue::Emote { clip, ms, upper }), (to, Cue::EmoteEnd)]).collect()
         }
         _ => Vec::new(),
     }

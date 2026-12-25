@@ -71,6 +71,7 @@
 //!            the last one three times over: points, greets, cheers, dances
 //!   pose     the same with animations that last until they are stopped, 7 s each: dances, sits on the ground, leans,
 //!            looks at a phone, puts its hands up, does push-ups. The two lanes at once are two players at once
+//!   wave     greets again and again with its upper body only while it walks down its lane and back
 //!
 //! `synctest:go` [player, x, y, z, heading (degrees), length, gap, alone] places the lanes in front of a player
 //! standing at x, y, z facing that way and starts them over (`alone` 1: a place for this lane only, straight ahead); `synctest:stop` stops every bot where it is. All of it is what a
@@ -81,7 +82,7 @@
 
 use vimp_proto::client::Client;
 use vimp_proto::{
-    emote, explosion, projectile, EVENT_EXPLOSION, EVENT_PROJECTILE, MOTION_DEAD, NODE_EMOTE,
+    emote, emote_how, explosion, projectile, EmoteHow, EVENT_EXPLOSION, EVENT_PROJECTILE, MOTION_DEAD, NODE_EMOTE,
     appearance, controls, health, melee, motion, shot, shot_group, vehicle, weapon, Pose, ENTITY_PED, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE,
     EVENT_JUMP, EVENT_LEAVE_VEHICLE, EVENT_MELEE, EVENT_RELOAD, EVENT_SHOOT, EVENT_TELEPORT, F_DUCK, F_JUMP, F_VEHICLE,
     MB_DUCK, MB_ENTERING, MB_INJURED, MB_LEAVING, MOTION_IDLE, MOTION_JUMP, MOTION_RUN, MOTION_SPRINT, MOTION_VEHICLE, MOTION_WALK,
@@ -144,6 +145,7 @@ pub enum Kind {
     DriveBy,
     JumpOut,
     Emote,
+    Wave,
     Pose,
 }
 
@@ -172,10 +174,10 @@ const OPTIONAL_LANES: [Kind; 15] = [
 ];
 
 /// The lanes that follow a script (stunts.rs), optional too. Pairs stand side by side.
-pub const STUNTS: [Kind; 22] = [
+pub const STUNTS: [Kind; 23] = [
     Kind::CrouchShoot, Kind::StrafeShoot, Kind::Swap, Kind::Duel, Kind::Victim, Kind::Brawl, Kind::Rival, Kind::Grab,
     Kind::Held, Kind::Throw, Kind::Fall, Kind::Ragdoll, Kind::Climb, Kind::Cover, Kind::Swim, Kind::Chute, Kind::Gunner,
-    Kind::Drift, Kind::DriveBy, Kind::JumpOut, Kind::Emote, Kind::Pose,
+    Kind::Drift, Kind::DriveBy, Kind::JumpOut, Kind::Emote, Kind::Pose, Kind::Wave,
 ];
 
 /// Canonical left-to-right order; optional foot lanes go before all vehicle lanes.
@@ -265,6 +267,7 @@ impl Kind {
             Kind::JumpOut => "jumpout",
             Kind::Emote => "emote",
             Kind::Pose => "pose",
+            Kind::Wave => "wave",
         }
     }
     pub fn has_car(self) -> bool {
@@ -2197,10 +2200,12 @@ impl Lane {
             Cue::Teleport => {
                 cl.event(id, EVENT_TELEPORT, pos.iter().flat_map(|v| v.to_le_bytes()).collect(), now);
             }
-            Cue::Emote { clip, ms } => {
+            Cue::Emote { clip, ms, upper } => {
                 let at = cl.server_now(now).unwrap_or(0);
                 let (dict, name) = (stunts::joaat(clip.dict), stunts::joaat(clip.name));
-                cl.set_node(id, NODE_EMOTE, emote(Some((dict, name, at, ms))));
+                // As a game says it once it has measured the clip.
+                let how = EmoteHow { flags: if upper { 17 } else { 1 }, blend_in: 25, blend_out: 25, len: clip.ms };
+                cl.set_node(id, NODE_EMOTE, emote_how((dict, name, at, ms), how));
                 self.say(&format!("stimulus: emote 0x{dict:08X}/0x{name:08X} {ms} ms: {} {}", clip.dict, clip.name));
                 return;
             }

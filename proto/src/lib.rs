@@ -253,6 +253,30 @@ pub fn emote(e: Option<(u32, u32, u32, u32)>) -> Vec<u8> {
     e.map_or_else(Vec::new, |(d, c, at, ms)| [d, c, at, ms].iter().flat_map(|v| v.to_le_bytes()).collect())
 }
 
+/// How an animation plays, after the 16 bytes of `emote` (a client older than this sends and reads only those): what its
+/// flags are, 1 repeated, 2 its last frame kept, 16 only the upper body (none: once), hundredths of a second it blends in
+/// and out, and how long one run of the clip is (ms; 0: not known).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EmoteHow {
+    pub flags: u8,
+    pub blend_in: u8,
+    pub blend_out: u8,
+    pub len: u32,
+}
+
+pub fn emote_how(e: (u32, u32, u32, u32), how: EmoteHow) -> Vec<u8> {
+    let mut b = emote(Some(e));
+    b.extend([how.flags, how.blend_in, how.blend_out]);
+    b.extend(how.len.to_le_bytes());
+    b
+}
+
+pub fn read_emote_how(b: &[u8]) -> Option<EmoteHow> {
+    read_emote(b)?;
+    let len = u32::from_le_bytes(b.get(19..23)?.try_into().ok()?);
+    Some(EmoteHow { flags: b[16], blend_in: b[17], blend_out: b[18], len })
+}
+
 pub fn read_emote(b: &[u8]) -> Option<(u32, u32, u32, u32)> {
     let v = |i: usize| Some(u32::from_le_bytes(b.get(i * 4..i * 4 + 4)?.try_into().ok()?));
     Some((v(0)?, v(1)?, v(2)?, v(3)?)).filter(|e| e.0 != 0 && e.1 != 0)
@@ -342,6 +366,10 @@ mod ride_tests {
         let e = (0x0102_0304, 5, 6, 0x0100);
         assert_eq!(emote(Some(e)), [4, 3, 2, 1, 5, 0, 0, 0, 6, 0, 0, 0, 0, 1, 0, 0]);
         assert_eq!((read_emote(&emote(Some(e))), read_emote(&emote(None)), read_emote(&[1; 15])), (Some(e), None, None));
+        let how = EmoteHow { flags: 1, blend_in: 25, blend_out: 25, len: 0 };
+        let b = emote_how(e, how);
+        assert_eq!(b, [4, 3, 2, 1, 5, 0, 0, 0, 6, 0, 0, 0, 0, 1, 0, 0, 1, 25, 25, 0, 0, 0, 0]);
+        assert_eq!((read_emote(&b), read_emote_how(&b), read_emote_how(&b[..22])), (Some(e), Some(how), None));
     }
 
     /// The bytes client/fuel_test.cpp checks too.
