@@ -1820,6 +1820,7 @@ struct Remote : anim::CopyFight {
     bool guardBlocked = false;         // ped guard: it cannot take orders now
     int guardBlocks = 0;
     uint8_t stance = 0;                // 0 none, 1 down (knocked out), 2 ducking, 3 climbing, 4 parachute, 5 scenario, 6 ladder, 7 diving, 10 emote
+    uint64_t emoteOutUntil = 0;        // its animation is over, its body still easing out of it (emote.h kOutMs)
     uint32_t diveState = 0;            // stance 7: the diving motion state last given
     uint64_t diveAt = 0, diveCheckAt = 0;
     int8_t ladderTook = -1;            // ladder_sync: -1 not checked yet, 1 the copy is on the ladder itself, 0 it is not (followed)
@@ -2761,6 +2762,8 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 }  // namespace objsync
 namespace emotesync {
 emote::Do copy(uint16_t id, Remote& rm, bool ours, bool mayStart, bool mayGoOn, uint64_t now);
+bool isUpper(uint16_t id);
+void upper(uint16_t id, Remote& rm, bool may, uint64_t now);
 }
 namespace pedactivity {
 void reset();
@@ -6930,7 +6933,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     }
 
     // Stances (down, ducking, climbing) and punches: while one plays, no walk order and no placing.
-    if (stanceRemote(id, rm, p, now)) return;
+    const bool stanced = stanceRemote(id, rm, p, now);
+    emotesync::upper(id, rm, !stanced && !rm.dead && pedOrdersOk(rm.ped), now);
+    if (stanced) return;
     if (meleeRemote(id, rm, p, now)) return;
 
     // Where it is and how fast it falls (for blend: the vertical speed stays the game's).
@@ -7951,6 +7956,7 @@ void scriptPedMake(ScriptCar& c) {
                 logf("script ped %d: made after its resource stopped; deleted", c.ticket);
                 return;
             }
+            ENTITY::SET_ENTITY_VISIBLE(p, TRUE);  // the game makes it unseen
             c.out = p;
             c.state = 1;
             logf("script ped %d: 0x%016llX made in %llu ms", c.ticket, (unsigned long long)c.model, (unsigned long long)(nowMs() - t0));
@@ -8096,6 +8102,9 @@ void settleProp(Object o, const mapper::Item& it) {
     constexpr float kRad = 3.14159265f / 180.0f;
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(o, TRUE, TRUE);
     ENTITY::SET_ENTITY_ROTATION(o, vec(it.rot[0] * kRad, it.rot[1] * kRad, it.rot[2] * kRad), 2, TRUE);
+    // Object creation can lift the model by the depth of its bounds below its pivot.
+    // Restore the exported origin before freezing adjoining pieces in place.
+    if (it.exactPivot) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(o, vec(it.pos[0], it.pos[1], it.pos[2]), FALSE, FALSE, FALSE, -1.0f);
     ENTITY::FREEZE_ENTITY_POSITION(o, it.frozen ? TRUE : FALSE);
     ENTITY::SET_ENTITY_COLLISION(o, it.collision ? TRUE : FALSE, it.collision ? TRUE : FALSE, FALSE);
     if (it.collision) ENTITY::SET_ENTITY_LOAD_COLLISION_FLAG(o, TRUE);
@@ -10543,16 +10552,16 @@ std::vector<Entity> entityPool(int type) {
 
 // TaskPlayAnim on our own ped (the others see it, emotesync.h) or one CreatePed made (scripts.h playPedAnim), the dictionary loaded by the script first. The game
 // reads the parameters while the clip plays, so each ped's stay in a place of its own.
-const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int durationMs) {
+const char* scriptPedAnim(Entity ped, const scriptpeds::Anim& a) {
     alignas(16) static uint8_t blocks[scriptpeds::kInAll][scriptpeds::kAnimBlock];
-    if (Ped me = pedread::local_ped(); me.valid() && ped == me) return emotesync::play(me, dict, clip, durationMs);
+    if (Ped me = pedread::local_ped(); me.valid() && ped == me) return emotesync::play(me, a);
     const int slot = g_scriptPeds.slotOf(ped);
     if (slot < 0) return "not your own ped, nor one CreatePed made";
     if (!entity_view::exists(ped)) return "the ped is gone";
     if (ENTITY::IS_ENTITY_DEAD(ped)) return "the ped is dead";
     if (!scriptPedTakesOrders(ped)) return "the ped is too far away";
-    if (!gearsync::dictLoaded(dict)) return "the dictionary is not loaded";
-    scriptpeds::animParams(blocks[slot], dict, clip, durationMs);
+    if (!gearsync::dictLoaded(a.dict)) return "the dictionary is not loaded";
+    scriptpeds::animParams(blocks[slot], a);
     return gearsync::playScripted(ped, blocks[slot]) ? nullptr : "the game failed";
 }
 

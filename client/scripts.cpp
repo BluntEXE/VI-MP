@@ -3133,13 +3133,16 @@ int h_spawn_result(lua_State* L) {
     else lua_pushinteger(L, handleOf(e));
     return 1;
 }
-// TaskPlayAnim(ped, dictionary, clip, ms): true once the game was asked to play it; false and why otherwise.
+// TaskPlayAnim(ped, dictionary, clip, ms, flags, blend in, blend out; the blends FiveM's speeds): true once the game was asked to play it; false and why otherwise.
 int h_play_ped_anim(lua_State* L) {
     Entity e = entityOf(luaL_checkinteger(L, 1));
-    const uint32_t dict = argInt(L, 2), clip = argInt(L, 3);
-    const lua_Integer ms = std::clamp<lua_Integer>(luaL_optinteger(L, 4, -1), -1, INT32_MAX);
-    const char* why = !g_env.playPedAnim ? "not available" : !dict || !clip ? "no animation named" :
-                      g_env.playPedAnim(e, dict, clip, static_cast<int>(ms));
+    scriptpeds::Anim a;
+    a.dict = argInt(L, 2), a.clip = argInt(L, 3);
+    a.ms = static_cast<int>(std::clamp<lua_Integer>(luaL_optinteger(L, 4, -1), -1, INT32_MAX));
+    a.flags = static_cast<uint32_t>(luaL_optinteger(L, 5, scriptpeds::kAnimLoop));
+    a.in = scriptpeds::blendSeconds(static_cast<float>(luaL_optnumber(L, 6, 0)));
+    a.out = scriptpeds::blendSeconds(static_cast<float>(luaL_optnumber(L, 7, 0)));
+    const char* why = !g_env.playPedAnim ? "not available" : !a.dict || !a.clip ? "no animation named" : g_env.playPedAnim(e, a);
     lua_pushboolean(L, !why);
     if (!why) return 1;
     lua_pushstring(L, why);
