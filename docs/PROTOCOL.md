@@ -263,7 +263,8 @@ blob, takes part; an older client or server ignores the blob and everything stay
   vehicle, i8 seat, u16 player (0: free), u8 result: 0 the seat's state (to everyone who takes part and
   sees the vehicle), or to the asker alone 1 taken (by player), 2 too far (over 12 m), 3 no such vehicle;
   4 jacked, to the player pulled out alone (player: who took it; their game gets them out).
-  A jack is given when the server's `vimp_jacking` is on (default) and the asker is within 12 m; else it is
+  A player who is dead (its HEALTH node) holds no seat: any of these takes it, whatever `vimp_jacking` says, and its
+  game is told as after a jack. A jack is given when the server's `vimp_jacking` is on (default) and the asker is within 12 m; else it is
   refused as a take would be (an older server reads 2 as a take). For 6 s after, the VEHICLE node of the
   player pulled out naming that seat does not take it back.
   A seat asked for is held 10 s for the player's VEHICLE node to say they sit there; the VEHICLE node
@@ -296,6 +297,11 @@ blob, takes part; an older client or server ignores the blob and everything stay
   changed hands 3 s ago or more (two players pushing the same car do not pass it back and forth on every touch). Else
   the PUSH is ignored. Our copy becomes our car, simulated by our game, so it moves as we push it. An older server
   never sets bit 1 and is sent no PUSH; an older client never sends one, and pushes the copy as before.
+- Aiming at a kept car (after 0.3.9, X8, C12): a vehicle the server keeps (owner 0) is a copy in every game, which no shot
+  or blast hurts, and it goes to who comes within 60 m. A player farther off, up to 150 m, who aims at it (the line from
+  them through the point of their WEAPON node passes within 4 m of its last pose; the nearest one) is given it too
+  (reason 8), so their game has it before they fire. Not one that changed hands less than 3 s ago; shared traffic and
+  parked cars only to who shares traffic. Nothing new is sent by a client: older ones take part as well.
 - Crashing into a parked car (after 0.3.6, X2): asked for at the touch, the car came a round trip after the crash, which
   was against a copy that does not give way. To a server whose HELLO_VEHICLES answer has bit 2, a client at the wheel
   sends the same PUSH when its car, as it goes, hits the copy within 0.6 s (at 4 m/s or more, passing less than 2.2 m
@@ -971,7 +977,7 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
 | 45 | `HELLO_TRAFFIC` | client: empty; server: `u8 max_traffic`, `u8 max_parked`, `u8 flags` (bit 0 handover, bit 1 parked) | both ways (S13–S16). Answered only with `vimp_worldsync` on, together with `HELLO_NPCS`; with no answer the client shares no traffic. Bit 1 is always set in the answer. Clients from 0.3.6 to 0.3.8 never send it and servers of those versions never answer it (servers from 0.3.5-beta.1 to 0.3.6-beta.5 answered it always). Where two players meet, one game makes the cars, as for people ("The game's own people"), with `traffic_radius` + 25 m as the keep range; the others drop theirs (GONE) and remove them with the people in them who are not players. A traffic or parked car a player drives is that player's car from then on: the server forgets its traffic kind (handed over and kept like any player's car), clients forget it on its KIND_OWNER, and a game that gets into a car it shares as traffic sends GONE for it before claiming it as its own. The other traffic and parked cars of a player who leaves go with it (GONE), as its people do; servers up to 0.3.9-beta.2 handed them over as player's cars |
 | 46 | `TRAFFIC_RELEASE` | `u16 net` | client -> server (`vimp_traffic_handover`, S16) |
 | 47 | `HELLO_CRIME` | empty | both ways (S17–S21) |
-| 48 | `CRIME_EVENT` | `u8 kind` (1..6 robbery/register/safe/alarm), `u32 loc_hash`, `f32 x, y, z`, `u8 state`, `u16 actor_net` | both ways (S17–S21) |
+| 48 | `CRIME_EVENT` | `u8 kind` (1..6 robbery/register/safe/alarm), `u32 loc_hash`, `f32 x, y, z`, `u8 state`, `u16 actor_net` | both ways (S17–S21). An alarm (6) is told by the game that has the car: `loc_hash` is its net id with `0xA1A00000` over it, `state` 1 as it starts and 0 as it ends. A receiver sounds that car's copy (START_VEHICLE_ALARM), also one made up to 30 s later. Who joins is told of the alarms that began less than 30 s ago |
 | 49 | `HELLO_KEYS` | `u8 state`: 0 a license of its own here, 1 its license from before, linked now, 2 its license, by the server key linked before | server -> client, after WELCOME, to a game whose HELLO ended with a server key ([Per-server keys](#per-server-keys)) |
 | 50 | `HELLO_JS` | empty | client -> server, before HELLO_SCRIPTS: it runs JavaScript client scripts (a vimp.asi built with `VIMP_JS`, `js=1` in its vimp.ini; docs/JAVASCRIPT.md). Its START then lists a resource's `.js` client scripts with the `.lua` ones, in the manifest's order. An older server ignores it and lists only the `.lua` ones |
 | 51 | `HELLO_CS` | empty | client -> server, before HELLO_SCRIPTS: it runs C# client scripts (a vimp.asi built with `VIMP_CSHARP`, with .NET and the box it runs in at hand; docs/CSHARP.md). Its START then lists a resource's `.net.dll` client scripts too, in the manifest's order. An older server ignores it and lists none of them |

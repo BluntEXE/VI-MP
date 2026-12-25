@@ -38,7 +38,7 @@ LEGACY = {
     "carry.h": {"gta::invoke": 10},
     "clearworld.h": {"gta::invoke": 5, "gameBase": 2},
     "combatsync.h": {"gta::invoke": 13, "gameBase": 1},
-    "crimesync.h": {"gta::invoke": 3},
+    "crimesync.h": {"gta::invoke": 4},
     "dentrestore.h": {"gta::invoke": 2, "gameBase": 2},
     "dentsample.h": {"gameBase": 1},
     "drivetrainread.h": {"gameBase": 1},

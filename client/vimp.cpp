@@ -118,6 +118,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "pads.h"
 #include "vehstate.h"
 #include "plate.h"
+#include "alarm.h"
 #include "pushask.h"
 #include "arm.h"
 #include "gear.h"
@@ -2468,6 +2469,7 @@ const char* ownerReason(uint8_t r) {
     case 5: return "its owner left it parked";
     case 6: return "another player is near it and its owner is far";
     case 7: return "a player pushes it";
+    case 8: return "a player aims at it";
     default: return "as it is";
     }
 }
@@ -2958,7 +2960,7 @@ void seatStep(Ped me, uint64_t now) {
         return;
     }
     enterWatch(me, now, v, seat, inCar);
-    if (g_jacked.due) {
+    if (g_jacked.due && !ENTITY::IS_ENTITY_DEAD(me)) {  // dead there: once revived, if still in it
         g_jacked.due = false;
         Vehicle mine = vehicleFor(g_jacked.net);
         if (mine.valid() && pedread::in_vehicle(me, mine)) {
@@ -5610,6 +5612,21 @@ void showAgain(uint16_t id, Remote& rm) {
     setState(id, rm, "made", nowMs());
 }
 
+namespace csync { bool holdDead(uint16_t id, Remote& rm); }  // combatsync.h
+// The copy of a dead player still sits where the server says player `id` sits now: it took the seat from the body. The
+// game pulls it out when the copy gets in with the animation; one put straight in its seat never could, and stood where
+// it was while its car drove off. The body goes until its player lives again (applyNode, NODE_HEALTH).
+void clearBody(Entity in, uint16_t id, const Remote& rm) {
+    for (auto& [n, body] : g_remotes) {
+        if (n == id || body.kind != ENTITY_PLAYER || !body.spawned || !(body.ped == in) || !csync::holdDead(n, body)) continue;
+        logf("player %u (%s): seat %d of vehicle %u is theirs now: the body of player %u (%s) is taken out", id, rm.name.c_str(), rm.seat,
+             rm.vehNet, n, body.name.c_str());
+        deletePed(body);
+        body.nextSpawnTry = UINT64_MAX;
+        return;
+    }
+}
+
 // A remote player in a vehicle (its VEHICLE node): put in its seat, once the vehicle exists here.
 // true: it is in a vehicle, nothing else moves it. Out of one: it gets out, then walks.
 bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
@@ -5667,6 +5684,7 @@ bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
         rm.lastSeatTry = now;
         if (in.valid()) {
             if (first) logf("player %u (%s): seat %d of vehicle %u is taken", id, rm.name.c_str(), rm.seat, rm.vehNet);
+            else if (rm.kind == ENTITY_PLAYER) clearBody(in, id, rm);
         } else {
             gta::invoke<void>(0x61E3F9C208A4F29Dull, rm.ped, v, static_cast<int>(rm.seat));  // SET_PED_INTO_VEHICLE
             logf("player %u (%s): put in vehicle %u, seat %d", id, rm.name.c_str(), rm.vehNet, rm.seat);

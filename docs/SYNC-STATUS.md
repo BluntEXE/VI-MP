@@ -74,7 +74,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | C9 | Throwing a grenade, molotov or sticky bomb | Partial | The explosion is seen with all its fire and hurts nobody who only sees it (checked in the game with a bot's grenades, #545); the thrown object now flies on its curve and rests where it lands, not yet checked in the game; a standing copy throws with the animation, and the object leaves as its hand lets go (22-12, bots on 1.0.2.1: grenades and molotovs). Its own grenade is deleted: before, it went off 3.7 s later and was told to the others. A copy that walks does not play the throw | 30 |
 | C10 | Rockets, RPGs, missiles | Partial | As C9: the rocket flies from where it was fired, not yet checked in the game with a player's own. A standing copy fires the launcher, and its own rocket is deleted; one that walks or sits in a car shows only the rocket's flight, no longer a second, real rocket (22-12, a bot with an RPG on foot, 1.0.2.1) | 30 |
 | C11 | Drive-by (shooting from a car) | Done | The copy leans out armed; its shots leave its muzzle | 90 |
-| C12 | Shooting a vehicle (tyres, windows, engine, tank) | Partial | Windows and tyres a player breaks on someone else's car now reach its owner, whose game breaks them (SMASH_VEHICLE_WINDOW) and shows them to everyone: in the 21-12 synctest the owner's game broke each window and tyre a bot hit and sent them (#518). The engine and the tank: only what the owner sees | 50 |
+| C12 | Shooting a vehicle (tyres, windows, engine, tank) | Partial | Windows and tyres a player breaks on someone else's car now reach its owner, whose game breaks them (SMASH_VEHICLE_WINDOW) and shows them to everyone: in the 21-12 synctest the owner's game broke each window and tyre a bot hit and sent them (#518). The engine and the tank: only what the owner sees. A parked car the server keeps goes to who aims at it from up to 150 m, so shots from afar count on it too | 50 |
 | C13 | Shooting or hitting a shared NPC | Done | | 100 |
 | C14 | Running a player over | Untested | Damage works; the car is now drawn in the present | 70 |
 | C15 | Weapons dropped and picked up | Done | | 100 |
@@ -121,7 +121,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | D13 | The car blows up | Done | | 100 |
 | D14 | A car on fire | Untested | The copy burns while its driver's car does | 70 |
 | D15 | Convertible roof up or down | Untested | The copy lowers and raises its roof with its driver | 70 |
-| D16 | Car alarm | Untested | | 75 |
+| D16 | Car alarm | Untested | The copy of the very car sounds, also one made up to 30 s after it began. Before, the copy was only told it has an alarm (`SET_VEHICLE_ALARM`), which sounds nothing, and any car within 3 m was. Not yet checked in the game | 75 |
 | D17 | Dirt, a washed car | Untested | The copy takes its driver's dirt, in 16 steps | 75 |
 | D18 | Fuel, battery (if the game has them) | Untested | How full a vehicle's petrol tank is goes with it: everyone's copy has it, and so does who drives it next or joins later (node FUEL, #582). Also when a script fills or empties it. Measured with bots; not yet checked in the game. Batteries are not covered | 50 |
 
@@ -149,7 +149,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | X5 | A player pushes another | Partial | | 40 |
 | X6 | A player standing on another player's car | Untested | As F17: the copy goes with the car it stands on (#567). Not yet checked in the game | 55 |
 | X7 | A car pushes a loose object (a cone, a dumpster) | Untested | It goes where the driver's game has it (W6, #572). Measured with bots; not yet checked in the game. What the game's own cars push is not shared | 50 |
-| X8 | An explosion throws cars and people | Untested | Another player's explosion throws a player on foot when its hurt comes, and the cars of who it may harm (PvP, passive, teams) are thrown and dented by their own game; the others see both by their poses (#576). Measured with bots; not yet checked in the game. Not covered: a parked car no player's game moves, shared people, and cars on a server whose scripts listen to `weaponDamageEvent` | 50 |
+| X8 | An explosion throws cars and people | Untested | Another player's explosion throws a player on foot when its hurt comes, and the cars of who it may harm (PvP, passive, teams) are thrown and dented by their own game; the others see both by their poses (#576). Measured with bots; not yet checked in the game. A parked car no player's game moves goes to who aims at it from up to 150 m, so a rocket or a shot from afar harms it (tested on a simulated network). Not covered: such a car near a blast no one aimed at it, shared people, and cars on a server whose scripts listen to `weaponDamageEvent` | 50 |
 
 ## People made by a player's game (NPCs)
 
@@ -227,7 +227,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | R1 | A player dies (any cause) | Done | | 100 |
-| R2 | Dying in a car, on a bike, in the water, in the air | Partial | | 50 |
+| R2 | Dying in a car, on a bike, in the water, in the air | Partial | The body stays in its seat or falls as each game has it. A dead player no longer holds the seat: the car or bike can be taken at once, also with `vimp_jacking` off, and the copy of who takes it sits down instead of standing where it was while the car drove off. Checked on a simulated network (six ways of taking the wheel); not yet checked in the game | 55 |
 | R3 | Respawning somewhere else | Done | | 100 |
 | R4 | Kill feed | Done | | 100 |
 | R5 | A player joins near me | Done | | 100 |
@@ -240,7 +240,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | ID | Situation | State | Notes | % |
 |---|---|---|---|---|
 | Q1 | A steady 30–80 ms | Done | | 100 |
-| Q2 | 150–300 ms | Partial | Cars: what helps a copy through bends and braking (#626) fades out once its newest pose is 0.1 to 0.15 s old, so at about 190 ms of ping a player saw little of it. A passenger seated by a resource keeps the seat at 300 ms (6 of 6 rides, with a bot) | 50 |
+| Q2 | 150–300 ms | Partial | Cars: what helps a copy through bends and braking (#626) now works for as long as the car is carried past its newest pose (300 ms by default, #697); it stopped at 0.15 s before, so at about 190 ms of ping a player saw little of it. A passenger seated by a resource keeps the seat at 300 ms (6 of 6 rides, with a bot) | 50 |
 | Q3 | Jitter (10–150 ms swings) | Done | The delay adapts to the line | 100 |
 | Q4 | 5–30 % packet loss | Done | Tested at 30 % in simulation | 100 |
 | Q5 | A spike: 1–3 s with nothing | Untested | A player stops in 150 ms; a car carries on briefly, brakes, then is eased back | 80 |
