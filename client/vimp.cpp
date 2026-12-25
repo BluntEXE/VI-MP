@@ -2670,7 +2670,7 @@ void forget(uint16_t net);
 void onNode(uint16_t net, const std::vector<uint8_t>& d);
 bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 bool onEntity(uint16_t net, uint16_t local);
-bool onOwner(uint16_t net, uint16_t owner);
+bool onOwner(uint16_t net, uint16_t owner, uint16_t epoch);
 uint16_t matchParkedOnEntry(Vehicle v);
 }  // namespace trafficsync
 namespace crimesync {
@@ -2722,7 +2722,7 @@ void finishVehicleGrants(uint64_t now) {
         }
         const auto rm = g_remotes.find(net);
         if (rm != g_remotes.end() && readyVehicleCopy(rm->second) &&
-            (trafficsync::onOwner(net, vi->second.owner) || promoteVehicleCopy(net, epoch, now))) {
+            (trafficsync::onOwner(net, vi->second.owner, epoch) || promoteVehicleCopy(net, epoch, now))) {
             it = g_deferredVehicleGrants.erase(it);
         } else {
             ++it;
@@ -2780,7 +2780,7 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
             deformationsync::handover(net, epoch, now);
             // S10 / S16: check NPC and shared-traffic ownership handover first.
             if (npcsync::onOwner(net, owner)) return true;
-            if (trafficsync::onOwner(net, owner)) return true;
+            if (trafficsync::onOwner(net, owner, epoch)) return true;
             onOwner(net, owner, epoch, b[6], now);
         }
         return true;
@@ -4951,6 +4951,8 @@ void spawnFiber() {
 // While the game refuses cars (it stopped at some 85 copies on 24 Dec 2026) each asked for holds a fiber for 300 frames,
 // 7 s, and seven at once left none for the people: then one car at a time, until one is made again.
 bool g_carsRefused = false;
+// The same for people: at some 150 in the game, seven tries of 7 s each left no slot for the cars (36 of 100 made, 25 Dec 2026).
+bool g_peopleRefused = false;
 bool g_carRoom = false;       // a far copy just went for a nearer car (carGivesWay): that one may be asked for beside a try under way
 uint64_t g_nextGiveWay = 0;
 
@@ -5940,7 +5942,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
     if (rm.kind == ENTITY_PED) {
         // A person someone shares: its own model only (no fallback: a crowd of our model).
         const bool making = beingMade(id, rm);
-        if (!making && !npcsync::mayMake(rm, jobsOf(false))) return false;
+        if (!making && (!npcsync::mayMake(rm, jobsOf(false)) || (g_peopleRefused && jobsOf(false)))) return false;
         // S11: adopt a matching local ambient ped within 2.5 m instead of double-spawning.
         Ped adopted;
         if (!making && npcsync::adoptAmbient(rm, adopted)) {
@@ -6011,6 +6013,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
         // A person someone shares: a refusal is a busy moment of the game (300 frames, 7 s, with a full street coming in
         // at once: 24 Dec 2026), not a bad model. Marked as one, everybody with it was missing until a restart.
         if (rm.kind == ENTITY_PED) {
+            g_peopleRefused = true;
             rm.nextSpawnTry = after + (rm.spawnFails >= 8 ? 30000 : rm.spawnFails >= 4 ? 10000 : 3000);
             static uint64_t heldSaidAt = 0;
             if (!heldSaidAt || after - heldSaidAt >= 5000) {
@@ -6033,6 +6036,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
              (unsigned long long)model, rm.spawnFails);
         return true;
     }
+    if (rm.kind == ENTITY_PED) g_peopleRefused = false;
     polishsync::forgetInjuredBody(id);
     rm.ped = ped;
     rm.spawned = true;

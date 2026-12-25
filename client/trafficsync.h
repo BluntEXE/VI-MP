@@ -195,9 +195,10 @@ void takenByUs(Vehicle v) {
 
 // S16: Server handed a traffic vehicle to us via KIND_OWNER, or took one of ours away. With no handover a shared
 // traffic or parked car changes hands only when a player takes it (or the server keeps it when its owner left): it is
-// no game's traffic any more, and its new owner does not share cars because of it (lookAtSharers).
-inline bool onOwner(uint16_t net, uint16_t owner) {
-    if (!g.handover) g.remoteKind.erase(net);
+// no game's traffic any more, and its new owner does not share cars because of it (lookAtSharers). Epoch 0: it never
+// changed hands. The server says so of every car that comes into our range, after its NODE_TRAFFIC.
+inline bool onOwner(uint16_t net, uint16_t owner, uint16_t epoch) {
+    if (!g.handover && epoch) g.remoteKind.erase(net);
     if (static_cast<int>(owner) == g_myId) {
         if (!g.handover) return false;
         auto rk = g.remoteKind.find(net);
