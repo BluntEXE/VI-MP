@@ -1,8 +1,7 @@
 // An animation a resource plays on its player (L9): emote.h has the node and the rules. Ours: scriptPedAnim (TaskPlayAnim)
 // starts it; ten times a second, whether our ped still plays it (it ended, ClearPedTasks, StopAnimTask, a fall). Theirs:
-// one for the upper body goes on over the copy's walk (upper); any other is
-// a stance of the copy (animsync.h stanceRemote, stance 10): no walk order while it plays. Included by vimp.cpp. Log:
-// "emote:" lines.
+// one for the upper body only goes on over the copy's walk (upper); any other is a stance of the copy (animsync.h
+// stanceRemote, stance 10), with no walk order while it plays. Included by vimp.cpp. Log: "emote:" lines.
 // The natives, as this build's exe has them (each read in it): PLAY_ENTITY_SCRIPTED_ANIM copies its parameters into a task
 // of its own; DOES_ANIM_DICT_EXIST looks a hash up in the game's list, so any value may be asked.
 #pragma once

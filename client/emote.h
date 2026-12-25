@@ -22,6 +22,7 @@ constexpr uint64_t kLoadMs = 8000;       // a dictionary gets this long to load 
 constexpr uint64_t kCopyLookMs = 500;    // a copy's animation is looked at this often
 constexpr int kAgain = 3;                // a copy that dropped it is given it again this many times
 constexpr uint32_t kShortMs = 250;       // less than this left: not worth starting
+constexpr uint64_t kOutMs = 300;         // a copy whose animation is over is left to ease out of it this long
 constexpr uint64_t kMeasureMs[] = {400, 6000, 60000};  // our clip's length is told after this long, each time finer
 constexpr uint8_t kLoop = 1, kHold = 2, kUpper = 16;   // as scriptpeds.h's
 

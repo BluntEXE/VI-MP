@@ -764,7 +764,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         if (what == emote::Do::Stop || what == emote::Do::Over) {
             bb(id, "emote-end");
             clearTo(0, "its animation is over");
-            return false;
+            rm.emoteOutUntil = now + emote::kOutMs;
         }
         if (rm.stance == 10) {
             const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
@@ -774,6 +774,12 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
             }
             return true;
+        }
+        // Its body eases out of the animation first: the order to stand, given at once, would cut that short (its hand
+        // jumped half a metre in one frame).
+        if (now < rm.emoteOutUntil) {
+            if (orders && stands && speed < 0.5f) return true;
+            rm.emoteOutUntil = 0;
         }
     }
     // Ladders (ladder_sync, after 0.3.3-beta.10): its player is on a ladder (MB_LADDER). The copy is put where its
