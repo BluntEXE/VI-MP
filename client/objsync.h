@@ -40,6 +40,7 @@ struct State {
     bool active = false, broken = false;
     std::vector<Rec> remote;
     std::unordered_set<uint64_t> sentKeys;
+    moved::Pace pace;  // ours, told no faster than the server takes them
     uint64_t scanAt = 0, applyAt = 0, sumAt = 0;
     uint32_t sent = 0, received = 0, applied = 0, errors = 0;
 } g;
@@ -180,6 +181,7 @@ inline void step(Ped me, uint64_t now) {
         // Check if this local object was newly broken.
         if (g.sentKeys.count(k)) continue;
         if (isBroken) {
+            if (!g.pace.take(now)) continue;  // at the next look
             g.sentKeys.insert(k);
             std::vector<uint8_t> body(20, 0);
             std::memcpy(body.data(), &model, 4);
