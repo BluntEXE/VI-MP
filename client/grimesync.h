@@ -13,7 +13,7 @@ constexpr uint64_t kGetWetness = 0x4C68AA237855126Aull;    // _GET_PED_WETNESS_A
 constexpr uint64_t kSetWetHeight = 0x2DA8E55FBB349BB8ull;  // SET_PED_WETNESS_HEIGHT (ped, float)
 constexpr uint64_t kSetWetness = 0x8F175D3406300A44ull;    // _SET_PED_WETNESS_AMOUNT (ped, float)
 constexpr uint64_t kClearWet = 0x255BC181638DF889ull;      // CLEAR_PED_WETNESS (ped)
-constexpr uint64_t kIsBloody = 0xE63EAC6E775AA9B4ull;      // _IS_BLOODY (ped) -> BOOL (ViceHook: _IS_ANIMAL_SKINNED)
+constexpr uint64_t kIsBloody = 0xE63EAC6E775AA9B4ull;      // _IS_BLOODY (ped) -> BOOL (NativeDB: _IS_ANIMAL_SKINNED)
 constexpr uint64_t kClearBlood = 0x5A5BA7E8701DD98Aull;    // CLEAR_PED_BLOOD_DAMAGE (ped)
 constexpr uint64_t kDamagePack = 0x7734F6C0B9206E78ull;    // APPLY_PED_DAMAGE_PACK (ped, hash, damage, mult)
 constexpr uint64_t kIsOnFire = 0x31DA83C1E4283C8Eull;      // IS_ENTITY_ON_FIRE (entity) -> BOOL
@@ -47,30 +47,30 @@ void fireBroke(const char* what) {
 }
 bool readFire(Ped p, bool& on) {
     __try {
-        on = vh::invoke<BOOL>(kIsOnFire, p) != 0;
+        on = gta::invoke<BOOL>(kIsOnFire, p) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool fireCopy(Ped p, grime::FireDo what) {
     __try {
-        if (what == grime::FireDo::Light) vh::invoke<void>(kLight, p, 1.0f, -1, 0);
-        else vh::invoke<void>(kPutOut, p, FALSE, FALSE);
+        if (what == grime::FireDo::Light) gta::invoke<void>(kLight, p, 1.0f, -1, 0);
+        else gta::invoke<void>(kPutOut, p, FALSE, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool readOurs(Ped me, grime::State& s) {
     __try {
-        s.wet = grime::wetStep(vh::invoke<float>(kGetWetness, me));
-        s.bloody = vh::invoke<BOOL>(kIsBloody, me) != 0;
+        s.wet = grime::wetStep(gta::invoke<float>(kGetWetness, me));
+        s.bloody = gta::invoke<BOOL>(kIsBloody, me) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 bool readCopy(Ped p, float& wet, bool& bloody) {
     __try {
-        wet = vh::invoke<float>(kGetWetness, p);
-        bloody = vh::invoke<BOOL>(kIsBloody, p) != 0;
+        wet = gta::invoke<float>(kGetWetness, p);
+        bloody = gta::invoke<BOOL>(kIsBloody, p) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -78,10 +78,10 @@ bool readCopy(Ped p, float& wet, bool& bloody) {
 bool wetCopy(Ped p, grime::WetDo what, uint8_t step) {
     __try {
         if (what == grime::WetDo::Clear) {
-            vh::invoke<void>(kClearWet, p);
+            gta::invoke<void>(kClearWet, p);
         } else {
-            vh::invoke<void>(kSetWetHeight, p, 1.0f);
-            vh::invoke<void>(kSetWetness, p, grime::wetAmount(step));
+            gta::invoke<void>(kSetWetHeight, p, 1.0f);
+            gta::invoke<void>(kSetWetness, p, grime::wetAmount(step));
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -89,8 +89,8 @@ bool wetCopy(Ped p, grime::WetDo what, uint8_t step) {
 
 bool bloodCopy(Ped p, grime::BloodDo what) {
     __try {
-        if (what == grime::BloodDo::Clear) vh::invoke<void>(kClearBlood, p);
-        else vh::invoke<void>(kDamagePack, p, kBloodPack, 0.0f, 1.0f);
+        if (what == grime::BloodDo::Clear) gta::invoke<void>(kClearBlood, p);
+        else gta::invoke<void>(kDamagePack, p, kBloodPack, 0.0f, 1.0f);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

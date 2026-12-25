@@ -137,6 +137,14 @@ function DisableControlAction(padIndex, control, disable) end
 ---@return boolean #Whether the key is held.
 function DisableRawKeyThisFrame(vkCode) end
 
+--- Puts a weapon the local player carries in the hand, by the inventory item itself.
+--- For an item that is in the inventory but on no place of the body, for which SetCurrentPedWeapon does nothing. True means the game was asked: read GetCurrentPedWeapon a moment later. With several items of the weapon each call starts at the next one. Not defined in older clients.
+---@param ped integer #Must be the local player's ped (PlayerPedId()).
+---@param weapon string|integer #GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash.
+---@return boolean #True once the game was asked to put the weapon in the hand, false on failure.
+---@return string|nil #Failure reason ('not carried', 'refused', 'not allowed') when ok is false.
+function DrawPedWeapon(ped, weapon) end
+
 --- Returns all active player indices known to the client.
 --- Only includes remote players currently in scope.
 ---@return table #Array of client player indices including the local player.
@@ -152,6 +160,14 @@ function GetCurrentServerEndpoint() end
 ---@param dui integer #What CreateDui returned.
 ---@return string #'dui_' and the number.
 function GetDuiHandle(dui) end
+
+--- Reads the two controller sticks in the range -1 to 1.
+--- Returns nil when the game lacks focus or no controller is connected. The same merged pad as GetGamepadButtons is available to focused pages. Apply a dead zone in the resource. Check for the function on older clients.
+---@return number|nil #Left stick horizontal axis, positive right.
+---@return number|nil #Left stick vertical axis, positive up.
+---@return number|nil #Right stick horizontal axis, positive right.
+---@return number|nil #Right stick vertical axis, positive up.
+function GetGamepadAxes() end
 
 --- Finds the ground Z elevation beneath a 3D world position.
 --- Wraps GTA VI's GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD to return (found, z) like FiveM.
@@ -231,6 +247,37 @@ function GetRenderingCam() end
 ---@return integer|nil #Hash of the slot the item fits in, or nil if this game has no such item.
 function GetTuningPartSlot(item) end
 
+--- Reads a vehicle's clutch.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return number #1.0 engaged, 0.0 open.
+function GetVehicleClutch(vehicle) end
+
+--- Reads the gear a vehicle is in.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return integer #The gear engaged; 0 is reverse.
+function GetVehicleCurrentGear(vehicle) end
+
+--- Reads the engine speed as a fraction of its maximum.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return number #0.0 to 1.0 of the engine's maximum rpm.
+function GetVehicleCurrentRpm(vehicle) end
+
+--- Reads a vehicle's engine and gearbox.
+--- Read-only, build 1.0.2.1. turbo is the level of its sound, not a pressure.
+---@param vehicle integer #Local vehicle handle.
+---@return table|nil #gear, nextGear (-1 reverse), gears, hasReverse, ratios, finalDrive, clutch, rpm, idleRpm, maxRpm, load, temperature, electric, turbo; nil on failure.
+---@return string|nil #Reason if the read failed.
+function GetVehicleDrivetrain(vehicle) end
+
+--- Reads the engine's temperature.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return number #Celsius.
+function GetVehicleEngineTemperature(vehicle) end
+
 --- Reads litres of fuel; a valid empty tank returns zero.
 --- Local fuel only (build 1.0.2.1); no network synchronization or persistence.
 ---@param vehicle integer #Local vehicle handle.
@@ -242,6 +289,25 @@ function GetVehicleFuelLevel(vehicle) end
 ---@param vehicle integer #Local vehicle handle.
 ---@return table|nil #capacity and level in litres, fraction in 0..1; nil if unavailable.
 function GetVehicleFuelState(vehicle) end
+
+--- Reads the ratio of a forward gear.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@param gear integer #Forward gear, from 1.
+---@return number #Ratio without the final drive; 0.0 for a gear it does not have.
+function GetVehicleGearRatio(vehicle, gear) end
+
+--- Reads how many forward gears a vehicle has.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return integer #Number of forward gears.
+function GetVehicleHighGear(vehicle) end
+
+--- Reads the gear a vehicle is changing to.
+--- 0 when the vehicle cannot be read. See GetVehicleDrivetrain.
+---@param vehicle integer #Local vehicle handle.
+---@return integer #The gear asked for; 0 is reverse.
+function GetVehicleNextGear(vehicle) end
 
 --- Returns the vehicle a ped is currently inside (or last used).
 --- Built on top of IsPedInAnyVehicle, GetVehiclePedIsUsing, and GetPlayersLastVehicle.
@@ -288,7 +354,7 @@ function GetVimpPageTextureCopies(slot) end
 function GetVimpPageTextureInfo() end
 
 --- Adds a GTA VI weapon item to the local player's inventory.
---- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn.
+--- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none.
 ---@param ped integer #Must be the local player's ped (PlayerPedId()).
 ---@param weapon string|integer #GTA VI inventory weapon item name ('WEAPONSPEC_...') or its joaat hash.
 ---@param ammo? integer #Ammo count (default 120).
@@ -587,7 +653,7 @@ function RebuildPlayerOutfit() end
 function RegisterClientCallback(name, fn) end
 
 --- Binds a keyboard key to a client command registered with RegisterCommand().
---- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
+--- Avoid F5-F10 (game layer / VODKA), and OEM_3/` (the native console) because the game layer also receives those keys.
 ---@param commandString string #Command to execute (prefix '+' runs +cmd on press and -cmd on release).
 ---@param description string #Human-readable key description.
 ---@param defaultMapper string #Input mapper ('keyboard'; pad and mouse not yet supported).
@@ -1001,7 +1067,7 @@ function UnregisterRawNuiCallback(name) end
 function VimpIsLoadingScreenShown() end
 
 --- Client runtime catalogue seed. Game-native names: ScriptHook VI NativeDB
---- (CC BY 4.0, https://github.com/modpapi/scripthook-vi), via ViceHook.
+--- (CC BY 4.0, https://github.com/modpapi/scripthook-vi).
 --- Adapted here to VI:MP Lua ABI and editor annotations.
 
 --- Client native from the runtime catalogue (corroborated).

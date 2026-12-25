@@ -2,6 +2,8 @@
 
 Every feature in Phases 0–6 is **on by default**, with no switch: it is tested in game on `develop` and verified via its 60-second `vimp.log` counter line. If it fails, it is fixed or removed. Each `HELLO_*` capability is negotiated with the player's game, so older games are served as before. The convars left below only tune a feature (a radius, a limit, a rate).
 
+New to this? [SYNC-TESTING.md](SYNC-TESTING.md) is the same with bots, round by round, for anyone who can play.
+
 ## Quick look: everything a player does, side by side
 
 `ensure synctest` on the server, `vimp-bot --synctest --server <ip>:7788`, then `/synctest` in game (on foot).
@@ -17,6 +19,9 @@ observer and run `/synctest`. Exactly one `sync-shoot` bot joins and runs the sa
 include its partner (`--lanes melee,shoot`); the same goes for `duel,victim`, `brawl,rival`, `grab,held` and
 `gunner,driveby`. `--count` and `--names` do not apply in sync test mode.
 
+`--fps 8` makes the bots send as a game at that many frames a second does (1 to 20, the frames not even): the client's
+`sync: player` line says how many frames their copies were drawn past their newest pose (Q6).
+
 ### Without a game: PASS or FAIL for each lane
 
     vimp-server --bind 127.0.0.1:7788 --max 64
@@ -24,8 +29,8 @@ include its partner (`--lanes melee,shoot`); the same goes for `duel,victim`, `b
 
 One more client joins, watches every lane (or those of `--lanes`) for a minute as another player's game would, and
 says for each whether what arrived is what its bot set out to do: speeds, stances, shots in order and aimed, health
-after each hit, seats, lights and so on (`bot/src/judge.rs`). It exits with 1 if any fails. All 49 lanes and the
-watcher need 50 places on the server. Run it without the `synctest`
+after each hit, seats, lights and so on (`bot/src/judge.rs`). It exits with 1 if any fails. All 50 lanes and the
+watcher need 51 places on the server. Run it without the `synctest`
 resource, which sends `swim` to the sea, out of the watcher's sight. `cargo test -p vimp-bot --test lanes_observed` does the same in memory in seconds,
 also with 30 % loss, outages and a player who joins late; `VIMP_SEEDS=100-160` tries more networks. Both check what the
 protocol delivers. What the game draws from it still has to be looked at, with the table below.
@@ -78,8 +83,8 @@ the car columns, not in the on-foot ones (the driver sits a metre from its pose 
 | D17 | `dirt` | Dirt goes from 0 to 7 to 15 to 0 (of 15), without a model or paint change. |
 | V4 | `carride` | Back at the near end, the copy starts getting out about 1.3 s before its bot is out (`MB_LEAVING`), not once it is out, and does not sit back down. |
 | V10 | `park` | Its car, parked tilted as on a slight slope (pitch 0.064, roll -0.011 rad) with no one in it for 20 s, stands still on flat ground: no rocking, no creeping off and pulled back. In `vimp.log`, its `car N: off its pose` lines stay under 0.3 m and `rotation written` near 0 %. |
-| V13 | none: `vimp-bot --scenario tow --server <ip:port>` | No game needed: a bot tows a trailer, one that touches it must not get it, another takes the wheel and gets it, with 0 to 200 ms of ping; it ends with `tow: ok`. In a game: back a truck into a trailer until it hooks, and drive. The other player sees the trailer behind it, turning with it, without shaking. Get out and let them drive: the trailer goes with them. Unhook it: it stays where it is for both. `vimp.log` says `tow: our truck N tows trailer M` in one and `tow: truck N tows trailer M` in the other. **Tow truck:** hook a parked car and drive off, stop, turn. The other player sees it behind the truck with its nose up, also while it stands, and the truck's arm raised (not lowered). Change drivers: the car stays on the hook. Let it go: it lies flat on its wheels for both. Hook a car the other player sits in at the wheel: the truck lets go of it. `vimp.log` says `has vehicle M on its hook` in both; no `faulted` line. |
-| K7 | none | With `set vimp_worldsync "on"`. Needs two games, both near the same railway (within 1.5 km of each other). First with one player alone: trains appear by themselves within some minutes (`trains: our game has a train`), whole (no car missing), move, and stop at stations; nothing deletes them after 60 s. With two: `vimp.log` of the second to join says `ours go where player N's are`, then `train M put at ...`. Both see the train at the same place, moving and at a station, and it does not shake or turn around. The minute line says how far off it was (`off by`) and `given up 0`. Each player in turn: ride inside, stand on the roof; the train is never moved from under them. The first player leaves: the other's trains go on (`our own again`). In every log: no `faulted` line. |
+| V13 | none: `vimp-bot --scenario tow --server <ip:port>` | No game needed: a bot tows a trailer, one that touches it must not get it, another takes the wheel and gets it, with 0 to 200 ms of ping; it ends with `tow: ok`. In a game: back a truck into a trailer until it hooks, and drive. The other player sees the trailer behind it, turning with it, without shaking. Get out and let them drive: the trailer goes with them. Unhook it: it stays where it is for both. `vimp.log` says `tow: our truck N tows trailer M` in one and `tow: truck N tows trailer M` in the other. **Tow truck:** with one game, `vimp-bot --scenario hook --for <player> --car-model <a tow truck's>` drives one with a car on its hook near you, then leaves you the wheel. With two: hook a parked car and drive off, stop, turn. The other player sees it behind the truck with its nose up, also while it stands, and the truck's arm raised (not lowered). Change drivers: the car stays on the hook. Let it go: it lies flat on its wheels for both. Hook a car the other player sits in at the wheel: the truck lets go of it. `vimp.log` says `has vehicle M on its hook` in both; no `faulted` line. |
+| K7 | `vimp-bot --scenario trains --server <ip:port>` (no game: a stand-in plays it) | With `set vimp_worldsync "on"`. With one game: start the same with `--for <player>` before the game joins; it writes down the game's trains, tells them back to it as a player with a lower id, and says how far off the game's own are. Needs two games, both near the same railway (within 1.5 km of each other). First with one player alone: trains appear by themselves within some minutes (`trains: our game has a train`), whole (no car missing), move, and stop at stations; nothing deletes them after 60 s. With two: `vimp.log` of the second to join says `ours go where player N's are`, then `train M put at ...`. Both see the train at the same place, moving and at a station, and it does not shake or turn around. The minute line says how far off it was (`off by`) and `given up 0`. Each player in turn: ride inside, stand on the roof; the train is never moved from under them. The first player leaves: the other's trains go on (`our own again`). In every log: no `faulted` line. |
 | D18 | none: `vimp-bot --scenario fuel --server <ip:port>` | No game needed: a bot drives a car that burns petrol, another takes the wheel and starts with what was left, a third joins later and is told too, with 0 to 200 ms of ping; it ends with `fuel: ok`. In a game: in your own car a client script runs `SetVehicleFuelFraction(GetVehiclePedIsIn(PlayerPedId(), false), 0.2)`; the other player reads about 0.2 with `GetVehicleFuelState` on their copy, and still does once they drive it. `vimp.log` says `fuel: our vehicle N has 20.0 % in its tank; sent` in one and `fuel: vehicle N's tank set from ...` in the other. |
 | L9 | none: `vimp-bot --scenario emote --server <ip:port>` | No game needed: a bot plays a clip and then one that lasts until stopped, another hears of each and of its end, a third joins meanwhile and is told, with 0 to 200 ms of ping; it ends with `emote: ok`. In a game: the `/emote` command of docs/CLIENT-API.md (Emotes) on one player. The other sees the same animation, in place, begun about the ping later; `/stopemote`, a fall or walking off ends it for both, and the copy walks normally after. `vimp.log` says `emote: we play ...; sent` in one and `emote: player N's copy plays ...` in the other. |
 | W6, X7 | none: `vimp-bot --scenario objects --server <ip:port>` | No game needed: a bot knocks a cone away while another says it went elsewhere, with 0 to 200 ms of ping; it ends with `objects: ok`. In a game: drive through a row of cones and push a bin on foot. The other player sees each one go and stop where it stopped for you; so does one who joins after. Come back from 500 m away: they are still there. `vimp.log` says `moved: we moved 0x... ; told` in one and counts them as `shown` in the other. |
@@ -90,7 +95,7 @@ the car columns, not in the on-foot ones (the driver sits a metre from its pose 
 | F8 | `climb` | Climbs onto the roof of its own car, parked across the lane, walks to the edge and drops off. The bot stands 1.7 m up, the default car's roof: that of another `--car-model` may be higher or lower. |
 | F13 | `cover` | Runs to its own car, parked across the lane, takes cover behind it, shoots over it, leaves it. `cover:` lines in `vimp.log` say whether the copy's took. |
 | F11 | `swim` | Swims 12 m to and fro. It is in the water at `Config.water`, away from the other lanes: `/synctest water` takes you there. Without the resource, `--center` a place in the water. |
-| F12 | `chute` | 60 m up: 2 s of free fall, the parachute opens, 5 m/s down, on foot at the ground. |
+| F12 | `chute` | 60 m up: 2 s of free fall, the parachute opens, 5 m/s down, on foot at the ground. The copy wears a parachute in the free fall, hangs from the canopy until it lands, and has neither after. In the log: `its parachute is open (state N, ...)`, `hangs from its canopy`; `did not open` is a fault. |
 | C4, C5, C6 | `duel`, `victim` | Do not judge the victim's clothes after it stands up: the bots say no OUTFIT. Two shots in the body, one in the head. The victim's health goes 164, 134, 104, 0; it lies dead 4 s and stands up again. There is no mark for a headshot in the protocol: it is a hit that takes all the health. |
 | C7 | `brawl`, `rival` | Face to face at 1.1 m, blows both ways, then a knife. Only two moves a copy is known to play are sent. |
 | C7 | `grab`, `held` | One drags the other 3 m and throws them down. The protocol has no grab: they are two players who move together, so the copies are not expected to hold each other. |
@@ -178,11 +183,11 @@ communication is not covered.
 
 ## Phase 2 — NPC Behavior & Handover (S9–S12)
 
-> People and traffic (phases 2 and 3) need `set vimp_worldsync on`: it is off by default, and then there are none.
+> People and traffic (phases 2 and 3) need `set vimp_worldsync on`: it is off by default, and then nothing is shared.
 
 | Id | `server.cfg` convar | Default | 60 s log prefix | In-game test |
 | --- | --- | --- | --- | --- |
-| S9 | `set vimp_worldsync on` | off | `npcs:` | Knock down or scare a shared NPC; remote copy reacts |
+| S9 | `set vimp_worldsync on` | off | `npcs:` | Knock down or scare a shared NPC; remote copy reacts. With one player: `vimp-bot --synctest --lanes walk --center x,y,z --hit-people` hurts the people and animals within 60 m of there in turn, every 4 s; those near you must run, and the game must not stop |
 | S10 | `set vimp_npc_handover on` | `off` | `npcs:` | Owner walks away or disconnects; nearby player takes over NPC without respawn |
 | S11 | `set vimp_worldsync on` | off | `npcs:` | Two players walk into same crowd; verify no double-spawned identical peds |
 | N2 | `set vimp_worldsync on` | off | `npcs:` | Two players, far apart, each with people around: walk together. The player with the higher id sees their own people go and the other's take their place (`npcs: player N shares people too and has the lower id`); count the people within 50 m on both screens: the same people, not twice as many. Walk apart again: each game fills its own area |
@@ -195,8 +200,8 @@ communication is not covered.
 
 | Id | `server.cfg` convar | Default | 60 s log prefix | In-game test |
 | --- | --- | --- | --- | --- |
-| S13 | `set vimp_worldsync on` (`set vimp_traffic_max 12`, `set vimp_traffic_radius 150` tune it) | off | `traffic:` | Driven ambient traffic shared up to `vimp_traffic_max` (12); its driver is seated in the copy when the driver is among the people shared (`vimp_npc_max`) |
-| S14/S15 | `set vimp_worldsync on` (`set vimp_parked_max 16` tunes it) | off | `traffic:` | Parked cars shared up to `vimp_parked_max` (16); entering one matches existing entity |
+| S13 | `set vimp_worldsync on` (`set vimp_traffic_max 12`, `set vimp_traffic_radius 150` tune it) | off | `traffic:` | Driven ambient traffic shared up to `vimp_traffic_max`; its driver is seated in the copy when the driver is among the people shared (`vimp_npc_max`) |
+| S14/S15 | `set vimp_worldsync on` (`set vimp_parked_max 16` tunes it) | off | `traffic:` | Parked cars shared up to `vimp_parked_max`; entering one matches existing entity |
 | T3 | `set vimp_worldsync on` | off | `traffic:` | A gets into a parked car near B and drives off: B sees one car leave, none stays behind (`traffic: we got into parked car N we shared`). B gets into a parked car of A's: the server logs `a player's car now, no longer traffic`; B walks off and A, near it, takes it over like any player's car |
 | T7 | `set vimp_worldsync on` | off | `traffic:` | Two players, far apart, walk together on a street with parked cars and traffic. The higher id sees its own cars go and the other's take their place (`traffic: player N shares cars too and has the lower id`); no two cars on the same parking spot, no car twice on the road. Walk apart again: each game fills its own area |
 | S16 | `set vimp_traffic_handover on` | `off` | `traffic:` | Owner drives away; nearby player takes over traffic vehicle |
@@ -242,7 +247,7 @@ communication is not covered.
 | W2 | always on | on | `grime:` | Walk into the fire of your own molotov: the other player sees you burn within a second, and stop burning when you do. `vimp.log` of the other says `grime: player N: its copy is set on fire` and `put out`. Without a game: `vimp-bot --scenario fire --server <ip:port>` ends with `fire: ok`. |
 | F15 | always on | on | `teleport:` | Teleport (script, respawn): the copy appears there without sliding the way |
 | F16 | always on | on | `slowmo:` | Caps Lock (the special ability), Shift or the weapon wheel never slow the game down in a session; the log says which button the game read (`Caps Lock down: ...`) and the keys down when the world slowed |
-| #120 | `set vimp_big_map_key M`, `set vimp_map_reveal 1` | not set (`big_map_key`, `map_reveal`) | `map:` | M opens and closes the full map for every player, with nothing in their `vimp.ini`; the fog is lifted. A `big_map_key` of the player's own still wins |
+| #120 | `vimp_big_map_key`, `vimp_map_reveal` | not set: M, and no fog in a new game | `map:` | In a new game M opens the whole map with no fog, and M again closes it (`map: asked to close`, and no `map: still open` after it). `set vimp_big_map_key K` moves it to K, `none` turns it off. With `--save` the player's own fog stays. Measure the frame rate as the map opens |
 | V6 | `set vimp_car_predict_ms 300` to tune it (`0`..`500`) | `300` | `car N: drawn` | Two players drive side by side at speed, then one pulls ahead, takes a bend and brakes hard. On each screen the other car is where its driver sees it (side by side is side by side, not a car length behind) and moves smoothly, with no lurch when a pose comes: `car N: drawn ... ms past its newest pose, ... ms behind the present` says about 0 ms behind on a normal line, and its steps eased in stay under a metre or two. Over a bad line (or a lost second) the car brakes to a stop, then is eased to where it is, not thrown there |
 | S24–S26 | always on | on | `polish:` | Ride bike, boat, heli/plane with 2 players |
 | F10 | always on | on | `stance:` | Get knocked down (a car, a blow, a fall that ragdolls you): the copy falls too and gets up when you do, where you are (`goes down (ragdoll)`, `is down`, `gets up`, `got up with the game's animation`) |

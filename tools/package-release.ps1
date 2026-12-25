@@ -1,8 +1,7 @@
 # Builds the release folder and zip from built binaries:
-#   tools\package-release.ps1 -Version 0.2.5 -ViceHook C:\vicehook [-Out dist]
-# Expects target\release\{vimp,vimp-server,vimp-bot}.exe, build\client\Release\vimp.asi, a ViceHook build
-# with the overlay patch (third_party\vicehook-patches) in <ViceHook>\build\Release\ViceHook.dll, its loader
-# (target ViceHookLoader) in <ViceHook>\build\Release\xinput1_4.dll, and libopus in third_party\opus.
+#   tools\package-release.ps1 -Version 0.2.5 [-Out dist]
+# Expects target\release\{vimp,vimp-server,vimp-bot}.exe, build\client\Release\vimp.asi with its
+# loader (loader\xinput1_4.dll) and compat\ViceHook.dll, and libopus in third_party\opus.
 # Writes <Out>\VI-MP-v<Version>-windows-x64\ and its .zip, and prints the
 # SHA-256 of the zip and of every file in it (also saved as <Out>\SHA256SUMS.txt).
 # The auto-updater (cli/src/update.rs) needs exactly this: one *-windows-x64.zip with vimp.exe inside one folder.
@@ -15,7 +14,6 @@
 # the Linux ones in the release workflow. It must not end with -windows-x64.zip either.
 param(
   [Parameter(Mandatory)][string]$Version,
-  [Parameter(Mandatory)][string]$ViceHook,
   [string]$Out = 'dist'
 )
 $ErrorActionPreference = 'Stop'
@@ -44,10 +42,12 @@ Copy-Need "$root\packaging\server.cfg.example" $dir
 Copy-Need "$root\target\release\vimp-bot.exe" $dir
 Copy-Need "$root\build\client\Release\vimp.asi" $dir
 Copy-Need "$root\build\client\Release\vimp_stream.dll" $dir
-Copy-Need "$ViceHook\build\Release\ViceHook.dll" $dir
-# ViceHook's loader, in its own folder: an xinput1_4.dll beside vimp.exe would be loaded by anything started from
+# Not ViceHook: a small file of ours that loads vimp.asi. VI:MP's launchers up to 0.3.x (Windows and macOS) and
+# others refuse a release without a ViceHook.dll; this one's launcher does not install it (client/host/compat_vicehook.cpp).
+Copy-Need "$root\build\client\Release\compat\ViceHook.dll" $dir
+# VI:MP's loader, in its own folder: an xinput1_4.dll beside vimp.exe would be loaded by anything started from
 # there. vimp.exe copies it beside the program of a layer that loads no mods by itself (docs/RUNTIMES.md).
-Copy-Need "$ViceHook\build\Release\xinput1_4.dll" "$dir\loader"
+Copy-Need "$root\build\client\Release\loader\xinput1_4.dll" "$dir\loader"
 foreach ($need in "$root\build\client\Release\v8\v8.dll", "$root\build\client\Release\cs\CitizenFX.Core.Client.dll", "$root\build\client\Release\cs\vimp-cs.exe",
                   "$root\target\release\cs\CitizenFX.Core.Server.dll", "$root\third_party\node\node.exe", "$root\third_party\dotnet\dotnet.exe") {
   if (-not (Test-Path $need)) { throw "missing: $need" }
@@ -73,12 +73,8 @@ Write-Crlf "$root\LICENSE" "$dir\LICENSE"
 Write-Crlf "$root\THIRD_PARTY.md" "$dir\THIRD_PARTY.md"
 
 # Licences of what is inside
-Write-Crlf "$ViceHook\LICENSE" "$dir\licenses\LICENSE-ViceHook.txt"
-Write-Crlf "$ViceHook\NOTICE.md" "$dir\licenses\NOTICE-ViceHook.md"
-$minhook = Get-ChildItem "$ViceHook\build\_deps" -Recurse -Filter LICENSE.txt -ErrorAction SilentlyContinue |
-  Where-Object { $_.FullName -match 'minhook' } | Select-Object -First 1
-if (-not $minhook) { throw "MinHook's LICENSE.txt not found under $ViceHook\build\_deps" }
-Write-Crlf $minhook.FullName "$dir\licenses\LICENSE-MinHook.txt"
+Write-Crlf "$root\client\host\LICENSE-ViceHook" "$dir\licenses\LICENSE-ViceHook.txt"
+Write-Crlf "$root\client\host\NOTICE.md" "$dir\licenses\NOTICE-ViceHook.md"
 Write-Crlf "$root\third_party\opus\COPYING" "$dir\licenses\LICENSE-opus.txt"
 Write-Crlf "$root\third_party\node\LICENSE" "$rt\licenses\LICENSE-Node.js.txt"
 Write-Crlf "$root\third_party\dotnet\LICENSE.txt" "$rt\licenses\LICENSE-dotnet.txt"
@@ -97,6 +93,8 @@ foreach ($f in $copied) { Write-Crlf $f.FullName "$dir\licenses\$($f.Name)" }
 $cfg = [IO.File]::ReadAllText("$root\server-data\server.cfg") -replace "`r`n", "`n"
 $cfg = $cfg -replace '(?m)^# Example: .*$', '# Example: vimp-server --cfg server\server.cfg --bind 0.0.0.0:7788'
 [IO.File]::WriteAllText("$dir\server\server.cfg", ($cfg -replace "`n", "`r`n"), (New-Object Text.UTF8Encoding $false))
+# The private server for testing the sync with bots (docs/SYNC-TESTING.md).
+Write-Crlf "$root\packaging\sync-test.cfg" "$dir\server\sync-test.cfg"
 # The resources an example server ships (packaging\server-resources.txt, shared with tools/package-server.sh).
 $resources = @(Get-Content "$root\packaging\server-resources.txt" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') })
 if (-not $resources) { throw "no resources in $root\packaging\server-resources.txt" }

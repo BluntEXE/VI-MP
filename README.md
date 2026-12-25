@@ -104,14 +104,14 @@ blips, admin...) live in [server-data](https://github.com/VI-MP/server-data).
                 v                                    | UDP 7788    v
  +-----------------------------+                     |    +----------------------+
  | GTA VI under larp           |<====================+    | masterlist.vimp.app  |
- |  mods\ViceHook.dll          |  poses, events,          | (the Public tab)     |
- |  mods\vimp.asi  (client/)   |  chat, voice             +----------------------+
+ |  mods\vimp.asi  (client/)   |  poses, events,          | (the Public tab)     |
+ |                             |  chat, voice             +----------------------+
  +-----------------------------+
 ```
 
 | Folder | What it is | Language |
 |---|---|---|
-| [`client/`](client/) | `vimp.asi`, the in-game client: a ViceHook plugin | C++ |
+| [`client/`](client/) | `vimp.asi`, the in-game client | C++ |
 | [`server/`](server/) | `vimp-server`, the dedicated server and its scripting hosts | Rust |
 | [`proto/`](proto/) | The wire protocol both sides share ([docs/PROTOCOL.md](docs/PROTOCOL.md)) | Rust |
 | [`cli/`](cli/) | `vimp.exe`: the launcher window, the `vimp` command line and the updater | Rust |
@@ -127,9 +127,8 @@ Quick start (Windows, with Rust, Visual Studio 2022 Build Tools and CMake):
 ```bat
 git clone --recurse-submodules https://github.com/VI-MP/VI-MP
 cd VI-MP
-powershell -ExecutionPolicy Bypass -File tools\fetch-vicehook.ps1 -Dest C:\vicehook
 powershell -ExecutionPolicy Bypass -File tools\fetch-opus.ps1
-tools\build.cmd C:\vicehook
+tools\build.cmd
 tools\test-bots.cmd
 ```
 
@@ -153,6 +152,8 @@ Pull requests are welcome. In short: branch from `develop`, keep everything in E
 [Conventional Commits](https://www.conventionalcommits.org/), and open the pull request into `develop` without
 bumping the version. Read **[CONTRIBUTING.md](CONTRIBUTING.md)** first. AI coding agents also follow
 **[AGENTS.md](AGENTS.md)**.
+
+No code needed to help: **[test the sync with bots](docs/SYNC-TESTING.md)** on your own PC and tell us what looks wrong.
 
 Bugs and ideas go to [GitHub issues](https://github.com/VI-MP/VI-MP/issues). Security problems go privately, as
 [docs/SECURITY.md](docs/SECURITY.md) explains. The launcher can be translated into your language:

@@ -154,6 +154,25 @@ window.open('https://discord.gg/your-invite'); // the Discord app, or the browse
   `window.open` or `target="_blank"`.
 - The player's own pages are sandboxed without popups, so they cannot open links.
 
+### Lists and drag and drop
+
+A browser draws the list of a `<select>` in a window of its own and hands HTML drag and drop to Windows. Neither works for
+a page drawn in the game's frame, so VI:MP does both inside the page (`cli/src/nui_widgets.js`), in every mode and in
+DUIs. A page needs nothing for it:
+
+- **`<select>`**: the list opens under it (or over it, near the bottom), with the select's font and colours and those of
+  its options. The mouse, the wheel and the keyboard work as in Windows (arrows, Page Up/Down, Home/End, typing a name,
+  Enter, Escape), and the page gets `input` and `change`. Escape closes the list and is not the page's. A select with
+  `multiple`, a `size` or `appearance: base-select` is left as it is: the page draws those.
+- **`draggable`**: `dragstart`, `drag`, `dragenter`, `dragover`, `dragleave`, `drop` and `dragend` come as in a browser,
+  with a `dataTransfer` that keeps the data, `effectAllowed`, `dropEffect` and `setDragImage`. These events have
+  `isTrusted` false. Nothing can be dragged from one frame to another, nor selected text.
+
+Still in a window of its own, so not seen in the game: the pickers of `<input type="color">`, `date` and `time`, the
+suggestions of a `<datalist>`, and `title` tooltips. Draw those in the page.
+
+`tools/test-nui-widgets.mjs` tests both in Chrome, and `cli/tests/nui_mouse.rs` in a real `vimp nui` on Windows.
+
 ### Microphone and webcam
 
 A page asks with the browser's own `getUserMedia`, as in FiveM, and the player decides:
@@ -436,7 +455,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    one per size) and announces it with frame 15. The slots are a lock-free triple buffer: the game always takes a
    whole, newest picture, with the rectangle that changed since the one it holds.
 3. vimp.asi draws it into the game's frame (`client/nui_frame.cpp`). Neither
-   ViceHook (its `drawImage` is a layered Direct2D window of its own) nor GTA VI's natives (no `DRAW_SPRITE`, no
+   the client's overlay (its `drawImage` is a layered Direct2D window of its own) nor GTA VI's natives (no `DRAW_SPRITE`, no
    runtime texture dictionary) can put a picture inside the game's frame, so vimp.asi hooks the game's Direct3D 12
    swap chain the way FiveM's and ReShade's overlays do: the vtable slots of `IDXGISwapChain::Present` / `Present1`,
    `ResizeBuffers` / `ResizeBuffers1` and `SetColorSpace1`, and `ID3D12CommandQueue::ExecuteCommandLists` (to learn
@@ -451,7 +470,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    output is not drawn on (the overlay is used).
    When the frame drawing falls back, `client/nui_surface.cpp` shows the picture with
    `UpdateLayeredWindowIndirect` in a layered, click-through, never-activated window on the game's client area, kept
-   right above the game in the window order (as ViceHook's overlay keeps itself), straight from the slot (a DIB
+   right above the game in the window order (as the overlay keeps itself), straight from the slot (a DIB
    section on the shared section: no copy) and only the changed rectangle, from a thread of its own woken by the
    helper's frame event.
 4. Input: a `WH_GETMESSAGE` hook on the game window's thread takes the messages a page with the focus should get
@@ -469,7 +488,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    `GetRawInputData`, and polls the buttons with `GetAsyncKeyState`. So while a page holds the cursor without
    `SetNuiFocusKeepInput` (in either mode), or a resource has `SetGameMouseBlocked(true)`, vimp.asi empties what the
    game reads instead (`client/mouseblock.h`): every import of user32's `GetRawInputData` and `GetRawInputBuffer` in
-   the game's and the layer's modules (not Windows', ViceHook's or ours) points at a filter that takes a mouse
+   the game's and the layer's modules (not Windows' or ours) points at a filter that takes a mouse
    report's motion, buttons and wheel out, and the mouse buttons' `GetAsyncKeyState` reads "up" through the same
    filter as `phone_key` (`client/phone.h`). The imports are found by name: when another mod loaded first has pointed
    one at a hook of its own (Kerosene's `menu_keys_only`), the filter calls that hook and puts it back on unload, and
@@ -480,6 +499,8 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    through (`mouse: the game reads the mouse through GetRawInputData (vodka.exe)`), and, each time the mouse goes back
    to the game, how long it was kept and what was held back (`mouse: back to the game after 4.2 s (a page holds the
    cursor); held back: 312 raw report(s) through GetRawInputData, ...`).
+   A key or button the page has down is let go for it when its release goes elsewhere: another program came to the front
+   (Alt+Tab), or the mouse button came up outside a windowed game.
 5. The cursor is Windows' own: the player's arrow, at its size, moved by Windows whatever the game's frame rate. A game
    that steers the camera hides it and clips it to the middle of the window; while a page holds the cursor (with or
    without `SetNuiFocusKeepInput`) vimp.asi lifts that and shows the arrow (`client/syscursor.h`), and keeps what the
@@ -551,6 +572,9 @@ Where it shows:
   in the window order, under the program in front, and VI:MP's own cursor is hidden while another program is in
   front.
 
+`client/nui_game_test.cpp` runs all this without the game, in a window of its own with a Direct3D 12 swap chain: the page in
+its frame, and real mouse and key presses.
+
 Not tried in a game yet: whether filtering `GetRawInputData` and the buttons' `GetAsyncKeyState` (point 4) keeps the
 camera still and the clicks out under a page in VODKA and larp (built from VODKA's source, `larp-hle` `mouselook.rs`
 and `gameinput/mnk.rs`; if `vimp.log` says the game read nothing through them while the camera still turned, it reads
@@ -559,8 +583,8 @@ driver (the 10 s fallback covers it if not), and how the capture's cost (one GPU
 in the helper, and one `UpdateLayeredWindow` of the changed rectangle in the game) feels on a busy HUD, and display
 scaling above 100% (point 6 above, built from Windows' rules and not yet seen on such a monitor).
 
-Not checked anywhere, as nobody can run the game here (vimp.asi is not even built without the ViceHook SDK): that
-larp's and VIctory's output is a DXGI flip-model swap chain on Direct3D 12 at all (nothing in ViceHook or VI:MP
+Not checked anywhere, as nobody can run the game here: that
+larp's and VIctory's output is a DXGI flip-model swap chain on Direct3D 12 at all (nothing in VI:MP
 touched the renderer before); that making a probe device and swap chain in the game's process does not upset the
 layer (one that hooks DXGI's factory for its own swap chain sees ours too); that the game's queue is found (the
 three ways are in `nui_frame.h`); how it behaves with frame generation (DLSS FG presents frames of its own, from
@@ -595,6 +619,7 @@ Added for the first menu built on NUI (a trainer), and open to any resource:
 | `SetPlayerModel(player, model)` | GTA VI's own `SET_PLAYER_MODEL` does nothing in free roam. The client makes a ped of `model` (64-bit key: `"0x"` + 16 hex digits) where the player stands and moves the player's control into it; the body the game gave is kept hidden and comes back when its own model is asked for. Takes a few frames; on foot only. Returns true once asked. `GetPlayerModelChangeState()`: 0 none asked yet, 1 being made, 2 done, -1 the last one failed (the client log says why) |
 | `GiveWeaponToPed(ped, weapon, ammo)` | GTA VI keeps weapons as inventory items: `weapon` is the item's hash (joaat of its `WEAPONSPEC_*` name, or that name), not a GTA V weapon hash. Only the player's own ped. Returns `true`, or `false` and why |
 | `RemoveWeaponFromPed(ped, weapon)`, `RemoveAllPedWeapons(ped)` | Take one weapon's items, or every weapon but the hands, out of the player's own ped's inventory, by the item's GUID. The game keeps the weapons that came with the save. Returns `true` once asked, or `false` and why |
+| `DrawPedWeapon(ped, weapon)` | Puts a weapon the player's own ped carries in its hand, by the inventory item itself, when `SetCurrentPedWeapon` does nothing for it. Returns `true` once asked, or `false` and why. Not defined in older clients |
 | `GetPlayerOutfitRefs()` | Read-only snapshot of the local player's base outfit asset references, not the current item/variant list. Returns an opaque ASCII string, or `nil, reason` (e.g. `busy`, `no outfit refs`, `unsupported build`). Requires `outfit_sync`; capture attempts are limited to once per 100 ms across resources. Call after the model finishes changing. Snapshots are tied to the build and model; store the string unchanged. |
 | `SetPlayerOutfitRefs(snapshot)` | Dresses the local player from a `GetPlayerOutfitRefs()` snapshot: the model's look (its face, skin and base clothes) it was taken in, instead of the random one `SetPlayerModel` gives. For the same game build and model only. A load that did not finish in 15 s fails (-1); older clients could fail it at once, about every second call, so call it again on -1. Returns `true` while it loads, or `false, reason` (e.g. `busy`, `another model's snapshot`, `another build's snapshot`). `GetPlayerOutfitRefsState()`: 0 none asked yet, 1 loading, 2 done, -1 the last one failed (the client log says why). It replaces what the player wears: call it once `GetPlayerModelChangeState()` is 2, and `SetPlayerOutfit` after it for other clothes. Not defined in older clients. Not yet tried in a game. |
 | `SetPlayerOutfit(items)`, `GetPlayerOutfit()` | What the player's own ped wears, as items of the game's item database (clothes, hair, beards). `SetPlayerOutfit({0x..., ...})` puts the whole list on (at most 64 item hashes; the rest comes off) and returns true, or false and why. `GetPlayerOutfit()` returns `{ { hash, variant, category }, ... }` as last read. The others see the change as any change of clothes. Compile-checked, not yet tried in a game. |

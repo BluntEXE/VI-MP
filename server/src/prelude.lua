@@ -1502,6 +1502,13 @@ if not IS_SERVER then
 		function RemoveWeaponFromPed(ped, weapon) return host.remove_weapon(ped, weapon) end
 		function RemoveAllPedWeapons(ped) return host.remove_all_weapons(ped) end
 	end
+	-- Puts a weapon the player's own ped carries in its hand, by the inventory item itself. SetCurrentPedWeapon is the
+	-- first choice; this is for an item that is in the inventory but on no place of the body, for which it does nothing.
+	-- True once the game was asked (read GetCurrentPedWeapon a moment later; each call starts at the next item when there
+	-- are several), or false and why ("not carried", "refused", "not allowed"). Missing in older clients.
+	if host.draw_weapon then
+		function DrawPedWeapon(ped, weapon) return host.draw_weapon(ped, weapon) end
+	end
 	-- World markers: the game's own marker drawn in the world (VI:MP extension, 64 at most, shared with the game's
 	-- races). CreateWorldMarker(type, x, y, z, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha) returns a
 	-- handle, or false and a reason ("unsupported", "not ready", "bad argument", "too many", "refused"). `type` is a
@@ -1634,6 +1641,40 @@ if not IS_SERVER then
 	end
 	function SetVehicleFuelLevel(vehicle, litres) return setFuel(vehicle, litres, true) end
 	function SetVehicleFuelFraction(vehicle, fraction) return setFuel(vehicle, fraction, false) end
+	-- FiveM's readings of the engine and the gearbox, out of GetVehicleDrivetrain (client/drivetrain.h). As FiveM's:
+	-- reverse is gear 0, the rpm is a fraction of the highest, and a vehicle that cannot be read gives 0.
+	local function drivetrain(vehicle)
+		return math.type(vehicle) == 'integer' and GetVehicleDrivetrain(vehicle) or nil
+	end
+	function GetVehicleCurrentGear(vehicle)
+		local d = drivetrain(vehicle)
+		return d and math.max(0, d.gear) or 0
+	end
+	function GetVehicleNextGear(vehicle)
+		local d = drivetrain(vehicle)
+		return d and math.max(0, d.nextGear) or 0
+	end
+	function GetVehicleHighGear(vehicle)
+		local d = drivetrain(vehicle)
+		return d and d.gears or 0
+	end
+	function GetVehicleCurrentRpm(vehicle)
+		local d = drivetrain(vehicle)
+		return d and math.min(1.0, d.rpm / d.maxRpm) or 0.0
+	end
+	function GetVehicleClutch(vehicle)
+		local d = drivetrain(vehicle)
+		return d and d.clutch or 0.0
+	end
+	function GetVehicleEngineTemperature(vehicle)
+		local d = drivetrain(vehicle)
+		return d and d.temperature or 0.0
+	end
+	-- Forward gears only.
+	function GetVehicleGearRatio(vehicle, gear)
+		local d = drivetrain(vehicle)
+		return d and d.ratios[gear] or 0.0
+	end
 	function GetVehiclePedIsIn(ped, last)
 		if last then
 			local f = nat('GetPlayersLastVehicle')
@@ -1651,6 +1692,7 @@ if not IS_SERVER then
 	-- VI:MP: the pad's buttons (XINPUT_GAMEPAD_* bits, A = 0x1000), or nil (no pad, game not in front).
 	-- Works while a page holds the keyboard, when the game's own pad controls are blocked.
 	function GetGamepadButtons() return host.pad_buttons() end
+	GetGamepadAxes = host.pad_axes
 	-- VI:MP: the game reads no mouse while true (the camera does not turn, clicks do not reach it), for a page that
 	-- keeps the game's input (SetNuiFocusKeepInput) or a resource that drags or aims with the mouse itself. A page
 	-- that holds the cursor without SetNuiFocusKeepInput gets this without asking.

@@ -98,10 +98,13 @@ struct Copy {
     Entity seats[4] = {};
     bool seatsRead = false, weIn = false;
     bool wrecked = false;  // blown up here because its driver's blew up (veh_wreck)
+    vehstate::EngineWatch engine;  // D8
     bool horn = false, engineOn = false, sirenAudio = false, locked = false;  // horn: the copy's is sounding (ours)
     uint64_t sirenAt = 0;     // when the copy's siren was last set (at most every 1.5 s)
     uint64_t roofAt = 0;      // when the copy's roof was last moved (at most every 2 s)
     uint64_t fireAt = 0;      // when we last set the copy on fire (at most every 3 s)
+    uint64_t gearAt = 0;      // when its landing gear was last told to move (at most every 3 s)
+    bool gearRaised = false;  // K5: up because we raised it
     bool fireLit = false;     // the copy burns because we lit it (only that fire is put out here)
     bool sirenParts = false;  // the police parts fitted (once: they were fitted every frame before)
     uint8_t indicators = 0;     // what its driver's were when last set here
@@ -134,7 +137,7 @@ bool on() {
     g_on = 1;
     logf("veh state: on (node %u; parts %d)", vehstate::NODE_VEHSTATE, (int)g_cfg.vehParts);
     g_look = 0;
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_cfg.vehLook) logf("veh look: off: veh_look=0");
     else if (!g_base) logf("veh look: off: no game image");
     else if (!headMatches(g_base, kLookComp) || !headMatches(g_base, kObjectFromRef)) {
@@ -145,7 +148,7 @@ bool on() {
         logf("veh look: on (appearance lookup matches the dump)");
     }
     g_paint = 0;
-    if (!nativeExists(kGetPaintSlot) || !nativeExists(kFitModItem) || !nativeExists(kRemoveModItem))
+    if (!vimp::gamehost::has_native({kGetPaintSlot}) || !vimp::gamehost::has_native({kFitModItem}) || !vimp::gamehost::has_native({kRemoveModItem}))
         logf("veh paint: off: mod-slot natives not in this game");
     else if (!g_base || !headMatches(g_base, kLookComp) || !headMatches(g_base, kObjectFromRef))
         logf("veh paint: off: the mod component's lookup is not what the dump has");
@@ -235,8 +238,8 @@ bool readIndicators(Vehicle v, uint8_t& flags) {
 
 bool putLights(Vehicle v, bool lights, bool high, bool setLights, bool setHigh) {
     __try {
-        if (setLights) vh::invoke<void>(0x6AD351829D60F5F1ull, v, lights ? 2 : 1);  // SET_VEHICLE_LIGHTS: on, off
-        if (setHigh) vh::invoke<void>(0x9408EC238C9C66B2ull, v, high ? TRUE : FALSE);  // SET_VEHICLE_FULLBEAM
+        if (setLights) gta::invoke<void>(0x6AD351829D60F5F1ull, v, lights ? 2 : 1);  // SET_VEHICLE_LIGHTS: on, off
+        if (setHigh) gta::invoke<void>(0x9408EC238C9C66B2ull, v, high ? TRUE : FALSE);  // SET_VEHICLE_FULLBEAM
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -245,7 +248,7 @@ bool putLights(Vehicle v, bool lights, bool high, bool setLights, bool setHigh) 
 
 bool applyPreset(Vehicle v, uint32_t preset) {
     __try {
-        vh::invoke<void>(kApplyPreset, v, preset);
+        gta::invoke<void>(kApplyPreset, v, preset);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -254,7 +257,7 @@ bool applyPreset(Vehicle v, uint32_t preset) {
 
 uint32_t paintSlot(Vehicle v, uint32_t slot) {
     __try {
-        return vehstate::paintItem(vh::invoke<uint32_t>(kGetPaintSlot, v, static_cast<uint64_t>(slot)), slot);
+        return vehstate::paintItem(gta::invoke<uint32_t>(kGetPaintSlot, v, static_cast<uint64_t>(slot)), slot);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
@@ -271,7 +274,7 @@ bool readPaint(Vehicle v, uint32_t& pri, uint32_t& sec) {
 
 bool fitMod(Vehicle v, uint32_t item) {
     __try {
-        vh::invoke<void>(kFitModItem, v, static_cast<uint64_t>(item), uint64_t(0));
+        gta::invoke<void>(kFitModItem, v, static_cast<uint64_t>(item), uint64_t(0));
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -292,7 +295,7 @@ bool putPaint(Vehicle v, uint32_t slot, uint32_t item) {
     __try {
         const uint32_t cur = paintSlot(v, slot);
         if (!item || cur == item) return true;
-        if (cur) vh::invoke<void>(kRemoveModItem, v, static_cast<uint64_t>(cur));
+        if (cur) gta::invoke<void>(kRemoveModItem, v, static_cast<uint64_t>(cur));
         return fitMod(v, item);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -315,13 +318,13 @@ bool askParts(Vehicle v, uint8_t (&b)[vehstate::kParts], uint8_t doorsWere) {
             uint8_t bit = static_cast<uint8_t>(1 << i);
             // GET_VEHICLE_DOOR_ANGLE_RATIO: the same angle IS_VEHICLE_DOOR_FULLY_OPEN compares with 0.99 (game+0x4AAC040,
             // game+0x4AA78D0), 0 for a door the model lacks.
-            if (vehstate::doorOpen(vh::invoke<float>(0x098A5D55219FEBD4ull, v, i), (doorsWere & bit) != 0)) b[vehstate::kDoorsOpen] |= bit;
-            if (vh::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) b[vehstate::kDoorsBroken] |= bit;  // IS_VEHICLE_DOOR_BROKEN
-            if (vh::invoke<BOOL>(0x0522993D57192214ull, v, i, FALSE)) b[vehstate::kTyres] |= bit;  // IS_VEHICLE_TYRE_BURST
-            if (!vh::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) b[vehstate::kWindows] |= bit;      // IS_VEHICLE_WINDOW_INTACT
+            if (vehstate::doorOpen(gta::invoke<float>(0x098A5D55219FEBD4ull, v, i), (doorsWere & bit) != 0)) b[vehstate::kDoorsOpen] |= bit;
+            if (gta::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) b[vehstate::kDoorsBroken] |= bit;  // IS_VEHICLE_DOOR_BROKEN
+            if (gta::invoke<BOOL>(0x0522993D57192214ull, v, i, FALSE)) b[vehstate::kTyres] |= bit;  // IS_VEHICLE_TYRE_BURST
+            if (!gta::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) b[vehstate::kWindows] |= bit;      // IS_VEHICLE_WINDOW_INTACT
         }
-        b[vehstate::kBody] = vehstate::health(vh::invoke<float>(0x81CC3E91BDEEC47Aull, v));    // GET_VEHICLE_BODY_HEALTH
-        b[vehstate::kEngine] = vehstate::health(vh::invoke<float>(0xBC4DDF7E6F240053ull, v));  // GET_VEHICLE_ENGINE_HEALTH
+        b[vehstate::kBody] = vehstate::health(gta::invoke<float>(0x81CC3E91BDEEC47Aull, v));    // GET_VEHICLE_BODY_HEALTH
+        b[vehstate::kEngine] = vehstate::health(gta::invoke<float>(0xBC4DDF7E6F240053ull, v));  // GET_VEHICLE_ENGINE_HEALTH
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -347,16 +350,16 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
         std::memcpy(have, have0, sizeof have);
         int calls = 0;
         if (vehstate::needsRepair(have, want)) {
-            vh::invoke<void>(0x562E51A9867EED7Dull, v);  // SET_VEHICLE_FIXED
+            gta::invoke<void>(0x562E51A9867EED7Dull, v);  // SET_VEHICLE_FIXED
             ++calls;
             std::memcpy(have, vehstate::State{}.parts, sizeof have);
         }
         if (std::abs(want[vehstate::kBody] - have[vehstate::kBody]) >= 8) {
-            vh::invoke<void>(0x0D73985FAA33551Bull, v, want[vehstate::kBody] / 250.f);  // SET_VEHICLE_BODY_HEALTH
+            gta::invoke<void>(0x0D73985FAA33551Bull, v, want[vehstate::kBody] / 250.f);  // SET_VEHICLE_BODY_HEALTH
             ++calls;
         }
         if (std::abs(want[vehstate::kEngine] - have[vehstate::kEngine]) >= 8) {
-            vh::invoke<void>(0x74B9AB107423A466ull, v, want[vehstate::kEngine] / 250.f);  // SET_VEHICLE_ENGINE_HEALTH
+            gta::invoke<void>(0x74B9AB107423A466ull, v, want[vehstate::kEngine] / 250.f);  // SET_VEHICLE_ENGINE_HEALTH
             ++calls;
         }
         for (int i = 0; i < 6; ++i) {
@@ -367,15 +370,15 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
                 // vanishing from the copy instead of falling (synctest 19-12, detach lane). A copy just made lacks it
                 // from the start (TRUE): a fallen door stays on the ground, and one fell each time such a car's copy was
                 // made again, as it came near (synctest 21-12, a heap of doors by the detach lane).
-                vh::invoke<void>(0x5E39287F699930DFull, v, i, made ? TRUE : FALSE);  // SET_VEHICLE_DOOR_BROKEN
+                gta::invoke<void>(0x5E39287F699930DFull, v, i, made ? TRUE : FALSE);  // SET_VEHICLE_DOOR_BROKEN
                 ++calls;
             } else if (!broken && ((want[vehstate::kDoorsOpen] ^ have[vehstate::kDoorsOpen]) & bit)) {
-                if (want[vehstate::kDoorsOpen] & bit) vh::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN
-                else vh::invoke<void>(0xE02F15F695C3DB46ull, v, i, FALSE);  // SET_VEHICLE_DOOR_SHUT
+                if (want[vehstate::kDoorsOpen] & bit) gta::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN
+                else gta::invoke<void>(0xE02F15F695C3DB46ull, v, i, FALSE);  // SET_VEHICLE_DOOR_SHUT
                 ++calls;
             }
             if ((want[vehstate::kTyres] & bit) && !(have[vehstate::kTyres] & bit)) {
-                vh::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
+                gta::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
                 ++calls;
             }
             if ((want[vehstate::kWindows] & bit) && !(have[vehstate::kWindows] & bit)) {
@@ -383,10 +386,10 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
                     // SMASH_VEHICLE_WINDOW (natives batch 1: OpenRage "model-verified"; its handler, rva 0x04A95660,
                     // reads the vehicle and the window index as REMOVE_VEHICLE_WINDOW's does and calls the game's
                     // damage on that window's part).
-                    vh::invoke<void>(0x6E20D1C36CF323AEull, v, i);
+                    gta::invoke<void>(0x6E20D1C36CF323AEull, v, i);
                     smashed |= bit;
                 } else {
-                    vh::invoke<void>(0xEA0D220E8BA0EA5Dull, v, i);  // REMOVE_VEHICLE_WINDOW
+                    gta::invoke<void>(0xEA0D220E8BA0EA5Dull, v, i);  // REMOVE_VEHICLE_WINDOW
                 }
                 ++calls;
             }
@@ -402,7 +405,7 @@ bool windowsIntact(Vehicle v, uint8_t mask, uint8_t& intact) {
     __try {
         intact = 0;
         for (int i = 0; i < 6; ++i)
-            if ((mask & (1 << i)) && vh::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) intact |= static_cast<uint8_t>(1 << i);
+            if ((mask & (1 << i)) && gta::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) intact |= static_cast<uint8_t>(1 << i);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -412,7 +415,7 @@ bool windowsIntact(Vehicle v, uint8_t mask, uint8_t& intact) {
 bool removeWindows(Vehicle v, uint8_t mask) {
     __try {
         for (int i = 0; i < 6; ++i)
-            if (mask & (1 << i)) vh::invoke<void>(0xEA0D220E8BA0EA5Dull, v, i);  // REMOVE_VEHICLE_WINDOW
+            if (mask & (1 << i)) gta::invoke<void>(0xEA0D220E8BA0EA5Dull, v, i);  // REMOVE_VEHICLE_WINDOW
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -425,12 +428,12 @@ int breakOurs(Vehicle v, uint8_t windows, uint8_t tyres) {
     __try {
         int calls = 0;
         for (int i = 0; i < 6; ++i) {
-            if ((windows & (1 << i)) && vh::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) {  // IS_VEHICLE_WINDOW_INTACT
-                vh::invoke<void>(0x6E20D1C36CF323AEull, v, i);  // SMASH_VEHICLE_WINDOW
+            if ((windows & (1 << i)) && gta::invoke<BOOL>(0xC1FA4ED3F186EF59ull, v, i)) {  // IS_VEHICLE_WINDOW_INTACT
+                gta::invoke<void>(0x6E20D1C36CF323AEull, v, i);  // SMASH_VEHICLE_WINDOW
                 ++calls;
             }
-            if ((tyres & (1 << i)) && !vh::invoke<BOOL>(0x0522993D57192214ull, v, i, FALSE)) {  // IS_VEHICLE_TYRE_BURST
-                vh::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
+            if ((tyres & (1 << i)) && !gta::invoke<BOOL>(0x0522993D57192214ull, v, i, FALSE)) {  // IS_VEHICLE_TYRE_BURST
+                gta::invoke<void>(0x7EBEF0D1E7E88C8Dull, v, i, FALSE, 1000.f);  // SET_VEHICLE_TYRE_BURST
                 ++calls;
             }
         }
@@ -445,9 +448,9 @@ int moveDoors(Vehicle v, uint8_t moved, uint8_t open) {
     __try {
         int calls = 0;
         for (int i = 0; i < 6; ++i) {
-            if (!(moved & (1 << i)) || vh::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) continue;      // IS_VEHICLE_DOOR_BROKEN
-            if (open & (1 << i)) vh::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN
-            else vh::invoke<void>(0xE02F15F695C3DB46ull, v, i, FALSE);                         // SET_VEHICLE_DOOR_SHUT
+            if (!(moved & (1 << i)) || gta::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) continue;      // IS_VEHICLE_DOOR_BROKEN
+            if (open & (1 << i)) gta::invoke<void>(0x5B98DBEDAAF31C6Dull, v, i, FALSE, FALSE);  // SET_VEHICLE_DOOR_OPEN
+            else gta::invoke<void>(0xE02F15F695C3DB46ull, v, i, FALSE);                         // SET_VEHICLE_DOOR_SHUT
             ++calls;
         }
         return calls;
@@ -459,14 +462,14 @@ int moveDoors(Vehicle v, uint8_t moved, uint8_t open) {
 // The doors of a copy near us that stands still, for DoorWatch. false: too far, moving, or a query failed.
 bool doorsNear(Ped me, Vehicle v, uint8_t was, uint8_t& open, uint8_t& broken) {
     __try {
-        Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE), p = ENTITY::GET_ENTITY_COORDS(v, FALSE);
+        Vector3 at = entity_view::coords(me, FALSE), p = entity_view::coords(v, FALSE);
         const float dx = p.x - at.x, dy = p.y - at.y, dz = p.z - at.z;
         if (dx * dx + dy * dy + dz * dz > 10.f * 10.f) return false;  // the server's VEH_DOORS_REACH is a little more
         open = broken = 0;
         for (int i = 0; i < 6; ++i) {
             const uint8_t bit = static_cast<uint8_t>(1 << i);
-            if (vehstate::doorOpen(vh::invoke<float>(0x098A5D55219FEBD4ull, v, i), (was & bit) != 0)) open |= bit;
-            if (vh::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) broken |= bit;  // IS_VEHICLE_DOOR_BROKEN
+            if (vehstate::doorOpen(gta::invoke<float>(0x098A5D55219FEBD4ull, v, i), (was & bit) != 0)) open |= bit;
+            if (gta::invoke<BOOL>(0xFD52CBFD168644A9ull, v, i)) broken |= bit;  // IS_VEHICLE_DOOR_BROKEN
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -476,7 +479,7 @@ bool doorsNear(Ped me, Vehicle v, uint8_t was, uint8_t& open, uint8_t& broken) {
 
 bool askBurnout(Vehicle v, bool& on) {
     __try {
-        on = vh::invoke<BOOL>(0x03F9F3B7C0AFD657ull, v) != 0;  // IS_VEHICLE_IN_BURNOUT
+        on = gta::invoke<BOOL>(0x03F9F3B7C0AFD657ull, v) != 0;  // IS_VEHICLE_IN_BURNOUT
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -523,7 +526,7 @@ bool isWreck(Vehicle v, bool& dead) {
 bool blowUp(Vehicle v, bool quiet) {
     __try {
         ENTITY::SET_ENTITY_INVINCIBLE(v, FALSE);
-        vh::invoke<void>(0x13A896288A231261ull, v, quiet ? FALSE : TRUE, quiet ? TRUE : FALSE, Entity{});  // EXPLODE_VEHICLE
+        gta::invoke<void>(0x13A896288A231261ull, v, quiet ? FALSE : TRUE, quiet ? TRUE : FALSE, Entity{});  // EXPLODE_VEHICLE
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -532,7 +535,7 @@ bool g_polishBroken = false;
 uint64_t g_polishLogAt = 0;
 uint32_t g_polishApplied = 0, g_polishErrors = 0;
 
-// The horn, the convertible roof and the dirt (D6, D15, D17). ViceHook's list has these natives unnamed; their names
+// The horn, the convertible roof and the dirt (D6, D15, D17). the NativeDB's list has these natives unnamed; their names
 // are rage.tools' (https://rage.tools, the same Xbox Series 1.0.2.1 build), and each was read in the exe before use:
 // - _IS_PED_PRESSING_HORN (ped): the ped's player pressed control 0xC5 in the last 250 ms (game+0x4BE7370).
 // - _PLAY_VEHICLE_HORN_FOR_DURATION (vehicle, ms): stops the horn, then sounds it for ms, or until stopped for -1
@@ -545,7 +548,7 @@ uint32_t g_polishApplied = 0, g_polishErrors = 0;
 constexpr uint64_t kPressingHorn = 0x379EC409C764E2E7ull, kHornFor = 0x73018455AC002583ull, kStopHorn = 0xF11E7CCD193A47CCull;
 constexpr uint64_t kRoofState = 0xB0FD0B996326BA85ull, kLowerRoof = 0x2B04D92D74EB602Dull, kRaiseRoof = 0x7B979FB614C5499Eull;
 constexpr uint64_t kGetDirt = 0x08DEC77710F86AAAull, kSetDirt = 0x116EA2F58A73CB9Full;
-// A burning vehicle (D14). IS_ENTITY_ON_FIRE, START_ENTITY_FIRE and STOP_ENTITY_FIRE are named in ViceHook's list.
+// A burning vehicle (D14). IS_ENTITY_ON_FIRE, START_ENTITY_FIRE and STOP_ENTITY_FIRE are named in the NativeDB's list.
 // START_ENTITY_FIRE is RDR2's (entity, intensity, bone index, fire flags): its handler fills the game's fire request
 // with the entity, the bone at +0x18 (the game's own caller puts -1 there: none), the intensity at +0x24 and the flags
 // at +0x34 (game+0x3C231A0). STOP_ENTITY_FIRE (entity, bool, bool) passes both on to the fire's stop (game+0x3C226A0);
@@ -557,7 +560,7 @@ bool roofDown(int state) { return state == 1 || state == 2; }
 // with none costs its dirt and not the rest.
 bool readDirt(Vehicle v, float& dirt) {
     __try {
-        dirt = vh::invoke<float>(kGetDirt, v);
+        dirt = gta::invoke<float>(kGetDirt, v);
         return dirt >= 0.f && dirt <= 1.f;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -569,33 +572,51 @@ uint64_t g_hornSaidAt = 0;
 Vehicle g_doorLockHere;
 int g_doorLockWas = 1;
 
-// S6/S7/S8 guarded native helpers (hashes verified against ViceHook sdk/inc/natives.h).
+// GET_IS_VEHICLE_ENGINE_RUNNING (vehicle): bit 2 of the engine's flags at +0x10 (game+0x4AB1900), the bit that
+// SET_VEHICLE_ENGINE_ON FALSE clears (game+0x5883D30).
+constexpr uint64_t kEngineRuns = 0xD33613CFE552CF8Aull;
+constexpr uint64_t kSetEngine = 0x3465D18749B305EBull;  // SET_VEHICLE_ENGINE_ON (vehicle, on, at once, not started again by itself)
+
+// The landing gear (K5). GET_LANDING_GEAR_STATE (vehicle; game+0x4AB1680) and CONTROL_LANDING_GEAR (vehicle, order;
+// game+0x4AB9EB0). In the exe order 1 and 3 give the gear the command that its states 1 and 3 come from, 0 and 2 the
+// other one, 2 and 3 at once; state 0 is also what a vehicle with no gear reads.
+constexpr uint64_t kGearState = 0xE0A329F24C24000Full, kGearOrder = 0xEA900015AEBAFFA7ull;
+
+// Whether the copy of a vehicle being made has its engine on (vehstate::engineAtStart).
+bool engineWanted(uint16_t net) {
+    auto k = g_known.find(net);
+    return vehstate::engineAtStart(k != g_known.end() && k->second.any, k == g_known.end() ? vehstate::State{} : k->second.st);
+}
+
+// S6/S7/S8 guarded native helpers (hashes verified against client/host/natives.h).
 bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
     if (g_polishBroken) return false;
     __try {
-        if (pedInSeat(v, -1) == me && vh::invoke<BOOL>(kPressingHorn, me)) {
+        if (pedInSeat(v, -1) == me && gta::invoke<BOOL>(kPressingHorn, me)) {
             st.flags2 |= vehstate::kHorn;
             if (nowMs() - g_hornSaidAt >= 5000) logf("veh polish: ours: horn pressed");
             g_hornSaidAt = nowMs();
         }
         float dirt = 0.f;
         if (readDirt(v, dirt)) st.dirt = static_cast<uint8_t>(dirt * vehstate::kDirtSteps + 0.5f);
-        int roof = vh::invoke<int>(kRoofState, v);
+        int roof = gta::invoke<int>(kRoofState, v);
         if (roof != g_roofSeen) {
             if (g_roofSeen >= 0 || roof) logf("veh polish: ours: convertible roof state %d (was %d)", roof, g_roofSeen);
             g_roofSeen = roof;
         }
         st.flags3 = roofDown(roof) ? vehstate::kRoofDown : 0;
-        if (vh::invoke<BOOL>(kOnFireNow, v)) st.flags3 |= vehstate::kOnFire;
+        if (gta::invoke<BOOL>(kOnFireNow, v)) st.flags3 |= vehstate::kOnFire;
         st.flags2 |= vehstate::kBodyKnown;
-        if (vh::invoke<BOOL>(0x2BD8340A7E0612F6ull, v)) st.flags |= vehstate::kSiren;        // IS_VEHICLE_SIREN_ON
-        if (vh::invoke<BOOL>(0xC32047AEEAF9E21Bull, v)) st.flags2 |= vehstate::kSirenAudio;  // IS_VEHICLE_SIREN_AUDIO_ON
-        if (vh::invoke<float>(0xBC4DDF7E6F240053ull, v) > 0.05f && PED::IS_PED_IN_VEHICLE(me, v, FALSE, FALSE, FALSE))
-            st.flags2 |= vehstate::kEngineOn;
-        int lockSt = v == g_doorLockHere ? g_doorLockWas : vh::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
+        if (gta::invoke<BOOL>(0x2BD8340A7E0612F6ull, v)) st.flags |= vehstate::kSiren;        // IS_VEHICLE_SIREN_ON
+        if (gta::invoke<BOOL>(0xC32047AEEAF9E21Bull, v)) st.flags2 |= vehstate::kSirenAudio;  // IS_VEHICLE_SIREN_AUDIO_ON
+        // Until 0.3.9 this said only that we sat in it and that its engine was not wrecked.
+        if (gta::invoke<BOOL>(kEngineRuns, v)) st.flags2 |= vehstate::kEngineOn;
+        st.flags3 |= vehstate::kEngineKnown;
+        if (vehstate::gearUp(gta::invoke<int>(kGearState, v))) st.flags3 |= vehstate::kGearUp;
+        int lockSt = v == g_doorLockHere ? g_doorLockWas : gta::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
         if (lockSt >= 2) st.flags2 |= vehstate::kDoorsLocked;
-        if (PED::IS_PED_IN_VEHICLE(me, v, FALSE, FALSE, FALSE)) {
-            int idx = vh::invoke<int>(0x3F95236C1750883Bull);  // GET_PLAYER_RADIO_STATION_INDEX
+        if (pedread::in_vehicle(me, v)) {
+            int idx = gta::invoke<int>(0x3F95236C1750883Bull);  // GET_PLAYER_RADIO_STATION_INDEX
             if (idx >= 0 && idx < 255) {
                 st.radioStation = static_cast<uint32_t>(idx + 1);
                 st.flags2 |= vehstate::kRadioKnown;
@@ -625,12 +646,12 @@ constexpr uint64_t kSetSirenMode = 0x23E82748BCEE97B8ull;
 void applySirenState(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
     bool lights = (st.flags & vehstate::kSiren) != 0;
     bool sound = lights && (st.flags2 & vehstate::kSirenAudio) != 0;
-    bool on = vh::invoke<BOOL>(0x2BD8340A7E0612F6ull, c.v) != 0;                    // IS_VEHICLE_SIREN_ON
-    bool heard = on && vh::invoke<BOOL>(0xC32047AEEAF9E21Bull, c.v) != 0;           // IS_VEHICLE_SIREN_AUDIO_ON
+    bool on = gta::invoke<BOOL>(0x2BD8340A7E0612F6ull, c.v) != 0;                    // IS_VEHICLE_SIREN_ON
+    bool heard = on && gta::invoke<BOOL>(0xC32047AEEAF9E21Bull, c.v) != 0;           // IS_VEHICLE_SIREN_AUDIO_ON
     if ((on == lights && heard == sound) || now - c.sirenAt < 1500) return;
     c.sirenAt = now;
-    vh::invoke<void>(0xA8F21F3C1960BF50ull, c.v, lights && !sound ? TRUE : FALSE);  // SET_VEHICLE_HAS_MUTED_SIRENS
-    if (on != lights) vh::invoke<void>(kSetSirenMode, c.v, lights ? 1 : 0, 0, 0);
+    gta::invoke<void>(0xA8F21F3C1960BF50ull, c.v, lights && !sound ? TRUE : FALSE);  // SET_VEHICLE_HAS_MUTED_SIRENS
+    if (on != lights) gta::invoke<void>(kSetSirenMode, c.v, lights ? 1 : 0, 0, 0);
     ++g_polishApplied;
     static int lines = 0;
     if (lines < 40) {
@@ -642,7 +663,7 @@ void applySirenState(Copy& c, uint16_t net, const vehstate::State& st, uint64_t 
 
 bool stopHorn(Vehicle v) {
     __try {
-        vh::invoke<void>(kStopHorn, v);
+        gta::invoke<void>(kStopHorn, v);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -653,31 +674,46 @@ void applyBody(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
     float want = static_cast<float>(st.dirt) / vehstate::kDirtSteps;
     float have = 0.f;
     if (readDirt(c.v, have) && !(have >= want - 0.5f / vehstate::kDirtSteps && have <= want + 0.5f / vehstate::kDirtSteps)) {
-        vh::invoke<void>(kSetDirt, c.v, want);
+        gta::invoke<void>(kSetDirt, c.v, want);
         ++g_polishApplied;
     }
     // On fire as its driver's: lit here when it is not burning, put out when its driver's is out and the fire is ours.
     bool burn = (st.flags3 & vehstate::kOnFire) != 0;
-    bool burning = vh::invoke<BOOL>(kOnFireNow, c.v) != FALSE;
+    bool burning = gta::invoke<BOOL>(kOnFireNow, c.v) != FALSE;
     if (burn && !burning && now - c.fireAt >= 3000) {
         c.fireAt = now;
         c.fireLit = true;
-        vh::invoke<void>(kStartFire, c.v, kFireIntensity, -1, 0);
+        gta::invoke<void>(kStartFire, c.v, kFireIntensity, -1, 0);
         ++g_polishApplied;
         logf("veh polish: copy of vehicle %u: on fire as its driver's", net);
     } else if (!burn && burning && c.fireLit) {
         c.fireLit = false;
-        vh::invoke<void>(kStopFire, c.v, FALSE, FALSE);
+        gta::invoke<void>(kStopFire, c.v, FALSE, FALSE);
         ++g_polishApplied;
         logf("veh polish: copy of vehicle %u: fire out as its driver's", net);
     }
     if (!burn && !burning) c.fireLit = false;
+    const bool gearUp = (st.flags3 & vehstate::kGearUp) != 0;
+    if ((gearUp || c.gearRaised) && now - c.gearAt >= 3000) {
+        const int order = vehstate::gearOrder(gearUp, gta::invoke<int>(kGearState, c.v), c.gearRaised, now - c.since < 5000);
+        if (order >= 0) {
+            c.gearAt = now;
+            gta::invoke<void>(kGearOrder, c.v, order);
+            ++g_polishApplied;
+            static int lines = 0;
+            if (lines < 20) {
+                ++lines;
+                logf("veh polish: copy of vehicle %u: landing gear %s%s", net, gearUp ? "up" : "down", order == 3 ? " at once" : "");
+            }
+        }
+        c.gearRaised = gearUp;
+    }
     bool down = (st.flags3 & vehstate::kRoofDown) != 0;
-    int roof = vh::invoke<int>(kRoofState, c.v);
+    int roof = gta::invoke<int>(kRoofState, c.v);
     if (down == roofDown(roof) || now - c.roofAt < 2000) return;
     c.roofAt = now;
     BOOL atOnce = now - c.since < 5000 ? TRUE : FALSE;  // a copy just made has it as its driver's at once
-    vh::invoke<void>(down ? kLowerRoof : kRaiseRoof, c.v, atOnce);
+    gta::invoke<void>(down ? kLowerRoof : kRaiseRoof, c.v, atOnce);
     ++g_polishApplied;
     static int lines = 0;
     if (lines < 20) {
@@ -697,12 +733,12 @@ void applyIndicators(Copy& c, uint16_t net, uint8_t want, uint64_t now) {
     if (!readIndicators(c.v, have)) have = want && now - c.indicatorsAt >= 3000 ? uint8_t(0) : c.indicators;  // not readable: set again
     if (have == want || (want == c.indicators && now - c.indicatorsAt < 500)) return;
     if (want == both) {
-        vh::invoke<void>(kSetHazards, c.v, TRUE);
+        gta::invoke<void>(kSetHazards, c.v, TRUE);
     } else {
-        if (have == both) vh::invoke<void>(kSetHazards, c.v, FALSE);
-        if (want != vehstate::kIndicatorLeft) vh::invoke<void>(kSetIndicator, c.v, TRUE, FALSE);
-        if (want != vehstate::kIndicatorRight) vh::invoke<void>(kSetIndicator, c.v, FALSE, FALSE);
-        if (want) vh::invoke<void>(kSetIndicator, c.v, want == vehstate::kIndicatorLeft ? TRUE : FALSE, TRUE);
+        if (have == both) gta::invoke<void>(kSetHazards, c.v, FALSE);
+        if (want != vehstate::kIndicatorLeft) gta::invoke<void>(kSetIndicator, c.v, TRUE, FALSE);
+        if (want != vehstate::kIndicatorRight) gta::invoke<void>(kSetIndicator, c.v, FALSE, FALSE);
+        if (want) gta::invoke<void>(kSetIndicator, c.v, want == vehstate::kIndicatorLeft ? TRUE : FALSE, TRUE);
     }
     if (want != c.indicators) {
         ++g_polishApplied;
@@ -716,36 +752,52 @@ void applyIndicators(Copy& c, uint16_t net, uint8_t want, uint64_t now) {
     c.indicatorsAt = now;
 }
 
-void applyPolish(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now, bool body) {
+// The copy's engine as its owner's. Copies are made with it on, and a car whose owner had left it was then heard running
+// for as long as it stood there: its owner's game never said that it was off.
+void applyEngine(Ped me, Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
+    const bool want = (st.flags2 & vehstate::kEngineOn) != 0;
+    if (!(st.flags2 & vehstate::kBodyKnown) || !(st.flags3 & vehstate::kEngineKnown)) {  // an older game's
+        if (want == c.engineOn) return;
+    } else {
+        const bool runs = gta::invoke<BOOL>(kEngineRuns, c.v) != FALSE;
+        if (!c.engine.set(want, runs, now < c.busyUntil || pedInSeat(c.v, -1) == me, now)) return;
+        static int lines = 0;
+        if (lines < 40) {
+            ++lines;
+            logf("veh polish: copy of vehicle %u: engine %s as its owner's (try %d)%s", net, want ? "on" : "off", c.engine.tries,
+                 lines == 40 ? " (last engine line)" : "");
+        }
+    }
+    gta::invoke<void>(kSetEngine, c.v, want ? TRUE : FALSE, TRUE, FALSE);
+    c.engineOn = want;
+    ++g_polishApplied;
+}
+
+void applyPolish(Ped me, Copy& c, uint16_t net, const vehstate::State& st, uint64_t now, bool body) {
     if (g_polishBroken || now - c.since < 1500) return;
     __try {
         // The horn sounds on the copy while its driver presses it. SET_HORN_ENABLED, used before, only allows a horn
         // and sounds none (and turning it off left the copy with no horn at all).
         bool wantHorn = (st.flags2 & vehstate::kHorn) != 0;
         if (wantHorn != c.horn) {
-            if (wantHorn) vh::invoke<void>(kHornFor, c.v, -1);
-            else vh::invoke<void>(kStopHorn, c.v);
+            if (wantHorn) gta::invoke<void>(kHornFor, c.v, -1);
+            else gta::invoke<void>(kStopHorn, c.v);
             c.horn = wantHorn;
             ++g_polishApplied;
         }
         if (body) applyBody(c, net, st, now);
         applyIndicators(c, net, st.flags & (vehstate::kIndicatorLeft | vehstate::kIndicatorRight), now);
-        bool wantEngine = (st.flags2 & vehstate::kEngineOn) != 0;
-        if (wantEngine != c.engineOn) {
-            vh::invoke<void>(0x3465D18749B305EBull, c.v, wantEngine ? TRUE : FALSE, TRUE, FALSE);  // SET_VEHICLE_ENGINE_ON
-            c.engineOn = wantEngine;
-            ++g_polishApplied;
-        }
+        applyEngine(me, c, net, st, now);
         bool wantAud = (st.flags2 & vehstate::kSirenAudio) != 0;
         if (wantAud != c.sirenAudio) {
-            vh::invoke<void>(0x4691430DE010F97Cull, c.v, wantAud ? TRUE : FALSE);  // SET_SIREN_WITH_NO_DRIVER
+            gta::invoke<void>(0x4691430DE010F97Cull, c.v, wantAud ? TRUE : FALSE);  // SET_SIREN_WITH_NO_DRIVER
             c.sirenAudio = wantAud;
             ++g_polishApplied;
         }
         applySirenState(c, net, st, now);
         bool wantLock = (st.flags2 & vehstate::kDoorsLocked) != 0;
         if (wantLock != c.locked) {
-            vh::invoke<void>(0xF8A2AA2669087595ull, c.v, wantLock ? 2 : 1);  // SET_VEHICLE_DOORS_LOCKED
+            gta::invoke<void>(0xF8A2AA2669087595ull, c.v, wantLock ? 2 : 1);  // SET_VEHICLE_DOORS_LOCKED
             c.locked = wantLock;
             ++g_polishApplied;
         }
@@ -920,7 +972,7 @@ void ours(Ped me, uint64_t now) {
         float dx = c.x - at.x, dy = c.y - at.y, dz = c.z - at.z;
         auto hk = g_known.find(mv.net);
         bool hit = hk != g_known.end() && hk->second.hitAt && now - hk->second.hitAt < 3000;  // sent wherever we are
-        if (dx * dx + dy * dy + dz * dz > 30.f * 30.f && !hit && !PED::IS_PED_IN_VEHICLE(me, mv.veh, FALSE, FALSE, FALSE)) continue;
+        if (dx * dx + dy * dy + dz * dz > 30.f * 30.f && !hit && !pedread::in_vehicle(me, mv.veh)) continue;
         Known& k = g_known[mv.net];
         const bool fitting = tuningsync::blocked(mv.net, now);
         const bool restoring = fitting || deformationsync::restoring(mv.net);
@@ -960,7 +1012,7 @@ void ours(Ped me, uint64_t now) {
             constexpr uint8_t body = vehstate::kWrecked | vehstate::kBodyKnown;
             st.flags2 = static_cast<uint8_t>((st.flags2 & ~body) | (k.st.flags2 & body));
             st.dirt = k.st.dirt;
-            st.flags3 = k.st.flags3;
+            st.flags3 = static_cast<uint8_t>((k.st.flags3 & ~vehstate::kEngineKnown) | (st.flags3 & vehstate::kEngineKnown));
         }
         if (!(k.read == mv.veh)) {
             k.read = mv.veh;
@@ -1083,7 +1135,7 @@ void watchBoarding(Ped me, uint64_t now) {
     if (!guardedEntering(me, ourTry, seat)) ourTry = Vehicle{};
     for (auto& [net, c] : g_copies) {
         if (!ENTITY::DOES_ENTITY_EXIST(c.v)) continue;
-        bool weIn = PED::IS_PED_IN_VEHICLE(me, c.v, FALSE, FALSE, FALSE) != FALSE;
+        bool weIn = pedread::in_vehicle(me, c.v) != FALSE;
         bool moved = c.seatsRead && weIn != c.weIn;
         c.weIn = weIn;
         for (int s = -1; s < 3; ++s) {
@@ -1245,7 +1297,7 @@ void copies(Ped me, uint64_t now) {
         if (f != g_remotes.end() && f->second.spawned && f->second.ped == c.v) continue;
         c.locked = false;
         if (!ENTITY::DOES_ENTITY_EXIST(c.v)) continue;
-        vh::invoke<void>(0xF8A2AA2669087595ull, c.v, 1);  // SET_VEHICLE_DOORS_LOCKED, 1: unlocked
+        gta::invoke<void>(0xF8A2AA2669087595ull, c.v, 1);  // SET_VEHICLE_DOORS_LOCKED, 1: unlocked
         logf("veh polish: vehicle %u is no longer a copy: unlocked (it was locked as its last driver's)", net);
     }
     watchBoarding(me, now);
@@ -1261,7 +1313,7 @@ void copies(Ped me, uint64_t now) {
         if (tuningsync::blocked(net, now) || deformationsync::restoring(net)) {
             if (!c.wrecked) {
                 lightUp(net, c, st.flags, now);
-                applyPolish(c, net, st, now, false);
+                applyPolish(me, c, net, st, now, false);
             }
             continue;
         }
@@ -1290,7 +1342,7 @@ void copies(Ped me, uint64_t now) {
         reportHits(me, net, c, k->second.st, now);
         reportDoors(me, net, c, k->second.st, now);
         lightUp(net, c, k->second.st.flags, now);
-        applyPolish(c, net, k->second.st, now, true);
+        applyPolish(me, c, net, k->second.st, now, true);
     }
     if (now - g_polishLogAt >= 60000) {
         if (g_polishLogAt && (g_polishApplied || g_polishErrors))

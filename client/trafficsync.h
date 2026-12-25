@@ -58,7 +58,8 @@ bool ours(const Entity& e) {
 constexpr float kKeepMargin = 25.0f;  // a shared car is kept up to traffic_radius + 25 m from its player
 
 inline bool active() { return g.active; }
-inline bool makes() { return g.active && g_cfg.trafficDensity > 0.0f; }  // our game makes cars to share (vimp_traffic_density)
+inline bool makes() { return g.active && g_cfg.trafficDensity > 0.0f; }  // our game makes cars to share (vimp_traffic_dense)
+inline bool local() { return !g.active && g_cfg.trafficOwn && g_cfg.trafficDensity > 0.0f; }  // it makes its own, nobody else's
 inline bool drivenActive() { return g.active && g.drivenOk; }
 inline bool parkedActive() { return g.active && g.parkedOk; }
 inline bool shares(uintptr_t p) { return g.byPtr.count(p) != 0; }
@@ -105,6 +106,11 @@ bool yieldsAt(float x, float y, float z) {
     return npcowner::yields(g_myId, g.myPos, at, g.others, g_cfg.trafficRadius, kKeepMargin);
 }
 
+// Whether all the street around us is another game's to fill: ours makes no cars (population.h).
+bool yieldsAround() {
+    return g.active && npcowner::yieldsAround(g_myId, g.myPos, g.others, g_cfg.trafficRadius, kKeepMargin);
+}
+
 // Whether the world sweeps leave a car of the game's own at a place, d metres from us, and who sits in it: it is shared
 // once it is near, unless another game makes the cars there or we share all we may.
 bool keepsAt(float x, float y, float z, float d) {
@@ -123,7 +129,7 @@ inline bool removeCar(Vehicle v) {
         riders.push_back(p);
     }
     for (Entity p : riders) clearworld::guardedDelete(p, false);
-    return clearworld::guardedDelete(v, true) && !ENTITY::DOES_ENTITY_EXIST(v);
+    return clearworld::guardedDelete(v, true);  // it goes on the next frame
 }
 
 inline void forget(uint16_t net) { g.remoteKind.erase(net); }
@@ -141,8 +147,8 @@ inline void hello() {
 inline bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
     if (kind != KIND_HELLO_TRAFFIC) return false;
     if (b.size() < 3) return true;
-    g.maxDriven = std::min<int>(b[0], 48);
-    g.maxParked = std::min<int>(b[1], 48);
+    g.maxDriven = b[0];
+    g.maxParked = b[1];
     g.handover = (b[2] & 1) != 0;
     g.parkedOk = g.maxParked > 0 && (b[2] & 2) != 0;
     g.drivenOk = g.maxDriven > 0;
@@ -189,9 +195,10 @@ void takenByUs(Vehicle v) {
 
 // S16: Server handed a traffic vehicle to us via KIND_OWNER, or took one of ours away. With no handover a shared
 // traffic or parked car changes hands only when a player takes it (or the server keeps it when its owner left): it is
-// no game's traffic any more, and its new owner does not share cars because of it (lookAtSharers).
-inline bool onOwner(uint16_t net, uint16_t owner) {
-    if (!g.handover) g.remoteKind.erase(net);
+// no game's traffic any more, and its new owner does not share cars because of it (lookAtSharers). Epoch 0: it never
+// changed hands. The server says so of every car that comes into our range, after its NODE_TRAFFIC.
+inline bool onOwner(uint16_t net, uint16_t owner, uint16_t epoch) {
+    if (!g.handover && epoch) g.remoteKind.erase(net);
     if (static_cast<int>(owner) == g_myId) {
         if (!g.handover) return false;
         auto rk = g.remoteKind.find(net);
@@ -200,8 +207,8 @@ inline bool onOwner(uint16_t net, uint16_t owner) {
         if (it == g_remotes.end() || it->second.kind != ENTITY_VEHICLE || !it->second.spawned || !ENTITY::DOES_ENTITY_EXIST(it->second.ped))
             return false;
         // If our local player is sitting in this car (e.g. entered a parked car), let normal onOwner promote it to g_myVehicles.
-        Ped me = PLAYER::PLAYER_PED_ID();
-        if (me.valid() && PED::IS_PED_IN_VEHICLE(me, it->second.ped, FALSE, FALSE, FALSE)) return false;
+        Ped me = pedread::local_ped();
+        if (me.valid() && pedread::in_vehicle(me, it->second.ped)) return false;
         uintptr_t ptr = resolveEntity(&it->second.ped);
         if (!ptr || g.byPtr.count(ptr)) return true;
         uint16_t local = static_cast<uint16_t>(kLocalTrafficBase + g.nextLocal);
@@ -249,7 +256,7 @@ inline bool onOwner(uint16_t net, uint16_t owner) {
 
 inline bool guardedIsMissionVeh(Entity ref, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(0xB24B442EEC7E6F09ull, ref) != 0;
+        out = gta::invoke<BOOL>(0xB24B442EEC7E6F09ull, ref) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -365,14 +372,14 @@ inline void step(Ped me, uint64_t now) {
         for (auto& [_, rm] : g_remotes)
             if (rm.kind == ENTITY_VEHICLE && rm.spawned && ENTITY::DOES_ENTITY_EXIST(rm.ped))
                 if (uintptr_t p = resolveEntity(&rm.ped)) skip.insert(p);
-        if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) {
-            Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+        if (pedread::read(me, pedread::State::in_any_vehicle)) {
+            Entity v = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
             if (v.valid())
                 if (uintptr_t p = resolveEntity(&v)) skip.insert(p);
         }
         const float r2 = g_cfg.trafficRadius * g_cfg.trafficRadius;
         constexpr int kYieldDeletes = 8;  // the game's own cars removed a scan where another game makes them
-        int deletes = 0;
+        int deletes = 0, claims = 0;
         for (uintptr_t ptr : poolEntries(2, 2048)) {
             if (skip.count(ptr) || g.byPtr.count(ptr) || trainsync::isTrainAt(ptr)) continue;
             float x = 0, y = 0, z = 0;
@@ -393,8 +400,10 @@ inline void step(Ped me, uint64_t now) {
             Entity driver = pedInSeat(ref, -1);
             bool hasDriver = driver.valid() && ENTITY::DOES_ENTITY_EXIST(driver);
             uint8_t k = hasDriver ? TRAFFIC_DRIVEN : TRAFFIC_PARKED;
+            if (claims >= npcowner::kClaimsALook) break;
             if (k == TRAFFIC_DRIVEN && (!g.drivenOk || driven >= g.maxDriven)) continue;
             if (k == TRAFFIC_PARKED && (!g.parkedOk || parked >= g.maxParked)) continue;
+            ++claims;
             uint16_t local = static_cast<uint16_t>(kLocalTrafficBase + g.nextLocal);
             g.nextLocal = static_cast<uint16_t>((g.nextLocal + 1) % 0x1FFF);
             SharedVeh& sv = g.mine[local];
@@ -463,7 +472,7 @@ inline void step(Ped me, uint64_t now) {
         p.heading = ENTITY::GET_ENTITY_HEADING(sv.ref);
         // Its pitch, roll and velocity, as a player's car is sent (vimp.cpp): sent as 0 before, its copies were
         // steered to it at 0 m/s, left alone between poses and pulled after them.
-        Vector3 r = vh::invoke<Vector3>(0x3CD34B701F635079ull, sv.ref, 2);  // GET_ENTITY_ROTATION
+        Vector3 r = gta::invoke<Vector3>(0x3CD34B701F635079ull, sv.ref, 2);  // GET_ENTITY_ROTATION
         p.rot[0] = r.x;
         p.rot[1] = r.y;
         if (sv.prevT && now > sv.prevT) {

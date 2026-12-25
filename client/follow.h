@@ -108,6 +108,7 @@ struct Params {
     float snapFastSpeed = 3.5f;
     float snapFastM = 4.0f;
     uint32_t snapFastMs = 750;
+    float snapStepMps = 1.0f;  // a player slower than this may only be stepping about: a standing gap goes on counting
 };
 
 struct Target {
@@ -218,10 +219,15 @@ inline Step step(Mode mode, const Params& k, State& s, const Target& t, const fl
         bool fast = speed > k.snapFastSpeed;
         float gapM = fast ? k.snapFastM : k.snapBehindM;
         uint32_t gapMs = fast ? k.snapFastMs : k.snapBehindMs;
-        bool gapMoving = goes && herr > gapM, gapStanding = !goes && herr > k.snapStandM;
-        s.farSince = gapMoving ? (s.farSince ? s.farSince : now) : 0;
-        s.offSince = gapStanding ? (s.offSince ? s.offSince : now) : 0;
-        if ((gapMoving && now - s.farSince >= gapMs) || (gapStanding && now - s.offSince >= k.snapStandMs)) {
+        bool gapStanding = !goes && herr > k.snapStandM;
+        // A player that takes a step now and then goes from one to the other: each began the other's time again, and its
+        // copy was left 5 m off for 8 s (24-12). So the far one goes on while its player stands, and a step slower
+        // than snapStepMps does not end the standing one.
+        bool gapFar = herr > gapM;
+        s.farSince = gapFar ? (s.farSince ? s.farSince : now) : 0;
+        if (gapStanding) s.offSince = s.offSince ? s.offSince : now;
+        else if (herr <= k.snapStandM || speed > k.snapStepMps) s.offSince = 0;
+        if ((gapFar && now - s.farSince >= gapMs) || (gapStanding && now - s.offSince >= k.snapStandMs)) {
             place(t.pos);
             s.farSince = s.offSince = 0;
             ++s.snaps;

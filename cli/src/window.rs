@@ -613,7 +613,7 @@ fn manual_addr(host: &str, port: &str) -> Result<String, String> {
 ///
 /// The masterlist's servers are only listed (and asked) while the Public tab is open (`public_open`); else
 /// only how many there were last time is sent, for the tab.
-/// One of the client's files (vimp.asi, ViceHook, its loader) in a word, as client_state says it: ready, missing
+/// One of the client's files (vimp.asi, its loader) in a word, as client_state says it: ready, missing
 /// (Connect installs it), other (Connect updates it), changed (not from this release) or absent (not beside
 /// vimp.exe either, so Connect cannot install it).
 fn client_part(word: &str, fixable: bool) -> &'static str {
@@ -785,7 +785,7 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
                 }
                 // Not answering: what the masterlist says of it, if it is there.
                 None => match pl {
-                    Some(l) => (l.name.clone(), if pending { l.players } else { 0 }, l.max, "null".into(), String::new()),
+                    Some(l) => (l.name.clone(), l.players, l.max, "null".into(), String::new()),
                     None => (r.label.clone().unwrap_or_else(|| r.addr.clone()), 0, 0, "null".into(), String::new()),
                 },
             };
@@ -848,9 +848,10 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
         .collect();
     // How the masterlist went, for the Public tab's empty state.
     let public_json = format!(
-        "{{\"open\":{public_open},\"tried\":{},\"count\":{},\"error\":{}}}",
+        "{{\"open\":{public_open},\"tried\":{},\"count\":{},\"online\":{},\"error\":{}}}",
         public.at.is_some(),
         public.servers.len(),
+        public.online.map_or("null".into(), |n| n.to_string()),
         public.error.as_deref().map(jstr).unwrap_or_else(|| "null".into())
     );
 
@@ -864,12 +865,12 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
         Err(_) => None,
     };
     // The client in the layer's mods, as Connect will find it. clientParts says it in a word per file for the
-    // footer's one short line (client_part); client and vicehook keep the long English, for its tooltip.
+    // footer's one short line (client_part); client keeps the long English, for its tooltip.
     let mut parts: Vec<String> = Vec::new();
-    let (client, vicehook) = match &rt {
+    let client = match &rt {
         Ok(rt) => {
             let st = crate::client_state(ctx, rt);
-            for (i, label) in ["ViceHook", "vimp.asi", "loader"].iter().enumerate().take(st.len()) {
+            for (i, label) in ["vimp.asi", "loader"].iter().enumerate().take(st.len()) {
                 let (_, w, fixable) = st[i];
                 parts.push(format!("{{\"name\":{},\"state\":{}}}", jstr(label), jstr(client_part(w, fixable))));
             }
@@ -883,22 +884,21 @@ fn state_json(ctx: &Ctx, hosting: &str, public: &masterlist::Public, public_open
                     (w, _) => w.into(),
                 }
             };
-            // ViceHook's loader, when the layer needs one, is part of ViceHook's line.
-            let vh = if st.len() > 2 { format!("{} · loader {}", word(0), word(2)) } else { word(0) };
-            (Some(format!("vimp.asi {}", word(1))), Some(vh))
+            // The loader, when the layer needs one, is part of the same line.
+            let loader = if rt.loader { format!(" · loader {}", word(1)) } else { String::new() };
+            Some(format!("vimp.asi {}{loader}", word(0)))
         }
-        Err(_) => (None, None),
+        Err(_) => None,
     };
     let opt = |o: Option<String>| o.map(|s| jstr(&s)).unwrap_or_else(|| "null".into());
     format!(
-        "{{\"profile\":{},\"profiles\":[{}],\"settings\":{},\"host\":{},\"hosting\":{hosting},\"game\":{},\"client\":{},\"vicehook\":{},\"clientParts\":[{}],\"publicList\":{public_json},\"clientVersion\":{},\"setup\":{},\"servers\":[{}]}}",
+        "{{\"profile\":{},\"profiles\":[{}],\"settings\":{},\"host\":{},\"hosting\":{hosting},\"game\":{},\"client\":{},\"clientParts\":[{}],\"publicList\":{public_json},\"clientVersion\":{},\"setup\":{},\"servers\":[{}]}}",
         jstr(&profile),
         profiles(ctx).iter().map(|p| jstr(p)).collect::<Vec<_>>().join(","),
         settings_json(ctx),
         host_json(ctx),
         opt(game),
         opt(client),
-        opt(vicehook),
         parts.join(","),
         jstr(&update::current()),
         needs_setup(ctx, rt.is_ok()),
@@ -1025,13 +1025,19 @@ const SETTINGS: [&str; 10] = ["language", "name", "larp", "runtime", "console", 
 /// the settings takes them out.
 const OLD_SETTINGS: [&str; 7] = ["resolution", "upscaler", "quality", "fg", "controls", "skip_intro", "base_save"];
 
+/// One in-game setting as the page shows it: the client's vimp.ini, else its default. A `big_map_key=none` is what every
+/// vimp.ini had before the map key was on by default: the client takes it as M (client/mapkey.h), so M is shown.
+fn game_setting(ini: &Ini, key: &str, default: &str) -> String {
+    ini.get("vimp", key).filter(|v| key != "big_map_key" || !v.trim().eq_ignore_ascii_case("none")).unwrap_or_else(|| default.to_string())
+}
+
 fn settings_json(ctx: &Ctx) -> String {
     let mut fields: Vec<String> = SETTINGS.iter().map(|k| format!("{}:{}", jstr(k), jstr(&ctx.get(k).unwrap_or_default()))).collect();
     // The in-game ones, from the client's vimp.ini; null when there is no larp folder yet.
     match game_ini(ctx) {
         Some(path) => {
             let ini = Ini::load(&path);
-            let g: Vec<String> = GAME_SETTINGS.iter().map(|(k, d)| format!("{}:{}", jstr(k), jstr(&ini.get("vimp", k).unwrap_or_else(|| d.to_string())))).collect();
+            let g: Vec<String> = GAME_SETTINGS.iter().map(|(k, d)| format!("{}:{}", jstr(k), jstr(&game_setting(&ini, k, d)))).collect();
             fields.push(format!("\"ingame\":{{{}}}", g.join(",")));
         }
         None => fields.push("\"ingame\":null".into()),
@@ -1064,7 +1070,7 @@ const GAME_SETTINGS: [(&str, &str); 35] = [
     ("debug_key", "F11"),
     ("scoreboard_key", "F4"),
     ("map_key", "DOWN"),
-    ("big_map_key", "none"),
+    ("big_map_key", "M"),
     ("weapon_pickup_key", "E"),
     ("weapon_drop_key", "none"),
     ("passenger_key", "G"),
@@ -1078,7 +1084,7 @@ const GAME_SETTINGS: [(&str, &str); 35] = [
     ("trace_legacy_log", "1"),
     ("trace_csv", ""),
     // Advanced: the most car copies of other players made at once (client/vimp.cpp).
-    ("car_copies_max", "96"),
+    ("car_copies_max", "256"),
     // Advanced: tuning of how the copies of other players are ordered and told apart (client/vimp.cpp).
     ("stand_heading_deg", "6"),
     ("jump_turn_pause_ms", "300"),
@@ -1133,7 +1139,7 @@ fn check_game_setting(key: &str, value: &str) -> Result<String, String> {
         "chat_lines_typing" => Err(format!("chat_lines_typing: {v} is not a number from 1 to 40")),
         k if k.ends_with("_key") && GAME_SETTINGS.iter().any(|(g, _)| *g == k) => {
             // Only these may be none (no key): the others must have one.
-            let none_ok = matches!(k, "scoreboard_key" | "map_key" | "big_map_key" | "weapon_pickup_key" | "weapon_drop_key" | "passenger_key" | "point_key");
+            let none_ok = matches!(k, "scoreboard_key" | "map_key" | "weapon_pickup_key" | "weapon_drop_key" | "passenger_key" | "point_key");
             key_name(v, none_ok).ok_or_else(|| format!("{key}: {v} is not a key (a letter, a digit, F1-F24, Enter, an arrow, CAPSLOCK or LALT)"))
         }
         _ => Err(format!("unknown setting {key}")),
@@ -1456,6 +1462,8 @@ struct Host {
     stage: AtomicU8,
     /// Counts the games started: a newer one takes the page's session line from the watch of an older one.
     session_gen: AtomicU64,
+    /// This window's id among the people online (online.rs).
+    online_id: String,
     /// The page's session as last sent (`window.vimp.session`), again when the page loads anew.
     session: Mutex<String>,
 }
@@ -2688,11 +2696,15 @@ impl Host {
             if let Ok(mut p) = me.public.lock() {
                 p.at = Some(Instant::now());
                 match got {
-                    Ok(list) => {
+                    Ok((list, online)) => {
                         p.servers = list;
+                        p.online = online;
                         p.error = None;
                     }
-                    Err(e) => p.error = Some(e),
+                    Err(e) => {
+                        p.online = None;
+                        p.error = Some(e);
+                    }
                 }
             }
             me.public_busy.store(false, Ordering::SeqCst);
@@ -2736,6 +2748,7 @@ impl Host {
             let child = Command::new(std::env::current_exe().unwrap_or_else(|_| exe_dir().join("vimp.exe")))
                 .args(["play", &addr, "--name", &name])
                 .env("VIMP_PRESENCE", if mailbox.is_some() { section.as_str() } else { "" })
+                .env(crate::online::ENV, &me.online_id)
                 .env("VIMP_WINDOW_LANGUAGE", language.unwrap_or_default())
                 .args(password.iter().flat_map(|p| ["--password".to_string(), p.clone()]))
                 .args(known.then_some("--known-server"))
@@ -3599,6 +3612,8 @@ pub fn run(from_explorer: bool, link: Option<String>) -> Result<(), String> {
         .build(&event_loop)
         .map_err(|e| format!("cannot open the window: {e}"))?;
 
+    let online_id = crate::online::id();
+    crate::online::start(online_id.clone(), || Ctx::load().get("masterlist"));
     let (refresh, wake) = channel::<()>();
     let host = Arc::new(Host {
         proxy: proxy.clone(),
@@ -3621,6 +3636,7 @@ pub fn run(from_explorer: bool, link: Option<String>) -> Result<(), String> {
         playing: Mutex::new(None),
         stage: AtomicU8::new(STAGE_NONE),
         session_gen: AtomicU64::new(0),
+        online_id: online_id.clone(),
         session: Mutex::new(String::new()),
     });
 
@@ -4072,6 +4088,15 @@ mod tests {
         assert_eq!(check_game_setting("voice_key", "CapsLock"), Ok("CAPSLOCK".into()));
         assert_eq!(check_game_setting("map_key", "none"), Ok("none".into()));
         assert_eq!(check_game_setting("map_key", "down"), Ok("DOWN".into()));
+        assert!(check_game_setting("big_map_key", "none").is_err(), "a server decides whether M is free");
+        let mut ini = Ini::default();
+        assert_eq!(game_setting(&ini, "big_map_key", "M"), "M");
+        ini.set("vimp", "big_map_key", "none");
+        assert_eq!(game_setting(&ini, "big_map_key", "M"), "M");
+        ini.set("vimp", "big_map_key", "K");
+        assert_eq!(game_setting(&ini, "big_map_key", "M"), "K");
+        ini.set("vimp", "map_key", "none");
+        assert_eq!(game_setting(&ini, "map_key", "DOWN"), "none");
         assert!(check_game_setting("point_key", "Space").is_err());
         assert!(check_game_setting("phone_key", "T").is_err(), "not a setting the launcher has");
     }

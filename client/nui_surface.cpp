@@ -8,7 +8,7 @@
 // newest picture of the helper's section in a layered window on the game's client area: WS_EX_LAYERED |
 // WS_EX_TRANSPARENT | WS_EX_NOACTIVATE, so it never takes the foreground nor a click (the game window keeps both),
 // unowned (an owner window on another thread ties the two threads' input, issue #83) and kept right above the
-// game in the window order, as ViceHook's overlay keeps itself. UpdateLayeredWindowIndirect gets the slot's own
+// game in the window order, as the host's overlay keeps itself. UpdateLayeredWindowIndirect gets the slot's own
 // bitmap (a DIB section made on the shared section: no copy on our side) and only the rectangle that changed.
 //
 // The input: a WH_GETMESSAGE hook on the game window's thread sees each message the game takes out of its queue.
@@ -120,6 +120,7 @@ HHOOK g_hook = nullptr;
 DWORD g_hookThread = 0;
 bool g_heldKey[256] = {};    // keys that went down to the page (their up follows them)
 bool g_heldButton[5] = {};   // the same for mouse buttons
+std::atomic<bool> g_anyHeld{false};  // one of them, for our thread
 
 // `state`: GetKeyState on the game window's thread (the keys as of the message), GetAsyncKeyState on ours, whose
 // queue gets no input.
@@ -210,6 +211,56 @@ bool inModalLoop() {
 }
 
 FrameLoop g_frameLoop;  // the game window's thread only
+
+// Whether the mouse is over the game's window (one of ours over it lets the mouse through).
+bool mouseOver(HWND game) {
+    POINT p{};
+    if (!GetCursorPos(&p)) return true;
+    HWND at = WindowFromPoint(p);
+    return at && GetAncestor(at, GA_ROOT) == GetAncestor(game, GA_ROOT);
+}
+
+// The releases the page would never get (nui_surface.h: keyLost, buttonLost). On the game window's thread.
+void releaseLost() {
+    if (!g_anyHeld.load(std::memory_order_relaxed)) return;
+    HWND game = g_game.load(std::memory_order_relaxed);
+    if (!game) return;
+    const bool front = GetForegroundWindow() == game;
+    const bool over = front && mouseOver(game);
+    if (front && over) return;
+    Event e;
+    e.mods = modsNow(GetAsyncKeyState);
+    for (UINT vk = 0; vk < 256; ++vk) {
+        if (!keyLost(g_heldKey[vk], front)) continue;
+        const UINT scan = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC_EX);
+        e.kind = EV_KEY_UP;
+        e.a = keyBits(vk, static_cast<LPARAM>((scan & 0xFF) << 16 | (scan & 0xFF00 ? 1u << 24 : 0u)));
+        send(e);
+        g_heldKey[vk] = false;
+    }
+    // GetAsyncKeyState has the mouse's own buttons, the messages the ones they stand for.
+    const bool swapped = GetSystemMetrics(SM_SWAPBUTTON) != 0;
+    const int vks[5] = {swapped ? VK_RBUTTON : VK_LBUTTON, swapped ? VK_LBUTTON : VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2};
+    for (uint8_t b = 0; b < 5; ++b) {
+        if (!buttonLost(g_heldButton[b], front, (GetAsyncKeyState(vks[b]) & 0x8000) != 0, over)) continue;
+        e.kind = EV_BUTTON_UP;
+        e.a = b;
+        {
+            Locked l;
+            e.x = g_cur.x;
+            e.y = g_cur.y;
+        }
+        send(e);
+        g_heldButton[b] = false;
+    }
+}
+
+void noteHeld() {
+    bool any = false;
+    for (bool h : g_heldKey) any = any || h;
+    for (bool h : g_heldButton) any = any || h;
+    g_anyHeld.store(any, std::memory_order_relaxed);
+}
 
 void onMessage(MSG& m) {
     const bool input = isMouseMsg(m.message) || isKeyMsg(m.message) || isCharMsg(m.message);
@@ -368,8 +419,13 @@ void syncSystemCursor(const MSG& m) {
 LRESULT CALLBACK getMessageHook(int code, WPARAM wp, LPARAM lp) {
     g_inHook.fetch_add(1, std::memory_order_acq_rel);
     if (code == HC_ACTION && wp == PM_REMOVE) syncSystemCursor(*reinterpret_cast<const MSG*>(lp));
-    if (code == HC_ACTION && wp == PM_REMOVE && !g_stop.load(std::memory_order_relaxed))
-        onMessage(*reinterpret_cast<MSG*>(lp));
+    if (code == HC_ACTION && wp == PM_REMOVE && !g_stop.load(std::memory_order_relaxed)) {
+        MSG& m = *reinterpret_cast<MSG*>(lp);
+        const bool may = isKeyMsg(m.message) || isMouseMsg(m.message) || g_anyHeld.load(std::memory_order_relaxed);
+        releaseLost();
+        onMessage(m);
+        if (may) noteHeld();
+    }
     const LRESULT r = CallNextHookEx(nullptr, code, wp, lp);
     g_inHook.fetch_sub(1, std::memory_order_acq_rel);
     return r;
@@ -470,7 +526,7 @@ void hookGame(HWND game) {
     if (!tid || tid == g_hookThread) return;
     unhook();
     // No module: the thread is this process's and so is the hook procedure. Naming our module would make Windows
-    // hold a reference to it, so when ViceHook reloads its plugins the old vimp.asi never unloads (no
+    // hold a reference to it, so when the host reloads its plugins the old vimp.asi never unloads (no
     // DLL_PROCESS_DETACH): two copies would stay connected to the server and keep taking turns.
     g_hook = SetWindowsHookExW(WH_GETMESSAGE, getMessageHook, nullptr, tid);
     if (g_hook) {
@@ -739,7 +795,7 @@ DWORD WINAPI surfaceMain(void*) {
     POINT lastPos{INT_MIN, INT_MIN}, lastCur{INT_MIN, INT_MIN};
     uint64_t nextLook = 0, nextStack = 0, nextMode = 0;
     bool wasCursor = false, wasActive = false;
-    uint64_t cursorSince = 0, nextWake = 0;  // the page may have the cursor since then; the next message to the game
+    uint64_t cursorSince = 0, nextWake = 0, nextHeld = 0;  // the page may have the cursor since then; the next message to the game
     int unseen = 0;                          // looks in a row that found Windows' cursor hidden
     BLENDFUNCTION blend{AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
 
@@ -803,6 +859,11 @@ DWORD WINAPI surfaceMain(void*) {
         // no longer than kHandOverMs, no arrow of ours shows up in between.
         if (game && wantSystemCursor(game) != syscursor::held() && now >= nextWake) {
             nextWake = now + 100;
+            PostMessageW(game, WM_NULL, 0, 0);
+        }
+        // The same for a key or button of the page let go where the game does not see it (releaseLost).
+        if (game && g_anyHeld.load(std::memory_order_relaxed) && now >= nextHeld && !(GetForegroundWindow() == game && mouseOver(game))) {
+            nextHeld = now + 50;
             PostMessageW(game, WM_NULL, 0, 0);
         }
         const bool handingOver = front && g_cursorMode.load(std::memory_order_relaxed) == 0 && !syscursor::held() &&

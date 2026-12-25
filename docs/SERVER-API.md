@@ -595,7 +595,7 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_stream_max_file_mb` | `64` | MB | Largest single file a resource's `stream/` folder may publish (docs/MAPS.md). |
 | `vimp_stream_max_total_mb` | `2048` | MB | Largest total of streamed files the server publishes. |
 | `vimp_spawn` | *(game default)* | `x,y,z[,heading]` (**m**, **deg**) | Freeroam initial spawn coordinates. |
-| `vimp_worldsync` | `off` | `on` \| `off` | The game's own people, traffic and parked cars: `on`, shared between the players; `off`, none. See [Entity synchronization](#entity-synchronization). Not the clock and weather, which are `vimp_world`. |
+| `vimp_worldsync` | `off` | `on` \| `off` | Whether the game's own people, traffic and parked cars are shared between the players. See [Entity synchronization](#entity-synchronization). Not the clock and weather, which are `vimp_world`. |
 | `vimp_world` | `on` | `on` \| `off` | Enables server-synced clock, weather, and explosion broadcast. |
 | `vimp_time` | `12:00` | `HH:MM` \| `real` \| `off` | Initial clock time, real UTC+offset clock, or per-client clock. |
 | `vimp_time_scale` | `2000` | Integer **ms** per game minute (`0..65535`; `0` = frozen) | Fixed clock speed; see day-length examples below. |
@@ -604,8 +604,8 @@ Directives: `ensure <res>`, `start <res>`, `stop <res>`, `set <k> <v>` (server o
 | `vimp_weather_cycle` | `30` | **minutes** | Interval between weather changes in a list. |
 | `vimp_weather_random` | `on` | `on` \| `off` | Weighted random vs sequential cycle order. |
 | `vimp_weather_blend` | `30` | **seconds** (`0` = instant) | Weather transition blend duration on clients. |
-| `vimp_big_map_key` | *(none)* | key name (`M`) | Opens and closes the game's full map on every client (game 1.0.2.1 only); a player's own `big_map_key` in `vimp.ini` wins. |
-| `vimp_map_reveal` | *(not set: each player's `map_reveal`)* | `on` \| `off` | Lifts (`on`) or keeps (`off`) the fog over the whole map on every client (game 1.0.2.1 only); once set, it overrides the player's `map_reveal`. |
+| `vimp_big_map_key` | *(not set: `M` in freeroam)* | key name (`K`) \| `none` | The key that opens and closes the game's full map on every client (game 1.0.2.1 only); a player's own key other than M wins. |
+| `vimp_map_reveal` | *(not set: on in a new game)* | `on` \| `off` | Lifts (`on`) or keeps (`off`) the fog over the whole map on every client (game 1.0.2.1 only). Not set, a player's own save keeps its fog. |
 
 For a fixed `vimp_time`, one game day lasts `vimp_time_scale * 24 / 1000` real minutes:
 `2000` gives 48 minutes (the default), `4000` gives 96, and `6000` gives 144. To choose another
@@ -625,7 +625,7 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 | Convar | Type | Default | Values | Description |
 |---|---|---|---|---|
 | `vimp_pvp` | `set` | `on` | `on` \| `opt-in` \| `teams` \| `off` | Built-in player damage rule. |
-| `vimp_jacking` | `set` | `on` | `on` \| `off` | Allow pulling another player out of a vehicle seat. |
+| `vimp_jacking` | `set` | `on` | `on` \| `off` | Allow pulling another player out of a vehicle seat. The seat of a dead player can always be taken. |
 | `vimp_weapon_drops` | `set` | `on` | `on` \| `off` | Synced ground weapon drops on death/drop. |
 | `vimp_features` | (automatic) | from the resources | names with commas, or `none` | Replicated by the server itself: which of `chat`, `playerlist`, `playernames`, `playerblips` are on for every client (a started resource of that name, or `provide`). Not for `server.cfg`. |
 | `vimp_builtin_ui` | `setr` | `on` | `on` \| `off` | Turn **all** built-in VI:MP HUD elements off on clients. |
@@ -645,9 +645,16 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 
 ### Entity synchronization
 
-The game's own people, traffic and parked cars are all shared or not there at all; `vimp_worldsync` says which. There is
-no world of each player's own: two players on one street would see different people and cars, and be hit by cars the
-other cannot see. Off (the default), every game deletes its own and players see players and their vehicles only.
+`vimp_npc_dense` and `vimp_traffic_dense` say how many of the game's own people and cars there are, from 0 (none) to 100
+(the game's usual number), and `vimp_worldsync` whether the players share them. Every combination works:
+
+| | `vimp_worldsync` off | `vimp_worldsync` on |
+|---|---|---|
+| Both at 0 | Players and their vehicles only (the default) | The same |
+| Over 0 | Each player's game makes its own, and the others do not see them | Everyone sees the same ones, up to the limits below |
+
+Not shared, two players on one street see different people and cars, and one can be hit by a car the other cannot see.
+With traffic not shared, a game also runs its own police cars, boats and trains.
 
 With `vimp_worldsync` on, where two players' areas meet, the game of the
 player with the lower id makes the people and the other game removes its own and shows those copies, so nobody sees
@@ -660,10 +667,10 @@ server logs a line if one is set). Players, their vehicles and what scripts crea
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_worldsync` | `off` | `on` \| `off` | Share the game's own people, traffic and parked cars, or have none. Read when the server starts. |
-| `vimp_npc_density` | `0.5` | `0..1` | With `vimp_worldsync` on: how many people the games make, as a share of their usual number. `0`: none. Replicated. |
-| `vimp_traffic_density` | `0.5` | `0..1` | The same for moving and parked cars. `0`: none. Replicated. |
-| `vimp_npc_max` | `24` | peds (`1..64`) | Max NPCs one player may claim at once. |
+| `vimp_worldsync` | `off` | `on` \| `off` | Share the game's own people, traffic and parked cars. Read when the server starts. |
+| `vimp_npc_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | How many people the games make: 0 none, 100 their usual number. Replicated. `vimp_npc_density` (`0..1`, 0.3.9-beta.1) still works with `vimp_worldsync` on, when this one is not set. |
+| `vimp_traffic_dense` | `0`; `50` with `vimp_worldsync` on | `0..100` | The same for moving and parked cars; `vimp_traffic_density` as above. Replicated. |
+| `vimp_npc_max` | with `vimp_npc_dense`: 128 at 50, 255 at 100 | peds (`1..255`) | The most people one player shares at once. Not set, enough for what the game makes, and never under 24. With no other player within about 400 m a player keeps seeing everyone the game makes; when one is near, those over the limit go, so both see the same street. Clients before 0.3.9-beta.3 share 24 at most. |
 | `vimp_npc_damage` | `on` | `on` \| `off` | Route hits on remote NPC copies to their owner. |
 | `vimp_vehicle_keep` | `30` | **minutes** (`0` = until stop) | How long unoccupied synced vehicles persist (up to 256). |
 
@@ -672,8 +679,8 @@ shared cars (`vimp_worldsync` on):
 
 | Convar | Default | Units / values | Description |
 |---|---|---|---|
-| `vimp_traffic_max` | `12` | vehicles | Max active traffic vehicles claimed per player. |
-| `vimp_parked_max` | `16` | vehicles | Max parked vehicles claimed per player. |
+| `vimp_traffic_max` | with `vimp_traffic_dense`: 32 at 50, 64 at 100 | vehicles (`1..255`) | The most moving cars one player shares; never under 12 when not set. |
+| `vimp_parked_max` | with `vimp_traffic_dense`: 80 at 50, 160 at 100 | vehicles (`1..255`) | The same for parked cars (their pose goes once a second); never under 16 when not set. |
 
 ### Sync rates
 
@@ -723,10 +730,10 @@ The `jumptest` resource (`server-data/resources/jumptest`) goes through several 
 | `vimp_relay_batch_ms` | `10` | **ms** (`0..50`) | Relay coalescing window (`0` = no batching). |
 | `vimp_recv_batch` | `64` | datagrams (`1..1024`) | Max UDP datagrams drained per server loop pass. |
 | `vimp_callback_timeout_ms` | `5000` | ms (`1..2147483647`) | Default wait for [Lua callback replies](#network-callbacks-lua). Use `setr` to apply it on clients too. |
-| `vimp_net_budget_kbps` | `512` | **kbit/s** (`0` = uncapped) | Per-client outbound bandwidth cap for entity poses (the priority scheduler). |
+| `vimp_net_budget_kbps` | `512`; `2048` with `vimp_worldsync` on | **kbit/s** (`0` = uncapped) | Per-client outbound bandwidth cap for entity poses (the priority scheduler). |
 | `vimp_max_dgram_bytes` | `1200` | **bytes** (`512..1400`) | Max UDP payload size per datagram. |
 | `vimp_move_max_speed` | `150` | **m/s** (`>0`) | Always-on, detection-only player movement report threshold. Accepted poses are sampled using server time over windows of at least one second; exceeding the threshold logs and emits `playerMoveSuspicious` without changing the relay. |
-| `vimp_flood_move` | `1000` | **MOVE/s** per player (`0` = no limit) | Anti-flood: all the poses one player sends (its own, its vehicle, the people it shares), burst 0.5 s. Excess is dropped; one log line per player every 10 s. A client sends at most 128 a second per entity. |
+| `vimp_flood_move` | `2000` | **MOVE/s** per player (`0` = no limit) | Anti-flood: all the poses one player sends (its own, its vehicle, the people it shares), burst 0.5 s. Excess is dropped; one log line per player every 10 s. A client sends at most 128 a second per entity. |
 | `vimp_flood_move_entity` | `150` | **MOVE/s** per entity (`0` = no limit) | Anti-flood: poses for one entity (burst 0.25 s). |
 | `vimp_flood_node` | `600` | **NODE/s** per player (`0` = no limit) | Anti-flood: node changes one player sends (burst 0.5 s). |
 | `vimp_flood_node_key` | `30` | **NODE/s** per (entity, node) (`0` = no limit) | Anti-flood: one node of one entity (burst 1 s). |

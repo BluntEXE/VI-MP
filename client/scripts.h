@@ -9,10 +9,11 @@
 #include <string>
 #include <vector>
 
-#include "types.h"
+#include "host/types.h"
 #include "bodyshape.h"
 #include "bonepreview.h"
 #include "concore.h"
+#include "drivetrain.h"
 #include "resource_draw.h"
 #include "resource_settings.h"
 #include "vehicle_tuning.h"
@@ -71,6 +72,7 @@ struct Env {
     void (*setIdleCamEnabled)(const std::string& resource, bool enabled) = nullptr;
     bool (*isIdleCamEnabled)() = nullptr;
     void (*idleCamResourceStopped)(const std::string& resource) = nullptr;
+    const char* (*getDrivetrain)(Entity, drivetrain::Readings&) = nullptr;  // null: read; otherwise why not
     const char* (*getTuning)(Entity, tuning::Snapshot&) = nullptr;
     const char* (*restoreTuning)(Entity, const tuning::Equipment&) = nullptr;
     const char* (*getTuningSlot)(Entity, uint32_t slot, uint32_t& item) = nullptr;
@@ -92,6 +94,9 @@ struct Env {
     // Whether a ped may be given a task now. False only for a ped CreatePed made that the game keeps simplified (far
     // away): its task natives would close the game.
     bool (*pedTakesOrders)(Entity ped) = nullptr;
+    // Whether an entity's health may be set now. False for an animal that nothing has hurt yet: SET_ENTITY_HEALTH on it
+    // hangs the game.
+    bool (*takesHealth)(Entity e) = nullptr;
     // CreateObject: the same for a prop (made frozen where it is asked; `dynamic` false keeps it frozen;
     // `shared`: the other players see it too, propsync.h).
     int (*askObject)(uint64_t model, float x, float y, float z, bool dynamic, bool shared) = nullptr;
@@ -105,6 +110,8 @@ struct Env {
         int order = 0;
     };
     void (*attached)(const Attach& a) = nullptr;
+    // A script puts a ped in a seat (SetPedIntoVehicle, TaskWarpPedIntoVehicle; -1 the wheel), told before the game does it.
+    void (*seated)(Entity ped, Entity vehicle, int seat) = nullptr;
     // A resource's map file (its `map` entries in fxmanifest.lua, client/mapper.h): its props are placed by distance
     // until the resource stops. False, with `why`, when the file holds nothing to place.
     bool (*mapLoad)(const std::string& res, const std::string& path, const std::string& text, std::string* why) = nullptr;
@@ -127,6 +134,9 @@ struct Env {
     // out of the inventory of the player's own ped. The items asked to go (0: none carried), -1 the game refused or
     // has no way to, -2 not our ped, or this build's inventory is not the dump's.
     int (*removeWeapon)(Entity ped, uint32_t item) = nullptr;
+    // DrawPedWeapon: puts the weapon `item`, which the player's own ped carries, in its hand. 1 or 2 asked of the game,
+    // 0 not carried, -1 the game refused, -2 not our ped, or this build's inventory is not the dump's.
+    int (*drawWeapon)(Entity ped, uint32_t item) = nullptr;
     // CreateWorldMarker / DeleteWorldMarker: the game's own world marker (the arrow, ring or chevron it draws at a
     // place, as in its races). createMarker returns the game's marker id (>= 0), or -1 when it was not made;
     // removeMarker takes that id back and says whether the game accepted it. Angles are radians, sizes and

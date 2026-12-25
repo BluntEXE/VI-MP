@@ -78,7 +78,7 @@
 use vimp_proto::client::Client;
 use vimp_proto::{
     explosion, projectile, EVENT_EXPLOSION, EVENT_PROJECTILE, MOTION_DEAD,
-    appearance, controls, health, melee, motion, shot, shot_group, vehicle, weapon, Pose, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE,
+    appearance, controls, health, melee, motion, shot, shot_group, vehicle, weapon, Pose, ENTITY_PED, ENTITY_VEHICLE, EVENT_ENTER_VEHICLE,
     EVENT_JUMP, EVENT_LEAVE_VEHICLE, EVENT_MELEE, EVENT_RELOAD, EVENT_SHOOT, EVENT_TELEPORT, F_DUCK, F_JUMP, F_VEHICLE,
     MB_DUCK, MB_ENTERING, MB_INJURED, MB_LEAVING, MOTION_IDLE, MOTION_JUMP, MOTION_RUN, MOTION_SPRINT, MOTION_VEHICLE, MOTION_WALK,
     blob, NODE_APPEARANCE, NODE_CONTROLS, NODE_HEALTH, NODE_PLATE,
@@ -481,7 +481,7 @@ fn steer_at(t: u64) -> f32 {
 }
 
 /// ambulance: the model key of `ambulance` (the low 64 bits of MurmurHash3 x64_128 of the name, as every model key;
-/// ViceHook's spawn list has the same).
+/// the native console's spawn list has the same).
 const AMBULANCE: u64 = 0x3B06_70BE_A710_2573;
 /// ambulance: one round (ms).
 const SIREN_ROUND_MS: u64 = 18_000;
@@ -497,6 +497,8 @@ const VS2_HORN: u8 = 2;
 const VS2_ENGINE_ON: u8 = 4;
 const VS2_SIREN_AUDIO: u8 = 8;
 const VS2_BODY_KNOWN: u8 = 64;
+/// VS2_ENGINE_ON is what the game says of the engine (flags3).
+const VS3_ENGINE_KNOWN: u8 = 4;
 const VEHSTAGE_MS: u64 = 4_000;
 const PARTS_INTACT: [u8; 6] = [0, 0, 0, 0, 250, 250];
 
@@ -508,6 +510,7 @@ struct VehicleStimulus {
     flags: u8,
     flags2: u8,
     dirt: Option<u8>,
+    flags3: u8,
     label: Option<&'static str>,
 }
 
@@ -520,16 +523,16 @@ impl VehicleStimulus {
             node.push(flags2);
         }
         if let Some(dirt) = self.dirt {
-            // The body extension follows flags2 when no radio or paint payload is present; flags3=0
-            // leaves the roof up and does not light the car on fire.
-            node.extend_from_slice(&[dirt, 0]);
+            // The body extension follows flags2 when no radio or paint payload is present; flags3 without its first
+            // two bits leaves the roof up and does not light the car on fire.
+            node.extend_from_slice(&[dirt, self.flags3]);
         }
         node
     }
 }
 
 fn vehicle_stimulus_at(kind: Kind, elapsed: u64, running: bool) -> VehicleStimulus {
-    let mut v = VehicleStimulus { parts: PARTS_INTACT, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, label: None };
+    let mut v = VehicleStimulus { parts: PARTS_INTACT, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, label: None };
     let phase = if running { elapsed / VEHSTAGE_MS } else { 0 };
     v.label = Some(match kind {
         Kind::Doors => {
@@ -582,6 +585,7 @@ fn vehicle_stimulus_at(kind: Kind, elapsed: u64, running: bool) -> VehicleStimul
         },
         Kind::Engine => {
             (v.flags, v.flags2) = engine_at(if running { elapsed } else { 0 });
+            (v.dirt, v.flags3) = (Some(0), VS3_ENGINE_KNOWN);
             if v.flags2 & VS2_ENGINE_ON != 0 { "engine on" } else { "engine off" }
         }
         Kind::Ambulance => {
@@ -972,6 +976,8 @@ pub struct Lane {
     /// Windows and tyres players broke on its car (KIND_VEH_HIT): its VEHSTATE says them until the car goes.
     hits: (u8, u8),
     hit_cars_at: u64,
+    hit_people_at: u64,
+    hit_person: u16,
     hit_count: u32,
     dent_revision: u32,
     /// When it last sent its dents, and whether the server sent them back (accepted).
@@ -1093,6 +1099,8 @@ impl Lane {
             trunk_open: false,
             hits: (0, 0),
             hit_cars_at: 0,
+            hit_people_at: 0,
+            hit_person: 0,
             hit_count: 0,
             dent_revision: 0,
             dent_at: 0,
@@ -1186,7 +1194,7 @@ impl Lane {
         let mut parts = PARTS_INTACT;
         parts[3] = self.hits.0;
         parts[2] = self.hits.1;
-        let state = VehicleStimulus { parts, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, label: None };
+        let state = VehicleStimulus { parts, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, label: None };
         cl.set_node(net, NODE_VEHSTATE, state.encode());
         self.say(&format!("hit: a player broke windows 0x{windows:02X} tyres 0x{tyres:02X} on its car: its VEHSTATE says windows 0x{:02X} tyres 0x{:02X}", self.hits.0, self.hits.1));
     }
@@ -1252,6 +1260,38 @@ impl Lane {
             let tyres = if n % 2 == 1 { 1u8 << ((n / 2) % 4) } else { 0 };
             cl.send_blob(blob::KIND_VEH_HIT, &blob::veh_hit(net, windows, tyres));
             self.say(&format!("hit-cars: vehicle {net} (owner {owner}): windows 0x{windows:02X} tyres 0x{tyres:02X}"));
+        }
+    }
+
+    /// N5, with --hit-people: every 4 s, a little damage to one of the people a player's game shares within 60 m of its
+    /// lane, each in turn, told to the server as a player's game tells what it hit (KIND_NPC_HIT): the owner's game hurts the person.
+    pub fn hit_people(&mut self, cl: &mut Client, now: u64) {
+        let Some(at) = self.field.map(|f| f.origin) else { return };
+        if self.kind != Kind::Walk || now.saturating_sub(self.hit_people_at) < 4000 {
+            return;
+        }
+        if self.hit_people_at == 0 {
+            // The server takes hits on people only from those who say they know of them.
+            cl.send_blob(blob::KIND_HELLO_NPCS, &[]);
+        }
+        self.hit_people_at = now;
+        let mut people: Vec<(u16, u16, f32)> = cl
+            .remotes
+            .iter()
+            .filter(|(_, r)| r.kind == ENTITY_PED && r.owner != 0)
+            .filter_map(|(net, r)| {
+                let (_, p) = r.timeline.nth(r.timeline.len().checked_sub(1)?)?;
+                Some((*net, r.owner, (p.pos[0] - at[0]).hypot(p.pos[1] - at[1])))
+            })
+            .filter(|p| p.2 <= 60.0)
+            .collect();
+        people.sort_by_key(|p| p.0);
+        // The one after the last it hit, and from the first again.
+        let next = people.iter().find(|p| p.0 > self.hit_person).or(people.first()).copied();
+        if let Some((net, owner, off)) = next {
+            self.hit_person = net;
+            cl.send_blob(blob::KIND_NPC_HIT, &blob::hit(net, 3, 0));
+            self.say(&format!("hit-people: person {net} (owner {owner}), {off:.0} m from its lane"));
         }
     }
 
@@ -1431,12 +1471,12 @@ impl Lane {
         let stop_in = v * v / (2.0 * CAR_BRAKE);
         let (throttle, brake);
         let nv = if left.abs() <= stop_in + v * dt {
-            // Stopping: the brake going forward, the throttle backing up (the brake there would back it up more).
+            // Stopping: the brake going forward, the throttle backing up.
             (throttle, brake) = if dir > 0.0 { (0.0, 1.0) } else { (1.0, 0.0) };
             (v - CAR_BRAKE * dt).max(0.0)
         } else {
-            // Backing up is the brake held, as in the game.
-            (throttle, brake) = if dir > 0.0 { (1.0, 0.0) } else { (0.0, 1.0) };
+            // Backing up is a throttle under 0 and no brake, as players' games say it (docs/PROTOCOL.md, CONTROLS).
+            (throttle, brake) = (dir, 0.0);
             (v + CAR_ACCEL * dt).min(top)
         };
         c.speed = nv * dir;
@@ -2370,6 +2410,9 @@ mod tests {
         assert_eq!(&at(Kind::Dirt, 0)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 0, 0]);
         assert_eq!(&at(Kind::Dirt, 2)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 15, 0]);
         assert_eq!(at(Kind::Dirt, 3), at(Kind::Dirt, 0));
+        let engine = |ms| vehicle_stimulus_at(Kind::Engine, ms, true).encode();
+        assert_eq!(&engine(0)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 0, VS3_ENGINE_KNOWN]);
+        assert_eq!(&engine(3_000)[11..], &[VS2_BODY_KNOWN, 0, VS3_ENGINE_KNOWN]);
         for kind in [Kind::Doors, Kind::Lights, Kind::VehHealth, Kind::Detach, Kind::TyreWindow, Kind::Dirt] {
             assert_eq!(vehicle_stimulus_at(kind, 99_000, false).encode(), at(kind, 0));
         }

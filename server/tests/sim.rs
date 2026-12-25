@@ -1368,6 +1368,11 @@ fn motion_controls_and_melee_reach_the_others() {
         });
         let got = read_controls(&w.cl[b].remotes[&car].nodes[&NODE_CONTROLS].1).unwrap();
         assert!((got[0] + 0.5).abs() < 0.01 && got[1] == 1.0, "seed {seed}: {got:?}");
+        // It backs up: a longer node, kept and passed on like the others.
+        w.cl[a].set_node(car, NODE_CONTROLS, controls(0.0, -1.0, 0.0, 0.0));
+        w.run(3000, |w| w.walk(a, at(0.0)));
+        let got = read_controls(&w.cl[b].remotes[&car].nodes[&NODE_CONTROLS].1).unwrap();
+        assert_eq!(got[1], -1.0, "seed {seed}: {got:?}");
         let c = w.add("Ceci");
         w.run(4000, |w| w.walk(a, at(0.0)));
         assert_eq!(read_motion(&w.cl[c].remotes[&ida].nodes[&NODE_MOTION].1), Some((MOTION_VEHICLE, 0, 0, 0)));
@@ -1944,6 +1949,25 @@ mod handover {
     }
 
     #[test]
+    fn a_parked_car_goes_with_the_player_whose_game_made_it() {
+        for shared in [true, false] {
+            let xs = [0.0, 5.0];
+            let (mut w, ids, car) = setup(Conditions::PERFECT, 7, &xs);
+            let (a, b) = (ids[0], ids[1]);
+            if shared {
+                w.cl[a].set_node(car, vimp_proto::NODE_TRAFFIC, vimp_proto::traffic_meta(2, 0));
+            }
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.net.send(w.now, a + 1, SERVER, w.cl[a].bye());
+            w.dead[a] = true;
+            w.run(1000, |_| {});
+            // A's own car stays, B's now; one of its street's is gone, not B's to simulate.
+            let left = w.core.vehicle_owner(car).map(|o| o.0);
+            assert_eq!(left, (!shared).then(|| w.id(b)), "{:?}", w.core.log);
+        }
+    }
+
+    #[test]
     fn a_vehicle_plate_and_its_revision_survive_a_driver_change() {
         use vimp_proto::NODE_PLATE;
         let xs = [0.0, 5.0];
@@ -2471,6 +2495,66 @@ mod handover {
         }
     }
 
+    /// A car the server keeps is a copy in every game, which nothing hurts. B, too far to be given it for being near,
+    /// aims at it: it is B's, so B's shot or rocket does to it what the game does to any car. Not when B aims past it,
+    /// does not aim, or is beyond OWNER_REACH; and someone else's car stays theirs.
+    #[test]
+    fn a_kept_car_aimed_at_from_afar_goes_to_who_aims() {
+        // The WEAPON node of a player at `from` that looks at `to`: 60 m along that line, as the client sends it.
+        let aim = |from: [f32; 3], to: [f32; 3], aiming: bool| {
+            let d: [f32; 3] = std::array::from_fn(|k| to[k] - from[k]);
+            let n = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+            let mut b = vimp_proto::weapon(0x1234, aiming);
+            if aiming {
+                (0..3).for_each(|k| b.extend((from[k] + d[k] / n * 60.0).to_le_bytes()));
+            }
+            b
+        };
+        for (seed, loss) in [(61, 0.0), (62, 0.10)] {
+            let away = [0.0, 400.0];
+            let (mut w, ids, car) = setup(Conditions::bad(loss), seed, &away);
+            let (a, b) = (ids[0], ids[1]);
+            let (ida, idb) = (w.id(a), w.id(b));
+            w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(0, 0));
+            w.run(1000, |w| tick(w, &ids, &away, car, 1.0, &[]));
+            // B, 100 m away, aims at it while it is A's: still A's.
+            let near = [0.0, 101.0];
+            let me = |x: f32| [x, 0.0, 0.6];
+            let on = [1.0, 0.0, 0.0];
+            w.run(1500, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), on, true));
+            w.run(1000, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car), Some((ida, 0)), "{:?}", w.core.log);
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), on, false));
+            // A leaves it behind with no one near: the server's. B comes to 100 m of it: still the server's.
+            w.run(1500, |w| tick(w, &ids, &away, car, 1.0, &[]));
+            let far = [-400.0, 400.0];
+            w.run(1500, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            w.cl[a].send_blob(blob::KIND_PARK, &blob::park(car));
+            w.run(1000, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "{:?}", w.core.log);
+            let beyond = [-400.0, 171.0];
+            w.run(1500, |w| tick(w, &ids, &beyond, car, 1.0, &[]));
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(171.0), on, true));
+            w.run(1000, |w| tick(w, &ids, &beyond, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "170 m away: {:?}", w.core.log);
+            let near = [-400.0, 101.0];
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), [1.0, 12.0, 0.0], true));
+            w.run(4000, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "12 m to its side: {:?}", w.core.log);
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), [201.0, 0.0, 0.6], true));
+            w.run(1000, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "its back to it: {:?}", w.core.log);
+            // Aims at it: B's, and B's game moves it.
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), on, true));
+            w.run(1000, |w| tick(w, &ids, &near, car, 3.0, &[a]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "{:?}", w.core.log);
+            assert!(w.cl[b].driving.contains_key(&car));
+            w.run(5000, |w| tick(w, &ids, &near, car, 3.0, &[a]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "it stays B's: {:?}", w.core.log);
+        }
+    }
+
     /// X2: B drives at A's parked car. Its PUSH, sent 0.6 s before the crash (farther than PUSH_REACH), makes the car
     /// B's before they touch. Standing still that far away, or driving away from it, it does not.
     #[test]
@@ -2856,6 +2940,51 @@ mod handover {
         assert!(w.cl[a].jacked.is_empty());
         assert_eq!(w.core.seat_holder(car, -1), Some(ida));
         assert_eq!(w.core.seat_holder(car, 0), Some(w.id(b)));
+    }
+
+    /// The one at the wheel dies there. Its body may have fallen out in the other's game, so it asks for a seat it sees
+    /// free (`way` 0), pulls the body out (1), or is in it already and only its VEHICLE node says so (2).
+    #[test]
+    fn a_dead_player_does_not_hold_its_seat() {
+        for (way, jacking) in [(0, true), (1, true), (2, true), (0, false), (1, false), (2, false)] {
+            let xs = [0.0, 4.0, 6.0];
+            let (mut w, ids, car) = setup(Conditions::PERFECT, 10, &xs);
+            w.core.cfg.jacking = jacking;
+            let (a, b, c) = (ids[0], ids[1], ids[2]);
+            let (ida, idb) = (w.id(a), w.id(b));
+            let ask = |w: &mut World| {
+                match way {
+                    0 => w.cl[b].request_seat(car, -1, true),
+                    1 => w.cl[b].request_seat_jack(car, -1),
+                    _ => w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, -1)),
+                }
+                w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            };
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[a].set_node(ida, NODE_HEALTH, vimp_proto::health(200, false));
+            w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            // Alive, it keeps its seat (a jack aside).
+            if way != 1 {
+                ask(&mut w);
+                assert_eq!(w.core.seat_holder(car, -1), Some(ida), "way {way}: {:?}", w.core.log);
+                w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(0, 0));
+            }
+            w.cl[a].set_node(ida, NODE_HEALTH, vimp_proto::health(0, true));
+            w.run(500, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(w.core.seat_holder(car, -1), Some(ida), "dead, it still sits there until someone wants the seat");
+            ask(&mut w);
+            assert_eq!(w.core.seat_holder(car, -1), Some(idb), "way {way}, jacking {jacking}: {:?}", w.core.log);
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "the new driver drives it");
+            assert_eq!(w.cl[a].jacked, vec![(car, -1, idb)], "the dead one's game is told");
+            assert_eq!(w.cl[c].seats.get(&(car, -1)), Some(&idb), "and so is everyone else's");
+            // It is revived where it lay, its game still naming the seat: the new driver keeps it.
+            w.cl[b].set_node(idb, NODE_VEHICLE, vehicle(car, -1));
+            w.run(8000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            w.cl[a].set_node(ida, NODE_HEALTH, vimp_proto::health(200, false));
+            w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(car, -1));
+            w.run(1000, |w| tick(w, &ids, &xs, car, 1.0, &[]));
+            assert_eq!(w.core.seat_holder(car, -1), Some(idb), "way {way}: {:?}", w.core.log);
+        }
     }
 
     #[test]
@@ -5304,6 +5433,45 @@ fn traffic_and_crime_sync_end_to_end() {
         w.walk(b, at(5.0));
     });
     assert!(w.cl[b].blobs.iter().any(|(k, _)| *k == blob::KIND_CRIME_EVENT));
+}
+
+/// D16: who joins hears a car's alarm that has just begun, not one that ended, began long ago or was a car's that is gone.
+#[test]
+fn a_car_alarm_is_told_to_who_joins_only_while_it_sounds() {
+    use vimp_proto::{blob, ENTITY_VEHICLE};
+    let mut w = World::new(Conditions::PERFECT, 46);
+    let a = w.add("Ana");
+    w.cl[a].claim(1, ENTITY_VEHICLE);
+    w.run(800, |w| w.walk(a, at(0.0)));
+    w.cl[a].send_blob(blob::KIND_HELLO_CRIME, &[]);
+    w.run(400, |w| w.walk(a, at(0.0)));
+    let car = w.cl[a].mine[&1];
+    let loc = blob::ALARM_TAG | u32::from(car);
+    let alarm = |w: &mut World, state: u8| {
+        w.cl[a].send_blob(blob::KIND_CRIME_EVENT, &blob::crime_event(blob::CRIME_ALARM, loc, [1.0, 0.0, 0.0], state, 0));
+        w.run(300, |w| w.walk(a, at(0.0)));
+    };
+    // What a player who joins now is told about alarms.
+    let joiner = |w: &mut World, name: &str| {
+        let b = w.add(name);
+        w.run(600, |w| w.walk(a, at(0.0)));
+        w.cl[b].send_blob(blob::KIND_HELLO_CRIME, &[]);
+        w.run(600, |w| w.walk(a, at(0.0)));
+        let all = w.cl[b].blobs.iter().filter(|(k, _)| *k == blob::KIND_CRIME_EVENT).filter_map(|(_, b)| blob::read_crime_event(b));
+        all.map(|e| (e.0, e.1, e.3)).collect::<Vec<_>>()
+    };
+    alarm(&mut w, 1);
+    assert_eq!(joiner(&mut w, "Bea"), vec![(blob::CRIME_ALARM, loc, 1)]);
+    w.run(30_000, |w| w.walk(a, at(0.0)));
+    assert_eq!(joiner(&mut w, "Caro"), vec![], "it began long ago");
+    alarm(&mut w, 0);
+    alarm(&mut w, 1);
+    alarm(&mut w, 0);
+    assert_eq!(joiner(&mut w, "Dani"), vec![], "it ended");
+    alarm(&mut w, 1);
+    w.cl[a].release(1);
+    w.run(500, |w| w.walk(a, at(0.0)));
+    assert_eq!(joiner(&mut w, "Eva"), vec![], "the car is gone");
 }
 
 /// S32: 1-hour simulated soak test verifying bounded server counters and queues with all new subsystems active.

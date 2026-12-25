@@ -206,6 +206,8 @@ impl Watch {
             Kind::Car => {
                 c.seated(me, self.car_of(k), -1);
                 c.drives(self.car_of(k), 5.0, 11.0);
+                let backs = self.car_of(k).is_some_and(|(_, s)| s.controls().iter().any(|v| v[1] < -0.5));
+                c.want(backs, || "never says it backs up".into());
             }
             Kind::CarRide | Kind::Park => {
                 c.seated(me, self.car_of(k), -1);

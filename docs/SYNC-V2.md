@@ -11,7 +11,7 @@ right without any work of FiveM's.
 GTA VI here is the Xbox build under larp. Its binary (`game_scarlett_master.exe`, 120 MB) has no
 class names: `CNetObjPed`, `netSyncTree`, `DataNode`, `rage::` all appear 0 times. Finding the online
 code, if it shipped at all, means reverse engineering without symbols. That is months of work, so we
-take FiveM's *architecture* and drive it with what we can reach: natives through ViceHook.
+take FiveM's *architecture* and drive it with what we can reach: natives.
 
 ## What we take from it
 
@@ -108,12 +108,17 @@ take FiveM's *architecture* and drive it with what we can reach: natives through
   `every_pose_reaches_the_others_whatever_the_senders_rhythm`).
 - The game client's clock is the performance counter: GetTickCount64's 15.6 ms steps put our poses' times up to
   15 ms off, their velocity up to 30 % off, sent poses every 62 ms instead of 50, and remotes drawn in jerks.
-- Poses go every 50 ms on average whatever the frame rate.
+- Poses go every 50 ms on average whatever the frame rate. Under that rate one goes each frame, and frames are not
+  even: the playback delay fits 8 in 10 of a sender's gaps, up to 250 ms (`jitter::senderInterval`). To see it:
+  `vimp-bot --synctest --lanes walk,run --fps 8`.
 - Adaptive playback delay and the clock slew (`client/jitter.h`, `jitter_test.exe`): over a simulated internet (25 ms
   each way, 20 of jitter) 57 % of frames were past the newest pose with 120 ms; 0.2 % adaptive (184 ms). On a LAN it
   stays at `delay_ms`.
 - A remote with no news for 5 s comes back when its poses do (it was forgotten for good: the server sends no
   ENTITY again for something still in range).
+- A player whose game stands still (loading, the window lost, a stall) is not taken away after those 5 s: past 1.5 s
+  without a pass, the thread that pings says its last poses again, still, once a second (`client/standin.h`,
+  `standin_test.exe`).
 
 **Outfit sync (shipped 0.2.7+, Kerosene pass 2026-12):** `NODE_OUTFIT` via the outfit pool (`outfitsync.h`); optional
 `outfit_mode` 1/2 adds MetaPed inventory dress from [Kerosene](https://github.com/ACDevkit/Kerosene); format 2 sends

@@ -16,7 +16,7 @@ pub const MANIFEST: &str = "client.sha256";
 
 /// Relative paths inside the install folder (forward slashes, as in the zip).
 #[cfg(windows)]
-pub const TRACKED: &[&str] = &["vimp.asi", "ViceHook.dll", "loader/xinput1_4.dll", "vimp_stream.dll"];
+pub const TRACKED: &[&str] = &["vimp.asi", "loader/xinput1_4.dll", "vimp_stream.dll"];
 #[cfg(not(windows))]
 pub const TRACKED: &[&str] = &["mod.toml", "libvimp_mod.so", "vimp-linux-helper", "vimp-linux-nui", "v8/libvimp_js.so"];
 

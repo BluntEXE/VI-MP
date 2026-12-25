@@ -332,6 +332,8 @@ void ramsAndPunches() {
 // damage_by_me (elaaabozak's VI-MP): only drops the game's damage record puts on us (mode 1: or our shot's line), never
 // under kMinDrop.
 void byMeFilter() {
+    check(combat::recordReadable(true, false, false) && combat::recordReadable(false, true, true), "a ped near us can be asked who hurt it");
+    check(!combat::recordReadable(false, true, false) && !combat::recordReadable(false, false, true), "a simplified far one is never asked");
     // A copy next to us, fists in hand, that loses health on its own (no record, no shot).
     combat::Config one;  // the default, 1
     check(one.byMe == 1, "damage_by_me is 1 by default");

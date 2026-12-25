@@ -2,8 +2,8 @@
 // (vimp.exe with a WebView). Without a host (opened in a browser) it uses sample data, for design work.
 //
 // Contract with the host (docs/IDENTITY.md):
-//   host -> window:  window.vimp.state({ profile, game, client, vicehook, clientParts: [{ name, state }], servers: [...] })
-//                    clientParts: vimp.asi, ViceHook, loader as ready|missing|other|changed|absent (the footer's word)
+//   host -> window:  window.vimp.state({ profile, game, client, clientParts: [{ name, state }], servers: [...] })
+//                    clientParts: vimp.asi, loader as ready|missing|other|changed|absent (the footer's word)
 //                    window.vimp.server({ id, ...fields })        one server that changed (ping, players)
 //                    window.vimp.notice({ kind: 'ok'|'bad'|'info', text })   a short notice, bottom left
 //   window -> host:  { cmd: 'play', id } | { cmd: 'direct', addr } | { cmd: 'fav', id, on, name }
@@ -21,7 +21,7 @@
 //                    (state.servers[].manual: the address it was added as, or null)
 //   Where a server comes from (Servers' tabs): servers[].public (on the masterlist), .manual, .local (this PC),
 //                    .lan (local network), .fav, .recent, and .from: fav|manual|public|scan|recent, the first of them.
-//                    state.publicList: { open, tried, count, error } how the last masterlist fetch went
+//                    state.publicList: { open, tried, count, online, error } how the last masterlist fetch went
 //                    { cmd: 'public', on } the page shows Servers > Public (or left it): only then does the host
 //                    fetch the masterlist (on opening the tab, every minute while open, and on Refresh) and ask
 //                    its servers; meanwhile state.servers has none of them and publicList.count is the last count
@@ -317,8 +317,8 @@
     const empty = $('#empty');
     empty.hidden = rows.length > 0;
     if (!rows.length) empty.innerHTML = emptyText();
-    const shown = st.servers.filter(inView), on = shown.filter(alive);
-    $('#count').textContent = mac ? tn('mac.count', shown.length) : t('list.count', { online: on.length, playing: on.reduce((n, s) => n + s.players, 0) });
+    const shown = st.servers.filter(inView);
+    drawCount(shown);
     drawModes(shown);
     drawSortHeads();
     $('#sources').hidden = st.view !== 'all';
@@ -423,6 +423,18 @@
     const p = st.info.publicList || {};
     return p.open ? st.servers.filter(inSource('public')).length : p.tried ? p.count : '';
   };
+  // Beside the title: the tab's servers (as many as the tab says) and who plays on them; in Public, also how many
+  // people have VI:MP open, when the masterlist knows. Who plays is online too, so never fewer than those.
+  function drawCount(shown) {
+    const el = $('#count');
+    if (mac) { el.textContent = tn('mac.count', shown.length); return; }
+    const playing = shown.reduce((n, s) => n + s.players, 0);
+    const online = onTab('public') ? (st.info.publicList || {}).online : null;
+    const parts = [tn('count.servers', shown.length), tn('count.playing', playing)];
+    if (online != null) parts.push(tn('count.online', Math.max(online, playing)));
+    el.textContent = parts.join(' · ');
+    el.title = online != null ? t('count.online.title') : '';
+  }
   // A line under the tabs: what the tab is.
   function sourceNote() {
     if ((st.src || 'public') === 'public') {
@@ -472,7 +484,7 @@
     if (inRecent()) send({ cmd: 'recent_remove', addr: s.addr });
     else if (s.manual) send({ cmd: 'manual', addr: s.manual, on: false });
     // Gone from the list now; the host's next state agrees (see hide()).
-    const i = st.servers.indexOf(s);
+    const i = visible().indexOf(s);
     if (inRecent()) { st.gone.recent.add(s.addr); s.recent = false; } else { st.gone.manual.add(s.manual); s.manual = null; }
     if (st.sel === s.id) { const v = visible(); st.sel = v.length ? v[Math.min(i, v.length - 1)].id : null; }
     drawList();
@@ -582,6 +594,10 @@
     // Refreshes rebuild the panel. Only carry the password over for the same server.
     const previous = $('#join-pw');
     const focused = previous && previous === document.activeElement;
+    // The same for how far down the player scrolled.
+    const pane = d.querySelector('.body-pane');
+    const top = pane && d.dataset.server === s.id ? pane.scrollTop : 0;
+    d.dataset.server = s.id;
     d.innerHTML = `
       <div class="photo" style="${s.photo ? `background-image:url('${esc(s.photo)}')` : ''}"><div class="over"><div class="mode dmode"><i class="mdot ${m[1]}"></i>${esc([m[0], s.language].filter(Boolean).join(' · '))}${s.official ? `<span class="tag official">${esc(t('tag.official'))}</span>` : ''}</div><div class="title">${s.icon ? icon(s) : ''}<h2 class="${titleFit(s.name)}" title="${esc(s.name)}">${esc(s.name)}</h2></div></div></div>
       <div class="stripe"><i></i><i></i><i></i></div>
@@ -612,6 +628,7 @@
         input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
       }
     }
+    if (top) d.querySelector('.body-pane').scrollTop = top;
   }
 
   // ---- settings ----
@@ -653,7 +670,7 @@
     ['debug_key', KEY(['F11', 'F12', 'F1'])],
     ['scoreboard_key', KEY(['F4', 'F1', 'F12', 'none'])],
     ['map_key', KEY(['DOWN', 'UP', 'LEFT', 'RIGHT', 'none'])],
-    ['big_map_key', KEY(['none', 'M'])],
+    ['big_map_key', KEY(['M', 'J', 'K', 'L'])],
     ['weapon_pickup_key', KEY(['E', 'F', 'G', 'Q', 'none'])],
     ['weapon_drop_key', KEY(['none', 'X', 'Z', 'Q', 'G'])],
     ['passenger_key', KEY(['G', 'F', 'E', 'none'])],
@@ -814,6 +831,7 @@
     const h = st.info.host || {};
     const sp = String(h.spawn || h.defaultSpawn || '').split(',').map((x) => x.trim());
     st.hf = { ...h, advOpen: !!st.advOpen, spawnParts: [0, 1, 2, 3].map((i) => sp[i] ?? (i === 3 ? '0' : '')), ensure: [...(h.ensure || [])], convars: (h.convars || []).map((c) => [...c]), errors: {} };
+    $('#host-status').innerHTML = ''; // a hidden log loses its scroll: draw it again, at its end
     drawHost();
   }
   function drawHost() {
@@ -878,8 +896,19 @@
           <i data-mv="-1" title="${esc(t('host.res.up'))}">▲</i><i data-mv="1" title="${esc(t('host.res.down'))}">▼</i><i class="x" data-rm title="${esc(t('host.res.rm'))}">✕</i></div>`).join('')
       : `<div class="none">${esc(t('host.res.none'))}</div>`;
     const rest = avail.filter((r) => !f.ensure.includes(r));
+    // Each host state rebuilds this list, so carry over the name being typed.
+    const previous = $('#h-addres');
+    const focused = previous && previous === document.activeElement;
     $('#h-avail').innerHTML = `<small>${esc(t(avail.length ? 'host.res.avail' : 'host.res.empty'))}</small>${rest.map((r) => `<span data-add="${esc(r)}">${esc(r)}</span>`).join('')}
       <label class="field"><input id="h-addres" placeholder="${esc(t('host.res.add'))}" spellcheck="false"></label>`;
+    if (previous) {
+      const input = $('#h-addres');
+      input.value = previous.value;
+      if (focused) {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(previous.selectionStart, previous.selectionEnd, previous.selectionDirection);
+      }
+    }
   }
   function syncConvars() {
     document.querySelectorAll('#h-convars .cv').forEach((row, i) => { st.hf.convars[i] = [row.querySelector('.k').value, row.querySelector('.v').value]; });
@@ -895,7 +924,8 @@
     const run = h && h.running;
     const srv = run && st.servers.find((s) => s.local && String(s.addr).endsWith(`:${h.port}`));
     const state = run ? ['on', t('host.st.running')] : h && h.exit ? ['bad', t('host.st.stopped')] : ['', t('host.st.stopped')];
-    $('#host-status').innerHTML = `
+    const next = document.createElement('div');
+    next.innerHTML = `
       <div class="head"><small>${esc(t('host.st.yours'))}</small><div class="state ${state[0]}"><i></i>${esc(state[1])}</div>
         <span class="who">${run ? `<b>${esc(h.name)}</b> · ${esc(h.addr)}` : h && h.exit ? `${esc(h.name)} ${esc(h.exit)}.` : esc(t('host.st.off'))}</span></div>
       <div class="stripe"><i></i><i></i><i></i></div>
@@ -906,7 +936,14 @@
         ${h && h.log && h.log.length ? `<h3>${esc(t('host.st.log'))}</h3><div class="log">${h.log.map((l) => `<span>${esc(l)}</span>`).join('')}</div>` : ''}
       </div>
       <div class="enter">${run ? `<div class="btn2" id="h-play">${esc(t('host.st.play'))}</div><div class="btn2 stop" id="h-stop">${esc(t('host.st.stop'))}</div>` : ''}</div>`;
-    const lg = document.querySelector('#host-status .log'); if (lg) lg.scrollTop = lg.scrollHeight;
+    const panel = $('#host-status'), old = panel.querySelector('.log');
+    // At its end the log follows new lines; scrolled up, it stays where the player left it.
+    const top = old && old.scrollHeight - old.clientHeight - old.scrollTop > 4 ? old.scrollTop : null;
+    // Drawn on every host state: replace only the parts that changed, or text selected in the log is lost.
+    const parts = [...next.children];
+    if (panel.children.length !== parts.length) panel.replaceChildren(...parts);
+    else parts.forEach((el, i) => { if (!el.isEqualNode(panel.children[i])) panel.children[i].replaceWith(el); });
+    const lg = panel.querySelector('.log'); if (lg && lg !== old) lg.scrollTop = top ?? lg.scrollHeight;
   }
   // Reads the form into st.hf, checks it here (the host checks again), and marks what is wrong.
   function readHost() {
@@ -1385,17 +1422,17 @@
       <span class="end" title="${esc(t('foot.fan'))}">${esc(t('foot.fan'))}</span>`;
   }
 
-  // The client (vimp.asi, ViceHook and its loader) in one word, the worst of them: ready, installs or updates on
+  // The client (vimp.asi and its loader) in one word, the worst of them: ready, installs or updates on
   // Connect, or a problem in red. The host's long English lines are the tooltip. An older host sends no
   // clientParts: its lines then show as before.
   const CLIENT_ORDER = ['ready', 'other', 'missing', 'changed', 'absent'];
   function clientFooter(i) {
     const parts = Array.isArray(i.clientParts) ? i.clientParts : null;
     if (!parts || !parts.length) {
-      return `${i.client ? `<span>${th('foot.client', { client: i.client })}</span>` : ''}${i.vicehook ? `<span ${/^missing:/.test(i.vicehook) ? 'style="color:var(--danger)"' : ''}>ViceHook <b>${esc(i.vicehook)}</b></span>` : ''}`;
+      return i.client ? `<span>${th('foot.client', { client: i.client })}</span>` : '';
     }
     const worst = parts.reduce((w, p) => (CLIENT_ORDER.indexOf(p.state) > CLIENT_ORDER.indexOf(w) ? p.state : w), 'ready');
-    const tip = [i.client, i.vicehook && `ViceHook ${i.vicehook}`].filter(Boolean).join('\n');
+    const tip = i.client || '';
     const bad = worst === 'changed' || worst === 'absent';
     return `<span class="client${bad ? ' bad' : ''}" title="${esc(tip)}">${t(`foot.client.${CLIENT_ORDER.includes(worst) ? worst : 'other'}`)}</span>`;
   }
@@ -1952,12 +1989,13 @@
     }
     if (e.target.id === 'h-addres' && e.key === 'Enter') {
       const n = e.target.value.trim();
-      if (n && !st.hf.ensure.includes(n)) { st.hf.ensure.push(n); drawEnsure(); $('#h-addres').focus(); }
+      if (n && !st.hf.ensure.includes(n)) { st.hf.ensure.push(n); e.target.value = ''; drawEnsure(); $('#h-addres').focus(); }
       return;
     }
     if (e.target.closest && e.target.closest('#addsrv')) { if (e.key === 'Enter') addServer(); if (e.key === 'Escape') toggleAdd(false); return; }
     if (e.target.id === 'join-pw') { if (e.key === 'Enter') connect(); return; }
-    if (st.view === 'settings' || st.view === 'host') return;
+    // The keys below act on the server list: on any other page the picked server is not in sight.
+    if (st.view !== 'all') return;
     // Remove all waits for its button: Escape cancels, nothing else does anything meanwhile.
     if (st.confirm) { if (e.key === 'Escape') { st.confirm = null; drawConfirm(); } return; }
     if (e.key === 'Delete' && e.target.tagName !== 'INPUT') { const s = st.servers.find((x) => x.id === st.sel); if (s && removable(s)) removeOne(s); return; }
@@ -1965,7 +2003,7 @@
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       const v = visible(); const i = v.findIndex((s) => s.id === st.sel);
       const n = v[Math.min(v.length - 1, Math.max(0, i + (e.key === 'ArrowDown' ? 1 : -1)))];
-      if (n) { st.sel = n.id; drawList(); e.preventDefault(); }
+      if (n) { st.sel = n.id; drawList(); $('#rows tr.sel').scrollIntoView({ block: 'nearest' }); e.preventDefault(); }
     }
   });
 
@@ -2195,7 +2233,7 @@
       pub({ id: 'keys', name: 'Keys Cruisers', addr: '198.51.100.22:7788', sub: 'no answer since yesterday', mode: 'free', players: 0, slots: 32, ping: null, fav: true, from: 'fav' }),
       { id: 'old', name: '198.51.100.90:7788', addr: '198.51.100.90:7788', sub: '198.51.100.90:7788 · internet', mode: 'free', players: 0, slots: 0, ping: null, recent: true, from: 'recent' },
     ];
-    const publicList = kind === 'offline' ? { open: true, tried: true, count: 0, error: 'Could not resolve host: masterlist.vimp.app' } : { open: true, tried: true, count: servers.filter((x) => x.public).length, error: null };
+    const publicList = kind === 'offline' ? { open: true, tried: true, count: 0, error: 'Could not resolve host: masterlist.vimp.app' } : { open: true, tried: true, count: servers.filter((x) => x.public).length, online: 312, error: null };
     if (kind === 'offline') servers.forEach((x) => { x.public = false; });
     return { servers, publicList, current: '0.2.8-beta.5' };
   }
@@ -2204,10 +2242,10 @@
     const d = st.sample;
     // ?setup: a first run, with the quick setup.
     if (st.sampleSetup == null) st.sampleSetup = new URLSearchParams(location.search).has('setup');
-    window.vimp.state({ profile: 'Alex', setup: st.sampleSetup, settings: { language: st.sampleLang ?? I18N.pref, name: 'Alex', update_channel: (st.update || {}).channel || 'stable', ingame: { debug: '0', tag_range: '150', ui_scale: '1', voice: '1', voice_mode: 'ptt', voice_volume: '1', mic_gain: '1', voice_input_device: 'mic-2', voice_output_device: '', trace: '', trace_level: 'info', trace_snapshot_hz: '', trace_legacy_log: '1', trace_csv: '', car_copies_max: '96', stand_heading_deg: '6', jump_turn_pause_ms: '300', order_budget: '16', jump_vz_air: '1.2', duck_drop_m: '0.28', chat_lines: '7', chat_lines_typing: '12', chat_key: 'Enter', players_key: 'F3', voice_key: 'N', menu_key: 'F2', console_key: 'F8', debug_key: 'F11', scoreboard_key: 'F4', map_key: 'DOWN', big_map_key: 'none', weapon_pickup_key: 'E', weapon_drop_key: 'none', passenger_key: 'G', point_key: 'K'} },
+    window.vimp.state({ profile: 'Alex', setup: st.sampleSetup, settings: { language: st.sampleLang ?? I18N.pref, name: 'Alex', update_channel: (st.update || {}).channel || 'stable', ingame: { debug: '0', tag_range: '150', ui_scale: '1', voice: '1', voice_mode: 'ptt', voice_volume: '1', mic_gain: '1', voice_input_device: 'mic-2', voice_output_device: '', trace: '', trace_level: 'info', trace_snapshot_hz: '', trace_legacy_log: '1', trace_csv: '', car_copies_max: '256', stand_heading_deg: '6', jump_turn_pause_ms: '300', order_budget: '16', jump_vz_air: '1.2', duck_drop_m: '0.28', chat_lines: '7', chat_lines_typing: '12', chat_key: 'Enter', players_key: 'F3', voice_key: 'N', menu_key: 'F2', console_key: 'F8', debug_key: 'F11', scoreboard_key: 'F4', map_key: 'DOWN', big_map_key: 'M', weapon_pickup_key: 'E', weapon_drop_key: 'none', passenger_key: 'G', point_key: 'K'} },
       // ?client=missing (or other, changed, absent): the footer's word for the client.
-      ...((c) => (c ? { game: 'vodka · vodka-release', client: `vimp.asi ${c === 'missing' ? 'missing, installs on Connect' : c}`, vicehook: c === 'missing' ? 'missing, installs on Connect' : 'ready', clientParts: [{ name: 'ViceHook', state: c === 'missing' ? 'missing' : 'ready' }, { name: 'vimp.asi', state: c }] }
-        : { game: 'larp 1.3.0 · GTA VI 1.0.2.1', client: 'vimp.asi ready', vicehook: 'ready', clientParts: [{ name: 'ViceHook', state: 'ready' }, { name: 'vimp.asi', state: 'ready' }] }))(new URLSearchParams(location.search).get('client')),
+      ...((c) => (c ? { game: 'vodka · vodka-release', client: `vimp.asi ${c === 'missing' ? 'missing, installs on Connect' : c}`, clientParts: [{ name: 'vimp.asi', state: c }] }
+        : { game: 'larp 1.3.0 · GTA VI 1.0.2.1', client: 'vimp.asi ready', clientParts: [{ name: 'vimp.asi', state: 'ready' }] }))(new URLSearchParams(location.search).get('client')),
       host: { name: "Alex's server", port: 7788, lan: false, max: 32, password: '', spawn: '-2283.9,-5936.5,2.9,0', defaultSpawn: '-2283.9,-5936.5,2.9,0', resources: '',
         ensure: ['chat', 'hello'], convars: [['game_mode', 'freeroam']], path: 'C:\\Users\\alex\\AppData\\Roaming\\ViMP\\server\\server.cfg', saved: true,
         resdir: 'C:\\Users\\alex\\AppData\\Roaming\\ViMP\\server\\resources', available: ['chat', 'hello', 'pma-voice', 'spawnmanager'],
@@ -2269,7 +2307,7 @@
       const game = !layer.ok ? first : m.game.trim() ? (/\.exe$/i.test(m.game) ? { ok: true, text: 'game_scarlett_master.exe picked.', path: m.game.trim(), auto: false } : { ok: false, text: `${m.game} is not a file.` })
         : /vodka/i.test(p) ? { ok: true, text: 'Found by itself: D:\\XboxGames\\GTA VI\\Content\\game_scarlett_master.exe', path: 'D:\\XboxGames\\GTA VI\\Content\\game_scarlett_master.exe', auto: true }
         : { ok: false, text: `${names[fam]} does not say where the game is: pick game_scarlett_master.exe.` };
-      const client = layer.ok ? { ok: true, text: `ViceHook.dll, vimp.asi: VI:MP puts them in ${layer.mods} when you connect.` } : first;
+      const client = layer.ok ? { ok: true, text: `vimp.asi: VI:MP puts it in ${layer.mods} when you connect.` } : first;
       const n = m.name.replace(/[=[\];#"]/g, '').trim().slice(0, 24);
       const name = !n ? { ok: false, text: 'Type a name: up to 24 letters and numbers.' } : { ok: true, text: `The others see ${n} over your head and in the player list.`, value: n };
       later(() => window.vimp.setupCheck({ seq: m.seq, layer, game, client, name }));

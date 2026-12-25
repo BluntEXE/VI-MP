@@ -158,6 +158,11 @@ int main() {
         // WM_KEYDOWN's lParam: repeat count 1, scan 0x1E, extended, previous state down.
         const LPARAM lp = 1 | (0x1E << 16) | (1 << 24) | (1 << 30);
         check(keyBits('A', lp) == (0x41u | 0x1Eu << 8 | 1u << 16 | 1u << 17), "vk, scan, extended and repeat");
+        check(!keyLost(true, true) && keyLost(true, false) && !keyLost(false, false), "a key held for the page is let go when the game is left");
+        check(!buttonLost(true, true, false, true), "a button released over the game: its message comes");
+        check(buttonLost(true, true, false, false) && !buttonLost(true, true, true, false), "a drag out of the window ends with the release");
+        check(buttonLost(true, false, false, true) && !buttonLost(true, false, true, true) && !buttonLost(false, false, false, false),
+              "a button released in another program");
         check(buttonOf(WM_RBUTTONDBLCLK, 0) == 1 && buttonOf(WM_MBUTTONUP, 0) == 2, "right and middle");
         check(buttonOf(WM_XBUTTONDOWN, MAKEWPARAM(0, XBUTTON2)) == 4 && buttonOf(WM_XBUTTONDOWN, MAKEWPARAM(0, XBUTTON1)) == 3,
               "back and forward");

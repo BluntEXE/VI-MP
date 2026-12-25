@@ -46,6 +46,20 @@ inline bool read(const std::vector<uint8_t>& b, Msg& m) {
     return m.model != 0;
 }
 
+// How often broken objects are told (W4): the server takes 8 a second from a player, 16 at once, and drops the rest. One
+// past that was marked as told and never told again: it waits for the next look now.
+struct Pace {
+    float left = 12.f;
+    uint64_t at = 0;
+    bool take(uint64_t now, float perS = 6.f, float most = 12.f) {
+        if (at) left = std::fmin(most, left + perS * static_cast<float>(now - at) / 1000.f);
+        at = now;
+        if (left < 1.f) return false;
+        left -= 1.f;
+        return true;
+    }
+};
+
 struct Params {
     float startM = 0.25f;     // moved this far from where it stood: it was knocked
     float nudgeM = 0.05f;     // ... or this far, when it also turned tipRad (a cone that tips over)

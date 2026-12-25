@@ -249,8 +249,12 @@ void keyRows(std::vector<Opt>& o) {
                        {{"F8", "F8"}, {"F1", "F1"}, {"F12", "F12"}});
     c.page = 0;
     o.push_back(c);
-    Opt m = restartRow("big_map_key", "Keys", "Big map", "Opens the game's map (game 1.0.2.1). Takes effect when the game starts again.", "none",
-                       {{"none", "None"}, {"M", "M"}});
+    Opt m = restartRow("big_map_key", "Keys", "Big map", "Opens and closes the game's map (game 1.0.2.1). Takes effect when the game starts again.", "M",
+                       {{"M", "M"}, {"J", "J"}, {"K", "K"}, {"L", "L"}});
+    m.get = [get = m.get] {  // none, what a vimp.ini from before had: M (mapkey.h)
+        std::string v = get();
+        return keyByName(v) ? v : std::string("M");
+    };
     m.page = 0;
     o.push_back(m);
 }
@@ -306,7 +310,7 @@ void debugRows(std::vector<Opt>& o) {
     o.push_back(dtoggle("veh_wreck", V, "Wrecks", "A car that blows up in its driver's game blows up in yours.", &g_cfg.vehWreck));
     o.push_back(dtoggle("car_park", V, "Parked cars stay", "A car you leave behind stays in everyone's game.", &g_cfg.carPark));
     o.push_back(modes("car_copies_max", V, "Car copies at most", "The most cars of other players made at once; the farthest wait.", &g_cfg.carCopiesMax,
-                      {{"16", "16"}, {"32", "32"}, {"64", "64"}, {"96", "96"}, {"128", "128"}}));
+                      {{"16", "16"}, {"32", "32"}, {"64", "64"}, {"96", "96"}, {"128", "128"}, {"256", "256"}}));
     o.push_back(dtoggle("veh_parts", V, "Vehicle damage", "Doors, tyres, windows, body and engine health.", &g_cfg.vehParts));
 
     const char* O = "Outfits";
@@ -676,7 +680,9 @@ void openMenu(int page) {
     if (page == kServers && (!lobby::g_readAt || GetTickCount64() - lobby::g_readAt > 60000)) lobby::refresh();
 }
 
-void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
+void onKey(const vimp::gamehost::input::KeyEvent& event) {
+    const auto key = event.key;
+    const bool wasDown = event.wasDown, isUp = event.isUp;
     // In-game pages: a page holding the keyboard gets the keys, not us (the page window in front
     // used to keep them from the game's window).
     if (!isUp && nui::keyboardTaken()) return;
@@ -746,7 +752,7 @@ void mediaFrame() {
 void load() {
     if (int vk = keyByName(iniString("menu_key", "F2"))) g_menuKey = vk;
     readAll();
-    keyboardHandlerRegister(onKey);
+    vimp::gamehost::input::Active::subscribe<onKey>();
     logf("settings: menu on %s, %zu rows, watching %s", keyName(g_menuKey).c_str(), opts().size(), iniPath().c_str());
 }
 
@@ -768,14 +774,14 @@ void frame(uint64_t now) {
     }
     if (!g_open) {
         if (g_closingKey || g_holdFrames > 0) {
-            blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
+            vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboardAndPadNavigation);
             // Missed the release (the window lost focus): let go once the key is up.
             if (g_closingKey && !(GetAsyncKeyState(static_cast<int>(g_closingKey)) & 0x8000) && g_closingKey < 0xC0) { g_closingKey = 0; g_holdFrames = 10; }
             if (!g_closingKey && --g_holdFrames <= 0) ui::g_menuOpen = false;
         }
         return;
     }
-    blockGameInput(VH_BLOCK_KEYBOARD | VH_BLOCK_PAD_NAV);
+    vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboardAndPadNavigation);
     kit::MenuView v;
     v.keyName = keyName(g_menuKey);
     v.title = kPageTitle[g_page];

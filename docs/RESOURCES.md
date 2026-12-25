@@ -71,6 +71,10 @@ end
   `GetResourceMetadata(res, 'resource_type_extra', 0)` is `{"gameTypes":{"freeroam":true}}`.
 - It has `table`, `string`, `math`, `utf8`, `coroutine` and `json`: no files, no system, none of the server's functions,
   and it is stopped if it runs for too long.
+- **File patterns**: `*` is any run of characters within one folder, `?` one character, `**` any number of folders. None
+  of them goes into `node_modules`, so `web/**/*` does not send a page's npm or Bun packages to the players, and the server
+  does not read them when it starts. A page that uses a file straight from there names the folder:
+  `web/node_modules/vue/dist/*`. Server JS still finds its packages with `require`, without listing them.
 - **A manifest with an error** (a missing comma, an apostrophe inside `'...'`) is read as plain text instead, as
   older servers read all of them, and the console says the line to correct: `resource shop: its manifest has an error and was
   read as plain text: fxmanifest.lua:5: ...`. Plain text does not know variables, loops or conditions.

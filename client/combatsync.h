@@ -98,7 +98,7 @@ bool often(uint32_t n) { return n <= 8 || (n & (n - 1)) == 0; }
 
 bool lookupsOk() {
     if (g_lookups >= 0) return g_lookups == 1;
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_base) { g_lookups = 0; logf("combat: no game image: copies' damage and health are left alone"); return false; }
     for (const GameFn* f : {&kHealthPart, &kPedParts[kFlagsPart], &kPedParts[kDamagePart]})
         if (!headMatches(g_base, *f)) {
@@ -122,6 +122,16 @@ bool hasPart(Ped p, const GameFn& f) {
 bool hasHealth(Ped p) { return hasPart(p, kHealthPart); }
 bool hasDamage(Ped p) { return hasPart(p, kPedParts[kDamagePart]); }
 bool hasFlags(Ped p) { return hasPart(p, kPedParts[kFlagsPart]); }
+// SET_ENTITY_HEALTH may be used on it. Nobody of the street has a health part until something hurts them, and the native
+// makes it: for a person that works, for an animal the game hangs for good (24-12: every time without the part, and never
+// in 6 with it).
+bool healthSettable(Ped p) { return hasFlags(p) && (hasHealth(p) || PED::IS_PED_HUMAN(p)); }
+// The other way to kill an animal: damage of no weapon, which gives most of them the part. Asked again until it is dead.
+void killBareAnimal(Ped p) {
+    __try { PED::APPLY_DAMAGE_TO_PED(p, 1000, -1, Entity{}, TRUE, 0); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+}
+// The game may be asked who hurt it (combat.h recordReadable).
+bool canAskWhoHurt(Ped p) { return combat::recordReadable(hasDamage(p), hasHealth(p), hasFlags(p)); }
 
 // Our own ped's health, given or set.
 void setHealth(Ped p, int h, Entity killer) { ENTITY::SET_ENTITY_HEALTH(p, std::max(0, h), killer, TRUE, TRUE); }
@@ -213,7 +223,7 @@ void tame(uint16_t id, Remote& rm) {
         // Only what our own player does hurts it (shots, blows, explosions and the car it drives: each still counts,
         // 22-12). The others' shots and blows are shown here with real ones: a "0 damage" bullet took the weapon's own
         // damage and, at the head, the life of a copy whose player was alive. That player's health comes in the stream.
-        if (!npc) vh::invoke<void>(kOnlyDamagedByPlayer, rm.ped, TRUE);
+        if (!npc) gta::invoke<void>(kOnlyDamagedByPlayer, rm.ped, TRUE);
     } else {
         ENTITY::SET_ENTITY_INVINCIBLE(rm.ped, TRUE);
     }
@@ -251,26 +261,26 @@ void hello() {
 constexpr uint64_t kPlayPain = 0xFC75A31343651E99ull, kApplyForce = 0xCCC0F63B0EA170A2ull;
 bool guardedPain(Ped me) {
     __try {
-        vh::invoke<void>(kPlayPain, me, 1, 0.0f, FALSE, FALSE);  // PLAY_PAIN
+        gta::invoke<void>(kPlayPain, me, 1, 0.0f, FALSE, FALSE);  // PLAY_PAIN
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedPush(Ped me, Vector3 force) {
     __try {
-        vh::invoke<void>(kApplyForce, me, 1, force, Vector3{}, 0, FALSE, TRUE, TRUE, FALSE, TRUE);  // APPLY_FORCE_TO_ENTITY
+        gta::invoke<void>(kApplyForce, me, 1, force, Vector3{}, 0, FALSE, TRUE, TRUE, FALSE, TRUE);  // APPLY_FORCE_TO_ENTITY
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 // Whether a blow pushes this ped (combat::blowPushes).
 bool onItsFeet(Ped p) {
-    return combat::blowPushes(PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) != 0, PED::IS_PED_RAGDOLL(p) != 0,
-                              PED::IS_PED_CLIMBING(p) != 0, PED::IS_PED_SWIMMING(p) != 0);
+    return combat::blowPushes(pedread::read(p, pedread::State::in_any_vehicle) != 0, pedread::read(p, pedread::State::ragdoll) != 0,
+                              pedread::read(p, pedread::State::climbing) != 0, pedread::read(p, pedread::State::swimming) != 0);
 }
 void blowFelt(Ped me, Entity by, int dmg) {
     static int pain = -1, push = -1;  // -1 not looked up, 0 off, 1 on
     if (g_cfg.meleeReact <= 0) return;
-    if (pain < 0) pain = nativeExists(kPlayPain) ? 1 : 0;
-    if (push < 0) push = nativeExists(kApplyForce) ? 1 : 0;
+    if (pain < 0) pain = vimp::gamehost::has_native({kPlayPain}) ? 1 : 0;
+    if (push < 0) push = vimp::gamehost::has_native({kApplyForce}) ? 1 : 0;
     if (pain == 1 && !guardedPain(me)) {
         pain = 0;
         logf("combat: PLAY_PAIN faulted (guarded): no cry on a blow from now on");
@@ -287,7 +297,7 @@ void blowFelt(Ped me, Entity by, int dmg) {
     }
 }
 
-// The armour on each body part of our ped, and setting a part back. ViceHook's list calls the first VI_GET_PED_VITAL
+// The armour on each body part of our ped, and setting a part back. the NativeDB's list calls the first VI_GET_PED_VITAL
 // and has the second unnamed; rage.tools' names (_GET_PED_ARMOUR_ON_BODY_PART, _FORCE_SET_PED_ARMOUR_ON_BODY_PART)
 // fit the exe: the getter reads part `part` of the ped's armour records and answers -1.0 when no piece is on it
 // (game+0x4BEA900); the setter, with its last argument false, stores the value (game+0x4BE2490) and does nothing on a
@@ -297,7 +307,7 @@ bool g_armourBroken = false;
 bool readArmour(Ped me, float (&parts)[combat::kArmourParts]) {
     if (g_armourBroken) return false;
     __try {
-        for (int i = 0; i < combat::kArmourParts; ++i) parts[i] = vh::invoke<float>(kArmourOnPart, me, i);
+        for (int i = 0; i < combat::kArmourParts; ++i) parts[i] = gta::invoke<float>(kArmourOnPart, me, i);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_armourBroken = true;
@@ -307,7 +317,7 @@ bool readArmour(Ped me, float (&parts)[combat::kArmourParts]) {
 bool writeArmour(Ped me, const float (&parts)[combat::kArmourParts], const float (&was)[combat::kArmourParts]) {
     __try {
         for (int i = 0; i < combat::kArmourParts; ++i)
-            if (parts[i] != was[i]) vh::invoke<void>(kSetArmourOnPart, me, parts[i], i, FALSE);
+            if (parts[i] != was[i]) gta::invoke<void>(kSetArmourOnPart, me, parts[i], i, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_armourBroken = true;
@@ -333,7 +343,8 @@ int armourTakes(Ped me, int dmg, uint16_t from) {
 
 // ---- the stun gun (C17, stun.h) ------------------------------------------------------------------------------------
 // IS_PED_BEING_STUNNED (ped, int): 0, any stun. Down as a copy is put down (animsync.h): TASK_KNOCKED_OUT until told, then
-// its duration set to 0 and the tasks cleared. Guarded: a fault ends stuns here, and a hurt stays a hurt.
+// its duration set to 0 and the tasks cleared. Not "for good" (its last argument): seen in the game (24-12), we then lay on
+// until something else cleared our tasks. Guarded: a fault ends stuns here, and a hurt stays a hurt.
 stun::Down g_stun;
 Ped g_stunPed{};
 bool g_stunBroken = false;
@@ -344,16 +355,16 @@ void stunBroke(const char* what) {
 }
 bool readStunned(Ped p, bool& on) {
     __try {
-        on = vh::invoke<BOOL>(0x4BEC7117B045331Cull, p, 0) != FALSE;  // IS_PED_BEING_STUNNED
+        on = gta::invoke<BOOL>(0x4BEC7117B045331Cull, p, 0) != FALSE;  // IS_PED_BEING_STUNNED
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool stunOrder(Ped me, bool down) {
     __try {
         if (down) {
-            TASK::TASK_KNOCKED_OUT(me, -1, TRUE);
+            TASK::TASK_KNOCKED_OUT(me, anim::kKnockedMs, FALSE);
         } else {
-            vh::invoke<void>(0x1E908484004ADF5Cull, me, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
+            gta::invoke<void>(0x1E908484004ADF5Cull, me, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
             TASK::CLEAR_PED_TASKS(me, FALSE, FALSE);
         }
         return true;
@@ -362,10 +373,10 @@ bool stunOrder(Ped me, bool down) {
 // Each frame: our own ped, stunned by another player.
 void stunStep(Ped me, uint64_t now) {
     if (!g_stun.hitAt && !g_stun.downAt) return;
-    bool able = me.valid() && me == g_stunPed && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE);
+    bool able = me.valid() && me == g_stunPed && !ENTITY::IS_ENTITY_DEAD(me) && !pedread::read(me, pedread::State::in_any_vehicle);
     bool down = false;
     if (able && !g_stunBroken && !readStunned(me, down)) stunBroke("IS_PED_BEING_STUNNED");
-    if (able) down = down || PED::IS_PED_RAGDOLL(me) != FALSE;
+    if (able) down = down || pedread::read(me, pedread::State::ragdoll) != FALSE;
     uint32_t left = g_stun.left;
     stun::Do what = g_stun.step(able, down, now);
     if (g_stun.left != left) logf("stun: the game put us down by itself (%u so far)", g_stun.left);
@@ -398,7 +409,7 @@ bool stunTell(stun::Fire& f, Ped copy, bool fired, bool hitTold, uint64_t now) {
 blast::Down g_blast;
 Ped g_blastPed{};
 void blastThrow(Ped me, uint16_t from, int dmg, uint64_t now) {
-    if (g_stunBroken || g_stun.downAt || PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) return;
+    if (g_stunBroken || g_stun.downAt || pedread::read(me, pedread::State::in_any_vehicle)) return;
     Vector3 c = ENTITY::GET_ENTITY_COORDS(me, FALSE);
     const float at[3] = {c.x, c.y, c.z};
     float v[3];
@@ -412,7 +423,7 @@ void blastThrow(Ped me, uint16_t from, int dmg, uint64_t now) {
 }
 void blastStep(Ped me, uint64_t now) {
     if (!g_blast.at) return;
-    const bool able = me.valid() && me == g_blastPed && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE);
+    const bool able = me.valid() && me == g_blastPed && !ENTITY::IS_ENTITY_DEAD(me) && !pedread::read(me, pedread::State::in_any_vehicle);
     if (g_blast.up(able, now) && !g_stun.downAt && !stunOrder(me, false)) stunBroke("getting us up");
 }
 
@@ -424,7 +435,7 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     std::memcpy(&dmg, b.data() + 2, 2);
     std::memcpy(&weapon, b.data() + 4, 8);
     ++g_n.hurts;
-    Ped me = PLAYER::PLAYER_PED_ID();
+    Ped me = pedread::local_ped();
     const int life = combat::lifeSaid(b, combat::kHitLifeAt);
     if (life >= 0 && me.valid() && life != g_lives.look(ENTITY::IS_ENTITY_DEAD(me) != 0)) {
         if (often(++g_n.hurtsLate)) logf("combat: hurt by player %u (%u damage) not taken: thrown at another life of ours (%u so far)", from, dmg, g_n.hurtsLate);
@@ -452,7 +463,7 @@ void onHurt(const std::vector<uint8_t>& b, uint64_t now) {
     bool blow = w32 && combat::isMelee(arm::normalize(w32));
     if (blow) blowFelt(me, by, dmg);
     else if (!stun::isStunGun(weapon)) blastThrow(me, from, dmg, now);
-    if (stun::isStunGun(weapon) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) && g_stun.hit(now)) {
+    if (stun::isStunGun(weapon) && !pedread::read(me, pedread::State::in_any_vehicle) && g_stun.hit(now)) {
         g_stunPed = me;
         logf("stun: player %u's stun gun reached us", from);
     }
@@ -523,7 +534,7 @@ constexpr float kReactShotM = 2.5f, kReactReachM = 2.2f, kFlinchFromM = 6.0f;
 constexpr uint64_t kFlinch = 0xD4EBCC4AF61C873Aull;
 bool guardedFlinch(Ped p, Vector3 from) {
     __try {
-        vh::invoke<void>(kFlinch, p, from, 0.0f);
+        gta::invoke<void>(kFlinch, p, from, 0.0f);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -574,9 +585,9 @@ void hitReact(uint16_t id, Remote& rm, Track& t, uint64_t now) {
     int owner = rm.haveHealth ? rm.health : 0;
     int drop = t.react.update(owner, rm.haveHealth && rm.dead, t.health.oursAt, now);
     if (!drop || ENTITY::IS_ENTITY_DEAD(rm.ped)) return;
-    if (pain < 0) pain = nativeExists(kPlayPain) ? 1 : 0;
-    if (push < 0) push = nativeExists(kApplyForce) ? 1 : 0;
-    if (bend < 0) bend = nativeExists(kFlinch) ? 1 : 0;
+    if (pain < 0) pain = vimp::gamehost::has_native({kPlayPain}) ? 1 : 0;
+    if (push < 0) push = vimp::gamehost::has_native({kApplyForce}) ? 1 : 0;
+    if (bend < 0) bend = vimp::gamehost::has_native({kFlinch}) ? 1 : 0;
     bool cried = false, pushed = false, flinched = false;
     if (pain == 1) {
         cried = guardedPain(rm.ped);
@@ -587,8 +598,8 @@ void hitReact(uint16_t id, Remote& rm, Track& t, uint64_t now) {
     }
     Vector3 v = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE), from{};
     bool known = hitFrom(id, v, now, from);
-    bool busy = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) || PED::IS_PED_RAGDOLL(rm.ped) ||
-                PED::IS_PED_CLIMBING(rm.ped) || PED::IS_PED_SWIMMING(rm.ped);
+    bool busy = pedread::read(rm.ped, pedread::State::in_any_vehicle) || pedread::read(rm.ped, pedread::State::ragdoll) ||
+                pedread::read(rm.ped, pedread::State::climbing) || pedread::read(rm.ped, pedread::State::swimming);
     bool still = busy || rm.stance != 0;
     if (bend == 1 && !busy) {
         flinched = flinch(rm.ped, v, known ? &from : nullptr);
@@ -635,6 +646,7 @@ void reactStep(uint64_t now) {
 void killCopy(Ped ped, uint16_t id, bool hp) {
     if (!hp) {
         if (!hasFlags(ped)) return;  // simplified, far away: tried again next frame
+        if (!healthSettable(ped)) return killBareAnimal(ped);
         ENTITY::SET_ENTITY_HEALTH(ped, 1, Entity{}, TRUE, FALSE);
         const bool given = hasHealth(ped);
         const char* what = given ? "given one, to die with its player" : "none given yet";
@@ -649,7 +661,7 @@ struct GameCopy : combat::CopyView {
     Ped ped, me;
     Vehicle car;
     uint16_t id = 0;
-    bool dmg = false, hp = false;
+    bool dmg = false, hp = false;  // dmg: the game may be asked who hurt it
     bool quiet = false;  // a shared person's copy with no health part: no set, nothing said
     combat::Wound wound;  // as this frame found it
     bool falls = false;   // told to lie down, it does not yet
@@ -693,17 +705,17 @@ void noteMe(Ped me, uint64_t now) {
         Vector3 c = ENTITY::GET_ENTITY_COORDS(me, FALSE);
         m.pos[0] = c.x, m.pos[1] = c.y, m.pos[2] = c.z;
         m.weapon = arm::normalize(currentWeapon(me));
-        m.inVehicle = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) != 0;
+        m.inVehicle = pedread::read(me, pedread::State::in_any_vehicle) != 0;
         m.melee = g_melee.on;  // animsync.h: IS_PED_IN_MELEE_COMBAT, checked 10 times a second
         const MeleeNow our = meleeNow(me);
         m.blow = our.move && !our.reaction;
-        if (PED::IS_PED_SHOOTING(me)) {
+        if (pedread::read(me, pedread::State::shooting)) {
             m.shot = true;
             aimPoint(m.to);
             combat::muzzle(m.pos, m.to, m.from);
         }
         if (m.inVehicle) {
-            Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE) /* GET_VEHICLE_PED_IS_USING */;
+            Vehicle v = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE) /* GET_VEHICLE_PED_IS_USING */;
             if (v.valid() && pedInSeat(v, -1) == me) {
                 Vector3 vc = ENTITY::GET_ENTITY_COORDS(v, FALSE);
                 m.driving = true;
@@ -788,7 +800,7 @@ void step(Ped me, uint64_t now) {
     Vehicle car{};
     if (report || npcReport) {
         weapon = wsync::sendable(me, currentWeapon(me));
-        if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) car = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+        if (pedread::read(me, pedread::State::in_any_vehicle)) car = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
     }
     combat::Config cfg;
     cfg.report = cfg.mirror = report;
@@ -822,11 +834,11 @@ void step(Ped me, uint64_t now) {
         g.id = id;
         g.me = me;
         g.car = car;
-        g.dmg = hasDamage(rm.ped);
+        g.dmg = canAskWhoHurt(rm.ped);
         g.hp = hasHealth(rm.ped);
         if (g.hp) g.wound = readWound(rm.ped);
         // (Told by drive(), whose clock was read after ours this frame.)
-        g.falls = rm.stance == 1 && now < rm.downToldAt + anim::kDownTakesMs && !PED::IS_PED_RAGDOLL(rm.ped);
+        g.falls = rm.stance == 1 && now < rm.downToldAt + anim::kDownTakesMs && !pedread::read(rm.ped, pedread::State::ragdoll);
         if (npc && !g.hp) {
             // A shared person's copy the game gave no health part (12-12 test of 0.2.8-beta.1: most of them; the owner's
             // health was tried on them every pass, 1024 times in 45 s, and never held). Its owner's health is not put
@@ -952,7 +964,7 @@ void shotSkipped(uint16_t id, Remote& rm, ShotSkip why) {
 bool bulletWeapon(Hash w) {
     if (!w) return true;
     __try {
-        return vh::invoke<BOOL>(0x114246A28FA41D68ull, w) != 0;  // IS_WEAPON_A_GUN
+        return gta::invoke<BOOL>(0x114246A28FA41D68ull, w) != 0;  // IS_WEAPON_A_GUN
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return true;
     }
@@ -974,7 +986,7 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     if (ENTITY::IS_ENTITY_DEAD(rm.ped)) return shotSkipped(id, rm, SKIP_DEAD);
     // shot_vehicle=1: a shot from a car (a drive-by) is shown too, passing through the copy's own car; 0: skipped,
     // as before 0.2.7-beta.5 (its player's game sent it all along).
-    bool inCar = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) != 0;
+    bool inCar = pedread::read(rm.ped, pedread::State::in_any_vehicle) != 0;
     if (inCar && !g_cfg.shotVehicle) return shotSkipped(id, rm, SKIP_VEHICLE);
     if (!std::isfinite(at[0]) || !std::isfinite(at[1]) || !std::isfinite(at[2])) return shotSkipped(id, rm, SKIP_BAD);
     if (rm.sync.lastShotT && tdiff(rm.sync.shotT, rm.sync.lastShotT) < 40) return shotSkipped(id, rm, SKIP_TOO_SOON);
@@ -993,7 +1005,7 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     if (inCar) {
         if (!bullet) return;
         // No turning a seated ped, no aim order: from its hand (or its weapon's muzzle), its car left out of the way.
-        Entity car = vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
+        Entity car = gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
         Entity gun{};
         bool fromMuzzle = aimsync::muzzle(rm.ped, copy, at, hand, gun);
         if (!fromMuzzle) ++rm.sync.fromHand;
@@ -1051,12 +1063,12 @@ void burstShot(uint16_t id, Remote& rm, const float shootAt[3], uint64_t now) {
     const bool haveLive = rm.aiming && aim::resolvedAt(ain, rm.aimPrev, rm.aimPrevWhen, now, g_cfg.aimExtrapMs,
                                                        g_rates.everyMs(syncrates::kAim), copy, live);
     burst::shotTarget(shootAt, haveLive, live, at);
-    bool inCar = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) != 0;
+    bool inCar = pedread::read(rm.ped, pedread::State::in_any_vehicle) != 0;
     float hand[3], h = 0;
     combat::gunHand(copy, at, hand, h);
     Entity gun{};
     aimsync::muzzle(rm.ped, copy, at, hand, gun);
-    Entity ignore = inCar ? vh::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE) : gun;  // GET_VEHICLE_PED_IS_USING
+    Entity ignore = inCar ? gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE) : gun;  // GET_VEHICLE_PED_IS_USING
     Hash w = static_cast<Hash>(rm.weapon & 0xFFFFFFFFull);
     MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY(vec(hand[0], hand[1], hand[2]), vec(at[0], at[1], at[2]), 0, TRUE,
                                                           w ? w : kDefaultGun, Entity{}, TRUE, -1.0f, FALSE, ignore, Entity{});
@@ -1082,7 +1094,7 @@ void burstStep(uint64_t now) {
         const auto next = it->second.shots.step(now);
         burstDrops(it->first, next.expired, g_burstCounts.expired, "playback deadline");
         if (next.fire) {
-            if (!g_cfg.shotVehicle && PED::IS_PED_IN_ANY_VEHICLE(r->second.ped, FALSE, FALSE, FALSE))
+            if (!g_cfg.shotVehicle && pedread::read(r->second.ped, pedread::State::in_any_vehicle))
                 burstDrops(it->first, 1, g_burstCounts.invalidated, "vehicle shots disabled");
             else
                 burstShot(it->first, r->second, next.at, now);

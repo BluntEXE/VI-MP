@@ -137,7 +137,7 @@ with MetalSharp Wine, client 0.3.5-beta.9 against a loopback server:
 - Resource pages are drawn over the game and take the mouse and the keyboard (the Derby HUD and a
   test page with a text box).
 - VI:MP's own chat and status bar are not drawn: under Wine the plugin logs
-  `overlay: no Direct2D DC target`. That needs a change in ViceHook, not in the launcher.
+  `overlay: no Direct2D DC target`. That needs a change in the client's overlay (`client/host/overlay.cpp`), not in the launcher.
 - Two faults were in VODKA, not here, and need changes there. Its own tags set as private data on
   D3D12 resources end the game about one launch in four (`signal 11` in a thread Wine did not
   create, when D3DMetal frees a resource on Metal's completion thread). And with `-skipToIIS` the

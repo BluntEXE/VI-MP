@@ -6,7 +6,7 @@
 // "no" for now, nothing is kept, and the same page asks nobody again for another minute. Allowed and blocked are kept in
 // a file, one line each: server, resource, `mic` or `cam`, `allow` or `block`, with tabs between.
 //
-// The menu's keys come on ViceHook's input thread, the rest on the script thread: everything takes the lock.
+// The menu's keys come on the host's input thread, the rest on the script thread: everything takes the lock.
 #pragma once
 
 #include <algorithm>

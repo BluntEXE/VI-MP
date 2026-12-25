@@ -117,7 +117,7 @@ impl Mouse {
         match kind {
             "move" => {
                 (self.x, self.y) = (num(a)?, num(b)?);
-                Some(format!(r#"{{"type":"mouseMoved","x":{},"y":{},"buttons":{}}}"#, self.x, self.y, self.held))
+                Some(format!(r#"{{"type":"mouseMoved","x":{},"y":{},"button":"{}","buttons":{}}}"#, self.x, self.y, crate::nui_surface::held_button(self.held), self.held))
             }
             "down" => {
                 let (n, name, bit) = button(a)?;
@@ -577,7 +577,7 @@ mod tests {
     #[test]
     fn the_scripts_mouse_becomes_mouse_events() {
         let mut m = Mouse::default();
-        assert_eq!(m.event("move", "10", "20.7", 0).unwrap(), r#"{"type":"mouseMoved","x":10,"y":20,"buttons":0}"#);
+        assert_eq!(m.event("move", "10", "20.7", 0).unwrap(), r#"{"type":"mouseMoved","x":10,"y":20,"button":"none","buttons":0}"#);
         assert_eq!(
             m.event("down", "left", "", 0).unwrap(),
             r#"{"type":"mousePressed","x":10,"y":20,"button":"left","buttons":1,"clickCount":1}"#

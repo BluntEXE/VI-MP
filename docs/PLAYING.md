@@ -49,8 +49,8 @@ VI:MP is not code-signed yet, so Windows SmartScreen may say "Windows protected 
 
 1. Open VI:MP. The first time, a quick setup asks which build you play with (larp, VIctory or Darner), its folder,
    the game exe if the build does not know it, and your player name. Later: Settings > Run quick setup.
-2. The window puts `ViceHook.dll` and `vimp.asi` into the layer's `mods\` folder (and `vimp.ini` the first time),
-   and does it again before each Connect when they are missing or another version. The footer shows their state. If
+2. The window puts `vimp.asi` into the layer's `mods\` folder (and `vimp.ini` the first time),
+   and does it again before each Connect when it is missing or another version. The footer shows its state. If
    it cannot (an open game holds an older copy, for example), it says why before the game starts.
 3. Pick a server in the list (public servers, the ones you added, the ones on this PC and on your local network,
    with players and ping), or type `IP:port` in "Direct connect". If it is locked, type its password.
@@ -95,14 +95,14 @@ menu): VI:MP does not set them.
 ## How you start: freeroam, your save
 
 By default you start in online freeroam from a new game with its prologue ended: no story, so no texts, calls or
-objectives, the same for everyone, at the server's spawn point (the prologue locks the pause map, though). VI:MP uses
+objectives, the same for everyone, at the server's spawn point (M opens the full map). VI:MP uses
 a data folder of its own (`<larp>\vimp\<name>\data`, or `%LOCALAPPDATA%\ViMP\<layer>\<name>\data` for VIctory,
 Darner and a layer built from its source), cleared of saves before each start, so your story save is never
 touched. `--save` starts from your own save instead (past the prologue the map opens, but the story's texts and
 objectives come with it). In freeroam the story's missions and the side characters' jobs are off the map, the
 minimap and the pause map's Story list; shops, races, robberies and the other activities stay.
-The world has only players by default. The server decides: with `vimp_worldsync` on in its `server.cfg`, the game's own
-people and traffic are there too, the same for every player.
+The world has only players by default. The server decides in its `server.cfg`: `vimp_npc_dense` and `vimp_traffic_dense`
+(0 to 100) bring the game's own people and traffic, and with `vimp_worldsync` on they are the same for every player.
 
 ## Updates: Stable and Beta
 

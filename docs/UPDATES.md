@@ -54,7 +54,7 @@ this one or not, and VI:MP restarts on it.
   says no `minClient` (`off`, or older than this) is joined as always.
 - Releases older than 0.2.2 (`OLDEST_PICK` in `cli/src/update.rs`) cannot be picked: they have no updater,
   so VI:MP could not come back from them.
-- The game's client (vimp.asi, ViceHook.dll in the layer's mods) follows on the next Connect, as after any
+- The game's client (vimp.asi in the layer's mods) follows on the next Connect, as after any
   update: a file that differs from the one beside vimp.exe is replaced, older or newer.
 
 ## Branches
@@ -76,18 +76,17 @@ feature branches ──> develop ──(beta pre-release v0.2.3-beta.N)──> t
 A push to `main` or `develop` that changes `version` in `cli/Cargo.toml` to one with no tag yet (or that changes
 `release.yml` while the version has no tag, to retry one that did not come out, or
 pushing a tag `v<version>` by hand) runs `.github/workflows/release.yml` on GitHub: it builds everything on Windows
-(`vimp.exe`, `vimp-server.exe`, `vimp-bot.exe`, `vimp.asi`, and ViceHook from `ACDevkit/vicehook` at a
-pinned commit with `third_party/vicehook-patches` applied), runs the Rust tests, packs the zip with
+(`vimp.exe`, `vimp-server.exe`, `vimp-bot.exe`, `vimp.asi` and its loader), runs the Rust tests, packs the zip with
 `tools/package-release.ps1`, makes the tag `v<version>` on that commit and publishes the release with
 the zip attached. A job of its own builds `vimp-server` on Linux (x64 and arm64, on Ubuntu 22.04) and packs it with
 `tools/package-server.sh`; the release carries those archives too ([below](#what-a-release-needs)). A tag with a `-` suffix
 becomes a pre-release; one without becomes a normal release marked latest. The tag must match
 `version` in `cli/Cargo.toml`. Release notes come from `docs/releases/<tag>.md` if that file exists
 (write it before tagging), otherwise GitHub writes them from the commits; the SHA-256 list is added
-at the end. To change the ViceHook commit, edit `VICEHOOK_COMMIT` in the workflow.
+at the end.
 
-The same zip can be built by hand: `tools\build.cmd <ViceHook folder>`, then
-`tools\package-release.ps1 -Version 0.2.3 -ViceHook <ViceHook folder>` (the zip lands in `dist\`).
+The same zip can be built by hand: `tools\build.cmd`, then
+`tools\package-release.ps1 -Version 0.2.3` (the zip lands in `dist\`).
 
 ## What a release needs
 

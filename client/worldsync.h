@@ -45,7 +45,7 @@ void hello() {
 void unpause() {
     if (!g_paused) return;
     g_step = "world: unpause";
-    __try { vh::invoke<void>(0x6D40C881B2E5A6F3ull, FALSE, FALSE); } __except (EXCEPTION_EXECUTE_HANDLER) {}  // PAUSE_CLOCK
+    __try { gta::invoke<void>(0x6D40C881B2E5A6F3ull, FALSE, FALSE); } __except (EXCEPTION_EXECUTE_HANDLER) {}  // PAUSE_CLOCK
     g_paused = false;
 }
 
@@ -89,15 +89,15 @@ double minuteNow(uint64_t now) {
 
 bool applyClock(int h, int m, int s, bool setClock, bool frozen, uint16_t scale) {
     __try {
-        if (scale && scale != g_scaleSet && nativeExists(0xB7253097FB1124C7ull)) {
+        if (scale && scale != g_scaleSet && vimp::gamehost::has_native({0xB7253097FB1124C7ull})) {
             g_step = "world: set ms per minute";
-            vh::invoke<void>(0xB7253097FB1124C7ull, static_cast<int>(scale));  // _SET_MILLISECONDS_PER_GAME_MINUTE
+            gta::invoke<void>(0xB7253097FB1124C7ull, static_cast<int>(scale));  // _SET_MILLISECONDS_PER_GAME_MINUTE
             g_scaleSet = scale;
         }
         g_step = "world: set clock";
-        if (setClock) vh::invoke<void>(0x04D21127C5AD3A60ull, h, m, s, FALSE);  // SET_CLOCK_TIME
+        if (setClock) gta::invoke<void>(0x04D21127C5AD3A60ull, h, m, s, FALSE);  // SET_CLOCK_TIME
         g_step = "world: pause clock";
-        if (frozen || g_paused) vh::invoke<void>(0x6D40C881B2E5A6F3ull, frozen ? TRUE : FALSE, FALSE);  // PAUSE_CLOCK
+        if (frozen || g_paused) gta::invoke<void>(0x6D40C881B2E5A6F3ull, frozen ? TRUE : FALSE, FALSE);  // PAUSE_CLOCK
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -105,7 +105,7 @@ bool applyClock(int h, int m, int s, bool setClock, bool frozen, uint16_t scale)
 bool sayWeather(uint32_t weather) {
     __try {
         g_step = "world: set weather";
-        vh::invoke<void>(0x01F6A4A5A6E8B0E5ull, weather, TRUE, FALSE, TRUE, 0.0f, FALSE, FALSE);  // SET_WEATHER_TYPE
+        gta::invoke<void>(0x01F6A4A5A6E8B0E5ull, weather, TRUE, FALSE, TRUE, 0.0f, FALSE, FALSE);  // SET_WEATHER_TYPE
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -113,7 +113,7 @@ bool sayWeather(uint32_t weather) {
 bool blendWeather(uint32_t from, uint32_t to, float share) {
     __try {
         g_step = "world: blend weather";
-        vh::invoke<void>(kSetCurrWeatherState, from, to, share, TRUE);  // SET_CURR_WEATHER_STATE
+        gta::invoke<void>(kSetCurrWeatherState, from, to, share, TRUE);  // SET_CURR_WEATHER_STATE
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -121,9 +121,9 @@ bool blendWeather(uint32_t from, uint32_t to, float share) {
 bool clockNow(int& h, int& m) {
     __try {
         g_step = "world: get clock hours";
-        h = vh::invoke<int>(0x3D4E6E6637D30DF7ull);  // GET_CLOCK_HOURS
+        h = gta::invoke<int>(0x3D4E6E6637D30DF7ull);  // GET_CLOCK_HOURS
         g_step = "world: get clock minutes";
-        m = vh::invoke<int>(0x47DC2440B1E9DDCEull);  // GET_CLOCK_MINUTES
+        m = gta::invoke<int>(0x47DC2440B1E9DDCEull);  // GET_CLOCK_MINUTES
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -147,7 +147,7 @@ void step(uint64_t now) {
     if (!g_cfg.worldSync || !g_w.have || g_broken || g_myId < 0) return;
     static uint64_t readySince = 0;
     Ped me = PLAYER::PLAYER_PED_ID();
-    if (!me.valid() || DLC::GET_IS_LOADING_SCREEN_ACTIVE() || !CAM::IS_SCREEN_FADED_IN()) {
+    if (!me.valid() || DLC::GET_IS_LOADING_SCREEN_ACTIVE() || !vimp::gamehost::GameCamera::is_screen_faded_in()) {
         readySince = 0;
         return;
     }
@@ -204,7 +204,7 @@ void step(uint64_t now) {
     if (!g_w.weather) return;
     if (g_w.weather != g_shown) {
         ++g_weatherChanges;
-        bool blend = g_shown && g_w.blendS && nativeExists(kSetCurrWeatherState);
+        bool blend = g_shown && g_w.blendS && vimp::gamehost::has_native({kSetCurrWeatherState});
         logf("world: weather 0x%08X%s", g_w.weather, blend ? (" over " + std::to_string(g_w.blendS) + " s").c_str() : "");
         if (blend) {
             g_blend = Blend{g_shown, g_w.weather, now, static_cast<uint64_t>(g_w.blendS) * 1000};

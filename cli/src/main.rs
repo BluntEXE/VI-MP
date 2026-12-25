@@ -1,7 +1,7 @@
 //! `vimp`: everything around the game for VI:MP, from a terminal or from a launcher.
 //!
 //! - `vimp servers`: the saved servers, each asked who it is (INFO), with players and ping.
-//! - `vimp install` / `remove` / `status`: the client (ViceHook.dll, vimp.asi, vimp.ini) in the game layer's mods
+//! - `vimp install` / `remove` / `status`: the client (vimp.asi, vimp.ini) in the game layer's mods
 //!   folder. The layer is larp (or a fork of it), VIctory (Raptor...) or Darner, found in the folder config `larp`
 //!   names, or a custom command (runtime.rs).
 //! - `vimp play [server]`: installs (for good, or only while the game runs when another mod is in the way:
@@ -36,6 +36,7 @@ mod locales;
 mod masterlist;
 mod modguard;
 mod news;
+mod online;
 mod rescache;
 mod streamcache;
 mod runtime;
@@ -68,7 +69,7 @@ vimp: VI:MP for larp, its forks, VIctory and Darner (GTA VI multiplayer)
   vimp servers remove <name>
   vimp info <host[:port]> [--json]       ask one server
   vimp discord [status|link|unlink]      link this PC to your Discord account (servers that ask for it)
-  vimp install [--larp DIR]              copy ViceHook.dll, vimp.asi (and vimp.ini once) into the layer's mods,
+  vimp install [--larp DIR]              copy vimp.asi (and vimp.ini once) into the layer's mods,
                                          where they stay until `vimp remove`: the game opened from the layer's
                                          own launcher loads VI:MP offline, and F2 picks a server
   vimp remove  [--larp DIR]              take them out (and put back what `vimp play` set aside)
@@ -210,29 +211,20 @@ impl Ctx {
         self.find("stream_dll", &[d.join("vimp_stream.dll"), d.join(r"..\..\build\client\Release\vimp_stream.dll")])
     }
 
-    fn vicehook(&self) -> Option<PathBuf> {
-        let d = exe_dir();
-        self.find(
-            "vicehook",
-            &[d.join("ViceHook.dll"), d.join("mods").join("ViceHook.dll"), d.join(r"..\..\..\vicehook\build\Release\ViceHook.dll")],
-        )
-    }
-
     fn ini_example(&self) -> Option<PathBuf> {
         let d = exe_dir();
         [d.join("vimp.ini.example"), d.join(r"..\..\client\vimp.ini.example")].into_iter().find(|p| p.exists())
     }
 
-    /// ViceHook's loader (xinput1_4.dll), for a layer with no mods loader of its own: in `loader\` beside
-    /// vimp.exe (a release), or ViceHook's build.
+    /// VI:MP's loader (xinput1_4.dll), for a layer with no mods loader of its own: in `loader\` beside vimp.exe (a
+    /// release), or the repo's build.
     fn loader(&self) -> Option<PathBuf> {
         let d = exe_dir();
         self.find(
             "loader",
             &[
                 d.join("loader").join("xinput1_4.dll"),
-                d.join(r"..\..\..\vicehook\build\Release\xinput1_4.dll"),
-                d.join(r"..\..\..\vicehook\build\loader\Release\xinput1_4.dll"),
+                d.join(r"..\..\build\client\Release\loader\xinput1_4.dll"),
             ],
         )
     }
@@ -313,10 +305,10 @@ enum Part {
     Kept,
 }
 
-/// The client files: ViceHook.dll first (vimp.asi needs it), then vimp.asi.
+/// The client files.
 #[cfg(windows)]
 fn client_files(ctx: &Ctx) -> Vec<(&'static str, Option<PathBuf>)> {
-    vec![("ViceHook.dll", ctx.vicehook()), ("vimp.asi", ctx.asi())]
+    vec![("vimp.asi", ctx.asi())]
 }
 
 /// On Linux the client is a PengVIn native mod: its manifest, its library and the helper that holds the network
@@ -346,7 +338,55 @@ fn client_dir(rt: &Runtime) -> PathBuf {
     rt.mods.join(MOD_DIR)
 }
 
-/// The name of ViceHook's loader, beside the layer's program.
+/// What VI:MP up to 0.3.x put beside vimp.asi to join it to the game. That part is inside vimp.asi now, and with the
+/// old file there the game would get two of them: larp and its forks leave the .asi files beside a ViceHook.dll to it.
+const OLD_HOST: &str = "ViceHook.dll";
+
+/// Whose the ViceHook.dll in a layer's mods is.
+#[derive(PartialEq, Debug)]
+enum OldHost {
+    None,
+    /// An older VI:MP's, installed to stay: it goes for good (`drop_old_host`).
+    Ours,
+    /// Another mod's, or one that another plugin beside it may need: aside while VI:MP plays, then back.
+    Theirs,
+}
+
+/// Ours when it came with a vimp.asi of an install the manifest does not list (an older VI:MP's `play` or `install`)
+/// that still needed it, and no other plugin is there to need it. One the manifest lists goes, or goes back, with that manifest.
+fn old_host(rt: &Runtime, guard: &modguard::Guard) -> OldHost {
+    let (dll, asi) = (rt.mods.join(OLD_HOST), rt.mods.join("vimp.asi"));
+    if !dll.is_file() {
+        return OldHost::None;
+    }
+    let others = std::fs::read_dir(&rt.mods).into_iter().flatten().flatten().any(|e| {
+        let n = e.file_name().to_string_lossy().to_ascii_lowercase();
+        n.ends_with(".asi") && n != "vimp.asi"
+    });
+    // The name of its overlay's window: a vimp.asi with the host inside never came with a ViceHook.dll.
+    let needed_it = asi.is_file() && !runtime::file_has(&asi, "VimpOverlay");
+    if needed_it && !guard.records(&asi) && !guard.records(&dll) && !others {
+        OldHost::Ours
+    } else {
+        OldHost::Theirs
+    }
+}
+
+/// Takes an older VI:MP's ViceHook.dll out of the layer's mods; whether there was one. Before the new vimp.asi is
+/// copied: that one tells whose it is. With `strict`, a game that still holds it is an error.
+fn drop_old_host(rt: &Runtime, guard: &modguard::Guard, strict: bool) -> Result<bool, String> {
+    if old_host(rt, guard) != OldHost::Ours {
+        return Ok(false);
+    }
+    let dll = rt.mods.join(OLD_HOST);
+    match std::fs::remove_file(&dll) {
+        Ok(()) => Ok(true),
+        Err(_) if strict => Err(format!("a game that is still open holds an older {OLD_HOST} in {}: close it, then connect again", rt.mods.display())),
+        Err(e) => Err(format!("cannot remove the older VI:MP's {}: {e} (is the game running?)", dll.display())),
+    }
+}
+
+/// The name of VI:MP's loader, beside the layer's program.
 const LOADER: &str = "xinput1_4.dll";
 
 /// Where the loader goes: beside the layer's program (Windows takes that copy of xinput1_4.dll first).
@@ -354,14 +394,15 @@ fn loader_path(rt: &Runtime) -> PathBuf {
     rt.exe.parent().map(Path::to_path_buf).unwrap_or_default().join(LOADER)
 }
 
-/// Whether `p` is ViceHook's loader (and not some other xinput1_4.dll, such as a layer's own proxy).
+/// Whether `p` is VI:MP's loader, or ViceHook's that VI:MP up to 0.3.x put there (and not some other xinput1_4.dll,
+/// such as a layer's own proxy).
 /// The loader keeps its strings as UTF-16 (wide Windows paths), so both encodings are checked.
 fn is_our_loader(p: &Path) -> bool {
-    runtime::file_has(p, "ViceHookLoader") || runtime::file_has(p, "ViceHook.dll")
+    runtime::file_has(p, "VimpLoader") || runtime::file_has(p, "ViceHookLoader") || runtime::file_has(p, "ViceHook.dll")
 }
 
-/// The files of the client for this layer: ViceHook.dll and vimp.asi in its mods folder, and ViceHook's loader
-/// beside its program when it has no mods loader of its own.
+/// The files of the client for this layer: vimp.asi in its mods folder, and VI:MP's loader beside its program when it
+/// has no mods loader of its own.
 fn client_targets(ctx: &Ctx, rt: &Runtime) -> Vec<(&'static str, Option<PathBuf>, PathBuf)> {
     let mut v: Vec<(&'static str, Option<PathBuf>, PathBuf)> =
         client_files(ctx).into_iter().map(|(name, src)| (name, src, client_dir(rt).join(name))).collect();
@@ -415,12 +456,9 @@ fn missing_source(name: &str) -> String {
 #[cfg(windows)]
 fn missing_source(name: &str) -> String {
     match name {
-        "ViceHook.dll" => "ViceHook.dll is missing: VI:MP brings it beside vimp.exe (it is in the zip). Put it back \
-                           there, or point `vimp config vicehook <file>` at one"
-            .into(),
-        LOADER => "xinput1_4.dll (ViceHook's loader) is missing: this game layer loads no mods by itself, and VI:MP \
+        LOADER => "xinput1_4.dll (VI:MP's loader) is missing: this game layer loads no mods by itself, and VI:MP \
                    brings the loader in loader\\ beside vimp.exe. Put it back there, or point `vimp config loader <file>` \
-                   at one (ViceHook's ViceHookLoader target)"
+                   at one"
             .into(),
         _ => "vimp.asi is missing: VI:MP brings it beside vimp.exe (it is in the zip). Put it back there, or point \
               `vimp config asi <file>` at one"
@@ -428,15 +466,15 @@ fn missing_source(name: &str) -> String {
     }
 }
 
-/// Puts ViceHook.dll and vimp.asi into the layer's mods when they are missing or another version (and vimp.ini
-/// once), and ViceHook's loader beside its program if it needs one. With `strict` (before starting the game), a
+/// Puts vimp.asi into the layer's mods when it is missing or another version (and vimp.ini once), and VI:MP's loader
+/// beside its program if it needs one. With `strict` (before starting the game), a
 /// running game that holds an old copy is an error: the new game would load the old one.
 fn install_parts(ctx: &Ctx, rt: &Runtime, strict: bool) -> Result<Vec<(&'static str, Part)>, String> {
     // Refuse a foreign loader before copying anything, so a refused install leaves the layer as it was.
     let lp = loader_path(rt);
     if rt.loader && lp.is_file() && !is_our_loader(&lp) {
         return Err(format!(
-            "{} is not ViceHook's loader (another mod's?): VI:MP needs its own there to load ViceHook. Move that \
+            "{} is not VI:MP's loader (another mod's?): VI:MP needs its own there to load the client. Move that \
              one away, then connect again",
             lp.display()
         ));
@@ -491,14 +529,18 @@ fn install_parts(ctx: &Ctx, rt: &Runtime, strict: bool) -> Result<Vec<(&'static 
 
 /// install_parts() as lines for people.
 fn install(ctx: &Ctx, rt: &Runtime, strict: bool) -> Result<Vec<String>, String> {
-    Ok(install_parts(ctx, rt, strict)?
+    let dropped = drop_old_host(rt, &mods_guard(), strict)?;
+    let old = dropped.then(|| format!("{OLD_HOST}: an older VI:MP's, removed (it is part of vimp.asi now)"));
+    let parts = install_parts(ctx, rt, strict)?;
+    Ok(old
         .into_iter()
+        .chain(parts.into_iter()
         .map(|(name, part)| match part {
             Part::Same => format!("{name}: up to date"),
             Part::Copied => format!("{name}: installed"),
             Part::InUse => format!("{name}: a running game holds it; the installed one stays"),
             Part::Kept => format!("{name}: none beside vimp.exe; the one in mods stays"),
-        })
+        }))
         .collect())
 }
 
@@ -525,10 +567,9 @@ fn mods_guard() -> modguard::Guard {
 }
 
 /// The files `vimp play` puts in for this layer, each with whether what is there now under its name is ours.
-/// vimp.asi is always ours; ViceHook's loader is ours when it is ViceHook's (a foreign one is refused before
-/// anything); ViceHook.dll is ours when it came with a vimp.asi of an install the manifest does not list (an
-/// older VI:MP, or `vimp install`), else it is another mod's and is kept aside until the game ends. Another
-/// multiplayer client in the same mods (`modguard::OTHER_CLIENTS`) is kept aside too.
+/// vimp.asi is always ours; the loader is ours when it is VI:MP's or ViceHook's (a foreign one is refused before
+/// anything). Another mod's ViceHook.dll (`old_host`) is kept aside until the game ends, and nothing of ours takes its
+/// place; another multiplayer client in the same mods (`modguard::OTHER_CLIENTS`) too.
 fn client_wants(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec<modguard::Want> {
     #[cfg(not(windows))]
     {
@@ -541,20 +582,19 @@ fn client_wants(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec<modguar
 
 #[cfg(windows)]
 fn client_wants_windows(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec<modguard::Want> {
-    let asi = rt.mods.join("vimp.asi");
-    let old_install = asi.is_file() && !guard.records(&asi);
     client_targets(ctx, rt)
         .into_iter()
         .map(|(name, _, dst)| {
             let existing_is_ours = match name {
                 "vimp.asi" | STREAM_DLL => true,
                 LOADER => is_our_loader(&dst),
-                _ => old_install,
+                _ => false,
             };
             modguard::Want { dst, existing_is_ours }
         })
         // Another multiplayer client in the same mods (AmericasM's americasm.asi): aside until the game ends.
         .chain(modguard::aside_wants(&rt.mods))
+        .chain((old_host(rt, guard) == OldHost::Theirs).then(|| modguard::Want { dst: rt.mods.join(OLD_HOST), existing_is_ours: false }))
         .collect()
 }
 
@@ -675,6 +715,8 @@ fn cmd_mods_guard(a: &mut Args) -> ExitCode {
             let _ = writeln!(f, "{} [{}] {line}", now_ms() / 1000, me.pid);
         }
     };
+    // Playing is being online too, also with the window closed.
+    online::start(online::id(), || Ctx::load().get("masterlist"));
     log(format!("following pid {pid}{}", game.as_deref().map(|g| format!(" and {g}")).unwrap_or_default()));
     modguard::wait_for_tree(modguard::Session { pid: pid as u32, created }, game.as_deref(), since);
     log("the game is gone".into());
@@ -756,8 +798,11 @@ fn cmd_remove(ctx: &Ctx, a: &mut Args) -> ExitCode {
         }
         Err(e) => return fail(e),
     };
+    if let Err(e) = drop_old_host(&rt, &mods_guard(), false) {
+        return fail(e);
+    }
     #[cfg(windows)]
-    let mut files: Vec<PathBuf> = ["ViceHook.dll", "vimp.asi", "vimp.ini", STREAM_DLL].iter().map(|f| rt.mods.join(f)).collect();
+    let mut files: Vec<PathBuf> = ["vimp.asi", "vimp.ini", STREAM_DLL].iter().map(|f| rt.mods.join(f)).collect();
     #[cfg(not(windows))]
     let mut files: Vec<PathBuf> = client_files(ctx).into_iter().map(|(name, _)| client_dir(&rt).join(name)).collect();
     files.retain(|f| !restored.contains(f));
@@ -824,7 +869,7 @@ fn cmd_status(ctx: &Ctx, a: &mut Args) -> ExitCode {
             (None, true) => "installed",
         }
     };
-    let (asi, vh) = (state(ctx.asi(), "vimp.asi"), state(ctx.vicehook(), "ViceHook.dll"));
+    let asi = state(ctx.asi(), "vimp.asi");
     let loader = if !rt.loader {
         "not needed"
     } else {
@@ -837,10 +882,10 @@ fn cmd_status(ctx: &Ctx, a: &mut Args) -> ExitCode {
             (None, true) => "installed",
         }
     };
-    let installed = asi != "missing" && vh != "missing" && (loader == "not needed" || loader != "missing" && loader != "foreign");
+    let installed = asi != "missing" && (loader == "not needed" || loader != "missing" && loader != "foreign");
     if json {
         println!(
-            "{{\"version\":{},\"channel\":\"{}\",\"pinned\":{},\"larp\":{},\"runtime\":\"{}\",\"mods\":{},\"installed\":{installed},\"vimp_asi\":\"{asi}\",\"vicehook\":\"{vh}\",\"loader\":\"{loader}\",\"ini\":{}}}",
+            "{{\"version\":{},\"channel\":\"{}\",\"pinned\":{},\"larp\":{},\"runtime\":\"{}\",\"mods\":{},\"installed\":{installed},\"vimp_asi\":\"{asi}\",\"loader\":\"{loader}\",\"ini\":{}}}",
             jstr(&update::current()),
             update::channel(ctx.get("update_channel")),
             pinned(ctx).is_some(),
@@ -850,9 +895,9 @@ fn cmd_status(ctx: &Ctx, a: &mut Args) -> ExitCode {
             rt.client_ini().exists()
         );
     } else {
-        println!("{} ({}): vimp.asi {asi}, ViceHook.dll {vh}", mods.display(), rt.label());
+        println!("{} ({}): vimp.asi {asi}", mods.display(), rt.label());
         if rt.loader {
-            println!("{}: ViceHook's loader {loader}", loader_path(&rt).display());
+            println!("{}: VI:MP's loader {loader}", loader_path(&rt).display());
         }
     }
     if installed {
@@ -1050,7 +1095,7 @@ fn servers_for_game(ctx: &Ctx, public: bool, timeout: Duration) -> ExitCode {
         ctx.cfg.pairs("servers").into_iter().map(|(label, addr)| ("saved", label, addr, false, false)).collect();
     if public {
         match masterlist::fetch(&masterlist::url(ctx.get("masterlist"))) {
-            Ok(list) => {
+            Ok((list, _)) => {
                 for l in list {
                     if !rows.iter().any(|r| r.2.eq_ignore_ascii_case(&l.addr)) {
                         rows.push(("public", l.name.clone(), l.addr.clone(), l.locked, l.official));
@@ -1896,6 +1941,7 @@ fn fresh_data(from: &Path, to: &Path, build: &str) -> Result<(), String> {
     }
     let mut p = Progress { files: 0, bytes: 0, said: Instant::now() };
     copy(from, to, &mut p).map_err(|e| format!("cannot copy {} to {}: {e}", from.display(), to.display()))?;
+    copy_settings(from, to).map_err(|e| format!("cannot copy the settings from {}: {e}", from.display()))?;
     println!("  copied the game's data: {} files, {} MB", p.files, p.bytes / (1024 * 1024));
     std::fs::write(&mark, from.display().to_string()).map_err(|e| e.to_string())?;
     println!("  made {} (no save game) from {}", to.display(), from.display());
@@ -1915,9 +1961,34 @@ fn no_game_data(build: &str, from: &Path) -> String {
     )
 }
 
+/// `settings.ini` with VODKA's own "Crowd density" and "Traffic density" sliders at 100 %. They multiply what the game
+/// makes, so at 0 % a player would see, and make for the others, nobody on a server that asks for people and traffic
+/// (`vimp_npc_dense`, `vimp_traffic_dense`). In VI:MP the server decides; the player's own file is not touched.
+/// Only a value written as a percentage is changed; every other byte stays.
+fn full_density(ini: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(ini.len() + 8);
+    for line in ini.split_inclusive(|b| *b == b'\n') {
+        let text = std::str::from_utf8(line).unwrap_or("");
+        let density = text.split_once('=').filter(|(key, value)| {
+            let key = key.trim();
+            (key.eq_ignore_ascii_case("crowd_density") || key.eq_ignore_ascii_case("traffic_density"))
+                && value.trim().strip_suffix('%').is_some_and(|n| n.trim().parse::<f32>().is_ok())
+        });
+        match density {
+            Some((key, value)) => {
+                let end = &value[value.trim_end().len()..];
+                out.extend_from_slice(format!("{key}= 100%{end}").as_bytes());
+            }
+            None => out.extend_from_slice(line),
+        }
+    }
+    out
+}
+
 /// Copies the layer's settings files (settings.ini, wherever they are under `from`: larp keeps one per title) over
 /// VI:MP's copy of its data folder when they differ, so the game plays with the layer's current settings (its F10
-/// menu, its own launcher). Returns how many it copied.
+/// menu, its own launcher). VODKA's own crowd and traffic sliders are left out (`full_density`). Returns how many it
+/// copied.
 fn copy_settings(from: &Path, to: &Path) -> std::io::Result<usize> {
     let mut n = 0;
     for e in std::fs::read_dir(from)? {
@@ -1928,7 +1999,7 @@ fn copy_settings(from: &Path, to: &Path) -> std::io::Result<usize> {
                 n += copy_settings(&e.path(), &to.join(&name))?;
             }
         } else if name.eq_ignore_ascii_case("settings.ini") {
-            let new = std::fs::read(e.path())?;
+            let new = full_density(&std::fs::read(e.path())?);
             if std::fs::read(to.join(&name)).ok().as_deref() != Some(new.as_slice()) {
                 std::fs::create_dir_all(to)?;
                 std::fs::write(to.join(&name), new)?;
@@ -2276,7 +2347,7 @@ fn cmd_config(ctx: &mut Ctx, a: &mut Args) -> ExitCode {
             for (k, v) in ctx.cfg.pairs("servers") {
                 println!("  server {k}={v}");
             }
-            println!("found: vimp.asi {:?}, ViceHook.dll {:?}", ctx.asi(), ctx.vicehook());
+            println!("found: vimp.asi {:?}", ctx.asi());
             ExitCode::SUCCESS
         }
         (Some(k), None) => {
@@ -2493,16 +2564,6 @@ fn main() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(not(windows))]
-    #[test]
-    fn pengvin_game_process_is_told_from_other_programs() {
-        assert!(super::is_pengvin_game(&["/home/u/.local/share/PengVIn/current/pengvin", "run", "--game", "/g"]));
-        assert!(super::is_pengvin_game(&["/v/pengvin", "title", "--handoff-fd", "7"]));
-        assert!(!super::is_pengvin_game(&["/usr/bin/pengvin", "setup", "mesa"]));
-        assert!(!super::is_pengvin_game(&["/usr/bin/vimp", "run"]));
-        assert!(!super::is_pengvin_game(&[""]));
-    }
-
     use super::*;
 
     fn cfg(text: &str) -> Ctx {
@@ -2592,6 +2653,8 @@ mod tests {
         let wide: Vec<u8> = "\\ViceHook.dll".encode_utf16().flat_map(u16::to_le_bytes).collect();
         std::fs::write(&ours, [b"MZ\0\0".as_slice(), &wide].concat()).unwrap();
         assert!(is_our_loader(&ours));
+        std::fs::write(&ours, "VimpLoader".encode_utf16().flat_map(u16::to_le_bytes).collect::<Vec<u8>>()).unwrap();
+        assert!(is_our_loader(&ours));
         let other = dir.join("other.dll");
         std::fs::write(&other, b"MZ some other xinput proxy").unwrap();
         assert!(!is_our_loader(&other));
@@ -2617,6 +2680,252 @@ mod tests {
         std::fs::write(dir.join("t.log"), "a\n\nb\nc\n").unwrap();
         assert_eq!(log_tail(&dir.join("t.log"), 2), vec!["b", "c"]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    /// A folder with a client to install and a larp that loads mods itself; gone with `Drop`.
+    struct Bench {
+        root: PathBuf,
+        ctx: Ctx,
+        larp: Runtime,
+        guard: modguard::Guard,
+    }
+
+    #[cfg(windows)]
+    impl Bench {
+        fn new(name: &str) -> Bench {
+            let root = std::env::temp_dir().join(format!("vimp-{name}-test-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            let (src, larp) = (root.join("src"), root.join("larp"));
+            std::fs::create_dir_all(larp.join("bin")).unwrap();
+            std::fs::create_dir_all(larp.join("mods")).unwrap();
+            std::fs::create_dir_all(&src).unwrap();
+            std::fs::write(larp.join("bin").join("larp.exe"), b"LARP_NO_MODS").unwrap();
+            std::fs::write(src.join("vimp.asi"), b"vimp 2").unwrap();
+            let cfg = format!("[vimp]\nasi={}\n", src.join("vimp.asi").display());
+            let ctx = Ctx { cfg: Ini::parse(&cfg), cfg_path: PathBuf::new() };
+            let guard = modguard::Guard::new(root.join("mods-installed.txt"));
+            let larp = Runtime::open(&larp, None, None, None).unwrap();
+            Bench { root, ctx, larp, guard }
+        }
+
+        fn put(&self, name: &str, text: &str) {
+            std::fs::write(self.larp.mods.join(name), text).unwrap();
+        }
+
+        fn mods(&self) -> Vec<String> {
+            let mut v: Vec<String> = std::fs::read_dir(&self.larp.mods).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+            v.sort();
+            v
+        }
+    }
+
+    #[cfg(windows)]
+    impl Drop for Bench {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn install_puts_the_client_in_when_missing_or_different() {
+        let b = Bench::new("install");
+        assert!(!b.larp.loader);
+        let state = || client_state(&b.ctx, &b.larp)[0];
+        let installed = || install_parts(&b.ctx, &b.larp, true).unwrap();
+        assert_eq!(state(), ("vimp.asi", "missing", true));
+        assert_eq!(installed(), vec![("vimp.asi", Part::Copied)]);
+        assert_eq!(installed(), vec![("vimp.asi", Part::Same)]);
+
+        // Another version in mods: replaced.
+        b.put("vimp.asi", "vimp 1");
+        assert_eq!(state(), ("vimp.asi", "other version", true));
+        assert_eq!(installed(), vec![("vimp.asi", Part::Copied)]);
+        assert_eq!(state(), ("vimp.asi", "ready", true));
+
+        // None beside vimp.exe: the installed one stays; with none at all, a clear error.
+        std::fs::remove_file(b.root.join("src").join("vimp.asi")).unwrap();
+        assert_eq!(installed(), vec![("vimp.asi", Part::Kept)]);
+        std::fs::remove_file(b.larp.mods.join("vimp.asi")).unwrap();
+        assert_eq!(state(), ("vimp.asi", "missing", false));
+        assert!(install_parts(&b.ctx, &b.larp, true).unwrap_err().starts_with("vimp.asi is missing"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_older_vimps_vicehook_goes_for_good() {
+        // As VI:MP 0.3.x left it: installed to stay, in no manifest.
+        let b = Bench::new("oldhost");
+        b.put("ViceHook.dll", "of 0.3.x");
+        b.put("vimp.asi", "vimp 1");
+        assert_eq!(old_host(&b.larp, &b.guard), OldHost::Ours);
+        assert!(stays_installed(&b.ctx, &b.larp, &b.guard), "nothing of anyone else's is in the way");
+        assert_eq!(drop_old_host(&b.larp, &b.guard, true).unwrap(), true);
+        install_parts(&b.ctx, &b.larp, true).unwrap();
+        assert_eq!(b.mods(), ["vimp.asi"]);
+        assert_eq!(old_host(&b.larp, &b.guard), OldHost::None);
+        assert_eq!(drop_old_host(&b.larp, &b.guard, true).unwrap(), false);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn another_mods_vicehook_is_set_aside_and_put_back() {
+        let nobody = |_: &modguard::Session| false;
+        let everybody = |_: &modguard::Session| true;
+        // With no vimp.asi of an earlier install; with one, but beside another plugin that may need it; and put
+        // there after this version was installed.
+        for (name, files) in [("foreign", &["ViceHook.dll"][..]), ("shared", &["ViceHook.dll", "trainer.asi", "vimp.asi"][..]), ("later", &["ViceHook.dll"][..])] {
+            let b = Bench::new(name);
+            if name == "later" {
+                b.put("vimp.asi", "VimpOverlay"); // of this version: it did not bring that ViceHook.dll
+            }
+            files.iter().for_each(|f| b.put(f, "theirs"));
+            assert_eq!(old_host(&b.larp, &b.guard), OldHost::Theirs, "{name}");
+            assert!(!stays_installed(&b.ctx, &b.larp, &b.guard), "{name}");
+            let me = modguard::Session::this_process();
+            b.guard.prepare(&client_wants(&b.ctx, &b.larp, &b.guard), me, &everybody).unwrap();
+            assert_eq!(drop_old_host(&b.larp, &b.guard, true).unwrap(), false, "{name}");
+            install_parts(&b.ctx, &b.larp, true).unwrap();
+            assert!(b.mods().contains(&"vimp.asi".into()) && !b.mods().contains(&"ViceHook.dll".into()), "{name}: {:?}", b.mods());
+            b.guard.release(me, &nobody).unwrap();
+            assert_eq!(std::fs::read_to_string(b.larp.mods.join("ViceHook.dll")).unwrap(), "theirs", "{name}");
+            assert!(!b.larp.mods.join("vimp.asi").exists(), "{name}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_vicehook_an_older_vimp_put_in_for_one_game_goes_and_what_it_replaced_is_set_aside() {
+        // 0.3.x crashed while it played: its manifest lists its ViceHook.dll, with the player's own set aside.
+        let b = Bench::new("crashed");
+        let (mods, me) = (b.larp.mods.clone(), modguard::Session::this_process());
+        let everybody = |_: &modguard::Session| true;
+        let nobody = |_: &modguard::Session| false;
+        b.put("ViceHook.dll", "theirs");
+        let old = [modguard::Want { dst: mods.join("ViceHook.dll"), existing_is_ours: false }, modguard::Want { dst: mods.join("vimp.asi"), existing_is_ours: true }];
+        b.guard.prepare(&old, modguard::Session { pid: 1, created: 1 }, &everybody).unwrap();
+        b.put("ViceHook.dll", "of 0.3.x");
+        b.put("vimp.asi", "vimp 1");
+
+        assert!(!stays_installed(&b.ctx, &b.larp, &b.guard));
+        b.guard.prepare(&client_wants(&b.ctx, &b.larp, &b.guard), me, &nobody).unwrap();
+        drop_old_host(&b.larp, &b.guard, true).unwrap();
+        install_parts(&b.ctx, &b.larp, true).unwrap();
+        assert!(!mods.join("ViceHook.dll").exists(), "{:?}", b.mods());
+        b.guard.release(me, &nobody).unwrap();
+        assert_eq!(b.mods(), ["ViceHook.dll"]);
+        assert_eq!(std::fs::read_to_string(mods.join("ViceHook.dll")).unwrap(), "theirs");
+    }
+
+    fn args(s: &str) -> Args {
+        Args(s.split_whitespace().map(str::to_string).collect())
+    }
+
+    #[test]
+    fn options_flags_and_passthrough() {
+        let mut a = args("Home --name=Alex --fg 2x --wait -- --stream-budget 4096 --wait");
+        assert_eq!(a.rest_after_dashes(), vec!["--stream-budget", "4096", "--wait"]);
+        assert!(a.flag("--wait"));
+        assert_eq!(a.opt("--name").as_deref(), Some("Alex"));
+        assert_eq!(a.opt("--fg").as_deref(), Some("2x"));
+        assert_eq!(a.next().as_deref(), Some("Home"));
+        assert!(a.0.is_empty());
+    }
+
+    #[test]
+    fn server_names_resolve_from_the_list() {
+        let ctx = Ctx { cfg: Ini::parse("[vimp]\nserver=Home\n[servers]\nHome=10.0.0.5:7788\n"), cfg_path: PathBuf::new() };
+        assert_eq!(server_address(&ctx, None), "10.0.0.5:7788");
+        assert_eq!(server_address(&ctx, Some("home".into())), "10.0.0.5:7788");
+        assert_eq!(server_address(&ctx, Some("1.2.3.4".into())), "1.2.3.4:7788");
+    }
+
+    #[test]
+    fn json_strings_are_escaped() {
+        assert_eq!(jstr("a\"b\\c"), "\"a\\\"b\\\\c\"");
+    }
+
+    #[test]
+    fn a_missing_data_folder_says_what_to_do() {
+        let root = std::env::temp_dir().join(format!("vimp-nodata-{}-{}", std::process::id(), now_ms()));
+        let e = fresh_data(&root.join("never-opened"), &root.join("to"), "larp").unwrap_err();
+        assert!(e.starts_with(&format!("larp{NO_GAME_DATA}")), "{e}");
+        assert!(e.contains("main menu") && e.contains("never-opened"), "{e}");
+    }
+
+    #[test]
+    fn vodkas_density_sliders_do_not_empty_a_server() {
+        let own = b"crowd_density = 0%\r\nresolution = 1080p\r\ntraffic_density=35 %\r\nname = \xff\r\n";
+        let ours = b"crowd_density = 100%\r\nresolution = 1080p\r\ntraffic_density= 100%\r\nname = \xff\r\n";
+        assert_eq!(full_density(own), ours);
+        assert_eq!(full_density(ours), ours);
+        // Not a percentage, another key, a comment: as they were.
+        let other = b"crowd_density = 0.5\n; traffic_density = 0%\nmy_crowd_density = 0%\ncrowd_density = low%";
+        assert_eq!(full_density(other), other);
+
+        // From the first start on, and the player's own file stays as it was.
+        let root = std::env::temp_dir().join(format!("vimp-density-{}-{}", std::process::id(), now_ms()));
+        let (from, to) = (root.join("vodka-data"), root.join("vimp").join("p").join("data"));
+        std::fs::create_dir_all(from.join("ID")).unwrap();
+        std::fs::write(from.join("ID").join("settings.ini"), own).unwrap();
+        for _ in 0..2 {
+            fresh_data(&from, &to, "VODKA").unwrap();
+            assert_eq!(std::fs::read(to.join("ID").join("settings.ini")).unwrap(), ours);
+        }
+        assert_eq!(copy_settings(&from, &to).unwrap(), 0);
+        assert_eq!(std::fs::read(from.join("ID").join("settings.ini")).unwrap(), own);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fresh_data_drops_the_autosaves_on_every_start() {
+        let root = std::env::temp_dir().join(format!("vimp-fresh-{}-{}", std::process::id(), now_ms()));
+        let (from, to) = (root.join("larp-data"), root.join("vimp").join("p").join("data"));
+        let slots = |d: &Path| d.join("ID").join("saves").join("0009").join("user");
+        std::fs::create_dir_all(slots(&from).join("SARC0001~aa")).unwrap();
+        std::fs::write(slots(&from).join("Player~bb"), "profile").unwrap();
+        std::fs::write(from.join("settings.ini"), "s").unwrap();
+
+        fresh_data(&from, &to, "larp").unwrap();
+        assert!(slots(&to).join("Player~bb").is_file());
+        assert!(!slots(&to).join("SARC0001~aa").exists());
+
+        // The game autosaves while it runs; the next start must not load that.
+        std::fs::create_dir_all(slots(&to).join("SARC0015~cc")).unwrap();
+        std::fs::write(slots(&to).join("SARC0015~cc").join("x"), "save").unwrap();
+        std::fs::write(slots(&to).join("SARC0016~dd"), "save").unwrap();
+        std::fs::write(to.join("data.inuse"), "1").unwrap();
+        fresh_data(&from, &to, "larp").unwrap();
+        assert!(!slots(&to).join("SARC0015~cc").exists());
+        assert!(!slots(&to).join("SARC0016~dd").exists());
+        assert!(!to.join("data.inuse").exists());
+        assert!(slots(&to).join("Player~bb").is_file());
+        assert!(to.join("settings.ini").is_file());
+        // The layer's settings changed (its F10 menu): the next start takes them; its other files stay VI:MP's.
+        std::fs::create_dir_all(from.join("ID")).unwrap();
+        std::fs::write(from.join("ID").join("settings.ini"), "resolution = 1080p").unwrap();
+        std::fs::write(from.join("settings.ini"), "s2").unwrap();
+        std::fs::write(slots(&from).join("Player~bb"), "profile2").unwrap();
+        fresh_data(&from, &to, "larp").unwrap();
+        assert_eq!(std::fs::read_to_string(to.join("ID").join("settings.ini")).unwrap(), "resolution = 1080p");
+        assert_eq!(std::fs::read_to_string(to.join("settings.ini")).unwrap(), "s2");
+        assert_eq!(std::fs::read_to_string(slots(&to).join("Player~bb")).unwrap(), "profile");
+        assert_eq!(copy_settings(&from, &to).unwrap(), 0);
+        // larp's own data keeps its saves.
+        assert!(slots(&from).join("SARC0001~aa").is_dir());
+        assert_eq!(clear_saves(&to).unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn pengvin_game_process_is_told_from_other_programs() {
+        assert!(super::is_pengvin_game(&["/home/u/.local/share/PengVIn/current/pengvin", "run", "--game", "/g"]));
+        assert!(super::is_pengvin_game(&["/v/pengvin", "title", "--handoff-fd", "7"]));
+        assert!(!super::is_pengvin_game(&["/usr/bin/pengvin", "setup", "mesa"]));
+        assert!(!super::is_pengvin_game(&["/usr/bin/vimp", "run"]));
+        assert!(!super::is_pengvin_game(&[""]));
     }
 
     #[cfg(not(windows))]
@@ -2676,120 +2985,6 @@ mod tests {
         let ctx = Ctx { cfg: Ini::parse(&cfg), cfg_path: PathBuf::new() };
         assert_eq!(client_state(&ctx, &rt)[1], ("libvimp_mod.so", "missing", false));
         assert!(install_parts(&ctx, &rt, true).unwrap_err().starts_with("libvimp_mod.so is missing"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn install_puts_vicehook_in_when_missing_or_different() {
-        let root = std::env::temp_dir().join(format!("vimp-install-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        let (src, larp) = (root.join("src"), root.join("larp"));
-        std::fs::create_dir_all(larp.join("bin")).unwrap();
-        std::fs::create_dir_all(&src).unwrap();
-        std::fs::write(larp.join("bin").join("larp.exe"), b"LARP_NO_MODS").unwrap();
-        std::fs::write(src.join("ViceHook.dll"), b"vicehook 2").unwrap();
-        std::fs::write(src.join("vimp.asi"), b"vimp").unwrap();
-        let cfg = format!("[vimp]\nvicehook={}\nasi={}\n", src.join("ViceHook.dll").display(), src.join("vimp.asi").display());
-        let ctx = Ctx { cfg: Ini::parse(&cfg), cfg_path: PathBuf::new() };
-        let mods = larp.join("mods");
-        let larp = Runtime::open(&larp, None, None, None).unwrap();
-        assert!(!larp.loader);
-
-        assert_eq!(client_state(&ctx, &larp)[0], ("ViceHook.dll", "missing", true));
-        let parts = install_parts(&ctx, &larp, true).unwrap();
-        assert_eq!(parts, vec![("ViceHook.dll", Part::Copied), ("vimp.asi", Part::Copied)]);
-        assert_eq!(std::fs::read(mods.join("ViceHook.dll")).unwrap(), b"vicehook 2");
-        assert_eq!(install_parts(&ctx, &larp, true).unwrap()[0], ("ViceHook.dll", Part::Same));
-
-        // Another version in mods: replaced.
-        std::fs::write(mods.join("ViceHook.dll"), b"vicehook 1").unwrap();
-        assert_eq!(client_state(&ctx, &larp)[0], ("ViceHook.dll", "other version", true));
-        assert_eq!(install_parts(&ctx, &larp, true).unwrap()[0], ("ViceHook.dll", Part::Copied));
-        assert_eq!(client_state(&ctx, &larp)[0], ("ViceHook.dll", "ready", true));
-
-        // None beside vimp.exe: the installed one stays; with none at all, a clear error.
-        std::fs::remove_file(src.join("ViceHook.dll")).unwrap();
-        assert_eq!(install_parts(&ctx, &larp, true).unwrap()[0], ("ViceHook.dll", Part::Kept));
-        std::fs::remove_file(mods.join("ViceHook.dll")).unwrap();
-        assert_eq!(client_state(&ctx, &larp)[0], ("ViceHook.dll", "missing", false));
-        assert!(install_parts(&ctx, &larp, true).unwrap_err().starts_with("ViceHook.dll is missing"));
-        let _ = std::fs::remove_dir_all(&root);
-    }
-
-    fn args(s: &str) -> Args {
-        Args(s.split_whitespace().map(str::to_string).collect())
-    }
-
-    #[test]
-    fn options_flags_and_passthrough() {
-        let mut a = args("Home --name=Alex --fg 2x --wait -- --stream-budget 4096 --wait");
-        assert_eq!(a.rest_after_dashes(), vec!["--stream-budget", "4096", "--wait"]);
-        assert!(a.flag("--wait"));
-        assert_eq!(a.opt("--name").as_deref(), Some("Alex"));
-        assert_eq!(a.opt("--fg").as_deref(), Some("2x"));
-        assert_eq!(a.next().as_deref(), Some("Home"));
-        assert!(a.0.is_empty());
-    }
-
-    #[test]
-    fn server_names_resolve_from_the_list() {
-        let ctx = Ctx { cfg: Ini::parse("[vimp]\nserver=Home\n[servers]\nHome=10.0.0.5:7788\n"), cfg_path: PathBuf::new() };
-        assert_eq!(server_address(&ctx, None), "10.0.0.5:7788");
-        assert_eq!(server_address(&ctx, Some("home".into())), "10.0.0.5:7788");
-        assert_eq!(server_address(&ctx, Some("1.2.3.4".into())), "1.2.3.4:7788");
-    }
-
-    #[test]
-    fn json_strings_are_escaped() {
-        assert_eq!(jstr("a\"b\\c"), "\"a\\\"b\\\\c\"");
-    }
-
-    #[test]
-    fn a_missing_data_folder_says_what_to_do() {
-        let root = std::env::temp_dir().join(format!("vimp-nodata-{}-{}", std::process::id(), now_ms()));
-        let e = fresh_data(&root.join("never-opened"), &root.join("to"), "larp").unwrap_err();
-        assert!(e.starts_with(&format!("larp{NO_GAME_DATA}")), "{e}");
-        assert!(e.contains("main menu") && e.contains("never-opened"), "{e}");
-    }
-
-    #[test]
-    fn fresh_data_drops_the_autosaves_on_every_start() {
-        let root = std::env::temp_dir().join(format!("vimp-fresh-{}-{}", std::process::id(), now_ms()));
-        let (from, to) = (root.join("larp-data"), root.join("vimp").join("p").join("data"));
-        let slots = |d: &Path| d.join("ID").join("saves").join("0009").join("user");
-        std::fs::create_dir_all(slots(&from).join("SARC0001~aa")).unwrap();
-        std::fs::write(slots(&from).join("Player~bb"), "profile").unwrap();
-        std::fs::write(from.join("settings.ini"), "s").unwrap();
-
-        fresh_data(&from, &to, "larp").unwrap();
-        assert!(slots(&to).join("Player~bb").is_file());
-        assert!(!slots(&to).join("SARC0001~aa").exists());
-
-        // The game autosaves while it runs; the next start must not load that.
-        std::fs::create_dir_all(slots(&to).join("SARC0015~cc")).unwrap();
-        std::fs::write(slots(&to).join("SARC0015~cc").join("x"), "save").unwrap();
-        std::fs::write(slots(&to).join("SARC0016~dd"), "save").unwrap();
-        std::fs::write(to.join("data.inuse"), "1").unwrap();
-        fresh_data(&from, &to, "larp").unwrap();
-        assert!(!slots(&to).join("SARC0015~cc").exists());
-        assert!(!slots(&to).join("SARC0016~dd").exists());
-        assert!(!to.join("data.inuse").exists());
-        assert!(slots(&to).join("Player~bb").is_file());
-        assert!(to.join("settings.ini").is_file());
-        // The layer's settings changed (its F10 menu): the next start takes them; its other files stay VI:MP's.
-        std::fs::create_dir_all(from.join("ID")).unwrap();
-        std::fs::write(from.join("ID").join("settings.ini"), "resolution = 1080p").unwrap();
-        std::fs::write(from.join("settings.ini"), "s2").unwrap();
-        std::fs::write(slots(&from).join("Player~bb"), "profile2").unwrap();
-        fresh_data(&from, &to, "larp").unwrap();
-        assert_eq!(std::fs::read_to_string(to.join("ID").join("settings.ini")).unwrap(), "resolution = 1080p");
-        assert_eq!(std::fs::read_to_string(to.join("settings.ini")).unwrap(), "s2");
-        assert_eq!(std::fs::read_to_string(slots(&to).join("Player~bb")).unwrap(), "profile");
-        assert_eq!(copy_settings(&from, &to).unwrap(), 0);
-        // larp's own data keeps its saves.
-        assert!(slots(&from).join("SARC0001~aa").is_dir());
-        assert_eq!(clear_saves(&to).unwrap(), 0);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

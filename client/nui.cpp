@@ -12,6 +12,7 @@
 #include "gamewindow.h"
 #include "game_view.h"
 #include "nui_surface.h"
+#include "nui_frame.h"
 #include "page_texture.h"
 #include "serverkeys.h"
 
@@ -390,6 +391,11 @@ void onConsole(void (*said)(const std::string&, int, const std::string&)) { g_sa
 
 bool ingame() { return g_ingame; }
 
+::vimp::gamehost::PresentationStatus presentationStatus() {
+    return {::vimp::gamehost::page_helper_state(g_failed, g_proc != nullptr, g_sock != INVALID_SOCKET),
+            g_pages.size(), g_personal.size(), g_ingameWanted, g_ingame, nuiframe::draws()};
+}
+
 bool keyboardTaken() { return g_ingame && !g_kbSuspended && !g_focusRes.empty() && g_kb && !keepInputOf(g_focusRes); }
 
 bool cursorTaken() { return !g_failed && !g_focusRes.empty() && g_cursor && !keepInputOf(g_focusRes); }
@@ -420,11 +426,12 @@ void drop(const std::string& res) {
             for (const auto& route : routes->second) frame(TO_RAW_ROUTE, {&res, &route, &disabled});
         g_rawRoutes.erase(routes);
     }
+    // While it is still in g_pages: focus() ignores a resource without a page, and the game would never get its keys back.
+    if (g_focusRes == res) focus(res, false, false);
     if (!g_pages.erase(res)) {
         if (duiFiles && !g_failed) frame(TO_DROP, {&res});
         return;
     }
-    if (g_focusRes == res) focus(res, false, false);
     g_media.drop(res);
     frame(TO_DROP, {&res});
     shownChanged();

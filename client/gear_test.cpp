@@ -214,6 +214,8 @@ int main() {
         check(b.mayTry(0xA1), "its hand changed: tried again");
         b.holds(8, 0, 5000);
         check(b.last == 0 && b.order({0xB2}).size() == 1, "a new copy held nothing before");
+        check(b.drawnDue(5000) && !b.drawnDue(5000 + kDrawnLookMs - 1) && b.drawnDue(5000 + kDrawnLookMs), "whether it is drawn: every 100 ms, with no wait");
+        for (int p : kBackPoints) check(objectPoint(p), "the back's points can hold an object");
         check(objectPoint(9) && objectPoint(2) && !objectPoint(0) && !objectPoint(1) && !objectPoint(-1) && !objectPoint(14), "hands and points with no object are not the body");
     }
 

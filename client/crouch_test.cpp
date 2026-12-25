@@ -14,6 +14,14 @@ static void check(bool ok, const char* what) {
 
 int main() {
     {
+        crouch::Keep keep;
+        check(!keep.due(false, 5000), "no aim: the crouch is not given again");
+        check(keep.due(true, 6000) && !keep.due(true, 6016) && keep.due(true, 6000 + crouch::kKeepEveryMs), "aiming: every 100 ms");
+        int given = 0;
+        for (uint64_t t = 6200; t < 9000; t += 20) given += keep.due(false, t);
+        check(given >= 9 && given <= 10, "and for a second after the aim, then no more");
+    }
+    {
         crouch::Verify reads;
         check(reads.step(true, 0.9f, 0.9f) == crouch::Evidence::pending, "one upright sample cannot downgrade crouch");
         check(reads.step(false, 0.9f, 0.0f) == crouch::Evidence::pending, "a missing bone resets evidence");

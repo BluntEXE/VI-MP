@@ -28,6 +28,21 @@ struct Obj {
 };
 
 int main() {
+    {  // W4: a rocket breaks 40 things at once; all are told, and never more than the server takes (8 a second, 16 at once)
+        Pace p;
+        int left = 40;
+        float server = 16;
+        for (uint64_t now = 1000; now < 9000 && left; now += 500) {
+            if (now > 1000) server = std::fmin(16.f, server + 4.f);
+            while (left && p.take(now)) {
+                --left;
+                CHECK(server >= 1.f);
+                server -= 1.f;
+            }
+            if (now == 1000) CHECK(left == 28);
+        }
+        CHECK(left == 0);
+    }
     Msg m;
     m.model = 0x01020304;
     m.home[0] = 1, m.pos[1] = -2, m.rot[2] = 0.5f;

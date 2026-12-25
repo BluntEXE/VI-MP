@@ -78,7 +78,7 @@ bool init() {
         logf("pending guard: off (pending_guard=0)");
         return false;
     }
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_base) {
         logf("pending guard: off: no game image");
         return false;
@@ -122,6 +122,12 @@ bool room(const char* what) {
     }
     g_waiting = true;
     return false;
+}
+
+// Vehicles in the game's table of unfinished ones, -1: not readable.
+int unfinished() {
+    pending::Table t;
+    return init() && table(t) ? static_cast<int>(t.ids.size()) : -1;
 }
 
 // A car of ours appeared: looked at once, kSettleMs from now.

@@ -42,7 +42,7 @@ fn usage() -> ! {
          --name: what the server list shows. --spawn: where freeroam players start.
          --password: players must give it to join (the server list shows the server as locked).
          --cfg: a FiveM-style server.cfg (ensure/start, set/setr/sets, exec, sv_hostname, sv_maxclients,
-         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_worldsync, vimp_npc_density, vimp_traffic_density, vimp_world, vimp_move_max_speed, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js_node, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
+         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_worldsync, vimp_npc_dense, vimp_traffic_dense, vimp_world, vimp_move_max_speed, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js_node, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
          --resources, else vimp_resources, else the resources folder next to it. Flags win over the cfg.
          Public list: off by default; set sv_master 1 in the cfg to send a heartbeat to the masterlist
          (sv_masterUrl changes where to).
@@ -171,21 +171,10 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                         _ => log(&format!("server.cfg: vimp_worldsync {d} is not on or off: keeping {}", if c.worldsync { "on" } else { "off" })),
                     }
                 }
-                // How much of it: the client reads both (CLIENT_SYNC_CONVARS), here they are only checked.
-                for name in ["vimp_npc_density", "vimp_traffic_density"] {
-                    if let Some(v) = cfg.var(name).filter(|s| !s.trim().is_empty()) {
-                        if !v.trim().parse::<f32>().is_ok_and(|n| (0.0..=1.0).contains(&n)) {
-                            log(&format!("server.cfg: {name} {v} is not 0.0 to 1.0"));
-                        } else if !c.worldsync {
-                            log(&format!("server.cfg: {name} does nothing while vimp_worldsync is off"));
-                        }
-                    }
-                }
-                // Settings of before vimp_worldsync. A world of each game's own (vimp_world_mode local) is gone: what
-                // one player saw, and was run over by, was not there for the others.
+                // Settings of before vimp_worldsync.
                 for gone in ["vimp_world_mode", "players_only", "empty_world", "vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
                     if cfg.var(gone).is_some_and(|s| !s.trim().is_empty()) {
-                        log(&format!("server.cfg: {gone} is ignored: use vimp_worldsync, on (people and traffic shared) or off (none)"));
+                        log(&format!("server.cfg: {gone} is ignored: use vimp_worldsync (people and traffic shared or not), and vimp_npc_dense and vimp_traffic_dense (how many, 0 to 100)"));
                     }
                 }
                 // Handing people and cars over is not available for now. These settings do nothing.
@@ -461,6 +450,36 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>,
     // A client from before vimp_worldsync takes these from the server, and would keep a world of its own.
     loaded.convars.remove("players_only");
     loaded.convars.remove("empty_world");
+    // Always said to the clients: one that gets vimp_npc_dense makes a world of its own when none is shared, and one from
+    // 0.3.9-beta.1 or beta.2 knows only vimp_npc_density, for a shared one.
+    let shared = if core.cfg.worldsync { "on" } else { "off" };
+    loaded.convars.insert("vimp_worldsync".to_string(), (shared.to_string(), true));
+    for (name, old) in [("vimp_npc_dense", "vimp_npc_density"), ("vimp_traffic_dense", "vimp_traffic_density")] {
+        let get = |n: &str| loaded.convars.get(n).map(|v| v.0.clone());
+        let (n, said) = resources::world_density(name, get(name).as_deref(), get(old).as_deref(), core.cfg.worldsync);
+        if let Some(said) = said {
+            log(&said);
+        }
+        // A limit the server sets itself stays.
+        let set = |k: &str| get(k).is_some_and(|v| !v.trim().is_empty());
+        if name == "vimp_npc_dense" {
+            if !set("vimp_npc_max") {
+                core.cfg.npc_max = resources::shared_limit(resources::FULL_PEOPLE, core.cfg.npc_max, n);
+            }
+        } else {
+            if !set("vimp_traffic_max") {
+                core.cfg.traffic_max = resources::shared_limit(resources::FULL_DRIVEN, core.cfg.traffic_max, n);
+            }
+            if !set("vimp_parked_max") {
+                core.cfg.parked_max = resources::shared_limit(resources::FULL_PARKED, core.cfg.parked_max, n);
+            }
+        }
+        if core.cfg.worldsync && !set("vimp_net_budget_kbps") {
+            core.cfg.net_budget_kbps = resources::FULL_BUDGET_KBPS;
+        }
+        loaded.convars.insert(name.to_string(), (n.to_string(), true));
+        loaded.convars.insert(old.to_string(), ((n / 100.0).to_string(), true));
+    }
     // With scripts running, a new player waits for their playerConnecting, and a hit for weaponDamageEvent.
     core.ask_before_joining(true);
     core.script_damage = true;
