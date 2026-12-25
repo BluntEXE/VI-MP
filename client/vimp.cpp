@@ -2651,6 +2651,8 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 }  // namespace objsync
 namespace emotesync {
 emote::Do copy(uint16_t id, Remote& rm, bool ours, bool mayStart, bool mayGoOn, uint64_t now);
+bool isUpper(uint16_t id);
+void upper(uint16_t id, Remote& rm, bool may, uint64_t now);
 }
 namespace pedactivity {
 void reset();
@@ -6793,7 +6795,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     }
 
     // Stances (down, ducking, climbing) and punches: while one plays, no walk order and no placing.
-    if (stanceRemote(id, rm, p, now)) return;
+    const bool stanced = stanceRemote(id, rm, p, now);
+    emotesync::upper(id, rm, !stanced && !rm.dead && pedOrdersOk(rm.ped), now);
+    if (stanced) return;
     if (meleeRemote(id, rm, p, now)) return;
 
     // Where it is and how fast it falls (for blend: the vertical speed stays the game's).
@@ -7797,6 +7801,7 @@ void scriptPedMake(ScriptCar& c) {
                 logf("script ped %d: made after its resource stopped; deleted", c.ticket);
                 return;
             }
+            ENTITY::SET_ENTITY_VISIBLE(p, TRUE);  // the game makes it unseen
             c.out = p;
             c.state = 1;
             logf("script ped %d: 0x%016llX made in %llu ms", c.ticket, (unsigned long long)c.model, (unsigned long long)(nowMs() - t0));
@@ -10389,16 +10394,16 @@ std::vector<Entity> entityPool(int type) {
 
 // TaskPlayAnim on our own ped (the others see it, emotesync.h) or one CreatePed made (scripts.h playPedAnim), the dictionary loaded by the script first. The game
 // reads the parameters while the clip plays, so each ped's stay in a place of its own.
-const char* scriptPedAnim(Entity ped, uint32_t dict, uint32_t clip, int durationMs) {
+const char* scriptPedAnim(Entity ped, const scriptpeds::Anim& a) {
     alignas(16) static uint8_t blocks[scriptpeds::kInAll][scriptpeds::kAnimBlock];
-    if (Ped me = PLAYER::PLAYER_PED_ID(); me.valid() && ped == me) return emotesync::play(me, dict, clip, durationMs);
+    if (Ped me = PLAYER::PLAYER_PED_ID(); me.valid() && ped == me) return emotesync::play(me, a);
     const int slot = g_scriptPeds.slotOf(ped);
     if (slot < 0) return "not your own ped, nor one CreatePed made";
     if (!ENTITY::DOES_ENTITY_EXIST(ped)) return "the ped is gone";
     if (ENTITY::IS_ENTITY_DEAD(ped)) return "the ped is dead";
     if (!scriptPedTakesOrders(ped)) return "the ped is too far away";
-    if (!gearsync::dictLoaded(dict)) return "the dictionary is not loaded";
-    scriptpeds::animParams(blocks[slot], dict, clip, durationMs);
+    if (!gearsync::dictLoaded(a.dict)) return "the dictionary is not loaded";
+    scriptpeds::animParams(blocks[slot], a);
     return gearsync::playScripted(ped, blocks[slot]) ? nullptr : "the game failed";
 }
 

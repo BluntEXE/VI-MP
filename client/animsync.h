@@ -753,7 +753,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     }
     // An animation a resource plays on its player (emote.h): the same one where it stands, put back at its pose when half
     // a metre off (the clip itself may carry it about), until its player's ends or moves off.
-    if (rm.stance == 10 || rm.stance == 0) {
+    // One for the upper body only is not a stance: emotesync::upper (vimp.cpp).
+    if (rm.stance == 10 || (rm.stance == 0 && !emotesync::isUpper(id))) {
         const bool stands = m <= anim::M_WALK && !rm.dead, orders = pedOrdersOk(rm.ped);
         const emote::Do what = emotesync::copy(id, rm, rm.stance == 10, orders && stands && speed < 0.5f, orders && stands && speed < 2.0f, now);
         if (what == emote::Do::Play && rm.stance == 0) {
