@@ -2490,6 +2490,66 @@ mod handover {
         }
     }
 
+    /// A car the server keeps is a copy in every game, which nothing hurts. B, too far to be given it for being near,
+    /// aims at it: it is B's, so B's shot or rocket does to it what the game does to any car. Not when B aims past it,
+    /// does not aim, or is beyond OWNER_REACH; and someone else's car stays theirs.
+    #[test]
+    fn a_kept_car_aimed_at_from_afar_goes_to_who_aims() {
+        // The WEAPON node of a player at `from` that looks at `to`: 60 m along that line, as the client sends it.
+        let aim = |from: [f32; 3], to: [f32; 3], aiming: bool| {
+            let d: [f32; 3] = std::array::from_fn(|k| to[k] - from[k]);
+            let n = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+            let mut b = vimp_proto::weapon(0x1234, aiming);
+            if aiming {
+                (0..3).for_each(|k| b.extend((from[k] + d[k] / n * 60.0).to_le_bytes()));
+            }
+            b
+        };
+        for (seed, loss) in [(61, 0.0), (62, 0.10)] {
+            let away = [0.0, 400.0];
+            let (mut w, ids, car) = setup(Conditions::bad(loss), seed, &away);
+            let (a, b) = (ids[0], ids[1]);
+            let (ida, idb) = (w.id(a), w.id(b));
+            w.cl[a].set_node(ida, NODE_VEHICLE, vehicle(0, 0));
+            w.run(1000, |w| tick(w, &ids, &away, car, 1.0, &[]));
+            // B, 100 m away, aims at it while it is A's: still A's.
+            let near = [0.0, 101.0];
+            let me = |x: f32| [x, 0.0, 0.6];
+            let on = [1.0, 0.0, 0.0];
+            w.run(1500, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), on, true));
+            w.run(1000, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car), Some((ida, 0)), "{:?}", w.core.log);
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), on, false));
+            // A leaves it behind with no one near: the server's. B comes to 100 m of it: still the server's.
+            w.run(1500, |w| tick(w, &ids, &away, car, 1.0, &[]));
+            let far = [-400.0, 400.0];
+            w.run(1500, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            w.cl[a].send_blob(blob::KIND_PARK, &blob::park(car));
+            w.run(1000, |w| tick(w, &ids, &far, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "{:?}", w.core.log);
+            let beyond = [-400.0, 171.0];
+            w.run(1500, |w| tick(w, &ids, &beyond, car, 1.0, &[]));
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(171.0), on, true));
+            w.run(1000, |w| tick(w, &ids, &beyond, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "170 m away: {:?}", w.core.log);
+            let near = [-400.0, 101.0];
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), [1.0, 12.0, 0.0], true));
+            w.run(4000, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "12 m to its side: {:?}", w.core.log);
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), [201.0, 0.0, 0.6], true));
+            w.run(1000, |w| tick(w, &ids, &near, car, 1.0, &[]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(0), "its back to it: {:?}", w.core.log);
+            // Aims at it: B's, and B's game moves it.
+            w.cl[b].set_node(idb, NODE_WEAPON, aim(me(101.0), on, true));
+            w.run(1000, |w| tick(w, &ids, &near, car, 3.0, &[a]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "{:?}", w.core.log);
+            assert!(w.cl[b].driving.contains_key(&car));
+            w.run(5000, |w| tick(w, &ids, &near, car, 3.0, &[a]));
+            assert_eq!(w.core.vehicle_owner(car).map(|o| o.0), Some(idb), "it stays B's: {:?}", w.core.log);
+        }
+    }
+
     /// X2: B drives at A's parked car. Its PUSH, sent 0.6 s before the crash (farther than PUSH_REACH), makes the car
     /// B's before they touch. Standing still that far away, or driving away from it, it does not.
     #[test]
