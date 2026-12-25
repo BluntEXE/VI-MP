@@ -1880,15 +1880,24 @@ pub fn read_motion_time(d: &[u8]) -> Option<u32> {
     d.get(5..9).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
 }
 
-/// CONTROLS node: steering -1..1 (left negative, as the game reads it), throttle, brake, handbrake 0..1.
+/// CONTROLS node: steering -1..1 (left negative, as the game reads it), throttle -1..1 (under 0: backing up, in a fifth
+/// byte that is there only then; an older reader sees no throttle), brake, handbrake 0..1.
 pub fn controls(steer: f32, throttle: f32, brake: f32, handbrake: f32) -> Vec<u8> {
     let u = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    vec![(steer.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8, u(throttle), u(brake), u(handbrake)]
+    let mut v = vec![(steer.clamp(-1.0, 1.0) * 127.0).round() as i8 as u8, u(throttle), u(brake), u(handbrake)];
+    if u(-throttle) > 0 {
+        v.push(u(-throttle));
+    }
+    v
 }
 
 pub fn read_controls(d: &[u8]) -> Option<[f32; 4]> {
     let b = d.get(0..4)?;
-    Some([b[0] as i8 as f32 / 127.0, b[1] as f32 / 255.0, b[2] as f32 / 255.0, b[3] as f32 / 255.0])
+    let throttle = match d.get(4) {
+        Some(&back) if back > 0 => -(back as f32) / 255.0,
+        _ => b[1] as f32 / 255.0,
+    };
+    Some([b[0] as i8 as f32 / 127.0, throttle, b[2] as f32 / 255.0, b[3] as f32 / 255.0])
 }
 
 /// MELEE event data: phase (1 fights, 0 stops), the target's net id (0: no one), weapon, where the fighter is, and
@@ -3261,6 +3270,10 @@ mod tests {
         let r = read_controls(&c).unwrap();
         assert!((r[0] + 1.0).abs() < 0.01 && (r[1] - 0.5).abs() < 0.01 && r[2] == 1.0 && r[3] == 0.0);
         assert_eq!(controls(3.0, 2.0, -1.0, 0.0)[0], 127);
+        let back = controls(0.0, -1.0, 0.0, 0.0);
+        assert_eq!(back, vec![0, 0, 0, 0, 255]);
+        assert_eq!(read_controls(&back), Some([0.0, -1.0, 0.0, 0.0]));
+        assert_eq!(read_controls(&back[..4]), Some([0.0; 4]), "an older game's four bytes");
         let e = melee(1, 3, 0xA271_9263, [1.5, 0.0, -2.0], 0);
         assert_eq!(e.len(), 23);
         assert_eq!(e.len(), 23, "no move: the old 23 bytes");

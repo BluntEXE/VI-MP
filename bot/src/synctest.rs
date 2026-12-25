@@ -1471,12 +1471,12 @@ impl Lane {
         let stop_in = v * v / (2.0 * CAR_BRAKE);
         let (throttle, brake);
         let nv = if left.abs() <= stop_in + v * dt {
-            // Stopping: the brake going forward, the throttle backing up (the brake there would back it up more).
+            // Stopping: the brake going forward, the throttle backing up.
             (throttle, brake) = if dir > 0.0 { (0.0, 1.0) } else { (1.0, 0.0) };
             (v - CAR_BRAKE * dt).max(0.0)
         } else {
-            // Backing up is the brake held, as in the game.
-            (throttle, brake) = if dir > 0.0 { (1.0, 0.0) } else { (0.0, 1.0) };
+            // Backing up is a throttle under 0 and no brake, as players' games say it (docs/PROTOCOL.md, CONTROLS).
+            (throttle, brake) = (dir, 0.0);
             (v + CAR_ACCEL * dt).min(top)
         };
         c.speed = nv * dir;
