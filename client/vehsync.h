@@ -98,10 +98,13 @@ struct Copy {
     Entity seats[4] = {};
     bool seatsRead = false, weIn = false;
     bool wrecked = false;  // blown up here because its driver's blew up (veh_wreck)
+    vehstate::EngineWatch engine;  // D8
     bool horn = false, engineOn = false, sirenAudio = false, locked = false;  // horn: the copy's is sounding (ours)
     uint64_t sirenAt = 0;     // when the copy's siren was last set (at most every 1.5 s)
     uint64_t roofAt = 0;      // when the copy's roof was last moved (at most every 2 s)
     uint64_t fireAt = 0;      // when we last set the copy on fire (at most every 3 s)
+    uint64_t gearAt = 0;      // when its landing gear was last told to move (at most every 3 s)
+    bool gearRaised = false;  // K5: up because we raised it
     bool fireLit = false;     // the copy burns because we lit it (only that fire is put out here)
     bool sirenParts = false;  // the police parts fitted (once: they were fitted every frame before)
     uint8_t indicators = 0;     // what its driver's were when last set here
@@ -569,6 +572,22 @@ uint64_t g_hornSaidAt = 0;
 Vehicle g_doorLockHere;
 int g_doorLockWas = 1;
 
+// GET_IS_VEHICLE_ENGINE_RUNNING (vehicle): bit 2 of the engine's flags at +0x10 (game+0x4AB1900), the bit that
+// SET_VEHICLE_ENGINE_ON FALSE clears (game+0x5883D30).
+constexpr uint64_t kEngineRuns = 0xD33613CFE552CF8Aull;
+constexpr uint64_t kSetEngine = 0x3465D18749B305EBull;  // SET_VEHICLE_ENGINE_ON (vehicle, on, at once, not started again by itself)
+
+// The landing gear (K5). GET_LANDING_GEAR_STATE (vehicle; game+0x4AB1680) and CONTROL_LANDING_GEAR (vehicle, order;
+// game+0x4AB9EB0). In the exe order 1 and 3 give the gear the command that its states 1 and 3 come from, 0 and 2 the
+// other one, 2 and 3 at once; state 0 is also what a vehicle with no gear reads.
+constexpr uint64_t kGearState = 0xE0A329F24C24000Full, kGearOrder = 0xEA900015AEBAFFA7ull;
+
+// Whether the copy of a vehicle being made has its engine on (vehstate::engineAtStart).
+bool engineWanted(uint16_t net) {
+    auto k = g_known.find(net);
+    return vehstate::engineAtStart(k != g_known.end() && k->second.any, k == g_known.end() ? vehstate::State{} : k->second.st);
+}
+
 // S6/S7/S8 guarded native helpers (hashes verified against client/host/natives.h).
 bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
     if (g_polishBroken) return false;
@@ -590,8 +609,10 @@ bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
         st.flags2 |= vehstate::kBodyKnown;
         if (gta::invoke<BOOL>(0x2BD8340A7E0612F6ull, v)) st.flags |= vehstate::kSiren;        // IS_VEHICLE_SIREN_ON
         if (gta::invoke<BOOL>(0xC32047AEEAF9E21Bull, v)) st.flags2 |= vehstate::kSirenAudio;  // IS_VEHICLE_SIREN_AUDIO_ON
-        if (gta::invoke<float>(0xBC4DDF7E6F240053ull, v) > 0.05f && pedread::in_vehicle(me, v))
-            st.flags2 |= vehstate::kEngineOn;
+        // Until 0.3.9 this said only that we sat in it and that its engine was not wrecked.
+        if (gta::invoke<BOOL>(kEngineRuns, v)) st.flags2 |= vehstate::kEngineOn;
+        st.flags3 |= vehstate::kEngineKnown;
+        if (vehstate::gearUp(gta::invoke<int>(kGearState, v))) st.flags3 |= vehstate::kGearUp;
         int lockSt = v == g_doorLockHere ? g_doorLockWas : gta::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
         if (lockSt >= 2) st.flags2 |= vehstate::kDoorsLocked;
         if (pedread::in_vehicle(me, v)) {
@@ -672,6 +693,21 @@ void applyBody(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
         logf("veh polish: copy of vehicle %u: fire out as its driver's", net);
     }
     if (!burn && !burning) c.fireLit = false;
+    const bool gearUp = (st.flags3 & vehstate::kGearUp) != 0;
+    if ((gearUp || c.gearRaised) && now - c.gearAt >= 3000) {
+        const int order = vehstate::gearOrder(gearUp, gta::invoke<int>(kGearState, c.v), c.gearRaised, now - c.since < 5000);
+        if (order >= 0) {
+            c.gearAt = now;
+            gta::invoke<void>(kGearOrder, c.v, order);
+            ++g_polishApplied;
+            static int lines = 0;
+            if (lines < 20) {
+                ++lines;
+                logf("veh polish: copy of vehicle %u: landing gear %s%s", net, gearUp ? "up" : "down", order == 3 ? " at once" : "");
+            }
+        }
+        c.gearRaised = gearUp;
+    }
     bool down = (st.flags3 & vehstate::kRoofDown) != 0;
     int roof = gta::invoke<int>(kRoofState, c.v);
     if (down == roofDown(roof) || now - c.roofAt < 2000) return;
@@ -716,7 +752,28 @@ void applyIndicators(Copy& c, uint16_t net, uint8_t want, uint64_t now) {
     c.indicatorsAt = now;
 }
 
-void applyPolish(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now, bool body) {
+// The copy's engine as its owner's. Copies are made with it on, and a car whose owner had left it was then heard running
+// for as long as it stood there: its owner's game never said that it was off.
+void applyEngine(Ped me, Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
+    const bool want = (st.flags2 & vehstate::kEngineOn) != 0;
+    if (!(st.flags2 & vehstate::kBodyKnown) || !(st.flags3 & vehstate::kEngineKnown)) {  // an older game's
+        if (want == c.engineOn) return;
+    } else {
+        const bool runs = gta::invoke<BOOL>(kEngineRuns, c.v) != FALSE;
+        if (!c.engine.set(want, runs, now < c.busyUntil || pedInSeat(c.v, -1) == me, now)) return;
+        static int lines = 0;
+        if (lines < 40) {
+            ++lines;
+            logf("veh polish: copy of vehicle %u: engine %s as its owner's (try %d)%s", net, want ? "on" : "off", c.engine.tries,
+                 lines == 40 ? " (last engine line)" : "");
+        }
+    }
+    gta::invoke<void>(kSetEngine, c.v, want ? TRUE : FALSE, TRUE, FALSE);
+    c.engineOn = want;
+    ++g_polishApplied;
+}
+
+void applyPolish(Ped me, Copy& c, uint16_t net, const vehstate::State& st, uint64_t now, bool body) {
     if (g_polishBroken || now - c.since < 1500) return;
     __try {
         // The horn sounds on the copy while its driver presses it. SET_HORN_ENABLED, used before, only allows a horn
@@ -730,12 +787,7 @@ void applyPolish(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now,
         }
         if (body) applyBody(c, net, st, now);
         applyIndicators(c, net, st.flags & (vehstate::kIndicatorLeft | vehstate::kIndicatorRight), now);
-        bool wantEngine = (st.flags2 & vehstate::kEngineOn) != 0;
-        if (wantEngine != c.engineOn) {
-            gta::invoke<void>(0x3465D18749B305EBull, c.v, wantEngine ? TRUE : FALSE, TRUE, FALSE);  // SET_VEHICLE_ENGINE_ON
-            c.engineOn = wantEngine;
-            ++g_polishApplied;
-        }
+        applyEngine(me, c, net, st, now);
         bool wantAud = (st.flags2 & vehstate::kSirenAudio) != 0;
         if (wantAud != c.sirenAudio) {
             gta::invoke<void>(0x4691430DE010F97Cull, c.v, wantAud ? TRUE : FALSE);  // SET_SIREN_WITH_NO_DRIVER
@@ -960,7 +1012,7 @@ void ours(Ped me, uint64_t now) {
             constexpr uint8_t body = vehstate::kWrecked | vehstate::kBodyKnown;
             st.flags2 = static_cast<uint8_t>((st.flags2 & ~body) | (k.st.flags2 & body));
             st.dirt = k.st.dirt;
-            st.flags3 = k.st.flags3;
+            st.flags3 = static_cast<uint8_t>((k.st.flags3 & ~vehstate::kEngineKnown) | (st.flags3 & vehstate::kEngineKnown));
         }
         if (!(k.read == mv.veh)) {
             k.read = mv.veh;
@@ -1261,7 +1313,7 @@ void copies(Ped me, uint64_t now) {
         if (tuningsync::blocked(net, now) || deformationsync::restoring(net)) {
             if (!c.wrecked) {
                 lightUp(net, c, st.flags, now);
-                applyPolish(c, net, st, now, false);
+                applyPolish(me, c, net, st, now, false);
             }
             continue;
         }
@@ -1290,7 +1342,7 @@ void copies(Ped me, uint64_t now) {
         reportHits(me, net, c, k->second.st, now);
         reportDoors(me, net, c, k->second.st, now);
         lightUp(net, c, k->second.st.flags, now);
-        applyPolish(c, net, k->second.st, now, true);
+        applyPolish(me, c, net, k->second.st, now, true);
     }
     if (now - g_polishLogAt >= 60000) {
         if (g_polishLogAt && (g_polishApplied || g_polishErrors))

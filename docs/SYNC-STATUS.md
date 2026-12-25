@@ -113,8 +113,8 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | D5 | Indicators, hazard lights | Done | They were never read from the driver's car: now they are, and set on the copies. Seen in the game with bots: left, right and hazard lights. A model without indicator lights shows none | 100 |
 | D6 | Horn | Untested | The copy sounds its horn while its driver presses it | 70 |
 | D7 | Siren lights and sound | Done | The copy's siren as its driver's: off, lights alone, lights and sound. All three seen in the game with bots (23-12) | 100 |
-| D8 | Engine on and off | Untested | | 75 |
-| D9 | Radio station | Untested | | 75 |
+| D8 | Engine on and off | Untested | A copy has its engine on or off as its owner's. Before, every copy was made with its engine on and a parked one kept running. Not yet checked in the game | 75 |
+| D9 | Radio station | Partial | The driver's station reaches the other games, but nothing plays it on the copy: no function of the game that sets a car's station has been found | 20 |
 | D10 | Body and engine health, smoke, fire under the hood | Done | | 100 |
 | D11 | Dents, bumpers and panels falling off | Partial | Two players verified visible dents through streaming, driver changes and reconnects while the server retained the vehicle. Broken doors fall to the ground; a copy made with a door already gone drops none (#500). Loose panels and detached bumpers still need separate state. | 60 |
 | D12 | Burst tyres, broken windows | Done | | 100 |
@@ -133,7 +133,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | K2 | Boats: wake, pitching on the waves, running aground | Untested | | 75 |
 | K3 | Jet skis, hovercraft, airboats | Untested | | 75 |
 | K4 | Helicopters: rotor, landing, hovering | Untested | | 75 |
-| K5 | Planes: take-off, landing gear, flaps, landing | Untested | | 75 |
+| K5 | Planes: take-off, landing gear, flaps, landing | Untested | A copy raises and lowers its landing gear with its pilot; before, it flew with it down. Not yet checked in the game. Flaps are not shared | 75 |
 | K6 | Jumping out of a plane, parachute | Untested | | 75 |
 | K7 | Trains, trams | Off | With the server's `vimp_worldsync` on (off by default: no trains at all). The game runs its trains again, and of the players near each other the one with the lowest id has theirs shown: the other games put their own trains on the track there and keep them there by their speed. In the game with one player they run and stop well. Following a bot's (24 December, two runs), half the looks were within 0.8 m and 95 % within 1.9 m, up to 277 m off while one is still on its way. None is put over 400 m from the player: further off it shows late. Not tested with two players. A game with no train of its own yet shows none until one appears, and it can look different (other cars). Trains of ours that match none of theirs run on their own. A player inside a train is shown without a seat; one who walks on it is not held to it | 50 |
 | K8 | Lowriders, hydraulics, special vehicles | Missing | | 0 |
@@ -190,7 +190,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | W1 | Explosions (any cause) | Done | | 100 |
 | W2 | Spreading fire (molotov, petrol, a burning car) | Partial | A player on fire is seen on fire, and put out when they are (#569), and so is a car with a driver (D14); neither checked in the game. The fire on the ground is each game's own, from the explosion it shows (C9): how it spreads is not shared | 30 |
 | W3 | Particle effects from scripts (smoke, sparks, flares) | Missing | | 0 |
-| W4 | Breakable objects (street lights, hydrants, fences, glass) | Untested | Only what the game says is broken; broken again when it streams back in | 75 |
+| W4 | Breakable objects (street lights, hydrants, fences, glass) | Untested | Only what the game says is broken; broken again when it streams back in. When many break at once all of them are told: what went past the server's limit used to be lost. Not yet checked in the game | 75 |
 | W5 | Water from a broken hydrant, gas leaks | Untested | | 75 |
 | W6 | Loose objects knocked over (dumpsters, cones, boxes) | Untested | One a player knocks over or pushes moves in every game near it and stays there, also for who joins later (blob OBJ_MOVED, #572). Measured with bots; not yet checked in the game. What a shot or an explosion throws from afar is not shared | 50 |
 | W7 | Doors (houses, shops, gates, garages) open, shut or locked | Missing | Not built: per rage.tools, the game's door registry faulted when scanned and the door natives were not run | 0 |

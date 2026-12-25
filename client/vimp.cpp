@@ -615,6 +615,7 @@ namespace vsync {  // vehsync.h
 void onNode(uint16_t net, uint16_t version, const std::vector<uint8_t>& d);
 void onHit(uint16_t net, uint8_t windows, uint8_t tyres);
 void onDoors(uint16_t net, uint8_t moved, uint8_t open);
+bool engineWanted(uint16_t net);
 void forget(uint16_t net);
 void reset();
 }
@@ -5076,7 +5077,7 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     setState(id, rm, "made", after);
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(v, TRUE, TRUE);
     ENTITY::SET_ENTITY_INVINCIBLE(v, TRUE);
-    gta::invoke<void>(0x3465D18749B305EBull, v, TRUE, TRUE, FALSE);  // SET_VEHICLE_ENGINE_ON
+    gta::invoke<void>(0x3465D18749B305EBull, v, vsync::engineWanted(id) ? TRUE : FALSE, TRUE, FALSE);  // SET_VEHICLE_ENGINE_ON
     logf("vehicle %u (owner %u): 0x%016llX created in %llu ms", id, rm.owner, (unsigned long long)model,
          (unsigned long long)(after - now));
     return true;
