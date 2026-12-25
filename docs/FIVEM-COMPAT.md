@@ -499,8 +499,8 @@ the server and a distance filter. Cars are in progress.
   the server uses the vehicle network id. A server assignment takes priority over owner changes.
   Vehicle mods (`SetVehicleMod`, `ToggleVehicleMod`...) are numbered per type and model in GTA V. GTA VI has items in
   slots instead, by hash: `GetVehicleTuning` and `SetVehicleTuningPart` and, on the server, `SetVehicleTuningParts`.
-  `GetIsVehicleEngineRunning` neither: `kEngineOn` only says that the owner sits in a vehicle whose engine is not
-  wrecked.
+  `GetIsVehicleEngineRunning` is not offered yet: games up to 0.3.9 only say with `kEngineOn` that the owner sits in a
+  vehicle whose engine is not wrecked; later ones say whether it runs (`kEngineKnown`).
   Server resources can also enumerate the same ped and vehicle snapshots with
   `GetGamePool('CPed')` and `GetGamePool('CVehicle')`. This does not enumerate local game entities
   or provide client-side pool access.

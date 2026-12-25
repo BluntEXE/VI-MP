@@ -113,8 +113,8 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | D5 | Indicators, hazard lights | Done | They were never read from the driver's car: now they are, and set on the copies. Seen in the game with bots: left, right and hazard lights. A model without indicator lights shows none | 100 |
 | D6 | Horn | Untested | The copy sounds its horn while its driver presses it | 70 |
 | D7 | Siren lights and sound | Done | The copy's siren as its driver's: off, lights alone, lights and sound. All three seen in the game with bots (23-12) | 100 |
-| D8 | Engine on and off | Untested | | 75 |
-| D9 | Radio station | Untested | | 75 |
+| D8 | Engine on and off | Untested | A copy has its engine on or off as its owner's. Before, every copy was made with its engine on and a parked one kept running. Not yet checked in the game | 75 |
+| D9 | Radio station | Partial | The driver's station reaches the other games, but nothing plays it on the copy: no function of the game that sets a car's station has been found | 20 |
 | D10 | Body and engine health, smoke, fire under the hood | Done | | 100 |
 | D11 | Dents, bumpers and panels falling off | Partial | Two players verified visible dents through streaming, driver changes and reconnects while the server retained the vehicle. Broken doors fall to the ground; a copy made with a door already gone drops none (#500). Loose panels and detached bumpers still need separate state. | 60 |
 | D12 | Burst tyres, broken windows | Done | | 100 |
@@ -133,7 +133,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | K2 | Boats: wake, pitching on the waves, running aground | Untested | | 75 |
 | K3 | Jet skis, hovercraft, airboats | Untested | | 75 |
 | K4 | Helicopters: rotor, landing, hovering | Untested | | 75 |
-| K5 | Planes: take-off, landing gear, flaps, landing | Untested | | 75 |
+| K5 | Planes: take-off, landing gear, flaps, landing | Untested | A copy raises and lowers its landing gear with its pilot; before, it flew with it down. Not yet checked in the game. Flaps are not shared | 75 |
 | K6 | Jumping out of a plane, parachute | Untested | | 75 |
 | K7 | Trains, trams | Off | With the server's `vimp_worldsync` on (off by default: no trains at all). The game runs its trains again, and of the players near each other the one with the lowest id has theirs shown: the other games put their own trains on the track there and keep them there by their speed. In the game with one player they run and stop well. Following a bot's (24 December, two runs), half the looks were within 0.8 m and 95 % within 1.9 m, up to 277 m off while one is still on its way. None is put over 400 m from the player: further off it shows late. Not tested with two players. A game with no train of its own yet shows none until one appears, and it can look different (other cars). Trains of ours that match none of theirs run on their own. A player inside a train is shown without a seat; one who walks on it is not held to it | 50 |
 | K8 | Lowriders, hydraulics, special vehicles | Missing | | 0 |

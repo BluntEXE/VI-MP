@@ -35,7 +35,10 @@ constexpr uint8_t kBurnout = 1, kLights = 2, kHighBeams = 4, kSiren = 8, kIndica
 //   bit 6: kBodyKnown (D15, D17: two more bytes follow, after the radio if it is there: u8 dirt 0..15, u8 flags3)
 constexpr uint8_t kWrecked = 1, kHorn = 2, kEngineOn = 4, kSirenAudio = 8, kDoorsLocked = 16, kRadioKnown = 32, kBodyKnown = 64;
 // flags3 (with kBodyKnown). bit 0: the convertible roof is down or going down. bit 1: the vehicle is on fire (D14).
-constexpr uint8_t kRoofDown = 1, kOnFire = 2;
+// bit 2: kEngineOn is what the sender's game says of the engine. Without it (0.3.9 and before) kEngineOn only said that
+// the sender sat in a vehicle whose engine was not wrecked, so its absence did not mean a stopped engine.
+// bit 3: the landing gear is up or going up (K5).
+constexpr uint8_t kRoofDown = 1, kOnFire = 2, kEngineKnown = 4, kGearUp = 8;
 constexpr uint8_t kDirtSteps = 15;  // dirt is sent in 16 steps: a car gets dirty slowly, so a step is minutes of driving
 
 struct State {
@@ -110,6 +113,47 @@ inline bool read(const std::vector<uint8_t>& d, State& s) {
         }
     }
     return true;
+}
+
+// Whether a copy made now starts with its engine on: as its owner's, and on where its owner's game does not say.
+inline bool engineAtStart(bool said, const State& s) {
+    return !said || !(s.flags2 & kBodyKnown) || !(s.flags3 & kEngineKnown) || (s.flags2 & kEngineOn);
+}
+
+// A copy's engine set as its owner's (D8): from what the copy itself reads, so one the game turned on or off is mended,
+// at most every kEngineMs and three times for the same (if the game keeps putting it back, it wins). Not while someone
+// gets in or out, nor with us at the wheel: the engine is the game's then.
+constexpr uint64_t kEngineMs = 1500, kEngineHeldMs = 10000;
+struct EngineWatch {
+    bool want = false;
+    uint64_t at = 0;
+    int tries = 0;
+    bool set(bool wantOn, bool runs, bool leaveIt, uint64_t now) {
+        if (wantOn != want) {
+            want = wantOn;
+            at = 0;
+            tries = 0;
+        }
+        if (runs == want) {
+            if (tries && now - at >= kEngineHeldMs) tries = 0;
+            return false;
+        }
+        if (leaveIt || tries >= 3 || (tries && now - at < kEngineMs)) return false;
+        at = now;
+        ++tries;
+        return true;
+    }
+};
+
+// K5: the landing gear, by GET_LANDING_GEAR_STATE: 0 down (also a vehicle that has none), 1 going up, 2 coming down,
+// 3 up, 4 broken.
+inline bool gearUp(int state) { return state == 1 || state == 3; }
+// What CONTROL_LANDING_GEAR is told on a copy: 0 down, 1 up, 3 up at once; -1 nothing. Only a gear we raised is let
+// down again, and a broken one is left as it is.
+inline int gearOrder(bool wantUp, int state, bool raisedByUs, bool atOnce) {
+    if (state < 0 || state > 3 || gearUp(state) == wantUp) return -1;
+    if (wantUp) return atOnce ? 3 : 1;
+    return raisedByUs ? 0 : -1;
 }
 
 // Nothing broken, nothing open, nothing burning out, not blown up.
