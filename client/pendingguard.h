@@ -124,6 +124,12 @@ bool room(const char* what) {
     return false;
 }
 
+// Vehicles in the game's table of unfinished ones, -1: not readable.
+int unfinished() {
+    pending::Table t;
+    return init() && table(t) ? static_cast<int>(t.ids.size()) : -1;
+}
+
 // A car of ours appeared: looked at once, kSettleMs from now.
 void made(Vehicle v) {
     if (!init() || !v.valid()) return;

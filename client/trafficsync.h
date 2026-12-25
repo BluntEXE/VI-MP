@@ -129,7 +129,7 @@ inline bool removeCar(Vehicle v) {
         riders.push_back(p);
     }
     for (Entity p : riders) clearworld::guardedDelete(p, false);
-    return clearworld::guardedDelete(v, true) && !ENTITY::DOES_ENTITY_EXIST(v);
+    return clearworld::guardedDelete(v, true);  // it goes on the next frame
 }
 
 inline void forget(uint16_t net) { g.remoteKind.erase(net); }
