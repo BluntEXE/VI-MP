@@ -54,6 +54,7 @@ Rules first: [../CONTRIBUTING.md](../CONTRIBUTING.md) for people, [../AGENTS.md]
 | Document | About |
 |---|---|
 | [BUILDING.md](BUILDING.md) | Build, install, test, package; the repository layout |
+| [GAMEHOST.md](GAMEHOST.md) | The in-process client host contract, backend capabilities and compatibility checks |
 | [MACOS-LAUNCHER.md](MACOS-LAUNCHER.md) | Build and verify the macOS launcher, native NUI helpers and preview artifacts |
 | [PROTOCOL.md](PROTOCOL.md) | Every message on the wire. Read it before touching `proto/` or any networking |
 | [SYNC-V2.md](SYNC-V2.md) | The design of the sync: why VI:MP copies players through natives |
@@ -65,7 +66,7 @@ Rules first: [../CONTRIBUTING.md](../CONTRIBUTING.md) for people, [../AGENTS.md]
 | [ROADMAP.md](ROADMAP.md) | What the team plans next (Now, Next, Later); shown in the Discord's #roadmap |
 | [SYNC-STATUS.md](SYNC-STATUS.md) | How far the sync has got, situation by situation; published as vimp.app/status |
 | [ENGINE-ADDRESSES.md](ENGINE-ADDRESSES.md) | Every fixed game address the client depends on, and how each is checked |
-| [NATIVE-HUNT.md](NATIVE-HUNT.md) | Finding what an unnamed native does: ViceHook's tracer and `tools/native_hunt.py` |
+| [NATIVE-HUNT.md](NATIVE-HUNT.md) | Finding what an unnamed native does: the native tracer and `tools/native_hunt.py` |
 | [TRACE.md](TRACE.md) | The client's trace channel (logs and sync snapshots as JSONL) |
 | [NETBENCH.md](NETBENCH.md), [NETBENCH-PHASE0.md](NETBENCH-PHASE0.md) | The network benchmark and its first report |
 | [UI.md](UI.md), [IDENTITY.md](IDENTITY.md) | The in-game interface and the visual identity (logo, palette, typefaces) |

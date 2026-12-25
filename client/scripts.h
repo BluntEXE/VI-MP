@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "types.h"
+#include "host/types.h"
 #include "bodyshape.h"
 #include "bonepreview.h"
 #include "concore.h"

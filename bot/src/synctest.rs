@@ -481,7 +481,7 @@ fn steer_at(t: u64) -> f32 {
 }
 
 /// ambulance: the model key of `ambulance` (the low 64 bits of MurmurHash3 x64_128 of the name, as every model key;
-/// ViceHook's spawn list has the same).
+/// the native console's spawn list has the same).
 const AMBULANCE: u64 = 0x3B06_70BE_A710_2573;
 /// ambulance: one round (ms).
 const SIREN_ROUND_MS: u64 = 18_000;

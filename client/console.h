@@ -16,7 +16,7 @@
 // - F8 is also VODKA's vehicle camera: the layer does not see console_key (keyfilter, phone.h), whatever is open.
 //
 // Included by vimp.cpp after phone.h; console::frame runs after settings::frame, console::step on the tick (the
-// commands need the game's thread), console::onKey on ViceHook's input thread.
+// commands need the game's thread), console::onKey on the host's input thread.
 #pragma once
 #include "concore.h"
 #include "consoleview.h"
@@ -333,6 +333,10 @@ void run(const std::string& raw, uint64_t now) {
         else if (cmd == "profiler") {
             for (const std::string& l : scripts::profiler(w)) reply(l);
         }
+        else if (cmd == "nui_status") {
+            if (w.size() == 1) reply(::vimp::gamehost::describe(nui::presentationStatus()));
+            else warn("usage: nui_status");
+        }
         else if (cmd == "nui_gpu_diagnostics") {
             reply(::nuiframe::gpuDiagnosticCommand(w.size() > 2 ? "" : w.size() == 2 ? concore::lower(w[1]) : "status"));
         }
@@ -367,7 +371,7 @@ void run(const std::string& raw, uint64_t now) {
     warn("no command " + cmd + " here or on this server: help lists them");
 }
 
-// ---- keys (ViceHook's input thread) --------------------------------------------------------------------------
+// ---- keys (the host's input thread) --------------------------------------------------------------------------
 void close(DWORD key) {
     g_open = false;
     ui::g_consoleOpen = false;
@@ -376,7 +380,10 @@ void close(DWORD key) {
     g_hist.reset();
 }
 
-void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
+void onKey(const vimp::gamehost::input::KeyEvent& event) {
+    const auto key = event.key;
+    const auto scan = event.scan;
+    const bool wasDown = event.wasDown, isUp = event.isUp;
     // In-game pages: a page holding the keyboard gets the keys, not us (the page window in front
     // used to keep them from the game's window).
     if (!isUp && nui::keyboardTaken()) return;
@@ -394,7 +401,7 @@ void onKey(DWORD key, WORD, BYTE scan, BOOL, BOOL, BOOL wasDown, BOOL isUp) {
             g_dead = 0;
             g_toEnd = true;
             g_lastEdit = nowMs();
-            blockGameInput(VH_BLOCK_KEYBOARD);
+            vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboard);
         }
         return;
     }
@@ -494,7 +501,7 @@ void load() {
     std::string k = iniString("console_key", "F8");
     if (int vk = keyByName(k)) g_key = vk;
     else logf("console: console_key=%s is not a key (a letter, a digit or F1-F24): F8", k.c_str());
-    keyboardHandlerRegister(onKey);
+    vimp::gamehost::input::Active::subscribe<onKey>();
     // F8 is VODKA's vehicle camera (and F5-F10 the layer's): the layer must not see the console's key.
     if (g_enabled && g_key >= VK_F1 && g_key <= VK_F24) keyfilter::g_extra.push_back(g_key);
     logf("console: %s on %s (console=0: none)", g_enabled ? "on" : "off", k.c_str());
@@ -552,11 +559,11 @@ void frame(uint64_t now) {
             std::lock_guard<std::mutex> lk(g_mu);
             g_names.swap(names);
         }
-        blockGameInput(VH_BLOCK_KEYBOARD);
+        vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboard);
         drawPanel(now);
     } else if (g_closingKey || g_holdFrames > 0) {
         // The key that closed it is still down, or just went up: the game must not see it.
-        blockGameInput(VH_BLOCK_KEYBOARD);
+        vimp::gamehost::input::Active::blockForFrame(vimp::gamehost::input::FrameBlock::keyboard);
         if (g_closingKey && !(GetAsyncKeyState(static_cast<int>(g_closingKey)) & 0x8000) && !(GetKeyState(static_cast<int>(g_closingKey)) & 0x8000)) {
             g_closingKey = 0;
             g_holdFrames = 6;

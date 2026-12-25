@@ -55,22 +55,22 @@ inline void hello() {
 
 inline bool guardedGetWanted(Ped me, int& score) {
     __try {
-        score = vh::invoke<int>(kGetWantedScore, me);
+        score = gta::invoke<int>(kGetWantedScore, me);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 inline bool guardedIsAlarm(Vehicle v, bool& on) {
     __try {
-        on = vh::invoke<BOOL>(kIsVehAlarmActive, v) != 0;
+        on = gta::invoke<BOOL>(kIsVehAlarmActive, v) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 inline bool guardedSetAlarm(Vehicle v, bool on) {
     __try {
-        if (on) vh::invoke<void>(kStartVehAlarm, v);
-        else vh::invoke<void>(kSetVehAlarm, v, FALSE);
+        if (on) gta::invoke<void>(kStartVehAlarm, v);
+        else gta::invoke<void>(kSetVehAlarm, v, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

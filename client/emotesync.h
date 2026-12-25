@@ -17,7 +17,7 @@ std::map<uint16_t, emote::Theirs> g_theirs;
 int g_lines = 0;
 
 bool dictExists(uint32_t dict) {
-    __try { return vh::invoke<BOOL>(kDictExists, dict) != 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<BOOL>(kDictExists, dict) != 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool playOn(Ped p, uint32_t dict, uint32_t clip, int ms) {
     alignas(16) static uint8_t block[scriptpeds::kAnimBlock];
@@ -25,7 +25,7 @@ bool playOn(Ped p, uint32_t dict, uint32_t clip, int ms) {
     return gearsync::playScripted(p, block);
 }
 bool able(Ped me) {
-    return me.valid() && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) && !PED::IS_PED_RAGDOLL(me);
+    return me.valid() && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) && !pedread::read(me, pedread::State::ragdoll);
 }
 
 // TaskPlayAnim on our own ped; null: asked, else why not.

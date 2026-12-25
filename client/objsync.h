@@ -103,7 +103,7 @@ inline bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
 
 inline bool readBroken(Entity e, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(kHasBeenBroken, e, FALSE) != 0;
+        out = gta::invoke<BOOL>(kHasBeenBroken, e, FALSE) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -111,8 +111,8 @@ inline bool readBroken(Entity e, bool& out) {
 // try 1: the fragment the sender broke (by index); try 2: every bone, for an object the first did not break.
 inline bool applyDamage(Entity e, uint8_t fragIdx, int tryNo) {
     __try {
-        if (tryNo <= 1) vh::invoke<void>(kDamageObjFrag, e, static_cast<int>(fragIdx));
-        else vh::invoke<void>(kBreakAllBones, e);
+        if (tryNo <= 1) gta::invoke<void>(kDamageObjFrag, e, static_cast<int>(fragIdx));
+        else gta::invoke<void>(kBreakAllBones, e);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
