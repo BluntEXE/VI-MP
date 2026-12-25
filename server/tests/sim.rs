@@ -1368,6 +1368,11 @@ fn motion_controls_and_melee_reach_the_others() {
         });
         let got = read_controls(&w.cl[b].remotes[&car].nodes[&NODE_CONTROLS].1).unwrap();
         assert!((got[0] + 0.5).abs() < 0.01 && got[1] == 1.0, "seed {seed}: {got:?}");
+        // It backs up: a longer node, kept and passed on like the others.
+        w.cl[a].set_node(car, NODE_CONTROLS, controls(0.0, -1.0, 0.0, 0.0));
+        w.run(3000, |w| w.walk(a, at(0.0)));
+        let got = read_controls(&w.cl[b].remotes[&car].nodes[&NODE_CONTROLS].1).unwrap();
+        assert_eq!(got[1], -1.0, "seed {seed}: {got:?}");
         let c = w.add("Ceci");
         w.run(4000, |w| w.walk(a, at(0.0)));
         assert_eq!(read_motion(&w.cl[c].remotes[&ida].nodes[&NODE_MOTION].1), Some((MOTION_VEHICLE, 0, 0, 0)));

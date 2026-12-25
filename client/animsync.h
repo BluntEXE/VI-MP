@@ -2248,9 +2248,14 @@ void carControlsOurs(Ped me, uint64_t now) {
     }
 }
 
-// A remote car's copy, every frame: its driver's controls while they are fresh (2 s).
+// A remote car's copy, every frame: its driver's controls while they are fresh (2 s). The store keeps what was written
+// last, so once they are old the throttle is let go of, once: a copy left backing up would keep its white lights on.
 void carControlsRemote(uint16_t id, Remote& rm, uint64_t now) {
-    if (!rm.controlsAt || now - rm.controlsAt > 2000 || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
+    if (!rm.controlsAt || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) return;
+    if (now - rm.controlsAt > 2000) {
+        if (rm.controls.throttle >= 0) return;
+        rm.controls.throttle = 0;
+    }
     static uint64_t lastLog = 0;
     bool log = now - lastLog >= 1000;
     if (!carFnsReady()) return;
