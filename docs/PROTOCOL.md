@@ -1000,7 +1000,10 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
   Bit 1 is set while the driver presses the horn (`_IS_PED_PRESSING_HORN`), and a copy sounds its horn until the bit
   clears. After 0.3.5-beta.1, bit 6 `kBodyKnown`: two more bytes follow, after the radio station when there is one:
   `u8 dirt` (0..15, the vehicle's dirt level 0..1 in 16 steps) and `u8 flags3` (bit 0: the convertible roof is down or
-  going down; bit 1: the vehicle is on fire, IS_ENTITY_ON_FIRE). A copy takes its driver's dirt, lowers or raises its
+  going down; bit 1: the vehicle is on fire, IS_ENTITY_ON_FIRE; after 0.3.9, bit 2 `kEngineKnown`: `kEngineOn` is what
+  the sender's game says of the engine, GET_IS_VEHICLE_ENGINE_RUNNING, and so its absence means a stopped engine.
+  Without bit 2, `kEngineOn` only says that the sender sits in a vehicle whose engine is not wrecked; also
+  after 0.3.9, bit 3: the landing gear is up or going up, GET_LANDING_GEAR_STATE 1 or 3). A copy takes its driver's dirt, lowers or raises its
   roof, and is set on fire (START_ENTITY_FIRE) while its driver's burns; a fire lit that way is put out when its
   driver's is. An older reader stops before them; a
   copy whose driver never sets bit 6 keeps its own.
