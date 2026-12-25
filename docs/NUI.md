@@ -154,6 +154,25 @@ window.open('https://discord.gg/your-invite'); // the Discord app, or the browse
   `window.open` or `target="_blank"`.
 - The player's own pages are sandboxed without popups, so they cannot open links.
 
+### Lists and drag and drop
+
+A browser draws the list of a `<select>` in a window of its own and hands HTML drag and drop to Windows. Neither works for
+a page drawn in the game's frame, so VI:MP does both inside the page (`cli/src/nui_widgets.js`), in every mode and in
+DUIs. A page needs nothing for it:
+
+- **`<select>`**: the list opens under it (or over it, near the bottom), with the select's font and colours and those of
+  its options. The mouse, the wheel and the keyboard work as in Windows (arrows, Page Up/Down, Home/End, typing a name,
+  Enter, Escape), and the page gets `input` and `change`. Escape closes the list and is not the page's. A select with
+  `multiple`, a `size` or `appearance: base-select` is left as it is: the page draws those.
+- **`draggable`**: `dragstart`, `drag`, `dragenter`, `dragover`, `dragleave`, `drop` and `dragend` come as in a browser,
+  with a `dataTransfer` that keeps the data, `effectAllowed`, `dropEffect` and `setDragImage`. These events have
+  `isTrusted` false. Nothing can be dragged from one frame to another, nor selected text.
+
+Still in a window of its own, so not seen in the game: the pickers of `<input type="color">`, `date` and `time`, the
+suggestions of a `<datalist>`, and `title` tooltips. Draw those in the page.
+
+`tools/test-nui-widgets.mjs` tests both in Chrome, and `cli/tests/nui_mouse.rs` in a real `vimp nui` on Windows.
+
 ### Microphone and webcam
 
 A page asks with the browser's own `getUserMedia`, as in FiveM, and the player decides:
@@ -480,6 +499,8 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    through (`mouse: the game reads the mouse through GetRawInputData (vodka.exe)`), and, each time the mouse goes back
    to the game, how long it was kept and what was held back (`mouse: back to the game after 4.2 s (a page holds the
    cursor); held back: 312 raw report(s) through GetRawInputData, ...`).
+   A key or button the page has down is let go for it when its release goes elsewhere: another program came to the front
+   (Alt+Tab), or the mouse button came up outside a windowed game.
 5. The cursor is Windows' own: the player's arrow, at its size, moved by Windows whatever the game's frame rate. A game
    that steers the camera hides it and clips it to the middle of the window; while a page holds the cursor (with or
    without `SetNuiFocusKeepInput`) vimp.asi lifts that and shows the arrow (`client/syscursor.h`), and keeps what the
@@ -550,6 +571,9 @@ Where it shows:
 - Alt+Tab: in the frame the pages simply stay in the game's picture. In the overlay they stay right above the game
   in the window order, under the program in front, and VI:MP's own cursor is hidden while another program is in
   front.
+
+`client/nui_game_test.cpp` runs all this without the game, in a window of its own with a Direct3D 12 swap chain: the page in
+its frame, and real mouse and key presses.
 
 Not tried in a game yet: whether filtering `GetRawInputData` and the buttons' `GetAsyncKeyState` (point 4) keeps the
 camera still and the clicks out under a page in VODKA and larp (built from VODKA's source, `larp-hle` `mouselook.rs`

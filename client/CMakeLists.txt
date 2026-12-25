@@ -479,6 +479,12 @@ target_compile_definitions(dui_test PRIVATE VIMP_NUI_TEST)
 target_compile_options(dui_test PRIVATE /W4 /EHsc /utf-8)
 target_link_libraries(dui_test PRIVATE ws2_32 shcore windowscodecs ole32 d3d12 dxgi)
 
+# nui_game_test: in-game pages in a program that stands in for the game (a window with a Direct3D 12 swap chain): the page
+# in its frame, and the mouse and keys a page gets. No game, no helper.
+add_executable(nui_game_test EXCLUDE_FROM_ALL nui_game_test.cpp nui_surface.cpp nui_frame.cpp page_texture.cpp ${FRAME_CAPTURE_SOURCES} mouseblock.cpp syscursor.cpp)
+target_compile_options(nui_game_test PRIVATE /W4 /EHsc /utf-8)
+target_link_libraries(nui_game_test PRIVATE shcore windowscodecs ole32 d3d12 dxgi user32 gdi32)
+
 # The example's Lua handlers with controlled delivery of client and server events.
 add_executable(game_view_calls_test game_view_calls_test.cpp)
 target_link_libraries(game_view_calls_test PRIVATE lua54)

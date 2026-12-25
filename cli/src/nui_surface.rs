@@ -417,6 +417,17 @@ pub struct Translator {
 
 const BUTTONS: [&str; 5] = ["left", "right", "middle", "back", "forward"];
 
+/// The `button` of a mouse move with `buttons` held. Without it Chromium takes the move for one with no button down:
+/// sliders and scroll bars do not follow the mouse, no text is selected and nothing is dragged.
+pub fn held_button(buttons: u32) -> &'static str {
+    match buttons {
+        b if b & 1 != 0 => "left",
+        b if b & 2 != 0 => "right",
+        b if b & 4 != 0 => "middle",
+        _ => "none",
+    }
+}
+
 impl Translator {
     pub fn new(double_ms: u64) -> Self {
         Self { double_ms, ..Default::default() }
@@ -494,9 +505,10 @@ impl Translator {
                     out.push(Call {
                         method: "Input.dispatchMouseEvent",
                         params: format!(
-                            r#"{{"type":"mouseMoved","x":{},"y":{},"modifiers":{mods},"buttons":{buttons},"button":"none"}}"#,
+                            r#"{{"type":"mouseMoved","x":{},"y":{},"modifiers":{mods},"buttons":{buttons},"button":"{}"}}"#,
                             css(e.x),
-                            css(e.y)
+                            css(e.y),
+                            held_button(buttons.into())
                         ),
                     });
                 }
@@ -1138,6 +1150,9 @@ mod tests {
         assert!(c[1].params.contains(r#""type":"mousePressed""#) && c[1].params.contains(r#""button":"left""#));
         assert!(c[1].params.contains(r#""buttons":1"#) && c[1].params.contains(r#""clickCount":1"#));
         assert!(c[2].params.contains(r#""x":201.33,"y":101.33"#));
+        assert!(c[2].params.contains(r#""buttons":0,"button":"none""#));
+        let held = InputEvent { mods: 1 << 8, ..mv(310, 150) };
+        assert!(t.translate(&[held], 1.0, 0)[0].params.contains(r#""buttons":1,"button":"left""#), "a drag");
     }
 
     #[test]
