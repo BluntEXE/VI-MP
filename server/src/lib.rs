@@ -3463,8 +3463,7 @@ impl Core {
                     blob::KIND_HELLO_CRIME if !p.crime => {
                         p.crime = true;
                         self.blob_to(id, blob::KIND_HELLO_CRIME, &[]);
-                        let all: Vec<_> = self.crime.all().copied().collect();
-                        for rec in all {
+                        for rec in self.crime.for_joiner(self.now) {
                             self.blob_to(
                                 id,
                                 blob::KIND_CRIME_EVENT,
@@ -4198,6 +4197,7 @@ impl Core {
             self.script_in.push(ScriptIn::EntityRemoved { net, owner: e.owner, kind: e.kind, reason });
         }
         self.traffic.remove(net);
+        self.crime.vehicle_gone(net);
         for p in self.players.values_mut() {
             vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
             if p.sees.remove(&net) {

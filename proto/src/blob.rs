@@ -323,6 +323,8 @@ pub const CRIME_ROBBERY_END: u8 = 3;
 pub const CRIME_REGISTER_LOOTED: u8 = 4;
 pub const CRIME_SAFE_CRACKED: u8 = 5;
 pub const CRIME_ALARM: u8 = 6;
+/// A CRIME_ALARM's `loc_hash` is the car's net id with this over it.
+pub const ALARM_TAG: u32 = 0xA1A0_0000;
 
 /// Encodes `KIND_CRIME_EVENT`: `u8 kind`, `u32 loc_hash`, `f32 x, y, z`, `u8 state`, `u16 actor_net`.
 pub fn crime_event(kind: u8, loc_hash: u32, pos: [f32; 3], state: u8, actor_net: u16) -> Vec<u8> {
