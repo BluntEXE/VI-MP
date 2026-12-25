@@ -453,6 +453,7 @@ fn the_judge_notices_what_is_missing() {
     has(no_reverse, "car", "backing up never said");
     has(without_node(NODE_VEHSTATE), "hazards ambulance engine doors lights vehhealth detach tyrewindow dirt", "no car state");
     has(without_node(NODE_HEALTH), "injured victim brawl rival held", "no health");
+    has(without_node(NODE_EMOTE), "emote pose wave", "no animations");
     has(without_event(EVENT_JUMP), "jump runjump", "no jumps");
     has(without_event(EVENT_SHOOT), "shoot rifle reload crouchshoot strafeshoot duel victim cover gunner driveby", "no shots");
     has(without_event(EVENT_MELEE), "melee brawl rival grab", "no blows");
