@@ -47,10 +47,7 @@ std::chrono::steady_clock::time_point g_wantSince;
 std::set<std::string> g_personal;
 std::string g_pending, g_err_line;
 std::set<std::string> g_pages;
-struct Focus {
-    bool kb = false, cursor = false, keep = false;
-};
-std::map<std::string, Focus> g_focus;
+vimp_nui::FocusState g_focus;
 bool g_wantMouse = false, g_wantKeys = false, g_cursorShown = false;
 float g_px = -1, g_py = -1;
 float g_lastSentX = -1, g_lastSentY = -1;
@@ -76,7 +73,7 @@ void fail(const std::string &why) {
     g_pending.clear();
     g_pages.clear();
     g_personal.clear();
-    g_focus.clear();
+    g_focus = {};
     applyFocus();
     vimp_nui_hide();
 }
@@ -169,15 +166,10 @@ void followWindow() {
     say("resource pages: window is now " + std::to_string(w) + "x" + std::to_string(h));
 }
 
-bool anyFocus(bool (*pick)(const Focus &)) {
-    for (const auto &f : g_focus)
-        if (pick(f.second)) return true;
-    return false;
-}
 
 void applyFocus() {
-    const bool cursor = anyFocus([](const Focus &f) { return f.cursor; });
-    const bool kb = anyFocus([](const Focus &f) { return f.kb; });
+    const bool cursor = g_focus.focused() && g_focus.cursor;
+    const bool kb = g_focus.focused() && g_focus.kb;
     if (cursor != g_wantMouse || kb != g_wantKeys) {
         g_wantMouse = cursor;
         g_wantKeys = kb;
@@ -245,10 +237,10 @@ void nuiLinuxConfigure(const pengvin_programs_api_t &programs, const std::string
 
 namespace nui {
 bool ingame() { return true; }
-bool keyboardTaken() { return anyFocus([](const Focus &f) { return f.kb && !f.keep; }); }
-bool cursorTaken() { return anyFocus([](const Focus &f) { return f.cursor && !f.keep; }); }
-bool focused() { return anyFocus([](const Focus &f) { return f.kb || f.cursor; }); }
-bool keepingInput() { return anyFocus([](const Focus &f) { return (f.kb || f.cursor) && f.keep; }); }
+bool keyboardTaken() { return g_focus.keyboardTaken(); }
+bool cursorTaken() { return g_focus.cursorTaken(); }
+bool focused() { return g_focus.focused(); }
+bool keepingInput() { return g_focus.keepingInput(); }
 bool helperFocused() { return false; }
 bool usable() { return !g_failed; }
 bool openDevTools() {
@@ -294,7 +286,7 @@ void page(const std::string &res, const std::string &path, const std::map<std::s
 
 void drop(const std::string &res) {
     if (g_pages.erase(res) == 0) return;
-    g_focus.erase(res);
+    g_focus.drop(res);
     applyFocus();
     send(vimp_nui::TO_DROP, {res});
     if (g_pages.empty()) vimp_nui_hide();
@@ -308,19 +300,14 @@ void message(const std::string &res, const std::string &json) {
 
 void focus(const std::string &res, bool keyboard, bool cursor) {
     if (!g_pages.count(res)) return;
-    Focus &f = g_focus[res];
-    f.kb = keyboard;
-    f.cursor = cursor;
-    if (!keyboard && !cursor) f.keep = false;
-    send(vimp_nui::TO_FOCUS, {res, keyboard ? "1" : "0", cursor ? "1" : "0", f.keep ? "1" : "0"});
-    if (!keyboard && !cursor) g_focus.erase(res);
+    if (!g_focus.set(res, keyboard, cursor)) return;
+    send(vimp_nui::TO_FOCUS, {res, keyboard ? "1" : "0", cursor ? "1" : "0", (keyboard || cursor) && g_focus.kept(res) ? "1" : "0"});
     applyFocus();
 }
 void keepInput(const std::string &res, bool keep) {
-    auto it = g_focus.find(res);
-    if (it == g_focus.end()) return;
-    it->second.keep = keep;
-    send(vimp_nui::TO_FOCUS, {res, it->second.kb ? "1" : "0", it->second.cursor ? "1" : "0", keep ? "1" : "0"});
+    g_focus.keep[res] = keep;
+    if (g_focus.res == res)
+        send(vimp_nui::TO_FOCUS, {res, g_focus.kb ? "1" : "0", g_focus.cursor ? "1" : "0", keep ? "1" : "0"});
 }
 bool cursorPosition(int &x, int &y) {
     float fx = 0, fy = 0;
