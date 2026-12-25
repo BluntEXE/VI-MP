@@ -8012,6 +8012,9 @@ void settleProp(Object o, const mapper::Item& it) {
     constexpr float kRad = 3.14159265f / 180.0f;
     ENTITY::SET_ENTITY_AS_MISSION_ENTITY(o, TRUE, TRUE);
     ENTITY::SET_ENTITY_ROTATION(o, vec(it.rot[0] * kRad, it.rot[1] * kRad, it.rot[2] * kRad), 2, TRUE);
+    // Object creation can lift the model by the depth of its bounds below its pivot.
+    // Restore the exported origin before freezing adjoining pieces in place.
+    if (it.exactPivot) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(o, vec(it.pos[0], it.pos[1], it.pos[2]), FALSE, FALSE, FALSE, -1.0f);
     ENTITY::FREEZE_ENTITY_POSITION(o, it.frozen ? TRUE : FALSE);
     ENTITY::SET_ENTITY_COLLISION(o, it.collision ? TRUE : FALSE, it.collision ? TRUE : FALSE, FALSE);
     if (it.collision) ENTITY::SET_ENTITY_LOAD_COLLISION_FLAG(o, TRUE);
