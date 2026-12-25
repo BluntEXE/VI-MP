@@ -21,7 +21,7 @@
 //                    (state.servers[].manual: the address it was added as, or null)
 //   Where a server comes from (Servers' tabs): servers[].public (on the masterlist), .manual, .local (this PC),
 //                    .lan (local network), .fav, .recent, and .from: fav|manual|public|scan|recent, the first of them.
-//                    state.publicList: { open, tried, count, error } how the last masterlist fetch went
+//                    state.publicList: { open, tried, count, online, error } how the last masterlist fetch went
 //                    { cmd: 'public', on } the page shows Servers > Public (or left it): only then does the host
 //                    fetch the masterlist (on opening the tab, every minute while open, and on Refresh) and ask
 //                    its servers; meanwhile state.servers has none of them and publicList.count is the last count
@@ -317,8 +317,8 @@
     const empty = $('#empty');
     empty.hidden = rows.length > 0;
     if (!rows.length) empty.innerHTML = emptyText();
-    const shown = st.servers.filter(inView), on = shown.filter(alive);
-    $('#count').textContent = mac ? tn('mac.count', shown.length) : t('list.count', { online: on.length, playing: on.reduce((n, s) => n + s.players, 0) });
+    const shown = st.servers.filter(inView);
+    drawCount(shown);
     drawModes(shown);
     drawSortHeads();
     $('#sources').hidden = st.view !== 'all';
@@ -423,6 +423,18 @@
     const p = st.info.publicList || {};
     return p.open ? st.servers.filter(inSource('public')).length : p.tried ? p.count : '';
   };
+  // Beside the title: the tab's servers (as many as the tab says) and who plays on them; in Public, also how many
+  // people have VI:MP open, when the masterlist knows. Who plays is online too, so never fewer than those.
+  function drawCount(shown) {
+    const el = $('#count');
+    if (mac) { el.textContent = tn('mac.count', shown.length); return; }
+    const playing = shown.reduce((n, s) => n + s.players, 0);
+    const online = onTab('public') ? (st.info.publicList || {}).online : null;
+    const parts = [tn('count.servers', shown.length), tn('count.playing', playing)];
+    if (online != null) parts.push(tn('count.online', Math.max(online, playing)));
+    el.textContent = parts.join(' · ');
+    el.title = online != null ? t('count.online.title') : '';
+  }
   // A line under the tabs: what the tab is.
   function sourceNote() {
     if ((st.src || 'public') === 'public') {
@@ -2217,7 +2229,7 @@
       pub({ id: 'keys', name: 'Keys Cruisers', addr: '198.51.100.22:7788', sub: 'no answer since yesterday', mode: 'free', players: 0, slots: 32, ping: null, fav: true, from: 'fav' }),
       { id: 'old', name: '198.51.100.90:7788', addr: '198.51.100.90:7788', sub: '198.51.100.90:7788 · internet', mode: 'free', players: 0, slots: 0, ping: null, recent: true, from: 'recent' },
     ];
-    const publicList = kind === 'offline' ? { open: true, tried: true, count: 0, error: 'Could not resolve host: masterlist.vimp.app' } : { open: true, tried: true, count: servers.filter((x) => x.public).length, error: null };
+    const publicList = kind === 'offline' ? { open: true, tried: true, count: 0, error: 'Could not resolve host: masterlist.vimp.app' } : { open: true, tried: true, count: servers.filter((x) => x.public).length, online: 312, error: null };
     if (kind === 'offline') servers.forEach((x) => { x.public = false; });
     return { servers, publicList, current: '0.2.8-beta.5' };
   }
