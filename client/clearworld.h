@@ -79,7 +79,7 @@ struct Sweep {
 // The game's table of references; false: not readable.
 bool refTable(uint32_t& capacity, uint32_t& used) {
     capacity = used = 0;
-    const uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    const uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     uint64_t table = 0;
     return base && readU64(base + kRefTableRva, table) && plausiblePtr(table) && readU32(table + 0xC, capacity) &&
            readU32(table + 0x10, used);
@@ -105,7 +105,7 @@ bool refRoom(refbudget::For who) {
 // The reference the entity has, else a new one while refRoom allows it.
 bool guardedMakeRef(uintptr_t obj, Entity& out, refbudget::For who = refbudget::For::Client) {
     out = Entity{};
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base || !obj) return false;
     using Fn = void (*)(uintptr_t, Entity*, int);
     __try {
@@ -140,7 +140,7 @@ bool personPos(uintptr_t p, float& x, float& y, float& z) {
 
 bool guardedBool(uint64_t hash, Entity e, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(hash, e) != 0;
+        out = gta::invoke<BOOL>(hash, e) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -166,8 +166,8 @@ std::unordered_set<uintptr_t> keptPointers(Ped me, int& n, std::unordered_set<ui
     };
     auto addWithCar = [&](Ped p) {
         add(p);
-        if (p.valid() && PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE))
-            add(vh::invoke<Entity>(0xE5D157829F6B52FEull, p, FALSE));  // GET_VEHICLE_PED_IS_USING
+        if (p.valid() && pedread::read(p, pedread::State::in_any_vehicle))
+            add(gta::invoke<Entity>(0xE5D157829F6B52FEull, p, FALSE));  // GET_VEHICLE_PED_IS_USING
     };
     addWithCar(me);
     for (auto& [l, mv] : g_myVehicles) add(mv.veh);
@@ -192,7 +192,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
         kit::chatNote("clearworld", "already clearing", kit::kSun);
         return false;
     }
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         if (quiet) {
             if (!g_sweep.startSaid) logf("world sweep: only build 1.0.2.1 is known (0x2A6520); off");
             g_sweep.startSaid = true;
@@ -297,14 +297,14 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
                     ++j.skipPlayer;
                     continue;
                 }
-                if (sharing && !PED::IS_PED_IN_ANY_VEHICLE(t.ref, FALSE, FALSE, FALSE) &&
+                if (sharing && !pedread::read(t.ref, pedread::State::in_any_vehicle) &&
                     (d > npcsync::radius() || npcsync::keepsMore()) && !npcsync::yieldsAt(x, y, z)) {
                     ++j.skipShared;
                     continue;
                 }
                 // In a car we keep (a remote's copy, shared traffic, or traffic a sweep leaves): stays.
-                if (PED::IS_PED_IN_ANY_VEHICLE(t.ref, FALSE, FALSE, FALSE)) {
-                    Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, t.ref, FALSE);
+                if (pedread::read(t.ref, pedread::State::in_any_vehicle)) {
+                    Entity v = gta::invoke<Entity>(0xE5D157829F6B52FEull, t.ref, FALSE);
                     uintptr_t vp = v.valid() ? resolveEntity(&v) : 0;
                     if (vp && (keep.count(vp) || trafficsync::shares(vp) ||
                                (quiet && (trafficsync::local() || trafficsync::keepsAt(x, y, z, d))))) {
@@ -341,11 +341,11 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
     return true;
 }
 
-bool guardedDelete(Entity ref, bool vehicle) {
+bool deleteOnce(Entity ref, bool vehicle) {
     __try {
         ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ref, TRUE, TRUE);
         Entity r = ref;  // the DELETE_* natives take the address of a reference and clear it
-        if (vehicle) vh::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&r));  // DELETE_VEHICLE
+        if (vehicle) gta::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&r));  // DELETE_VEHICLE
         else PED::DELETE_PED(reinterpret_cast<Any>(&r));
         if (ENTITY::DOES_ENTITY_EXIST(ref)) {
             r = ref;
@@ -353,6 +353,130 @@ bool guardedDelete(Entity ref, bool vehicle) {
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// An entity still there after its delete. A car goes on the next frame (297 of 297, 24 Dec 2026); a person mostly at once,
+// but some were still there, and the delete marks them as mission entities first: no sweep looks at those again and the
+// game never takes them back, so one that stayed would hold a place for good. In a test with two players the people who
+// were nobody's copy grew from 19 to 129 in six minutes, and the game refused copies with some 155 people in all. So it
+// is asked for again kAgainMs later, up to kDeletes times, and then given back to the game.
+constexpr uint64_t kAgainMs = 250;
+constexpr int kDeletes = 4;
+struct Doomed {
+    Entity ref;
+    uintptr_t ptr = 0;
+    uint64_t model = 0, next = 0;
+    bool vehicle = false;
+    int tries = 1;
+};
+struct Doom {
+    std::vector<Doomed> list;
+    uint64_t saidAt = 0;
+    int late[2] = {}, again[2] = {}, back[2] = {};  // people, cars
+} g_doom;
+
+bool guardedGiveBack(Entity ref) {
+    __try {
+        ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ref, FALSE, FALSE);
+        Entity r = ref;  // takes the address of a reference, as the DELETE_* natives do
+        gta::invoke<void>(0xE9D4698BB68E2D07ull, reinterpret_cast<Any>(&r));  // SET_ENTITY_AS_NO_LONGER_NEEDED
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+// `ref` was asked to go: looked at again if it is still there.
+void doom(Entity ref, bool vehicle) {
+    if (!ref.valid() || !ENTITY::DOES_ENTITY_EXIST(ref)) return;
+    const uintptr_t ptr = resolveEntity(&ref);
+    if (!ptr) return;
+    for (const Doomed& d : g_doom.list)
+        if (d.ptr == ptr) return;
+    Doomed d;
+    d.ref = ref;
+    d.ptr = ptr;
+    d.model = modelOf(ref);
+    d.next = nowMs() + kAgainMs;
+    d.vehicle = vehicle;
+    g_doom.list.push_back(d);
+}
+
+bool guardedDelete(Entity ref, bool vehicle) {
+    const bool ok = deleteOnce(ref, vehicle);
+    if (ok) doom(ref, vehicle);
+    return ok;
+}
+
+void doomStep(Ped me, uint64_t now) {
+    auto& list = g_doom.list;
+    std::unordered_set<uintptr_t> keep, ours;
+    bool looked = false;
+    for (size_t i = 0; i < list.size();) {
+        Doomed& d = list[i];
+        if (now < d.next) {
+            ++i;
+            continue;
+        }
+        const int k = d.vehicle ? 1 : 0;
+        // Gone, or its reference is another entity's by now.
+        bool done = !ENTITY::DOES_ENTITY_EXIST(d.ref) || resolveEntity(&d.ref) != d.ptr || modelOf(d.ref) != d.model;
+        if (done && d.tries == 1) ++g_doom.late[k];
+        if (!done) {
+            if (!looked) {
+                int n = 0;
+                keep = keptPointers(me, n, ours);
+                looked = true;
+            }
+            done = keep.count(d.ptr) != 0;  // a copy of ours again (a person taken over for one)
+        }
+        if (!done && d.tries >= kDeletes) {
+            guardedGiveBack(d.ref);
+            ++g_doom.back[k];
+            done = true;
+        }
+        if (done) {
+            list[i] = list.back();
+            list.pop_back();
+            continue;
+        }
+        if (d.tries == 1) ++g_doom.again[k];
+        ++d.tries;
+        deleteOnce(d.ref, d.vehicle);
+        d.next = now + kAgainMs;
+        ++i;
+    }
+    if (now - g_doom.saidAt < 60000) return;
+    if (g_doom.late[0] + g_doom.late[1] + g_doom.again[0] + g_doom.again[1] + g_doom.back[0] + g_doom.back[1])
+        logf("deletes: still there right after it, people and cars: %d and %d gone within %llu ms, %d and %d asked again, "
+             "%d and %d never went and were given back to the game", g_doom.late[0], g_doom.late[1], (unsigned long long)kAgainMs,
+             g_doom.again[0], g_doom.again[1], g_doom.back[0], g_doom.back[1]);
+    g_doom.saidAt = now;
+    for (int k = 0; k < 2; ++k) g_doom.late[k] = g_doom.again[k] = g_doom.back[k] = 0;
+}
+
+// The people the game holds, for the log when it refuses one: copies and ours, a script's or marked for deletion, its own.
+std::string peopleHeld(Ped me) {
+    int n = 0, kept = 0, mission = 0, own = 0, dead = 0, away = 0;
+    std::unordered_set<uintptr_t> ours;
+    const auto keep = keptPointers(me, n, ours);
+    const Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    const auto pool = poolEntries(3, 8192);
+    for (uintptr_t p : pool) {
+        if (keep.count(p)) {
+            ++kept;
+            continue;
+        }
+        Entity ref;
+        bool script = false;
+        if (g_refBroken || !refOf(p, ref) || !guardedBool(0xB24B442EEC7E6F09ull, ref, script)) continue;  // IS_ENTITY_A_MISSION_ENTITY
+        ++(script ? mission : own);
+        dead += ENTITY::IS_ENTITY_DEAD(ref) != 0;
+        float x = 0, y = 0, z = 0;
+        if (personPos(p, x, y, z) && (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) > 150.0f * 150.0f) ++away;
+    }
+    char b[200];
+    snprintf(b, sizeof b, "%zu people in the game: %d copies and ours, %d mission entities, %d the game's own (%d of those two dead, "
+             "%d over 150 m away); %zu deletes under way", pool.size(), kept, mission, own, dead, away, g_doom.list.size());
+    return b;
 }
 
 // world_sweep_new: a person the game has just made goes at once. Every frame the ped pool is walked (pointers only,
@@ -385,7 +509,7 @@ void newPedsStep(Ped me, uint64_t now) {
         g_new.waiting.clear();
         return;
     }
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         if (!g_new.startSaid) logf("world sweep new: only build 1.0.2.1 is known (0x2A6520); off");
         g_new.startSaid = true;
         return;
@@ -436,13 +560,20 @@ void newPedsStep(Ped me, uint64_t now) {
                 ++g_new.kept;
                 continue;
             }
-            if (PED::IS_PED_IN_ANY_VEHICLE(ref, FALSE, FALSE, FALSE)) {
-                Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, ref, FALSE);  // GET_VEHICLE_PED_IS_USING
+            if (pedread::read(ref, pedread::State::in_any_vehicle)) {
+                Entity v = gta::invoke<Entity>(0xE5D157829F6B52FEull, ref, FALSE);  // GET_VEHICLE_PED_IS_USING
                 uintptr_t vp = v.valid() ? resolveEntity(&v) : 0;
                 Vector3 at = ENTITY::GET_ENTITY_COORDS(ref, FALSE), mine = ENTITY::GET_ENTITY_COORDS(me, FALSE);
                 float d = std::sqrt((at.x - mine.x) * (at.x - mine.x) + (at.y - mine.y) * (at.y - mine.y) + (at.z - mine.z) * (at.z - mine.z));
                 if (vp && (keep.count(vp) || trafficsync::shares(vp) || trafficsync::local() || trafficsync::keepsAt(at.x, at.y, at.z, d))) {
                     ++g_new.kept;
+                    continue;
+                }
+                // With its car: a car left without its driver stays where it stopped, and the game sends another.
+                bool script = true;
+                if (vp && trafficsync::makes() && !trainsync::isTrainAt(vp) && guardedBool(0xB24B442EEC7E6F09ull, v, script) && !script) {
+                    if (trafficsync::removeCar(v)) g_new.deleted++;
+                    else ++g_new.failed;
                     continue;
                 }
             }
@@ -486,13 +617,14 @@ struct NewCars {
 } g_newCars;
 
 void newCarsStep(Ped me, uint64_t now) {
-    if (g_refBroken || trafficsync::makes()) return;
-    if (trafficsync::local()) {
+    if (g_refBroken) return;
+    // Where another player's game makes all the cars around us, ours are as unwanted as in a server without any.
+    if (trafficsync::local() || (trafficsync::makes() && !population::carsTheirs())) {
         g_newCars.seen.clear();
         g_newCars.waiting.clear();
         return;
     }
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         if (!g_newCars.startSaid) logf("world sweep cars: only build 1.0.2.1 is known (0x2A6520); off");
         g_newCars.startSaid = true;
         return;
@@ -529,7 +661,7 @@ void newCarsStep(Ped me, uint64_t now) {
             continue;
         }
         ++done;
-        if (keep.count(p) || trainsync::isTrainAt(p)) {  // a train goes whole or not at all
+        if (keep.count(p) || trafficsync::shares(p) || trainsync::isTrainAt(p)) {  // a train goes whole or not at all
             ++g_newCars.kept;
             continue;
         }
@@ -572,7 +704,7 @@ void newCarsStep(Ped me, uint64_t now) {
         for (Entity& r : riders)
             if (guardedDelete(r, false) && !ENTITY::DOES_ENTITY_EXIST(r)) ++g_newCars.people;
         uint64_t model = modelOf(ref);
-        if (!guardedDelete(ref, true) || ENTITY::DOES_ENTITY_EXIST(ref)) {
+        if (!guardedDelete(ref, true)) {
             ++g_newCars.failed;
             if (g_newCars.failSaid++ < 5) logf("world sweep cars: a car (model 0x%016llX) could not be deleted", (unsigned long long)model);
             continue;
@@ -594,7 +726,8 @@ void newCarsStep(Ped me, uint64_t now) {
 // Every frame, from tick().
 void step(Ped me, uint64_t now) {
     {
-        bool upNew = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+        bool upNew = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
+        if (upNew) doomStep(me, now);
         if (upNew) newPedsStep(me, now);
         if (upNew) newCarsStep(me, now);
     }
@@ -627,7 +760,7 @@ void step(Ped me, uint64_t now) {
                      (unsigned long long)t.model, t.dist);
                 continue;
             }
-            if (ENTITY::DOES_ENTITY_EXIST(t.ref)) {
+            if (!t.vehicle && ENTITY::DOES_ENTITY_EXIST(t.ref)) {
                 ++g.failed;
                 if (g.quiet && g_sweep.failSaid++ >= 5) continue;
                 logf("clearworld: %s model 0x%016llX at %.1f m is still there after DELETE", t.vehicle ? "vehicle" : "ped",
@@ -666,7 +799,7 @@ void step(Ped me, uint64_t now) {
              g.beforePeds, g.beforeVehs);
     }
     // world_sweep: the world up.
-    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
     if (g_cfg.worldSweep > 0 && up) {
         if (!g_sweep.last) g_sweep.last = g_sweep.saidAt = now;  // the first one N s after the world is up
         if (now - g_sweep.last >= static_cast<uint64_t>(g_cfg.worldSweep) * 1000) {
@@ -683,7 +816,7 @@ void step(Ped me, uint64_t now) {
             g_sweep.peds = g_sweep.cars = g_sweep.failed = g_sweep.runs = 0;
         }
     }
-    if (g_cfg.clearWorldEvery > 0 && me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN()) {
+    if (g_cfg.clearWorldEvery > 0 && me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in()) {
         if (!g_lastAuto) g_lastAuto = now;  // the first one N s after the world is up
         if (now - g_lastAuto >= static_cast<uint64_t>(g_cfg.clearWorldEvery) * 1000) {
             g_lastAuto = now;
@@ -706,7 +839,7 @@ bool command(const std::string& line) {
         return true;
     }
     logf("clearworld: asked in the chat (%s)", line.c_str());
-    Ped me = PLAYER::PLAYER_PED_ID();
+    Ped me = pedread::local_ped();
     if (!me.valid()) {
         logf("clearworld: PLAYER_PED_ID invalid: nothing done");
         kit::chatNote("clearworld", "no ped of ours yet: nothing done", kit::kSun);

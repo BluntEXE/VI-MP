@@ -1,15 +1,15 @@
 // The game's pause menu (Escape) in a game with other players.
 //
-// What was seen (2026-12-12, Staging, our log and ViceHook.log): with the menu open our pass did not run for 4.7 s
-// (no line at all, no other game script took over in ViceHook), then 321 packets came at once. Our pass runs inside
-// a game script (ViceHook's tick, in the game script thread that calls PLAYER_PED_ID the most), and the pause stops
+// What was seen (2026-12-12, Staging, our log and vimp-host.log): with the menu open our pass did not run for 4.7 s
+// (no line at all, no other game script took over in the host), then 321 packets came at once. Our pass runs inside
+// a game script (the host's tick, in the game script thread that calls PLAYER_PED_ID the most), and the pause stops
 // game scripts with the world. So while one player looks at the menu, the others stand frozen in their game, and
 // when the menu closes they jump to where they are now. GTA Online's menu does not pause the world; this game's
 // single player one does.
 //
 // What this does, every pass (first thing in tickBody):
 // - pause_keep_running=1 (default): SET_THIS_SCRIPT_CAN_BE_PAUSED(FALSE) in the game script thread our pass runs in,
-//   again whenever ViceHook moves us to another one. That thread then runs under the menu, and our pass with it
+//   again whenever the host moves us to another one. That thread then runs under the menu, and our pass with it
 //   (receiving, moving the copies). pause_keep_running=0 gives the thread its pause back (as before).
 // - The pause told from the game's clock (pausecalc.h: GET_GAME_TIMER still while ours goes on). pause_world_runs=1
 //   (default), once we are in a game with others and no loading screen is up: SET_GAME_PAUSED(FALSE) every pass
@@ -92,11 +92,11 @@ bool sameBytes(const uint8_t* at, const uint8_t* want, size_t n) {
 // (the game's behaviour, until a game starts).
 void prepareBlock() {
     b.state = -1;
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         logf("pause: pause_block: not game build 1.0.2.1: the game's pause is left as it is");
         return;
     }
-    b.base = static_cast<uint8_t*>(getGameBase());
+    b.base = static_cast<uint8_t*>(vimp::host::gameBase());
     if (!b.base) {
         logf("pause: pause_block: no game image: the game's pause is left as it is");
         return;
@@ -152,13 +152,13 @@ void watchBlock(uint64_t now) {
 
 bool guardedSet(uint64_t hash, BOOL on) {
     __try {
-        vh::invoke<void>(hash, on);
+        gta::invoke<void>(hash, on);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool guardedInt(uint64_t hash, int& out) {
     __try {
-        out = vh::invoke<int>(hash);
+        out = gta::invoke<int>(hash);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -167,7 +167,7 @@ void keepRunning() {
     if (g.keepBroken) return;
     if (!g.checked) {
         g.checked = true;
-        if (!nativeExists(kCanBePaused) || !nativeExists(kThisThread)) {
+        if (!vimp::gamehost::has_native({kCanBePaused}) || !vimp::gamehost::has_native({kThisThread})) {
             g.keepBroken = true;
             logf("pause: SET_THIS_SCRIPT_CAN_BE_PAUSED or GET_ID_OF_THIS_THREAD is not in this game: our pass stops with "
                  "the game's pause");
@@ -184,7 +184,7 @@ void keepRunning() {
             return;
         }
         logf("pause: game script thread %d (the one our pass runs in) set not to pause with the game%s", th,
-             g.thread ? " (ViceHook moved us from another one)" : "");
+             g.thread ? " (the host moved us from another one)" : "");
         g.thread = th;
     } else if (!g_cfg.pauseKeepRunning && g.thread && th == g.thread) {
         guardedSet(kCanBePaused, TRUE);
@@ -236,7 +236,7 @@ void step(Ped me, uint64_t now) {
     // In a game with others, the world up: the menu does not stop it.
     bool inGame = g_myId >= 0 && me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE();
     if (!g_cfg.pauseWorldRuns || g.unpauseBroken || !inGame || now >= g.holdUntil) return;
-    if (!nativeExists(kSetGamePaused)) {
+    if (!vimp::gamehost::has_native({kSetGamePaused})) {
         g.unpauseBroken = true;
         logf("pause: SET_GAME_PAUSED is not in this game: the world stays paused under the menu");
         return;

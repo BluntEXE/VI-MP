@@ -71,6 +71,10 @@ end
   `GetResourceMetadata(res, 'resource_type_extra', 0)` is `{"gameTypes":{"freeroam":true}}`.
 - It has `table`, `string`, `math`, `utf8`, `coroutine` and `json`: no files, no system, none of the server's functions,
   and it is stopped if it runs for too long.
+- **File patterns**: `*` is any run of characters within one folder, `?` one character, `**` any number of folders. None
+  of them goes into `node_modules`, so `web/**/*` does not send a page's npm or Bun packages to the players, and the server
+  does not read them when it starts. A page that uses a file straight from there names the folder:
+  `web/node_modules/vue/dist/*`. Server JS still finds its packages with `require`, without listing them.
 - **A manifest with an error** (a missing comma, an apostrophe inside `'...'`) is read as plain text instead, as
   older servers read all of them, and the console says the line to correct: `resource shop: its manifest has an error and was
   read as plain text: fxmanifest.lua:5: ...`. Plain text does not know variables, loops or conditions.
@@ -246,9 +250,8 @@ without running the replacement scripts. A missing file, malformed manifest, mis
 syntax error keeps the running versions and their client files in place. The console says what failed; the next
 edit to the watched resource triggers another attempt. The validated entry point bytes and client files are
 used for the restart, even if old stop handlers write over the edited files. Staging is limited to 128 resources,
-4,096 files and 64 MiB per restart (1 MiB per manifest). Server scripts can still import a file with
-`@resource/path`. The client does not receive these external paths, so declaring one as a client or shared
-script blocks automatic restart; put the distributable client script inside the consuming resource instead.
+4,096 files and 64 MiB per restart (1 MiB per manifest). A client or shared `@resource/path` that the other resource
+does not send to players blocks automatic restart, as any missing file does.
 
 This check does not validate JavaScript or C# syntax, dynamic includes, code that throws at startup, or a later
 `onResourceStarting` veto; it does not roll back after the restart begins. The manual `restart` and `ensure`

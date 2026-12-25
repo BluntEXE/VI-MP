@@ -111,7 +111,7 @@ console_key=F8
 ; (ents, mark, controls, clearworld, tasks, scripts; "debug 1" in the console turns it on until the game closes);
 ; off for normal play
 debug=0
-; the key that shows and hides them (larp uses F5 to F10; ViceHook F4)
+; the key that shows and hides them (larp uses F5 to F10)
 debug_key=F11
 ; prompt_debug=1: in vimp.log, the state of the prompts the resources make (drawn or why not) and the label
 ; (hash and text) of every game prompt you come near, once each: the hashes UiPromptSetText takes

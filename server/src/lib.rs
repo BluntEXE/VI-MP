@@ -153,6 +153,9 @@ pub const AREA_EVERY_MS: u64 = 1_000;
 /// PUSH_HOLD_MS ago: two players pushing the same car do not pass it back and forth on every touch.
 pub const PUSH_REACH: f32 = blob::PUSH_REACH_M;
 pub const PUSH_HOLD_MS: u64 = 3_000;
+/// How far from the line a player aims along a vehicle the server keeps may be to be the one aimed at
+/// (`Core::aims_at_kept`): half a car, and the camera that aims stands beside the player.
+pub const AIM_NEAR: f32 = 4.0;
 /// A window or tyre a player breaks on their copy of someone else's vehicle (blob::KIND_VEH_HIT) is passed to its owner
 /// when the player is within VEH_HIT_REACH metres of its last pose (a shot from farther off is not believed), and at
 /// most VEH_HITS_PER_S of them a second from one player (a car has at most 8 windows and 8 tyres).
@@ -991,6 +994,7 @@ fn owner_reason(r: u8) -> &'static str {
         blob::OWNER_PARKED => "its owner left it parked",
         blob::OWNER_AREA => "another player is near it and its owner is far",
         blob::OWNER_PUSHED => "a player pushes it",
+        blob::OWNER_AIMED => "a player aims at it",
         _ => "as it is",
     }
 }
@@ -3038,6 +3042,11 @@ impl Core {
                 if person_health {
                     self.on_person_health(net, data[2] != 0);
                 }
+                if node == NODE_WEAPON && net == id {
+                    if let Some(at) = sync::aim_point(&data) {
+                        self.aims_at_kept(id, at);
+                    }
+                }
                 self.rec_node(id, net, node, &data);
                 self.to_seers(net, Item::Node { net, node, version, data });
             }
@@ -3454,8 +3463,7 @@ impl Core {
                     blob::KIND_HELLO_CRIME if !p.crime => {
                         p.crime = true;
                         self.blob_to(id, blob::KIND_HELLO_CRIME, &[]);
-                        let all: Vec<_> = self.crime.all().copied().collect();
-                        for rec in all {
+                        for rec in self.crime.for_joiner(self.now) {
                             self.blob_to(
                                 id,
                                 blob::KIND_CRIME_EVENT,
@@ -4189,6 +4197,7 @@ impl Core {
             self.script_in.push(ScriptIn::EntityRemoved { net, owner: e.owner, kind: e.kind, reason });
         }
         self.traffic.remove(net);
+        self.crime.vehicle_gone(net);
         for p in self.players.values_mut() {
             vehicle_snapshot::forget(&mut p.tuning, &mut p.deformation, net);
             if p.sees.remove(&net) {
@@ -4810,6 +4819,42 @@ impl Core {
             self.log.push(format!("vehicle {net}: {who} is about to hit it ({dist:.0} m away, closing at {closing:.0} m/s)"));
         }
         self.hand_over(net, id, blob::OWNER_PUSHED);
+    }
+
+    /// `id` aims towards `at` (its WEAPON node). A vehicle the server keeps is a copy in every game, which no shot or
+    /// blast hurts, and only who comes within AREA_JOIN is given it. From farther, up to OWNER_REACH, the nearest one
+    /// they aim at is theirs, so that their game has it before the shot and does to it what it does to any car.
+    fn aims_at_kept(&mut self, id: u16, at: [f32; 3]) {
+        let Some(p) = self.players.get(&id).filter(|p| p.vehicles) else { return };
+        let Some(from) = self.player_pos(id) else { return };
+        let to: [f32; 3] = std::array::from_fn(|k| at[k] - from[k]);
+        let len = to.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if len < 1.0 {
+            return;
+        }
+        let now = self.now;
+        let mut best: Option<(f32, u16)> = None;
+        for (&net, e) in &self.entities {
+            if e.kind != ENTITY_VEHICLE || e.owner != 0 || e.bucket != p.bucket || e.seats.contains_key(&-1) || !p.sees.contains(&net) {
+                continue;
+            }
+            if e.last_hand_at.is_some_and(|t| now.saturating_sub(t) < PUSH_HOLD_MS) || e.skipped.contains(&id) {
+                continue;
+            }
+            let Some((_, pose)) = e.pose else { continue };
+            let d: [f32; 3] = std::array::from_fn(|k| pose.pos[k] - from[k]);
+            let ahead = (0..3).map(|k| d[k] * to[k]).sum::<f32>() / len;
+            let aside = (d.iter().map(|v| v * v).sum::<f32>() - ahead * ahead).max(0.0).sqrt();
+            if ahead > 0.0 && ahead <= OWNER_REACH && aside <= AIM_NEAR && best.is_none_or(|b| ahead < b.0) {
+                best = Some((ahead, net));
+            }
+        }
+        let Some((_, net)) = best else { return };
+        let traffic = self.traffic.kind(net) != traffic::TRAFFIC_PLAYER;
+        if traffic && !(p.traffic && self.cfg.traffic_handover) || self.towed_by_another(id, net) {
+            return;
+        }
+        self.hand_over(net, id, blob::OWNER_AIMED);
     }
 
     /// Vehicle `net` is on the hitch or the tow hook of a truck another player than `id` drives (its NODE_TOW): it goes with that truck.

@@ -122,6 +122,17 @@ static bool snapRules() {
         expect(!early && late, "a standing copy 1 m off was not placed at 3 s (or placed before)");
         expect(!near, "a standing copy 0.5 m off was placed");
     }
+    {  // 24-12: 5 m off a player who stands and takes a slow step now and then (0.3 s each second), for 8 s. Placed by 4 s
+        follow::State s;
+        uint64_t at = 0;
+        for (uint64_t t = 1000; t < 9000 && !at; t += 33)
+            if (stepAt(s, 5.5f, t % 1000 < 300 ? 0.8f : 0.0f, t).place) at = t;
+        expect(at && at <= 5000, "a copy 5.5 m off a player who steps about was left there");
+        follow::State w;
+        bool any = false;
+        for (uint64_t t = 1000; t < 9000; t += 33) any = stepAt(w, 1.0f, t % 1000 < 300 ? 2.0f : 0.0f, t).place || any;
+        expect(!any, "a copy 1 m off a player who walks now and then was placed");
+    }
     {  // held back in a reaction to a blow (not stepped) with a gap that began just before: it walks first
         follow::State s, m;
         bool early = false;

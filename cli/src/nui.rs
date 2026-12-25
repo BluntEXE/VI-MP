@@ -369,14 +369,14 @@ fn game_in_use(any_page: bool, game: isize, game_pid: u32) -> (bool, &'static st
 
 /// How good a top-level window of the game's process is as "the game's window": `None` for one that never is,
 /// otherwise higher is better. The game draws in a visible, unowned window that can be activated. Not in
-/// ViceHook's overlay, the console, nor larp's `larp-backdrop`: a monitor-sized popup (no-activate, hidden most
+/// The client's overlay, the console, nor larp's `larp-backdrop`: a monitor-sized popup (no-activate, hidden most
 /// of the time) that used to win as "the largest window", so the pages covered the whole monitor instead of a
 /// windowed game. larp's own window class wins outright; otherwise the largest client area does.
 fn game_window_rank(class: &str, visible: bool, ex_style: i32, owned: bool, area: i64) -> Option<i64> {
     if !visible || owned || area <= 0 || ex_style & (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW) != 0 {
         return None;
     }
-    if matches!(class, "ViceHookOverlay" | "ConsoleWindowClass" | "larp-backdrop") {
+    if matches!(class, "VimpOverlay" | "ConsoleWindowClass" | "larp-backdrop") {
         return None;
     }
     Some(if class == "sgaWindowClass" { area + (1 << 40) } else { area })
@@ -426,7 +426,7 @@ fn find_game_window(game_pid: u32) -> isize {
 
 /// Another program's window above this one that hides part of it: a topmost window made after it (a scaler's
 /// picture, an overlay). The desktop, the taskbar, cloaked and invisible windows don't count, nor the game's
-/// process (ViceHook's own topmost overlay: raising over it every tick would fight it) or this one.
+/// process (the client's own topmost overlay: raising over it every tick would fight it) or this one.
 fn covered_above(me: isize, game_pid: u32) -> bool {
     unsafe {
         let mut o = Rect::default();
@@ -2183,8 +2183,9 @@ fn prepare_resource_bytes(res: &str, file: &str, bytes: Vec<u8>) -> Vec<u8> {
         let raw = String::from_utf8_lossy(&bytes);
         let rewritten = rewrite_nui_urls(&raw);
         let shim = format!(
-            "<script>{}\n{}\n{}</script>",
+            "<script>{}\n{}\n{}\n{}</script>",
             SHIM.replace("__RES__", &js_str(res)),
+            include_str!("nui_widgets.js"),
             include_str!("game_view.js"),
             include_str!("nui_media.js")
         );
@@ -3040,7 +3041,7 @@ mod tests {
         // larp's backdrop: monitor-sized, no-activate (and hidden most of the time).
         assert_eq!(game_window_rank("larp-backdrop", true, WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, false, full), None);
         assert_eq!(game_window_rank("larp-backdrop", true, 0, false, full), None);
-        assert_eq!(game_window_rank("ViceHookOverlay", true, 0, true, windowed), None);
+        assert_eq!(game_window_rank("VimpOverlay", true, 0, true, windowed), None);
         assert_eq!(game_window_rank("ConsoleWindowClass", true, 0, false, full), None);
         // Hidden, owned, no-activate or empty windows never are the game.
         assert_eq!(game_window_rank("sgaWindowClass", false, 0, false, windowed), None);

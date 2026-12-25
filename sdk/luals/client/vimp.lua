@@ -161,8 +161,8 @@ function GetCurrentServerEndpoint() end
 ---@return string #'dui_' and the number.
 function GetDuiHandle(dui) end
 
---- Reads the two controller sticks from ViceHook in the range -1 to 1.
---- Returns nil when the game lacks focus, no controller is connected or ViceHook lacks pad support. The same merged pad as GetGamepadButtons is available to focused pages. Apply a dead zone in the resource. Check for the function on older clients.
+--- Reads the two controller sticks in the range -1 to 1.
+--- Returns nil when the game lacks focus or no controller is connected. The same merged pad as GetGamepadButtons is available to focused pages. Apply a dead zone in the resource. Check for the function on older clients.
 ---@return number|nil #Left stick horizontal axis, positive right.
 ---@return number|nil #Left stick vertical axis, positive up.
 ---@return number|nil #Right stick horizontal axis, positive right.
@@ -653,7 +653,7 @@ function RebuildPlayerOutfit() end
 function RegisterClientCallback(name, fn) end
 
 --- Binds a keyboard key to a client command registered with RegisterCommand().
---- Avoid F4 (ViceHook), F5-F10 (game layer / VODKA), and OEM_3/` (ViceHook console) because the game layer also receives those keys.
+--- Avoid F5-F10 (game layer / VODKA), and OEM_3/` (the native console) because the game layer also receives those keys.
 ---@param commandString string #Command to execute (prefix '+' runs +cmd on press and -cmd on release).
 ---@param description string #Human-readable key description.
 ---@param defaultMapper string #Input mapper ('keyboard'; pad and mouse not yet supported).
@@ -1067,7 +1067,7 @@ function UnregisterRawNuiCallback(name) end
 function VimpIsLoadingScreenShown() end
 
 --- Client runtime catalogue seed. Game-native names: ScriptHook VI NativeDB
---- (CC BY 4.0, https://github.com/modpapi/scripthook-vi), via ViceHook.
+--- (CC BY 4.0, https://github.com/modpapi/scripthook-vi).
 --- Adapted here to VI:MP Lua ABI and editor annotations.
 
 --- Client native from the runtime catalogue (corroborated).

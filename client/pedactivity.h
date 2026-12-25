@@ -54,7 +54,7 @@ constexpr uint32_t kHandheldBuild = 1794606036u;  // 1.0.2.1
 constexpr uint64_t kFreeRoamPhone = 0x27FF07A669B198F4ull;
 inline void releaseModel() {
     if (!g.modelRequested) return;
-    __try { vh::invoke<void>(0xD742B065B5269106ull, kFreeRoamPhone); } // SET_MODEL_AS_NO_LONGER_NEEDED
+    __try { gta::invoke<void>(0xD742B065B5269106ull, kFreeRoamPhone); } // SET_MODEL_AS_NO_LONGER_NEEDED
     __except (EXCEPTION_EXECUTE_HANDLER) { ++g.errCount; }
     g.modelRequested = 0;
 }
@@ -104,20 +104,20 @@ inline void onNode(uint16_t net, const std::vector<uint8_t>& d) {
 
 inline bool isUsingScenario(Ped ped, bool& usingIt) {
     __try {
-        usingIt = vh::invoke<BOOL>(kIsUsingAnyScenario, ped, TRUE) != 0;
+        usingIt = gta::invoke<BOOL>(kIsUsingAnyScenario, ped, TRUE) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 inline bool usingScenarioHash(Ped me, uint32_t hash) {
-    __try { return vh::invoke<BOOL>(kIsUsingScenarioHash, me, hash) != 0; }
+    __try { return gta::invoke<BOOL>(kIsUsingScenarioHash, me, hash) != 0; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 // Read the active type, which may have been started by a resource or by the game. A fault or unknown type is 0.
 inline uint32_t gameScenario(Ped me) {
     __try {
-        uint32_t h = static_cast<uint32_t>(vh::invoke<int>(kScenarioTypePedIsUsing, me));
+        uint32_t h = static_cast<uint32_t>(gta::invoke<int>(kScenarioTypePedIsUsing, me));
         if (!h || h == kNoScenarioType) return 0;
         return usingScenarioHash(me, h) ? h : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
@@ -126,7 +126,7 @@ inline uint32_t gameScenario(Ped me) {
 inline bool startScenario(Ped ped, uint32_t hash) {
     __try {
         if (hash) {
-            vh::invoke<void>(kTaskStartScenarioHash, ped, hash, -1, TRUE, 0u, 0.0f, FALSE);
+            gta::invoke<void>(kTaskStartScenarioHash, ped, hash, -1, TRUE, 0u, 0.0f, FALSE);
         }
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -160,19 +160,19 @@ constexpr uint64_t kSetPhone = 0xC0E4642E65478112ull;
 constexpr uint64_t kDestroyPhone = 0x90BBF18029130F9Dull;
 constexpr uint64_t kPhoneModel = 0xC9C4698B309482AEull;
 inline bool readPhone(Ped ped, int& out) {
-    __try { out = vh::invoke<int>(kReadPhone, ped); return true; }
+    __try { out = gta::invoke<int>(kReadPhone, ped); return true; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 inline bool readModel(Ped ped, uint64_t& out) {
-    __try { out = vh::invoke<uint64_t>(kPhoneModel, ped); return true; }
+    __try { out = gta::invoke<uint64_t>(kPhoneModel, ped); return true; }
     __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 inline bool writePhone(Ped ped, handheld::Action act, int state) {
     __try {
         if (act == handheld::Action::Make)
-            vh::invoke<void>(kCreatePhone, ped, FALSE, state, 0.0f, FALSE, kFreeRoamPhone, FALSE);
-        else if (act == handheld::Action::Change) vh::invoke<void>(kSetPhone, ped, state);
-        else if (act == handheld::Action::Drop) vh::invoke<void>(kDestroyPhone, ped, FALSE, FALSE);
+            gta::invoke<void>(kCreatePhone, ped, FALSE, state, 0.0f, FALSE, kFreeRoamPhone, FALSE);
+        else if (act == handheld::Action::Change) gta::invoke<void>(kSetPhone, ped, state);
+        else if (act == handheld::Action::Drop) gta::invoke<void>(kDestroyPhone, ped, FALSE, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -181,7 +181,7 @@ inline bool writePhone(Ped ped, handheld::Action act, int state) {
 // script's call cuts to 32 bits; the game then reads the wrong memory and stops while it holds a lock of its own.
 // Null when done, else why not ("loading": the model is on its way, ask again in a moment).
 inline const char* localPhone(int state) {
-    if (getGameVersion() != kHandheldBuild) return "not this game build";
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != kHandheldBuild) return "not this game build";
     if (state != handheld::away && handheld::known(state) == handheld::away) return "not a phone state";
     Ped me = PLAYER::PLAYER_PED_ID();
     if (!me.valid()) return "no ped";
@@ -211,7 +211,7 @@ inline void phoneFault(const char* step) {
     logf("activity: remote phone %s failed; updates stopped for this session", step);
 }
 inline bool phoneEligible(const Remote& rm) {
-    return kHandheldEnabled && rm.kind == ENTITY_PLAYER && getGameVersion() == kHandheldBuild &&
+    return kHandheldEnabled && rm.kind == ENTITY_PLAYER && ::vimp::gamehost::runtime_info().game_build_stamp() == kHandheldBuild &&
            rm.ped != PLAYER::PLAYER_PED_ID();
 }
 inline bool readCopyPhone(const Remote& rm, int& actual, bool& sameModel) {
@@ -322,7 +322,7 @@ inline void step(Ped me, uint64_t now) {
     if (usingScen) {
         mine.kind = ACT_SCENARIO;
         mine.scenario = scenario.hash;
-    } else if (kHandheldEnabled && me.valid() && !g.phoneReadFault && getGameVersion() == kHandheldBuild
+    } else if (kHandheldEnabled && me.valid() && !g.phoneReadFault && ::vimp::gamehost::runtime_info().game_build_stamp() == kHandheldBuild
                && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) {
         int state = handheld::away;
         if (!readPhone(me, state)) {

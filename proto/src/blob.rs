@@ -323,6 +323,8 @@ pub const CRIME_ROBBERY_END: u8 = 3;
 pub const CRIME_REGISTER_LOOTED: u8 = 4;
 pub const CRIME_SAFE_CRACKED: u8 = 5;
 pub const CRIME_ALARM: u8 = 6;
+/// A CRIME_ALARM's `loc_hash` is the car's net id with this over it.
+pub const ALARM_TAG: u32 = 0xA1A0_0000;
 
 /// Encodes `KIND_CRIME_EVENT`: `u8 kind`, `u32 loc_hash`, `f32 x, y, z`, `u8 state`, `u16 actor_net`.
 pub fn crime_event(kind: u8, loc_hash: u32, pos: [f32; 3], state: u8, actor_net: u16) -> Vec<u8> {
@@ -817,6 +819,8 @@ pub const OWNER_PARKED: u8 = 5;
 pub const OWNER_AREA: u8 = 6;
 /// A player pushed it (KIND_PUSH) while no one drove it: their game moves it now.
 pub const OWNER_PUSHED: u8 = 7;
+/// The server kept it and a player aims at it from afar: their game has it before the shot.
+pub const OWNER_AIMED: u8 = 8;
 
 /// KIND_SEAT results: the seat's state (to everyone who sees the vehicle), or a refusal (to the asker).
 pub const SEAT_OK: u8 = 0;

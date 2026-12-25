@@ -14,7 +14,7 @@
 // GPL-3.0-or-later, Copyright (c) the ReVIvedMP contributors; and from viper (https://github.com/viper-community/viper,
 // commit e13baa4), crates/viper-rt/src/engine.rs (`outfit_items`, `outfit_request`) with the addresses, offsets and
 // native hashes of crates/viper-layout/src/game.rs, GPL-3.0-or-later, Copyright (c) the viper contributors.
-// Changed: written in C++ for VI:MP's client; natives are called by hash through ViceHook, the game's functions only
+// Changed: written in C++ for VI:MP's client; natives are called by hash through the host, the game's functions only
 // after their first bytes match the dump, every call and read guarded; the list is not written into the outfit
 // directly and the outfit's asset references are not used (see outfit.h); the copy must pass the ped guard and have
 // its clothes part before it is captured or dressed (ReVIved's A126 crash). `outfit_allow` from the same file (A115),
@@ -182,7 +182,7 @@ bool on() {
         logf("outfit: off: outfit_sync=0");
         return false;
     }
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_base) {
         logf("outfit: off: no game image");
         return false;
@@ -198,7 +198,7 @@ bool on() {
         return false;
     }
     for (uint64_t n : {kCreate, kRelease, kCapture, kAddItem, kRequestId, kIsLoaded, kApply})
-        if (!nativeExists(n)) {
+        if (!vimp::gamehost::has_native({n})) {
             logf("outfit: off: native 0x%016llX is not in this game", (unsigned long long)n);
             return false;
         }
@@ -208,7 +208,7 @@ bool on() {
          outfit::NODE_OUTFIT, outfit::Dress::kPasses, outfit::Dress::kAttempts, (unsigned long long)(outfit::Dress::kKeep / 1000));
     g_body = g_cfg.outfitBody;
     for (uint64_t n : {kBody, kSlot, kFits}) {
-        if (!g_body || (n == kFits && g_body < 2) || nativeExists(n)) continue;
+        if (!g_body || (n == kFits && g_body < 2) || vimp::gamehost::has_native({n})) continue;
         logf("outfit: native 0x%016llX is not in this game: %s", (unsigned long long)n,
              n == kFits ? "no fit test (outfit_body=1)" : "body step off, every item put in");
         g_body = n == kFits ? 1 : 0;
@@ -240,39 +240,39 @@ bool on() {
 struct Cells { uint64_t a, b; };
 
 bool nCreate(uint32_t& h) {
-    __try { h = vh::invoke<uint32_t>(kCreate); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { h = gta::invoke<uint32_t>(kCreate); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     return (h & 0xFFFF) != 0xFFFF;
 }
 void nRelease(uint32_t h) {
-    __try { vh::invoke<void>(kRelease, h); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+    __try { gta::invoke<void>(kRelease, h); } __except (EXCEPTION_EXECUTE_HANDLER) {}
 }
 bool nCapture(Ped p, uint32_t h) {
-    __try { return vh::invoke<bool>(kCapture, p, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kCapture, p, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool nAddItem(uint32_t h, uint64_t key) {
-    __try { return vh::invoke<bool>(kAddItem, h, key); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kAddItem, h, key); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool nRequestId(uint32_t h, uint64_t out[2]) {
     Cells c{};
-    __try { c = vh::invoke<Cells>(kRequestId, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { c = gta::invoke<Cells>(kRequestId, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
     out[0] = c.a;
     out[1] = c.b & 0xFFFFFFFFull;
     return true;
 }
 bool nIsLoaded(const uint64_t r[2]) {
-    __try { return vh::invoke<bool>(kIsLoaded, r[0], r[1]); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kIsLoaded, r[0], r[1]); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool nBody(Ped p, uint32_t h) {
-    __try { return vh::invoke<bool>(kBody, p, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kBody, p, h); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 uint32_t nSlot(uint32_t item) {
-    __try { return vh::invoke<uint32_t>(kSlot, item); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    __try { return gta::invoke<uint32_t>(kSlot, item); } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 bool nFits(Ped p, uint32_t item) {
-    __try { return vh::invoke<bool>(kFits, p, item); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kFits, p, item); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool nApply(Ped p, const uint64_t r[2]) {
-    __try { return vh::invoke<bool>(kApply, p, r[0], r[1], false); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<bool>(kApply, p, r[0], r[1], false); } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool request(uint32_t h) {
     alignas(16) uint64_t done[4] = {0, 0, 0, 0}, failed[4] = {0, 0, 0, 0};
@@ -642,7 +642,7 @@ bool wearLocalPiece(Ped p, const uint8_t* key);  // below
 
 void startLoose(Loose& l, Ped p, outfit::List want, outfit::List worn, uint64_t now) {
     l.clear();
-    if (!g_body || !ometa::pieceReady() || !nativeExists(ometa::kWearNative)) return;
+    if (!g_body || !ometa::pieceReady() || !vimp::gamehost::has_native({ometa::kWearNative})) return;
     for (outfit::Item& it : want) it.cat = nSlot(it.hash);
     for (outfit::Item& it : worn) it.cat = nSlot(it.hash);
     for (const outfit::Item& it : outfit::leftOff(want, worn)) {
@@ -699,7 +699,7 @@ struct LocalPiece {
 
 bool removeLocalPiece(Ped p, uint32_t item) {
     __try {
-        vh::invoke<void>(ometa::kTakeOffNative, p, item);
+        gta::invoke<void>(ometa::kTakeOffNative, p, item);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -709,13 +709,13 @@ bool wearLocalPiece(Ped p, const uint8_t* key) {
     memcpy(&lo, key, 8);
     memcpy(&hi, key + 8, 4);
     __try {
-        return vh::invoke<bool>(ometa::kWearNative, p, lo, hi, true);
+        return gta::invoke<bool>(ometa::kWearNative, p, lo, hi, true);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 const char* changeLocalPiece(Ped me, uint32_t hash, uint32_t variant, bool remove, uint32_t expectedCategory = 0) {
     if (!on() || !g_body || !me.valid() || !hasClothes(me) || !ometa::pieceReady() ||
-        !nativeExists(ometa::kWearNative) || !nativeExists(ometa::kTakeOffNative)) return "not available";
+        !vimp::gamehost::has_native({ometa::kWearNative}) || !vimp::gamehost::has_native({ometa::kTakeOffNative})) return "not available";
     if (g_localPiece.active) return "busy";
     if (remove) {
         outfit::List worn;
@@ -775,7 +775,7 @@ void retireLocalDress();
 void endLocalDress();
 
 const char* wearLocalRefs(Ped me, const outfit::Refs& refs) {
-    if (!on() || !me.valid() || !hasClothes(me) || !nativeExists(kIsLoaded) || !nativeExists(kApply) || !refStreamOk()) return "not available";
+    if (!on() || !me.valid() || !hasClothes(me) || !vimp::gamehost::has_native({kIsLoaded}) || !vimp::gamehost::has_native({kApply}) || !refStreamOk()) return "not available";
     if (refs.empty() || !refs.refs[0].plausible()) return "no outfit refs";
     if (g_localRefs.state == 1 || g_localPiece.active || dressingLocal()) return "busy";
     LocalRefs job;

@@ -13,6 +13,7 @@ constexpr uint8_t CRIME_REGISTER_LOOTED = 4, CRIME_SAFE_CRACKED = 5, CRIME_ALARM
 constexpr uint64_t kGetWantedScore = 0xB7E09B7422A029FEull;         // GET_WANTED_SCORE
 constexpr uint64_t kIsVehAlarmActive = 0xBADBA0A62170658Bull;       // IS_VEHICLE_ALARM_ACTIVATED
 constexpr uint64_t kSetVehAlarm = 0xAF1B44ADE11A2AB3ull;            // SET_VEHICLE_ALARM
+constexpr uint64_t kStartVehAlarm = 0x8CE5AE8F25EDCFF7ull;          // START_VEHICLE_ALARM (alarm.h)
 
 struct WantedInfo {
     uint8_t stars = 0;
@@ -27,6 +28,7 @@ struct State {
     std::map<uint16_t, WantedInfo> remoteWanted;
     std::map<uint32_t, uint8_t> crimeStates;  // loc_hash -> state
     std::unordered_set<uint16_t> alarmSent;
+    alarm::Alarms alarms;  // the others' cars whose alarm started or ended (alarm.h)
     uint64_t stepAt = 0, sumAt = 0;
     uint32_t wantedTx = 0, wantedRx = 0, eventsTx = 0, eventsRx = 0, alarmsApplied = 0;
 } g;
@@ -37,6 +39,7 @@ inline void reset() {
     g.remoteWanted.clear();
     g.crimeStates.clear();
     g.alarmSent.clear();
+    g.alarms = {};
 }
 
 // Wanted level, robberies and alarms are always on once the server answered HELLO_CRIME (an older server never
@@ -52,21 +55,22 @@ inline void hello() {
 
 inline bool guardedGetWanted(Ped me, int& score) {
     __try {
-        score = vh::invoke<int>(kGetWantedScore, me);
+        score = gta::invoke<int>(kGetWantedScore, me);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 inline bool guardedIsAlarm(Vehicle v, bool& on) {
     __try {
-        on = vh::invoke<BOOL>(kIsVehAlarmActive, v) != 0;
+        on = gta::invoke<BOOL>(kIsVehAlarmActive, v) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
 inline bool guardedSetAlarm(Vehicle v, bool on) {
     __try {
-        vh::invoke<void>(kSetVehAlarm, v, on ? TRUE : FALSE);
+        if (on) gta::invoke<void>(kStartVehAlarm, v);
+        else gta::invoke<void>(kSetVehAlarm, v, FALSE);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -80,24 +84,29 @@ inline bool onBlob(uint8_t kind, const std::vector<uint8_t>& b) {
     if (kind != KIND_CRIME_EVENT || b.size() < 20) return false;
     uint8_t ckind = b[0];
     uint32_t loc = 0;
-    float pos[3] = {};
     std::memcpy(&loc, b.data() + 1, 4);
-    std::memcpy(pos, b.data() + 5, 12);
     uint8_t st = b[17];
     g.crimeStates[loc] = st;
     ++g.eventsRx;
-    if (ckind == CRIME_ALARM && alarmOn()) {
-        // Apply alarm state to matching nearby remote vehicle copy if any.
-        for (auto& [net, rm] : g_remotes) {
-            if (rm.kind != ENTITY_VEHICLE || !rm.spawned || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
-            Vector3 at = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
-            float dx = at.x - pos[0], dy = at.y - pos[1], dz = at.z - pos[2];
-            if (dx * dx + dy * dy + dz * dz <= 9.0f) {
-                if (guardedSetAlarm(rm.ped, st != 0)) ++g.alarmsApplied;
-            }
-        }
-    }
+    if (ckind == CRIME_ALARM && alarmOn()) g.alarms.hear(loc, st != 0, nowMs());  // sounded in alarmCopies
     return true;
+}
+
+// The copies of the cars whose alarm started or ended, once they are here.
+inline void alarmCopies(uint64_t now) {
+    g.alarms.forget(now);
+    if (g.alarms.told.empty()) return;
+    for (auto& [net, rm] : g_remotes) {
+        if (rm.kind != ENTITY_VEHICLE || !rm.spawned || !g.alarms.told.count(net) || !ENTITY::DOES_ENTITY_EXIST(rm.ped)) continue;
+        bool sounding = false;
+        if (!guardedIsAlarm(rm.ped, sounding)) continue;
+        const alarm::Do d = g.alarms.step(net, sounding, now);
+        if (d == alarm::Do::Nothing) continue;
+        const bool on = d == alarm::Do::Start;
+        const bool done = guardedSetAlarm(rm.ped, on);
+        if (done) ++g.alarmsApplied;
+        if (g.alarmsApplied <= 20) logf("crime: vehicle %u: its alarm %s%s", net, on ? "sounds" : "ends", done ? "" : ": failed (guarded)");
+    }
 }
 
 inline void onWantedNode(uint16_t net, const std::vector<uint8_t>& d) {
@@ -158,6 +167,7 @@ inline void step(Ped me, uint64_t now) {
         }
     }
     if (aOn && g.active) {
+        alarmCopies(now);
         for (auto& [loc, mv] : g_myVehicles) {
             if (!mv.net || !ENTITY::DOES_ENTITY_EXIST(mv.veh)) continue;
             bool on = false;
@@ -166,7 +176,7 @@ inline void step(Ped me, uint64_t now) {
             if (on != was) {
                 if (on) g.alarmSent.insert(mv.net); else g.alarmSent.erase(mv.net);
                 Vector3 at = ENTITY::GET_ENTITY_COORDS(mv.veh, FALSE);
-                reportCrime(CRIME_ALARM, static_cast<uint32_t>(mv.net) | 0xA1A00000u, at.x, at.y, at.z, on ? 1 : 0);
+                reportCrime(CRIME_ALARM, alarm::locOf(mv.net), at.x, at.y, at.z, on ? 1 : 0);
             }
         }
     }

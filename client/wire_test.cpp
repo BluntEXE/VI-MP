@@ -682,6 +682,36 @@ void phase0AndPolishChecks() {
     vehstate::State cutBack;
     check(vehstate::read(cut, cutBack) && !(cutBack.flags2 & vehstate::kBodyKnown) && cutBack.radioStation == 7u && cutBack.dirt == 0,
           "D15/D17: a node cut before them reads as not said");
+    // D8: the engine.
+    {
+        vehstate::State e;
+        check(vehstate::engineAtStart(false, e) && vehstate::engineAtStart(true, e), "D8: a copy whose owner says nothing starts running");
+        e.flags2 = vehstate::kBodyKnown;
+        check(vehstate::engineAtStart(true, e), "D8: an older game's parked car says nothing of its engine");
+        e.flags3 = vehstate::kEngineKnown;
+        check(!vehstate::engineAtStart(true, e), "D8: a parked car's copy is made with its engine off");
+        vehstate::State eBack;
+        check(vehstate::read(vehstate::data(e), eBack) && eBack == e, "D8: the engine bit both ways");
+        e.flags2 |= vehstate::kEngineOn;
+        check(vehstate::engineAtStart(true, e), "D8: and one left running with it on");
+        vehstate::EngineWatch w;
+        check(!w.set(false, false, false, 1000), "D8: off as its owner's: left alone");
+        check(w.set(false, true, false, 2000) && !w.set(false, true, false, 3000) && w.set(false, true, false, 3500),
+              "D8: running against its owner's: turned off, again after 1.5 s");
+        check(w.set(false, true, false, 5000) && !w.set(false, true, false, 9000), "D8: three times, then left as it is");
+        check(!w.set(true, false, true, 9500) && w.set(true, false, false, 9600), "D8: not while someone gets in; then on");
+        check(!w.set(true, true, false, 9700) && w.tries == 1 && !w.set(true, true, false, 19700) && w.tries == 0, "D8: it held");
+    }
+    // K5: the landing gear.
+    check(vehstate::gearUp(1) && vehstate::gearUp(3) && !vehstate::gearUp(0) && !vehstate::gearUp(2) && !vehstate::gearUp(4),
+          "K5: up and going up");
+    check(vehstate::gearOrder(true, 0, false, false) == 1 && vehstate::gearOrder(true, 2, true, false) == 1 &&
+              vehstate::gearOrder(true, 0, false, true) == 3 && vehstate::gearOrder(true, 1, true, false) == -1 &&
+              vehstate::gearOrder(true, 4, false, false) == -1,
+          "K5: raised as its pilot's, at once on a copy just made, and a broken one left");
+    check(vehstate::gearOrder(false, 3, true, false) == 0 && vehstate::gearOrder(false, 3, false, false) == -1 &&
+              vehstate::gearOrder(false, 2, true, false) == -1,
+          "K5: let down again only where we raised it");
     vehstate::State dirtier = body;
     dirtier.dirt = 10;
     check(vehstate::differs(body, dirtier), "D17: a step of dirt is sent");

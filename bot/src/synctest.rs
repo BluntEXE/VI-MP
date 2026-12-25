@@ -481,7 +481,7 @@ fn steer_at(t: u64) -> f32 {
 }
 
 /// ambulance: the model key of `ambulance` (the low 64 bits of MurmurHash3 x64_128 of the name, as every model key;
-/// ViceHook's spawn list has the same).
+/// the native console's spawn list has the same).
 const AMBULANCE: u64 = 0x3B06_70BE_A710_2573;
 /// ambulance: one round (ms).
 const SIREN_ROUND_MS: u64 = 18_000;
@@ -497,6 +497,8 @@ const VS2_HORN: u8 = 2;
 const VS2_ENGINE_ON: u8 = 4;
 const VS2_SIREN_AUDIO: u8 = 8;
 const VS2_BODY_KNOWN: u8 = 64;
+/// VS2_ENGINE_ON is what the game says of the engine (flags3).
+const VS3_ENGINE_KNOWN: u8 = 4;
 const VEHSTAGE_MS: u64 = 4_000;
 const PARTS_INTACT: [u8; 6] = [0, 0, 0, 0, 250, 250];
 
@@ -508,6 +510,7 @@ struct VehicleStimulus {
     flags: u8,
     flags2: u8,
     dirt: Option<u8>,
+    flags3: u8,
     label: Option<&'static str>,
 }
 
@@ -520,16 +523,16 @@ impl VehicleStimulus {
             node.push(flags2);
         }
         if let Some(dirt) = self.dirt {
-            // The body extension follows flags2 when no radio or paint payload is present; flags3=0
-            // leaves the roof up and does not light the car on fire.
-            node.extend_from_slice(&[dirt, 0]);
+            // The body extension follows flags2 when no radio or paint payload is present; flags3 without its first
+            // two bits leaves the roof up and does not light the car on fire.
+            node.extend_from_slice(&[dirt, self.flags3]);
         }
         node
     }
 }
 
 fn vehicle_stimulus_at(kind: Kind, elapsed: u64, running: bool) -> VehicleStimulus {
-    let mut v = VehicleStimulus { parts: PARTS_INTACT, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, label: None };
+    let mut v = VehicleStimulus { parts: PARTS_INTACT, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, label: None };
     let phase = if running { elapsed / VEHSTAGE_MS } else { 0 };
     v.label = Some(match kind {
         Kind::Doors => {
@@ -582,6 +585,7 @@ fn vehicle_stimulus_at(kind: Kind, elapsed: u64, running: bool) -> VehicleStimul
         },
         Kind::Engine => {
             (v.flags, v.flags2) = engine_at(if running { elapsed } else { 0 });
+            (v.dirt, v.flags3) = (Some(0), VS3_ENGINE_KNOWN);
             if v.flags2 & VS2_ENGINE_ON != 0 { "engine on" } else { "engine off" }
         }
         Kind::Ambulance => {
@@ -1190,7 +1194,7 @@ impl Lane {
         let mut parts = PARTS_INTACT;
         parts[3] = self.hits.0;
         parts[2] = self.hits.1;
-        let state = VehicleStimulus { parts, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, label: None };
+        let state = VehicleStimulus { parts, flags: 0, flags2: VS2_ENGINE_ON, dirt: None, flags3: 0, label: None };
         cl.set_node(net, NODE_VEHSTATE, state.encode());
         self.say(&format!("hit: a player broke windows 0x{windows:02X} tyres 0x{tyres:02X} on its car: its VEHSTATE says windows 0x{:02X} tyres 0x{:02X}", self.hits.0, self.hits.1));
     }
@@ -1467,12 +1471,12 @@ impl Lane {
         let stop_in = v * v / (2.0 * CAR_BRAKE);
         let (throttle, brake);
         let nv = if left.abs() <= stop_in + v * dt {
-            // Stopping: the brake going forward, the throttle backing up (the brake there would back it up more).
+            // Stopping: the brake going forward, the throttle backing up.
             (throttle, brake) = if dir > 0.0 { (0.0, 1.0) } else { (1.0, 0.0) };
             (v - CAR_BRAKE * dt).max(0.0)
         } else {
-            // Backing up is the brake held, as in the game.
-            (throttle, brake) = if dir > 0.0 { (1.0, 0.0) } else { (0.0, 1.0) };
+            // Backing up is a throttle under 0 and no brake, as players' games say it (docs/PROTOCOL.md, CONTROLS).
+            (throttle, brake) = (dir, 0.0);
             (v + CAR_ACCEL * dt).min(top)
         };
         c.speed = nv * dir;
@@ -2406,6 +2410,9 @@ mod tests {
         assert_eq!(&at(Kind::Dirt, 0)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 0, 0]);
         assert_eq!(&at(Kind::Dirt, 2)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 15, 0]);
         assert_eq!(at(Kind::Dirt, 3), at(Kind::Dirt, 0));
+        let engine = |ms| vehicle_stimulus_at(Kind::Engine, ms, true).encode();
+        assert_eq!(&engine(0)[11..], &[VS2_ENGINE_ON | VS2_BODY_KNOWN, 0, VS3_ENGINE_KNOWN]);
+        assert_eq!(&engine(3_000)[11..], &[VS2_BODY_KNOWN, 0, VS3_ENGINE_KNOWN]);
         for kind in [Kind::Doors, Kind::Lights, Kind::VehHealth, Kind::Detach, Kind::TyreWindow, Kind::Dirt] {
             assert_eq!(vehicle_stimulus_at(kind, 99_000, false).encode(), at(kind, 0));
         }

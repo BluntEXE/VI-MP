@@ -107,7 +107,7 @@ available, Lua line and client/server side, not source text, command/export lite
   Exports with the same name in different resources and commands on different sides are not collisions.
 - **Error:** ambiguous case in package paths (e.g. two files differing only by case), invalid/outside package
   paths, a missing script in a resolved server-side include, or a client-side `@resource/file` include that
-  the current runtime will not package. Errors fail the check; advisories do not.
+  the other resource does not send to players. Errors fail the check; advisories do not.
 
 This is a conservative scan of simple Lua literals and manifest metadata, not a Luacheck replacement or a
 compatibility verdict. Dynamic names and expressions remain unknown. Non-Lua, external, oversized
@@ -311,7 +311,7 @@ set vimp_blocked_files "trainer.asi"
 ```
 
 A name is easy to fake by renaming a file; a hash is not. To let in a build of VI:MP of your own (not a published
-release), allow its three files: `set vimp_allowed_files "vimp.asi ViceHook.dll xinput1_4.dll"`, or better their
+release), allow its files: `set vimp_allowed_files "vimp.asi xinput1_4.dll"` (and `ViceHook.dll` for clients up to 0.3.x), or better their
 hashes. The server asks GitHub once for each release's `SHA256SUMS.txt`; a server without a way out can have
 that file as `client-hashes/<version>.txt` beside server.cfg. Players on the server's own machine are never put
 out (the log says what would have been refused).
