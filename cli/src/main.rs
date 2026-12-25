@@ -33,6 +33,7 @@ mod locales;
 mod masterlist;
 mod modguard;
 mod news;
+mod online;
 mod rescache;
 mod streamcache;
 mod runtime;
@@ -590,6 +591,8 @@ fn cmd_mods_guard(a: &mut Args) -> ExitCode {
             let _ = writeln!(f, "{} [{}] {line}", now_ms() / 1000, me.pid);
         }
     };
+    // Playing is being online too, also with the window closed.
+    online::start(online::id(), || Ctx::load().get("masterlist"));
     log(format!("following pid {pid}{}", game.as_deref().map(|g| format!(" and {g}")).unwrap_or_default()));
     modguard::wait_for_tree(modguard::Session { pid: pid as u32, created }, game.as_deref(), since);
     log("the game is gone".into());
@@ -931,7 +934,7 @@ fn servers_for_game(ctx: &Ctx, public: bool, timeout: Duration) -> ExitCode {
         ctx.cfg.pairs("servers").into_iter().map(|(label, addr)| ("saved", label, addr, false, false)).collect();
     if public {
         match masterlist::fetch(&masterlist::url(ctx.get("masterlist"))) {
-            Ok(list) => {
+            Ok((list, _)) => {
                 for l in list {
                     if !rows.iter().any(|r| r.2.eq_ignore_ascii_case(&l.addr)) {
                         rows.push(("public", l.name.clone(), l.addr.clone(), l.locked, l.official));

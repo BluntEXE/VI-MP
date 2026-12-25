@@ -82,15 +82,20 @@ in `server.cfg`); versions without it never contact the masterlist.
   Windows' own `curl.exe`, with `VI-MP-launcher/<version>` as its user agent and nothing else in the request
   (`cli/src/masterlist.rs`). It does so only while the Servers > Public tab is on screen: once when you open the
   tab, then again when the last try is a minute old, and on Refresh (at most every 5 seconds) (`fetch_public` in
-  `cli/src/window.rs`). Opening the window, or any other tab (Added, Local, Favorites, Recent, Host server,
-  Settings), sends nothing to the masterlist. Like any web server, the masterlist sees the IP address the request
-  comes from.
+  `cli/src/window.rs`). Like any web server, the masterlist sees the IP address the request comes from.
+- **Who is online**: while the launcher window is open, on any tab, or a game it started is running, `vimp.exe` sends
+  `POST https://masterlist.vimp.app/online` every 2 minutes with one field, `id`, so the launcher and vimp.app can show
+  how many people have VI:MP open (`cli/src/online.rs`). The id is 32 random hex digits, made each time the window
+  opens and never saved on your PC, so it does not say who you are nor link one day to the next. No name, server or
+  file goes with it; the user agent is `VI-MP-launcher/<version>`, as above. The masterlist keeps the id in memory only,
+  for 4 and a half minutes after the last request, and does not keep your IP address beside it (it uses it only to limit
+  how often one address may call). Its code is public: `src/online.js` in VI-MP/masterlist.
 - While the Public tab is open, it also asks every listed server (up to 500, IPv4 only) itself for its ping and
   player count, with the same small UDP "info" requests as for your saved servers, every few seconds (the same loop
   that refreshes the whole list). Those servers, run by other people, see your IP address too. When you leave the
   tab, those requests stop.
 - `masterlist` in `config.ini` changes the address: another `https://` list, or a `file://` one, which keeps the
-  window off the Internet for this.
+  window off the Internet for this. With either, the "who is online" request is not sent at all.
 
 #### Resources (resources.vimp.app)
 
@@ -368,9 +373,10 @@ What this stops, and what it does not:
 - **No drivers, no services, no scheduled tasks, no start-up entries.**
 - **No registry writes, no changes to `PATH`, no firewall rules.**
 - **No writes to `Program Files` or Windows' folders** (unless your game layer itself is installed there).
-- **No telemetry**: the only Internet addresses it contacts by itself are GitHub, for updates (turn them off with
-  `auto_update off`), and, in versions with the public server list, `masterlist.vimp.app` and the servers it lists
-  (see [Public server list](#public-server-list-masterlist)), and `resources.vimp.app` while the Resources tab is open
+- **No telemetry about you or what you do.** The one thing it reports is that a VI:MP is open, with a random id that is
+  not saved ("Who is online", under [Public server list](#public-server-list-masterlist)). The only Internet addresses
+  it contacts by itself are GitHub, for updates (turn them off with `auto_update off`), and, in versions with the public
+  server list, `masterlist.vimp.app` and the servers it lists, and `resources.vimp.app` while the Resources tab is open
   (see [Resources](#resources-resourcesvimpapp)).
 - **No packers.** The programs are plain Rust and C++ builds (no UPX or other compression or obfuscation), with a
   version resource you can see in Properties > Details.

@@ -22,7 +22,7 @@ Each file is a flat JSON object, key to text:
 ```json
 {
   "detail.connect": "Conectar",
-  "list.count": "{online} en línea · {playing} jugando",
+  "count.playing.other": "{n} jugando",
   "hub.downloads.one": "{n} descarga",
   "hub.downloads.other": "{n} descargas"
 }
