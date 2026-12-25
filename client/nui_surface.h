@@ -197,6 +197,13 @@ inline bool isButtonDown(UINT m) {
 }
 inline bool isButtonUp(UINT m) { return m == WM_LBUTTONUP || m == WM_RBUTTONUP || m == WM_MBUTTONUP || m == WM_XBUTTONUP; }
 
+// A key or button that went down to the page, and whose release will not come through the game's queue: Windows gives it
+// to the program in front after an Alt+Tab, or to the window under the mouse when an item is dragged out of a windowed
+// game. The page would go on as if it were still down. `front`: the game is the program in use. `down`: it is down on
+// the mouse itself. `over`: the mouse is over the game's window. A release still on its way there is not doubled.
+inline bool keyLost(bool held, bool front) { return held && !front; }
+inline bool buttonLost(bool held, bool front, bool down, bool over) { return held && !down && !(front && over); }
+
 // The key part of a key event: vk | scan << 8 | extended << 16 | repeat << 17 (from WM_KEYDOWN's lParam).
 inline uint32_t keyBits(WPARAM wp, LPARAM lp) {
     const uint32_t scan = (static_cast<uint32_t>(lp) >> 16) & 0xFF;

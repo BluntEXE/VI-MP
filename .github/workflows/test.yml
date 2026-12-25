@@ -121,6 +121,9 @@ jobs:
       - name: The page of presentCard's cards, in Chrome
         run: node --test tools/test-joincard-page.mjs
 
+      - name: The lists and the drag and drop of resource pages, in Chrome
+        run: node --test tools/test-nui-widgets.mjs
+
       - name: Local NUI preview (offline)
         run: |
           python3 -B -m unittest discover -s tools/nui-preview -v
@@ -383,3 +386,13 @@ jobs:
           if ($LASTEXITCODE) { throw 'Page texture tests build failed' }
           & "build/client/Release/page_texture_test.exe"
           if ($LASTEXITCODE) { throw 'page_texture_test failed' }
+
+      - name: Resource pages in a program that stands in for the game (Direct3D 12, mouse and keys)
+        if: steps.scope.outputs.changed == 'true'
+        run: |
+          cmake --build build/client --config Release --parallel --target nui_surface_test nui_game_test
+          if ($LASTEXITCODE) { throw 'In-game page tests build failed' }
+          & "build/client/Release/nui_surface_test.exe"
+          if ($LASTEXITCODE) { throw 'nui_surface_test failed' }
+          & "build/client/Release/nui_game_test.exe"
+          if ($LASTEXITCODE) { throw 'nui_game_test failed' }
