@@ -411,7 +411,7 @@ bool bodyOn() {
 // Draws a stowed weapon's object. false: not this build's function, or a fault.
 bool guardedDraw(uint64_t object) {
     __try {
-        using Fn = void (*)(uint64_t, uint32_t, uint32_t, uint8_t);
+        using Fn = void (__fastcall*)(uint64_t, uint32_t, uint32_t, uint8_t);
         reinterpret_cast<Fn>(g_base + kSetDrawn.rva)(object, kStowedReason, 1, 1);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
