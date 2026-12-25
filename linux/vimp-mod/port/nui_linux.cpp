@@ -27,6 +27,7 @@ extern "C" {
 void vimp_nui_reset(uint32_t w, uint32_t h);
 bool vimp_nui_pixels(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *data, size_t len);
 void vimp_nui_hide();
+uint32_t vimp_nui_draws();
 void vimp_nui_want(bool mouse, bool keys);
 size_t vimp_nui_take_events(int32_t *out, size_t cap);
 bool vimp_nui_pointer(float *x, float *y);
@@ -40,6 +41,7 @@ bool g_have_programs = false;
 std::string g_helper;
 int g_in = -1, g_out = -1, g_err = -1;
 bool g_failed = false;
+bool g_got_picture = false;
 int g_w = 0, g_h = 0, g_wantW = 0, g_wantH = 0;
 std::chrono::steady_clock::time_point g_wantSince;
 std::set<std::string> g_personal;
@@ -255,6 +257,11 @@ bool openDevTools() {
     return true;
 }
 bool hasPersonal() { return !g_personal.empty(); }
+::vimp::gamehost::PresentationStatus presentationStatus() {
+    const bool up = g_in >= 0, shown = up && g_got_picture;  // connected once the helper has sent a picture
+    return {::vimp::gamehost::page_helper_state(g_failed, up, shown), g_pages.size(), g_personal.size(), up, shown,
+            vimp_nui_draws()};
+}
 
 void shutdown() {
     closeFd(g_in);
@@ -349,6 +356,7 @@ void poll(const std::function<void(const std::string &, const std::string &, con
         if (f.kind == vimp_nui::FROM_PIXELS && f.fields.size() >= 2 && f.fields[0].size() == 16) {
             uint32_t r[4];
             std::memcpy(r, f.fields[0].data(), 16);
+            g_got_picture = true;
             vimp_nui_pixels(r[0], r[1], r[2], r[3], reinterpret_cast<const uint8_t *>(f.fields[1].data()), f.fields[1].size());
         } else if (f.kind == vimp_nui::FROM_CALL) {
             const std::string id = field(3);

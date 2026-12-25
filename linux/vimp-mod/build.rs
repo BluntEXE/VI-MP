@@ -143,6 +143,7 @@ fn main() {
         .define("VIMP_FONT_DIR", format!("\"{}\"", root.join("../../assets/fonts").canonicalize().expect("assets/fonts").display()).as_str())
         .files(sources("compat"))
         .files(sources("port"))
+        .files(sources("../../client/gamehost"))
         .files(["../core/raster.cpp", "../core/text.cpp", "../core/ui_render.cpp", "../core/clipboard.cpp"])
         .files(["../../client/vimp.cpp", "../../client/trace.cpp", "../../client/native_prompts.cpp", "../../client/native_interactions.cpp", "../../client/voice.cpp"])
         .files(["../../client/scripts.cpp", "../../client/script_sandbox.cpp"])

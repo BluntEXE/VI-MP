@@ -393,6 +393,8 @@ dropped), fixed.
         the CPU) against 14 (25 page fps) and 10 alone: the game takes about half of what the page had by itself.
       - **So the rendering mode barely matters for a light HUD page here, and the X11 backend matters only for heavy
         pages.** Reasonable default: X11 backend when `DISPLAY` is set, Wayland with the DMABUF switch otherwise.
+      - **Tried 12-25, taken out:** with `GDK_BACKEND=x11,wayland` the helper started alone but, started by the game,
+        ended on an X Window System error, leaving no resource pages (twice). Cause not found.
       - **Followed up, see the next item:** the controls here ran at 32 fps, the canvas-upload runs earlier the same day
         at 23 fps; the drawing of canvases was the suspect.
     - **What drawing a canvas costs the game, measured 12-19** (a scratch mod, kept out of the repository; the

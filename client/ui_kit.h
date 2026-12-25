@@ -334,7 +334,7 @@ inline int publish(const vimp_linux::raster::Image& img) {
     if (n != png.size()) return -1;
     ++g_textures;
     ++g_made;
-    const int id = createTexture(path.c_str());
+    const int id = ::vimp::gamehost::GameRenderer::loadTexture(path.c_str());
     if (id >= 0) { g_path[id] = path; ++g_alive; }
     else { unlink(path.c_str()); say("ui: a texture was refused"); }
     return id;
@@ -1218,7 +1218,7 @@ inline float plain(const std::string& s, float x, float y, float size, uint32_t 
         }
         if (it != g_plainTex.end() && it->second.id >= 0) {
             const Tex& t = it->second;
-            drawImage(t.id, (x - t.pad) / W, y / H, static_cast<float>(t.w) / W, static_cast<float>(t.h) / H, a);
+            ::vimp::gamehost::GameRenderer::image(t.id, (x - t.pad) / W, y / H, static_cast<float>(t.w) / W, static_cast<float>(t.h) / H, a);
             return plainMeasure(s, px);
         }
     }

@@ -48,6 +48,14 @@ int64_t pv_texture_idle(int id) {
 }
 const char *vhshim_data_dir() { return g_data.c_str(); }
 }
+
+#include "../../client/gamehost/renderer.h"
+namespace vimp::gamehost {
+void GameRenderer::rect(float x, float y, float w, float h, std::uint32_t c) { ::drawRect(x, y, w, h, c); }
+void GameRenderer::text(const char *s, float x, float y, float size, std::uint32_t c, int align) { ::drawText(s, x, y, size, c, align); }
+int GameRenderer::loadTexture(const char *path) { return ::createTexture(path); }
+void GameRenderer::image(int id, float x, float y, float w, float h, float a) { ::drawImage(id, x, y, w, h, a); }
+}
 uint64_t GetTickCount64() { return 123456; }
 int pv_uppercase(const char *, const char *in, char *out, size_t cap) {
     std::string s = in;

@@ -46,7 +46,7 @@ std::arch::global_asm!(
     ".hidden vhshim_attach, vhshim_data_dir, vhshim_image, vhshim_in_script, vhshim_in_view",
     ".hidden vhshim_stopping, vhshim_utf8_to_wide, vhshim_wait, vhshim_wide_to_utf8",
     ".hidden vhshim_window_size",
-    ".hidden vimp_nui_reset, vimp_nui_pixels, vimp_nui_hide",
+    ".hidden vimp_nui_reset, vimp_nui_pixels, vimp_nui_hide, vimp_nui_draws",
     ".hidden vimp_pad_choice",
     ".hidden opus_encoder_create, opus_encoder_destroy, opus_encoder_ctl, opus_encode",
     ".hidden opus_decoder_create, opus_decoder_destroy, opus_decode_float",
