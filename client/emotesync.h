@@ -15,7 +15,7 @@ emote::Mine g_mine;
 emote::Clip g_said;
 uint64_t g_nextAt = 0;
 std::map<uint16_t, emote::Theirs> g_theirs;
-int g_lines = 0;
+int g_lines = 0, g_ownLines = 0;  // lines said: about the copies, about ours
 
 bool dictExists(uint32_t dict) {
     __try { return vh::invoke<BOOL>(kDictExists, dict) != 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -59,7 +59,7 @@ void step(Ped me, uint64_t now) {
     const bool length = g_mine.now.same(g_said);  // only how long the clip is
     g_said = g_mine.now;
     pushNode(static_cast<uint16_t>(g_myId), emote::NODE_EMOTE, emote::write(g_said));
-    if (!length && ++g_lines <= 60)
+    if (!length && ++g_ownLines <= 60)
         logf(g_said.any() ? "emote: we play 0x%08X/0x%08X (%u ms, 0: until stopped); sent" : "emote: ours is over; sent", g_said.dict,
              g_said.clip, g_said.ms);
 }
