@@ -186,8 +186,10 @@ void step(Ped me, uint64_t now) {
         for (Seen& s : g_seen)
             if (dist2(s.p, p) < (s.theirs ? kTheirsM * kTheirsM : kSameM * kSameM)) same = &s;
         if (same) {
-            if (!same->theirs) same->t = now;  // the same one, still going
-            else if (!same->counted) {
+            // The same one, still going. Theirs too: a fire burns for longer than kTheirsMs, and forgotten while it burnt it
+            // was told as ours, shown there, forgotten there and told back: a new blast every 3 s for 35 s (24-12).
+            same->t = now;
+            if (same->theirs && !same->counted) {
                 same->counted = true;
                 ++g_skipped;
             }
