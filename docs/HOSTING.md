@@ -107,7 +107,7 @@ available, Lua line and client/server side, not source text, command/export lite
   Exports with the same name in different resources and commands on different sides are not collisions.
 - **Error:** ambiguous case in package paths (e.g. two files differing only by case), invalid/outside package
   paths, a missing script in a resolved server-side include, or a client-side `@resource/file` include that
-  the current runtime will not package. Errors fail the check; advisories do not.
+  the other resource does not send to players. Errors fail the check; advisories do not.
 
 This is a conservative scan of simple Lua literals and manifest metadata, not a Luacheck replacement or a
 compatibility verdict. Dynamic names and expressions remain unknown. Non-Lua, external, oversized
