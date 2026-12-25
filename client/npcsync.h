@@ -82,6 +82,7 @@ struct State {
     std::unordered_map<uintptr_t, uint64_t> notOurs;  // a script's or in a vehicle: not looked at again until then
     uint16_t nextLocal = 0;
     uint64_t lastScan = 0, saidAt = 0;
+    int lostGone = 0, lostFar = 0, lostCar = 0;  // ours dropped: the game took them back, out of our range, in a car not shared
     int claimed = 0, dropped = 0, deaths = 0, unanswered = 0;
     uint32_t hurts = 0, hurtsLost = 0, hurtsSet = 0;  // NPC_HURTs taken, for people no longer ours, set by hand
     // A person hurt in another game flinches here (ours when the hit comes, a copy when its health drops)
@@ -453,6 +454,7 @@ void scan(Ped me, uint64_t now) {
         bool unanswered = !m.net && now - m.claimedAt > 10000;
         if (unanswered && g.unanswered++ < 3) logf("npcs: a person's CLAIM got no answer in 10 s: dropped");
         if (!same || !inReach || inCar || unanswered) {
+            if (!unanswered) ++(!same ? g.lostGone : !inReach ? g.lostFar : g.lostCar);
             drop(it++, same && !inReach && !unanswered);
             continue;
         }
@@ -758,6 +760,10 @@ void step(Ped me, uint64_t now) {
              g.mine.size(), g.claimed, g.dropped, g.deaths, (unsigned long long)((now - g.saidAt) / 1000), g.outfitsSent, g.refsSent,
              g.outfitsFailed, g.reactSent, g.reactApplied, g.handoversIn, g.handoversOut, g.dedupAdopted, g.inVehSeated,
              g.weaponsSent, g.shotsSent, copies, waiting, osync::g_refsApplied, osync::g_refsFailed);
+        if (g.lostGone || g.lostFar || g.lostCar)
+            logf("npcs: ours that went: %d taken back by the game, %d out of our range, %d in a car not shared", g.lostGone, g.lostFar,
+                 g.lostCar);
+        g.lostGone = g.lostFar = g.lostCar = 0;
         if (g.yieldedOut || g.yieldedDeleted || g.yieldFailed)
             logf("npcs: where a lower id makes the people: %d of ours dropped, %d of the game's own removed, %d not removed "
                  "(%zu sharing players near)", g.yieldedOut, g.yieldedDeleted, g.yieldFailed, g.others.size());

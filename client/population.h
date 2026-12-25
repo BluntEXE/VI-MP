@@ -168,10 +168,31 @@ bool guardedGenerators(bool on) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// Another player's game fills the street around us with cars (npcowner::yieldsAround), for kTheirsMs: then ours makes none
+// by every means of a server without traffic. The densities alone left it making them: some 180 cars of its own in the
+// pool, and their drivers deleted 1,000 a minute (24 Dec 2026).
+constexpr uint64_t kTheirsMs = 3000;
+struct Theirs {
+    bool on = false;
+    uint64_t since = 0;
+} g_theirs;
+bool carsTheirs() { return g_theirs.on; }
+void theirsStep(uint64_t now) {
+    const bool is = trafficsync::yieldsAround();
+    if (is == g_theirs.on) {
+        g_theirs.since = now;
+        return;
+    }
+    if (now - g_theirs.since < kTheirsMs) return;
+    g_theirs.on = is;
+    g_theirs.since = now;
+    logf("population: the cars around us are %s", is ? "another player's game's: ours makes none" : "ours to make again");
+}
+
 // Whether our game makes people and cars, to share or of its own.
 bool people() { return npcsync::makes() || npcsync::local(); }
-bool driving() { return trafficsync::local() || (trafficsync::makes() && trafficsync::drivenActive()); }
-bool parking() { return trafficsync::local() || (trafficsync::makes() && trafficsync::parkedActive()); }
+bool driving() { return trafficsync::local() || (trafficsync::makes() && trafficsync::drivenActive() && !carsTheirs()); }
+bool parking() { return trafficsync::local() || (trafficsync::makes() && trafficsync::parkedActive() && !carsTheirs()); }
 
 // Once the world is up, and again with every clear (the generators; the sphere stays).
 void emptyWorld() {
@@ -246,6 +267,10 @@ void randoms(bool on) {
 
 // Every frame, from tick().
 void step(Ped me, uint64_t now) {
+    const bool wasTheirs = carsTheirs();
+    theirsStep(now);
+    if (carsTheirs() && !wasTheirs && !g_empty.generatorsBroken && vimp::gamehost::has_native({kGeneratorsInArea}) && guardedGenerators(false))
+        g_empty.said = true;  // back on below, with parking()
     // None where another player's game fills the street around us: its copies are there (npcowner::yieldsAround).
     const float d = people() && !npcsync::yieldsAround() ? g_cfg.npcDensity : 0.0f;
     PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME(d);
@@ -258,8 +283,7 @@ void step(Ped me, uint64_t now) {
         g_empty.sphere = -1;
     }
     const bool driven = driving(), parked = parking();
-    const bool theirs = trafficsync::yieldsAround();
-    const float vd = driven && !theirs ? g_cfg.trafficDensity : 0.0f, pd = parked && !theirs ? g_cfg.trafficDensity : 0.0f;
+    const float vd = driven ? g_cfg.trafficDensity : 0.0f, pd = parked ? g_cfg.trafficDensity : 0.0f;
     vimp::gamehost::set_vehicle_density_this_frame(vd, vd, pd);
     if (parked && g_empty.said && !g_empty.generatorsBroken && vimp::gamehost::has_native({kGeneratorsInArea}) &&
         guardedGenerators(true)) {
@@ -297,7 +321,7 @@ void step(Ped me, uint64_t now) {
         static const char* const kHow[] = {"none", "of our own", "shared"};
         g.howSaid = how;
         logf("population: people %s (%g of 100), traffic %s (%g of 100)", kHow[how % 3], people() ? g_cfg.npcDensity * 100.0f : 0.0f,
-             kHow[how / 3], driven || parked ? g_cfg.trafficDensity * 100.0f : 0.0f);
+             kHow[how / 3], own || trafficsync::makes() ? g_cfg.trafficDensity * 100.0f : 0.0f);
     }
     // The world is up: our ped exists, no loading screen, the screen faded in, for 3 s.
     bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();

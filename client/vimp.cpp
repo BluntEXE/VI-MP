@@ -586,6 +586,7 @@ bool yieldsAround();
 bool keepsAt(float x, float y, float z, float d);
 bool drivenActive();
 bool parkedActive();
+bool removeCar(Vehicle v);
 bool shares(uintptr_t p);
 bool full();
 float radius();
@@ -596,12 +597,18 @@ void reset();
 bool onBlob(uint8_t kind, uint64_t now);
 void step(uint64_t now);
 }
-namespace clearworld { bool command(const std::string& line); }
+namespace clearworld {
+bool command(const std::string& line);
+void doom(Entity ref, bool vehicle);
+std::string peopleHeld(Ped me);
+}
+namespace population { bool carsTheirs(); }
 namespace actionprobe { bool command(const std::string& line); }
 namespace newcars {  // pendingguard.h
 bool room(const char* what);
 void made(Vehicle v);
 void beforeDelete(Vehicle v);
+int unfinished();
 }
 namespace platesync {  // platesync.h
 void afterPreset(uint16_t net, uint64_t now);
@@ -4572,7 +4579,8 @@ void deletePed(Remote& rm) {
             ref = rm.ped;
             ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&ref));
         }
-        // Never clean up by a bare saved handle later: it can be reused by the engine.
+        // Asked again if it stays: not by a bare saved handle, the engine can reuse it (doomStep checks it is the same).
+        if (rm.kind != ENTITY_PLAYER) clearworld::doom(rm.ped, rm.kind == ENTITY_VEHICLE);
         if (rm.kind == ENTITY_PLAYER && entity_view::exists(rm.ped))
             logf("player copy: disappearance not confirmed (scope=%llu)", (unsigned long long)rm.playerSpawn.occurrence);
     }
@@ -4979,13 +4987,33 @@ void spawnFiber() {
 // While the game refuses cars (it stopped at some 85 copies on 24 Dec 2026) each asked for holds a fiber for 300 frames,
 // 7 s, and seven at once left none for the people: then one car at a time, until one is made again.
 bool g_carsRefused = false;
+bool g_carRoom = false;       // a far copy just went for a nearer car (carGivesWay): that one may be asked for beside a try under way
+uint64_t g_nextGiveWay = 0;
+
+std::vector<uintptr_t> poolEntries(int type, int maxSlots);  // below
+// What the game holds when it refuses a car: what sets the number it stops at is not known.
+void logCarsAtRefusal(uint16_t id, const Vector3& at) {
+    static uint64_t last = 0;
+    const uint64_t now = nowMs();
+    if (last && now - last < 5000) return;
+    last = now;
+    int copies = 0;
+    std::unordered_set<uint64_t> models;
+    for (const auto& [_, rm] : g_remotes)
+        if (rm.kind == ENTITY_VEHICLE && rm.spawned) ++copies, models.insert(rm.model);
+    const Vector3 me = entity_view::coords(pedread::local_ped(), FALSE);
+    const float dx = at.x - me.x, dy = at.y - me.y, dz = at.z - me.z;
+    logf("cars at the refusal of %u: %d copies of %zu models, %zu of our own, %zu in the game's pool, %d unfinished; asked at %.1f %.1f %.1f, "
+         "%.0f m from us", id, copies, models.size(), g_myVehicles.size(), poolEntries(2, 8192).size(), newcars::unfinished(), at.x, at.y,
+         at.z, std::sqrt(dx * dx + dy * dy + dz * dz));
+}
 
 bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     SpawnJob got;
     if (!spawnResult(id, rm, got)) {
         if (beingMade(id, rm)) return false;
         if (!rm.haveInfo) return false;  // its model first
-        if (g_carsRefused && jobsOf(true) > 0) return false;
+        if (g_carsRefused && jobsOf(true) > (g_carRoom ? 1 : 0)) return false;
         // Asked for while the slots are taken too, so it is in when its turn comes.
         const player_spawn::Load load = prepareModel(g_worldModels, rm.model, now);
         if (load == player_spawn::Load::retry) {
@@ -5036,6 +5064,7 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
         snprintf(st, sizeof st, "creating (try %d)", rm.spawnTries);
         setState(id, rm, st, now);
         askSpawn(id, rm, true, model, at, p.heading, now);
+        g_carRoom = false;
         return true;
     }
     now = got.asked;
@@ -5047,6 +5076,7 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     if (!ok || !v.valid()) {
         ++rm.spawnFails;
         g_carsRefused = true;
+        logCarsAtRefusal(id, got.pos);
         // The waits grow: the same model is not worth asking for every 3 s.
         rm.nextSpawnTry = after + (rm.spawnFails >= 8 ? 30000 : rm.spawnFails >= 4 ? 10000 : 3000);
         logf("vehicle %u: spawnVehicle 0x%016llX failed after %llu ms (try %d); trying again in %d s, its driver hidden meanwhile",
@@ -5909,6 +5939,38 @@ bool mayMake(const Remote& rm, int making);
 bool holdDead(Remote& rm);
 }
 
+// While the game refuses cars the nearest are the ones to have: the farthest copy nobody sits in goes for the nearest car
+// still to be made, one a second. Both lists: how far (leadDist2), and the entity; `wanting` nearest first.
+void carGivesWay(const std::vector<std::pair<float, uint16_t>>& wanting, const std::vector<std::pair<float, uint16_t>>& made, Ped me,
+                 uint64_t now) {
+    if (!g_carsRefused || g_carRoom || now < g_nextGiveWay) return;
+    const std::pair<float, uint16_t>* want = nullptr;
+    for (const auto& w : wanting) {
+        const Remote& rm = g_remotes[w.second];
+        if (rm.kind != ENTITY_VEHICLE || !rm.haveInfo || beingMade(w.second, rm)) continue;
+        want = &w;
+        break;
+    }
+    if (!want) return;
+    std::unordered_set<uint16_t> taken;  // someone sits in it, in anybody's game
+    for (const auto& [_, rm] : g_remotes)
+        if (rm.kind != ENTITY_VEHICLE && rm.vehNet) taken.insert(rm.vehNet);
+    const std::pair<float, uint16_t>* last = nullptr;
+    for (const auto& m : made) {
+        if (taken.count(m.second) || (last && m.first <= last->first)) continue;
+        if (pedread::in_vehicle(me, g_remotes[m.second].ped)) continue;
+        last = &m;
+    }
+    if (!last || !player_spawn::givesWay(last->first, want->first)) return;
+    Remote& gone = g_remotes[last->second];
+    deletePed(gone);
+    gone.nextSpawnTry = now + 10000;
+    setState(last->second, gone, "gave way to a nearer car", now);
+    g_remotes[want->second].nextSpawnTry = now;
+    g_carRoom = true;
+    g_nextGiveWay = now + 1000;
+}
+
 bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
     if (rm.spawned) return false;
     if (rm.kind == ENTITY_VEHICLE) return now >= rm.nextSpawnTry || beingMade(id, rm) ? trySpawnVehicle(id, rm, now) : false;
@@ -5987,6 +6049,11 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
         // at once: 24 Dec 2026), not a bad model. Marked as one, everybody with it was missing until a restart.
         if (rm.kind == ENTITY_PED) {
             rm.nextSpawnTry = after + (rm.spawnFails >= 8 ? 30000 : rm.spawnFails >= 4 ? 10000 : 3000);
+            static uint64_t heldSaidAt = 0;
+            if (!heldSaidAt || after - heldSaidAt >= 5000) {
+                heldSaidAt = after;
+                logf("person %u refused: %s", id, clearworld::peopleHeld(pedread::local_ped()).c_str());
+            }
             if (rm.spawnFails == 1 || rm.spawnFails % 4 == 0)
                 logf("person %u: spawnPed 0x%016llX refused after %llu ms (try %d), again in %llu s", id, (unsigned long long)model,
                      (unsigned long long)(after - now), rm.spawnFails, (unsigned long long)((rm.nextSpawnTry - after) / 1000));
@@ -11216,7 +11283,7 @@ void tickBody() {
         // net-id order: a crowd of far cars made before the one beside us). car_copies_max leaves the farthest car copies uncreated once that many are
         // made; those near us come first, so it is the far ones that wait.
         Vector3 mine = entity_view::coords(me, FALSE);
-        std::vector<std::pair<float, uint16_t>> pending;
+        std::vector<std::pair<float, uint16_t>> pending, made;  // made: the car copies, while the game refuses more
         int carsMade = jobsOf(true);
         const float myPos[3] = {mine.x, mine.y, mine.z};
         static float lastPos[3] = {}, myVel[3] = {};  // our own way over the last quarter of a second or more
@@ -11245,10 +11312,17 @@ void tickBody() {
                 pending.emplace_back(d, id);
                 continue;
             }
-            if (rm.kind == ENTITY_VEHICLE) ++carsMade;
+            if (rm.kind == ENTITY_VEHICLE) {
+                ++carsMade;
+                if (g_carsRefused && !rm.samples.empty()) {
+                    const Pose& at = rm.samples.back().second;
+                    made.emplace_back(player_spawn::leadDist2(myPos, myVel, at.pos, at.vel), id);
+                }
+            }
             drive(id, rm, nowMs(), mine);
         }
         std::sort(pending.begin(), pending.end());
+        carGivesWay(pending, made, me, now);
         for (auto& [d, id] : pending) {
             Remote& rm = g_remotes[id];
             if (rm.kind == ENTITY_VEHICLE && carsMade >= g_cfg.carCopiesMax) continue;
