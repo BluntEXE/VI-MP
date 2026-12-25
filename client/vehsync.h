@@ -105,6 +105,7 @@ struct Copy {
     uint64_t fireAt = 0;      // when we last set the copy on fire (at most every 3 s)
     uint64_t gearAt = 0;      // when its landing gear was last told to move (at most every 3 s)
     bool gearRaised = false;  // K5: up because we raised it
+    vehstate::SearchlightWatch searchlight;  // K4
     bool fireLit = false;     // the copy burns because we lit it (only that fire is put out here)
     bool sirenParts = false;  // the police parts fitted (once: they were fitted every frame before)
     uint8_t indicators = 0;     // what its driver's were when last set here
@@ -582,6 +583,12 @@ constexpr uint64_t kSetEngine = 0x3465D18749B305EBull;  // SET_VEHICLE_ENGINE_ON
 // other one, 2 and 3 at once; state 0 is also what a vehicle with no gear reads.
 constexpr uint64_t kGearState = 0xE0A329F24C24000Full, kGearOrder = 0xEA900015AEBAFFA7ull;
 
+// The searchlight of a helicopter (K4). IS_VEHICLE_SEARCHLIGHT_ON (vehicle; game+0x4AA6F20) and SET_VEHICLE_SEARCHLIGHT
+// (vehicle, on, two flags kept at +0xE5 and +0xE6 of the light; game+0x4A9C690): both go by the light's variable
+// 0xC933E605. The setter gives a vehicle that has none the game's record of vehicle weapons, so it is called only where
+// the owner's own vehicle says its light is on, or to put out one we lit.
+constexpr uint64_t kSearchlightOn = 0x75184D8663916D1Full, kSetSearchlight = 0x656F4E4D7BF52DB0ull;
+
 // Whether the copy of a vehicle being made has its engine on (vehstate::engineAtStart).
 bool engineWanted(uint16_t net) {
     auto k = g_known.find(net);
@@ -613,6 +620,7 @@ bool readPolish(Vehicle v, Ped me, vehstate::State& st) {
         if (gta::invoke<BOOL>(kEngineRuns, v)) st.flags2 |= vehstate::kEngineOn;
         st.flags3 |= vehstate::kEngineKnown;
         if (vehstate::gearUp(gta::invoke<int>(kGearState, v))) st.flags3 |= vehstate::kGearUp;
+        if (gta::invoke<BOOL>(kSearchlightOn, v)) st.flags3 |= vehstate::kSearchlight;
         int lockSt = v == g_doorLockHere ? g_doorLockWas : gta::invoke<int>(0xB0DB962C379802EBull, v);  // GET_VEHICLE_DOOR_LOCK_STATUS
         if (lockSt >= 2) st.flags2 |= vehstate::kDoorsLocked;
         if (pedread::in_vehicle(me, v)) {
@@ -707,6 +715,16 @@ void applyBody(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
             }
         }
         c.gearRaised = gearUp;
+    }
+    const bool light = (st.flags3 & vehstate::kSearchlight) != 0;
+    if ((light || c.searchlight.lit) && c.searchlight.set(light, gta::invoke<BOOL>(kSearchlightOn, c.v) != FALSE, now)) {
+        gta::invoke<void>(kSetSearchlight, c.v, light ? TRUE : FALSE, FALSE, FALSE);
+        ++g_polishApplied;
+        static int lines = 0;
+        if (lines < 20) {
+            ++lines;
+            logf("veh polish: copy of vehicle %u: searchlight %s as its pilot's (try %d)", net, light ? "on" : "off", c.searchlight.watch.tries);
+        }
     }
     bool down = (st.flags3 & vehstate::kRoofDown) != 0;
     int roof = gta::invoke<int>(kRoofState, c.v);
