@@ -78,7 +78,7 @@ bool init() {
         logf("pending guard: off (pending_guard=0)");
         return false;
     }
-    g_base = reinterpret_cast<uintptr_t>(getGameBase());
+    g_base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!g_base) {
         logf("pending guard: off: no game image");
         return false;

@@ -18,7 +18,7 @@
 #include <cstdio>
 #include <cstring>
 
-#include "main.h"
+#include "host/host.h"
 #include "native_prompts.h"
 #include "nui.h"
 #include "blip_legend.h"
@@ -34,7 +34,7 @@
 
 using namespace wire;
 
-// ---- native stubs (what ViceHook.dll gives in the game) ----
+// ---- native stubs (what the host gives in the game) ----
 namespace {
 uint64_t g_nativeId = 0;
 uint64_t g_cells[16];
@@ -53,15 +53,15 @@ uint64_t g_goneEntity = 0;            // DOES_ENTITY_EXIST says no to this one (
 std::vector<uint64_t> g_modelArgs;    // IS_MODEL_A_VEHICLE sees one hash cell per call
 }  // namespace
 
-VH_API void nativeInit(uint64_t id) {
+void vimp::host::beginNative(uint64_t id) {
     g_nativeId = id;
     g_pushedN = 0;
     ++g_nativeCalls;
 }
-VH_API void nativePush64(uint64_t v) {
+void vimp::host::pushCell(uint64_t v) {
     if (g_pushedN < 16) g_pushed[g_pushedN++] = v;
 }
-VH_API uint64_t* nativeCall() {
+uint64_t* vimp::host::runNative() {
     memset(g_cells, 0, sizeof g_cells);
     if (g_nativeId == 0x6471F11FF69D8A77ull) {  // PLAYER_PED_ID
         g_cells[0] = 0x1111;
@@ -101,6 +101,11 @@ VH_API uint64_t* nativeCall() {
         const float height = 1.5f;
         memcpy(reinterpret_cast<void*>(g_pushed[g_pushedN - 1]), &height, sizeof height);
         g_cells[0] = 1;
+    } else if (g_nativeId == 0x9CE61954D5D63565ull && g_pushedN >= 2 && !(g_pushed[g_pushedN - 1] & 15)) {
+        // GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD: the game faults on a normal that is not 16-byte aligned; no ground here.
+        const float height = 5.5f;
+        memcpy(reinterpret_cast<void*>(g_pushed[g_pushedN - 2]), &height, sizeof height);
+        g_cells[0] = 1;
     } else if (g_nativeId == 0x465FE2ABC5781BB4ull) {  // GET_CURRENT_PED_WEAPON(ped, out, int, bool): writes, whatever it was given
         const uint32_t pistol = 0x362C337E;
         memcpy(reinterpret_cast<void*>(g_pushed[2]), &pistol, sizeof pistol);
@@ -133,9 +138,10 @@ VH_API uint64_t* nativeCall() {
     }
     return g_cells;
 }
-VH_API BOOL nativeExists(uint64_t) { return TRUE; }
-// SetGameKeyboardBlocked asks ViceHook to block the game's keys each frame; nothing to block here.
-VH_API void blockGameInput(uint32_t) {}
+BOOL vimp::host::hasNative(uint64_t) { return TRUE; }
+// SetGameKeyboardBlocked asks the host to block the game's keys each frame; nothing to block here.
+void vimp::host::blockInput(uint32_t) {}
+BOOL vimp::host::readPads(PadState*) { return FALSE; }
 
 namespace {
 
@@ -655,6 +661,8 @@ int sessionTest() {
         end
         local found, height = Citizen.InvokeNative(0xD77EC09603574DC0, at)
         assert(found == true and height == 1.5)
+        local ground, z = GetGroundZFor_3dCoord(1.0, 2.0, 30.0)
+        assert(ground == true and z == 5.5)
         -- FiveM's call, VI's with a pointer, and VI's with something else in the pointer's place.
         local me = PlayerPedId()
         for _, given in ipairs({{me, true}, {me, Citizen.PointerValueInt(), 0, true}, {me, 0, 0, true}, {me, 5, 0, true}}) do
@@ -703,7 +711,7 @@ int voiceApiTest() {
         assert(not MumbleDoesChannelExist('x') and MumbleCreateChannel(5) == nil)
         -- The raw keys answer booleans, and false for a key out of range (the test's keyboard is not read for them).
         assert(type(IsRawKeyDown(0x45)) == 'boolean' and type(IsDisabledRawKeyUp(0x45)) == 'boolean')
-        -- The test host has no ViceHook or foreground game window.
+        -- The test host has no pad or foreground game window.
         assert(type(GetGamepadAxes) == 'function' and GetGamepadAxes() == nil and GetGamepadButtons() == nil)
         assert(not IsRawKeyDown(0) and not IsRawKeyUp(256) and not DisableRawKeyThisFrame(999) and not IsRawKeyPressed('E'))
         RegisterCommand('removevoice', function()

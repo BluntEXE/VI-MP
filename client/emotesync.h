@@ -9,7 +9,6 @@
 namespace emotesync {
 
 constexpr uint64_t kDictExists = 0xF280EAF2AC80BB34ull;
-constexpr uint64_t kAnimTime = 0x61D7758C9D8ADFC7ull;  // GET_ENTITY_ANIM_CURRENT_TIME(ped, dict, clip): 0 to 1
 
 emote::Mine g_mine;
 emote::Clip g_said;
@@ -18,18 +17,19 @@ std::map<uint16_t, emote::Theirs> g_theirs;
 int g_lines = 0, g_ownLines = 0;  // lines said: about the copies, about ours
 
 bool dictExists(uint32_t dict) {
-    __try { return vh::invoke<BOOL>(kDictExists, dict) != 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+    __try { return gta::invoke<BOOL>(kDictExists, dict) != 0; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 bool playOn(Ped p, const scriptpeds::Anim& a) {
     alignas(16) static uint8_t block[scriptpeds::kAnimBlock];
     scriptpeds::animParams(block, a);
     return gearsync::playScripted(p, block);
 }
+// Where in the clip the ped is, 0 to 1; -1: the game failed.
 float phaseOf(Ped p, uint32_t dict, uint32_t clip) {
-    __try { return vh::invoke<float>(kAnimTime, p, dict, clip); } __except (EXCEPTION_EXECUTE_HANDLER) { return -1.0f; }
+    __try { return ENTITY::GET_ENTITY_ANIM_CURRENT_TIME(p, static_cast<int>(dict), static_cast<int>(clip)); } __except (EXCEPTION_EXECUTE_HANDLER) { return -1.0f; }
 }
 bool able(Ped me) {
-    return me.valid() && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) && !PED::IS_PED_RAGDOLL(me);
+    return me.valid() && !ENTITY::IS_ENTITY_DEAD(me) && !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) && !pedread::read(me, pedread::State::ragdoll);
 }
 
 // TaskPlayAnim on our own ped; null: asked, else why not.

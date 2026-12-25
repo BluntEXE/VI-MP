@@ -50,8 +50,8 @@ void fault(const char* what) {
 }
 bool turnOf(const Entity& e, float r[3], bool& attached) {
     __try {
-        attached = vh::invoke<BOOL>(kIsAttached, e) != 0;
-        const Vector3 v = vh::invoke<Vector3>(kGetRotation, e, 2);
+        attached = gta::invoke<BOOL>(kIsAttached, e) != 0;
+        const Vector3 v = gta::invoke<Vector3>(kGetRotation, e, 2);
         r[0] = v.x, r[1] = v.y, r[2] = v.z;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -142,7 +142,7 @@ void look(Ped me, uint64_t now) {
     float us[3] = {c.x, c.y, c.z};
     bool driving = false, rides = false;
     if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) {
-        const Vehicle v = vh::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
+        const Vehicle v = gta::invoke<Entity>(0xE5D157829F6B52FEull, me, FALSE);  // GET_VEHICLE_PED_IS_USING
         driving = v.valid() && pedInSeat(v, -1) == me;
         rides = !driving;
         if (driving) {

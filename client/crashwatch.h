@@ -103,7 +103,7 @@ void rawLine(const char* fmt, ...) {
     FlushFileBuffers(g_out);
 }
 
-// True while this thread is in onCrash. After ViceHook reloads its plugins (`reload` in its console), the old vimp.asi can stay
+// True while this thread is in onCrash. After the host reloads its plugins (`reload` in its console), the old vimp.asi can stay
 // loaded next to the new one, and each copy's keepFilter puts its onCrash on top and keeps the other's as the one
 // before it: A -> B -> A -> ... until the stack runs out (0xC00000FD, blamed on vimp.asi, seen with 0.3.5-beta.8).
 // A filter that comes back to itself ends the chain there.

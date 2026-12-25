@@ -479,6 +479,7 @@ inline const std::vector<Spec>& specs() {
         {"filter", "[errors | warnings] [text]", "only the lines with these words; alone: every line (Ctrl+F, Ctrl+E)", BUILTIN},
         {"resmon", "[0 | 1]", "what each resource takes: this game's, and the server's for its admins", BUILTIN},
         {"profiler", "record <frames> | nui [seconds] | view | help", "records script or in-frame NUI compositor performance", BUILTIN},
+        {"nui_status", "", "shows local page-helper, registered-page and presentation counters (no capture)", BUILTIN},
         {"nui_devtools", "", "opens WebView2 DevTools for active resource pages (NUI)", BUILTIN},
         {"nui_gpu_diagnostics", "arm | status | off", "local one-shot device-loss diagnostics for the in-frame NUI compositor", BUILTIN},
         {"settings", "", "the settings you can change here and their values", BUILTIN},

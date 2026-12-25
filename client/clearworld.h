@@ -79,7 +79,7 @@ struct Sweep {
 // The game's table of references; false: not readable.
 bool refTable(uint32_t& capacity, uint32_t& used) {
     capacity = used = 0;
-    const uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    const uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     uint64_t table = 0;
     return base && readU64(base + kRefTableRva, table) && plausiblePtr(table) && readU32(table + 0xC, capacity) &&
            readU32(table + 0x10, used);
@@ -105,7 +105,7 @@ bool refRoom(refbudget::For who) {
 // The reference the entity has, else a new one while refRoom allows it.
 bool guardedMakeRef(uintptr_t obj, Entity& out, refbudget::For who = refbudget::For::Client) {
     out = Entity{};
-    uintptr_t base = reinterpret_cast<uintptr_t>(getGameBase());
+    uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base || !obj) return false;
     using Fn = void (*)(uintptr_t, Entity*, int);
     __try {
@@ -140,7 +140,7 @@ bool personPos(uintptr_t p, float& x, float& y, float& z) {
 
 bool guardedBool(uint64_t hash, Entity e, bool& out) {
     __try {
-        out = vh::invoke<BOOL>(hash, e) != 0;
+        out = gta::invoke<BOOL>(hash, e) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -166,8 +166,8 @@ std::unordered_set<uintptr_t> keptPointers(Ped me, int& n, std::unordered_set<ui
     };
     auto addWithCar = [&](Ped p) {
         add(p);
-        if (p.valid() && PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE))
-            add(vh::invoke<Entity>(0xE5D157829F6B52FEull, p, FALSE));  // GET_VEHICLE_PED_IS_USING
+        if (p.valid() && pedread::read(p, pedread::State::in_any_vehicle))
+            add(gta::invoke<Entity>(0xE5D157829F6B52FEull, p, FALSE));  // GET_VEHICLE_PED_IS_USING
     };
     addWithCar(me);
     for (auto& [l, mv] : g_myVehicles) add(mv.veh);
@@ -192,7 +192,7 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
         kit::chatNote("clearworld", "already clearing", kit::kSun);
         return false;
     }
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         if (quiet) {
             if (!g_sweep.startSaid) logf("world sweep: only build 1.0.2.1 is known (0x2A6520); off");
             g_sweep.startSaid = true;
@@ -297,14 +297,14 @@ bool start(Ped me, bool peds, bool cars, const char* why, float radius = kRadius
                     ++j.skipPlayer;
                     continue;
                 }
-                if (sharing && !PED::IS_PED_IN_ANY_VEHICLE(t.ref, FALSE, FALSE, FALSE) &&
+                if (sharing && !pedread::read(t.ref, pedread::State::in_any_vehicle) &&
                     (d > npcsync::radius() || npcsync::keepsMore()) && !npcsync::yieldsAt(x, y, z)) {
                     ++j.skipShared;
                     continue;
                 }
                 // In a car we keep (a remote's copy, shared traffic, or traffic a sweep leaves): stays.
-                if (PED::IS_PED_IN_ANY_VEHICLE(t.ref, FALSE, FALSE, FALSE)) {
-                    Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, t.ref, FALSE);
+                if (pedread::read(t.ref, pedread::State::in_any_vehicle)) {
+                    Entity v = gta::invoke<Entity>(0xE5D157829F6B52FEull, t.ref, FALSE);
                     uintptr_t vp = v.valid() ? resolveEntity(&v) : 0;
                     if (vp && (keep.count(vp) || trafficsync::shares(vp) ||
                                (quiet && (trafficsync::local() || trafficsync::keepsAt(x, y, z, d))))) {
@@ -345,7 +345,7 @@ bool deleteOnce(Entity ref, bool vehicle) {
     __try {
         ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ref, TRUE, TRUE);
         Entity r = ref;  // the DELETE_* natives take the address of a reference and clear it
-        if (vehicle) vh::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&r));  // DELETE_VEHICLE
+        if (vehicle) gta::invoke<void>(0x73B58F071DF56F62ull, reinterpret_cast<Any>(&r));  // DELETE_VEHICLE
         else PED::DELETE_PED(reinterpret_cast<Any>(&r));
         if (ENTITY::DOES_ENTITY_EXIST(ref)) {
             r = ref;
@@ -379,7 +379,7 @@ bool guardedGiveBack(Entity ref) {
     __try {
         ENTITY::SET_ENTITY_AS_MISSION_ENTITY(ref, FALSE, FALSE);
         Entity r = ref;  // takes the address of a reference, as the DELETE_* natives do
-        vh::invoke<void>(0xE9D4698BB68E2D07ull, reinterpret_cast<Any>(&r));  // SET_ENTITY_AS_NO_LONGER_NEEDED
+        gta::invoke<void>(0xE9D4698BB68E2D07ull, reinterpret_cast<Any>(&r));  // SET_ENTITY_AS_NO_LONGER_NEEDED
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -509,7 +509,7 @@ void newPedsStep(Ped me, uint64_t now) {
         g_new.waiting.clear();
         return;
     }
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         if (!g_new.startSaid) logf("world sweep new: only build 1.0.2.1 is known (0x2A6520); off");
         g_new.startSaid = true;
         return;
@@ -560,8 +560,8 @@ void newPedsStep(Ped me, uint64_t now) {
                 ++g_new.kept;
                 continue;
             }
-            if (PED::IS_PED_IN_ANY_VEHICLE(ref, FALSE, FALSE, FALSE)) {
-                Entity v = vh::invoke<Entity>(0xE5D157829F6B52FEull, ref, FALSE);  // GET_VEHICLE_PED_IS_USING
+            if (pedread::read(ref, pedread::State::in_any_vehicle)) {
+                Entity v = gta::invoke<Entity>(0xE5D157829F6B52FEull, ref, FALSE);  // GET_VEHICLE_PED_IS_USING
                 uintptr_t vp = v.valid() ? resolveEntity(&v) : 0;
                 Vector3 at = ENTITY::GET_ENTITY_COORDS(ref, FALSE), mine = ENTITY::GET_ENTITY_COORDS(me, FALSE);
                 float d = std::sqrt((at.x - mine.x) * (at.x - mine.x) + (at.y - mine.y) * (at.y - mine.y) + (at.z - mine.z) * (at.z - mine.z));
@@ -624,7 +624,7 @@ void newCarsStep(Ped me, uint64_t now) {
         g_newCars.waiting.clear();
         return;
     }
-    if (getGameVersion() != 1794606036u) {
+    if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) {
         if (!g_newCars.startSaid) logf("world sweep cars: only build 1.0.2.1 is known (0x2A6520); off");
         g_newCars.startSaid = true;
         return;
@@ -726,7 +726,7 @@ void newCarsStep(Ped me, uint64_t now) {
 // Every frame, from tick().
 void step(Ped me, uint64_t now) {
     {
-        bool upNew = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+        bool upNew = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
         if (upNew) doomStep(me, now);
         if (upNew) newPedsStep(me, now);
         if (upNew) newCarsStep(me, now);
@@ -799,7 +799,7 @@ void step(Ped me, uint64_t now) {
              g.beforePeds, g.beforeVehs);
     }
     // world_sweep: the world up.
-    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+    bool up = me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in();
     if (g_cfg.worldSweep > 0 && up) {
         if (!g_sweep.last) g_sweep.last = g_sweep.saidAt = now;  // the first one N s after the world is up
         if (now - g_sweep.last >= static_cast<uint64_t>(g_cfg.worldSweep) * 1000) {
@@ -816,7 +816,7 @@ void step(Ped me, uint64_t now) {
             g_sweep.peds = g_sweep.cars = g_sweep.failed = g_sweep.runs = 0;
         }
     }
-    if (g_cfg.clearWorldEvery > 0 && me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN()) {
+    if (g_cfg.clearWorldEvery > 0 && me.valid() && !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && vimp::gamehost::GameCamera::is_screen_faded_in()) {
         if (!g_lastAuto) g_lastAuto = now;  // the first one N s after the world is up
         if (now - g_lastAuto >= static_cast<uint64_t>(g_cfg.clearWorldEvery) * 1000) {
             g_lastAuto = now;
@@ -839,7 +839,7 @@ bool command(const std::string& line) {
         return true;
     }
     logf("clearworld: asked in the chat (%s)", line.c_str());
-    Ped me = PLAYER::PLAYER_PED_ID();
+    Ped me = pedread::local_ped();
     if (!me.valid()) {
         logf("clearworld: PLAYER_PED_ID invalid: nothing done");
         kit::chatNote("clearworld", "no ped of ours yet: nothing done", kit::kSun);

@@ -209,7 +209,7 @@ int repoint(HMODULE m, const char* fn, ULONG_PTR real, ULONG_PTR hook, Chain* ch
     } __except (EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
 
-// Looks at the process's modules: the layer's and the game's, not Windows' own, not ViceHook's, not ours (as
+// Looks at the process's modules: the layer's and the game's, not Windows' own, not the host's, not ours (as
 // keyfilter::look in phone.h).
 void look() {
     HMODULE user32 = GetModuleHandleW(L"user32.dll");
@@ -217,7 +217,7 @@ void look() {
     if (!g_realData) g_realData = reinterpret_cast<DataFn>(GetProcAddress(user32, "GetRawInputData"));
     if (!g_realBuffer) g_realBuffer = reinterpret_cast<BufferFn>(GetProcAddress(user32, "GetRawInputBuffer"));
     if (!g_realData || !g_realBuffer) return;
-    HMODULE self = nullptr, vh = GetModuleHandleW(L"ViceHook.dll");
+    HMODULE self = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        reinterpret_cast<LPCWSTR>(&hookData), &self);
     wchar_t win[MAX_PATH] = {};
@@ -227,7 +227,7 @@ void look() {
     if (!K32EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &bytes)) return;
     for (DWORD i = 0; i < bytes / sizeof(HMODULE) && i < 1024; ++i) {
         HMODULE m = mods[i];
-        if (m == self || m == vh) continue;
+        if (m == self) continue;
         if (std::find(g_done.begin(), g_done.end(), m) != g_done.end()) continue;
         g_done.push_back(m);
         wchar_t path[MAX_PATH] = {};

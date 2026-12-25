@@ -33,14 +33,14 @@ Every program VI:MP starts is one of these, started with ordinary user rights.
 - **`%LOCALAPPDATA%\ViMP\`**: `webview\` and `nui\` (WebView2's own data for the window and the resource pages), and
   for VIctory-family layers a `<family>\...\data` folder, made once from the layer's, because VIctory refuses data
   inside its own folder.
-- **The game layer's folder**: `ViceHook.dll` and `vimp.asi` in its `mods` folder. They stay there after the game
+- **The game layer's folder**: `vimp.asi` in its `mods` folder. It stays there after the game
   (install once), so the layer opened from its own launcher loads VI:MP too: offline, it opens no connection and
-  changes nothing in the game until you pick a server in F2 (`client/lobby.h`). `vimp remove` takes them out. When
-  another mod's file is in the way (a `ViceHook.dll` that is not VI:MP's, another multiplayer's client such as
-  AmericasM's `americasm.asi`), they are there only while a game started by VI:MP runs: the file already there is
+  changes nothing in the game until you pick a server in F2 (`client/lobby.h`). `vimp remove` takes it out. When
+  another mod's file is in the way (a `ViceHook.dll`, another multiplayer's client such as
+  AmericasM's `americasm.asi`), it is there only while a game started by VI:MP runs: the file already there is
   kept as `<name>.vimp-saved` and put back afterwards,
   `vimp.ini` there once (your in-game settings; never replaced; `nui_host` in it says where `vimp.exe` is), and for a layer with no mods loader of its own,
-  ViceHook's loader as `xinput1_4.dll` beside the layer's program. A foreign `xinput1_4.dll` is never overwritten:
+  VI:MP's loader as `xinput1_4.dll` beside the layer's program. A foreign `xinput1_4.dll` is never overwritten:
   VI:MP refuses to start instead. `vimp-play-<name>.log` (the layer's output) goes in the layer's folder;
   `vimp.log` (the client's) in `mods`. Client resource key-value data stays in the client data folder, in a
   separate file for each configured server address and resource. Old unscoped files are left on disk but not
@@ -177,11 +177,10 @@ Nothing else is contacted: no analytics, no telemetry, no crash reporting, no ac
 ### Mod loading into the game
 
 VI:MP does not inject code into a running process. It drops files where the game layer looks for plugins:
-`vimp.asi` and `ViceHook.dll` in the layer's `mods` folder, which larp and VODKA load themselves, and for layers
-without a loader, ViceHook's `xinput1_4.dll` beside the layer's program, which Windows loads in place of its own
-(a "proxy DLL"; ViceHook's loader then loads ViceHook, which loads `vimp.asi`). There is no `CreateRemoteThread`,
-`WriteProcessMemory` or `VirtualAllocEx` anywhere in VI:MP. Inside the game, ViceHook (ACDevkit/vicehook, built from
-source at a pinned commit in the release workflow) hooks game functions, and `vimp.asi` patches one import of the
+`vimp.asi` in the layer's `mods` folder, which larp and VODKA load themselves, and for layers
+without a loader, VI:MP's `xinput1_4.dll` beside the layer's program, which Windows loads in place of its own
+(a "proxy DLL", which then loads `vimp.asi`). There is no `CreateRemoteThread`,
+`WriteProcessMemory` or `VirtualAllocEx` anywhere in VI:MP. Inside the game, `vimp.asi` hooks game functions (`client/host`) and patches one import of the
 game (`GetAsyncKeyState`, `client/phone.h`) so the game does not see the keys that would open its phone
 (`phone_key` in `vimp.ini`).
 
@@ -310,8 +309,8 @@ It never runs anything from the download other than the new `vimp.exe` it just i
 
 ### Client file integrity
 
-The game client is three files beside `vimp.exe` that `vimp play` copies into the layer's `mods` folder (and the
-loader when the layer needs one): `vimp.asi`, `ViceHook.dll`, and `loader/xinput1_4.dll`. Swapping one of them
+The game client is the files beside `vimp.exe` that `vimp play` copies into the layer's `mods` folder (and the
+loader when the layer needs one): `vimp.asi` and `loader/xinput1_4.dll`. Swapping one of them
 while the launcher is open would otherwise let a different build join after Connect; the release layout guards that.
 
 - **`client.sha256`**: one line per file: the SHA-256 in lowercase hex, a tab, then the path (forward slashes, as in
@@ -319,7 +318,7 @@ while the launcher is open would otherwise let a different build join after Conn
   (`cli/src/client_digest.rs`).
 - **Before Connect** (`install_parts` in `cli/src/main.rs`): if the source file is the copy beside `vimp.exe`, its
   SHA-256 must match `client.sha256`. A mismatch refuses install with a message to run Update or restore the zip
-  files. Paths set with `vimp config asi`, `vicehook` or `loader` to another folder (a developer build) are not
+  files. Paths set with `vimp config asi` or `loader` to another folder (a developer build) are not
   checked.
 - **While the window is open** (`cli/src/window.rs`): `vimp.exe` keeps a read-only handle on each of those files
   when they are present, with sharing that does not allow replace or delete from another program. That is a
@@ -348,7 +347,7 @@ to the server's log; `vimp_min_client_version` keeps older clients out of a serv
 
 What this stops, and what it does not:
 
-- **Stops:** a trainer or another `.asi` / `.dll` left in mods, a `vimp.asi`, `ViceHook.dll` or loader that is not
+- **Stops:** a trainer or another `.asi` / `.dll` left in mods, a `vimp.asi` or loader that is not
   the release's, an unsigned DLL injected into the game while the client is the release's own, also when it is
   loaded in the middle of a session (the list is read again every 30 s).
 - **Does not stop:** someone who changes the client so that it reports a clean game. The report is made on the
@@ -425,7 +424,6 @@ Releases are built by GitHub Actions from this repository (`.github/workflows/re
 
    ```
    Get-FileHash .\vimp.asi -Algorithm SHA256
-   Get-FileHash .\ViceHook.dll -Algorithm SHA256
    Get-FileHash .\loader\xinput1_4.dll -Algorithm SHA256
    ```
 
@@ -446,10 +444,10 @@ Releases are built by GitHub Actions from this repository (`.github/workflows/re
 
 ## Build it yourself
 
-Everything shipped is built from this repository plus ViceHook (at the commit pinned in
-`.github/workflows/release.yml`, with `third_party/vicehook-patches`) and libopus 1.5.2 (`tools/fetch-opus.ps1`
-checks its SHA-256). See [BUILDING.md](BUILDING.md): `tools\build.cmd <ViceHook folder>`, then
-`tools\package-release.ps1 -Version <version> -ViceHook <ViceHook folder>` makes the same zip, its
+Everything shipped is built from this repository plus MinHook 1.3.3, which
+the client's CMake fetches, and libopus 1.5.2 (`tools/fetch-opus.ps1`
+checks its SHA-256). See [BUILDING.md](BUILDING.md): `tools\build.cmd`, then
+`tools\package-release.ps1 -Version <version>` makes the same zip, its
 `SHA256SUMS.txt`, and `client.sha256`. A `vimp.exe` built from the repository (`target\release`) never updates
 itself and does not require `client.sha256` while you develop.
 
@@ -465,7 +463,7 @@ gains. Fixes go into the next beta and stable release; the release notes credit 
 - **In scope:** VI:MP's own code: the launcher and `vimp.exe`, `vimp.asi`, `vimp-server`, the updater and the
   release workflow. That includes a malicious server attacking the players who join it (through scripts, pages,
   files or network messages), and a malicious player attacking a server. Bugs in the game, larp or other game
-  layers, ViceHook or WebView2 belong to those projects.
+  layers or WebView2 belong to those projects.
 - **Response:** VI:MP is a small volunteer project, so this is best effort: we aim to acknowledge a report within
   7 days and to say what we plan to do once we have reproduced it. Please give us a reasonable time to ship a fix
   before publishing details.

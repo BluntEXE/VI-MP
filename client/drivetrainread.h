@@ -26,7 +26,7 @@ inline uintptr_t part(uintptr_t base, const GameFn& f, uint32_t id) {
 
 bool supported(uintptr_t base) {
     static const bool ok = [base] {
-        if (getGameVersion() != kBuild) return false;
+        if (::vimp::gamehost::runtime_info().game_build_stamp() != kBuild) return false;
         for (const GameFn* f : {&kSimple, &kGearbox, &kEngine, &kHeatRead})
             if (!headMatches(base, *f)) {
                 logf("drivetrain: off: the %s at +0x%X is not what the dump has (%s)", f->what, f->rva, headText(base, f->rva).c_str());
@@ -95,7 +95,7 @@ const char* sample(uintptr_t base, Entity vehicle, Raw& raw, uint32_t& id) {
 }
 
 const char* get(Entity vehicle, Readings& out) {
-    const auto base = reinterpret_cast<uintptr_t>(getGameBase());
+    const auto base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base || !carFnsReady() || !supported(base)) return "unverified game build";
     if (!vehicle.valid()) return "invalid vehicle";
     if (!scriptLock()) return "unreadable vehicle";

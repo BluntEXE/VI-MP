@@ -455,7 +455,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    one per size) and announces it with frame 15. The slots are a lock-free triple buffer: the game always takes a
    whole, newest picture, with the rectangle that changed since the one it holds.
 3. vimp.asi draws it into the game's frame (`client/nui_frame.cpp`). Neither
-   ViceHook (its `drawImage` is a layered Direct2D window of its own) nor GTA VI's natives (no `DRAW_SPRITE`, no
+   the client's overlay (its `drawImage` is a layered Direct2D window of its own) nor GTA VI's natives (no `DRAW_SPRITE`, no
    runtime texture dictionary) can put a picture inside the game's frame, so vimp.asi hooks the game's Direct3D 12
    swap chain the way FiveM's and ReShade's overlays do: the vtable slots of `IDXGISwapChain::Present` / `Present1`,
    `ResizeBuffers` / `ResizeBuffers1` and `SetColorSpace1`, and `ID3D12CommandQueue::ExecuteCommandLists` (to learn
@@ -470,7 +470,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    output is not drawn on (the overlay is used).
    When the frame drawing falls back, `client/nui_surface.cpp` shows the picture with
    `UpdateLayeredWindowIndirect` in a layered, click-through, never-activated window on the game's client area, kept
-   right above the game in the window order (as ViceHook's overlay keeps itself), straight from the slot (a DIB
+   right above the game in the window order (as the overlay keeps itself), straight from the slot (a DIB
    section on the shared section: no copy) and only the changed rectangle, from a thread of its own woken by the
    helper's frame event.
 4. Input: a `WH_GETMESSAGE` hook on the game window's thread takes the messages a page with the focus should get
@@ -488,7 +488,7 @@ WebView2 cannot render off-screen the way CEF's OSR does, so:
    `GetRawInputData`, and polls the buttons with `GetAsyncKeyState`. So while a page holds the cursor without
    `SetNuiFocusKeepInput` (in either mode), or a resource has `SetGameMouseBlocked(true)`, vimp.asi empties what the
    game reads instead (`client/mouseblock.h`): every import of user32's `GetRawInputData` and `GetRawInputBuffer` in
-   the game's and the layer's modules (not Windows', ViceHook's or ours) points at a filter that takes a mouse
+   the game's and the layer's modules (not Windows' or ours) points at a filter that takes a mouse
    report's motion, buttons and wheel out, and the mouse buttons' `GetAsyncKeyState` reads "up" through the same
    filter as `phone_key` (`client/phone.h`). The imports are found by name: when another mod loaded first has pointed
    one at a hook of its own (Kerosene's `menu_keys_only`), the filter calls that hook and puts it back on unload, and
@@ -583,8 +583,8 @@ driver (the 10 s fallback covers it if not), and how the capture's cost (one GPU
 in the helper, and one `UpdateLayeredWindow` of the changed rectangle in the game) feels on a busy HUD, and display
 scaling above 100% (point 6 above, built from Windows' rules and not yet seen on such a monitor).
 
-Not checked anywhere, as nobody can run the game here (vimp.asi is not even built without the ViceHook SDK): that
-larp's and VIctory's output is a DXGI flip-model swap chain on Direct3D 12 at all (nothing in ViceHook or VI:MP
+Not checked anywhere, as nobody can run the game here: that
+larp's and VIctory's output is a DXGI flip-model swap chain on Direct3D 12 at all (nothing in VI:MP
 touched the renderer before); that making a probe device and swap chain in the game's process does not upset the
 layer (one that hooks DXGI's factory for its own swap chain sees ours too); that the game's queue is found (the
 three ways are in `nui_frame.h`); how it behaves with frame generation (DLSS FG presents frames of its own, from
