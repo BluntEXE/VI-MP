@@ -2183,8 +2183,9 @@ fn prepare_resource_bytes(res: &str, file: &str, bytes: Vec<u8>) -> Vec<u8> {
         let raw = String::from_utf8_lossy(&bytes);
         let rewritten = rewrite_nui_urls(&raw);
         let shim = format!(
-            "<script>{}\n{}\n{}</script>",
+            "<script>{}\n{}\n{}\n{}</script>",
             SHIM.replace("__RES__", &js_str(res)),
+            include_str!("nui_widgets.js"),
             include_str!("game_view.js"),
             include_str!("nui_media.js")
         );
