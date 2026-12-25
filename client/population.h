@@ -42,7 +42,7 @@ struct State {
     int beforePeds = 0, beforeVehs = 0;  // within 150 m just before a clear, for "cleared: N fewer"
     bool oneSecLogged = true;
     bool roadsOff = false;
-    uint64_t joinedAt = 0;  // when a server let us in (roadsMayGo)
+    uint64_t joinedAt = 0, joined = 0;  // when a server let us in, and the session it was (roadsMayGo)
     bool ownTraffic = false;
     int howSaid = 0;  // people and traffic: none, our own or shared, as last logged
 } g;
@@ -126,14 +126,15 @@ bool guardedRoads(bool disable) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 // DISABLE_AMBIENT_ROAD_POPULATION is not called until the server has had time to say whether there is traffic: a server
-// with it had the roads turned off and on again at every start, and what the game does with that is not known.
+// with it had the roads turned off and on again at every start, and the game parked no more cars after that: 119 around us
+// before a server's restart, 0 to 2 after it (25 Dec 2026). By session: joining again can take less than a frame.
 constexpr uint64_t kRoadsWaitMs = 15000;
 bool roadsMayGo(uint64_t now) {
-    if (g_myId < 0) {
-        g.joinedAt = 0;
-        return false;
+    if (g_myId < 0) return false;
+    if (g.joined != g_session) {
+        g.joined = g_session;
+        g.joinedAt = now;
     }
-    if (!g.joinedAt) g.joinedAt = now;
     return now - g.joinedAt >= kRoadsWaitMs;
 }
 bool guardedRoadsOff() { return guardedRoads(true); }
