@@ -151,6 +151,14 @@ int main() {
         check(near(slowTo(3.5f, 1.4f, false), 0.4f) && slowTo(1.6f, 1.4f, false) == 1.0f, "out of a pivot at 3.5 m/s: back to its limit; a step's own swing is left");
         check(slowTo(3.5f, 1.4f, true) == 1.0f && slowTo(0.0f, 1.4f, false) == 1.0f && slowTo(NAN, 1.4f, false) == 1.0f, "not one about to turn, nor on a bad speed");
         check(slowTo(3.5f, 0.0f, false) > 0.14f, "never stopped dead");
+        // Its player raised a weapon out of a run (aimStops).
+        const float runs[2] = {5.5f, 0}, walks[2] = {1.4f, 0}, stands[2] = {0, 0}, far[2] = {3.0f, 0}, there[2] = {0.2f, 0}, over[2] = {-1.0f, 0};
+        check(!aimStops(runs, stands, far), "3 m to go: it runs on");
+        check(aimStops(runs, stands, there) && aimStops(runs, stands, over), "at its player's spot or past it: stopped");
+        check(!aimStops(runs, runs, there), "its player still runs");
+        check(!aimStops(walks, stands, over), "a walk ends by itself");
+        const float odd[2] = {NAN, 0};
+        check(!aimStops(odd, stands, there), "not on a bad speed");
     }
     std::printf("gait_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

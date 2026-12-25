@@ -1590,6 +1590,7 @@ struct Remote : anim::CopyFight {
     uint64_t aimAtWhen = 0;
     float aimPrev[3] = {};     // the aim point before the last (for aim_extrap_ms)
     uint64_t aimPrevWhen = 0;
+    uint64_t aimStopAt = 0;  // the last time it was stopped out of a run to aim (turns.h, aimStops)
     float aimWalkGoal[2] = {}, aimWalkDir[2] = {};  // aim_sync: the last walk-while-aiming order
     uint64_t aimWalkAt = 0;
     uint8_t aimWalkClass = 0;  // the movement class of the last walking aim order
@@ -6956,7 +6957,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     // A copy put somewhere at once (a gap that lasted, or from far: not a trim or a catch-up's few cm) has its AI and
     // animation brought up to date in this frame (forcePedUpdate, animsync.h), so it is not drawn a frame at the new spot
     // in the pose and stride it had where it was.
-    if (o.place && !o.trim && !o.caught) forcePedUpdate(rm.ped);
+    // Not one that runs: the update ended its run, and it set off again from 0 m/s, 2 to 3 m behind (25-12).
+    if (o.place && !o.trim && !o.caught && !runner) forcePedUpdate(rm.ped);
     // jump_turn_pause_ms: a standing copy is not turned while its jump begins (aim_face, stand, stand_turn).
     const bool jumpTurnPause = g_cfg.jumpTurnPauseMs > 0 && rm.lastJump && now - rm.lastJump < static_cast<uint64_t>(g_cfg.jumpTurnPauseMs);
     {
@@ -7031,6 +7033,21 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     // ahead). With its player's speed alone the copy walked aiming at 1.0-1.1 m/s against 1.4, fell 5 m behind in a
     // 25 m walk and was placed (synctest 19-12, aim lane, 30 placings). The orders themselves keep their class's blend.
     bool aimHolds = aimsync::frame(id, rm, o, curA, p.pos, now, p.vel, straightMbr);
+    if (aimHolds && rm.kind == ENTITY_PLAYER && !rm.samples.empty() && !(p.flags & (F_DUCK | F_SWIM | F_CLIMB | F_FALL | F_JUMP | F_VEHICLE))) {
+        // It raised its weapon out of a run: stopped as its player was (turns.h, aimStops). The aim order goes again.
+        const Pose& last = rm.samples.back().second;
+        Vector3 v{};
+        if (guardedPedVelocity(rm.ped, v)) {
+            const float own[2] = {v.x, v.y}, off[2] = {last.pos[0] - curA[0], last.pos[1] - curA[1]};
+            if (now - rm.aimStopAt > turns::kAimStopRestMs && turns::aimStops(own, last.vel, off) && pedOrdersOk(rm.ped)) {
+                rm.aimStopAt = now;
+                bb(id, "aim-stop", last.pos, std::hypot(own[0], own[1]));
+                TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
+                rm.aimState.given = 0;
+                rm.aimWalkAt = 0;
+            }
+        }
+    }
     // stop_ahead: its player's newest pose has stopped (drawn ~0.1 s later here): one go-straight order to that spot,
     // which the copy slows down for, and no other walk order until it stands or its player moves again.
     bool stopping = false;
@@ -7154,6 +7171,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         if (rm.psAt) ++rm.psReset[1];
         rm.psAt = 0;
         rm.follow.goToAt = 0;
+        rm.follow.lastTask = 0;  // (this frame's was weighed against the order that ends)
     }
     // How a copy whose player stopped is held (jump ways 19 and 20, for the jumptest; every other way: the endless
     // TASK_STAND_STILL as before). A standing copy did not take TASK_JUMP 2 of 3 times (12-15), and the projects whose
