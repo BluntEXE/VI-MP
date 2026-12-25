@@ -2669,7 +2669,7 @@ void forget(uint16_t net);
 void onNode(uint16_t net, const std::vector<uint8_t>& d);
 bool onBlob(uint8_t kind, const std::vector<uint8_t>& b);
 bool onEntity(uint16_t net, uint16_t local);
-bool onOwner(uint16_t net, uint16_t owner);
+bool onOwner(uint16_t net, uint16_t owner, uint16_t epoch);
 uint16_t matchParkedOnEntry(Vehicle v);
 }  // namespace trafficsync
 namespace crimesync {
@@ -2721,7 +2721,7 @@ void finishVehicleGrants(uint64_t now) {
         }
         const auto rm = g_remotes.find(net);
         if (rm != g_remotes.end() && readyVehicleCopy(rm->second) &&
-            (trafficsync::onOwner(net, vi->second.owner) || promoteVehicleCopy(net, epoch, now))) {
+            (trafficsync::onOwner(net, vi->second.owner, epoch) || promoteVehicleCopy(net, epoch, now))) {
             it = g_deferredVehicleGrants.erase(it);
         } else {
             ++it;
@@ -2779,7 +2779,7 @@ bool vehicleBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
             deformationsync::handover(net, epoch, now);
             // S10 / S16: check NPC and shared-traffic ownership handover first.
             if (npcsync::onOwner(net, owner)) return true;
-            if (trafficsync::onOwner(net, owner)) return true;
+            if (trafficsync::onOwner(net, owner, epoch)) return true;
             onOwner(net, owner, epoch, b[6], now);
         }
         return true;

@@ -304,7 +304,8 @@ void step(Ped me, uint64_t now) {
             rangeOk = false;
             logf("population: SET_AMBIENT_VEHICLE_RANGE_MULTIPLIER_THIS_FRAME failed (guarded); not called again");
         }
-        if (!g.roadsOff && roadsMayGo(now)) {
+        // Not under another player's street: when they go ours parks cars again (see roadsMayGo).
+        if (!g.roadsOff && !carsTheirs() && roadsMayGo(now)) {
             g.roadsOff = true;
             logf("population: DISABLE_AMBIENT_ROAD_POPULATION %s", guardedRoadsOff() ? "called" : "failed (guarded)");
         }
