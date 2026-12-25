@@ -6467,8 +6467,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     if (boardRemote(id, rm, now)) return;  // getting in or out with the animation: left alone
     if (seatPed(id, rm, now)) {  // in a vehicle: the vehicle carries it
         // For the log: in a seat it is where its car is. Its last gap on foot stayed in the log for the whole ride (3.5 m).
-        const Vector3 at = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
-        rm.lastErr = PED::IS_PED_IN_ANY_VEHICLE(rm.ped, FALSE, FALSE, FALSE) ? 0.0f : std::hypot(p.pos[0] - at.x, p.pos[1] - at.y, p.pos[2] - at.z);
+        const Vector3 at = entity_view::coords(rm.ped, FALSE);
+        rm.lastErr = pedread::read(rm.ped, pedread::State::in_any_vehicle) ? 0.0f : std::hypot(p.pos[0] - at.x, p.pos[1] - at.y, p.pos[2] - at.z);
         playSeatedEvents(id, rm, now);
         return;
     }
