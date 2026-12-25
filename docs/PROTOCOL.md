@@ -297,6 +297,11 @@ blob, takes part; an older client or server ignores the blob and everything stay
   changed hands 3 s ago or more (two players pushing the same car do not pass it back and forth on every touch). Else
   the PUSH is ignored. Our copy becomes our car, simulated by our game, so it moves as we push it. An older server
   never sets bit 1 and is sent no PUSH; an older client never sends one, and pushes the copy as before.
+- Aiming at a kept car (after 0.3.9, X8, C12): a vehicle the server keeps (owner 0) is a copy in every game, which no shot
+  or blast hurts, and it goes to who comes within 60 m. A player farther off, up to 150 m, who aims at it (the line from
+  them through the point of their WEAPON node passes within 4 m of its last pose; the nearest one) is given it too
+  (reason 8), so their game has it before they fire. Not one that changed hands less than 3 s ago; shared traffic and
+  parked cars only to who shares traffic. Nothing new is sent by a client: older ones take part as well.
 - Crashing into a parked car (after 0.3.6, X2): asked for at the touch, the car came a round trip after the crash, which
   was against a copy that does not give way. To a server whose HELLO_VEHICLES answer has bit 2, a client at the wheel
   sends the same PUSH when its car, as it goes, hits the copy within 0.6 s (at 4 m/s or more, passing less than 2.2 m

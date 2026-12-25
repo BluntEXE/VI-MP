@@ -2445,6 +2445,7 @@ const char* ownerReason(uint8_t r) {
     case 5: return "its owner left it parked";
     case 6: return "another player is near it and its owner is far";
     case 7: return "a player pushes it";
+    case 8: return "a player aims at it";
     default: return "as it is";
     }
 }
