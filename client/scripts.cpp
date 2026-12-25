@@ -1051,6 +1051,8 @@ bool writesHeight(uint64_t id) {
 // GET_CURRENT_PED_WEAPON(ped, out, int, bool). FiveM's is (ped, bool) and gives the weapon as a second result.
 constexpr uint64_t kCurrentWeapon = 0x465FE2ABC5781BB4ull;
 
+constexpr uint64_t kModelDimensions = 0x2FAB58182347222Aull;
+
 // The parameters a native's handler uses as an address without a test for 0 (native_pointers.inc). Given a plain value there
 // the handler faults half done. A ViceHook that does not give the natives' lock back after a fault (before 0.3.8) then freezes
 // the game: seen with GET_CURRENT_PED_WEAPON called as in FiveM. Without a pointer the native works on g_spare instead.
@@ -1261,10 +1263,11 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         }
         default: {  // 'a': see above
             uint64_t c = 0;
-            if ((writesHeight(d->id) || d->id == kCurrentWeapon) && !luaL_testudata(L, i, kPointerMeta)) {
-                Slot& sl = slots[nslots++];  // the only pointer these take
+            if ((writesHeight(d->id) || d->id == kCurrentWeapon || d->id == kModelDimensions)
+                    && !luaL_testudata(L, i, kPointerMeta)) {
+                Slot& sl = slots[nslots++];  // the only pointers these take
                 memset(sl.bytes, 0, sizeof sl.bytes);
-                sl.type = d->id == kCurrentWeapon ? 'i' : 'f';
+                sl.type = d->id == kCurrentWeapon ? 'i' : d->id == kModelDimensions ? 'v' : 'f';
                 nativePush64(reinterpret_cast<uint64_t>(sl.bytes));
                 ++i;
                 break;

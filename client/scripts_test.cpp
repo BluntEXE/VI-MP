@@ -97,6 +97,10 @@ VH_API uint64_t* nativeCall() {
         float fraction;
         memcpy(&fraction, &g_pushed[2], sizeof fraction);
         g_fuelLevel = 60.0f * fraction;
+    } else if (g_nativeId == 0x2FAB58182347222Aull && g_pushedN == 3 && g_pushed[1] && g_pushed[2]) {
+        const float low[4] = {-1.0f, -2.0f, -0.5f, 0}, high[4] = {1.0f, 2.0f, 1.5f, 0};
+        memcpy(reinterpret_cast<void*>(g_pushed[1]), low, sizeof low);
+        memcpy(reinterpret_cast<void*>(g_pushed[2]), high, sizeof high);
     } else if (g_nativeId == 0xD77EC09603574DC0ull && g_pushedN) {  // GET_WATER_HEIGHT: writes, whatever it was given
         const float height = 1.5f;
         memcpy(reinterpret_cast<void*>(g_pushed[g_pushedN - 1]), &height, sizeof height);
@@ -664,6 +668,10 @@ int sessionTest() {
         local armed, weapon = Citizen.InvokeNative(0x465FE2ABC5781BB4, me, true)
         assert(armed == true and weapon == 0x362C337E)
         assert(GetCurrentPedWeapon(me) == false)  -- the bool as it was given: none is false
+        for _, given in ipairs({{1}, {1, Citizen.PointerValueVector(), Citizen.PointerValueVector()}}) do
+            local low, high = GetModelDimensions(table.unpack(given))
+            assert(low.y == -2.0 and high.z == 1.5)
+        end
         -- A native that needs pointers and got none: it must not write to 0, 1 or 7 (this would close the test).
         local one, two = GetVehicleColours(me, Citizen.PointerValueInt(), Citizen.PointerValueInt())
         assert(one == 11 and two == 22)
