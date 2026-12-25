@@ -221,16 +221,16 @@ void applyReact(Remote& rm) {
     __try {
         if (reactKind == REACT_FLEE) {
             Vector3 at = ENTITY::GET_ENTITY_COORDS(p, FALSE);
-            vh::invoke<void>(0x40B49B1BA7BD7DB7ull, p, at, 0, 5000);  // TASK_FLEE_COORD
+            gta::invoke<void>(0x40B49B1BA7BD7DB7ull, p, at, 0, 5000);  // TASK_FLEE_COORD
             ++g.reactApplied;
         } else if (reactKind == REACT_COWER) {
-            vh::invoke<void>(0x716F71EAC14E0161ull, p, 4000, Entity{}, 0);  // TASK_COWER
+            gta::invoke<void>(0x716F71EAC14E0161ull, p, 4000, Entity{}, 0);  // TASK_COWER
             ++g.reactApplied;
         } else if (reactKind == REACT_HANDS_UP) {
-            vh::invoke<void>(0x865806EF0D154CE6ull, p, 4000, Entity{}, -1, 0);  // TASK_HANDS_UP
+            gta::invoke<void>(0x865806EF0D154CE6ull, p, 4000, Entity{}, -1, 0);  // TASK_HANDS_UP
             ++g.reactApplied;
         } else if (reactKind == REACT_KNOCKDOWN) {
-            vh::invoke<void>(0xA95AB1D54ED7C88Full, p, TRUE);  // SET_PED_CAN_RAGDOLL
+            gta::invoke<void>(0xA95AB1D54ED7C88Full, p, TRUE);  // SET_PED_CAN_RAGDOLL
             ++g.reactApplied;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
@@ -298,8 +298,8 @@ bool guardedMission(Entity e, bool& mission, bool& player);
 
 inline bool guardedReactCheck(Ped ref, uint8_t& rk) {
     __try {
-        if (vh::invoke<BOOL>(0xA7E3A4AAB81B1688ull, ref)) rk = REACT_KNOCKDOWN;       // IS_PED_RAGDOLL
-        else if (vh::invoke<BOOL>(0xC7E07B7D44331FF4ull, ref)) rk = REACT_FLEE;       // IS_PED_FLEEING
+        if (gta::invoke<BOOL>(0xA7E3A4AAB81B1688ull, ref)) rk = REACT_KNOCKDOWN;       // IS_PED_RAGDOLL
+        else if (gta::invoke<BOOL>(0xC7E07B7D44331FF4ull, ref)) rk = REACT_FLEE;       // IS_PED_FLEEING
         else rk = REACT_NONE;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
@@ -307,7 +307,7 @@ inline bool guardedReactCheck(Ped ref, uint8_t& rk) {
 
 inline bool guardedVehOfPed(Ped ref, Vehicle& v) {
     __try {
-        v = vh::invoke<Entity>(0xE5D157829F6B52FEull, ref, FALSE);  // GET_VEHICLE_PED_IS_USING
+        v = gta::invoke<Entity>(0xE5D157829F6B52FEull, ref, FALSE);  // GET_VEHICLE_PED_IS_USING
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -315,7 +315,7 @@ inline bool guardedVehOfPed(Ped ref, Vehicle& v) {
 // In a vehicle the others do not see: not shared, as its copy would ride the
 // air where the others have no car.
 inline bool ridesUnshared(Ped ref) {
-    if (!PED::IS_PED_IN_ANY_VEHICLE(ref, FALSE, FALSE, FALSE)) return false;
+    if (!pedread::read(ref, pedread::State::in_any_vehicle)) return false;
     Vehicle v;
     if (!guardedVehOfPed(ref, v)) return true;
     bool shared = false;
@@ -325,7 +325,7 @@ inline bool ridesUnshared(Ped ref) {
 
 inline bool guardedPedShooting(Ped ref, bool& shooting) {
     __try {
-        shooting = vh::invoke<BOOL>(0x32F80E5ECB9E97D7ull, ref) != 0;  // IS_PED_SHOOTING
+        shooting = gta::invoke<BOOL>(0x32F80E5ECB9E97D7ull, ref) != 0;  // IS_PED_SHOOTING
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -390,8 +390,8 @@ bool onEntity(uint16_t net, uint16_t local) {
 
 bool guardedMission(Entity e, bool& mission, bool& player) {
     __try {
-        mission = vh::invoke<BOOL>(0xB24B442EEC7E6F09ull, e) != 0;  // IS_ENTITY_A_MISSION_ENTITY
-        player = vh::invoke<BOOL>(0x73934974EDACB3CBull, e) != 0;   // IS_PED_A_PLAYER
+        mission = gta::invoke<BOOL>(0xB24B442EEC7E6F09ull, e) != 0;  // IS_ENTITY_A_MISSION_ENTITY
+        player = gta::invoke<BOOL>(0x73934974EDACB3CBull, e) != 0;   // IS_PED_A_PLAYER
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
@@ -499,7 +499,7 @@ void scan(Ped me, uint64_t now) {
         Entity ref;
         if (!clearworld::refOf(p, ref)) continue;
         // vimp_npc_density 0: only who sits in the traffic (ridesUnshared), nobody on foot.
-        if (!yield && !makes() && !PED::IS_PED_IN_ANY_VEHICLE(ref, FALSE, FALSE, FALSE)) continue;
+        if (!yield && !makes() && !pedread::read(ref, pedread::State::in_any_vehicle)) continue;
         bool mission = false, player = false;
         if (ridesUnshared(ref)) {  // looked at again soon: its car may be shared by then (trafficsync.h)
             g.notOurs[p] = now + 1000;
@@ -660,7 +660,7 @@ void step(Ped me, uint64_t now) {
         // S12: if NPC is inside a shared vehicle, send NODE_VEHICLE.
         uint16_t vnet = 0;
         int8_t seat = -1;
-        if (PED::IS_PED_IN_ANY_VEHICLE(m.ref, FALSE, FALSE, FALSE)) {
+        if (pedread::read(m.ref, pedread::State::in_any_vehicle)) {
             // Its car: a player's, shared traffic or a remote's copy (0 while its CLAIM has no answer), and the
             // seat it sits in (it was always sent as the driver).
             Vehicle v;
@@ -782,7 +782,7 @@ void step(Ped me, uint64_t now) {
 // here before, which the game took as a place by the middle of the map: every person flinched from there.
 void react(Ped p, const Vector3* from) {
     if (g.reactBroken || !p.valid() || !ENTITY::DOES_ENTITY_EXIST(p) || ENTITY::IS_ENTITY_DEAD(p)) return;
-    if (!nativeExists(csync::kFlinch)) {
+    if (!vimp::gamehost::has_native({csync::kFlinch})) {
         g.reactBroken = 1;
         logf("npcs: _TOGGLE_PLAYER_PED_FLINCH is not in this game: hits on people are not shown where they did not happen");
         return;
@@ -822,7 +822,7 @@ void copiesReact(uint64_t now) {
 int fleeFrom(Ped p, Entity by) {
     __try {
         if (!PED::IS_PED_HUMAN(p) || arm::normalize(currentWeapon(p))) return 0;
-        if (PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) || PED::IS_PED_FLEEING(p) || PED::IS_PED_IN_COMBAT(p, Entity{})) return 0;
+        if (pedread::read(p, pedread::State::in_any_vehicle) || PED::IS_PED_FLEEING(p) || PED::IS_PED_IN_COMBAT(p, Entity{})) return 0;
         TASK::TASK_FLEE_PED(p, by, 18, 0);
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }

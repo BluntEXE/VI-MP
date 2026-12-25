@@ -2,7 +2,7 @@
 //!
 //! A client that says HELLO_INTEGRITY reports the files of its game process (KIND_INTEGRITY, `vimp_proto::blob`):
 //! every .asi / .dll / .exe in the mods folder, and every module loaded from outside Windows' own folder, each with
-//! its SHA-256. The server compares the client's own files (vimp.asi, ViceHook.dll, the loader) with the hashes of
+//! its SHA-256. The server compares the client's own files (vimp.asi, the loader, and the ViceHook.dll of clients up to 0.3.x) with the hashes of
 //! the release the client says it is (SHA256SUMS.txt of that release on GitHub, or a file the owner put beside
 //! server.cfg), and refuses anything else in mods and any unsigned module loaded from elsewhere, unless server.cfg
 //! allows it (`vimp_allowed_files`). `vimp_blocked_files` refuses a file wherever it is.
@@ -30,7 +30,7 @@ use vimp_proto::blob::{IntegrityFile, FILE_LOADED, FILE_SIGNED, FILE_UNREAD, PLA
 /// known to pass, the server only writes to its log what it would refuse (`integrity: ... would be refused`).
 pub const PUTS_OUT: bool = false;
 
-/// The client's own files, by the name they have in the game (lower case).
+/// The client's own files, by the name they have in the game (lower case). ViceHook.dll: clients up to 0.3.x have it.
 pub const CLIENT_FILES: [&str; 3] = ["vimp.asi", "vicehook.dll", "xinput1_4.dll"];
 /// A client of this server's version or newer has this long after it joined to send its first report.
 pub const REPORT_MS: u64 = 120_000;

@@ -37,9 +37,9 @@ struct State {
 // false: faulted (then this is off for the session).
 inline bool read(Ped me, uint32_t& ctx, bool& ambient, bool& scripted) {
     __try {
-        ctx = static_cast<uint32_t>(vh::invoke<int>(kPlayingContext, me));
-        ambient = ctx && vh::invoke<BOOL>(kAmbientPlaying, me) != 0;
-        scripted = ctx && vh::invoke<BOOL>(kScriptedPlaying, me) != 0;
+        ctx = static_cast<uint32_t>(gta::invoke<int>(kPlayingContext, me));
+        ambient = ctx && gta::invoke<BOOL>(kAmbientPlaying, me) != 0;
+        scripted = ctx && gta::invoke<BOOL>(kScriptedPlaying, me) != 0;
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }

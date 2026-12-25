@@ -1,7 +1,7 @@
 // nui_frame.h: in-game resource pages drawn INTO the game's own picture (always on, falls back by itself),
 // the parts with no Direct3D in them, and the running part's functions (nui_frame.cpp).
 //
-// Why a hook of our own: neither ViceHook nor the game has a way to draw a picture inside the game's frame. ViceHook's
+// Why a hook of our own: neither the host nor the game has a way to draw a picture inside the game's frame. The host's
 // drawRect / drawText / drawImage are its own layered Direct2D window over the game (its src/overlay.cpp says so: "GTA
 // VI's scripts have no drawing natives"), GTA VI's natives have no DRAW_SPRITE and no runtime texture dictionary
 // (client/natives_fivem.inc), and the game's Scaleform movies (docs/ENGINE-ADDRESSES.md) show a movie, not a picture that changes. So

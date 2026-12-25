@@ -11,7 +11,7 @@ right without any work of FiveM's.
 GTA VI here is the Xbox build under larp. Its binary (`game_scarlett_master.exe`, 120 MB) has no
 class names: `CNetObjPed`, `netSyncTree`, `DataNode`, `rage::` all appear 0 times. Finding the online
 code, if it shipped at all, means reverse engineering without symbols. That is months of work, so we
-take FiveM's *architecture* and drive it with what we can reach: natives through ViceHook.
+take FiveM's *architecture* and drive it with what we can reach: natives.
 
 ## What we take from it
 

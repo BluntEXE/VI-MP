@@ -28,13 +28,13 @@ void ours(Ped me, uint64_t now) {
     if (g_myId < 0) return;
     bool on = false;
     float at[3] = {};
-    if (g_cfg.lookSync && ENTITY::DOES_ENTITY_EXIST(me) && !ENTITY::IS_ENTITY_DEAD(me) &&
-        !PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) && !PED::IS_PED_RAGDOLL(me) &&
-        !vh::invoke<BOOL>(0xB41E31626C906982ull, vh::invoke<int>(0x26A8372BB81C7A4Full))) {  // IS_PLAYER_FREE_AIMING(GET_PLAYER_INDEX)
+    if (g_cfg.lookSync && entity_view::exists(me) && !ENTITY::IS_ENTITY_DEAD(me) &&
+        !pedread::read(me, pedread::State::in_any_vehicle) && !pedread::read(me, pedread::State::ragdoll) &&
+        !gta::invoke<BOOL>(0xB41E31626C906982ull, gta::invoke<int>(0x26A8372BB81C7A4Full))) {  // IS_PLAYER_FREE_AIMING(GET_PLAYER_INDEX)
         aimPoint(at);
-        Vector3 c = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+        Vector3 c = entity_view::coords(me, FALSE);
         float pos[3] = {c.x, c.y, c.z};
-        on = std::isfinite(at[0]) && look::canLook(pos, ENTITY::GET_ENTITY_HEADING(me), at);
+        on = std::isfinite(at[0]) && look::canLook(pos, entity_view::heading(me), at);
     }
     if (g_sent.due(on, at, now)) {
         pushNode(static_cast<uint16_t>(g_myId), look::NODE_LOOK, look::write(on, at));
@@ -51,7 +51,7 @@ void theirs() {
         }
         Remote& rm = r->second;
         Theirs& t = it->second;
-        bool here = rm.kind == ENTITY_PLAYER && rm.spawned && !rm.stale && ENTITY::DOES_ENTITY_EXIST(rm.ped);
+        bool here = rm.kind == ENTITY_PLAYER && rm.spawned && !rm.stale && entity_view::exists(rm.ped);
         if (g_cfg.lookSync && here && t.on && !rm.dead && !rm.vehNet && !rm.aiming && !g_ikBroken) {
             if (!headAt(rm.ped, t.at)) {
                 g_ikBroken = true;
