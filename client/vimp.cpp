@@ -95,6 +95,7 @@
 #include "pads.h"
 #include "vehstate.h"
 #include "plate.h"
+#include "alarm.h"
 #include "pushask.h"
 #include "arm.h"
 #include "gear.h"

@@ -5430,6 +5430,45 @@ fn traffic_and_crime_sync_end_to_end() {
     assert!(w.cl[b].blobs.iter().any(|(k, _)| *k == blob::KIND_CRIME_EVENT));
 }
 
+/// D16: who joins hears a car's alarm that has just begun, not one that ended, began long ago or was a car's that is gone.
+#[test]
+fn a_car_alarm_is_told_to_who_joins_only_while_it_sounds() {
+    use vimp_proto::{blob, ENTITY_VEHICLE};
+    let mut w = World::new(Conditions::PERFECT, 46);
+    let a = w.add("Ana");
+    w.cl[a].claim(1, ENTITY_VEHICLE);
+    w.run(800, |w| w.walk(a, at(0.0)));
+    w.cl[a].send_blob(blob::KIND_HELLO_CRIME, &[]);
+    w.run(400, |w| w.walk(a, at(0.0)));
+    let car = w.cl[a].mine[&1];
+    let loc = blob::ALARM_TAG | u32::from(car);
+    let alarm = |w: &mut World, state: u8| {
+        w.cl[a].send_blob(blob::KIND_CRIME_EVENT, &blob::crime_event(blob::CRIME_ALARM, loc, [1.0, 0.0, 0.0], state, 0));
+        w.run(300, |w| w.walk(a, at(0.0)));
+    };
+    // What a player who joins now is told about alarms.
+    let joiner = |w: &mut World, name: &str| {
+        let b = w.add(name);
+        w.run(600, |w| w.walk(a, at(0.0)));
+        w.cl[b].send_blob(blob::KIND_HELLO_CRIME, &[]);
+        w.run(600, |w| w.walk(a, at(0.0)));
+        let all = w.cl[b].blobs.iter().filter(|(k, _)| *k == blob::KIND_CRIME_EVENT).filter_map(|(_, b)| blob::read_crime_event(b));
+        all.map(|e| (e.0, e.1, e.3)).collect::<Vec<_>>()
+    };
+    alarm(&mut w, 1);
+    assert_eq!(joiner(&mut w, "Bea"), vec![(blob::CRIME_ALARM, loc, 1)]);
+    w.run(30_000, |w| w.walk(a, at(0.0)));
+    assert_eq!(joiner(&mut w, "Caro"), vec![], "it began long ago");
+    alarm(&mut w, 0);
+    alarm(&mut w, 1);
+    alarm(&mut w, 0);
+    assert_eq!(joiner(&mut w, "Dani"), vec![], "it ended");
+    alarm(&mut w, 1);
+    w.cl[a].release(1);
+    w.run(500, |w| w.walk(a, at(0.0)));
+    assert_eq!(joiner(&mut w, "Eva"), vec![], "the car is gone");
+}
+
 /// S32: 1-hour simulated soak test verifying bounded server counters and queues with all new subsystems active.
 #[test]
 fn soak_one_hour_keeps_counters_bounded() {
