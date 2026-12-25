@@ -752,7 +752,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         return true;
     }
     // An animation a resource plays on its player (emote.h): the same one where it stands, put back at its pose when half
-    // a metre off (the clip itself may carry it about), until its player's ends or moves off.
+    // a metre off across the ground (the clip itself may carry it about), until its player's ends or moves off.
     // One for the upper body only is not a stance: emotesync::upper (vimp.cpp).
     if (rm.stance == 10 || (rm.stance == 0 && !emotesync::isUpper(id))) {
         const bool stands = m <= anim::M_WALK && !rm.dead, orders = pedOrdersOk(rm.ped);
@@ -769,7 +769,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         if (rm.stance == 10) {
             const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
             const float dx = c.x - p.pos[0], dy = c.y - p.pos[1], dz = c.z - p.pos[2];
-            if (orders && dx * dx + dy * dy + dz * dz > 0.25f) {
+            // Its height by itself: a clip may lift or lower the body (push-ups: 0.25 m), and a placing ends the clip.
+            if (orders && (dx * dx + dy * dy > 0.25f || std::fabs(dz) > 1.0f)) {
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
                 ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
             }
