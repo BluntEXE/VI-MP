@@ -713,16 +713,19 @@ fn pack_snapshot(b: &[u8]) -> Option<Vec<u8>> {
     let mut prev = &[0u8; QUANT_PREFIX][..];
     for _ in 0..b[7] {
         let row = r.take(QUANT_PREFIX)?;
-        let at = out.len();
-        out.extend_from_slice(&[0; 4]);
+        // Compact into one bounded row. Equal bytes leave the cursor in place,
+        // so the next byte overwrites them and only changes reach the packet.
+        let mut delta = [0u8; 4 + QUANT_PREFIX];
+        let mut end = 4;
         let mut changed = 0u32;
-        for (i, &byte) in row.iter().enumerate() {
-            if byte != prev[i] {
-                changed |= 1 << i;
-                out.push(byte);
-            }
+        for i in 0..QUANT_PREFIX {
+            let different = row[i] != prev[i];
+            delta[end] = row[i];
+            end += different as usize;
+            changed |= (different as u32) << i;
         }
-        out[at..at + 4].copy_from_slice(&changed.to_le_bytes());
+        delta[..4].copy_from_slice(&changed.to_le_bytes());
+        out.extend_from_slice(&delta[..end]);
         out.extend_from_slice(r.take(quant_tail(row[6])?)?);
         prev = row;
     }
@@ -3359,6 +3362,29 @@ mod tests {
             bad[index] = value;
             assert!(unpack_snapshot(&bad).is_none());
         }
+    }
+
+    #[test]
+    fn packed_deltas_match_sparse_and_dense_prefixes() {
+        let mut raw = vec![MAGIC[0], MAGIC[1], SNAPSHOT_QUANT, 1, 0, 0, 0, 4, 0];
+        let mut expected = raw.clone();
+        expected[2] = SNAPSHOT_PACKED;
+        let mut prev = [0u8; QUANT_PREFIX];
+        for fill in [0, 255, 255, 0] {
+            let mut row = [fill; QUANT_PREFIX];
+            row[6] = Q_POS | Q_HEADING | Q_VEL | Q_FLAGS;
+            raw.extend_from_slice(&row);
+            let mut mask = 0u32;
+            for i in 0..QUANT_PREFIX {
+                if row[i] != prev[i] { mask |= 1 << i; }
+            }
+            expected.extend_from_slice(&mask.to_le_bytes());
+            for i in 0..QUANT_PREFIX {
+                if row[i] != prev[i] { expected.push(row[i]); }
+            }
+            prev = row;
+        }
+        assert_eq!(pack_snapshot(&raw), Some(expected));
     }
 
     #[test]
