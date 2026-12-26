@@ -4994,16 +4994,16 @@
       "name": "DisableControlAction",
       "category": "Input & Keymaps",
       "side": "client",
-      "origin": "stub",
+      "origin": "wrapper",
       "params": [
         {"name": "padIndex", "type": "integer", "desc": "Pad index."},
-        {"name": "control", "type": "integer", "desc": "Control ID."},
+        {"name": "control", "type": "string|integer", "desc": "A GTA VI action ('INPUT_...' name or its joaat hash), or 199 / 200 for the pause key."},
         {"name": "disable", "type": "boolean", "desc": "Disable flag."}
       ],
       "returns": [],
-      "summary": "Compatibility no-op stub for FiveM scripts.",
-      "notes": "Use GTA VI's native DisableControlAction / PAD natives via Citizen.InvokeNative when available for specific inputs.",
-      "example": "DisableControlAction(0, 24, true)"
+      "summary": "Turns one of the game's actions off for this frame, with its prompt.",
+      "notes": "Call it every frame. 199 and 200 keep Escape from the game, for a pause menu of your own. FiveM's other control numbers do nothing.",
+      "example": "DisableControlAction(0, 'INPUT_TALK', true)"
     },
     {
       "name": "RegisterKeyMapping",

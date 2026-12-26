@@ -1021,8 +1021,17 @@ if not IS_SERVER then
 	function SetControlNormal(_, control, value)
 		if control == 249 and (value or 0) > 0 and host.voice_ptt then host.voice_ptt() end
 	end
-	function DisableControlAction(_, control, disable)
-		if (control == 199 or control == 200) and disable ~= false and host.block_pause then host.block_pause() end
+	-- 199 and 200 are FiveM's pause controls. The game's own native takes the hash of an action's name; FiveM's other
+	-- numbers mean nothing to it.
+	function DisableControlAction(pad, control, disable)
+		if type(control) == 'string' then control = GetHashKey(control) end
+		control = math.tointeger(tonumber(control)) or 0
+		if control == 199 or control == 200 then
+			if disable ~= false and host.block_pause then host.block_pause() end
+		elseif control < 0 or control > 0xFFFF then
+			local f = nat('DisableControlAction')
+			if f then f(tonumber(pad) or 0, control & 0xFFFFFFFF, disable ~= false) end
+		end
 	end
 	function ActivateFrontendMenu(menu)
 		if not host.open_frontend then return end
