@@ -124,10 +124,10 @@ function DeleteVehicle(entity) end
 ---@param dui integer #What CreateDui returned.
 function DestroyDui(dui) end
 
---- Compatibility no-op stub for FiveM scripts.
---- Use GTA VI's native DisableControlAction / PAD natives via Citizen.InvokeNative when available for specific inputs.
+--- Turns one of the game's actions off for this frame, with its prompt.
+--- Call it every frame. 199 and 200 keep Escape from the game, for a pause menu of your own. FiveM's other control numbers do nothing.
 ---@param padIndex integer #Pad index.
----@param control integer #Control ID.
+---@param control string|integer #A GTA VI action ('INPUT_...' name or its joaat hash), or 199 / 200 for the pause key.
 ---@param disable boolean #Disable flag.
 function DisableControlAction(padIndex, control, disable) end
 
