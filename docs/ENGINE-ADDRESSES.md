@@ -466,7 +466,7 @@ up a handle. Recheck membership after changes, including on removal and resource
 ### Pause-map cursor captions (1.0.2.1)
 
 These checks come from the game's cursor update and text setter on 1.0.2.1.
-Only the call to the setter is redirected. For each direct call in the tables below,
+Of these only the call to the setter is redirected. For each direct call in the tables below,
 `client/map_hooks.cpp` checks the full five-byte `E8` instruction against the expected
 destination. This identifies the call site without verifying the whole destination.
 
@@ -485,6 +485,22 @@ The setter copies the resulting text into the cursor's HoveredName (+0x130). No 
 to a game string or cursor is retained. The list and the blip itself stay unchanged.
 The client adds the line break and, optionally, the game's tooltip cash style
 (`BLIP_STYLE_TOOLTIP_CASH_DOLLAR`, `0x21CC972F`). Resource strings cannot contain markup.
+
+The game shows the caption at the middle of the screen. `client/map_layout.cpp` moves it beside the cursor in the
+screen's layout document, bound to the cursor's ScreenPosition (+0x140, +0x144, on a 3840x2160 canvas); the pointer
+itself is at +0xA8 (0-1). While the pointer is within reach of a blip, `client/map_tooltip.cpp` leaves ScreenPosition
+on the blip, so the caption does not follow the hand. The hit test still gets the pointer. If a check below fails, the
+caption follows the pointer.
+
+| RVA | Use | Signature or required target |
+|---|---|---|
+| `0x2323009` | Find the blip under the cursor | Direct call to `0x2324D50` |
+| `0x23246D0` | Put the cursor somewhere (cursor, 0-1 position) | `56 57 53 48 83 EC 50` |
+| `0x2324020` | The map of the cursor's owner (+0x30). Its view is at +0x1C0 | `56 57 48 83 EC 28 E8 45 9C FE 02 48 8D 7C 24 24` |
+| `0x2324BB0` | A blip's place in the world (cursor, blip, out) | `56 57 55 53 48 83 EC 38 48 89 CB 48 8B 8A B0 00 00 00` |
+| `0x2A7EB00` | World to canvas (view, place, out) | Called by the game at `0x2325CAF`: `E8 4C 8E 75 00` |
+| `0x2324770` | 0-1 to canvas (owner, out, position) | `56 57 53 48 83 EC 30 4C 89 C6 48 89 D7 E8 3E FC FF FF` |
+| `0x23247B0` | Set a UI number and tell the layout | `45 31 C0 E9 E8 47 06 FE` |
 
 ### Custom pause-map categories (1.0.2.1)
 

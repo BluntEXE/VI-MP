@@ -33,6 +33,8 @@ std::string_view prefix(uintptr_t rva) noexcept {
         return "\x56\x48\x83\xEC\x30\x83\x79\x10\x00\x48\x89\xCE"sv;
     case 0x22AD500:  // Evaluate a map filter node
         return "\x41\x56\x56\x57\x53\x48\x83\xEC\x28"sv;
+    case 0x23246D0:  // Put the pause-map cursor somewhere (0-1)
+        return "\x56\x57\x53\x48\x83\xEC\x50"sv;
     case 0x591A70:  // UI colour with style modifiers and opacity applied
         return "\x56\x57\x48\x83\xEC\x38\x48\x89\xD6\x48\x89\xCF"sv;
     case 0x37580D0:  // Text lookup
