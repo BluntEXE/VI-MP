@@ -34,7 +34,7 @@ struct State {
     bool active = false, broken = false;
     std::unordered_map<uintptr_t, Seen> seen;
     std::unordered_map<uint64_t, Known> doors;
-    std::unordered_map<uint64_t, Swing> swings;  // the doors we moved
+    std::unordered_map<uint64_t, Swing> swings;  // which way each door near us opens
     std::vector<Rec> recs;
     uint64_t lookAt = 0, sumAt = 0;
     uint32_t looks = 0;
@@ -128,7 +128,7 @@ void show(const float us[3], uint64_t now) {
                 d->second.t.theirs(k, r.m.rest, now);
                 d->second.from = ratio;
                 d->second.want = r.m.shut() ? 0.f : r.m.ratio;
-                if (!move(r.m.id, g.swings[r.m.id].order(d->second.want))) return fault("moving a door");
+                if (!move(r.m.id, g.swings[r.m.id].order(d->second.want, us))) return fault("moving a door");
                 if (++g.shown <= 40)
                     logf("doors: %016llX at %.1f %.1f %.1f: %.2f open in another game, %.2f here%s", (unsigned long long)r.m.id, r.m.pos[0],
                          r.m.pos[1], r.m.pos[2], r.m.ratio, ratio, r.m.rest ? ", at rest" : "");
@@ -179,10 +179,15 @@ void look(Ped me, uint64_t now) {
         if (!here) continue;
         Known& n = g.doors.try_emplace(id, Known{Track(ratio), 0}).first->second;
         n.look = g.looks;
+        if (std::fabs(ratio) < 0.05f && !g.swings[id].known) {
+            const Vector3 o = ENTITY::GET_ENTITY_COORDS(f->second.ref, FALSE);
+            const float stands[3] = {o.x, o.y, o.z};
+            g.swings[id].shut(stands, ENTITY::GET_ENTITY_HEADING(f->second.ref) * 0.01745329252f);
+        }
         if (n.t.phase == Phase::Theirs && n.want != 0 && g.swings[id].wrong(n.from, n.want, ratio)) {
             if (++g.turned <= 20) logf("doors: %016llX went to %.2f, not %.2f: told the other way", (unsigned long long)id, ratio, n.want);
             n.from = ratio;  // once
-            if (!move(id, g.swings[id].order(n.want))) return fault("moving a door");
+            if (!move(id, g.swings[id].sent)) return fault("moving a door");
         }
         const Say say = n.t.step(k, ratio, [&] {
             const float other = movedsync::nearestOther(at);
