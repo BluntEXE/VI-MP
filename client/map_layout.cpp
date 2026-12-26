@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cstring>
+#include <map>
+#include <mutex>
 
 #include "third_party/modsdk/rbf.h"
 
@@ -16,6 +18,23 @@ bool contains(std::string_view all, std::string_view text) { return all.find(tex
 void erase(Node& in, std::string_view name) {
     auto& c = in.children;
     c.erase(std::remove_if(c.begin(), c.end(), [&](const Node& n) { return n.name == name; }), c.end());
+}
+
+// Takes what the object's Visible follows away from it, then hides it.
+void hide(Node& object) {
+    Node* set = object.child("BindingSet");
+    if (Node* links = set ? set->child("LinkRequests") : nullptr) {
+        auto& all = links->children;
+        all.erase(std::remove_if(all.begin(), all.end(), [](const Node& n) {
+            const Node* member = n.child("MemberPath");
+            const Node* path = member ? member->child("Path") : nullptr;
+            return path && path->text() == "Visible";
+        }), all.end());
+        if (all.empty()) erase(object, "BindingSet");
+    }
+    erase(object, "Visible");
+    auto name = std::find_if(object.children.begin(), object.children.end(), [](const Node& n) { return n.name == "Name"; });
+    object.children.insert(name == object.children.end() ? name : name + 1, rbf::value_bool("Visible", false));
 }
 
 // Visible while the cursor is past kCaptionFlip (left), or while it is not (right). The path starts at the cursor, as
@@ -76,25 +95,69 @@ bool moveCaption(Node& root) {
     return true;
 }
 
+std::mutex g_lock;
+std::map<const void*, uint32_t> g_hidden;
 }  // namespace
 
-bool isMap(const uint8_t* data, size_t size) {
-    if (!data || size < 8 || size > (4u << 20) || std::memcmp(data, "RBF0", 4) != 0) return false;
+Screen which(const uint8_t* data, size_t size) {
+    if (!data || size < 8 || size > (4u << 20) || std::memcmp(data, "RBF0", 4) != 0) return Screen::None;
     const std::string_view all(reinterpret_cast<const char*>(data), size);
-    return contains(all, "PRE_Tab_Brief") && contains(all, "PRE_Map_Cursor");
+    if (contains(all, "PRE_Tab_Brief") && contains(all, "PRE_Map_Cursor")) return Screen::Main;
+    if (contains(all, "SFZ_Map_Overlay") && contains(all, "STACK_Cash_Counters_Container")) return Screen::Overlay;
+    return Screen::None;
 }
 
-bool build(const uint8_t* data, size_t size, std::vector<uint8_t>& out, std::string* error) {
+bool build(const uint8_t* data, size_t size, uint32_t hidden, std::vector<uint8_t>& out, std::string* error) {
     const auto fail = [&](const char* why) {
         if (error) *error = why;
         return false;
     };
-    if (!isMap(data, size)) return fail("not the layout of the map");
+    const Screen screen = which(data, size);
+    if (screen == Screen::None) return fail("not a layout of the map");
     Document doc;
     if (!rbf::parse(data, size, doc, error)) return false;
     if (!doc.wide) return fail("not the kind of document we know");
-    if (!moveCaption(doc.root)) return fail("no caption or cursor");
+    std::vector<const char*> gone;
+    if (screen == Screen::Overlay) {
+        if (hidden & kCash) gone.push_back("STACK_Cash_Counters_Container");
+    } else {
+        if (hidden & kBrief) gone.push_back("PRE_Tab_Brief");
+        if (hidden & kProgress) gone.push_back("PRE_Tab_Progress");
+        // Only the map is left: nothing to go to with the buttons beside the pages.
+        if ((hidden & kBrief) && (hidden & kProgress)) gone.insert(gone.end(), {"ICON_Left", "PAN_ClickableLeft", "ICON_right", "PAN_ClickableRight"});
+        if (!moveCaption(doc.root)) return fail("no caption or cursor");
+    }
+    for (const char* name : gone) {
+        Node* object = rbf::find_named(doc.root, name);
+        if (!object) return fail(name);
+        hide(*object);
+    }
     return rbf::write(doc, out, error);
+}
+
+const char* setVisible(const void* owner, std::string_view element, bool visible) {
+    const uint32_t bit = element == "brief" ? kBrief : element == "progress" ? kProgress : element == "cash" ? kCash : 0u;
+    if (!bit) return "unknown_element";
+    std::lock_guard<std::mutex> hold(g_lock);
+    if (visible) {
+        auto it = g_hidden.find(owner);
+        if (it != g_hidden.end() && !(it->second &= ~bit)) g_hidden.erase(it);
+    } else {
+        g_hidden[owner] |= bit;
+    }
+    return nullptr;
+}
+
+void release(const void* owner) {
+    std::lock_guard<std::mutex> hold(g_lock);
+    g_hidden.erase(owner);
+}
+
+uint32_t hidden() {
+    std::lock_guard<std::mutex> hold(g_lock);
+    uint32_t all = 0;
+    for (const auto& [owner, bits] : g_hidden) all |= bits;
+    return all;
 }
 
 }  // namespace map_layout

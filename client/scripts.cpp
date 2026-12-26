@@ -34,6 +34,7 @@
 #include "blip_legend.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
+#include "map_layout.h"
 #include "blip_scale.h"
 #include "voice.h"
 #include "rawkeys.h"
@@ -2294,6 +2295,11 @@ int l_map_edit(lua_State* L) {
     return blipResult(L, map_categories::edit(r));
 }
 
+int l_map_element(lua_State* L) {
+    if (!lua_isboolean(L, 2)) return blipResult(L, "invalid_visibility");
+    return blipResult(L, map_layout::setVisible(vmOf(L), mapString(L, 1), lua_toboolean(L, 2) != 0));
+}
+
 int l_blip_description(lua_State* L) {
     const auto id = lua_tointeger(L, 1);
     if (!lua_isinteger(L, 1) || id <= 0 || id > INT32_MAX) return blipResult(L, "invalid_handle");
@@ -4320,6 +4326,9 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_pushcclosure(L, l_blip_description, 1);
     lua_setglobal(L, "SetBlipDescription");
     lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_map_element, 1);
+    lua_setglobal(L, "SetMapElementVisible");
+    lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_scale, 1);
     lua_setglobal(L, "SetBlipIconScale");
     lua_pushlightuserdata(L, raw);
@@ -4493,6 +4502,7 @@ void stopResource(const std::string& nameIn) {
     }
     deletePrompts(name);
     map_categories::release(it->get());
+    map_layout::release(it->get());
     while (!(*it)->blips.empty()) forgetBlip(it->get(), (*it)->blips.begin()->first);
     if (!(*it)->markers.empty()) {
         for (auto& m : (*it)->markers)
