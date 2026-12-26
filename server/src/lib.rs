@@ -15,12 +15,14 @@ pub mod combat;
 pub mod crime;
 pub mod db;
 pub mod deferral;
+pub mod devtools;
 mod deformation;
 pub mod entities;
 pub mod features;
 pub mod fetch;
 pub mod drops;
 pub mod moved;
+pub mod doors;
 pub mod props;
 pub mod http;
 pub mod ident;
@@ -39,6 +41,7 @@ pub mod spatial;
 pub mod resources;
 pub mod script;
 pub mod stream;
+pub mod vehicle_list;
 pub mod sync;
 pub mod traffic;
 mod trains;
@@ -165,6 +168,9 @@ pub const VEH_HITS_PER_S: u32 = 8;
 /// VEH_DOORS_REACH metres of its last pose (a client tells it from 10 m), at most VEH_DOORS_PER_S a second.
 pub const VEH_DOORS_REACH: f32 = 15.0;
 pub const VEH_DOORS_PER_S: u32 = 8;
+/// The lines (EVENT_SPEECH) a client tells of its player and of the people it shares: a game tells 9 a second at most.
+pub const SPEECH_RATE: f64 = 10.0;
+pub const SPEECH_BURST: f64 = 20.0;
 /// What a client may write to its own state bag (KIND_STATE): the key, the packed value, and how often (a token
 /// bucket: STATE_RATE a second, STATE_BURST at once). Each write is rebroadcast to every client.
 pub const STATE_MAX_KEY: usize = 128;
@@ -180,6 +186,8 @@ pub struct Config {
     /// Seen within range_in metres, until beyond range_out (`Config::set_range`).
     pub range_in: f32,
     pub range_out: f32,
+    /// vimp_aircraft_range: how far a plane or a helicopter with a pilot is seen, with everyone in it. At least range_in.
+    pub aircraft_range: f32,
     /// The name the server list shows.
     pub name: String,
     /// Where freeroam players start (x, y, z, heading); None: where their game puts them.
@@ -256,6 +264,7 @@ pub struct Config {
     pub min_client: Option<String>,
     /// vimp_allowed_files / vimp_blocked_files: the game files this server takes besides VI:MP's own, and the ones it
     /// never takes (integrity.rs). Both empty by default: only VI:MP's files in mods, nothing unsigned from elsewhere.
+    /// vimp_allow_mods: a player whose game is not taken stays, named in the log; off (the default), it is put out.
     pub integrity: integrity::Lists,
     /// vimp_server_keys (on by default): a HELLO that ends with a per-server key is known by it, and a license
     /// linked to one comes in only with it (keys.rs, docs/SERVER-KEYS.md). Off: the key at the end is not read.
@@ -309,6 +318,7 @@ impl Default for Config {
             tick_hz: DEFAULT_TICK_HZ,
             range_in: DEFAULT_RANGE,
             range_out: DEFAULT_RANGE + RANGE_HYSTERESIS,
+            aircraft_range: DEFAULT_AIRCRAFT_RANGE,
             name: "VI:MP".into(),
             spawn: None,
             password: None,
@@ -348,6 +358,10 @@ impl Default for Config {
         }
     }
 }
+
+/// `Config::aircraft_range`: at 190 m/s a jet crosses the 300 m of the others in under 2 s.
+pub const DEFAULT_AIRCRAFT_RANGE: f32 = 1500.0;
+pub const MAX_AIRCRAFT_RANGE: f32 = 2400.0;
 
 impl Config {
     /// Sets the tick rate within MIN_TICK_HZ..=MAX_TICK_HZ; returns what it set.
@@ -415,7 +429,7 @@ struct Player {
     addr: SocketAddr,
     /// The version its HELLO said ("0.3.3-beta.2"); None: a client from before it said one.
     client_version: Option<String>,
-    /// When it joined: a client of this server's version or newer owes a file report `integrity::REPORT_MS` later.
+    /// When it joined: it owes a file report `integrity::REPORT_MS` later (`integrity_step`).
     joined_at: u64,
     /// It said HELLO_INTEGRITY.
     integrity_hello: bool,
@@ -424,9 +438,11 @@ struct Player {
     /// Its last file report (KIND_INTEGRITY), and whether it is judged yet (not while its release is looked up).
     integrity_report: Option<Vec<blob::IntegrityFile>>,
     integrity_judged: bool,
-    /// The log said once that this player is not put out for its files (it plays on the server's own machine).
+    /// Its release could not be asked about when it was judged: judged again once that answer is too old.
+    integrity_unsure: bool,
+    /// The log said once that this player is not put out for its files.
     integrity_spared: bool,
-    /// What the log last said this player would be refused for.
+    /// What the log last said of its files: why it would be refused, or that they are ok.
     integrity_said: Vec<String>,
     name: String,
     /// The name a script gave it to be shown by (SetPlayerDisplayName); None: `name`, what HELLO said.
@@ -530,6 +546,10 @@ struct Player {
     world: bool,
     /// Its EXPLOSION events, rate limited (`world`).
     explosions: combat::Bucket,
+    /// The lines its ped and the people it shares say (EVENT_SPEECH), rate limited (SPEECH_RATE).
+    speech: combat::Bucket,
+    /// The particle effects of its scripts (EVENT_EFFECT).
+    effects: combat::Bucket,
     /// Its KIND_STATE writes, rate limited (STATE_RATE).
     state_writes: combat::Bucket,
     /// It said it shares the game's own people (HELLO_NPCS) and was answered: it may claim ENTITY_PED entities.
@@ -565,6 +585,8 @@ struct Player {
     objects_true: bool,
     /// ... and `OBJECTS_MOVES`: it is sent KIND_OBJ_MOVED.
     objects_moves: bool,
+    /// ... and `OBJECTS_DOORS`: it is sent KIND_DOOR.
+    objects_doors: bool,
     /// S13-S16: announced `KIND_HELLO_TRAFFIC`.
     traffic: bool,
     trains: trains::TrainSync,
@@ -659,7 +681,7 @@ pub enum ScriptIn {
     Explosion { from: u16, t: u32, data: Vec<u8> },
     /// What a player broke on their copy of someone else's vehicle, for vehicleDamageEvent (cancelable). Else
     /// `Core::deliver_veh_hit`.
-    VehicleDamage { from: u16, net: u16, generation: u64, windows: u8, tyres: u8 },
+    VehicleDamage { from: u16, net: u16, generation: u64, hit: blob::VehHit },
     /// A player's shared prop, new or changed, and one that is no more: in the order they came, as propAttachEvent
     /// (cancelable) may refuse one (`Core::foreign_holder`). Then `Core::prop_set` or `Core::prop_refused`; `Core::prop_gone`.
     PropSet { from: u16, prop: blob::Prop },
@@ -949,8 +971,12 @@ struct Entity {
     bucket: i32,
     /// How far away observers can see this entity. Goes away with the network ID.
     culling_radius: Option<f32>,
+    /// A plane or a helicopter with a pilot, or a player in one: seen from aircraft_range. Worked out each tick.
+    flying: bool,
     /// A player's: the fight it is in, as the others are told of it.
     fight: combat::Fight,
+    /// A shared person's: its shots passed on (`combat::judge_shot`).
+    shots: combat::Bucket,
 }
 
 impl Entity {
@@ -980,7 +1006,9 @@ impl Entity {
             kept_since: None,
             bucket: entities::DEFAULT_BUCKET,
             culling_radius: None,
+            flying: false,
             fight: combat::Fight::default(),
+            shots: combat::Bucket::new(combat::SHOT_BURST),
         }
     }
 }
@@ -1132,6 +1160,8 @@ pub struct Core {
     pub world_objects: world_objects::WorldObjects,
     /// W6, X7: loose objects of the map that players moved.
     pub moved: moved::Moved,
+    /// W7: doors of the map that players opened.
+    pub doors: doors::Doors,
     /// `record`: the players being recorded (recorder.rs), and the folder the files go in.
     recorders: BTreeMap<u16, recorder::Recorder>,
     record_dir: std::path::PathBuf,
@@ -1257,6 +1287,7 @@ impl Core {
             token_rng: 0xA076_1D64_78BD_642F,
             world_objects: world_objects::WorldObjects::default(),
             moved: Default::default(),
+            doors: Default::default(),
             recorders: BTreeMap::new(),
             record_dir: std::path::PathBuf::from("recordings"),
             objects_logged: (0, 0, 0),
@@ -1449,7 +1480,10 @@ impl Core {
             }
         }
         if let integrity::Official::Unknown(why) = &official {
-            self.log.push(format!("integrity: the files of VI:MP {version} could not be looked up: {why}"));
+            // Asked again every UNKNOWN_MS while a player waits for it: said once.
+            if !matches!(self.official.get(version), Some((integrity::Official::Unknown(_), _))) {
+                self.log.push(format!("integrity: the files of VI:MP {version} could not be looked up: {why}"));
+            }
         }
         self.official.insert(version.to_string(), (official, self.now));
         let waiting: Vec<u16> = self
@@ -1499,24 +1533,27 @@ impl Core {
         let verdict = integrity::judge(files, shown, &official, &self.cfg.integrity, layer);
         if let Some(p) = self.players.get_mut(&id) {
             p.integrity_judged = true;
+            p.integrity_unsure = matches!(official, integrity::Official::Unknown(_));
         }
         if verdict.ok() {
-            self.log.push(format!("integrity: {name} (id {id}) ok: {}", verdict.notes.join("; ")));
+            if let Some(p) = self.players.get_mut(&id).filter(|p| p.integrity_said != verdict.notes) {
+                p.integrity_said = verdict.notes;
+                self.log.push(format!("integrity: {name} (id {id}) ok: {}", p.integrity_said.join("; ")));
+            }
         } else {
             self.integrity_refuse(id, &name, &verdict.problems);
         }
     }
 
-    /// Puts a player out for its game files, unless it plays on the server's own machine (its owner, testing).
+    /// A game this server does not take: the player is put out, unless the server allows mods (vimp_allow_mods) or the
+    /// player is on its own machine (its owner, testing). Then the log says it, once for each different list.
     fn integrity_refuse(&mut self, id: u16, name: &str, problems: &[String]) {
         let Some(p) = self.players.get_mut(&id) else { return };
-        // Nobody is put out for now (`integrity::PUTS_OUT`): 0.3.3 and 0.3.4-beta.1 put out players whose game
-        // was clean. The log says what would be refused, once for each different list.
-        if !integrity::PUTS_OUT || p.addr.ip().is_loopback() {
+        if self.cfg.integrity.allow_mods || p.addr.ip().is_loopback() {
             p.integrity_spared = true;
             if p.integrity_said != problems {
                 p.integrity_said = problems.to_vec();
-                let why = if integrity::PUTS_OUT { "a player on the server's own machine is not put out" } else { "nobody is put out for their game files for now" };
+                let why = if self.cfg.integrity.allow_mods { "vimp_allow_mods: the player stays" } else { "a player on the server's own machine is not put out" };
                 self.log.push(format!("integrity: {name} (id {id}) would be refused: {} ({why})", problems.join("; ")));
             }
             return;
@@ -1526,18 +1563,39 @@ impl Core {
         self.put_out(id, "Game files not allowed", &full, "game files not allowed");
     }
 
-    /// A client of this server's version or newer that sent no file report in time is put out. An older one (let in
-    /// only when vimp_min_client_version was lowered) cannot send one.
+    /// A client that sent no file report in time is not taken. When the server only writes to its log, one older than
+    /// the server (let in only when vimp_min_client_version was lowered) is not named: it may be from before the check.
+    /// A server that puts players out makes no such exception, or saying an old version would be the way in.
+    /// Also judges again who was judged while their release could not be asked about.
     fn integrity_step(&mut self, now: u64) {
+        let again: Vec<u16> = self
+            .players
+            .iter()
+            .filter(|(_, p)| p.integrity_unsure)
+            .filter(|(_, p)| {
+                let known = p.client_version.as_ref().and_then(|v| self.official.get(v));
+                known.is_none_or(|(o, at)| now.saturating_sub(*at) >= Self::official_ms(o))
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for id in again {
+            if let Some(p) = self.players.get_mut(&id) {
+                p.integrity_unsure = false;
+                p.integrity_judged = false;
+            }
+            self.integrity_judge(id);
+        }
+        let refuse = !self.cfg.integrity.allow_mods;
         let late: Vec<(u16, String)> = self
             .players
             .iter()
             .filter(|(_, p)| p.integrity_report.is_none() && !p.integrity_spared && now.saturating_sub(p.joined_at) > integrity::REPORT_MS)
             .filter(|(_, p)| {
-                p.client_version
-                    .as_deref()
-                    .and_then(|v| vimp_proto::version_cmp(v, env!("CARGO_PKG_VERSION")))
-                    .is_some_and(|o| o != std::cmp::Ordering::Less)
+                refuse
+                    || p.client_version
+                        .as_deref()
+                        .and_then(|v| vimp_proto::version_cmp(v, env!("CARGO_PKG_VERSION")))
+                        .is_some_and(|o| o != std::cmp::Ordering::Less)
             })
             .map(|(&id, p)| (id, p.name.clone()))
             .collect();
@@ -1999,9 +2057,14 @@ impl Core {
             e.bucket = bucket;
         }
         p.replay_plates(id, &self.entities);
+        let doors = p.objects_doors;
         if p.objects_moves {
             self.blob_to(id, blob::KIND_OBJ_MOVED, &[]);
             self.show_moved(id);
+        }
+        if doors {
+            self.blob_to(id, blob::KIND_DOOR, &[]);
+            self.show_doors(id);
         }
         true
     }
@@ -2035,6 +2098,38 @@ impl Core {
             .collect();
         for i in to {
             self.blob_to(i, blob::KIND_OBJ_MOVED, &blob::obj_moved(&m));
+        }
+    }
+
+    /// The doors that stand open in player `id`'s routing bucket.
+    fn show_doors(&mut self, id: u16) {
+        let Some(p) = self.players.get(&id).filter(|p| p.objects_doors) else { return };
+        for d in self.doors.of(p.bucket) {
+            self.blob_to(id, blob::KIND_DOOR, &blob::door(&d));
+        }
+    }
+
+    /// `id` says how a door of the map it moves stands (`doors`).
+    fn on_door(&mut self, id: u16, d: blob::Door) {
+        let Some(bucket) = self.player_bucket(id) else { return };
+        match self.doors.report(id, self.player_pos(id), bucket, d, self.now) {
+            doors::Verdict::Tell(d) => self.tell_door(id, bucket, d),
+            doors::Verdict::Theirs(d) => self.blob_to(id, blob::KIND_DOOR, &blob::door(&d)),
+            doors::Verdict::Refused => {}
+        }
+    }
+
+    /// To the others of the bucket: those within range while it moves, all once it stands.
+    fn tell_door(&mut self, by: u16, bucket: i32, d: blob::Door) {
+        let near = |i: u16| self.player_pos(i).is_some_and(|p| combat::dist(p, d.pos) <= self.cfg.range_in);
+        let to: Vec<u16> = self
+            .players
+            .iter()
+            .filter(|(&i, p)| i != by && p.objects_doors && p.bucket == bucket && (d.rest || near(i)))
+            .map(|(&i, _)| i)
+            .collect();
+        for i in to {
+            self.blob_to(i, blob::KIND_DOOR, &blob::door(&d));
         }
     }
 
@@ -2119,6 +2214,7 @@ impl Core {
             death: self.players.get(&net).and_then(|p| p.death),
             state: (!person).then(|| node(vimp_proto::NODE_VEHSTATE).and_then(vimp_proto::read_vehstate).unwrap_or(vimp_proto::VehState::UNSAID)),
             plate: node(NODE_PLATE).and_then(vimp_proto::read_plate),
+            stars: node(vimp_proto::NODE_WANTED).filter(|_| person).map_or(0, vimp_proto::wanted_stars),
         }
     }
 
@@ -2468,6 +2564,10 @@ impl Core {
                     return None;
                 }
                 let e = self.entities.get(&id)?;
+                // One a script hid is on nobody's map (L15).
+                if e.nodes.get(&vimp_proto::NODE_UNSEEN).and_then(|(_, d)| vimp_proto::read_unseen(d)).is_some_and(|l| l.0) {
+                    return None;
+                }
                 if now.saturating_sub(e.last_pose_at?) > MAX_POSE_AGE_MS {
                     return None;
                 }
@@ -2499,6 +2599,10 @@ impl Core {
         let Some((_, my)) = me.pose else { return true };
         let from = self.watched_pose(to).map_or(f32::INFINITY, |w| w.dist2(pose));
         let mut every = entities::rate_interval_ms(my.dist2(pose).min(from));
+        // Five a second is 38 m between two poses of a jet: 10 a second as far as it is seen.
+        if every > 100 && self.entities.get(&net).is_some_and(|e| e.flying) {
+            every = 100;
+        }
         // What it aims at (its WEAPON node: aiming, and the point within 12 m of this one) comes in full.
         if every > 0 && me.nodes.get(&NODE_WEAPON).and_then(|(_, d)| sync::aim_point(d)).is_some_and(|a| {
             let d = [a[0] - pose.pos[0], a[1] - pose.pos[1], a[2] - pose.pos[2]];
@@ -2804,6 +2908,7 @@ impl Core {
                 integrity_layer: false,
                 integrity_report: None,
                 integrity_judged: false,
+                integrity_unsure: false,
                 integrity_spared: false,
                 integrity_said: Vec::new(),
                 name: name.clone(),
@@ -2861,6 +2966,8 @@ impl Core {
                 props_held: false,
                 world: false,
                 explosions: combat::Bucket::new(world::EXPLOSION_BURST),
+                speech: combat::Bucket::new(SPEECH_BURST),
+                effects: combat::Bucket::new(world::EFFECT_BURST),
                 state_writes: combat::Bucket::new(STATE_BURST),
                 npcs: false,
                 bucket: entities::DEFAULT_BUCKET,
@@ -2880,6 +2987,7 @@ impl Core {
                 objects: false,
                 objects_true: false,
                 objects_moves: false,
+                objects_doors: false,
                 watches: None,
                 traffic: false,
                 crime: false,
@@ -2942,6 +3050,26 @@ impl Core {
     pub fn hit_of_canceled_explosion(&self, from: u16, net: u16) -> bool {
         let at = if self.players.contains_key(&net) { self.player_pos(net) } else { self.entities.get(&net).and_then(|e| e.pose).map(|(_, p)| p.pos) };
         at.is_some_and(|at| self.explosions.was_canceled(self.now, from, at))
+    }
+
+    /// `Entity::flying` of every entity: aircraft their owner's game says fly (AIRCRAFT) with someone at the controls, and
+    /// the players in their seats. One left standing is seen from as far as a car.
+    fn mark_flying(&mut self) {
+        let mut aboard: Vec<u16> = Vec::new();
+        for e in self.entities.values_mut() {
+            let flies = e.kind == ENTITY_VEHICLE
+                && e.seats.contains_key(&-1)
+                && e.nodes.get(&vimp_proto::NODE_AIRCRAFT).is_some_and(|(_, d)| d.get(2).is_some_and(|f| f & vimp_proto::AIRCRAFT_FLIES != 0));
+            e.flying = flies;
+            if flies {
+                aboard.extend(e.seats.values().map(|s| s.0));
+            }
+        }
+        for id in aboard {
+            if let Some(e) = self.entities.get_mut(&id).filter(|e| e.kind == ENTITY_PLAYER) {
+                e.flying = true;
+            }
+        }
     }
 
     /// The players that see `net` now, ascending (not its owner: it never sees its own).
@@ -3068,6 +3196,9 @@ impl Core {
                             return;
                         }
                     }
+                    if event == EVENT_SHOOT && net != id && !self.person_shot_passes(net, &data) {
+                        return;
+                    }
                     if event == vimp_proto::EVENT_MELEE && !self.blow_passes(id, net, &data) {
                         return;
                     }
@@ -3076,7 +3207,9 @@ impl Core {
                         let now = self.now;
                         let fair = self.players.get_mut(&id).is_some_and(|p| p.explosions.take(now, world::EXPLOSION_RATE, world::EXPLOSION_BURST));
                         let Some((at, _, _)) = vimp_proto::read_explosion(&data) else { return };
-                        if net != id || !fair || !self.explosions.take(now, at, from) {
+                        let flies = self.entities.get(&id).is_some_and(|e| e.flying);
+                        let reach = if flies { world::EXPLOSION_REACH_M.max(self.cfg.aircraft_range) } else { world::EXPLOSION_REACH_M };
+                        if net != id || !fair || !self.explosions.take(now, at, from, reach) {
                             return;
                         }
                         if self.script_damage {
@@ -3086,10 +3219,25 @@ impl Core {
                         }
                         return;
                     }
+                    if event == vimp_proto::EVENT_EFFECT {
+                        let now = self.now;
+                        let fair = self.players.get_mut(&id).is_some_and(|p| p.effects.take(now, world::EFFECT_RATE, world::EFFECT_BURST));
+                        if net != id || !fair || vimp_proto::Effect::read(&data).is_none() {
+                            return;
+                        }
+                    }
                     if event == vimp_proto::EVENT_PROJECTILE {
                         let now = self.now;
                         let fair = self.players.get_mut(&id).is_some_and(|p| p.explosions.take(now, world::EXPLOSION_RATE, world::EXPLOSION_BURST));
                         if net != id || !fair || vimp_proto::read_projectile(&data).is_none() {
+                            return;
+                        }
+                    }
+                    if event == vimp_proto::EVENT_SPEECH {
+                        let now = self.now;
+                        if vimp_proto::read_speech(&data).is_none()
+                            || !self.players.get_mut(&id).is_some_and(|p| p.speech.take(now, SPEECH_RATE, SPEECH_BURST))
+                        {
                             return;
                         }
                     }
@@ -3302,8 +3450,8 @@ impl Core {
                         }
                     }
                     blob::KIND_VEH_HIT if p.veh_hits => {
-                        if let Some((net, windows, tyres)) = blob::read_veh_hit(&body) {
-                            self.on_veh_hit(id, net, windows, tyres);
+                        if let Some((net, hit)) = blob::read_veh_hit(&body) {
+                            self.on_veh_hit(id, net, hit);
                         }
                     }
                     blob::KIND_HELLO_WORLD if !p.world && self.cfg.world => {
@@ -3348,12 +3496,14 @@ impl Core {
                         p.objects = true;
                         p.objects_true = body.first().is_some_and(|f| f & blob::OBJECTS_TRUE_BROKEN != 0);
                         p.objects_moves = body.first().is_some_and(|f| f & blob::OBJECTS_MOVES != 0);
+                        p.objects_doors = body.first().is_some_and(|f| f & blob::OBJECTS_DOORS != 0);
                         if !p.objects_true {
                             let who = format!("{} (id {id})", p.name);
                             self.log.push(format!("objects: {who} runs an older game, which reports objects that are not broken: it is shown broken objects, its own reports are ignored"));
                         }
-                        self.blob_to(id, blob::KIND_HELLO_OBJECTS, &[blob::OBJECTS_MOVES]);
+                        self.blob_to(id, blob::KIND_HELLO_OBJECTS, &[blob::OBJECTS_MOVES | blob::OBJECTS_DOORS]);
                         self.show_moved(id);
+                        self.show_doors(id);
                         let all: Vec<_> = self.world_objects.all().copied().collect();
                         for rec in all {
                             self.blob_to(id, blob::KIND_OBJ_STATE, &blob::obj_state(rec.model, rec.pos, rec.state, rec.frag_idx, rec.flags));
@@ -3377,6 +3527,11 @@ impl Core {
                     blob::KIND_OBJ_MOVED if p.objects_moves => {
                         if let Some(m) = blob::read_obj_moved(&body) {
                             self.on_obj_moved(id, m);
+                        }
+                    }
+                    blob::KIND_DOOR if p.objects_doors => {
+                        if let Some(d) = blob::read_door(&body) {
+                            self.on_door(id, d);
                         }
                     }
                     blob::KIND_SEAT_REQUEST if p.vehicles => {
@@ -3813,6 +3968,18 @@ impl Core {
             Some(shooter) => combat::judge_shot(read_shot(data), at, &mut shooter.shots, now),
             None => false,
         };
+        let counter = if passes { &mut self.combat.shots_relayed } else { &mut self.combat.shots_dropped };
+        *counter += 1;
+        passes
+    }
+
+    /// Whether the SHOOT `data` of the shared person `net` goes on: within the limits of a player's.
+    fn person_shot_passes(&mut self, net: u16, data: &[u8]) -> bool {
+        let now = self.now;
+        let passes = self.entities.get_mut(&net).is_some_and(|e| {
+            let at = e.pose.as_ref().map(|(_, p)| p.pos);
+            e.kind == ENTITY_PED && !e.dead && combat::judge_shot(read_shot(data), at, &mut e.shots, now)
+        });
         let counter = if passes { &mut self.combat.shots_relayed } else { &mut self.combat.shots_dropped };
         *counter += 1;
         passes
@@ -4358,6 +4525,9 @@ impl Core {
         for (bucket, m) in self.moved.forget(id) {
             self.tell_moved(id, bucket, m);
         }
+        for (bucket, d) in self.doors.forget(id) {
+            self.tell_door(id, bucket, d);
+        }
         let watchers: Vec<u16> = self.players.iter().filter(|(_, p)| p.watches == Some(id)).map(|(&i, _)| i).collect();
         for w in watchers {
             self.spectate(w, None);
@@ -4879,17 +5049,17 @@ impl Core {
         (dist <= blob::push_reach(closing)).then_some((dist, closing))
     }
 
-    /// `id` broke `windows` and `tyres` on its copy of vehicle `net` (KIND_VEH_HIT): passed to the vehicle's owner, whose
+    /// `id` broke windows and tyres of its copy of vehicle `net`, or shot its engine or tank (KIND_VEH_HIT): passed to the vehicle's owner, whose
     /// game breaks them and tells everyone in its next VEHSTATE. Only when the owner is another player who said
     /// HELLO_VEH_HITS, the sender is in the vehicle's routing bucket within VEH_HIT_REACH of it, and it sent fewer than
     /// VEH_HITS_PER_S this second. Else nothing: the window stays broken in the sender's game only, as before.
-    fn on_veh_hit(&mut self, id: u16, net: u16, windows: u8, tyres: u8) {
+    fn on_veh_hit(&mut self, id: u16, net: u16, mut hit: blob::VehHit) {
         let now = self.now;
         let Some(e) = self.entities.get(&net) else { return };
         if e.kind != ENTITY_VEHICLE || e.owner == id || e.owner == 0 {
             return;
         }
-        let bucket = e.bucket;
+        let (owner, bucket) = (e.owner, e.bucket);
         let Some((_, pose)) = e.pose else { return };
         if !self.players.get(&e.owner).is_some_and(|o| o.veh_hits) {
             return;
@@ -4907,11 +5077,19 @@ impl Core {
             return;
         }
         p.veh_hit_window.1 += 1;
+        // The engine and the tank go by the PvP rule, as explosions do (tell_explosion); glass and tyres never did.
+        let (by, to) = (self.pvp_key(id), self.pvp_key(owner));
+        if !self.pvp.could_damage(&by, &to, now) {
+            (hit.engine, hit.tank) = (0, 0);
+        }
+        if hit.is_empty() {
+            return;
+        }
         let generation = self.entities.get(&net).map_or(0, |e| e.generation);
         if self.script_damage {
-            self.script_in.push(ScriptIn::VehicleDamage { from: id, net, generation, windows, tyres });
+            self.script_in.push(ScriptIn::VehicleDamage { from: id, net, generation, hit });
         } else {
-            self.deliver_veh_hit(id, net, generation, windows, tyres);
+            self.deliver_veh_hit(id, net, generation, hit);
         }
     }
 
@@ -4946,12 +5124,14 @@ impl Core {
     }
 
     /// Windows and tyres the scripts let `id` break on someone else's vehicle (or any, with no scripts): to its owner.
-    pub fn deliver_veh_hit(&mut self, id: u16, net: u16, generation: u64, windows: u8, tyres: u8) {
+    pub fn deliver_veh_hit(&mut self, id: u16, net: u16, generation: u64, hit: blob::VehHit) {
         let owner = self.entities.get(&net).filter(|e| e.kind == ENTITY_VEHICLE && e.generation == generation).map(|e| e.owner);
         let Some(owner) = owner.filter(|o| *o != id && self.players.get(o).is_some_and(|p| p.veh_hits)) else { return };
         let name = self.who(id);
-        self.log.push(format!("vehicle {net}: {name} broke windows 0x{windows:02X} tyres 0x{tyres:02X} on it; its owner (id {owner}) is told"));
-        self.blob_to(owner, blob::KIND_VEH_HIT, &blob::veh_hit(net, windows, tyres));
+        let blob::VehHit { windows, tyres, engine, tank } = hit;
+        let lost = if engine != 0 || tank != 0 { format!(", engine -{engine}/250 tank -{tank}/250") } else { String::new() };
+        self.log.push(format!("vehicle {net}: {name} broke windows 0x{windows:02X} tyres 0x{tyres:02X}{lost} on it; its owner (id {owner}) is told"));
+        self.blob_to(owner, blob::KIND_VEH_HIT, &blob::veh_hurt(net, &hit));
     }
 
     /// A player asks for (or leaves) a seat: refused if the vehicle is unknown, the player is beyond
@@ -5261,6 +5441,7 @@ impl Core {
         let mut sc = std::mem::take(&mut self.scratch);
         sc.ids.clear();
         sc.ids.extend(self.players.keys().copied());
+        self.mark_flying();
         // Entities by place, for who is in range of whom (a world of few entities is scanned as it was).
         let grid_on = self.entities.len() >= self.grid_min;
         if grid_on {
@@ -5268,7 +5449,7 @@ impl Core {
             sc.custom_range.clear();
             self.grid.rebuild(self.entities.iter().filter_map(|(&net, e)| {
                 let (_, pose) = e.pose?;
-                if e.culling_radius.is_some() {
+                if e.culling_radius.is_some() || e.flying {
                     sc.custom_range.push(net);
                     return None;
                 }
@@ -5325,10 +5506,12 @@ impl Core {
                 // A player with no pose yet sees everyone; then within range, with hysteresis.
                 // How near it is to them, or to the player they watch.
                 let near = me.map(|me| me.dist2(&pose).min(watched.map_or(f32::INFINITY, |w| w.dist2(&pose))));
+                // A script's word for the entity, then for the observer; then how far an aircraft is seen.
+                let own = e.culling_radius.or_else(|| (e.flying && p.culling_radius.is_none()).then(|| self.cfg.aircraft_range.max(rin)));
                 let radius = if p.sees.contains(&net) {
-                    e.culling_radius.map_or(rout, |r| r + RANGE_HYSTERESIS)
+                    own.map_or(rout, |r| r + RANGE_HYSTERESIS)
                 } else {
-                    e.culling_radius.unwrap_or(rin)
+                    own.unwrap_or(rin)
                 };
                 let keep = near.is_none_or(|d| d <= radius * radius);
                 if !keep {

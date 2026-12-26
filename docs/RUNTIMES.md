@@ -14,6 +14,7 @@ the same everywhere. Only `vimp.exe` needs to know which layer it starts (`cli/s
 | VIctory and its forks (VIctory Raptor, VIcious Scarlett...) | `victory.exe` (the folder, `bin\` or `target\release\`) | `VICTORY_*` | `mods` by the program + VI:MP's loader beside it | no |
 | [VIctory Suspect](https://github.com/DKSus17/Suspect) (NVIDIA Edition) | `victory-suspect.exe` | `SUSPECT_*` | `mods` next to the engine, using its built-in loader | no |
 | Darner | `bin\darner.exe` | `DARNER_*` | `%DARNER_HOME%\mods`, else `%LOCALAPPDATA%\darner\mods` | no |
+| [WinMac](https://github.com/sahib453/WinMac) (Apple Silicon Macs, under Wine) | `tools/macos/repro-native.sh`, started by the [macOS launcher](MACOS-LAUNCHER.md#play-with-winmac), not by `vimp.exe` | `WINMAC_*` | a `mods` folder made for each session (`WINMAC_MODS_DIR`) | no |
 | anything else | `runtime_command` | - | `runtime_mods` | no |
 
 Every build VI:MP knows by name is one row of `BUILDS` in `cli/src/runtime.rs`: its name, its family, its program

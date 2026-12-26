@@ -1035,3 +1035,16 @@ build that also skipped the client's model wait, VI-MP/VI-MP#642).
 
 The action pool has more slots than it has memory behind it; the walk skips the unreadable ones. Not checked on
 Windows.
+
+## Gaps after merging develop 0.4.0-beta.1, 12-26
+
+New upstream features that the Linux client does not have. It builds and its unit tests pass; none of this merge has been
+tried in the game.
+
+- The launcher's page in the game: F2 opens the client's own menu (`launcherpage`, stubbed in `unavailable.cpp`).
+- Processor and graphics card readings (`sysperf`).
+- The time limit on a resource's Lua (`script_watch`): an endless loop in a script holds the game.
+- The native console (`allowConsole`).
+- The F8 console's menu bar takes no mouse, and `open_log` answers that it is not on Linux.
+- The car clutch (`setClutch`): the hooks use MinHook, so it answers "unverified game build".
+- NUI profiling (`toggleProfile`).

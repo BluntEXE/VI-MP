@@ -20,12 +20,16 @@ mod audio;
 #[cfg(not(windows))]
 #[path = "audio_stub.rs"]
 mod audio;
+#[cfg(windows)]
+mod chromium;
 mod client_digest;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod diag;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod discord;
 mod gamelink;
+#[cfg(windows)]
+mod goodbye;
 mod hostcfg;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod hub;
@@ -42,6 +46,8 @@ mod streamcache;
 mod runtime;
 mod update;
 mod update_health;
+#[cfg(windows)]
+mod ingame;
 #[cfg(windows)]
 mod nui;
 #[cfg(windows)]
@@ -78,8 +84,8 @@ vimp: VI:MP for larp, its forks, VIctory and Darner (GTA VI multiplayer)
    auto|larp|victory|darner|custom picks one: `vimp config runtime ...`; custom also needs runtime_command,
    with {game} for the game exe, and runtime_mods)
   vimp play [server] [options]           install, then start the game connected. The client stays in the
-                                         layer's mods after (offline until F2 picks a server), unless another
-                                         mod's files had to be set aside for it: then it comes out again
+                                         layer's mods after (offline until F2 picks a server), unless there are
+                                         other mods there: they wait outside while VI:MP plays, then go back
   vimp host [--lan] [--port 7788] [--name N] [--spawn x,y,z[,h]] [--max 32] [--password P] [--cfg FILE]
                                          run vimp-server here (--cfg: a server.cfg, e.g. the window's Host server one)
   vimp bots [vimp-bot options]           run vimp-bot here (test players)
@@ -568,20 +574,18 @@ fn mods_guard() -> modguard::Guard {
 
 /// The files `vimp play` puts in for this layer, each with whether what is there now under its name is ours.
 /// vimp.asi is always ours; the loader is ours when it is VI:MP's or ViceHook's (a foreign one is refused before
-/// anything). Another mod's ViceHook.dll (`old_host`) is kept aside until the game ends, and nothing of ours takes its
-/// place; another multiplayer client in the same mods (`modguard::OTHER_CLIENTS`) too.
-fn client_wants(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec<modguard::Want> {
+/// anything).
+fn client_wants(ctx: &Ctx, rt: &Runtime) -> Vec<modguard::Want> {
     #[cfg(not(windows))]
     {
-        let _ = guard;
         return client_targets(ctx, rt).into_iter().map(|(_, _, dst)| modguard::Want { dst, existing_is_ours: true }).collect();
     }
     #[cfg(windows)]
-    client_wants_windows(ctx, rt, guard)
+    client_wants_windows(ctx, rt)
 }
 
 #[cfg(windows)]
-fn client_wants_windows(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec<modguard::Want> {
+fn client_wants_windows(ctx: &Ctx, rt: &Runtime) -> Vec<modguard::Want> {
     client_targets(ctx, rt)
         .into_iter()
         .map(|(name, _, dst)| {
@@ -592,10 +596,61 @@ fn client_wants_windows(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec
             };
             modguard::Want { dst, existing_is_ours }
         })
-        // Another multiplayer client in the same mods (AmericasM's americasm.asi): aside until the game ends.
-        .chain(modguard::aside_wants(&rt.mods))
-        .chain((old_host(rt, guard) == OldHost::Theirs).then(|| modguard::Want { dst: rt.mods.join(OLD_HOST), existing_is_ours: false }))
         .collect()
+}
+
+/// What is in the layer's mods and is not VI:MP's (other multiplayers, trainers, any mod): `vimp play` sets it aside
+/// until the game ends. An older VI:MP's ViceHook.dll is ours, and goes for good (`drop_old_host`); another mod's goes
+/// aside too, also in a folder where only what is known does.
+fn foreign_mods(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec<PathBuf> {
+    let targets = client_targets(ctx, rt);
+    // vimp_stream.dll also when this build brings none to copy.
+    let ours: Vec<&str> = targets.iter().map(|(name, ..)| *name).filter(|n| *n != LOADER).chain(["vimp.asi", "vimp_stream.dll"]).collect();
+    let mut found = modguard::foreign(&rt.mods, &ours);
+    let host = rt.mods.join(OLD_HOST);
+    found.retain(|p| !p.file_name().is_some_and(|n| n.eq_ignore_ascii_case(OLD_HOST)));
+    if old_host(rt, guard) == OldHost::Theirs {
+        found.push(host);
+    }
+    found
+}
+
+/// What the server takes in its players' mods folder (info.json: `vimp_allow_mods`, `vimp_allowed_files`). Nothing
+/// when it did not answer or is older than this: then everything goes aside.
+#[derive(Default, Debug)]
+struct ServerMods {
+    all: bool,
+    /// File names, or SHA-256 in hex; lower case.
+    files: Vec<String>,
+}
+
+impl ServerMods {
+    fn parse(info: &str) -> ServerMods {
+        let Some(j) = update::Json::parse(info.trim()) else { return ServerMods::default() };
+        ServerMods {
+            all: matches!(j.get("allowMods"), Some(update::Json::Bool(true))),
+            files: match j.get("allowedFiles") {
+                Some(update::Json::Arr(v)) => v.iter().filter_map(|f| if let update::Json::Str(s) = f { Some(s.to_lowercase()) } else { None }).collect(),
+                _ => Vec::new(),
+            },
+        }
+    }
+
+    fn names(&self, p: &Path) -> bool {
+        let name = p.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+        self.files.contains(&name)
+            || self.files.iter().any(|f| f.len() == 64) && update::sha256_file(p).is_ok_and(|h| self.files.contains(&h.to_lowercase()))
+    }
+
+    /// The part of `foreign` that goes aside for a game on this server. With only some files allowed, a mod's own
+    /// settings (mymenu.ini beside mymenu.asi) stay with it; folders do not, as they may hold any program.
+    fn aside(&self, foreign: &[PathBuf]) -> Vec<PathBuf> {
+        let stem = |p: &Path| p.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+        let stays: Vec<&PathBuf> =
+            foreign.iter().filter(|p| !modguard::never_beside_vimp(p) && (self.all || p.is_file() && self.names(p))).collect();
+        let with: Vec<String> = stays.iter().filter(|p| modguard::may_load(p)).map(|p| stem(p)).collect();
+        foreign.iter().filter(|p| !stays.contains(p) && (modguard::may_load(p) || !with.contains(&stem(p)))).cloned().collect()
+    }
 }
 
 /// Waits (60 s at most) for the game that asked for this start to close, then for the guard of a game started the old
@@ -618,11 +673,13 @@ fn wait_for_exit(pid: u32) {
 }
 
 /// Whether the client stays in the layer's mods after the game (install once): a game opened later from the layer's
-/// own launcher then loads VI:MP too, offline until the player picks a server (F2). Not when something of someone
-/// else's would have to be set aside for it (another mod's ViceHook.dll, another multiplayer client), nor while a
+/// own launcher then loads VI:MP too, offline until the player picks a server (F2). Not when the player has other mods
+/// there (`foreign`: a program or a folder; a stray log does not count), which that game would load beside it, nor while a
 /// game started the old way still holds the files: then the guard takes them out after the game, as before.
-fn stays_installed(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> bool {
-    !guard.in_use(&modguard::alive) && client_wants(ctx, rt, guard).iter().all(|w| w.existing_is_ours || !w.dst.exists())
+fn stays_installed(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard, foreign: &[PathBuf]) -> bool {
+    !guard.in_use(&modguard::alive)
+        && client_wants(ctx, rt).iter().all(|w| w.existing_is_ours || !w.dst.exists())
+        && !foreign.iter().any(|p| modguard::may_load(p))
 }
 
 /// Takes out what a VI:MP game that is gone left in (vimp.exe closed early, crashed, the PC restarted...).
@@ -1361,7 +1418,9 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     // must not open the game for nothing. A game that already closed for this start (--after-pid) goes on, and the
     // server's own refusal is shown in it: a message here would have nowhere to be seen.
     let info = resolve(&server).and_then(|sa| (0..2).find_map(|_| rescache::get(&sa, "/info.json", None, 64 * 1024).ok()));
-    let too_old = info.filter(|(status, _)| *status == 200).and_then(|(_, body)| too_old_for(&String::from_utf8_lossy(&body), &update::current()));
+    let info = info.filter(|(status, _)| *status == 200).map(|(_, body)| String::from_utf8_lossy(&body).into_owned());
+    let server_mods = info.as_deref().map(ServerMods::parse).unwrap_or_default();
+    let too_old = info.and_then(|i| too_old_for(&i, &update::current()));
     if let Some((version, min)) = too_old {
         if dry {
             println!("  the server lets in VI:MP {min} or newer (this is {})", update::current());
@@ -1622,13 +1681,21 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
         println!("{} {args} > {}", quote(&larp_exe.display().to_string()), quote(&log.display().to_string()));
         return ExitCode::SUCCESS;
     }
-    // The client stays in the mods (install once, stays_installed), or, when something of someone else's is in the
-    // way, goes in for this game only: listed (and what another mod had under its names set aside) before it is
-    // copied, taken out by the guard once the game closes, or below if it does not start.
+    // The client stays in the mods (install once, stays_installed), or, when the player has other mods there, goes in
+    // for this game only: listed before it is copied, taken out by the guard once the game closes, or below if it does
+    // not start. Whatever is not VI:MP's leaves the mods for this game, and comes back the same way, except what the
+    // server allows (ServerMods).
     let guard = mods_guard();
     let me = modguard::Session::this_process();
-    let kept = !no_install && stays_installed(ctx, &rt, &guard);
-    let owned = !no_install && !kept;
+    // First what a crashed game left out: it may put back mods that have to go aside for this one.
+    mods_cleanup().iter().for_each(|l| println!("  left by an earlier game: {l}"));
+    let foreign = if no_install { Vec::new() } else { foreign_mods(ctx, &rt, &guard) };
+    let kept = !no_install && stays_installed(ctx, &rt, &guard, &foreign);
+    let aside = server_mods.aside(&foreign);
+    let owned = !no_install && (!kept || !aside.is_empty());
+    for p in foreign.iter().filter(|p| !aside.contains(p)) {
+        println!("  {} stays in the mods: the server allows it", p.file_name().unwrap_or_default().to_string_lossy());
+    }
     let give_back = |why: &str| {
         if owned {
             #[cfg(windows)]
@@ -1641,12 +1708,21 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
     };
     if owned {
         println!("  putting the client in {}", rt.mods.display());
-        match guard.prepare(&client_wants(ctx, &rt, &guard), me, &modguard::alive) {
+        let wants = if kept { Vec::new() } else { client_wants(ctx, &rt) };
+        match guard.prepare(&wants, &aside, me, &modguard::alive) {
             Ok(r) => r.lines().iter().for_each(|l| println!("  left by an earlier game: {l}")),
             Err(e) => return fail(e),
         }
         #[cfg(windows)]
         ctrl::arm(guard.manifest.clone(), me);
+        for p in &aside {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            if p.exists() {
+                println!("  {name} stays in the mods: a program is using it");
+            } else {
+                println!("  {name} is set aside until the game closes");
+            }
+        }
         match install(ctx, &rt, true) {
             Ok(notes) => notes.iter().for_each(|n| println!("  {n}")),
             Err(e) => {
@@ -1654,16 +1730,15 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
                 return fail(e);
             }
         }
-    } else {
-        mods_cleanup().iter().for_each(|l| println!("  left by an earlier game: {l}"));
-        if kept {
-            match install(ctx, &rt, true) {
-                Ok(notes) => notes.iter().for_each(|n| println!("  {n}")),
-                Err(e) => return fail(e),
-            }
-            note_host(&rt);
-            println!("  the client stays in {}: the game started from its own launcher loads it too (F2 for servers)", rt.mods.display());
+    } else if kept {
+        match install(ctx, &rt, true) {
+            Ok(notes) => notes.iter().for_each(|n| println!("  {n}")),
+            Err(e) => return fail(e),
         }
+    }
+    if kept {
+        note_host(&rt);
+        println!("  the client stays in {}: the game started from its own launcher loads it too (F2 for servers)", rt.mods.display());
     }
     if let Some(sa) = resolve(&server) {
         match ask(&[sa], Duration::from_millis(800)).get(&sa) {
@@ -1746,14 +1821,14 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
                         // It runs with no window: say what it is and where it writes, so it is not a mystery
                         // in Task Manager (docs/SECURITY.md).
                         println!(
-                            "  vimp mods-guard (pid {}) takes the client out of the mods when the game closes, then exits; log: {}",
+                            "  vimp mods-guard (pid {}) puts the mods back as they were when the game closes, then exits; log: {}",
                             g.pid,
                             guard.manifest.with_file_name("mods-guard.log").display()
                         );
                     }
                     Err(e) => println!("  {e}"),
                 },
-                Err(e) => println!("  cannot start the guard that takes the client out after the game: {e}"),
+                Err(e) => println!("  cannot start the guard that puts the mods back after the game: {e}"),
             }
         }
         // Without a guard (Windows refused it), this vimp.exe does its work: with --wait below, else it says so.
@@ -1763,7 +1838,7 @@ fn cmd_play(ctx: &Ctx, a: &mut Args) -> ExitCode {
                     modguard::wait_for_tree(layer, game_name.as_deref(), me.created);
                     give_back("the game ended");
                 } else {
-                    println!("  the client stays in {} until the next `vimp play` or `vimp remove`", rt.mods.display());
+                    println!("  {} stays as VI:MP needs it until the launcher is opened again, the next `vimp play` or `vimp remove`", rt.mods.display());
                 }
             }
             code
@@ -2547,6 +2622,12 @@ fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => fail(e),
         },
+        // Started by vimp.asi for the launcher's page in the game (cli/src/ingame.rs); not for people.
+        #[cfg(windows)]
+        "ingame" => match ingame::run(&a.0) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => fail(e),
+        },
         "window" | "ui" => {
             a.done();
             open_window(false)
@@ -2760,7 +2841,7 @@ mod tests {
         b.put("ViceHook.dll", "of 0.3.x");
         b.put("vimp.asi", "vimp 1");
         assert_eq!(old_host(&b.larp, &b.guard), OldHost::Ours);
-        assert!(stays_installed(&b.ctx, &b.larp, &b.guard), "nothing of anyone else's is in the way");
+        assert!(stays_installed(&b.ctx, &b.larp, &b.guard, &foreign_mods(&b.ctx, &b.larp, &b.guard)), "nothing of anyone else's is in the way");
         assert_eq!(drop_old_host(&b.larp, &b.guard, true).unwrap(), true);
         install_parts(&b.ctx, &b.larp, true).unwrap();
         assert_eq!(b.mods(), ["vimp.asi"]);
@@ -2782,9 +2863,10 @@ mod tests {
             }
             files.iter().for_each(|f| b.put(f, "theirs"));
             assert_eq!(old_host(&b.larp, &b.guard), OldHost::Theirs, "{name}");
-            assert!(!stays_installed(&b.ctx, &b.larp, &b.guard), "{name}");
+            let foreign = foreign_mods(&b.ctx, &b.larp, &b.guard);
+            assert!(!stays_installed(&b.ctx, &b.larp, &b.guard, &foreign), "{name}");
             let me = modguard::Session::this_process();
-            b.guard.prepare(&client_wants(&b.ctx, &b.larp, &b.guard), me, &everybody).unwrap();
+            b.guard.prepare(&client_wants(&b.ctx, &b.larp), &foreign, me, &everybody).unwrap();
             assert_eq!(drop_old_host(&b.larp, &b.guard, true).unwrap(), false, "{name}");
             install_parts(&b.ctx, &b.larp, true).unwrap();
             assert!(b.mods().contains(&"vimp.asi".into()) && !b.mods().contains(&"ViceHook.dll".into()), "{name}: {:?}", b.mods());
@@ -2804,18 +2886,68 @@ mod tests {
         let nobody = |_: &modguard::Session| false;
         b.put("ViceHook.dll", "theirs");
         let old = [modguard::Want { dst: mods.join("ViceHook.dll"), existing_is_ours: false }, modguard::Want { dst: mods.join("vimp.asi"), existing_is_ours: true }];
-        b.guard.prepare(&old, modguard::Session { pid: 1, created: 1 }, &everybody).unwrap();
+        b.guard.prepare(&old, &[], modguard::Session { pid: 1, created: 1 }, &everybody).unwrap();
         b.put("ViceHook.dll", "of 0.3.x");
         b.put("vimp.asi", "vimp 1");
 
-        assert!(!stays_installed(&b.ctx, &b.larp, &b.guard));
-        b.guard.prepare(&client_wants(&b.ctx, &b.larp, &b.guard), me, &nobody).unwrap();
+        // What cmd_play does: the crashed game's files out and theirs back first, then what is there goes aside.
+        b.guard.cleanup(&nobody).unwrap();
+        let foreign = foreign_mods(&b.ctx, &b.larp, &b.guard);
+        assert_eq!(foreign, [mods.join("ViceHook.dll")]);
+        assert!(!stays_installed(&b.ctx, &b.larp, &b.guard, &foreign));
+        b.guard.prepare(&client_wants(&b.ctx, &b.larp), &foreign, me, &nobody).unwrap();
         drop_old_host(&b.larp, &b.guard, true).unwrap();
         install_parts(&b.ctx, &b.larp, true).unwrap();
         assert!(!mods.join("ViceHook.dll").exists(), "{:?}", b.mods());
         b.guard.release(me, &nobody).unwrap();
         assert_eq!(b.mods(), ["ViceHook.dll"]);
         assert_eq!(std::fs::read_to_string(mods.join("ViceHook.dll")).unwrap(), "theirs");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_stray_file_goes_aside_but_the_client_still_stays() {
+        let b = Bench::new("stray");
+        b.put("vimp.asi", "vimp 1");
+        b.put("vimp.ini", "[vimp]");
+        assert!(foreign_mods(&b.ctx, &b.larp, &b.guard).is_empty());
+        b.put("ViceHook.log", "of 0.3.x");
+        let foreign = foreign_mods(&b.ctx, &b.larp, &b.guard);
+        assert_eq!(foreign, [b.larp.mods.join("ViceHook.log")]);
+        assert!(stays_installed(&b.ctx, &b.larp, &b.guard, &foreign));
+        b.put("trainer.asi", "theirs");
+        assert!(!stays_installed(&b.ctx, &b.larp, &b.guard, &foreign_mods(&b.ctx, &b.larp, &b.guard)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn what_the_server_allows_stays_in_the_mods() {
+        let b = Bench::new("allowed");
+        for f in ["mymenu.asi", "mymenu.ini", "trainer.asi", "trainer.ini", "byhash.dll", "sixm.dll", "ViceHook.dll"] {
+            b.put(f, f);
+        }
+        std::fs::create_dir_all(b.larp.mods.join("menu")).unwrap();
+        let foreign = foreign_mods(&b.ctx, &b.larp, &b.guard);
+        let aside = |info: &str| {
+            let mut v: Vec<String> = ServerMods::parse(info).aside(&foreign).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+            v.sort();
+            v
+        };
+        // An older server, one that allows nothing, and an answer that is not one: everything goes.
+        for info in ["", "<html>", r#"{"resources":[]}"#, r#"{"allowMods":false}"#, r#"{"allowMods":"true","allowedFiles":"mymenu.asi"}"#] {
+            assert_eq!(aside(info).len(), foreign.len(), "{info}");
+        }
+        assert_eq!(foreign.len(), 8);
+        // All of them, but what cannot share a game with VI:MP.
+        assert_eq!(aside(r#"{"allowMods":true}"#), ["ViceHook.dll", "sixm.dll"]);
+        // Some, by name (with their own settings) and by hash.
+        let hash = update::sha256_file(&b.larp.mods.join("byhash.dll")).unwrap();
+        assert_eq!(
+            aside(&format!(r#"{{"allowedFiles":["mymenu.asi","sixm.dll","{hash}"]}}"#)),
+            ["ViceHook.dll", "menu", "sixm.dll", "trainer.asi", "trainer.ini"]
+        );
+        // A mod that stays is still the player's: VI:MP is not left beside it after the game.
+        assert!(!stays_installed(&b.ctx, &b.larp, &b.guard, &foreign));
     }
 
     fn args(s: &str) -> Args {

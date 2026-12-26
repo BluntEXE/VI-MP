@@ -13,6 +13,7 @@
 // Everything is in pixels of the game window; `U` is one pixel of the 1080p design.
 #pragma once
 #include "gamehost/renderer.h"
+#include "wanted.h"
 #ifdef _WIN32
 #include <objidl.h>
 namespace Gdiplus { using std::max; using std::min; }
@@ -175,9 +176,22 @@ inline bool init() {
         {L"Barlow Condensed ExtraBold", Gdiplus::FontStyleRegular},
         {L"Barlow Condensed Black", Gdiplus::FontStyleItalic},
     };
+    std::vector<Gdiplus::FontFamily> families(std::max(0, g_fonts->GetFamilyCount()));
+    int listed = 0;
+    if (!families.empty()) g_fonts->GetFamilies(static_cast<int>(families.size()), families.data(), &listed);
     for (int i = 0; i < kFonts; ++i) {
         auto* f = new Gdiplus::FontFamily(want[i].family, g_fonts);
-        if (f->GetLastStatus() != Gdiplus::Ok || !f->IsStyleAvailable(want[i].style)) {
+        bool found = f->GetLastStatus() == Gdiplus::Ok;  // asked once: reading it clears it
+        // Wine does not find a family by name when its only face is bold or italic, but lists it.
+        for (int k = 0; k < listed && !found; ++k) {
+            wchar_t name[LF_FACESIZE] = {};
+            if (families[k].GetFamilyName(name) != Gdiplus::Ok || _wcsicmp(name, want[i].family) != 0) continue;
+            delete f;
+            f = families[k].Clone();
+            found = f != nullptr;
+            break;
+        }
+        if (!found || !f->IsStyleAvailable(want[i].style)) {
             say("ui: font family not found: " + narrow(want[i].family));
             return false;
         }
@@ -342,6 +356,72 @@ inline int publish(const vimp_linux::raster::Image& img) {
 #endif
 
 #ifdef _WIN32
+// GDI+ under Wine takes the antialiasing mode and fills with hard edges. Asked once, by drawing a slanted edge.
+inline bool hardEdges() {
+    static const bool hard = [] {
+        Gdiplus::Bitmap bmp(8, 8, PixelFormat32bppARGB);
+        Gdiplus::Graphics g(&bmp);
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Gdiplus::SolidBrush ink(Gdiplus::Color(255, 255, 255, 255));
+        Gdiplus::PointF p[3] = {{0, 0}, {7, 0}, {0, 5}};
+        g.FillPolygon(&ink, p, 3);
+        for (int y = 0; y < 8; ++y)
+            for (int x = 0; x < 8; ++x) {
+                Gdiplus::Color c;
+                bmp.GetPixel(x, y, &c);
+                if (c.GetA() != 0 && c.GetA() != 255) return false;
+            }
+        return true;
+    }();
+    return hard;
+}
+
+// A picture of w x h to draw on with `g`. With hard edges it is drawn four times as big, and made small in done().
+struct Picture {
+    int w, h, k;
+    Gdiplus::Bitmap bmp;
+    Gdiplus::Graphics g;
+    Picture(int w_, int h_)
+        : w(w_), h(h_), k(hardEdges() ? 4 : 1), bmp(w_ * k, h_ * k, PixelFormat32bppARGB), g(&bmp) {
+        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        if (k > 1) g.ScaleTransform(static_cast<Gdiplus::REAL>(k), static_cast<Gdiplus::REAL>(k));
+    }
+    int done() {
+        if (k == 1) return publish(bmp);
+        g.Flush(Gdiplus::FlushIntentionSync);
+        Gdiplus::Bitmap reduced(w, h, PixelFormat32bppARGB);
+        Gdiplus::BitmapData in{}, out{};
+        Gdiplus::Rect all(0, 0, w * k, h * k), fit(0, 0, w, h);
+        if (bmp.LockBits(&all, Gdiplus::ImageLockModeRead, PixelFormat32bppARGB, &in) != Gdiplus::Ok) return -1;
+        if (reduced.LockBits(&fit, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &out) != Gdiplus::Ok) {
+            bmp.UnlockBits(&in);
+            return -1;
+        }
+        for (int y = 0; y < h; ++y) {
+            auto* to = reinterpret_cast<uint32_t*>(static_cast<BYTE*>(out.Scan0) + y * out.Stride);
+            for (int x = 0; x < w; ++x) {
+                // The mean of k x k pixels, each colour weighted by its alpha.
+                uint32_t a = 0, c[3] = {};
+                for (int j = 0; j < k; ++j) {
+                    auto* from = reinterpret_cast<const uint32_t*>(static_cast<const BYTE*>(in.Scan0) + (y * k + j) * in.Stride) + x * k;
+                    for (int i = 0; i < k; ++i) {
+                        const uint32_t p = from[i], pa = p >> 24;
+                        a += pa;
+                        for (int n = 0; n < 3; ++n) c[n] += ((p >> (8 * n)) & 0xFF) * pa;
+                    }
+                }
+                uint32_t v = (a / (k * k)) << 24;
+                for (int n = 0; a && n < 3; ++n) v |= (c[n] / a) << (8 * n);
+                to[x] = v;
+            }
+        }
+        reduced.UnlockBits(&out);
+        bmp.UnlockBits(&in);
+        return publish(reduced);
+    }
+};
+
 inline bool mayRender() { return g_made < kPerFrame && g_textures < kMaxTextures; }
 #else
 constexpr int kAliveHigh = 176, kAliveLow = 128, kAliveMax = 232;
@@ -420,10 +500,8 @@ inline const Tex* textTex(const std::string& s, Font f, int px, int track, uint3
     t.pad = px / 4 + 2;
     t.w = static_cast<int>(t.adv) + 2 * t.pad;
     t.h = static_cast<int>(std::ceil(px * 1.2f)) + t.pad;
-    Gdiplus::Bitmap bmp(t.w, t.h, PixelFormat32bppARGB);
-    Gdiplus::Graphics g(&bmp);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    Picture pic(t.w, t.h);
+    Gdiplus::Graphics& g = pic.g;
     Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
     Gdiplus::GraphicsPath path;
     auto em = static_cast<Gdiplus::REAL>(px);
@@ -450,7 +528,7 @@ inline const Tex* textTex(const std::string& s, Font f, int px, int track, uint3
     }
     Gdiplus::SolidBrush ink(Gdiplus::Color(255, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF));
     g.FillPath(&ink, &path);
-    t.id = publish(bmp);
+    t.id = pic.done();
 #else
     const vimp_linux::uirender::Picture p = vimp_linux::uirender::text(g_face[f], s, px, track, rgb, shadow);
     Tex t;
@@ -489,6 +567,7 @@ inline float lean(float h) { return std::round(h * 0.2126f); }
 inline std::map<uint64_t, int> g_shapes;
 
 // kind 0: a parallelogram w x h. kind 1: the slanted right end of a plate (a triangle lean(h) wide).
+// kind 2: a five-pointed star.
 inline int shapeTex(int kind, int w, int h, uint32_t rgb) {
     uint64_t k = (static_cast<uint64_t>(kind) << 60) | (static_cast<uint64_t>(w & 0xFFFF) << 40) |
                  (static_cast<uint64_t>(h & 0xFFFF) << 24) | rgb;
@@ -496,21 +575,25 @@ inline int shapeTex(int kind, int w, int h, uint32_t rgb) {
     if (it != g_shapes.end()) return it->second;
     if (!init() || !mayRender() || w <= 0 || h <= 0) return -1;
 #ifdef _WIN32
-    Gdiplus::Bitmap bmp(w, h, PixelFormat32bppARGB);
-    Gdiplus::Graphics g(&bmp);
-    g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-    g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+    Picture pic(w, h);
+    Gdiplus::Graphics& g = pic.g;
     Gdiplus::SolidBrush ink(Gdiplus::Color(255, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF));
     auto l = static_cast<Gdiplus::REAL>(lean(static_cast<float>(h)));
     auto fw = static_cast<Gdiplus::REAL>(w), fh = static_cast<Gdiplus::REAL>(h);
     if (kind == 0) {
         Gdiplus::PointF p[4] = {{l, 0}, {fw, 0}, {fw - l, fh}, {0, fh}};
         g.FillPolygon(&ink, p, 4);
+    } else if (kind == 2) {
+        float c[10][2];
+        wanted::corners(c);
+        Gdiplus::PointF p[10];
+        for (int i = 0; i < 10; ++i) p[i] = {c[i][0] * fw, c[i][1] * fh};
+        g.FillPolygon(&ink, p, 10);
     } else {
         Gdiplus::PointF p[3] = {{0, 0}, {fw, 0}, {0, fh}};
         g.FillPolygon(&ink, p, 3);
     }
-    return g_shapes[k] = publish(bmp);
+    return g_shapes[k] = pic.done();
 #else
     return g_shapes[k] = publish(vimp_linux::uirender::shape(kind, w, h, rgb));
 #endif
@@ -576,10 +659,8 @@ inline float logo(float x, float y, float size, uint32_t rgb, bool mono, float a
         t.adv = std::ceil(vi + gapL + d + sk + gapR + mp);
         t.w = static_cast<int>(t.adv) + 2 * t.pad;
         t.h = static_cast<int>(std::ceil(px * 1.2f)) + 2;
-        Gdiplus::Bitmap bmp(t.w, t.h, PixelFormat32bppARGB);
-        Gdiplus::Graphics g(&bmp);
-        g.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
-        g.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        Picture pic(t.w, t.h);
+        Gdiplus::Graphics& g = pic.g;
         Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
         Gdiplus::GraphicsPath path;
         auto em = static_cast<Gdiplus::REAL>(px);
@@ -597,7 +678,7 @@ inline float logo(float x, float y, float size, uint32_t rgb, bool mono, float a
         Gdiplus::PointF a2[4] = {{dx + sk, y2}, {dx + sk + d, y2}, {dx + d, y2 + d}, {dx, y2 + d}};
         g.FillPolygon(&top, a1, 4);
         g.FillPolygon(&low, a2, 4);
-        t.id = publish(bmp);
+        t.id = pic.done();
 #else
         const vimp_linux::uirender::Picture p = vimp_linux::uirender::logo(g_face[BLACK_IT], px, rgb, mono ? rgb : kFlamingo, mono ? rgb : kAqua);
         Tex t;
@@ -681,6 +762,7 @@ struct TagView {
     float k = 1, fade = 1;       // size (near 1, far 0.75) and opacity
     bool talking = false;        // their voice is coming in: an aqua edge and moving bars
     bool typing = false;         // they have the chat open to write: three dots over the plate's right end
+    int stars = 0;               // the wanted stars their game shows them, over the plate's left end
 };
 
 // Three dots that rise in turn, in a small dark bubble whose bottom right corner is at (right, bottom); `h` tall.
@@ -694,6 +776,16 @@ inline void typingDots(float right, float bottom, float h, float a) {
         float lift = ph < 0.35f ? std::round(std::sin(ph / 0.35f * 3.1415927f) * d * 0.7f) : 0;
         rect(x + pad + i * (d + gap), std::round(y + (h - d) / 2 - lift), d, d, kSand, a * (lift > 0 ? 1.0f : 0.6f));
     }
+}
+
+// `n` wanted stars in a small dark box whose bottom left corner is at (left, bottom); `h` tall.
+inline void wantedStars(float left, float bottom, float h, int n, float a) {
+    const float s = std::max(6.0f, std::round(h * 0.78f)), gap = std::max(1.0f, std::round(s * 0.12f)), pad = std::round(h * 0.28f);
+    const float w = n * s + (n - 1) * gap + 2 * pad, x = std::round(left), y = std::round(bottom - h);
+    rect(x, y, w, h, kNight0, kPlateA * a);
+    const int px = static_cast<int>(s), id = shapeTex(2, px, px, kSun);
+    for (int i = 0; i < n && id >= 0; ++i)
+        ::vimp::gamehost::GameRenderer::image(id, (x + pad + i * (s + gap)) / W, std::round(y + (h - s) / 2) / H, s / W, s / H, a);
 }
 
 // Three bars that move while someone talks, `h` tall with their middle at cy, from x. Returns the width.
@@ -733,6 +825,7 @@ inline void tag(const TagView& v) {
     }
     text(v.name, x + edge + padX, y + (ph - nameSize * 1.2f) / 2, nameSize, BOLD, v.down ? kDanger : kSand, a, 0, true);
     if (v.typing) typingDots(x + pw - lean(ph) * 0.5f, y - std::max(2.0f, std::round(3 * U * k)), std::round(ph * 0.62f), a);
+    if (v.stars > 0) wantedStars(x + lean(ph) * 0.5f, y - std::max(2.0f, std::round(3 * U * k)), std::round(ph * 0.62f), v.stars, a);
     float yy = y + ph;
     if (barH > 0) {
         yy += gap;
@@ -976,7 +1069,7 @@ struct BadgeView {
 };
 
 // How far the badge and the chat above it are lifted (pixels): the game's minimap, shown for a while with the down
-// arrow, sits bottom left under them (ui.h, map_lift).
+// arrow, sits bottom left under them (ui.h, liftOverMap).
 inline float g_bottomLift = 0;
 
 inline void badge(const BadgeView& v) {
@@ -1226,6 +1319,41 @@ inline float plain(const std::string& s, float x, float y, float size, uint32_t 
     ::vimp::gamehost::GameRenderer::text(s.c_str(), (x + 1) / W, (y + 1) / H, px / H, rgba(0x000000, 0.75f * a), 0);
     ::vimp::gamehost::GameRenderer::text(s.c_str(), x / W, y / H, px / H, rgba(rgb, a), 0);
     return plainMeasure(s, px);
+}
+
+// The same in a fixed-width face (Consolas), for the F8 console. Its letters are all 1126/2048 of the size; others are
+// measured, as another face may draw them.
+inline float monoMeasure(const std::string& s, float size) {
+#ifndef _WIN32
+    return 0.5498f * std::max(6.0f, std::round(size)) * static_cast<float>(wide(s).size());
+#else
+    const float px = std::max(6.0f, std::round(size));
+    bool ascii = true;
+    for (char c : s) ascii = ascii && static_cast<unsigned char>(c) < 0x80;
+    static int there = -1;
+    static Gdiplus::FontFamily* family = nullptr;
+    if (there < 0 && init()) {
+        family = new Gdiplus::FontFamily(L"Consolas");
+        there = family->IsAvailable();
+        if (!there) say("ui: no Consolas here: the console uses the face of the chat");
+    }
+    if (there == 0) return plainMeasure(s, px);
+    if (ascii || there < 0) return 0.5498f * px * static_cast<float>(wide(s).size());
+    Gdiplus::Font font(family, px, Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
+    Gdiplus::StringFormat fmt(Gdiplus::StringFormat::GenericTypographic());
+    fmt.SetFormatFlags(fmt.GetFormatFlags() | Gdiplus::StringFormatFlagsMeasureTrailingSpaces);
+    Gdiplus::RectF box;
+    const std::wstring w = wide(s);
+    g_measure->MeasureString(w.c_str(), static_cast<INT>(w.size()), &font, Gdiplus::PointF(0, 0), &fmt, &box);
+    return box.Width;
+#endif
+}
+
+inline float mono(const std::string& s, float x, float y, float size, uint32_t rgb, float a = 1.0f) {
+    if (s.empty()) return 0;
+    const float px = std::max(6.0f, std::round(size)), w = monoMeasure(s, px);
+    ::vimp::gamehost::GameRenderer::text(s.c_str(), x / W, y / H, px / H, rgba(rgb, a), ::vimp::gamehost::GameRenderer::kMono);
+    return w;
 }
 
 // ---- the chat ---------------------------------------------------------------------------------------------------

@@ -243,6 +243,7 @@ bool focused() { return g_focus.focused(); }
 bool keepingInput() { return g_focus.keepingInput(); }
 bool helperFocused() { return false; }
 bool usable() { return !g_failed; }
+bool toggleProfile() { return false; }
 bool openDevTools() {
     if (g_failed || (g_pages.empty() && g_personal.empty())) return false;
     send(vimp_nui::TO_DEVTOOLS, {});

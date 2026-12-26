@@ -64,7 +64,7 @@ The notes of every release are in [docs/releases/](docs/releases/). The latest v
 | `Enter` | Text chat |
 | `N` (hold) | Talk (or turn on *Open microphone* in F2) |
 | `G` | Get in a car as a passenger |
-| `F2` | Settings menu |
+| `F2` | The launcher inside the game: servers, settings (`Shift` + `F2`: the quick menu) |
 | `F3` | Player list |
 | `F8` | Console |
 

@@ -104,9 +104,9 @@ IMAGE_NT_HEADERS64* ntOf(uint8_t* base) {
 
 // The layer maps the title and the DLLs it ships (Bink, XCurl, ...) through the Windows loader, each as
 // <layer>-image-<hash>[-p<hash>].dll, relocated; the game is by far the largest. VIctory and its forks
-// (foxhound, ...) name them victory-image-*, darner darner-image-*, larp (CNF) larp-image-*. Layers rename
+// (foxhound, ...) name them victory-image-*, darner darner-image-*, larp (CNF) larp-image-*, WinMac winmac-image-*. Layers rename
 // them, so the game is also known by content: its CodeView record names game_scarlett_master.pdb.
-const wchar_t* const kImagePrefixes[] = {L"victory-image-", L"darner-image-", L"larp-image-"};
+const wchar_t* const kImagePrefixes[] = {L"victory-image-", L"darner-image-", L"larp-image-", L"winmac-image-"};
 wchar_t g_imageName[MAX_PATH] = L"";  // the module the game image was found as, for the log
 
 bool namesGamePdb(uint8_t* base) {
@@ -247,6 +247,12 @@ Script* g_current;
 void* g_tickFiber;
 DWORD g_tickThread;
 
+// The fiber this thread runs, by way of the thread block's address in gs:[30h]. GetCurrentFiber() reads gs:[20h]
+// directly, and WinMac's Wine (CrossOver 26.3, x86_64 on a Mac) keeps gs:[30h] right but not gs:[20h]: seen there with
+// a small program, 2026-12-26. waitScript then took every fiber for another one and returned at once, so a script
+// never gave its turn back to the game, which stayed on its loading screen.
+void* currentFiber() { return reinterpret_cast<const NT_TIB*>(__readgsqword(0x30))->FiberData; }
+
 void WINAPI scriptEntry(void* p) {
     auto s = static_cast<Script*>(p);
     __try {
@@ -287,6 +293,13 @@ bool gameHasFocus() {
     return fg && pid == GetCurrentProcessId();
 }
 
+// The key left of 1, by its place (scan code 0x29): VK_OEM_3 on a US keyboard, VK_OEM_5 on a Spanish one, whose
+// VK_OEM_3 is the Ñ. In the layout of the window the keys go to.
+int consoleVk() {
+    const HKL layout = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), nullptr));
+    return static_cast<int>(MapVirtualKeyExW(0x29, MAPVK_VSC_TO_VK, layout));
+}
+
 void pollKeyboard() {
     std::vector<KeyboardHandler> hs;
     {
@@ -297,6 +310,7 @@ void pollKeyboard() {
     bool alt = keyDownRaw(VK_MENU);
     WORD pad = focus ? padButtonsRaw() : 0;
     uint8_t triggers = focus ? padTriggersRaw() : 0;
+    const int consoleKeyVk = focus ? consoleVk() : 0;
     for (int vk = 1; vk < 255; vk++) {
         bool down;
         if (vk >= VK_GAMEPAD_A && vk <= VK_GAMEPAD_RIGHT_THUMBSTICK_LEFT) {
@@ -309,8 +323,8 @@ void pollKeyboard() {
         }
         if (down == (g_keyWas[vk] != 0)) continue;
         g_keyWas[vk] = down;
-        // ` (left of 1) opens the native console.
-        if (down && vk == VK_OEM_3) { consoleToggle(); continue; }
+        // The key left of 1 opens the native console, where the server allows it and nothing else is being typed in.
+        if (down && vk == consoleKeyVk && consoleKeyTaken()) { consoleToggle(); continue; }
         if (consoleOpen()) {
             if (down) consoleKey(vk);
             continue;
@@ -341,7 +355,7 @@ void runScripts() {
         for (auto s : g_pending) g_scripts.push_back(s);
         g_pending.clear();
     }
-    g_tickFiber = IsThreadAFiber() ? GetCurrentFiber() : ConvertThreadToFiber(nullptr);
+    g_tickFiber = IsThreadAFiber() ? currentFiber() : ConvertThreadToFiber(nullptr);
     if (!g_tickFiber) return;
     ULONGLONG now = GetTickCount64();
     for (auto s : g_scripts) {
@@ -499,7 +513,7 @@ DWORD WINAPI startThread(void*) {
     if (!onlyOne()) return 0;
     for (int i = 0; (g_base = findGameImage()) == nullptr; i++) {
         if (i == 6000) {
-            hostLog("no game image (a module naming game_scarlett_master.pdb, or victory-image-* / darner-image-* / larp-image-*) "
+            hostLog("no game image (a module naming game_scarlett_master.pdb, or victory-image-* / darner-image-* / larp-image-* / winmac-image-*) "
                   "after 10 minutes: VI:MP stays off");
             return 0;
         }
@@ -549,7 +563,7 @@ DWORD WINAPI startThread(void*) {
     inputStart();
     overlayStart();
     consoleStart();
-    hostLog("ready: ` opens the native console");
+    hostLog("ready: the key left of 1 opens the native console on a server that allows it (vimp_dev_tools)");
     return 0;
 }
 
@@ -578,7 +592,7 @@ void unregisterScripts(HMODULE module) {
 
 void waitScript(DWORD ms) {
     Script* s = g_current;
-    if (!s || GetCurrentFiber() != s->fiber) return;  // not inside a script fiber
+    if (!s || currentFiber() != s->fiber) return;  // not inside a script fiber
     s->wakeAt = GetTickCount64() + ms;
     SwitchToFiber(g_tickFiber);
 }
