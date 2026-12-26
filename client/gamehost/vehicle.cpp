@@ -52,6 +52,13 @@ void set_vehicle_searchlight(EntityRef v, bool on) {
     VEHICLE::_0x656F4E4D7BF52DB0(Vehicle{v.first, v.second}, on ? TRUE : FALSE, FALSE, FALSE);
 }
 
+// 0xE92DAF88603C3425 (vehicle, on; game+0x4A8EEF0), next to SET_DISABLE_SUPERDUMMY and like it: that one sets 4 in the flags
+// (+0x10) of the vehicle's simulation, which rules out the simplest form only, and this one 0x400, for which the game picks
+// the full one (game+0x2E5593) as long as the ground there is loaded.
+void keep_vehicle_simulated(EntityRef v, bool on) {
+    _UNNAMED::_0xE92DAF88603C3425(Vehicle{v.first, v.second}, on ? TRUE : FALSE);
+}
+
 // Each compares the type in the model's info (+0x1DC, which a vehicle keeps at +0xFA): 1 for a plane (game+0x213BCE0), 5 for a helicopter (game+0x213BD70). Lists of names have the last
 // one, 0x6241EB3F464A92E9, as IS_THIS_MODEL_A_CAR; the rotor natives (game+0x5A52A20) take types 5 and 6 only.
 bool vehicle_model_flies(std::uint64_t model) {
