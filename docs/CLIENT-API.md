@@ -722,6 +722,14 @@ it to see edits. Register the layout once per resource, then assign blips as you
   (`0x9F9F2856EB95939E`), a UI image outside the stock filters.
   The game must have the image available. Unknown names, world sprites and incompatible images
   may leave the icon blank even when the call succeeds.
+- Both functions also accept a PNG of your resource, by its path: `CreateMapCategory("bank", "Bank", "icons/bank.png")`.
+  List the file in `files {}` of the manifest. Up to 1024 pixels a side and 1 MiB. It is fitted into the space of the
+  game's own icons, keeping its proportions. Draw it white on a clear background: the game tints it like its own
+  icons, also when the tab is selected. For a picture in colour, add `SetMapCategoryIconColor(id, 0xFFFFFF)`.
+  At most 64 different pictures fit in one session. Reasons: `picture_missing` (no such file in the resource),
+  `invalid_picture` (not a PNG, or too large), `picture_limit`, `picture_refused` (the game made no texture) and
+  `picture_unavailable` (this build of the game is not supported, or a call faulted earlier). An older client answers
+  `invalid_icon`.
 - `SetMapCategoryHighlighted(id, boolean)` requests the native highlighted or plain tab appearance.
   This is independent of focus and does not change the icon or the visibility of Story.
 - `SetMapCategoryIconColor(id, rgbOrNil)` sets the icon tint for a tab created by this resource.

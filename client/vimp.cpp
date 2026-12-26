@@ -105,6 +105,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "native_interactions.h"
 #include "blip_legend.h"
 #include "map_categories.h"
+#include "map_picture.h"
 #include "map_tooltip.h"
 #include "blip_scale.h"
 #include "scripts.h"
@@ -11831,6 +11832,9 @@ void scriptMain() {
     if (const char* reason = map_categories::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(),
                                                  [](const char* line) { logf("[map-tabs] %s", line); }))
         logf("[map-tabs] disabled: %s", reason);
+    if (const char* reason = map_picture::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(),
+                                              [](const char* line) { logf("[map-tabs] %s", line); }))
+        logf("[map-tabs] resource pictures unavailable: %s", reason);
     // A game opened from the layer's own launcher, not by `vimp play`: offline until a server is picked (lobby.h).
     lobby::g_on = GetEnvironmentVariableA("VIMP_SERVER", nullptr, 0) == 0;
     if (lobby::g_on) {

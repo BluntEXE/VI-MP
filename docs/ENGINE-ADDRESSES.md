@@ -614,6 +614,27 @@ Other image updates pass through. Both hooks require the supported build,
 verified UI instructions and original targets. Failure disables the optional
 colour setters independently of ordinary categories.
 
+#### Resource pictures on tabs (`client/map_picture.cpp`)
+
+The sidebar resolves the 64-bit key of a tab's icon as a UI asset. A resource's PNG goes into the game's texture
+store under a key of ours, and these hooks answer that key. Other keys pass through. Insertion runs on the script
+thread under the UI lock `0xAAD44E0`. Layout and checks from VISE (`core/src/game_ui.cpp` at `7dfdc11b`).
+
+| RVA | Use | Signature or required value |
+|---|---|---|
+| `0xAB42E88` | Texture store | Its class pointer must be the image base plus `0x61CF7C0` |
+| `0x34BEB0` | Create a texture (R8G8B8A8, one level) | `41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 68` |
+| `0x4FB0380` | Release a texture | `56 48 83 EC 20 66 B8 FF FF 66 F0 0F C1 41 46` |
+| `0x4F97130` | Allocate a dictionary (0x40 bytes) | `BA 10 00 00 00 E9` |
+| `0x1D5A370` | Construct it, holders at +0x18 | `56 48 83 EC 20 48 89 CE E8`, and `48 89 46 20 89 46 28 48 89 46 30 89 46 38` at +0x2E |
+| `0x5C061F0` | Add a texture by its joaat name | `56 57 53 48 83 EC 30 48 89 CF 89 54 24 24 4C 89 C6 48 83 C1 20 31 DB 0F B7 47 28`, and `48 83 C7 30 4C 8D 44 24 28 89 DA 48 89 F9 49 89 30` at +0x2B |
+| `0x1D5A310` | Is a key in the store | `44 8B 91 98 00 00 00 49 89 D0 48 89 D0 31 D2` |
+| `0x1D5A3E0` | Register a dictionary, slot `0x3FFFFF` when refused | `41 57 41 56 56 57 55 53 48 83 EC 28 48 89 CF 48 8B 09` |
+| `0x1A2FED0` | Find a texture and wrap it for the renderer | `41 56 56 57 55 53 48 83 EC 60` |
+| `0x4037A10` | UI picture by its key (hooked) | `41 56 56 57 53 48 83 EC 58 48 89 CF 4C 89 C1` |
+| `0x13B88D7`, `0x22CAD03`, `0x173CB25` | Is the picture loaded (redirected) | Direct calls to `0x13B8A20` |
+| `0x15BE764` | Natural size of a picture (redirected) | Direct call to `0x15BE960` |
+
 The interpreter call is redirected only on the recognized build with the expected
 callee. The UI heap adapter verifies signatures and vtable entries in
 `client/map_heap.cpp`. See `THIRD_PARTY.md` for the upstream UI research.

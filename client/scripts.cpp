@@ -33,6 +33,7 @@
 #include "native_interactions.h"
 #include "blip_legend.h"
 #include "map_categories.h"
+#include "map_picture.h"
 #include "map_tooltip.h"
 #include "blip_scale.h"
 #include "voice.h"
@@ -2211,6 +2212,15 @@ std::string_view mapString(lua_State* L, int arg) {
     return {str, n};
 }
 
+// A picture among the resource's own files. Null on success.
+const char* mapFile(const std::string& resource, std::string_view path, uint64_t& key) {
+    const auto files = g_files.find(resource);
+    if (files == g_files.end()) return "picture_missing";
+    const auto file = files->second.find(std::string(path));
+    if (file == files->second.end()) return "picture_missing";
+    return map_picture::add({file->second.data(), file->second.size()}, key);
+}
+
 // A short key names a stock filter. A full key or asset name can also
 // address an image that is never used by a stock tab.
 bool mapPicture(lua_State* L, int arg, uint64_t& key) {
@@ -2243,7 +2253,9 @@ int l_map_edit(lua_State* L) {
             r.id = mapString(L, 1);
             const int arg = r.action == Action::Icon ? 2 : 3;
             if (r.action == Action::Tab) r.text = mapString(L, 2);
-            if ((r.action == Action::Icon || !lua_isnoneornil(L, arg)) && !mapPicture(L, arg, r.icon))
+            if (const auto path = mapString(L, arg); map_picture::isFile(path)) {
+                if (const char* error = mapFile(owner->name, path, r.icon)) return blipResult(L, error);
+            } else if ((r.action == Action::Icon || !lua_isnoneornil(L, arg)) && !mapPicture(L, arg, r.icon))
                 return blipResult(L, "invalid_icon");
             break;
         }

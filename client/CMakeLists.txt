@@ -241,7 +241,7 @@ vimp_use_cs(vimp)
 # VISE's vise-vfs, MIT: its Layer 2 gives the game the server's streamed files (vimp_stream.cpp), and the map categories
 # use its hooks.
 set(VISE_VFS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vise_vfs")
-add_library(map_categories STATIC map_categories.cpp map_heap.cpp map_hooks.cpp map_text.cpp map_tooltip.cpp map_tint.cpp
+add_library(map_categories STATIC map_categories.cpp map_heap.cpp map_hooks.cpp map_text.cpp map_tooltip.cpp map_tint.cpp map_picture.cpp
             third_party/vise_map/map_rows.cpp
             "${VISE_VFS_DIR}/hook_memory.cpp" "${VISE_VFS_DIR}/thread_suspend.cpp")
 target_include_directories(map_categories PRIVATE "${VISE_VFS_DIR}" "${VISE_VFS_DIR}/include")

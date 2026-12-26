@@ -35,6 +35,8 @@ std::string_view prefix(uintptr_t rva) noexcept {
         return "\x41\x56\x56\x57\x53\x48\x83\xEC\x28"sv;
     case 0x591A70:  // UI colour with style modifiers and opacity applied
         return "\x56\x57\x48\x83\xEC\x38\x48\x89\xD6\x48\x89\xCF"sv;
+    case 0x4037A10:  // UI picture by its key
+        return "\x41\x56\x56\x57\x53\x48\x83\xEC\x58\x48\x89\xCF\x4C\x89\xC1"sv;
     case 0x37580D0:  // Text lookup
         return "\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x55\x53\x48\x83\xEC\x78"sv;
     default:
