@@ -81,6 +81,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "netlost.h"
 #include "boomshield.h"
 #include "burst.h"
+#include "vehgun.h"
 #include "roster.h"
 #include "gamehud.h"
 #include "screenproj.h"
@@ -6127,13 +6128,14 @@ void playShot(uint16_t id, Remote& rm, const Remote::Ev& ev, uint64_t now) {
         uint32_t prevT = rm.sync.shotT;
         rm.sync.shotT = ev.t;
         uint32_t shownBefore = rm.sync.shown;
-        csync::shotPlay(id, rm, at, now);
+        const vehgun::Shot gun = vehgun::take(ev.data);
+        csync::shotPlay(id, rm, at, gun, now);
         // C3 (burst.h): the shots this SHOOT stands for besides its own, spread over the time its player took. Only
         // after a shot that was shown (not one skipped: its copy dead, or missing).
         int count = ev.data.size() >= 13 ? ev.data[12] : 1;
         if (count > 1 && rm.sync.shown != shownBefore) {
             uint32_t gap = prevT && tdiff(ev.t, prevT) > 0 ? static_cast<uint32_t>(tdiff(ev.t, prevT)) : 0;
-            csync::burstStart(id, rm, count, gap, at, now);
+            csync::burstStart(id, rm, count, gap, at, gun, now);
         }
     } else if (id != kMirrorId && rm.kind == ENTITY_PLAYER) {
         csync::shotSkipped(id, rm, SKIP_BAD);
@@ -9045,6 +9047,7 @@ void sendStage2(Ped me, uint64_t now) {
         std::vector<uint8_t> d(13);
         std::memcpy(d.data(), at, 12);
         d[12] = shotCount.take();
+        csync::addVehicleGun(me, d);
         if (connected) pushEvent(EVENT_SHOOT, d, now);
         if (connected) {
             ++g_ownShots.sent;

@@ -87,6 +87,7 @@ bool addExplosion(Vector3 at, int type) {
 
 boomshield::Shield g_shield;
 moved::Causes g_causes;  // what moves loose objects: explosions and shots, ours and the others' (movedsync.h)
+vehgun::Rounds g_rounds;  // the others' vehicles' shots fired here again (combatsync.h)
 blast::Blasts g_blasts;  // the others' explosions shown lately: which HURT is one's (combatsync.h)
 
 // The entity's explosion proof, on or off, its others left as they are. `was`: whether it had it.
@@ -195,6 +196,12 @@ void step(Ped me, uint64_t now) {
                 same->counted = true;
                 ++g_skipped;
             }
+            continue;
+        }
+        if (const uint32_t weapon = g_rounds.made(p, now)) {
+            g_seen.push_back({now, {p[0], p[1], p[2]}, true, true});
+            ++g_skipped;
+            logf("explosions: the rounds of the vehicle weapon 0x%08X blow up: not told, and shown as plain bullets from now on", weapon);
             continue;
         }
         g_seen.push_back({now, {p[0], p[1], p[2]}, false});

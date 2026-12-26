@@ -58,6 +58,59 @@ bool vehicle_model_flies(std::uint64_t model) {
     return VEHICLE::_0x535078529427C5E3(model) != FALSE || VEHICLE::_0x6241EB3F464A92E9(model) != FALSE;
 }
 
+bool vehicle_model_is_plane(std::uint64_t model) { return VEHICLE::_0x535078529427C5E3(model) != FALSE; }
+
+EntityRef vehicle_of_ped(EntityRef ped) {
+    const Entity v = PED::GET_VEHICLE_PED_IS_USING(Ped{ped.first, ped.second}, FALSE);
+    return {v.a, v.b};
+}
+
+// GET_CURRENT_PED_VEHICLE_WEAPON (ped, out; game+0x4A827E0): writes the u32 name of the vehicle weapon the ped's weapon
+// manager has in use (its +0x14C0), and says no when there is none.
+std::uint32_t vehicle_weapon_in_use(EntityRef ped) {
+    const Ped who{ped.first, ped.second};
+    alignas(16) std::uint64_t out[2] = {};
+    if (!WEAPON::GET_CURRENT_PED_VEHICLE_WEAPON(who, reinterpret_cast<Any>(out))) return 0;
+    const std::uint32_t weapon = static_cast<std::uint32_t>(out[0]);
+    if (!weapon || !WEAPON::IS_WEAPON_VALID(weapon) || PED::IS_PED_DOING_DRIVEBY(who)) return 0;
+    return weapon;
+}
+
+namespace {
+Vector3 vec3(const float v[3]) {
+    Vector3 r{};
+    r.x = v[0], r.y = v[1], r.z = v[2];
+    return r;
+}
+}  // namespace
+
+void seen_from_vehicle(EntityRef v, const float world[3], float local[3]) {
+    const Vector3 o = ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS(Vehicle{v.first, v.second}, vec3(world));
+    local[0] = o.x, local[1] = o.y, local[2] = o.z;
+}
+
+void from_vehicle_to_world(EntityRef v, const float local[3], float world[3]) {
+    const Vector3 w = ENTITY::GET_OFFSET_FROM_ENTITY_IN_WORLD_COORDS(Vehicle{v.first, v.second}, vec3(local));
+    world[0] = w.x, world[1] = w.y, world[2] = w.z;
+}
+
+std::uint32_t vehicle_bones(EntityRef v, const std::uint32_t* bones, int count) {
+    const Vehicle car{v.first, v.second};
+    std::uint32_t has = 0;
+    for (int i = 0; i < count && i < 32; ++i)
+        if (ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME(car, static_cast<int>(bones[i])) > 0) has |= 1u << i;
+    return has;
+}
+
+bool vehicle_bone_at(EntityRef v, std::uint32_t bone, float world[3]) {
+    const Vehicle car{v.first, v.second};
+    const int at = ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME(car, static_cast<int>(bone));
+    if (at <= 0) return false;
+    const Vector3 w = ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE(car, at);
+    world[0] = w.x, world[1] = w.y, world[2] = w.z;
+    return true;
+}
+
 void set_vehicle_draw_distance(EntityRef v, int metres) {
     ENTITY::SET_ENTITY_LOD_DIST(Vehicle{v.first, v.second}, metres);
 }
