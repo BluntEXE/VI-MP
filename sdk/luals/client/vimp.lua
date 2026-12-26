@@ -840,6 +840,14 @@ function SetDiscordRichPresenceAssetText(text) end
 ---@param url string #As in CreateDui.
 function SetDuiUrl(dui, url) end
 
+--- Holds one option of the player's own Interface settings while the resource runs.
+--- The player cannot change it meanwhile; their own choice comes back with nil, when the resource stops or when they leave. It comes before the server's vimp_game_* packs.
+---@param option string #The option, such as 'compass', 'minimap_size' or 'hit_markers' (docs/CLIENT-API.md lists them).
+---@param value? string|boolean|integer|nil #'on' or 'off' (or a boolean), or its number in the game (docs/CLIENT-API.md). nil lets go.
+---@return boolean #True once it is asked for.
+---@return string|nil #'unknown option', 'invalid value' or 'not available' when ok is false.
+function SetGameInterfaceOption(option, value) end
+
 --- Turns the game's idle camera on or off for the local player.
 --- Off unless a resource turns it on, and off again when that resource stops. Slow-motion crash and kill cameras stay off either way.
 ---@param enabled boolean #True lets the camera circle an idle player.

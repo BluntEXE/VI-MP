@@ -2100,6 +2100,23 @@
       "example": "SetNuiFocus(true, true)"
     },
     {
+      "name": "SetGameInterfaceOption",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "option", "type": "string", "desc": "The option, such as 'compass', 'minimap_size' or 'hit_markers' (docs/CLIENT-API.md lists them)."},
+        {"name": "value", "type": "string|boolean|integer|nil", "desc": "'on' or 'off' (or a boolean), or its number in the game (docs/CLIENT-API.md). nil lets go.", "optional": true}
+      ],
+      "returns": [
+        {"name": "ok", "type": "boolean", "desc": "True once it is asked for."},
+        {"name": "reason", "type": "string|nil", "desc": "'unknown option', 'invalid value' or 'not available' when ok is false."}
+      ],
+      "summary": "Holds one option of the player's own Interface settings while the resource runs.",
+      "notes": "The player cannot change it meanwhile; their own choice comes back with nil, when the resource stops or when they leave. It comes before the server's vimp_game_* packs.",
+      "example": "SetGameInterfaceOption('compass', hasCompass and 'on' or 'off')"
+    },
+    {
       "name": "SetNuiZindex",
       "category": "NUI",
       "side": "client",
