@@ -77,6 +77,8 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "gait.h"
 #include "turns.h"
 #include "taskgate.h"
+#include "tumble.h"
+#include "longfall.h"
 #include "player_spawn.h"
 #include "netlost.h"
 #include "boomshield.h"
@@ -1370,8 +1372,15 @@ struct Remote : anim::CopyFight {
     // Going down: since when its player is in a ragdoll, whether the copy went down (-1 not checked), and when it got up
     // (while down: when it was last put at its pose)
     taskgate::UpCut upCut;  // a get-up of the copy's that its player does not make
+    longfall::Fall longFall;  // the copy falls: kept at its player's height
+    gait::Storey storey;      // its player stands on something, it under it
+    gait::RunKick runKick;    // put into the running motion when it does not get going
+    gait::SlowRun slowRun;    // it is told to run and does not go at its player's speed
     uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
     Vehicle bailedFrom{};    // ...and that car
+    tumble::Roll roll;       // while down with a player that still slides
+    tumble::Glide glide;
+    tumble::Sunk sunk;       // while it lies or gets up: under the ground
     anim::GetUp getUp;       // while upAt, not down any more: its get-up animation
     uint64_t downEndAt = 0;  // told again to lie down: when its time ends (0: not waiting for that)
     uint64_t downAgain = 0;  // while down: when to look whether being put at its pose stood it up
@@ -3762,7 +3771,8 @@ bool keepStraight(Remote& rm, const float cur[3], float tx, float ty, float mbr,
         float lateral = std::fabs(ox * rm.psDir[1] - oy * rm.psDir[0]);
         // 20 deg; less than renewWhenLeft of the horizon left (40 % of it)
         float sp = entity_view::speed(rm.ped);
-        bool turned = cosA < std::cos(g_cfg.straightTurnDeg * 0.01745329252f), nearEnd = along < gait::renewWhenLeft(gait::horizon(sp));
+        // (not one that has only just been told to go and has not left yet: gait.h, leaveToSetOff)
+        bool turned = cosA < std::cos(g_cfg.straightTurnDeg * 0.01745329252f) && !gait::leaveToSetOff(sp, now - rm.psAt, cosA), nearEnd = along < gait::renewWhenLeft(gait::horizon(sp));
         renew = turned || nearEnd || lateral > 1.5f;
         why = turned ? 2 : (nearEnd ? 3 : 4);
     }
@@ -6123,6 +6133,51 @@ int taskGateAsk(Ped ped, taskgate::Cond c) {
 
 follow::OrderBudget g_orderBudget;  // reset every frame before the copies are driven
 
+// A copy that falls, alone or in a ragdoll, kept at its player's height (longfall.h).
+void fallFollow(uint16_t id, Remote& rm, const Pose& p, const Vector3& cur, uint64_t now) {
+    const float off[3] = {cur.x - p.pos[0], cur.y - p.pos[1], cur.z - p.pos[2]};
+    float vel[3] = {};
+    const bool was = rm.longFall.on;
+    const longfall::Do d = rm.longFall.step(off, p.vel, now, vel);
+    if (rm.longFall.on && !was) {
+        static uint32_t said = 0;
+        if (++said <= 8 || (said & (said - 1)) == 0)
+            logf("fall: player %u (%s): its copy falls %.1f m %s its player, %.1f m beside: kept with them (%u so far)", id, rm.name.c_str(),
+                 std::fabs(off[2]), off[2] < 0 ? "under" : "over", std::hypot(off[0], off[1]), said);
+    }
+    if (d == longfall::Do::LEAVE) return;
+    if (d == longfall::Do::PLACE) {
+        bb(id, "fall-place", p.pos);
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+        ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
+    }
+    ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(vel[0], vel[1], vel[2]));
+}
+
+// A copy into the running motion at once, at its player's speed (gait::RunKick). FORCE_PED_MOTION_STATE takes MotionState_Run
+// and _Sprint without a condition (game+0x3C93080), as it does the walk it gives before a jump; the order it has stays.
+void startRunning(uint16_t id, Remote& rm, const Pose& p, float own, float behindM, bool placed, uint64_t now) {
+    const float mps = std::hypot(p.vel[0], p.vel[1]);
+    bb(id, "run-kick", p.pos, mps);
+    vimp::gamehost::ped::set_running({rm.ped.a, rm.ped.b}, mps > gait::kSprintMps);
+    ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], 0.0f));
+    rm.runKick.given(now);
+    static int lines = 0;
+    if (lines < 40)
+        logf("run start: player %u (%s) runs at %.1f m/s, its copy %.1f m behind at %.1f%s: set running%s", id, rm.name.c_str(), mps, behindM, own,
+             placed ? ", just put there" : "", ++lines == 40 ? " (last such line)" : "");
+}
+
+// How rested a copy is and the most it can be, and, asked to, all of it given back. False: the game did not take it.
+bool guardedRest(Ped ped, bool give, float& had, float& most) {
+    __try {
+        had = vimp::gamehost::ped::stamina({ped.a, ped.b});
+        most = vimp::gamehost::ped::most_stamina({ped.a, ped.b});
+        if (give) vimp::gamehost::ped::rest({ped.a, ped.b});
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 // A SHOOT event the timeline has reached: a bullet of 0 damage from the copy (csync::shotPlay).
 void playShot(uint16_t id, Remote& rm, const Remote::Ev& ev, uint64_t now) {
     rm.lastShot = now;
@@ -6410,13 +6465,21 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             rm.psAt = 0;
             rm.psStopping = false;
             rm.standPending = false;
-            if (std::hypot(p.pos[0] - cur.x, p.pos[1] - cur.y) > g_cfg.teleportM && !pedread::read(rm.ped, pedread::State::in_any_vehicle)) {
+            if (pedread::read(rm.ped, pedread::State::in_any_vehicle)) return;
+            if (taskGateAsk(rm.ped, taskgate::DEAD) == taskgate::kNo && taskGateAsk(rm.ped, taskgate::FALLING) == taskgate::kYes) {
+                fallFollow(id, rm, p, cur, now);
+                return;
+            }
+            if (putBackUp(id, rm, p, now)) return;
+            // Up and down too: one that lay 100 m under its player was never put back.
+            if (std::hypot(p.pos[0] - cur.x, p.pos[1] - cur.y, p.pos[2] - cur.z) > g_cfg.teleportM) {
                 bb(id, "gate-place", p.pos);
                 ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
             }
             return;
         }
     }
+    rm.longFall.over();
     // Events, when the timeline reaches the moment they happened (one too late by 2 s is dropped).
     uint32_t rt = renderTime(rm, now);
     bool jumpNow = false;
@@ -6619,6 +6682,26 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     if (stanced) return;
     if (meleeRemote(id, rm, p, now)) return;
 
+    // Its player stands on a parked car, and it on the ground under them (gait.h, Storey).
+    if (rm.kind == ENTITY_PLAYER && !rm.meleeOn && !(p.flags & (F_SWIM | F_CLIMB | F_FALL | F_JUMP | F_VEHICLE)) && now - rm.lastJump > 1500) {
+        const float off[3] = {p.pos[0] - cur.x, p.pos[1] - cur.y, p.pos[2] - cur.z};
+        if (pedOrdersOk(rm.ped) && rm.storey.step(p.pos, off, p.vel[2], now)) {
+            bb(id, "storey", p.pos);
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0.0f, 0.0f, 0.0f));
+            forcePedUpdate(rm.ped);
+            rm.psAt = 0;
+            rm.prevZT = 0;
+            static int lines = 0;
+            if (lines < 60)
+                logf("height: player %u (%s) stands %.1f m %s its copy: put there (try %d)%s", id, rm.name.c_str(), std::fabs(off[2]),
+                     off[2] > 0 ? "over" : "under", rm.storey.tries, ++lines == 60 ? " (last such line)" : "");
+            return;
+        }
+    } else {
+        rm.storey.since = 0;
+    }
+
     // Where it is and how fast it falls (for blend: the vertical speed stays the game's).
     float zVel = 0;
     if (rm.prevZT && now > rm.prevZT) zVel = (cur.z - rm.prevZ) / (static_cast<float>(now - rm.prevZT) / 1000.0f);
@@ -6751,7 +6834,11 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         if (o.err > fk.teleportM) {
             // Placed from far: no speed kept from before (13-12: a copy placed by its player's car, which was still
             // going 13 m/s, flew 10 m off again each frame).
-            ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0.0f, 0.0f, 0.0f));
+            const float newest = rm.samples.empty() ? 0.0f : std::hypot(rm.samples.back().second.vel[0], rm.samples.back().second.vel[1]);
+            if (runner && !rm.meleeOn && gait::RunKick::runs(std::hypot(p.vel[0], p.vel[1]), newest))
+                startRunning(id, rm, p, entity_view::speed(rm.ped), o.err, true, now);  // it runs on from there
+            else
+                ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0.0f, 0.0f, 0.0f));
             if (id == kMirrorId || g_cfg.observe) { ++g_mstats.placed; ++g_mtotal.placed; }
             // One line per run of placings (349 lines in 20 s on 13-12): the first, then how many every 2 s.
             ++rm.farPlaced;
@@ -7067,6 +7154,36 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         if (k < 1.0f) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(ownVel[0] * k, ownVel[1] * k, ownVel[2]));
     }
     if (o.setVel) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(o.vel[0], o.vel[1], o.vel[2]));
+    // Its player runs and it does not get going (gait.h, RunKick). A fight's moves are its own.
+    {
+        const float own = entity_view::speed(rm.ped);
+        const bool told = runner && rm.psAt && !brakes && !aimHolds && !rm.psStopping && !rm.meleeOn && now - rm.lastJump > 1500;
+        if (rm.runKick.due(told, own, spNow, newestSp, o.behind, now) && pedOrdersOk(rm.ped)) startRunning(id, rm, p, own, o.behind, false, now);
+        else if (rm.runKick.looks(now)) {
+            static int lines = 0;
+            if (lines < 40)
+                logf("run start: player %u (%s): %llu ms on its copy goes %.1f m/s, its player %.1f, %.1f m behind%s", id, rm.name.c_str(),
+                     static_cast<unsigned long long>(gait::RunKick::kCheckMs), own, spNow, o.behind, ++lines == 40 ? " (last such line)" : "");
+        }
+    }
+    // It runs, told to go as fast as it can, and stays far slower than its player (gait.h, SlowRun).
+    if (rm.kind == ENTITY_PLAYER && id != kMirrorId) {
+        const bool told = runner && rm.psAt && !brakes && !aimHolds && !rm.psStopping && o.behind > 0.3f && std::fmin(spNow, newestSp) > gait::SlowRun::kPlayerMps;
+        const gait::SlowRun::Do slow = rm.slowRun.step(told, entity_view::speed(rm.ped), spNow, now);
+        if (slow != gait::SlowRun::NONE && pedOrdersOk(rm.ped)) {
+            float had = -1.0f, most = -1.0f;
+            const bool rest = slow == gait::SlowRun::REST;
+            guardedRest(rm.ped, rest, had, most);
+            logf("slow run: player %u (%s) runs at %.1f m/s, its copy at %.1f for %.0f s (pace %.2f, its player's health %d, stamina %.0f of %.0f, injured %d): %s", id,
+                 rm.name.c_str(), rm.slowRun.playerMps, rm.slowRun.ownMps, gait::SlowRun::kWatchMs / 1000.0f, straightMbr, rm.haveHealth ? rm.health : -1,
+                 had, most, (rm.motionShown.bits & anim::MB_INJURED) ? 1 : 0,
+                 rest ? "rested" : "made again");
+            if (!rest) {
+                deletePed(rm);
+                rm.nextSpawnTry = now;
+            }
+        }
+    }
 }
 
 // Name tags. The game's GET_SCREEN_COORD_FROM_WORLD_COORD answers in this build (screenproj.h) and is what
