@@ -741,6 +741,18 @@ bool show(uint32_t category, uint32_t heading, const std::vector<Row>& rows,
     }), heap, rollback);
 }
 
+bool allowEnter(bool on) noexcept {
+    if (!owner() || session.writing || session.laying) return false;
+    Heap heap;
+    const auto source = heap.source();
+    // Four bools share the word at +0x2C. This one is on at the sidebar and off on the list.
+    constexpr uint64_t word = kMapVmFields + 0x2C, button = kMapVmFields + 0x2F;
+    uint32_t value = 0;
+    if (!source || !heap.read_u32(source + word, value) || (value & 0xFEFEFEFEu)) return false;
+    const uint32_t next = (value & 0x00FFFFFFu) | (on ? 0x01000000u : 0u);
+    return next == value || (heap.write_u32(source + word, next) && heap.notify_field(source + button));
+}
+
 bool restore() noexcept {
     if (!owner() || session.writing || session.laying) return false;
     if (!session.shown) return true;

@@ -221,10 +221,12 @@ void process() {
         if (!map_heap::refresh() && ready) trace("stock map refresh unavailable");
         s.returnStock = false;
     }
-    if (!ready || !s.nav.root || !s.changed) return;
+    if (!ready || !s.nav.root) return;
+    // A row of ours that opens a group. The title only knows its own groups, and leaves the button off.
+    if (s.nav.inside) map_heap::allowEnter(!s.nav.group && s.nav.child());
+    if (!s.changed) return;
     s.changed = false;
     auto& nav = s.nav;
-    const auto& cat = s.data.nodes.at(nav.root);
     std::vector<Row> rows;
     for (auto item : nav.items) {
         if (item.child) {
@@ -236,7 +238,7 @@ void process() {
         }
         rows.push_back(item.row);
     }
-    if (rows.empty() || !map_heap::show(nav.current(), cat.label, rows, nav.focus, s.refocus)) {
+    if (rows.empty() || !map_heap::show(nav.current(), s.data.nodes.at(nav.current()).label, rows, nav.focus, s.refocus)) {
         if (ready) trace("strip skipped: tab=%u group=%u %s", nav.root, nav.group, map_heap::error());
         clearSelection();
         return;

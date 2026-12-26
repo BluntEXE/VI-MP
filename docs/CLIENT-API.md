@@ -734,7 +734,8 @@ it to see edits. Register the layout once per resource, then assign blips as you
   may share an icon and use different tints. The game still supplies opacity
   and the selection background.
 - `CreateMapGroup(tabId, id, label)` adds a selectable group to a custom tab. The tab includes its visible
-  groups' blips. Focusing a group previews its blips. Groups cannot contain other groups.
+  groups' blips. Focusing a group previews its blips, and opening it lists them under the group's name. Groups cannot
+  contain other groups.
 - `AddMapHeading(parentId, label)` inserts a section heading in a custom tab or group. Rows follow insertion
   order. Empty tabs, groups and sections are skipped.
 - `SetBlipMapGroup(handle, parentId)` moves a blip to one custom tab or group. Pass `nil` explicitly to
