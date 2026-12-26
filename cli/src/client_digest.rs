@@ -2,7 +2,7 @@
 //!
 //! Written on every release install (`update::install`) and by `tools/package-release.ps1`.
 //! Before copying into a game layer, `install_parts` checks that each source file still matches,
-//! so a swapped `vimp.asi` while the launcher is open cannot be used on Connect. The window keeps
+//! so a swapped `vimp.dll` while the launcher is open cannot be used on Connect. The window keeps
 //! read handles on those files (no write/delete share) for the same reason, and drops them before
 //! `vimp update` so the files can be renamed.
 
@@ -16,7 +16,7 @@ pub const MANIFEST: &str = "client.sha256";
 
 /// Relative paths inside the install folder (forward slashes, as in the zip).
 #[cfg(windows)]
-pub const TRACKED: &[&str] = &["vimp.asi", "loader/xinput1_4.dll", "vimp_stream.dll"];
+pub const TRACKED: &[&str] = &["vimp.dll", "loader/xinput1_4.dll"];
 #[cfg(not(windows))]
 pub const TRACKED: &[&str] = &["mod.toml", "libvimp_mod.so", "vimp-linux-helper", "vimp-linux-nui", "v8/libvimp_js.so"];
 
@@ -125,7 +125,10 @@ fn verify_file(install_dir: &Path, rel_key: &str, path: &Path) -> Result<(), Str
         ));
     }
     let m = load(install_dir)?;
-    let Some(want) = m.get(rel_key) else {
+    // The updater of a VI:MP from before vimp.dll wrote the list of the release it put here: it knows the client as
+    // vimp.asi, the same file under its older name (tools/package-release.ps1).
+    let older_name = || if rel_key == "vimp.dll" { m.get("vimp.asi") } else { None };
+    let Some(want) = m.get(rel_key).or_else(older_name) else {
         return Ok(());
     };
     let have = sha256_file(path)?;
@@ -181,16 +184,35 @@ mod tests {
     #[test]
     fn manifest_round_trips() {
         let d = tmp("rt");
+        if cfg!(windows) {
+        std::fs::write(d.join("vimp.dll"), b"asi").unwrap();
+        // The one for older launchers: this one does not install it, so it is not on its list.
+        std::fs::write(d.join("ViceHook.dll"), b"compat").unwrap();
+        std::fs::write(d.join("loader").join("xinput1_4.dll"), b"ldr").unwrap();
+        } else {
         for key in TRACKED.iter().take(3) {
             std::fs::write(rel_path(&d, key), key.as_bytes()).unwrap();
         }
+        }
         write_digest(&d).unwrap();
         let m = load(&d).unwrap();
+        if cfg!(windows) {
+        assert_eq!(m.len(), 2);
+        verify_source(&d, "vimp.dll", &d.join("vimp.dll")).unwrap();
+        std::fs::write(d.join("vimp.dll"), b"tampered").unwrap();
+        assert!(verify_source(&d, "vimp.dll", &d.join("vimp.dll")).unwrap_err().contains("does not match"));
+        // Written by an older version's updater, which knows the client as vimp.asi.
+        std::fs::write(manifest_path(&d), std::fs::read_to_string(manifest_path(&d)).unwrap().replace("vimp.dll", "vimp.asi")).unwrap();
+        assert!(verify_source(&d, "vimp.dll", &d.join("vimp.dll")).unwrap_err().contains("does not match"));
+        std::fs::write(d.join("vimp.dll"), b"asi").unwrap();
+        verify_source(&d, "vimp.dll", &d.join("vimp.dll")).unwrap();
+        } else {
         assert_eq!(m.len(), 3);
         let first = TRACKED[0];
         verify_source(&d, first, &rel_path(&d, first)).unwrap();
         std::fs::write(rel_path(&d, first), b"tampered").unwrap();
         assert!(verify_source(&d, first, &rel_path(&d, first)).unwrap_err().contains("does not match"));
+        }
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -210,10 +232,10 @@ mod tests {
         std::fs::create_dir_all(&target).unwrap();
         std::fs::write(d.join("Cargo.toml"), b"[package]\n").unwrap();
         std::fs::write(target.join("vimp.exe"), b"x").unwrap();
-        let f = target.join("vimp.asi");
+        let f = target.join("vimp.dll");
         std::fs::write(&f, b"x").unwrap();
         assert!(dev_build(&target));
-        verify_file(&target, "vimp.asi", &f).unwrap();
+        verify_file(&target, "vimp.dll", &f).unwrap();
         let _ = std::fs::remove_dir_all(&d);
     }
 }

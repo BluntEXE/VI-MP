@@ -1,4 +1,4 @@
-// VI:MP's client scripts: the client side of FiveM-style resources, run in vimp.asi.
+// VI:MP's client scripts: the client side of FiveM-style resources, run in vimp.dll.
 // One Lua 5.4 state per resource, with the FiveM API of server/src/prelude.lua (the same file the
 // server runs), natives by FiveM name (natives_fivem.inc), and the network through vimp.cpp.
 //
@@ -221,7 +221,7 @@ struct Env {
     std::string nuiHost;
     // In-game pages: drawn in the game's window (nui_surface.h). On; false only in tests.
     bool nuiIngame = true;
-    // The page's cursor: auto 0, windows 1, own 2 (nui_surface.h). vimp.asi uses auto.
+    // The page's cursor: auto 0, windows 1, own 2 (nui_surface.h). vimp.dll uses auto.
     int nuiCursor = 0;
     // Frame (true) or overlay: how in-game pages are drawn first (nui.h); the frame falls back to the overlay itself.
     bool nuiFrame = true;
@@ -243,8 +243,8 @@ struct Env {
     void (*blockPause)() = nullptr;
     void (*openFrontend)(bool settings) = nullptr;
     float (*measureResourceText)(const std::string& text, float size) = nullptr;
-    // scripts=0 in vimp.ini: onBlob takes nothing.
-    bool enabled = true;
+    // GetVimpDrawSize: the game window in the design pixels resources draw with (ui_scale applied).
+    void (*resourceDrawSize)(float& width, float& height) = nullptr;
     bool js = false;
     std::string jsDir;
     bool cs = false;

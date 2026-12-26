@@ -286,7 +286,7 @@ The command runs once the script that asked has returned, so a resource may rest
 | ACE permissions | done (`server/src/ace.rs`) |
 | FiveM's limits on events from clients (`rateLimiter_netEvent*`) | done (`server/src/ratelimit.rs`) |
 | Kick and ban: console, chat commands with ACE, `bans.json`, TempBanPlayer (10 minutes) | done (`server/src/bans.rs`, `admin.rs`) |
-| Client scripts in vimp.asi | done (`client/scripts.cpp`) |
+| Client scripts in vimp.dll | done (`client/scripts.cpp`) |
 | JS scripts | no (skipped with a warning) |
 | Voice (Mumble* functions) | state only, no audio yet |
 | NUI (resource HTML pages) | done: a WebView2 window over the game (`docs/NUI.md`) |
@@ -618,7 +618,7 @@ end)
 ## On the wire
 
 Client files, events, state bags and replicated convars travel as *blobs* (`docs/PROTOCOL.md`). The server only
-sends them to a vimp.asi that said HELLO_SCRIPTS.
+sends them to a vimp.dll that said HELLO_SCRIPTS.
 
 On the client, `vimp_client_player_blips` is gone (the playerblips resource has no script now): `GetConvar` gives
 the default you pass.

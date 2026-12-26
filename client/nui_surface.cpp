@@ -26,6 +26,7 @@
 #include <shellscalingapi.h>  // GetDpiForMonitor
 
 #include "nui_surface.h"
+#include "datadir.h"
 
 #include "gamewindow.h"
 #include "mouseblock.h"
@@ -581,7 +582,7 @@ void hookGame(HWND game) {
     if (!tid || tid == g_hookThread) return;
     unhook();
     // No module: the thread is this process's and so is the hook procedure. Naming our module would make Windows
-    // hold a reference to it, so when the host reloads its plugins the old vimp.asi never unloads (no
+    // hold a reference to it, so when the host reloads its plugins the old client never unloads (no
     // DLL_PROCESS_DETACH): two copies would stay connected to the server and keep taking turns.
     g_hook = SetWindowsHookExW(WH_GETMESSAGE, getMessageHook, nullptr, tid);
     if (g_hook) {
@@ -766,15 +767,11 @@ HWND makeWindow(const wchar_t* cls, HINSTANCE inst) {
                            WS_POPUP, 0, 0, 1, 1, nullptr, nullptr, inst, nullptr);
 }
 
-// The file a session leaves beside vimp.asi while drawing in the game's frame is new to this PC: deleted once it is
+// The file a session leaves in the client's data folder (datadir.h) while drawing in the game's frame is new to this PC: deleted once it is
 // confirmed (kConfirmDraws frames) or given up cleanly. Still there at the next start: that session crashed, froze or
 // was killed during the trial, and the pages go to the overlay window until the file is deleted.
 std::wstring trialMark() {
-    wchar_t path[MAX_PATH] = {};
-    const DWORD n = GetModuleFileNameW(selfModule(), path, MAX_PATH);
-    std::wstring p(path, n);
-    p = p.substr(0, p.find_last_of(L"\\/") + 1);
-    return p + L"vimp-nui-frame-trial.txt";
+    return datadir::of(selfModule()) + L"vimp-nui-frame-trial.txt";
 }
 // This run of the game: its process and when it started (process numbers come back).
 std::string markId() {

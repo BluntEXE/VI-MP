@@ -411,7 +411,7 @@ struct Client {
             w.put<uint8_t>(0);  // install key (empty)
             w.put<uint8_t>(0);  // password (empty)
             w.put<uint64_t>(session);
-            // Our version, as vimp.asi sends it: a server with vimp_min_client_version (its own version by
+            // Our version, as vimp.dll sends it: a server with vimp_min_client_version (its own version by
             // default) turns one that says none or an older one away.
             const char* ver = VIMP_VERSION_STR;
             w.put<uint8_t>(static_cast<uint8_t>(std::strlen(ver)));

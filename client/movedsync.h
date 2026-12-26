@@ -204,6 +204,8 @@ void look(Ped me, uint64_t now) {
         }, g.budget, now);
         moving += s.t.phase == Phase::Ours;
         if (say == Say::Nothing) continue;
+        if (!isDoor(s.ref, s.skip)) return fault("GET_DOOR_FROM_ENTITY");
+        if (s.skip) continue;  // a door just made was none yet when first asked: doorsync.h has it
         Msg m;
         m.model = s.model;
         std::memcpy(m.home, s.t.home, 12);

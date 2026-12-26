@@ -12,10 +12,12 @@ using namespace doors;
 namespace gh = vimp::gamehost;
 constexpr float kShowM = 80.f;      // theirs
 constexpr size_t kMostRecs = 1024;  // as the server
+constexpr uint8_t kAsks = 15;       // of one object, a look each: 3 s
 
-struct Seen {  // an object of the pool, asked once whether it is a door
+struct Seen {  // an object of the pool, asked whether it is a door: again for a while, as a door just made is none yet
     Entity ref{};
     uint64_t door = 0;
+    uint8_t asked = 0;
     uint32_t look = 0;
 };
 struct Known {
@@ -156,8 +158,11 @@ void look(Ped me, uint64_t now) {
         if (f == g.seen.end()) {
             Seen s;
             if (!clearworld::refOf(p, s.ref)) continue;
-            if (!idOf(s.ref, s.door)) return fault("asking whether an object is a door");
             f = g.seen.emplace(p, s).first;
+        }
+        if (!f->second.door && f->second.asked < kAsks) {
+            ++f->second.asked;
+            if (!idOf(f->second.ref, f->second.door)) return fault("asking whether an object is a door");
         }
         f->second.look = g.looks;
         const uint64_t id = f->second.door;

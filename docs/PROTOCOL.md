@@ -98,7 +98,7 @@ Nodes:
 | 2 | APPEARANCE | u64 model key, u64 outfit (0: unknown) | the owner, when it changes |
 | 3 | WEAPON | u64 weapon (0: unarmed), u8 flags (bit 0 aiming); while aiming also f32 x, y, z (where it aims) | the owner, when it changes and the new weapon has lasted 200 ms (a passenger's game can flip it every frame; client/aim.h, OwnWeapon); the weapon is the game's item hash (low 32 bits; client/weaponsync.h maps an info hash back to its item and sends empty hands as 0) |
 | 4 | VEHICLE | u16 vehicle net (0: on foot), i8 seat (-1 driver) | the owner, when it changes |
-| 5 | HEALTH | i16 health, u8 dead; then, after 0.3.8, for a player u8 life (one more at each respawn, see [PvP](#pvp)) | the owner, when it changes (at most 4 times a second; a death or a respawn at once) |
+| 5 | HEALTH | i16 health, u8 dead; then, after 0.3.8, for a player u8 life (one more at each respawn, see [PvP](#pvp)); then, after 0.4.0-beta.1, i16 the most health they can have | the owner, when it changes (at most 4 times a second; a death or a respawn at once) |
 | 6 | MOTION | u8 motion, u8 bits, u16 vehicle net, i8 seat; then (0.2.8) u32 t | the owner, when it changes (at most 10 times a second) |
 | 7 | CONTROLS | i8 steering (-127..127), u8 throttle, u8 brake, u8 handbrake (0..255); then, after 0.3.9 and only while backing up, u8 how hard (0..255; the throttle is 0 then) | a vehicle's owner while driving it, when they change (at most 10 times a second) and once a second besides; versioned per vehicle; a receiver writes them into the car's copy |
 | 8 | VEHSTATE | u8 doors open, u8 doors broken, u8 tyres burst, u8 windows gone (bit = index), u8 body health x 250, u8 engine health x 250, u8 flags (see below), u32 preset (0: not known) | a vehicle's owner, when it changes |
@@ -667,8 +667,8 @@ blobs: shots stay shown, nothing is hurt. Health and damage are in the game's ow
   on its ped or car, or that one of its shots passed by; elaaabozak's VI-MP filter; since 0.2.7
   also one on a copy within reach while its ped fights in melee). A blow with bare fists goes with the unarmed hash
   0xA2719263 (not 0), so the victim's game takes it as a blow (a cry and a small push). A blow that wounds or
-  knocks out sets the copy's health to a third of its most, or to 10, and may do it twice; it goes as one damage, down to
-  that health (100 from 150), and the health the game gives a copy that wakes up is no damage.
+  knocks out sets the copy's health to a third of its most, or to 10, and may do it twice; it goes as one hard
+  blow of 30 (a blow that kills the copy goes whole), and the health the game gives a copy that wakes up is no damage.
 - The stun gun (C17; `client/stun.h`) needs no message of its own. Its shot can take no health, or 1 point, which is not
   told as damage: the shooter's game then sends, once per shot, a HIT of damage 1 with the stun gun's hash
   (`weaponspec_special_stungun_default`) when the shot's line met the copy, or the game says the copy is being stunned.
@@ -856,7 +856,7 @@ A server checks which program files its players' games have loaded (`client/inte
 It is always on; an older client or server takes no part.
 
 - After WELCOME the client says HELLO_INTEGRITY. The server answers the same, and the client then sends INTEGRITY:
-  every `.asi`, `.dll` and `.exe` in the mods folder (where `vimp.asi` is, and one folder down), loaded or not,
+  every `.asi`, `.dll` and `.exe` in the mods folder (where `vimp.dll` is, and one folder down), loaded or not,
   and every module loaded into the game from outside Windows' own folder. It reads the list again about a second
   after a file comes into mods or a DLL is loaded, and every 30 s, and sends it again only when it changed.
 - A file is: its place (1 the mods folder, 2 the game layer's own folders, 3 anywhere else), its flags (bit 0
@@ -893,7 +893,7 @@ It is always on; an older client or server takes no part.
   that does not answer or does not send them.
 - A player whose address is the server's own machine (loopback) is never put out for its files: the log says what
   would have been refused.
-- The report is the client's word. It finds a trainer dropped in mods, a changed `vimp.asi` and a DLL injected into
+- The report is the client's word. It finds a trainer dropped in mods, a changed `vimp.dll` and a DLL injected into
   an unchanged game; a client changed to lie passes. What players may do is decided by the server's own checks.
 
 ## Per-server keys
@@ -1050,8 +1050,8 @@ Optional `SNAPSHOT` tail `SNAP_ACK` (`u8 2`, `u32 upto`, `u32 mask`) rides after
 | 47 | `HELLO_CRIME` | empty | both ways (S17–S21) |
 | 48 | `CRIME_EVENT` | `u8 kind` (1..6 robbery/register/safe/alarm), `u32 loc_hash`, `f32 x, y, z`, `u8 state`, `u16 actor_net` | both ways (S17–S21). An alarm (6) is told by the game that has the car: `loc_hash` is its net id with `0xA1A00000` over it, `state` 1 as it starts and 0 as it ends. A receiver sounds that car's copy (START_VEHICLE_ALARM), also one made up to 30 s later. Who joins is told of the alarms that began less than 30 s ago |
 | 49 | `HELLO_KEYS` | `u8 state`: 0 a license of its own here, 1 its license from before, linked now, 2 its license, by the server key linked before | server -> client, after WELCOME, to a game whose HELLO ended with a server key ([Per-server keys](#per-server-keys)) |
-| 50 | `HELLO_JS` | empty | client -> server, before HELLO_SCRIPTS: it runs JavaScript client scripts (a vimp.asi built with `VIMP_JS`, `js=1` in its vimp.ini; docs/JAVASCRIPT.md). Its START then lists a resource's `.js` client scripts with the `.lua` ones, in the manifest's order. An older server ignores it and lists only the `.lua` ones |
-| 51 | `HELLO_CS` | empty | client -> server, before HELLO_SCRIPTS: it runs C# client scripts (a vimp.asi built with `VIMP_CSHARP`, with .NET and the box it runs in at hand; docs/CSHARP.md). Its START then lists a resource's `.net.dll` client scripts too, in the manifest's order. An older server ignores it and lists none of them |
+| 50 | `HELLO_JS` | empty | client -> server, before HELLO_SCRIPTS: it runs JavaScript client scripts (a vimp.dll built with `VIMP_JS`, `js=1` in its vimp.ini; docs/JAVASCRIPT.md). Its START then lists a resource's `.js` client scripts with the `.lua` ones, in the manifest's order. An older server ignores it and lists only the `.lua` ones |
+| 51 | `HELLO_CS` | empty | client -> server, before HELLO_SCRIPTS: it runs C# client scripts (a vimp.dll built with `VIMP_CSHARP`, with .NET and the box it runs in at hand; docs/CSHARP.md). Its START then lists a resource's `.net.dll` client scripts too, in the manifest's order. An older server ignores it and lists none of them |
 
 `HELLO_NPCS` (27) server flags byte adds bit 1 (`NPCS_HANDOVER = 2`) when `vimp_npc_handover` is enabled.
 

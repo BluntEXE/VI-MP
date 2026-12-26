@@ -5301,7 +5301,7 @@
       ],
       "returns": [],
       "summary": "Places the local player into a voice channel.",
-      "notes": "Handed to vimp.asi's Opus voice engine once per frame when changed.",
+      "notes": "Handed to vimp.dll's Opus voice engine once per frame when changed.",
       "example": "MumbleSetVoiceChannel(10)"
     },
     {

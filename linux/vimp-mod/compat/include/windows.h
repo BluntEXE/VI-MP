@@ -128,6 +128,17 @@ typedef union {
 #define VK_OEM_6 0xDD
 #define VK_OEM_7 0xDE
 #include <cwctype>
+// client/datadir.h: paths here are UTF-8 and have no short names.
+#define WC_NO_BEST_FIT_CHARS 0x400
+inline unsigned GetACP() { return CP_UTF8; }
+inline DWORD GetShortPathNameW(const wchar_t *, wchar_t *, DWORD) { return 0; }
+inline int _wcsicmp(const wchar_t *a, const wchar_t *b) {
+    for (;; ++a, ++b) {
+        const wint_t x = towlower(*a), y = towlower(*b);
+        if (x != y) return x < y ? -1 : 1;
+        if (!x) return 0;
+    }
+}
 inline int _wcsnicmp(const wchar_t *a, const wchar_t *b, size_t n) {
     for (size_t i = 0; i < n; ++i) {
         const wint_t x = towlower(a[i]), y = towlower(b[i]);

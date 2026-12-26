@@ -17,7 +17,7 @@ how to build, run and test the code.
 |---|---|---|
 | `proto/`, `server/`, `bot/`, `tools/netbench/` (Rust) | yes | yes |
 | `cli/` (`vimp.exe`: launcher window, CLI, updater) | yes | yes, for PengVIn (the window needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev`; the updater takes the `VI-MP-client-v<version>-linux-x64.tar.gz` of a release) |
-| `client/` (`vimp.asi`, C++ with MSVC) | yes | no |
+| `client/` (`vimp.dll`, C++ with MSVC) | yes | no |
 
 The native Linux client (`linux/`, for PengVIn) builds with CMake and Cargo; its page helper `vimp-linux-nui`
 needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` and is skipped when they are missing; the mod needs `libopus-dev` to build
@@ -29,7 +29,7 @@ needs Windows, and anything that changes what players see needs a run in the gam
 ## What you need
 
 - Rust (cargo) and Visual Studio 2022 Build Tools with CMake (MSVC).
-- What joins `vimp.asi` to the game is part of the client, in [`client/host`](../client/host/host.h): nothing to
+- What joins `vimp.dll` to the game is part of the client, in [`client/host`](../client/host/host.h): nothing to
   download. The client's CMake fetches MinHook 1.3.3, which it uses to hook the game.
   To check in the game that the scripts tick on every frame, also after a player model change and a teleport, compare
   `Wait(0)` iterations with the change in `GetFrameCount()`: close to the number of frames, never more.
@@ -65,11 +65,11 @@ tools\install.cmd C:\larp
      |
      +-- cargo build --release ........ target\release\vimp.exe, vimp-server.exe, vimp-bot.exe
      +-- cargo test --release
-     +-- cmake client\ (x64) .......... build\client\Release\vimp.asi (and loader\xinput1_4.dll)
+     +-- cmake client\ (x64) .......... build\client\Release\vimp.dll (and loader\xinput1_4.dll)
 ```
 
-`install.cmd` copies `vimp.asi` and `vimp.ini` into `<larp>\mods\`. To take VI:MP out, delete those
-two files. A `vimp.exe` built from the repo does the same by itself when its window opens
+`install.cmd` copies `vimp.dll` into `<larp>\mods\`, and `vimp.ini` into `%APPDATA%\ViMP\client` if there is none
+([where the client keeps its files](RUNTIMES.md#the-clients-files)). To take VI:MP out, delete `vimp.dll`. A `vimp.exe` built from the repo does the same by itself when its window opens
 (`target\release\vimp.exe`: double click, or `vimp window` from a terminal).
 
 ## Tests
@@ -149,7 +149,7 @@ tools\test-bots.cmd
 
 starts `vimp-server` on 127.0.0.1:7788 and three bots that wait for you, then walk in circles a few metres from where
 you stand. Start the game; the badge in the corner turns green and the player list (F3) shows them once they are
-there. `<larp>\mods\vimp.log` says what the client did; the server window prints joins, leaves and traffic.
+there. `%APPDATA%\ViMP\client\vimp.log` says what the client did; the server window prints joins, leaves and traffic.
 
 The client writes a trace of what it does ([TRACE.md](TRACE.md)); [SYNC-TEST-CHECKLIST.md](SYNC-TEST-CHECKLIST.md)
 lists what to check in the game for each sync feature.
@@ -176,7 +176,7 @@ The installer is built from that folder with Inno Setup ([INSTALLER.md](INSTALLE
 
 ```text
 VI-MP/
-|-- client/         vimp.asi, the in-game client (C++; host/ joins it to the game), vimp.ini.example
+|-- client/         vimp.dll, the in-game client (C++; host/ joins it to the game), vimp.ini.example
 |-- server/         vimp-server, the dedicated server (Rust; Lua resources through mlua)
 |-- proto/          the wire protocol both sides share
 |-- cli/            vimp.exe: the launcher window and the `vimp` command line

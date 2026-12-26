@@ -561,7 +561,7 @@ function MumbleSetSubmixForServerId(serverId, submixId) end
 function MumbleSetTalkerProximity(distance) end
 
 --- Places the local player into a voice channel.
---- Handed to vimp.asi's Opus voice engine once per frame when changed.
+--- Handed to vimp.dll's Opus voice engine once per frame when changed.
 ---@param channel integer #Voice channel ID (0 = default/none).
 function MumbleSetVoiceChannel(channel) end
 

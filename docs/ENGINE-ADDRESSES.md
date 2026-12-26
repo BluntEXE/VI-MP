@@ -637,8 +637,8 @@ document (`pause_menu/screens/root/pause_menu_main`, RBF0) each time it opens; w
 built in (`client/third_party/modsdk/pause_menu.cpp`), and take the events of our entries. Two inline hooks
 (MinHook, the copy `client/host` uses), after the build check and the first bytes below; either check failing, or `modsdk.dll` in the game (its
 loader hooks the same two for its own Mods entry), leaves both unhooked with one `pause menu:` line in `vimp.log`.
-Removed again when `vimp.asi` unloads while the game goes on. The hooks call through a small table the game shares
-(a named mapping of the process): a loader that loads `vimp.asi` again can leave the first one in memory with
+Removed again when `vimp.dll` unloads while the game goes on. The hooks call through a small table the game shares
+(a named mapping of the process): a loader that loads `vimp.dll` again can leave the first one in memory with
 its hooks, and the next copy then puts its own functions in that table instead of hooking again.
 
 Source: [modsdk](https://git.gtahub.st/jack/mod-sdk) (MIT), `game/gta6/mods_menu_hooks.cpp` and
@@ -782,6 +782,17 @@ way round it: with it the blow knocked the copy out, and the mark was there all 
 line in `vimp.log`. Reads and calls are inside an SEH guard; a fault turns it off for the session. The wound is ended only
 on a copy that is not knocked out and whose player is alive and on their feet (`combat::endsWound`), and the copy's health
 is put back to what it was.
+
+## The end of a car's alarm (`client/crimesync.h`)
+
+Game build 1.0.2.1, seen in the game with a bot (2026-12-26). No native ends an alarm that sounds: `SET_VEHICLE_ALARM`
+with false only says that the car has none.
+
+| RVA | Signature in the client | Use |
+|---|---|---|
+| `0x0570DE40` | `kAskAlarm` | `(vehicle, ms, no end, 0)`: asks the game for the time an alarm sounds, as `START_VEHICLE_ALARM` does. With no time it ends the one that sounds. |
+
+The first 16 bytes are compared before each call; with others, the copy's alarm sounds to its end.
 
 ## A vehicle's controls, indicators and burnout (`client/animsync.h`, `client/vehsync.h`)
 
@@ -953,7 +964,7 @@ The camera a player picks while driving, `0x5B5279AC`, is left to the game. Addr
 
 Each context entry's metadata pointer is at `*(void**)ctx` (32-bit hash at `meta + 0x00`) and its condition-result
 pointer is at `ctx + 0x28`. Pointing it at a zero byte of the client keeps `ctx + 0x18` intact, so a context already
-running ends cleanly. The array is read again each frame, and every pointer goes back before `vimp.asi` unloads. Any
+running ends cleanly. The array is read again each frame, and every pointer goes back before `vimp.dll` unloads. Any
 signature mismatch or SEH fault leaves the cinematic contexts untouched.
 
 ## A train's cars (`client/trainsync.h`)

@@ -1,6 +1,6 @@
 # Client Reference (API, Natives, NUI, Voice, Console & `vimp.ini`)
 
-Complete reference for client-side Lua scripting, GTA VI natives, NUI web pages, voice chat, the F8 developer console, and `vimp.ini` settings in `vimp.asi`.
+Complete reference for client-side Lua scripting, GTA VI natives, NUI web pages, voice chat, the F8 developer console, and `vimp.ini` settings in `vimp.dll`.
 
 Interactive searchable reference for all client APIs and 6,829 GTA VI game natives: **[vimp.app/natives](https://vimp.app/natives)**.
 For server-side scripting, events, console commands, and `server.cfg`, see [SERVER-API.md](SERVER-API.md) and [NATIVES.md](NATIVES.md).
@@ -23,7 +23,7 @@ For server-side scripting, events, console commands, and `server.cfg`, see [SERV
 
 ## Client scripting runtime & security sandbox
 
-Client scripts are downloaded from whichever server a player joins, so `vimp.asi` runs each resource in an isolated, sandboxed **CfxLua (Lua 5.4 + LuaGLM)** state:
+Client scripts are downloaded from whichever server a player joins, so `vimp.dll` runs each resource in an isolated, sandboxed **CfxLua (Lua 5.4 + LuaGLM)** state:
 
 - **Allowed standard libraries:** base, `coroutine`, `table`, `string`, `math`, `utf8`; `os` (`clock`, `date`, `time`, `difftime` only); `debug` (`traceback` only).
 - **Blocked:** `io`, `package`, `require`, `dofile`, `loadfile`, `string.dump`, FFI, and binary Lua bytecode chunks (`load` enforces text mode `'t'`).
@@ -32,7 +32,6 @@ Client scripts are downloaded from whichever server a player joins, so `vimp.asi
 - **Time and memory:** a call into a script that uses the processor for more than 10 seconds, such as an endless loop, is
   stopped with an error (`stopped: it ran for more than 10 seconds`), and the resource goes on. `Wait` ends the call, so
   a thread that waits runs for ever. The Lua of all resources together holds at most 1 GB.
-- **Opt-out switch:** setting `scripts=0` in `vimp.ini` disables downloading and running all server scripts.
 - **Native call safety:** `Citizen.InvokeNative` only allows native IDs present in `client/natives_fivem.inc`; untyped (`any`) numeric arguments are truncated to 32 bits and rejected if they address committed process memory; strings are copied into a guarded 4 MB arena. A few natives whose parameters in the table are wrong and hang the game are refused with a Lua error, by name and through `InvokeNative` alike: `SetAmmoInClip` (`client/scripts.cpp`, `kRefusedNatives`). `SetEntityHealth` does nothing on an animal that nothing has hurt yet: the game would hang. `ApplyDamageToPed(ped, damage, -1, 0, true, 0)` works on most of them.
 
 All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `SetTimeout`, `ClearTimeout`, `promise.new`, `Citizen.Await`, `AddEventHandler`, `RemoveEventHandler`, `RegisterNetEvent`, `TriggerEvent`, `exports`, `GlobalState`, `Player`, `Entity`, `AddStateBagChangeHandler`, `GetConvar*`, `AddConvarChangeListener`, `RegisterCommand`, `ExecuteCommand`, `LoadResourceFile`, `GetCurrentResourceName`, `IsDuplicityVersion`, `IsVimp`, `GetGameName`, `GetGameTimer`, `GetVimpServerTime`, `GetHashKey`/`joaat`, `vector2/3/4`/`quat`, `msgpack`, `json`) are also available on the client.
@@ -40,7 +39,7 @@ All shared APIs from [SERVER-API.md](SERVER-API.md) (`CreateThread`, `Wait`, `Se
 ### Shared server clock
 
 `GetVimpServerTime()` returns the server's clock in ms (see [SERVER-API.md](SERVER-API.md#resources--utilities-shared)),
-or `nil` until the game has heard from the server. It is the clock `vimp.asi` stamps and draws every pose with, so a
+or `nil` until the game has heard from the server. It is the clock `vimp.dll` stamps and draws every pose with, so a
 script that schedules with it lines up with what the player sees of the others.
 
 - **How it is estimated:** the game pings the server once a second. Of the last 8 answers it takes the one with the
@@ -62,7 +61,7 @@ end)
 
 ## Calling GTA VI game natives
 
-`vimp.asi` exposes **6,829** GTA VI natives (Xbox Series build `1.0.2.1`):
+`vimp.dll` exposes **6,829** GTA VI natives (Xbox Series build `1.0.2.1`):
 
 ```lua
 local ped = PlayerPedId()
@@ -835,8 +834,7 @@ stream-out, replacements or reconnects. A bare bag name does not identify an ent
 
 ### Resource drawing
 
-Client Lua can draw text, rectangles and slanted plates over the game (the `voice` resource's HUD uses it). Always on; it does
-not run with `scripts=0`.
+Client Lua can draw text, rectangles and slanted plates over the game (the `voice` resource's HUD uses it). Always on.
 
 | Function | Arguments | Returns |
 |---|---|---|
@@ -844,6 +842,7 @@ not run with `scripts=0`.
 | `MeasureVimpText(text, size, font)` | Same text, size and font as above | Width in design pixels |
 | `DrawVimpRect(x, y, width, height, colour, alpha)` | Top-left position, dimensions, RGB, opacity | — |
 | `DrawVimpPlate(x, y, width, height, colour, alpha)` | Top-left position, dimensions including the slanted right end, RGB, opacity | — |
+| `GetVimpDrawSize()` | none | Width and height of the game window in design pixels |
 
 Coordinates and dimensions are 1080p design pixels from the top left; the core applies the current `ui_scale`
 and window height. Positions may be -8192 to 8192; dimensions 0 to 8192; text size 6 to 200. Colour is an
@@ -854,8 +853,12 @@ chat, not a texture per string; measurement is an approximation of its width.
 Plates too narrow for their slanted end are drawn as rectangles; zero width or height draws nothing. On older
 clients, check `if DrawVimpPlate then ... end` before calling it.
 
-All four calls share a limit of 256 per frame across resources; exceeding it or passing invalid arguments raises
-a Lua error. Draws are submitted in call order after the built-in HUD and voice UI, before settings and the F8
+The window is 1920 by 1080 design pixels only at 16:9 with `ui_scale` 1: at 0.75 it is 2560 by 1440, and an
+ultrawide one is wider. Measure from `GetVimpDrawSize()` to stay at the right or bottom edge. Older clients do not
+have it: `local w, h = 1920, 1080; if GetVimpDrawSize then w, h = GetVimpDrawSize() end`.
+
+The three draws and the measurement share a limit of 256 per frame across resources; exceeding it or passing
+invalid arguments raises a Lua error. Draws are submitted in call order after the built-in HUD and voice UI, before settings and the F8
 console. They are hidden with the HUD while the pause menu is up. Draw again each frame: queued draws are
 discarded when the resource stops, the session resets, or the next frame begins.
 
@@ -902,14 +905,13 @@ Keys beginning `__vimp_setting:` are reserved for these settings and cannot be a
 Resources already using that prefix must migrate their keys to another prefix before updating clients.
 Guard the functions as in the example when supporting older clients that do not provide this API.
 Rows and pending changes disappear when a resource stops or the client disconnects; restarting the resource
-registers its rows again and restores the saved values. They are unavailable with `scripts=0`, and do not appear
-in the launcher. Settings are preferences, not an authorization or trust boundary.
+registers its rows again and restores the saved values. They do not appear in the launcher. Settings are preferences, not an authorization or trust boundary.
 
 ---
 
 ## Native UI prompts (`UiPrompt*`)
 
-GTA VI renders bottom-right interaction prompts only if their group is added to the prompt manager every frame. `vimp.asi` automatically places every prompt registered by a client script into VI:MP's group, draws it each frame, and deletes a resource's prompts when that resource stops:
+GTA VI renders bottom-right interaction prompts only if their group is added to the prompt manager every frame. `vimp.dll` automatically places every prompt registered by a client script into VI:MP's group, draws it each frame, and deletes a resource's prompts when that resource stops:
 
 ```lua
 local prompt = UiPromptRegisterBegin()
@@ -1182,7 +1184,7 @@ Only on your own PC's server or one that allows them ([`vimp_dev_tools`](SERVER-
 
 ## Client settings (`vimp.ini`)
 
-Located in `<game-layer>\mods\vimp.ini` beside `vimp.asi` (see `client/vimp.ini.example` for the full annotated list). Most settings can also be changed live in-game via **F2** or the launcher's Settings tab:
+Located in `%APPDATA%\ViMP\client\vimp.ini`, one for every game layer (see `client/vimp.ini.example` for the full annotated list). Most settings can also be changed live in-game via **F2** or the launcher's Settings tab:
 
 ### Connection, scripts & UI
 
