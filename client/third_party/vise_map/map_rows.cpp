@@ -780,10 +780,10 @@ MapStripShowResult map_marker_strip_show(
                                "once their fields were told of"))
             return false;
 
-        const auto total = static_cast<uint32_t>(std::count_if(
-            request.rows, request.rows + request.row_count, [](const MapStripRow& row) {
-                return row.kind == MapStripRowKind::Marker || row.kind == MapStripRowKind::Group;
-            }));
+        // The title numbers the focused row among all of them, headings too: count up to the last one it can focus.
+        auto total = static_cast<uint32_t>(request.row_count);
+        while (total && request.rows[total - 1].kind != MapStripRowKind::Marker &&
+               request.rows[total - 1].kind != MapStripRowKind::Group) --total;
         if (!heap.write_u32(src + kMapSourceFilled, total) || !heap.notify_field(src + kMapSourceFilled)) {
             result.error = "failed to notify strip fill";
             return false;

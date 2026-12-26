@@ -548,7 +548,8 @@ base at `0x3DFDC41` (`48 2B 05 A0 05 DD 06`) and the card table at
 
 The marker list holds 18 rows on the screen. For a longer one the title's delegate gets a part of the range, reads
 that part from its own markers and replaces the list. VI:MP binds the part itself and does not run the delegate.
-The source's word at fields +0x30 is the total shown under a long list ("1 / 82"), without headings.
+The source's word at fields +0x30 is the total shown under a long list ("1 / 82"). The title counts the focused
+row with the headings above it, so the total does too.
 
 #### Navigation, filters and labels
 
