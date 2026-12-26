@@ -208,7 +208,6 @@ void process() {
     if (!s.changed) return;
     s.changed = false;
     auto& nav = s.nav;
-    const auto& cat = s.data.nodes.at(nav.root);
     std::vector<Row> rows;
     for (auto item : nav.items) {
         if (item.child) {
@@ -220,7 +219,7 @@ void process() {
         }
         rows.push_back(item.row);
     }
-    if (rows.empty() || !map_heap::show(nav.current(), cat.label, rows, nav.focus, s.refocus)) {
+    if (rows.empty() || !map_heap::show(nav.current(), s.data.nodes.at(nav.current()).label, rows, nav.focus, s.refocus)) {
         if (ready) trace("strip skipped: tab=%u group=%u %s", nav.root, nav.group, map_heap::error());
         clearSelection();
         return;
