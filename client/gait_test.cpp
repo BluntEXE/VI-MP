@@ -174,6 +174,37 @@ int main() {
         };
         check(leftAfter(false) == 0 && leftAfter(true) > 0 && leftAfter(true) < 700, "it leaves, where it stood for good");
 
+        // Storey: its player on a car's roof, 2.2 m up. held: that car is here too.
+        auto roof = [](bool held, float up, float beside, float vz, int& puts) {
+            Storey s;
+            float z = 0;
+            uint64_t back = 0;
+            puts = 0;
+            for (uint64_t now = 1000; now < 16000; now += 20) {
+                const float pose[3] = {10, 20, up}, off[3] = {beside, 0, up - z};
+                if (s.step(pose, off, vz, now)) z = up, ++puts, back = now;
+                if (!held && back && now - back > 400) z = 0;
+            }
+            return z;
+        };
+        int puts = 0;
+        check(roof(true, 2.2f, 0.1f, 0, puts) == 2.2f && puts == 1, "put on the roof, once");
+        check(roof(true, -1.3f, 0.1f, 0, puts) == -1.3f && puts == 1, "and down from one");
+        check(roof(false, 2.2f, 0.1f, 0, puts) == 0 && puts == 2, "no roof here: tried twice, then left alone");
+        roof(true, 0.5f, 0.1f, 0, puts), check(puts == 0, "a step is not a storey");
+        roof(true, 2.2f, 2.0f, 0, puts), check(puts == 0, "it is not there yet");
+        roof(true, 2.2f, 0.1f, 3, puts), check(puts == 0, "its player still goes up");
+        roof(true, NAN, 0.1f, 0, puts), check(puts == 0, "no height");
+        {
+            Storey s;
+            const float a[3] = {0, 0, 2}, b[3] = {5, 0, 2}, off[3] = {0, 0, 2};
+            int n = 0;
+            for (uint64_t now = 1000; now < 9000; now += 20) n += s.step(a, off, 0, now);
+            check(n == 2, "left alone there");
+            for (uint64_t now = 9000; now < 17000; now += 20) n += s.step(b, off, 0, now);
+            check(n == 4, "tried again elsewhere");
+        }
+
         // RunKick: a copy needs 1.5 s to get into a run (still slow after 1.4 s in the log), and is put at its player's place, standing, past 8 m.
         // From such a placing on, its player at full speed.
         auto sprint = [](float mps, bool kick, int& places) {

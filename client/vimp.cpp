@@ -1370,6 +1370,7 @@ struct Remote : anim::CopyFight {
     // (while down: when it was last put at its pose)
     taskgate::UpCut upCut;  // a get-up of the copy's that its player does not make
     longfall::Fall longFall;  // the copy falls: kept at its player's height
+    gait::Storey storey;      // its player stands on something, it under it
     gait::RunKick runKick;    // put into the running motion when it does not get going
     gait::SlowRun slowRun;    // it is told to run and does not go at its player's speed
     uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
@@ -6635,6 +6636,26 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     emotesync::upper(id, rm, !stanced && !rm.dead && pedOrdersOk(rm.ped), now);
     if (stanced) return;
     if (meleeRemote(id, rm, p, now)) return;
+
+    // Its player stands on a parked car, and it on the ground under them (gait.h, Storey).
+    if (rm.kind == ENTITY_PLAYER && !rm.meleeOn && !(p.flags & (F_SWIM | F_CLIMB | F_FALL | F_JUMP | F_VEHICLE)) && now - rm.lastJump > 1500) {
+        const float off[3] = {p.pos[0] - cur.x, p.pos[1] - cur.y, p.pos[2] - cur.z};
+        if (pedOrdersOk(rm.ped) && rm.storey.step(p.pos, off, p.vel[2], now)) {
+            bb(id, "storey", p.pos);
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0.0f, 0.0f, 0.0f));
+            forcePedUpdate(rm.ped);
+            rm.psAt = 0;
+            rm.prevZT = 0;
+            static int lines = 0;
+            if (lines < 60)
+                logf("height: player %u (%s) stands %.1f m %s its copy: put there (try %d)%s", id, rm.name.c_str(), std::fabs(off[2]),
+                     off[2] > 0 ? "over" : "under", rm.storey.tries, ++lines == 60 ? " (last such line)" : "");
+            return;
+        }
+    } else {
+        rm.storey.since = 0;
+    }
 
     // Where it is and how fast it falls (for blend: the vertical speed stays the game's).
     float zVel = 0;

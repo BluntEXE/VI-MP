@@ -226,6 +226,36 @@ inline bool standingJumpHeld(bool animated, bool landed, float senderMps, uint64
     return animated && !landed && senderMps < 0.5f && sinceJumpMs < kStandingJumpMaxMs;
 }
 
+// A copy walks to its player's place over the ground, and nothing looked at the height until it was 8 m off. So one whose player
+// climbed on a parked car stayed on the ground under them: twice for about 15 s, 1.3 and 2.2 m down and 0.1 m beside (Freeroam,
+// 2026-12-26). (On a car that drives, ride.h holds it.) One left on top while its player went down is the same.
+// It is put at its player's height once it has been like that for a moment. What they stand on may not be here: a copy that does
+// not stay up there is tried once more, and then left alone until its player has gone somewhere else.
+struct Storey {
+    static constexpr float kApartM = 0.8f, kMostM = 8.0f, kBesideM = 1.0f, kUpMps = 1.0f, kElsewhereM = 3.0f;
+    static constexpr uint64_t kWaitMs = 600, kLookMs = 1000;
+    static constexpr int kTries = 2;
+    uint64_t since = 0, putAt = 0;
+    int tries = 0;
+    float at[3] = {};  // where it was put
+    // Each frame that it stands or walks and its player does too. off: its player's place less its own. True: put it there.
+    bool step(const float pose[3], const float off[3], float upMps, uint64_t now) {
+        if (tries && std::hypot(std::hypot(pose[0] - at[0], pose[1] - at[1]), pose[2] - at[2]) > kElsewhereM) tries = 0;
+        const float z = std::fabs(off[2]);
+        if (!(z >= kApartM && z < kMostM) || !(std::hypot(off[0], off[1]) < kBesideM) || !(std::fabs(upMps) < kUpMps)) {
+            since = 0;
+            if (tries && z < kApartM && now - putAt >= kLookMs) tries = 0;  // it stayed
+            return false;
+        }
+        if (!since) since = now;
+        if (now - since < kWaitMs || tries >= kTries) return false;
+        for (int i = 0; i < 3; ++i) at[i] = pose[i];
+        putAt = now, since = 0;
+        ++tries;
+        return true;
+    }
+};
+
 // A copy that stands takes a while to get into a run: one put at its player's place still went under 1 m/s 1.4 s later. It is
 // put there when 8 m behind. A player at 5.5 m/s takes longer than that to be 8 m on again; at 7 m/s not, so it never ran: it
 // went 0.4 to 1.2 m/s with the order for the top pace, was put 8 m on, and so on for the whole sprint (Freeroam, 2026-12-26, two
