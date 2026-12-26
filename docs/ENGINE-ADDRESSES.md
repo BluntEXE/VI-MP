@@ -783,6 +783,17 @@ line in `vimp.log`. Reads and calls are inside an SEH guard; a fault turns it of
 on a copy that is not knocked out and whose player is alive and on their feet (`combat::endsWound`), and the copy's health
 is put back to what it was.
 
+## The end of a car's alarm (`client/crimesync.h`)
+
+Game build 1.0.2.1, seen in the game with a bot (2026-12-26). No native ends an alarm that sounds: `SET_VEHICLE_ALARM`
+with false only says that the car has none.
+
+| RVA | Signature in the client | Use |
+|---|---|---|
+| `0x0570DE40` | `kAskAlarm` | `(vehicle, ms, no end, 0)`: asks the game for the time an alarm sounds, as `START_VEHICLE_ALARM` does. With no time it ends the one that sounds. |
+
+The first 16 bytes are compared before each call; with others, the copy's alarm sounds to its end.
+
 ## A vehicle's controls, indicators and burnout (`client/animsync.h`, `client/vehsync.h`)
 
 Game build 1.0.2.1, checked in the exe and in the game (2026-12-23). A vehicle's controls live in a store of their own,

@@ -146,7 +146,7 @@ struct ObjectAt {
 // The game's objects, the nearest first: they get a reference before the far ones when few are left.
 std::vector<ObjectAt> objectsByDistance(const float us[3]) {
     std::vector<ObjectAt> out;
-    for (uintptr_t p : poolEntries(4, 2048)) {
+    for (uintptr_t p : poolEntries(4, 8192)) {
         ObjectAt o;
         if (!population::entityPos(p, o.at[0], o.at[1], o.at[2])) continue;
         o.ptr = p;
@@ -486,6 +486,8 @@ void doomStep(Ped me, uint64_t now) {
     g_doom.saidAt = now;
     for (int k = 0; k < 2; ++k) g_doom.late[k] = g_doom.again[k] = g_doom.back[k] = 0;
 }
+
+size_t peopleCount() { return poolEntries(3, 8192).size(); }
 
 // The people the game holds, for the log when it refuses one: copies and ours, a script's or marked for deletion, its own.
 std::string peopleHeld(Ped me) {
