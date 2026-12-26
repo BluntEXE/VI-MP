@@ -1046,8 +1046,17 @@ void keepPreviousLog() {
 }
 
 void loadSettings() {
+#ifdef _WIN32
     g_pluginDir = datadir::ansi(datadir::folderOf(datadir::modulePath(g_self)));
     g_dir = datadir::ansi(datadir::of(g_self));
+#else
+    // Under PengVIn the narrow call gives the Linux path; datadir.h's wide one keeps its backslashes.
+    char path[MAX_PATH] = {};
+    GetModuleFileNameA(g_self, path, MAX_PATH);
+    g_dir = path;
+    g_dir = g_dir.substr(0, g_dir.find_last_of("\\/") + 1);
+    g_pluginDir = g_dir;
+#endif
     loadInstallKey();
 
     char pc[64] = "player";
