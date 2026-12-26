@@ -468,7 +468,8 @@ setr vimp_game_controls off
 
 A pack set to `off` turns those options of the player's own Interface settings (Settings > UI) to Off while they
 play on that server. Not set, or `on`: the player's own choice. Their own options come back when the convar says
-`on` again, when they leave, or when VI:MP is unloaded. Only game build 1.0.2.1 is known: on another build, or when
+`on` again, when they leave, or when VI:MP is unloaded. The game can save its settings while they are held, so VI:MP
+keeps the player's own in `vimp-gamehud.txt` (beside `vimp.log`) and gives them back at the next start. Only game build 1.0.2.1 is known: on another build, or when
 the game's settings are not where 1.0.2.1 keeps them, nothing is changed and `vimp.log` says why in one `gamehud:`
 line (`docs/ENGINE-ADDRESSES.md`). Clients older than this ignore the convars.
 

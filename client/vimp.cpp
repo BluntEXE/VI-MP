@@ -10399,6 +10399,10 @@ void observeStep(Ped me, uint64_t now) {
 #include "pausekeep.h"
 
 gamehud::Hold g_gameHud;
+gamehud::Own g_gameHudOwn;     // the player's own values, as in vimp-gamehud.txt
+std::string g_gameHudOwnText;  // what the file holds
+bool g_gameHudOwnRead = false, g_gameHudOwnGiven = false;
+size_t g_gameHudOwnBack = 0;
 bool g_gameHudFault = false;
 uint8_t g_gameHudShown = 0;
 uintptr_t g_gameHudGetter = 0;
@@ -10414,13 +10418,55 @@ int guardedGameHud(uint8_t packsOff) {
         if (!vt) return -1;
         g_gameHudGetter = *reinterpret_cast<uintptr_t*>(vt + gamehud::kGetterSlot * sizeof(uintptr_t)) - base;
         if (g_gameHudGetter != gamehud::kSettingsGetter) return -1;
-        return g_gameHud.apply(reinterpret_cast<uint8_t*>(settings + gamehud::kSettingsAt), packsOff) ? 1 : -1;
+        uint8_t* block = reinterpret_cast<uint8_t*>(settings + gamehud::kSettingsAt);
+        if (!g_gameHudOwnGiven) {
+            g_gameHudOwnGiven = true;
+            g_gameHudOwnBack = g_gameHudOwn.giveBack(block);
+        }
+        if (!g_gameHud.apply(block, packsOff)) return -1;
+        g_gameHudOwn.follow(block, g_gameHud);
+        return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+
+std::string gameHudOwnPath() { return g_dir + "vimp-gamehud.txt"; }
+
+void gameHudOwnRead() {
+    g_gameHudOwnRead = true;
+    FILE* f = _fsopen(gameHudOwnPath().c_str(), "rb", _SH_DENYNO);
+    if (!f) return;
+    char buf[1024];
+    const size_t n = std::fread(buf, 1, sizeof buf, f);
+    std::fclose(f);
+    g_gameHudOwnText.assign(buf, n);
+    g_gameHudOwn.read(g_gameHudOwnText);
+}
+
+void gameHudOwnWrite() {
+    const std::string text = g_gameHudOwn.text();
+    if (text == g_gameHudOwnText) return;
+    g_gameHudOwnText = text;
+    const std::string path = gameHudOwnPath();
+    if (text.empty()) {
+        DeleteFileA(path.c_str());
+        return;
+    }
+    const std::string fresh = path + ".new";
+    FILE* f = _fsopen(fresh.c_str(), "wb", _SH_DENYWR);
+    bool ok = f != nullptr;
+    if (f) {
+        ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+        ok = std::fclose(f) == 0 && ok;
+    }
+    if (!ok || !MoveFileExA(fresh.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING))
+        logf("gamehud: %s could not be written: a setting may stay off after the game closes on this server", path.c_str());
 }
 
 void gameHudStep() {
     const uint8_t off = g_gamePacksOff;
-    if (g_gameHudFault || (!off && !g_gameHudShown)) return;
+    if (g_gameHudFault) return;
+    if (!g_gameHudOwnRead) gameHudOwnRead();
+    if (!off && !g_gameHudShown && !g_gameHudOwn.any()) return;
     if (::vimp::gamehost::runtime_info().game_build_stamp() != gamehud::kBuild) {
         g_gameHudFault = true;
         logf("gamehud: vimp_game_*: only game build 1.0.2.1 is known, the game's own displays stay");
@@ -10433,7 +10479,11 @@ void gameHudStep() {
              static_cast<unsigned long long>(g_gameHudGetter));
         return;
     }
-    if (r == 0 || off == g_gameHudShown) return;
+    if (r == 0) return;
+    if (g_gameHudOwnBack) logf("gamehud: %zu interface settings the game had saved as a server had them are the player's own again", g_gameHudOwnBack);
+    g_gameHudOwnBack = 0;
+    gameHudOwnWrite();
+    if (off == g_gameHudShown) return;
     g_gameHudShown = off;
     if (!off) {
         logf("gamehud: the player's own interface settings are back");

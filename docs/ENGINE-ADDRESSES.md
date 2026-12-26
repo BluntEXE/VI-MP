@@ -983,8 +983,10 @@ switch of the progression notifications: off, the game greys out the options und
 game+`0x05073A10`; every listed byte at most 3. A failed check or a fault turns the feature off for the session,
 with one `gamehud:` line in `vimp.log`.
 
-**Not known yet:** whether the game writes the held values into the player's saved profile (for example if they
-save their settings while on such a server).
+**Saved by the game:** the game can write the held values into the player's saved profile when it closes on such a
+server; the next start then has them as the player's own. `gamehud::Own` keeps the player's values in
+`vimp-gamehud.txt` in the data folder from the first hold on and puts them back at the next start, before anything is
+held again. A setting the player changes while no server holds it is taken out of the file.
 
 ## Local player bone preview
 
