@@ -224,6 +224,9 @@ if(CEF_ROOT)
   target_link_libraries(vimp-linux-nui libcef_lib libcef_dll_wrapper ${CEF_STANDARD_LIBS} pthread)
   COPY_FILES(vimp-linux-nui "${CEF_BINARY_FILES}" "${CEF_BINARY_DIR}" "${CMAKE_BINARY_DIR}/cef")
   COPY_FILES(vimp-linux-nui "${CEF_RESOURCE_FILES}" "${CEF_RESOURCE_DIR}" "${CMAKE_BINARY_DIR}/cef")
+  # Chromium's licence and credits travel with it.
+  add_custom_command(TARGET vimp-linux-nui POST_BUILD COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+    "${CEF_ROOT}/LICENSE.txt" "${CEF_ROOT}/CREDITS.html" "${CMAKE_BINARY_DIR}/cef")
   # The SDK's libcef.so carries 1.2 GB of symbols.
   add_custom_command(TARGET vimp-linux-nui POST_BUILD COMMAND "${CMAKE_STRIP}" "${CMAKE_BINARY_DIR}/cef/libcef.so")
 else()

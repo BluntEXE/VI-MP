@@ -6,7 +6,7 @@
 # <cs dir> holds the client C# API (dotnet build dotnet/CitizenFX.Core.Client -o <dir>); <v8 dir> holds
 # libvimp_js.so, V8's libraries and icudtl.dat (linux/js/build.sh), or `-` for an archive without JavaScript.
 # Writes <out>/VI-MP-client-v<version>-linux-x64/ and its .tar.gz (the folder at its root). `vimp install` copies
-# mod.toml, libvimp_mod.so, vimp-linux-helper and vimp-linux-nui into PengVIn's mods; v8 and cs stay beside vimp (the mod finds them
+# mod.toml, libvimp_mod.so, vimp-linux-helper and vimp-linux-nui into PengVIn's mods and links cef/ there; v8 and cs stay beside vimp (the mod finds them
 # through nui_host). client.sha256 lists the files client_digest.rs tracks, in its format.
 # The name must not end with -windows-x64.zip: the launcher's updater (cli/src/update.rs) takes the first asset that does.
 set -euo pipefail
@@ -28,9 +28,12 @@ need() { [ -e "$1" ] || { echo "missing: $1" >&2; exit 1; }; }
 
 need "$vimp"; need "$mod"; need "$helper"; need "$nui"; need "$toml"
 need "$cs/CitizenFX.Core.Client.dll"
+need "$(dirname "$nui")/cef/libcef.so"
 install -m 755 "$vimp" "$dir/vimp"
 install -m 755 "$helper" "$dir/vimp-linux-helper"
 install -m 755 "$nui" "$dir/vimp-linux-nui"
+# Chromium, which the helper loads from cef/ beside it (the build puts it there).
+cp -R "$(dirname "$nui")/cef" "$dir/cef"
 install -m 755 "$mod" "$dir/libvimp_mod.so"
 install -m 644 "$toml" "$dir/mod.toml"
 mkdir -p "$dir/cs"

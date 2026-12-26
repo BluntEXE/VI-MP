@@ -392,6 +392,44 @@ fn drop_old_host(rt: &Runtime, guard: &modguard::Guard, strict: bool) -> Result<
     }
 }
 
+/// vimp-linux-nui runs Chromium from cef/ beside it, too big to copy on every launch: `to` becomes a link to the
+/// folder beside the helper we copied from. A real folder there is someone's own and stays.
+#[cfg(not(windows))]
+fn link_dir(from: &Path, to: &Path) -> std::io::Result<()> {
+    if !from.is_dir() || std::fs::read_link(to).is_ok_and(|at| at == from) {
+        return Ok(());
+    }
+    match std::fs::symlink_metadata(to) {
+        Ok(m) if m.is_symlink() => std::fs::remove_file(to)?,
+        Ok(_) => return Ok(()),
+        Err(_) => {}
+    }
+    std::os::unix::fs::symlink(from, to)
+}
+
+#[cfg(all(test, not(windows)))]
+mod link_tests {
+    use super::link_dir;
+
+    #[test]
+    fn links_relinks_and_leaves_a_real_folder() {
+        let root = std::env::temp_dir().join(format!("vimp-link-{}", std::process::id()));
+        let (a, b, to, own) = (root.join("a"), root.join("b"), root.join("to"), root.join("own"));
+        for d in [&a, &b, &own] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        link_dir(&a, &to).unwrap();
+        assert_eq!(std::fs::read_link(&to).unwrap(), a);
+        link_dir(&b, &to).unwrap();
+        assert_eq!(std::fs::read_link(&to).unwrap(), b);
+        link_dir(&root.join("missing"), &to).unwrap();
+        assert_eq!(std::fs::read_link(&to).unwrap(), b);
+        link_dir(&a, &own).unwrap();
+        assert!(std::fs::read_link(&own).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
 /// The name of VI:MP's loader, beside the layer's program.
 const LOADER: &str = "xinput1_4.dll";
 
@@ -488,6 +526,10 @@ fn install_parts(ctx: &Ctx, rt: &Runtime, strict: bool) -> Result<Vec<(&'static 
     let mods = client_dir(rt);
     let release = exe_dir();
     std::fs::create_dir_all(&mods).map_err(|e| format!("cannot make {}: {e}", mods.display()))?;
+    #[cfg(not(windows))]
+    if let Some(cef) = client_files(ctx).into_iter().find(|(name, _)| *name == "vimp-linux-nui").and_then(|(_, src)| src?.parent().map(|d| d.join("cef"))) {
+        link_dir(&cef, &mods.join("cef")).map_err(|e| format!("cannot link {} into {}: {e}", cef.display(), mods.display()))?;
+    }
     let mut parts = Vec::new();
     for (name, src, dst) in client_targets(ctx, rt) {
         let part = match src {
@@ -880,7 +922,13 @@ fn cmd_remove(ctx: &Ctx, a: &mut Args) -> ExitCode {
         }
     }
     #[cfg(not(windows))]
-    let _ = std::fs::remove_dir(client_dir(&rt));
+    {
+        let cef = client_dir(&rt).join("cef");
+        if std::fs::read_link(&cef).is_ok() {
+            let _ = std::fs::remove_file(&cef);
+        }
+        let _ = std::fs::remove_dir(client_dir(&rt));
+    }
     ExitCode::SUCCESS
 }
 
