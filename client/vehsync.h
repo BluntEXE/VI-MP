@@ -1315,7 +1315,12 @@ void watchBoarding(Ped me, uint64_t now) {
             last = pr.vehNet;
         }
         if (pr.board.phase == anim::P_BOARDING) busy(pr.board.veh);
-        if (pr.board.phase == anim::P_LEAVING) busy(g_playerLeft[pid]);
+        if (pr.board.phase == anim::P_LEAVING) {
+            busy(g_playerLeft[pid]);
+            // Still seated there: their copy opens the door as they get out, up to a second before they are. Taken for
+            // ours, it went to the car's owner, whose game opened the door too, and the player could stay in the car.
+            busy(last);
+        }
         if (pr.haveMotion && now - pr.motionAt < 3000 && (pr.motion.bits & anim::MB_ENTERING)) busy(pr.motion.enterNet);
     }
     Vehicle ourTry;
