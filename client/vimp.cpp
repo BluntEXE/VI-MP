@@ -1374,6 +1374,7 @@ struct Remote : anim::CopyFight {
     uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
     Vehicle bailedFrom{};    // ...and that car
     tumble::Roll roll;       // while down with a player that still slides
+    tumble::Sunk sunk;       // while it lies or gets up: under the ground
     anim::GetUp getUp;       // while upAt, not down any more: its get-up animation
     uint64_t downEndAt = 0;  // told again to lie down: when its time ends (0: not waiting for that)
     uint64_t downAgain = 0;  // while down: when to look whether being put at its pose stood it up
@@ -6407,6 +6408,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
                 fallFollow(id, rm, p, cur, now);
                 return;
             }
+            if (putBackUp(id, rm, p, now)) return;
             // Up and down too: one that lay 100 m under its player was never put back.
             if (std::hypot(p.pos[0] - cur.x, p.pos[1] - cur.y, p.pos[2] - cur.z) > g_cfg.teleportM) {
                 bb(id, "gate-place", p.pos);

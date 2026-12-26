@@ -7,6 +7,13 @@
 // - While its player goes fast, a copy that is a little off is pulled along by its speed. Its limbs stay the game's.
 // - Too far for that it is put there, with its player's speed so that it rolls on with them.
 // - Its player nearly still: as before, put there past the caller's distance.
+//
+// And it stays on the ground (Freeroam, 2026-12-26, two players, 74 falls). One who lies says a height up to 0.9 m under the
+// one they stand at. A copy that still stood was put at that height, so with its legs in the ground, and knocked out there:
+// 6 of the 42 put there fell through the map, 6 to 67 m down, and came back only once their get-up was over, 2 to 4 s later.
+// None of the 32 that were not put there did.
+// - A copy is put no lower than it stands (standZ). What it drops from there is what it falls anyway.
+// - One that is under its player all the same, lying or getting up, is put back at once (Sunk).
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -50,6 +57,30 @@ struct Roll {
         steeredAt = now;
         ++steers;
         return Do::STEER;
+    }
+};
+
+constexpr float kStandM = 0.95f;   // a ped's own position over the ground it stands on (0.94 in the logs)
+constexpr float kUnderM = 0.5f;    // a pose this far under the ground found is still taken for one on it (a slope)
+constexpr float kProbeM = 0.6f;    // the ground is looked for from this far over the pose
+// The height to put a copy at for its player's height, over the ground found there.
+inline float standZ(float poseZ, bool haveGround, float groundZ) {
+    if (!haveGround || !std::isfinite(groundZ)) return poseZ;
+    const float up = poseZ - groundZ;
+    return up > -kUnderM && up < kStandM ? groundZ + kStandM : poseZ;
+}
+
+// A copy that lies or gets up, further under its player than one who lies is under one who stands.
+constexpr float kSunkM = 1.6f;
+constexpr float kFallsMps = 3.0f;  // its player falls too: it is on its way
+constexpr uint64_t kSunkMs = 500;
+struct Sunk {
+    uint64_t at = 0;
+    bool due(float copyZ, float poseZ, float playerUpMps, uint64_t now) {
+        if (!std::isfinite(copyZ) || !std::isfinite(poseZ) || poseZ - copyZ < kSunkM || playerUpMps < -kFallsMps) return false;
+        if (at && now - at < kSunkMs) return false;
+        at = now;
+        return true;
     }
 };
 

@@ -639,6 +639,27 @@ bool guardedGettingUp(Ped p) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// A copy put at its lying player's place, on the ground and not in it (tumble::standZ).
+void putDown(Remote& rm, const Pose& p) {
+    float ground = 0;
+    const bool have = guardedGroundZ(p.pos[0], p.pos[1], p.pos[2] + tumble::kProbeM, ground);
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], tumble::standZ(p.pos[2], have, ground)), FALSE, FALSE, FALSE, -1.0f);
+}
+
+// A copy that lies or gets up under the ground, or on a floor below its player's: back to its player (tumble::Sunk).
+bool putBackUp(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
+    const float z = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE).z;
+    if (!rm.sunk.due(z, p.pos[2], p.vel[2], now)) return false;
+    bb(id, "sunk", p.pos);
+    putDown(rm, p);
+    ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0.0f, 0.0f, 0.0f));
+    static int lines = 0;
+    if (lines < 60)
+        logf("stance: player %u (%s): its copy was %.1f m under it as it lay or got up: put back%s", id, rm.name.c_str(), p.pos[2] - z,
+             ++lines == 60 ? " (last such line)" : "");
+    return true;
+}
+
 bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (!rm.haveMotionShown || id == kMirrorId) return false;
     if (rm.arms.on || rm.stance == 11) emotesync::arms(rm.ped, rm.arms, rm.stance == 11, now);
@@ -956,14 +977,14 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 float vel[3];
                 const tumble::Do what = rm.roll.step(apart, p.vel, now, vel);
                 if (what == tumble::Do::PLACE) {
-                    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+                    putDown(rm, p);
                     rm.upAt = now;
                     rm.downAgain = now + 100;
                 }
                 if (what != tumble::Do::LEAVE) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(vel[0], vel[1], vel[2]));
             } else if (off > 2.5f && now - rm.upAt >= 1000) {
                 rm.upAt = now;
-                ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+                putDown(rm, p);
                 if (p.vel[2] < -3.0f) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));  // it falls on with them
                 // Being put there can end its ragdoll: it then stood there while its player lay (2 of 4 on 2026-12-22).
                 rm.downAgain = now + 100;
@@ -1037,7 +1058,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             return true;
         }
         if (off > 1.5f && pedOrdersOk(rm.ped)) {
-            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            putDown(rm, p);
             forcePedUpdate(rm.ped);  // lands where its player did, already in its landing pose
         }
         char why[96];
@@ -1065,6 +1086,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // Up again: once its get-up is over (anim::GetUp) the ragdoll is off again and its tasks are cleared at once. Without
     // this it often stood there with no task at all and took no walk order until it was placed: 5 s, 6 m behind its player.
     if (rm.stance == 0 && rm.upAt && !downNow && now > rm.upAt) {
+        putBackUp(id, rm, p, now);
         if (rm.downEndAt) {
             if (now < rm.downEndAt) return true;
             rm.downEndAt = 0;
@@ -1096,7 +1118,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         const float speed3 = std::sqrt(speed * speed + p.vel[2] * p.vel[2]);
         const anim::DownStart ds = anim::downStart(off, speed3);
         if (ds.place) {
-            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            putDown(rm, p);
             ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
             forcePedUpdate(rm.ped);
         }

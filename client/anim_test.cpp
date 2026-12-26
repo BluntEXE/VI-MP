@@ -352,6 +352,31 @@ static void tumbleTests() {
     CHECK(r.step(far0, fast, 3100, vel) == tumble::Do::STEER && vel[0] == 8.f);  // put there a moment ago: pulled, 12 m/s at most
 }
 
+// Copies that fell through the map (tumble.h, Freeroam 2026-12-26): put, still standing, at the height of one who lies.
+static void groundTests() {
+    using namespace tumble;
+    CHECK(std::fabs(standZ(3.4f, true, 3.27f) - 4.22f) < 0.001f);   // its player lies: stood on the ground there
+    CHECK(standZ(4.22f, true, 3.27f) == 4.22f);                     // its player stands: as told
+    CHECK(standZ(9.0f, true, 3.27f) == 9.0f);                       // thrown up: as told
+    CHECK(std::fabs(standZ(3.1f, true, 3.27f) - 4.22f) < 0.001f);   // lying on a slope, a little under the ground found
+    CHECK(standZ(-20.f, true, 3.27f) == -20.f);                     // that ground is a floor above
+    CHECK(standZ(3.4f, false, 0) == 3.4f && standZ(3.4f, true, NAN) == 3.4f);
+    Sunk s;
+    CHECK(!s.due(3.4f, 4.22f, 0, 1000));   // it lies, its player stands
+    CHECK(!s.due(2.0f, 4.22f, -8, 1000));  // its player falls: on its way
+    CHECK(!s.due(NAN, 4.22f, 0, 1000));
+    // A free fall under the map: told within 0.6 s and 2 m, not after 46 m.
+    float worst = 0;
+    uint64_t told = 0;
+    for (uint64_t now = 1000; now < 4000 && !told; now += 20) {
+        const float t = static_cast<float>(now - 1000) / 1000.f, z = 3.4f - 4.9f * t * t;
+        worst = std::max(worst, 4.22f - z);
+        if (s.due(z, 4.22f, 0, now)) told = now;
+    }
+    CHECK(told && told < 1600 && worst < 2.0f);
+    CHECK(!s.due(-10.f, 4.22f, 0, told + 100) && s.due(-10.f, 4.22f, 0, told + kSunkMs));
+}
+
 static void seatTests() {
     CHECK(firstFreeSeat({false, false, false, false}) == -1);
     CHECK(firstFreeSeat({true, false, true, false}) == 0);
@@ -619,6 +644,7 @@ int main() {
     jumpTests();
     boardTests();
     tumbleTests();
+    groundTests();
     seatTests();
     wireTests();
     std::printf("anim_test: %d checks, %d failed\n", g_checks, g_failed);
