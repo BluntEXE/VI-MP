@@ -1048,3 +1048,5 @@ tried in the game.
 - The F8 console's menu bar takes no mouse, and `open_log` answers that it is not on Linux.
 - The car clutch (`setClutch`): the hooks use MinHook, so it answers "unverified game build".
 - NUI profiling (`toggleProfile`).
+- Loose objects are not shared (`movedsync.h`): switched off after a door and a gate were seen floating on a public
+  server. The door check there is the suspect, not proven. Others do not see what a Linux player knocks over.

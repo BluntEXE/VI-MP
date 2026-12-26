@@ -94,6 +94,11 @@ void reset() {
 // The server's HELLO_OBJECTS (objsync.h) said it passes these on.
 void answered(const std::vector<uint8_t>& b) {
     g.active = !b.empty() && (b[0] & OBJECTS_MOVES);
+#ifndef _WIN32
+    // Off on Linux: a door and a gate were seen floating, and their places would go to the server for everyone.
+    if (g.active) logf("moved: not shared on Linux (PARITY.md)");
+    g.active = false;
+#endif
     if (g.active) logf("moved: the server shares the loose objects players move");
 }
 
