@@ -25,6 +25,11 @@ int main() {
     check(!runJumpDue(0, 0) && !runJumpDue(0.02f, 449), "a running copy waits for its player to leave the ground");
     check(runJumpDue(0.021f, 0) && runJumpDue(-0.5f, 450), "it jumps when its player rises, or after 450 ms");
     check(!runJumpStale(500) && runJumpStale(700), "a jump it could not play in time is not played late");
+    check(!runJumpAgain(0, 119) && runJumpAgain(0, 120), "a moving jump that did not start is told again after 120 ms");
+    check(!runJumpAgain(1, 239) && runJumpAgain(1, 240) && !runJumpAgain(2, 399), "twice at most, before the arc at 400 ms");
+    check(runJumpHeld(1, true, false, 900, 800) && !runJumpHeld(1, true, false, 920, 800), "a jump started late is held as much longer");
+    check(!runJumpHeld(0, true, false, 800, 800) && !runJumpHeld(1, true, true, 810, 800) && !runJumpHeld(1, false, false, 810, 800),
+          "not held longer: started at once, landed, or never jumped");
     check(standingJumpGain(0) == 10 && standingJumpGain(3) * 3 == 1.5f, "bounded horizontal jump correction");
     check(standingJumpVz(0.25f, -0.4f) > 0, "late takeoff can still rise as sender starts descending");
     check(standingJumpVz(0.0f, 0.0f) == 0, "no lift at a matched apex");

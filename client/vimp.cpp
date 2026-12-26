@@ -1329,7 +1329,7 @@ struct Remote : anim::CopyFight {
     bool bird = false, flew = false;
     uint64_t flyAt = 0;  // a bird in the air: its last order to fly on
     int farPlaced = 0;
-    uint64_t delayedJumpAt = 0;  // a standing copy: when the jump order goes
+    uint64_t delayedJumpAt = 0;  // when the jump order goes (a standing copy, or one told again)
     int stopLogs = 0;
     uint64_t turnLogAt = 0;
     uint64_t standTurnAt = 0;    // when a standing copy was last told to turn to its player's heading
@@ -1430,7 +1430,8 @@ struct Remote : anim::CopyFight {
     uint64_t aimCheckAt = 0;   // when to look whether the gun task took
     float jumpSpeed = 0;
     float jumpRise = 0;
-    int jumpRetries = 0;  // standing: walk motion state + the jump given again
+    int jumpRetries = 0;  // the motion state + the jump given again
+    float jumpOwn = 0;    // how fast the copy itself went when it was told, for the log
     bool faceTurning = false;   // facing its aim point is turning the copy now
     bool standTurning = false;  // turning to its player's heading now
     uint64_t jumpForceAt = 0;  // standing: when the walk motion state is forced
@@ -6142,7 +6143,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
 // put in the walk motion state and given _TASK_JUMP_TO_COORD to its take-off spot the next frame. With no jump animation
 // in 400 ms it follows its player's height.
 struct JumpStats { int tried = 0, jumped = 0, anim = 0; } g_jumps;
-int g_jumpRetries = 0;  // a standing copy told to jump again (drive)
+int g_jumpRetries = 0;  // a copy told to jump again (drive)
 
 std::string jumpSummary() {
     char b[64];
@@ -6603,12 +6604,13 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             ++g_jumps.tried;
             if (rm.jumpSeen) ++g_jumps.jumped;
             if (rm.jumpAnim) ++g_jumps.anim;
-            logf("jump test: player %u (%s) %s at %.1f m/s: %s, rose %.2f m, moved %.2f m, retries %d | so far:%s", id,
+            logf("jump test: player %u (%s) %s at %.1f m/s: %s, rose %.2f m, moved %.2f m, retries %d, its copy at %.1f m/s, animation after %d ms | so far:%s", id,
                  rm.name.c_str(),
                  rm.jumpSpeed < 0.5f ? "standing" : (rm.jumpSpeed < 2.5f ? "walking" : "running"), rm.jumpSpeed,
                  rm.jumpAnim ? (rm.jumpSeen ? "JUMPED with the jump animation" : "jump animation, no height")
                              : (rm.jumpSeen ? "rose (no jump animation)" : "did not jump"),
-                 rm.jumpRise, rm.jumpTravel, rm.jumpRetries, jumpSummary().c_str());
+                 rm.jumpRise, rm.jumpTravel, rm.jumpRetries, rm.jumpOwn, rm.jumpAnim ? static_cast<int>(rm.jumpAnimAt - rm.lastJump) : -1,
+                 jumpSummary().c_str());
             logf("jump: player %u (%s) %s", id, rm.name.c_str(),
                  rm.jumpFollowing ? "followed the height (no jump animation in time)" : "played TASK_JUMP");
             rm.jumpJudged = false;
@@ -6714,6 +6716,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             // would not start: it waits a little for its player's own rise (gait.h), which covers the placing too.
             rm.jumpForceAt = now + gait::kStandingJumpDelayMs;
         } else {
+            rm.jumpForceAt = rm.delayedJumpAt = 0;
             jumpMoving(id, rm);
         }
         rm.jumpJudged = true;
@@ -6731,6 +6734,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         rm.jumpLanded = false;
         rm.jumpRetries = 0;
         rm.jumpSpeed = speed;
+        {
+            Vector3 own{};
+            rm.jumpOwn = guardedPedVelocity(rm.ped, own) ? std::hypot(own.x, own.y) : -1.0f;
+        }
         rm.jumpSeen = false;
         rm.jumpAnim = false;
         rm.lastJump = now;
@@ -6740,7 +6747,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     // A copy some 9 m or more away gets its AI and animation worked out only every few frames: the walk motion state and
     // the order a frame later were one and the same to it, and the jump never played (25 of 27, 26-12). Every frame for it
     // while it takes off and jumps.
-    if (rm.jumpJudged && rm.jumpSpeed < 0.5f && !rm.jumpLanded && !rm.jumpFollowing && pedOrdersOk(rm.ped)) forcePedUpdate(rm.ped);
+    // (A moving one: until its jump starts.)
+    if (rm.jumpJudged && (rm.jumpSpeed < 0.5f || !rm.jumpAnim) && !rm.jumpLanded && !rm.jumpFollowing && pedOrdersOk(rm.ped)) forcePedUpdate(rm.ped);
     if (rm.jumpForceAt && now >= rm.jumpForceAt) {
         rm.jumpForceAt = 0;
         gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, 0xD827C3DBu, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE walk
@@ -6748,7 +6756,10 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     } else if (rm.delayedJumpAt && now >= rm.delayedJumpAt) {
         rm.delayedJumpAt = 0;
         bb(id, "jump-order", p.pos);
-        if (pedOrdersOk(rm.ped)) {
+        if (rm.jumpSpeed >= 0.5f) {
+            // A moving one told again, unless the order before was only late, or it could take none for a while.
+            if (!rm.jumpAnim && !rm.jumpFollowing && now - rm.lastJump < kJumpHoldMs) jumpMoving(id, rm);
+        } else if (pedOrdersOk(rm.ped)) {
             // Standing: the jump aimed at its player's take-off spot. TASK_JUMP builds the jump-or-climb task (439)
             // with no target, and that task then aims the jump at a point ahead of the ped, as far as its motion carries
             // it (game+0x40E3740: position + forward x game+0x40DE9F0): in the walk motion state this needs, 1.6-3.0 m
@@ -6787,7 +6798,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     bool movingLanded = rm.jumpLanded && rm.jumpSpeed >= 0.5f;
     const bool airHeld = rm.jumpSpeed < 0.5f && !rm.jumpFollowing &&
                          gait::standingJumpHeld(rm.jumpAnim, rm.jumpLanded, speed, now - rm.lastJump);
-    if (airHeld || (!movingLanded && now - rm.lastJump < kJumpHoldMs)) {  // let the jump play
+    const bool lateHeld = rm.jumpSpeed >= 0.5f && !rm.jumpFollowing &&
+                          gait::runJumpHeld(rm.jumpRetries, rm.jumpAnim, rm.jumpLanded, now - rm.lastJump, kJumpHoldMs);
+    if (airHeld || lateHeld || (!movingLanded && now - rm.lastJump < kJumpHoldMs)) {  // let the jump play
         // With no jump animation 400 ms on, it is put on its player's arc.
         bool followsArc = !rm.jumpAnim && now - rm.lastJump >= 400u &&
                         !pedread::read(rm.ped, pedread::State::jumping) && !pedread::read(rm.ped, pedread::State::climbing);
@@ -6807,6 +6820,17 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             ++g_jumpRetries;
             TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
             gta::invoke<BOOL>(0xB0A8F2350D769A2Full, rm.ped, 0xD827C3DBu, FALSE, 0, FALSE);  // FORCE_PED_MOTION_STATE walk
+            rm.delayedJumpAt = now + 1;
+        }
+        // Moving, no jump yet: the motion state of its player's pace and the jump again a frame later, its task left alone so
+        // that it keeps its run. Not for a climb: that one is not a jump, and its height is followed.
+        if (rm.jumpSpeed >= 0.5f && !rm.jumpAnim && !rm.jumpFollowing && !rm.delayedJumpAt && !(p.flags & F_CLIMB) &&
+            gait::runJumpAgain(rm.jumpRetries, now - rm.lastJump) && pedOrdersOk(rm.ped)) {
+            ++rm.jumpRetries;
+            ++g_jumpRetries;
+            bb(id, "jump-again", p.pos);
+            if (rm.jumpSpeed > gait::kRunMps) vimp::gamehost::ped::set_running({rm.ped.a, rm.ped.b}, rm.jumpSpeed > gait::kSprintMps);
+            else vimp::gamehost::ped::set_walking({rm.ped.a, rm.ped.b});
             rm.delayedJumpAt = now + 1;
         }
         if (rm.jumpSpeed < 0.5f && !rm.jumpFollowing && rm.jumpAnim) {

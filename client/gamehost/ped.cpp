@@ -118,6 +118,8 @@ float most_stamina(EntityRef ped) { return PED::_GET_PED_MAX_STAMINA(Ped{ped.fir
 void set_running(EntityRef ped, bool sprint) {
     PED::FORCE_PED_MOTION_STATE({ped.first, ped.second}, sprint ? 0xBD8817DBu : 0xFFF7E7A4u, FALSE, 0, FALSE);
 }
+// MotionState_Walk, which also has no condition: the state a jump starts from.
+void set_walking(EntityRef ped) { PED::FORCE_PED_MOTION_STATE({ped.first, ped.second}, 0xD827C3DBu, FALSE, 0, FALSE); }
 void rest(EntityRef ped) { PED::_RESTORE_PED_STAMINA(Ped{ped.first, ped.second}, 1.0f); }
 
 } // namespace vimp::gamehost::ped
