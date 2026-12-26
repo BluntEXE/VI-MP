@@ -153,7 +153,7 @@ The default timeout is 5,000 ms unless the server replicates `vimp_callback_time
 | `SetVimpEntityScreen(entity, nameHash, height, width)` | the object; its screen target (`_GET_RENDERTARGET_HASH_OF_ENTITY(entity, 0)`); pixels, height first | `boolean` | **VI:MP extension:** gives one object a screen texture of its own (`_SET_ENTITY_RENDER_TARGETS`, read in the game's code), rendered every frame. Script render targets are one texture for every object of a script; with `SetVimpPageTexture` slots of these sizes, each television shows its own page. Clear the slot before deleting the object: the game frees the texture with it. |
 | `PauseVimpPageTexture(paused, slot)` | `paused: boolean`, `slot` optional (all when not given) | — | **VI:MP extension:** pauses `SetVimpPageTexture` without forgetting the texture: the rectangle is drawn over the screen again and the texture keeps its last picture. For a screen that is always on (a television) while another page of the resource is in front. |
 | `GetVimpPageTextureCopies()` / `GetVimpPageTextureInfo()` | — | `integer` / `string` | **VI:MP extension:** pictures copied into game textures, and a line of counters for debugging. |
-| `DisableControlAction(pad, control, disable)` | `control: 199 \| 200` | — | **VI:MP wrapper:** keeps Escape (and the pad's pause) from the game for this frame, so a resource's own pause menu opens instead. Other controls: nothing. |
+| `DisableControlAction(pad, control, disable)` | `control`: a GTA VI action (`'INPUT_...'` name or its joaat hash), or `199` / `200` | — | **VI:MP wrapper:** an action is off for this frame, and so is the game's prompt for it (`INPUT_TALK`, `INPUT_PICKUP`): call it every frame. `199` and `200` keep Escape (and the pad's pause) from the game, so a resource's own pause menu opens instead. FiveM's other numbers: nothing. |
 | `ActivateFrontendMenu(menu, pause, component)` | `menu: hash` | — | **VI:MP wrapper:** opens GTA's settings screen for `FE_MENU_VERSION_LANDING_MENU` / `FE_MENU_VERSION_LANDING_KEYMAPPING_MENU`, and GTA's pause menu for any other menu. Game build 1.0.2.1 only. |
 
 ### VI:MP game helpers (GTA VI wrappers & extensions)
@@ -169,7 +169,7 @@ The default timeout is 5,000 ms unless the server replicates `vimp_callback_time
 | `TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, flag, ...)` | `ped`: `PlayerPedId()` or one `CreatePed` made, `dict`, `name: string\|hash`, `blendIn`, `blendOut`: FiveM's speeds (`8.0`: an eighth of a second), `duration` (**ms**, `-1`: until stopped), `flag`: `1` repeat, `2` keep the last frame, `16` upper body only, added together; `0` once; default `1` | `ok: bool, reason?: string` | With the game's `PLAY_ENTITY_SCRIPTED_ANIM`. Load the dictionary first (`RequestAnimDict`, `HasAnimDictLoaded`). On `PlayerPedId()`, on foot, the other players see it too. Other flags, rate and locks are not used. See [Emotes](#emotes) and [Peds](#peds). |
 | `GetEntityPlayerIsFreeAimingAt(player)` | `player: PlayerId()` | `aiming: bool, entity` | Who or what the player aims at, as FiveM gives it: the same handle `CreatePed` returned. The pointer (`Citizen.PointerValueEntity()`) may still be passed as the second argument. |
 | `CreateObject(model, x, y, z [, isNetwork, netMissionEntity, dynamic])`, `CreateObjectNoOffset` | `model: int\|string` (**64-bit model key**, or a name such as `'prop_bench_01a'`), coords (**meters**, or `vector3`), `dynamic` (default `false`: frozen) | `entity` (`0` on fail) | **Must be called inside a thread**, as `CreateVehicle`. With `isNetwork` `true` the other players see it too, solid and where it is as it moves, until it is deleted or this player leaves; without it, it is in this game only. Attached to a player, a person or a vehicle (`AttachEntityToEntity`), it is attached there in the other games too. At most 64 shared a player. `GetModelKey(name)` gives a name's key. Map files: docs/MAPS.md. |
-| `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. When the inventory refuses it with `ammo` rounds, it is asked again with no ammo, for an item that has none (a flashlight, binoculars, a fishing rod). Reasons: `unknown weapon`, `refused`, `not allowed`. |
+| `GiveWeaponToPed(ped, weapon [, ammo])` | `ped` (must be `PlayerPedId()`), `weapon` (`'WEAPONSPEC_...'` name or joaat hash), `ammo` (default `120`) | `ok: bool, reason?: string` | Adds a GTA VI inventory weapon item. When the inventory refuses it with `ammo` rounds, it is asked again with no ammo, for an item that has none (a flashlight, binoculars, a fishing rod). It also gives the game's car tools, one per call: `'tool_slim_jim'` (the game then offers to open a locked car door with it) and `'tool_key_cloner'` (it offers to copy the key of a keyless car), each with the game's own minigame; game build 1.0.2.1 only. Reasons: `unknown weapon`, `refused`, `not allowed`. |
 | `RemoveWeaponFromPed(ped, weapon)` | `ped` (must be `PlayerPedId()`), `weapon` (as `GiveWeaponToPed`) | `ok: bool, reason?: string` | Takes every item of that weapon out of the inventory: it leaves the weapon wheel and the hand, and can be given again later. Weapons a resource gave go; the game keeps the ones that came with the save, so check with `HasPedGotWeapon`. `true` means the game was asked. Reasons: `not carried`, `refused`, `not allowed`. |
 | `RemoveAllPedWeapons(ped)` | `ped` (must be `PlayerPedId()`); FiveM's second argument is not used | `ok: bool, reason?: string` | Takes every weapon item but the hands out of the inventory, as `RemoveWeaponFromPed` (the save's own weapons stay). `true` also when there was none. Reasons: `refused`, `not allowed`. |
 | `DrawPedWeapon(ped, weapon)` | `ped` (must be `PlayerPedId()`), `weapon` (as `GiveWeaponToPed`) | `ok: bool, reason?: string` | **VI:MP extension:** puts a weapon the player carries in the hand, by the inventory item itself, when `SetCurrentPedWeapon` does nothing for it. `true` means the game was asked. Reasons: `not carried`, `refused`, `not allowed`. See [Weapons in the inventory and on the body](#weapons-in-the-inventory-and-on-the-body). |
@@ -722,6 +722,14 @@ it to see edits. Register the layout once per resource, then assign blips as you
   (`0x9F9F2856EB95939E`), a UI image outside the stock filters.
   The game must have the image available. Unknown names, world sprites and incompatible images
   may leave the icon blank even when the call succeeds.
+- Both functions also accept a PNG of your resource, by its path: `CreateMapCategory("bank", "Bank", "icons/bank.png")`.
+  List the file in `files {}` of the manifest. Up to 1024 pixels a side and 1 MiB. It is fitted into the space of the
+  game's own icons, keeping its proportions. Draw it white on a clear background: the game tints it like its own
+  icons, also when the tab is selected. For a picture in colour, add `SetMapCategoryIconColor(id, 0xFFFFFF)`.
+  At most 64 different pictures fit in one session. Reasons: `picture_missing` (no such file in the resource),
+  `invalid_picture` (not a PNG, or too large), `picture_limit`, `picture_refused` (the game made no texture) and
+  `picture_unavailable` (this build of the game is not supported, or a call faulted earlier). An older client answers
+  `invalid_icon`.
 - `SetMapCategoryHighlighted(id, boolean)` requests the native highlighted or plain tab appearance.
   This is independent of focus and does not change the icon or the visibility of Story.
 - `SetMapCategoryIconColor(id, rgbOrNil)` sets the icon tint for a tab created by this resource.
@@ -734,7 +742,8 @@ it to see edits. Register the layout once per resource, then assign blips as you
   may share an icon and use different tints. The game still supplies opacity
   and the selection background.
 - `CreateMapGroup(tabId, id, label)` adds a selectable group to a custom tab. The tab includes its visible
-  groups' blips. Focusing a group previews its blips. Groups cannot contain other groups.
+  groups' blips. Focusing a group previews its blips, and opening it lists them under the group's name. Groups cannot
+  contain other groups.
 - `AddMapHeading(parentId, label)` inserts a section heading in a custom tab or group. Rows follow insertion
   order. Empty tabs, groups and sections are skipped.
 - `SetBlipMapGroup(handle, parentId)` moves a blip to one custom tab or group. Pass `nil` explicitly to
@@ -744,6 +753,11 @@ it to see edits. Register the layout once per resource, then assign blips as you
   only your resource's hide request. Keep at least one populated tab visible.
 - `RemoveMapCategory(id)` removes a custom tab or group and its contents. The blips themselves remain.
   Stopping the resource releases its categories and hide requests.
+
+- `SetMapElementVisible(element, boolean)` hides or shows a part of the map's own screen that a server may not use:
+  `"brief"` (the Brief page), `"progress"` (the Progress page) or `"cash"` (the money at the top right). With both
+  pages hidden, the buttons that switch pages go too. `true` clears only your resource's request, and so does stopping
+  it. It applies from the next time the map opens.
 
 Custom IDs are case-sensitive and unique within the resource. Use 1–48 ASCII letters, digits, dots,
 underscores or hyphens. Built-in IDs are reserved. Labels follow the blip text rules above. Across all
@@ -757,6 +771,7 @@ up to 128 rows, including headings. The client reserves up to 1,024 distinct cat
 | `invalid_parent` | The assignment needs a nonempty ID or an explicit nil. |
 | `invalid_label` | The label is invalid or the client could not allocate a text key. |
 | `group_depth` | Only a tab can contain a group. |
+| `unknown_element` | `SetMapElementVisible` has no element by that name. |
 | `category_limit`, `tab_limit`, `row_limit` | The category, tab or row budget is full. |
 | `map_storage` | The client could not store the change. |
 

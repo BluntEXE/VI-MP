@@ -241,8 +241,9 @@ vimp_use_cs(vimp)
 # VISE's vise-vfs, MIT: its Layer 2 gives the game the server's streamed files (vimp_stream.cpp), and the map categories
 # use its hooks.
 set(VISE_VFS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vise_vfs")
-add_library(map_categories STATIC map_categories.cpp map_heap.cpp map_hooks.cpp map_text.cpp map_tooltip.cpp map_tint.cpp
+add_library(map_categories STATIC map_categories.cpp map_heap.cpp map_hooks.cpp map_text.cpp map_tooltip.cpp map_tint.cpp map_picture.cpp
             third_party/vise_map/map_rows.cpp
+            map_layout.cpp third_party/modsdk/rbf.cpp
             "${VISE_VFS_DIR}/hook_memory.cpp" "${VISE_VFS_DIR}/thread_suspend.cpp")
 target_include_directories(map_categories PRIVATE "${VISE_VFS_DIR}" "${VISE_VFS_DIR}/include")
 target_compile_features(map_categories PRIVATE cxx_std_20)
@@ -291,6 +292,10 @@ target_compile_options(propshare_test PRIVATE /W4 /EHsc /utf-8)
 # interp_test: interp.h (the curve a copy is drawn on between poses) against a recorded walk, no game.
 add_executable(interp_test interp_test.cpp)
 target_compile_options(interp_test PRIVATE /W4 /EHsc /utf-8)
+
+# smoothride_test: smoothride.h (the car we ride in as a passenger, without steps) on a made-up drive, no game.
+add_executable(smoothride_test smoothride_test.cpp)
+target_compile_options(smoothride_test PRIVATE /W4 /EHsc /utf-8)
 
 # netlost_test: netlost.h (the connection-lost box and its countdown), no game.
 add_executable(netlost_test netlost_test.cpp)
@@ -371,6 +376,9 @@ add_executable(rbf_test rbf_test.cpp)
 target_compile_options(rbf_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(pause_menu_test pause_menu_test.cpp)
 target_compile_options(pause_menu_test PRIVATE /W4 /EHsc /utf-8)
+# map_layout_test: the changes to the game's map screen (map_layout.h), no game.
+add_executable(map_layout_test map_layout_test.cpp)
+target_compile_options(map_layout_test PRIVATE /W4 /EHsc /utf-8)
 # pausemenu_lang_test: the entries' words in each language of the game, no game.
 add_executable(pausemenu_lang_test pausemenu_lang_test.cpp)
 target_compile_options(pausemenu_lang_test PRIVATE /W4 /EHsc /utf-8)
@@ -387,9 +395,17 @@ target_compile_options(syncrates_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(anim_test anim_test.cpp)
 target_compile_options(anim_test PRIVATE /W4 /EHsc /utf-8)
 
+# settle_test: a copy that walks to where its player stands gets there and stays (settle.h), no game.
+add_executable(settle_test settle_test.cpp)
+target_compile_options(settle_test PRIVATE /W4 /EHsc /utf-8)
+
 # gait_test: the gait from the buttons and the speed, a running copy's order horizon (gait.h), no game.
 add_executable(gait_test gait_test.cpp)
 target_compile_options(gait_test PRIVATE /W4 /EHsc /utf-8)
+
+# seat_test: a copy stays in its seat for as long as its player does (seatkeep.h), no game.
+add_executable(seat_test seat_test.cpp)
+target_compile_options(seat_test PRIVATE /W4 /EHsc /utf-8)
 
 # taskgate_test: which remote copies are given no new order (taskgate.h), no game.
 add_executable(taskgate_test taskgate_test.cpp)

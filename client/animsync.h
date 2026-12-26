@@ -193,7 +193,11 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
         Vehicle mine = gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
         in.fast = mine.valid() && anim::carFast(ENTITY::GET_ENTITY_SPEED(mine));
         Pose drawn;
-        in.drawnSeated = in.fast && !rm.vehNet && poseAt(rm, renderTime(rm, now), drawn) && (drawn.flags & F_VEHICLE);
+        if (!rm.vehNet && (in.fast || rm.board.phase == anim::P_LEAVING) && poseAt(rm, renderTime(rm, now), drawn)) {
+            in.drawnSeated = (drawn.flags & F_VEHICLE) != 0;
+            const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+            in.awayM = std::hypot(drawn.pos[0] - c.x, drawn.pos[1] - c.y);
+        }
     }
     in.inTarget = in.vehExists && pedread::in_vehicle(rm.ped, v);
     if (rm.board.phase == anim::P_NONE && !in.entering && !(in.inAny && (!rm.vehNet || in.leaving))) {  // the usual case
@@ -301,8 +305,8 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
         return true;
     }
     case anim::A_BAIL: {
-        // Its player jumped out: it is put where its player is, with its player's speed. Its player's ragdoll then puts
-        // it down (stanceRemote).
+        // Its player jumped out, or walked off while it sat on: it is put where its player is, with its player's speed.
+        // Its player's ragdoll then puts it down (stanceRemote).
         Pose p;
         if (!canOrder || !poseAt(rm, renderTime(rm, now), p)) return false;
         bb(id, "bail");
@@ -319,7 +323,8 @@ bool boardRemote(uint16_t id, Remote& rm, uint64_t now) {
         rm.follow.lastIssued = 0;
         rm.follow.lastTask = 0;
         rm.follow.standing = false;
-        logf("leave anim: player %u (%s) jumped out of a moving car: its copy taken out to its pose (%s)", id, rm.name.c_str(),
+        logf("leave anim: player %u (%s) %s: its copy taken out to its pose (%s)", id, rm.name.c_str(),
+             o.why[0] == 'j' ? "jumped out of a moving car" : "is on foot, away from the car",
              pedread::read(rm.ped, pedread::State::in_any_vehicle) ? "still in it this frame" : "out");
         return false;
     }
@@ -634,6 +639,39 @@ bool guardedGettingUp(Ped p) {
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+// A copy put at its lying player's place, on the ground and not in it (tumble::standZ).
+void putDown(Remote& rm, const Pose& p) {
+    float ground = 0;
+    const bool have = guardedGroundZ(p.pos[0], p.pos[1], p.pos[2] + tumble::kProbeM, ground);
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], tumble::standZ(p.pos[2], have, ground)), FALSE, FALSE, FALSE, -1.0f);
+}
+
+// A copy that lies or gets up under the ground, or on a floor below its player's: back to its player (tumble::Sunk).
+bool putBackUp(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
+    const float z = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE).z;
+    if (!rm.sunk.due(z, p.pos[2], p.vel[2], now)) return false;
+    bb(id, "sunk", p.pos);
+    putDown(rm, p);
+    ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0.0f, 0.0f, 0.0f));
+    static int lines = 0;
+    if (lines < 60)
+        logf("stance: player %u (%s): its copy was %.1f m under it as it lay or got up: put back%s", id, rm.name.c_str(), p.pos[2] - z,
+             ++lines == 60 ? " (last such line)" : "");
+    return true;
+}
+
+float overGround(Ped ped, const Pose& p) {
+    const Vector3 c = ENTITY::GET_ENTITY_COORDS(ped, FALSE);
+    return std::hypot(p.pos[0] - c.x, p.pos[1] - c.y);
+}
+// A copy that gets up, moved to its standing player as it does (tumble::Glide). Its tasks and IK are kept, as in meleeSlide.
+void glideUp(Remote& rm, const Pose& p, uint64_t now) {
+    const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+    const float dx = p.pos[0] - c.x, dy = p.pos[1] - c.y, d = std::hypot(dx, dy);
+    const float go = rm.glide.step(d, p.pos[2] - c.z, std::hypot(p.vel[0], p.vel[1]), now);
+    if (go > 0) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(c.x + dx * go / d, c.y + dy * go / d, c.z), TRUE, TRUE, FALSE, -1.0f);
+}
+
 bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (!rm.haveMotionShown || id == kMirrorId) return false;
     if (rm.arms.on || rm.stance == 11) emotesync::arms(rm.ped, rm.arms, rm.stance == 11, now);
@@ -943,18 +981,38 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                          rm.downTook ? "is down (ragdoll)" : "is not in a ragdoll 400 ms after TASK_KNOCKED_OUT", ++lines == 30 ? " (last such line)" : "");
             }
             Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
-            float off = std::hypot(c.x - p.pos[0], c.y - p.pos[1]);
-            if (off > 2.5f && now - rm.upAt >= 1000) {
+            // Up and down too: down on a ledge, or on the ground while its player still falls, it was left there.
+            float off = std::hypot(c.x - p.pos[0], c.y - p.pos[1], c.z - p.pos[2]);
+            const bool sliding = tumble::Roll::fast(p.vel);
+            if (sliding) {
+                const float apart[3] = {c.x - p.pos[0], c.y - p.pos[1], c.z - p.pos[2]};
+                float vel[3];
+                const tumble::Do what = rm.roll.step(apart, p.vel, now, vel);
+                if (what == tumble::Do::PLACE) {
+                    putDown(rm, p);
+                    rm.upAt = now;
+                    rm.downAgain = now + 100;
+                }
+                if (what != tumble::Do::LEAVE) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(vel[0], vel[1], vel[2]));
+            } else if (off > 2.5f && now - rm.upAt >= 1000) {
                 rm.upAt = now;
-                ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+                putDown(rm, p);
+                if (p.vel[2] < -3.0f) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));  // it falls on with them
                 // Being put there can end its ragdoll: it then stood there while its player lay (2 of 4 on 2026-12-22).
                 rm.downAgain = now + 100;
+            } else {
+                // Not in a ragdoll, an animation lays it down where it is: its speed is not what moves it.
+                const float apart[3] = {c.x - p.pos[0], c.y - p.pos[1], c.z - p.pos[2]};
+                float vel[3];
+                if (rm.downTook == 1 && rm.roll.nearer(apart, now, vel) && pedread::read(rm.ped, pedread::State::ragdoll))
+                    ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(vel[0], vel[1], vel[2]));
             }
             if (rm.downAgain && now >= rm.downAgain) {
                 rm.downAgain = 0;
                 if (!pedread::read(rm.ped, pedread::State::ragdoll) && pedOrdersOk(rm.ped)) {
                     TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
                     TASK::TASK_KNOCKED_OUT(rm.ped, anim::kKnockedMs, FALSE);
+                    if (sliding) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
                     rm.downToldAt = now;
                     rm.downTook = -1;
                     logf("stance: player %u (%s): its copy stands while its player lies: down again", id, rm.name.c_str());
@@ -962,10 +1020,17 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             }
             return true;
         }
+        if (rm.roll.steers || rm.roll.places) {
+            static int lines = 0;
+            if (lines < 60)
+                logf("stance: player %u (%s) slid for a while: its copy was pulled along %u times, put there %u times, %.1f m off at most%s", id,
+                     rm.name.c_str(), rm.roll.steers, rm.roll.places, rm.roll.worstM, ++lines == 60 ? " (last such line)" : "");
+        }
         rm.downTook = -1;
         rm.downAgain = 0;
         rm.upAt = now;
         rm.getUp.start(now, p.pos[0], p.pos[1]);
+        rm.glide = {};
         // Only its time ends here: the task then gets it up. Clearing the task takes that get-up away, and turning the
         // ragdoll off stands a lying ped up in that frame (game+0x4BE1B40), so both wait until it is up (below).
         // It is told to lie down once more just before that: without it a ped's first time never gets it up (anim::kAgainMs).
@@ -975,7 +1040,9 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             rm.downEndAt = now + anim::kAgainMs;
             TASK::TASK_KNOCKED_OUT(rm.ped, anim::kKnockedMs, FALSE);
         }
-        clearTo(0, "gets up (knocked out ended)");
+        char why[64];
+        std::snprintf(why, sizeof why, "gets up (knocked out ended), its copy %.1f m off", overGround(rm.ped, p));
+        clearTo(0, why);
         return true;
     }
     // Falling (after 0.3.4): its player falls (off a roof, a ledge, a long drop). Until now a fall over 1 s
@@ -1012,7 +1079,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             return true;
         }
         if (off > 1.5f && pedOrdersOk(rm.ped)) {
-            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            putDown(rm, p);
             forcePedUpdate(rm.ped);  // lands where its player did, already in its landing pose
         }
         char why[96];
@@ -1040,12 +1107,15 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     // Up again: once its get-up is over (anim::GetUp) the ragdoll is off again and its tasks are cleared at once. Without
     // this it often stood there with no task at all and took no walk order until it was placed: 5 s, 6 m behind its player.
     if (rm.stance == 0 && rm.upAt && !downNow && now > rm.upAt) {
+        putBackUp(id, rm, p, now);
         if (rm.downEndAt) {
             if (now < rm.downEndAt) return true;
             rm.downEndAt = 0;
             if (pedOrdersOk(rm.ped)) gta::invoke<void>(0x1E908484004ADF5Cull, rm.ped, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
         }
-        const anim::GetUp::Do up = rm.getUp.step(now, pedread::read(rm.ped, pedread::State::ragdoll) != FALSE, guardedGettingUp(rm.ped), copyHeadUp(rm.ped),
+        const bool lies = pedread::read(rm.ped, pedread::State::ragdoll) != FALSE, rises = guardedGettingUp(rm.ped);
+        if (rises && !lies) glideUp(rm, p, now);
+        const anim::GetUp::Do up = rm.getUp.step(now, lies, rises, copyHeadUp(rm.ped),
                                                    p.pos[0], p.pos[1]);
         if (up == anim::GetUp::WAIT) return true;
         if (pedOrdersOk(rm.ped)) PED::SET_PED_CAN_RAGDOLL(rm.ped, FALSE);
@@ -1056,8 +1126,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             rm.follow.orderLost();
             static int lines = 0;
             if (lines < 60)
-                logf("stance: player %u (%s): its copy %s (%llu ms)%s", id, rm.name.c_str(), anim::getUpText(up),
-                     (unsigned long long)(now - rm.upAt), ++lines == 60 ? " (last such line)" : "");
+                logf("stance: player %u (%s): its copy %s (%llu ms), %.1f m off now, %.1f m glided%s", id, rm.name.c_str(), anim::getUpText(up),
+                     (unsigned long long)(now - rm.upAt), overGround(rm.ped, p), rm.glide.wentM, ++lines == 60 ? " (last such line)" : "");
         }
         rm.upAt = 0;
     }
@@ -1071,13 +1141,14 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         const float speed3 = std::sqrt(speed * speed + p.vel[2] * p.vel[2]);
         const anim::DownStart ds = anim::downStart(off, speed3);
         if (ds.place) {
-            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+            putDown(rm, p);
             ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
             forcePedUpdate(rm.ped);
         }
         PED::SET_PED_CAN_RAGDOLL(rm.ped, TRUE);
         TASK::TASK_KNOCKED_OUT(rm.ped, anim::kKnockedMs, FALSE);
         rm.downToldAt = now;
+        rm.roll.start(now);
         if (ds.thrown) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));
         char why[128];
         std::snprintf(why, sizeof why, "%s: TASK_KNOCKED_OUT (%.1f m off%s, %.1f m/s%s)",

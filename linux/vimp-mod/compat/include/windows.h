@@ -259,6 +259,8 @@ BOOL FindClose(HANDLE);
 inline void Sleep(unsigned ms) {
     usleep(ms * 1000);
 }
+inline LONG InterlockedDecrement(volatile LONG *p) { return __atomic_sub_fetch(p, 1, __ATOMIC_SEQ_CST); }
+constexpr uint8_t DXGI_FORMAT_R8G8B8A8_UNORM = 28;
 inline LONG InterlockedCompareExchange(volatile LONG *p, LONG put, LONG want) {
     return __sync_val_compare_and_swap(p, want, put);
 }

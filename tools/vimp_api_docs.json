@@ -2216,7 +2216,7 @@
         {"name": "reason", "type": "string|nil", "desc": "Failure reason ('unknown weapon', 'refused', 'not allowed') when ok is false."}
       ],
       "summary": "Adds a GTA VI weapon item to the local player's inventory.",
-      "notes": "GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none.",
+      "notes": "GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none. It also gives the game's car tools, 'tool_slim_jim' and 'tool_key_cloner', one per call: the game then offers its own way into a locked car, with its minigame (game build 1.0.2.1).",
       "example": "local ok, err = GiveWeaponToPed(PlayerPedId(), 'WEAPONSPEC_PISTOL', 120)"
     },
     {
@@ -4994,16 +4994,16 @@
       "name": "DisableControlAction",
       "category": "Input & Keymaps",
       "side": "client",
-      "origin": "stub",
+      "origin": "wrapper",
       "params": [
         {"name": "padIndex", "type": "integer", "desc": "Pad index."},
-        {"name": "control", "type": "integer", "desc": "Control ID."},
+        {"name": "control", "type": "string|integer", "desc": "A GTA VI action ('INPUT_...' name or its joaat hash), or 199 / 200 for the pause key."},
         {"name": "disable", "type": "boolean", "desc": "Disable flag."}
       ],
       "returns": [],
-      "summary": "Compatibility no-op stub for FiveM scripts.",
-      "notes": "Use GTA VI's native DisableControlAction / PAD natives via Citizen.InvokeNative when available for specific inputs.",
-      "example": "DisableControlAction(0, 24, true)"
+      "summary": "Turns one of the game's actions off for this frame, with its prompt.",
+      "notes": "Call it every frame. 199 and 200 keep Escape from the game, for a pause menu of your own. FiveM's other control numbers do nothing.",
+      "example": "DisableControlAction(0, 'INPUT_TALK', true)"
     },
     {
       "name": "RegisterKeyMapping",

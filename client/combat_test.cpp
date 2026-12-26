@@ -803,6 +803,22 @@ void wounds() {
     check(!combat::endsWound(marked, 0, true, false) && !combat::endsWound(marked, 150, true, false), "its player is dead: left alone");
     check(!combat::endsWound(marked, 0, false, false), "its player's health is not known: left alone");
     check(!combat::endsWound(marked, 150, false, true), "its player is down: left alone");
+    {
+        combat::LimpEnd l;
+        check(!l.step(1, false, 100, false, false, 1000) && !l.step(1, false, 100, false, false, 1900), "a limp is given a second");
+        check(l.step(1, false, 100, false, false, 2000), "a copy that limps by itself is mended");
+        check(!l.step(2, false, 100, false, false, 2500), "once a second at most");
+        int more = 0;
+        for (uint64_t t = 3000; t < 30000; t += 100) more += l.step(1, false, 100, false, false, t);
+        check(more == combat::LimpEnd::kTries - 1, "a limp the game keeps putting back is let be");
+        check(!l.step(0, false, 100, false, false, 40000) && !l.step(1, false, 100, false, false, 41000) && l.step(1, false, 100, false, false, 42000),
+              "well for a while: a later one is mended");
+        combat::LimpEnd m;
+        for (uint64_t t = 1000; t < 9000; t += 500)
+            check(!m.step(1, true, 20, false, false, t) && !m.step(1, false, 100, false, true, t) && !m.step(1, false, 0, true, false, t) &&
+                      !m.step(4, false, 100, false, false, t) && !m.step(-1, false, 100, false, false, t),
+                  "its player limps, lies or is dead, it is knocked out, or nothing is known: left alone");
+    }
 }
 
 // Our blows at a copy with 150 of 150, one drop to each health of `to` a frame apart; what its player is told in all.
@@ -917,7 +933,20 @@ void peopleShoot() {
 
 }  // namespace
 
+void wreckShelterTests() {
+    combat::WreckShelter s;
+    check(s.step(false, false, 1000) == 0, "shelter: none needed on foot or in a whole car");
+    check(s.step(true, false, 1100) == 1 && s.step(true, false, 1130) == 0, "shelter: in a wreck with its player alive, once");
+    check(s.step(false, false, 3000) == 0 && s.on, "shelter: for a while after it got out");
+    check(s.step(false, false, 3200) == -1 && !s.on, "shelter: then as it was");
+    check(s.step(true, false, 5000) == 1 && s.step(true, true, 5030) == -1, "shelter: its player died: it may die too");
+    check(s.step(true, true, 5060) == 0, "shelter: and stays so while its player is dead");
+    combat::WreckShelter d;
+    check(d.step(true, true, 100) == 0 && !d.on, "shelter: never for a dead player's copy");
+}
+
 int main() {
+    wreckShelterTests();
     peopleShoot();
     geometry();
     reportedAndFollowed();

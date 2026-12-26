@@ -33,7 +33,9 @@
 #include "native_interactions.h"
 #include "blip_legend.h"
 #include "map_categories.h"
+#include "map_picture.h"
 #include "map_tooltip.h"
+#include "map_layout.h"
 #include "blip_scale.h"
 #include "voice.h"
 #include "rawkeys.h"
@@ -2211,6 +2213,15 @@ std::string_view mapString(lua_State* L, int arg) {
     return {str, n};
 }
 
+// A picture among the resource's own files. Null on success.
+const char* mapFile(const std::string& resource, std::string_view path, uint64_t& key) {
+    const auto files = g_files.find(resource);
+    if (files == g_files.end()) return "picture_missing";
+    const auto file = files->second.find(std::string(path));
+    if (file == files->second.end()) return "picture_missing";
+    return map_picture::add({file->second.data(), file->second.size()}, key);
+}
+
 // A short key names a stock filter. A full key or asset name can also
 // address an image that is never used by a stock tab.
 bool mapPicture(lua_State* L, int arg, uint64_t& key) {
@@ -2243,7 +2254,9 @@ int l_map_edit(lua_State* L) {
             r.id = mapString(L, 1);
             const int arg = r.action == Action::Icon ? 2 : 3;
             if (r.action == Action::Tab) r.text = mapString(L, 2);
-            if ((r.action == Action::Icon || !lua_isnoneornil(L, arg)) && !mapPicture(L, arg, r.icon))
+            if (const auto path = mapString(L, arg); map_picture::isFile(path)) {
+                if (const char* error = mapFile(owner->name, path, r.icon)) return blipResult(L, error);
+            } else if ((r.action == Action::Icon || !lua_isnoneornil(L, arg)) && !mapPicture(L, arg, r.icon))
                 return blipResult(L, "invalid_icon");
             break;
         }
@@ -2292,6 +2305,11 @@ int l_map_edit(lua_State* L) {
             break;
     }
     return blipResult(L, map_categories::edit(r));
+}
+
+int l_map_element(lua_State* L) {
+    if (!lua_isboolean(L, 2)) return blipResult(L, "invalid_visibility");
+    return blipResult(L, map_layout::setVisible(vmOf(L), mapString(L, 1), lua_toboolean(L, 2) != 0));
 }
 
 int l_blip_description(lua_State* L) {
@@ -4324,6 +4342,9 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_pushcclosure(L, l_blip_description, 1);
     lua_setglobal(L, "SetBlipDescription");
     lua_pushlightuserdata(L, raw);
+    lua_pushcclosure(L, l_map_element, 1);
+    lua_setglobal(L, "SetMapElementVisible");
+    lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_scale, 1);
     lua_setglobal(L, "SetBlipIconScale");
     lua_pushlightuserdata(L, raw);
@@ -4497,6 +4518,7 @@ void stopResource(const std::string& nameIn) {
     }
     deletePrompts(name);
     map_categories::release(it->get());
+    map_layout::release(it->get());
     while (!(*it)->blips.empty()) forgetBlip(it->get(), (*it)->blips.begin()->first);
     if (!(*it)->markers.empty()) {
         for (auto& m : (*it)->markers)

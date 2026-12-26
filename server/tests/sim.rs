@@ -1365,6 +1365,25 @@ fn weapon_shots_and_health() {
     }
 }
 
+/// A shot from a vehicle's own weapon says which, and which way, after what a SHOOT had: the server passes it whole, and
+/// who reads only the point has it as before.
+#[test]
+fn a_vehicle_weapons_shot_passes_whole() {
+    let mut w = World::new(Conditions::bad(0.30), 1);
+    let (a, b) = (w.add("Ana"), w.add("Beto"));
+    let ida = w.id(a);
+    w.run(1000, |w| w.walk(a, at(0.0)));
+    let told = vimp_proto::shot_vehicle([3.0, 20.0, 1.0], 4, 0x1234_5678, [0.0, 1.0, -0.5]);
+    let l = w.local(a);
+    w.cl[a].event(ida, EVENT_SHOOT, told.clone(), l);
+    w.run(3000, |w| w.walk(a, at(0.0)));
+    let came: Vec<&Vec<u8>> = w.cl[b].events.iter().filter(|e| e.0 == ida && e.2 == EVENT_SHOOT).map(|e| &e.3).collect();
+    assert_eq!(came, [&told]);
+    assert_eq!((told.len(), told[12]), (23, 4));
+    assert_eq!(&told[13..], [0x78, 0x56, 0x34, 0x12, 0, 0, 0xFF, 0x7F, 0x00, 0xC0]);
+    assert_eq!(read_shot(came[0]), Some([3.0, 20.0, 1.0]));
+}
+
 /// A late observer needs the current weapon, not its past shots. The continuous
 /// witness proves that those shots really traversed the relay. After the join,
 /// both observers must receive the new shots exactly once and in order.

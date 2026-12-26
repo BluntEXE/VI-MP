@@ -499,6 +499,8 @@ int blipNameTest() {
             mapError("map_unavailable", SetMapCategoryIcon("shops", key))
             mapError("map_unavailable", CreateMapCategory("shops", "Shops", key))
         end
+        mapError("picture_missing", SetMapCategoryIcon("shops", "none.png"))
+        mapError("picture_missing", CreateMapCategory("shops", "Shops", "html/none.PNG"))
         mapError("invalid_highlight", SetMapCategoryHighlighted("shops", 1))
         mapError("map_unavailable", SetMapCategoryHighlighted("shops", true))
         mapError("map_unavailable", SetMapCategoryIcon("shops", 0xEF408E04))
@@ -520,6 +522,9 @@ int blipNameTest() {
         mapError("map_unavailable", AddMapHeading("shops", "Food"))
         mapError("map_unavailable", SetBlipMapGroup(pin, nil))
         mapError("map_unavailable", RemoveMapCategory("shops"))
+        mapError("unknown_element", SetMapElementVisible("clock", false))
+        mapError("invalid_visibility", SetMapElementVisible("cash", 1))
+        assert(SetMapElementVisible("cash", false) == true and SetMapElementVisible("cash", true) == true)
         mapError("invalid_handle", SetBlipDescription(0, "Opening hours"))
         mapError("not_owned", SetBlipDescription(102, "Opening hours"))
         mapError("invalid_text", SetBlipDescription(pin, false))

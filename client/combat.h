@@ -240,6 +240,33 @@ inline bool endsWound(Wound w, int ownerHealth, bool ownerDead, bool ownerDown) 
     return w.marked && !w.out && ownerHealth > 0 && !ownerDead && !ownerDown;
 }
 
+// How hurt the game holds a ped (combatsync.h, readHurt): 0 not, 1 and 2 it limps, 3 and more it is down or dead.
+inline bool limps(int hurt) { return hurt == 1 || hurt == 2; }
+// A copy limps and its player, alive and on their feet, does not: blows only the copy took. Its health is put back, that is
+// not. Ended a few times at most in a row: the game may have its own reason for it.
+struct LimpEnd {
+    static constexpr uint64_t kWaitMs = 1000, kEveryMs = 1000;
+    static constexpr int kTries = 5;
+    uint64_t since = 0, at = 0;
+    int tries = 0;
+    bool step(int hurt, bool playerLimps, int ownerHealth, bool ownerDead, bool ownerDown, uint64_t now) {
+        if (!limps(hurt)) {
+            since = 0;
+            if (at && now - at >= 10 * kEveryMs) tries = 0;
+            return false;
+        }
+        if (playerLimps || ownerHealth <= 0 || ownerDead || ownerDown) {
+            since = 0;
+            return false;
+        }
+        if (!since) since = now;
+        if (now - since < kWaitMs || (at && now - at < kEveryMs) || tries >= kTries) return false;
+        at = now;
+        ++tries;
+        return true;
+    }
+};
+
 // Which life a hit was thrown at. HEALTH ends with the number of the life its player is in, one more each time they come
 // back; a HIT ends with the one its copy was in, and the server passes that on at the end of the HURT. One of another life
 // was on its way while its player died and came back: it is not taken. Older games and servers say none: then as before.
@@ -325,6 +352,23 @@ struct Config {
     bool meleeBlame = true;
     // A person of the street (npcsync.h): a wound or a knock-out is theirs to take, and is told whole.
     bool person = false;
+};
+
+// A copy in a wreck whose player lives: nothing may hurt it there, nor for a while after. It was shielded from the explosion
+// once and burnt to death in its seat 4 s later, its player sliding on in the same jet (2026-12-26).
+struct WreckShelter {
+    static constexpr uint64_t kAfterMs = 2000;
+    bool on = false;
+    uint64_t seenAt = 0;
+    // 1: shelter it now, -1: as it was again, 0: nothing changes.
+    int step(bool inWreck, bool ownerDead, uint64_t now) {
+        if (inWreck) seenAt = now;
+        const bool want = !ownerDead && seenAt && now - seenAt < kAfterMs;
+        if (want == on) return 0;
+        on = want;
+        if (!on) seenAt = 0;
+        return on ? 1 : -1;
+    }
 };
 
 // What became of a copy this frame.
