@@ -23,6 +23,8 @@ void set_vehicle_searchlight(EntityRef vehicle, bool on);
 // The mud on a vehicle, 0 to 1. Reads what it is drawn with, without checking it is there: call it guarded.
 float vehicle_mud(EntityRef vehicle);
 void set_vehicle_mud(EntityRef vehicle, float level);
+// Keeps a vehicle in the game's full simulation, however far it is; false: as the game likes again.
+void keep_vehicle_simulated(EntityRef vehicle, bool on);
 // Whether a model, by its whole 64-bit key, is a plane or a helicopter.
 bool vehicle_model_flies(std::uint64_t model);
 bool vehicle_model_is_plane(std::uint64_t model);
