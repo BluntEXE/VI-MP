@@ -76,6 +76,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "crouch.h"
 #include "throwsync.h"
 #include "gait.h"
+#include "seatclash.h"
 #include "seatkeep.h"
 #include "settle.h"
 #include "turns.h"
@@ -426,6 +427,7 @@ Entity personOf(uint16_t net);
 namespace passenger {
 int reportSeat(Vehicle v, int seat);
 void noteLeaving(Ped me, uint64_t now, const char* why);
+int otherSeat(Ped me, Vehicle v);
 }
 namespace carry {
 void onNode(uint16_t carrier, const std::vector<uint8_t>& d);
@@ -2132,6 +2134,8 @@ struct SeatAsk {
     bool refused = false;      // to act on in the next frame (we need our ped)
     uint64_t refusedAt = 0;
     bool jack = false;         // asked to take it from the player in it
+    bool taken = false;        // refused because another player has it
+    uint64_t insteadAt = 0;    // ...and we were sent to another seat then
 } g_seatAsk;
 // We pull another player's copy out of a seat. Until `until` its VEHICLE node may still name that seat
 // (its game is getting it out): its copy is not put back in.
@@ -2139,7 +2143,7 @@ struct JackHold { uint16_t net = 0; int8_t seat = 0; uint16_t victim = 0; uint64
 // The jack guard's old way (a free seat) for this vehicle and seat until then: the server refused our jack.
 struct JackRefused { Vehicle veh; int seat = -3; uint64_t until = 0; } g_jackRefused;
 // Another player took our seat (KIND_SEAT, SEAT_JACKED): our ped gets out in the next frame.
-struct Jacked { uint16_t net = 0; int8_t seat = 0; uint16_t by = 0; bool due = false; } g_jacked;
+struct Jacked { uint16_t net = 0; int8_t seat = 0; uint16_t by = 0; bool due = false; uint64_t at = 0; } g_jacked;
 // The last time our own code stopped us getting into a car (seatStep on a refusal, the jack guard): for the line
 // "seat: enter cancelled ..." to say who did it.
 const char* g_enterStopBy = nullptr;
@@ -2390,7 +2394,7 @@ void onOwner(uint16_t net, uint16_t owner, uint16_t epoch, uint8_t reason, uint6
 // The server says who sits in a seat, or refuses one we asked for.
 void onSeat(uint16_t net, int8_t seat, uint16_t player, uint8_t result, uint64_t now) {
     if (result == 4) {  // SEAT_JACKED: `player` took our seat
-        g_jacked = Jacked{net, seat, player, true};
+        g_jacked = Jacked{net, seat, player, true, now};
         logf("seat: player %u took our seat %d of vehicle %u (a jack): we get out", player, seat, net);
         auto it = g_remotes.find(player);
         std::string who = it != g_remotes.end() ? it->second.name : "#" + std::to_string(player);
@@ -2404,6 +2408,7 @@ void onSeat(uint16_t net, int8_t seat, uint16_t player, uint8_t result, uint64_t
         if (net == g_seatAsk.net && seat == g_seatAsk.seat) {
             g_seatAsk.refused = true;
             g_seatAsk.refusedAt = now;
+            g_seatAsk.taken = result == 1;
         }
         if (seat == -1)
             for (auto& [l, mv] : g_myVehicles)
@@ -2414,6 +2419,7 @@ void onSeat(uint16_t net, int8_t seat, uint16_t player, uint8_t result, uint64_t
                     mv.modelSent = false;
                     claimAnew(l);
                 }
+        if (result == 1 && player) g_vehInfo[net].seats[seat] = player;
         char b[96];
         snprintf(b, sizeof b, "that seat is %s", why);
         kit::chatNote("seat", b, kit::kSun);
@@ -2776,6 +2782,13 @@ void seatStep(Ped me, uint64_t now) {
             TASK::TASK_LEAVE_VEHICLE(me, asked, 0, Entity{}, 0, 0);
             noteEnterStop("seatStep: the server refused the seat, we get out");
             logf("seat: refused after we sat down: getting out of vehicle %u", g_seatAsk.net);
+        } else if (int to = g_seatAsk.taken && asked.valid() ? passenger::otherSeat(me, asked) : -3; to >= 0) {
+            // Another player has it, though it looks free here (their copy is still on its way in). Clearing our tasks did
+            // not hold the game back: it went on to seat us (seatclash.h). A new order takes the old one's place.
+            TASK::TASK_ENTER_VEHICLE(me, asked, 20000, to, 1.0f, 1);
+            g_seatAsk.insteadAt = now;
+            noteEnterStop("seatStep: the seat is another player's, a free one instead");
+            logf("seat: refused: we get into free seat %d of vehicle %u instead", to, g_seatAsk.net);
         } else {
             TASK::CLEAR_PED_TASKS(me, FALSE, FALSE);
             noteEnterStop("seatStep: the server refused the seat");
@@ -2801,6 +2814,7 @@ void seatStep(Ped me, uint64_t now) {
     }
     // Refused a moment ago: getting in again is stopped again, without asking again for 3 s.
     if (net == g_seatAsk.net && seat == g_seatAsk.seat && g_seatAsk.refusedAt && now - g_seatAsk.refusedAt < 3000) {
+        if (g_seatAsk.insteadAt && now - g_seatAsk.insteadAt < 1000) return;  // the order for the other seat takes a moment
         TASK::CLEAR_PED_TASKS(me, FALSE, FALSE);
         noteEnterStop("seatStep: refused a moment ago, not tried again for 3 s");
         return;
@@ -11696,6 +11710,7 @@ void tickBody() {
     passenger::step(me, now);  // before the seat is asked for: it starts the getting in
     paxtest::step(me, now);    // dev=1: the passenger bench (tools\test-passenger.ps1)
     if (!jackGuard(me, now)) seatStep(me, now);
+    passenger::yieldSeat(me, now);
     pushStep(me, now);
     markStep(me);
     chatcmds::step(me, now);  // /time's check

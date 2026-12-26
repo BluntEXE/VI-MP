@@ -403,7 +403,8 @@ target_compile_options(settle_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(gait_test gait_test.cpp)
 target_compile_options(gait_test PRIVATE /W4 /EHsc /utf-8)
 
-# seat_test: a copy stays in its seat for as long as its player does (seatkeep.h), no game.
+# seat_test: a copy stays in its seat for as long as its player does (seatkeep.h), and two players do not stay in
+# one seat (seatclash.h), no game.
 add_executable(seat_test seat_test.cpp)
 target_compile_options(seat_test PRIVATE /W4 /EHsc /utf-8)
 
