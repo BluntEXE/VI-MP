@@ -167,7 +167,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | N9 | Armed NPCs, gang fights, NPCs shooting | Off | With `vimp_worldsync` on. Up to 0.3.9 a person's shots were sent and passed on, but no other game showed them. Now the copy raises its weapon and fires at whom its owner's game says it fights. What such a shot takes from another player is not told to that player yet. Tested on the server and with unit tests, not seen in the game | 75 |
 | N10 | Police on foot chasing or arresting | Off | | 75 |
 | N11 | NPCs talking (ambient lines) | Untested | As W11, for the people a game shares: at most 4 lines a second in all. Not yet heard in the game, and not measured with bots | 40 |
-| N12 | Animals (dogs, birds, alligators...) | Partial | Only when they come as people | 30 |
+| N12 | Animals (dogs, birds, alligators...) | Partial | Only when they come as people. A bird in the air is told to fly where its player's game has it going, some metres off its way, and lands where it does; before, its copy walked, fell and was put back up about once a second. Checked in the game with a bot as the bird (26-12), not yet with two players | 35 |
 | N13 | Shopkeepers, robbery victims | Off | | 75 |
 | N14 | An NPC fights a player hand to hand | Partial | | 40 |
 | N15 | An NPC carried or dragged by a player | Off | | 75 |

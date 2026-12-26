@@ -1318,6 +1318,9 @@ struct Remote : anim::CopyFight {
     int psWhy[7] = {};    // why a go-straight order was given again: none before / 3 s / turned / near its end / off its line / dead / faster gait
     int psReset[3] = {};  // why the order was forgotten: its player stopped / placed / stand
     uint64_t farLogAt = 0;  // placings from far: when the last log line went, and how many since
+    Ped birdOf{};  // the ped `bird` was read from
+    bool bird = false, flew = false;
+    uint64_t flyAt = 0;  // a bird in the air: its last order to fly on
     int farPlaced = 0;
     uint64_t delayedJumpAt = 0;  // a standing copy: when the jump order goes
     int stopLogs = 0;
@@ -6183,6 +6186,9 @@ void playSeatedEvents(uint16_t id, Remote& rm, uint64_t now) {
     }
 }
 
+constexpr float kBirdFarM = 40.0f, kBirdLeadS = 1.0f;  // a bird's copy: placed when further off its way; how far ahead it is sent
+constexpr uint64_t kBirdOrderMs = 400;
+
 void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     if (rm.kind == ENTITY_VEHICLE) {
         carControlsRemote(id, rm, now);
@@ -6296,6 +6302,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         rm.diagMove.behindSum += (dx * p.vel[0] + dy * p.vel[1]) / speed;
         rm.diagMove.besideSum += std::fabs(dx * p.vel[1] - dy * p.vel[0]) / speed;
     }
+    const Pose drawn = p;  // where it is now, before the lead a walking copy is given
     if (speed > 1.0f) {
         // aheadMs: follow the pose this much later (the ped runs ~0.4 s behind what it is given); measured
         // above against the real one. For a player past its newest pose this is poseAt's extrapolation.
@@ -6309,6 +6316,40 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             p.vel[0] = pf.vel[0];
             p.vel[1] = pf.vel[1];
         }
+    }
+
+    // A bird in the air: it is told to fly where its way goes. Told to walk, its copy fell and was put back 8 m up some 60
+    // times a minute (26-12, two players: 10 birds had nearly all the placings of 114 people). Placed each frame it goes
+    // evenly but stands with its wings shut: a placing ends its flight, and so does a speed
+    // given. It flies some metres off its way instead; only one left far behind is placed.
+    if (id != kMirrorId && !rm.dead && !(p.flags & F_VEHICLE)) {
+        if (!(rm.birdOf == rm.ped)) {
+            rm.birdOf = rm.ped;
+            rm.bird = ENTITY::_GET_IS_BIRD(rm.ped) != 0;
+        }
+        // By its height: IS_ENTITY_IN_AIR says no of a bird in the air. Off the ground by its way too, as it takes off.
+        if (rm.bird && !ENTITY::IS_ENTITY_DEAD(rm.ped) &&
+            (ENTITY::GET_ENTITY_HEIGHT_ABOVE_GROUND(rm.ped, FALSE) > 1.5f || drawn.pos[2] - cur.z > 0.7f)) {
+            if (err > kBirdFarM) {
+                ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(drawn.pos[0], drawn.pos[1], drawn.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+                ENTITY::SET_ENTITY_HEADING(rm.ped, drawn.heading);
+                rm.flyAt = 0;
+            }
+            if ((!rm.flyAt || now - rm.flyAt >= kBirdOrderMs) && pedOrdersOk(rm.ped)) {
+                rm.flyAt = now;
+                const float s = kBirdLeadS;
+                TASK::TASK_FLY_TO_COORD(rm.ped, 2.0f, vec(drawn.pos[0] + drawn.vel[0] * s, drawn.pos[1] + drawn.vel[1] * s, drawn.pos[2] + drawn.vel[2] * s), FALSE, FALSE);
+            }
+            rm.events.clear();
+            rm.follow.orderLost();  // its orders are worked out again once it lands
+            rm.psAt = 0;
+            rm.psStopping = false;
+            rm.standPending = false;
+            if (!rm.flew) logf("player %u (%s): a bird in the air, told to fly", id, rm.name.c_str());
+            rm.flew = true;
+            return;
+        }
+        rm.flyAt = 0;
     }
 
     // A jump: on the flag's rising edge (the sender's IS_PED_JUMPING), once a second at most.
