@@ -474,6 +474,12 @@ bool delegateArgs(void* ptr, uint64_t (&args)[3]) noexcept {
 void onInvoke(void* cell) noexcept {
     uint64_t args[3]{};
     const bool check = watching && delegateArgs(cell, args);
+    if (check) {
+        std::lock_guard guard(ui);
+        if (watching && opened.nav.root && map_heap::owner() &&
+            map_heap::supply(args[0], static_cast<uint32_t>(args[1]), static_cast<uint32_t>(args[2])))
+            return;
+    }
     reinterpret_cast<Invoke>(invoke.load())(cell);
     if (!check) return;
     std::lock_guard guard(ui);

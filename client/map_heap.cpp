@@ -752,6 +752,19 @@ bool restore() noexcept {
     }), heap, heap);
 }
 
+bool supply(uintptr_t delegate, uint32_t first, uint32_t end) noexcept {
+    if (!delegate || !owner() || session.laying || (!session.writing && !session.shown)) return false;
+    Scope guard(session.laying);
+    Heap heap;
+    return attempt([&] {
+        const auto src = heap.source();
+        if (!src || !map_marker_strip_windowed(heap, src, delegate, first, end)) return false;
+        const auto result = map_marker_strip_lay(heap, src, delegate, first, end);
+        if (!result.ok) fail(result.error.c_str());
+        return result.ok && !heap.faulted;
+    });
+}
+
 bool realize(uintptr_t delegate, uint32_t first, uint32_t end) noexcept {
     if (!delegate || !owner() || session.laying || (!session.writing && !session.shown)) return false;
     Scope guard(session.laying);

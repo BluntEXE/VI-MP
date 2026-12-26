@@ -68,6 +68,8 @@ bool deliver(uint32_t requiredCount, void (*original)(const uint32_t*, const uin
 bool show(uint32_t category, uint32_t heading, const std::vector<Row>& rows,
           uint32_t focus, bool moved) noexcept;
 bool restore() noexcept; // Return just the marker list to the game.
+// Rows for a list too long for the screen, instead of the title's delegate. False: call the delegate.
+bool supply(uintptr_t delegate, uint32_t first, uint32_t end) noexcept;
 // True if the game replaced the custom strip and it needs refreshing.
 bool realize(uintptr_t delegate, uint32_t first, uint32_t end) noexcept;
 const char* error() noexcept;
