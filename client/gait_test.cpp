@@ -239,6 +239,16 @@ int main() {
         check(kick.due(true, 0.5f, 7, 7, 3, 1000) && !kick.due(true, 0.5f, 7, 7, 3, 2000) && kick.due(true, 0.5f, 7, 7, 3, 2500), "at most every 1.5 s");
         check(!kick.looks(2600) && kick.looks(3000) && !kick.looks(3100), "looked at once, half a second on");
 
+        // To the spot of a player who stands: in time, and not past it.
+        check(near(spotPace(0), 0) && near(spotPace(NAN), 0) && near(spotPace(20), kSpotMostMps), "no way left, a bad one, the most");
+        bool stopsThere = true;
+        for (float left = 0.2f; left < 6.0f; left += 0.1f) stopsThere = stopsThere && brakePath(spotPace(left)) + 0.3f * spotPace(left) <= left + 0.01f;
+        check(stopsThere, "slow enough to stop at the spot from anywhere");
+        float at = 5.0f, secs = 0.0f;
+        for (; at > 0.6f && secs < 9.0f; secs += 0.02f) at -= spotPace(at) * 0.02f;
+        check(secs < 1.8f, "5 m in under 2 s (3 at a walk)");
+        check(!hurries(1.1f, 0) && hurries(1.5f, 1) && !hurries(1.5f, 4) && !hurries(6.5f, 0) && !hurries(NAN, 0), "only from some way off, and not one that is faster");
+
         // SlowRun: what the two copies did, and what must not count.
         auto run = [](SlowRun& s, float own, float player, uint64_t from, uint64_t ms, int out[3], bool told = true) {
             for (uint64_t t = from; t < from + ms; t += 16) ++out[s.step(told, own, player, t)];

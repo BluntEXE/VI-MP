@@ -102,6 +102,15 @@ inline float catchPace(float mps, float behindM) {
 inline float walkCap(float mps, float behindM, float walkCatchup) {
     return mps * (behindM > kCatchFromM ? std::fmax(walkCatchup, kWalkCatchFar) : walkCatchup);
 }
+// Its player stands and it is still on its way: it walked there however far it was, at 1.0 to 1.7 m/s, and took 3 s for 5 m
+// (125 of 1,729 seconds of standing players had a copy 1.5 to 3 m off, 72 one further; 2026-12-22 to 26). Further than
+// kSpotFromM it goes as fast as lets it stop there (brakePath, and 0.3 s to begin), slower as it comes near.
+constexpr float kSpotFromM = 1.2f, kSpotMostMps = 4.4f, kSpotFarM = 6.0f;
+inline float spotPace(float leftM) {
+    if (!(leftM > 0.0f)) return 0.0f;
+    return std::fmin(kSpotMostMps, (std::sqrt(0.09f + 0.32f * leftM) - 0.3f) / 0.16f);
+}
+inline bool hurries(float leftM, float ownMps) { return leftM > kSpotFromM && leftM < kSpotFarM && ownMps < spotPace(leftM); }
 // Its player's newest pose moves off while the one drawn still stands: the copy is told to go now. It takes 0.4-0.6 s to
 // get going, and waiting until the drawn pose moved made it 1.2 m late for a walk.
 inline bool leaves(float ownMps, float drawnMps, float newestMps) {
@@ -262,9 +271,13 @@ struct Storey {
 // players: 13 of the 25 seconds one of them sprinted on had such a placing, against 1 of 15 in a session of slower runs).
 // So a copy put there while its player runs is given the running motion at once, with its player's speed; and so is one that
 // has fallen this far behind while it still gets going, before it comes to a placing.
+// The short placings (follow.h, snapFast: 4 m) lose it its run as well: in the second after one of them the copy went at 0.45
+// of its player's speed (47 seconds of 0.3.10-beta.2; under half in 28), fell behind again and was placed again. So it gets
+// the running motion after those too. And from 1.2 m on, not 2: at the top pace a copy goes as fast as a player who
+// sprints and no faster, so what it loses as it sets off stays for the whole sprint (2.3 m, 550 seconds).
 struct RunKick {
     static constexpr float kPlayerMps = 4.0f, kShare = 0.45f;  // its player's speed; the copy's share of it
-    static constexpr float kBehindM = 2.0f;
+    static constexpr float kBehindM = 1.2f;
     static constexpr uint64_t kAgainMs = 1500, kCheckMs = 500;
     uint64_t at = 0, checkAt = 0;
     static bool runs(float drawnMps, float newestMps) { return std::fmin(drawnMps, newestMps) > kPlayerMps; }

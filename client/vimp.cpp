@@ -1383,6 +1383,7 @@ struct Remote : anim::CopyFight {
     longfall::Fall longFall;  // the copy falls: kept at its player's height
     gait::Storey storey;      // its player stands on something, it under it
     gait::RunKick runKick;    // put into the running motion when it does not get going
+    bool hurry = false;       // to the spot of its player, who stands (gait.h, spotPace)
     gait::SlowRun slowRun;    // it is told to run and does not go at its player's speed
     uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
     Vehicle bailedFrom{};    // ...and that car
@@ -7028,6 +7029,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
                 rm.farLogAt = now;
                 rm.farPlaced = 0;
             }
+        } else if (runner && !rm.meleeOn && pedOrdersOk(rm.ped) &&
+                   gait::RunKick::runs(std::hypot(p.vel[0], p.vel[1]), rm.samples.empty() ? 0.0f : std::hypot(rm.samples.back().second.vel[0], rm.samples.back().second.vel[1]))) {
+            startRunning(id, rm, p, entity_view::speed(rm.ped), o.err, true, now);  // a short one: it runs on from there too
         }
     }
     if (o.heading && !o.stand) ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);  // a stand's heading: with the stand, below
@@ -7144,7 +7148,9 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
                 bb(id, "stop-ahead", last.pos, d);
                 // At the pace it goes now (its player's pose is already slowing down: from that it crawled to the spot).
                 float own = entity_view::speed(rm.ped);
-                const float stopMbr = rm.runningAt && now - rm.runningAt < 350 && d < 1.5f ? 0.0f : std::fmax(gait::blendFor(own), 0.5f);
+                const bool stands = rm.runningAt && now - rm.runningAt < 350 && d < 1.5f;
+                rm.hurry = !stands && onFoot && !rm.meleeOn && gait::hurries(d, own);
+                const float stopMbr = stands ? 0.0f : std::fmax(gait::blendFor(rm.hurry ? gait::spotPace(d) : own), 0.5f);
                 if (stopMbr == 0.0f)
                     TASK::TASK_STAND_STILL(rm.ped, 600);
                 else
@@ -7234,9 +7240,13 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
                 rm.follow.goToAt = now;
                 rm.follow.goToPos[0] = o.goal[0]; rm.follow.goToPos[1] = o.goal[1];
                 bb(id, "goto", o.goal, b);
+                const float left = std::hypot(o.goal[0] - curA[0], o.goal[1] - curA[1]);
+                rm.hurry = onFoot && !rm.meleeOn && gait::hurries(left, entity_view::speed(rm.ped));
                 // Near: straight there. The path-finding go-to does not move a copy for 1.2 s when the spot is 1-2 m off, and
                 // a run ordered within 0.3 s of one did not start (3 of 17 starts, 7 m behind).
-                if (std::hypot(o.goal[0] - curA[0], o.goal[1] - curA[1]) < 3.0f)
+                if (rm.hurry)
+                    goStraightCells(rm.ped, o.goal[0], o.goal[1], o.goal[2], gait::blendFor(gait::spotPace(left)), -1, 0.0f, 40000.0f);
+                else if (left < 3.0f)
                     goStraightCells(rm.ped, o.goal[0], o.goal[1], o.goal[2], std::fmin(b, 1.0f), -1, 0.0f, 40000.0f);
                 else
                     TASK::TASK_GO_TO_COORD_ANY_MEANS(rm.ped, vec(o.goal[0], o.goal[1], o.goal[2]), b, Entity{}, FALSE, 0, 0.0f);
@@ -7319,6 +7329,15 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         TASK::SET_PED_DESIRED_MOVE_BLEND_RATIO(rm.ped, straightMbr);
         ++rm.diagMove.blendN;
         rm.diagMove.blendSum += straightMbr;
+    }
+    // Hurrying to the spot of its player, who stands: slower as it comes near.
+    rm.hurry = rm.hurry && !aimHolds && !brakes && !rm.meleeOn && !rm.follow.standing && newestSp < 0.3f && !rm.samples.empty() &&
+               (rm.psStopping || (rm.follow.goToAt && !rm.psAt));
+    if (rm.hurry) {
+        const Pose& last = rm.samples.back().second;
+        const float left = std::hypot(last.pos[0] - curA[0], last.pos[1] - curA[1]);
+        PED::SET_PED_MAX_MOVE_BLEND_RATIO(rm.ped, 3.0f);
+        TASK::SET_PED_DESIRED_MOVE_BLEND_RATIO(rm.ped, std::fmax(gait::blendFor(gait::spotPace(left)), 0.5f));
     }
     // The pace fitted to its player's speed, held every frame (no new order, no restarted stride). Not under
     // a go-straight order, which holds its own (above).
