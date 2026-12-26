@@ -76,6 +76,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "throwsync.h"
 #include "gait.h"
 #include "seatkeep.h"
+#include "settle.h"
 #include "turns.h"
 #include "taskgate.h"
 #include "tumble.h"
@@ -1331,6 +1332,8 @@ struct Remote : anim::CopyFight {
     uint64_t turnLogAt = 0;
     uint64_t standTurnAt = 0;    // when a standing copy was last told to turn to its player's heading
     uint64_t standConvAt = 0;    // when a standing copy was last moved toward its player's pose
+    settle::Settle settle;       // it walks the last of the way to where its player stands (settle.h)
+    int settleLogs = 0;
     bool haveInfo = false;
     uint16_t owner = 0;
     uint8_t kind = ENTITY_PLAYER;
@@ -1402,6 +1405,8 @@ struct Remote : anim::CopyFight {
     float aimWalkGoal[2] = {}, aimWalkDir[2] = {};  // aim_sync: the last walk-while-aiming order
     uint64_t aimWalkAt = 0;
     uint8_t aimWalkClass = 0;  // the movement class of the last walking aim order
+    uint64_t aimSpotAt = 0;    // ...or the last one to the spot its player stands at (0: the last one was not), and where
+    float aimSpot[2] = {};
     uint64_t weaponTried = 0;  // the weapon last put in the ped's hand
     arm::State arm;            // weaponsync.h: what its ped was given and holds (weaponsync.h), for ped armPed
     Ped armPed;
@@ -6897,7 +6902,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             Vector3 c = entity_view::coords(rm.ped, FALSE);
             float want = std::atan2(-(faceAt[0] - c.x), faceAt[1] - c.y);
             float speedNow = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]);
-            if (speedNow < 0.5f && !jumpTurnPause &&
+            if (speedNow < 0.5f && !jumpTurnPause && !rm.settle.on &&
                 follow::headingGate(want - entity_view::heading(rm.ped), g_cfg.standHeadingDeg, rm.faceTurning))
                 ENTITY::SET_ENTITY_HEADING(rm.ped, want < 0 ? want + 6.2831853f : want);
             if (id == kMirrorId || (g_cfg.observe && rm.kind == ENTITY_PLAYER)) {
@@ -7105,6 +7110,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     if (!rm.follow.standing) rm.standPending = false;
     bool standNow = !aimHolds && !stopping && !brakes && (o.stand || rm.standPending);
     if (standNow) {
+        // The order that brought it here still runs: it is let there, and not turned before (settle.h).
+        if (rm.follow.goToAt || rm.psAt) rm.settle.begin(std::hypot(p.pos[0] - curA[0], p.pos[1] - curA[1]), now);
         rm.follow.goToAt = 0;
         // A go-straight order still running without the stop order above having ended it: one short order to the stop spot
         // (it arrives and ends), else the copy would walk on to the far end of the order with nothing to stop it.
@@ -7118,6 +7125,14 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             float own = entity_view::speed(rm.ped);
             goStraightCells(rm.ped, p.pos[0], p.pos[1], p.pos[2], std::fmax(gait::blendFor(own), 0.5f), -1, 0.0f, 40000.0f);
         }
+    }
+    if (!rm.follow.standing || aimHolds || stopping || brakes || rm.jumpAnim || now - rm.lastJump < 1500) rm.settle.end();
+    if (const float off = std::hypot(p.pos[0] - curA[0], p.pos[1] - curA[1]), own = rm.settle.on ? entity_view::speed(rm.ped) : 0.0f;
+        rm.settle.stops(off, own, now)) {
+        bb(id, "settle", p.pos, off);
+        TASK::TASK_STAND_STILL(rm.ped, 100);  // over at once: a longer one keeps the copy from a jump
+        if (rm.kind == ENTITY_PLAYER && rm.settleLogs++ < 12)
+            logf("settle: player %u (%s) stands: its copy, %.2f m from there at %.1f m/s, stops and turns as they do", id, rm.name.c_str(), off, own);
     }
     // With no stand-still task the copy drifts a little: closed gently while it stands and does not
     // jump (a ped placed every frame plays no animation, so never within 1.5 s of a jump or while its order ends).
@@ -7135,7 +7150,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     // While it stands: its player turned on the spot (as one does before setting off): it turns too. A
     // standing copy kept its heading, so it turned only once the run had begun: a stall and a 40 m/s2 jerk 1 s into
     // the run, and up to 5 m behind (jumptest run 16-12).
-    if (rm.follow.standing && !aimHolds && !stopping && !jumpTurnPause) {
+    if (rm.follow.standing && !aimHolds && !stopping && !jumpTurnPause && !rm.settle.on) {
         float h = entity_view::heading(rm.ped);
         float diff = std::remainder(p.heading - h, 6.2831853f);
         float dt = std::min(0.1f, static_cast<float>(now - rm.standTurnAt) / 1000.0f);

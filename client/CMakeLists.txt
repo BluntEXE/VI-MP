@@ -387,6 +387,10 @@ target_compile_options(syncrates_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(anim_test anim_test.cpp)
 target_compile_options(anim_test PRIVATE /W4 /EHsc /utf-8)
 
+# settle_test: a copy that walks to where its player stands gets there and stays (settle.h), no game.
+add_executable(settle_test settle_test.cpp)
+target_compile_options(settle_test PRIVATE /W4 /EHsc /utf-8)
+
 # gait_test: the gait from the buttons and the speed, a running copy's order horizon (gait.h), no game.
 add_executable(gait_test gait_test.cpp)
 target_compile_options(gait_test PRIVATE /W4 /EHsc /utf-8)
