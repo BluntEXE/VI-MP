@@ -25,6 +25,19 @@ float vehicle_mud(EntityRef vehicle);
 void set_vehicle_mud(EntityRef vehicle, float level);
 // Whether a model, by its whole 64-bit key, is a plane or a helicopter.
 bool vehicle_model_flies(std::uint64_t model);
+bool vehicle_model_is_plane(std::uint64_t model);
+// The vehicle a ped is in, 0 for none.
+EntityRef vehicle_of_ped(EntityRef ped);
+// The vehicle's own weapon a ped has in use (a plane's cannon, a car's machine gun), 0: none, or it leans out and fires
+// what it holds.
+std::uint32_t vehicle_weapon_in_use(EntityRef ped);
+// A point as seen from a vehicle (x right, y ahead, z up), and back.
+void seen_from_vehicle(EntityRef vehicle, const float world[3], float local[3]);
+void from_vehicle_to_world(EntityRef vehicle, const float local[3], float world[3]);
+// Which of these bones it has: bit i, bones[i] (joaat of the name).
+std::uint32_t vehicle_bones(EntityRef vehicle, const std::uint32_t* bones, int count);
+// Where one is. False: it does not have it.
+bool vehicle_bone_at(EntityRef vehicle, std::uint32_t bone, float world[3]);
 // How far away the game still draws it, in metres.
 void set_vehicle_draw_distance(EntityRef vehicle, int metres);
 // Turns a vehicle's radio on at a station, by its place in the game's list (GET_PLAYER_RADIO_STATION_INDEX). False: no such

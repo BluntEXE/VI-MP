@@ -541,7 +541,7 @@ bool onBlob(uint8_t kind, const std::vector<uint8_t>& b, uint64_t now) {
     return false;
 }
 
-struct PendingBurst { Ped ped{}; burst::Pending shots; };
+struct PendingBurst { Ped ped{}; burst::Pending shots; vehgun::Shot gun; };
 std::map<uint16_t, PendingBurst> g_bursts;
 struct BurstCounts { uint32_t submitted = 0, expired = 0, overflow = 0, invalidated = 0; } g_burstCounts;
 
@@ -1065,6 +1065,13 @@ void step(Ped me, uint64_t now) {
 constexpr Hash kDefaultGun = 0x2F824957;  // gecko-vimp's default when the copy's weapon is not known
 struct ShotCounts { uint32_t played = 0, skipped = 0; } g_shots;
 
+Entity vehicleOf(Ped p) {
+    const vimp::gamehost::EntityRef v = vimp::gamehost::vehicle_of_ped({p.a, p.b});
+    Entity e{};
+    e.a = v.first, e.b = v.second;
+    return e;
+}
+
 // A shot that is not shown: counted per copy with its reason (rm.sync), said in the summary and to the server.
 void shotSkipped(uint16_t id, Remote& rm, ShotSkip why) {
     ++rm.sync.skipped;
@@ -1087,7 +1094,77 @@ bool bulletWeapon(Hash w) {
     }
 }
 
-void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
+// Ours: a shot from the vehicle's own weapon says which and which way (vehgun.h). A plane's guns fire along its nose,
+// whatever its pilot looks at; the others' where the camera looks.
+bool readVehicleGun(Ped me, vehgun::Shot& s) {
+    __try {
+        const vimp::gamehost::EntityRef who{me.a, me.b};
+        const uint32_t weapon = vimp::gamehost::vehicle_weapon_in_use(who);
+        if (!arm::normalize(weapon)) return false;
+        const Entity car = vehicleOf(me);
+        if (!car.valid()) return false;
+        if (!vimp::gamehost::vehicle_model_is_plane(static_cast<uint64_t>(ENTITY::GET_ENTITY_MODEL(car)))) {
+            const Vector3 cam = CAM::GET_FINAL_RENDERED_CAM_COORD(), rot = CAM::GET_FINAL_RENDERED_CAM_ROT(2);
+            const float world[3] = {cam.x - std::sin(rot.z) * std::cos(rot.x) * vehgun::kFarM, cam.y + std::cos(rot.z) * std::cos(rot.x) * vehgun::kFarM,
+                                    cam.z + std::sin(rot.x) * vehgun::kFarM};
+            float local[3];
+            vimp::gamehost::seen_from_vehicle({car.a, car.b}, world, local);
+            if (!vehgun::wayTo(local, s.dir)) return false;
+        }
+        s.weapon = weapon;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void addVehicleGun(Ped me, std::vector<uint8_t>& shoot) {
+    if (!pedread::read(me, pedread::State::in_any_vehicle)) return;
+    vehgun::Shot s;
+    if (!readVehicleGun(me, s)) return;
+    vehgun::put(shoot, s);
+    static uint32_t said = 0;
+    if (++said <= 8 || (said & (said - 1)) == 0)
+        logf("shot: ours from our vehicle's weapon 0x%08X, %.2f %.2f %.2f of it (%u so far)", s.weapon, s.dir[0], s.dir[1], s.dir[2], said);
+}
+
+// Theirs: fired from the copy of the vehicle, as it is here now. -1: the game failed, else the bone it left (vehgun::kBones),
+// or kFromMiddle for a vehicle with none: the bullet passes its own car.
+constexpr int kFromMiddle = 100;
+int fireVehicleGun(Ped copy, const vehgun::Shot& s, Hash weapon, uint32_t shot, float from[3], float to[3]) {
+    __try {
+        const Entity car = vehicleOf(copy);
+        if (!car.valid()) return -1;
+        const vimp::gamehost::EntityRef v{car.a, car.b};
+        const float far_[3] = {s.dir[0] * vehgun::kFarM, s.dir[1] * vehgun::kFarM, s.dir[2] * vehgun::kFarM};
+        vimp::gamehost::from_vehicle_to_world(v, far_, to);
+        const int bone = vehgun::barrel(vimp::gamehost::vehicle_bones(v, &vehgun::kBones[0][0], vehgun::kSets * vehgun::kInSet), shot);
+        const Vector3 c = ENTITY::GET_ENTITY_COORDS(car, FALSE);
+        const bool found = bone >= 0 && vimp::gamehost::vehicle_bone_at(v, vehgun::kBones[bone / vehgun::kInSet][bone % vehgun::kInSet], from) &&
+                           std::fabs(from[0] - c.x) < 30.f && std::fabs(from[1] - c.y) < 30.f && std::fabs(from[2] - c.z) < 30.f;
+        if (!found) {
+            const float ahead[3] = {s.dir[0] * 2.f, s.dir[1] * 2.f, s.dir[2] * 2.f};
+            vimp::gamehost::from_vehicle_to_world(v, ahead, from);
+        }
+        if (!std::isfinite(from[0] + from[1] + from[2] + to[0] + to[1] + to[2])) return -1;
+        MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY(vec(from[0], from[1], from[2]), vec(to[0], to[1], to[2]), 0, TRUE, weapon, Entity{}, TRUE,
+                                                              -1.0f, FALSE, car, Entity{});
+        return found ? bone : kFromMiddle;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+// False: it could not, and the shot is shown as one from the hand.
+bool vehicleShot(uint16_t id, Remote& rm, const vehgun::Shot& s, uint64_t now) {
+    if (!bulletWeapon(s.weapon)) return true;  // a missile: its flight and its blast come on their own
+    const Hash weapon = boom::g_rounds.explosive(s.weapon) ? kDefaultGun : s.weapon;
+    static uint32_t shots = 0;
+    float from[3] = {}, to[3] = {};
+    const int bone = fireVehicleGun(rm.ped, s, weapon, shots++, from, to);
+    if (bone < 0) return false;
+    if (weapon == s.weapon) boom::g_rounds.fired(from, to, s.weapon, now);
+    if (often(++g_shots.played))
+        logf("shot: player %u (%s) fires its vehicle's weapon 0x%08X from %.1f %.1f %.1f (%s %d) towards %.1f %.1f %.1f (%u shown so far)", id, rm.name.c_str(),
+             s.weapon, from[0], from[1], from[2], bone == kFromMiddle ? "no gun bone found" : "gun bone", bone, to[0], to[1], to[2], g_shots.played);
+    return true;
+}
+
+void shotPlay(uint16_t id, Remote& rm, const float at[3], const vehgun::Shot& vehicleGun, uint64_t now) {
     // A shared person's too (npcsync.h): their game told them and the server passed them on, and none was ever shown.
     const bool person = rm.kind == ENTITY_PED;
     if (id == kMirrorId || (rm.kind != ENTITY_PLAYER && !person)) return;
@@ -1120,9 +1197,10 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
     Hash w = static_cast<Hash>(rm.weapon & 0xFFFFFFFFull);
     const bool bullet = bulletWeapon(w);
     if (inCar) {
+        if (vehicleGun.weapon && vehicleShot(id, rm, vehicleGun, now)) return;
         if (!bullet) return;
         // No turning a seated ped, no aim order: from its hand (or its weapon's muzzle), its car left out of the way.
-        Entity car = gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE);  // GET_VEHICLE_PED_IS_USING
+        Entity car = vehicleOf(rm.ped);
         Entity gun{};
         bool fromMuzzle = aimsync::muzzle(rm.ped, copy, at, hand, gun);
         if (!fromMuzzle) ++rm.sync.fromHand;
@@ -1163,7 +1241,7 @@ void shotPlay(uint16_t id, Remote& rm, const float at[3], uint64_t now) {
 // C3 (burst.h): the shots a SHOOT stands for besides its own, fired as bullets of 0 damage from the copy's muzzle (or
 // its gun hand), as shotPlay does, evenly over the time its player took for them, each where its player aims then
 // (burst::shotTarget). One extra shot a frame at most.
-void burstStart(uint16_t id, Remote& rm, int count, uint32_t gapMs, const float at[3], uint64_t now) {
+void burstStart(uint16_t id, Remote& rm, int count, uint32_t gapMs, const float at[3], const vehgun::Shot& gun, uint64_t now) {
     if (id == kMirrorId || rm.kind != ENTITY_PLAYER) return;
     auto& pending = g_bursts[id];
     if (pending.ped != rm.ped) {
@@ -1171,10 +1249,16 @@ void burstStart(uint16_t id, Remote& rm, int count, uint32_t gapMs, const float 
         pending = PendingBurst{};
         pending.ped = rm.ped;
     }
+    pending.gun = gun;
     burstDrops(id, pending.shots.push(count, gapMs, at, now), g_burstCounts.overflow, "queue full");
 }
 
-void burstShot(uint16_t id, Remote& rm, const float shootAt[3], uint64_t now) {
+void burstShot(uint16_t id, Remote& rm, const float shootAt[3], const vehgun::Shot& vehicleGun, uint64_t now) {
+    if (vehicleGun.weapon && pedread::read(rm.ped, pedread::State::in_any_vehicle) && vehicleShot(id, rm, vehicleGun, now)) {
+        track(id, rm.ped).lastShot = now;
+        ++g_burstCounts.submitted;
+        return;
+    }
     if (!bulletWeapon(static_cast<Hash>(rm.weapon & 0xFFFFFFFFull))) return;
     // Where its player aims now, as the copy's aim and facing have it (aimExtrapMs ahead), else the SHOOT's point.
     aim::Input ain;
@@ -1190,7 +1274,7 @@ void burstShot(uint16_t id, Remote& rm, const float shootAt[3], uint64_t now) {
     combat::gunHand(copy, at, hand, h);
     Entity gun{};
     aimsync::muzzle(rm.ped, copy, at, hand, gun);
-    Entity ignore = inCar ? gta::invoke<Entity>(0xE5D157829F6B52FEull, rm.ped, FALSE) : gun;  // GET_VEHICLE_PED_IS_USING
+    Entity ignore = inCar ? vehicleOf(rm.ped) : gun;
     Hash w = static_cast<Hash>(rm.weapon & 0xFFFFFFFFull);
     MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS_IGNORE_ENTITY(vec(hand[0], hand[1], hand[2]), vec(at[0], at[1], at[2]), 0, TRUE,
                                                           w ? w : kDefaultGun, Entity{}, TRUE, -1.0f, FALSE, ignore, Entity{});
@@ -1216,7 +1300,7 @@ void burstStep(uint64_t now) {
         }
         const auto next = it->second.shots.step(now);
         burstDrops(it->first, next.expired, g_burstCounts.expired, "playback deadline");
-        if (next.fire) burstShot(it->first, r->second, next.at, now);
+        if (next.fire) burstShot(it->first, r->second, next.at, it->second.gun, now);
         if (!it->second.shots.size()) it = g_bursts.erase(it);
         else ++it;
     }

@@ -130,6 +130,15 @@ after that, at 0x0519C615, and makes the target equal to the value only while 0x
 with the clutch open from second gear up. The gearbox's step and its states were first found with the notes of
 [Leonida Shiftworks](https://github.com/CarbonatedSnot/Leonida-Shiftworks) (MIT), then read in the local 1.0.2.1 image.
 
+## The guns of a vehicle (`client/vehgun.h`, `client/combatsync.h`)
+
+Game build 1.0.2.1, read in the exe (2026-12-26); not yet watched in the game. Nothing here is called by its address.
+
+| RVA | What it is |
+|---|---|
+| `0x061F93C8` | In the game's table of the names of a vehicle's bones (u32 joaat, u32 number): 203 to 206 are `weapon_1a` to `weapon_1d`, 212 to 215 `weapon_2a` to `2d`, 220 to 223 `weapon_3a` to `3d`, 228 to 231 `weapon_4a` to `4d`. A copy's shots leave the first of those sets it has, one bone after another. |
+| `0x04A827E0` | `GET_CURRENT_PED_VEHICLE_WEAPON` (ped, out): writes a u32, the vehicle weapon in use in the ped's weapon manager (`0x04F3A1D0`, its `+0x14C0`); false when there is none. |
+
 ## References for the game's own entities
 
 `client/clearworld.h` makes the 16-byte reference natives take from an entity pointer of the pools. Only on build 1.0.2.1.
