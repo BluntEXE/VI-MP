@@ -546,6 +546,10 @@ the young-base load. The client verifies the RIP-relative loads of the old
 base at `0x3DFDC41` (`48 2B 05 A0 05 DD 06`) and the card table at
 `0x3DFDC58` (`48 8B 0D 99 05 DD 06`) and checks the pointers for null.
 
+The marker list holds 18 rows on the screen. For a longer one the title's delegate gets a part of the range, reads
+that part from its own markers and replaces the list. VI:MP binds the part itself and does not run the delegate.
+The source's word at fields +0x30 is the total shown under a long list ("1 / 82"), without headings.
+
 #### Navigation, filters and labels
 
 | RVA | Use | Signature or required target |
