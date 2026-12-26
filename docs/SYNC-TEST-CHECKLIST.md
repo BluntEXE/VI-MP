@@ -133,6 +133,9 @@ Look for a pitch step and for the nose swinging as the copy leans in or straight
 Cross the prediction limit in a bend and while a distant bike is still being carried.
 Check for a jump across the remaining gap and an extra hop by the copy on the kerb.
 Check wheelies, stoppies and pedalling on both clients.
+Ride fast over rough ground, kerbs and small jumps for a minute. The rider's copy must stay on the bike; look for
+"seat keep:" lines in the watcher's log, which say when it came off. Then fall off on purpose: the copy must fall too.
+Sit in a car on fire without getting out: the copy must stay in as well, until its player leaves or it blows up.
 
 ## Freeroam: a resource's scripted camera
 

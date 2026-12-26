@@ -75,6 +75,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "crouch.h"
 #include "throwsync.h"
 #include "gait.h"
+#include "seatkeep.h"
 #include "turns.h"
 #include "taskgate.h"
 #include "player_spawn.h"
@@ -157,6 +158,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 
 #pragma comment(lib, "ws2_32.lib")
 
+bool pedOrdersOk(Ped p, const char** why);  // animsync.h, for seatPed
 namespace {
 
 using namespace wire;
@@ -1366,6 +1368,7 @@ struct Remote : anim::CopyFight {
     uint16_t vehNet = 0;       // the vehicle this player is in (0: on foot), and the seat (-1 driver)
     int8_t seat = 0;
     uint64_t lastSeatTry = 0, leaving = 0;
+    seatkeep::Keep keep;       // it stays in that seat (seatPed)
     bool hiddenNoCar = false;  // in a vehicle we have no copy of: hidden, not walking in the air (seatPed)
     // Going down: since when its player is in a ragdoll, whether the copy went down (-1 not checked), and when it got up
     // (while down: when it was last put at its pose)
@@ -5494,6 +5497,17 @@ void clearBody(Entity in, uint16_t id, const Remote& rm) {
     }
 }
 
+// Whether somebody is getting into the seat of player `id`: its copy getting out is their doing.
+bool pulledOut(uint16_t id, const Remote& rm, uint64_t now) {
+    if (g_jackHold.victim == id && now < g_jackHold.until) return true;
+    for (const auto& [n, o] : g_remotes)
+        if (n != id && o.kind == ENTITY_PLAYER &&
+            (o.board.phase == anim::P_BOARDING ? o.board.veh == rm.vehNet
+                                               : o.haveMotion && (o.motion.bits & anim::MB_ENTERING) && o.motion.enterNet == rm.vehNet))
+            return true;
+    return false;
+}
+
 // A remote player in a vehicle (its VEHICLE node): put in its seat, once the vehicle exists here.
 // true: it is in a vehicle, nothing else moves it. Out of one: it gets out, then walks.
 bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
@@ -5546,7 +5560,20 @@ bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
     // We are pulling it out of that seat: its VEHICLE node is late, it is not put back in.
     if (g_jackHold.victim == id && g_jackHold.net == rm.vehNet && g_jackHold.seat == rm.seat && now < g_jackHold.until && in != rm.ped)
         return true;
-    if (in != rm.ped && now - rm.lastSeatTry > 1000) {
+    static const seatkeep::Params kKeep;
+    rm.keep.at(rm.vehNet, rm.seat);
+    if (in == rm.ped && rm.keep.sits(kKeep, now, pedread::getting_out(rm.ped, v) && !pulledOut(id, rm, now)) && pedOrdersOk(rm.ped, nullptr)) {
+        rm.lastSeatTry = now;
+        gta::invoke<void>(0x61E3F9C208A4F29Dull, rm.ped, v, static_cast<int>(rm.seat));  // SET_PED_INTO_VEHICLE
+        logf("seat keep: player %u (%s): its copy gets out of vehicle %u by itself: put back in seat %d", id, rm.name.c_str(), rm.vehNet, rm.seat);
+    }
+    const bool soon = in != rm.ped && !in.valid() && rm.keep.off(kKeep, now, rm.lastSeatTry);
+    if (in != rm.ped && (now - rm.lastSeatTry > 1000 || soon)) {
+        if (soon) {
+            logf("seat keep: player %u (%s): its copy came off vehicle %u at %.1f m/s (%d so far)%s", id, rm.name.c_str(), rm.vehNet,
+                 entity_view::speed(v), rm.keep.cameOff, rm.keep.hard() ? ": what it does is cleared" : "");
+            if (rm.keep.hard() && pedOrdersOk(rm.ped, nullptr)) TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
+        }
         bool first = rm.lastSeatTry == 0;
         rm.lastSeatTry = now;
         if (in.valid()) {
@@ -5928,6 +5955,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
     // 0 of 2 without it near): no ragdoll for remote peds.
     PED::SET_PED_CAN_RAGDOLL(ped, FALSE);
     PED::SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT(ped, FALSE);
+    pedread::stay_seated(ped);
     // A created ped is not always drawn: gta6-coop had to make it visible and opaque itself.
     ENTITY::SET_ENTITY_VISIBLE(ped, TRUE);
     ENTITY::SET_ENTITY_ALPHA(ped, 255, FALSE);
