@@ -138,7 +138,7 @@ inline void step(Ped me, uint64_t now) {
         float dx = rec.pos[0] - at.x, dy = rec.pos[1] - at.y, dz = rec.pos[2] - at.z;
         if (dx * dx + dy * dy + dz * dz <= 85.f * 85.f) nearby.push_back(&rec);
     }
-    for (uintptr_t p : poolEntries(4, 2048)) {
+    for (uintptr_t p : poolEntries(4, 8192)) {
         float x = 0, y = 0, z = 0;
         if (!population::entityPos(p, x, y, z)) continue;
         float d2 = (x - at.x) * (x - at.x) + (y - at.y) * (y - at.y) + (z - at.z) * (z - at.z);
