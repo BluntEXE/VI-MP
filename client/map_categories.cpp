@@ -3,6 +3,7 @@
 #include "map_categories.h"
 #include "map_catalog.h"
 #include "map_hooks.h"
+#include "map_picture.h"
 #include "map_text.h"
 #include "map_tint.h"
 #include "blip_legend.h"
@@ -513,6 +514,7 @@ const char* init(uintptr_t image, uint32_t build, Log log) noexcept {
     if (auto* why = redirect(image, build, 0x2B182F5, 0x22DDED0, reinterpret_cast<void*>(search<2>), queries[2])) return why;
     if (auto* why = redirect(image, build, 0x2B18173, 0x22DDED0, reinterpret_cast<void*>(search<3>), queries[3])) return why;
     if (auto* why = map_tint::init(image, build, log)) trace("tab colours unavailable: %s", why);
+    if (auto* why = map_picture::init(image, build, log)) trace("resource pictures unavailable: %s", why);
     ready = true;
     trace("native categories ready");
     return nullptr;
