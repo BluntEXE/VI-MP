@@ -1,28 +1,31 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// vimp-linux-nui: the page helper of the Linux client. The game cannot hold a browser, so resource pages (FiveM's
-// ui_page) run here, in a WebKitGTK view that is drawn off screen, and the game gets the picture. It speaks the
-// protocol of client/nui.cpp (the Windows helper's) over stdin and stdout, which are what PengVIn's programs API
-// gives a helper (its network is cut, so no socket); stderr lines go to the game's log. Each changed part of the
-// picture goes back as a FROM_PIXELS frame of straight RGBA (nui_core.hpp).
-//
-//   vimp-linux-nui [--size 1920x1080]
 #include <fcntl.h>
-#include <glib-unix.h>
-#include <gtk/gtk.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
 #include <unistd.h>
-#include <libsoup/soup.h>
-#include <webkit2/webkit2.h>
 
 #include <atomic>
-#include <cerrno>
+#include <chrono>
 #include <condition_variable>
-#include <cstdio>
 #include <cstdlib>
 #include <deque>
+#include <filesystem>
 #include <mutex>
 #include <set>
 #include <thread>
 
+#include "include/base/cef_callback.h"
+#include "include/base/cef_compiler_specific.h"
+#include "include/cef_app.h"
+#include "include/cef_client.h"
+#include "include/cef_parser.h"
+#include "include/cef_scheme.h"
+#include "include/wrapper/cef_closure_task.h"
+#include "include/wrapper/cef_helpers.h"
+#include "include/wrapper/cef_stream_resource_handler.h"
+
+#include "bgra.h"
 #include "nui_core.hpp"
 #include "nui_page.hpp"
 
@@ -30,169 +33,27 @@ using namespace vimp_nui;
 
 namespace {
 
-constexpr int kCaptureMs = 33;
-constexpr int kIdleFrames = 12;
+constexpr int kFrameRate = 60;
+constexpr const char *kRootUrl = "vnui://nui/";
+constexpr const char *kPostMessage = "vimp";
 
 int g_w = 1920, g_h = 1080;
-GMainLoop *g_loop = nullptr;
-WebKitWebView *g_view = nullptr;
-GtkWidget *g_win = nullptr;
+int g_outFd = STDOUT_FILENO;
+CefRefPtr<CefBrowser> g_browser;
 std::vector<uint8_t> g_prev;
-int g_idle = kIdleFrames;
+vimp::nui::BgraStaging g_picture(8192u * 8192u);
 
 struct Resource {
     std::string name;
     std::map<std::string, std::string> files;
 };
+// Written on the UI thread, read by the scheme handler on the IO thread.
+std::mutex g_filesMu;
 std::map<std::string, Resource> g_res;
-std::set<std::string> g_pages;
 std::map<std::string, std::map<std::string, std::string>> g_personal;
-std::set<std::string> g_personalPages;
 bool g_rootReady = false;
 std::vector<std::string> g_waiting;
 int g_buttons = 0;
-bool g_kbFocused = false;
-GdkDevice *g_ptr = nullptr, *g_kbd = nullptr;
-
-GdkEvent *baseEvent(GdkEventType t) {
-    GdkEvent *e = gdk_event_new(t);
-    e->any.window = static_cast<GdkWindow *>(g_object_ref(gtk_widget_get_window(GTK_WIDGET(g_view))));
-    e->any.send_event = TRUE;
-    return e;
-}
-
-void deliver(GdkEvent *e, GdkDevice *dev) {
-    gdk_event_set_device(e, dev);
-    gdk_event_set_source_device(e, dev);
-    gtk_widget_event(GTK_WIDGET(g_view), e);
-    gdk_event_free(e);
-}
-
-void initDevices() {
-    if (g_ptr) return;
-    GdkSeat *seat = gdk_display_get_default_seat(gdk_display_get_default());
-    g_ptr = gdk_seat_get_pointer(seat);
-    g_kbd = gdk_seat_get_keyboard(seat);
-}
-
-unsigned buttonMask() {
-    unsigned m = 0;
-    if (g_buttons & 1) m |= GDK_BUTTON1_MASK;
-    if (g_buttons & 2) m |= GDK_BUTTON3_MASK;
-    if (g_buttons & 4) m |= GDK_BUTTON2_MASK;
-    return m;
-}
-
-void takeKeyboardFocus() {
-    initDevices();
-    if (g_kbFocused || !g_kbd) return;
-    g_kbFocused = true;
-    GdkEvent *f = gdk_event_new(GDK_FOCUS_CHANGE);
-    f->focus_change.window = static_cast<GdkWindow *>(g_object_ref(gtk_widget_get_window(g_win)));
-    f->focus_change.send_event = TRUE;
-    f->focus_change.in = TRUE;
-    gdk_event_set_device(f, g_kbd);
-    gtk_widget_event(g_win, f);
-    gdk_event_free(f);
-    gtk_widget_grab_focus(GTK_WIDGET(g_view));
-}
-
-void sendMotion(double x, double y) {
-    initDevices();
-    if (!g_ptr) return;
-    GdkEvent *e = baseEvent(GDK_MOTION_NOTIFY);
-    e->motion.time = GDK_CURRENT_TIME;
-    e->motion.x = e->motion.x_root = x;
-    e->motion.y = e->motion.y_root = y;
-    e->motion.state = buttonMask();
-    deliver(e, g_ptr);
-}
-
-void sendButton(double x, double y, int b, bool down) {
-    initDevices();
-    if (!g_ptr || b < 1 || b > 3) return;
-    sendMotion(x, y);
-    const int bit = b == 1 ? 1 : b == 2 ? 2 : 4;
-    const unsigned before = buttonMask();
-    if (down) g_buttons |= bit;
-    else g_buttons &= ~bit;
-    GdkEvent *e = baseEvent(down ? GDK_BUTTON_PRESS : GDK_BUTTON_RELEASE);
-    e->button.time = GDK_CURRENT_TIME;
-    e->button.x = e->button.x_root = x;
-    e->button.y = e->button.y_root = y;
-    e->button.button = b == 1 ? 1 : b == 2 ? 3 : 2;
-    e->button.state = before;
-    deliver(e, g_ptr);
-}
-
-void sendWheel(double x, double y, int notches) {
-    initDevices();
-    if (!g_ptr || notches == 0) return;
-    GdkEvent *e = baseEvent(GDK_SCROLL);
-    e->scroll.time = GDK_CURRENT_TIME;
-    e->scroll.x = e->scroll.x_root = x;
-    e->scroll.y = e->scroll.y_root = y;
-    e->scroll.direction = GDK_SCROLL_SMOOTH;
-    e->scroll.delta_x = 0;
-    e->scroll.delta_y = -notches;
-    deliver(e, g_ptr);
-}
-
-void sendKeyval(guint keyval, bool down) {
-    initDevices();
-    if (!g_kbd) return;
-    GdkKeymapKey *keys = nullptr;
-    gint n = 0;
-    gdk_keymap_get_entries_for_keyval(gdk_keymap_get_for_display(gdk_display_get_default()), keyval, &keys, &n);
-    GdkEvent *e = baseEvent(down ? GDK_KEY_PRESS : GDK_KEY_RELEASE);
-    e->key.time = GDK_CURRENT_TIME;
-    e->key.keyval = keyval;
-    e->key.state = 0;
-    e->key.hardware_keycode = n ? keys[0].keycode : 0;
-    e->key.group = n ? keys[0].group : 0;
-    const gunichar c = gdk_keyval_to_unicode(keyval);
-    char buf[8] = {0};
-    if (c >= 0x20 && c != 0x7f) g_unichar_to_utf8(c, buf);
-    e->key.string = g_strdup(buf);
-    e->key.length = static_cast<gint>(std::strlen(buf));
-    g_free(keys);
-    deliver(e, g_kbd);
-}
-
-void sendVk(int vk, bool down) {
-    guint kv = 0;
-    switch (vk) {
-    case 8: kv = GDK_KEY_BackSpace; break;
-    case 9: kv = GDK_KEY_Tab; break;
-    case 13: kv = GDK_KEY_Return; break;
-    case 27: kv = GDK_KEY_Escape; break;
-    case 33: kv = GDK_KEY_Page_Up; break;
-    case 34: kv = GDK_KEY_Page_Down; break;
-    case 35: kv = GDK_KEY_End; break;
-    case 36: kv = GDK_KEY_Home; break;
-    case 37: kv = GDK_KEY_Left; break;
-    case 38: kv = GDK_KEY_Up; break;
-    case 39: kv = GDK_KEY_Right; break;
-    case 40: kv = GDK_KEY_Down; break;
-    case 45: kv = GDK_KEY_Insert; break;
-    case 46: kv = GDK_KEY_Delete; break;
-    default: return;
-    }
-    sendKeyval(kv, down);
-}
-
-void sendText(const std::string &utf8) {
-    const gchar *p = utf8.c_str();
-    while (*p) {
-        const gunichar c = g_utf8_get_char_validated(p, -1);
-        if (c == static_cast<gunichar>(-1) || c == static_cast<gunichar>(-2)) break;
-        p = g_utf8_next_char(p);
-        if (c < 0x20 || c == 0x7f) continue;
-        const guint kv = gdk_unicode_to_keyval(c);
-        sendKeyval(kv, true);
-        sendKeyval(kv, false);
-    }
-}
 
 void say(const std::string &s) {
     std::fprintf(stderr, "%s\n", s.c_str());
@@ -234,7 +95,7 @@ struct Writer {
 
     static bool writeAll(const char *p, size_t n) {
         while (n) {
-            const ssize_t w = ::write(STDOUT_FILENO, p, n);
+            const ssize_t w = ::write(g_outFd, p, n);
             if (w < 0) {
                 if (errno == EINTR) continue;
                 return false;
@@ -277,11 +138,11 @@ struct Writer {
 } g_out;
 
 void runJs(const std::string &js) {
-    if (!g_rootReady) {
+    if (!g_rootReady || !g_browser) {
         g_waiting.push_back(js);
         return;
     }
-    webkit_web_view_evaluate_javascript(g_view, js.c_str(), static_cast<gssize>(js.size()), nullptr, nullptr, nullptr, nullptr, nullptr);
+    g_browser->GetMainFrame()->ExecuteJavaScript(js, kRootUrl, 0);
 }
 
 std::string shimFor(const std::string &name) {
@@ -293,79 +154,6 @@ std::string shimFor(const std::string &name) {
         at += v.size();
     }
     return s;
-}
-
-std::string normalizePathKeepCase(const std::string &uriPath);
-
-void onScheme(WebKitURISchemeRequest *req, gpointer) {
-    const std::string uri = webkit_uri_scheme_request_get_uri(req);
-    const size_t hostAt = uri.find("//");
-    std::string host, path;
-    if (hostAt != std::string::npos) {
-        const size_t slash = uri.find('/', hostAt + 2);
-        host = lower(uri.substr(hostAt + 2, slash == std::string::npos ? std::string::npos : slash - hostAt - 2));
-        path = slash == std::string::npos ? "/" : uri.substr(slash);
-    }
-    std::string body, mime, csp;
-    bool found = false, sandboxedOrigin = false;
-    if (host == "personal") {
-        std::string rest = normalizePathKeepCase(path);
-        const size_t slash = rest.find('/');
-        const std::string name = slash == std::string::npos ? "" : rest.substr(0, slash);
-        const std::string file = slash == std::string::npos ? "" : rest.substr(slash + 1);
-        auto it = g_personal.find(name);
-        if (validPersonalName(name) && validFilePath(file) && it != g_personal.end()) {
-            auto f = it->second.find(file);
-            if (f != it->second.end()) {
-                body = f->second;
-                mime = mimeFor(file);
-                csp = personalCsp(name);
-                SoupMessageHeaders *rh = webkit_uri_scheme_request_get_http_headers(req);
-                const char *origin = rh ? soup_message_headers_get_one(rh, "Origin") : nullptr;
-                sandboxedOrigin = origin && std::strcmp(origin, "null") == 0;
-                found = true;
-            }
-        }
-    } else if (host == "nui") {
-        body = kRootHtml;
-        mime = "text/html; charset=utf-8";
-        found = true;
-    } else if (host.rfind("cfx-nui-", 0) == 0) {
-        auto res = g_res.find(host.substr(8));
-        const std::string key = normalizePath(path);
-        if (res != g_res.end() && !key.empty()) {
-            auto f = res->second.files.find(key);
-            if (f != res->second.files.end()) {
-                body = f->second;
-                mime = mimeFor(key);
-                if (mime.rfind("text/html", 0) == 0) body = injectShim(rewriteNuiUrls(body), shimFor(res->second.name));
-                else if (mime.rfind("text/css", 0) == 0) body = rewriteNuiUrls(body);
-                found = true;
-            }
-        }
-    }
-    if (!found) {
-        GError *e = g_error_new(G_IO_ERROR, G_IO_ERROR_NOT_FOUND, "not found: %s", uri.c_str());
-        webkit_uri_scheme_request_finish_error(req, e);
-        g_error_free(e);
-        return;
-    }
-    const gsize n = body.size();
-    gchar *copy = static_cast<gchar *>(g_memdup2(body.data(), n ? n : 1));
-    GInputStream *in = g_memory_input_stream_new_from_data(copy, static_cast<gssize>(n), g_free);
-    if (csp.empty()) {
-        webkit_uri_scheme_request_finish(req, in, static_cast<gint64>(n), mime.c_str());
-    } else {
-        WebKitURISchemeResponse *resp = webkit_uri_scheme_response_new(in, static_cast<gint64>(n));
-        webkit_uri_scheme_response_set_content_type(resp, mime.c_str());
-        SoupMessageHeaders *hd = soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
-        soup_message_headers_append(hd, "Content-Security-Policy", csp.c_str());
-        if (sandboxedOrigin) soup_message_headers_append(hd, "Access-Control-Allow-Origin", "null");
-        webkit_uri_scheme_response_set_http_headers(resp, hd);
-        webkit_uri_scheme_request_finish_with_response(req, resp);
-        g_object_unref(resp);
-    }
-    g_object_unref(in);
 }
 
 std::string normalizePathKeepCase(const std::string &uriPath) {
@@ -385,112 +173,256 @@ std::string normalizePathKeepCase(const std::string &uriPath) {
     return d.substr(start);
 }
 
+struct SchemeFactory : CefSchemeHandlerFactory {
+    CefRefPtr<CefResourceHandler> Create(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString &, CefRefPtr<CefRequest> req) override {
+        const std::string uri = req->GetURL();
+        const size_t hostAt = uri.find("//");
+        std::string host, path;
+        if (hostAt != std::string::npos) {
+            const size_t slash = uri.find('/', hostAt + 2);
+            host = lower(uri.substr(hostAt + 2, slash == std::string::npos ? std::string::npos : slash - hostAt - 2));
+            path = slash == std::string::npos ? "/" : uri.substr(slash);
+        }
+        std::string body, mime, csp;
+        bool found = false, sandboxedOrigin = false;
+        std::lock_guard<std::mutex> lk(g_filesMu);
+        if (host == "personal") {
+            const std::string rest = normalizePathKeepCase(path);
+            const size_t slash = rest.find('/');
+            const std::string name = slash == std::string::npos ? "" : rest.substr(0, slash);
+            const std::string file = slash == std::string::npos ? "" : rest.substr(slash + 1);
+            auto it = g_personal.find(name);
+            if (validPersonalName(name) && validFilePath(file) && it != g_personal.end()) {
+                auto f = it->second.find(file);
+                if (f != it->second.end()) {
+                    body = f->second;
+                    mime = mimeFor(file);
+                    csp = personalCsp(name);
+                    sandboxedOrigin = req->GetHeaderByName("Origin").ToString() == "null";
+                    found = true;
+                }
+            }
+        } else if (host == "nui") {
+            body = kRootHtml;
+            mime = "text/html; charset=utf-8";
+            found = true;
+        } else if (host.rfind("cfx-nui-", 0) == 0) {
+            auto res = g_res.find(host.substr(8));
+            const std::string key = normalizePath(path);
+            if (res != g_res.end() && !key.empty()) {
+                auto f = res->second.files.find(key);
+                if (f != res->second.files.end()) {
+                    body = f->second;
+                    mime = mimeFor(key);
+                    if (mime.rfind("text/html", 0) == 0) body = injectShim(rewriteNuiUrls(body), shimFor(res->second.name));
+                    else if (mime.rfind("text/css", 0) == 0) body = rewriteNuiUrls(body);
+                    found = true;
+                }
+            }
+        }
+        CefResponse::HeaderMap headers;
+        if (!csp.empty()) headers.emplace("Content-Security-Policy", csp);
+        if (sandboxedOrigin) headers.emplace("Access-Control-Allow-Origin", "null");
+        // CEF takes the type and the charset apart.
+        const size_t semi = mime.find(';');
+        const std::string type = found ? mime.substr(0, semi) : "text/plain";
+        if (found && semi != std::string::npos) headers.emplace("Content-Type", mime);
+        // CefStreamReader::CreateForData borrows the bytes, so this reader owns them.
+        struct Owned : CefReadHandler {
+            std::string data;
+            size_t at = 0;
+            size_t Read(void *ptr, size_t size, size_t n) override {
+                const size_t items = std::min(n, (data.size() - at) / size);
+                std::memcpy(ptr, data.data() + at, items * size);
+                at += items * size;
+                return items;
+            }
+            int Seek(int64_t off, int whence) override {
+                const int64_t to = off + (whence == SEEK_CUR ? static_cast<int64_t>(at) : whence == SEEK_END ? static_cast<int64_t>(data.size()) : 0);
+                if (to < 0 || to > static_cast<int64_t>(data.size())) return -1;
+                at = static_cast<size_t>(to);
+                return 0;
+            }
+            int64_t Tell() override { return static_cast<int64_t>(at); }
+            int Eof() override { return at >= data.size(); }
+            bool MayBlock() override { return false; }
+            IMPLEMENT_REFCOUNTING(Owned);
+        };
+        CefRefPtr<Owned> owned = new Owned;
+        owned->data = std::move(body);
+        CefRefPtr<CefStreamReader> stream = CefStreamReader::CreateForHandler(owned);
+        return new CefStreamResourceHandler(found ? 200 : 404, found ? "OK" : "Not Found", type, headers, stream);
+    }
+    IMPLEMENT_REFCOUNTING(SchemeFactory);
+};
+
 void openExternal(const std::string &url) {
-    static gint64 last = 0;
+    static std::chrono::steady_clock::time_point last{};
     if (!externalLinkAllowed(url)) {
         say("nui: not opening " + url.substr(0, 200) + ": only https, http and discord links");
         return;
     }
-    const gint64 now = g_get_monotonic_time();
-    if (last && now - last < 1000000) return;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last < std::chrono::seconds(1)) return;
     last = now;
     const char *env = std::getenv("VIMP_NUI_OPENER");
-    if (!(env && *env)) {
-        GError *busErr = nullptr;
-        GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &busErr);
-        if (bus) {
-            GVariantBuilder opts;
-            g_variant_builder_init(&opts, G_VARIANT_TYPE("a{sv}"));
-            g_dbus_connection_call(
-                bus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop", "org.freedesktop.portal.OpenURI", "OpenURI",
-                g_variant_new("(ssa{sv})", "", url.c_str(), &opts), nullptr, G_DBUS_CALL_FLAGS_NONE, 5000, nullptr,
-                [](GObject *src, GAsyncResult *res, gpointer data) {
-                    GError *e = nullptr;
-                    GVariant *r = g_dbus_connection_call_finish(G_DBUS_CONNECTION(src), res, &e);
-                    std::string *u = static_cast<std::string *>(data);
-                    if (r) {
-                        g_variant_unref(r);
-                    } else {
-                        say("nui: the desktop portal would not open " + *u + ": " + (e ? e->message : "?") + "; trying xdg-open");
-                        gchar *argv2[3] = {const_cast<gchar *>("xdg-open"), const_cast<gchar *>(u->c_str()), nullptr};
-                        GError *e2 = nullptr;
-                        if (!g_spawn_async(nullptr, argv2, nullptr, static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL), nullptr, nullptr, nullptr, &e2)) {
-                            say(std::string("nui: could not open the link: ") + (e2 ? e2->message : "?"));
-                            if (e2) g_error_free(e2);
-                        }
-                    }
-                    if (e) g_error_free(e);
-                    delete u;
-                },
-                new std::string(url));
-            g_object_unref(bus);
-            return;
-        }
-        say(std::string("nui: no session bus for the portal (") + (busErr ? busErr->message : "?") + "); using xdg-open");
-        if (busErr) g_error_free(busErr);
-    }
     const std::string opener = env && *env ? env : "xdg-open";
-    gchar *argv[3] = {const_cast<gchar *>(opener.c_str()), const_cast<gchar *>(url.c_str()), nullptr};
-    GPid pid = 0;
-    GError *err = nullptr;
-    if (!g_spawn_async(nullptr, argv, nullptr,
-                       static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDOUT_TO_DEV_NULL |
-                                                G_SPAWN_STDERR_TO_DEV_NULL),
-                       nullptr, nullptr, &pid, &err)) {
-        say("nui: could not open " + url + ": " + (err ? err->message : "?"));
-        if (err) g_error_free(err);
-        return;
-    }
-    g_child_watch_add(pid, [](GPid p, gint, gpointer) { g_spawn_close_pid(p); }, nullptr);
+    char *argv[3] = {const_cast<char *>(opener.c_str()), const_cast<char *>(url.c_str()), nullptr};
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+    pid_t pid = 0;
+    const int rc = posix_spawnp(&pid, opener.c_str(), &fa, nullptr, argv, environ);
+    posix_spawn_file_actions_destroy(&fa);
+    if (rc) say("nui: could not open " + url + ": " + std::strerror(rc));
+    else std::thread([pid] { ::waitpid(pid, nullptr, 0); }).detach();
 }
 
-std::string prop(JSCValue *v, const char *name) {
-    JSCValue *p = jsc_value_object_get_property(v, name);
-    std::string out;
-    if (p && !jsc_value_is_undefined(p) && !jsc_value_is_null(p)) {
-        gchar *s = jsc_value_to_string(p);
-        if (s) out = s;
-        g_free(s);
-    }
-    if (p) g_object_unref(p);
-    return out;
-}
-
-gboolean onPolicy(WebKitWebView *, WebKitPolicyDecision *d, WebKitPolicyDecisionType type, gpointer) {
-    if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION && type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) return FALSE;
-    WebKitNavigationAction *a = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(d));
-    WebKitURIRequest *r = webkit_navigation_action_get_request(a);
-    const std::string uri = r ? webkit_uri_request_get_uri(r) : "";
-    const std::string scheme = lower(uri.substr(0, uri.find(':')));
-    if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION || (scheme != "vnui" && scheme != "about" && scheme != "data" && scheme != "blob")) {
-        if (type == WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION && webkit_navigation_action_is_user_gesture(a)) openExternal(uri);
-        webkit_policy_decision_ignore(d);
-        return TRUE;
-    }
-    return FALSE;
-}
-
-void onRootMessage(WebKitUserContentManager *, WebKitJavascriptResult *result, gpointer) {
-    JSCValue *v = webkit_javascript_result_get_js_value(result);
-    if (!v || !jsc_value_is_object(v)) return;
-    const std::string t = prop(v, "t");
+void onRootMessage(const std::string &json) {
+    CefRefPtr<CefValue> v = CefParseJSON(json, JSON_PARSER_RFC);
+    if (!v || v->GetType() != VTYPE_DICTIONARY) return;
+    CefRefPtr<CefDictionaryValue> d = v->GetDictionary();
+    auto prop = [&](const char *name) -> std::string {
+        switch (d->GetType(name)) {
+        case VTYPE_STRING: return d->GetString(name);
+        case VTYPE_INT: return std::to_string(d->GetInt(name));
+        case VTYPE_DOUBLE: return std::to_string(static_cast<long long>(d->GetDouble(name)));
+        default: return std::string();
+        }
+    };
+    const std::string t = prop("t");
     if (t == "root_ready") {
         g_rootReady = true;
         for (const std::string &js : g_waiting) runJs(js);
         g_waiting.clear();
         g_out.post(encode(FROM_HELLO, {}));
     } else if (t == "call") {
-        const std::string res = prop(v, "res"), name = prop(v, "name"), body = prop(v, "body"), id = prop(v, "id");
+        const std::string res = prop("res"), name = prop("name"), body = prop("body"), id = prop("id");
         g_out.post(encode(FROM_CALL, {res, name, body, id}));
     } else if (t == "log") {
-        const std::string res = prop(v, "res"), msg = prop(v, "msg"), stack = prop(v, "stack");
+        const std::string res = prop("res"), msg = prop("msg"), stack = prop("stack");
         if (stack.empty()) g_out.post(encode(FROM_LOG, {res, msg}));
         else g_out.post(encode(FROM_LOG, {res, msg, stack}));
     } else if (t == "console") {
-        g_out.post(encode(FROM_CONSOLE, {prop(v, "res"), prop(v, "lv"), prop(v, "msg")}));
+        g_out.post(encode(FROM_CONSOLE, {prop("res"), prop("lv"), prop("msg")}));
     } else if (t == "open_url") {
-        openExternal(prop(v, "url"));
+        openExternal(prop("url"));
     }
+}
+
+unsigned buttonMask() {
+    unsigned m = 0;
+    if (g_buttons & 1) m |= EVENTFLAG_LEFT_MOUSE_BUTTON;
+    if (g_buttons & 2) m |= EVENTFLAG_RIGHT_MOUSE_BUTTON;
+    if (g_buttons & 4) m |= EVENTFLAG_MIDDLE_MOUSE_BUTTON;
+    return m;
+}
+
+// Chromium takes the click count from its host: a press of the same button soon after and near the last one counts up.
+int clickCount(int b, int x, int y) {
+    static std::chrono::steady_clock::time_point at{};
+    static int lastB = 0, lastX = 0, lastY = 0, count = 0;
+    const auto now = std::chrono::steady_clock::now();
+    const bool again = b == lastB && std::abs(x - lastX) <= 4 && std::abs(y - lastY) <= 4 && now - at < std::chrono::milliseconds(500);
+    count = again ? count % 3 + 1 : 1;
+    at = now;
+    lastB = b;
+    lastX = x;
+    lastY = y;
+    return count;
+}
+
+void sendMouse(const std::string &kind, int x, int y, int b) {
+    if (!g_browser) return;
+    auto host = g_browser->GetHost();
+    CefMouseEvent e;
+    e.x = x;
+    e.y = y;
+    e.modifiers = buttonMask();
+    if (kind == "m") {
+        host->SendMouseMoveEvent(e, false);
+    } else if (kind == "w") {
+        if (b) host->SendMouseWheelEvent(e, 0, b * 120);
+    } else if ((kind == "d" || kind == "u") && b >= 1 && b <= 3) {
+        const int bit = b == 1 ? 1 : b == 2 ? 2 : 4;
+        host->SendMouseMoveEvent(e, false);
+        if (kind == "d") g_buttons |= bit;
+        else g_buttons &= ~bit;
+        e.modifiers = buttonMask();
+        static int count = 1;
+        if (kind == "d") count = clickCount(b, x, y);
+        host->SendMouseClickEvent(e, b == 1 ? MBT_LEFT : b == 2 ? MBT_RIGHT : MBT_MIDDLE, kind == "u", count);
+    }
+}
+
+void sendKey(cef_key_event_type_t type, int vk, int native, char16_t ch, uint32_t modifiers = 0) {
+    if (!g_browser) return;
+    CefKeyEvent k;
+    k.type = type;
+    k.windows_key_code = vk;
+    k.native_key_code = native;
+    k.modifiers = modifiers;
+    k.character = k.unmodified_character = ch;
+    g_browser->GetHost()->SendKeyEvent(k);
+}
+
+void sendVk(int vk, bool down) {
+    // The X keycode of each key, which is what Chromium makes KeyboardEvent.code from.
+    static const std::map<int, int> native = {{8, 22},  {9, 23},   {13, 36},  {27, 9},   {33, 112}, {34, 117}, {35, 115},
+                                              {36, 110}, {37, 113}, {38, 111}, {39, 114}, {40, 116}, {45, 118}, {46, 119}};
+    const auto it = native.find(vk);
+    if (it == native.end()) return;
+    sendKey(down ? KEYEVENT_RAWKEYDOWN : KEYEVENT_KEYUP, vk, it->second, 0);
+    if (down && vk == 13) sendKey(KEYEVENT_CHAR, vk, it->second, u'\r');
+}
+
+// The key a character sits on (US layout): a page tells keys apart by name (`key`, `code`, `keyCode`), which Chromium
+// works out from the X keycode and the Windows virtual key. ponytail: other layouts type right but name the US key.
+struct UsKey {
+    int native = 0, vk = 0;
+    bool shift = false;
+};
+
+UsKey usKey(char16_t c) {
+    static const struct {
+        const char *plain, *shifted;
+        int first;
+        int vk[13];
+    } rows[] = {
+        {"1234567890-=", "!@#$%^&*()_+", 10, {'1', '2', '3', '4', '5', '6', '7', '8', '9', '0', 189, 187}},
+        {"qwertyuiop[]", "QWERTYUIOP{}", 24, {'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', 219, 221}},
+        {"asdfghjkl;'`", "ASDFGHJKL:\"~", 38, {'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', 186, 222, 192}},
+        {"\\zxcvbnm,./", "|ZXCVBNM<>?", 51, {220, 'Z', 'X', 'C', 'V', 'B', 'N', 'M', 188, 190, 191}},
+        {" ", " ", 65, {' '}},
+    };
+    for (const auto &r : rows)
+        for (int i = 0; r.plain[i]; ++i) {
+            if (c == static_cast<unsigned char>(r.plain[i])) return {r.first + i, r.vk[i], false};
+            if (c == static_cast<unsigned char>(r.shifted[i])) return {r.first + i, r.vk[i], true};
+        }
+    return {};
+}
+
+void sendText(const std::string &utf8) {
+    for (const char16_t c : CefString(utf8).ToString16()) {
+        if (c < 0x20 || c == 0x7f) continue;
+        const UsKey k = usKey(c);
+        const uint32_t mods = k.shift ? EVENTFLAG_SHIFT_DOWN : 0;
+        sendKey(KEYEVENT_RAWKEYDOWN, k.vk, k.native, c, mods);
+        sendKey(KEYEVENT_CHAR, c, k.native, c, mods);
+        sendKey(KEYEVENT_KEYUP, k.vk, k.native, c, mods);
+    }
+}
+
+void publish() {
+    const std::vector<uint8_t> &px = g_picture.pixels();
+    const int w = g_picture.width(), h = g_picture.height();
+    if (w != g_w || h != g_h || px.size() != static_cast<size_t>(w) * h * 4) return;
+    if (g_prev.size() != px.size()) g_prev.assign(px.size(), 0);
+    const Rect box = diffBox(g_prev.data(), px.data(), w, h);
+    if (box.empty()) return;
+    g_out.addPixels(box, px.data(), static_cast<size_t>(w) * 4);
+    std::memcpy(g_prev.data(), px.data(), px.size());
 }
 
 void handle(const Frame &f) {
@@ -499,6 +431,7 @@ void handle(const Frame &f) {
     case TO_FILE: {
         const std::string key = lower(field(0)), path = normalizePath(field(1));
         if (key.empty() || path.empty()) return;
+        std::lock_guard<std::mutex> lk(g_filesMu);
         Resource &r = g_res[key];
         if (r.name.empty()) r.name = field(0);
         r.files[path] = field(2);
@@ -509,14 +442,15 @@ void handle(const Frame &f) {
         std::string path = field(1);
         while (!path.empty() && path[0] == '/') path.erase(0, 1);
         const std::string origin = "vnui://cfx-nui-" + key;
-        g_pages.insert(key);
         runJs("__vimpPage(" + jsString(field(0)) + "," + jsString(origin + "/" + path) + "," + jsString(origin) + ")");
         break;
     }
     case TO_DROP: {
         const std::string key = lower(field(0));
-        g_pages.erase(key);
-        g_res.erase(key);
+        {
+            std::lock_guard<std::mutex> lk(g_filesMu);
+            g_res.erase(key);
+        }
         runJs("__vimpDrop(" + jsString(field(0)) + ")");
         break;
     }
@@ -529,20 +463,22 @@ void handle(const Frame &f) {
     case TO_PFILE: {
         const std::string name = field(0), path = field(1);
         if (!validPersonalName(name) || !validFilePath(path)) return;
+        std::lock_guard<std::mutex> lk(g_filesMu);
         g_personal[name][path] = field(2);
         break;
     }
     case TO_PPAGE: {
         const std::string name = field(0), path = field(1);
         if (!validPersonalName(name) || !validFilePath(path)) return;
-        g_personalPages.insert(name);
         runJs("__vimpPPage(" + jsString(name) + "," + jsString("vnui://personal/" + name + "/" + path) + ")");
         break;
     }
     case TO_PDROP: {
         const std::string name = field(0);
-        g_personalPages.erase(name);
-        g_personal.erase(name);
+        {
+            std::lock_guard<std::mutex> lk(g_filesMu);
+            g_personal.erase(name);
+        }
         runJs("__vimpPDrop(" + jsString(name) + ")");
         break;
     }
@@ -552,11 +488,9 @@ void handle(const Frame &f) {
         if (validPersonalName(field(0))) runJs("__vimpPMsg(" + jsString(field(0)) + "," + json + ")");
         break;
     }
-    case TO_DEVTOOLS: {
-        WebKitWebInspector *ins = webkit_web_view_get_inspector(g_view);
-        webkit_web_inspector_show(ins);
+    case TO_DEVTOOLS:
+        say("nui: DevTools has no window in this helper yet");
         break;
-    }
     case TO_REPLY: {
         const std::string id = field(0);
         if (id.empty() || id.find_first_not_of("0123456789") != std::string::npos) return;
@@ -574,24 +508,18 @@ void handle(const Frame &f) {
             g_out.pending = {};
         }
         g_prev.clear();
-        gtk_widget_set_size_request(GTK_WIDGET(g_view), w, h);
-        gtk_window_resize(GTK_WINDOW(g_win), w, h);
-        g_idle = 0;
+        if (g_browser) g_browser->GetHost()->WasResized();
         break;
     }
     case TO_FOCUS: {
         const bool kb = field(1) == "1", cu = field(2) == "1";
         runJs("__vimpFocus(" + jsString(field(0)) + "," + (kb ? "true" : "false") + "," + (cu ? "true" : "false") + ")");
-        if (kb) takeKeyboardFocus();
+        if (kb && g_browser) g_browser->GetHost()->SetFocus(true);
         break;
     }
     case TO_MOUSE: {
         const std::string kind = field(0);
-        const double x = std::atof(field(1).c_str()), y = std::atof(field(2).c_str());
-        const int b = std::atoi(field(3).c_str());
-        if (kind == "m") sendMotion(x, y);
-        else if (kind == "d" || kind == "u") sendButton(x, y, b, kind == "d");
-        else if (kind == "w") sendWheel(x, y, b);
+        sendMouse(kind, std::atoi(field(1).c_str()), std::atoi(field(2).c_str()), std::atoi(field(3).c_str()));
         break;
     }
     case TO_KEY:
@@ -605,76 +533,137 @@ void handle(const Frame &f) {
     }
 }
 
-FrameReader g_in;
+bool allowedInFrame(const std::string &uri) {
+    const std::string scheme = lower(uri.substr(0, uri.find(':')));
+    return scheme == "vnui" || scheme == "about" || scheme == "data" || scheme == "blob";
+}
 
-gboolean onStdin(gint fd, GIOCondition cond, gpointer) {
+struct Client : CefClient, CefRenderHandler, CefLifeSpanHandler, CefRequestHandler, CefDisplayHandler {
+    CefRefPtr<CefRenderHandler> GetRenderHandler() override { return this; }
+    CefRefPtr<CefLifeSpanHandler> GetLifeSpanHandler() override { return this; }
+    CefRefPtr<CefRequestHandler> GetRequestHandler() override { return this; }
+    CefRefPtr<CefDisplayHandler> GetDisplayHandler() override { return this; }
+
+    void GetViewRect(CefRefPtr<CefBrowser>, CefRect &r) override { r = CefRect(0, 0, g_w, g_h); }
+    void OnPaint(CefRefPtr<CefBrowser>, PaintElementType type, const RectList &, const void *data, int w, int h) override {
+        if (type == PET_VIEW ? g_picture.set_view(data, w, h) : g_picture.set_popup(data, w, h)) publish();
+    }
+    void OnPopupShow(CefRefPtr<CefBrowser>, bool show) override {
+        if (g_picture.set_popup_visible(show)) publish();
+    }
+    void OnPopupSize(CefRefPtr<CefBrowser>, const CefRect &r) override {
+        if (g_picture.set_popup_bounds({r.x, r.y, r.width, r.height})) publish();
+    }
+    void OnAfterCreated(CefRefPtr<CefBrowser> b) override {
+        if (!g_browser) g_browser = b;
+    }
+    void OnBeforeClose(CefRefPtr<CefBrowser> b) override {
+        if (g_browser && b->IsSame(g_browser)) g_browser = nullptr;
+    }
+    bool OnBeforePopup(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, int, const CefString &url, const CefString &,
+                       CefLifeSpanHandler::WindowOpenDisposition, bool gesture, const CefPopupFeatures &, CefWindowInfo &,
+                       CefRefPtr<CefClient> &, CefBrowserSettings &, CefRefPtr<CefDictionaryValue> &, bool *) override {
+        if (gesture) openExternal(url);
+        return true;
+    }
+    bool OnBeforeBrowse(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefRequest> req, bool, bool) override {
+        const std::string uri = req->GetURL();
+        if (frame->IsMain()) return uri != kRootUrl;
+        // A frame inside a page may show a web page (a video player), as on Windows. The page's own frame may not:
+        // the root page would take what it says for the resource's.
+        const bool nested = frame->GetParent() && !frame->GetParent()->IsMain();
+        const std::string scheme = lower(uri.substr(0, uri.find(':')));
+        return !allowedInFrame(uri) && !(nested && (scheme == "https" || scheme == "http"));
+    }
+    void OnRenderProcessTerminated(CefRefPtr<CefBrowser>, TerminationStatus, int, const CefString &) override {
+        say("nui: the page process died, stopping");
+        CefQuitMessageLoop();
+    }
+    bool OnConsoleMessage(CefRefPtr<CefBrowser>, cef_log_severity_t, const CefString &, const CefString &, int) override { return true; }
+    bool OnProcessMessageReceived(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefProcessId from, CefRefPtr<CefProcessMessage> msg) override {
+        if (from != PID_RENDERER || msg->GetName() != kPostMessage || !frame->IsMain() || frame->GetURL() != kRootUrl) return false;
+        onRootMessage(msg->GetArgumentList()->GetString(0));
+        return true;
+    }
+    IMPLEMENT_REFCOUNTING(Client);
+};
+
+// window.webkit.messageHandlers.vimp.postMessage, which nui_page.hpp's root page posts to. Main frame only.
+struct Post : CefV8Handler {
+    bool Execute(const CefString &, CefRefPtr<CefV8Value>, const CefV8ValueList &args, CefRefPtr<CefV8Value> &, CefString &) override {
+        if (args.size() != 1 || !args[0]->IsString()) return false;
+        auto msg = CefProcessMessage::Create(kPostMessage);
+        msg->GetArgumentList()->SetString(0, args[0]->GetStringValue());
+        CefV8Context::GetCurrentContext()->GetFrame()->SendProcessMessage(PID_BROWSER, msg);
+        return true;
+    }
+    IMPLEMENT_REFCOUNTING(Post);
+};
+
+struct App : CefApp, CefRenderProcessHandler {
+    CefRefPtr<CefRenderProcessHandler> GetRenderProcessHandler() override { return this; }
+    void OnRegisterCustomSchemes(CefRawPtr<CefSchemeRegistrar> r) override {
+        r->AddCustomScheme("vnui", CEF_SCHEME_OPTION_STANDARD | CEF_SCHEME_OPTION_SECURE | CEF_SCHEME_OPTION_CORS_ENABLED |
+                                       CEF_SCHEME_OPTION_FETCH_ENABLED);
+    }
+    void OnBeforeCommandLineProcessing(const CefString &, CefRefPtr<CefCommandLine> c) override {
+        c->AppendSwitchWithValue("ozone-platform", "headless");
+        c->AppendSwitchWithValue("use-angle", "gl-egl");
+        c->AppendSwitch("ignore-gpu-blocklist");
+        c->AppendSwitch("enable-gpu");
+        c->AppendSwitch("disable-site-isolation-trials");
+        c->AppendSwitchWithValue("disable-features", "IsolateOrigins,site-per-process");
+        c->AppendSwitchWithValue("autoplay-policy", "no-user-gesture-required");
+        c->AppendSwitch("disable-renderer-backgrounding");
+        c->AppendSwitch("disable-background-timer-throttling");
+    }
+    void OnContextCreated(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame> frame, CefRefPtr<CefV8Context> context) override {
+        if (!frame->IsMain() || frame->GetURL() != kRootUrl) return;
+        auto vimp = CefV8Value::CreateObject(nullptr, nullptr);
+        vimp->SetValue("postMessage", CefV8Value::CreateFunction("postMessage", new Post), V8_PROPERTY_ATTRIBUTE_NONE);
+        auto handlers = CefV8Value::CreateObject(nullptr, nullptr);
+        handlers->SetValue("vimp", vimp, V8_PROPERTY_ATTRIBUTE_NONE);
+        auto webkit = CefV8Value::CreateObject(nullptr, nullptr);
+        webkit->SetValue("messageHandlers", handlers, V8_PROPERTY_ATTRIBUTE_NONE);
+        context->GetGlobal()->SetValue("webkit", webkit, V8_PROPERTY_ATTRIBUTE_READONLY);
+        // The root page posts objects; only strings cross to the browser process.
+        CefRefPtr<CefV8Value> result;
+        CefRefPtr<CefV8Exception> error;
+        context->Eval("(()=>{const h=window.webkit.messageHandlers.vimp,post=h.postMessage;h.postMessage=o=>post(JSON.stringify(o))})()",
+                      kRootUrl, 0, result, error);
+    }
+    IMPLEMENT_REFCOUNTING(App);
+};
+
+void onFrame(Frame f) { handle(f); }
+
+void quit() { CefQuitMessageLoop(); }
+
+void readStdin(int fd) {
+    FrameReader in;
     char buf[65536];
     for (;;) {
         const ssize_t n = ::read(fd, buf, sizeof buf);
-        if (n > 0) {
-            g_in.feed(buf, static_cast<size_t>(n));
-            continue;
-        }
-        if (n == 0 || (errno != EAGAIN && errno != EINTR)) {
-            g_main_loop_quit(g_loop);
-            return G_SOURCE_REMOVE;
-        }
-        if (errno == EINTR) continue;
-        break;
-    }
-    Frame f;
-    while (g_in.take(&f)) handle(f);
-    if (g_in.bad()) {
-        say("nui: a bad frame on stdin, stopping");
-        g_main_loop_quit(g_loop);
-        return G_SOURCE_REMOVE;
-    }
-    if (cond & (G_IO_HUP | G_IO_ERR)) {
-        g_main_loop_quit(g_loop);
-        return G_SOURCE_REMOVE;
-    }
-    return G_SOURCE_CONTINUE;
-}
-
-bool g_inflight = false;
-
-void onSnapshot(GObject *src, GAsyncResult *res, gpointer) {
-    g_inflight = false;
-    GError *err = nullptr;
-    cairo_surface_t *s = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(src), res, &err);
-    if (!s) {
-        say(std::string("nui: snapshot failed: ") + (err ? err->message : "?"));
-        if (err) g_error_free(err);
-        return;
-    }
-    cairo_surface_flush(s);
-    const int w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s), stride = cairo_image_surface_get_stride(s);
-    const uint8_t *data = cairo_image_surface_get_data(s);
-    if (data && w == g_w && h == g_h && stride == w * 4) {
-        if (g_prev.size() != static_cast<size_t>(stride) * h) g_prev.assign(static_cast<size_t>(stride) * h, 0);
-        const Rect box = diffBox(g_prev.data(), data, w, h);
-        if (!box.empty()) {
-            g_out.addPixels(box, data, static_cast<size_t>(stride));
-            std::memcpy(g_prev.data(), data, g_prev.size());
-            g_idle = 0;
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        in.feed(buf, static_cast<size_t>(n));
+        Frame f;
+        while (in.take(&f)) CefPostTask(TID_UI, base::BindOnce(&onFrame, std::move(f)));
+        if (in.bad()) {
+            say("nui: a bad frame on stdin, stopping");
+            break;
         }
     }
-    cairo_surface_destroy(s);
-}
-
-gboolean onTick(gpointer) {
-    if (g_inflight || !g_rootReady) return G_SOURCE_CONTINUE;
-    const bool none = g_pages.empty() && g_personalPages.empty();
-    if (none && g_idle >= kIdleFrames) return G_SOURCE_CONTINUE;
-    if (none) ++g_idle;
-    g_inflight = true;
-    webkit_web_view_get_snapshot(g_view, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_TRANSPARENT_BACKGROUND, nullptr, onSnapshot, nullptr);
-    return G_SOURCE_CONTINUE;
+    CefPostTask(TID_UI, base::BindOnce(&quit));
 }
 
 }  // namespace
 
-int main(int argc, char **argv) {
+NO_STACK_PROTECTOR int main(int argc, char **argv) {  // Chromium's forked children get a new canary
+    CefMainArgs args(argc, argv);
+    CefRefPtr<App> app = new App;
+    if (const int code = CefExecuteProcess(args, app, nullptr); code >= 0) return code;
+
     for (int i = 1; i < argc; ++i) {
         if (std::string(argv[i]) == "--size" && i + 1 < argc) {
             int w = 0, h = 0;
@@ -684,75 +673,50 @@ int main(int argc, char **argv) {
             }
         }
     }
-    setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", 0);
-    if (!gtk_init_check(&argc, &argv)) {
-        say("nui: no display to draw pages on (GTK could not start)");
+    // Chromium and its child processes print to stdout: the protocol keeps private copies of both pipes.
+    const int inFd = fcntl(STDIN_FILENO, F_DUPFD_CLOEXEC, 3);
+    g_outFd = fcntl(STDOUT_FILENO, F_DUPFD_CLOEXEC, 3);
+    const int devNull = ::open("/dev/null", O_RDONLY);
+    dup2(devNull, STDIN_FILENO);
+    close(devNull);
+    dup2(STDERR_FILENO, STDOUT_FILENO);
+    signal(SIGPIPE, SIG_IGN);
+
+    const char *run = std::getenv("XDG_RUNTIME_DIR");
+    std::string profile = std::string(run && *run ? run : "/tmp") + "/vimp-nui-XXXXXX";
+    if (!mkdtemp(profile.data())) {
+        say("nui: no directory for the browser's files");
         return 2;
     }
-    GtkWidget *win = gtk_offscreen_window_new();
-    g_win = win;
-    gtk_window_set_default_size(GTK_WINDOW(win), g_w, g_h);
-
-    WebKitWebContext *ctx = webkit_web_context_new_ephemeral();
-    webkit_web_context_register_uri_scheme(ctx, "vnui", onScheme, nullptr, nullptr);
-    WebKitSecurityManager *sec = webkit_web_context_get_security_manager(ctx);
-    webkit_security_manager_register_uri_scheme_as_secure(sec, "vnui");
-    webkit_security_manager_register_uri_scheme_as_cors_enabled(sec, "vnui");
-
-    WebKitUserContentManager *ucm = webkit_user_content_manager_new();
-    webkit_user_content_manager_register_script_message_handler(ucm, "vimp");
-    g_signal_connect(ucm, "script-message-received::vimp", G_CALLBACK(onRootMessage), nullptr);
-
-    g_view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", ctx, "user-content-manager", ucm, nullptr));
-    const GdkRGBA clear = {0, 0, 0, 0};
-    webkit_web_view_set_background_color(g_view, &clear);
-    webkit_settings_set_enable_developer_extras(webkit_web_view_get_settings(g_view), TRUE);
-    g_signal_connect(g_view, "create", G_CALLBACK(+[](WebKitWebView *, WebKitNavigationAction *a, gpointer) -> GtkWidget * {
-        WebKitURIRequest *r = webkit_navigation_action_get_request(a);
-        if (r && webkit_navigation_action_is_user_gesture(a)) openExternal(webkit_uri_request_get_uri(r));
-        return nullptr;
-    }), nullptr);
-    g_signal_connect(g_view, "decide-policy", G_CALLBACK(onPolicy), nullptr);
-    g_signal_connect(webkit_web_view_get_inspector(g_view), "attach", G_CALLBACK(+[](WebKitWebInspector *ins, gpointer) -> gboolean {
-        static GtkWidget *win = nullptr;
-        if (!win) {
-            win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
-            gtk_window_set_title(GTK_WINDOW(win), "VI:MP Web Inspector");
-            gtk_window_set_default_size(GTK_WINDOW(win), 1000, 700);
-            gtk_container_add(GTK_CONTAINER(win), GTK_WIDGET(webkit_web_inspector_get_web_view(ins)));
-            g_signal_connect(win, "delete-event", G_CALLBACK(+[](GtkWidget *w, GdkEvent *, gpointer d) -> gboolean {
-                gtk_widget_hide(w);
-                webkit_web_inspector_close(WEBKIT_WEB_INSPECTOR(d));
-                return TRUE;
-            }), ins);
-        }
-        gtk_widget_show_all(win);
-        gtk_window_present(GTK_WINDOW(win));
-        return TRUE;
-    }), nullptr);
-    g_signal_connect(webkit_web_view_get_inspector(g_view), "bring-to-front", G_CALLBACK(+[](WebKitWebInspector *, gpointer) -> gboolean { say("nui: inspector bring-to-front"); return FALSE; }), nullptr);
-    g_signal_connect(webkit_web_view_get_inspector(g_view), "closed", G_CALLBACK(+[](WebKitWebInspector *, gpointer) { say("nui: inspector closed"); }), nullptr);
-    g_signal_connect(webkit_web_view_get_inspector(g_view), "open-window", G_CALLBACK(+[](WebKitWebInspector *, gpointer) -> gboolean {
-        say("nui: the inspector asked for a window of its own");
-        return FALSE;
-    }), nullptr);
-    gtk_container_add(GTK_CONTAINER(win), GTK_WIDGET(g_view));
-    gtk_widget_set_size_request(GTK_WIDGET(g_view), g_w, g_h);
-    gtk_widget_show_all(win);
-    webkit_web_view_load_uri(g_view, "vnui://nui/");
-
-    fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL) | O_NONBLOCK);
-    g_unix_fd_add(STDIN_FILENO, static_cast<GIOCondition>(G_IO_IN | G_IO_HUP | G_IO_ERR), onStdin, nullptr);
-    g_timeout_add(kCaptureMs, onTick, nullptr);
+    CefSettings s;
+    s.windowless_rendering_enabled = true;
+    s.log_severity = LOGSEVERITY_ERROR;
+    CefString(&s.root_cache_path) = profile;
+    if (!CefInitialize(args, s, app, nullptr)) {
+        say("nui: Chromium could not start");
+        return 2;
+    }
+    CefRegisterSchemeHandlerFactory("vnui", "", new SchemeFactory);
+    CefWindowInfo w;
+    w.SetAsWindowless(0);
+    CefBrowserSettings b;
+    b.windowless_frame_rate = kFrameRate;
+    b.background_color = 0;
+    CefBrowserHost::CreateBrowser(w, new Client, kRootUrl, b, nullptr, nullptr);
 
     std::thread writer([] { g_out.run(); });
-    g_loop = g_main_loop_new(nullptr, FALSE);
-    g_main_loop_run(g_loop);
+    std::thread reader(readStdin, inFd);
+    reader.detach();
+    CefRunMessageLoop();
     {
         std::lock_guard<std::mutex> lk(g_out.mu);
         g_out.stop = true;
     }
     g_out.cv.notify_all();
-    writer.join();
-    return 0;
+    writer.detach();
+    g_browser = nullptr;
+    std::error_code ec;
+    std::filesystem::remove_all(profile, ec);
+    // ponytail: no CefShutdown, the process ends here and its children follow
+    std::_Exit(0);
 }
