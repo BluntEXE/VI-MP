@@ -130,6 +130,15 @@ after that, at 0x0519C615, and makes the target equal to the value only while 0x
 with the clutch open from second gear up. The gearbox's step and its states were first found with the notes of
 [Leonida Shiftworks](https://github.com/CarbonatedSnot/Leonida-Shiftworks) (MIT), then read in the local 1.0.2.1 image.
 
+## The guns of a vehicle (`client/vehgun.h`, `client/combatsync.h`)
+
+Game build 1.0.2.1, read in the exe (2026-12-26); not yet watched in the game. Nothing here is called by its address.
+
+| RVA | What it is |
+|---|---|
+| `0x061F93C8` | In the game's table of the names of a vehicle's bones (u32 joaat, u32 number): 203 to 206 are `weapon_1a` to `weapon_1d`, 212 to 215 `weapon_2a` to `2d`, 220 to 223 `weapon_3a` to `3d`, 228 to 231 `weapon_4a` to `4d`. A copy's shots leave the first of those sets it has, one bone after another. |
+| `0x04A827E0` | `GET_CURRENT_PED_VEHICLE_WEAPON` (ped, out): writes a u32, the vehicle weapon in use in the ped's weapon manager (`0x04F3A1D0`, its `+0x14C0`); false when there is none. |
+
 ## References for the game's own entities
 
 `client/clearworld.h` makes the 16-byte reference natives take from an entity pointer of the pools. Only on build 1.0.2.1.
@@ -853,6 +862,26 @@ the client rocks it by 5 mm. The game turns the drawn wheels only of a car it is
 
 A car far from the player runs a simplified physics step without real wheels: in one session a copy 7 m away ran the full
 one and those from 32 m on the simplified one. Nothing the wheels do can be measured on a copy that far away.
+
+## How fully a vehicle is simulated, and its landing gear (`client/vehsync.h`)
+
+Game build 1.0.2.1, read in the exe and compared with a client's log (2026-12-26); not yet watched in the game. The game
+keeps each vehicle in one of three forms: full (1), simplified (2) and the simplest (3), which it picks by the distance,
+from about 30 to 40 m, and by whether the ground there is loaded. `kSimulation` is called, its first 16 bytes compared
+before the first call; with others the gear is moved as it was before, after a wait of 2 s. The rest is only described.
+
+| RVA / offset | What it is |
+|---|---|
+| `0x4DA0DF0` | The simulation of a vehicle id. |
+| `+0x28` | `2`: simplified, `4`: the simplest; neither: full. |
+| `+0x10` | `0x4`: never the simplest, set by `SET_DISABLE_SUPERDUMMY`. `0x400`: the full one, set by `0xE92DAF88603C3425` (vehicle, on), which the client calls. |
+| `0x2E5390` | Picks the form. With `0x400` it starts from the full one (`0x2E5593`), and still falls to the simplest where the ground is not loaded. |
+| `0x575280` | The landing gear of a vehicle id: how many parts at `+0x14`, its state at `+0x40`, which `GET_LANDING_GEAR_STATE` puts in its own numbers (`0x1841490`). |
+| `0x3D3DB20` | `(gear, order)`, what `CONTROL_LANDING_GEAR` calls. It only leaves an order in the vehicle's controls: `0x8D02449C` is `0x28` up or `0x29` down, `0x6AA906A9` is 1 for at once. |
+| `0xD1D400` | Carries the order out, each step. While any wheel touches the ground (`0x54BA180`) up is ruled out and the order waits. In either simplified form it is done **at once**, whatever was asked (`0xD1D53F`). |
+
+So a copy more than 30 m away shut its gear in one frame, and one that had left the runway in a simplified form did not
+raise it at all: its wheels keep the touch they had last (a jet's copy said "on all wheels 100%" 75 m up).
 
 ## The player's Interface settings (`client/gamehud.h`)
 

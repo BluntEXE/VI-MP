@@ -292,6 +292,10 @@ target_compile_options(propshare_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(interp_test interp_test.cpp)
 target_compile_options(interp_test PRIVATE /W4 /EHsc /utf-8)
 
+# smoothride_test: smoothride.h (the car we ride in as a passenger, without steps) on a made-up drive, no game.
+add_executable(smoothride_test smoothride_test.cpp)
+target_compile_options(smoothride_test PRIVATE /W4 /EHsc /utf-8)
+
 # netlost_test: netlost.h (the connection-lost box and its countdown), no game.
 add_executable(netlost_test netlost_test.cpp)
 target_compile_options(netlost_test PRIVATE /W4 /EHsc /utf-8)
@@ -387,9 +391,17 @@ target_compile_options(syncrates_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(anim_test anim_test.cpp)
 target_compile_options(anim_test PRIVATE /W4 /EHsc /utf-8)
 
+# settle_test: a copy that walks to where its player stands gets there and stays (settle.h), no game.
+add_executable(settle_test settle_test.cpp)
+target_compile_options(settle_test PRIVATE /W4 /EHsc /utf-8)
+
 # gait_test: the gait from the buttons and the speed, a running copy's order horizon (gait.h), no game.
 add_executable(gait_test gait_test.cpp)
 target_compile_options(gait_test PRIVATE /W4 /EHsc /utf-8)
+
+# seat_test: a copy stays in its seat for as long as its player does (seatkeep.h), no game.
+add_executable(seat_test seat_test.cpp)
+target_compile_options(seat_test PRIVATE /W4 /EHsc /utf-8)
 
 # taskgate_test: which remote copies are given no new order (taskgate.h), no game.
 add_executable(taskgate_test taskgate_test.cpp)

@@ -91,6 +91,18 @@ void ask_ground(float x, float y, float z) {
 std::int32_t stars(EntityRef ped) { return PLAYER::GET_PLAYER_WANTED_LEVEL({ped.first, ped.second}); }
 void raise_stars(EntityRef ped, std::int32_t level) { PLAYER::VI_RAISE_PLAYER_WANTED_LEVEL({ped.first, ped.second}, level); }
 void clear_stars(EntityRef ped) { PLAYER::CLEAR_PLAYER_WANTED_LEVEL({ped.first, ped.second}); }
+// Read in the exe (1.0.2.1). SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE keeps 0 to 4 in three bits of the ped (+0xB08), and what the
+// game asks before it takes somebody off a vehicle (game+0x5607D0) answers no for 1, and for 4 but in one case; 2 and 3
+// change how hard a knock must be. Config flag 3 is what game+0x14E1A20 looks at last: with it, a vehicle's state is a
+// reason of its own (0x3A); without it there is none.
+constexpr int kNeverKnockedOff = 1, kLeavesWreck = 3;
+void stay_seated(EntityRef ped) {
+    PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE({ped.first, ped.second}, kNeverKnockedOff);
+    PED::SET_PED_CONFIG_FLAG({ped.first, ped.second}, kLeavesWreck, FALSE);
+}
+bool getting_out(EntityRef ped, EntityRef vehicle) {
+    return AITRANSPORT::IS_PED_EXITING_TRANSPORT({ped.first, ped.second}, {vehicle.first, vehicle.second}) != FALSE;
+}
 // Read in the exe (1.0.2.1): _GET_PED_SWEAT (game+0x4BCD940) returns the float at +0x374 of the ped's wetness data, the
 // one SET_PED_SWEAT (game+0x4BDA790) writes.
 float sweat(EntityRef ped) { return PED::_0x3EBFABE9D5A7677E(Ped{ped.first, ped.second}); }

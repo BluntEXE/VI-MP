@@ -25,6 +25,10 @@ bool say(EntityRef ped, std::uint32_t unfinished_context);
 EntityRef current_target(EntityRef ped);
 EntityRef local_ped();
 std::int32_t local_player_index();
+// A copy in a vehicle stays there: it is not knocked off a bike, and does not get out of a vehicle that no longer drives.
+void stay_seated(EntityRef ped);
+// Whether it is getting out of that vehicle.
+bool getting_out(EntityRef ped, EntityRef vehicle);
 // Sweat on its skin and clothes, 0 to 1.
 float sweat(EntityRef ped);
 void set_sweat(EntityRef ped, float amount);

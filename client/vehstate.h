@@ -249,6 +249,59 @@ inline int gearOrder(bool wantUp, int state, bool raisedByUs, bool atOnce) {
     if (wantUp) return atOnce ? 3 : 1;
     return raisedByUs ? 0 : -1;
 }
+// A copy's gear as its pilot's, moving as it does for him. Past about 30 m the game keeps a vehicle in a simplified form,
+// and there it moves a gear at once, or not at all: one that left the runway like that keeps its wheels' last touch of the
+// ground, and with a wheel on the ground the game takes no order to raise them. So while its gear has to move, a copy near
+// enough to be seen is held in full simulation, and told once it is in it.
+struct GearWatch {
+    static constexpr float kSeen = 300.0f;  // metres: beyond, its gear moves as the game likes
+    static constexpr uint64_t kWait = 2000, kRetry = 500, kRetryLoose = 3000, kLongest = 12000;  // ms
+    bool raised = false;  // up because we raised it
+    bool held = false;    // kept in full simulation by us
+    bool spent = false;   // held for this move already, for as long as it may
+    bool want = false;
+    uint64_t heldAt = 0, toldAt = 0;
+    int told = 0;  // orders given for this move
+    struct Step {
+        int order = -1;  // for CONTROL_LANDING_GEAR, -1 none
+        int hold = -1;   // 1: keep it in full simulation from now, 0: no more, -1 as it is
+    };
+    bool busy(bool wantUp) const { return wantUp || raised || held; }
+    // simplified: 1 yes, 0 no, -1 not known. young: a copy just made, whose gear is put where it belongs unseen.
+    Step step(bool wantUp, int state, bool young, bool seen, int simplified, uint64_t now) {
+        Step out;
+        if (wantUp != want) {
+            want = wantUp;
+            spent = false;
+            toldAt = 0;
+            told = 0;
+            if (held) heldAt = now;
+        }
+        const int order = gearOrder(wantUp, state, raised, young);
+        const bool there = order < 0 && state != 1 && state != 2;
+        if (held && (there || now - heldAt >= kLongest)) {
+            held = false;
+            spent = !there;
+            out.hold = 0;
+        }
+        if (order < 0) {
+            raised = wantUp;
+            return out;
+        }
+        if (order != 3 && seen && !held && !spent) {
+            held = true;
+            heldAt = now;
+            out.hold = 1;
+            return out;
+        }
+        if (held && simplified != 0 && now - heldAt < kWait) return out;
+        if (toldAt && now - toldAt < (held ? kRetry : kRetryLoose)) return out;
+        toldAt = now;
+        ++told;
+        out.order = order;
+        return out;
+    }
+};
 
 // Nothing broken, nothing open, nothing burning out, not blown up.
 inline bool intact(const State& s) {

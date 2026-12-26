@@ -129,7 +129,7 @@ handshake replay the latest plate. A blank plate goes only to clients that said 
 from them: another client keeps the last text it was sent, or the game's own, until the plate has text again. No game handles, encoded glyphs or pointers travel over the network.
 
 Event data: JUMP none; ENTER_VEHICLE u16 vehicle net, i8 seat; LEAVE_VEHICLE u16 vehicle net;
-SHOOT f32 x, y, z, then, after 0.3.5-beta.2, u8 count (the shots it stands for, this one included: an automatic weapon fires faster than the 8 SHOOT a second a game sends; a receiver that knows it fires the rest as bullets of 0 damage from the copy's muzzle, evenly over the time since that player's previous SHOOT; an older one reads the 12 bytes and plays one) (where the shot went: a standing copy fires its own weapon there, else a bullet of 0 damage, and keeps its weapon up at it for a moment; damage goes as HIT and HURT, see PvP); MELEE u8 phase (1 fights or changes
+SHOOT f32 x, y, z, then, after 0.3.5-beta.2, u8 count (the shots it stands for, this one included: an automatic weapon fires faster than the 8 SHOOT a second a game sends; a receiver that knows it fires the rest as bullets of 0 damage from the copy's muzzle, evenly over the time since that player's previous SHOOT; an older one reads the 12 bytes and plays one), then, after 0.4.0-beta.2 and only for a shot from a vehicle's own weapon, u32 that weapon and i16 x, y, z the way it fires as seen from the vehicle (right, ahead, up; x 32767): the copy of the vehicle fires that weapon from its own guns, that way from where it is by then (where the shot went: a standing copy fires its own weapon there, else a bullet of 0 damage, and keeps its weapon up at it for a moment; damage goes as HIT and HURT, see PvP); MELEE u8 phase (1 fights or changes
 target, 0 stops), u16 the target's net id (0: no one), u64 weapon, f32 x, y, z (where the fighter is), then, after
 0.3.5-beta.4, only in a MELEE sent when the fighter starts a move (the same one again right after it too), u32 that move
 (the game's melee action hash, as IS_PED_PERFORMING_MELEE_ACTION compares it): such a MELEE is phase 1 with the same target, so an older receiver reads
@@ -948,6 +948,13 @@ choice of key was made before HELLO.
   quiet and it brakes to a stop in 0.5 s. A new pose that moves the point it follows is eased in over
   `vimp_error_blend_ms` like a person's; a step past `car_snap` (15 m) puts it there. Until then a car aimed 80 ms
   past the time people are shown at, at most 60 ms past its newest pose. Nothing changes on the wire.
+- A car seen from outside (client/smoothride.h): within 60 m, on its wheels and an even road, its heading follows by a
+  small push every frame while it is under 9 degrees off; past that its angle is written every frame, letting out what
+  it was off. Anywhere else it is written when 2 degrees off, as before. Nothing changes on the wire.
+- A passenger's view (client/smoothride.h): while we ride in another player's car, all cars of others are drawn 50 ms
+  behind the time people are shown at instead, where there are poses on both sides, eased over 2 s in and out. The car we
+  ride in is turned by small pushes every frame, and where those cannot (off its wheels, far off) its angles are written
+  every frame, letting out what it was off. Bikes keep their own lean and turn. Nothing changes on the wire.
 - Range: players, vehicles and NPCs enter your view within 300 m by default (`--range`) and leave 50 m
   beyond the entry radius. A plane or a helicopter with a pilot (`AIRCRAFT`), and the players in it, enter within
   `vimp_aircraft_range` (1500 m), and its poses come 10 times a second past 150 m. The server uses `SetEntityDistanceCullingRadius` first, then the observer's

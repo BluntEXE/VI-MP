@@ -71,10 +71,13 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "globalblips.h"
 #include "follow.h"
 #include "interp.h"
+#include "smoothride.h"
 #include "blend.h"
 #include "crouch.h"
 #include "throwsync.h"
 #include "gait.h"
+#include "seatkeep.h"
+#include "settle.h"
 #include "turns.h"
 #include "taskgate.h"
 #include "tumble.h"
@@ -83,6 +86,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "netlost.h"
 #include "boomshield.h"
 #include "burst.h"
+#include "vehgun.h"
 #include "roster.h"
 #include "gamehud.h"
 #include "screenproj.h"
@@ -159,6 +163,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 
 #pragma comment(lib, "ws2_32.lib")
 
+bool pedOrdersOk(Ped p, const char** why);  // animsync.h, for seatPed
 namespace {
 
 using namespace wire;
@@ -1329,6 +1334,8 @@ struct Remote : anim::CopyFight {
     uint64_t turnLogAt = 0;
     uint64_t standTurnAt = 0;    // when a standing copy was last told to turn to its player's heading
     uint64_t standConvAt = 0;    // when a standing copy was last moved toward its player's pose
+    settle::Settle settle;       // it walks the last of the way to where its player stands (settle.h)
+    int settleLogs = 0;
     bool haveInfo = false;
     uint16_t owner = 0;
     uint8_t kind = ENTITY_PLAYER;
@@ -1368,6 +1375,7 @@ struct Remote : anim::CopyFight {
     uint16_t vehNet = 0;       // the vehicle this player is in (0: on foot), and the seat (-1 driver)
     int8_t seat = 0;
     uint64_t lastSeatTry = 0, leaving = 0;
+    seatkeep::Keep keep;       // it stays in that seat (seatPed)
     bool hiddenNoCar = false;  // in a vehicle we have no copy of: hidden, not walking in the air (seatPed)
     // Going down: since when its player is in a ragdoll, whether the copy went down (-1 not checked), and when it got up
     // (while down: when it was last put at its pose)
@@ -1399,6 +1407,8 @@ struct Remote : anim::CopyFight {
     float aimWalkGoal[2] = {}, aimWalkDir[2] = {};  // aim_sync: the last walk-while-aiming order
     uint64_t aimWalkAt = 0;
     uint8_t aimWalkClass = 0;  // the movement class of the last walking aim order
+    uint64_t aimSpotAt = 0;    // ...or the last one to the spot its player stands at (0: the last one was not), and where
+    float aimSpot[2] = {};
     uint64_t weaponTried = 0;  // the weapon last put in the ped's hand
     arm::State arm;            // weaponsync.h: what its ped was given and holds (weaponsync.h), for ped armPed
     Ped armPed;
@@ -1437,7 +1447,7 @@ struct Remote : anim::CopyFight {
     // A remote car's copy, measured each second (driveVehicle): off its pose across the ground, its height above
     // the ground here and its pose's, and how many times it was put back at once.
     struct CarStats {
-        int n = 0, snaps = 0, wheels = 0, still = 0, rotSet = 0;  // frames on all wheels, left alone, rotation written
+        int n = 0, snaps = 0, wheels = 0, still = 0, rotSet = 0, pushed = 0;  // frames on all wheels, left alone, rotation written, turned by a push
         int carried = 0;  // frames it was put at its pose: it did not move by itself
         double errSum = 0, errMax = 0, aglSum = 0, aglMax = 0, poseAglSum = 0, speedSum = 0;
         int spinN = 0;                        // frames its pose had a spin
@@ -1472,6 +1482,8 @@ struct Remote : anim::CopyFight {
     float carPrevRoll = 0;                // last roll after correction (radians)
     float carPrevYaw = 0;                 // its copy's heading last frame (the spin's measure)
     uint64_t carContact = 0;              // since the copy settled on its wheels
+    smoothride::Turn carTurn;             // its angles follow without a step (smoothride.h)
+    smoothride::Body carBody;
     float carYawRate = 0;                 // filtered yaw rate of the copy between updates (rad/s)
     bool carHaveYaw = false;
     std::optional<bool> carBike;          // checked once with carBoat, empty if unknown
@@ -4956,6 +4968,72 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
     return true;
 }
 
+// While we ride in another player's car as a passenger, all of them are drawn a moment in the past instead, where their
+// poses are known (smoothride.h): all, so that they are where they were for the driver we sit next to.
+struct Riding {
+    smoothride::Ease ease;
+    uint16_t car = 0;  // the copy we ride in; 0: none
+    uint64_t at = 0;
+    // For the log, a second at a time.
+    int frames = 0, pushed = 0, written = 0;
+    int seen = 0;  // frames in a row
+    float lastYaw = 0, lastRate = 0, worst = 0, off = 0;
+} g_riding;
+
+void ridingStep(Ped me, uint64_t now) {
+    uint16_t car = 0;
+    if (me.valid() && pedread::read(me, pedread::State::in_any_vehicle)) {
+        const Vehicle v = PED::GET_VEHICLE_PED_IS_USING(me, FALSE);
+        if (v.valid() && pedInSeat(v, -1) != me)
+            for (const auto& [net, rm] : g_remotes)
+                if (rm.kind == ENTITY_VEHICLE && rm.spawned && !rm.localClock && rm.ped == v) car = net;
+    }
+    if (car != g_riding.car) {
+        const smoothride::Ease ease = g_riding.ease;
+        g_riding = {};
+        g_riding.ease = ease;
+        g_riding.car = car;
+        if (car) logf("car %u: we ride in it: drawn where its poses are known", car);
+    } else if (g_riding.at) {
+        g_riding.ease.step(car != 0, static_cast<float>(now - g_riding.at) / 1000.0f);
+    }
+    g_riding.at = now;
+}
+
+// The place, velocity and heading at `t` from the poses on both sides of it (smoothride::around). false: `p` as it was.
+bool smoothPose(const Remote& rm, uint32_t t, Pose& p) {
+    smoothride::Fix fixes[24];
+    size_t n = 0;
+    const std::pair<uint32_t, Pose>* last = nullptr;
+    const auto beside = static_cast<int32_t>(smoothride::kHalfS * 1000.0f);
+    for (const auto& s : rm.samples) {
+        const int32_t d = tdiff(s.first, t);
+        if (d < -beside) continue;
+        if (d > beside || n == 24) break;
+        if (last) {  // put somewhere else between the two: no way between them
+            const float span = static_cast<float>(tdiff(s.first, last->first)) / 1000.0f;
+            if (!interp::stepOk(last->second.pos, last->second.vel, s.second.pos, s.second.vel, span)) return false;
+            for (uint32_t tp : rm.teleports)
+                if (blend::inSpan(last->first, s.first, tp)) return false;
+        }
+        last = &s;
+        smoothride::Fix& f = fixes[n++];
+        f.dt = static_cast<float>(d) / 1000.0f;
+        std::memcpy(f.pos, s.second.pos, sizeof f.pos);
+        f.heading = s.second.heading;
+    }
+    smoothride::Out o;
+    if (!smoothride::around(fixes, n, o)) return false;
+    std::memcpy(p.pos, o.pos, sizeof o.pos);
+    std::memcpy(p.vel, o.vel, sizeof o.vel);
+    if (!p.hasYaw) {  // well tilted: its heading is not how it turns (poseAt)
+        p.heading = o.heading;
+        p.spin[2] = o.rate;
+        p.hasSpin = true;
+    }
+    return true;
+}
+
 // A remote vehicle: placed on its timeline every frame (position, pitch, roll, heading), with its
 // velocity so it moves between placings.
 // A car is drawn in the present, as GTA V's network blender does: where its driver is now on the shared clock, not
@@ -4973,7 +5051,8 @@ uint32_t carTime(const Remote& rm, uint64_t now) {
     uint32_t t = sharedNow(now);
     uint32_t cap = rm.samples.back().first + static_cast<uint32_t>(g_cfg.carPredictMs);
     if (tdiff(t, cap) > 0) t = cap;
-    return tdiff(t, rt) > 0 ? t : rt;
+    if (tdiff(t, rt) < 0) t = rt;
+    return g_riding.ease.at(t, rt - smoothride::kBehindMs);
 }
 
 bool guardedSpeedVec(Vehicle v, Vector3& out) {
@@ -5062,6 +5141,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     Pose p;
     uint32_t shownAt = carTime(rm, now);
     if (!poseAt(rm, shownAt, p)) return;
+    if (g_riding.ease.w > 0.0f && tdiff(shownAt, rm.samples.back().first) < 0 && !rm.localClock) smoothPose(rm, shownAt, p);
     // A new pose that moves the point it follows (it was drawn ahead of its newest pose, and that guess
     // was off) is eased in over errorBlendMs, not followed at once: the pull below would throw the car at it, a lurch
     // each time a pose came. A step past car_snap is not eased: the car is put there, as before (blend.h).
@@ -5070,8 +5150,9 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         blend::step(rm.blend, p.pos, p.vel, now, static_cast<uint32_t>(g_cfg.errorBlendMs), g_cfg.carSnap, eased);
         std::memcpy(p.pos, eased, sizeof eased);
     }
-    const int age = tdiff(shownAt, rm.samples.back().first);
+    int age = tdiff(shownAt, rm.samples.back().first);
     rm.car.aheadSum += age;
+    if (g_riding.ease.w > 0.0f) age = std::max(age, 0);  // drawn between its poses: as good as its newest
     rm.car.behindSum += tdiff(sharedNow(now), shownAt);
     Vector3 cur = entity_view::coords(rm.ped, FALSE);
     float dx = p.pos[0] - cur.x, dy = p.pos[1] - cur.y, dz = p.pos[2] - cur.z;
@@ -5214,8 +5295,68 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
                      : localTilt ? interp::yawOf(p.heading, rRot.x, rRot.y, nullptr)
                      : p.hasYaw  ? p.yaw
                                  : interp::yawOf(p.heading, p.rot[0], p.rot[1], p.vel);
+    const auto setRotation = [&](float pitch, float roll, float z) {
+        gta::invoke<void>(0x0121BBE16337CEB2ull, rm.ped, vec(pitch, roll, z), 2, TRUE);  // SET_ENTITY_ROTATION
+        ++rm.car.rotSet;
+    };
+    // The car we ride in: its angles follow without a step (smoothride.h).
+    const bool aboard = g_riding.car == id && !bike && !snap && !hangs && !resting && frame && frame <= 100 &&
+                        (poseSpeed > 0.5f || !wheels);
+    // A car near us, on its wheels on an even road, the same: its heading was written each time it was 2 degrees off.
+    const bool follows = aboard || (onRoad && level && rm.carHaveYaw && rm.carContact && now - rm.carContact >= 200 &&
+                                    poseHoriz > 0.6f && !rm.localClock);
+    Vector3 before{};
+    const bool haveBefore = follows && guardedSpeedVec(rm.ped, before);  // a rotation write can clear it
+    bool followed = false;  // its angles are done this frame
+    if (follows) {
+        const float dt = static_cast<float>(frame) / 1000.0f;
+        const float shown[3] = {rRot.x, rRot.y, rRot.z};
+        const float onTilt = interp::yawOf(p.heading, rRot.x, rRot.y, nullptr);
+        // Seen from outside only its heading is put right: its springs keep their tilt.
+        const float want[3] = {aboard ? p.rot[0] : rRot.x, aboard ? p.rot[1] : rRot.y,
+                               !aboard     ? onTilt
+                               : p.hasYaw ? p.yaw
+                                          : interp::yawOf(p.heading, p.rot[0], p.rot[1], p.vel)};
+        // On its wheels its springs hold it, as its driver's do; far from its driver's tilt it is on another ground.
+        const bool sits = wheels && std::fabs(std::remainder(p.rot[0] - rRot.x, interp::kTwoPi)) < 0.07f &&
+                          std::fabs(std::remainder(p.rot[1] - rRot.y, interp::kTwoPi)) < 0.12f;
+        const float rate = rm.carHaveYaw ? std::remainder(rRot.z - rm.carPrevYaw, interp::kTwoPi) / dt : 0.0f;
+        float amount = 0.0f;
+        const bool can = smoothride::push(rRot.z, rm.carHaveYaw ? rm.carPrevYaw : rRot.z, onTilt, p.hasSpin ? p.spin[2] : 0.0f, dt,
+                                          rm.carBody, amount, aboard ? smoothride::kSoftImpulseErr : smoothride::kSoftNearErr);
+        if (rm.carTurn.on && sits && can && rm.carTurn.over(rm.carBody, p.hasSpin ? p.spin[2] : 0.0f)) rm.carTurn.on = false;
+        const bool pushed = !rm.carTurn.on && sits && can && applyTurnImpulse(rm.ped, amount);
+        if (pushed) {
+            ++rm.car.pushed;
+            followed = true;
+        } else if (aboard || (sits && (rm.carTurn.on || !can))) {  // else as every other car, below
+            if (!rm.carTurn.on) rm.carTurn.start(shown, want, rate - (p.hasSpin ? p.spin[2] : 0.0f));
+            float to[3];
+            rm.carTurn.step(want, dt, to);
+            setRotation(to[0], to[1], to[2]);
+            followed = true;
+        } else {
+            rm.carTurn = {};
+        }
+        if (g_riding.car == id) {
+            g_riding.pushed += pushed;
+            g_riding.written += !pushed;
+            // As we see it: from the start of a frame to the next one's, what was written in between with it.
+            const float seen = std::remainder(rRot.z - g_riding.lastYaw, interp::kTwoPi) / dt;
+            if (g_riding.seen > 1) g_riding.worst = std::max(g_riding.worst, std::fabs(seen - g_riding.lastRate));
+            g_riding.lastRate = seen;
+            g_riding.lastYaw = rRot.z;
+            g_riding.seen = std::min(g_riding.seen + 1, 2);
+            g_riding.off = std::max(g_riding.off, std::fabs(std::remainder(onTilt - rRot.z, interp::kTwoPi)));
+            ++g_riding.frames;
+        }
+    } else {
+        rm.carTurn = {};
+        rm.carBody = {};
+        if (g_riding.car == id) g_riding.seen = 0;
+    }
     std::optional<float> impulse;
-    if ((onRoad || steerBike) && rm.carHaveYaw) {
+    if ((onRoad || steerBike) && rm.carHaveYaw && !aboard) {
         if (!rm.carContact) rm.carContact = now;
         float rate = p.spin[2];
         if (steerBike && interp::inBend(rate)) {
@@ -5263,7 +5404,9 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
                                        : rRot.y;
     bool rotOff = true;
     const bool correctLean = std::fabs(bank - rRot.y) > 0.015f;
-    if (!tilt && !correctLean && (turning || steerBike) && impulse && applyTurnImpulse(rm.ped, *impulse)) {
+    if (followed) {
+        rotOff = false;  // done above
+    } else if (!tilt && !correctLean && (turning || steerBike) && impulse && applyTurnImpulse(rm.ped, *impulse)) {
         rotOff = false;
     } else if (riding || coast) {
         // Even with wheel contact, repeated rotation writes can keep the
@@ -5295,6 +5438,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         bool localTilted = std::fabs(rRot.x) >= 0.04f || std::fabs(rRot.y) >= 0.04f;
         if (flat && !keepTilt && !localTilted) {
             setHeadingRad(p.heading);
+            ++rm.car.rotSet;
         } else {
             // Preserve local suspension tilt on bumps when pose is flat; apply pose ramp/stunt pitch & roll otherwise.
             float setPitch = (keepTilt || flat) ? rRot.x : p.rot[0] * rotScale;
@@ -5306,10 +5450,8 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
             // Preserve heading at the pitch and roll we actually write this frame.
             if ((riding || coast) && (setPitch != rRot.x || setRoll != rRot.y))
                 yaw = interp::bikeYaw(p.heading, setPitch, setRoll);
-            gta::invoke<void>(0x0121BBE16337CEB2ull, rm.ped, vec(setPitch, setRoll, yaw * rotScale), 2,
-                             TRUE);  // SET_ENTITY_ROTATION
+            setRotation(setPitch, setRoll, yaw * rotScale);
         }
-        ++rm.car.rotSet;
     }
     // At rest: in under 0.3 m/s and 0.3 m across (and settled near wheels or pose height), out over 0.6 m/s or 0.6 m.
     float rideMax = (rm.carRideH > 0.0f ? rm.carRideH : 0.82f) + 0.14f;
@@ -5332,7 +5474,8 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         if (c > 12.f) { cx *= 12.f / c; cy *= 12.f / c; }
         vx += cx;
         vy += cy;
-        if (!offWheels) haveVel = guardedSpeedVec(rm.ped, curVel);
+        if (haveBefore) haveVel = true, curVel = before;
+        else if (!offWheels) haveVel = guardedSpeedVec(rm.ped, curVel);
         float dtReal = frame ? std::clamp(static_cast<float>(frame) / 1000.f, 0.004f, 0.1f) : 0.033f;
         float ownZ = haveVel ? curVel.z : (frame ? (cur.z - rm.carPrevZ) / dtReal : 0.f);
         if (grounded) {
@@ -5459,9 +5602,9 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         double speed = cs.speedSum / cs.n;
         // Every second, moving or standing (standing too: is it at its driver's height, does it bounce?).
         logf("car %u: off its pose %.2f m (max %.2f) across, %.2f m above our ground (max %.2f), its pose %.2f m; "
-             "%d put back at once; %.1f m/s; on all wheels %d%%, left alone (still) %d%%, rotation written %d%%",
+             "%d put back at once; %.1f m/s; on all wheels %d%%, left alone (still) %d%%, rotation written %d%%, turned by a push %d%%",
              id, cs.errSum / cs.n, cs.errMax, cs.aglSum / cs.n, cs.aglMax, cs.poseAglSum / cs.n, cs.snaps, speed,
-             cs.wheels * 100 / cs.n, cs.still * 100 / cs.n, cs.rotSet * 100 / cs.n);
+             cs.wheels * 100 / cs.n, cs.still * 100 / cs.n, cs.rotSet * 100 / cs.n, cs.pushed * 100 / cs.n);
         if (cs.carried) logf("car %u: carried %d%% of frames", id, cs.carried * 100 / cs.n);
         if (rm.carAirN)
             logf("car %u: height as its pose's %d frames (car_air=pose: %s)", id, rm.carAirN, rm.carBoat == 1 ? "a boat" : "off its wheels");
@@ -5476,6 +5619,14 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
                  "eased in, largest %.1f m (over %d ms)",
                  id, cs.aheadSum / cs.n, cs.behindSum / cs.n, g_cfg.carPredictMs, rm.blend.blends - rm.carBlendsSeen,
                  rm.blend.largest, g_cfg.errorBlendMs);
+        if (g_riding.car == id && g_riding.frames) {
+            logf("car %u: we ride in it: turned by pushes in %d%% of frames, written in %d%%; its turning changed by at most %.0f deg/s "
+                 "between two frames; its heading at most %.1f deg off",
+                 id, g_riding.pushed * 100 / g_riding.frames, g_riding.written * 100 / g_riding.frames, g_riding.worst * 57.29578f,
+                 g_riding.off * 57.29578f);
+            g_riding.frames = g_riding.pushed = g_riding.written = 0;
+            g_riding.worst = g_riding.off = 0.0f;
+        }
         rm.carBlendsSeen = rm.blend.blends;
         rm.blend.largest = 0.0f;
         rm.carAirN = 0;
@@ -5506,6 +5657,17 @@ void clearBody(Entity in, uint16_t id, const Remote& rm) {
         body.nextSpawnTry = UINT64_MAX;
         return;
     }
+}
+
+// Whether somebody is getting into the seat of player `id`: its copy getting out is their doing.
+bool pulledOut(uint16_t id, const Remote& rm, uint64_t now) {
+    if (g_jackHold.victim == id && now < g_jackHold.until) return true;
+    for (const auto& [n, o] : g_remotes)
+        if (n != id && o.kind == ENTITY_PLAYER &&
+            (o.board.phase == anim::P_BOARDING ? o.board.veh == rm.vehNet
+                                               : o.haveMotion && (o.motion.bits & anim::MB_ENTERING) && o.motion.enterNet == rm.vehNet))
+            return true;
+    return false;
 }
 
 // A remote player in a vehicle (its VEHICLE node): put in its seat, once the vehicle exists here.
@@ -5560,7 +5722,20 @@ bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
     // We are pulling it out of that seat: its VEHICLE node is late, it is not put back in.
     if (g_jackHold.victim == id && g_jackHold.net == rm.vehNet && g_jackHold.seat == rm.seat && now < g_jackHold.until && in != rm.ped)
         return true;
-    if (in != rm.ped && now - rm.lastSeatTry > 1000) {
+    static const seatkeep::Params kKeep;
+    rm.keep.at(rm.vehNet, rm.seat);
+    if (in == rm.ped && rm.keep.sits(kKeep, now, pedread::getting_out(rm.ped, v) && !pulledOut(id, rm, now)) && pedOrdersOk(rm.ped, nullptr)) {
+        rm.lastSeatTry = now;
+        gta::invoke<void>(0x61E3F9C208A4F29Dull, rm.ped, v, static_cast<int>(rm.seat));  // SET_PED_INTO_VEHICLE
+        logf("seat keep: player %u (%s): its copy gets out of vehicle %u by itself: put back in seat %d", id, rm.name.c_str(), rm.vehNet, rm.seat);
+    }
+    const bool soon = in != rm.ped && !in.valid() && rm.keep.off(kKeep, now, rm.lastSeatTry);
+    if (in != rm.ped && (now - rm.lastSeatTry > 1000 || soon)) {
+        if (soon) {
+            logf("seat keep: player %u (%s): its copy came off vehicle %u at %.1f m/s (%d so far)%s", id, rm.name.c_str(), rm.vehNet,
+                 entity_view::speed(v), rm.keep.cameOff, rm.keep.hard() ? ": what it does is cleared" : "");
+            if (rm.keep.hard() && pedOrdersOk(rm.ped, nullptr)) TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
+        }
         bool first = rm.lastSeatTry == 0;
         rm.lastSeatTry = now;
         if (in.valid()) {
@@ -5942,6 +6117,7 @@ bool trySpawn(uint16_t id, Remote& rm, uint64_t now) {
     // 0 of 2 without it near): no ragdoll for remote peds.
     PED::SET_PED_CAN_RAGDOLL(ped, FALSE);
     PED::SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT(ped, FALSE);
+    pedread::stay_seated(ped);
     // A created ped is not always drawn: gta6-coop had to make it visible and opaque itself.
     ENTITY::SET_ENTITY_VISIBLE(ped, TRUE);
     ENTITY::SET_ENTITY_ALPHA(ped, 255, FALSE);
@@ -6189,13 +6365,14 @@ void playShot(uint16_t id, Remote& rm, const Remote::Ev& ev, uint64_t now) {
         uint32_t prevT = rm.sync.shotT;
         rm.sync.shotT = ev.t;
         uint32_t shownBefore = rm.sync.shown;
-        csync::shotPlay(id, rm, at, now);
+        const vehgun::Shot gun = vehgun::take(ev.data);
+        csync::shotPlay(id, rm, at, gun, now);
         // C3 (burst.h): the shots this SHOOT stands for besides its own, spread over the time its player took. Only
         // after a shot that was shown (not one skipped: its copy dead, or missing).
         int count = ev.data.size() >= 13 ? ev.data[12] : 1;
         if (count > 1 && rm.sync.shown != shownBefore) {
             uint32_t gap = prevT && tdiff(ev.t, prevT) > 0 ? static_cast<uint32_t>(tdiff(ev.t, prevT)) : 0;
-            csync::burstStart(id, rm, count, gap, at, now);
+            csync::burstStart(id, rm, count, gap, at, gun, now);
         }
     } else if (id != kMirrorId && rm.kind == ENTITY_PLAYER) {
         csync::shotSkipped(id, rm, SKIP_BAD);
@@ -6869,7 +7046,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             Vector3 c = entity_view::coords(rm.ped, FALSE);
             float want = std::atan2(-(faceAt[0] - c.x), faceAt[1] - c.y);
             float speedNow = std::sqrt(p.vel[0] * p.vel[0] + p.vel[1] * p.vel[1]);
-            if (speedNow < 0.5f && !jumpTurnPause &&
+            if (speedNow < 0.5f && !jumpTurnPause && !rm.settle.on &&
                 follow::headingGate(want - entity_view::heading(rm.ped), g_cfg.standHeadingDeg, rm.faceTurning))
                 ENTITY::SET_ENTITY_HEADING(rm.ped, want < 0 ? want + 6.2831853f : want);
             if (id == kMirrorId || (g_cfg.observe && rm.kind == ENTITY_PLAYER)) {
@@ -7077,6 +7254,8 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     if (!rm.follow.standing) rm.standPending = false;
     bool standNow = !aimHolds && !stopping && !brakes && (o.stand || rm.standPending);
     if (standNow) {
+        // The order that brought it here still runs: it is let there, and not turned before (settle.h).
+        if (rm.follow.goToAt || rm.psAt) rm.settle.begin(std::hypot(p.pos[0] - curA[0], p.pos[1] - curA[1]), now);
         rm.follow.goToAt = 0;
         // A go-straight order still running without the stop order above having ended it: one short order to the stop spot
         // (it arrives and ends), else the copy would walk on to the far end of the order with nothing to stop it.
@@ -7090,6 +7269,14 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
             float own = entity_view::speed(rm.ped);
             goStraightCells(rm.ped, p.pos[0], p.pos[1], p.pos[2], std::fmax(gait::blendFor(own), 0.5f), -1, 0.0f, 40000.0f);
         }
+    }
+    if (!rm.follow.standing || aimHolds || stopping || brakes || rm.jumpAnim || now - rm.lastJump < 1500) rm.settle.end();
+    if (const float off = std::hypot(p.pos[0] - curA[0], p.pos[1] - curA[1]), own = rm.settle.on ? entity_view::speed(rm.ped) : 0.0f;
+        rm.settle.stops(off, own, now)) {
+        bb(id, "settle", p.pos, off);
+        TASK::TASK_STAND_STILL(rm.ped, 100);  // over at once: a longer one keeps the copy from a jump
+        if (rm.kind == ENTITY_PLAYER && rm.settleLogs++ < 12)
+            logf("settle: player %u (%s) stands: its copy, %.2f m from there at %.1f m/s, stops and turns as they do", id, rm.name.c_str(), off, own);
     }
     // With no stand-still task the copy drifts a little: closed gently while it stands and does not
     // jump (a ped placed every frame plays no animation, so never within 1.5 s of a jump or while its order ends).
@@ -7107,7 +7294,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     // While it stands: its player turned on the spot (as one does before setting off): it turns too. A
     // standing copy kept its heading, so it turned only once the run had begun: a stall and a 40 m/s2 jerk 1 s into
     // the run, and up to 5 m behind (jumptest run 16-12).
-    if (rm.follow.standing && !aimHolds && !stopping && !jumpTurnPause) {
+    if (rm.follow.standing && !aimHolds && !stopping && !jumpTurnPause && !rm.settle.on) {
         float h = entity_view::heading(rm.ped);
         float diff = std::remainder(p.heading - h, 6.2831853f);
         float dt = std::min(0.1f, static_cast<float>(now - rm.standTurnAt) / 1000.0f);
@@ -9207,6 +9394,7 @@ void sendStage2(Ped me, uint64_t now) {
         std::vector<uint8_t> d(13);
         std::memcpy(d.data(), at, 12);
         d[12] = shotCount.take();
+        csync::addVehicleGun(me, d);
         if (connected) pushEvent(EVENT_SHOOT, d, now);
         if (connected) {
             ++g_ownShots.sent;
@@ -11302,6 +11490,7 @@ void tickBody() {
             lastPosAt = now;
         }
         g_orderBudget.reset(g_cfg.orderBudget);
+        ridingStep(me, now);
         for (auto& [id, rm] : g_remotes) {
             delayStep(rm, now);
             if (rm.stale) continue;  // its news first

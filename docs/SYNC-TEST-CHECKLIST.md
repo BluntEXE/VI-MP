@@ -60,6 +60,7 @@ the car columns, not in the on-foot ones (the driver sits a metre from its pose 
 | ID | Lane | What the observer must verify |
 | --- | --- | --- |
 | F1 | `turn` | The copy changes heading in place without translating or changing gait. |
+| F1 | two players | One walks a few steps, stops and stands for 20 s, facing another way than they came; also just out of a car, and aiming. Their copy walks to the spot, stops and turns, and stays. The log says `settle:` and `off` stays under 0.4 m while `sent 0.0 m/s still`. |
 | F2 | `gait` | The copy walks, runs, sprints and brakes to a stop in order (the bot speeds up and brakes as a player does) without sliding past the endpoints. |
 | F3 | `stopturn` | It brakes to a stop at the same point, turns 180° in place, runs back and stops, then steps to the side and back (the strafe), without snapping. |
 | F14 | `injured` | Limp appears on the injured leg and is cleared on the healthy leg. With a second player: they jump out of a fast car and heal; their copy walks as they do (`combat: ... its copy limped by itself`). |
@@ -133,6 +134,9 @@ Look for a pitch step and for the nose swinging as the copy leans in or straight
 Cross the prediction limit in a bend and while a distant bike is still being carried.
 Check for a jump across the remaining gap and an extra hop by the copy on the kerb.
 Check wheelies, stoppies and pedalling on both clients.
+Ride fast over rough ground, kerbs and small jumps for a minute. The rider's copy must stay on the bike; look for
+"seat keep:" lines in the watcher's log, which say when it came off. Then fall off on purpose: the copy must fall too.
+Sit in a car on fire without getting out: the copy must stay in as well, until its player leaves or it blows up.
 
 ## Freeroam: a resource's scripted camera
 

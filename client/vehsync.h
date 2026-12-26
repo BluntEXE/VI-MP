@@ -122,8 +122,7 @@ struct Copy {
     uint64_t sirenAt = 0;     // when the copy's siren was last set (at most every 1.5 s)
     uint64_t roofAt = 0;      // when the copy's roof was last moved (at most every 2 s)
     uint64_t fireAt = 0;      // when we last set the copy on fire (at most every 3 s)
-    uint64_t gearAt = 0;      // when its landing gear was last told to move (at most every 3 s)
-    bool gearRaised = false;  // K5: up because we raised it
+    vehstate::GearWatch gear;  // K5
     vehstate::SearchlightWatch searchlight;  // K4
     vehstate::FlightLights flight;           // D4: a plane's or a helicopter's lights for flying
     bool fireLit = false;     // the copy burns because we lit it (only that fire is put out here)
@@ -752,6 +751,28 @@ constexpr uint64_t kSetEngine = 0x3465D18749B305EBull;  // SET_VEHICLE_ENGINE_ON
 // other one, 2 and 3 at once; state 0 is also what a vehicle with no gear reads.
 constexpr uint64_t kGearState = 0xE0A329F24C24000Full, kGearOrder = 0xEA900015AEBAFFA7ull;
 
+// The part of a vehicle that says how fully the game simulates it, by the vehicle's id (docs/ENGINE-ADDRESSES.md): at
+// +0x28, 2 or 4 is a simplified form.
+const GameFn kSimulation = {0x4DA0DF0, {0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x04, 0x00, 0x75, 0x34, 0x81, 0xE1}, "vehicle simulation"};
+
+// 1: in a simplified form, 0: in full, -1: not known.
+int simplified(Vehicle v) {
+    if (!carFnsReady()) return -1;
+    static int ok = -1;
+    if (ok < 0) ok = headMatches(g_carBase, kSimulation) ? 1 : 0;
+    if (!ok || !scriptLock()) return -1;
+    int is = -1;
+    __try {
+        if (const uintptr_t car = carFn<uintptr_t (*)(const void*)>(2)(&v)) {
+            const uint32_t id = *reinterpret_cast<const uint32_t*>(car + 0x9C);
+            if (const uintptr_t s = reinterpret_cast<uintptr_t (*)(uint32_t)>(g_carBase + kSimulation.rva)(id))
+                is = (*reinterpret_cast<const uint8_t*>(s + 0x28) & 6) != 0;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { is = -1; }
+    scriptUnlock();
+    return is;
+}
+
 // Whether the copy of a vehicle being made has its engine on (vehstate::engineAtStart).
 bool engineWanted(uint16_t net) {
     auto k = g_known.find(net);
@@ -846,7 +867,7 @@ bool stopHorn(Vehicle v) {
 }
 
 // The copy's roof and dirt, as its driver's (sent only by a client that reads them: kBodyKnown).
-void applyBody(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
+void applyBody(Ped me, Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
     if (!(st.flags2 & vehstate::kBodyKnown)) return;
     float want = static_cast<float>(st.dirt) / vehstate::kDirtSteps;
     float have = 0.f;
@@ -881,19 +902,30 @@ void applyBody(Copy& c, uint16_t net, const vehstate::State& st, uint64_t now) {
     }
     if (!burn && !burning) c.fireLit = false;
     const bool gearUp = (st.flags3 & vehstate::kGearUp) != 0;
-    if ((gearUp || c.gearRaised) && now - c.gearAt >= 3000) {
-        const int order = vehstate::gearOrder(gearUp, gta::invoke<int>(kGearState, c.v), c.gearRaised, now - c.since < 5000);
-        if (order >= 0) {
-            c.gearAt = now;
-            gta::invoke<void>(kGearOrder, c.v, order);
+    if (c.gear.busy(gearUp)) {
+        const int state = gta::invoke<int>(kGearState, c.v);
+        const Vector3 at = entity_view::coords(me, FALSE), p = entity_view::coords(c.v, FALSE);
+        const float dx = p.x - at.x, dy = p.y - at.y, dz = p.z - at.z;
+        const float away = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const int form = c.gear.held ? simplified(c.v) : -1;
+        const uint64_t heldAt = c.gear.heldAt;
+        const auto step = c.gear.step(gearUp, state, now - c.since < 5000, away < vehstate::GearWatch::kSeen, form, now);
+        if (step.hold >= 0) vimp::gamehost::keep_vehicle_simulated({c.v.a, c.v.b}, step.hold == 1);
+        if (step.order >= 0) {
+            gta::invoke<void>(kGearOrder, c.v, step.order);
             ++g_polishApplied;
-            static int lines = 0;
-            if (lines < 20) {
-                ++lines;
-                logf("veh polish: copy of vehicle %u: landing gear %s%s", net, gearUp ? "up" : "down", order == 3 ? " at once" : "");
-            }
         }
-        c.gearRaised = gearUp;
+        static int lines = 0;
+        if ((step.order >= 0 || step.hold == 0) && lines < 60) {
+            ++lines;
+            const char* sim = form < 0 ? "not known" : form ? "simplified" : "full";
+            if (step.order >= 0)
+                logf("veh polish: copy of vehicle %u: landing gear %s%s (order %d, its state %d, simulation %s, %.0f m away)", net,
+                     gearUp ? "up" : "down", step.order == 3 ? " at once" : "", c.gear.told, state, sim, away);
+            else
+                logf("veh polish: copy of vehicle %u: landing gear in state %d after %llu ms, simulation %s: held no more", net, state,
+                     static_cast<unsigned long long>(now - heldAt), sim);
+        }
     }
     const bool light = (st.flags3 & vehstate::kSearchlight) != 0;
     if ((light || c.searchlight.lit) && c.searchlight.set(light, vimp::gamehost::vehicle_searchlight({c.v.a, c.v.b}), now)) {
@@ -982,7 +1014,7 @@ void applyPolish(Ped me, Copy& c, uint16_t net, const vehstate::State& st, uint6
             c.horn = wantHorn;
             ++g_polishApplied;
         }
-        if (body) applyBody(c, net, st, now);
+        if (body) applyBody(me, c, net, st, now);
         applyIndicators(c, net, st.flags & (vehstate::kIndicatorLeft | vehstate::kIndicatorRight), now);
         applyEngine(me, c, net, st, now);
         bool wantAud = (st.flags2 & vehstate::kSirenAudio) != 0;
@@ -1684,6 +1716,14 @@ void copies(Ped me, uint64_t now) {
         if (f != g_remotes.end() && f->second.spawned && f->second.ped == c.v) continue;
         c.flight = {};
         if (ENTITY::DOES_ENTITY_EXIST(c.v)) putFlight(c.v, lit, true, false);
+    }
+    // Nor is it held in full simulation for a gear that is its new pilot's.
+    for (auto& [net, c] : g_copies) {
+        if (!c.gear.held) continue;
+        auto f = g_remotes.find(net);
+        if (f != g_remotes.end() && f->second.spawned && f->second.ped == c.v) continue;
+        c.gear = {};
+        if (!g_polishBroken && ENTITY::DOES_ENTITY_EXIST(c.v)) vimp::gamehost::keep_vehicle_simulated({c.v.a, c.v.b}, false);
     }
     // Its radio is the game's again: whoever drives it tunes it.
     for (auto& [net, c] : g_copies) {

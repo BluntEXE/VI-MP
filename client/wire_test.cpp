@@ -709,6 +709,52 @@ void phase0AndPolishChecks() {
               vehstate::gearOrder(true, 0, false, true) == 3 && vehstate::gearOrder(true, 1, true, false) == -1 &&
               vehstate::gearOrder(true, 4, false, false) == -1,
           "K5: raised as its pilot's, at once on a copy just made, and a broken one left");
+    {
+        using vehstate::GearWatch;
+        // A jet taking off near us: held first, told once it is in full simulation, let go when its gear is up.
+        GearWatch g;
+        check(!g.busy(false) && g.busy(true), "a gear nobody raised is left alone");
+        auto s = g.step(true, 0, false, true, -1, 1000);
+        check(s.hold == 1 && s.order == -1 && g.held, "a copy is held in full simulation before its gear moves");
+        s = g.step(true, 0, false, true, 1, 1100);
+        check(s.order == -1 && s.hold == -1, "its gear waits while it is simplified: the game would shut it at once");
+        s = g.step(true, 0, false, true, 0, 1200);
+        check(s.order == 1, "in full simulation its gear is told to go up, moving");
+        check(g.step(true, 0, false, true, 0, 1300).order == -1 && g.step(true, 0, false, true, 0, 1700).order == 1,
+              "one that has not started (a wheel on the ground) is told again half a second later");
+        s = g.step(true, 1, false, true, 0, 2000);
+        check(s.order == -1 && s.hold == -1 && g.held, "held while it moves");
+        s = g.step(true, 3, false, true, 0, 6000);
+        check(s.hold == 0 && s.order == -1 && !g.held && g.raised, "let go once it is up");
+        check(g.step(true, 3, false, true, -1, 9000).hold == -1, "and not held again");
+        // Down again: the same, and then it is nobody's.
+        check(g.step(false, 3, false, true, -1, 20000).hold == 1 && g.step(false, 3, false, true, 0, 20100).order == 0 && g.raised,
+              "it comes down the same way");
+        check(g.step(false, 2, false, true, 0, 20200).hold == -1 && g.held, "held while it comes down");
+        check(g.step(false, 0, false, true, 0, 24000).hold == 0 && !g.busy(false), "down: let go");
+        // One that never becomes full is told anyway after 2 s, and not held for ever.
+        GearWatch f;
+        f.step(true, 0, false, true, -1, 1000);
+        check(f.step(true, 0, false, true, 1, 2900).order == -1 && f.step(true, 0, false, true, 1, 3000).order == 1,
+              "one that stays simplified is told after two seconds");
+        check(f.step(true, 0, false, true, 1, 13000).hold == 0 && !f.held, "and held twelve seconds at most");
+        check(f.step(true, 0, false, true, -1, 13100).hold == -1 && f.step(true, 0, false, true, -1, 16100).order == 1,
+              "then told every three seconds, as before");
+        check(f.step(false, 0, false, true, -1, 17000).hold == -1, "nothing to do for one already down");
+        // Far away or just made: as before.
+        GearWatch away;
+        s = away.step(true, 0, false, false, -1, 1000);
+        check(s.order == 1 && s.hold == -1, "one too far to be seen is told and not held");
+        GearWatch made;
+        s = made.step(true, 0, true, true, -1, 1000);
+        check(s.order == 3 && s.hold == -1, "a copy just made has its gear put up at once");
+        // Its pilot changes his mind half way.
+        GearWatch t;
+        t.step(true, 0, false, true, -1, 1000);
+        t.step(true, 0, false, true, 0, 1100);
+        t.step(true, 1, false, true, 0, 1200);
+        check(t.step(false, 1, false, true, 0, 2000).order == 0 && t.held, "turned round half way, still held");
+    }
     check(vehstate::gearOrder(false, 3, true, false) == 0 && vehstate::gearOrder(false, 3, false, false) == -1 &&
               vehstate::gearOrder(false, 2, true, false) == -1,
           "K5: let down again only where we raised it");
