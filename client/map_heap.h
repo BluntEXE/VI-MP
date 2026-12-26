@@ -55,6 +55,13 @@ bool active() noexcept;
 bool owner() noexcept;
 bool install(const std::vector<Tab>& tabs, const std::vector<uint32_t>& hidden,
              std::vector<Visible>& visible) noexcept;
+// False if the title filled its filter list again (the player came back from another page of the menu), so
+// the tabs added by install() are gone. On the map script.
+bool intact() noexcept;
+// Forgets the rows of this opening, to install them again in the list the title filled.
+void renew() noexcept;
+// Takes the map source that the current script already registered. False if this script has none.
+bool adopt() noexcept;
 // False means the translated index was unsafe. Never forward it unconditionally.
 bool deliver(uint32_t requiredCount, void (*original)(const uint32_t*, const uint32_t*),
              const uint32_t* listener, const uint32_t* event) noexcept;

@@ -21,10 +21,12 @@ using Event = void (*)(const uint32_t*, const uint32_t*);
 using Invoke = void (*)(void*);
 constexpr uint32_t kFocus = 0x984750E7, kChoose = 0xB841988C;
 constexpr uint32_t kMenu = 0x2992CAE8, kRows = 0x612EC968, kQueue = 0x7EE5DFB9;
+constexpr unsigned kSeekVisits = 2000;
 constexpr uint32_t kRight = 0x79B7A4BC, kLeft = 0x37418674, kBack = 0x48DA7A6D;
 
 std::atomic<void*> addSource{}, dropSource{}, addType{}, visit{}, deliver{}, invoke{};
 std::atomic<bool> ready{}, watching{}, pending{};
+std::atomic<unsigned> seeking{};  // Script visits left to look for a map source whose registration was missed.
 Log writeLine = nullptr;
 std::mutex catalogLock;
 Catalog catalog;
@@ -155,6 +157,22 @@ void pauseIntegration(const char* at) noexcept {
     trace("native categories disabled: %s", at);
 }
 
+// The title fills the sidebar again when the player comes back from another page of the menu. Our rows are
+// gone then, without the map being registered again. True: put them back.
+bool refilled() {
+    auto& s = opened;
+    if (!s.installed || map_heap::intact()) return false;
+    trace("the game filled the sidebar again: adding the tabs back");
+    clearSelection();
+    map_heap::renew();
+    s.sidebar.clear();
+    s.nav = {};
+    s.preview = 0;
+    s.installed = s.changed = s.refocus = s.returnStock = false;
+    s.attempts = 0;
+    return true;
+}
+
 // Use the native map binding only on its owning script thread. A queued
 // event contains no VM object references and may originate on another thread.
 void install() {
@@ -191,6 +209,7 @@ void process() {
         s.templates = map_heap::observe();
         if (!ready) return;
     }
+    refilled();
     if (!s.installed) {
         install();
         return;
@@ -238,10 +257,32 @@ void process() {
     }
 }
 
+// Starts an opening of the map from the tabs as they are now.
+void begin() {
+    resetOpening();
+    {
+        std::lock_guard lock(catalogLock);
+        opened.data = catalog;
+    }
+    watching = !opened.data.nodes.empty() || !opened.data.hidden.empty();
+}
+
 // The pause-map script can run without ever polling the phone message binding.
 // This call runs with its frame and TLS in place, before the interpreter resumes.
 void onVisit(void* thread) noexcept {
     static thread_local bool draining = false;
+    if (seeking.load(std::memory_order_relaxed) && ready && !watching) {
+        std::lock_guard guard(ui);
+        if (seeking.load() && !watching) {
+            --seeking;
+            if (map_heap::adopt()) {
+                seeking = 0;
+                trace("the map was open already: adding the tabs");
+                begin();
+                opened.firstFocus = pending = watching.load();
+            }
+        }
+    }
     if (pending.load(std::memory_order_relaxed) && ready && !draining && map_heap::owner()) {
         draining = true;
         try {
@@ -268,12 +309,8 @@ void onRegister(void* cell, void* context) noexcept {
             if (ready && *map_heap::error()) trace("registration: %s", map_heap::error());
             return;
         }
-        resetOpening();
-        {
-            std::lock_guard lock(catalogLock);
-            opened.data = catalog;
-        }
-        watching = !opened.data.nodes.empty() || !opened.data.hidden.empty();
+        begin();
+        seeking = 0;
         // The script enters the interpreter repeatedly while still appending
         // stock filters. Its first focus event marks the end of population.
         pending = false;
@@ -317,6 +354,12 @@ bool handle(const uint32_t* listener, uint32_t* ev) {
             pending = true;
             return false;
         }
+        // Checked before the index is read: the rows it counts may be the title's own again.
+        if (map_heap::owner() && refilled()) {
+            pending = true;
+            return false;
+        }
+        pending = true;
         // A stale event from the previous layout must never be treated as
         // a native filter. The stock script indexes its own array directly.
         if (index >= s.sidebar.size()) {
@@ -395,6 +438,10 @@ bool handle(const uint32_t* listener, uint32_t* ev) {
 void onEvent(const uint32_t* listener, const uint32_t* event) noexcept {
     uint32_t words[6];
     bool first = false;
+    // The sidebar is on the screen, but we follow no map: its registration was missed.
+    if (!watching && ready && !seeking.load(std::memory_order_relaxed) && listener && event &&
+        readEvent(listener, event, words) && words[2] == kMenu && (words[0] == kFocus || words[0] == kChoose))
+        if (std::lock_guard lock(catalogLock); !catalog.nodes.empty() || !catalog.hidden.empty()) seeking = kSeekVisits;
     if (watching && readEvent(listener, event, words)) {
         try {
             std::lock_guard guard(ui);
