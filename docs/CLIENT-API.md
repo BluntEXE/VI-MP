@@ -746,6 +746,11 @@ it to see edits. Register the layout once per resource, then assign blips as you
 - `RemoveMapCategory(id)` removes a custom tab or group and its contents. The blips themselves remain.
   Stopping the resource releases its categories and hide requests.
 
+- `SetMapElementVisible(element, boolean)` hides or shows a part of the map's own screen that a server may not use:
+  `"brief"` (the Brief page), `"progress"` (the Progress page) or `"cash"` (the money at the top right). With both
+  pages hidden, the buttons that switch pages go too. `true` clears only your resource's request, and so does stopping
+  it. It applies from the next time the map opens.
+
 Custom IDs are case-sensitive and unique within the resource. Use 1–48 ASCII letters, digits, dots,
 underscores or hyphens. Built-in IDs are reserved. Labels follow the blip text rules above. Across all
 resources, up to 128 custom categories can exist, of which at most 7 can be tabs. Each tab or group holds
@@ -758,6 +763,7 @@ up to 128 rows, including headings. The client reserves up to 1,024 distinct cat
 | `invalid_parent` | The assignment needs a nonempty ID or an explicit nil. |
 | `invalid_label` | The label is invalid or the client could not allocate a text key. |
 | `group_depth` | Only a tab can contain a group. |
+| `unknown_element` | `SetMapElementVisible` has no element by that name. |
 | `category_limit`, `tab_limit`, `row_limit` | The category, tab or row budget is full. |
 | `map_storage` | The client could not store the change. |
 

@@ -501,6 +501,9 @@ itself is at +0xA8 (0-1). While the pointer is within reach of a blip, `client/m
 on the blip, so the caption does not follow the hand. The hit test still gets the pointer. If a check below fails, the
 caption follows the pointer.
 
+The same way, `SetMapElementVisible` hides the pages of the bar on top in that document and the money counters in
+`map_scripted_overlay`. Both documents are read again each time the map opens.
+
 | RVA | Use | Signature or required target |
 |---|---|---|
 | `0x2323009` | Find the blip under the cursor | Direct call to `0x2324D50` |

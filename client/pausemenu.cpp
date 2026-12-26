@@ -161,18 +161,18 @@ bool buildMenu(const uint8_t* data, int size, const uint8_t*& outData, int& outS
 
 // The map's own screen (map_layout.h), read on the same way.
 bool buildMap(const uint8_t* data, int size, const uint8_t*& outData, int& outSize) {
-    static std::vector<uint8_t> built[2];  // each stays until it is needed again
+    static std::vector<uint8_t> built[4];  // the game reads two of them in a row; each stays until it is needed again
     static size_t next = 0;
     static int maps = 0;
     try {
         std::lock_guard<std::mutex> hold(g_lock);
         auto& out = built[next];
         std::string error;
-        if (!map_layout::build(data, static_cast<size_t>(size), out, &error)) {
+        if (!map_layout::build(data, static_cast<size_t>(size), map_layout::hidden(), out, &error)) {
             say("map screen: the game's own this time: %s", error.c_str());
             return false;
         }
-        next = (next + 1) % 2;
+        next = (next + 1) % 4;
         outData = out.data();
         outSize = static_cast<int>(out.size());
         if (++maps <= 4) say("map screen: built (%d bytes for the game's %d)", outSize, size);
@@ -185,7 +185,7 @@ bool buildMap(const uint8_t* data, int size, const uint8_t*& outData, int& outSi
 
 // This copy's side of the hub.
 bool ourBuild(const uint8_t* data, int size, const uint8_t** out, int* outSize) {
-    if (map_layout::isMap(data, static_cast<size_t>(size))) return buildMap(data, size, *out, *outSize);
+    if (map_layout::which(data, static_cast<size_t>(size)) != map_layout::Screen::None) return buildMap(data, size, *out, *outSize);
     if (modsdkHere()) return false;
     return buildMenu(data, size, *out, *outSize);
 }
@@ -210,7 +210,7 @@ bool ourDecode(uint32_t channel, const uint32_t* payload) {
 
 // The hooks: in whichever copy made them, calling the live copy through the hub.
 void __fastcall readDocument(void* context, void* out, const uint8_t* data, int size, const char* ext, void* x) {
-    if (isPauseMenu(data, size) || (size > 0 && map_layout::isMap(data, static_cast<size_t>(size)))) {
+    if (isPauseMenu(data, size) || (size > 0 && map_layout::which(data, static_cast<size_t>(size)) != map_layout::Screen::None)) {
         BuildFn build = g_hub ? g_hub->build : nullptr;
         const uint8_t* built = nullptr;
         int builtSize = 0;
