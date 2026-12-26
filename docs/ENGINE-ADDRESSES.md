@@ -164,6 +164,26 @@ is called; without the picker, carried weapons are only left off the copies' bod
 - `_HIDE_PED_WEAPONS` goes through every one of those points, not only the hands.
 - `_SET_PED_WEAPON_ATTACH_POINT_VISIBILITY` only changes a mask whose bits all start set.
 
+## The car tools in the inventory (`client/car_tools.h`)
+
+The slim jim (`tool_slim_jim`, 0xB1A3C751) and the key cloner (`tool_key_cloner`, 0x80718941) are inventory items and
+no weapons: the add that weapons use refuses them. They go in as one purchase without a price. From Kerosene's
+`addItems` (`src/wallet.cpp`, MIT); seen in the game on 1.0.2.1. The first 12 bytes of every function are checked
+before the first use.
+
+| RVA | What |
+|---|---|
+| `+0x00129270` | is the inventory ready (its id at `+0x0C`, its storage at `+0x10`) |
+| `+0x02EC2410` | new transaction, for the query object at inventory `+0x198` |
+| `+0x008F8C70` | the slots that take an item |
+| `+0x02EBA520` | makes the change "one of this item in that slot" |
+| `+0x015A4F20` | puts the change into the transaction (their count at `+0x16C`) |
+| `+0x00BFE920` | frees the change |
+| `+0x00DAABA0` | commits the transaction |
+| `+0x04D9C130` | the game's free, for a slot list that outgrew ours |
+| `+0x0AB3CD80` | the transaction id that means none |
+| `+0x0ABB6900` | the instance id that means a new item |
+
 ## Rules for using an address
 
 1. **Check before the first call.** A function is used only if the bytes at its RVA equal its signature below, and
