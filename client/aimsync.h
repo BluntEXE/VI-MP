@@ -304,6 +304,9 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
         uint64_t since = now - rm.aimWalkAt;
         bool stuck = since > 300 && ENTITY::GET_ENTITY_SPEED(rm.ped) < 0.3f;
         walkOrder = !rm.aimWalkAt || stuck || aim::runOrderDue(cls, rm.aimWalkClass, cosA, left < 2.0f, since);
+    } else if (walkOrder && moving && rm.aimState.on && rm.aimState.walking) {
+        // To the spot its player stands at: not the same one 5 times a second (settle.h).
+        walkOrder = settle::aimWalkAgain(rm.aimSpotAt != 0, now - rm.aimSpotAt, std::hypot(o.goal[0] - rm.aimSpot[0], o.goal[1] - rm.aimSpot[1]));
     }
     bool wasOn = rm.aimState.on;
     // A walking aim order is renewed for a 20 degree turn of the aim after 6 frames; a standing one for ~3 degrees after 300 ms.
@@ -345,6 +348,9 @@ bool frame(uint16_t id, Remote& rm, const follow::Step& o, const float cur[3], c
             rm.aimState.given = 0;
             break;
         }
+        rm.aimSpotAt = farGoal ? 0 : now;
+        rm.aimSpot[0] = goal[0];
+        rm.aimSpot[1] = goal[1];
         bb(id, "aim-walk", goal, blend);
         bool ok = walkAimTask(rm.ped, goal, at, blend);
         ++rm.sync.aimOrders;

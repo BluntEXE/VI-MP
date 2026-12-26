@@ -60,6 +60,7 @@ the car columns, not in the on-foot ones (the driver sits a metre from its pose 
 | ID | Lane | What the observer must verify |
 | --- | --- | --- |
 | F1 | `turn` | The copy changes heading in place without translating or changing gait. |
+| F1 | two players | One walks a few steps, stops and stands for 20 s, facing another way than they came; also just out of a car, and aiming. Their copy walks to the spot, stops and turns, and stays. The log says `settle:` and `off` stays under 0.4 m while `sent 0.0 m/s still`. |
 | F2 | `gait` | The copy walks, runs, sprints and brakes to a stop in order (the bot speeds up and brakes as a player does) without sliding past the endpoints. |
 | F3 | `stopturn` | It brakes to a stop at the same point, turns 180° in place, runs back and stops, then steps to the side and back (the strafe), without snapping. |
 | F14 | `injured` | Limp appears on the injured leg and is cleared on the healthy leg. |
