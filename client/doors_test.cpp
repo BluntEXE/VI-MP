@@ -85,6 +85,12 @@ int main() {
     CHECK(ourDoing(k, true, false, 8, 1e9f));
     CHECK(ourDoing(k, false, true, 15, 10) && !ourDoing(k, false, true, 15, 2) && !ourDoing(k, false, true, 30, 1e9f));
 
+    Swing w;
+    CHECK(w.order(0.8f) == 0.8f && !w.wrong(0, 0.8f, 0.05f) && !w.wrong(0, 0.8f, 0.3f) && !w.other);
+    CHECK(!w.wrong(-1, 0.8f, -0.5f) && !w.wrong(0, 0, -0.5f));  // it comes from there; it is to be shut
+    CHECK(w.wrong(0, 0.8f, -0.2f) && w.order(0.8f) == -0.8f && w.order(0) == 0);
+    CHECK(w.wrong(0, 0.8f, -0.2f) && !w.other);  // and back, should it ever be
+
     std::printf("doors_test: %d checks, %d failed\n", checks, failed);
     return failed ? 1 : 0;
 }

@@ -63,6 +63,20 @@ inline bool ourDoing(const Params& k, bool driving, bool last, float us, float n
     return us <= (driving ? k.byCarM : k.onFootM) && us <= nearestOther;
 }
 
+// Some doors (the other leaf of a pair, mostly) swing the other way from the number SET_DOOR_OPEN_RATIO is given: told
+// 0.8 they read -0.8. What one that was shut reads once it moves says which it is.
+struct Swing {
+    bool other = false;
+    // What to tell the game for the door to read `ratio`.
+    float order(float ratio) const { return other ? -ratio : ratio; }
+    // `from`: how it stood; `want`: how it should read. True: it goes the wrong way, to be told again.
+    bool wrong(float from, float want, float now) {
+        if (std::fabs(from) > 0.1f || std::fabs(want) < 0.2f || std::fabs(now) < 0.1f || (now > 0) == (want > 0)) return false;
+        other = !other;
+        return true;
+    }
+};
+
 enum class Phase : uint8_t { Stands, Ours, Theirs };
 enum class Say : uint8_t { Nothing, Moves, Rests };
 

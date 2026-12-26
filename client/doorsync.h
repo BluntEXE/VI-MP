@@ -24,6 +24,7 @@ struct Seen {  // an object of the pool, asked whether it is a door: again and a
 struct Known {
     Track t;
     uint32_t look = 0;
+    float from = 0, want = 0;  // theirs: how it stood here, and how it should
 };
 struct Rec {
     Msg m;
@@ -33,10 +34,12 @@ struct State {
     bool active = false, broken = false;
     std::unordered_map<uintptr_t, Seen> seen;
     std::unordered_map<uint64_t, Known> doors;
+    std::unordered_map<uint64_t, Swing> swings;  // the doors we moved
     std::vector<Rec> recs;
     uint64_t lookAt = 0, sumAt = 0;
     uint32_t looks = 0;
     bool moving = false;
+    uint32_t refused = 0, turned = 0;
     uint32_t told = 0, got = 0, shown = 0, locked = 0, said = 0;
 } g;
 const Params k;
@@ -123,7 +126,9 @@ void show(const float us[3], uint64_t now) {
             else {
                 auto d = g.doors.try_emplace(r.m.id, Known{Track(ratio), g.looks}).first;
                 d->second.t.theirs(k, r.m.rest, now);
-                if (!move(r.m.id, r.m.shut() ? 0.f : r.m.ratio)) return fault("moving a door");
+                d->second.from = ratio;
+                d->second.want = r.m.shut() ? 0.f : r.m.ratio;
+                if (!move(r.m.id, g.swings[r.m.id].order(d->second.want))) return fault("moving a door");
                 if (++g.shown <= 40)
                     logf("doors: %016llX at %.1f %.1f %.1f: %.2f open in another game, %.2f here%s", (unsigned long long)r.m.id, r.m.pos[0],
                          r.m.pos[1], r.m.pos[2], r.m.ratio, ratio, r.m.rest ? ", at rest" : "");
@@ -174,7 +179,19 @@ void look(Ped me, uint64_t now) {
         if (!here) continue;
         Known& n = g.doors.try_emplace(id, Known{Track(ratio), 0}).first->second;
         n.look = g.looks;
-        const Say say = n.t.step(k, ratio, [&] { return !rides && ourDoing(k, driving, n.t.last, d, movedsync::nearestOther(at)); }, now);
+        if (n.t.phase == Phase::Theirs && n.want != 0 && g.swings[id].wrong(n.from, n.want, ratio)) {
+            if (++g.turned <= 20) logf("doors: %016llX went to %.2f, not %.2f: told the other way", (unsigned long long)id, ratio, n.want);
+            n.from = ratio;  // once
+            if (!move(id, g.swings[id].order(n.want))) return fault("moving a door");
+        }
+        const Say say = n.t.step(k, ratio, [&] {
+            const float other = movedsync::nearestOther(at);
+            const bool ours = !rides && ourDoing(k, driving, n.t.last, d, other);
+            if (!ours && ++g.refused <= 20)
+                logf("doors: %016llX moves, not by us: %.1f m from us, %.1f from the nearest other player%s", (unsigned long long)id, d,
+                     other < 1e8f ? other : -1.f, rides ? ", we ride" : "");
+            return ours;
+        }, now);
         g.moving |= n.t.phase != Phase::Stands;
         if (say == Say::Nothing) continue;
         Msg m;
