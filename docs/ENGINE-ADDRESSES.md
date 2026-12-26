@@ -494,6 +494,10 @@ resolves the binding by its game handle on the owning script. A managed object c
 move during allocation. The backing list retains the original tab array for the
 duration of the open map. Changes are discarded on unregister.
 
+Going to another page of the menu (Legend, Progress) and back shows the sidebar without our tabs. Two ways are
+covered: the title fills the same list again, seen by comparing its rows with the ones installed, and a source
+whose registration was missed, found by its name from the script that owns it after a sidebar event.
+
 The binding, reference barrier, list and label layouts come from VISE `8a00dc7`
 (`core/src/game_ui.cpp` and the map row helpers, credited in [THIRD_PARTY.md](../THIRD_PARTY.md)).
 The interpreter, class and filter checks follow the 1.0.2.1 script and map functions.
