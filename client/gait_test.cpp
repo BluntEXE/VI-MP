@@ -174,6 +174,40 @@ int main() {
         };
         check(leftAfter(false) == 0 && leftAfter(true) > 0 && leftAfter(true) < 700, "it leaves, where it stood for good");
 
+        // RunKick: a copy needs 1.5 s to get into a run (still slow after 1.4 s in the log), and is put at its player's place, standing, past 8 m.
+        // From such a placing on, its player at full speed.
+        auto sprint = [](float mps, bool kick, int& places) {
+            RunKick k;
+            float at = 0, player = 0, own = 0, worst = 0;
+            uint64_t since = 0;
+            places = 0;
+            for (uint64_t now = 1000; now < 9000; now += 20) {
+                const float sp = mps;
+                player += sp * 0.02f;
+                since += 20;
+                own = since >= 1500 ? 7.2f : 0.8f;
+                if (player < at) own = sp;
+                at += own * 0.02f;
+                if (kick && k.due(true, own, sp, sp, player - at, now)) since = 1500;
+                if (player - at > 8.f) {
+                    at = player, ++places, since = kick ? 1500 : 0;
+                    if (kick) k.given(now);
+                }
+                if (now > 3000) worst = std::fmax(worst, player - at);
+            }
+            return worst;
+        };
+        int put = 0;
+        check(sprint(7.0f, false, put) > 7.f && put >= 5, "without it a sprint is one placing after another");
+        check(sprint(5.5f, false, put) < 7.f && put <= 1, "a slower run gets over it");
+        check(sprint(7.0f, true, put) < 3.f && put == 0, "with it the copy keeps up");
+        RunKick kick;
+        check(!kick.due(false, 0.5f, 7, 7, 4, 1000), "nothing without an order to run");
+        check(!kick.due(true, 0.5f, 3, 7, 4, 1000) && !kick.due(true, 0.5f, 7, 0.2f, 4, 1000), "nor when its player only sets off or stops");
+        check(!kick.due(true, 0.5f, 7, 7, 1, 1000) && !kick.due(true, 5, 7, 7, 4, 1000) && !kick.due(true, NAN, 7, 7, 4, 1000), "nor when it is near or runs");
+        check(kick.due(true, 0.5f, 7, 7, 3, 1000) && !kick.due(true, 0.5f, 7, 7, 3, 2000) && kick.due(true, 0.5f, 7, 7, 3, 2500), "at most every 1.5 s");
+        check(!kick.looks(2600) && kick.looks(3000) && !kick.looks(3100), "looked at once, half a second on");
+
         // SlowRun: what the two copies did, and what must not count.
         auto run = [](SlowRun& s, float own, float player, uint64_t from, uint64_t ms, int out[3], bool told = true) {
             for (uint64_t t = from; t < from + ms; t += 16) ++out[s.step(told, own, player, t)];

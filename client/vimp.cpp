@@ -1370,6 +1370,7 @@ struct Remote : anim::CopyFight {
     // (while down: when it was last put at its pose)
     taskgate::UpCut upCut;  // a get-up of the copy's that its player does not make
     longfall::Fall longFall;  // the copy falls: kept at its player's height
+    gait::RunKick runKick;    // put into the running motion when it does not get going
     gait::SlowRun slowRun;    // it is told to run and does not go at its player's speed
     uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
     Vehicle bailedFrom{};    // ...and that car
@@ -6144,6 +6145,20 @@ void fallFollow(uint16_t id, Remote& rm, const Pose& p, const Vector3& cur, uint
     ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(vel[0], vel[1], vel[2]));
 }
 
+// A copy into the running motion at once, at its player's speed (gait::RunKick). FORCE_PED_MOTION_STATE takes MotionState_Run
+// and _Sprint without a condition (game+0x3C93080), as it does the walk it gives before a jump; the order it has stays.
+void startRunning(uint16_t id, Remote& rm, const Pose& p, float own, float behindM, bool placed, uint64_t now) {
+    const float mps = std::hypot(p.vel[0], p.vel[1]);
+    bb(id, "run-kick", p.pos, mps);
+    vimp::gamehost::ped::set_running({rm.ped.a, rm.ped.b}, mps > gait::kSprintMps);
+    ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], 0.0f));
+    rm.runKick.given(now);
+    static int lines = 0;
+    if (lines < 40)
+        logf("run start: player %u (%s) runs at %.1f m/s, its copy %.1f m behind at %.1f%s: set running%s", id, rm.name.c_str(), mps, behindM, own,
+             placed ? ", just put there" : "", ++lines == 40 ? " (last such line)" : "");
+}
+
 // How rested a copy is and the most it can be, and, asked to, all of it given back. False: the game did not take it.
 bool guardedRest(Ped ped, bool give, float& had, float& most) {
     __try {
@@ -6752,7 +6767,11 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         if (o.err > fk.teleportM) {
             // Placed from far: no speed kept from before (13-12: a copy placed by its player's car, which was still
             // going 13 m/s, flew 10 m off again each frame).
-            ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0.0f, 0.0f, 0.0f));
+            const float newest = rm.samples.empty() ? 0.0f : std::hypot(rm.samples.back().second.vel[0], rm.samples.back().second.vel[1]);
+            if (runner && !rm.meleeOn && gait::RunKick::runs(std::hypot(p.vel[0], p.vel[1]), newest))
+                startRunning(id, rm, p, entity_view::speed(rm.ped), o.err, true, now);  // it runs on from there
+            else
+                ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0.0f, 0.0f, 0.0f));
             if (id == kMirrorId || g_cfg.observe) { ++g_mstats.placed; ++g_mtotal.placed; }
             // One line per run of placings (349 lines in 20 s on 13-12): the first, then how many every 2 s.
             ++rm.farPlaced;
@@ -7068,6 +7087,18 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         if (k < 1.0f) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(ownVel[0] * k, ownVel[1] * k, ownVel[2]));
     }
     if (o.setVel) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(o.vel[0], o.vel[1], o.vel[2]));
+    // Its player runs and it does not get going (gait.h, RunKick). A fight's moves are its own.
+    {
+        const float own = entity_view::speed(rm.ped);
+        const bool told = runner && rm.psAt && !brakes && !aimHolds && !rm.psStopping && !rm.meleeOn && now - rm.lastJump > 1500;
+        if (rm.runKick.due(told, own, spNow, newestSp, o.behind, now) && pedOrdersOk(rm.ped)) startRunning(id, rm, p, own, o.behind, false, now);
+        else if (rm.runKick.looks(now)) {
+            static int lines = 0;
+            if (lines < 40)
+                logf("run start: player %u (%s): %llu ms on its copy goes %.1f m/s, its player %.1f, %.1f m behind%s", id, rm.name.c_str(),
+                     static_cast<unsigned long long>(gait::RunKick::kCheckMs), own, spNow, o.behind, ++lines == 40 ? " (last such line)" : "");
+        }
+    }
     // It runs, told to go as fast as it can, and stays far slower than its player (gait.h, SlowRun).
     if (rm.kind == ENTITY_PLAYER && id != kMirrorId) {
         const bool told = runner && rm.psAt && !brakes && !aimHolds && !rm.psStopping && o.behind > 0.3f && std::fmin(spNow, newestSp) > gait::SlowRun::kPlayerMps;

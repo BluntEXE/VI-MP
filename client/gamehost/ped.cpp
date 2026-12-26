@@ -101,6 +101,11 @@ void set_sweat(EntityRef ped, float amount) { PED::SET_PED_SWEAT(Ped{ped.first, 
 // _RESTORE_PED_STAMINA (game+0x4BD54C0) adds that many times the most, so 1 fills it.
 float stamina(EntityRef ped) { return PED::_GET_PED_STAMINA(Ped{ped.first, ped.second}); }
 float most_stamina(EntityRef ped) { return PED::_GET_PED_MAX_STAMINA(Ped{ped.first, ped.second}); }
+// MotionState_Run and MotionState_Sprint (joaat of V's names). Read in the exe (1.0.2.1): FORCE_PED_MOTION_STATE
+// (game+0x4BEC560) asks game+0x3C93080 whether a ped may have a state; only the crouched and the fighting ones have a condition.
+void set_running(EntityRef ped, bool sprint) {
+    PED::FORCE_PED_MOTION_STATE({ped.first, ped.second}, sprint ? 0xBD8817DBu : 0xFFF7E7A4u, FALSE, 0, FALSE);
+}
 void rest(EntityRef ped) { PED::_RESTORE_PED_STAMINA(Ped{ped.first, ped.second}, 1.0f); }
 
 } // namespace vimp::gamehost::ped

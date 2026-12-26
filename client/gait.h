@@ -226,6 +226,34 @@ inline bool standingJumpHeld(bool animated, bool landed, float senderMps, uint64
     return animated && !landed && senderMps < 0.5f && sinceJumpMs < kStandingJumpMaxMs;
 }
 
+// A copy that stands takes a while to get into a run: one put at its player's place still went under 1 m/s 1.4 s later. It is
+// put there when 8 m behind. A player at 5.5 m/s takes longer than that to be 8 m on again; at 7 m/s not, so it never ran: it
+// went 0.4 to 1.2 m/s with the order for the top pace, was put 8 m on, and so on for the whole sprint (Freeroam, 2026-12-26, two
+// players: 13 of the 25 seconds one of them sprinted on had such a placing, against 1 of 15 in a session of slower runs).
+// So a copy put there while its player runs is given the running motion at once, with its player's speed; and so is one that
+// has fallen this far behind while it still gets going, before it comes to a placing.
+struct RunKick {
+    static constexpr float kPlayerMps = 4.0f, kShare = 0.45f;  // its player's speed; the copy's share of it
+    static constexpr float kBehindM = 2.0f;
+    static constexpr uint64_t kAgainMs = 1500, kCheckMs = 500;
+    uint64_t at = 0, checkAt = 0;
+    static bool runs(float drawnMps, float newestMps) { return std::fmin(drawnMps, newestMps) > kPlayerMps; }
+    void given(uint64_t now) { at = now, checkAt = now + kCheckMs; }
+    // Once a frame. told: it has an order to run, and nothing else moves it.
+    bool due(bool told, float own, float drawn, float newest, float behindM, uint64_t now) {
+        if (!told || !std::isfinite(own + drawn + newest + behindM) || !runs(drawn, newest)) return false;
+        if (behindM < kBehindM || own > kShare * drawn || (at && now - at < kAgainMs)) return false;
+        given(now);
+        return true;
+    }
+    // When to look how fast it goes after that (the log). Once.
+    bool looks(uint64_t now) {
+        if (!checkAt || now < checkAt) return false;
+        checkAt = 0;
+        return true;
+    }
+};
+
 // A copy told to run as fast as it can that does not: after a fall from 800 m both copies of a session went 2.7 m/s for the
 // next 30 s, whatever pace they were given (their players 5.5 and 6.8), and were put 8 m on every 2.5 s; before it, and once
 // they had stood a while, they kept up (Freeroam, 2026-12-25). What slows them is not known: the log says what the game
