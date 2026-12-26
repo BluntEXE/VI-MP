@@ -353,6 +353,50 @@ static void tumbleTests() {
 }
 
 // Copies that fell through the map (tumble.h, Freeroam 2026-12-26): put, still standing, at the height of one who lies.
+// A copy that lies or gets up away from its player, who stands by then (Freeroam, 2026-12-26).
+static void besideTests() {
+    using namespace tumble;
+    for (float start : {0.7f, 2.2f, 2.7f, 7.9f})
+        for (int ms : {8, 16, 33}) {
+            Glide g;
+            float off = start, top = 0;
+            uint64_t now = 1000, near = 0;
+            for (; now < 6000; now += ms) {
+                const float go = g.step(off, 0.8f, 0.1f, now);
+                CHECK(go >= 0 && go <= off);
+                top = std::max(top, go * 1000.f / ms);
+                off -= go;
+                if (!near && off < 0.3f) near = now - 1000;
+            }
+            CHECK(near && near < (start < 3 ? 1300u : 2200u));
+            CHECK(off < 0.06f && std::fabs(g.wentM + off - start) < 0.01f);
+            CHECK(top <= 2.01f * (1.f + start));  // (the first frame is taken for 16 ms)
+        }
+    Glide g;
+    CHECK(g.step(2, 0, 1.5f, 1000) == 0);  // its player walks off
+    CHECK(g.step(2, 2, 0, 1016) == 0);     // on another floor
+    CHECK(g.step(9, 0, 0, 1032) == 0);     // too far: that is for a placing
+    CHECK(g.step(NAN, 0, 0, 1048) == 0 && g.wentM == 0);
+
+    // Lying: it obeys its speed, or something holds it.
+    for (bool held : {false, true}) {
+        Roll r;
+        r.start(1000);
+        float off = 2.2f;
+        int pushes = 0;
+        for (uint64_t now = 1000; now < 9000; now += 16) {
+            const float at[3] = {off, 0, 0};
+            float v[3];
+            if (!r.nearer(at, now, v)) continue;
+            ++pushes;
+            CHECK(v[0] < 0 && v[0] >= -Roll::kNearerMps - 0.001f && v[1] == 0 && v[2] == 0);
+            if (!held) off += v[0] * 0.05f;
+        }
+        CHECK(pushes > 5 && pushes <= 31);  // for a moment, and no more
+        CHECK(held ? off == 2.2f : off < kOffM);
+    }
+}
+
 static void groundTests() {
     using namespace tumble;
     CHECK(std::fabs(standZ(3.4f, true, 3.27f) - 4.22f) < 0.001f);   // its player lies: stood on the ground there
@@ -645,6 +689,7 @@ int main() {
     boardTests();
     tumbleTests();
     groundTests();
+    besideTests();
     seatTests();
     wireTests();
     std::printf("anim_test: %d checks, %d failed\n", g_checks, g_failed);

@@ -14,6 +14,12 @@
 // None of the 32 that were not put there did.
 // - A copy is put no lower than it stands (standZ). What it drops from there is what it falls anyway.
 // - One that is under its player all the same, lying or getting up, is put back at once (Sunk).
+//
+// And it gets up beside its player (the same session): 41 of 74 copies began to get up more than 1 m from their player, over
+// 1.8 m for a quarter of all, and played it there for up to 5.6 s, since a copy under 2.5 m off was left where it lay and one that
+// got up was not moved at all. Its player stood beside themself.
+// - Its player nearly still, one that lies is drawn to them, slowly and for a moment (Roll::nearer).
+// - One that gets up glides the rest while it does (Glide).
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -33,6 +39,7 @@ enum class Do : uint8_t { LEAVE, STEER, PLACE };
 
 struct Roll {
     uint64_t steeredAt = 0, placedAt = 0;
+    uint64_t slowSince = 0;
     uint32_t steers = 0, places = 0;
     float worstM = 0;
     void start(uint64_t now) {
@@ -56,7 +63,21 @@ struct Roll {
         for (int i = 0; i < 3; ++i) vel[i] = player[i] - off[i] * pull;
         steeredAt = now;
         ++steers;
+        slowSince = 0;
         return Do::STEER;
+    }
+    // The same while its player is nearly still. Not for long: something may stand between the two.
+    static constexpr float kNearerMps = 3.0f;
+    static constexpr uint64_t kNearerMs = 1500;
+    bool nearer(const float off[3], uint64_t now, float vel[3]) {
+        const float all = std::hypot(std::hypot(off[0], off[1]), off[2]);
+        if (!std::isfinite(all)) return false;
+        if (!slowSince) slowSince = now;
+        if (now - slowSince > kNearerMs || all < kOffM || now - steeredAt < kSteerMs) return false;
+        const float pull = std::min(all * kPull, kNearerMps) / all;
+        for (int i = 0; i < 3; ++i) vel[i] = -off[i] * pull;
+        steeredAt = now;
+        return true;
     }
 };
 
@@ -81,6 +102,23 @@ struct Sunk {
         if (at && now - at < kSunkMs) return false;
         at = now;
         return true;
+    }
+};
+
+// A copy that gets up, moved along the ground to its player who stands: 2.7 m in about a second.
+struct Glide {
+    static constexpr float kStillMps = 1.0f;  // its player walks off: that is GetUp's and UpCut's (anim.h)
+    static constexpr float kNearM = 0.05f, kLevelM = 1.0f;
+    uint64_t at = 0;
+    float wentM = 0;
+    // Each frame. offM: how far over the ground, offZ: up or down. How far to move it now (m).
+    float step(float offM, float offZ, float playerMps, uint64_t now) {
+        const float dt = at && now > at && now - at < 100 ? static_cast<float>(now - at) / 1000.0f : 0.016f;
+        at = now;
+        if (!std::isfinite(offM + offZ + playerMps) || playerMps > kStillMps || offM < kNearM || offM > kFarM || std::fabs(offZ) > kLevelM) return 0;
+        const float go = std::min(offM, std::min(4.0f * offM, 1.0f + offM) * dt);
+        wentM += go;
+        return go;
     }
 };
 

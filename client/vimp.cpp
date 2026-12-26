@@ -1375,6 +1375,7 @@ struct Remote : anim::CopyFight {
     uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
     Vehicle bailedFrom{};    // ...and that car
     tumble::Roll roll;       // while down with a player that still slides
+    tumble::Glide glide;
     tumble::Sunk sunk;       // while it lies or gets up: under the ground
     anim::GetUp getUp;       // while upAt, not down any more: its get-up animation
     uint64_t downEndAt = 0;  // told again to lie down: when its time ends (0: not waiting for that)

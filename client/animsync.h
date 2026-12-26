@@ -660,6 +660,18 @@ bool putBackUp(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     return true;
 }
 
+float overGround(Ped ped, const Pose& p) {
+    const Vector3 c = ENTITY::GET_ENTITY_COORDS(ped, FALSE);
+    return std::hypot(p.pos[0] - c.x, p.pos[1] - c.y);
+}
+// A copy that gets up, moved to its standing player as it does (tumble::Glide). Its tasks and IK are kept, as in meleeSlide.
+void glideUp(Remote& rm, const Pose& p, uint64_t now) {
+    const Vector3 c = ENTITY::GET_ENTITY_COORDS(rm.ped, FALSE);
+    const float dx = p.pos[0] - c.x, dy = p.pos[1] - c.y, d = std::hypot(dx, dy);
+    const float go = rm.glide.step(d, p.pos[2] - c.z, std::hypot(p.vel[0], p.vel[1]), now);
+    if (go > 0) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(c.x + dx * go / d, c.y + dy * go / d, c.z), TRUE, TRUE, FALSE, -1.0f);
+}
+
 bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (!rm.haveMotionShown || id == kMirrorId) return false;
     if (rm.arms.on || rm.stance == 11) emotesync::arms(rm.ped, rm.arms, rm.stance == 11, now);
@@ -988,6 +1000,12 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
                 if (p.vel[2] < -3.0f) ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(p.vel[0], p.vel[1], p.vel[2]));  // it falls on with them
                 // Being put there can end its ragdoll: it then stood there while its player lay (2 of 4 on 2026-12-22).
                 rm.downAgain = now + 100;
+            } else {
+                // Not in a ragdoll, an animation lays it down where it is: its speed is not what moves it.
+                const float apart[3] = {c.x - p.pos[0], c.y - p.pos[1], c.z - p.pos[2]};
+                float vel[3];
+                if (rm.downTook == 1 && rm.roll.nearer(apart, now, vel) && pedread::read(rm.ped, pedread::State::ragdoll))
+                    ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(vel[0], vel[1], vel[2]));
             }
             if (rm.downAgain && now >= rm.downAgain) {
                 rm.downAgain = 0;
@@ -1012,6 +1030,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         rm.downAgain = 0;
         rm.upAt = now;
         rm.getUp.start(now, p.pos[0], p.pos[1]);
+        rm.glide = {};
         // Only its time ends here: the task then gets it up. Clearing the task takes that get-up away, and turning the
         // ragdoll off stands a lying ped up in that frame (game+0x4BE1B40), so both wait until it is up (below).
         // It is told to lie down once more just before that: without it a ped's first time never gets it up (anim::kAgainMs).
@@ -1021,7 +1040,9 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             rm.downEndAt = now + anim::kAgainMs;
             TASK::TASK_KNOCKED_OUT(rm.ped, anim::kKnockedMs, FALSE);
         }
-        clearTo(0, "gets up (knocked out ended)");
+        char why[64];
+        std::snprintf(why, sizeof why, "gets up (knocked out ended), its copy %.1f m off", overGround(rm.ped, p));
+        clearTo(0, why);
         return true;
     }
     // Falling (after 0.3.4): its player falls (off a roof, a ledge, a long drop). Until now a fall over 1 s
@@ -1092,7 +1113,9 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             rm.downEndAt = 0;
             if (pedOrdersOk(rm.ped)) gta::invoke<void>(0x1E908484004ADF5Cull, rm.ped, 0);  // _TASK_KNOCKED_OUT_SET_DURATION
         }
-        const anim::GetUp::Do up = rm.getUp.step(now, pedread::read(rm.ped, pedread::State::ragdoll) != FALSE, guardedGettingUp(rm.ped), copyHeadUp(rm.ped),
+        const bool lies = pedread::read(rm.ped, pedread::State::ragdoll) != FALSE, rises = guardedGettingUp(rm.ped);
+        if (rises && !lies) glideUp(rm, p, now);
+        const anim::GetUp::Do up = rm.getUp.step(now, lies, rises, copyHeadUp(rm.ped),
                                                    p.pos[0], p.pos[1]);
         if (up == anim::GetUp::WAIT) return true;
         if (pedOrdersOk(rm.ped)) PED::SET_PED_CAN_RAGDOLL(rm.ped, FALSE);
@@ -1103,8 +1126,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
             rm.follow.orderLost();
             static int lines = 0;
             if (lines < 60)
-                logf("stance: player %u (%s): its copy %s (%llu ms)%s", id, rm.name.c_str(), anim::getUpText(up),
-                     (unsigned long long)(now - rm.upAt), ++lines == 60 ? " (last such line)" : "");
+                logf("stance: player %u (%s): its copy %s (%llu ms), %.1f m off now, %.1f m glided%s", id, rm.name.c_str(), anim::getUpText(up),
+                     (unsigned long long)(now - rm.upAt), overGround(rm.ped, p), rm.glide.wentM, ++lines == 60 ? " (last such line)" : "");
         }
         rm.upAt = 0;
     }
