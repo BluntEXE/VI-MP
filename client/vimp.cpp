@@ -11516,6 +11516,7 @@ void scriptMain() {
         env.getTuning = vehicle_shop::get;
         env.restoreTuning = vehicle_shop::restore;
         env.getTuningSlot = vehicle_shop::getSlot;
+        env.getTuningKit = vehicle_shop::getKit;
         env.setTuningPart = vehicle_shop::setPart;
         env.tuningPartSlot = vehicle_shop::slotOf;
         env.askObject = askScriptProp;

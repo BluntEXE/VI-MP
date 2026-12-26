@@ -1845,6 +1845,10 @@ int tuningTest() {
         if (shop.calls) shop.fitted = shop.pending;
         return error;
     };
+    env.getTuningKit = [](Entity, uint32_t& kit, uint32_t& preset) -> const char* {
+        kit = 0x80000001u, preset = 7;
+        return nullptr;
+    };
     env.tuningPartSlot = [](uint32_t item) { return item == 7 ? UINT32_MAX - 1 : 0u; };
     env.setTuningPart = [](Entity, uint32_t slot, uint32_t item) { return tuning::change(shop, slot, item); };
     scripts::init(env, ".");
@@ -1858,6 +1862,10 @@ int tuningTest() {
             assert(key == 0x98616824B640027A)
             local car = CreateVehicle(key, 0, 0, 0, 0)
             local max = 0xFFFFFFFF
+            local kit, preset = GetVehicleTuningKit(car)
+            assert(kit == 0x80000001 and preset == 7)
+            kit, err = GetVehicleTuningKit(0)
+            assert(kit == nil and err == 'invalid vehicle')
             local d = assert(GetVehicleDrivetrain(car))
             assert(d.gear == -1 and d.nextGear == 1 and d.gears == 2 and #d.ratios == 2 and d.ratios[1] == 3.5 and d.turbo == nil)
             assert(d.hasReverse and not d.electric and d.temperature == 90 and d.maxRpm == 6500 and math.type(d.gear) == 'integer')

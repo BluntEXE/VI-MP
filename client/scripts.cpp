@@ -3028,6 +3028,16 @@ int l_get_vehicle_tuning_slot(lua_State* L) {
     return 1;
 }
 
+int l_get_vehicle_tuning_kit(lua_State* L) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    if (!v.valid()) return tuningError(L, "invalid vehicle");
+    uint32_t kit = 0, preset = 0;
+    if (const char* error = g_env.getTuningKit ? g_env.getTuningKit(v, kit, preset) : "not available") return tuningError(L, error);
+    lua_pushinteger(L, kit);
+    lua_pushinteger(L, preset);
+    return 2;
+}
+
 int l_get_tuning_part_slot(lua_State* L) {
     uint32_t item = 0;
     const uint32_t slot = tuningHash(L, 1, item) && item && g_env.tuningPartSlot ? g_env.tuningPartSlot(item) : 0;
@@ -4351,6 +4361,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"RestoreVehicleTuning", l_restore_vehicle_tuning},
         {"ReleaseVehicleTuning", l_release_vehicle_tuning},
         {"GetVehicleTuningSlot", l_get_vehicle_tuning_slot},
+        {"GetVehicleTuningKit", l_get_vehicle_tuning_kit},
         {"SetVehicleTuningPart", l_set_vehicle_tuning_part},
         {"GetTuningPartSlot", l_get_tuning_part_slot},
         {"GetVehicleDrivetrain", l_get_vehicle_drivetrain},
