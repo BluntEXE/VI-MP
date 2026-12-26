@@ -603,6 +603,10 @@ fn client_wants_windows(ctx: &Ctx, rt: &Runtime) -> Vec<modguard::Want> {
 /// until the game ends. An older VI:MP's ViceHook.dll is ours, and goes for good (`drop_old_host`); another mod's goes
 /// aside too, also in a folder where only what is known does.
 fn foreign_mods(ctx: &Ctx, rt: &Runtime, guard: &modguard::Guard) -> Vec<PathBuf> {
+    // PengVIn switches its mods on and off itself, and `.pengvin` in there holds their settings and keys.
+    if cfg!(not(windows)) {
+        return Vec::new();
+    }
     let targets = client_targets(ctx, rt);
     // vimp_stream.dll also when this build brings none to copy.
     let ours: Vec<&str> = targets.iter().map(|(name, ..)| *name).filter(|n| *n != LOADER).chain(["vimp.asi", "vimp_stream.dll"]).collect();
