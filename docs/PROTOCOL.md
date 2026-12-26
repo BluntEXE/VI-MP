@@ -402,7 +402,7 @@ u16 length and UTF-8. A blob over 4 MB is dropped. Kinds:
 | 85 | DAMAGE | u16 victim (a player or a shared person), u16 attacker (0: nobody known), u16 damage, u8 flags (1: it died), u64 weapon (as in HIT) | Server to a client that said HELLO_DAMAGE. See [PvP](#pvp). |
 | 86 | HELLO_TRAINS | (none) | Both ways, after WELCOME. Client: I tell where my game's trains are and put them where I am told. Server: I pass TRAINS on. Answered only with `vimp_worldsync` on, as HELLO_NPCS; with no answer the game runs no trains, unless it has a traffic of its own (`vimp_traffic_dense`); an older client gets none. |
 | 87 | TRAINS | u32 when (server's clock, ms), u8 how many (at most 8), then for each: u8 slot, u64 the first car's model, u8 cars, 3 f32 its position, f32 heading (radians), f32 speed the way it faces (m/s) | Client to a server that answered HELLO_TRAINS, 4 times a second (once a second with no train), also with no other player in sight: followers can be further than the players it is shown. The server passes it on, with u16 the sender's id before it, to the players who follow the sender: each follows the lowest id of those in its routing bucket who said HELLO_TRAINS and are within 1500 m of it (1700 m to stop), so the lowest id near has its trains shown and follows nobody. More than 8 a second from one player are dropped. A game that follows moves its own trains there (client/trains.h); one not heard for 3 s is no longer followed |
-| 88 | DOOR | u64 the door's id, f32 x, y, z, u8 1 at rest / 0 moving, f32 how far open (-1 to 1, 0 shut) | Both ways, between sides that both said `OBJECTS_DOORS` in HELLO_OBJECTS: a door of the map that a player moved. Empty, from the server: shut them all. See [Doors of the map](#doors-of-the-map). |
+| 88 | DOOR | u64 the door's id, f32 x, y, z, u8 1 at rest / 0 moving, f32 how far open (-1 to 1, 0 shut), as the game reads it: the sign is the side it swings to, the same for everyone. The game opens a door away from its own player, so a receiver turns the number it orders over by the side of the door its player is on | Both ways, between sides that both said `OBJECTS_DOORS` in HELLO_OBJECTS: a door of the map that a player moved. Empty, from the server: shut them all. See [Doors of the map](#doors-of-the-map). |
 
 Chat: the server cleans each line (control characters and new lines become spaces, runs of spaces fold, at most
 150 characters), lets a player send at most 5 lines in 5 s (past that it answers that player alone with a server
@@ -930,8 +930,9 @@ choice of key was made before HELLO.
   a second thinned to 20 sends two of three), and every pose of what it aims at (its WEAPON node aims within 12 m of
   the entity). A pose held back goes at no tick either.
   Nothing changes on the wire: a receiver measures each sender's interval itself (the adaptive delay). A game sends its
-  pose 30 times a second, near or far, on foot or driving (fixed since 0.3.3; 0.3.3-beta.3 to beta.11 sent 30 near
-  another player on foot and `vimp_pose_hz` otherwise).
+  pose about 30 times a second, near or far, on foot or driving (since 0.3.3; 0.3.3-beta.3 to beta.11 sent 30 near
+  another player on foot and `vimp_pose_hz` otherwise), always a whole number of frames apart: every second frame at
+  60 fps, every frame up to 49 (so 38 a second at 38 fps, where 30 came out 26, 26 and 52 ms apart).
 - Corrections (after 0.3.3-beta.6, client/blend.h): a person's copy is carried past its newest pose for at most
   `vimp_ped_run_on_ms` (150; 250 before). The on-foot player target starts braking halfway through that horizon and
   supplies zero velocity at the end. Between player samples, gait can follow the closer sample but discrete flags stay

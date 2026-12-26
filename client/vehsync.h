@@ -677,7 +677,7 @@ bool readPolish(Vehicle v, Ped me, vehstate::State& st, bool say = true) {
         if (lockSt >= 2) st.flags2 |= vehstate::kDoorsLocked;
         if (pedread::in_vehicle(me, v)) {
             int idx = gta::invoke<int>(0x3F95236C1750883Bull);  // GET_PLAYER_RADIO_STATION_INDEX
-            if (idx >= 0 && idx < 255) {
+            if (idx >= 0 && idx < 255 && vimp::gamehost::player_radio_on()) {
                 st.radioStation = static_cast<uint32_t>(idx + 1);
                 st.flags2 |= vehstate::kRadioKnown;
             }
@@ -1315,7 +1315,12 @@ void watchBoarding(Ped me, uint64_t now) {
             last = pr.vehNet;
         }
         if (pr.board.phase == anim::P_BOARDING) busy(pr.board.veh);
-        if (pr.board.phase == anim::P_LEAVING) busy(g_playerLeft[pid]);
+        if (pr.board.phase == anim::P_LEAVING) {
+            busy(g_playerLeft[pid]);
+            // Still seated there: their copy opens the door as they get out, up to a second before they are. Taken for
+            // ours, it went to the car's owner, whose game opened the door too, and the player could stay in the car.
+            busy(last);
+        }
         if (pr.haveMotion && now - pr.motionAt < 3000 && (pr.motion.bits & anim::MB_ENTERING)) busy(pr.motion.enterNet);
     }
     Vehicle ourTry;

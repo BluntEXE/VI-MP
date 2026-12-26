@@ -157,7 +157,7 @@ void look(Ped me, uint64_t now) {
         }
     }
     int moving = 0;
-    for (uintptr_t p : poolEntries(4, 2048)) {
+    for (uintptr_t p : poolEntries(4, 8192)) {
         float at[3];
         if (!population::entityPos(p, at[0], at[1], at[2])) continue;
         const float d = apart(at, us);
