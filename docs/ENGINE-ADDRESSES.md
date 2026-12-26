@@ -558,6 +558,9 @@ base at `0x3DFDC41` (`48 2B 05 A0 05 DD 06`) and the card table at
 | `0x1CD5270` | Check label keys before publication | `56 57 53 48 83 EC 30 48 8D 3D` and `89 CE 48 89 F9 E8` at +0x0E |
 | `0x37580D0` | Resolve published text keys | `41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 78` |
 
+The source keeps four bools in the word at fields +0x2C. The one at +0x2F enables the button that sends "right" (E):
+on at the sidebar, off on the list. VI:MP turns it on while the focused row is one of its groups.
+
 The title uses different row classes for section headings (`0x92918902`, template
 `0x7A5C560D`) and group navigation (`0x30E31F2D`, template `0xA9317F68`).
 The group row (`0xF22A9866`, template `0x994B3E98`) takes the handle of its
