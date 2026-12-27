@@ -1184,6 +1184,7 @@ constexpr uint64_t kAttachEntity = 0x54F86920946442C7ull;  // ATTACH_ENTITY_TO_E
 constexpr uint64_t kSetEntityHealth = 0x742054EA53D89812ull;  // SET_ENTITY_HEALTH
 constexpr uint64_t kSetVisible = 0x37B27ED0E86B4B03ull;     // SET_ENTITY_VISIBLE
 constexpr uint64_t kSetAlpha = 0xE2618458F20896D4ull;       // SET_ENTITY_ALPHA
+constexpr uint64_t kSetAlarm = 0xAF1B44ADE11A2AB3ull;       // SET_VEHICLE_ALARM
 constexpr uint64_t kResetAlpha = 0xB88626548BB4610Bull;     // RESET_ENTITY_ALPHA
 constexpr uint64_t kIntoVehicle = 0x61E3F9C208A4F29Dull;   // SET_PED_INTO_VEHICLE
 constexpr uint64_t kWarpIntoVehicle = 0xEE3A097B6582F6EBull;  // TASK_WARP_PED_INTO_VEHICLE
@@ -1369,6 +1370,7 @@ int callTyped(lua_State* L, const NativeDef* d, int first, Vm* owner = nullptr) 
         if (d->id == kSetVisible) g_env.looked(e, lua_toboolean(L, first + 1) ? 1 : 0, -1);
         else g_env.looked(e, -1, d->id == kSetAlpha ? std::clamp(static_cast<int>(argInt(L, first + 1)), 0, 255) : 255);
     }
+    if (g_env.alarmSet && d->id == kSetAlarm) g_env.alarmSet(entityOf(lua_tointeger(L, first)), argInt(L, first + 1) != 0);
     if (removed > 0) {
         int remaining;
         memcpy(&remaining, slots[0].bytes, sizeof remaining);

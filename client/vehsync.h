@@ -457,6 +457,12 @@ void smashWindow(Vehicle v, int i) {
     gta::invoke<void>(0x6E20D1C36CF323AEull, v, i);  // SMASH_VEHICLE_WINDOW
     ENTITY::SET_ENTITY_INVINCIBLE(v, TRUE);
 }
+// Its body's and engine's health neither: the copy of a car about to burn stayed whole, with no smoke (26-12).
+void setCarHealth(Vehicle v, uint64_t native, float value) {
+    ENTITY::SET_ENTITY_INVINCIBLE(v, FALSE);
+    gta::invoke<void>(native, v, value);
+    ENTITY::SET_ENTITY_INVINCIBLE(v, TRUE);
+}
 
 // What differs between `have` and `want` is put on `v`. Returns the calls made, -1 when one failed. `made`: the copy was
 // just made, so a door it lacks was lost before, elsewhere.
@@ -474,11 +480,11 @@ int putParts(Vehicle v, const uint8_t (&have0)[vehstate::kParts], const uint8_t 
             std::memcpy(have, vehstate::State{}.parts, sizeof have);
         }
         if (std::abs(want[vehstate::kBody] - have[vehstate::kBody]) >= 8) {
-            gta::invoke<void>(0x0D73985FAA33551Bull, v, want[vehstate::kBody] / 250.f);  // SET_VEHICLE_BODY_HEALTH
+            setCarHealth(v, 0x0D73985FAA33551Bull, vehstate::bodyToSet(want[vehstate::kBody] / 250.f));  // SET_VEHICLE_BODY_HEALTH
             ++calls;
         }
         if (std::abs(want[vehstate::kEngine] - have[vehstate::kEngine]) >= 8) {
-            gta::invoke<void>(0x74B9AB107423A466ull, v, want[vehstate::kEngine] / 250.f);  // SET_VEHICLE_ENGINE_HEALTH
+            setCarHealth(v, 0x74B9AB107423A466ull, vehstate::engineToSet(want[vehstate::kEngine] / 250.f));  // SET_VEHICLE_ENGINE_HEALTH
             ++calls;
         }
         for (int i = 0; i < 6; ++i) {

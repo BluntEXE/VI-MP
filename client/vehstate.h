@@ -424,5 +424,10 @@ inline uint8_t health(float v) {
     if (!(v >= 0.f)) return v < 0.f ? 0 : 250;  // not a number: taken as whole
     return static_cast<uint8_t>(v >= 1.f ? 250 : v * 250.f + 0.5f);
 }
+// What the natives that set it take is another scale (measured in the game on 27-12: 0.99, 0.95 and 0.8 given to the
+// engine read 0.95, 0.75 and 0; 0.8 and 0.5 given to the body, 0.84 and 0.6). An engine set lower than 0.8 is one past
+// broken: the car burns and blows up.
+inline float engineToSet(float v) { return 0.8f + 0.2f * std::clamp(v, 0.f, 1.f); }
+inline float bodyToSet(float v) { return std::clamp((v - 0.2f) / 0.8f, 0.f, 1.f); }
 
 }  // namespace vehstate
