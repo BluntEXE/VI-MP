@@ -2438,6 +2438,23 @@ int l_prompt_set_text(lua_State* L) {
     return callTyped(L, upNative(L), 1);
 }
 
+// GetLabelText(label): a label's name (hashed, as in FiveM) or its hash. "NULL" when the game has no such text, as in FiveM.
+int l_get_label_text(lua_State* L) {
+    std::string text;
+    const uint32_t label = lua_type(L, 1) == LUA_TSTRING ? joaat(lua_tostring(L, 1)) : static_cast<uint32_t>(luaL_checkinteger(L, 1));
+    if (!native_prompts::labelText(label, text)) text = "NULL";
+    lua_pushlstring(L, text.data(), text.size());
+    return 1;
+}
+
+// GetStreetNameFromHashKey(code): the name of a street GetStreetNameAtCoord gave. "" for a code that is no street.
+int l_get_street_name(lua_State* L) {
+    std::string text;
+    native_prompts::labelText(native_prompts::streetLabel(static_cast<uint32_t>(luaL_checkinteger(L, 1))), text);
+    lua_pushlstring(L, text.data(), text.size());
+    return 1;
+}
+
 // DeleteScenarioPoint(scenarioPoint): _DELETE_SCENARIO_POINT takes a pointer to a 16-byte Entity handle.
 int l_delete_scenario_point(lua_State* L) {
     Entity ref = entityOf(luaL_optinteger(L, 1, 0));
@@ -4371,6 +4388,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"CaptureVehicleTuning", l_capture_vehicle_tuning},
         {"RestoreVehicleTuning", l_restore_vehicle_tuning},
         {"ReleaseVehicleTuning", l_release_vehicle_tuning},
+        {"GetLabelText", l_get_label_text},
+        {"GetStreetNameFromHashKey", l_get_street_name},
         {"GetVehicleTuningSlot", l_get_vehicle_tuning_slot},
         {"SetVehicleTuningPart", l_set_vehicle_tuning_part},
         {"GetTuningPartSlot", l_get_tuning_part_slot},

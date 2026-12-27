@@ -187,6 +187,11 @@ function GetGroundZFor3dCoord(x, y, z) end
 ---@return number #Ground elevation Z in meters (0.0 if not found).
 function GetGroundZFor_3dCoord(x, y, z) end
 
+--- Reads one of the game's own texts.
+---@param label string|integer #A game label's name, or its hash (such as the one GetEntityLabelHash gives).
+---@return string #The text in the game's language, or 'NULL' when the game has none (as in FiveM).
+function GetLabelText(label) end
+
 --- Returns the current mouse cursor position in game client-area pixels.
 ---@return integer #Cursor X coordinate inside the game client area.
 ---@return integer #Cursor Y coordinate inside the game client area.
@@ -240,6 +245,11 @@ function GetPlayerServerId(playerIndex) end
 --- Compatibility stub returning -1 (gameplay camera active).
 ---@return integer #Currently returns -1.
 function GetRenderingCam() end
+
+--- Gives the name of a street from its code.
+---@param code integer #A street or crossing code from GetStreetNameAtCoord.
+---@return string #The street's name, or '' for a code that is no street.
+function GetStreetNameFromHashKey(code) end
 
 --- Finds the slot a tuning item fits in, without a vehicle.
 --- Whether a vehicle offers the item is in its GetVehicleTuning.
