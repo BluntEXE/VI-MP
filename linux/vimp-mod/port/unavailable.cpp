@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// What client/vimp.cpp calls that the Linux client does not have yet: the screenshots for resources
-// (client/nui_frame.h). Each says so in the log the first time it is used, and answers "nothing there": no shot
+// What client/vimp.cpp calls that the Linux client does not have yet (client/nui_frame.h and others). Each says so in the log the first time it is used, and answers "nothing there": no shot
 // is taken. PARITY.md G9 names what is missing and what replaces it. These are not meant to stay.
 // Also absent: the launcher's page over the game (F2 keeps our own menu), the performance readings, the Lua time
 // limit, the native console.
@@ -9,7 +8,6 @@
 #include <vhshim.h>
 
 #include "nui.h"
-#include "frame_capture.h"
 #include "launcherpage.h"
 #include "map_categories.h"
 #include "map_tooltip.h"
@@ -23,39 +21,8 @@ extern "C" {
 #include "lua.h"
 }
 
-#include <cstdio>
-
-namespace {
-void unavailable(bool &said, const char *what, const char *gap) {
-    if (said) return;
-    said = true;
-    char line[200];
-    std::snprintf(line, sizeof line, "vimp: %s is not available on Linux yet (%s in PARITY.md)", what, gap);
-    logLine(line);
-}
-}  // namespace
-
-namespace capture {
-namespace {
-bool g_said = false;
-}  // namespace
-
-uint32_t request(uint32_t, float, std::string) {
-    unavailable(g_said, "screenshots for resources: none is taken", "G9");
-    return 0;
-}
-void cancel(uint32_t) {}
-std::vector<Result> takeResults() { return {}; }
-bool pending() { return false; }
-void submit(ID3D12Device*, ID3D12CommandQueue*, ID3D12Resource*, uint32_t) {}
-bool beforeResize(uint32_t) { return true; }
-}  // namespace capture
-
 namespace nuisurf {
-bool ensureFrame(std::string& why) {
-    why = "screenshots are not available on Linux yet (G9)";
-    return false;
-}
+bool ensureFrame(std::string&) { return true; }  // PengVIn always has the frame
 keyheld::MotionFrame sampleMovement(unsigned) { return {}; }
 void start() {}
 void ending() {}

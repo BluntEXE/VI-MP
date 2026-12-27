@@ -16,6 +16,7 @@ crate-type = ["cdylib", "rlib"]
 [dependencies]
 pengvin-mod = { path = "vendor/pengvin-mod" }
 png = "0.18"
+jpeg-encoder = "0.6"
 
 [build-dependencies]
 cc = { version = "1.11.3", features = ["parallel"] }

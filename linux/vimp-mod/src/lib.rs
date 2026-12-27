@@ -27,6 +27,7 @@ pub mod native;
 pub mod near;
 pub mod nuicanvas;
 pub mod pad;
+pub mod shot;
 pub mod text;
 pub mod wide;
 
@@ -50,6 +51,7 @@ std::arch::global_asm!(
     ".hidden vimp_nui_reset, vimp_nui_pixels, vimp_nui_hide, vimp_nui_draws",
     ".hidden vimp_pad_choice",
     ".hidden vimp_png_decode",
+    ".hidden vimp_shot_ask, vimp_shot_cancel, vimp_shot_take",
     ".hidden opus_encoder_create, opus_encoder_destroy, opus_encoder_ctl, opus_encode",
     ".hidden opus_decoder_create, opus_decoder_destroy, opus_decode_float",
     ".hidden vimp_nui_want, vimp_nui_take_events, vimp_nui_pointer, vimp_nui_cursor, vimp_nui_take_text",

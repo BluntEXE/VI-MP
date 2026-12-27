@@ -229,7 +229,7 @@ real players. Nobody on another client has described what they saw of the Linux 
 | Voice chat | `voice.cpp`, `voice.h` | SEEN (G10) | |
 | Integrity report | `integrity.h`, HELLO_INTEGRITY | SEEN: the official public server took the report (G1) | The release digests come from the team's CI |
 | Crash and hang log | `crashlog.h`, `crashwatch.h` | SEEN: faults and hangs write module, offset, step and stack | |
-| Screenshots for resources | `frame_capture.cpp` | NONE: the stub answers "not available" | PengVIn does give mods a frame (`card_grab`, ABI 1.1). A version using it took one correct picture on 12-22 and is not in this branch |
+| Screenshots for resources | `port/capture_linux.cpp`, `src/shot.rs` | SEEN (12-27): a resource's `TakeVimpScreenshot` returns the game's frame from PengVIn's `card_grab`, without any mod's drawings, so no resource pages | Not compared with a Windows capture |
 | Launcher: install, update, join | `cli/` | `vimp install`, `status`, `remove`, `play`, `servers` run on Linux. Config lives in `~/.config/ViMP/config.ini`, the updater takes the `-linux-x64.tar.gz` asset, and `release.yml` packages the client archive | The window opens and shows Servers (the public list, and the Local tab found a server running on this PC), Settings, Host Server, Resources and News (seen 12-21); it finds PengVIn and the game. Settings saved a voice-mode change both ways into the game's `vimp.ini`. Direct Connect to a local server started the game through `vimp play` and the server saw the player join, and the button moved from starting to in game once the PengVIn process ran (12-21). Not tried: Connect on a listed server, Install on Resources. Host Server's Save & Start and `vimp host` and `vimp bots` look for `vimp-server`, `vimp-bot` beside the launcher (the `.exe` names are Windows only since 12-21) and the Linux client archive ships neither, so a player has to put the server there first. Its "scan for layers" step finds nothing on Linux. The CI job has not run yet |
 
 ## What is left, in order
@@ -239,10 +239,9 @@ real players. Nobody on another client has described what they saw of the Linux 
 2. Look at the COMPILED rows in one two-player session: weapons, NPCs and traffic, outfits, wanted level, drops,
    weather, map reveal, latent events.
 3. The join freeze, about 1 join in 4 (README, "Known issue, joining"). It needs a report to PengVIn.
-4. Screenshots, with PengVIn's `card_grab`.
-5. Launcher window: Direct Connect and Connect on a listed server (Ultimate Roleplay, GB, 12-21: joined, voice, other players drawn, 36 to 42 ms) seen working; Resources Install not tried; Host Server's Save & Start needs a `vimp-server` beside `vimp` on Linux (the client archive has no server; the code names it without `.exe` since 12-21, not yet tried with the window). Then a first run of the `linux-client` CI job.
-6. Windows game layers under Wine or Proton. Earlier decision: not for now, ask the team and Wine players first.
-7. Outfits: after `SetPlayerModel` and `SetPlayerOutfit` our ped can lose body parts (live server, and 3 runs in 4 on a
+4. Launcher window: Direct Connect and Connect on a listed server (Ultimate Roleplay, GB, 12-21: joined, voice, other players drawn, 36 to 42 ms) seen working; Resources Install not tried; Host Server's Save & Start needs a `vimp-server` beside `vimp` on Linux (the client archive has no server; the code names it without `.exe` since 12-21, not yet tried with the window). Then a first run of the `linux-client` CI job.
+5. Windows game layers under Wine or Proton. Earlier decision: not for now, ask the team and Wine players first.
+6. Outfits: after `SetPlayerModel` and `SetPlayerOutfit` our ped can lose body parts (live server, and 3 runs in 4 on a
    local server with a two-call resource, 12-21). Upstream issue 511 holds the log findings: the first apply swaps 5 of
    the ped's own items, and the item body lookup returns 0 for every item tried. Compare with Windows.
 
@@ -964,7 +963,8 @@ Paths are relative to `linux/` unless they start with `client/`, `cli/` or `docs
 | `port/ghost_spawner.cpp` | Making, moving and deleting the peds that stand for other players |
 | `port/js_loader.cpp` | Loading the JS host when the V8 files are there ("JavaScript is not loaded" otherwise) |
 | `port/ui_fonts.cpp` | The in-game face (Selawik) for chat text (G12, G13) |
-| `port/unavailable.cpp` | What `vimp.cpp` calls that Linux does not have yet (resource screenshots); meant to go |
+| `port/capture_linux.cpp` | Resource screenshots; the queue, the frame and the JPEG are in `src/shot.rs` |
+| `port/unavailable.cpp` | What `vimp.cpp` calls that Linux does not have yet; meant to go |
 | `stream/stream_pengvin.cpp` | A server's streamed files given to the game, from the mod's entry (G2) |
 
 **The helpers (`core/`, `nui/`)**

@@ -11,8 +11,8 @@ resource, spawning and driving cars, the F2 menu, settings and chat.
 
 Not tried on beta.3: voice, other players or bots, death and respawn, JavaScript resources, streamed files.
 
-Not built on Linux: C# (a server's C# needs a locked process), screenshots for resources, and the rows under "Gaps after
-merging develop" in PARITY.md.
+Not built on Linux: C# (a server's C# needs a locked process) and the rows under "Gaps after merging develop" in
+PARITY.md. A resource's screenshot holds the game's picture only, without resource pages.
 
 Build and run (Linux, loopback server only):
 
