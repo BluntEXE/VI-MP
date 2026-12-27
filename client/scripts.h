@@ -14,6 +14,7 @@
 #include "bonepreview.h"
 #include "concore.h"
 #include "drivetrain.h"
+#include "gamehud.h"
 #include "resource_draw.h"
 #include "resource_settings.h"
 #include "scriptpeds.h"
@@ -78,6 +79,7 @@ struct Env {
     const char* (*getTuning)(Entity, tuning::Snapshot&) = nullptr;
     const char* (*restoreTuning)(Entity, const tuning::Equipment&) = nullptr;
     const char* (*getTuningSlot)(Entity, uint32_t slot, uint32_t& item) = nullptr;
+    const char* (*getTuningKit)(Entity, uint32_t& kit, uint32_t& preset) = nullptr;
     const char* (*setTuningPart)(Entity, uint32_t slot, uint32_t item) = nullptr;
     uint32_t (*tuningPartSlot)(uint32_t item) = nullptr;  // 0: not an item
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
@@ -271,6 +273,8 @@ void onBlob(uint8_t kind, const std::vector<uint8_t>& body);
 void tick();
 // SetGameMouseBlocked(true): the first resource that has it set (empty: none), for mouseblock.h.
 std::string gameMouseBlockedBy();
+// SetGameInterfaceOption: the settings of the game's interface the running resources hold (gamehud.h).
+const gamehud::Asks& interfaceAsks();
 void beginDrawFrame();
 const std::vector<resource_draw::Command>& drawCommands();
 std::vector<resource_settings::Row> settingRows();

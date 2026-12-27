@@ -1483,7 +1483,7 @@ void watchBoarding(Ped me, uint64_t now) {
             // ours, it went to the car's owner, whose game opened the door too, and the player could stay in the car.
             busy(last);
         }
-        if (pr.haveMotion && now - pr.motionAt < 3000 && (pr.motion.bits & anim::MB_ENTERING)) busy(pr.motion.enterNet);
+        if (pr.haveMotion && anim::motionCounts(now - pr.motionAt, pr.lastData ? now - pr.lastData : ~0ull) && (pr.motion.bits & anim::MB_ENTERING)) busy(pr.motion.enterNet);
     }
     Vehicle ourTry;
     int seat = -3;

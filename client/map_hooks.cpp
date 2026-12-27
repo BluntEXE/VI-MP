@@ -41,6 +41,8 @@ std::string_view prefix(uintptr_t rva) noexcept {
         return "\x41\x56\x56\x57\x53\x48\x83\xEC\x58\x48\x89\xCF\x4C\x89\xC1"sv;
     case 0x37580D0:  // Text lookup
         return "\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x55\x53\x48\x83\xEC\x78"sv;
+    case 0x51EBB90:  // Where a junction's lights are in their cycle (traffic_lights.cpp)
+        return "\x56\x57\x48\x83\xEC\x28\x89\xD6\x89\xCF"sv;
     default:
         return {};
     }

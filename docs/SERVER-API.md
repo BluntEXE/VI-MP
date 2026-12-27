@@ -199,7 +199,7 @@ or resource shutdown.
 | `GetStateBagValue(bag, key)` | Shared | `bag: string`, `key: string` | `any \| nil` | Reads and unpacks a bag key. |
 | `SetStateBagValue(bag, key, payload, len, replicated)` | Shared | `bag`, `key`, `payload`, `len` (**bytes**), `replicated: boolean` | — | Low-level pre-packed setter. |
 | `StateBagHasKey(bag, key)` | Shared | `bag: string`, `key: string` | `boolean` | Checks key presence without unpacking. |
-| `GetStateBagKeys(bag)` | Server | `bag: string` | `string[]` | Lists all keys in the bag. |
+| `GetStateBagKeys(bag)` | Shared | `bag: string` | `string[]` | Lists all keys in the bag, sorted. A client lists the ones it knows. |
 | `AddStateBagChangeHandler(keyFilter, bagFilter, fn)` | Shared | `keyFilter: string \| nil`, `bagFilter: string \| nil`, `fn(bag, key, val, reserved, replicated)` | `cookie: integer` | `nil` or `''` matches any key/bag. |
 | `RemoveStateBagChangeHandler(cookie)` | Shared | `cookie: integer` | — | Removes state bag listener. |
 | `GetPlayerFromStateBagName(bag)` | Shared | `bag: string` | `integer` | Extracts `id` from `'player:<id>'`, or `0`. |
@@ -342,8 +342,8 @@ end)
 | `RegisterCommand(name, fn [, restricted])` | Shared | `name: string`, `fn(src, args, raw)`, `restricted?: boolean` | — | If `restricted`, requires ACE `command.<name>`. Published in `/info.json` for client Tab completion. |
 | `ExecuteCommand(line)` | Shared | `line: string` | — | Runs as `resource.<name>` (requires ACE) after current script yields/returns. |
 | `ExecutePlayerCommand(playerId, line)` | Server | `playerId: integer`, `line: string` | `boolean` | **VI:MP extension:** runs a command as `playerId` with their ACE permissions (for custom chat resources). |
-| `GetRegisteredCommands()` | Server | — | `{name, resource, arity}[]` | All resource-registered commands. |
-| `GetResourceCommands(res)` | Server | `res: string` | `{name, resource, arity}[]` | Commands registered by `res`. |
+| `GetRegisteredCommands()` | Shared | — | `{name, resource, arity}[]` | All resource-registered commands. A client lists those of the client scripts. |
+| `GetResourceCommands(res)` | Shared | `res: string` | `{name, resource, arity}[]` | Commands registered by `res`. |
 | `IsPrincipalAceAllowed(principal, object)` | Server | `principal: string`, `object: string` | `boolean` | Evaluates ACE rules for a principal. |
 | `IsPlayerAceAllowed(playerId, object)` | Server | `playerId: integer`, `object: string` | `boolean` | Evaluates ACE rules for a player. |
 | `IsAceAllowed(object)` | Server | `object: string` | `boolean` | Checks active `source` player (`> 0`) or `resource.<name>`. |

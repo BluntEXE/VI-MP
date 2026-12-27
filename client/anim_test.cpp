@@ -163,6 +163,7 @@ static BoardIn entering(uint16_t net, int8_t seat, float dist) {
 
 static void boardTests() {
     BoardParams k;
+    k.quietMs = 0;  // its own test is quietExitTests
     {  // Near: the animation, held until it sits.
         BoardState s;
         BoardIn in = entering(7, -1, 4.f);
@@ -550,9 +551,52 @@ void bailTests() {
     // Told to get out while the car was slow, and the car went off before it was: taken out too.
     BoardState u;
     in.inAny = true;
+    k.quietMs = 0;
     CHECK(boardStep(k, u, in, 2000).act == A_LEAVE && u.phase == P_LEAVING);
     in.fast = true;
     CHECK(boardStep(k, u, in, 2300).act == A_BAIL && u.phase == P_NONE);
+}
+
+// Out with nothing said before: from a menu into another car, or an exit nobody announced.
+void quietExitTests() {
+    BoardParams k;
+    BoardState s;
+    BoardIn in;
+    in.inAny = true;
+    BoardOut o = boardStep(k, s, in, 1000);
+    CHECK(o.act == A_NONE && o.hold && s.phase == P_NONE);
+    CHECK(boardStep(k, s, in, 1210).act == A_NONE);
+    in.seatedNet = 30;  // it sits in the new car: never told to get out of the old one
+    o = boardStep(k, s, in, 1220);
+    CHECK(o.act == A_NONE && !o.hold && s.quietAt == 0);
+    in.seatedNet = 0;  // and then it gets out for real
+    CHECK(boardStep(k, s, in, 5000).act == A_NONE);
+    CHECK(boardStep(k, s, in, 5249).act == A_NONE);
+    CHECK(boardStep(k, s, in, 5250).act == A_LEAVE && s.phase == P_LEAVING);
+    BoardState t;  // announced: at once
+    in.seatedNet = 9;
+    in.leaving = true;
+    CHECK(boardStep(k, t, in, 1000).act == A_LEAVE);
+
+    CHECK(motionCounts(2999, ~0ull) && !motionCounts(3000, ~0ull));       // its sender went quiet
+    CHECK(motionCounts(5000, 40) && !motionCounts(5000, 1000));           // it is there: still getting out
+    CHECK(!motionCounts(12000, 40));
+}
+
+// The game says that we are getting out: with no key, and for as long as it does.
+void leaveByGameTests() {
+    LeaveSignal pad;
+    CHECK(!pad.step(1000, true, false, true, false));
+    CHECK(pad.step(1100, true, false, true, true));
+    CHECK(pad.step(1900, true, false, true, false));  // not said for a moment
+    CHECK(!pad.step(2000, false, false, true, false) && pad.since == 0 && pad.exitAt == 0);
+    LeaveSignal stops;  // it sat back down
+    CHECK(stops.step(1000, true, false, true, true));
+    CHECK(!stops.step(2500, true, false, true, false) && stops.since == 0);
+    LeaveSignal jammed;  // a door that takes longer than holdMs: on for as long as the game says so
+    CHECK(jammed.step(1000, true, true, true, false));
+    for (uint64_t t = 1100; t < 9000; t += 100) CHECK(jammed.step(t, true, false, true, true));
+    CHECK(!jammed.step(9000, false, false, true, false));
 }
 
 // MB_LEAVING goes on when the leave key goes down while we sit, for the game, and off once out or after holdMs.
@@ -675,13 +719,67 @@ void meleeLeashTests() {
     CHECK(meleeAtUsSafe(true, 1));  // proof against blows: shown to the last point of health
     CHECK(grabStops(false, 0) && !grabStops(true, 0) && !grabStops(true, 600) && grabStops(true, kGrabMaxMs));
 }
+static void climbTests() {
+    using anim::ClimbTry;
+    // One that finds the wall on try `on` (0: never), its climb seen 60 ms after the order; its player climbs for `playerMs`.
+    struct Out { int orders = 0, places = 0; uint64_t took = 0, gaveUp = 0; };
+    auto run = [](int on, uint64_t playerMs) {
+        ClimbTry c;
+        Out o;
+        uint64_t ordered = 0;
+        c.begin(1000);
+        for (uint64_t t = 0; t < 1500; t += 16) {
+            const bool climbs = on && c.tries == on && c.given && t >= ordered + 60;
+            switch (c.step(climbs, t < playerMs, 1000 + t)) {
+            case ClimbTry::ORDER: ++o.orders, ordered = t; break;
+            case ClimbTry::AGAIN: ++o.places; break;
+            case ClimbTry::TOOK: o.took = t; break;
+            case ClimbTry::GIVE_UP: o.gaveUp = t; break;
+            default: break;
+            }
+        }
+        return o;
+    };
+    Out o = run(1, 1500);
+    // climb: the first try takes: seen at once, nothing else done
+    CHECK(o.orders == 1 && !o.places && o.took >= 100 && o.took < 140);
+    o = run(2, 1500);
+    // climb: the first finds no wall: the second does, within 0.36 s
+    CHECK(o.orders == 2 && o.places == 1 && o.took > 300 && o.took < 360);
+    o = run(0, 1500);
+    // climb: neither does: moved with its player, as before
+    CHECK(o.orders == 2 && o.places == 1 && !o.took && o.gaveUp > 400 && o.gaveUp < 460);
+    o = run(0, 150);
+    // climb: its player is over already: no second try
+    CHECK(o.orders == 1 && !o.places && o.gaveUp && o.gaveUp < 250);
+
+    anim::TakeOff off;
+    float at[3] = {0, 0, 1}, out[3], way = 0;
+    off.backTo(at, 1.0f, 5000, out, way);
+    // climb: nothing known of before: its own heading and height
+    CHECK(way == 1.0f && out[2] == 1);
+    for (uint64_t t = 0; t <= 480; t += 16) {  // runs north at 5 m/s at height 1
+        const float p[3] = {0, 0.005f * t, 1};
+        off.note(p, 5000 + t);
+    }
+    const float wall[3] = {0, 2.5f, 1.4f};
+    off.backTo(wall, 0.5f, 5500, out, way);
+    // climb: half a metre back the way it came, at the height it came at, facing the wall
+    CHECK(std::fabs(way) < 0.01f && std::fabs(out[0]) < 0.01f && std::fabs(out[1] - 2.0f) < 0.01f && out[2] == 1);
+    off.backTo(wall, 0.5f, 9000, out, way);
+    // climb: a spot of long ago does not count
+    CHECK(way == 0.5f && out[2] == 1.4f);
+}
 int main() {
+    climbTests();
     meleeLeashTests();
     parkedCarTests();
     downTests();
     chuteOpenTests();
     bailTests();
     leaveSignalTests();
+    quietExitTests();
+    leaveByGameTests();
     timelineTests();
     motionTests();
     persistentTaskTests();
