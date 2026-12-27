@@ -2,6 +2,7 @@
 // based on VISE by letilav0 (MIT, third_party/vise_map/LICENSE).
 #include "map_tint.h"
 #include "map_hooks.h"
+#include "shared_snapshot.h"
 
 #include <atomic>
 #include <cstring>
@@ -29,7 +30,7 @@ struct Sidebar {
     std::size_t stock;
     std::vector<map_heap::Tab> tabs;
 };
-std::atomic<std::shared_ptr<const Sidebar>> current;
+SharedSnapshot<Sidebar> current;
 
 // No game object survives a callback. Resolve a tab in the *visible* list
 // after removals. The stable game ID and the icon hash alone are ambiguous.

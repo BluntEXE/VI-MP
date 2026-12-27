@@ -2,12 +2,44 @@
 #undef NDEBUG
 #include <cassert>
 #include <vector>
+#include <thread>
 #include "region_span.h"
 #include "map_hooks.h"
 #include "phone_key_lease.h"
 #include "bonepreview.h"
+#include "shared_snapshot.h"
 
 int main() {
+    struct Snapshot {
+        int generation;
+        std::vector<int> values;
+    };
+    SharedSnapshot<Snapshot> published;
+    assert(!published.load());
+    published.store(std::make_shared<Snapshot>(Snapshot{1, {1, 1, 1}}));
+    const auto retained = published.load();
+    std::atomic<bool> ready{false}, done{false};
+    std::thread reader([&] {
+        ready.store(true);
+        do {
+            auto view = published.load();
+            if (view) {
+                assert(view->values.size() == 3);
+                for (int value : view->values) assert(value == view->generation);
+            }
+        } while (!done.load());
+    });
+    while (!ready.load()) std::this_thread::yield();
+    for (int i = 2; i < 5000; ++i) {
+        published.store(std::make_shared<Snapshot>(Snapshot{i, {i, i, i}}));
+        if (i % 11 == 0) published.store(nullptr);
+    }
+    done.store(true);
+    reader.join();
+    published.store(nullptr);
+    assert(!published.load() && retained->generation == 1 && retained->values[0] == 1);
+
+
     PhoneKeyLease lease;
     std::vector<int> events;
     bool refuseUp = false;

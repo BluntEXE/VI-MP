@@ -3,6 +3,7 @@
 #include "map_categories.h"
 #include "map_catalog.h"
 #include "map_hooks.h"
+#include "shared_snapshot.h"
 #include "map_picture.h"
 #include "map_text.h"
 #include "map_tint.h"
@@ -64,7 +65,7 @@ constexpr Filter highlightPins{kCustom, kCustom};
 struct Selection {
     std::vector<uint32_t> keys;
 };
-std::atomic<std::shared_ptr<const Selection>> selected;
+SharedSnapshot<Selection> selected;
 std::atomic<bool> filtering{};
 map_hooks::Original queries[4]{}, checkPin{};
 void clearSelection() {
