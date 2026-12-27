@@ -769,7 +769,8 @@ HWND makeWindow(const wchar_t* cls, HINSTANCE inst) {
 
 // The file a session leaves in the client's data folder (datadir.h) while drawing in the game's frame is new to this PC: deleted once it is
 // confirmed (kConfirmDraws frames) or given up cleanly. Still there at the next start: that session crashed, froze or
-// was killed during the trial, and the pages go to the overlay window until the file is deleted.
+// was killed during the trial. The next one tries again; after nuiframe::kFailedTrials in a row the pages go to the
+// overlay window until the file is deleted.
 std::wstring trialMark() {
     return datadir::of(selfModule()) + L"vimp-nui-frame-trial.txt";
 }
@@ -784,24 +785,27 @@ std::string narrow(const std::wstring& w) {
     for (wchar_t c : w) s += c < 128 ? static_cast<char>(c) : '?';
     return s;
 }
-// The mark is of this same game: ViceHook loaded vimp.asi again (its reload) while the trial went on.
-bool markIsOurs(const std::wstring& path) {
+// The trials in a row that ended without an answer, by the mark at `path`: 0 without one. A mark of this same game
+// (ViceHook loaded vimp.asi again while the trial went on) does not count its own trial.
+uint32_t failedTrials(const std::wstring& path) {
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, 0, nullptr);
-    if (f == INVALID_HANDLE_VALUE) return false;
+    if (f == INVALID_HANDLE_VALUE) return GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES ? 0 : nuiframe::kFailedTrials;
     char b[1024] = {};
     DWORD got = 0;
     ReadFile(f, b, sizeof b - 1, &got, nullptr);
     CloseHandle(f);
-    return std::strstr(b, markId().c_str()) != nullptr;
+    const uint32_t n = nuiframe::trialsIn(b);
+    return std::strstr(b, markId().c_str()) ? n - 1 : n;
 }
 wchar_t g_markPath[MAX_PATH] = {};  // the mark this session wrote, for ending(), which must not allocate
-void writeMark(const std::wstring& path) {
+void writeMark(const std::wstring& path, uint32_t trials) {
     wcsncpy_s(g_markPath, path.c_str(), _TRUNCATE);
     HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
     const std::string text = "VI:MP was trying to draw resource pages in the game's frame. If this file is still here\r\n"
-                        "when the game starts, that session ended during the trial, and pages are shown in a window over the game\r\n"
-                        "instead. Delete it to try the frame drawing again.\r\n" + markId() + "\r\n";
+                        "when the game starts, that session ended during the trial. After " + std::to_string(nuiframe::kFailedTrials) + " such sessions in a row, pages are\r\n"
+                        "shown in a window over the game instead. Delete it to try the frame drawing again.\r\n" +
+                        nuiframe::kTrialsLine + std::to_string(trials) + "\r\n" + markId() + "\r\n";
     DWORD wrote = 0;
     WriteFile(f, text.data(), static_cast<DWORD>(text.size()), &wrote, nullptr);
     CloseHandle(f);
@@ -832,11 +836,15 @@ DWORD WINAPI surfaceMain(void*) {
     {
         std::string why;
         const bool wantFrame = g_drawInFrame.load(std::memory_order_relaxed);
-        fb.mode = nuiframe::initialMode(wantFrame, GetFileAttributesW(mark.c_str()) != INVALID_FILE_ATTRIBUTES && !markIsOurs(mark), why);
+        const uint32_t failed = failedTrials(mark);
+        fb.mode = nuiframe::initialMode(wantFrame, failed, why);
         if (fb.mode == nuiframe::Draw::Overlay && wantFrame)
             say("in-game pages: " + why + " (" + narrow(mark) + " is there: delete it to try again); the pages are shown in a window over the game");
         if (fb.mode == nuiframe::Draw::Frame) {
-            writeMark(mark);
+            if (failed)
+                say("in-game pages: the last session ended while it tried drawing in the game's frame (" + std::to_string(failed) +
+                    " in a row): trying again");
+            writeMark(mark, failed + 1);
             if (nuiframe::install(why)) {
                 say("in-game pages: the game's Present is hooked; pages are drawn into the game's frame");
                 say(nuiframe::takeOverlay() ? "in-game pages: so is the interface (F8, the HUD, the chat)"
@@ -1147,7 +1155,7 @@ bool ensureFrame(std::string& why) {
     if (!GetModuleHandleW(L"d3d12.dll") || !GetModuleHandleW(L"dxgi.dll"))
         return why = "the game's frame is not drawn yet (Direct3D 12 is not ready)", false;
     if (nuiframe::initialMode(g_drawInFrame.load(std::memory_order_relaxed),
-                              GetFileAttributesW(trialMark().c_str()) != INVALID_FILE_ATTRIBUTES, why) != nuiframe::Draw::Frame ||
+                              failedTrials(trialMark()), why) != nuiframe::Draw::Frame ||
         !nuiframe::install(why)) {
         unavailable = why;  // avoid probing Direct3D on every request after a failure
         return false;
