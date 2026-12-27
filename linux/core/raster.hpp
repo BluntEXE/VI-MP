@@ -4,6 +4,7 @@
 // as a texture. libc and the standard library only.
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <utility>
 #include <vector>
@@ -19,8 +20,8 @@ struct Mask {
     int w = 0, h = 0;
     std::vector<uint8_t> a;
     Mask() = default;
-    Mask(int width, int height) : w(width), h(height), a(static_cast<size_t>(width) * static_cast<size_t>(height), 0) {}
-    uint8_t at(int x, int y) const { return x < 0 || y < 0 || x >= w || y >= h ? 0 : a[static_cast<size_t>(y) * w + x]; }
+    Mask(int width, int height) : w(width), h(height), a(static_cast<std::size_t>(width) * static_cast<std::size_t>(height), 0) {}
+    uint8_t at(int x, int y) const { return x < 0 || y < 0 || x >= w || y >= h ? 0 : a[static_cast<std::size_t>(y) * w + x]; }
 };
 
 // Straight (not premultiplied) RGBA8, top row first.
@@ -28,7 +29,7 @@ struct Image {
     int w = 0, h = 0;
     std::vector<uint8_t> rgba;
     Image() = default;
-    Image(int width, int height) : w(width), h(height), rgba(static_cast<size_t>(width) * height * 4, 0) {}
+    Image(int width, int height) : w(width), h(height), rgba(static_cast<std::size_t>(width) * height * 4, 0) {}
 };
 
 // The area a polygon covers, anti-aliased (4 sub-rows per pixel, exact horizontal coverage). Pixel (0, 0) spans
