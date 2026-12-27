@@ -6505,6 +6505,7 @@
 {"SetModelAsNoLongerNeeded", 0xD742B065B5269106ull, '-', "h"},  // SET_MODEL_AS_NO_LONGER_NEEDED
 {"SetMountedWeaponTarget", 0xD392D44633276DE6ull, '-', "eeev"},  // SET_MOUNTED_WEAPON_TARGET
 {"SetNetworkIdExistsOnAllMachines", 0x77059C371FA17E57ull, '-', "eb"},  // SET_NETWORK_ID_EXISTS_ON_ALL_MACHINES
+{"SetNewWaypoint", 0x43D5F41AED047FF0ull, '-', "fffi"},  // SET_NEW_WAYPOINT
 {"SetNextDesiredMoveState", 0xF8608BD96BB7A1E7ull, '-', "ef"},  // SET_NEXT_DESIRED_MOVE_STATE
 {"SetNightvision", 0x2F40D851A5AE175Eull, '-', "b"},  // SET_NIGHTVISION
 {"SetNoLoadingScreen", 0x55FC706AA347CEA9ull, '-', "b"},  // SET_NO_LOADING_SCREEN

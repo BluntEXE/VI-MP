@@ -100,6 +100,7 @@
     }
   },
   "natives": {
+    "0x43D5F41AED047FF0": {"name": "SET_NEW_WAYPOINT", "namespace": "HUD", "params": ["float", "float", "float", "int"], "keep_unnamed": true, "how": "Game build 1.0.2.1, read in the exe (2026-12-27): its handler (0x44C3730) takes (x, y, z, int) and places the player's waypoint through 0x22E0350. The int is kept as a 16-bit value on the waypoint on one of the two paths and nothing was seen to use it: pass 0. Checked in game on Linux the same day: the waypoint and its route appear and it clears on arrival; 0, 1, 2, 3, 7, 255 and 1000 as the int looked the same. Pointed out by SN | Schnuble, who uses it in a transit script."},
     "0x62CFE87AB90C8339": {
       "name": "UI_PROMPT_SET_TEXT",
       "namespace": "HUD",

@@ -6866,6 +6866,7 @@ namespace CitizenFX.Core.Native
         public static void SetMountedWeaponTarget(int p0, int p1, int p2, Vector3 p3) => Run("SetMountedWeaponTarget", p0, p1, p2, p3);
         public static void SetMountedWeaponTarget(int p0, int p1, int p2, float p3X, float p3Y, float p3Z) => SetMountedWeaponTarget(p0, p1, p2, new Vector3(p3X, p3Y, p3Z));
         public static void SetNetworkIdExistsOnAllMachines(int p0, bool p1) => Run("SetNetworkIdExistsOnAllMachines", p0, p1);
+        public static void SetNewWaypoint(float p0, float p1, float p2, int p3) => Run("SetNewWaypoint", p0, p1, p2, p3);
         public static void SetNextDesiredMoveState(int p0, float p1) => Run("SetNextDesiredMoveState", p0, p1);
         public static void SetNightvision(bool p0) => Run("SetNightvision", p0);
         public static void SetNoLoadingScreen(bool p0) => Run("SetNoLoadingScreen", p0);
