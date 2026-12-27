@@ -403,6 +403,23 @@ it is committed. A failed check leaves the missions (or the icons) where they ar
 
 **Not known yet:** whether the game keeps a turned off entry in a save it writes while in freeroam.
 
+## Traffic lights (`client/traffic_lights.cpp`)
+
+A junction's lights are a list of phases, each with its length (0x18 bytes each from +0x758, their number at +0x754).
+The whole cycle is at +0xBE4 (27 to 60 s in Vice City), where the junction starts in it at +0xBE8, both in ms and both the
+same in every game, and the phase now at +0xBEC. `0x51EBB90` gives the place in the cycle: `(clock + offset) % cycle`,
+with the clock read by `0x4FD53C0` from `0xA955174`, which follows `GET_GAME_TIMER`. We answer it from the server's clock.
+
+| RVA | Use | Signature in 1.0.2.1 |
+|---|---|---|
+| `0x51EBB90` | `(u32 cycle, u32 offset)` -> ms into the cycle | `56 57 48 83 EC 28 89 D6 89 CF` |
+
+Moving the timer itself is not an option: the cycles have no short common length, and a timer that goes back hangs the
+game.
+
+**Check:** the signature above, by `client/map_hooks.cpp`. If it does not match, one line in `vimp.log`, and each player
+has the lights of their own game.
+
 ## Literal names for script blips (`client/native_blip_names.cpp`)
 
 Source: the game's 1.0.2.1 handlers for `SET_BLIP_NAME_TO_PLAYER_NAME` (`0xE43D4BA6F6C22A5C`,

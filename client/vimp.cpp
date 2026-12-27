@@ -105,6 +105,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "perfdraw.h"
 #include "concore.h"
 #include "native_prompts.h"
+#include "traffic_lights.h"
 #include "pausemenu.h"
 #include "pausemenu_lang.h"
 #include "native_blip_names.h"
@@ -11226,6 +11227,7 @@ void tickBody() {
     fuelsync::step(now);
     trainsync::step(me, now);
     slowmo::step(me, now);
+    if (g_clock.have) traffic_lights::setClock(sharedNow(now));
     inputFrame(me, now);
     actionprobe::step(me, now);
     gamescripts::step(me, now);
@@ -12208,7 +12210,10 @@ void scriptMain() {
          static_cast<unsigned>(host.api_major), static_cast<unsigned>(host.api_minor),
          host.backend_name, static_cast<unsigned long long>(host.capabilities));
     if (::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) logf("warning: this is not game build 1.0.2.1; natives may not match");
-    native_prompts::init(reinterpret_cast<uintptr_t>(vimp::host::gameBase()), ::vimp::gamehost::runtime_info().game_build_stamp(), [](const char* line) { logf("%s", line); },
+    const auto image = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
+    if (const char* reason = traffic_lights::init(image, ::vimp::gamehost::runtime_info().game_build_stamp()))
+        logf("traffic lights: %s: each player has their own", reason);
+    native_prompts::init(image, ::vimp::gamehost::runtime_info().game_build_stamp(), [](const char* line) { logf("%s", line); },
                          g_cfg.promptDebug);
     // Escape > VI:MP: servers and settings in the game's own pause menu (pausemenu.h).
     pausemenu_rows::start();

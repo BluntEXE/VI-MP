@@ -180,7 +180,7 @@ same. "Active" counts the Off rows as 0 %: what a player gets today on a server 
 | T2 | Parked cars | Off | With `vimp_worldsync` on, with the moving traffic: up to 16, a parked car that gets a driver or moves is driven traffic from then on (#361). Its look and damage go as the moving ones' do (T1) | 75 |
 | T3 | A player takes a car from the traffic (pulls the NPC driver out) | Partial | Shown once: the car becomes that player's, no longer traffic | 50 |
 | T4 | Traffic reacts to a player (horn, swerve, brake, crash) | Partial | Seen through the cars' poses | 50 |
-| T5 | Traffic lights | Missing | | 0 |
+| T5 | Traffic lights | Partial | Every junction goes by the server's clock, so its lights are the same in every game and go on while a player has the game paused (`traffic_lights.cpp`). Lights a script stops or turns red (`_STOP_ROAD_TRAFFIC_AT_JUNCTION_FOR_TIME`) are not shared. Checked in the game against the server's clock at 28 junctions; not yet with two players | 80 |
 | T6 | Police, ambulances, fire trucks answering a call | Off | | 75 |
 | T7 | The traffic of two games overlaps | Off | With `vimp_worldsync` on: one game makes the cars where two players meet (the lower id); the other removes its own and shows those copies | 70 |
 
