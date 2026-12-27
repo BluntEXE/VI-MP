@@ -211,6 +211,14 @@ int main() {
         }
 
         // RunKick: a copy needs 1.5 s to get into a run (still slow after 1.4 s in the log), and is put at its player's place, standing, past 8 m.
+        {
+            RunKick k;
+            check(!k.keeps(false, 1000), "RunKick: one that does not run is put there as before");
+            check(k.keeps(true, 1000), "RunKick: a running copy put at its player keeps its run");
+            check(!k.keeps(true, 2400), "RunKick: there again within 2.5 s, it does not run for another reason: reset");
+            check(k.keeps(true, 2500), "RunKick: and the one after that keeps it again");
+            check(k.keeps(true, 5000), "RunKick: a placing long after the last keeps it");
+        }
         // From such a placing on, its player at full speed.
         auto sprint = [](float mps, bool kick, int& places) {
             RunKick k;
@@ -243,6 +251,16 @@ int main() {
         check(!kick.due(true, 0.5f, 7, 7, 1, 1000) && !kick.due(true, 5, 7, 7, 4, 1000) && !kick.due(true, NAN, 7, 7, 4, 1000), "nor when it is near or runs");
         check(kick.due(true, 0.5f, 7, 7, 3, 1000) && !kick.due(true, 0.5f, 7, 7, 3, 2000) && kick.due(true, 0.5f, 7, 7, 3, 2500), "at most every 1.5 s");
         check(!kick.looks(2600) && kick.looks(3000) && !kick.looks(3100), "looked at once, half a second on");
+
+        // To the spot of a player who stands: in time, and not past it.
+        check(near(spotPace(0), 0) && near(spotPace(NAN), 0) && near(spotPace(20), kSpotMostMps), "no way left, a bad one, the most");
+        bool stopsThere = true;
+        for (float left = 0.2f; left < 6.0f; left += 0.1f) stopsThere = stopsThere && brakePath(spotPace(left)) + 0.3f * spotPace(left) <= left + 0.01f;
+        check(stopsThere, "slow enough to stop at the spot from anywhere");
+        float at = 5.0f, secs = 0.0f;
+        for (; at > 0.6f && secs < 9.0f; secs += 0.02f) at -= spotPace(at) * 0.02f;
+        check(secs < 1.8f, "5 m in under 2 s (3 at a walk)");
+        check(!hurries(1.1f, 0) && hurries(1.5f, 1) && !hurries(1.5f, 4) && !hurries(6.5f, 0) && !hurries(NAN, 0), "only from some way off, and not one that is faster");
 
         // SlowRun: what the two copies did, and what must not count.
         auto run = [](SlowRun& s, float own, float player, uint64_t from, uint64_t ms, int out[3], bool told = true) {
