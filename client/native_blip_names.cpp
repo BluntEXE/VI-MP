@@ -11,8 +11,6 @@ constexpr uint32_t kBuild = 1794606036u;
 constexpr uintptr_t kLock = 0x4B40, kUnlock = 0x4D9DAB0, kGuard = 0xAAD44E0;
 constexpr uintptr_t kLookup = 0x15446D0, kMake = 0x375E010, kApply = 0xC1B770, kFree = 0xC1B950;
 uintptr_t base = 0;
-// Experiment: the pause map's place-waypoint function, under the same lock SET_WAYPOINT_OFF takes.
-constexpr uintptr_t kEnsure = 0x4EC8B40, kManager = 0x74FC268, kPlace = 0x22E0350;
 
 // Check the function entries and the address of the blip lock in the wrapper. Stop before
 // the TLS instruction in the lock, which some runtimes replace.
@@ -86,8 +84,6 @@ const char* init(uintptr_t image, uint32_t build) {
     if (!matches(image, kFree,   "\x56\x48\x83\xEC\x20\x31\xD2\x48\x89\xCE")) return "free at 0xC1B950";
     if (!matches(image, 0x44BC69F, "\x48\x8D\x3D\x3A\x7E\x61\x06")) return "lock reference at 0x44BC69F";
     if (!matches(image, 0x2A58495, "\x89\x8E\x40\x01\x00\x00")) return "handle field at 0x2A58495";
-    if (!matches(image, kPlace,  "\x41\x57\x41\x56\x56\x57\x55\x53\x48\x83\xEC\x78\xC5\xF8\x29\x7C\x24\x60")) return "waypoint at 0x22E0350";
-    if (!matches(image, 0xD8A760, "\x48\x8B\x05\x01\x1B\x77\x06\xC3")) return "waypoint manager at 0xD8A760";
     base = image;
     return nullptr;
 }
@@ -100,33 +96,5 @@ const char* set(int handle, const char* text, size_t length) {
     char name[65] = {};
     memcpy(name, text, length);
     return submit(handle, name);
-}
-const char* setWaypoint(float x, float y) {
-    if (!base) return "unsupported";
-    using Lock = void(__fastcall*)(void*);
-    using Ensure = void(__fastcall*)();
-    using Place = void(__fastcall*)(void*, const float*, const void*);
-    alignas(16) const float pos[4] = {x, y, 0.0f, 0.0f};
-    void* guard = reinterpret_cast<void*>(base + kGuard);
-    const char* volatile error = "no_waypoint_manager";
-    volatile bool locked = false;
-    __try {
-        reinterpret_cast<Lock>(base + kLock)(guard);
-        locked = true;
-        reinterpret_cast<Ensure>(base + kEnsure)();
-        if (void* manager = *reinterpret_cast<void**>(base + kManager)) {
-            reinterpret_cast<Place>(base + kPlace)(manager, pos, nullptr);
-            error = nullptr;
-        }
-        reinterpret_cast<Lock>(base + kUnlock)(guard);
-        locked = false;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        __try {
-            if (locked) reinterpret_cast<Lock>(base + kUnlock)(guard);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {}
-        base = 0;
-        return "game_fault";
-    }
-    return error;
 }
 }  // namespace native_blip_names

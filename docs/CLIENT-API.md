@@ -583,9 +583,6 @@ Check for each function if the resource also runs on earlier clients.
   the original single-line name. Removing the blip or stopping its resource releases the detail.
 - `SetBlipIconScale(handle, factor)` scales the sprite on this blip. `1.0` restores its native size.
   Repeating a value does not compound it. This is separate from the game's area scale.
-- `SetNewWaypoint(x, y)` places the player's own waypoint, as choosing a spot on the pause map does, with the
-  game's route to it. It replaces the waypoint that is there. Returns `true`, or `false` and why
-  (`"invalid_position"`, `"unsupported"`, `"no_waypoint_manager"`, `"game_fault"`). `SetWaypointOff()` removes it.
 - `SetBlipInLegend(handle, visible)` requests an entry in the pause map's Personal list when
   enabled and adds the key needed to draw and select the marker there. Pass `false` to undo this resource's
   registration without deleting the blip. Existing game entries and the original style remain.

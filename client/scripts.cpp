@@ -2394,13 +2394,6 @@ int l_blip_custom_name(lua_State* L) {
     return blipResult(L, native_blip_names::set(static_cast<int>(handle), text, length));
 }
 
-int l_set_new_waypoint(lua_State* L) {
-    const auto x = static_cast<float>(luaL_checknumber(L, 1));
-    const auto y = static_cast<float>(luaL_checknumber(L, 2));
-    if (!std::isfinite(x) || !std::isfinite(y)) return blipResult(L, "invalid_position");
-    return blipResult(L, native_blip_names::setWaypoint(x, y));
-}
-
 int l_action_label_text(lua_State* L) {
     const auto handle = lua_tointeger(L, 1);
     if (handle <= 0 || handle > INT32_MAX || !lua_isinteger(L, 1)) return blipResult(L, "invalid_handle");
@@ -4430,8 +4423,6 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
     lua_pushlightuserdata(L, raw);
     lua_pushcclosure(L, l_blip_custom_name, 1);
     lua_setglobal(L, "SetBlipCustomName");
-    lua_pushcfunction(L, l_set_new_waypoint);
-    lua_setglobal(L, "SetNewWaypoint");
     lua_pushcfunction(L, l_action_label_text);
     lua_setglobal(L, "SetPlayerActionLabelText");
     lua_pushcfunction(L, l_insert_list_menu_item_text);

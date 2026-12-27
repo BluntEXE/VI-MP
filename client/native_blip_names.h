@@ -10,6 +10,4 @@ bool validText(const char* text, size_t n) noexcept;
 const char* init(uintptr_t base, uint32_t build);
 // A null result means the game took the label. It can apply it later, when the blip is ready.
 const char* set(int handle, const char* text, size_t length);
-// Places the map waypoint. Null means the game took it.
-const char* setWaypoint(float x, float y);
 }  // namespace native_blip_names

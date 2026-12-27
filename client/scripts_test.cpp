@@ -545,12 +545,6 @@ int blipNameTest() {
             fails(pin, text, "invalid_text")
         end
         fails(pin, "Café", "unsupported")
-        for _,p in ipairs({{0/0, 0}, {0, math.huge}}) do
-            local ok, why = SetNewWaypoint(p[1], p[2])
-            assert(ok == false and why == "invalid_position", tostring(why))
-        end
-        local set, reason = SetNewWaypoint(100.0, 200.0)
-        assert(set == false and reason == "unsupported", tostring(reason))
         fails(pin, string.rep("Ä", 32), "unsupported")
         local function rejects(fn, id, value, reason)
             local ok, why = fn(id, value)
