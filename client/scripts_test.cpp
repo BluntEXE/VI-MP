@@ -2193,6 +2193,13 @@ int networkTest() {
             rot = vector3(0.0, math.pi / 2, 0.0)
             at(1.0, 0.5, 1.0, 2.5, 2.0)
         end
+        Entity(300).state:set('anchor', true, false)
+        assert(table.concat(GetStateBagKeys('entity:300'), ' ') == 'anchor location' and #GetStateBagKeys('entity:999') == 0)
+        RegisterCommand('netb', function() end, false)
+        RegisterCommand('neta', function() end, false)
+        local own = GetResourceCommands('net')
+        assert(#own == 2 and own[1].name == 'neta' and own[2].name == 'netb' and own[1].resource == 'net' and own[1].arity == -1)
+        assert(#GetRegisteredCommands() == 2 and #GetResourceCommands('nobody') == 0)
         assert(GetEntityStateBagNameFromHandle(other) == 'entity:3')
         assert(GetEntityStateBagNameFromHandle(alone) == nil)
         assert(GetEntityStateBagNameFromHandle(tostring(mine)) == nil)
