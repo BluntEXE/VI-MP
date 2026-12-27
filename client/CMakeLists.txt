@@ -241,7 +241,7 @@ vimp_use_cs(vimp)
 # VISE's vise-vfs, MIT: its Layer 2 gives the game the server's streamed files (vimp_stream.cpp), and the map categories
 # use its hooks.
 set(VISE_VFS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vise_vfs")
-add_library(map_categories STATIC map_categories.cpp map_heap.cpp map_hooks.cpp map_text.cpp map_tooltip.cpp map_tint.cpp map_picture.cpp
+add_library(map_categories STATIC map_categories.cpp map_heap.cpp map_hooks.cpp map_text.cpp map_tooltip.cpp map_tint.cpp map_picture.cpp traffic_lights.cpp
             third_party/vise_map/map_rows.cpp
             map_layout.cpp third_party/modsdk/rbf.cpp
             "${VISE_VFS_DIR}/hook_memory.cpp" "${VISE_VFS_DIR}/thread_suspend.cpp")
@@ -296,6 +296,10 @@ target_compile_options(interp_test PRIVATE /W4 /EHsc /utf-8)
 # smoothride_test: smoothride.h (the car we ride in as a passenger, without steps) on a made-up drive, no game.
 add_executable(smoothride_test smoothride_test.cpp)
 target_compile_options(smoothride_test PRIVATE /W4 /EHsc /utf-8)
+
+# sharedspot_test: sharedspot.h (a player's car made where another one stands), no game.
+add_executable(sharedspot_test sharedspot_test.cpp)
+target_compile_options(sharedspot_test PRIVATE /W4 /EHsc /utf-8)
 
 # netlost_test: netlost.h (the connection-lost box and its countdown), no game.
 add_executable(netlost_test netlost_test.cpp)
@@ -403,7 +407,8 @@ target_compile_options(settle_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(gait_test gait_test.cpp)
 target_compile_options(gait_test PRIVATE /W4 /EHsc /utf-8)
 
-# seat_test: a copy stays in its seat for as long as its player does (seatkeep.h), no game.
+# seat_test: a copy stays in its seat for as long as its player does (seatkeep.h), and two players do not stay in
+# one seat (seatclash.h), no game.
 add_executable(seat_test seat_test.cpp)
 target_compile_options(seat_test PRIVATE /W4 /EHsc /utf-8)
 

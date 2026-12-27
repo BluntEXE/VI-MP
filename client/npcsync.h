@@ -363,7 +363,7 @@ bool adoptAmbient(const Remote& rm, Ped& out) {
     if (rm.kind != ENTITY_PED || !rm.model || population::g.posAt < 0 || rm.samples.empty()) return false;
     const Pose& p = rm.samples.back().second;
     const float r2 = 2.5f * 2.5f;
-    for (uintptr_t ptr : poolEntries(3, 4096)) {
+    for (uintptr_t ptr : poolEntries(3, 8192)) {
         if (g.byPtr.count(ptr)) continue;
         float x = 0, y = 0, z = 0;
         if (!clearworld::personPos(ptr, x, y, z)) continue;

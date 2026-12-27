@@ -1843,6 +1843,12 @@ if not IS_SERVER then
 	-- keeps the game's input (SetNuiFocusKeepInput) or a resource that drags or aims with the mouse itself. A page
 	-- that holds the cursor without SetNuiFocusKeepInput gets this without asking.
 	function SetGameMouseBlocked(on) host.block_mouse(on and true or false) end
+	-- VI:MP: one option of the player's own Interface settings, held while the resource runs; nil lets go of it.
+	function SetGameInterfaceOption(option, value)
+		if not host.interface_option then return false, 'not available' end
+		if value == true then value = 'on' elseif value == false then value = 'off' end
+		return host.interface_option(tostring(option), value)
+	end
 	local rawKeys = {}
 	function RegisterRawKeymap(name, onDown, onUp, vk)
 		rawKeys[name] = { down = onDown, up = onUp }

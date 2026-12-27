@@ -14,6 +14,7 @@
 #include "bonepreview.h"
 #include "concore.h"
 #include "drivetrain.h"
+#include "gamehud.h"
 #include "resource_draw.h"
 #include "resource_settings.h"
 #include "scriptpeds.h"
@@ -78,6 +79,7 @@ struct Env {
     const char* (*getTuning)(Entity, tuning::Snapshot&) = nullptr;
     const char* (*restoreTuning)(Entity, const tuning::Equipment&) = nullptr;
     const char* (*getTuningSlot)(Entity, uint32_t slot, uint32_t& item) = nullptr;
+    const char* (*getTuningKit)(Entity, uint32_t& kit, uint32_t& preset) = nullptr;
     const char* (*setTuningPart)(Entity, uint32_t slot, uint32_t item) = nullptr;
     uint32_t (*tuningPartSlot)(uint32_t item) = nullptr;  // 0: not an item
     void (*vehicleJobsResourceStopped)(const std::string& resource) = nullptr;
@@ -132,6 +134,9 @@ struct Env {
     // A script showed or hid an entity (SetEntityVisible: `visible` 0 or 1, else -1) or made it see-through (SetEntityAlpha,
     // ResetEntityAlpha: `alpha` 0 to 255, else -1), told once the game did it.
     void (*looked)(Entity e, int visible, int alpha) = nullptr;
+    // A script gave a car an alarm or took it away (SetVehicleAlarm), told once the game did it: with false, the game lets
+    // one that sounds go on.
+    void (*alarmSet)(Entity vehicle, bool has) = nullptr;
     // A resource's map file (its `map` entries in fxmanifest.lua, client/mapper.h): its props are placed by distance
     // until the resource stops. False, with `why`, when the file holds nothing to place.
     bool (*mapLoad)(const std::string& res, const std::string& path, const std::string& text, std::string* why) = nullptr;
@@ -271,6 +276,8 @@ void onBlob(uint8_t kind, const std::vector<uint8_t>& body);
 void tick();
 // SetGameMouseBlocked(true): the first resource that has it set (empty: none), for mouseblock.h.
 std::string gameMouseBlockedBy();
+// SetGameInterfaceOption: the settings of the game's interface the running resources hold (gamehud.h).
+const gamehud::Asks& interfaceAsks();
 void beginDrawFrame();
 const std::vector<resource_draw::Command>& drawCommands();
 std::vector<resource_settings::Row> settingRows();

@@ -945,6 +945,10 @@ void vehStateChecks() {
           "veh state: a window back is a repair, one missing on both sides is not");
     check(vehstate::health(1.f) == 250 && vehstate::health(0.f) == 0 && vehstate::health(0.5f) == 125 && vehstate::health(1000.f) == 250,
           "veh state: health 0..1 to 0..250");
+    const auto near = [](float a, float b) { return std::abs(a - b) < 0.001f; };
+    check(near(vehstate::engineToSet(1.f), 1.f) && near(vehstate::engineToSet(0.75f), 0.95f) && near(vehstate::engineToSet(0.f), 0.8f) &&
+              near(vehstate::bodyToSet(1.f), 1.f) && near(vehstate::bodyToSet(0.6f), 0.5f) && vehstate::bodyToSet(0.f) == 0.f,
+          "veh state: the health the game is given for the one it is to have");
     // Wrecked: one byte after the rest, read back; an older reader (11 or 19 bytes) gets the same state but the flag.
     vehstate::State wreck, wback;
     wreck.flags2 = vehstate::kWrecked;

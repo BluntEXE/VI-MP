@@ -102,6 +102,15 @@ inline float catchPace(float mps, float behindM) {
 inline float walkCap(float mps, float behindM, float walkCatchup) {
     return mps * (behindM > kCatchFromM ? std::fmax(walkCatchup, kWalkCatchFar) : walkCatchup);
 }
+// Its player stands and it is still on its way: it walked there however far it was, at 1.0 to 1.7 m/s, and took 3 s for 5 m
+// (125 of 1,729 seconds of standing players had a copy 1.5 to 3 m off, 72 one further; 2026-12-22 to 26). Further than
+// kSpotFromM it goes as fast as lets it stop there (brakePath, and 0.3 s to begin), slower as it comes near.
+constexpr float kSpotFromM = 1.2f, kSpotMostMps = 4.4f, kSpotFarM = 6.0f;
+inline float spotPace(float leftM) {
+    if (!(leftM > 0.0f)) return 0.0f;
+    return std::fmin(kSpotMostMps, (std::sqrt(0.09f + 0.32f * leftM) - 0.3f) / 0.16f);
+}
+inline bool hurries(float leftM, float ownMps) { return leftM > kSpotFromM && leftM < kSpotFarM && ownMps < spotPace(leftM); }
 // Its player's newest pose moves off while the one drawn still stands: the copy is told to go now. It takes 0.4-0.6 s to
 // get going, and waiting until the drawn pose moved made it 1.2 m late for a walk.
 inline bool leaves(float ownMps, float drawnMps, float newestMps) {
@@ -215,6 +224,18 @@ constexpr uint64_t kRunJumpWaitMs = 450;
 constexpr uint64_t kRunJumpStaleMs = kRunJumpWaitMs + 200;
 inline bool runJumpStale(uint64_t sinceMs) { return sinceMs > kRunJumpStaleMs; }
 inline bool runJumpDue(float riseM, uint64_t sinceMs) { return riseM > kRunJumpRiseM || sinceMs >= kRunJumpWaitMs; }
+// The game does not always start a moving copy's jump: told once, 36 of 73 played it (12 sessions, 2026-12-22 to 26; walking,
+// 2 of 12), and the rest slid up and down in their run. A standing one is told again, and 20 of 27 played it. So a moving one
+// is told again too, twice at most, before it is put on its player's arc at 400 ms.
+constexpr uint64_t kRunJumpAgainMs = 120;
+constexpr int kRunJumpAgain = 2;
+inline bool runJumpAgain(int again, uint64_t sinceOrderMs) {
+    return again < kRunJumpAgain && sinceOrderMs >= kRunJumpAgainMs * static_cast<uint64_t>(again + 1);
+}
+// One that jumps on a later order lands later too: it gets that much longer before it is told to run on.
+inline bool runJumpHeld(int again, bool animated, bool landed, uint64_t sinceOrderMs, uint64_t holdMs) {
+    return again > 0 && animated && !landed && sinceOrderMs < holdMs + kRunJumpAgainMs * static_cast<uint64_t>(again);
+}
 // From the first frame of the jump animation the way forward is held (standingJumpGain); the height is matched only
 // from here on, so that the take-off keeps its own rise.
 constexpr uint64_t kStandingJumpLiftMs = 80;
@@ -262,9 +283,13 @@ struct Storey {
 // players: 13 of the 25 seconds one of them sprinted on had such a placing, against 1 of 15 in a session of slower runs).
 // So a copy put there while its player runs is given the running motion at once, with its player's speed; and so is one that
 // has fallen this far behind while it still gets going, before it comes to a placing.
+// The short placings (follow.h, snapFast: 4 m) lose it its run as well: in the second after one of them the copy went at 0.45
+// of its player's speed (47 seconds of 0.3.10-beta.2; under half in 28), fell behind again and was placed again. So it gets
+// the running motion after those too. And from 1.2 m on, not 2: at the top pace a copy goes as fast as a player who
+// sprints and no faster, so what it loses as it sets off stays for the whole sprint (2.3 m, 550 seconds).
 struct RunKick {
     static constexpr float kPlayerMps = 4.0f, kShare = 0.45f;  // its player's speed; the copy's share of it
-    static constexpr float kBehindM = 2.0f;
+    static constexpr float kBehindM = 1.2f;
     static constexpr uint64_t kAgainMs = 1500, kCheckMs = 500;
     uint64_t at = 0, checkAt = 0;
     static bool runs(float drawnMps, float newestMps) { return std::fmin(drawnMps, newestMps) > kPlayerMps; }
@@ -276,11 +301,52 @@ struct RunKick {
         given(now);
         return true;
     }
+    // Whether a copy put at its player keeps what it does (SET_ENTITY_COORDS_NO_OFFSET's first flag; read in the exe, 1.0.2.1:
+    // without it the ped's tasks and movement are reset). Reset, a running one set off again from 0 m/s, was 4 to 5 m
+    // behind within a second and was put there again: six times in 10 s of one sprint (0.4.0-beta.3, 2026-12-26).
+    // One that has to be put there again at once does not run for another reason: reset, as before.
+    static constexpr uint64_t kKeptMs = 2500;
+    uint64_t keptAt = 0;
+    bool keeps(bool runs, uint64_t now) {
+        const bool k = runs && !(keptAt && now - keptAt < kKeptMs);
+        keptAt = k ? now : 0;
+        return k;
+    }
     // When to look how fast it goes after that (the log). Once.
     bool looks(uint64_t now) {
         if (!checkAt || now < checkAt) return false;
         checkAt = 0;
         return true;
+    }
+};
+
+// What blendFor gives is for a copy that walks well, over flat ground. One that limps goes at 0.74 of it (1.4 m/s for the 1.9 it was
+// told, 0.4.0-beta.3, 2026-12-26), so one that got 2.4 m behind a limping player of 1.3 came nearer by 0.12 m a second and was
+// still 1.4 m behind 7 s later. So a walking copy is given what it lacks: its own speed is looked at all the time, whatever
+// slows it (a limp, a slope), and the pace goes up until it walks as fast as it is told. Only while it is behind: near its
+// player it goes back to the usual pace.
+struct WalkPace {
+    static constexpr float kMostBlend = 0.6f, kTopBlend = 1.6f;  // added at most, and never past a brisk walk's (kBriskStart)
+    static constexpr float kUpPerS = 0.5f, kDownPerS = 0.6f;     // blend a second for each m/s missing; back when near
+    static constexpr float kFromM = 0.3f;
+    static constexpr float kGoesShare = 0.4f;                    // slower than this it sets off or something is in its way
+    static constexpr uint64_t kSetOffMs = 800, kGapMs = 300;
+    float add = 0.0f;
+    uint64_t from = 0, last = 0;
+    // Once a frame. walks: it walks under an order; told and own: m/s along its way. The blend to give it, for the usual one.
+    float step(bool walks, float blend, float told, float own, float behindM, uint64_t now) {
+        if (!walks || !std::isfinite(blend + told + own + behindM) || (last && now - last > kGapMs)) {
+            add = 0.0f, from = last = 0;
+            if (!walks) return blend;
+        }
+        const float dt = last ? static_cast<float>(now - last) * 0.001f : 0.0f;
+        last = now;
+        if (!from) from = now;
+        if (!std::isfinite(blend + told + own + behindM)) return blend;
+        if (behindM < kFromM) add -= kDownPerS * dt;
+        else if (now - from >= kSetOffMs && own > kGoesShare * told) add += kUpPerS * (told - own) * dt;
+        add = std::fmin(std::fmax(add, 0.0f), kMostBlend);
+        return blend >= kTopBlend ? blend : std::fmin(kTopBlend, blend + add);
     }
 };
 

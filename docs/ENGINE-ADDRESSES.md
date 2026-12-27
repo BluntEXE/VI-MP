@@ -403,6 +403,39 @@ it is committed. A failed check leaves the missions (or the icons) where they ar
 
 **Not known yet:** whether the game keeps a turned off entry in a save it writes while in freeroam.
 
+## The game's texts (`client/native_prompts.cpp`, `labelText`)
+
+`DOES_TEXT_LABEL_EXIST` (`0x8BA6C1B45C849525`, handler `0x44BDC40`) ends in `0x1CD5270`, which takes the text lock, asks
+`0x375D280` for the label's text and says whether it got one. We make the same call and copy the text before the lock is
+let go.
+
+| RVA | Use | Signature in 1.0.2.1 |
+|---|---|---|
+| `0x375D280` | `(u64* table, u32 label, bool exact)` -> the text, or null. `table` starts as `0xFFFFFFFF00000000`: any | `56 57 53 48 83 EC 40 45 31 C9 31 F6 E8 3F AE FF FF 48 85 C0 74 29` |
+| `0xAB444B8` | The text lock, named by the reference at `0x1CD5277` | `56 57 53 48 83 EC 30 48 8D 3D 3A F2 E6 08` at `0x1CD5270` |
+| `0x4B40`, `0x4D9DAB0` | Enter and leave a lock | checked with the prompts |
+
+`GET_STREET_NAME_AT_COORD` gives no label but the joaat of the road's key; `client/street_labels.inc` has the label of each.
+
+**Check:** the signatures above. If one is missing, scripts get no texts and one line in `vimp.log` says so.
+
+## Traffic lights (`client/traffic_lights.cpp`)
+
+A junction's lights are a list of phases, each with its length (0x18 bytes each from +0x758, their number at +0x754).
+The whole cycle is at +0xBE4 (27 to 60 s in Vice City), where the junction starts in it at +0xBE8, both in ms and both the
+same in every game, and the phase now at +0xBEC. `0x51EBB90` gives the place in the cycle: `(clock + offset) % cycle`,
+with the clock read by `0x4FD53C0` from `0xA955174`, which follows `GET_GAME_TIMER`. We answer it from the server's clock.
+
+| RVA | Use | Signature in 1.0.2.1 |
+|---|---|---|
+| `0x51EBB90` | `(u32 cycle, u32 offset)` -> ms into the cycle | `56 57 48 83 EC 28 89 D6 89 CF` |
+
+Moving the timer itself is not an option: the cycles have no short common length, and a timer that goes back hangs the
+game.
+
+**Check:** the signature above, by `client/map_hooks.cpp`. If it does not match, one line in `vimp.log`, and each player
+has the lights of their own game.
+
 ## Literal names for script blips (`client/native_blip_names.cpp`)
 
 Source: the game's 1.0.2.1 handlers for `SET_BLIP_NAME_TO_PLAYER_NAME` (`0xE43D4BA6F6C22A5C`,
@@ -613,7 +646,7 @@ row with the headings above it, so the total does too.
 | `0x2B1822C`, `0x2B18297`, `0x2B182F5`, `0x2B18173` | Select the custom page's filter tree | Direct calls to `0x22DDED0` |
 | `0x22AD500` | Evaluate custom leaves using the full handle at +0x140 | `41 56 56 57 53 48 83 EC 28` |
 | `0x1CD5270` | Check label keys before publication | `56 57 53 48 83 EC 30 48 8D 3D` and `89 CE 48 89 F9 E8` at +0x0E |
-| `0x37580D0` | Resolve published text keys | `41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 78` |
+| `0x37580D0` | Resolve published text keys, and the scripts' own (`AddTextEntry`) | `41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 78` |
 
 The source keeps four bools in the word at fields +0x2C. The one at +0x2F enables the button that sends "right" (E):
 on at the sidebar, off on the list. VI:MP turns it on while the focused row is one of its groups.
@@ -978,6 +1011,22 @@ and the displays were gone; a written value applies at once).
 toggles are bytes, 1 On and 0 Off. Minimap `+0x330`, compass `+0x334`, GPS directions `+0x340`, in-world markers
 `+0x348` and doors `+0x3F4` are u32 values from 0 to 2, 0 On; VI:MP writes their low byte. `+0x37C` is the master
 switch of the progression notifications: off, the game greys out the options under it.
+
+Found the same way on 2026-12-26 (*seen*: the byte that changed when one option was switched and the menu closed;
+the settings block only changes then), for `SetGameInterfaceOption`:
+
+| Offset | Option | Values |
+|---|---|---|
+| `+0x338` | GPS route | 0 Off, 1 On |
+| `+0x33C` | minimap size | 0 default, 1 large |
+| `+0x344` | altimeter | 0 Off, 1 On |
+| `+0x385` | dot always in the middle | 0 Off, 1 On |
+| `+0x388` | reticle shape | 0 to 3 |
+| `+0x38C` | reticle size | 0 default, 1 large |
+| `+0x390`, `+0x394` | reticle visibility, weapon out and aiming (not used) | float, 0 to 10 |
+| `+0x398` | hit markers | 0 Off, 1 On |
+| `+0x399` | aiming messages | 0 Off, 1 On |
+| `+0x3A0` | trajectory | 0 to 3, 3 always off |
 
 **Check:** the PE timestamp; the holder and the object not null; slot 9 of the object's vtable equal to
 game+`0x05073A10`; every listed byte at most 3. A failed check or a fault turns the feature off for the session,
