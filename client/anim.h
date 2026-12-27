@@ -131,6 +131,7 @@ struct BoardState {
     uint16_t refused = 0;    // a vehicle we gave up animating into (no new boarding into it until the remote stops)
     bool leaveGaveUp = false;  // getting out timed out: the old way until its ped is out
     uint64_t bailAt = 0;       // when it was taken out of a car that goes fast (A_BAIL); 0 once it is out
+    uint64_t quietAt = 0;      // its player is out with nothing said before (BoardParams::quietMs); 0: not so
 };
 
 struct BoardIn {
@@ -665,11 +666,24 @@ struct BoardParams {
     // that did not start left its copy in the seat for 6 s, then 11.6 m behind (2026-12-26).
     uint32_t stuckMs = 2600;
     float stuckM = 3.f;
+    // Its player is out and was never said to be getting out: it waits this long. One who takes another car from a menu is out
+    // for 0.13 to 0.21 s in between, and its copy opened the old car's door and was then put in the new one (31 of 54 exits
+    // that ended seated again, 2026-12-26).
+    uint32_t quietMs = 250;
 };
+
+// How long what a MOTION node says about getting in or out counts. The node is sent when something changes, so one that takes
+// long says nothing new: at 3 s the copy was put back in the car it had just got out of, or stopped on its way into one,
+// while its player went on (4 and 5 times in the logs of 2026-12-26). While its poses keep coming its player is there.
+constexpr uint64_t kMotionFreshMs = 3000, kMotionMostMs = 12000, kPosesComeMs = 1000;
+inline bool motionCounts(uint64_t sinceNodeMs, uint64_t sincePoseMs) {
+    return sinceNodeMs < kMotionFreshMs || (sinceNodeMs < kMotionMostMs && sincePoseMs < kPosesComeMs);
+}
 
 inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in, uint64_t now) {
     BoardOut o;
     if (!in.entering && !in.seatedNet) s.refused = 0;
+    if (!in.inAny || in.seatedNet) s.quietAt = 0;
     if (!in.inAny) {
         s.leaveGaveUp = false;
         s.bailAt = 0;
@@ -709,6 +723,14 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
         }
         // Out there, or getting out there (MB_LEAVING): the copy starts with its player, not a whole exit later.
         if ((!in.seatedNet || in.leaving) && !in.entering && in.inAny && !s.leaveGaveUp) {
+            if (!in.leaving && k.quietMs && !s.bailAt) {
+                if (!s.quietAt) s.quietAt = now;
+                if (now - s.quietAt < k.quietMs) {
+                    o.hold = true;
+                    return o;
+                }
+            }
+            s.quietAt = 0;
             s.phase = P_LEAVING;
             s.since = now;
             s.outAt = 0;
@@ -809,16 +831,29 @@ inline BoardOut boardStep(const BoardParams& k, BoardState& s, const BoardIn& in
 // 5 s, measured in the game on 2026-12-18 (Montagne, standing still): out 1.4 s after the key with room by the door,
 // 3.5 s with the driver's door against a palm tree. With 3 s the copies got out, sat back down at 3 s and got out
 // again half a second later.
+// Only F told it, so whoever gets out with a gamepad, or with another key, was not announced: 61 of the 92 exits in the logs up
+// to 2026-12-26, whose copies began to get out when their player was out already. So the game's own word counts too
+// (`exiting`: IS_PED_EXITING_TRANSPORT, and nobody pulls us out). It may stop for a moment: only after stopMs did it not happen.
 struct LeaveSignal {
-    uint32_t holdMs = 5000;
-    uint64_t since = 0;  // when the key went down (0: not leaving)
+    uint32_t holdMs = 5000, stopMs = 1500;
+    uint64_t since = 0;  // when the key went down, or the game said it (0: not leaving)
+    uint64_t exitAt = 0;  // when the game last said it, this time
     bool keyWas = false;
-    bool step(uint64_t now, bool seated, bool keyDown, bool keyForGame) {
+    bool step(uint64_t now, bool seated, bool keyDown, bool keyForGame, bool exiting = false) {
         const bool edge = keyDown && !keyWas;
         keyWas = keyDown;
         if (!seated) {
-            since = 0;
+            since = exitAt = 0;
             return false;
+        }
+        if (exiting) {
+            if (!since) since = now;
+            exitAt = now;
+            return true;
+        }
+        if (exitAt) {
+            if (now - exitAt < stopMs) return true;
+            since = exitAt = 0;
         }
         if (edge && keyForGame && !since) since = now;
         if (since && now - since >= holdMs) since = 0;
@@ -856,7 +891,8 @@ constexpr uint8_t EVENT_MELEE = 5;
 // motion alone (a climb or a walk).
 // MB_UNDER (after 0.3.4, with M_SWIM): wholly under water (IS_PED_SWIMMING_UNDER_WATER). A receiver that does not
 // know it plays the swim alone (at the surface).
-// MB_LEAVING (after 0.3.5-beta.7, with M_VEHICLE): the player pressed the leave key while seated (LeaveSignal). A
+// MB_LEAVING (after 0.3.5-beta.7, with M_VEHICLE): the player pressed the leave key while seated, or the game says they are
+// getting out (LeaveSignal). A
 // receiver that knows it starts the copy getting out at once; one that does not waits for the VEHICLE node, as before.
 enum : uint8_t {
     MB_DUCK = 1, MB_ENTERING = 2, MB_INJURED = 4, MB_CHUTE_OPEN = 8, MB_LADDER = 16, MB_UNDER = 32, MB_LEAVING = 64
