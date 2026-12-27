@@ -720,14 +720,14 @@ void meleeLeashTests() {
     CHECK(grabStops(false, 0) && !grabStops(true, 0) && !grabStops(true, 600) && grabStops(true, kGrabMaxMs));
 }
 int main() {
-    quietExitTests();
-    leaveByGameTests();
     meleeLeashTests();
     parkedCarTests();
     downTests();
     chuteOpenTests();
     bailTests();
     leaveSignalTests();
+    quietExitTests();
+    leaveByGameTests();
     timelineTests();
     motionTests();
     persistentTaskTests();
