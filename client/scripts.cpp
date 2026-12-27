@@ -33,6 +33,7 @@
 #include "native_interactions.h"
 #include "blip_legend.h"
 #include "map_categories.h"
+#include "map_text.h"
 #include "map_picture.h"
 #include "map_tooltip.h"
 #include "map_layout.h"
@@ -226,6 +227,7 @@ struct KeyMap {
     keyheld::Motion movement{};
 };
 std::vector<KeyMap> g_keys;
+gamehud::Asks g_interfaceAsks;  // SetGameInterfaceOption
 std::string g_lastError;
 uint64_t g_start = GetTickCount64();
 std::deque<std::string> g_joinLog;
@@ -2021,6 +2023,20 @@ int h_call_ref(lua_State* L) {
 }
 
 int h_register_command(lua_State* L) { g_commands[luaL_checkstring(L, 1)] = vmOf(L)->name; return 0; }
+// Every command a client script registered, sorted by name: { {name, resource}, ... }, as the server's host gives its own.
+int h_commands(lua_State* L) {
+    lua_createtable(L, static_cast<int>(g_commands.size()), 0);
+    lua_Integer i = 0;
+    for (auto& [name, res] : g_commands) {
+        lua_createtable(L, 2, 0);
+        lua_pushlstring(L, name.data(), name.size());
+        lua_rawseti(L, -2, 1);
+        lua_pushlstring(L, res.data(), res.size());
+        lua_rawseti(L, -2, 2);
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
 int h_execute(lua_State* L) { runCommand(luaL_checkstring(L, 1)); return 0; }
 
 int h_get_convar(lua_State* L) {
@@ -2043,6 +2059,19 @@ int h_state_get(lua_State* L) {
     auto k = b->second.find(luaL_checkstring(L, 2));
     if (k == b->second.end()) { lua_pushnil(L); return 1; }
     lua_pushlstring(L, k->second.data(), k->second.size());
+    return 1;
+}
+
+// The keys this client knows of a bag, sorted. An empty list for a bag it does not know.
+int h_state_keys(lua_State* L) {
+    lua_newtable(L);
+    auto b = g_states.find(luaL_checkstring(L, 1));
+    if (b == g_states.end()) return 1;
+    lua_Integer i = 0;
+    for (auto& [key, value] : b->second) {
+        lua_pushlstring(L, key.data(), key.size());
+        lua_rawseti(L, -2, ++i);
+    }
     return 1;
 }
 
@@ -2438,6 +2467,38 @@ int l_prompt_set_text(lua_State* L) {
         return 0;
     }
     return callTyped(L, upNative(L), 1);
+}
+
+// GetLabelText(label): a label's name (hashed, as in FiveM) or its hash. "NULL" when the game has no such text, as in FiveM.
+int l_get_label_text(lua_State* L) {
+    std::string text;
+    const uint32_t label = lua_type(L, 1) == LUA_TSTRING ? joaat(lua_tostring(L, 1)) : static_cast<uint32_t>(luaL_checkinteger(L, 1));
+    if (!native_prompts::labelText(label, text)) text = "NULL";
+    lua_pushlstring(L, text.data(), text.size());
+    return 1;
+}
+
+// GetStreetNameFromHashKey(code): the name of a street GetStreetNameAtCoord gave. "" for a code that is no street.
+int l_get_street_name(lua_State* L) {
+    std::string text;
+    native_prompts::labelText(native_prompts::streetLabel(static_cast<uint32_t>(luaL_checkinteger(L, 1))), text);
+    lua_pushlstring(L, text.data(), text.size());
+    return 1;
+}
+
+// The labels each resource gave a text (AddTextEntry): label -> resource, the last one that set it.
+std::map<uint32_t, std::string> g_textEntries;
+
+// AddTextEntry(key, text), AddTextEntryByHash(hash, text): the game's text for a label, its own ones too. Undone when the
+// resource stops. FiveM's return nothing; these say whether the text was taken.
+int l_add_text_entry(lua_State* L) {
+    const uint32_t label = lua_type(L, 1) == LUA_TSTRING ? joaat(lua_tostring(L, 1)) : static_cast<uint32_t>(luaL_checkinteger(L, 1));
+    size_t n;
+    const char* text = luaL_checklstring(L, 2, &n);
+    const bool ok = map_text::ready() && map_text::put(label, {text, n});
+    if (ok) g_textEntries[label] = vmOf(L)->name;
+    lua_pushboolean(L, ok);
+    return 1;
 }
 
 // DeleteScenarioPoint(scenarioPoint): _DELETE_SCENARIO_POINT takes a pointer to a 16-byte Entity handle.
@@ -3046,6 +3107,16 @@ int l_get_vehicle_tuning_slot(lua_State* L) {
         return tuningError(L, error);
     lua_pushinteger(L, item);
     return 1;
+}
+
+int l_get_vehicle_tuning_kit(lua_State* L) {
+    Entity v = entityOf(luaL_checkinteger(L, 1));
+    if (!v.valid()) return tuningError(L, "invalid vehicle");
+    uint32_t kit = 0, preset = 0;
+    if (const char* error = g_env.getTuningKit ? g_env.getTuningKit(v, kit, preset) : "not available") return tuningError(L, error);
+    lua_pushinteger(L, kit);
+    lua_pushinteger(L, preset);
+    return 2;
 }
 
 int l_get_tuning_part_slot(lua_State* L) {
@@ -3961,6 +4032,34 @@ int h_block_mouse(lua_State* L) {
     return 0;
 }
 
+// interface_option(name, value): value nil lets go. True, or false and why not.
+int h_interface_option(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    const std::string& who = vmOf(L)->name;
+    const size_t i = gamehud::Asks::find(name);
+    const char* why = nullptr;
+    if (i == gamehud::kCount) {
+        why = "unknown option";
+    } else if (lua_isnoneornil(L, 2)) {
+        g_interfaceAsks.drop(who, i);
+    } else {
+        long long value = -1;
+        if (lua_type(L, 2) == LUA_TSTRING) {
+            const std::string word = lua_tostring(L, 2);
+            const uint8_t v = word == "on" ? gamehud::kSettings[i].on : word == "off" ? gamehud::kSettings[i].off : gamehud::kNo;
+            if (v != gamehud::kNo) value = v;
+        } else if (lua_isinteger(L, 2)) {
+            value = lua_tointeger(L, 2);
+        }
+        if (gamehud::Asks::allowed(i, value)) g_interfaceAsks.set(who, i, static_cast<uint8_t>(value));
+        else why = "invalid value";
+    }
+    lua_pushboolean(L, why == nullptr);
+    if (!why) return 1;
+    lua_pushstring(L, why);
+    return 2;
+}
+
 int h_raw_keymap(lua_State* L) {
     int vk = static_cast<int>(luaL_checkinteger(L, 2));
     if (vk) g_keys.push_back(KeyMap{luaL_checkstring(L, 1), vmOf(L)->name, vk, true, false});
@@ -4235,10 +4334,10 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"error", h_error}, {"trigger_local", h_trigger_local}, {"trigger_server", h_trigger_server},
         {"cancel_event", h_cancel_event}, {"was_canceled", h_was_canceled},
         {"trigger_server_latent", h_trigger_server_latent},
-        {"call_export", h_call_export}, {"call_ref", h_call_ref}, {"register_command", h_register_command},
+        {"call_export", h_call_export}, {"call_ref", h_call_ref}, {"register_command", h_register_command}, {"commands", h_commands},
         {"next_callback_id", h_next_callback_id},
         {"execute", h_execute}, {"get_convar", h_get_convar}, {"set_convar", h_set_convar},
-        {"state_get", h_state_get}, {"state_set", h_state_set}, {"players", h_players},
+        {"state_get", h_state_get}, {"state_keys", h_state_keys}, {"state_set", h_state_set}, {"players", h_players},
         {"player_name", h_player_name}, {"player_ped", h_player_ped}, {"native", h_native},
         {"net_of", h_net_of}, {"net_entity", h_net_entity}, {"net_owner", h_net_owner}, {"net_ask", h_net_ask},
         {"entity_pool", h_entity_pool},
@@ -4251,7 +4350,7 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"raw_key", h_raw_key}, {"raw_key_disable", h_raw_key_disable}, {"block_keys", h_block_keys},
         {"pad_buttons", h_pad_buttons}, {"pad_axes", h_pad_axes},
         {"movement_input", h_movement_input}, {"launcher_language", h_launcher_language},
-        {"block_mouse", h_block_mouse}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
+        {"block_mouse", h_block_mouse}, {"interface_option", h_interface_option}, {"kvp_get", h_kvp_get}, {"kvp_set", h_kvp_set},
         {"loadscreen_message", h_loadscreen_message}, {"loadscreen_close", h_loadscreen_close}, {"loadscreen_up", h_loadscreen_up},
         {"nui_message", h_nui_message}, {"nui_focus", h_nui_focus}, {"nui_zindex", h_nui_zindex}, {"nui_keep_input", h_nui_keep_input},
         {"nui_is_focused", h_nui_is_focused}, {"nui_is_keeping_input", h_nui_is_keeping_input},
@@ -4373,7 +4472,12 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"CaptureVehicleTuning", l_capture_vehicle_tuning},
         {"RestoreVehicleTuning", l_restore_vehicle_tuning},
         {"ReleaseVehicleTuning", l_release_vehicle_tuning},
+        {"GetLabelText", l_get_label_text},
+        {"GetStreetNameFromHashKey", l_get_street_name},
+        {"AddTextEntry", l_add_text_entry},
+        {"AddTextEntryByHash", l_add_text_entry},
         {"GetVehicleTuningSlot", l_get_vehicle_tuning_slot},
+        {"GetVehicleTuningKit", l_get_vehicle_tuning_kit},
         {"SetVehicleTuningPart", l_set_vehicle_tuning_part},
         {"GetTuningPartSlot", l_get_tuning_part_slot},
         {"GetVehicleDrivetrain", l_get_vehicle_drivetrain},
@@ -4547,6 +4651,7 @@ void stopResource(const std::string& nameIn) {
     if (g_env.clearBones) g_env.clearBones(name);
     if (g_env.idleCamResourceStopped) g_env.idleCamResourceStopped(name);
     native_interactions::resourceStopped(name.c_str());
+    g_interfaceAsks.ownerStopped(name);
     if (g_env.bodyResourceStopped) g_env.bodyResourceStopped(name);
     if (g_env.vehicleJobsResourceStopped) g_env.vehicleJobsResourceStopped(name);
     if (g_env.effectsResourceStopped) g_env.effectsResourceStopped(name);
@@ -4555,6 +4660,11 @@ void stopResource(const std::string& nameIn) {
     if (name == g_voiceOwner) {  // its voice goes with it: no resource drives voice, the microphone closes
         voice::scripted() = voice::Scripted{};
         g_voiceOwner.clear();
+    }
+    for (auto t = g_textEntries.begin(); t != g_textEntries.end();) {
+        if (t->second != name) { ++t; continue; }
+        map_text::drop(t->first);
+        t = g_textEntries.erase(t);
     }
     for (auto c = g_commands.begin(); c != g_commands.end();) c = c->second == name ? g_commands.erase(c) : std::next(c);
     g_keys.erase(std::remove_if(g_keys.begin(), g_keys.end(), [&](const KeyMap& k) { return k.res == name; }), g_keys.end());
@@ -5087,6 +5197,8 @@ std::string gameMouseBlockedBy() {
         if (v->blockMouse) return v->name;
     return "";
 }
+
+const gamehud::Asks& interfaceAsks() { return g_interfaceAsks; }
 
 std::vector<Usage> usage() {
     std::vector<Usage> out;

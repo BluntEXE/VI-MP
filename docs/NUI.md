@@ -560,10 +560,11 @@ saying why. The frame drawing gives way to the overlay window when:
   see);
 - the device is removed, or anything of ours throws (an access violation included) while drawing: caught on the
   render thread, the hooks then pass everything through;
-- the last session that tried it never confirmed it: before hooking, vimp.dll leaves `vimp-nui-frame-trial.txt`
-  beside itself and deletes it after 600 frames drawn (or when it gives up or the game closes cleanly). If the game crashed,
-  froze or was killed before that, the file is still there at the next start and the pages go to the overlay
-  window until it is deleted (vimp.log says so).
+- the last three sessions that tried it never confirmed it: before hooking, vimp.dll leaves `vimp-nui-frame-trial.txt`
+  in the client's data folder and deletes it after 600 frames drawn (or when it gives up or the game closes cleanly). If
+  the game crashed, froze or was killed before that, the file is still there at the next start, with the number of such
+  sessions in a row: the frame drawing is tried again, and after three the pages go to the overlay window until the file
+  is deleted (vimp.log says so).
 
 A capture resize can retire a shared section before the game opens its announcement. Both readers skip obsolete
 pictures and wait up to 750 ms for a usable section if the name is missing. A persistent miss or any other mapping

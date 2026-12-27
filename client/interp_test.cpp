@@ -411,6 +411,22 @@ int main(int argc, char** argv) {
           "leave suspension travel in both directions even when the frame allows a larger step");
     check(interp::bikeRise(-1, .2f, .2f, 2.4f) == 2.5f && interp::bikeRise(3, .2f, .2f, 1) == 3,
           "follow an actual rise without slowing a faster one");
+    {
+        // Its springs taken away each frame, it falls by what gravity adds to the speed it is given.
+        auto sinks = [](float fps, bool lift) {
+            float dz = 0;
+            for (int i = 0; i < static_cast<int>(fps * 3); ++i) {
+                const float vz = lift ? interp::unsink(0, dz) : 0.0f;
+                dz -= (vz - 9.8f / fps) / fps;
+            }
+            return dz;
+        };
+        check(sinks(30, false) > .5f && sinks(60, false) > .4f, "nothing holds it: it sinks");
+        check(sinks(30, true) < .07f && sinks(60, true) < .05f && sinks(144, true) < .035f, "it keeps its height within a few cm");
+        check(interp::unsink(-.3f, .01f) == -.3f && interp::unsink(-.3f, -.2f) == -.3f && interp::unsink(-.3f, 2) == -.3f && interp::unsink(-.3f, NAN) == -.3f,
+              "left alone: at its height, above it, or on another ground");
+        check(interp::unsink(2, .2f) == 2 && interp::unsink(0, .5f) == 1.2f, "never slower than it rises, and gently");
+    }
     check(interp::bikeRise(0, 0, .2f, 1) == 0 && interp::bikeRise(0, .2f, .02f, 1) == 0 &&
           interp::bikeRise(0, .2f, .2f, -1) == 0, "no rise for a flat pitch, a small gap or a descent");
     check(interp::bikeOverspeed(61 * 30, 30) && !interp::bikeOverspeed(35 * 30, 30) &&

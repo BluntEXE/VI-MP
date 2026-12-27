@@ -90,8 +90,10 @@ touched. `--save` starts from your own save instead (past the prologue the map o
 objectives come with it). In freeroam the story's missions and the side characters' jobs are off the map, the
 minimap and the pause map's Story list; shops, races, robberies and the other activities stay. The prologue stays ended
 after a death too: you stay where the game, or the server, brought you back.
-The world has only players by default. The server decides in its `server.cfg`: `vimp_npc_dense` and `vimp_traffic_dense`
-(0 to 100) bring the game's own people and traffic, and with `vimp_worldsync` on they are the same for every player.
+The world has only players by default. The people and cars that four of the game's own street scripts make whatever the
+settings say (two compounds, street encounters and street robberies) are deleted too. The server decides in its
+`server.cfg`: `vimp_npc_dense` and `vimp_traffic_dense` (0 to 100) bring the game's own people and traffic, and with
+`vimp_worldsync` on they are the same for every player.
 
 ## Updates: Stable and Beta
 

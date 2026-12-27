@@ -196,9 +196,14 @@ The default timeout is 5,000 ms unless the server replicates `vimp_callback_time
 | `GetEntityModelNameHash(e)` | `e: entity` | `integer` (joaat, 32 bits) or `nil` | The joaat of the model's **name**, which the game keeps beside the 64-bit key (e.g. `GetHashKey('dinghy')`). Lets a script match a 64-bit key with a model name list. Read-only. |
 | `GetLoadedVehicleModels()` | — | `{ { key, nameHash, count }, ... }` | Every vehicle model in the game's vehicle pool now, once each: 64-bit `key`, name joaat `nameHash`, `count` vehicles using it. Read-only. |
 | `GetGroundZFor_3dCoord(x, y, z)` / `GetGroundZFor3dCoord` | `x, y, z` (**meters**, or `vector3`; `z` default `1000.0`) | `found: bool, groundZ: number` (**meters**) | Probes ground elevation below `(x, y, z)`. |
+| `GetWorldCoordFromScreenCoord(x, y)` | `x, y: number`, `0` to `1` from the top left of the screen | `world: vector3, normal: vector3` | What lies under a point of the screen: its place on the camera's near plane, and the direction from the camera through it. Add the direction times a distance, or cast a ray along it. |
+| `GetLabelText(label)` | `label: string` (a label's name) or `integer` (its hash) | `string` | One of the game's own texts, in the game's language, such as the name behind `GetEntityLabelHash`. `'NULL'` when the game has none, as in FiveM. |
+| `GetStreetNameFromHashKey(code)` | `code: integer`, from `GetStreetNameAtCoord` | `string` | The street's name, or `''` for a code that is no street. |
+| `AddTextEntry(label, text)` / `AddTextEntryByHash(hash, text)` | `label: string` (hashed, as in FiveM) or `hash: integer`, `text: string` (UTF-8, up to 4,095 bytes) | `boolean` | Gives a label of the game a text: a label of your own, or one of the game's, whose text it replaces wherever the game asks for it from then on. Undone when the resource stops. The game keeps 2,048 such labels and 4 MB of different texts until it closes; `false` when there is no room, the text is not UTF-8 or the game build is not known. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: entity`, `last?: boolean` | `entity` (`0` if none) | Current vehicle or local player's last vehicle. |
 | `GetVehicleTuning(vehicle)` | Vehicle handle | Table or `nil, reason` | Read [the current kit, fitted items and available parts](#vehicle-tuning). |
 | `GetVehicleTuningSlot(vehicle, slot)` | Handle, nonzero slot hash | Item hash, `0` for empty or `nil, reason` | Read one slot without enumerating all its alternatives. |
+| `GetVehicleTuningKit(vehicle)` | Vehicle handle | `kit, preset` (hashes) or `nil, reason` | Only the kit and the preset, without reading any part: for a check over many vehicles, such as which ones are police cars. |
 | `SetVehicleTuningPart(vehicle, slot, item)` | Handle, slot hash, item hash or `0` to remove | `true` or `nil, reason` | Queue a local change. Read the slot back after the game has processed it. |
 | `GetTuningPartSlot(item)` | Item hash | Slot hash or `nil` | Find the slot an item fits in, without a vehicle. |
 | `CaptureVehicleTuning(vehicle)` | Vehicle handle | Integer token and snapshot, or `nil, reason` | Capture settled parts in this resource for a later refit. |
@@ -1039,6 +1044,21 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 - **`local lx, ly, rx, ry = GetGamepadAxes()`** (client Lua) reads the left and right sticks from the same merged controller as `GetGamepadButtons()`. Each axis ranges from -1 to 1 with positive X to the right and positive Y up. Apply a dead zone in your resource. A focused page can read the sticks even when game actions are disabled. An unfocused game or a disconnected controller returns `nil`. Check for the function on older clients.
 - **`GetGamepadButtons()`** (VI:MP): the controller's buttons as XInput's `wButtons` bits (`XINPUT_GAMEPAD_*`: d-pad up `0x1`, down `0x2`, left `0x4`, right `0x8`, Start `0x10`, Back `0x20`, LB `0x100`, RB `0x200`, A `0x1000`, B `0x2000`, X `0x4000`, Y `0x8000`), or `nil` when no controller is connected or the game is not in front. Every pad the client reads, merged (XInput pads, and under larp the SDL ones, PlayStation pads included), never blocked: it works while a page holds the keyboard, when the game's d-pad, A and B are blocked and `IsControlPressed` sees nothing. Poll it each frame to drive a menu with the pad. `pad=` in `vimp.ini` does not apply to it.
 - **`SetGameMouseBlocked(on)`** (VI:MP): while `true` the game reads no mouse: the camera does not turn, and clicks and the wheel do not reach it, from the next frame until `false` or the resource stops. The page's own cursor keeps moving. A page that holds the cursor *without* `SetNuiFocusKeepInput` gets this without asking; call it for a page that keeps the game's input (`SetNuiFocusKeepInput(true)` + `SetNuiFocus(false, true)`, with `SetGameKeyboardBlocked(true)` for the keys) or for a resource that drags or aims with the mouse itself. VI:MP filters what the game reads: its raw mouse (`GetRawInputData`, `GetRawInputBuffer`) and its button polls (`GetAsyncKeyState`), in the game's and the layer's modules; `vimp.log` says which of these the game used and what was held back ([NUI.md](NUI.md#in-game-mode-always-on), point 4). Guard the call (`if SetGameMouseBlocked then ... end`) for older clients.
+- **`SetGameInterfaceOption(option, value)`** (VI:MP): holds one option of the player's own Interface settings (Settings > UI) while the resource runs. The player cannot change it meanwhile, and their own choice comes back with `nil`, when the resource stops or when they leave. Returns `true`, or `false` and `unknown option`, `invalid value` or `not available` (an older client). `true` means it was asked: only game build 1.0.2.1 is changed. When two resources hold the same option, the latest to ask wins; both come before the server's `vimp_game_*` packs.
+
+  ```lua
+  -- the game's compass only for who carries one
+  SetGameInterfaceOption('compass', hasCompass and 'on' or 'off')
+  ```
+
+  | Values | Options |
+  |---|---|
+  | `'on'`, `'off'` (or `true`, `false`) | `vitals`, `wanted_stars`, `alerts`, `money`, `vehicle_info`, `weapon_preview`, `ammo`, `threats`, `damage_zones`, `interaction_markers`, `gps_route`, `altimeter`, `center_dot`, `hit_markers`, `aim_messages`, `area_discovery`, `area_name`, `street_names`, `news_feed`, `criminal_profile`, `relationship`, `help_messages`, `tips`, `objective`, `mission_updates`, `phone_notifications`, `progress`, `activity_scoreboard`, `activity_messages`, `activity_timer`, `controls`, `minigame_interface`, `corner_interactions`, `persistent_controls` |
+  | the same, or `0` to `2` as the game numbers them (`0` is always on; for the compass `1` is dynamic, `2` off) | `minimap`, `compass`, `gps_next_turn`, `world_markers`, `door_markers` |
+  | `0` default, `1` large | `minimap_size`, `reticle_size` |
+  | `0` to `3` (the place in the menu's list, from 0) | `reticle_shape`, `trajectory` (`'off'` is its last one, always off) |
+
+  The options that help to read the screen (language, text size, colours, subtitles) are left out on purpose.
 
 ### Keys reserved by VI:MP / game layers (avoid binding these in resources)
 

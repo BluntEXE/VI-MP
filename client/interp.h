@@ -272,6 +272,17 @@ inline float bikeRise(float vz, float pitch, float dz, float targetVz) {
     return std::max(vz, std::min(2.5f, targetVz + 2.0f * dz));
 }
 
+// Writing a car's angles takes away what its springs hold it up with in that frame, so one whose angles are written frame
+// after frame sinks: 0 cm under its driver's height in the seconds with none, 6 in those with half, 15.5 in those with nearly
+// all (1,826 seconds of players' logs, on all wheels, going over 3 m/s). There it stayed, as it was lifted from 15 cm on only; and from 12 cm
+// on it is no longer turned by a push, so its angles were written all the more. It gets the height back as it loses it.
+// dz: its pose's height less its own.
+constexpr float kSinkFromM = 0.02f, kSinkMostM = 0.6f;
+inline float unsink(float vz, float dz) {
+    if (!(dz > kSinkFromM && dz < kSinkMostM)) return vz;
+    return std::max(vz, std::min(1.2f, 8.0f * (dz - kSinkFromM)));
+}
+
 // Project onto the rider's direction. Ignore sideways movement and
 // small differences while the bike is being advanced by hand.
 inline bool bikeOverspeed(float dot, float speed) {

@@ -34,7 +34,8 @@ float sweat(EntityRef ped);
 void set_sweat(EntityRef ped, float amount);
 // How rested it is, and the most it can be (0 when the game keeps none for it); `rest` gives it all of it back.
 float stamina(EntityRef ped);
-void set_running(EntityRef ped, bool sprint);  // into the running motion in this frame; its order stays
+void set_running(EntityRef ped, bool sprint);
+void set_walking(EntityRef ped);  // into the running motion in this frame; its order stays
 float most_stamina(EntityRef ped);
 void rest(EntityRef ped);
 

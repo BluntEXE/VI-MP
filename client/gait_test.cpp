@@ -25,6 +25,11 @@ int main() {
     check(!runJumpDue(0, 0) && !runJumpDue(0.02f, 449), "a running copy waits for its player to leave the ground");
     check(runJumpDue(0.021f, 0) && runJumpDue(-0.5f, 450), "it jumps when its player rises, or after 450 ms");
     check(!runJumpStale(500) && runJumpStale(700), "a jump it could not play in time is not played late");
+    check(!runJumpAgain(0, 119) && runJumpAgain(0, 120), "a moving jump that did not start is told again after 120 ms");
+    check(!runJumpAgain(1, 239) && runJumpAgain(1, 240) && !runJumpAgain(2, 399), "twice at most, before the arc at 400 ms");
+    check(runJumpHeld(1, true, false, 900, 800) && !runJumpHeld(1, true, false, 920, 800), "a jump started late is held as much longer");
+    check(!runJumpHeld(0, true, false, 800, 800) && !runJumpHeld(1, true, true, 810, 800) && !runJumpHeld(1, false, false, 810, 800),
+          "not held longer: started at once, landed, or never jumped");
     check(standingJumpGain(0) == 10 && standingJumpGain(3) * 3 == 1.5f, "bounded horizontal jump correction");
     check(standingJumpVz(0.25f, -0.4f) > 0, "late takeoff can still rise as sender starts descending");
     check(standingJumpVz(0.0f, 0.0f) == 0, "no lift at a matched apex");
@@ -206,6 +211,14 @@ int main() {
         }
 
         // RunKick: a copy needs 1.5 s to get into a run (still slow after 1.4 s in the log), and is put at its player's place, standing, past 8 m.
+        {
+            RunKick k;
+            check(!k.keeps(false, 1000), "RunKick: one that does not run is put there as before");
+            check(k.keeps(true, 1000), "RunKick: a running copy put at its player keeps its run");
+            check(!k.keeps(true, 2400), "RunKick: there again within 2.5 s, it does not run for another reason: reset");
+            check(k.keeps(true, 2500), "RunKick: and the one after that keeps it again");
+            check(k.keeps(true, 5000), "RunKick: a placing long after the last keeps it");
+        }
         // From such a placing on, its player at full speed.
         auto sprint = [](float mps, bool kick, int& places) {
             RunKick k;
@@ -239,6 +252,16 @@ int main() {
         check(kick.due(true, 0.5f, 7, 7, 3, 1000) && !kick.due(true, 0.5f, 7, 7, 3, 2000) && kick.due(true, 0.5f, 7, 7, 3, 2500), "at most every 1.5 s");
         check(!kick.looks(2600) && kick.looks(3000) && !kick.looks(3100), "looked at once, half a second on");
 
+        // To the spot of a player who stands: in time, and not past it.
+        check(near(spotPace(0), 0) && near(spotPace(NAN), 0) && near(spotPace(20), kSpotMostMps), "no way left, a bad one, the most");
+        bool stopsThere = true;
+        for (float left = 0.2f; left < 6.0f; left += 0.1f) stopsThere = stopsThere && brakePath(spotPace(left)) + 0.3f * spotPace(left) <= left + 0.01f;
+        check(stopsThere, "slow enough to stop at the spot from anywhere");
+        float at = 5.0f, secs = 0.0f;
+        for (; at > 0.6f && secs < 9.0f; secs += 0.02f) at -= spotPace(at) * 0.02f;
+        check(secs < 1.8f, "5 m in under 2 s (3 at a walk)");
+        check(!hurries(1.1f, 0) && hurries(1.5f, 1) && !hurries(1.5f, 4) && !hurries(6.5f, 0) && !hurries(NAN, 0), "only from some way off, and not one that is faster");
+
         // SlowRun: what the two copies did, and what must not count.
         auto run = [](SlowRun& s, float own, float player, uint64_t from, uint64_t ms, int out[3], bool told = true) {
             for (uint64_t t = from; t < from + ms; t += 16) ++out[s.step(told, own, player, t)];
@@ -265,6 +288,35 @@ int main() {
         check(k[SlowRun::REMAKE] == 0, "rested and running again: starts over");
         SlowRun odd;
         check(odd.step(true, NAN, 5, 1000) == SlowRun::NONE && odd.step(true, 3, NAN, 1016) == SlowRun::NONE, "not on a bad speed");
+    }
+    {
+        // A walk of 1.3 m/s, its copy 2.4 m behind, on legs that make `share` of the speed its pace is for, with 0.3 s to answer.
+        struct Out { float behind, blend, most; };
+        auto walk = [](float share, float behind, int ms, bool blocked = false) {
+            WalkPace w;
+            float own = 0.0f, blend = 1.0f, most = 0.0f;
+            for (int t = 0; t < ms; t += 16) {
+                const float told = std::fmin(behind >= 0 ? catchPace(1.3f, behind) : 1.3f + 0.6f * behind, walkCap(1.3f, behind, 1.25f));
+                blend = w.step(true, blendFor(told), told, own, behind, 1000 + t);
+                most = std::fmax(most, blend);
+                const float goes = blend <= 1.0f ? 1.9f * blend : blend <= 1.4f ? 1.9f + (blend - 1.0f) : 2.3f + 2.7f * (blend - 1.4f);
+                own += ((blocked ? 0.0f : share * goes) - own) * 0.016f / 0.3f;
+                behind += (1.3f - own) * 0.016f;
+            }
+            return Out{behind, blend, most};
+        };
+        Out o = walk(0.74f, 2.4f, 7000);
+        check(o.behind < 0.6f && o.behind > -0.5f, "a limping copy 2.4 m behind is with its player in 7 s (it was 1.4 m behind)");
+        check(o.most <= WalkPace::kTopBlend, "never past a brisk walk");
+        o = walk(0.74f, 2.4f, 30000);
+        check(std::fabs(o.behind) < 0.5f, "and stays with them: no running past, no swinging");
+        o = walk(1.0f, 2.4f, 7000);
+        check(o.behind < 0.6f && o.behind > -0.4f && o.most < 1.25f, "a copy that walks well is given next to nothing");
+        o = walk(1.0f, 0.5f, 3000, true);
+        check(o.most < 1.1f, "one held by a wall is not pushed");
+        WalkPace w;
+        check(w.step(false, 2.5f, 5, 3, 2, 1000) == 2.5f && w.step(true, 1.0f, NAN, 1, 1, 1016) == 1.0f && w.step(true, 1.8f, 3, 1.5f, 2, 1032) == 1.8f,
+              "a run, a bad speed or a faster pace: left as they are");
     }
     std::printf("gait_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
