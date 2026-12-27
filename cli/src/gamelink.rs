@@ -13,7 +13,7 @@
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use crate::update::{self, Json};
@@ -31,7 +31,8 @@ fn hex64(s: &str) -> bool {
 
 /// The token and the Discord name this PC is linked with, if it is.
 pub fn linked() -> Option<(String, String)> {
-    let text = std::fs::read_to_string(file()?).ok()?;
+    let path = file()?;
+    let text = read_link(&path).ok()?;
     let mut lines = text.lines();
     let token = lines.next()?.trim().to_string();
     let name = lines.next().unwrap_or("").trim().to_string();
@@ -40,10 +41,89 @@ pub fn linked() -> Option<(String, String)> {
 
 fn keep(token: &str, name: &str) -> Result<(), String> {
     let f = file().ok_or("no data folder")?;
-    if let Some(d) = f.parent() {
-        let _ = std::fs::create_dir_all(d);
+    write_link(&f, format!("{token}\n{name}\n").as_bytes())
+        .map_err(|e| format!("could not keep the link in {}: {e}", f.display()))
+}
+
+#[cfg(not(unix))]
+fn write_link(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    if let Some(d) = path.parent() { std::fs::create_dir_all(d)?; }
+    std::fs::write(path, data)
+}
+
+#[cfg(not(unix))]
+fn read_link(path: &Path) -> std::io::Result<String> {
+    std::fs::read_to_string(path)
+}
+
+/// This application's private data directory, not the user's XDG base itself.
+#[cfg(unix)]
+fn private_dir(path: &Path) -> std::io::Result<&Path> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    let dir = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+    let meta = std::fs::symlink_metadata(dir)?;
+    if !meta.is_dir() { return Err(std::io::ErrorKind::InvalidInput.into()); }
+    if meta.permissions().mode() & 0o777 != 0o700 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
     }
-    std::fs::write(&f, format!("{token}\n{name}\n")).map_err(|e| format!("could not keep the link in {}: {e}", f.display()))
+    Ok(dir)
+}
+
+#[cfg(unix)]
+fn write_link(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir = private_dir(path)?;
+    let temp = dir.join(format!(".discord-link-{}.tmp", random_hex()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&temp)?;
+    let result = file.write_all(data).and_then(|_| file.sync_all()).and_then(|_| std::fs::rename(&temp, path));
+    if result.is_err() { let _ = std::fs::remove_file(&temp); }
+    result
+}
+
+#[cfg(unix)]
+fn read_link(path: &Path) -> std::io::Result<String> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    // Don't create an empty data directory on every `status`. Refuse soft and hard links.
+    let meta = std::fs::symlink_metadata(path)?;
+    if !meta.is_file() || meta.nlink() != 1 { return Err(std::io::ErrorKind::InvalidInput.into()); }
+    private_dir(path)?;
+    let mut file = std::fs::File::open(path)?;
+    let opened = file.metadata()?;
+    if (opened.dev(), opened.ino(), opened.nlink()) != (meta.dev(), meta.ino(), 1) {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    }
+    if opened.permissions().mode() & 0o777 != 0o600 {
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    let mut text = String::new();
+    file.read_to_string(&mut text)?;
+    Ok(text)
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn token_storage_is_private_on_first_link_relink_and_legacy_read() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+    let root = std::env::temp_dir().join(format!("vimp-link-test-{}", random_hex()));
+    let path = root.join("VIMP").join("discord-link.txt");
+    let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+    write_link(&path, b"fixture").unwrap();
+    assert_eq!(mode(path.parent().unwrap()), 0o700);
+    assert_eq!(mode(&path), 0o600);
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_eq!(read_link(&path).unwrap(), "fixture");
+    assert_eq!(mode(&path), 0o600);
+    let sentinel = root.join("sentinel");
+    std::fs::write(&sentinel, "unrelated").unwrap();
+    std::fs::remove_file(&path).unwrap();
+    symlink(&sentinel, &path).unwrap();
+    assert!(read_link(&path).is_err());
+    write_link(&path, b"new fixture").unwrap();
+    assert_eq!(mode(&path), 0o600);
+    assert_eq!(read_link(&path).unwrap(), "new fixture");
+    assert_eq!(std::fs::read_to_string(&sentinel).unwrap(), "unrelated");
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 fn forget() {

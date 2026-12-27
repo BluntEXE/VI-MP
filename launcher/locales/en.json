@@ -105,7 +105,7 @@
   "set.runtime.hint.linux": "Found by itself. PengVIn is the game program that runs natively on Linux; the Windows ones (larp, VIctory, Darner) would need Wine and are not offered yet. Custom: runtime_command and runtime_mods in config.ini.",
   "set.console.hint.linux": "Automatic leaves PengVIn's own setting (title.console in its config.toml). Pick Series S or Series X to set it for the game VI:MP starts.",
   "set.base_save.hint.linux": "Freeroam starts from a new game in a save folder of its own for each player name (your PengVIn saves are not touched). Base save (experimental): a base-save folder beside vimp is put in that folder at every start, so the map opens, but the story comes with it.",
-  "set.game.hint.linux": "game_scarlett_master.exe (1.0.2.1). Empty: the title folder in PengVIn's config.toml (game under [title]).",
+  "set.game.hint.linux": "game_scarlett_master.exe (1.0.2.1). Empty: the title folder in PengVIn's config.toml (top-level game key).",
   "set.larp.linux": "PengVIn program or folder",
   "set.larp.linux.hint": "Leave empty to find PengVIn by itself (on your PATH, or in ~/.local/share/PengVIn).",
   "opt.runtime.pengvin": "PengVIn (Linux)",

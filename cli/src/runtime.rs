@@ -46,6 +46,12 @@ pub enum Family {
 }
 
 impl Family {
+    // A custom layer is an explicit command, never an auto-detected Windows executable.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn native_linux(self, requested: Option<Self>) -> bool {
+        self == Self::PengVin || (self == Self::Custom && requested == Some(Self::Custom))
+    }
+
     pub fn word(self) -> &'static str {
         match self {
             Family::Larp => "larp",
@@ -289,34 +295,23 @@ fn pengvin_mods() -> PathBuf {
     mods_from_config(&pengvin_config(), &xdg("XDG_DATA_HOME", ".local/share").unwrap_or_default().join("PengVIn"))
 }
 
-fn mods_from_config(text: &str, data: &Path) -> PathBuf {
-    let mut in_title = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            in_title = line == "[title]";
-        } else if in_title {
-            let value = line.strip_prefix("mods").and_then(|v| v.trim_start().strip_prefix('=')).map(|v| v.trim().trim_matches('"'));
-            if let Some(v) = value.filter(|v| !v.is_empty()) {
-                return PathBuf::from(v);
-            }
-        }
+/// PengVIn paths use ordinary TOML strings (including quoted keys, escapes and end-of-line comments).
+fn config_path_value(text: &str, keys: &[&str]) -> Option<PathBuf> {
+    let table = text.parse::<toml::Table>().ok()?;
+    let (first, rest) = keys.split_first()?;
+    let mut value = table.get(*first)?;
+    for key in rest {
+        value = value.get(*key)?;
     }
-    data.join("mods")
+    value.as_str().filter(|s| !s.is_empty()).map(PathBuf::from)
+}
+
+fn mods_from_config(text: &str, data: &Path) -> PathBuf {
+    config_path_value(text, &["title", "mods"]).unwrap_or_else(|| data.join("mods"))
 }
 
 fn saves_from_config(text: &str, data: &Path) -> PathBuf {
-    let mut in_paths = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') {
-            in_paths = line == "[paths]";
-        } else if in_paths {
-            let value = line.strip_prefix("saves").and_then(|v| v.trim_start().strip_prefix('=')).map(|v| v.trim().trim_matches('"'));
-            if let Some(v) = value.filter(|v| !v.is_empty()) {
-                return PathBuf::from(v);
-            }
-        }
-    }
-    data.join("saves")
+    config_path_value(text, &["paths", "saves"]).unwrap_or_else(|| data.join("saves"))
 }
 
 fn pengvin_saves() -> PathBuf {
@@ -327,9 +322,7 @@ pub const PENGVIN_SAVES_VAR: &str = "VIMP_PENGVIN_SAVES";
 
 /// The title folder PengVIn was given: `game` at the top of its config.toml, before any section.
 fn game_dir_from_config(text: &str) -> Option<PathBuf> {
-    let top = text.lines().map(str::trim).take_while(|l| !l.starts_with('['));
-    let value = top.filter_map(|l| l.strip_prefix("game")).find_map(|v| v.trim_start().strip_prefix('='))?;
-    Some(PathBuf::from(value.trim().trim_matches('"'))).filter(|p| !p.as_os_str().is_empty())
+    config_path_value(text, &["game"])
 }
 
 pub const GAME_EXE: &str = "game_scarlett_master.exe";
@@ -1625,6 +1618,30 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn linux_family_is_an_allowlist() {
+        for f in [Family::Larp, Family::Victory, Family::Suspect, Family::Bogdy, Family::Darner] {
+            assert!(!f.native_linux(None));
+            assert!(!f.native_linux(Some(f)));
+        }
+        assert!(Family::PengVin.native_linux(None));
+        assert!(!Family::Custom.native_linux(None));
+        assert!(Family::Custom.native_linux(Some(Family::Custom)));
+    }
+
+    #[test]
+    fn pengvin_paths_accept_toml_quoting_and_comments() {
+        let config = r#"game = '/games/first # 1' # ok
+[title] # comment
+mods = "/mods/folder\u0020one"
+[paths]
+saves = '/backup/one two'
+"#;
+        assert_eq!(game_dir_from_config(config).unwrap(), Path::new("/games/first # 1"));
+        assert_eq!(mods_from_config(config, Path::new("/other")), Path::new("/mods/folder one"));
+        assert_eq!(saves_from_config(config, Path::new("/other")), Path::new("/backup/one two"));
+        assert!(game_dir_from_config("game = 12").is_none());
+    }
     #[test]
     fn pengvin_title_folder_is_the_top_level_game_key() {
         assert_eq!(game_dir_from_config("game = \"/x/y z\"\n[title]\ngame = \"/no\"\n"), Some(PathBuf::from("/x/y z")));

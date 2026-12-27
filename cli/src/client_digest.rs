@@ -76,6 +76,16 @@ fn load(dir: &Path) -> Result<BTreeMap<String, String>, String> {
     Ok(parse(&text))
 }
 
+/// True only when an existing release manifest positively identifies the file, not for untracked overrides.
+#[cfg(target_os = "linux")]
+pub(crate) fn recorded_match(dir: &Path, key: &str, path: &Path) -> Result<bool, String> {
+    let record = load(dir)?;
+    match record.get(key) {
+        Some(hash) => Ok(sha256_file(path)? == *hash),
+        None => Ok(false),
+    }
+}
+
 /// Maps a destination file name (in mods or beside the layer) to the manifest key.
 pub fn tracked_key(file_name: &str) -> Option<&'static str> {
     TRACKED.iter().copied().find(|k| k.rsplit('/').next() == Some(file_name))

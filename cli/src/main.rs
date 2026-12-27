@@ -53,6 +53,7 @@ mod ingame;
 mod nui;
 #[cfg(windows)]
 mod nui_surface;
+#[cfg(any(windows, target_os = "linux"))]
 mod window;
 
 use std::collections::BTreeMap;
@@ -234,12 +235,15 @@ impl Ctx {
     /// The game layer: --larp (a folder or a program), the config's `larp`, else VIMP_LARP; its family from
     /// --runtime, the config's `runtime`, else found in the folder.
     fn runtime(&self, given: Option<String>, family: Option<String>) -> Result<Runtime, String> {
+        if !cfg!(any(windows, target_os = "linux")) {
+            return Err("This CLI has no native game runtime for this platform; use its native launcher.".into());
+        }
         let want = Family::parse(&family.or_else(|| self.get("runtime")).unwrap_or_default())?;
         let p = given
             .or_else(|| self.get("larp"))
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("VIMP_LARP").map(PathBuf::from).filter(|p| p.exists()));
-        #[cfg(not(windows))]
+        #[cfg(target_os = "linux")]
         let p = p.or_else(|| if matches!(want, None | Some(Family::PengVin)) { runtime::find_pengvin() } else { None });
         let p = match (p, want) {
             (Some(p), _) => p,
@@ -247,8 +251,8 @@ impl Ctx {
             (None, _) => return Err("no game folder: pass --larp DIR or run `vimp config larp DIR` (larp, VIctory or Darner)".into()),
         };
         let rt = Runtime::open(&p, want, self.get("runtime_command"), self.get("runtime_mods"))?;
-        #[cfg(not(windows))]
-        if matches!(rt.family, Family::Larp | Family::Victory | Family::Bogdy | Family::Darner) {
+        #[cfg(target_os = "linux")]
+        if !rt.family.native_linux(want) {
             return Err(format!(
                 "{} is a Windows layer that runs under Wine or Proton, and this is the native Linux VI:MP: its client is not the Windows vimp.asi. \
                  Use the Windows release of VI:MP in the same Wine prefix, or point --larp at a PengVIn install",
@@ -1232,12 +1236,15 @@ fn cmd_discord(a: &mut Args) -> ExitCode {
             Some((_, name)) => println!("linked to Discord as {name}"),
             None => println!("not linked: `vimp discord link` opens the browser"),
         },
+        #[cfg(any(windows, target_os = "linux"))]
         "link" => match gamelink::link(&window::hub_base(), window::open_url) {
             Ok(name) => println!("linked to Discord as {name}"),
             Err(e) => return fail(e),
         },
+        #[cfg(not(any(windows, target_os = "linux")))]
+        "link" => return fail("Use the native launcher for this platform to link Discord."),
         "unlink" => {
-            gamelink::unlink(&window::hub_base());
+            gamelink::unlink(&hub::base(Ctx::load().get("resources_hub")));
             println!("unlinked");
         }
         _ => return fail("usage: vimp discord [status|link|unlink]"),
@@ -2604,7 +2611,13 @@ fn open_link(_: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
+fn open_window(_: bool) -> ExitCode {
+    print!("{USAGE}");
+    ExitCode::from(2)
+}
+
+#[cfg(target_os = "linux")]
 fn open_window(from_explorer: bool) -> ExitCode {
     match window::run(from_explorer, None) {
         Ok(()) => ExitCode::SUCCESS,

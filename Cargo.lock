@@ -2378,6 +2378,7 @@ dependencies = [
  "ed25519-dalek",
  "embed-resource",
  "tao",
+ "toml",
  "vimp-proto",
  "webview2-com",
  "windows",

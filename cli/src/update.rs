@@ -328,14 +328,16 @@ pub struct Release {
 pub enum Target {
     Windows,
     Linux,
+    Unsupported,
 }
 
 impl Target {
-    pub const NATIVE: Target = if cfg!(windows) { Target::Windows } else { Target::Linux };
+    pub const NATIVE: Target = if cfg!(windows) { Target::Windows } else if cfg!(target_os = "linux") { Target::Linux } else { Target::Unsupported };
 
     fn wants(self, name: &str) -> bool {
         let n = name.to_ascii_lowercase();
         match self {
+            Target::Unsupported => false,
             Target::Windows => n.ends_with("-windows-x64.zip"),
             Target::Linux => n.starts_with("vi-mp-client-") && n.ends_with("-linux-x64.tar.gz"),
         }
@@ -343,15 +345,17 @@ impl Target {
 
     fn missing(self) -> &'static str {
         match self {
+            Target::Unsupported => "native client archive for this platform",
             Target::Windows => "Windows zip",
             Target::Linux => "Linux client archive",
         }
     }
 
-    fn program(self) -> &'static str {
+    fn program(self) -> Option<&'static str> {
         match self {
-            Target::Windows => "vimp.exe",
-            Target::Linux => "vimp",
+            Target::Unsupported => None,
+            Target::Windows => Some("vimp.exe"),
+            Target::Linux => Some("vimp"),
         }
     }
 }
@@ -462,7 +466,7 @@ enum Origin {
 
 /// Where a release's files are, or why they are refused. Its addresses must be those of the version it says it is:
 /// otherwise an old release could be passed off as a new one.
-fn origin(rel: &Release, test: bool) -> Result<Origin, String> {
+fn origin_for(target: Target, rel: &Release, test: bool) -> Result<Origin, String> {
     if test {
         return Ok(Origin::Test);
     }
@@ -482,8 +486,13 @@ fn origin(rel: &Release, test: bool) -> Result<Origin, String> {
         return refused(&format!("{name} is not on {REPO}'s releases or on {HOST} ({url})"));
     }
     // The signature covers the zip's name and hash, so the version in the name is what makes it this version's.
-    if rel.asset != format!("VI-MP-{}-windows-x64.zip", rel.tag) {
-        return refused(&format!("{} is not the Windows zip of {}", rel.asset, rel.tag));
+    let canonical = match target {
+        Target::Windows => format!("VI-MP-{}-windows-x64.zip", rel.tag),
+        Target::Linux => format!("VI-MP-client-{}-linux-x64.tar.gz", rel.tag),
+        Target::Unsupported => return refused("no native release archive for this platform"),
+    };
+    if rel.asset != canonical {
+        return refused(&format!("{} is not the {} of {}", rel.asset, target.missing(), rel.tag));
     }
     Ok(Origin::Signed)
 }
@@ -725,9 +734,33 @@ pub fn releases() -> Result<Vec<Release>, String> {
 
 // ---- download -----------------------------------------------------------------------------------
 
-fn work_dir(tag: &str) -> PathBuf {
-    let tag: String = tag.chars().filter(|c| c.is_ascii_alphanumeric() || ".-_".contains(*c)).collect();
-    std::env::temp_dir().join("vimp-update").join(tag)
+/// Only the owner of this exclusively created directory cleans it up. Never reuse a tag as a shared directory.
+struct Stage(PathBuf);
+
+impl Stage {
+    fn new() -> Result<Self, String> {
+        let mut opts = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            opts.mode(0o700);
+        }
+        for _ in 0..8 {
+            let path = std::env::temp_dir().join(format!("vimp-update-{}", crate::gamelink::random_hex()));
+            match opts.create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(format!("cannot create a private update directory: {e}")),
+            }
+        }
+        Err("cannot reserve an update directory".into())
+    }
+}
+
+impl Drop for Stage {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// The release's SHA256SUMS.txt, if it has one, with its signature checked when `origin` asks for it.
@@ -759,13 +792,10 @@ fn fetch_small(url: &str, name: &str) -> Result<Vec<u8>, String> {
 
 /// Downloads the release's zip; `progress(done, total)` while it comes. Refuses an address that `origin`
 /// does, then checks size and SHA-256 (`expected_sha256`): a file that does not match is deleted.
-pub fn download(rel: &Release, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, String> {
-    let sums = fetch_sums(rel, origin(rel, test_mode())?)?;
+fn download(rel: &Release, stage: &Stage, mut progress: impl FnMut(u64, u64)) -> Result<PathBuf, String> {
+    let sums = fetch_sums(rel, origin_for(Target::NATIVE, rel, test_mode())?)?;
     let want = expected_sha256(rel.sha256.as_deref(), sums.as_deref(), &rel.asset)?;
-    let dir = work_dir(&rel.tag);
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    let zip = dir.join("release.zip");
+    let zip = stage.0.join("release.archive");
     let mut child = curl(&rel.url)
         .args(["--max-time", "900", "-o"])
         .arg(&zip)
@@ -797,14 +827,10 @@ pub fn download(rel: &Release, mut progress: impl FnMut(u64, u64)) -> Result<Pat
     let got = std::fs::metadata(&zip).map(|m| m.len()).unwrap_or(0);
     progress(got, rel.size.max(got));
     if rel.size > 0 && got != rel.size {
-        let _ = std::fs::remove_dir_all(&dir);
         return Err(format!("the download is {got} bytes, the release says {}", rel.size));
     }
-    let checked = sha256_file(&zip).and_then(|have| verify(&have, &want, &rel.asset));
-    if checked.is_err() {
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-    checked.map(|()| zip)
+    verify(&sha256_file(&zip)?, &want, &rel.asset)?;
+    Ok(zip)
 }
 
 // ---- SHA-256 (FIPS 180-4), so the check needs no other program ---------------------------------------
@@ -910,8 +936,7 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
 /// Unzips (tar.exe reads zips) and finds the folder with vimp.exe: the zip's root or its one folder.
 pub fn extract(zip: &Path) -> Result<PathBuf, String> {
     let dir = zip.with_file_name("files");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
+    std::fs::create_dir(&dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     let out = tool("tar").arg("-xf").arg(zip).arg("-C").arg(&dir).output().map_err(|e| format!("cannot run tar: {e}"))?;
     if !out.status.success() {
         return Err(format!("cannot unzip the release: {}", String::from_utf8_lossy(&out.stderr).trim()));
@@ -924,7 +949,7 @@ fn release_root(dir: &Path) -> Result<PathBuf, String> {
 }
 
 fn release_root_for(target: Target, dir: &Path) -> Result<PathBuf, String> {
-    let program = target.program();
+    let program = target.program().ok_or("no native release archive for this platform")?;
     if dir.join(program).is_file() {
         return Ok(dir.to_path_buf());
     }
@@ -1035,7 +1060,35 @@ pub struct Installed {
 /// Puts the release's files (`from`) into `to`. All or nothing: if one cannot be written, the ones done
 /// already go back as they were.
 pub fn install(from: &Path, to: &Path) -> Result<Installed, String> {
-    let (done, undo) = put_files(from, to)?;
+    let _lock = install_lock(to)?;
+    // A no-JS release must not re-hash and load the old optional runtime. Check its ownership
+    // before replacing the old manifest. Leave unrelated files (including personal V8 data) alone.
+    let mut undo = Undo::new();
+    #[cfg(target_os = "linux")]
+    if from.join("vimp").is_file() && from.join("mod.toml").is_file() {
+        let key = "v8/libvimp_js.so";
+        let old = to.join(key);
+        if std::fs::symlink_metadata(to.join("v8")).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err("the existing v8 directory is a symbolic link; update stopped without changing it".into());
+        }
+        if !from.join(key).is_file() && std::fs::symlink_metadata(&old).is_ok() {
+            if !std::fs::symlink_metadata(&old).is_ok_and(|m| m.is_file())
+                || !crate::client_digest::recorded_match(to, key, &old)?
+            {
+                return Err(format!("{} is not a verified file of the old release; move it aside before updating", old.display()));
+            }
+            let backup = move_aside(&old)?;
+            undo.push((old, backup));
+        }
+    }
+    let (done, copied) = match put_files(from, to) {
+        Ok(result) => result,
+        Err(e) => {
+            put_back(undo);
+            return Err(e);
+        }
+    };
+    undo.extend(copied);
     if let Err(e) = crate::client_digest::write_digest(to) {
         put_back(undo);
         return Err(format!("{e}. Nothing was changed."));
@@ -1045,7 +1098,18 @@ pub fn install(from: &Path, to: &Path) -> Result<Installed, String> {
 
 /// The same for files that are not a release's (chromium.rs): the client's fingerprints stay as they are.
 pub(crate) fn install_files(from: &Path, to: &Path) -> Result<(), String> {
+    let _lock = install_lock(to)?;
     put_files(from, to).map(|_| ())
+}
+
+/// Keep the file itself in place: the OS releases the lock on exit, including a crash.
+const INSTALL_LOCK: &str = ".vimp-update.lock";
+fn install_lock(to: &Path) -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    let lock = std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false)
+        .open(to.join(INSTALL_LOCK)).map_err(|e| format!("cannot open the update lock: {e}"))?;
+    lock.try_lock().map_err(|e| format!("cannot lock {} for updating (another update may be running): {e}", to.display()))?;
+    Ok(lock)
 }
 
 /// Each new file, with the old one moved aside or None if there was none.
@@ -1065,6 +1129,9 @@ fn put_files(from: &Path, to: &Path) -> Result<(Installed, Undo), String> {
     let mut undo = Undo::new();
     let mut result = Ok(());
     for rel in files(from) {
+        if rel.as_os_str().eq_ignore_ascii_case(INSTALL_LOCK) {
+            continue;
+        }
         let name = rel.display().to_string();
         let file = rel.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
         let dst = to.join(&rel);
@@ -1113,9 +1180,10 @@ fn put_files(from: &Path, to: &Path) -> Result<(Installed, Undo), String> {
 /// The `.old` files a past update left beside vimp.exe and one folder down (the ones still held stay for
 /// next time).
 pub fn clean_old(dir: &Path) {
+    let Ok(_lock) = install_lock(dir) else { return };
     let mut dirs = vec![dir.to_path_buf()];
     if let Ok(rd) = std::fs::read_dir(dir) {
-        dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()));
+        dirs.extend(rd.flatten().map(|e| e.path()).filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())));
     }
     for d in dirs {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
@@ -1127,21 +1195,16 @@ pub fn clean_old(dir: &Path) {
     }
 }
 
-pub fn clean_downloads() {
-    let _ = std::fs::remove_dir_all(std::env::temp_dir().join("vimp-update"));
-}
-
 /// The whole update: download, check, unzip, install into `to`. `progress` gets a line for each step and
 /// (done, total) bytes while downloading.
 pub fn update(rel: &Release, to: &Path, mut step: impl FnMut(&str), progress: impl FnMut(u64, u64)) -> Result<Installed, String> {
     step(&format!("Downloading {} ({:.1} MB)...", rel.asset, rel.size as f64 / 1e6));
-    let zip = download(rel, progress)?;
+    let stage = Stage::new()?;
+    let zip = download(rel, &stage, progress)?;
     step("Checked (SHA-256). Unzipping...");
     let root = extract(&zip)?;
     step("Installing...");
-    let done = install(&root, to)?;
-    clean_downloads();
-    Ok(done)
+    install(&root, to)
 }
 
 #[cfg(test)]
@@ -1533,6 +1596,74 @@ mod tests {
         ] {
             assert!(!on_github(bad), "{bad}");
         }
+    }
+
+    // Legacy fixtures model the Windows release, irrespective of the host running these tests.
+    fn origin(rel: &Release, test: bool) -> Result<Origin, String> {
+        origin_for(Target::Windows, rel, test)
+    }
+
+    #[test]
+    fn signed_origin_binds_platform_and_tag() {
+        let tag = "v0.9.8";
+        let host = "https://updates.vimp.app/download";
+        let mut r = hosted(host, tag);
+        assert!(origin_for(Target::Linux, &r, false).is_err());
+        r.asset = format!("VI-MP-client-{tag}-linux-x64.tar.gz");
+        r.url = format!("{host}/{tag}/{}", r.asset);
+        assert_eq!(origin_for(Target::Linux, &r, false), Ok(Origin::Signed));
+        assert!(origin_for(Target::Windows, &r, false).is_err());
+        assert!(origin_for(Target::Unsupported, &r, false).is_err());
+        for wrong in ["VI-MP-server-v0.9.8-linux-x64.tar.gz", "VI-MP-client-v0.9.7-linux-x64.tar.gz"] {
+            r.asset = wrong.into();
+            r.url = format!("{host}/{tag}/{wrong}");
+            assert!(origin_for(Target::Linux, &r, false).is_err());
+        }
+    }
+
+    #[test]
+    fn update_transactions_are_isolated_and_cleanup_is_scoped() {
+        let a = Stage::new().unwrap();
+        let b = Stage::new().unwrap();
+        assert_ne!(a.0, b.0);
+        #[cfg(unix)] {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&a.0).unwrap().permissions().mode() & 0o777, 0o700);
+        }
+        let lock = install_lock(&a.0).unwrap();
+        assert!(install_lock(&a.0).is_err());
+        assert!(install_lock(&b.0).is_ok());
+        drop(lock);
+        assert!(install_lock(&a.0).is_ok());
+        let path = a.0.clone();
+        drop(a);
+        assert!(!path.exists());
+        assert!(b.0.is_dir());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn js_to_no_js_removes_only_verified_plugin_and_restores_it_on_failure() {
+        let a = Stage::new().unwrap();
+        let (src, dest) = (a.0.join("src"), a.0.join("dest"));
+        put(&src, "vimp", "test");
+        put(&src, "mod.toml", "metadata");
+        put(&src, "v8/libvimp_js.so", "test plugin");
+        install(&src, &dest).unwrap();
+        put(&dest, "v8/my-custom-file", "preserve");
+        std::fs::remove_file(src.join("v8/libvimp_js.so")).unwrap();
+        put(&src, "broken/sub", "no");
+        put(&dest, "broken", "block");
+        assert!(install(&src, &dest).is_err());
+        assert_eq!(read(&dest, "v8/libvimp_js.so"), "test plugin");
+        std::fs::remove_file(dest.join("broken")).unwrap();
+        install(&src, &dest).unwrap();
+        assert!(!dest.join("v8/libvimp_js.so").exists());
+        assert_eq!(read(&dest, "v8/my-custom-file"), "preserve");
+        assert!(!read(&dest, "client.sha256").contains("libvimp_js"));
+        put(&dest, "v8/libvimp_js.so", "user-supplied");
+        assert!(install(&src, &dest).is_err());
+        assert_eq!(read(&dest, "v8/libvimp_js.so"), "user-supplied");
     }
 
     /// A release as updates.vimp.app gives it, with its files under `base`.
