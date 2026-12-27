@@ -18,6 +18,9 @@
 
 #include "datadir.h"
 #include "server_endpoint.h"
+#ifdef VIMP_RELAY_TRANSPORT
+#include "server_address.hpp"
+#endif
 #include "vimp_stream.h"
 #include "gamehost/active_input.h"
 #include "gamehost/camera.h"
@@ -11020,10 +11023,10 @@ bool watching = false;  // a live change was given to streamfiles: its next sync
 
 #ifndef _WIN32
 std::string runFetch() {
-    std::string host = g_cfg.server, port = "7788";
-    const size_t colon = host.rfind(':');
-    if (colon != std::string::npos && host.find(':') == colon) { port = host.substr(colon + 1); host = host.substr(0, colon); }
-    return netStreamFetch(host, port, g_cfg.server, g_cfg.password);
+    std::string host;
+    uint16_t port = 0;
+    if (!vimp_linux::parseServerAddress(g_cfg.server, host, port)) return "error\tinvalid server address";
+    return netStreamFetch(host, std::to_string(port), g_cfg.server, g_cfg.password);
 }
 #else
 std::string runFetch() {
@@ -11254,8 +11257,7 @@ void devToolsStep() {
   #ifdef _WIN32
                                                   server_endpoint::loopback(g_server, g_serverLen));
 #else
-                                                  g_cfg.server.rfind("127.", 0) == 0 || g_cfg.server.rfind("localhost", 0) == 0 ||
-                                                      g_cfg.server.rfind("[::1]", 0) == 0);
+                                                  netPeerIsLoopback());
 #endif
     vimp::host::allowConsole(open, ui::g_typing || ui::g_consoleOpen || ui::g_menuOpen || nui::keyboardTaken());
     if (open == g_devTools) return;
@@ -11967,21 +11969,7 @@ void scriptMain() {
         env.serverEndpoint = []() -> std::string {
 #ifdef VIMP_RELAY_TRANSPORT
             if (g_myId < 0) return {};
-            const std::string& a = g_cfg.server;
-            const size_t colon = a.rfind(':');
-            if (colon == std::string::npos || colon == 0) return {};
-            std::string host = a.substr(0, colon);
-            if (host.size() > 2 && host.front() == '[' && host.back() == ']') host = host.substr(1, host.size() - 2);
-            in6_addr v6{};
-            in_addr v4{};
-            if (inet_pton(AF_INET, host.c_str(), &v4) == 1) return host + a.substr(colon);
-            if (inet_pton(AF_INET6, host.c_str(), &v6) == 1) return "[" + host + "]" + a.substr(colon);
-            static std::string named, resolved;
-            if (named != a) {
-                named = a;
-                resolved = netResolveEndpoint(host, a.substr(colon + 1));
-            }
-            return resolved;
+            return netPeerEndpoint();
 #else
             if (g_myId < 0 || g_sock == INVALID_SOCKET) return {};
             return server_endpoint::numeric(g_server, g_serverLen);

@@ -7,6 +7,7 @@
 #include "net_seam.h"
 #include "http_get.hpp"
 #include "relay_endpoint.hpp"
+#include "relay_peer.hpp"
 #include "relay_net.hpp"
 
 #include <fcntl.h>
@@ -28,6 +29,8 @@ int g_in = -1, g_out = -1, g_err = -1;
 bool g_ended = false;
 std::unique_ptr<vimp_linux::RelayEndpoint> g_relay;
 std::string g_err_line;
+vimp_linux::RelayPeer g_peer;
+bool g_err_overlong = false;
 
 void nonblocking(int fd) { fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK); }
 void closeFd(int &fd) {
@@ -41,10 +44,14 @@ void drainErrors() {
     for (ssize_t n; (n = read(g_err, buf, sizeof buf)) > 0;) {
         for (ssize_t i = 0; i < n; ++i) {
             if (buf[i] == '\n') {
+                g_peer.firstLine(g_err_overlong ? std::string_view{} : std::string_view(g_err_line));
                 logLine(("vimp " + g_err_line).c_str());
                 g_err_line.clear();
+                g_err_overlong = false;
             } else if (g_err_line.size() < 400) {
                 g_err_line.push_back(buf[i]);
+            } else {
+                g_err_overlong = true;
             }
         }
     }
@@ -60,6 +67,9 @@ void relayNetConfigure(const pengvin_programs_api_t &programs, const std::string
 }
 
 bool netOpen(const std::string &server) {
+    g_peer.reset();
+    g_err_line.clear();
+    g_err_overlong = false;
     if (!g_have_programs || !g_programs.run) {
         logLine("vimp: no PengVIn programs API (ABI 1.4): the network cannot be reached");
         return false;
@@ -110,6 +120,8 @@ bool netOpen(const std::string &server) {
 }
 
 bool netIsOpen() { return g_relay && !g_ended; }
+std::string netPeerEndpoint() { return netIsOpen() ? g_peer.endpoint() : std::string{}; }
+bool netPeerIsLoopback() { return netIsOpen() && g_peer.loopback(); }
 
 void netSend(const void *data, size_t size) {
     if (g_relay) g_relay->send(static_cast<const uint8_t *>(data), size);
@@ -121,6 +133,7 @@ int netRecv(void *buf, size_t cap) {
     const int n = g_relay->recv(static_cast<uint8_t *>(buf), cap);
     if (n < 0) {
         g_ended = true;
+        g_peer.reset();
         logLine("vimp: the relay has ended");
         return 0;
     }
@@ -133,6 +146,9 @@ void netClose() {
     closeFd(g_out);
     drainErrors();
     closeFd(g_err);
+    g_peer.reset();
+    g_err_line.clear();
+    g_err_overlong = false;
 }
 
 namespace {
@@ -219,13 +235,6 @@ bool netStartDetached(const std::string &program, const std::vector<std::string>
 bool netHttpGet(const std::string &host, const std::string &port, const std::string &path, std::string *body) {
     std::string out;
     return runHelper({"--http", host, port, path}, "", 6000, &out) && vimp_linux::decodeHttpReply(out, body);
-}
-
-std::string netResolveEndpoint(const std::string &host, const std::string &port) {
-    std::string out;
-    if (!runHelper({"--resolve", host, port}, "", 4000, &out)) return {};
-    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
-    return out;
 }
 
 std::string netStreamFetch(const std::string &host, const std::string &port, const std::string &server,

@@ -22,8 +22,10 @@ void netClose();
 // Blocking: call it from a worker thread only.
 bool netHttpGet(const std::string& host, const std::string& port, const std::string& path, std::string* body);
 #ifdef VIMP_RELAY_TRANSPORT
-// The numeric host:port a server name resolves to, asked of the helper (the game has no DNS). Empty when it fails.
-std::string netResolveEndpoint(const std::string& host, const std::string& port);
+// Actual connected UDP destination announced by the current relay. No DNS, no guesses.
+// Script thread only; empty/false until a valid report arrives.
+std::string netPeerEndpoint();
+bool netPeerIsLoopback();
 #endif
 // Linux only (the game has no network): runs `program` (the vimp launcher) with the network and returns what it printed
 // (25 s at most). false: it could not be started. Blocking, worker thread.
