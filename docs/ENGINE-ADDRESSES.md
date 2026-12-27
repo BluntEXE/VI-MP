@@ -1154,3 +1154,15 @@ signature mismatch or SEH fault leaves the cinematic contexts untouched.
 | Where | What it is | Status |
 |---|---|---|
 | byte at `entity + 0xFA` of a vehicle in the vehicle pool | What kind of vehicle it is: 12, 13 and 14 are the cars of a train. The handlers of `GET_TRAIN_CAR`, `SET_TRAIN_SPEED`, `SET_MISSION_TRAIN_COORDS` and `SET_TRAIN_STOPS_FOR_STATIONS` check it that way before they do anything. Only read, guarded, and only on build `1794606036` | source: read in the exe, build 1.0.2.1 |
+
+## The player's waypoint (`client/native_blip_names.cpp`)
+
+Build 1.0.2.1. No native places a waypoint; `SetNewWaypoint` calls the function the game itself uses, under the
+lock that `SET_WAYPOINT_OFF` takes (`0x4B40` and `0x4D9DAB0` on `0xAAD44E0`).
+
+| RVA | What |
+|---|---|
+| `0x22E0350` | Place the waypoint: `(manager, const float position[3], params*)`; `params` may be null |
+| `0x74FC268` | Global pointer to the waypoint manager |
+| `0x4EC8B40` | Makes sure the manager exists, as `SET_WAYPOINT_OFF` does before it reads the pointer |
+| `0x22ADAF0` | Removes a slot's waypoint: `(manager, slot, ...)`; `SET_WAYPOINT_OFF` ends there for slot 0 |
