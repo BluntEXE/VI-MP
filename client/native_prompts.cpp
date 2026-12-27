@@ -115,6 +115,16 @@ bool bytesMatch(uintptr_t rva, const uint8_t* want, size_t n) {
     }
 }
 
+// PengVIn hooks the label lookup itself: a jump and two nops over its first 7 bytes, the rest as the game has it.
+// A call still reaches the game's function, through the hook.
+bool textBytesMatch(uintptr_t rva, const uint8_t* want, size_t n) {
+#ifdef PENGVIN_NATIVE
+    constexpr uint8_t kJump[] = {0xE9}, kNops[] = {0x90, 0x90};
+    if (n > 7 && bytesMatch(rva, kJump, 1) && bytesMatch(rva + 5, kNops, 2) && bytesMatch(rva + 7, want + 7, n - 7)) return true;
+#endif
+    return bytesMatch(rva, want, n);
+}
+
 // ---- guarded calls (no C++ objects in these: __try) ------------------------------------------------
 uint8_t* lookup(int prompt) {
     __try {
@@ -334,7 +344,7 @@ bool init(uintptr_t gameBase, uint32_t build, LogFn log, bool debug) {
     g_ready = true;
     g_textReady = true;  // the lock's two functions are checked above
     for (const Check& c : kTextChecks) {
-        if (bytesMatch(c.rva, c.bytes.data(), c.bytes.size())) continue;
+        if (textBytesMatch(c.rva, c.bytes.data(), c.bytes.size())) continue;
         logf("prompts: the game's %s (+0x%llX) is not as expected: scripts cannot read its texts", c.what,
              static_cast<unsigned long long>(c.rva));
         g_textReady = false;
