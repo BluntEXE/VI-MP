@@ -163,6 +163,7 @@ static BoardIn entering(uint16_t net, int8_t seat, float dist) {
 
 static void boardTests() {
     BoardParams k;
+    k.quietMs = 0;  // its own test is quietExitTests
     {  // Near: the animation, held until it sits.
         BoardState s;
         BoardIn in = entering(7, -1, 4.f);
@@ -550,9 +551,52 @@ void bailTests() {
     // Told to get out while the car was slow, and the car went off before it was: taken out too.
     BoardState u;
     in.inAny = true;
+    k.quietMs = 0;
     CHECK(boardStep(k, u, in, 2000).act == A_LEAVE && u.phase == P_LEAVING);
     in.fast = true;
     CHECK(boardStep(k, u, in, 2300).act == A_BAIL && u.phase == P_NONE);
+}
+
+// Out with nothing said before: from a menu into another car, or an exit nobody announced.
+void quietExitTests() {
+    BoardParams k;
+    BoardState s;
+    BoardIn in;
+    in.inAny = true;
+    BoardOut o = boardStep(k, s, in, 1000);
+    CHECK(o.act == A_NONE && o.hold && s.phase == P_NONE);
+    CHECK(boardStep(k, s, in, 1210).act == A_NONE);
+    in.seatedNet = 30;  // it sits in the new car: never told to get out of the old one
+    o = boardStep(k, s, in, 1220);
+    CHECK(o.act == A_NONE && !o.hold && s.quietAt == 0);
+    in.seatedNet = 0;  // and then it gets out for real
+    CHECK(boardStep(k, s, in, 5000).act == A_NONE);
+    CHECK(boardStep(k, s, in, 5249).act == A_NONE);
+    CHECK(boardStep(k, s, in, 5250).act == A_LEAVE && s.phase == P_LEAVING);
+    BoardState t;  // announced: at once
+    in.seatedNet = 9;
+    in.leaving = true;
+    CHECK(boardStep(k, t, in, 1000).act == A_LEAVE);
+
+    CHECK(motionCounts(2999, ~0ull) && !motionCounts(3000, ~0ull));       // its sender went quiet
+    CHECK(motionCounts(5000, 40) && !motionCounts(5000, 1000));           // it is there: still getting out
+    CHECK(!motionCounts(12000, 40));
+}
+
+// The game says that we are getting out: with no key, and for as long as it does.
+void leaveByGameTests() {
+    LeaveSignal pad;
+    CHECK(!pad.step(1000, true, false, true, false));
+    CHECK(pad.step(1100, true, false, true, true));
+    CHECK(pad.step(1900, true, false, true, false));  // not said for a moment
+    CHECK(!pad.step(2000, false, false, true, false) && pad.since == 0 && pad.exitAt == 0);
+    LeaveSignal stops;  // it sat back down
+    CHECK(stops.step(1000, true, false, true, true));
+    CHECK(!stops.step(2500, true, false, true, false) && stops.since == 0);
+    LeaveSignal jammed;  // a door that takes longer than holdMs: on for as long as the game says so
+    CHECK(jammed.step(1000, true, true, true, false));
+    for (uint64_t t = 1100; t < 9000; t += 100) CHECK(jammed.step(t, true, false, true, true));
+    CHECK(!jammed.step(9000, false, false, true, false));
 }
 
 // MB_LEAVING goes on when the leave key goes down while we sit, for the game, and off once out or after holdMs.
@@ -682,6 +726,8 @@ int main() {
     chuteOpenTests();
     bailTests();
     leaveSignalTests();
+    quietExitTests();
+    leaveByGameTests();
     timelineTests();
     motionTests();
     persistentTaskTests();
