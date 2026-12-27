@@ -33,6 +33,7 @@
 #include "native_interactions.h"
 #include "blip_legend.h"
 #include "map_categories.h"
+#include "map_text.h"
 #include "map_picture.h"
 #include "map_tooltip.h"
 #include "map_layout.h"
@@ -2438,6 +2439,21 @@ int l_prompt_set_text(lua_State* L) {
     return callTyped(L, upNative(L), 1);
 }
 
+// The labels each resource gave a text (AddTextEntry): label -> resource, the last one that set it.
+std::map<uint32_t, std::string> g_textEntries;
+
+// AddTextEntry(key, text), AddTextEntryByHash(hash, text): the game's text for a label, its own ones too. Undone when the
+// resource stops. FiveM's return nothing; these say whether the text was taken.
+int l_add_text_entry(lua_State* L) {
+    const uint32_t label = lua_type(L, 1) == LUA_TSTRING ? joaat(lua_tostring(L, 1)) : static_cast<uint32_t>(luaL_checkinteger(L, 1));
+    size_t n;
+    const char* text = luaL_checklstring(L, 2, &n);
+    const bool ok = map_text::ready() && map_text::put(label, {text, n});
+    if (ok) g_textEntries[label] = vmOf(L)->name;
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
 // DeleteScenarioPoint(scenarioPoint): _DELETE_SCENARIO_POINT takes a pointer to a 16-byte Entity handle.
 int l_delete_scenario_point(lua_State* L) {
     Entity ref = entityOf(luaL_optinteger(L, 1, 0));
@@ -4371,6 +4387,8 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"CaptureVehicleTuning", l_capture_vehicle_tuning},
         {"RestoreVehicleTuning", l_restore_vehicle_tuning},
         {"ReleaseVehicleTuning", l_release_vehicle_tuning},
+        {"AddTextEntry", l_add_text_entry},
+        {"AddTextEntryByHash", l_add_text_entry},
         {"GetVehicleTuningSlot", l_get_vehicle_tuning_slot},
         {"SetVehicleTuningPart", l_set_vehicle_tuning_part},
         {"GetTuningPartSlot", l_get_tuning_part_slot},
@@ -4553,6 +4571,11 @@ void stopResource(const std::string& nameIn) {
     if (name == g_voiceOwner) {  // its voice goes with it: no resource drives voice, the microphone closes
         voice::scripted() = voice::Scripted{};
         g_voiceOwner.clear();
+    }
+    for (auto t = g_textEntries.begin(); t != g_textEntries.end();) {
+        if (t->second != name) { ++t; continue; }
+        map_text::drop(t->first);
+        t = g_textEntries.erase(t);
     }
     for (auto c = g_commands.begin(); c != g_commands.end();) c = c->second == name ? g_commands.erase(c) : std::next(c);
     g_keys.erase(std::remove_if(g_keys.begin(), g_keys.end(), [&](const KeyMap& k) { return k.res == name; }), g_keys.end());

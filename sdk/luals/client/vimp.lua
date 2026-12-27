@@ -5,6 +5,20 @@
 ---@type function
 AddAudioSubmixOutput = function(...) end
 
+--- Gives one of the game's labels a text, in place of the game's own if it has one.
+--- Undone when the resource stops. The game reads it the next time it asks for that label.
+---@param label string #The label's name.
+---@param text string #UTF-8 text, up to 4,095 bytes.
+---@return boolean #False when the text was not taken.
+function AddTextEntry(label, text) end
+
+--- Gives one of the game's labels a text, in place of the game's own if it has one.
+--- Undone when the resource stops. The game reads it the next time it asks for that label.
+---@param hash integer #The label's hash.
+---@param text string #UTF-8 text, up to 4,095 bytes.
+---@return boolean #False when the text was not taken.
+function AddTextEntryByHash(hash, text) end
+
 --- Captures settled equipment for RestoreVehicleTuning.
 --- The resource can hold eight captures. Editing the returned table leaves the capture unchanged.
 ---@param vehicle integer #Local vehicle handle.

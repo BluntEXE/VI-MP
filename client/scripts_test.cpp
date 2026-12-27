@@ -25,6 +25,7 @@
 #include "blip_scale.h"
 #include "gameevents.h"
 #include "kvp_namespace.h"
+#include "map_text.h"
 #include "scripts.h"
 #include "scriptvehiclejobs.h"
 #include "voice.h"
@@ -1821,7 +1822,26 @@ struct TestShop {
     }
 };
 
+// The scripts' own texts for the game's labels: replaced, shared, taken back, and refused when they are not text.
+bool textEntriesWork() {
+    using namespace map_text;
+    if (given(0x1234) || !put(0x1234, "one") || std::string(given(0x1234)) != "one") return false;
+    const char* one = given(0x1234);
+    if (!put(0x1234, "two") || std::string(one) != "one" || std::string(given(0x1234)) != "two") return false;
+    if (!put(0x2234, "one") || given(0x2234) != one || std::string(given(0x1234)) != "two") return false;  // same place, next free one
+    drop(0x1234);
+    drop(0x9999);
+    if (given(0x1234) || given(0x2234) != one || !put(0x1234, "") || *given(0x1234)) return false;
+    if (put(0, "x") || put(0x564D0001, "x") || put(0x3234, "\xFF") || put(0x3234, std::string(5000, 'x')) || given(0x3234)) return false;
+    drop(0x1234);
+    drop(0x2234);
+    uint32_t n = 3;
+    while (n < 5000 && put(n * 7919, "many")) ++n;
+    return n == 2048 + 1;  // 2048 labels at most, two of them taken above
+}
+
 int tuningTest() {
+    if (!textEntriesWork()) return fprintf(stderr, "text entries\n"), 1;
     static TestShop shop;
     scripts::Env env;
     env.log = [](const char* line) {
@@ -1859,6 +1879,7 @@ int tuningTest() {
             assert(nothing == nil and reason == 'invalid vehicle')
             local empty, err = GetVehicleTuning(0)
             assert(empty == nil and err == 'invalid vehicle')
+            assert(AddTextEntry('MY_LABEL', 'text') == false and AddTextEntryByHash(7, 'text') == false) -- no game here
             local key = GetModelKey('thrax')
             assert(key == 0x98616824B640027A)
             local car = CreateVehicle(key, 0, 0, 0, 0)

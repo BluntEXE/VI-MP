@@ -3089,6 +3089,38 @@
       "notes": "Each slot has a hash, current item and options. Check pending before comparing installed parts."
     },
     {
+      "name": "AddTextEntry",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "label", "type": "string", "desc": "The label's name."},
+        {"name": "text", "type": "string", "desc": "UTF-8 text, up to 4,095 bytes."}
+      ],
+      "returns": [
+        {"name": "added", "type": "boolean", "desc": "False when the text was not taken."}
+      ],
+      "summary": "Gives one of the game's labels a text, in place of the game's own if it has one.",
+      "notes": "Undone when the resource stops. The game reads it the next time it asks for that label.",
+      "example": "AddTextEntry('MY_SHOP', 'Corner shop')"
+    },
+    {
+      "name": "AddTextEntryByHash",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "hash", "type": "integer", "desc": "The label's hash."},
+        {"name": "text", "type": "string", "desc": "UTF-8 text, up to 4,095 bytes."}
+      ],
+      "returns": [
+        {"name": "added", "type": "boolean", "desc": "False when the text was not taken."}
+      ],
+      "summary": "Gives one of the game's labels a text, in place of the game's own if it has one.",
+      "notes": "Undone when the resource stops. The game reads it the next time it asks for that label.",
+      "example": "AddTextEntryByHash(GetHashKey('MY_SHOP'), 'Corner shop')"
+    },
+    {
       "name": "GetVehicleTuningSlot",
       "category": "Game Helpers",
       "side": "client",
