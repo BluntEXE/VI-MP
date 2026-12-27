@@ -9,6 +9,7 @@
 #include <atomic>
 #include <functional>
 #include <map>
+#include <mutex>
 
 using namespace vimp_linux;
 namespace fs = std::filesystem;
@@ -25,7 +26,11 @@ struct Fake {
     std::atomic<bool> stop{false};
     std::atomic<int> blobAsks{0};
     std::string lastPassword;
-    std::function<std::pair<int, std::string>(const std::string&)> answer;
+    using Reply = std::function<std::pair<int, std::string>(const std::string&)>;
+    std::mutex mutex;
+    Reply answer;
+    void setAnswer(Reply f) { std::lock_guard<std::mutex> lock(mutex); answer = std::move(f); }
+    std::string password() { std::lock_guard<std::mutex> lock(mutex); return lastPassword; }
     std::thread worker;
     Fake() {
         listener = socket(AF_INET, SOCK_STREAM, 0);
@@ -50,9 +55,14 @@ struct Fake {
                 const size_t sp = req.find(' '), sp2 = req.find(' ', sp + 1);
                 const std::string path = req.substr(sp + 1, sp2 - sp - 1);
                 const size_t pw = req.find("X-VIMP-Password: ");
-                lastPassword = pw == std::string::npos ? "" : req.substr(pw + 17, req.find("\r\n", pw) - pw - 17);
+                Reply responder;
+                {
+                    std::lock_guard<std::mutex> lock(mutex);
+                    responder = answer;
+                    lastPassword = pw == std::string::npos ? "" : req.substr(pw + 17, req.find("\r\n", pw) - pw - 17);
+                }
                 if (path.rfind("/vimp/stream/", 0) == 0) ++blobAsks;
-                const auto a2 = answer(path);
+                const auto a2 = responder(path);
                 const std::string head = "HTTP/1.0 " + std::to_string(a2.first) + " X\r\nContent-Length: " + std::to_string(a2.second.size()) + "\r\n\r\n";
                 send(c, head.data(), head.size(), MSG_NOSIGNAL);
                 send(c, a2.second.data(), a2.second.size(), MSG_NOSIGNAL);
@@ -172,7 +182,7 @@ int main() {
     };
     {
         Fake s;
-        s.answer = serve(listOf(files, rev));
+        s.setAnswer(serve(listOf(files, rev)));
         const fs::path base = tmp("a");
         const std::string line = sf::fetch("127.0.0.1", s.port, "127.0.0.1:7788", "pw", base);
         check(line.rfind("ready\t", 0) == 0 && line.find(rev) != std::string::npos, "a list and its files: ready, with the revision");
@@ -180,7 +190,7 @@ int main() {
         std::string got;
         check(sf::readAll(dir / "bench.zdr", &got) && got == zdr, "a file is laid out flat under its lower case name");
         check(sf::readAll(dir / ".revision", &got) && got == rev, ".revision is there");
-        check(s.lastPassword == "pw", "the password goes in X-VIMP-Password");
+        check(s.password() == "pw", "the password goes in X-VIMP-Password");
         check(sf::readAll(dir / "addon"/"bench.ztyp", &got) && got == ztyp, "addon path is present in a published revision");
         const int asked = s.blobAsks;
         check(sf::fetch("127.0.0.1", s.port, "127.0.0.1:7788", "pw", base) == line && s.blobAsks == asked, "the second time nothing is downloaded");
@@ -199,25 +209,25 @@ int main() {
     }
     {
         Fake s;
-        s.answer = [&](const std::string& p) -> std::pair<int, std::string> {
+        s.setAnswer([&](const std::string& p) -> std::pair<int, std::string> {
             if (p == "/vimp/stream.json") return {200, listOf(files, rev)};
             return {200, "evil"};
-        };
+        });
         const std::string line = sf::fetch("127.0.0.1", s.port, "x", "", tmp("b"));
         check(line.rfind("error\t", 0) == 0 && line.find("other bytes") != std::string::npos, "wrong bytes stop it (the hash is checked)");
         check(s.blobAsks == 4, "and it tries 4 times");
     }
     {
         Fake s;
-        s.answer = [](const std::string&) -> std::pair<int, std::string> { return {404, ""}; };
+        s.setAnswer([](const std::string&) -> std::pair<int, std::string> { return {404, ""}; });
         check(sf::fetch("127.0.0.1", s.port, "x", "", tmp("c")) == "none", "404: the server streams nothing");
-        s.answer = [](const std::string&) -> std::pair<int, std::string> { return {401, ""}; };
+        s.setAnswer([](const std::string&) -> std::pair<int, std::string> { return {401, ""}; });
         check(sf::fetch("127.0.0.1", s.port, "x", "", tmp("c")).find("password") != std::string::npos, "401: the password is not right");
-        s.answer = [&](const std::string&) -> std::pair<int, std::string> { return {200, listOf({{"../evil.zdr", "x"}}, rev)}; };
+        s.setAnswer([&](const std::string&) -> std::pair<int, std::string> { return {200, listOf({{"../evil.zdr", "x"}}, rev)}; });
         check(sf::fetch("127.0.0.1", s.port, "x", "", tmp("c")).find("does not take") != std::string::npos, "a path with .. is refused");
-        s.answer = [&](const std::string&) -> std::pair<int, std::string> { return {200, listOf({{"a/x.zdr", "1"}, {"b/X.zdr", "2"}}, rev)}; };
+        s.setAnswer([&](const std::string&) -> std::pair<int, std::string> { return {200, listOf({{"a/x.zdr", "1"}, {"b/X.zdr", "2"}}, rev)}; });
         check(sf::fetch("127.0.0.1", s.port, "x", "", tmp("c")).find("two files named") != std::string::npos, "two files with one name are refused");
-        s.answer = [&](const std::string&) -> std::pair<int, std::string> { return {200, "not json"}; };
+        s.setAnswer([&](const std::string&) -> std::pair<int, std::string> { return {200, "not json"}; });
         check(sf::fetch("127.0.0.1", s.port, "x", "", tmp("c")).find("not readable") != std::string::npos, "a list that is not JSON is refused");
     }
     check(sf::pathAllowed("props/plaza_bench-01.ZTYP") && sf::pathAllowed("anim@heists.zcd") && !sf::pathAllowed("nul.zdr") &&

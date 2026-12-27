@@ -44,6 +44,12 @@ constexpr uint64_t kMaxFile = 512ull << 20, kMaxTotal = 8ull << 30;
 constexpr size_t kMaxFiles = 8192, kMaxPath = 160, kMaxName = 96, kMaxFullPath = 240;
 constexpr int kTries = 4;
 
+// A short fixed response keeps a short deadline. Scale the total budget for valid large assets
+// rather than imposing the same 15 s (over 34 MiB/s for a 512 MiB file) on every connection.
+inline int blobTimeoutMs(uint64_t size) {
+    return 15000 + static_cast<int>(std::min<uint64_t>(285000, std::min(size, kMaxFile) * 1000 / (512 * 1024)));
+}
+
 inline const std::set<std::string>& extensions() {
     static const std::set<std::string> e = {
         "zdr", "zft", "zdd", "ztd", "zbn", "zbdr", "zbdd", "zbft", "zvert", "zcd", "zfid", "ztsl",
@@ -596,7 +602,7 @@ inline std::string fetch(const std::string& host, const std::string& port, const
             bool got = false;
             for (int k = 0; k < kTries && !got; ++k) {
                 if (k) std::this_thread::sleep_for(std::chrono::milliseconds(300 * k));
-                const Answer a = httpGet(host, port, "/vimp/stream/" + filecache::hex(l.sha), password, l.size);
+                const Answer a = httpGet(host, port, "/vimp/stream/" + filecache::hex(l.sha), password, l.size, blobTimeoutMs(l.size));
                 if (a.status == 200 && a.body.size() == l.size && filecache::sha256(a.body) == l.sha) {
                     if (!putBlob(base, l, a.body)) return "error\tcannot write the stream cache (" + base.string() + ")";
                     got = true;
