@@ -1,6 +1,7 @@
 #include "vehicle.h"
 #include <cstring>
 #include "../host/natives.h"
+#include "../vehstate.h"
 
 namespace vimp::gamehost {
 
@@ -21,7 +22,7 @@ void hurt_vehicle(EntityRef v, float engine, float tank) {
     const Vehicle vehicle{v.first, v.second};
     if (engine > 0.f) {
         const float left = vehicle_engine_health(v) - engine;
-        VEHICLE::SET_VEHICLE_ENGINE_HEALTH(vehicle, left > 0.f ? left : 0.f);
+        VEHICLE::SET_VEHICLE_ENGINE_HEALTH(vehicle, vehstate::engineToSet(left));
     }
     if (tank > 0.f) {
         const float left = vehicle_tank_health(v) - tank;
