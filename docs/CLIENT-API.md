@@ -1040,6 +1040,21 @@ VI:MP carries 48 kHz Opus voice over UDP; the voice chat itself is a resource th
 - **`local lx, ly, rx, ry = GetGamepadAxes()`** (client Lua) reads the left and right sticks from the same merged controller as `GetGamepadButtons()`. Each axis ranges from -1 to 1 with positive X to the right and positive Y up. Apply a dead zone in your resource. A focused page can read the sticks even when game actions are disabled. An unfocused game or a disconnected controller returns `nil`. Check for the function on older clients.
 - **`GetGamepadButtons()`** (VI:MP): the controller's buttons as XInput's `wButtons` bits (`XINPUT_GAMEPAD_*`: d-pad up `0x1`, down `0x2`, left `0x4`, right `0x8`, Start `0x10`, Back `0x20`, LB `0x100`, RB `0x200`, A `0x1000`, B `0x2000`, X `0x4000`, Y `0x8000`), or `nil` when no controller is connected or the game is not in front. Every pad the client reads, merged (XInput pads, and under larp the SDL ones, PlayStation pads included), never blocked: it works while a page holds the keyboard, when the game's d-pad, A and B are blocked and `IsControlPressed` sees nothing. Poll it each frame to drive a menu with the pad. `pad=` in `vimp.ini` does not apply to it.
 - **`SetGameMouseBlocked(on)`** (VI:MP): while `true` the game reads no mouse: the camera does not turn, and clicks and the wheel do not reach it, from the next frame until `false` or the resource stops. The page's own cursor keeps moving. A page that holds the cursor *without* `SetNuiFocusKeepInput` gets this without asking; call it for a page that keeps the game's input (`SetNuiFocusKeepInput(true)` + `SetNuiFocus(false, true)`, with `SetGameKeyboardBlocked(true)` for the keys) or for a resource that drags or aims with the mouse itself. VI:MP filters what the game reads: its raw mouse (`GetRawInputData`, `GetRawInputBuffer`) and its button polls (`GetAsyncKeyState`), in the game's and the layer's modules; `vimp.log` says which of these the game used and what was held back ([NUI.md](NUI.md#in-game-mode-always-on), point 4). Guard the call (`if SetGameMouseBlocked then ... end`) for older clients.
+- **`SetGameInterfaceOption(option, value)`** (VI:MP): holds one option of the player's own Interface settings (Settings > UI) while the resource runs. The player cannot change it meanwhile, and their own choice comes back with `nil`, when the resource stops or when they leave. Returns `true`, or `false` and `unknown option`, `invalid value` or `not available` (an older client). `true` means it was asked: only game build 1.0.2.1 is changed. When two resources hold the same option, the latest to ask wins; both come before the server's `vimp_game_*` packs.
+
+  ```lua
+  -- the game's compass only for who carries one
+  SetGameInterfaceOption('compass', hasCompass and 'on' or 'off')
+  ```
+
+  | Values | Options |
+  |---|---|
+  | `'on'`, `'off'` (or `true`, `false`) | `vitals`, `wanted_stars`, `alerts`, `money`, `vehicle_info`, `weapon_preview`, `ammo`, `threats`, `damage_zones`, `interaction_markers`, `gps_route`, `altimeter`, `center_dot`, `hit_markers`, `aim_messages`, `area_discovery`, `area_name`, `street_names`, `news_feed`, `criminal_profile`, `relationship`, `help_messages`, `tips`, `objective`, `mission_updates`, `phone_notifications`, `progress`, `activity_scoreboard`, `activity_messages`, `activity_timer`, `controls`, `minigame_interface`, `corner_interactions`, `persistent_controls` |
+  | the same, or `0` to `2` as the game numbers them (`0` is always on; for the compass `1` is dynamic, `2` off) | `minimap`, `compass`, `gps_next_turn`, `world_markers`, `door_markers` |
+  | `0` default, `1` large | `minimap_size`, `reticle_size` |
+  | `0` to `3` (the place in the menu's list, from 0) | `reticle_shape`, `trajectory` (`'off'` is its last one, always off) |
+
+  The options that help to read the screen (language, text size, colours, subtitles) are left out on purpose.
 
 ### Keys reserved by VI:MP / game layers (avoid binding these in resources)
 

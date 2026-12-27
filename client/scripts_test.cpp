@@ -1122,9 +1122,19 @@ int pauseTest() {
         ActivateFrontendMenu(GetHashKey('FE_MENU_VERSION_LANDING_KEYMAPPING_MENU'), false, -1)
         ActivateFrontendMenu(GetHashKey('FE_MENU_VERSION_LANDING_MENU'), false, -1)
         ActivateFrontendMenu(GetHashKey('FE_MENU_VERSION_MP_PAUSE'), false, -1)
+        assert(SetGameInterfaceOption('compass', 'off'))
+        assert(SetGameInterfaceOption('hit_markers', false))
+        assert(SetGameInterfaceOption('minimap_size', 1))
+        assert(SetGameInterfaceOption('ammo', 'off') and SetGameInterfaceOption('ammo', nil))
+        local ok, why = SetGameInterfaceOption('radar', 'off')
+        assert(not ok and why == 'unknown option')
+        ok, why = SetGameInterfaceOption('minimap_size', 'off')
+        assert(not ok and why == 'invalid value')
     )lua");
+    if (scripts::interfaceAsks().all.size() != 3) ++g_errors;
     if (g_blocked != 2 || g_settings != 2 || g_pauses != 1) ++g_errors;
     scripts::reset();
+    if (!scripts::interfaceAsks().all.empty()) ++g_errors;  // they went with the resource
     std::printf(g_errors ? "pause test failed: %d (blocked %d, settings %d, pause %d)\n" : "pause test passed\n", g_errors,
                 g_blocked, g_settings, g_pauses);
     return g_errors ? 1 : 0;

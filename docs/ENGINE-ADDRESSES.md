@@ -979,6 +979,22 @@ toggles are bytes, 1 On and 0 Off. Minimap `+0x330`, compass `+0x334`, GPS direc
 `+0x348` and doors `+0x3F4` are u32 values from 0 to 2, 0 On; VI:MP writes their low byte. `+0x37C` is the master
 switch of the progression notifications: off, the game greys out the options under it.
 
+Found the same way on 2026-12-26 (*seen*: the byte that changed when one option was switched and the menu closed;
+the settings block only changes then), for `SetGameInterfaceOption`:
+
+| Offset | Option | Values |
+|---|---|---|
+| `+0x338` | GPS route | 0 Off, 1 On |
+| `+0x33C` | minimap size | 0 default, 1 large |
+| `+0x344` | altimeter | 0 Off, 1 On |
+| `+0x385` | dot always in the middle | 0 Off, 1 On |
+| `+0x388` | reticle shape | 0 to 3 |
+| `+0x38C` | reticle size | 0 default, 1 large |
+| `+0x390`, `+0x394` | reticle visibility, weapon out and aiming (not used) | float, 0 to 10 |
+| `+0x398` | hit markers | 0 Off, 1 On |
+| `+0x399` | aiming messages | 0 Off, 1 On |
+| `+0x3A0` | trajectory | 0 to 3, 3 always off |
+
 **Check:** the PE timestamp; the holder and the object not null; slot 9 of the object's vtable equal to
 game+`0x05073A10`; every listed byte at most 3. A failed check or a fault turns the feature off for the session,
 with one `gamehud:` line in `vimp.log`.

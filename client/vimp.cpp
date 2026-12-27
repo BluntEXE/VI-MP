@@ -10407,7 +10407,7 @@ bool g_gameHudFault = false;
 uint8_t g_gameHudShown = 0;
 uintptr_t g_gameHudGetter = 0;
 
-int guardedGameHud(uint8_t packsOff) {
+int guardedGameHud(const gamehud::Want& want) {
     __try {
         uintptr_t base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
         uintptr_t holder = *reinterpret_cast<uintptr_t*>(base + gamehud::kProfileHolder);
@@ -10423,7 +10423,7 @@ int guardedGameHud(uint8_t packsOff) {
             g_gameHudOwnGiven = true;
             g_gameHudOwnBack = g_gameHudOwn.giveBack(block);
         }
-        if (!g_gameHud.apply(block, packsOff)) return -1;
+        if (!g_gameHud.apply(block, want)) return -1;
         g_gameHudOwn.follow(block, g_gameHud);
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return -1; }
@@ -10466,16 +10466,17 @@ void gameHudStep() {
     const uint8_t off = g_gamePacksOff;
     if (g_gameHudFault) return;
     if (!g_gameHudOwnRead) gameHudOwnRead();
-    if (!off && !g_gameHudShown && !g_gameHudOwn.any()) return;
+    const gamehud::Want want(off, &scripts::interfaceAsks());
+    if (!want.any() && !g_gameHud.any() && !g_gameHudShown && !g_gameHudOwn.any()) return;
     if (::vimp::gamehost::runtime_info().game_build_stamp() != gamehud::kBuild) {
         g_gameHudFault = true;
-        logf("gamehud: vimp_game_*: only game build 1.0.2.1 is known, the game's own displays stay");
+        logf("gamehud: vimp_game_* and SetGameInterfaceOption: only game build 1.0.2.1 is known, the game's own displays stay");
         return;
     }
-    const int r = guardedGameHud(off);
+    const int r = guardedGameHud(want);
     if (r < 0) {
         g_gameHudFault = true;
-        logf("gamehud: vimp_game_*: the game's settings are not where build 1.0.2.1 has them (getter +0x%llX), the game's own displays stay",
+        logf("gamehud: vimp_game_* and SetGameInterfaceOption: the game's settings are not where build 1.0.2.1 has them (getter +0x%llX), the game's own displays stay",
              static_cast<unsigned long long>(g_gameHudGetter));
         return;
     }
@@ -10496,7 +10497,7 @@ void gameHudStep() {
 }
 
 void gameHudRestore() {
-    if (g_gameHud.any() && !g_gameHudFault) guardedGameHud(0);
+    if (g_gameHud.any() && !g_gameHudFault) guardedGameHud(gamehud::Want());
 }
 // The entity of a vehicle of this game that the others see too (ours, shared traffic, a remote's copy). shared: it
 // is one of those; 0 with shared: its CLAIM has no answer yet. Defined after trafficsync.h.
