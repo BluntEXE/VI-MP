@@ -71,6 +71,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "globalblips.h"
 #include "follow.h"
 #include "interp.h"
+#include "sharedspot.h"
 #include "smoothride.h"
 #include "blend.h"
 #include "crouch.h"
@@ -1491,6 +1492,9 @@ struct Remote : anim::CopyFight {
     int carBoat = -1;                     // car_air: its model is a boat (-1 not asked)
     int carAirN = 0;                      // frames its height followed its pose (for the log)
     bool carPlaced = false;
+    sharedspot::Wait spotWait;           // a car: its spot is taken
+    sharedspot::Passing<Entity> passing;  // what it does not touch: it was made where they are
+    bool passesDue = false;              // it is being made there
     // Carried (driveVehicle): where it was last seen moving to, or put, and since when it is there.
     bool carCarried = false;
     float carSpot[2]{};
@@ -4886,10 +4890,14 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
             // Beta 4b: a car whose owner stood beside it waited 84 s for a player joining late ("a player stands
             // there": its owner's copy) and only came when its owner got in. A remote player's copy at the spot: the
             // car is made 4 m above it (out of the spot) and put at its pose on its first frame, where its body
-            // pushes the copy aside. Our own ped, or a car, at the spot: still waited for.
-            if (std::strcmp(why, "a player stands there") != 0) {
+            // pushes the copy aside. Our own ped, or a car, at the spot: waited for, but only a moment when somebody sits in
+            // this one, who is not seen until it is here (sharedspot.h).
+            const bool person = std::strcmp(why, "a player stands there") == 0;
+            bool satIn = false;
+            for (auto& [pid, pr] : g_remotes) satIn = satIn || (pr.kind == ENTITY_PLAYER && pr.vehNet == id);
+            if (!person && !rm.spotWait.over(satIn, now)) {
                 setState(id, rm, std::string("waiting: ") + why, now);
-                rm.nextSpawnTry = now + 1000;
+                rm.nextSpawnTry = now + (satIn ? sharedspot::kLookMs : 1000);
                 return true;
             }
             // Higher up when 4 m is taken too: with 40 people and 40 cars at once a car waited 13 to 20 s for it.
@@ -4904,7 +4912,12 @@ bool trySpawnVehicle(uint16_t id, Remote& rm, uint64_t now) {
                 rm.nextSpawnTry = now + 1000;
                 return true;
             }
-            logf("vehicle %u: a player's copy stands where it goes: made %d m above, then put in place", id, up);
+            rm.passesDue = !person;
+            if (person) logf("vehicle %u: a player's copy stands where it goes: made %d m above, then put in place", id, up);
+            else logf("vehicle %u: %s and a player sits in it: made %d m above, then put in place without touching", id, why, up);
+        } else {
+            rm.spotWait = {};
+            rm.passesDue = false;
         }
         uint64_t model = rm.model;
         if (!newcars::room("a player's car copy")) {
@@ -5130,6 +5143,35 @@ static bool remoteDriver(uint16_t id) {
     return car.owner && car.owner != g_myId && driver != car.seats.end() && driver->second == car.owner;
 }
 
+// A car made where our ped or other cars were (sharedspot.h): they and it do not touch until they are apart.
+void passOthers(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
+    static const bool can = vimp::gamehost::has_native({0x7DDC3C721FC840F9ull});  // SET_ENTITY_NO_COLLISION_ENTITY
+    const auto off = [&](const Entity& e) {
+        if (!entity_view::exists(e)) return -1.0f;
+        const Vector3 c = entity_view::coords(e, FALSE);
+        return std::hypot(std::hypot(c.x - p.pos[0], c.y - p.pos[1]), c.z - p.pos[2]);
+    };
+    if (rm.passesDue && !rm.carPlaced) {
+        rm.passesDue = false;
+        rm.spotWait = {};
+        rm.passing = {};
+        const auto add = [&](const Entity& e, float apart) {
+            if (const float d = off(e); can && d >= 0) rm.passing.add(e, d, apart);
+        };
+        add(pedread::local_ped(), sharedspot::kPedM);
+        for (auto& [l, mv] : g_myVehicles) add(mv.veh, sharedspot::kCarM);
+        for (auto& [oid, o] : g_remotes)
+            if (oid != id && o.kind == ENTITY_VEHICLE && o.spawned) add(o.ped, sharedspot::kCarM);
+        rm.passing.from = now;
+        logf("vehicle %u: does not touch the %u that were there first", id, static_cast<unsigned>(rm.passing.n));
+    }
+    if (rm.passing.step(off, [&](const Entity& e) {
+            ENTITY::SET_ENTITY_NO_COLLISION_ENTITY(rm.ped, e, TRUE);
+            ENTITY::SET_ENTITY_NO_COLLISION_ENTITY(e, rm.ped, TRUE);
+        }))
+        logf("vehicle %u: apart from the others after %.1f s: solid again", id, static_cast<double>(now - rm.passing.from) / 1000.0);
+}
+
 void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     if (!entity_view::exists(rm.ped)) {
         logf("vehicle %u: the game removed our copy; creating it again", id);
@@ -5150,6 +5192,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
         blend::step(rm.blend, p.pos, p.vel, now, static_cast<uint32_t>(g_cfg.errorBlendMs), g_cfg.carSnap, eased);
         std::memcpy(p.pos, eased, sizeof eased);
     }
+    if (rm.passesDue || rm.passing.n) passOthers(id, rm, p, now);
     int age = tdiff(shownAt, rm.samples.back().first);
     rm.car.aheadSum += age;
     if (g_riding.ease.w > 0.0f) age = std::max(age, 0);  // drawn between its poses: as good as its newest
