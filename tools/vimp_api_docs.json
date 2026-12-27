@@ -2303,6 +2303,34 @@
       "example": "RemoveAllPedWeapons(PlayerPedId())"
     },
     {
+      "name": "GetLabelText",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "label", "type": "string|integer", "desc": "A game label's name, or its hash (such as the one GetEntityLabelHash gives)."}
+      ],
+      "returns": [
+        {"name": "text", "type": "string", "desc": "The text in the game's language, or 'NULL' when the game has none (as in FiveM)."}
+      ],
+      "summary": "Reads one of the game's own texts.",
+      "example": "print(GetLabelText('STREET_SHOREDRIVE_NAME'))"
+    },
+    {
+      "name": "GetStreetNameFromHashKey",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "code", "type": "integer", "desc": "A street or crossing code from GetStreetNameAtCoord."}
+      ],
+      "returns": [
+        {"name": "name", "type": "string", "desc": "The street's name, or '' for a code that is no street."}
+      ],
+      "summary": "Gives the name of a street from its code.",
+      "example": "local street = GetStreetNameAtCoord(coords, Citizen.PointerValueInt(), Citizen.PointerValueInt())\nprint(GetStreetNameFromHashKey(street))"
+    },
+    {
       "name": "SetPlayerActionLabelText",
       "category": "Game Helpers",
       "side": "client",

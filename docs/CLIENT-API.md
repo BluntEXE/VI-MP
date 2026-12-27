@@ -197,6 +197,8 @@ The default timeout is 5,000 ms unless the server replicates `vimp_callback_time
 | `GetLoadedVehicleModels()` | — | `{ { key, nameHash, count }, ... }` | Every vehicle model in the game's vehicle pool now, once each: 64-bit `key`, name joaat `nameHash`, `count` vehicles using it. Read-only. |
 | `GetGroundZFor_3dCoord(x, y, z)` / `GetGroundZFor3dCoord` | `x, y, z` (**meters**, or `vector3`; `z` default `1000.0`) | `found: bool, groundZ: number` (**meters**) | Probes ground elevation below `(x, y, z)`. |
 | `GetWorldCoordFromScreenCoord(x, y)` | `x, y: number`, `0` to `1` from the top left of the screen | `world: vector3, normal: vector3` | What lies under a point of the screen: its place on the camera's near plane, and the direction from the camera through it. Add the direction times a distance, or cast a ray along it. |
+| `GetLabelText(label)` | `label: string` (a label's name) or `integer` (its hash) | `string` | One of the game's own texts, in the game's language, such as the name behind `GetEntityLabelHash`. `'NULL'` when the game has none, as in FiveM. |
+| `GetStreetNameFromHashKey(code)` | `code: integer`, from `GetStreetNameAtCoord` | `string` | The street's name, or `''` for a code that is no street. |
 | `GetVehiclePedIsIn(ped [, last])` | `ped: entity`, `last?: boolean` | `entity` (`0` if none) | Current vehicle or local player's last vehicle. |
 | `GetVehicleTuning(vehicle)` | Vehicle handle | Table or `nil, reason` | Read [the current kit, fitted items and available parts](#vehicle-tuning). |
 | `GetVehicleTuningSlot(vehicle, slot)` | Handle, nonzero slot hash | Item hash, `0` for empty or `nil, reason` | Read one slot without enumerating all its alternatives. |

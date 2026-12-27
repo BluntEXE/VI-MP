@@ -1832,6 +1832,10 @@ struct TestShop {
 };
 
 int tuningTest() {
+    // The streets' table is looked up by halves: every end of it is found, and a code between two is not.
+    if (native_prompts::streetLabel(0x00352E82) != 0x3ABE1031 || native_prompts::streetLabel(0x3F0915AD) == 0 ||
+        native_prompts::streetLabel(0xFFE5560C) != 0x02DD0428 || native_prompts::streetLabel(0x00352E83) != 0 || native_prompts::streetLabel(0) != 0)
+        return fprintf(stderr, "street labels\n"), 1;
     static TestShop shop;
     scripts::Env env;
     env.log = [](const char* line) {
@@ -1874,6 +1878,7 @@ int tuningTest() {
             local empty, err = GetVehicleTuning(0)
             assert(empty == nil and err == 'invalid vehicle')
             local key = GetModelKey('thrax')
+            assert(GetLabelText('NO_GAME_HERE') == 'NULL' and GetLabelText(7) == 'NULL' and GetStreetNameFromHashKey(0x3F0915AD) == '')
             assert(key == 0x98616824B640027A)
             local car = CreateVehicle(key, 0, 0, 0, 0)
             local max = 0xFFFFFFFF
