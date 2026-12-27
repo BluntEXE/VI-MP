@@ -37,6 +37,14 @@ int main() {
         check(cutAfter(true, 0, 1400) >= 1400 && cutAfter(true, 0, 1400) < 1450, "and one that a blow would be lost to");
         check(!cutAfter(true, 0, 0), "one with nothing to do is left to end");
         check(!cutAfter(false, 4.2f, 100), "one whose player went down is not cut");
+        auto farAfter = [](bool upright, float offM) {
+            UpCut u;
+            for (unsigned long long t = 16; t < 4000; t += 16)
+                if (u.due(upright, 0, false, 1000 + t, offM)) return t;
+            return 0ull;
+        };
+        check(farAfter(true, 2.5f) >= 1000 && farAfter(true, 2.5f) < 1050, "one far from its standing player is cut after a second");
+        check(!farAfter(true, 1.0f) && !farAfter(false, 5.0f), "one beside it is left to end, and one whose player is down");
         UpCut u;
         check(!u.due(true, 4, false, 1000) && !u.due(true, 4, false, 1500), "two short ones are not one long one");
         check(u.due(true, 4, false, 1590) == false && u.due(true, 4, false, 1680) == false && u.due(true, 4, false, 1770) == false && u.due(true, 4, false, 1860), "each is timed from its start");

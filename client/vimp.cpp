@@ -6624,12 +6624,13 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         if (why && (rm.stance == 1 || rm.upAt) && !ENTITY::IS_ENTITY_DEAD(rm.ped) && stanceRemote(id, rm, p, now)) return;
         if (why && taskGateAsk(rm.ped, taskgate::GETTING_UP) == taskgate::kYes && taskGateAsk(rm.ped, taskgate::RAGDOLL) == taskgate::kNo &&
             taskGateAsk(rm.ped, taskgate::DEAD) == taskgate::kNo) {
-            const bool upright = rm.meleeOn && rm.stance == 0 && !rm.upAt && rm.motionShown.motion != anim::M_RAGDOLL && rm.motionShown.motion != anim::M_FALL;
-            const bool blowDue = !rm.events.empty() && rm.events.front().kind == anim::EVENT_MELEE && !rm.events.front().data.empty() &&
+            const bool upright = rm.stance == 0 && !rm.upAt && rm.motionShown.motion != anim::M_RAGDOLL && rm.motionShown.motion != anim::M_FALL;
+            const bool blowDue = rm.meleeOn && !rm.events.empty() && rm.events.front().kind == anim::EVENT_MELEE && !rm.events.front().data.empty() &&
                                  rm.events.front().data[0] == 1 && tdiff(renderTime(rm, now), rm.events.front().t) >= 0;
-            if (rm.upCut.due(upright, std::hypot(p.vel[0], p.vel[1]), blowDue, now) && pedOrdersOk(rm.ped)) {
+            if (rm.upCut.due(upright, std::hypot(p.vel[0], p.vel[1]), blowDue, now,
+                             rm.meleeOn ? 0.0f : std::hypot(p.pos[0] - cur.x, p.pos[1] - cur.y)) && pedOrdersOk(rm.ped)) {
                 logf("task gate: player %u (%s) was getting up for %llu ms with its player on its feet (%s): stood up at once", id, rm.name.c_str(),
-                     static_cast<unsigned long long>(now - rm.upCut.since), blowDue ? "a blow is due" : "they go");
+                     static_cast<unsigned long long>(now - rm.upCut.since), blowDue ? "a blow is due" : std::hypot(p.vel[0], p.vel[1]) >= taskgate::UpCut::kGoesMps ? "they go" : "they are elsewhere");
                 bb(id, "up-cut", p.pos);
                 TASK::CLEAR_PED_TASKS_IMMEDIATELY(rm.ped, FALSE, FALSE);
                 rm.handOver.begin(now);  // slid on until it walks
