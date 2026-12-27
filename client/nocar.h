@@ -1,4 +1,4 @@
-// What a player's copy does while the car its player sits in is not here yet. No game in here (seat_test.exe checks it).
+// What a player's copy does while the car its player sits in is not here yet. No game in here (ride_test.exe checks it).
 //
 // It was hidden each time: 128 times in the logs of real players (0.4.0-beta.2 and beta.3), 138 s in all, 79 of them of
 // players who stood on foot and took a car from a menu. In their own game they stand there and then sit in the car, so

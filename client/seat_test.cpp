@@ -1,7 +1,5 @@
-// seat_test: a copy stays in its seat for as long as its player does (seatkeep.h, K1 and D14), and what it does until its car is
-// here (nocar.h, V1), no game.
+// seat_test: a copy stays in its seat for as long as its player does (seatkeep.h, K1 and D14), no game.
 #include <cstdio>
-#include "nocar.h"
 #include "seatkeep.h"
 
 static int g_checks = 0, g_failed = 0;
@@ -88,22 +86,6 @@ int main() {
         CHECK(s.sits(k, 2800, true));    // it did not take it
         CHECK(!s.sits(k, 2816, false));
         CHECK(!s.sits(k, 3600, true) && s.sits(k, 3700, true));
-    }
-    {
-        nocar::Wait w;  // on foot, takes a car from a menu: stands there until it is made
-        CHECK(w.step(43, 0, 1.4f, 0.6f, 5000) == nocar::STANDS);  // its last step is still being drawn
-        CHECK(w.step(43, 0, 0.0f, 0.9f, 5016) == nocar::STANDS);
-        CHECK(w.step(44, 0, 0.0f, 0.9f, 7000) == nocar::STANDS);  // another car meanwhile
-        CHECK(w.step(44, 0, 6.0f, 1.5f, 7100) == nocar::HIDDEN);  // drives off
-        CHECK(w.step(44, 0, 0.0f, 1.5f, 7200) == nocar::HIDDEN);  // and does not blink
-        w.over();
-        CHECK(w.how == nocar::NONE);
-        CHECK(w.step(45, 9000, 0.0f, 0.0f, 9400) == nocar::HIDDEN);  // was in a car until now
-        w.over();
-        CHECK(w.step(45, 9000, 0.0f, 0.0f, 12000) == nocar::STANDS);  // got out a while ago
-        CHECK(w.step(45, 9000, 0.0f, 80.0f, 12016) == nocar::HIDDEN);  // is in one far away
-        w.over();
-        CHECK(w.step(46, 0, 25.0f, 1.0f, 20000) == nocar::HIDDEN);  // comes near in a car that moves
     }
     std::printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
