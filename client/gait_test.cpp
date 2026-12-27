@@ -206,6 +206,14 @@ int main() {
         }
 
         // RunKick: a copy needs 1.5 s to get into a run (still slow after 1.4 s in the log), and is put at its player's place, standing, past 8 m.
+        {
+            RunKick k;
+            check(!k.keeps(false, 1000), "RunKick: one that does not run is put there as before");
+            check(k.keeps(true, 1000), "RunKick: a running copy put at its player keeps its run");
+            check(!k.keeps(true, 2400), "RunKick: there again within 2.5 s, it does not run for another reason: reset");
+            check(k.keeps(true, 2500), "RunKick: and the one after that keeps it again");
+            check(k.keeps(true, 5000), "RunKick: a placing long after the last keeps it");
+        }
         // From such a placing on, its player at full speed.
         auto sprint = [](float mps, bool kick, int& places) {
             RunKick k;

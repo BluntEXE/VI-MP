@@ -289,6 +289,17 @@ struct RunKick {
         given(now);
         return true;
     }
+    // Whether a copy put at its player keeps what it does (SET_ENTITY_COORDS_NO_OFFSET's first flag; read in the exe, 1.0.2.1:
+    // without it the ped's tasks and movement are reset). Reset, a running one set off again from 0 m/s, was 4 to 5 m
+    // behind within a second and was put there again: six times in 10 s of one sprint (0.4.0-beta.3, 2026-12-26).
+    // One that has to be put there again at once does not run for another reason: reset, as before.
+    static constexpr uint64_t kKeptMs = 2500;
+    uint64_t keptAt = 0;
+    bool keeps(bool runs, uint64_t now) {
+        const bool k = runs && !(keptAt && now - keptAt < kKeptMs);
+        keptAt = k ? now : 0;
+        return k;
+    }
     // When to look how fast it goes after that (the log). Once.
     bool looks(uint64_t now) {
         if (!checkAt || now < checkAt) return false;

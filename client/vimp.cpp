@@ -6343,7 +6343,7 @@ void startRunning(uint16_t id, Remote& rm, const Pose& p, float own, float behin
     static int lines = 0;
     if (lines < 40)
         logf("run start: player %u (%s) runs at %.1f m/s, its copy %.1f m behind at %.1f%s: set running%s", id, rm.name.c_str(), mps, behindM, own,
-             placed ? ", just put there" : "", ++lines == 40 ? " (last such line)" : "");
+             placed ? rm.runKick.keptAt == now ? ", just put there with its run kept" : ", just put there" : "", ++lines == 40 ? " (last such line)" : "");
 }
 
 // How rested a copy is and the most it can be, and, asked to, all of it given back. False: the game did not take it.
@@ -7005,11 +7005,12 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
     } else if (o.place) {
         ++rm.diagMove.places;
         bool fromFar = o.err > fk.teleportM;
+        const BOOL keeps = rm.runKick.keeps(runner && !rm.meleeOn, now) ? TRUE : FALSE;  // a running copy keeps its run (gait.h)
         bb(id, fromFar ? "place-far" : "place", o.placePos, o.err);
         // SET_ENTITY_COORDS_NO_OFFSET, at the pose's height. SET_ENTITY_COORDS lifts a ped by the game's placing
         // offset (~0.9 m: a friend running 3 m behind was placed half way three times in a second and stood
         // 1.75-1.89 m above the ground against 0.94, 21:22:33): it flew, then fell.
-        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(o.placePos[0], o.placePos[1], o.placePos[2]), FALSE, FALSE, FALSE, -1.0f);
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(o.placePos[0], o.placePos[1], o.placePos[2]), keeps, keeps, FALSE, -1.0f);
         if (o.err > fk.teleportM) {
             // Placed from far: no speed kept from before (13-12: a copy placed by its player's car, which was still
             // going 13 m/s, flew 10 m off again each frame).
