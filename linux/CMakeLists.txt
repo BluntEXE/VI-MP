@@ -113,7 +113,9 @@ if(BUILD_TESTING)
   target_link_libraries(vimp-linux-stream-hook-unit PRIVATE pthread)
   add_test(NAME stream_hook_unit COMMAND vimp-linux-stream-hook-unit)
 
-  add_executable(vimp-linux-client-safety-unit ../client/linux_client_safety_test.cpp)
+  add_executable(vimp-linux-client-safety-unit tests/client_safety_unit.cpp)
+  target_include_directories(vimp-linux-client-safety-unit PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../client")
+  target_link_libraries(vimp-linux-client-safety-unit PRIVATE pthread)
   set_target_properties(vimp-linux-client-safety-unit PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
   add_test(NAME client_safety_unit COMMAND vimp-linux-client-safety-unit)
 
