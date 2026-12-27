@@ -113,6 +113,12 @@ pub extern "C" fn nativeCall() -> *mut u64 {
     })
 }
 
+/// Not zero when the last `nativeCall` on this thread did not complete.
+#[unsafe(no_mangle)]
+pub extern "C" fn nativeLastFault() -> i32 {
+    with_call(|b| i32::from(b.failed()))
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn nativeExists(hash: u64) -> i32 {
     guarded(0, || i32::from(host::host().is_some_and(|h| h.natives().exists(hash))))

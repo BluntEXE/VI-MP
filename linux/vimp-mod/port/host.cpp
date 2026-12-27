@@ -8,6 +8,7 @@ void scriptWait(DWORD ms);
 void nativeInit(uint64_t id);
 void nativePush64(uint64_t cell);
 uint64_t* nativeCall();
+int nativeLastFault();
 BOOL nativeExists(uint64_t id);
 void keyboardHandlerRegister(vimp::host::KeyboardHandler handler);
 void keyboardHandlerUnregister(vimp::host::KeyboardHandler handler);
@@ -37,6 +38,7 @@ void waitScript(DWORD ms) { ::scriptWait(ms); }
 void beginNative(uint64_t id) { ::nativeInit(id); }
 void pushCell(uint64_t cell) { ::nativePush64(cell); }
 uint64_t* runNative() { return ::nativeCall(); }
+int nativeLastFault() { return ::nativeLastFault(); }
 BOOL hasNative(uint64_t id) { return ::nativeExists(id); }
 
 void addKeyboardHandler(KeyboardHandler handler) { ::keyboardHandlerRegister(handler); }

@@ -12,6 +12,8 @@ pub struct Builder {
     /// More arguments were pushed than fit: the call would see the wrong ones, so it is not made.
     overflow: bool,
     result: [u64; RESULT_CELLS],
+    /// The last call was not made, or its handler faulted and was recovered.
+    failed: bool,
 }
 
 impl Default for Builder {
@@ -22,7 +24,7 @@ impl Default for Builder {
 
 impl Builder {
     pub const fn new() -> Self {
-        Self { hash: 0, args: [0; MAX_ARGS], argc: 0, overflow: false, result: [0; RESULT_CELLS] }
+        Self { hash: 0, args: [0; MAX_ARGS], argc: 0, overflow: false, result: [0; RESULT_CELLS], failed: false }
     }
 
     pub fn init(&mut self, hash: u64) {
@@ -46,12 +48,16 @@ impl Builder {
     /// faults or is not made. The cells stay valid until the next call on this thread.
     pub fn call(&mut self, invoke: impl FnOnce(u64, &[u64]) -> Option<[u64; RESULT_CELLS]>) -> &mut [u64; RESULT_CELLS] {
         self.result = [0; RESULT_CELLS];
-        if !self.overflow
-            && let Some(cells) = invoke(self.hash, &self.args[..self.argc])
-        {
+        let cells = if self.overflow { None } else { invoke(self.hash, &self.args[..self.argc]) };
+        self.failed = cells.is_none();
+        if let Some(cells) = cells {
             self.result = cells;
         }
         &mut self.result
+    }
+
+    pub fn failed(&self) -> bool {
+        self.failed
     }
 
     pub fn overflowed(&self) -> bool {

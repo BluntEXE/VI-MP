@@ -37,7 +37,7 @@ std::arch::global_asm!(
     ".hidden blockGameInput, createTexture, drawImage, drawRect, drawText, gameInView",
     ".hidden getGameBase, getGameVersion, getHookKey, getHookVersion, getPadState",
     ".hidden keyboardHandlerRegister, keyboardHandlerUnregister, logLine",
-    ".hidden nativeCall, nativeExists, nativeInit, nativePush64",
+    ".hidden nativeCall, nativeExists, nativeInit, nativeLastFault, nativePush64",
     ".hidden pv_capture_key, pv_capture_mode, pv_capture_mouse, pv_capture_status",
     ".hidden pv_check_update, pv_enumerate, pv_mouse_down, pv_near_code, pv_pad_family",
     ".hidden pv_persistent, pv_release_texture, pv_script_program, pv_startup, pv_take_wheel, pv_texture_idle",
