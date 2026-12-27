@@ -665,7 +665,7 @@ Servers building their own UI or combat systems can turn off VI:MP's built-in el
 
 | | `vimp_worldsync` off | `vimp_worldsync` on |
 |---|---|---|
-| Both at 0 | Players and their vehicles only (the default) | The same |
+| Both at 0 | Players and their vehicles only (the default); four of the game's street scripts lose their people and cars too | The same |
 | Over 0 | Each player's game makes its own, and the others do not see them | Everyone sees the same ones, up to the limits below |
 
 Not shared, two players on one street see different people and cars, and one can be hit by a car the other cannot see.
