@@ -1262,6 +1262,8 @@ int pedTest() {
         if (!e.valid()) ++g_errors;
         looks.push_back({visible, alpha});
     };
+    static int alarmsOn = 0, alarmsOff = 0;
+    env.alarmSet = [](Entity e, bool has) { !e.valid() ? ++g_errors : has ? ++alarmsOn : ++alarmsOff; };
     env.playPedAnim = [](Entity e, const scriptpeds::Anim& a) -> const char* {
         if (e.b != 7) return "not a ped CreatePed made";
         if (!a.dict || !a.clip || a.ms != (g_pedAnims ? 1500 : -1)) ++g_errors;
@@ -1286,6 +1288,8 @@ int pedTest() {
         SetEntityAlpha(ped, 120, false)
         ResetEntityAlpha(ped)
         SetEntityVisible(ped, true, 0)
+        SetVehicleAlarm(ped, true)
+        SetVehicleAlarm(ped, false)
         isVehicle(0xffffffff7fffffff) -- just below signed int32
         isVehicle(-2147483648)       -- legacy signed JOAAT
         isVehicle(-1)                -- legacy signed JOAAT
@@ -1305,6 +1309,10 @@ int pedTest() {
         assert(not ok and err:find('outside a thread'))
     )lua");
     if (g_pedAsks) ++g_errors;
+    if (alarmsOn != 1 || alarmsOff != 1) {
+        printf("SetVehicleAlarm: both tell the client, once each (%d, %d)\n", alarmsOn, alarmsOff);
+        ++g_errors;
+    }
     if (looks != std::vector<std::array<int, 2>>{{0, -1}, {-1, 120}, {-1, 255}, {1, -1}}) {
         std::printf("FAIL: hiding or fading an entity was not told\n");
         ++g_errors;

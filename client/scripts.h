@@ -132,6 +132,9 @@ struct Env {
     // A script showed or hid an entity (SetEntityVisible: `visible` 0 or 1, else -1) or made it see-through (SetEntityAlpha,
     // ResetEntityAlpha: `alpha` 0 to 255, else -1), told once the game did it.
     void (*looked)(Entity e, int visible, int alpha) = nullptr;
+    // A script gave a car an alarm or took it away (SetVehicleAlarm), told once the game did it: with false, the game lets
+    // one that sounds go on.
+    void (*alarmSet)(Entity vehicle, bool has) = nullptr;
     // A resource's map file (its `map` entries in fxmanifest.lua, client/mapper.h): its props are placed by distance
     // until the resource stops. False, with `why`, when the file holds nothing to place.
     bool (*mapLoad)(const std::string& res, const std::string& path, const std::string& text, std::string* why) = nullptr;

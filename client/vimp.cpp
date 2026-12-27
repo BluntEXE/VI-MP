@@ -11924,6 +11924,7 @@ void scriptMain() {
         };
         env.seated = passenger::noteSeated;
         env.looked = unseensync::looked;
+        env.alarmSet = crimesync::alarmSet;
         env.mapLoad = loadMap;
         env.mapUnload = [](const std::string& res) { g_maps.unload(res); };
         env.modelNameHash = [](Entity e) { return modelNameHashOf(e); };
