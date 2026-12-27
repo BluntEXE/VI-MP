@@ -39,7 +39,9 @@ cp -R "$cs"/. "$dir/cs/"
 if [ "$v8" != "-" ]; then
     need "$v8/libvimp_js.so"
     need "$v8/icudtl.dat"
-    for license in V8 ICU zlib Abseil; do need "$v8/licenses/$license.txt"; done
+    for license in V8 ICU zlib Abseil; do
+        [ -s "$v8/licenses/$license.txt" ] || { echo "missing or empty V8 pack notice: $license" >&2; exit 1; }
+    done
     mkdir -p "$dir/v8"
     cp -R "$v8"/. "$dir/v8/"
 fi
