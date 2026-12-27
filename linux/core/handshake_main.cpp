@@ -1,5 +1,6 @@
 // vimp-linux-handshake: Stage 1 proof. A headless Linux client sends the VI:MP protocol 2
 // HELLO to a local server, receives WELCOME, and confirms the shared clock with PING/PONG.
+#include "server_address.hpp"
 #include "handshake.hpp"
 
 #include <cerrno>
@@ -38,33 +39,6 @@ bool parse_u64(const std::string& text, uint64_t& out) {
     return true;
 }
 
-bool parse_address(const std::string& text, std::string& host, uint16_t& port) {
-    host.clear();
-    port = 7788;
-    if (text.empty()) return false;
-    if (text.front() == '[') {
-        const size_t close = text.find(']');
-        if (close == std::string::npos) return false;
-        host = text.substr(1, close - 1);
-        if (close + 1 < text.size()) {
-            if (text[close + 1] != ':') return false;
-            uint64_t p = 0;
-            if (!parse_u64(text.substr(close + 2), p) || p == 0 || p > 65535) return false;
-            port = static_cast<uint16_t>(p);
-        }
-        return !host.empty();
-    }
-    const size_t colon = text.rfind(':');
-    if (colon != std::string::npos && text.find(':') == colon) {
-        host = text.substr(0, colon);
-        uint64_t p = 0;
-        if (!parse_u64(text.substr(colon + 1), p) || p == 0 || p > 65535) return false;
-        port = static_cast<uint16_t>(p);
-    } else {
-        host = text;  // host only, or a bare IPv6 literal (default port)
-    }
-    return !host.empty();
-}
 
 }  // namespace
 
@@ -138,7 +112,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (!parse_address(address, cfg.host, cfg.port)) {
+    if (!vimp_linux::parseServerAddress(address, cfg.host, cfg.port)) {
         std::fprintf(stderr, "bad address: %s\n", address.c_str());
         return 2;
     }

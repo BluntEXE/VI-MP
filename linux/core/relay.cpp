@@ -3,6 +3,7 @@
 
 #include "relay_protocol.hpp"
 #include "udp_socket.hpp"
+#include "server_endpoint.h"
 
 #include <fcntl.h>
 #include <poll.h>
@@ -33,6 +34,16 @@ int runRelay(const SpikeSettings& settings) {
         std::fprintf(stderr, "relay: %s\n", error.c_str());
         return 1;
     }
+    // First stderr record only, scoped to this relay's lifetime. Never resolve a second time.
+    sockaddr_storage peer{};
+    socklen_t len = sizeof peer;
+    if (getpeername(udp.fd(), reinterpret_cast<sockaddr*>(&peer), &len) == 0) {
+        const auto numeric = server_endpoint::numeric(peer, len);
+        if (!numeric.empty()) {
+            std::fprintf(stderr, "VIMP_RELAY_PEER/1 %s\n", numeric.c_str());
+            std::fflush(stderr);
+        }
+    }
     std::fprintf(stderr, "relay: socket ready for %s:%u\n", settings.host.c_str(), static_cast<unsigned>(settings.port));
 
     RelayReader reader;
@@ -46,7 +57,20 @@ int runRelay(const SpikeSettings& settings) {
         fds[0] = {STDIN_FILENO, POLLIN, 0};
         fds[1] = {udp.fd(), POLLIN, 0};
         fds[2] = {STDOUT_FILENO, static_cast<short>(out.empty() ? 0 : POLLOUT), 0};
-        poll(fds, 3, 250);
+        if (poll(fds, 3, 250) < 0) {
+            if (errno == EINTR) continue;
+            std::perror("relay: poll");
+            return 1;
+        }
+        if ((fds[0].revents & (POLLERR | POLLNVAL)) || (fds[2].revents & (POLLERR | POLLHUP | POLLNVAL))) break;
+        if (fds[1].revents & (POLLHUP | POLLNVAL)) return 1;
+        if (fds[1].revents & POLLERR) {
+            // Read and clear a pending asynchronous error (e.g. ICMP port unreachable).
+            int error = 0;
+            socklen_t len = sizeof error;
+            if (getsockopt(udp.fd(), SOL_SOCKET, SO_ERROR, &error, &len) != 0 || !error) return 1;
+            ++send_errors;
+        }
 
         if (fds[0].revents & (POLLIN | POLLHUP)) {
             for (;;) {

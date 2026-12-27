@@ -1,6 +1,7 @@
 // vimp-linux-probe: Stage 2 headless proof. Two Linux protocol clients connect to one real
 // vimp-server, exchange REL/ACK items, snaps, nodes, events and shared-clock PING/PONG, and verify
 // what each knows before one leaves and the other is told GONE. No game process is involved.
+#include "server_address.hpp"
 #include "session.hpp"
 
 #include <cerrno>
@@ -41,33 +42,6 @@ bool parse_u64(const std::string& text, uint64_t& out) {
     return true;
 }
 
-bool parse_address(const std::string& text, std::string& host, uint16_t& port) {
-    host.clear();
-    port = 7788;
-    if (text.empty()) return false;
-    if (text.front() == '[') {
-        const size_t close = text.find(']');
-        if (close == std::string::npos) return false;
-        host = text.substr(1, close - 1);
-        if (close + 1 < text.size()) {
-            if (text[close + 1] != ':') return false;
-            uint64_t p = 0;
-            if (!parse_u64(text.substr(close + 2), p) || p == 0 || p > 65535) return false;
-            port = static_cast<uint16_t>(p);
-        }
-        return !host.empty();
-    }
-    const size_t colon = text.rfind(':');
-    if (colon != std::string::npos && text.find(':') == colon) {
-        host = text.substr(0, colon);
-        uint64_t p = 0;
-        if (!parse_u64(text.substr(colon + 1), p) || p == 0 || p > 65535) return false;
-        port = static_cast<uint16_t>(p);
-    } else {
-        host = text;  // host only, or a bare IPv6 literal (default port)
-    }
-    return !host.empty();
-}
 
 std::vector<uint8_t> appearance(uint64_t model) {
     std::vector<uint8_t> data(16, 0);
@@ -133,7 +107,7 @@ int main(int argc, char** argv) {
         }
     }
 
-    if (!parse_address(address, base.host, base.port)) {
+    if (!vimp_linux::parseServerAddress(address, base.host, base.port)) {
         std::fprintf(stderr, "bad address: %s\n", address.c_str());
         return 2;
     }
@@ -324,7 +298,7 @@ int main(int argc, char** argv) {
             a_stale_at = now;
         }
 
-        const bool both_ready = a.welcomed() && b.welcomed() && a.clock().have && b.clock().have && a_setup && b_setup;
+        const bool both_ready = a.welcomed() && b.welcomed() && a.clockMeasured() && b.clockMeasured() && a_setup && b_setup;
         if (both_ready && (last_move == 0 || now - last_move >= 50)) {
             const float t = static_cast<float>(now - start) / 1000.0f;
             wire::Pose pa;

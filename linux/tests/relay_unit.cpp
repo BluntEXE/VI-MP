@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The relay's framing and the game's end of it (core/relay_protocol.hpp, core/relay_endpoint.hpp), no server needed.
 #include "relay_endpoint.hpp"
+#include "server_address.hpp"
 
 #include <fcntl.h>
 #include <unistd.h>
@@ -17,6 +18,15 @@ static void check(bool ok, const char* what) {
 }
 
 int main() {
+    std::string host;
+    uint16_t port = 0;
+    check(parseServerAddress("::1", host, port) && host == "::1" && port == 7788 &&
+          parseServerAddress("[::1]:7789", host, port) && host == "::1" && port == 7789 &&
+          parseServerAddress("[::1]", host, port) && host == "::1" && port == 7788, "bracketed and bare IPv6");
+    check(parseServerAddress("localhost", host, port) && host == "localhost" && port == 7788 &&
+          parseServerAddress("127.0.0.1:4040", host, port) && host == "127.0.0.1" && port == 4040, "hostname and IPv4");
+    check(!parseServerAddress("[::1", host, port) && !parseServerAddress("x:0", host, port) &&
+          !parseServerAddress("x:65536", host, port) && !parseServerAddress("x:", host, port), "reject invalid endpoint syntax");
     uint8_t d1[5] = {'V', 'M', 9, 1, 2};
     uint8_t d2[1500];
     for (size_t i = 0; i < sizeof d2; ++i) d2[i] = static_cast<uint8_t>(i * 7);

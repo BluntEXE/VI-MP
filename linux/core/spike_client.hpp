@@ -41,7 +41,7 @@ public:
 
     bool welcomed() const { return session_ && session_->welcomed(); }
     bool refused() const { return session_ && session_->refused(); }
-    bool clockSynced() const { return session_ && session_->clock().have; }
+    bool clockSynced() const { return session_ && session_->clockMeasured(); }
     const Session* session() const { return session_.get(); }
     Session* session() { return session_.get(); }
 

@@ -4,6 +4,7 @@
 // has no network. The reply the helper prints is "C\n" and the answer when the connection was made, "N\n" when not.
 #pragma once
 
+#include "http_transport.hpp"
 #include <netdb.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -19,31 +20,20 @@ constexpr size_t kHttpMaxBody = 32768;
 
 inline bool httpGet(const std::string& host, const std::string& port, const std::string& path, std::string* body,
                     int timeoutMs = 1500) {
-    addrinfo hints{}, *res = nullptr;
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    if (getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || !res) return false;
-    bool connected = false;
-    const int fd = socket(res->ai_family, SOCK_STREAM, 0);
-    if (fd >= 0) {
-        timeval tv{timeoutMs / 1000, (timeoutMs % 1000) * 1000};
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-        // SO_SNDTIMEO bounds connect() on Linux.
-        if (connect(fd, res->ai_addr, res->ai_addrlen) == 0) {
-            connected = true;
-            const std::string req = "GET " + path + " HTTP/1.0\r\nHost: vimp\r\nConnection: close\r\n\r\n";
-            if (send(fd, req.data(), req.size(), MSG_NOSIGNAL) == static_cast<ssize_t>(req.size())) {
-                char buf[2048];
-                ssize_t n;
-                while (body->size() < kHttpMaxBody && (n = recv(fd, buf, sizeof buf, 0)) > 0) body->append(buf, static_cast<size_t>(n));
-                if (body->size() > kHttpMaxBody) body->resize(kHttpMaxBody);
-            }
+    if (!http_transport::validTarget(path)) return false;
+    http_transport::Connection conn(timeoutMs);
+    if (!conn.open(host, port)) return false;
+    const std::string req = "GET " + path + " HTTP/1.0\r\nHost: vimp\r\nConnection: close\r\n\r\n";
+    if (conn.writeAll(req)) {
+        char buf[2048];
+        while (body->size() < kHttpMaxBody) {
+            const auto n = conn.readSome(buf, std::min(sizeof buf, kHttpMaxBody - body->size()));
+            if (n <= 0) break;
+            body->append(buf, static_cast<size_t>(n));
         }
-        close(fd);
     }
-    freeaddrinfo(res);
-    return connected;
+    return true; // The existing helper protocol reports connection, not HTTP success.
+
 }
 
 inline std::string encodeHttpReply(bool connected, const std::string& body) { return connected ? "C\n" + body : "N\n"; }

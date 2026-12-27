@@ -82,10 +82,86 @@ static fs::path tmp(const char* n) {
     return p;
 }
 
+// One close-after-response loopback server; independent of the persistent cache fixtures.
+static sf::Answer getLocal(const std::vector<std::string>& chunks, uint64_t limit, int deadline = 2000, int gap = 0) {
+    const int fd = socket(AF_INET, SOCK_STREAM, 0);
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    socklen_t n = sizeof addr;
+    if (fd < 0 || bind(fd, reinterpret_cast<sockaddr*>(&addr), n) != 0 || listen(fd, 1) != 0 ||
+        getsockname(fd, reinterpret_cast<sockaddr*>(&addr), &n) != 0) {
+        std::perror("loopback fixture");
+        std::exit(2);
+    }
+    std::thread writer([&] {
+        const int peer = accept(fd, nullptr, nullptr);
+        char request[512];
+        if (peer >= 0 && recv(peer, request, sizeof request, 0) > 0) {
+            for (size_t i = 0; i < chunks.size(); ++i) {
+                if (i && gap) std::this_thread::sleep_for(std::chrono::milliseconds(gap));
+                const auto& data = chunks[i];
+                size_t at = 0;
+                while (at < data.size()) {
+                    const auto n = send(peer, data.data()+at, data.size()-at, MSG_NOSIGNAL);
+                    if (n <= 0) break;
+                    at += static_cast<size_t>(n);
+                }
+                if (at != data.size()) break;
+            }
+        }
+        if (peer >= 0) close(peer);
+    });
+    const auto result = sf::httpGet("127.0.0.1", std::to_string(ntohs(addr.sin_port)), "/plain", "", limit, deadline);
+    writer.join();
+    close(fd);
+    return result;
+}
+
 int main() {
+    {
+        check(getLocal({"HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r", "\nabc"}, 3).body == "abc",
+              "split delimiter, body exactly at its cap");
+        check(getLocal({"HTTP/1.0 200 OK\r\n\r\nabc"}, 2).status == 0, "close-delimited body obeys its cap");
+        check(getLocal({"HTTP/1.0 200 OK\r\nContent-Length: 3\r\n\r\na"}, 3).status == 0, "short body fails");
+        check(getLocal({"HTTP/1.0 200 OK\r\nX-Label: " + std::string(sf::kMaxHeader, 'a') + "\r\n\r\n"}, 32).status == 0,
+              "header budget independent of body budget");
+        check(getLocal({"HTTP/1.0 200 OK\r\nContent-Length: 4\r\n\r\n", "1", "2", "3", "4"}, 4, 120, 50).status == 0,
+              "partial progress does not renew the absolute I/O deadline");
+    }
     const std::string rev(64, 'a');
     const std::string zdr = std::string(5000, 'z') + "bench", ztyp = "typ";
-    const auto files = std::vector<std::pair<std::string, std::string>>{{"props/Bench.zdr", zdr}, {"props/bench.ztyp", ztyp}};
+    {
+        // Metadata controls are checked both after JSON decoding and by the filesystem allowlist.
+        sf::Json j;
+        check(sf::JsonReader(R"("Bench\u002ezdr")").parse(&j) && j.str == "Bench.zdr", "ASCII JSON escape is decoded");
+        check(!sf::pathAllowed(std::string("a\0b.zdr", 7)), "embedded NUL is not a filename character");
+        check(!sf::JsonReader(R"("x\q")").parse(&j) && !sf::JsonReader(R"("x\u12xz")").parse(&j) &&
+              !sf::JsonReader("\"line\nbreak\"").parse(&j), "invalid escapes and raw controls are not JSON");
+        check(!sf::JsonReader("01").parse(&j) && !sf::JsonReader("1.").parse(&j), "invalid numeric tokens are not JSON");
+        filecache::Hash parsed{};
+        std::vector<sf::Listed> listed;
+        std::string why;
+        const std::string entry = listOf({{"x.zdr", "ab"}}, rev);
+        auto badsize = entry;
+        badsize.replace(badsize.find("\"size\":2"), 8, "\"size\":2.5");
+        check(!sf::parseList(badsize, &parsed, &listed, &why), "a size is an exact byte count");
+        const std::string badpath = listOf({{"x\\u0000.zdr","x"}}, rev);
+        check(!sf::parseList(badpath, &parsed, &listed, &why), "escaped NUL remains invalid after decoding");
+        check(sf::place("props/Addon/Bench.zdr") == fs::path("addon") / "bench.zdr" &&
+              sf::place("addon/props/Bench.zdr") == "bench.zdr", "only immediate addon parent changes asset layout");
+        const auto base = tmp("quota");
+        fs::create_directories(base / "old");
+        std::ofstream(base/"old"/"asset") << "data";
+        check(sf::roomFor(base, 2, 1, 6, 3) && !sf::roomFor(base, 3, 1, 6, 3) &&
+              !sf::roomFor(base, 2, 2, 6, 3) && fs::exists(base/"old"/"asset"),
+              "byte/entry quotas include old revisions without removing them");
+        fs::create_directory(base / ".revision");
+        check(!sf::writeRevision(base, parsed), "unwritable revision marker is a failed commit");
+        sf::CacheWriter first, second;
+        check(first.acquire(base) && !second.acquire(base), "concurrent writer refused without mutating active layout");
+    }
+    const auto files = std::vector<std::pair<std::string, std::string>>{{"props/Bench.zdr", zdr}, {"props/Addon/bench.ztyp", ztyp}};
     auto serve = [&](const std::string& list) {
         return [=](const std::string& path) -> std::pair<int, std::string> {
             if (path == "/vimp/stream.json") return {200, list};
@@ -105,8 +181,19 @@ int main() {
         check(sf::readAll(dir / "bench.zdr", &got) && got == zdr, "a file is laid out flat under its lower case name");
         check(sf::readAll(dir / ".revision", &got) && got == rev, ".revision is there");
         check(s.lastPassword == "pw", "the password goes in X-VIMP-Password");
+        check(sf::readAll(dir / "addon"/"bench.ztyp", &got) && got == ztyp, "addon path is present in a published revision");
         const int asked = s.blobAsks;
         check(sf::fetch("127.0.0.1", s.port, "127.0.0.1:7788", "pw", base) == line && s.blobAsks == asked, "the second time nothing is downloaded");
+        fs::rename(dir / "addon"/"bench.ztyp",dir / "bench.ztyp");
+        check(sf::fetch("127.0.0.1", s.port, "127.0.0.1:7788", "pw", base) == line &&
+              !fs::exists(dir / "bench.ztyp") && fs::exists(dir/"addon"/"bench.ztyp") && s.blobAsks == asked,
+              "legacy flat layout is atomically repaired from existing blobs");
+        // A stale same-size file is not proof of valid cached content.
+        fs::remove(dir / "bench.zdr");
+        std::ofstream(dir / "bench.zdr", std::ios::binary) << std::string(zdr.size(), 'q');
+        check(sf::fetch("127.0.0.1", s.port, "127.0.0.1:7788", "pw", base) == line &&
+              sf::readAll(dir / "bench.zdr", &got) && got == zdr && s.blobAsks == asked,
+              "same-size stale asset repaired from the verified blob");
         fs::remove_all(dir);
         check(sf::fetch("127.0.0.1", s.port, "127.0.0.1:7788", "pw", base) == line && s.blobAsks == asked, "a lost folder is laid out again from the blobs");
     }

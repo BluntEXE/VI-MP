@@ -119,6 +119,7 @@ public:
     size_t txPending() const { return tx_.pending.size(); }
     uint64_t serverNow(uint64_t now) const { return clock_.serverNow(now); }
 
+    bool clockMeasured() const { return !clock_.samples.empty(); }
     const wire::ClockSync& clock() const { return clock_; }
     const std::map<uint16_t, uint16_t>& mine() const { return mine_; }
     const std::map<uint16_t, RemoteEntity>& entities() const { return entities_; }
@@ -161,6 +162,7 @@ private:
     uint32_t session_token_ = 0;
     uint64_t last_hello_ = 0;
     uint64_t last_ping_ = 0;
+    std::deque<uint64_t> outstanding_pings_;
     uint32_t move_seq_ = 0;
 
     wire::RelSend tx_;

@@ -69,6 +69,7 @@ void Session::resetProtocolState() {
     session_token_ = 0;
     last_hello_ = 0;
     last_ping_ = 0;
+    outstanding_pings_.clear();
     move_seq_ = 0;
     tx_ = wire::RelSend{};
     rx_ = wire::RelRecv{};
@@ -150,6 +151,8 @@ bool Session::sendPing(uint64_t now) {
     wire::Writer w(wire::PING);
     w.put<uint64_t>(now);
     if (!sendDatagram(w)) return false;
+    if (outstanding_pings_.size() >= 8) outstanding_pings_.pop_front();
+    outstanding_pings_.push_back(now);
     ++stats_.pings;
     last_ping_ = now;
     return true;
@@ -496,6 +499,9 @@ void Session::handleDatagram(const uint8_t* data, size_t size, uint64_t now) {
             ++stats_.malformed;
             return;
         }
+        const auto pending = std::find(outstanding_pings_.begin(), outstanding_pings_.end(), sent);
+        if (!welcomed_ || sent > now || pending == outstanding_pings_.end()) return;
+        outstanding_pings_.erase(pending);
         clock_.onPong(sent, server_ms, now);
         ++stats_.pongs;
         return;

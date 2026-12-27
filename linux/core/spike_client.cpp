@@ -1,4 +1,5 @@
 #include "spike_client.hpp"
+#include "server_address.hpp"
 
 #include <cstdio>
 #include <cstdlib>
@@ -26,21 +27,8 @@ bool parseSpikeSettings(const std::string& text, SpikeSettings& out, std::string
         if (eq == std::string::npos) continue;
         const std::string key = trim(line.substr(0, eq)), value = trim(line.substr(eq + 1));
         if (key == "server") {
-            const size_t colon = value.rfind(':');
-            if (colon == std::string::npos) {
-                out.host = value;
-            } else {
-                out.host = value.substr(0, colon);
-                char* stop = nullptr;
-                const long port = std::strtol(value.c_str() + colon + 1, &stop, 10);
-                if (*stop != '\0' || port < 1 || port > 65535) {
-                    error = "bad port in server=" + value;
-                    return false;
-                }
-                out.port = static_cast<uint16_t>(port);
-            }
-            if (out.host.empty()) {
-                error = "empty host in server=" + value;
+            if (!parseServerAddress(value, out.host, out.port)) {
+                error = "bad port or host in server=" + value;
                 return false;
             }
         } else if (key == "name") {
@@ -83,7 +71,7 @@ void SpikeClient::step(uint64_t now_ms) {
         std::snprintf(line, sizeof line, "welcomed: id %u, session echoed %d", session_->id(), session_->sessionEchoed() ? 1 : 0);
         log_(line);
     }
-    if (session_->clock().have && !logged_clock_) {
+    if (clockSynced() && !logged_clock_) {
         logged_clock_ = true;
         std::snprintf(line, sizeof line, "clock synced: rtt %lld ms, offset %lld ms",
                       static_cast<long long>(session_->clock().rttMs), static_cast<long long>(session_->clock().offset));

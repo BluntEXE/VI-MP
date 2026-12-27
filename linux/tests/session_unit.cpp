@@ -197,6 +197,19 @@ void testSessionEchoAndReopen() {
     session.receive(1000);
     check(session.welcomed() && session.sessionEchoed() && session.id() == 7, "correct echo accepted");
 
+    check(session.clock().have && !session.clockMeasured(), "WELCOME seeds time but provides no RTT sample");
+    session.tick(1010);
+    std::vector<uint8_t> ping;
+    check(server.recv(ping) && ping.size() == 11 && ping[2] == wire::PING, "server received timed ping");
+    wire::Writer pong(wire::PONG);
+    pong.put<uint64_t>(1010);
+    pong.put<uint64_t>(1050);
+    server.send(pong.b);
+    session.receive(1030);
+    check(session.clockMeasured() && session.clock().rttMs == 20 && session.stats().pongs == 1, "PONG supplies measured RTT");
+    server.send(pong.b);
+    session.receive(1031);
+    check(session.stats().pongs == 1, "same PONG counted only once");
     session.close();
     check(session.open(error), "reopen session");
     check(!session.welcomed() && !session.sessionEchoed() && session.id() == 0, "reopen reset state");
