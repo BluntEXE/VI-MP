@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include <atomic>
+#include <charconv>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -173,6 +174,31 @@ std::string normalizePathKeepCase(const std::string &uriPath) {
     return d.substr(start);
 }
 
+// One `Range: bytes=a-b`, `a-` or `-n` against a file, as cli/src/nui.rs reads it: 206 with [from, from + count),
+// 416 when nothing of the file is asked for, 200 (the whole file) for anything else.
+int byteRange(const std::string &header, size_t total, size_t &from, size_t &count) {
+    if (header.rfind("bytes=", 0) != 0 || header.find(',') != std::string::npos) return 200;
+    const size_t dash = header.find('-');
+    if (dash == std::string::npos) return 200;
+    const auto number = [&](size_t a, size_t b, size_t &out) {
+        const auto r = std::from_chars(header.data() + a, header.data() + b, out);
+        return r.ec == std::errc{} && r.ptr == header.data() + b;
+    };
+    size_t first = 0, last = 0;
+    const bool hasFirst = dash > 6, hasLast = dash + 1 < header.size();
+    if ((!hasFirst && !hasLast) || (hasFirst && !number(6, dash, first)) || (hasLast && !number(dash + 1, header.size(), last))) return 200;
+    if (!hasFirst) {
+        if (last == 0 || total == 0) return 416;
+        count = std::min(last, total);
+        from = total - count;
+        return 206;
+    }
+    if (first >= total || (hasLast && last < first)) return 416;
+    from = first;
+    count = (hasLast ? std::min(last, total - 1) : total - 1) - first + 1;
+    return 206;
+}
+
 struct SchemeFactory : CefSchemeHandlerFactory {
     CefRefPtr<CefResourceHandler> Create(CefRefPtr<CefBrowser>, CefRefPtr<CefFrame>, const CefString &, CefRefPtr<CefRequest> req) override {
         const std::string uri = req->GetURL();
@@ -227,6 +253,20 @@ struct SchemeFactory : CefSchemeHandlerFactory {
         const size_t semi = mime.find(';');
         const std::string type = found ? mime.substr(0, semi) : "text/plain";
         if (found && semi != std::string::npos) headers.emplace("Content-Type", mime);
+        int status = found ? 200 : 404;
+        if (found) {
+            headers.emplace("Accept-Ranges", "bytes");
+            size_t from = 0, count = 0;
+            const size_t total = body.size();
+            status = byteRange(req->GetHeaderByName("Range").ToString(), total, from, count);
+            if (status == 206) {
+                headers.emplace("Content-Range", "bytes " + std::to_string(from) + "-" + std::to_string(from + count - 1) + "/" + std::to_string(total));
+                body = body.substr(from, count);
+            } else if (status == 416) {
+                headers.emplace("Content-Range", "bytes */" + std::to_string(total));
+                body.clear();
+            }
+        }
         // CefStreamReader::CreateForData borrows the bytes, so this reader owns them.
         struct Owned : CefReadHandler {
             std::string data;
@@ -251,7 +291,7 @@ struct SchemeFactory : CefSchemeHandlerFactory {
         CefRefPtr<Owned> owned = new Owned;
         owned->data = std::move(body);
         CefRefPtr<CefStreamReader> stream = CefStreamReader::CreateForHandler(owned);
-        return new CefStreamResourceHandler(found ? 200 : 404, found ? "OK" : "Not Found", type, headers, stream);
+        return new CefStreamResourceHandler(status, status == 404 ? "Not Found" : status == 416 ? "Range Not Satisfiable" : status == 206 ? "Partial Content" : "OK", type, headers, stream);
     }
     IMPLEMENT_REFCOUNTING(SchemeFactory);
 };
