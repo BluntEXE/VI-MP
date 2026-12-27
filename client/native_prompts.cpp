@@ -71,7 +71,7 @@ const Check kTextChecks[] = {
 };
 constexpr uintptr_t kTextLock = 0xAB444B8;
 constexpr uint64_t kAnyTable = 0xFFFFFFFF00000000ull;
-using LabelText = const char* (*)(uint64_t* table, uint32_t label, bool exact);
+using LabelText = const char* (__fastcall*)(uint64_t* table, uint32_t label, bool exact);
 
 struct Street {
     uint32_t code, label;

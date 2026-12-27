@@ -9,17 +9,17 @@ namespace traffic_lights {
 namespace {
 using namespace std::string_view_literals;
 constexpr uintptr_t kPlace = 0x51EBB90;  // u32 (u32 cycle, u32 offset): (the timer + offset) % cycle
-using Place = uint32_t (*)(uint32_t, uint32_t);
+using Place = uint32_t (__fastcall*)(uint32_t, uint32_t);
 
 // The clock when it was last told, and Windows' own then: the lights go on between two frames of ours, and while the
 // player has the game paused. Both in one word, since traffic asks from other threads.
 std::atomic<uint64_t> told{0};
-std::atomic<void*> original{nullptr};
+map_hooks::Original original{};
 
 static_assert(place(100000, 0, 27000) == 19000 && place(100000, 13500, 40500) == 32500 && place(5, 7, 0) == 0);
 static_assert(place(0xFFFFFFFF, 2, 27000) == 1);  // the sum wraps, as the game's does
 
-uint32_t onPlace(uint32_t cycle, uint32_t offset) noexcept {
+uint32_t __fastcall onPlace(uint32_t cycle, uint32_t offset) noexcept {
     const uint64_t t = told.load(std::memory_order_acquire);
     if (!t) {
         auto next = reinterpret_cast<Place>(original.load(std::memory_order_acquire));
