@@ -2153,6 +2153,28 @@ int networkTest() {
         assert(Entity(mine).state.location == 'other') -- documented network-ID semantics
         assert(GetEntityStateBagNameFromHandle(mine) == 'entity:300')
         assert(GetStateBagValue(GetEntityStateBagNameFromHandle(mine), 'location') == 'mine')
+        do -- the middle of the screen is where the camera looks; its right edge half a picture to the right; roll turns both
+            local rot = vector3(0.0, 0.0, 0.0)
+            GetFinalRenderedCamCoord = function() return vector3(1.0, 2.0, 3.0) end
+            GetFinalRenderedCamRot = function() return rot end
+            GetFinalRenderedCamFov = function() return 90.0 end
+            GetFinalRenderedCamNearClip = function() return 0.5 end
+            GetAspectRatio = function() return 2.0 end
+            local function at(x, y, wx, wy, wz)
+                local world, dir = GetWorldCoordFromScreenCoord(x, y)
+                assert(#(world - vector3(wx, wy, wz)) < 0.001 and math.abs(#dir - 1.0) < 0.001, tostring(world))
+                assert(#(dir - (world - vector3(1.0, 2.0, 3.0)) / #(world - vector3(1.0, 2.0, 3.0))) < 0.001)
+            end
+            at(0.5, 0.5, 1.0, 2.5, 3.0)
+            at(1.0, 0.5, 2.0, 2.5, 3.0)
+            at(0.5, 0.0, 1.0, 2.5, 3.5)
+            rot = vector3(0.0, 0.0, math.pi / 2)
+            at(1.0, 0.0, 0.5, 3.0, 3.5)
+            rot = vector3(-math.pi / 2, 0.0, 0.0)
+            at(0.5, 0.0, 1.0, 2.5, 2.5)
+            rot = vector3(0.0, math.pi / 2, 0.0)
+            at(1.0, 0.5, 1.0, 2.5, 2.0)
+        end
         assert(GetEntityStateBagNameFromHandle(other) == 'entity:3')
         assert(GetEntityStateBagNameFromHandle(alone) == nil)
         assert(GetEntityStateBagNameFromHandle(tostring(mine)) == nil)

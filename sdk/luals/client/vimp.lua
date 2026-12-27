@@ -353,6 +353,13 @@ function GetVimpPageTextureCopies(slot) end
 ---@return string #Counters of the page texture copies, for debugging.
 function GetVimpPageTextureInfo() end
 
+--- Turns a point of the screen into a place and a direction in the world.
+---@param screenX number #From 0 (left) to 1 (right).
+---@param screenY number #From 0 (top) to 1 (bottom).
+---@return VimpVector3 #The point on the camera's near plane.
+---@return VimpVector3 #The direction from the camera through that point, of length 1.
+function GetWorldCoordFromScreenCoord(screenX, screenY) end
+
 --- Adds a GTA VI weapon item to the local player's inventory.
 --- GTA VI stores weapons as inventory items rather than GTA V weapon hashes. Remote players see the weapon once drawn. Refused with rounds, it is asked again with no ammo, for an item that has none. It also gives the game's car tools, 'tool_slim_jim' and 'tool_key_cloner', one per call: the game then offers its own way into a locked car, with its minigame (game build 1.0.2.1).
 ---@param ped integer #Must be the local player's ped (PlayerPedId()).

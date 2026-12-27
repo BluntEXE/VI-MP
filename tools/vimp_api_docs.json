@@ -2152,6 +2152,22 @@
       "example": "local keep = IsNuiFocusKeepingInput()"
     },
     {
+      "name": "GetWorldCoordFromScreenCoord",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "fivem",
+      "params": [
+        {"name": "screenX", "type": "number", "desc": "From 0 (left) to 1 (right)."},
+        {"name": "screenY", "type": "number", "desc": "From 0 (top) to 1 (bottom)."}
+      ],
+      "returns": [
+        {"name": "world", "type": "vector3", "desc": "The point on the camera's near plane."},
+        {"name": "normal", "type": "vector3", "desc": "The direction from the camera through that point, of length 1."}
+      ],
+      "summary": "Turns a point of the screen into a place and a direction in the world.",
+      "example": "local from, dir = GetWorldCoordFromScreenCoord(0.5, 0.5)"
+    },
+    {
       "name": "GetNuiCursorPosition",
       "category": "NUI",
       "side": "client",
