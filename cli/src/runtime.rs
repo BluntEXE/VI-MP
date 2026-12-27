@@ -263,7 +263,20 @@ pub fn family_by_signature(exe: &Path) -> Option<Family> {
 /// AmericasLauncher installs it, `<repo>\target\release\vodka.exe`). Newer larp builds refuse to keep game data
 /// anywhere inside that tree, so VI:MP's own data folder cannot be there.
 pub fn in_source_tree(dir: &Path) -> bool {
-    dir.ancestors().any(|d| d.join("Cargo.toml").is_file() || d.join(".git").exists())
+    dir.ancestors().any(|d| {
+        if d.join("Cargo.toml").is_file() {
+            return true;
+        }
+        let git = d.join(".git");
+        match std::fs::symlink_metadata(&git) {
+            // An empty directory named ".git" (some sandboxes mount one in their shared temp root)
+            // is not a Git repository. A real checkout has a HEAD, even before its first commit.
+            // Stay conservative for nonempty, unreadable, redirected or worktree Git metadata.
+            Ok(m) if m.is_dir() => std::fs::read_dir(git).map_or(true, |mut entries| entries.next().is_some()),
+            Ok(_) => true,
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        }
+    })
 }
 
 pub fn local_base() -> Option<PathBuf> {
@@ -1326,7 +1339,14 @@ mod tests {
         // A git checkout without a workspace file at its top counts too.
         let git = tmp("larp-git");
         std::fs::create_dir_all(git.join(".git")).unwrap();
+        assert!(!in_source_tree(&git.join("bin")), "empty .git placeholder should not redirect an installed layer's data");
+        std::fs::write(git.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
         assert!(in_source_tree(&git.join("bin")));
+
+        // A linked worktree uses a file pointing to its repository, not a directory.
+        let worktree = tmp("larp-worktree");
+        std::fs::write(worktree.join(".git"), "gitdir: ../project/.git/worktrees/qa\n").unwrap();
+        assert!(in_source_tree(&worktree.join("bin")));
     }
 
     #[cfg(target_os = "macos")]
