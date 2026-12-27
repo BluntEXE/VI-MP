@@ -1237,7 +1237,7 @@ mod tests {
         assert!(release_from_for(Target::Linux, only_server, "stable").is_err());
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     #[test]
     fn a_linux_client_archive_is_unpacked_and_installed_beside_vimp() {
         use std::os::unix::fs::PermissionsExt;
@@ -1270,7 +1270,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    #[cfg(unix)]
+    #[cfg(target_os = "linux")]
     fn now_ms_for_test() -> u128 {
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
     }
