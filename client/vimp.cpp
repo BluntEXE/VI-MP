@@ -1537,7 +1537,9 @@ struct Remote : anim::CopyFight {
     ArmsUp arms;                       // the clip that raises them (emotesync::arms)
     uint64_t stanceAt = 0, fallSince = 0, duckRenew = 0;
     int8_t climbTook = -1;  // -1 not checked yet, 1 the copy plays the climb, 0 it does not (followed)
-    bool climbGiven = false;  // its TASK_CLIMB went out (40 ms after it is placed at the wall)
+    anim::ClimbTry climbTry;  // when its TASK_CLIMB goes out, and once more
+    anim::TakeOff takeOff;    // where its player was before the climb, and the second try's spot and heading
+    float climbBack[3] = {}, climbWay = 0;
     // Cover is stance 9.
     int8_t coverTook = -1;             // stance 9: -1 not checked yet, 1 the copy is in cover (task 413), 0 it is not
     uint64_t coverPutAt = 0;           // stance 9: when the copy was last put into cover

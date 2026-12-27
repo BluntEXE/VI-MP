@@ -675,7 +675,59 @@ void meleeLeashTests() {
     CHECK(meleeAtUsSafe(true, 1));  // proof against blows: shown to the last point of health
     CHECK(grabStops(false, 0) && !grabStops(true, 0) && !grabStops(true, 600) && grabStops(true, kGrabMaxMs));
 }
+static void climbTests() {
+    using anim::ClimbTry;
+    // One that finds the wall on try `on` (0: never), its climb seen 60 ms after the order; its player climbs for `playerMs`.
+    struct Out { int orders = 0, places = 0; uint64_t took = 0, gaveUp = 0; };
+    auto run = [](int on, uint64_t playerMs) {
+        ClimbTry c;
+        Out o;
+        uint64_t ordered = 0;
+        c.begin(1000);
+        for (uint64_t t = 0; t < 1500; t += 16) {
+            const bool climbs = on && c.tries == on && c.given && t >= ordered + 60;
+            switch (c.step(climbs, t < playerMs, 1000 + t)) {
+            case ClimbTry::ORDER: ++o.orders, ordered = t; break;
+            case ClimbTry::AGAIN: ++o.places; break;
+            case ClimbTry::TOOK: o.took = t; break;
+            case ClimbTry::GIVE_UP: o.gaveUp = t; break;
+            default: break;
+            }
+        }
+        return o;
+    };
+    Out o = run(1, 1500);
+    // climb: the first try takes: seen at once, nothing else done
+    CHECK(o.orders == 1 && !o.places && o.took >= 100 && o.took < 140);
+    o = run(2, 1500);
+    // climb: the first finds no wall: the second does, within 0.36 s
+    CHECK(o.orders == 2 && o.places == 1 && o.took > 300 && o.took < 360);
+    o = run(0, 1500);
+    // climb: neither does: moved with its player, as before
+    CHECK(o.orders == 2 && o.places == 1 && !o.took && o.gaveUp > 400 && o.gaveUp < 460);
+    o = run(0, 150);
+    // climb: its player is over already: no second try
+    CHECK(o.orders == 1 && !o.places && o.gaveUp && o.gaveUp < 250);
+
+    anim::TakeOff off;
+    float at[3] = {0, 0, 1}, out[3], way = 0;
+    off.backTo(at, 1.0f, 5000, out, way);
+    // climb: nothing known of before: its own heading and height
+    CHECK(way == 1.0f && out[2] == 1);
+    for (uint64_t t = 0; t <= 480; t += 16) {  // runs north at 5 m/s at height 1
+        const float p[3] = {0, 0.005f * t, 1};
+        off.note(p, 5000 + t);
+    }
+    const float wall[3] = {0, 2.5f, 1.4f};
+    off.backTo(wall, 0.5f, 5500, out, way);
+    // climb: half a metre back the way it came, at the height it came at, facing the wall
+    CHECK(std::fabs(way) < 0.01f && std::fabs(out[0]) < 0.01f && std::fabs(out[1] - 2.0f) < 0.01f && out[2] == 1);
+    off.backTo(wall, 0.5f, 9000, out, way);
+    // climb: a spot of long ago does not count
+    CHECK(way == 0.5f && out[2] == 1.4f);
+}
 int main() {
+    climbTests();
     meleeLeashTests();
     parkedCarTests();
     downTests();

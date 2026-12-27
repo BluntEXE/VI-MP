@@ -676,6 +676,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     if (!rm.haveMotionShown || id == kMirrorId) return false;
     if (rm.arms.on || rm.stance == 11) emotesync::arms(rm.ped, rm.arms, rm.stance == 11, now);
     uint8_t m = rm.motionShown.motion;
+    if (m != anim::M_CLIMB) rm.takeOff.note(p.pos, now);
     bool ducking = (rm.motionShown.bits & anim::MB_DUCK) != 0;
     float speed = std::hypot(p.vel[0], p.vel[1]);
     if (m == anim::M_FALL) {
@@ -1229,7 +1230,7 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
     }
     // Climbing (a wall climbed or jumped over): TASK_CLIMB on its start, facing the way its player went.
     // Placed at its player's take-off spot (the drawn pose as the climb starts) first, so
-    //   the wall is in front of it. 250 ms on, if the copy climbs or vaults (IS_PED_CLIMBING / IS_PED_VAULTING) its
+    //   the wall is in front of it. From then on, if the copy climbs or vaults (IS_PED_CLIMBING / IS_PED_VAULTING) its
     //   animation is left to play (0.3.3-beta.8 put it at its pose every frame, which stopped the animation: players saw
     //   it slide up the wall); at the end it is placed at its pose only if more than 1 m off. If it does not climb, it
     //   is put at its pose every frame while its player climbs.
@@ -1238,17 +1239,24 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         bool climbing = (m == anim::M_CLIMB || held < 600) && held < 3000;
         // Placed at the wall in the same frame, the copy did not find it and never climbed (0 of 14 with a car in front,
         // in view of the camera): the order goes 40 ms after the placing (13 of 13 climbed, at 40 or at 100 ms).
-        if (!rm.climbGiven && held >= 40) {
-            rm.climbGiven = true;
-            TASK::TASK_CLIMB(rm.ped, FALSE);
+        // One that does not climb then has a second try from further back (anim.h ClimbTry).
+        const anim::ClimbTry::Do doNow = rm.climbTook >= 0 ? anim::ClimbTry::WAIT
+                                                           : rm.climbTry.step(pedread::read(rm.ped, pedread::State::climbing) || pedread::read(rm.ped, pedread::State::vaulting),
+                                                                              m == anim::M_CLIMB, now);
+        if (doNow == anim::ClimbTry::ORDER) TASK::TASK_CLIMB(rm.ped, FALSE);
+        if (doNow == anim::ClimbTry::AGAIN) {
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(rm.climbBack[0], rm.climbBack[1], rm.climbBack[2]), FALSE, FALSE, FALSE, -1.0f);
+            ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0, 0, 0));
+            ENTITY::SET_ENTITY_HEADING(rm.ped, rm.climbWay);
+            TASK::TASK_STAND_STILL(rm.ped, 100);
         }
-        if (rm.climbTook < 0 && held >= 250) {
-            bool c = pedread::read(rm.ped, pedread::State::climbing) || pedread::read(rm.ped, pedread::State::vaulting);
+        if (doNow == anim::ClimbTry::TOOK || doNow == anim::ClimbTry::GIVE_UP) {
+            const bool c = doNow == anim::ClimbTry::TOOK;
             rm.climbTook = c ? 1 : 0;
             static int lines = 0;
             if (lines < 40) {
                 ++lines;
-                logf("climb: player %u (%s): the copy %s%s", id, rm.name.c_str(),
+                logf("climb: player %u (%s): %llu ms on, try %d: the copy %s%s", id, rm.name.c_str(), static_cast<unsigned long long>(held), rm.climbTry.tries,
                      c ? "climbs (TASK_CLIMB took): its animation plays" : "does not climb: put at its pose while its player climbs",
                      lines == 40 ? " (last climb line)" : "");
             }
@@ -1281,7 +1289,8 @@ bool stanceRemote(uint16_t id, Remote& rm, const Pose& p, uint64_t now) {
         ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
         ENTITY::SET_ENTITY_VELOCITY(rm.ped, vec(0, 0, 0));
         ENTITY::SET_ENTITY_HEADING(rm.ped, p.heading);
-        rm.climbGiven = false;
+        rm.climbTry.begin(now);
+        rm.takeOff.backTo(p.pos, p.heading, now, rm.climbBack, rm.climbWay);
         TASK::TASK_STAND_STILL(rm.ped, 100);
         rm.climbTook = -1;
         clearTo(3, "climbs: placed at take-off, TASK_CLIMB next");

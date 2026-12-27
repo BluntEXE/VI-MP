@@ -352,6 +352,54 @@ inline bool frozenCopy(bool struck, int misses, uint64_t sinceRemakeMs) {
     return struck && misses >= kFrozenMisses && sinceRemakeMs >= kFrozenRemakeMs;
 }
 
+// A copy told to climb (TASK_CLIMB) looks for the wall from where it stands. Its player is up to 0.1 s into the climb when that is
+// told, at the wall or already on the way up, and from there the copies of real players did not find it in 31 of 49 climbs
+// (0.3.8 to 0.4.0-beta.3; in view or not, 19 of 30 and 12 of 19), though a bot's did in 13 of 13. So it has a second try,
+// from kBackM further back and at the height its player had before.
+struct ClimbTry {
+    enum Do : uint8_t { WAIT, ORDER, AGAIN, TOOK, GIVE_UP };
+    static constexpr uint64_t kOrderMs = 40;  // the order in the frame of the placing found no wall (0 of 14)
+    static constexpr uint64_t kTryMs = 210;   // from the placing until it is seen not to climb
+    static constexpr float kBackM = 0.5f;
+    int tries = 0;
+    uint64_t at = 0;
+    bool given = false, over = true;
+    void begin(uint64_t now) { *this = {}, tries = 1, at = now, over = false; }
+    // Every frame until TOOK or GIVE_UP. AGAIN: put it at backTo's spot now.
+    Do step(bool climbs, bool playerClimbs, uint64_t now) {
+        if (over) return WAIT;
+        if (!given) return now - at >= kOrderMs ? given = true, ORDER : WAIT;
+        if (climbs) return over = true, TOOK;
+        if (now - at < kTryMs) return WAIT;
+        if (tries > 1 || !playerClimbs) return over = true, GIVE_UP;
+        ++tries, at = now, given = false;
+        return AGAIN;
+    }
+};
+// Where its player was a moment (0.15 to 0.3 s) before it climbs.
+struct TakeOff {
+    static constexpr uint64_t kStepMs = 150, kOldMs = 1000;
+    float last[3] = {}, before[3] = {};
+    uint64_t lastAt = 0, beforeAt = 0;
+    void note(const float pos[3], uint64_t now) {
+        if (lastAt && now - lastAt < kStepMs) return;
+        for (int i = 0; i < 3; ++i) before[i] = last[i], last[i] = pos[i];
+        beforeAt = lastAt, lastAt = now;
+    }
+    // The spot and the heading of the second try, for one who began to climb at `pos`, facing `heading`.
+    void backTo(const float pos[3], float heading, uint64_t now, float out[3], float& way) const {
+        way = heading;
+        const bool known = beforeAt && now - beforeAt < kOldMs;
+        if (known) {
+            const float dx = pos[0] - before[0], dy = pos[1] - before[1];
+            if (std::hypot(dx, dy) > 0.3f) way = std::atan2(-dx, dy);  // the way it went at the wall
+        }
+        out[0] = pos[0] + std::sin(way) * ClimbTry::kBackM;
+        out[1] = pos[1] - std::cos(way) * ClimbTry::kBackM;
+        out[2] = known && before[2] < pos[2] && pos[2] - before[2] < 2.0f ? before[2] : pos[2];
+    }
+};
+
 // A reaction ends by itself and the copy goes on with the order it had before the blow. Its player may stand by then, and
 // a standing copy with no order of ours known gets none: it walked on to the old order's far end, 2.3 m past its player
 // (2026-12-23). `ordered`: a walk order was running when it was struck. Under the fighting AI there is none of ours.
