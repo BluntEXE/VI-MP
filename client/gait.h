@@ -284,6 +284,36 @@ struct RunKick {
     }
 };
 
+// What blendFor gives is for a copy that walks well, over flat ground. One that limps goes at 0.74 of it (1.4 m/s for the 1.9 it was
+// told, 0.4.0-beta.3, 2026-12-26), so one that got 2.4 m behind a limping player of 1.3 came nearer by 0.12 m a second and was
+// still 1.4 m behind 7 s later. So a walking copy is given what it lacks: its own speed is looked at all the time, whatever
+// slows it (a limp, a slope), and the pace goes up until it walks as fast as it is told. Only while it is behind: near its
+// player it goes back to the usual pace.
+struct WalkPace {
+    static constexpr float kMostBlend = 0.6f, kTopBlend = 1.6f;  // added at most, and never past a brisk walk's (kBriskStart)
+    static constexpr float kUpPerS = 0.5f, kDownPerS = 0.6f;     // blend a second for each m/s missing; back when near
+    static constexpr float kFromM = 0.3f;
+    static constexpr float kGoesShare = 0.4f;                    // slower than this it sets off or something is in its way
+    static constexpr uint64_t kSetOffMs = 800, kGapMs = 300;
+    float add = 0.0f;
+    uint64_t from = 0, last = 0;
+    // Once a frame. walks: it walks under an order; told and own: m/s along its way. The blend to give it, for the usual one.
+    float step(bool walks, float blend, float told, float own, float behindM, uint64_t now) {
+        if (!walks || !std::isfinite(blend + told + own + behindM) || (last && now - last > kGapMs)) {
+            add = 0.0f, from = last = 0;
+            if (!walks) return blend;
+        }
+        const float dt = last ? static_cast<float>(now - last) * 0.001f : 0.0f;
+        last = now;
+        if (!from) from = now;
+        if (!std::isfinite(blend + told + own + behindM)) return blend;
+        if (behindM < kFromM) add -= kDownPerS * dt;
+        else if (now - from >= kSetOffMs && own > kGoesShare * told) add += kUpPerS * (told - own) * dt;
+        add = std::fmin(std::fmax(add, 0.0f), kMostBlend);
+        return blend >= kTopBlend ? blend : std::fmin(kTopBlend, blend + add);
+    }
+};
+
 // A copy told to run as fast as it can that does not: after a fall from 800 m both copies of a session went 2.7 m/s for the
 // next 30 s, whatever pace they were given (their players 5.5 and 6.8), and were put 8 m on every 2.5 s; before it, and once
 // they had stood a while, they kept up (Freeroam, 2026-12-25). What slows them is not known: the log says what the game

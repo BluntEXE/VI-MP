@@ -266,6 +266,35 @@ int main() {
         SlowRun odd;
         check(odd.step(true, NAN, 5, 1000) == SlowRun::NONE && odd.step(true, 3, NAN, 1016) == SlowRun::NONE, "not on a bad speed");
     }
+    {
+        // A walk of 1.3 m/s, its copy 2.4 m behind, on legs that make `share` of the speed its pace is for, with 0.3 s to answer.
+        struct Out { float behind, blend, most; };
+        auto walk = [](float share, float behind, int ms, bool blocked = false) {
+            WalkPace w;
+            float own = 0.0f, blend = 1.0f, most = 0.0f;
+            for (int t = 0; t < ms; t += 16) {
+                const float told = std::fmin(behind >= 0 ? catchPace(1.3f, behind) : 1.3f + 0.6f * behind, walkCap(1.3f, behind, 1.25f));
+                blend = w.step(true, blendFor(told), told, own, behind, 1000 + t);
+                most = std::fmax(most, blend);
+                const float goes = blend <= 1.0f ? 1.9f * blend : blend <= 1.4f ? 1.9f + (blend - 1.0f) : 2.3f + 2.7f * (blend - 1.4f);
+                own += ((blocked ? 0.0f : share * goes) - own) * 0.016f / 0.3f;
+                behind += (1.3f - own) * 0.016f;
+            }
+            return Out{behind, blend, most};
+        };
+        Out o = walk(0.74f, 2.4f, 7000);
+        check(o.behind < 0.6f && o.behind > -0.5f, "a limping copy 2.4 m behind is with its player in 7 s (it was 1.4 m behind)");
+        check(o.most <= WalkPace::kTopBlend, "never past a brisk walk");
+        o = walk(0.74f, 2.4f, 30000);
+        check(std::fabs(o.behind) < 0.5f, "and stays with them: no running past, no swinging");
+        o = walk(1.0f, 2.4f, 7000);
+        check(o.behind < 0.6f && o.behind > -0.4f && o.most < 1.25f, "a copy that walks well is given next to nothing");
+        o = walk(1.0f, 0.5f, 3000, true);
+        check(o.most < 1.1f, "one held by a wall is not pushed");
+        WalkPace w;
+        check(w.step(false, 2.5f, 5, 3, 2, 1000) == 2.5f && w.step(true, 1.0f, NAN, 1, 1, 1016) == 1.0f && w.step(true, 1.8f, 3, 1.5f, 2, 1032) == 1.8f,
+              "a run, a bad speed or a faster pace: left as they are");
+    }
     std::printf("gait_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }
