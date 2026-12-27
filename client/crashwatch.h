@@ -223,13 +223,9 @@ inline void beat(uint64_t now) {
 
 }  // namespace crashwatch
 #else
-#include <dirent.h>
-#include <dlfcn.h>
-#include <execinfo.h>
 #include <signal.h>
-#include <sys/prctl.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
-#include <sys/time.h>
 #include <ucontext.h>
 #include <unistd.h>
 
@@ -239,7 +235,7 @@ inline void beat(uint64_t now) {
 
 // Linux: signals for exceptions. A SIGSEGV or SIGBUS comes through the shim's fault guard (vhshim_fault_hook), which
 // calls us only for the faults it does not take itself, so a fault it recovers is never logged as a crash; SIGABRT,
-// SIGILL and SIGFPE are taken here. The hang watch asks the script thread for its stack with a signal of its own.
+// SIGILL and SIGFPE are taken here. The hang watch uses heartbeats, not a process-wide sampling signal.
 // Each handler goes on to what was there before it.
 namespace crashwatch {
 
@@ -249,55 +245,27 @@ int g_out = -1;                         // a copy of our log's descriptor, for t
 std::atomic<int> g_crashed{0};
 struct sigaction g_prev[NSIG];
 
-// Where an address is: "module+0xOFFSET", or the bare address in no module.
-void where(uint64_t addr, char* out, size_t n) {
-    Dl_info d;
-    if (addr && dladdr(reinterpret_cast<void*>(addr), &d) && d.dli_fname && d.dli_fbase) {
-        const char* base = d.dli_fname;
-        for (const char* p = d.dli_fname; *p; ++p)
-            if (*p == '/') base = p + 1;
-        snprintf(out, n, "%s+0x%llX", base, static_cast<unsigned long long>(addr - reinterpret_cast<uint64_t>(d.dli_fbase)));
-    } else {
-        snprintf(out, n, "0x%llX", static_cast<unsigned long long>(addr));
+static_assert(std::atomic<int>::is_always_lock_free);
+
+// No loader, allocator, stdio, unwinder, or civil-time formatter in the fatal signal handler.
+struct SignalLine {
+    char text[240];
+    size_t size = 0;
+    void add(const char* value) noexcept {
+        while (*value && size < sizeof(text)-1) text[size++] = *value++;
     }
-}
-
-// "a <- b <- c": the addresses by module.
-void stackText(const uint64_t* at, int n, char* out, size_t size) {
-    size_t used = 0;
-    out[0] = 0;
-    for (int i = 0; i < n && used + 48 < size; ++i) {
-        char w[96];
-        where(at[i], w, sizeof w);
-        int k = snprintf(out + used, size - used, "%s%s", i ? " <- " : "", w);
-        if (k < 0) break;
-        used += static_cast<size_t>(k);
+    void hex(uintptr_t value) noexcept {
+        constexpr char digits[] = "0123456789abcdef";
+        char rev[2*sizeof(uintptr_t)]; size_t n = 0;
+        do { rev[n++] = digits[value & 15]; value >>= 4; } while (value);
+        add("0x");
+        while (n && size < sizeof(text)-1) text[size++] = rev[--n];
     }
-}
-
-// A line into our log through its own descriptor (the crash lines), timed as logf times them.
-void rawLine(const char* fmt, ...) {
-    if (g_out < 0) return;
-    char body[1536], line[1700];
-    va_list a;
-    va_start(a, fmt);
-    vsnprintf(body, sizeof body, fmt, a);
-    va_end(a);
-    timeval tv;
-    gettimeofday(&tv, nullptr);
-    tm t;
-    localtime_r(&tv.tv_sec, &t);
-    uint32_t srv = 0;
-    int n = logServerTime(srv)
-                ? snprintf(line, sizeof line, "[%02d:%02d:%02d.%03d s%u.%03u] %s\n", t.tm_hour, t.tm_min, t.tm_sec,
-                           static_cast<int>(tv.tv_usec / 1000), srv / 1000, srv % 1000, body)
-                : snprintf(line, sizeof line, "[%02d:%02d:%02d.%03d] %s\n", t.tm_hour, t.tm_min, t.tm_sec,
-                           static_cast<int>(tv.tv_usec / 1000), body);
-    if (n <= 0) return;
-    const ssize_t ignored = write(g_out, line, std::min<size_t>(static_cast<size_t>(n), sizeof line - 1));
-    (void)ignored;
-}
-
+    void emit() noexcept {
+        text[size++] = '\n';
+        if (g_out >= 0) (void)write(g_out, text, size);
+    }
+};
 const char* signalName(int sig) {
     switch (sig) {
     case SIGSEGV: return "SIGSEGV (segmentation fault)";
@@ -317,69 +285,48 @@ const char* segvCause(int code) {
     }
 }
 
-// True while this thread is in onSignal: a fault inside it ends there.
-thread_local bool t_inCrash = false;
-
-void handledByPrev();
-
-void onSignal(int sig, void* infoV, void* ucV) {
+void onSignal(int sig, void* infoV, void* ucV) noexcept {
+    const int saved = errno;
     if (sig == 0) {
-        handledByPrev();
-        return;
+        g_crashed.store(0, std::memory_order_relaxed);
+        SignalLine line;
+        line.add("crash: that fault was handled, the game carries on");
+        line.emit();
+    } else if (!g_crashed.exchange(1, std::memory_order_relaxed)) {
+        const auto* info = static_cast<const siginfo_t*>(infoV);
+        const auto* uc = static_cast<const ucontext_t*>(ucV);
+        SignalLine line;
+        line.add("crash: the game is closing: ");
+        line.add(signalName(sig));
+        if (info && info->si_code > 0) {
+            if (uc) { line.add(" at "); line.hex(static_cast<uintptr_t>(uc->uc_mcontext.gregs[REG_RIP])); }
+            if (sig == SIGSEGV || sig == SIGBUS) {
+                line.add(", touching "); line.hex(reinterpret_cast<uintptr_t>(info->si_addr));
+                if (sig == SIGSEGV) if (const char* why = segvCause(info->si_code)) {
+                    line.add(" ("); line.add(why); line.add(")");
+                }
+            }
+        }
+        line.emit();
     }
-    if (t_inCrash) return;
-    t_inCrash = true;
-    struct Leave {
-        ~Leave() { t_inCrash = false; }
-    } leave;
-    const auto* info = static_cast<const siginfo_t*>(infoV);
-    const auto* uc = static_cast<const ucontext_t*>(ucV);
-    if (g_crashed.exchange(1) != 0) return;
-    const bool fromCpu = info && info->si_code > 0;
-    uint64_t pc = uc ? static_cast<uint64_t>(uc->uc_mcontext.gregs[REG_RIP]) : 0;
-    char at[128] = "", extra[160] = "";
-    if (fromCpu) where(pc, at, sizeof at);
-    if (fromCpu && (sig == SIGSEGV || sig == SIGBUS)) {
-        const char* why = sig == SIGSEGV ? segvCause(info->si_code) : nullptr;
-        snprintf(extra, sizeof extra, ", touching 0x%llX%s%s%s", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(info->si_addr)),
-                 why ? " (" : "", why ? why : "", why ? ")" : "");
-    }
-    const int tid = static_cast<int>(syscall(SYS_gettid));
-    char tname[24] = "?";
-    prctl(PR_GET_NAME, reinterpret_cast<unsigned long>(tname), 0, 0, 0);
-    rawLine("crash: the game is closing: %s%s%s%s, thread %d \"%s\" (%s), our step %s", signalName(sig), fromCpu ? " at " : "", at, extra, tid,
-            tname, tid == g_scriptThread.load() ? "our script thread" : "not our script thread", *g_step ? g_step : "-");
-    void* raw[32];
-    const int got = backtrace(raw, 32);
-    uint64_t frames[32];
-    int n = 0;
-    if (fromCpu && pc) frames[n++] = pc;
-    for (int i = 2; i < got && n < 24; ++i) frames[n++] = reinterpret_cast<uint64_t>(raw[i]);  // not the handler's own frames
-    static char text[1400];
-    stackText(frames, n, text, sizeof text);
-    rawLine("crash: stack: %s", n ? text : "(not read)");
-}
-
-// The handler before ours came back: it dealt with the fault and the game carries on, so a later crash is a new one.
-void handledByPrev() {
-    g_crashed.store(0);
-    rawLine("crash: that fault was handled, the game carries on");
+    errno = saved;
 }
 
 // A signal of ours: log it, then what was there before us (or the default, which kills the game as it would have).
 void onOwn(int sig, siginfo_t* info, void* uc) {
     onSignal(sig, info, uc);
     const struct sigaction& prev = g_prev[sig];
+    if (prev.sa_handler == SIG_IGN) { onSignal(0, nullptr, nullptr); return; }
     if (prev.sa_flags & SA_SIGINFO) {
         if (reinterpret_cast<void*>(prev.sa_sigaction) != reinterpret_cast<void*>(SIG_DFL) &&
             reinterpret_cast<void*>(prev.sa_sigaction) != reinterpret_cast<void*>(SIG_IGN)) {
             prev.sa_sigaction(sig, info, uc);
-            handledByPrev();
+            onSignal(0, nullptr, nullptr);
             return;
         }
     } else if (prev.sa_handler != SIG_DFL && prev.sa_handler != SIG_IGN) {
         prev.sa_handler(sig);
-        handledByPrev();
+        onSignal(0, nullptr, nullptr);
         return;
     }
     struct sigaction dfl {};
@@ -396,65 +343,22 @@ void takeSignal(int sig) {
     sigaction(sig, &act, &g_prev[sig]);
 }
 
-// Where the script thread is now: it is asked for its stack with a signal and answers into this buffer.
-void* g_stackBuf[24];
-std::atomic<int> g_stackN{-1};
-int stackSignal() { return SIGRTMIN + 3; }
-void onStackRequest(int) { g_stackN.store(backtrace(g_stackBuf, 24)); }
-
-int stackOf(int tid, uint64_t* out, int max) {
-    if (!tid) return 0;
-    g_stackN.store(-1);
-    if (syscall(SYS_tgkill, getpid(), tid, stackSignal()) != 0) return 0;
-    for (int i = 0; i < 60 && g_stackN.load() < 0; ++i) usleep(5000);
-    const int got = g_stackN.load();
-    int n = 0;
-    for (int i = 2; i < got && n < max; ++i) out[n++] = reinterpret_cast<uint64_t>(g_stackBuf[i]);  // not the handler's own
-    return n;
-}
-
-int scriptStack(uint64_t* out, int max) { return stackOf(g_scriptThread.load(), out, max); }
-
-// The first two reports of a stand also give every other title thread's stack (one at a time), to see who holds what.
-void otherStacks() {
-    static int reports = 0;
-    if (reports++ >= 2) return;
-    const int mine = static_cast<int>(syscall(SYS_gettid)), script = g_scriptThread.load();
-    DIR* d = opendir("/proc/self/task");
-    if (!d) return;
-    static char text[1200];
-    while (const dirent* e = readdir(d)) {
-        const int tid = atoi(e->d_name);
-        if (tid <= 0 || tid == mine || tid == script) continue;
-        char path[64], comm[32] = "?";
-        snprintf(path, sizeof path, "/proc/self/task/%d/comm", tid);
-        if (FILE* f = fopen(path, "r")) {
-            if (fgets(comm, sizeof comm, f)) comm[strcspn(comm, "\n")] = 0;
-            fclose(f);
-        }
-        if (strncmp(comm, "title", 5) != 0) continue;
-        uint64_t frames[20];
-        const int n = stackOf(tid, frames, 20);
-        stackText(frames, n, text, sizeof text);
-        logf("hang: thread %d \"%s\" is at: %s", tid, comm, n ? text : "(not read)");
-    }
-    closedir(d);
-}
-
 void sayHang(const char* what, uint64_t standing) {
-    uint64_t frames[20];
-    int n = scriptStack(frames, 20);
-    static char text[1200];
-    stackText(frames, n, text, sizeof text);
-    logf("hang: %s %.1f s (our step %s, game in front %d); the script thread is at: %s", what, standing / 1000.0,
-         *g_step ? g_step : "-", gameInFront() ? 1 : 0, n ? text : "(not read)");
-    otherStacks();
+    // No safe, process-owned signal is reserved by the host for out-of-thread unwinding.
+    // Never steal a realtime signal from another library, or block a stalled game thread to sample it.
+    logf("hang: %s %.1f s (script thread %d); stack not sampled", what, standing / 1000.,
+         g_scriptThread.load(std::memory_order_relaxed));
 }
 
 // From scriptMain, before the loop: the crash handlers and the hang watch.
 void start(int hangMs) {
+    static std::atomic_flag started = ATOMIC_FLAG_INIT;
+    if (started.test_and_set()) return;
     logf("crash: a crash of the game is written here");  // opens the log if it is not yet
-    if (g_log) g_out = dup(fileno(g_log));
+    if (g_log) {
+        struct stat st{};
+        if (fstat(fileno(g_log), &st) == 0 && S_ISREG(st.st_mode)) g_out = dup(fileno(g_log));
+    }
     if (!vhshim_fault_hook(onSignal)) {
         takeSignal(SIGSEGV);
         takeSignal(SIGBUS);
@@ -462,17 +366,11 @@ void start(int hangMs) {
     takeSignal(SIGILL);
     takeSignal(SIGFPE);
     takeSignal(SIGABRT);
-    if (hangMs > 0) {
-        logf("hang: hang_log_ms=%d: the game standing still that long is written here", hangMs);
-        struct sigaction act {};
-        act.sa_handler = onStackRequest;
-        sigemptyset(&act.sa_mask);
-        act.sa_flags = SA_RESTART;
-        sigaction(stackSignal(), &act, nullptr);
-    }
+    if (hangMs <= 0) return;
+    logf("hang: hang_log_ms=%d: the game standing still that long is written here", hangMs);
     std::thread([hangMs] {
         crashlog::Watch w;
-        w.hangMs = hangMs > 0 ? static_cast<uint64_t>(hangMs) : 0;
+        w.hangMs = static_cast<uint64_t>(hangMs);
         while (g_keepAlive) {
             std::this_thread::sleep_for(std::chrono::milliseconds(250));
             uint64_t now = nowMs();

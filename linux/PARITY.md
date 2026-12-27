@@ -154,12 +154,14 @@ side byte for byte as it was:
 - **Clipboard** (G15): `core/clipboard.{hpp,cpp}`, 8 checks with fake tools.
 - **Dead keys**: `compose` is not needed on Linux; see G11.
 - **Mouse** (G16): `mouseblock.h` drives the host's mouse capture; 9 checks with a fake host.
-- **Crash and hang log** (G10, crash part done): `crashwatch.h` on Linux logs a SIGSEGV, SIGBUS, SIGILL, SIGFPE or SIGABRT with
-  the signal, where (module+offset), what was touched, the thread, our step and the stack, then runs the handler that was
-  there. The shim's fault guard calls it through `vhshim_fault_hook` only for faults it does not take, so a recovered
-  `PV_TRY` fault is never logged as a crash. The hang watch asks the script thread for its stack with a signal of its own.
-  15 checks that crash and hang real child processes. Not seen in the game; the stack is raw `module+offset` (no
-  symbols), as on Windows.
+- **Crash and hang log**: On Linux a fatal signal writes its name, the raw instruction address
+  when supplied by the kernel, and the fault address for memory faults. This path does not allocate,
+  symbolize, unwind or look up the time in an interrupted thread. The shim's guarded, recoverable
+  faults remain its responsibility. The hang watch reports the script thread, elapsed time since its heartbeat
+  and recovery without taking a realtime signal away from the host. It does **not** report a
+  stack trace. The child-process regression suite covers signal chaining, real termination,
+  recoverable faults, and a hang with the host's realtime signal left untouched; these are
+  synthetic processes, not gameplay validation.
 - **Keys for the game** (G17): `phone.h`'s key filter uses the host's `block_key` and `inject_key` (shim exports `pv_block_key`, `pv_inject_key`). Glue not tested.
 - **Cursor** (G18): `syscursor.h` is four do-nothing functions on Linux until NUI exists (G9).
 - Not run in the game: `vimp.cpp` does not link yet, so none of the typing or clipboard code has been used there.

@@ -96,9 +96,7 @@ int main() {
         check(has(t, "crash: a crash of the game is written here"), "the start is logged");
         check(has(t, "crash: the game is closing: SIGSEGV (segmentation fault) at "), "the line names the signal and says where");
         check(has(t, "touching 0x0 (address not mapped)"), "it says what was touched and why it failed");
-        check(has(t, "our step testing") && has(t, "not our script thread"), "our step and the thread are in it");
-        check(has(t, "crash: stack: ") && !has(t, "stack: (not read)"), "the stack is there");
-        check(has(t, " \"") && !has(t, "thread ? "), "the thread's name is in it");
+        check(!has(t, "crash: stack: ") && !has(t, "our step testing"), "the fatal handler never unwinds or reads mutable game metadata");
     }
     {
         const std::string log = dir + "/abort.log";
@@ -170,7 +168,14 @@ int main() {
                 crashwatch::beat(nowMs());
                 spinHere(stop);
             });
+            const int hostSignal = SIGRTMIN + 3;
+            struct sigaction host{};
+            host.sa_handler = SIG_IGN;
+            sigaction(hostSignal, &host, nullptr);
             crashwatch::start(300);
+            struct sigaction after{};
+            sigaction(hostSignal, nullptr, &after);
+            if (after.sa_handler != SIG_IGN) _exit(4);
             usleep(1500 * 1000);
             crashwatch::beat(nowMs());
             usleep(700 * 1000);
@@ -181,8 +186,8 @@ int main() {
         const std::string t = slurp(log);
         check(WIFEXITED(st) && WEXITSTATUS(st) == 0, "hang: the watch ran and the process ended normally");
         check(has(t, "hang: hang_log_ms=300"), "hang: the start is logged");
-        check(has(t, "hang: our pass has not run for ") && has(t, "our step the loop, game in front 1"), "hang: said, with our step");
-        check(has(t, "the script thread is at: ") && !has(t, "the script thread is at: (not read)"), "hang: the script thread's stack was read");
+        check(has(t, "hang: our pass has not run for ") && has(t, "(script thread "), "hang: observed inactivity and script thread reported");
+        check(has(t, "stack not sampled"), "hang: no guessed stack and no forced thread interruption");
         check(has(t, "hang: over: our pass ran again after "), "hang: said when a pass runs again");
     }
 
