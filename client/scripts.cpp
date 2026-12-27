@@ -2019,6 +2019,20 @@ int h_call_ref(lua_State* L) {
 }
 
 int h_register_command(lua_State* L) { g_commands[luaL_checkstring(L, 1)] = vmOf(L)->name; return 0; }
+// Every command a client script registered, sorted by name: { {name, resource}, ... }, as the server's host gives its own.
+int h_commands(lua_State* L) {
+    lua_createtable(L, static_cast<int>(g_commands.size()), 0);
+    lua_Integer i = 0;
+    for (auto& [name, res] : g_commands) {
+        lua_createtable(L, 2, 0);
+        lua_pushlstring(L, name.data(), name.size());
+        lua_rawseti(L, -2, 1);
+        lua_pushlstring(L, res.data(), res.size());
+        lua_rawseti(L, -2, 2);
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
 int h_execute(lua_State* L) { runCommand(luaL_checkstring(L, 1)); return 0; }
 
 int h_get_convar(lua_State* L) {
@@ -2041,6 +2055,19 @@ int h_state_get(lua_State* L) {
     auto k = b->second.find(luaL_checkstring(L, 2));
     if (k == b->second.end()) { lua_pushnil(L); return 1; }
     lua_pushlstring(L, k->second.data(), k->second.size());
+    return 1;
+}
+
+// The keys this client knows of a bag, sorted. An empty list for a bag it does not know.
+int h_state_keys(lua_State* L) {
+    lua_newtable(L);
+    auto b = g_states.find(luaL_checkstring(L, 1));
+    if (b == g_states.end()) return 1;
+    lua_Integer i = 0;
+    for (auto& [key, value] : b->second) {
+        lua_pushlstring(L, key.data(), key.size());
+        lua_rawseti(L, -2, ++i);
+    }
     return 1;
 }
 
@@ -4233,10 +4260,10 @@ bool startResource(const std::string& name, const std::vector<std::string>& scri
         {"error", h_error}, {"trigger_local", h_trigger_local}, {"trigger_server", h_trigger_server},
         {"cancel_event", h_cancel_event}, {"was_canceled", h_was_canceled},
         {"trigger_server_latent", h_trigger_server_latent},
-        {"call_export", h_call_export}, {"call_ref", h_call_ref}, {"register_command", h_register_command},
+        {"call_export", h_call_export}, {"call_ref", h_call_ref}, {"register_command", h_register_command}, {"commands", h_commands},
         {"next_callback_id", h_next_callback_id},
         {"execute", h_execute}, {"get_convar", h_get_convar}, {"set_convar", h_set_convar},
-        {"state_get", h_state_get}, {"state_set", h_state_set}, {"players", h_players},
+        {"state_get", h_state_get}, {"state_keys", h_state_keys}, {"state_set", h_state_set}, {"players", h_players},
         {"player_name", h_player_name}, {"player_ped", h_player_ped}, {"native", h_native},
         {"net_of", h_net_of}, {"net_entity", h_net_entity}, {"net_owner", h_net_owner}, {"net_ask", h_net_ask},
         {"entity_pool", h_entity_pool},

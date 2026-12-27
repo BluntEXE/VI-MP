@@ -572,7 +572,7 @@
     {
       "name": "GetStateBagKeys",
       "category": "State Bags",
-      "side": "server",
+      "side": "shared",
       "origin": "fivem",
       "params": [
         {"name": "bagName", "type": "string", "desc": "Bag identifier."}
@@ -580,8 +580,8 @@
       "returns": [
         {"name": "keys", "type": "table", "desc": "Array of key strings stored in the bag."}
       ],
-      "summary": "Lists all keys currently present in a server state bag.",
-      "notes": "Server-only.",
+      "summary": "Lists all keys currently present in a state bag, sorted.",
+      "notes": "On the client, the keys this client knows: those the server or its owner replicated and those set locally.",
       "example": "for _, k in ipairs(GetStateBagKeys('global')) do print(k) end"
     },
     {
@@ -773,20 +773,20 @@
     {
       "name": "GetRegisteredCommands",
       "category": "Commands & ACE",
-      "side": "server",
+      "side": "shared",
       "origin": "fivem",
       "params": [],
       "returns": [
         {"name": "commands", "type": "table", "desc": "Array of { name = string, resource = string, arity = -1 }."}
       ],
-      "summary": "Returns all commands registered by server resources.",
-      "notes": "Server-only.",
+      "summary": "Returns all commands registered by resources on this side.",
+      "notes": "On the client, the commands of client scripts only.",
       "example": "for _, c in ipairs(GetRegisteredCommands()) do print(c.name, c.resource) end"
     },
     {
       "name": "GetResourceCommands",
       "category": "Commands & ACE",
-      "side": "server",
+      "side": "shared",
       "origin": "fivem",
       "params": [
         {"name": "resourceName", "type": "string", "desc": "Resource name to filter by."}
@@ -794,8 +794,8 @@
       "returns": [
         {"name": "commands", "type": "table", "desc": "Array of { name, resource, arity } registered by that resource."}
       ],
-      "summary": "Returns all commands registered by a specific server resource.",
-      "notes": "Server-only.",
+      "summary": "Returns all commands registered by one resource on this side.",
+      "notes": "On the client, the commands of its client scripts only.",
       "example": "local cmds = GetResourceCommands('admin')"
     },
     {
