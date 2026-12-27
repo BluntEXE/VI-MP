@@ -1,11 +1,20 @@
 # VI:MP Linux client for PengVIn
 
-## Where it stands (12-20)
+## Where it stands (12-26, VI:MP 0.4.0-beta.3)
 
-The real client (`client/vimp.cpp`, `scripts.cpp`, `cs.cpp`) is built into one PengVIn native mod, `vimp-mod`, and has
-joined a local `vimp-server` 0.3.5 in the game: sync, combat, Lua and C# resources. Everything it still does less
-than Windows is a numbered gap in [PARITY.md](PARITY.md), with what was searched and what was tested. The sections
-below are the earlier stages and are kept as the record of how it got here.
+The real client (`client/vimp.cpp`, `scripts.cpp`) is built into one PengVIn native mod, `vimp-mod`. What it does less
+than Windows is in [PARITY.md](PARITY.md), with what was searched and what was tested. The sections below are the earlier
+stages and are kept as the record of how it got here.
+
+Seen in the game on beta.3 (a local server, one player): joining, pause map blips and tabs, a map tab picture from a
+resource, spawning and driving cars, the F2 menu, settings and chat.
+
+Not tried on beta.3: voice, other players or bots, death and respawn, JavaScript resources, streamed files.
+
+A server's C# runs in a bubblewrap box (`vimp-linux-cs`, players need `bwrap`); not tried in the game since beta.3.
+
+Not built on Linux: screenshots for resources, and the rows under "Gaps after
+merging develop" in PARITY.md.
 
 Build and run (Linux, loopback server only):
 
@@ -14,20 +23,14 @@ Build and run (Linux, loopback server only):
 2. Put `mod.toml`, `libvimp_mod.so` and the helper `vimp-linux-helper` (built from `core/helper_main.cpp`) in one
    folder under a throwaway PengVIn `mods` directory. Do not use your installed mods directory.
 3. Start `vimp-server --bind 127.0.0.1:<port>`, then run the game with `VIMP_SERVER=127.0.0.1:<port>`,
-   `VIMP_NAME=<name>` and `--set title.mods=<that mods directory>`. `VIMP_CS=1` lets the client run C#.
+   `VIMP_NAME=<name>` and `--set title.mods=<that mods directory>`.
 
 Not built or run here: Windows, MSVC, real Windows clients. See PARITY.md for the full list.
 
-Known issue, joining: about 1 join in 4 on a local server the game freezes for good a few seconds after the world
-loads (audio goes on, the picture stops). The mod's log shows `crash: ... that fault was handled` and then
-`hang: our pass has not run`. The game's own call that ends the story's prologue script (`TERMINATE_THREAD`) reads a
-half-initialised slot in the game's thread registry, and the recovered fault leaves the game's script lock held.
-Nothing in the mod can release that lock. Close the game and join again; it is not tied to the server or to which
-resources run. Two shared fixes that lower the odds (the clock and weather wait, and the wait before ending a game
-script) are not in this pull request: they change Windows too and go in their own. Measured with both: 6 clean
-joins of 8 on 12-21; both freezes were at `freeroam: end script`.
+Joining: earlier builds froze about 1 join in 4, at the call that ended the story's prologue script
+(`TERMINATE_THREAD`). `develop` now asks the script to exit instead (#574). The rate has not been measured since.
 
-Known issue, outfits: on a live roleplay server (12-21) the server's character creator changes our model and then
+Known issue, outfits (not rechecked since): on a live roleplay server (12-21) the server's character creator changes our model and then
 calls `SetPlayerOutfit`, and the body ends up missing parts: no head, no arms or legs, or a see-through body with
 floating clothes. It also happens on a local server with a small resource that makes the same two calls, about 3 runs
 in 4. The first apply swaps some of the ped's own items for others. The game's item body lookup returns nothing for the

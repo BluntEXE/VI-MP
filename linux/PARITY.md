@@ -229,7 +229,7 @@ real players. Nobody on another client has described what they saw of the Linux 
 | Voice chat | `voice.cpp`, `voice.h` | SEEN (G10) | |
 | Integrity report | `integrity.h`, HELLO_INTEGRITY | SEEN: the official public server took the report (G1) | The release digests come from the team's CI |
 | Crash and hang log | `crashlog.h`, `crashwatch.h` | SEEN: faults and hangs write module, offset, step and stack | |
-| Screenshots for resources | `frame_capture.cpp` | NONE: the stub answers "not available" | PengVIn's mod API has no frame call |
+| Screenshots for resources | `frame_capture.cpp` | NONE: the stub answers "not available" | PengVIn does give mods a frame (`card_grab`, ABI 1.1). A version using it took one correct picture on 12-22 and is not in this branch |
 | Launcher: install, update, join | `cli/` | `vimp install`, `status`, `remove`, `play`, `servers` run on Linux. Config lives in `~/.config/ViMP/config.ini`, the updater takes the `-linux-x64.tar.gz` asset, and `release.yml` packages the client archive | The window opens and shows Servers (the public list, and the Local tab found a server running on this PC), Settings, Host Server, Resources and News (seen 12-21); it finds PengVIn and the game. Settings saved a voice-mode change both ways into the game's `vimp.ini`. Direct Connect to a local server started the game through `vimp play` and the server saw the player join, and the button moved from starting to in game once the PengVIn process ran (12-21). Not tried: Connect on a listed server, Install on Resources. Host Server's Save & Start and `vimp host` and `vimp bots` look for `vimp-server`, `vimp-bot` beside the launcher (the `.exe` names are Windows only since 12-21) and the Linux client archive ships neither, so a player has to put the server there first. Its "scan for layers" step finds nothing on Linux. The CI job has not run yet |
 
 ## What is left, in order
@@ -239,7 +239,7 @@ real players. Nobody on another client has described what they saw of the Linux 
 2. Look at the COMPILED rows in one two-player session: weapons, NPCs and traffic, outfits, wanted level, drops,
    weather, map reveal, latent events.
 3. The join freeze, about 1 join in 4 (README, "Known issue, joining"). It needs a report to PengVIn.
-4. Screenshots, once PengVIn gives mods a frame.
+4. Screenshots, with PengVIn's `card_grab`.
 5. Launcher window: Direct Connect and Connect on a listed server (Ultimate Roleplay, GB, 12-21: joined, voice, other players drawn, 36 to 42 ms) seen working; Resources Install not tried; Host Server's Save & Start needs a `vimp-server` beside `vimp` on Linux (the client archive has no server; the code names it without `.exe` since 12-21, not yet tried with the window). Then a first run of the `linux-client` CI job.
 6. Windows game layers under Wine or Proton. Earlier decision: not for now, ask the team and Wine players first.
 7. Outfits: after `SetPlayerModel` and `SetPlayerOutfit` our ped can lose body parts (live server, and 3 runs in 4 on a
@@ -393,6 +393,8 @@ dropped), fixed.
         the CPU) against 14 (25 page fps) and 10 alone: the game takes about half of what the page had by itself.
       - **So the rendering mode barely matters for a light HUD page here, and the X11 backend matters only for heavy
         pages.** Reasonable default: X11 backend when `DISPLAY` is set, Wayland with the DMABUF switch otherwise.
+      - **Tried 12-25, taken out:** with `GDK_BACKEND=x11,wayland` the helper started alone but, started by the game,
+        ended on an X Window System error, leaving no resource pages (twice). Cause not found.
       - **Followed up, see the next item:** the controls here ran at 32 fps, the canvas-upload runs earlier the same day
         at 23 fps; the drawing of canvases was the suspect.
     - **What drawing a canvas costs the game, measured 12-19** (a scratch mod, kept out of the repository; the
@@ -1033,3 +1035,27 @@ build that also skipped the client's model wait, VI-MP/VI-MP#642).
 
 The action pool has more slots than it has memory behind it; the walk skips the unreadable ones. Not checked on
 Windows.
+
+## Gaps after merging develop 0.4.0-beta.1, 12-26
+
+New upstream features that the Linux client does not have. It builds and its unit tests pass; none of this merge has been
+tried in the game.
+
+- The launcher's page in the game: F2 opens the client's own menu (`launcherpage`, stubbed in `unavailable.cpp`).
+- Processor and graphics card readings (`sysperf`).
+- The time limit on a resource's Lua (`script_watch`): an endless loop in a script holds the game.
+- The native console (`allowConsole`).
+- The F8 console's menu bar takes no mouse, and `open_log` answers that it is not on Linux.
+- The car clutch (`setClutch`): the hooks use MinHook, so it answers "unverified game build".
+- NUI profiling (`toggleProfile`).
+- Loose objects are not shared (`movedsync.h`): switched off after a door and a gate were seen floating on a public
+  server. The door check there is the suspect, not proven. Others do not see what a Linux player knocks over.
+
+## Gaps after merging develop 0.4.0-beta.2 and beta.3, 12-26
+
+Seen in the game on beta.3, on a local server: joining, pause map blips and tabs, a map tab picture, cars, F2, settings
+and chat.
+
+- Map tab pictures: Windows reads the PNG with WIC. Linux reads it with the `png` crate (`vimp-mod/src/mappng.rs`).
+- Every new call into the game and every function the game calls back is marked `VIMP_GAMECALL`. A missed one compiles
+  without a warning and crashes in the game, so features not tried above may still hold one.

@@ -23,3 +23,5 @@ resources.key
 testdata/cs/resources/csclient/csclient.net.*
 linux/cs/test/obj/
 linux/cs/test/bin/
+# Output of client/trace_test.cpp when run from client/
+client/trace_test_out/

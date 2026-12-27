@@ -62,6 +62,12 @@ pub extern "C" fn vimp_nui_hide() {
 
 static TEXT: Mutex<String> = Mutex::new(String::new());
 static TEXT_ON: AtomicBool = AtomicBool::new(false);
+static DRAWS: AtomicU32 = AtomicU32::new(0);
+
+#[unsafe(no_mangle)]
+pub extern "C" fn vimp_nui_draws() -> u32 {
+    DRAWS.load(Relaxed)
+}
 
 fn gather_text() {
     let Some(h) = crate::host::host() else { return };
@@ -129,11 +135,12 @@ pub fn render(o: &Overlay) {
     }
     if p.shown {
         o.canvas_draw(id, 0.0, 0.0, o.width, o.height, [1.0, 1.0, 1.0, 1.0]);
+        DRAWS.fetch_add(1, Relaxed);
     }
 }
 
 use pengvin_mod::input::Input;
-use std::sync::atomic::{AtomicBool, Ordering::{Acquire, Release}};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::{Acquire, Relaxed, Release}};
 
 static WANT_MOUSE: AtomicBool = AtomicBool::new(false);
 static WANT_KEYS: AtomicBool = AtomicBool::new(false);

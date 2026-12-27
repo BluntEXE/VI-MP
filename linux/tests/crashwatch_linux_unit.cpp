@@ -88,12 +88,12 @@ int main() {
         const std::string log = dir + "/segv.log";
         const int st = child(log, [] {
             g_step = "testing";
-            crashwatch::start(true, 0);
+            crashwatch::start(0);
             *static_cast<volatile int *>(nullptr) = 1;
         });
         const std::string t = slurp(log);
         check(WIFSIGNALED(st) && WTERMSIG(st) == SIGSEGV, "a null write: the process still dies of SIGSEGV");
-        check(has(t, "crash: crash_log=1"), "the start is logged");
+        check(has(t, "crash: a crash of the game is written here"), "the start is logged");
         check(has(t, "crash: the game is closing: SIGSEGV (segmentation fault) at "), "the line names the signal and says where");
         check(has(t, "touching 0x0 (address not mapped)"), "it says what was touched and why it failed");
         check(has(t, "our step testing") && has(t, "not our script thread"), "our step and the thread are in it");
@@ -102,7 +102,7 @@ int main() {
     }
     {
         const std::string log = dir + "/abort.log";
-        const int st = child(log, [] { crashwatch::start(true, 0); abort(); });
+        const int st = child(log, [] { crashwatch::start(0); abort(); });
         const std::string t = slurp(log);
         check(WIFSIGNALED(st) && WTERMSIG(st) == SIGABRT, "abort: the process still dies of SIGABRT");
         check(has(t, "SIGABRT (abort)") && !has(t, "SIGABRT (abort) at "), "abort: logged, with no faulting address");
@@ -113,7 +113,7 @@ int main() {
             struct sigaction act {};
             act.sa_handler = [](int) { _exit(7); };
             sigaction(SIGSEGV, &act, nullptr);
-            crashwatch::start(true, 0);
+            crashwatch::start(0);
             *static_cast<volatile int *>(nullptr) = 1;
         });
         check(WIFEXITED(st) && WEXITSTATUS(st) == 7 && has(slurp(log), "the game is closing: SIGSEGV"), "the handler that was there runs after ours");
@@ -129,7 +129,7 @@ int main() {
                 mprotect(page, 4096, PROT_READ | PROT_WRITE);
             };
             sigaction(SIGSEGV, &act, nullptr);
-            crashwatch::start(true, 0);
+            crashwatch::start(0);
             void *m = mmap(nullptr, 4096, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
             *static_cast<volatile int *>(m) = 1;
             *static_cast<volatile int *>(nullptr) = 1;
@@ -147,7 +147,7 @@ int main() {
             g_hookTaken = true;
             struct sigaction before {};
             sigaction(SIGSEGV, nullptr, &before);
-            crashwatch::start(true, 0);
+            crashwatch::start(0);
             struct sigaction after {};
             sigaction(SIGSEGV, nullptr, &after);
             if (!g_hook || before.sa_handler != after.sa_handler) _exit(3);
@@ -170,7 +170,7 @@ int main() {
                 crashwatch::beat(nowMs());
                 spinHere(stop);
             });
-            crashwatch::start(false, 300);
+            crashwatch::start(300);
             usleep(1500 * 1000);
             crashwatch::beat(nowMs());
             usleep(700 * 1000);

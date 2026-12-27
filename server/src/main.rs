@@ -18,7 +18,7 @@ use vimp_proto::blob;
 use vimp_server::manager::Manager;
 use vimp_server::script::{Out, Runtime};
 use vimp_server::bans::Bans;
-use vimp_server::{admin, features, Config, Core, ScriptIn};
+use vimp_server::{admin, devtools, features, Config, Core, ScriptIn};
 
 /// The resources' server side: the Lua runtime, and what starts and stops resources in it.
 struct Scripts {
@@ -42,7 +42,7 @@ fn usage() -> ! {
          --name: what the server list shows. --spawn: where freeroam players start.
          --password: players must give it to join (the server list shows the server as locked).
          --cfg: a FiveM-style server.cfg (ensure/start, set/setr/sets, exec, sv_hostname, sv_maxclients,
-         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_worldsync, vimp_npc_density, vimp_traffic_density, vimp_world, vimp_move_max_speed, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js_node, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
+         sv_password, endpoint_add_udp, and VI:MP's vimp_spawn, vimp_pvp, vimp_jacking, vimp_weapon_drops, vimp_relay_batch_ms, vimp_recv_batch, vimp_min_client_version, vimp_allowed_files, vimp_blocked_files, vimp_client_logs, vimp_server_log, vimp_vehicle_keep, vimp_worldsync, vimp_npc_dense, vimp_traffic_dense, vimp_world, vimp_move_max_speed, vimp_time, vimp_time_scale, vimp_time_utc_offset, vimp_weather, vimp_weather_cycle, vimp_weather_random, vimp_weather_blend, vimp_db, vimp_db_strict, vimp_server_keys, vimp_js_node, vimp_dotnet, vimp_csharp_host and vimp_resources); resources come from
          --resources, else vimp_resources, else the resources folder next to it. Flags win over the cfg.
          Public list: off by default; set sv_master 1 in the cfg to send a heartbeat to the masterlist
          (sv_masterUrl changes where to).
@@ -171,21 +171,10 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                         _ => log(&format!("server.cfg: vimp_worldsync {d} is not on or off: keeping {}", if c.worldsync { "on" } else { "off" })),
                     }
                 }
-                // How much of it: the client reads both (CLIENT_SYNC_CONVARS), here they are only checked.
-                for name in ["vimp_npc_density", "vimp_traffic_density"] {
-                    if let Some(v) = cfg.var(name).filter(|s| !s.trim().is_empty()) {
-                        if !v.trim().parse::<f32>().is_ok_and(|n| (0.0..=1.0).contains(&n)) {
-                            log(&format!("server.cfg: {name} {v} is not 0.0 to 1.0"));
-                        } else if !c.worldsync {
-                            log(&format!("server.cfg: {name} does nothing while vimp_worldsync is off"));
-                        }
-                    }
-                }
-                // Settings of before vimp_worldsync. A world of each game's own (vimp_world_mode local) is gone: what
-                // one player saw, and was run over by, was not there for the others.
+                // Settings of before vimp_worldsync.
                 for gone in ["vimp_world_mode", "players_only", "empty_world", "vimp_npc_sync", "vimp_traffic_sync", "vimp_parked_sync"] {
                     if cfg.var(gone).is_some_and(|s| !s.trim().is_empty()) {
-                        log(&format!("server.cfg: {gone} is ignored: use vimp_worldsync, on (people and traffic shared) or off (none)"));
+                        log(&format!("server.cfg: {gone} is ignored: use vimp_worldsync (people and traffic shared or not), and vimp_npc_dense and vimp_traffic_dense (how many, 0 to 100)"));
                     }
                 }
                 // Handing people and cars over is not available for now. These settings do nothing.
@@ -314,6 +303,14 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                         }
                     }
                 }
+                // vimp_allow_mods: players whose game files are not taken stay (integrity.rs). Off: they are put out.
+                if let Some(v) = cfg.var("vimp_allow_mods").filter(|s| !s.trim().is_empty()) {
+                    match v.trim().to_ascii_lowercase().as_str() {
+                        "on" | "1" | "true" | "yes" => c.integrity.allow_mods = true,
+                        "off" | "0" | "false" | "no" => c.integrity.allow_mods = false,
+                        _ => log(&format!("server.cfg: vimp_allow_mods {v} is not true or false: keeping false (players with mods are put out)")),
+                    }
+                }
                 // vimp_allowed_files / vimp_blocked_files: game files by SHA-256 or name (integrity.rs).
                 for (key, slot) in [("vimp_allowed_files", &mut c.integrity.allowed), ("vimp_blocked_files", &mut c.integrity.blocked)] {
                     if let Some(v) = cfg.var(key) {
@@ -368,6 +365,12 @@ fn config(mut a: impl Iterator<Item = String>, check: bool, log: &dyn Fn(&str)) 
                         Ok(r) if range.is_none() => range = Some(r),
                         Ok(_) => {}
                         Err(_) => log(&format!("server.cfg: vimp_range {r} is not a number of metres")),
+                    }
+                }
+                if let Some(r) = cfg.var("vimp_aircraft_range").filter(|s| !s.trim().is_empty()) {
+                    match r.trim().parse::<f32>() {
+                        Ok(r) if (MIN_RANGE..=vimp_server::MAX_AIRCRAFT_RANGE).contains(&r) => c.aircraft_range = r,
+                        _ => log(&format!("server.cfg: vimp_aircraft_range {r} is not {MIN_RANGE} to {} metres: keeping {}", vimp_server::MAX_AIRCRAFT_RANGE, c.aircraft_range)),
                     }
                 }
                 if let Some(h) = cfg.var("vimp_tick_hz").filter(|s| !s.trim().is_empty()) {
@@ -461,6 +464,36 @@ fn load_resources(o: &Opts, core: &mut Core, public: &mut Vec<(String, String)>,
     // A client from before vimp_worldsync takes these from the server, and would keep a world of its own.
     loaded.convars.remove("players_only");
     loaded.convars.remove("empty_world");
+    // Always said to the clients: one that gets vimp_npc_dense makes a world of its own when none is shared, and one from
+    // 0.3.9-beta.1 or beta.2 knows only vimp_npc_density, for a shared one.
+    let shared = if core.cfg.worldsync { "on" } else { "off" };
+    loaded.convars.insert("vimp_worldsync".to_string(), (shared.to_string(), true));
+    for (name, old) in [("vimp_npc_dense", "vimp_npc_density"), ("vimp_traffic_dense", "vimp_traffic_density")] {
+        let get = |n: &str| loaded.convars.get(n).map(|v| v.0.clone());
+        let (n, said) = resources::world_density(name, get(name).as_deref(), get(old).as_deref(), core.cfg.worldsync);
+        if let Some(said) = said {
+            log(&said);
+        }
+        // A limit the server sets itself stays.
+        let set = |k: &str| get(k).is_some_and(|v| !v.trim().is_empty());
+        if name == "vimp_npc_dense" {
+            if !set("vimp_npc_max") {
+                core.cfg.npc_max = resources::shared_limit(resources::FULL_PEOPLE, core.cfg.npc_max, n);
+            }
+        } else {
+            if !set("vimp_traffic_max") {
+                core.cfg.traffic_max = resources::shared_limit(resources::FULL_DRIVEN, core.cfg.traffic_max, n);
+            }
+            if !set("vimp_parked_max") {
+                core.cfg.parked_max = resources::shared_limit(resources::FULL_PARKED, core.cfg.parked_max, n);
+            }
+        }
+        if core.cfg.worldsync && !set("vimp_net_budget_kbps") {
+            core.cfg.net_budget_kbps = resources::FULL_BUDGET_KBPS;
+        }
+        loaded.convars.insert(name.to_string(), (n.to_string(), true));
+        loaded.convars.insert(old.to_string(), ((n / 100.0).to_string(), true));
+    }
     // With scripts running, a new player waits for their playerConnecting, and a hit for weaponDamageEvent.
     core.ask_before_joining(true);
     core.script_damage = true;
@@ -538,6 +571,15 @@ fn sync_features(s: &mut Scripts, core: &mut Core, first: bool) {
     core.send_blob(-1, blob::KIND_CONVAR, &blob::convar(features::CONVAR, &value));
 }
 
+/// Tells a player whether the client's test tools work for them here (devtools.rs). `rt`: none without a --cfg.
+fn send_dev_tools(rt: Option<&Runtime>, core: &mut Core, id: u16) {
+    let said = rt.and_then(|rt| rt.convar(devtools::CONVAR));
+    let may = rt.is_some_and(|rt| rt.player_may(id, devtools::ACE));
+    let loopback = core.player_addr(id).is_some_and(|a| a.ip().to_canonical().is_loopback());
+    let value = devtools::answer(said.as_deref(), may, loopback);
+    core.send_blob(id as i32, blob::KIND_CONVAR, &blob::convar(devtools::CONVAR, value));
+}
+
 /// What scripts asked for: to the console, to clients; resources to start or stop.
 fn handle_out(s: &mut Scripts, core: &mut Core) {
     handle_out_with_dropped(s, core, &HashSet::new());
@@ -565,6 +607,12 @@ fn handle_out_with_dropped(s: &mut Scripts, core: &mut Core, dropped: &HashSet<u
                 }
                 Out::LatentClientEvent { target, name, args, rate } => core.trigger_client_latent(target, &name, &args, rate),
                 Out::State { bag, key, value } => core.send_state(&bag, &key, &value),
+                // Each player has their own value of this one.
+                Out::Convar { name, .. } if name == devtools::CONVAR => {
+                    for id in core.player_ids() {
+                        send_dev_tools(Some(&s.rt), core, id);
+                    }
+                }
                 Out::Convar { name, value } => core.send_blob(-1, blob::KIND_CONVAR, &blob::convar(&name, &value)),
                 Out::Connect { id, verdict } => core.connecting(id, verdict),
                 Out::Chat { target, line } => match u16::try_from(target) {
@@ -722,7 +770,10 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
     let Some(s) = scripts else {
         for i in ins {
             match i {
-                ScriptIn::ScriptsReady { id } => core.send_resources(id),
+                ScriptIn::ScriptsReady { id } => {
+                    send_dev_tools(None, core, id);
+                    core.send_resources(id);
+                }
                 // With no scripts there are no access lists: no player may.
                 ScriptIn::Command { from, .. } => core.tell(from, "Access denied: this server has no admins."),
                 ScriptIn::CommandFallback { from, .. } if !dropped.contains(&from) => core.tell(from, "Unknown command."),
@@ -753,8 +804,11 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
             ScriptIn::ScriptsReady { id } => {
                 let t = id as i32;
                 for (n, v) in rt.replicated_convars() {
-                    core.send_blob(t, blob::KIND_CONVAR, &blob::convar(&n, &v));
+                    if n != devtools::CONVAR {
+                        core.send_blob(t, blob::KIND_CONVAR, &blob::convar(&n, &v));
+                    }
                 }
+                send_dev_tools(Some(rt), core, id);
                 for (bag, key, value) in rt.replicated_state() {
                     // An entity's bag comes when the entity comes into range (EntitySeen).
                     if bag.starts_with("entity:") {
@@ -799,12 +853,12 @@ fn handle_in_batch(scripts: Option<&mut Scripts>, core: &mut Core, ins: Vec<Scri
                     core.tell_explosion(from, t, data);
                 }
             }
-            ScriptIn::VehicleDamage { from, net, generation, windows, tyres } => {
+            ScriptIn::VehicleDamage { from, net, generation, hit } => {
                 let Some(e) = core.entity_view(net).filter(|e| e.generation == generation) else { continue };
-                if core.hit_of_canceled_explosion(from, net) || rt.vehicle_damage_event(from, &e, windows, tyres) {
+                if core.hit_of_canceled_explosion(from, net) || rt.vehicle_damage_event(from, &e, &hit) {
                     core.hurt_canceled();
                 } else {
-                    core.deliver_veh_hit(from, net, generation, windows, tyres);
+                    core.deliver_veh_hit(from, net, generation, hit);
                 }
             }
             ScriptIn::PropSet { from, prop } => {
@@ -1193,9 +1247,10 @@ fn main() {
         vimp_server::integrity::Lookups::new(&base)
     };
     log(&format!(
-        "integrity: players' games report their program files; only VI:MP's own in mods, nothing unsigned from outside the game's folder ({} allowed, {} blocked by server.cfg)",
+        "integrity: players' games report their program files; only VI:MP's own in mods, nothing unsigned from outside the game's folder ({} allowed, {} blocked by server.cfg); {}",
         cfg.integrity.allowed.len(),
-        cfg.integrity.blocked.len()
+        cfg.integrity.blocked.len(),
+        if cfg.integrity.allow_mods { "others are only written here (vimp_allow_mods true)" } else { "a player whose game has others is put out (vimp_allow_mods true lets them stay)" }
     ));
     // vimp_client_logs: the players' log files, beside server.cfg unless the path is absolute.
     let mut client_logs = cfg.client_logs.then(|| {
@@ -1397,6 +1452,8 @@ fn main() {
             h.poll(|| vimp_server::http::Info {
                 version: env!("CARGO_PKG_VERSION").to_string(),
                 min_client: core.cfg.min_client.clone(),
+                allow_mods: core.cfg.integrity.allow_mods,
+                allowed_files: core.cfg.integrity.announced(),
                 max,
                 hostname: core.cfg.name.clone(),
                 players: core.player_ids().into_iter().map(|id| (id, core.player_shown_name(id).unwrap_or("").to_string(), core.player_ping(id))).collect(),
@@ -1646,6 +1703,54 @@ mod resource_lifecycle_tests {
         rt.share_clock(Instant::now() - Duration::from_secs(5));
         rt.start(&probe).unwrap();
         Scripts { rt, mgr: Manager::new(root.to_path_buf(), vec![probe]) }
+    }
+
+    /// Each player hears their own vimp_dev_tools, at the start and when the owner changes it.
+    #[test]
+    fn dev_tools_are_told_to_each_player() {
+        use std::net::SocketAddr;
+        use vimp_proto::{Item, Msg};
+        fn told(core: &mut Core, now: u64) -> Vec<(SocketAddr, String)> {
+            core.step(now);
+            core.take_out().into_iter().filter_map(|(to, bytes)| match Msg::decode(&bytes)? {
+                Msg::Rel { item: Item::Blob { kind: blob::KIND_CONVAR, data, .. }, .. } => {
+                    let text = String::from_utf8_lossy(&data).into_owned();
+                    let at = text.find(devtools::CONVAR)?;
+                    Some((to, text[at + devtools::CONVAR.len()..].chars().filter(|c| c.is_ascii_alphabetic()).collect()))
+                }
+                _ => None,
+            }).collect()
+        }
+        let here: SocketAddr = "127.0.0.1:10001".parse().unwrap();
+        let away: SocketAddr = "203.0.113.5:10002".parse().unwrap();
+        let mut core = Core::new(Config::default());
+        for addr in [here, away] {
+            core.on_datagram(addr, &Msg::Hello { version: VERSION, name: "Player".into() }.encode(), 0);
+            core.on_datagram(addr, &Msg::Rel {
+                seq: 1, item: Item::Blob { kind: blob::KIND_HELLO_SCRIPTS, more: false, data: vec![] },
+            }.encode(), 1);
+        }
+        let ids: std::collections::HashMap<SocketAddr, u16> =
+            core.player_ids().into_iter().map(|id| (core.player_addr(id).unwrap(), id)).collect();
+        core.take_script_in();
+        core.take_out();
+        let ready = |addr| ScriptIn::ScriptsReady { id: ids[&addr] };
+        let sorted = |mut v: Vec<(SocketAddr, String)>| { v.sort(); v.dedup(); v };
+        let want = |a: &str, b: &str| vec![(here, a.to_string()), (away, b.to_string())];
+
+        // Without a server.cfg.
+        handle_in_batch(None, &mut core, vec![ready(here), ready(away)]);
+        assert_eq!(sorted(told(&mut core, 10)), want("local", "off"));
+
+        // With one: the convar opens it to all, or to nobody.
+        let mut s = Scripts { rt: Runtime::new(Default::default()), mgr: Manager::new(std::env::temp_dir(), Vec::new()) };
+        for (n, (value, a, b)) in [("on", "on", "on"), ("off", "off", "off")].into_iter().enumerate() {
+            s.rt.set_replicated(devtools::CONVAR, value);
+            handle_in_batch(Some(&mut s), &mut core, vec![ready(here), ready(away)]);
+            let all = told(&mut core, 1_000 * (n as u64 + 1));
+            let last: std::collections::HashMap<_, _> = all.into_iter().collect();
+            assert_eq!((last[&here].as_str(), last[&away].as_str()), (a, b));
+        }
     }
 
     #[test]

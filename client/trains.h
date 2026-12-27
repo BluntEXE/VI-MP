@@ -24,10 +24,9 @@ constexpr float kAsideM = 8.0f;        // or on another track
 constexpr uint64_t kPutMs = 2000;      // the game takes a moment to put one down
 constexpr int kPuts = 3;               // tries in a row that did not bring it there; then not for kRestMs
 constexpr uint64_t kRestMs = 15000;
-constexpr float kPull = 0.5f, kPullMax = 4.0f;  // m/s for each metre off, and at most
+constexpr float kPull = 0.5f, kPullMax = 10.0f;  // m/s for each metre off, and at most
+constexpr float kPutNearM = 400.0f;    // no train is put further than this from our player: the game took such away at once
 constexpr float kNearM = 0.5f;         // this close to one that stands: it stands
-constexpr uint64_t kExtraMs = 10000;   // more trains than theirs for this long: they go
-constexpr uint64_t kWipeMs = 60000;    // ... this often at most
 
 struct Train {
     uint8_t slot = 0;       // which one, for as long as its game has it
@@ -87,7 +86,7 @@ public:
     float offMax = 0;  // the furthest a train that follows was off, since it was last put (m)
 
     void heard(uint16_t who, uint32_t at, const std::vector<Train>& list, uint64_t now) {
-        if (who != from_) pairs_.clear(), extraAt_ = 0;
+        if (who != from_) pairs_.clear();
         from_ = who, at_ = at, heardAt_ = now ? now : 1;
         theirs_ = list;
     }
@@ -96,22 +95,10 @@ public:
     size_t theirs() const { return theirs_.size(); }
     size_t paired() const { return pairs_.size(); }
 
-    // Each look, while it follows. clock: the server's, as in KIND_TRAINS. wantMore: we have fewer trains than they do,
-    // so the game may make some. wipe: ours are more than theirs and have to go.
-    std::vector<Order> step(uint64_t now, uint32_t clock, const std::vector<Ours>& ours, bool& wantMore, bool& wipe) {
+    // Each look, while it follows. clock: the server's, as in KIND_TRAINS. me: where our player is. A train of ours with
+    // none of theirs to follow gets no order: it runs on its own.
+    std::vector<Order> step(uint64_t now, uint32_t clock, const float (&me)[3], const std::vector<Ours>& ours) {
         pair(ours);
-        wantMore = ours.size() < theirs_.size();
-        bool held = false;
-        for (const Ours& o : ours) held |= o.held;
-        if (ours.size() <= theirs_.size() || held) extraAt_ = 0;
-        else if (!extraAt_) extraAt_ = now;
-        wipe = extraAt_ && now - extraAt_ >= kExtraMs && (!wipedAt_ || now - wipedAt_ >= kWipeMs);
-        if (wipe) {
-            wipedAt_ = now;
-            extraAt_ = 0;
-            pairs_.clear();
-            return {};
-        }
         std::vector<Order> out;
         const float age = std::clamp(static_cast<float>(static_cast<int32_t>(clock - at_)) / 1000.0f, 0.0f, 2.0f);
         for (const Train& t : theirs_) {
@@ -127,11 +114,12 @@ public:
             const float along = dx * fx + dy * fy, aside = std::hypot(dx - along * fx, dy - along * fy, dz);
             const bool turned = std::cos(o->t.heading - t.heading) < 0.0f;
             const bool lost = std::fabs(along) > kPutM || aside > kAsideM || turned;
+            const bool inReach = std::hypot(r.pos[0] - me[0], r.pos[1] - me[1]) < kPutNearM;
             Pair& q = p->second;
             if (!lost) {
                 q.tries = 0;
                 offMax = std::max(offMax, std::hypot(along, aside));
-            } else if (!o->held && now >= q.nextPut) {
+            } else if (!o->held && inReach && now >= q.nextPut) {
                 if (q.tries == kPuts) {
                     q.tries = 0;
                     q.nextPut = now + kRestMs;
@@ -160,7 +148,7 @@ private:
     };
     uint16_t from_ = 0;
     uint32_t at_ = 0;
-    uint64_t heardAt_ = 0, extraAt_ = 0, wipedAt_ = 0;
+    uint64_t heardAt_ = 0;
     std::vector<Train> theirs_;
     std::map<uint8_t, Pair> pairs_;  // theirs -> ours
 

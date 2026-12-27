@@ -174,6 +174,9 @@ struct Pose {
     // ped, or from an older client.
     bool hasSpin = false;
     float spin[3] = {0, 0, 0};
+    // Not sent: the Z angle SET_ENTITY_ROTATION takes, worked out by poseAt for a vehicle that is well tilted (interp::yawOf).
+    bool hasYaw = false;
+    float yaw = 0;
 };
 
 // What a reliable message carries (proto/src/lib.rs, Item). Only the fields of its kind are used.
@@ -478,6 +481,12 @@ struct NodeVersions {
 struct RelSend {
     uint32_t next = 1;
     uint32_t resent = 0;  // items sent again (no ack in time), for the client's "net:" line
+    uint32_t resentTold = 0;  // how many of them that line has counted: kept here, so a new lane begins both at 0
+    uint32_t resentSince() {
+        const uint32_t n = resent - resentTold;
+        resentTold = resent;
+        return n;
+    }
     std::map<uint32_t, std::pair<Item, uint64_t>> pending;  // seq -> item, when last sent (0: never)
     struct First { uint64_t at; bool again; };
     std::map<uint32_t, First> firstSent;                     // when each of them first went out, and whether it did again since

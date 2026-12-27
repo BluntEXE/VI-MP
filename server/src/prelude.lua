@@ -884,6 +884,90 @@ if IS_SERVER then
 		if not duration or duration < 1 or duration > 60000 then return false, 'ms must be from 1 to 60000' end
 		return host.allow_teleport(id, duration)
 	end
+	-- What only the player's own game can do with its player: the server tells it (client/playerorder.h). `ped` is the
+	-- player's (GetPlayerPed(id)), which is the player's id here. Each answers true once told, or false and why; a client
+	-- older than this does nothing. Where the player is (GetEntityCoords) changes once their game has moved them.
+	local function order(ped, format, ...)
+		local id = math.tointeger(tonumber(ped) or 0)
+		if not id or not host.player_name(id) then return false, 'not a connected player' end
+		host.trigger_client('__vimp_internal:player', tostring(id), msgpack.pack_args(string.pack(format, ...)))
+		return true
+	end
+	local function finite(n)
+		n = tonumber(n)
+		return n and n == n and math.abs(n) < math.huge and n + 0.0 or nil
+	end
+	-- A vehicle is moved by the game that runs it: its owner's. Whoever sits in it moves with it.
+	local function car_owner(ent)
+		local net = math.tointeger(tonumber(ent) or 0)
+		if not net or GetEntityType(net) ~= 2 then return nil end
+		return net, NetworkGetEntityOwner(net)
+	end
+	-- x, y, z or a vector3, as SetEntityCoords takes them in a client script; its other arguments are not used. The
+	-- server's own check of how fast players move lets this one pass.
+	function SetEntityCoords(ped, x, y, z)
+		if type(x) ~= 'number' and type(x) ~= 'string' and x ~= nil then x, y, z = x.x, x.y, x.z end
+		x, y, z = finite(x), finite(y), finite(z)
+		if not (x and y and z) then return false, 'not a place' end
+		if math.max(math.abs(x), math.abs(y), math.abs(z)) > 20000.0 then return false, 'off the map' end
+		local car, owner = car_owner(ped)
+		if car then
+			if owner < 1 then return false, 'no player\'s game runs this vehicle now' end
+			local told, no = order(owner, '<BI2fff', 5, car, x, y, z)
+			if told then
+				for seat = -1, 14 do
+					local id = GetPedInVehicleSeat(car, seat)
+					if IsPedAPlayer(id) then host.allow_teleport(id, 5000) end
+				end
+			end
+			return told, no
+		end
+		local ok, why = order(ped, '<Bfff', 1, x, y, z)
+		if ok then host.allow_teleport(math.tointeger(tonumber(ped)), 5000) end
+		return ok, why
+	end
+	function SetEntityHeading(ped, heading)
+		heading = finite(heading)
+		if not heading then return false, 'not a heading' end
+		local car, owner = car_owner(ped)
+		if car then
+			if owner < 1 then return false, 'no player\'s game runs this vehicle now' end
+			return order(owner, '<BI2f', 6, car, heading)
+		end
+		return order(ped, '<Bf', 2, heading)
+	end
+	function FreezeEntityPosition(ped, on) return order(ped, '<BB', 3, (on and on ~= 0) and 1 or 0) end
+	-- 0 to 5 stars. The third argument of FiveM's (disableNextLaw) is not used.
+	function SetPlayerWantedLevel(player, level)
+		level = math.tointeger(finite(level) and math.floor(level))
+		if not level or level < 0 or level > 5 then return false, 'level must be from 0 to 5' end
+		return order(player, '<BB', 4, level)
+	end
+	function ClearPlayerWantedLevel(player) return order(player, '<BB', 4, 0) end
+	-- `weapon` as in a client script: a WEAPONSPEC_* name or its hash. Given or taken as soon as the player has an
+	-- inventory, so it can be asked as they join. FiveM's last two arguments (isHidden, forceInHand) are not used.
+	local function weapon_hash(weapon)
+		if type(weapon) == 'string' and not tonumber(weapon) then return host.joaat(weapon) & 0xffffffff end
+		local n = math.tointeger(finite(weapon))
+		return n and n & 0xffffffff or 0
+	end
+	function GiveWeaponToPed(ped, weapon, ammo)
+		weapon = weapon_hash(weapon)
+		if weapon == 0 then return false, 'unknown weapon' end
+		return order(ped, '<BI4I2', 7, weapon, math.floor(math.max(0, math.min(9999, finite(ammo) or 120))))
+	end
+	function RemoveWeaponFromPed(ped, weapon)
+		weapon = weapon_hash(weapon)
+		if weapon == 0 then return false, 'unknown weapon' end
+		return order(ped, '<BI4', 8, weapon)
+	end
+	function RemoveAllPedWeapons(ped) return order(ped, '<BI4', 8, 0) end
+	-- 0 to 100, on each piece of armour the player wears. The game has no armour without one.
+	function SetPedArmour(ped, amount)
+		amount = finite(amount)
+		if not amount then return false, 'not a number' end
+		return order(ped, '<BB', 9, math.floor(math.max(0, math.min(100, amount))))
+	end
 end
 
 -- ---- players, voice, keys, NUI (client) ----------------------------------------------------------
@@ -937,8 +1021,17 @@ if not IS_SERVER then
 	function SetControlNormal(_, control, value)
 		if control == 249 and (value or 0) > 0 and host.voice_ptt then host.voice_ptt() end
 	end
-	function DisableControlAction(_, control, disable)
-		if (control == 199 or control == 200) and disable ~= false and host.block_pause then host.block_pause() end
+	-- 199 and 200 are FiveM's pause controls. The game's own native takes the hash of an action's name; FiveM's other
+	-- numbers mean nothing to it.
+	function DisableControlAction(pad, control, disable)
+		if type(control) == 'string' then control = GetHashKey(control) end
+		control = math.tointeger(tonumber(control)) or 0
+		if control == 199 or control == 200 then
+			if disable ~= false and host.block_pause then host.block_pause() end
+		elseif control < 0 or control > 0xFFFF then
+			local f = nat('DisableControlAction')
+			if f then f(tonumber(pad) or 0, control & 0xFFFFFFFF, disable ~= false) end
+		end
 	end
 	function ActivateFrontendMenu(menu)
 		if not host.open_frontend then return end
@@ -1472,12 +1565,65 @@ if not IS_SERVER then
 	end
 	-- An animation on the player's own ped (the other players see it) or on one CreatePed made, no other, on its whole
 	-- body, once RequestAnimDict has loaded the dictionary.
-	-- duration in ms; -1: until ClearPedTasks or StopAnimTask, a clip that does not loop then holding its last frame.
-	-- Blends, flag, rate and locks are not used. True, or false and why.
+	-- blendIn, blendOut: FiveM's speeds (8.0: an eighth of a second). duration in ms; -1: until ClearPedTasks or
+	-- StopAnimTask. flag: 1 repeats the clip, 2 keeps its last frame, 16 only the upper body (the legs walk on), added
+	-- together; 0: once. None given: 1. Rate and locks are not used. True, or false and why.
 	if host.play_ped_anim then
-		function TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration)
-			return host.play_ped_anim(ped, dict, name, math.floor(tonumber(duration) or -1))
+		function TaskPlayAnim(ped, dict, name, blendIn, blendOut, duration, flag)
+			return host.play_ped_anim(ped, dict, name, math.floor(tonumber(duration) or -1), math.floor(tonumber(flag) or 1),
+				tonumber(blendIn) or 0.0, tonumber(blendOut) or 0.0)
 		end
+	end
+	-- FiveM's particle effects: RequestNamedPtfxAsset, UseParticleFxAsset(asset) before each start, then one of these. The
+	-- turn in degrees, as FiveM's. The Networked ones are seen by the other players too. A looped one returns its handle
+	-- (StopParticleFxLooped and the SetParticleFxLooped... natives take it) and ends with the resource; the others true.
+	-- 0 or false, and why, when it did not start.
+	if host.start_effect then
+		local useAsset, asset = nat('UseParticleFxAsset'), nil
+		function UseParticleFxAsset(name)
+			asset = name
+			if useAsset then useAsset(name) end
+		end
+		UseParticleFxAssetNextCall = UseParticleFxAsset
+		local function xyz(a, i)
+			local v = a[i]
+			if type(v) == 'table' or type(v) == 'vector3' then return v.x + 0.0, v.y + 0.0, v.z + 0.0, i + 1 end
+			return (tonumber(v) or 0) + 0.0, (tonumber(a[i + 1]) or 0) + 0.0, (tonumber(a[i + 2]) or 0) + 0.0, i + 3
+		end
+		local function yes(v) return v == true or (tonumber(v) or 0) ~= 0 end
+		local function starter(looped, shared, onEntity, onBone)
+			local none = looped and 0 or false
+			return function(name, ...)
+				local a, i, entity, bone = {...}, 1, nil, nil
+				local from = asset
+				asset = nil -- FiveM: for the next start only
+				if not from or not name then return none, from and 'no effect named' or 'no asset named (UseParticleFxAsset)' end
+				if onEntity then
+					entity, i = math.tointeger(tonumber(a[1])), 2
+					if not entity or entity == 0 then return none, 'the entity is gone' end
+				end
+				local x, y, z, rx, ry, rz
+				x, y, z, i = xyz(a, i)
+				rx, ry, rz, i = xyz(a, i)
+				if onBone then bone, i = math.tointeger(tonumber(a[i])) or -1, i + 1 end
+				local r, why = host.start_effect(from, name, entity, bone, x, y, z, rx, ry, rz, (tonumber(a[i]) or 1) + 0.0,
+					yes(a[i + 1]), yes(a[i + 2]), yes(a[i + 3]), looped, shared)
+				if not r then return none, why end
+				return looped and r or true
+			end
+		end
+		StartParticleFxLoopedAtCoord = starter(true, false)
+		StartParticleFxLoopedOnEntity = starter(true, false, true)
+		StartParticleFxLoopedOnEntityBone = starter(true, false, true, true)
+		StartParticleFxNonLoopedAtCoord = starter(false, false)
+		StartParticleFxNonLoopedOnEntity = starter(false, false, true)
+		StartParticleFxNonLoopedOnEntityBone = starter(false, false, true, true)
+		StartNetworkedParticleFxLoopedAtCoord = starter(true, true)
+		StartNetworkedParticleFxLoopedOnEntity = starter(true, true, true)
+		StartNetworkedParticleFxLoopedOnEntityBone = starter(true, true, true, true)
+		StartNetworkedParticleFxNonLoopedAtCoord = starter(false, true)
+		StartNetworkedParticleFxNonLoopedOnEntity = starter(false, true, true)
+		StartNetworkedParticleFxNonLoopedOnEntityBone = starter(false, true, true, true)
 	end
 	-- FiveM gives the entity as a second result; the game writes it through a pointer, which a script may still pass
 	-- itself (Citizen.PointerValueEntity()).
@@ -1501,6 +1647,13 @@ if not IS_SERVER then
 	if host.remove_weapon then
 		function RemoveWeaponFromPed(ped, weapon) return host.remove_weapon(ped, weapon) end
 		function RemoveAllPedWeapons(ped) return host.remove_all_weapons(ped) end
+	end
+	-- Puts a weapon the player's own ped carries in its hand, by the inventory item itself. SetCurrentPedWeapon is the
+	-- first choice; this is for an item that is in the inventory but on no place of the body, for which it does nothing.
+	-- True once the game was asked (read GetCurrentPedWeapon a moment later; each call starts at the next item when there
+	-- are several), or false and why ("not carried", "refused", "not allowed"). Missing in older clients.
+	if host.draw_weapon then
+		function DrawPedWeapon(ped, weapon) return host.draw_weapon(ped, weapon) end
 	end
 	-- World markers: the game's own marker drawn in the world (VI:MP extension, 64 at most, shared with the game's
 	-- races). CreateWorldMarker(type, x, y, z, rotx, roty, rotz, scalex, scaley, scalez, colour, alpha) returns a
@@ -1634,6 +1787,40 @@ if not IS_SERVER then
 	end
 	function SetVehicleFuelLevel(vehicle, litres) return setFuel(vehicle, litres, true) end
 	function SetVehicleFuelFraction(vehicle, fraction) return setFuel(vehicle, fraction, false) end
+	-- FiveM's readings of the engine and the gearbox, out of GetVehicleDrivetrain (client/drivetrain.h). As FiveM's:
+	-- reverse is gear 0, the rpm is a fraction of the highest, and a vehicle that cannot be read gives 0.
+	local function drivetrain(vehicle)
+		return math.type(vehicle) == 'integer' and GetVehicleDrivetrain(vehicle) or nil
+	end
+	function GetVehicleCurrentGear(vehicle)
+		local d = drivetrain(vehicle)
+		return d and math.max(0, d.gear) or 0
+	end
+	function GetVehicleNextGear(vehicle)
+		local d = drivetrain(vehicle)
+		return d and math.max(0, d.nextGear) or 0
+	end
+	function GetVehicleHighGear(vehicle)
+		local d = drivetrain(vehicle)
+		return d and d.gears or 0
+	end
+	function GetVehicleCurrentRpm(vehicle)
+		local d = drivetrain(vehicle)
+		return d and math.min(1.0, d.rpm / d.maxRpm) or 0.0
+	end
+	function GetVehicleClutch(vehicle)
+		local d = drivetrain(vehicle)
+		return d and d.clutch or 0.0
+	end
+	function GetVehicleEngineTemperature(vehicle)
+		local d = drivetrain(vehicle)
+		return d and d.temperature or 0.0
+	end
+	-- Forward gears only.
+	function GetVehicleGearRatio(vehicle, gear)
+		local d = drivetrain(vehicle)
+		return d and d.ratios[gear] or 0.0
+	end
 	function GetVehiclePedIsIn(ped, last)
 		if last then
 			local f = nat('GetPlayersLastVehicle')
@@ -1651,6 +1838,7 @@ if not IS_SERVER then
 	-- VI:MP: the pad's buttons (XINPUT_GAMEPAD_* bits, A = 0x1000), or nil (no pad, game not in front).
 	-- Works while a page holds the keyboard, when the game's own pad controls are blocked.
 	function GetGamepadButtons() return host.pad_buttons() end
+	GetGamepadAxes = host.pad_axes
 	-- VI:MP: the game reads no mouse while true (the camera does not turn, clicks do not reach it), for a page that
 	-- keeps the game's input (SetNuiFocusKeepInput) or a resource that drags or aims with the mouse itself. A page
 	-- that holds the cursor without SetNuiFocusKeepInput gets this without asking.

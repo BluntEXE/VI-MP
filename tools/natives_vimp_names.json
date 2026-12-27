@@ -13,6 +13,21 @@
     }
   },
   "param_types": {
+    "GET_ENTITY_ROTATION_VELOCITY": {
+      "id": "0x9749C5EA51F1FB46",
+      "params": [
+        "entity"
+      ],
+      "how": "Called in game with a vehicle's two entity cells. On two vehicle models the returned Z component tracked the change in heading per frame divided by the frame time (correlation above 0.996 on 500 and 1007 consecutive frame pairs)."
+    },
+    "GET_ENTITY_SPEED_VECTOR": {
+      "id": "0x95BE623A0D24F67E",
+      "params": [
+        "entity",
+        "bool"
+      ],
+      "how": "guardedSpeedVec and guardedPedVelocity in client/vimp.cpp pass an entity and FALSE. On two vehicles the returned vector's length matched GET_ENTITY_SPEED within 0.000003 m/s. A vector3 parameter packs the script handle as a float and consumes the boolean."
+    },
     "_GET_SCENARIO_POINT_TYPE": {
       "id": "0x5197855056DBAF4A",
       "params": [

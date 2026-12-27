@@ -120,6 +120,19 @@ int main() {
         check(personalCsp("hud").find("default-src vnui://personal/hud/;") == 0 && personalCsp("hud").find("connect-src vnui://personal/hud/;") != std::string::npos,
               "the policy names the page's own folder");
     }
+    {
+        FocusState f;
+        check(f.set("join", true, true) && f.keyboardTaken() && f.cursorTaken(), "a page takes the keys");
+        check(f.set("menu", true, false) && f.res == "menu", "the latest page holds the focus");
+        check(f.set("menu", false, false) && !f.focused() && !f.keyboardTaken(),
+              "its release gives the keys back, though the first page never released");
+        f.set("menu", true, true);
+        check(!f.set("join", false, false) && f.res == "menu", "a release by a page that holds nothing is ignored");
+        f.keep["menu"] = true;
+        check(f.focused() && f.keepingInput() && !f.keyboardTaken() && !f.cursorTaken(), "keepInput leaves the keys to the game");
+        f.drop("menu");
+        check(!f.focused() && !f.kept("menu"), "a dropped page lets go and its setting is forgotten");
+    }
     std::printf(g_failed ? "nui core unit: %d FAILED\n" : "nui core unit OK\n", g_failed);
     return g_failed ? 1 : 0;
 }

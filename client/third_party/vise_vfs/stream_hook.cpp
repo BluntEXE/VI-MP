@@ -843,7 +843,7 @@ StreamHookInstallResult StreamHook::install(StreamIndex* index,
     auto& host = pengvin::host();
     const uintptr_t base = find_scarlett_game_base();
     if (base == 0u) {
-        set_detail_msg(out_detail, "the title PengVIn runs is not GTA VI 1.0.2.1 (game_scarlett_master.exe)");
+        set_detail_msg(out_detail, "the title PengVIn runs is not the supported game build, 1.0.2.1");
         return StreamHookInstallResult::GameImageNotFound;
     }
     if (host.install_detour == nullptr) {

@@ -331,4 +331,33 @@ inline std::string personalCsp(const std::string &name) {
            "object-src 'none'; form-action 'none'; base-uri 'none'";
 }
 
+// Which page holds the keyboard and the cursor, by the Windows rule (client/nui.cpp): one page, the latest to ask.
+// keepInput is remembered per resource.
+struct FocusState {
+    std::string res;  // "" none
+    bool kb = false, cursor = false;
+    std::map<std::string, bool> keep;
+
+    bool kept(const std::string &r) const {
+        const auto it = keep.find(r);
+        return it != keep.end() && it->second;
+    }
+    // False: a release by a page that held nothing, to be ignored.
+    bool set(const std::string &r, bool keyboard, bool mouse) {
+        if (!keyboard && !mouse && res != r) return false;
+        res = keyboard || mouse ? r : std::string();
+        kb = keyboard;
+        cursor = mouse;
+        return true;
+    }
+    void drop(const std::string &r) {
+        keep.erase(r);
+        if (res == r) set(r, false, false);
+    }
+    bool focused() const { return !res.empty(); }
+    bool keyboardTaken() const { return focused() && kb && !kept(res); }
+    bool cursorTaken() const { return focused() && cursor && !kept(res); }
+    bool keepingInput() const { return focused() && kept(res); }
+};
+
 }  // namespace vimp_nui

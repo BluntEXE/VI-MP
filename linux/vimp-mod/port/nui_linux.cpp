@@ -28,6 +28,7 @@ extern "C" {
 void vimp_nui_reset(uint32_t w, uint32_t h);
 bool vimp_nui_pixels(uint32_t x, uint32_t y, uint32_t w, uint32_t h, const uint8_t *data, size_t len);
 void vimp_nui_hide();
+uint32_t vimp_nui_draws();
 void vimp_nui_want(bool mouse, bool keys);
 size_t vimp_nui_take_events(int32_t *out, size_t cap);
 bool vimp_nui_pointer(float *x, float *y);
@@ -41,15 +42,13 @@ bool g_have_programs = false;
 std::string g_helper;
 int g_in = -1, g_out = -1, g_err = -1;
 bool g_failed = false;
+bool g_got_picture = false;
 int g_w = 0, g_h = 0, g_wantW = 0, g_wantH = 0;
 std::chrono::steady_clock::time_point g_wantSince;
 std::set<std::string> g_personal;
 std::string g_pending, g_err_line;
 std::set<std::string> g_pages;
-struct Focus {
-    bool kb = false, cursor = false, keep = false;
-};
-std::map<std::string, Focus> g_focus;
+vimp_nui::FocusState g_focus;
 bool g_wantMouse = false, g_wantKeys = false, g_cursorShown = false;
 float g_px = -1, g_py = -1;
 float g_lastSentX = -1, g_lastSentY = -1;
@@ -75,7 +74,7 @@ void fail(const std::string &why) {
     g_pending.clear();
     g_pages.clear();
     g_personal.clear();
-    g_focus.clear();
+    g_focus = {};
     applyFocus();
     vimp_nui_hide();
 }
@@ -168,15 +167,10 @@ void followWindow() {
     say("resource pages: window is now " + std::to_string(w) + "x" + std::to_string(h));
 }
 
-bool anyFocus(bool (*pick)(const Focus &)) {
-    for (const auto &f : g_focus)
-        if (pick(f.second)) return true;
-    return false;
-}
 
 void applyFocus() {
-    const bool cursor = anyFocus([](const Focus &f) { return f.cursor; });
-    const bool kb = anyFocus([](const Focus &f) { return f.kb; });
+    const bool cursor = g_focus.focused() && g_focus.cursor;
+    const bool kb = g_focus.focused() && g_focus.kb;
     if (cursor != g_wantMouse || kb != g_wantKeys) {
         g_wantMouse = cursor;
         g_wantKeys = kb;
@@ -268,18 +262,24 @@ void nuiLinuxConfigure(const pengvin_programs_api_t &programs, const std::string
 
 namespace nui {
 bool ingame() { return true; }
-bool keyboardTaken() { return anyFocus([](const Focus &f) { return f.kb && !f.keep; }); }
-bool cursorTaken() { return anyFocus([](const Focus &f) { return f.cursor && !f.keep; }); }
-bool focused() { return anyFocus([](const Focus &f) { return f.kb || f.cursor; }); }
-bool keepingInput() { return anyFocus([](const Focus &f) { return (f.kb || f.cursor) && f.keep; }); }
+bool keyboardTaken() { return g_focus.keyboardTaken(); }
+bool cursorTaken() { return g_focus.cursorTaken(); }
+bool focused() { return g_focus.focused(); }
+bool keepingInput() { return g_focus.keepingInput(); }
 bool helperFocused() { return false; }
 bool usable() { return !g_failed; }
+bool toggleProfile() { return false; }
 bool openDevTools() {
     if (g_failed || (g_pages.empty() && g_personal.empty())) return false;
     send(vimp_nui::TO_DEVTOOLS, {});
     return true;
 }
 bool hasPersonal() { return !g_personal.empty(); }
+::vimp::gamehost::PresentationStatus presentationStatus() {
+    const bool up = g_in >= 0, shown = up && g_got_picture;  // connected once the helper has sent a picture
+    return {::vimp::gamehost::page_helper_state(g_failed, up, shown), g_pages.size(), g_personal.size(), up, shown,
+            vimp_nui_draws()};
+}
 
 void shutdown() {
     closeFd(g_in);
@@ -312,7 +312,7 @@ void page(const std::string &res, const std::string &path, const std::map<std::s
 
 void drop(const std::string &res) {
     if (g_pages.erase(res) == 0) return;
-    g_focus.erase(res);
+    g_focus.drop(res);
     applyFocus();
     send(vimp_nui::TO_DROP, {res});
     if (g_pages.empty()) vimp_nui_hide();
@@ -326,19 +326,14 @@ void message(const std::string &res, const std::string &json) {
 
 void focus(const std::string &res, bool keyboard, bool cursor) {
     if (!g_pages.count(res)) return;
-    Focus &f = g_focus[res];
-    f.kb = keyboard;
-    f.cursor = cursor;
-    if (!keyboard && !cursor) f.keep = false;
-    send(vimp_nui::TO_FOCUS, {res, keyboard ? "1" : "0", cursor ? "1" : "0", f.keep ? "1" : "0"});
-    if (!keyboard && !cursor) g_focus.erase(res);
+    if (!g_focus.set(res, keyboard, cursor)) return;
+    send(vimp_nui::TO_FOCUS, {res, keyboard ? "1" : "0", cursor ? "1" : "0", (keyboard || cursor) && g_focus.kept(res) ? "1" : "0"});
     applyFocus();
 }
 void keepInput(const std::string &res, bool keep) {
-    auto it = g_focus.find(res);
-    if (it == g_focus.end()) return;
-    it->second.keep = keep;
-    send(vimp_nui::TO_FOCUS, {res, it->second.kb ? "1" : "0", it->second.cursor ? "1" : "0", keep ? "1" : "0"});
+    g_focus.keep[res] = keep;
+    if (g_focus.res == res)
+        send(vimp_nui::TO_FOCUS, {res, g_focus.kb ? "1" : "0", g_focus.cursor ? "1" : "0", keep ? "1" : "0"});
 }
 bool cursorPosition(int &x, int &y) {
     float fx = 0, fy = 0;
@@ -374,6 +369,7 @@ void poll(const std::function<void(const std::string &, const std::string &, con
         if (f.kind == vimp_nui::FROM_PIXELS && f.fields.size() >= 2 && f.fields[0].size() == 16) {
             uint32_t r[4];
             std::memcpy(r, f.fields[0].data(), 16);
+            g_got_picture = true;
             vimp_nui_pixels(r[0], r[1], r[2], r[3], reinterpret_cast<const uint8_t *>(f.fields[1].data()), f.fields[1].size());
         } else if (f.kind == vimp_nui::FROM_CALL) {
             const std::string id = field(3);

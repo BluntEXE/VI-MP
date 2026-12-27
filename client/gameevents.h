@@ -29,7 +29,7 @@ constexpr uint64_t kHurtWaitMs = 300;
 // A death this soon after a HURT is that HURT's (our health can be set a moment after it: combat.h HurtCheck).
 constexpr uint64_t kLateDeathMs = 1000;
 constexpr size_t kMaxHurts = 64;
-// A loss under this is not put on us without the game's record (combat.h kMinDrop).
+// Once the game's record names us, a later loss under this is the wound bleeding, not a new hit.
 constexpr int kMinDrop = 2;
 
 struct Damage {
@@ -150,16 +150,15 @@ public:
         p.here = true;
         return s;
     }
-    // Whether we did it, by the rule of our hits on copies (combat.h, damage_by_me=1). The game's record names us
-    // (`recorded`): it stays for good, so after the first time only with something we did lately (`lately`: a shot, a
-    // blow or a car). It does not: it misses many hits, and a person of the street hurt by our shot often has none, so a
-    // shot or a blow of ours that went there (`aimed`) is enough for a loss of kMinDrop or more. A car needs the record.
-    bool ours(Key k, bool recorded, bool lately, bool aimed, int damage) {
+    // Whether we did it: the game's record names us (`recorded`), always. It stays for good, so after the first time
+    // only with something we did lately (`lately`: a shot, a blow or a car) and for a loss of kMinDrop or more: a wound
+    // bleeds a point at a time (dying of it just after our hit is ours). A shot that only passed by is never ours.
+    bool ours(Key k, bool recorded, bool lately, int damage, bool died) {
         auto f = people_.find(k);
         if (f == people_.end()) return false;
         const bool was = f->second.recorded;
         f->second.recorded = recorded;
-        return recorded ? !was || lately : aimed && damage >= kMinDrop;
+        return recorded && (!was || (lately && (died || damage >= kMinDrop)));
     }
     void end() {
         for (auto it = people_.begin(); it != people_.end();) it = it->second.here ? std::next(it) : people_.erase(it);

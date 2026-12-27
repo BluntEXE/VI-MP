@@ -22,7 +22,7 @@ HIT/HURT.
 | Convar | Role |
 |--------|------|
 | `vimp_pvp` | `on`, `opt-in`, `teams`, `off` |
-| `vimp_worldsync` | `on`: the game's own people and traffic are shared; `off` (default): none |
+| `vimp_worldsync` | `on`: the game's own people and traffic are shared; `off` (default): each player's own, if any |
 
 ## Compared with FiveM
 
