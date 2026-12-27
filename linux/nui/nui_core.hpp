@@ -38,10 +38,18 @@ enum : uint8_t {
     FROM_HELLO = 11,
     FROM_LOG = 13,
     FROM_CONSOLE = 22,  // fields: the resource, the level ("0" log, "1" warn, "2" error), the text. 17 is FROM_PIXELS here.
-    FROM_PIXELS = 17,  // fields: a rectangle (x, y, w, h as four u32), then w*h*4 bytes of straight RGBA
+    FROM_PIXELS = 17,  // fields: a rectangle (x, y, w, h as four u32), then w*h*4 bytes of straight RGBA, then source width/height/resize serial
 };
 
 constexpr uint32_t kMaxFrameBytes = 64u * 1024u * 1024u;
+
+inline bool validResourceName(std::string_view s) {
+    // Resource folders commonly use dots, hyphens and underscores; a folder is one authority, not a URL.
+    return !s.empty() && s.size() <= 128 && s.front() != '.' && s.back() != '.' &&
+        std::all_of(s.begin(), s.end(), [](unsigned char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.';
+        });
+}
 
 struct Frame {
     uint8_t kind = 0;
@@ -53,7 +61,10 @@ inline void putU32(std::string &out, uint32_t v) { out.append(reinterpret_cast<c
 // u32 length, then the body: u8 kind, then each field as a u32 length and its bytes.
 inline std::string encode(uint8_t kind, const std::vector<std::string_view> &fields) {
     size_t body = 1;
-    for (const auto &f : fields) body += 4 + f.size();
+    for (const auto &f : fields) {
+        if (body > kMaxFrameBytes - 4 || f.size() > kMaxFrameBytes - body - 4) return {};
+        body += 4 + f.size();
+    }
     std::string out;
     out.reserve(4 + body);
     putU32(out, static_cast<uint32_t>(body));
@@ -74,7 +85,7 @@ public:
         if (bad_ || buf_.size() - off_ < 4) return false;
         uint32_t len;
         std::memcpy(&len, buf_.data() + off_, 4);
-        if (len > kMaxFrameBytes) {
+        if (!len || len > kMaxFrameBytes) {
             bad_ = true;
             return false;
         }
@@ -100,6 +111,7 @@ public:
             p += fl;
             n -= fl;
         }
+        if (n != 0) { bad_ = true; return false; }
         off_ += 4 + len;
         if (off_ >= 65536 && off_ * 2 >= buf_.size()) {
             buf_.erase(0, off_);
@@ -238,6 +250,23 @@ struct Rect {
     int x = 0, y = 0, w = 0, h = 0;
     bool empty() const { return w <= 0 || h <= 0; }
 };
+
+// One snapshot can be larger than the protocol (e.g. 7680x4320 RGBA). Keep tiles
+// bounded; a stripe has kind + three field lengths + a 16-byte rect + a 12-byte surface tag.
+constexpr size_t kPixelFrameHeader = 1 + 3 * 4 + 16 + 12;
+inline Rect takePixelStripe(Rect &remaining, size_t budget = 4u * 1024u * 1024u) {
+    if (remaining.empty()) return {};
+    const size_t row = static_cast<size_t>(remaining.w) * 4;
+    const size_t maxBytes = std::min<size_t>(budget, kMaxFrameBytes);
+    if (maxBytes <= kPixelFrameHeader) return {};
+    const size_t maxRows = (maxBytes - kPixelFrameHeader) / row;
+    if (!maxRows) return {};
+    Rect stripe = remaining;
+    stripe.h = static_cast<int>(std::min<size_t>(remaining.h, maxRows));
+    remaining.y += stripe.h;
+    remaining.h -= stripe.h;
+    return stripe;
+}
 
 // The smallest rectangle holding every pixel that differs between two w*h pictures of 4 bytes a pixel.
 inline Rect diffBox(const uint8_t *prev, const uint8_t *cur, int w, int h) {

@@ -3,7 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 
-#include "../nui/nui_core.hpp"
+#include <fcntl.h>
+#include "../nui/nui_pipe.hpp"
 
 using namespace vimp_nui;
 
@@ -132,6 +133,47 @@ int main() {
         check(f.focused() && f.keepingInput() && !f.keyboardTaken() && !f.cursorTaken(), "keepInput leaves the keys to the game");
         f.drop("menu");
         check(!f.focused() && !f.kept("menu"), "a dropped page lets go and its setting is forgotten");
+    }
+
+    {
+        bool good = true;
+        for (Rect size : {Rect{0,0,4096,4096}, Rect{0,0,7680,4320}, Rect{0,0,8192,8192}, Rect{7,9,8,11}}) {
+            Rect remaining = size;
+            int y = size.y;
+            while (!remaining.empty()) {
+                Rect tile = takePixelStripe(remaining);
+                if (tile.empty()) { good = false; break; }
+                const auto bodyBytes = static_cast<size_t>(tile.w) * tile.h * 4 + kPixelFrameHeader;
+                good = good && tile.x == size.x && tile.w == size.w && tile.y == y &&
+                    bodyBytes <= (4u << 20) && bodyBytes <= kMaxFrameBytes;
+                y += tile.h;
+            }
+            good = good && y == size.y + size.h;
+        }
+        check(good, "dirty stripes cover every row and fit on the actual IPC wire through 8192x8192");
+        check(validResourceName("my-test_1") && !validResourceName("a/b"), "an iframe authority is one resource name");
+    }
+    {
+        int fds[2];
+        if (pipe2(fds, O_NONBLOCK | O_CLOEXEC) != 0) return 1;
+        const int capacity = fcntl(fds[1], F_GETPIPE_SZ);
+        if (capacity < 1) return 1;
+        const std::string file(static_cast<size_t>(capacity) * 2 + 7, 'q');
+        const auto first = encode(TO_FILE, {"menu","index.html",file});
+        const auto last = encode(TO_PAGE, {"menu","index.html"});
+        PipeQueue out;
+        check(out.push(first) && out.push(last) && out.drain(fds[1]) && !out.empty(), "real pipe backpressure retains a partial frame");
+        check(!out.push("too much", 1), "bounded queue rejects an extra frame, retaining prior bytes");
+        std::string actual;
+        char bytes[4096];
+        for (size_t i = 0; i < (first.size()+last.size())/sizeof(bytes)+64; ++i) {
+            ssize_t n = read(fds[0], bytes, sizeof(bytes));
+            if(n > 0) actual.append(bytes, static_cast<size_t>(n));
+            if (!out.drain(fds[1]) || (!n && !out.empty())) break;
+            if(out.empty() && actual.size() >= first.size()+last.size())break;
+        }
+        check(actual == first + last && out.empty(), "poll without new events drains two complete frames in order");
+        close(fds[0]); close(fds[1]);
     }
     std::printf(g_failed ? "nui core unit: %d FAILED\n" : "nui core unit OK\n", g_failed);
     return g_failed ? 1 : 0;

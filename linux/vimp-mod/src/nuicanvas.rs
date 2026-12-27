@@ -4,28 +4,38 @@
 use pengvin_mod::overlay::Overlay;
 use std::sync::Mutex;
 
+#[derive(Default)]
 struct Pic {
     w: u32,
     h: u32,
     rgba: Vec<u8>,
     dirty: Option<(u32, u32, u32, u32)>,
     canvas: Option<u32>,
+    retired: Option<u32>,
     shown: bool,
 }
 
-static PIC: Mutex<Pic> = Mutex::new(Pic { w: 0, h: 0, rgba: Vec::new(), dirty: None, canvas: None, shown: false });
+static PIC: Mutex<Pic> = Mutex::new(Pic { w: 0, h: 0, rgba: Vec::new(), dirty: None, canvas: None, retired: None, shown: false });
 
 /// A new picture size (the helper was started at it): everything is dropped, a canvas of the new size is made on
 /// the next frame.
 #[unsafe(no_mangle)]
 pub extern "C" fn vimp_nui_reset(w: u32, h: u32) {
     let mut p = PIC.lock().unwrap_or_else(|e| e.into_inner());
+    reset(&mut p, w, h);
+}
+
+fn reset(p: &mut Pic, w: u32, h: u32) {
+    let (w, h) = if w <= 8192 && h <= 8192 { (w, h) } else { (0, 0) };
+    if let Some(old) = p.canvas.take() {
+        // Only render() creates a replacement, after destroying the retired handle.
+        p.retired = Some(old);
+    }
     p.w = w;
     p.h = h;
     p.rgba = vec![0; (w as usize) * (h as usize) * 4];
     p.dirty = None;
     p.shown = false;
-    p.canvas = None;
 }
 
 /// A changed rectangle, `w * h * 4` bytes of straight RGBA. False when it does not fit the picture.
@@ -56,7 +66,7 @@ pub unsafe extern "C" fn vimp_nui_pixels(x: u32, y: u32, w: u32, h: u32, data: *
 pub extern "C" fn vimp_nui_hide() {
     let mut p = PIC.lock().unwrap_or_else(|e| e.into_inner());
     p.shown = false;
-    p.dirty = None;
+    p.dirty = Some((0, 0, p.w, p.h));
     p.rgba.fill(0);
 }
 
@@ -110,20 +120,42 @@ pub unsafe extern "C" fn vimp_nui_take_text(out: *mut u8, cap: i32) -> i32 {
     n as i32
 }
 
+trait CanvasBackend {
+    fn create(&self, w: u32, h: u32) -> Option<u32>;
+    fn destroy(&self, id: u32);
+    fn upload(&self, id: u32, rect: (u32, u32, u32, u32), pixels: &[u8]) -> bool;
+    fn draw(&self, id: u32) -> bool;
+}
+impl CanvasBackend for Overlay {
+    fn create(&self, w: u32, h: u32) -> Option<u32> { self.canvas_create(w, h) }
+    fn destroy(&self, id: u32) { self.canvas_destroy(id); }
+    fn upload(&self, id: u32, (x,y,w,h): (u32,u32,u32,u32), pixels: &[u8]) -> bool {
+        self.canvas_update_rect(id, x, y, w, h, pixels, w * 4)
+    }
+    fn draw(&self, id: u32) -> bool {
+        self.canvas_draw(id, 0.0, 0.0, self.width, self.height, [1.0,1.0,1.0,1.0])
+    }
+}
+
 pub fn render(o: &Overlay) {
     gather_text();
     let mut p = PIC.lock().unwrap_or_else(|e| e.into_inner());
-    if p.w == 0 || p.h == 0 {
-        return;
+    if present(&mut p, o) { DRAWS.fetch_add(1, Relaxed); }
+}
+
+fn present(p: &mut Pic, o: &impl CanvasBackend) -> bool {
+    if let Some(old) = p.retired.take() { o.destroy(old); }
+    if !p.shown || p.w == 0 || p.h == 0 {
+        return false;
     }
     if p.canvas.is_none() {
-        p.canvas = o.canvas_create(p.w, p.h);
+        p.canvas = o.create(p.w, p.h);
         if p.canvas.is_some() {
             p.dirty = Some((0, 0, p.w, p.h));
         }
     }
-    let Some(id) = p.canvas else { return };
-    if let Some((x0, y0, x1, y1)) = p.dirty.take() {
+    let Some(id) = p.canvas else { return false };
+    if let Some((x0, y0, x1, y1)) = p.dirty {
         let stride = p.w as usize * 4;
         let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
         let mut part = Vec::with_capacity(w * h * 4);
@@ -131,12 +163,12 @@ pub fn render(o: &Overlay) {
             let at = (y0 as usize + row) * stride + x0 as usize * 4;
             part.extend_from_slice(&p.rgba[at..at + w * 4]);
         }
-        o.canvas_update_rect(id, x0, y0, w as u32, h as u32, &part, (w * 4) as u32);
+        if !o.upload(id, (x0, y0, w as u32, h as u32), &part) {
+            return false; // Keep dirty: retry on the next overlay tick, never count stale pixels.
+        }
+        p.dirty = None;
     }
-    if p.shown {
-        o.canvas_draw(id, 0.0, 0.0, o.width, o.height, [1.0, 1.0, 1.0, 1.0]);
-        DRAWS.fetch_add(1, Relaxed);
-    }
+    o.draw(id)
 }
 
 use pengvin_mod::input::Input;
@@ -257,6 +289,36 @@ fn window_point(px: f32, py: f32, frame: (u32, u32), window: (i32, i32)) -> (f32
 #[cfg(test)]
 mod tests {
     use super::window_point;
+
+    #[test]
+    fn resize_retires_once_and_errors_never_count_as_draws() {
+        use super::{CanvasBackend, Pic, present, reset};
+        use std::cell::Cell;
+        #[derive(Default)]
+        struct Fake {
+            creates: Cell<u32>, frees: Cell<u32>, accepts: Cell<bool>, draws: Cell<bool>,
+        }
+        impl CanvasBackend for Fake {
+            fn create(&self, _:u32, _:u32)->Option<u32> { self.creates.set(self.creates.get()+1);Some(self.creates.get()) }
+            fn destroy(&self, _:u32) { self.frees.set(self.frees.get()+1); }
+            fn upload(&self, _:u32, (_,_,w,h):(u32,u32,u32,u32), p:&[u8])->bool {
+                assert_eq!(p.len(),(w*h*4) as usize);self.accepts.get()
+            }
+            fn draw(&self,_:u32)->bool { self.draws.get() }
+        }
+        let mut pic=Pic::default();let gpu=Fake::default();
+        reset(&mut pic,8,8);
+        assert!(!present(&mut pic,&gpu));assert_eq!(gpu.creates.get(),0);
+        pic.shown=true;
+        assert!(!present(&mut pic,&gpu));assert_eq!(pic.dirty,Some((0,0,8,8)));
+        gpu.accepts.set(true);
+        assert!(!present(&mut pic,&gpu));assert_eq!(pic.dirty,None);
+        gpu.draws.set(true); assert!(present(&mut pic,&gpu));
+        reset(&mut pic,32,16);reset(&mut pic,64,32);
+        assert!(!present(&mut pic,&gpu));assert_eq!(gpu.frees.get(),1);
+        pic.shown=true;assert!(present(&mut pic,&gpu));assert_eq!(gpu.creates.get(),2);
+        reset(&mut pic,0,0);assert!(!present(&mut pic,&gpu));assert_eq!(gpu.frees.get(),2);
+    }
 
     #[test]
     fn a_letterboxed_window_maps_the_frame_into_its_middle() {

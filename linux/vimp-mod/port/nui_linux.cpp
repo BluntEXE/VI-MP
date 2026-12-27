@@ -21,7 +21,7 @@
 #include <map>
 #include <set>
 
-#include "../../nui/nui_core.hpp"
+#include "../../nui/nui_pipe.hpp"
 
 extern "C" {
 void vimp_nui_reset(uint32_t w, uint32_t h);
@@ -42,10 +42,12 @@ std::string g_helper;
 int g_in = -1, g_out = -1, g_err = -1;
 bool g_failed = false;
 bool g_got_picture = false;
+uint32_t g_surfaceSerial = 1;
 int g_w = 0, g_h = 0, g_wantW = 0, g_wantH = 0;
 std::chrono::steady_clock::time_point g_wantSince;
 std::set<std::string> g_personal;
-std::string g_pending, g_err_line;
+vimp_nui::PipeQueue g_pending;
+std::string g_err_line;
 std::set<std::string> g_pages;
 vimp_nui::FocusState g_focus;
 bool g_wantMouse = false, g_wantKeys = false, g_cursorShown = false;
@@ -71,6 +73,7 @@ void fail(const std::string &why) {
     closeFd(g_out);
     closeFd(g_err);
     g_pending.clear();
+    g_got_picture = false;
     g_pages.clear();
     g_personal.clear();
     g_focus = {};
@@ -87,7 +90,7 @@ bool start() {
     }
     int w = 1920, h = 1080;
     vhshim_window_size(&w, &h);
-    if (w < 64 || h < 64) {
+    if (w < 64 || h < 64 || w > 8192 || h > 8192) {
         w = 1920;
         h = 1080;
     }
@@ -121,30 +124,28 @@ bool start() {
     fcntl(g_in, F_SETPIPE_SZ, 1 << 20);
     fcntl(g_out, F_SETPIPE_SZ, 1 << 20);
     signal(SIGPIPE, SIG_IGN);
+    g_surfaceSerial = 1;
     g_w = g_wantW = w;
     g_h = g_wantH = h;
+    g_got_picture = false;
     vimp_nui_reset(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
     say("resource pages: helper started at " + size);
     return true;
 }
 
-void flush() {
-    while (g_in >= 0 && !g_pending.empty()) {
-        const ssize_t n = write(g_in, g_pending.data(), g_pending.size());
-        if (n > 0) {
-            g_pending.erase(0, static_cast<size_t>(n));
-            continue;
-        }
-        if (n < 0 && errno == EINTR) continue;
-        if (n < 0 && errno != EAGAIN) fail("the helper's pipe closed");
-        break;
-    }
+void drainPending() {
+    if (g_in >= 0 && !g_pending.drain(g_in)) fail("the helper's pipe closed");
 }
 
 void send(uint8_t kind, const std::vector<std::string_view> &fields) {
     if (g_failed) return;
-    g_pending += vimp_nui::encode(kind, fields);
-    flush();
+    if (g_in < 0) return;
+    if (!g_pending.push(vimp_nui::encode(kind, fields))) {
+        // Never skip the tail of a partially written frame or start a second stream on this pipe.
+        fail("page IPC write queue capacity exceeded");
+        return;
+    }
+    drainPending();
 }
 
 void followWindow() {
@@ -161,7 +162,9 @@ void followWindow() {
     if ((w == g_w && h == g_h) || now - g_wantSince < std::chrono::milliseconds(500)) return;
     g_w = w;
     g_h = h;
-    send(vimp_nui::TO_SIZE, {std::to_string(w), std::to_string(h)});
+    if (++g_surfaceSerial == 0) ++g_surfaceSerial;
+    send(vimp_nui::TO_SIZE, {std::to_string(w), std::to_string(h), std::to_string(g_surfaceSerial)});
+    g_got_picture = false;
     vimp_nui_reset(static_cast<uint32_t>(w), static_cast<uint32_t>(h));
     say("resource pages: window is now " + std::to_string(w) + "x" + std::to_string(h));
 }
@@ -257,6 +260,11 @@ bool hasPersonal() { return !g_personal.empty(); }
 }
 
 void shutdown() {
+    vimp_nui_want(false, false);
+    vimp_nui_reset(0, 0); // zero-size reset retires the canvas for the overlay callback
+    g_pending.clear();
+    g_reader = {};
+    g_got_picture = false;
     closeFd(g_in);
     closeFd(g_out);
     closeFd(g_err);
@@ -266,11 +274,12 @@ void personalPage(const std::string &name, const std::string &path, const std::m
     if (!start()) return;
     for (const auto &f : files) send(vimp_nui::TO_PFILE, {name, f.first, f.second});
     send(vimp_nui::TO_PPAGE, {name, path});
-    g_personal.insert(name);
+    if (!g_failed) g_personal.insert(name);
 }
 void personalDrop(const std::string &name) {
     if (g_personal.erase(name) == 0) return;
     send(vimp_nui::TO_PDROP, {name});
+    if (g_pages.empty() && g_personal.empty()) vimp_nui_hide();
 }
 void personalMessage(const std::string &name, const std::string &json) {
     if (g_personal.count(name)) send(vimp_nui::TO_PMESSAGE, {name, json});
@@ -282,7 +291,7 @@ void page(const std::string &res, const std::string &path, const std::map<std::s
     if (!start()) return;
     for (const auto &f : files) send(vimp_nui::TO_FILE, {res, f.first, f.second});
     send(vimp_nui::TO_PAGE, {res, path});
-    g_pages.insert(res);
+    if (!g_failed) g_pages.insert(res);
 }
 
 void drop(const std::string &res) {
@@ -290,7 +299,7 @@ void drop(const std::string &res) {
     g_focus.drop(res);
     applyFocus();
     send(vimp_nui::TO_DROP, {res});
-    if (g_pages.empty()) vimp_nui_hide();
+    if (g_pages.empty() && g_personal.empty()) vimp_nui_hide();
 }
 
 bool hasPage(const std::string &res) { return g_pages.count(res) != 0; }
@@ -325,12 +334,13 @@ void poll(const std::function<void(const std::string &, const std::string &, con
     if (g_out < 0) return;
     followWindow();
     forwardInput();
-    flush();
+    drainPending();
     char buf[65536];
     bool alive = true;
-    for (;;) {
-        const ssize_t n = read(g_out, buf, sizeof buf);
+    for (size_t remaining = 8u << 20; remaining;) {
+        const ssize_t n = read(g_out, buf, std::min(remaining, sizeof buf));
         if (n > 0) {
+            remaining -= static_cast<size_t>(n);
             g_reader.feed(buf, static_cast<size_t>(n));
             continue;
         }
@@ -341,11 +351,12 @@ void poll(const std::function<void(const std::string &, const std::string &, con
     vimp_nui::Frame f;
     while (g_reader.take(&f)) {
         auto field = [&](size_t i) { return i < f.fields.size() ? f.fields[i] : std::string(); };
-        if (f.kind == vimp_nui::FROM_PIXELS && f.fields.size() >= 2 && f.fields[0].size() == 16) {
-            uint32_t r[4];
+        if (f.kind == vimp_nui::FROM_PIXELS && f.fields.size() == 3 && f.fields[0].size() == 16 && f.fields[2].size() == 12) {
+            uint32_t r[4], source[3];
+            std::memcpy(source, f.fields[2].data(), sizeof source);
+            if (source[0] != static_cast<uint32_t>(g_w) || source[1] != static_cast<uint32_t>(g_h) || source[2] != g_surfaceSerial) continue;
             std::memcpy(r, f.fields[0].data(), 16);
-            g_got_picture = true;
-            vimp_nui_pixels(r[0], r[1], r[2], r[3], reinterpret_cast<const uint8_t *>(f.fields[1].data()), f.fields[1].size());
+            if (vimp_nui_pixels(r[0], r[1], r[2], r[3], reinterpret_cast<const uint8_t *>(f.fields[1].data()), f.fields[1].size())) g_got_picture = true;
         } else if (f.kind == vimp_nui::FROM_CALL) {
             const std::string id = field(3);
             call(field(0), field(1), field(2), static_cast<uint32_t>(std::strtoul(id.c_str(), nullptr, 10)), field(4));
@@ -397,7 +408,7 @@ nui_media::Permissions &media() {
 
 void onConsole(void (*said)(const std::string &, int, const std::string &)) { g_said = said; }
 
-void flush() {}
+void flush() { drainPending(); }
 
 std::vector<PageError> takeErrors() {
     std::vector<PageError> out;

@@ -8,6 +8,7 @@
 //   vimp-linux-nui [--size 1920x1080]
 #include <fcntl.h>
 #include <glib-unix.h>
+#include <poll.h>
 #include <gtk/gtk.h>
 #include <unistd.h>
 #include <libsoup/soup.h>
@@ -49,7 +50,10 @@ std::set<std::string> g_pages;
 std::map<std::string, std::map<std::string, std::string>> g_personal;
 std::set<std::string> g_personalPages;
 bool g_rootReady = false;
-std::vector<std::string> g_waiting;
+constexpr const char *kWorld = "vimp-nui-host";
+struct Command { std::string op, a, b, c; };
+std::vector<Command> g_waiting;
+size_t g_waitingBytes = 0;
 int g_buttons = 0;
 bool g_kbFocused = false;
 GdkDevice *g_ptr = nullptr, *g_kbd = nullptr;
@@ -204,12 +208,19 @@ struct Writer {
     std::condition_variable cv;
     std::deque<std::string> control;
     std::vector<uint8_t> rgba;
-    Rect pending;
+    Rect pending, active;
+    uint32_t surfaceSerial = 1;
+    size_t controlBytes = 0;
     bool stop = false;
 
     void post(std::string frame) {
         {
             std::lock_guard<std::mutex> lk(mu);
+            if (frame.empty() || control.size() >= 1024 || frame.size() > (8u << 20) - controlBytes) {
+                say("nui: control IPC queue overflow; closing helper");
+                _exit(1);
+            }
+            controlBytes += frame.size();
             control.push_back(std::move(frame));
         }
         cv.notify_one();
@@ -232,13 +243,19 @@ struct Writer {
         cv.notify_one();
     }
 
-    static bool writeAll(const char *p, size_t n) {
+    bool writeAll(const char *p, size_t n) {
         while (n) {
             const ssize_t w = ::write(STDOUT_FILENO, p, n);
             if (w < 0) {
                 if (errno == EINTR) continue;
+                if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    { std::lock_guard<std::mutex> lk(mu); if (stop) return false; }
+                    pollfd fd{STDOUT_FILENO, POLLOUT, 0};
+                    if (::poll(&fd, 1, 100) >= 0 || errno == EINTR) continue;
+                }
                 return false;
             }
+            if (w == 0) return false;
             p += w;
             n -= static_cast<size_t>(w);
         }
@@ -249,17 +266,21 @@ struct Writer {
         for (;;) {
             std::string frame;
             Rect r;
+            uint32_t surface[3]{};
             std::string pixels;
             {
                 std::unique_lock<std::mutex> lk(mu);
-                cv.wait(lk, [&] { return stop || !control.empty() || !pending.empty(); });
+                cv.wait(lk, [&] { return stop || !control.empty() || !pending.empty() || !active.empty(); });
                 if (stop) return;
                 if (!control.empty()) {
                     frame = std::move(control.front());
                     control.pop_front();
+                    controlBytes -= frame.size();
                 } else {
-                    r = pending;
-                    pending = {};
+                    // Finish this rectangle even if each capture dirties its top edge again.
+                    if (active.empty()) { active = pending; pending = {}; }
+                    r = takePixelStripe(active);
+                    surface[0] = g_w; surface[1] = g_h; surface[2] = surfaceSerial;
                     pixels.resize(static_cast<size_t>(r.w) * r.h * 4);
                     for (int y = 0; y < r.h; ++y)
                         std::memcpy(&pixels[static_cast<size_t>(y) * r.w * 4],
@@ -269,19 +290,43 @@ struct Writer {
             }
             if (frame.empty()) {
                 const uint32_t rect[4] = {static_cast<uint32_t>(r.x), static_cast<uint32_t>(r.y), static_cast<uint32_t>(r.w), static_cast<uint32_t>(r.h)};
-                frame = encode(FROM_PIXELS, {std::string_view(reinterpret_cast<const char *>(rect), sizeof rect), pixels});
+                frame = encode(FROM_PIXELS, {std::string_view(reinterpret_cast<const char *>(rect), sizeof rect), pixels,
+                    std::string_view(reinterpret_cast<const char *>(surface), sizeof surface)});
             }
             if (!writeAll(frame.data(), frame.size())) _exit(0);
         }
     }
 } g_out;
 
-void runJs(const std::string &js) {
+// Only a constant function body is compiled, in the top frame's isolated world. All
+// untrusted names, paths, callback replies and JSON arrive as WebKit data arguments.
+void dispatch(Command cmd) {
+    const size_t size = cmd.op.size() + cmd.a.size() + cmd.b.size() + cmd.c.size();
     if (!g_rootReady) {
-        g_waiting.push_back(js);
+        if (g_waiting.size() >= 1024 || size > (8u << 20) - g_waitingBytes) {
+            say("nui: root initialization queue overflow"); _exit(1);
+        }
+        g_waitingBytes += size;
+        g_waiting.push_back(std::move(cmd));
         return;
     }
-    webkit_web_view_evaluate_javascript(g_view, js.c_str(), static_cast<gssize>(js.size()), nullptr, nullptr, nullptr, nullptr, nullptr);
+    GVariantBuilder args;
+    g_variant_builder_init(&args, G_VARIANT_TYPE_VARDICT);
+    const auto arg = [&](const char *name, const std::string &value) {
+        if (value.find('\0') != std::string::npos ||
+            !g_utf8_validate(value.data(), static_cast<gssize>(value.size()), nullptr)) return false;
+        g_variant_builder_add(&args, "{sv}", name, g_variant_new_string(value.c_str()));
+        return true;
+    };
+    if (!arg("op", cmd.op) || !arg("a", cmd.a) || !arg("b", cmd.b) || !arg("c", cmd.c)) {
+        g_variant_builder_clear(&args);
+        say("nui: invalid text in page command");
+        return;
+    }
+    GVariant *values = g_variant_ref_sink(g_variant_builder_end(&args));
+    webkit_web_view_call_async_javascript_function(g_view, "window.__vimpControl(op,a,b,c);", -1,
+        values, kWorld, nullptr, nullptr, nullptr, nullptr);
+    g_variant_unref(values);
 }
 
 std::string shimFor(const std::string &name) {
@@ -472,15 +517,21 @@ gboolean onPolicy(WebKitWebView *, WebKitPolicyDecision *d, WebKitPolicyDecision
 
 void onRootMessage(WebKitUserContentManager *, WebKitJavascriptResult *result, gpointer) {
     JSCValue *v = webkit_javascript_result_get_js_value(result);
-    if (!v || !jsc_value_is_object(v)) return;
+    const char *uri = webkit_web_view_get_uri(g_view);
+    if (!uri || std::strcmp(uri, "vnui://nui/") || !v || !jsc_value_is_object(v)) return;
     const std::string t = prop(v, "t");
     if (t == "root_ready") {
+        if (g_rootReady) return;
         g_rootReady = true;
-        for (const std::string &js : g_waiting) runJs(js);
+        for (auto &cmd : g_waiting) dispatch(std::move(cmd));
+        g_waitingBytes = 0;
         g_waiting.clear();
         g_out.post(encode(FROM_HELLO, {}));
     } else if (t == "call") {
         const std::string res = prop(v, "res"), name = prop(v, "name"), body = prop(v, "body"), id = prop(v, "id");
+        const auto owner = prop(v, "owner");
+        if (!g_pages.count(lower(owner)) || !validResourceName(res) || name.empty() || name.size() > 512 ||
+            body.size() > (1u << 20) || id.empty() || id.size() > 10 || id.find_first_not_of("0123456789") != std::string::npos) return;
         g_out.post(encode(FROM_CALL, {res, name, body, id}));
     } else if (t == "log") {
         const std::string res = prop(v, "res"), msg = prop(v, "msg"), stack = prop(v, "stack");
@@ -498,7 +549,7 @@ void handle(const Frame &f) {
     switch (f.kind) {
     case TO_FILE: {
         const std::string key = lower(field(0)), path = normalizePath(field(1));
-        if (key.empty() || path.empty()) return;
+        if (!validResourceName(key) || path.empty()) return;
         Resource &r = g_res[key];
         if (r.name.empty()) r.name = field(0);
         r.files[path] = field(2);
@@ -506,24 +557,25 @@ void handle(const Frame &f) {
     }
     case TO_PAGE: {
         const std::string key = lower(field(0));
+        if (!validResourceName(key)) return;
         std::string path = field(1);
         while (!path.empty() && path[0] == '/') path.erase(0, 1);
         const std::string origin = "vnui://cfx-nui-" + key;
         g_pages.insert(key);
-        runJs("__vimpPage(" + jsString(field(0)) + "," + jsString(origin + "/" + path) + "," + jsString(origin) + ")");
+        dispatch({"page", field(0), origin + "/" + path, origin});
         break;
     }
     case TO_DROP: {
         const std::string key = lower(field(0));
         g_pages.erase(key);
         g_res.erase(key);
-        runJs("__vimpDrop(" + jsString(field(0)) + ")");
+        dispatch({"drop", field(0), {}, {}});
         break;
     }
     case TO_MESSAGE: {
         std::string json = field(1);
         if (json.empty()) json = "null";
-        runJs("__vimpMsg(" + jsString(field(0)) + "," + json + ")");
+        dispatch({"message", field(0), std::move(json), {}});
         break;
     }
     case TO_PFILE: {
@@ -536,20 +588,20 @@ void handle(const Frame &f) {
         const std::string name = field(0), path = field(1);
         if (!validPersonalName(name) || !validFilePath(path)) return;
         g_personalPages.insert(name);
-        runJs("__vimpPPage(" + jsString(name) + "," + jsString("vnui://personal/" + name + "/" + path) + ")");
+        dispatch({"personalPage", name, "vnui://personal/" + name + "/" + path, {}});
         break;
     }
     case TO_PDROP: {
         const std::string name = field(0);
         g_personalPages.erase(name);
         g_personal.erase(name);
-        runJs("__vimpPDrop(" + jsString(name) + ")");
+        dispatch({"personalDrop", name, {}, {}});
         break;
     }
     case TO_PMESSAGE: {
         std::string json = field(1);
         if (json.empty()) json = "null";
-        if (validPersonalName(field(0))) runJs("__vimpPMsg(" + jsString(field(0)) + "," + json + ")");
+        if (validPersonalName(field(0))) dispatch({"personalMessage", field(0), std::move(json), {}});
         break;
     }
     case TO_DEVTOOLS: {
@@ -560,7 +612,7 @@ void handle(const Frame &f) {
     case TO_REPLY: {
         const std::string id = field(0);
         if (id.empty() || id.find_first_not_of("0123456789") != std::string::npos) return;
-        runJs("__vimpReply(" + id + "," + jsString(field(1)) + ")");
+        dispatch({"reply", id, field(1), {}});
         break;
     }
     case TO_SIZE: {
@@ -570,8 +622,10 @@ void handle(const Frame &f) {
             std::lock_guard<std::mutex> lk(g_out.mu);
             g_w = w;
             g_h = h;
+            g_out.surfaceSerial = static_cast<uint32_t>(std::strtoul(field(2).c_str(), nullptr, 10));
             g_out.rgba.clear();
             g_out.pending = {};
+            g_out.active = {};
         }
         g_prev.clear();
         gtk_widget_set_size_request(GTK_WIDGET(g_view), w, h);
@@ -581,7 +635,7 @@ void handle(const Frame &f) {
     }
     case TO_FOCUS: {
         const bool kb = field(1) == "1", cu = field(2) == "1";
-        runJs("__vimpFocus(" + jsString(field(0)) + "," + (kb ? "true" : "false") + "," + (cu ? "true" : "false") + ")");
+        dispatch({"focus", field(0), kb ? "1" : "0", cu ? "1" : "0"});
         if (kb) takeKeyboardFocus();
         break;
     }
@@ -609,10 +663,14 @@ FrameReader g_in;
 
 gboolean onStdin(gint fd, GIOCondition cond, gpointer) {
     char buf[65536];
-    for (;;) {
-        const ssize_t n = ::read(fd, buf, sizeof buf);
+    Frame f;
+    for (size_t budget = 8u << 20; budget;) {
+        const ssize_t n = ::read(fd, buf, std::min(budget, sizeof buf));
         if (n > 0) {
+            budget -= static_cast<size_t>(n);
             g_in.feed(buf, static_cast<size_t>(n));
+            while (g_in.take(&f)) handle(f);
+            if (g_in.bad()) break;
             continue;
         }
         if (n == 0 || (errno != EAGAIN && errno != EINTR)) {
@@ -622,8 +680,6 @@ gboolean onStdin(gint fd, GIOCondition cond, gpointer) {
         if (errno == EINTR) continue;
         break;
     }
-    Frame f;
-    while (g_in.take(&f)) handle(f);
     if (g_in.bad()) {
         say("nui: a bad frame on stdin, stopping");
         g_main_loop_quit(g_loop);
@@ -638,7 +694,7 @@ gboolean onStdin(gint fd, GIOCondition cond, gpointer) {
 
 bool g_inflight = false;
 
-void onSnapshot(GObject *src, GAsyncResult *res, gpointer) {
+void onSnapshot(GObject *src, GAsyncResult *res, gpointer captureSerial) {
     g_inflight = false;
     GError *err = nullptr;
     cairo_surface_t *s = webkit_web_view_get_snapshot_finish(WEBKIT_WEB_VIEW(src), res, &err);
@@ -650,7 +706,7 @@ void onSnapshot(GObject *src, GAsyncResult *res, gpointer) {
     cairo_surface_flush(s);
     const int w = cairo_image_surface_get_width(s), h = cairo_image_surface_get_height(s), stride = cairo_image_surface_get_stride(s);
     const uint8_t *data = cairo_image_surface_get_data(s);
-    if (data && w == g_w && h == g_h && stride == w * 4) {
+    if (GPOINTER_TO_UINT(captureSerial) == g_out.surfaceSerial && data && w == g_w && h == g_h && stride == w * 4) {
         if (g_prev.size() != static_cast<size_t>(stride) * h) g_prev.assign(static_cast<size_t>(stride) * h, 0);
         const Rect box = diffBox(g_prev.data(), data, w, h);
         if (!box.empty()) {
@@ -668,7 +724,7 @@ gboolean onTick(gpointer) {
     if (none && g_idle >= kIdleFrames) return G_SOURCE_CONTINUE;
     if (none) ++g_idle;
     g_inflight = true;
-    webkit_web_view_get_snapshot(g_view, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_TRANSPARENT_BACKGROUND, nullptr, onSnapshot, nullptr);
+    webkit_web_view_get_snapshot(g_view, WEBKIT_SNAPSHOT_REGION_VISIBLE, WEBKIT_SNAPSHOT_OPTIONS_TRANSPARENT_BACKGROUND, nullptr, onSnapshot, GUINT_TO_POINTER(g_out.surfaceSerial));
     return G_SOURCE_CONTINUE;
 }
 
@@ -700,7 +756,15 @@ int main(int argc, char **argv) {
     webkit_security_manager_register_uri_scheme_as_cors_enabled(sec, "vnui");
 
     WebKitUserContentManager *ucm = webkit_user_content_manager_new();
-    webkit_user_content_manager_register_script_message_handler(ucm, "vimp");
+    // Keep the native handler out of resource pages' normal JavaScript world.
+    WebKitUserScript *root = webkit_user_script_new_for_world(kRootJs,
+        WEBKIT_USER_CONTENT_INJECT_TOP_FRAME, WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_END,
+        kWorld, nullptr, nullptr);
+    webkit_user_content_manager_add_script(ucm, root);
+    webkit_user_script_unref(root);
+    if (!webkit_user_content_manager_register_script_message_handler_in_world(ucm, "vimp", kWorld)) {
+        say("nui: unable to register isolated page bridge"); return 2;
+    }
     g_signal_connect(ucm, "script-message-received::vimp", G_CALLBACK(onRootMessage), nullptr);
 
     g_view = WEBKIT_WEB_VIEW(g_object_new(WEBKIT_TYPE_WEB_VIEW, "web-context", ctx, "user-content-manager", ucm, nullptr));
@@ -741,6 +805,9 @@ int main(int argc, char **argv) {
     gtk_widget_show_all(win);
     webkit_web_view_load_uri(g_view, "vnui://nui/");
 
+    if (fcntl(STDOUT_FILENO, F_SETFL, fcntl(STDOUT_FILENO, F_GETFL) | O_NONBLOCK) < 0) {
+        say("nui: cannot put output pipe into non-blocking mode"); return 2;
+    }
     fcntl(STDIN_FILENO, F_SETFL, fcntl(STDIN_FILENO, F_GETFL) | O_NONBLOCK);
     g_unix_fd_add(STDIN_FILENO, static_cast<GIOCondition>(G_IO_IN | G_IO_HUP | G_IO_ERR), onStdin, nullptr);
     g_timeout_add(kCaptureMs, onTick, nullptr);
