@@ -70,6 +70,7 @@ inline float speed(Entity e) { return vimp::gamehost::entity_speed(ref(e)); }
 #include "tuning_pace.h"
 #include "globalblips.h"
 #include "follow.h"
+#include "nocar.h"
 #include "interp.h"
 #include "sharedspot.h"
 #include "smoothride.h"
@@ -1378,6 +1379,9 @@ struct Remote : anim::CopyFight {
     int8_t seat = 0;
     uint64_t lastSeatTry = 0, leaving = 0;
     seatkeep::Keep keep;       // it stays in that seat (seatPed)
+    nocar::Wait noCar;         // the car it sits in is not here yet (seatPed), and the ped told to stand meanwhile
+    Ped noCarPed{};
+    uint64_t inCarAt = 0;      // it last sat in a car
     bool hiddenNoCar = false;  // in a vehicle we have no copy of: hidden, not walking in the air (seatPed)
     // Going down: since when its player is in a ragdoll, whether the copy went down (-1 not checked), and when it got up
     // (while down: when it was last put at its pose)
@@ -5682,7 +5686,29 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
     }
 }
 
+// Its copy stands where it is until the car its player sits in is made (nocar.h). Without collision, as the hidden one: the
+// game's create may wait for a taken spot, and this is the spot. Held, or it would fall through the road.
+void standForCar(uint16_t id, Remote& rm, uint64_t now) {
+    if (rm.noCarPed == rm.ped) return;
+    rm.noCarPed = rm.ped;
+    ENTITY::SET_ENTITY_COLLISION(rm.ped, FALSE, FALSE, FALSE);
+    ENTITY::FREEZE_ENTITY_POSITION(rm.ped, TRUE);
+    if (pedOrdersOk(rm.ped, nullptr)) TASK::CLEAR_PED_TASKS(rm.ped, FALSE, FALSE);
+    logf("player %u (%s): in vehicle %u, which we have no copy of: stands here until it exists", id, rm.name.c_str(), rm.vehNet);
+    setState(id, rm, "stands: no copy of car " + std::to_string(rm.vehNet), now);
+}
+void standsNoMore(uint16_t id, Remote& rm) {
+    if (rm.noCarPed.valid() && rm.noCarPed == rm.ped) {
+        ENTITY::FREEZE_ENTITY_POSITION(rm.ped, FALSE);
+        ENTITY::SET_ENTITY_COLLISION(rm.ped, TRUE, TRUE, FALSE);
+        setState(id, rm, "made", nowMs());
+    }
+    rm.noCarPed = Ped{};
+}
+
 void showAgain(uint16_t id, Remote& rm) {
+    rm.noCar.over();
+    standsNoMore(id, rm);
     if (!rm.hiddenNoCar) return;
     rm.hiddenNoCar = false;
     ENTITY::SET_ENTITY_VISIBLE(rm.ped, TRUE);
@@ -5721,6 +5747,7 @@ bool pulledOut(uint16_t id, const Remote& rm, uint64_t now) {
 // true: it is in a vehicle, nothing else moves it. Out of one: it gets out, then walks.
 bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
     bool inAny = pedread::read(rm.ped, pedread::State::in_any_vehicle);
+    if (inAny) rm.inCarAt = now;
     if (!rm.vehNet) {
         showAgain(id, rm);
         if (!inAny) {
@@ -5751,8 +5778,19 @@ bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
     if (!v.valid()) {
         // No copy of its vehicle (not made yet, or it would not load): walking to the pose looks like flying at
         // seat height beside a car that is not there. Hidden and without collision instead, kept at its pose
-        // so it shows up in place once the car exists.
+        // so it shows up in place once the car exists. One that stood on foot by a car that stands stays seen (nocar.h).
         Pose p;
+        const bool have = poseAt(rm, renderTime(rm, now), p);
+        if (have && rm.kind == ENTITY_PLAYER && !rm.hiddenNoCar) {
+            const Vector3 c = entity_view::coords(rm.ped, FALSE);
+            const float away = std::hypot(std::hypot(p.pos[0] - c.x, p.pos[1] - c.y), p.pos[2] - c.z);
+            const float speed = std::hypot(std::hypot(p.vel[0], p.vel[1]), p.vel[2]);
+            if (rm.noCar.step(rm.vehNet, rm.inCarAt, speed, away, now) == nocar::STANDS) {
+                standForCar(id, rm, now);
+                return true;
+            }
+            standsNoMore(id, rm);
+        }
         if (!rm.hiddenNoCar) {
             rm.hiddenNoCar = true;
             ENTITY::SET_ENTITY_VISIBLE(rm.ped, FALSE);
@@ -5760,8 +5798,7 @@ bool seatPed(uint16_t id, Remote& rm, uint64_t now) {
             logf("player %u (%s): in vehicle %u, which we have no copy of: hidden until it exists", id, rm.name.c_str(), rm.vehNet);
             setState(id, rm, "hidden: no copy of car " + std::to_string(rm.vehNet), now);
         }
-        if (poseAt(rm, renderTime(rm, now), p))
-            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
+        if (have) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(rm.ped, vec(p.pos[0], p.pos[1], p.pos[2]), FALSE, FALSE, FALSE, -1.0f);
         return true;
     }
     showAgain(id, rm);
@@ -6552,6 +6589,7 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         playSeatedEvents(id, rm, now);
         return;
     }
+    if (rm.noCarPed.valid() && vehicleFor(rm.vehNet).valid()) showAgain(id, rm);  // its car is here: no longer held
     if (boardRemote(id, rm, now)) return;  // getting in or out with the animation: left alone
     if (seatPed(id, rm, now)) {  // in a vehicle: the vehicle carries it
         // For the log: in a seat it is where its car is. Its last gap on foot stayed in the log for the whole ride (3.5 m).
