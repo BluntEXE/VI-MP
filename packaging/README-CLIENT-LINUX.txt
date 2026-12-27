@@ -8,6 +8,7 @@ What you need
 -------------
 - Linux, x86_64, glibc 2.35 or newer (Ubuntu 22.04 or newer, Debian 12 or newer).
 - PengVIn, set up and able to start the game (its title folder chosen in its own settings).
+- GTK 3 and WebKitGTK 4.1 (Debian and Ubuntu: libgtk-3-0 and libwebkit2gtk-4.1-0), for the `vimp` launcher.
 - For the pages of server resources (HUDs, menus), drawn by the Chromium in cef/: NSS, ATK, CUPS, GBM, Pango, Cairo,
   xkbcommon, ALSA and a few X libraries (no X server is used). Debian and Ubuntu: libnss3 libatk1.0-0
   libatk-bridge2.0-0 libcups2 libgbm1 libpango-1.0-0 libcairo2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3
