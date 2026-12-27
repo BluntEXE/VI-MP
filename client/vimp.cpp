@@ -1392,6 +1392,8 @@ struct Remote : anim::CopyFight {
     gait::Storey storey;      // its player stands on something, it under it
     gait::RunKick runKick;    // put into the running motion when it does not get going
     gait::SlowRun slowRun;    // it is told to run and does not go at its player's speed
+    gait::WalkPace walkPace;  // more pace for a copy that walks slower than it is told (it limps)
+    int walkPaceLogs = 0;
     uint64_t ragdollSince = 0, upAt = 0, bailedAt = 0;  // bailedAt: taken out of a moving car (anim::A_BAIL)
     Vehicle bailedFrom{};    // ...and that car
     tumble::Roll roll;       // while down with a player that still slides
@@ -7231,6 +7233,16 @@ void drive(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer) {
         const float off[2] = {last.pos[0] - curA[0], last.pos[1] - curA[1]};
         toCorner = rm.psAt && turns::shortOfCorner(rm.psDir, off, last.vel, std::hypot(v.x, v.y));
         if (toCorner) straightMbr = gait::blendFor(newestSp);
+    }
+    // It limps, or walks up a slope: more pace, until it goes as fast as it is told (gait.h, WalkPace).
+    {
+        const bool walks = onFoot && !runner && !startsRun && !toCorner && !mayStop && rm.psAt && !rm.psStopping && !rm.brakeAt && !rm.meleeOn &&
+                           spNow > 0.5f && std::fmax(spNow, newestSp) < gait::kRunMps;
+        const float told = way.mps > 0.0f ? way.mps : std::fmin(paceFor, catchCap), had = rm.walkPace.add;
+        straightMbr = rm.walkPace.step(walks, straightMbr, told, ownWay, o.behind, now);
+        if (had < 0.15f && rm.walkPace.add >= 0.15f && rm.kind == ENTITY_PLAYER && rm.walkPaceLogs++ < 12)
+            logf("pace: player %u (%s) walks at %.1f m/s, its copy at %.1f when told %.1f, %.1f m behind%s: given more", id, rm.name.c_str(), spNow, ownWay,
+                 told, o.behind, rm.motionShown.bits & anim::MB_INJURED ? ", limping" : "");
     }
     // aim_sync: an aiming copy keeps its weapon up; its walk and stand orders become aim orders.
     // The blend ratio held while it walks aiming is the one with the gap in it (straightMbr: more while behind, less while
