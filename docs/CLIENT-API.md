@@ -199,6 +199,7 @@ The default timeout is 5,000 ms unless the server replicates `vimp_callback_time
 | `GetVehiclePedIsIn(ped [, last])` | `ped: entity`, `last?: boolean` | `entity` (`0` if none) | Current vehicle or local player's last vehicle. |
 | `GetVehicleTuning(vehicle)` | Vehicle handle | Table or `nil, reason` | Read [the current kit, fitted items and available parts](#vehicle-tuning). |
 | `GetVehicleTuningSlot(vehicle, slot)` | Handle, nonzero slot hash | Item hash, `0` for empty or `nil, reason` | Read one slot without enumerating all its alternatives. |
+| `GetVehicleTuningKit(vehicle)` | Vehicle handle | `kit, preset` (hashes) or `nil, reason` | Only the kit and the preset, without reading any part: for a check over many vehicles, such as which ones are police cars. |
 | `SetVehicleTuningPart(vehicle, slot, item)` | Handle, slot hash, item hash or `0` to remove | `true` or `nil, reason` | Queue a local change. Read the slot back after the game has processed it. |
 | `GetTuningPartSlot(item)` | Item hash | Slot hash or `nil` | Find the slot an item fits in, without a vehicle. |
 | `CaptureVehicleTuning(vehicle)` | Vehicle handle | Integer token and snapshot, or `nil, reason` | Capture settled parts in this resource for a later refit. |

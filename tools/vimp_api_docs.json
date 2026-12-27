@@ -3104,6 +3104,20 @@
       "summary": "Reads one tuning slot without enumerating its options."
     },
     {
+      "name": "GetVehicleTuningKit",
+      "category": "Game Helpers",
+      "side": "client",
+      "origin": "vimp",
+      "params": [
+        {"name": "vehicle", "type": "integer", "desc": "Local vehicle handle."}
+      ],
+      "returns": [
+        {"name": "kit", "type": "integer|nil", "desc": "Mod kit hash, or nil on failure."},
+        {"name": "preset", "type": "integer|string", "desc": "Preset hash, or the reason if the read failed."}
+      ],
+      "summary": "Reads a vehicle's mod kit and preset, and no parts."
+    },
+    {
       "name": "SetVehicleTuningPart",
       "category": "Game Helpers",
       "side": "client",

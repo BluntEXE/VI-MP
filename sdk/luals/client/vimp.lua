@@ -328,6 +328,12 @@ function GetVehicleSignText(vehicle) end
 ---@return string|nil #Reason if the read failed.
 function GetVehicleTuning(vehicle) end
 
+--- Reads a vehicle's mod kit and preset, and no parts.
+---@param vehicle integer #Local vehicle handle.
+---@return integer|nil #Mod kit hash, or nil on failure.
+---@return integer|string #Preset hash, or the reason if the read failed.
+function GetVehicleTuningKit(vehicle) end
+
 --- Reads one tuning slot without enumerating its options.
 ---@param vehicle integer #Local vehicle handle.
 ---@param slot integer #Nonzero 32-bit slot hash from GetVehicleTuning.
