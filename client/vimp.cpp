@@ -5296,6 +5296,7 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
                      : localTilt ? interp::yawOf(p.heading, rRot.x, rRot.y, nullptr)
                      : p.hasYaw  ? p.yaw
                                  : interp::yawOf(p.heading, p.rot[0], p.rot[1], p.vel);
+    const int writtenBefore = rm.car.rotSet;
     const auto setRotation = [&](float pitch, float roll, float z) {
         gta::invoke<void>(0x0121BBE16337CEB2ull, rm.ped, vec(pitch, roll, z), 2, TRUE);  // SET_ENTITY_ROTATION
         ++rm.car.rotSet;
@@ -5494,6 +5495,8 @@ void driveVehicle(uint16_t id, Remote& rm, uint64_t now, const Vector3& observer
             // carLift, upward only: its wheels are on ground below a higher pose
             // (never drive vz downward into pavement).
             if (wheels && dz > 0.15f && dz <= 1.0f) vz += std::clamp(dz * g_cfg.carLift, 0.0f, 1.0f);
+            // Its angles were written in this frame: what that takes from its springs (interp::unsink).
+            if (wheels && !bike && rm.car.rotSet != writtenBefore) vz = interp::unsink(vz, dz);
             // A rotation write can erase the climb as the front wheel lifts.
             // Keep the rider's upward motion while the copy is still lower.
             if (riding && age < 100)
