@@ -187,7 +187,7 @@ jobs:
   linux-client:
     name: Linux client (libvimp.so)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -205,7 +205,13 @@ jobs:
       - name: Install the build libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libopus-dev
+          sudo apt-get install -y libopus-dev libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Linux launcher, native mod and vendored ABI tests (no game)
+        run: |
+          cargo test --release --locked -p vimp
+          cargo test --release --locked --manifest-path linux/vimp-mod/Cargo.toml -p vimp-mod -p pengvin-mod
+          bash linux/tests/runtime_regression.sh
 
       # The protocol core's tests talk to the real server, so build it first.
       - name: Build vimp-server
@@ -213,7 +219,7 @@ jobs:
 
       - name: Protocol core tests (unit, handshake, two-player, pose, helper)
         run: |
-          cmake -S linux -B "$RUNNER_TEMP/linux-core" -DCMAKE_BUILD_TYPE=Release -DVIMP_SERVER_BIN="$PWD/target/release/vimp-server"
+          cmake -S linux -B "$RUNNER_TEMP/linux-core" -DCMAKE_BUILD_TYPE=Release -DVIMP_REQUIRE_NUI=ON -DVIMP_SERVER_BIN="$PWD/target/release/vimp-server"
           cmake --build "$RUNNER_TEMP/linux-core" -j"$(nproc)"
           ctest --test-dir "$RUNNER_TEMP/linux-core" --output-on-failure
 
@@ -230,10 +236,11 @@ jobs:
       # network session (PengVIn cuts the game off from the network). Their hashes are what the Linux report lists.
       - name: Package the mod
         run: |
+          bash tools/test-package-client-linux.sh
           mkdir -p "$RUNNER_TEMP/vimp-mod"
           cp linux/vimp-mod/mod.toml linux/vimp-mod/target/release/libvimp_mod.so "$RUNNER_TEMP/vimp-mod/"
-          cp "$RUNNER_TEMP/linux-core/vimp-linux-helper" "$RUNNER_TEMP/vimp-mod/"
-          (cd "$RUNNER_TEMP/vimp-mod" && sha256sum mod.toml libvimp_mod.so vimp-linux-helper | tee SHA256SUMS.txt)
+          cp "$RUNNER_TEMP/linux-core/"{vimp-linux-helper,vimp-linux-nui} "$RUNNER_TEMP/vimp-mod/"
+          (cd "$RUNNER_TEMP/vimp-mod" && sha256sum mod.toml libvimp_mod.so vimp-linux-helper vimp-linux-nui | tee SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: vimp-linux-mod

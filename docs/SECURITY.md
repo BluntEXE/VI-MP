@@ -393,6 +393,14 @@ and of the modules loaded into the game from outside Windows' own folder, and wh
 signature on each. Nothing is sent to a server that does not ask, and nothing else is read: no other folders, no
 list of running programs, no file contents.
 
+The native Linux (PengVIn) client reports **only its installed VI:MP package files**: `mod.toml`,
+`libvimp_mod.so`, `vimp-linux-helper`, `vimp-linux-nui`, and the optional `v8/libvimp_js.so`.
+A known release supplies the expected names and digests; an archive without JS does not require JS.
+Only the reporting plugin is marked loaded when its loader path identifies the installed plugin. The
+helper executables being present does not mean they are running. The report does **not** enumerate
+unrelated installed mods, other modules in memory, or running programs. It is a diagnostic from a
+cooperating client, **not** proof of an unmodified process or gameplay fairness.
+
 The server compares them with the files of the release the game says it is: a file that is byte for byte one of the
 release's is VI:MP's, whatever its name and wherever it was loaded from. It does not take a changed one, other
 programs in mods (a trainer, another menu), an `.asi` loaded from the game layer's folders, or an unsigned DLL loaded

@@ -9,10 +9,10 @@ What you need
 - Linux, x86_64, glibc 2.35 or newer (Ubuntu 22.04 or newer, Debian 12 or newer).
 - PengVIn, set up and able to start the game (its title folder chosen in its own settings).
 - GTK 3 and WebKitGTK 4.1 (Debian and Ubuntu: libgtk-3-0 and libwebkit2gtk-4.1-0), for the pages of server resources
-  (HUDs, menus). Without them the game still runs, resource pages do not show.
+  (HUDs, menus) and the distributed launcher, including its CLI. Install these before running ./vimp.
 - For voice chat: libopus (libopus0), and PulseAudio or PipeWire (their pulse server) or ALSA for the microphone.
   Without them the game runs and voice stays off. Others are heard through PengVIn's own audio.
-- curl, for the public server list. The .NET runtime, only for resources with client C#.
+- curl, for the public server list. This Linux client does not host client C# scripts; installing .NET does not enable them.
 - Optional: Noto Sans CJK or DejaVu Sans installed, for server names in other scripts (otherwise they are left out).
 
 Install and play
@@ -30,8 +30,8 @@ What is in it
   mod.toml, libvimp_mod.so, vimp-linux-helper, vimp-linux-nui
                       the client; `vimp install` copies these four. The helper holds the network for the game;
                       vimp-linux-nui draws resource pages (WebKitGTK) off screen for the mod
-  v8/                 JavaScript for resources (libvimp_js.so and V8's libraries); stays beside vimp
-  cs/                 the C# API for resources; stays beside vimp
+  v8/ (optional)      JavaScript for resources (libvimp_js.so and V8's libraries); stays beside vimp
+  cs/                 the C# API assembly only; not a Linux C# runtime
   client.sha256       SHA-256 of the client files, checked before they are copied
   licenses/, LICENSE, THIRD_PARTY.md   licences
 

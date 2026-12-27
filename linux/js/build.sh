@@ -25,3 +25,16 @@ for f in libv8.so libv8_libbase.so libv8_libplatform.so libchrome_zlib.so libicu
     libthird_party_icu_icui18n.so libthird_party_abseil-cpp_absl.so icudtl.dat; do
     cp "$LIBS/$f" "$OUT/"
 done
+# Distribute notices from precisely the checkout that produced the pack, not Windows/NuGet notices.
+mkdir -p "$OUT/licenses"
+copy_notice() {
+    dest=$1; shift
+    for path do
+        if [ -s "$V8/$path" ]; then cp "$V8/$path" "$OUT/licenses/$dest.txt"; return; fi
+    done
+    echo "missing upstream notice for $dest" >&2; return 1
+}
+copy_notice V8 LICENSE
+copy_notice ICU third_party/icu/LICENSE third_party/icu/LICENSE.txt
+copy_notice zlib third_party/zlib/LICENSE third_party/zlib/zlib.h
+copy_notice Abseil third_party/abseil-cpp/LICENSE

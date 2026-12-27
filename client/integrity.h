@@ -30,6 +30,12 @@ constexpr uint8_t KIND_HELLO_INTEGRITY = 53, KIND_INTEGRITY = 54;
 constexpr uint8_t kPlaceMods = 1, kPlaceGame = 2, kPlaceOther = 3;      // PLACE_*
 constexpr uint8_t kSigned = 1 << 0, kUnread = 1 << 1, kLoaded = 1 << 2;  // FILE_*
 constexpr uint8_t kCapLayer = 1 << 0;                                    // INTEGRITY_LAYER, in our HELLO_INTEGRITY
+#ifdef _WIN32
+constexpr uint8_t kReportCapabilities = kCapLayer;
+#else
+// The native Linux client reports package files only, not the loaded modules of a Windows game layer.
+constexpr uint8_t kReportCapabilities = 0;
+#endif
 constexpr size_t kMaxFiles = 512, kMaxName = 64;                         // MAX_INTEGRITY_*
 constexpr uint64_t kEveryMs = 30000;
 constexpr uint64_t kSettleMs = 1000;                                      // from a change to the scan: a file is copied, DLLs come in bunches
@@ -549,11 +555,16 @@ inline bool take(std::vector<uint8_t>& body, size_t& files) {
 }  // namespace integrity
 #else  // not Windows (PengVIn): the report names the client's own files by name and SHA-256, which a server judges
        // against the linux/ lines of the release's SHA256SUMS.txt (server/src/integrity.rs).
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <cerrno>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <atomic>
 #include <chrono>
-#include <fstream>
+#include <condition_variable>
+
 #include <mutex>
 #include <thread>
 
@@ -564,25 +575,39 @@ inline std::vector<std::string>& clientFiles() {
     return v;
 }
 
-// The files to report: mod.toml, the mod, the helper, and the V8 pack's libvimp_js.so when it is there.
+// Inventory of this install only (including both helper executables); not a process-wide module scan.
 inline void setClientFiles(std::vector<std::string> paths) { clientFiles() = std::move(paths); }
 
-inline bool hashFile(const std::string& path, filecache::Hash& out) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) return false;
+inline bool hashFile(const std::string& path, filecache::Hash& out, const std::atomic<uint64_t>* generation = nullptr, uint64_t expected = 0) {
+    const int fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return false;
+    struct stat st{};
+    bool ok = fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
     Sha256 h;
-    char buf[1 << 16];
-    while (in) {
-        in.read(buf, sizeof buf);
-        const std::streamsize n = in.gcount();
-        if (n > 0) h.update(reinterpret_cast<const uint8_t*>(buf), static_cast<size_t>(n));
+    uint8_t buf[1 << 16];
+    while (ok) {
+        if (generation && generation->load() != expected) { ok = false; break; }
+        const ssize_t n = read(fd, buf, sizeof buf);
+        if (n > 0) h.update(buf, static_cast<size_t>(n));
+        else if (n == 0) break;
+        else if (errno != EINTR) ok = false;
     }
-    if (in.bad()) return false;
-    out = h.finish();
-    return true;
+    close(fd);
+    if (ok) out = h.finish();
+    return ok;
 }
 
-inline std::vector<File> scanClientFiles(const std::vector<std::string>& paths) {
+// The helpers run out-of-process; a file being installed does not establish that it is running.
+// Match the reporting object's loader path to the installed plugin. Hashes describe the files on disk.
+static bool isReportingPlugin(const std::string& path) {
+    Dl_info info{};
+    struct stat module{}, candidate{};
+    return dladdr(reinterpret_cast<const void*>(&isReportingPlugin), &info) && info.dli_fname
+        && stat(info.dli_fname, &module) == 0 && stat(path.c_str(), &candidate) == 0
+        && module.st_dev == candidate.st_dev && module.st_ino == candidate.st_ino;
+}
+
+inline std::vector<File> scanClientFiles(const std::vector<std::string>& paths, const std::atomic<uint64_t>* generation = nullptr, uint64_t expected = 0) {
     std::vector<File> files;
     for (const std::string& path : paths) {
         if (access(path.c_str(), F_OK) != 0) continue;
@@ -591,8 +616,8 @@ inline std::vector<File> scanClientFiles(const std::vector<std::string>& paths) 
         f.name = baseName(path);
         for (char& c : f.name)
             if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-        f.flags = f.name == "mod.toml" ? 0 : kLoaded;
-        if (!hashFile(path, f.sha)) {
+        f.flags = f.name == "libvimp_mod.so" && isReportingPlugin(path) ? kLoaded : 0;
+        if (!hashFile(path, f.sha, generation, expected)) {
             f.flags |= kUnread;
             f.sha = {};
         }
@@ -602,14 +627,21 @@ inline std::vector<File> scanClientFiles(const std::vector<std::string>& paths) 
     return files;
 }
 
+// Disconnect invalidates pending output without waiting on disk I/O. Plugin detach wakes and joins
+// the worker before its code/state can go away. It never needs the game's thread or the host APIs.
 struct Worker {
-    std::atomic<bool> wanted{false};
-    std::atomic<bool> started{false};
-    std::mutex lock;
-    std::vector<uint8_t> ready;
-    std::vector<uint8_t> last;
+    std::mutex lifecycle, lock;
+    std::condition_variable wake;
+    std::atomic<uint64_t> generation{0};
+    bool wanted = false, again = false, closing = false;
+    std::vector<uint8_t> ready, last;
     size_t files = 0;
-    std::atomic<bool> again{false};
+    std::thread thread;
+    ~Worker() {
+        { std::lock_guard<std::mutex> guard(lock); closing = true; ++generation; }
+        wake.notify_all();
+        if (thread.joinable()) thread.join();
+    }
 };
 
 inline Worker& worker() {
@@ -619,46 +651,76 @@ inline Worker& worker() {
 
 template <typename Module, typename Flag> inline void start(Module, const Flag* alive) {
     Worker& w = worker();
-    if (w.started.exchange(true)) return;
-    std::thread([alive] {
-        Worker& wk = worker();
+    std::lock_guard<std::mutex> life(w.lifecycle);
+    if (w.thread.joinable() || !alive->load()) return;
+    const auto paths = clientFiles();
+    { std::lock_guard<std::mutex> guard(w.lock); w.closing = false; }
+    w.thread = std::thread([paths, &w] {
+        std::unique_lock<std::mutex> guard(w.lock);
         auto next = std::chrono::steady_clock::now();
-        while (alive->load()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(250));
-            if (!wk.wanted.load()) continue;
-            const auto now = std::chrono::steady_clock::now();
-            const bool again = wk.again.exchange(false);
-            if (!again && now < next) continue;
-            next = now + std::chrono::milliseconds(kEveryMs);
-            std::vector<File> files = scanClientFiles(clientFiles());
-            std::vector<uint8_t> body = encode(files);
-            std::lock_guard<std::mutex> g(wk.lock);
-            if (again || body != wk.last) {
-                wk.last = body;
-                wk.ready = std::move(body);
-                wk.files = files.size();
+        for (;;) {
+            if (!w.wanted) w.wake.wait(guard, [&] { return w.closing || w.wanted; });
+            if (w.closing) return;
+            if (!w.again && std::chrono::steady_clock::now() < next) {
+                w.wake.wait_until(guard, next, [&] { return w.closing || w.again || !w.wanted; });
+                continue;
             }
+            const uint64_t generation = w.generation.load();
+            const bool again = w.again;
+            w.again = false;
+            guard.unlock();
+            auto files = scanClientFiles(paths, &w.generation, generation);
+            auto body = encode(files);
+            guard.lock();
+            if (w.closing) return;
+            if (!w.wanted || w.generation.load() != generation) continue;
+            if (again || body != w.last) {
+                w.last = body;
+                w.ready = std::move(body);
+                w.files = files.size();
+            }
+            next = std::chrono::steady_clock::now() + std::chrono::milliseconds(kEveryMs);
         }
-    }).detach();
+    });
 }
 
 inline void ask() {
     Worker& w = worker();
-    w.again.store(true);
-    w.wanted.store(true);
+    std::lock_guard<std::mutex> guard(w.lock);
+    if (w.closing) return;
+    w.again = w.wanted = true;
+    w.wake.notify_one();
 }
 
 inline void stop() {
     Worker& w = worker();
-    w.wanted.store(false);
-    std::lock_guard<std::mutex> g(w.lock);
+    std::lock_guard<std::mutex> guard(w.lock);
+    ++w.generation;
+    w.wanted = w.again = false;
     w.ready.clear();
+    w.last.clear();
+    w.wake.notify_one();
+}
+
+inline void shutdown() {
+    Worker& w = worker();
+    std::lock_guard<std::mutex> life(w.lifecycle);
+    {
+        std::lock_guard<std::mutex> guard(w.lock);
+        w.closing = true;
+        ++w.generation;
+        w.wanted = w.again = false;
+        w.ready.clear();
+        w.last.clear();
+    }
+    w.wake.notify_all();
+    if (w.thread.joinable()) w.thread.join();
 }
 
 inline bool take(std::vector<uint8_t>& body, size_t& files) {
     Worker& w = worker();
-    std::lock_guard<std::mutex> g(w.lock);
-    if (w.ready.empty() || !w.wanted.load()) return false;
+    std::lock_guard<std::mutex> guard(w.lock);
+    if (!w.wanted || w.ready.empty()) return false;
     body = std::move(w.ready);
     w.ready.clear();
     files = w.files;

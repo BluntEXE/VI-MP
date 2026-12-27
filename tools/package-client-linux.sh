@@ -16,6 +16,7 @@ if [ $# -lt 8 ]; then
     exit 2
 fi
 version=$1 vimp=$2 mod=$3 helper=$4 nui=$5 toml=$6 cs=$7 v8=$8 out=${9:-dist}
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || { echo "invalid release version" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -38,11 +39,22 @@ cp -R "$cs"/. "$dir/cs/"
 if [ "$v8" != "-" ]; then
     need "$v8/libvimp_js.so"
     need "$v8/icudtl.dat"
+    for license in V8 ICU zlib Abseil; do need "$v8/licenses/$license.txt"; done
     mkdir -p "$dir/v8"
     cp -R "$v8"/. "$dir/v8/"
 fi
 cp "$root/LICENSE" "$root/THIRD_PARTY.md" "$dir/"
 for f in "$root"/third_party/licenses/*; do cp "$f" "$dir/licenses/"; done
+# Keep distinct source notices alongside the binary, even when their upstream names collide.
+for f in OFL-BarlowCondensed.txt OFL-Selawik.txt OFL-OpenSans.txt; do
+    install -m 644 "$root/assets/fonts/$f" "$dir/licenses/"
+done
+modsrc="$root/linux/vimp-mod"
+for f in LICENSE.kerosene-MIT LICENSE.pengvin-GPL3; do install -m 644 "$modsrc/$f" "$dir/licenses/"; done
+install -m 644 "$modsrc/NOTICE.md" "$dir/licenses/NOTICE-pengvin-shim.md"
+install -m 644 "$modsrc/sdk/vicehook/NOTICE.md" "$dir/licenses/NOTICE-vicehook-sdk.md"
+install -m 644 "$modsrc/sdk/vicehook/LICENSE" "$dir/licenses/LICENSE-vicehook-sdk.txt"
+install -m 644 "$modsrc/vendor/pengvin-mod/LICENSE" "$dir/licenses/LICENSE-pengvin-mod.txt"
 sed "s/@VERSION@/$version/g" "$root/packaging/README-CLIENT-LINUX.txt" > "$dir/README.txt"
 
 {

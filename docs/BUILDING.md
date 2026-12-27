@@ -20,11 +20,17 @@ how to build, run and test the code.
 | `client/` (`vimp.dll`, C++ with MSVC) | yes | no |
 
 The native Linux client (`linux/`, for PengVIn) builds with CMake and Cargo; its page helper `vimp-linux-nui`
-needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` and is skipped when they are missing; the mod needs `libopus-dev` to build
+needs `libgtk-3-dev` and `libwebkit2gtk-4.1-dev` and is optional in a local core-only build; CI and release pass `-DVIMP_REQUIRE_NUI=ON` so missing headers fail the build; the mod needs `libopus-dev` to build
 (at run time it loads `libopus.so.0`, `libpulse-simple.so.0` or `libasound.so.2` only when voice starts, so each is optional). See `linux/PARITY.md`.
 
-So a server, protocol or bot change can be built and tested on Linux; anything touching the client or the launcher
-needs Windows, and anything that changes what players see needs a run in the game.
+Run `bash tools/test-package-client-linux.sh` for an offline package check with inert inputs. Linux
+CI also builds GTK/WebKit and runs the launcher, native mod and vendored PengVIn ABI tests. A release
+with an optional V8 pack runs `js_loader_unit` against the pinned downloaded pack; a no-JS release
+does not count as having tested V8. Regenerate legacy packs without upstream notices with
+`linux/js/build.sh` and update their pinned URL and digest together.
+
+Server, protocol, bots, the native launcher and core have Linux tests. Windows-specific changes still
+need a Windows build, and changes to actual rendering or gameplay need a run in the game.
 
 ## What you need
 

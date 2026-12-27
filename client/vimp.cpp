@@ -3634,7 +3634,7 @@ void onDatagram(const uint8_t* b, size_t n, uint64_t now) {
             drops::hello();                      // KIND_HELLO_DROPS: weapons on the ground
             logsend::hello();                    // KIND_HELLO_LOGS: we can send our log
             integrity::stop();                   // until this server asks:
-            sendBlob(integrity::KIND_HELLO_INTEGRITY, {integrity::kCapLayer});  // we can say which program files the game has
+            sendBlob(integrity::KIND_HELLO_INTEGRITY, {integrity::kReportCapabilities});
             npcsync::hello();                    // KIND_HELLO_NPCS: we share the people near us
             wsync::reset();
             wsync::hello();                      // KIND_HELLO_WORLD: the server's clock and weather
@@ -12391,7 +12391,7 @@ void scriptMain() {
         for (char& c : v8)
             if (c == '\\') c = '/';
         const std::string dir = vimpModDir();
-        integrity::setClientFiles({dir + "/mod.toml", dir + "/libvimp_mod.so", dir + "/vimp-linux-helper", v8 + "libvimp_js.so"});
+        integrity::setClientFiles({dir + "/mod.toml", dir + "/libvimp_mod.so", dir + "/vimp-linux-helper", dir + "/vimp-linux-nui", v8 + "libvimp_js.so"});
     }
 #endif
     integrity::start(g_self, &g_keepAlive);  // scans only once a server asks (HELLO_INTEGRITY)
@@ -12453,6 +12453,8 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID reserved) {
         netClose();
 #ifdef _WIN32
         if (!reserved) integrity::unwatchDlls();  // Windows calls it for every DLL
+#else
+        integrity::shutdown();  // joins the Linux package-report worker before the plugin is detached
 #endif
         if (!reserved) gameHudRestore();
         if (!reserved) slowmo::restoreCinematics();  // else the game keeps pointers into this module

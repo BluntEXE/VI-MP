@@ -84,7 +84,10 @@ the zip attached. A job of its own builds `vimp-server` on Linux (x64 and arm64,
 becomes a pre-release; one without becomes a normal release marked latest. The tag must match
 `version` in `cli/Cargo.toml`. Release notes come from `docs/releases/<tag>.md` if that file exists
 (write it before tagging), otherwise GitHub writes them from the commits; the SHA-256 list is added
-at the end.
+at the end. The core release publisher refuses to replace an already published asset set on a rerun:
+publish a new version if an artifact needs correction. The separate macOS job can still add its
+own optional preview as documented below. A release without the optional Linux archive cannot
+serve a Linux update; it does not make the Windows release invalid.
 
 The same zip can be built by hand: `tools\build.cmd`, then
 `tools\package-release.ps1 -Version 0.2.3 -NuiCef <Chromium folder>` (the zip lands in `dist\`).

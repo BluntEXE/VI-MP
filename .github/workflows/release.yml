@@ -227,8 +227,8 @@ jobs:
         env:
           RUSTFLAGS: --remap-path-prefix=${{ github.workspace }}=vimp
         run: |
-          (cd linux/vimp-mod && cargo build --release --locked)
-          cmake -S linux -B build/linux -DCMAKE_BUILD_TYPE=Release
+          (cd linux/vimp-mod && cargo test --release --locked -p vimp-mod -p pengvin-mod && cargo build --release --locked)
+          cmake -S linux -B build/linux -DCMAKE_BUILD_TYPE=Release -DVIMP_REQUIRE_NUI=ON
           cmake --build build/linux --parallel
           ctest --test-dir build/linux --output-on-failure -R '_unit$'
           test -x build/linux/vimp-linux-nui
@@ -242,15 +242,17 @@ jobs:
           V8_SHA256: ${{ vars.V8_LINUX_SHA256 }}
         run: |
           set -euo pipefail
-          if [ -z "$V8_URL" ] || [ -z "$V8_SHA256" ]; then
+          if [ -z "$V8_URL" ] && [ -z "$V8_SHA256" ]; then
             echo "::warning::no V8 pack (V8_LINUX_URL, V8_LINUX_SHA256): this Linux client has no JavaScript"
             echo "V8_DIR=-" >> "$GITHUB_ENV"
             exit 0
           fi
+          : "${V8_URL:?V8_LINUX_URL is missing}" "${V8_SHA256:?V8_LINUX_SHA256 is missing}"
           curl --proto '=https' --tlsv1.2 -fsSL "$V8_URL" -o v8-pack.tar.gz
           echo "$V8_SHA256  v8-pack.tar.gz" | sha256sum -c -
           mkdir -p build/v8
           tar xzf v8-pack.tar.gz -C build/v8
+          VIMP_JS_PACK="$PWD/build/v8" ctest --test-dir build/linux --no-tests=error --output-on-failure -R '^js_loader_unit$'
           echo "V8_DIR=build/v8" >> "$GITHUB_ENV"
 
       - name: Package
@@ -266,12 +268,12 @@ jobs:
           set -euo pipefail
           archive=$(ls dist/VI-MP-client-v*-linux-x64.tar.gz)
           name=$(basename "$archive" .tar.gz)
-          echo "newest glibc symbol it needs: $(objdump -T "dist/$name/vimp" "dist/$name/libvimp_mod.so" "dist/$name/vimp-linux-helper" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)"
+          echo "newest glibc symbol it needs: $(objdump -T "dist/$name/vimp" "dist/$name/libvimp_mod.so" "dist/$name/vimp-linux-helper" "dist/$name/vimp-linux-nui" | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -n 1)"
           for image in debian:12 ubuntu:22.04 ubuntu:24.04; do
             tmp=$(mktemp -d)
             tar xzf "$archive" -C "$tmp"
-            docker run --rm -v "$tmp/$name:/srv/vimp" "$image" sh -c \
-              'cd /srv/vimp && for f in vimp libvimp_mod.so vimp-linux-helper; do ! ldd "$f" | grep "not found" || exit 1; done && while IFS="	" read -r sum file; do case "$sum" in "#"*) continue ;; esac; echo "$sum  $file" | sha256sum -c - || exit 1; done < client.sha256'
+            docker run --rm -v "$tmp/$name:/srv/vimp:ro" -v "$PWD/tools/check-client-linux-runtime.sh:/check.sh:ro" "$image" \
+              bash /check.sh
             echo "::notice::the Linux client's libraries and digest are right on $image"
           done
 
@@ -629,9 +631,9 @@ jobs:
           if (Test-Path "dist/$client") {
             $lines.Add("$((Get-FileHash "dist/$client" -Algorithm SHA256).Hash.ToLower())  $client")
             # The client files' own hashes, as `linux/<path>`: what a server checks the native Linux client's report against.
-            foreach ($l in (tar -xzOf "dist/$client" "VI-MP-client-v$ver-linux-x64/client.sha256")) {
-              if ($l -match '^([0-9a-f]{64})\t(.+)$') { $lines.Add("$($Matches[1])  linux/$($Matches[2])") }
-            }
+            $rows = @(python3 tools/linux-client-sums.py "dist/$client" "VI-MP-client-v$ver-linux-x64")
+            if ($LASTEXITCODE) { throw 'Linux archive and client.sha256 do not match; refusing to publish' }
+            foreach ($line in $rows) { $lines.Add($line) }
           } else {
             Write-Host "::warning::The Linux client was not built (linux-client: ${{ needs.linux-client.result }}), so this release has no Linux client archive."
           }
@@ -695,8 +697,7 @@ jobs:
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            Write-Host "Release $tag already exists: replacing its platform assets and SHA256SUMS.txt only."
-            gh release upload $tag $zip $setup $runtimes $chromium @servers @linuxClient @sumsFiles --clobber
+            throw "Release $tag already exists. Refusing to overwrite published binaries or checksums; publish corrections under a new tag."
           } else {
             $flags = @('--title', "VI:MP v$ver", '--notes-file', $notes)
             if ('${{ github.ref_type }}' -eq 'tag') { $flags += '--verify-tag' } else { $flags += @('--target', '${{ github.sha }}') }
