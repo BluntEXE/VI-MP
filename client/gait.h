@@ -215,6 +215,18 @@ constexpr uint64_t kRunJumpWaitMs = 450;
 constexpr uint64_t kRunJumpStaleMs = kRunJumpWaitMs + 200;
 inline bool runJumpStale(uint64_t sinceMs) { return sinceMs > kRunJumpStaleMs; }
 inline bool runJumpDue(float riseM, uint64_t sinceMs) { return riseM > kRunJumpRiseM || sinceMs >= kRunJumpWaitMs; }
+// The game does not always start a moving copy's jump: told once, 36 of 73 played it (12 sessions, 2026-12-22 to 26; walking,
+// 2 of 12), and the rest slid up and down in their run. A standing one is told again, and 20 of 27 played it. So a moving one
+// is told again too, twice at most, before it is put on its player's arc at 400 ms.
+constexpr uint64_t kRunJumpAgainMs = 120;
+constexpr int kRunJumpAgain = 2;
+inline bool runJumpAgain(int again, uint64_t sinceOrderMs) {
+    return again < kRunJumpAgain && sinceOrderMs >= kRunJumpAgainMs * static_cast<uint64_t>(again + 1);
+}
+// One that jumps on a later order lands later too: it gets that much longer before it is told to run on.
+inline bool runJumpHeld(int again, bool animated, bool landed, uint64_t sinceOrderMs, uint64_t holdMs) {
+    return again > 0 && animated && !landed && sinceOrderMs < holdMs + kRunJumpAgainMs * static_cast<uint64_t>(again);
+}
 // From the first frame of the jump animation the way forward is held (standingJumpGain); the height is matched only
 // from here on, so that the take-off keeps its own rise.
 constexpr uint64_t kStandingJumpLiftMs = 80;
