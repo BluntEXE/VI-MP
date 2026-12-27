@@ -297,6 +297,10 @@ target_compile_options(interp_test PRIVATE /W4 /EHsc /utf-8)
 add_executable(smoothride_test smoothride_test.cpp)
 target_compile_options(smoothride_test PRIVATE /W4 /EHsc /utf-8)
 
+# sharedspot_test: sharedspot.h (a player's car made where another one stands), no game.
+add_executable(sharedspot_test sharedspot_test.cpp)
+target_compile_options(sharedspot_test PRIVATE /W4 /EHsc /utf-8)
+
 # netlost_test: netlost.h (the connection-lost box and its countdown), no game.
 add_executable(netlost_test netlost_test.cpp)
 target_compile_options(netlost_test PRIVATE /W4 /EHsc /utf-8)
