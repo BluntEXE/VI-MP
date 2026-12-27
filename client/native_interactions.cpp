@@ -2,6 +2,7 @@
 #include "native_interactions.h"
 #include "native_blip_names.h"
 #include "game_abi.h"
+#include "region_span.h"
 
 #include <windows.h>
 #include <algorithm>
@@ -103,35 +104,39 @@ const char* insertListItemRaw(const char* text, bool b1, bool b2, bool b3, int i
     return "game_fault";
 }
 
-// The game backs only part of the pool with memory: a slot past it faults. Remembers the last readable region.
+// Cache positive and negative ranges alike for one traversal. Unknown mapping data fails closed.
 struct Readable {
-    uintptr_t lo = 0, hi = 0;
+    RegionSpan span{};
+    bool write = false;
     bool operator()(const uint8_t* p, size_t n) {
-        for (uintptr_t a = reinterpret_cast<uintptr_t>(p), end = a + n; a < end; a = hi) {
-            if (a >= lo && a < hi) continue;
+        return span.contains(reinterpret_cast<uintptr_t>(p), n, [this](uintptr_t a, uintptr_t& lo, uintptr_t& hi, bool& ok) {
             MEMORY_BASIC_INFORMATION m{};
-            if (!VirtualQuery(reinterpret_cast<const void*>(a), &m, sizeof m) || m.State != MEM_COMMIT ||
-                m.Protect == PAGE_NOACCESS)
-                return false;
-            lo = a;
-            hi = reinterpret_cast<uintptr_t>(m.BaseAddress) + m.RegionSize;
-        }
-        return true;
+            if (!VirtualQuery(reinterpret_cast<const void*>(a), &m, sizeof m)) return false;
+            lo = reinterpret_cast<uintptr_t>(m.BaseAddress);
+            if (m.RegionSize > UINTPTR_MAX - lo) return false;
+            hi = lo + m.RegionSize;
+            const DWORD perms = m.Protect & 0xff;
+            const bool writable = perms == PAGE_READWRITE || perms == PAGE_WRITECOPY ||
+                                  perms == PAGE_EXECUTE_READWRITE || perms == PAGE_EXECUTE_WRITECOPY;
+            ok = m.State == MEM_COMMIT && !(m.Protect & PAGE_GUARD) &&
+                 (writable || (!write && (perms == PAGE_READONLY || perms == PAGE_EXECUTE_READ)));
+            return true;
+        });
     }
 };
 constexpr size_t kSlotRead = 0x2EC;  // the last field used is the second input, at 0x2EA
 
-uint8_t* findActionSlotRaw(int actionHandle) {
+uint8_t* findActionSlotRaw(int actionHandle, bool write = false) {
     uint8_t* pool = *reinterpret_cast<uint8_t**>(g_base + kActionPool);
     if (!pool) return nullptr;
     uint8_t* items = *reinterpret_cast<uint8_t**>(pool + 0x0);
     uint32_t stride = *reinterpret_cast<const uint32_t*>(pool + 0x8);
     uint32_t maxN = *reinterpret_cast<const uint32_t*>(pool + 0xC);
     if (!items || stride < 0x300 || stride > 0x2000 || maxN == 0 || maxN > 32768) return nullptr;
-    Readable readable;
+    Readable readable{{}, write};
     for (uint32_t i = 0; i < maxN; ++i) {
         uint8_t* a = items + static_cast<size_t>(i) * stride;
-        if (!readable(a, kSlotRead)) continue;
+        if (!readable(a, kSlotRead)) { if (readable.span.failed) break; continue; }
         if (*reinterpret_cast<const int*>(a + 0x248) == actionHandle) return a;
     }
     return nullptr;
@@ -153,7 +158,7 @@ bool getActionInputRaw(int actionHandle, uint16_t& id1, uint16_t& id2) {
 const char* setActionInputRaw(int actionHandle, uint16_t id1, uint16_t id2) {
     const char* error = nullptr;
     const bool ran = underLock([&] {
-        uint8_t* a = findActionSlotRaw(actionHandle);
+        uint8_t* a = findActionSlotRaw(actionHandle, true);
         if (!a) { error = "not_found"; return; }
         *reinterpret_cast<uint16_t*>(a + 0x2E8) = id1;
         *reinterpret_cast<uint16_t*>(a + 0x2EA) = id2;
@@ -172,10 +177,10 @@ int setActionsByNameHiddenRaw(uint32_t nameHash, bool hidden) {
         uint32_t stride = *reinterpret_cast<const uint32_t*>(pool + 0x8);
         uint32_t maxN = *reinterpret_cast<const uint32_t*>(pool + 0xC);
         if (!items || stride < 0x300 || stride > 0x2000 || maxN == 0 || maxN > 32768) return;
-        Readable readable;
+        Readable readable{{}, true};
         for (uint32_t i = 0; i < maxN; ++i) {
             uint8_t* a = items + static_cast<size_t>(i) * stride;
-            if (!readable(a, kSlotRead)) continue;
+            if (!readable(a, kSlotRead)) { if (readable.span.failed) break; continue; }
             if (*reinterpret_cast<const uint32_t*>(a + 0x24) == nameHash) {
                 uint32_t& flags = *reinterpret_cast<uint32_t*>(a + 0x8C);
                 if (hidden) {
@@ -204,11 +209,11 @@ void showRaw(const Hidden* list, size_t count, uint32_t nameHash) {
         uint32_t stride = *reinterpret_cast<const uint32_t*>(pool + 0x8);
         uint32_t maxN = *reinterpret_cast<const uint32_t*>(pool + 0xC);
         if (!items || stride < 0x300 || stride > 0x2000) return;
-        Readable readable;
+        Readable readable{{}, true};
         for (size_t i = 0; i < count; ++i) {
             if (list[i].name != nameHash || list[i].index >= maxN) continue;
             uint8_t* a = items + static_cast<size_t>(list[i].index) * stride;
-            if (!readable(a, kSlotRead)) continue;
+            if (!readable(a, kSlotRead)) { if (readable.span.failed) break; continue; }
             if (*reinterpret_cast<const uint32_t*>(a + 0x24) != nameHash ||
                 *reinterpret_cast<const int*>(a + 0x248) != list[i].handle) continue;
             *reinterpret_cast<uint32_t*>(a + 0x8C) &= ~list[i].bits;

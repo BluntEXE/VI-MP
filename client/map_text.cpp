@@ -27,7 +27,7 @@ struct Slot {
 static_assert(sizeof(Entry) == 16);
 Slot labels[kCapacity]{};
 std::atomic<uint32_t> published{0};
-std::atomic<void*> original{nullptr};
+map_hooks::Original original{};
 Exists exists = nullptr;  // Script thread only.
 
 bool __fastcall readText(void* self, int, void* record) noexcept {

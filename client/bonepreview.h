@@ -64,6 +64,17 @@ inline bool stage(Change& c, float* dest, const Edit& e) {
     c.after[3] = a[3]*b[3] - a[0]*b[0] - a[1]*b[1] - a[2]*b[2];
     return unit(c.after);
 }
+// change() and evaluate() return false on a guarded failure. A partially written row
+// is included in cleanup. Failure to restore it must not skip previously applied rows.
+template<class ChangeRow, class Evaluate>
+bool runBatch(int count, ChangeRow&& change, Evaluate&& evaluate) {
+    int touched = 0;
+    bool ok = true;
+    while (ok && touched < count) { const int index = touched++; ok = change(index, false); }
+    if (ok) ok = evaluate();
+    while (touched) if (!change(--touched, true)) ok = false;
+    return ok;
+}
 inline void write(Change* changes, int count, bool restore) {
     for (int i = 0; i < count; ++i) {
         auto& c = changes[i];

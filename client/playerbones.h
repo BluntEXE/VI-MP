@@ -5,7 +5,11 @@ namespace playerbones {
 using namespace bonepreview;
 uintptr_t base = 0;
 using Eval = uintptr_t(__fastcall*)(void*, float*, uint8_t*, uintptr_t);
+#ifdef _WIN32
 Eval original = nullptr;
+#else
+map_hooks::Original original{};
+#endif
 constexpr uintptr_t evalRva = 0x04DA5740;
 SRWLOCK gate = SRWLOCK_INIT;
 std::atomic<void*> active{nullptr};
@@ -74,20 +78,25 @@ bool sample(void* state, void* ped, Scan* out) {
             write(changes, batch.count, true);
         }
 #else
-        write(changes, batch.count, false);
-        __try {
-            reinterpret_cast<void(__fastcall*)(void*)>(base + 0x04DA4DB0)(state);
-        } __except (EXCEPTION_EXECUTE_HANDLER) {
-            write(changes, batch.count, true);
-            return false;
-        }
-        write(changes, batch.count, true);
+        return runBatch(batch.count,
+            [&](int index, bool restore) {
+                __try { write(changes + index, 1, restore); return true; }
+                __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+            }, [&] {
+                __try { reinterpret_cast<void(__fastcall*)(void*)>(base + 0x04DA4DB0)(state); return true; }
+                __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+            });
 #endif
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 uintptr_t __fastcall evaluate(void* state, float* frame, uint8_t* records, uintptr_t defaults) {
-    auto result = original(state, frame, records, defaults);
+#ifdef _WIN32
+    const auto next = original;
+#else
+    const auto next = reinterpret_cast<Eval>(original.load(std::memory_order_acquire));
+#endif
+    auto result = next(state, frame, records, defaults);
     if (state && active.load() == state && TryAcquireSRWLockExclusive(&gate)) {
         if (active.load() == state) {
             if (GetTickCount64() >= expiry) active.store(nullptr);
@@ -99,7 +108,11 @@ uintptr_t __fastcall evaluate(void* state, float* frame, uint8_t* records, uintp
     return result;
 }
 bool install() {
+#ifdef _WIN32
     if (original) return true;
+#else
+    if (original.load()) return true;
+#endif
     base = reinterpret_cast<uintptr_t>(vimp::host::gameBase());
     if (!base || ::vimp::gamehost::runtime_info().game_build_stamp() != 1794606036u) return false;
     struct Check { uintptr_t offset; uint8_t bytes[10]; };
@@ -125,11 +138,8 @@ bool install() {
     original = nullptr;
     return false;
 #else
-    static std::atomic<void*> trampoline{};
-    if (map_hooks::hookFunction(base, evalRva, std::string_view(reinterpret_cast<const char*>(checks[5].bytes), 10),
-                                reinterpret_cast<void*>(&evaluate), trampoline)) return false;
-    original = reinterpret_cast<Eval>(trampoline.load());
-    return true;
+    return !map_hooks::hookFunction(base, evalRva, std::string_view(reinterpret_cast<const char*>(checks[5].bytes), 10),
+                                    reinterpret_cast<void*>(&evaluate), original);
 #endif
 }
 void clear(const std::string& name) {

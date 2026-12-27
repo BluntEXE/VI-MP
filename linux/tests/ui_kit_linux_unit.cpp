@@ -97,9 +97,15 @@ int main() {
     std::ofstream(stale + "/0.png") << "x";
     std::ofstream(mine + "/0.png") << "x";
 
+    const std::string keep = g_data + "/unrelated";
+    mkdir(keep.c_str(), 0700);
+    std::ofstream(keep + "/0.png") << "keep";
+    symlink(keep.c_str(), (root + "/999998-1").c_str());
+    std::ofstream(stale + "/art.png") << "keep";
     check(!kit::g_ready && kit::init() && kit::g_ready, "init: the fonts load and the interface is ready");
     check(exists(kit::g_tmp) && kit::g_tmp.find(root + "/" + std::to_string(getpid()) + "-") == 0, "init: a folder of its own for this load");
-    check(!exists(stale) && exists(mine + "/0.png"), "init: the folder of a dead game goes away, one of a running process stays");
+    check(!exists(stale + "/0.png") && exists(mine + "/0.png"), "init: stale generated PNG removed; live session preserved");
+    check(exists(keep + "/0.png") && exists(stale + "/art.png"), "init: unrelated files and linked directories are never swept");
     check(kit::init(), "init: a second call is a no-op");
 
     check(kit::wide("Ana Mar\xC3\xAD" "a \xE2\x82\xAC").size() == 11 && kit::narrow(kit::wide("Ana Mar\xC3\xAD" "a \xE2\x82\xAC \xF0\x9F\x98\x80")) == "Ana Mar\xC3\xAD" "a \xE2\x82\xAC \xF0\x9F\x98\x80", "wide and narrow: letters count once and round-trip, with 4-byte ones");

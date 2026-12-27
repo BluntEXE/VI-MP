@@ -56,7 +56,7 @@ std::atomic<uint32_t> count{0};
 std::atomic<bool> ready{false};
 Address base = 0;
 void (*writeLine)(const char*) = nullptr;
-std::atomic<void*> assetNext{}, sizeNext{}, readyNext[3]{};
+map_hooks::Original assetNext{}, sizeNext{}, readyNext[3]{};
 
 template <class Fn> Fn game(Address rva) noexcept { return reinterpret_cast<Fn>(base + rva); }
 template <class T> T at(Address p) noexcept { return *reinterpret_cast<const T*>(p); }

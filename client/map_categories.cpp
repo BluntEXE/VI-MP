@@ -25,7 +25,7 @@ constexpr uint32_t kMenu = 0x2992CAE8, kRows = 0x612EC968, kQueue = 0x7EE5DFB9;
 constexpr unsigned kSeekVisits = 2000;
 constexpr uint32_t kRight = 0x79B7A4BC, kLeft = 0x37418674, kBack = 0x48DA7A6D;
 
-std::atomic<void*> addSource{}, dropSource{}, addType{}, visit{}, deliver{}, invoke{};
+map_hooks::Original addSource{}, dropSource{}, addType{}, visit{}, deliver{}, invoke{};
 std::atomic<bool> ready{}, watching{}, pending{};
 std::atomic<unsigned> seeking{};  // Script visits left to look for a map source whose registration was missed.
 Log writeLine = nullptr;
@@ -66,7 +66,7 @@ struct Selection {
 };
 std::atomic<std::shared_ptr<const Selection>> selected;
 std::atomic<bool> filtering{};
-std::atomic<void*> queries[4]{}, checkPin{};
+map_hooks::Original queries[4]{}, checkPin{};
 void clearSelection() {
     filtering.store(false);
     selected.store(nullptr);

@@ -15,7 +15,7 @@ using namespace std::string_view_literals;
 using Colour = void(__fastcall*)(uintptr_t, uint32_t*);
 using Panel = uintptr_t(__fastcall*)(uintptr_t);
 using Invalidate = void(__fastcall*)(uintptr_t, uint32_t);
-std::atomic<void*> colour{}, invalidate{};
+map_hooks::Original colour{}, invalidate{};
 std::atomic<bool> ready{}, active{};
 uintptr_t base{};
 Panel panel{};

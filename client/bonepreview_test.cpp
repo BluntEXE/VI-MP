@@ -5,6 +5,15 @@
 #include "bonepreview.h"
 using namespace bonepreview;
 int main() {
+    // Row 2 faults after partially applying itself. Even if its restore reports failure,
+    // both earlier rows must still be restored; no later row/evaluation may run.
+    int touched[5]{}, restored[5]{}, sequence = 0;
+    assert(!runBatch(5, [&](int i, bool restore) {
+        if (restore) restored[i] = ++sequence; else ++touched[i];
+        return i != 2;
+    }, [] { assert(false); return false; }));
+    assert(touched[0] == 1 && touched[1] == 1 && touched[2] == 1 && !touched[3] && !touched[4]);
+    assert(restored[2] == 1 && restored[1] == 2 && restored[0] == 3 && !restored[3]);
     Scan rig{};
     rig.count = rig.slots = 12;
     rig.bones[2].slot = 3;

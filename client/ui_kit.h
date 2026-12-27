@@ -24,6 +24,8 @@ namespace Gdiplus { using std::max; using std::min; }
 #pragma comment(lib, "gdiplus.lib")
 #else
 #include <dirent.h>
+#include <charconv>
+#include <string_view>
 #include <signal.h>
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -101,6 +103,7 @@ inline vimp_linux::text::Face g_face[kFonts];
 inline vimp_linux::text::Face g_chatFace, g_chatMore;
 inline vimp_linux::text::Face g_system;
 inline std::string g_tmp;
+inline int g_tmpFd = -1;
 inline std::map<int, std::string> g_path;
 inline int g_alive = 0;
 #endif
@@ -277,6 +280,50 @@ inline bool loadSystemFont() {
     say("ui: no system font for other scripts: they draw as boxes");
     return false;
 }
+// Directory-relative operations pin the actual session even if an entry is renamed while we work.
+inline bool uiNumber(std::string_view text, uint64_t& out) {
+    if (text.empty() || (text.size() > 1 && text.front() == '0')) return false;
+    auto end = text.data() + text.size();
+    auto r = std::from_chars(text.data(), end, out);
+    return r.ec == std::errc{} && r.ptr == end;
+}
+inline bool privateDir(int fd) {
+    struct stat s{};
+    return fd >= 0 && fstat(fd, &s) == 0 && S_ISDIR(s.st_mode) &&
+           s.st_uid == geteuid() && (s.st_mode & 0077) == 0;
+}
+inline void cleanTextureDirs(int root) {
+    const int iter = openat(root, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (iter < 0) return;
+    DIR* dirs = fdopendir(iter);
+    if (!dirs) { close(iter); return; }
+    while (const dirent* e = readdir(dirs)) {
+        const std::string_view name(e->d_name);
+        const auto split = name.find('-');
+        uint64_t owner = 0, tick = 0;
+        if (split == name.npos || !uiNumber(name.substr(0, split), owner) ||
+            !uiNumber(name.substr(split + 1), tick) || !owner || owner > INT32_MAX) continue;
+        if (kill(static_cast<pid_t>(owner), 0) == 0 || errno != ESRCH) continue;
+        int sub = openat(root, e->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (sub < 0) continue;
+        if (!privateDir(sub)) { close(sub); continue; }
+        DIR* files = fdopendir(sub);
+        if (!files) { close(sub); continue; }
+        while (const dirent* f = readdir(files)) {
+            std::string_view file(f->d_name);
+            uint64_t number = 0;
+            if (file.size() <= 4 || file.substr(file.size()-4) != ".png" ||
+                !uiNumber(file.substr(0,file.size()-4), number)) continue;
+            struct stat st{};
+            if (fstatat(sub, f->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+                S_ISREG(st.st_mode) && st.st_uid == geteuid())
+                unlinkat(sub, f->d_name, 0);
+        }
+        closedir(files);
+        unlinkat(root, e->d_name, AT_REMOVEDIR); // never follows a replacement symlink
+    }
+    closedir(dirs);
+}
 inline bool init() {
     if (g_ready || g_failed) return g_ready;
     g_failed = true;
@@ -299,27 +346,16 @@ inline bool init() {
     const char* dataDir = vhshim_data_dir();
     if (!dataDir || !*dataDir) { say("ui: no data folder for the textures"); return false; }
     const std::string root = std::string(dataDir) + "/vimp-ui";
-    mkdir(root.c_str(), 0700);
-    const unsigned long pid = static_cast<unsigned long>(getpid());
-    g_tmp = root + "/" + std::to_string(pid) + "-" + std::to_string(GetTickCount64());
-    if (DIR* d = opendir(root.c_str())) {
-        while (const dirent* e = readdir(d)) {
-            if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-            const unsigned long owner = std::strtoul(e->d_name, nullptr, 10);
-            if (owner && owner != pid && (kill(static_cast<pid_t>(owner), 0) == 0 || errno == EPERM)) continue;
-            const std::string dir = root + "/" + e->d_name;
-            if (DIR* f = opendir(dir.c_str())) {
-                while (const dirent* fe = readdir(f)) {
-                    const std::string name = fe->d_name;
-                    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".png") == 0) unlink((dir + "/" + name).c_str());
-                }
-                closedir(f);
-            }
-            rmdir(dir.c_str());
-        }
-        closedir(d);
-    }
-    mkdir(g_tmp.c_str(), 0700);
+    if (mkdir(root.c_str(), 0700) < 0 && errno != EEXIST) return false;
+    int rootFd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (!privateDir(rootFd)) { if (rootFd >= 0) close(rootFd); return false; }
+    cleanTextureDirs(rootFd);
+    const std::string session = std::to_string(getpid()) + "-" + std::to_string(GetTickCount64());
+    if (mkdirat(rootFd, session.c_str(), 0700) == 0)
+        g_tmpFd = openat(rootFd, session.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    close(rootFd);
+    if (!privateDir(g_tmpFd)) { if (g_tmpFd >= 0) close(g_tmpFd); g_tmpFd = -1; return false; }
+    g_tmp = root + "/" + session;
     g_failed = false;
     g_ready = true;
     return true;
@@ -339,18 +375,20 @@ inline int publish(Gdiplus::Bitmap& bmp) {
 }
 #else
 inline int publish(const vimp_linux::raster::Image& img) {
-    const std::string path = g_tmp + "/" + std::to_string(g_textures) + ".png";
+    const std::string name = std::to_string(g_textures++) + ".png";
+    const std::string path = g_tmp + "/" + name;
     const std::vector<uint8_t> png = vimp_linux::raster::encodePng(img);
-    FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) return -1;
+    int fd = openat(g_tmpFd, name.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) return -1;
+    FILE* f = fdopen(fd, "wb");
+    if (!f) { close(fd); unlinkat(g_tmpFd, name.c_str(), 0); return -1; }
     const size_t n = std::fwrite(png.data(), 1, png.size(), f);
-    std::fclose(f);
-    if (n != png.size()) return -1;
-    ++g_textures;
+    const bool closed = std::fclose(f) == 0;
+    if (!closed || n != png.size()) { unlinkat(g_tmpFd, name.c_str(), 0); return -1; }
     ++g_made;
     const int id = ::vimp::gamehost::GameRenderer::loadTexture(path.c_str());
-    if (id >= 0) { g_path[id] = path; ++g_alive; }
-    else { unlink(path.c_str()); say("ui: a texture was refused"); }
+    if (id >= 0) { g_path[id] = name; ++g_alive; }
+    else { unlinkat(g_tmpFd, name.c_str(), 0); say("ui: a texture was refused"); }
     return id;
 }
 #endif
@@ -723,7 +761,7 @@ inline void evict() {
         if (g_alive <= kAliveLow || r.idle < 3) break;
         pv_release_texture(r.id);
         auto path = g_path.find(r.id);
-        if (path != g_path.end()) { unlink(path->second.c_str()); g_path.erase(path); }
+        if (path != g_path.end()) { unlinkat(g_tmpFd, path->second.c_str(), 0); g_path.erase(path); }
         if (r.kind == 0) g_tex.erase(*r.text);
         else if (r.kind == 3) g_plainTex.erase(*r.text);
         else if (r.kind == 1) g_shapes.erase(r.shape);

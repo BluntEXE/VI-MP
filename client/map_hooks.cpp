@@ -67,7 +67,7 @@ bool matches(const uint8_t* site, std::span<const uint8_t> bytes) noexcept {
 // The patcher rechecks the full signature under thread suspension and publishes the original
 // before making the redirect live. Keep the stub mapped even on a committed flush warning.
 const char* install(uintptr_t address, std::span<const uint8_t> expected, void* handler,
-                    std::atomic<void*>& original, void* callee) noexcept {
+                    Original& original, void* callee) noexcept {
     if (!handler || original.load()) return "invalid or already installed map hook";
     auto* site = reinterpret_cast<uint8_t*>(address);
     if (!matches(site, expected)) return "unexpected map instruction";
@@ -110,7 +110,7 @@ struct Dispatch {
 std::mutex dispatchLock;
 std::map<uintptr_t, Dispatch*> dispatches;
 
-const char* viaPengvin(uintptr_t address, std::string_view bytes, void* handler, std::atomic<void*>& original) noexcept {
+const char* viaPengvin(uintptr_t address, std::string_view bytes, void* handler, Original& original) noexcept {
     auto& host = pengvin::host();
     if (!handler || original.load()) return "invalid or already installed map hook";
     if (!host.install_detour) return "this PengVIn has no runtime detour";
@@ -118,11 +118,9 @@ const char* viaPengvin(uintptr_t address, std::string_view bytes, void* handler,
     if (bytes.size() > sizeof seen || !pengvin::read_self(address, seen, bytes.size()) ||
         std::memcmp(seen, bytes.data(), bytes.size()) != 0)
         return "unexpected map instruction";
-    uintptr_t trampoline = 0;
     if (!host.install_detour(host.ctx, address, reinterpret_cast<const uint8_t*>(bytes.data()), bytes.size(),
-                             reinterpret_cast<uintptr_t>(handler), &trampoline) || !trampoline)
+                             reinterpret_cast<uintptr_t>(handler), &original.value) || !original.load())
         return "PengVIn refused the map detour";
-    original.store(reinterpret_cast<void*>(trampoline));
     return nullptr;
 }
 
@@ -156,7 +154,7 @@ bool buildStub(Dispatch& d, uintptr_t& out) noexcept {
 }
 
 const char* hookOnce(uintptr_t image, uintptr_t targetRva, uintptr_t returnAddress, void* handler,
-                     std::atomic<void*>& original) noexcept {
+                     Original& original) noexcept {
     auto& host = pengvin::host();
     if (!handler || original.load()) return "invalid or already installed map hook";
     if (!host.install_detour) return "this PengVIn has no runtime detour";
@@ -199,7 +197,7 @@ const char* hookOnce(uintptr_t image, uintptr_t targetRva, uintptr_t returnAddre
 }  // namespace
 
 const char* redirect(uintptr_t image, uint32_t build, uintptr_t callRva, uintptr_t targetRva,
-                     void* handler, std::atomic<void*>& original) noexcept {
+                     void* handler, Original& original) noexcept {
     if (!validImage(image, build)) return "unsupported game build";
     if (!callRva || callRva > kImageSize - 5 || !targetRva || targetRva >= kImageSize)
         return "invalid map call";
@@ -215,7 +213,7 @@ const char* redirect(uintptr_t image, uint32_t build, uintptr_t callRva, uintptr
 }
 
 const char* detour(uintptr_t image, uint32_t build, uintptr_t rva, std::string_view verifiedPrefix,
-                   void* handler, std::atomic<void*>& original) noexcept {
+                   void* handler, Original& original) noexcept {
     if (!validImage(image, build)) return "unsupported game build";
     const auto bytes = prefix(rva);
     if (bytes.empty() || bytes != verifiedPrefix) return "unsupported map function";
@@ -223,7 +221,7 @@ const char* detour(uintptr_t image, uint32_t build, uintptr_t rva, std::string_v
 }
 #else
 const char* redirect(uintptr_t image, uint32_t build, uintptr_t callRva, uintptr_t targetRva,
-                     void* handler, std::atomic<void*>& original) noexcept {
+                     void* handler, Original& original) noexcept {
     if (!validImage(image, build)) return "unsupported game build";
     if (!callRva || callRva > kImageSize - 5 || !targetRva || targetRva >= kImageSize)
         return "invalid map call";
@@ -235,7 +233,7 @@ const char* redirect(uintptr_t image, uint32_t build, uintptr_t callRva, uintptr
 }
 
 const char* detour(uintptr_t image, uint32_t build, uintptr_t rva, std::string_view verifiedPrefix,
-                   void* handler, std::atomic<void*>& original) noexcept {
+                   void* handler, Original& original) noexcept {
     if (!validImage(image, build)) return "unsupported game build";
     const auto bytes = prefix(rva);
     if (bytes.empty() || bytes != verifiedPrefix) return "unsupported map function";
@@ -246,11 +244,11 @@ const char* detour(uintptr_t image, uint32_t build, uintptr_t rva, std::string_v
 
 #ifndef _WIN32
 const char* hookFunction(uintptr_t image, uintptr_t rva, std::string_view expected, void* handler,
-                         std::atomic<void*>& original) noexcept {
+                         Original& original) noexcept {
     return viaPengvin(image + rva, expected, handler, original);
 }
 #else
-const char* hookFunction(uintptr_t, uintptr_t, std::string_view, void*, std::atomic<void*>&) noexcept {
+const char* hookFunction(uintptr_t, uintptr_t, std::string_view, void*, Original&) noexcept {
     return "unsupported on Windows";
 }
 #endif

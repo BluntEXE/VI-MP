@@ -25,6 +25,7 @@
 #include <psapi.h>
 #else
 #include <vhshim.h>
+#include "phone_key_lease.h"
 #endif
 
 #ifdef _WIN32
@@ -182,15 +183,17 @@ void step(const std::vector<int>& keys, bool on, uint64_t now) {
 // Linux: the game is another program's window, so there are no imports to repoint. The host keeps a key from it for a
 // frame (pv_block_key) and presses one for it (pv_inject_key); the same rules as on Windows are applied every frame.
 // A key the game is kept from while it is down is counted in g_kept, as on Windows.
+// The script command, game tick and shutdown may arrive on different threads.
+std::mutex pressLock;
+PhoneKeyLease pressed;
 bool press(int vk, uint64_t ms) {
-    if (vk <= 0 || vk >= 256 || !pv_inject_key(vk, 1)) return false;
-    g_pressVk.store(vk, std::memory_order_relaxed);
-    g_pressUntil.store(GetTickCount64() + ms, std::memory_order_relaxed);
-    return true;
+    std::lock_guard guard(pressLock);
+    return pressed.press(vk, GetTickCount64(), ms, pv_inject_key);
 }
 
 void restore() {
-    if (const int vk = g_pressVk.exchange(0)) pv_inject_key(vk, 0);
+    std::lock_guard guard(pressLock);
+    pressed.release(pv_inject_key);
 }
 
 void step(const std::vector<int>& keys, bool on, uint64_t now) {
@@ -202,9 +205,9 @@ void step(const std::vector<int>& keys, bool on, uint64_t now) {
     for (int k : g_extra)
         if (k > 0 && k < 256) want[k] = any = true;
     if (now < g_escHideUntil.load(std::memory_order_relaxed)) want[VK_ESCAPE] = any = true;
-    if (const int vk = g_pressVk.load(std::memory_order_relaxed); vk && now >= g_pressUntil.load(std::memory_order_relaxed)) {
-        g_pressVk.store(0, std::memory_order_relaxed);
-        pv_inject_key(vk, 0);
+    {
+        std::lock_guard guard(pressLock);
+        pressed.tick(now, pv_inject_key);
     }
     for (int k = 0; k < 256; ++k) {
         g_hide[k].store(want[k], std::memory_order_relaxed);

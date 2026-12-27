@@ -20,7 +20,7 @@ namespace map_tooltip {
 namespace {
 using Caption = void(__fastcall*)(void*, const char*, uint32_t);
 using Resolve = const char* (__fastcall*)(const char*, uint32_t);
-std::atomic<void*> original{};
+map_hooks::Original original{};
 std::atomic<bool> ready{}, active{};
 Resolve resolve = nullptr;
 Log writeLine = nullptr;
@@ -118,7 +118,7 @@ void restOnBlip(void* cursor) noexcept {
 // The game puts the cursor where the pointer is after the caption, before it draws.
 using PutCursor = void (VIMP_GAMECALL*)(void*, const Vec4*);                   // 0x23246D0
 using HitTest = void* (VIMP_GAMECALL*)(void*, void*, float*);                  // 0x2324D50
-std::atomic<void*> putCursorOriginal{}, hitTestOriginal{};
+map_hooks::Original putCursorOriginal{}, hitTestOriginal{};
 
 void VIMP_GAMECALL putCursor(void* cursor, const Vec4* at) noexcept {
     reinterpret_cast<PutCursor>(putCursorOriginal.load())(cursor, at);

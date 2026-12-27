@@ -70,8 +70,8 @@ inline bool endAlarm(Vehicle v) {
     if (!carFnsReady() || !headMatches(g_carBase, kAskAlarm) || !scriptLock()) return false;
     bool done = false;
     __try {
-        if (const uintptr_t car = carFn<uintptr_t (*)(const void*)>(2)(&v)) {
-            reinterpret_cast<void (*)(uintptr_t, uint32_t, uint8_t, uint32_t)>(g_carBase + kAskAlarm.rva)(car, 0, 0, 0);
+        if (const uintptr_t car = carFn<uintptr_t (__fastcall*)(const void*)>(2)(&v)) {
+            reinterpret_cast<void (__fastcall*)(uintptr_t, uint32_t, uint8_t, uint32_t)>(g_carBase + kAskAlarm.rva)(car, 0, 0, 0);
             done = true;
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
