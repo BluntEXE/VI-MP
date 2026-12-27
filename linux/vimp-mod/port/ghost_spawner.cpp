@@ -13,6 +13,7 @@
 #include <vhshim.h>
 
 #include "ghost.hpp"
+#include "create_slot.hpp"
 #include "ghost_spawner.hpp"
 
 #include <algorithm>
@@ -95,50 +96,16 @@ uint64_t resolveStrong(uint32_t handle) {
     return rd64(slots + uint64_t((handle >> 4) & 0xFFFFFF) * stride) & 0x00FFFFFFFFFFFFFFull;
 }
 
-// Waits (a frame at a time) for the create task to finish and takes the entity out of it.
-template <class Entity>
-bool finish(uint64_t task, Entity* out, const char* what, std::string* why) {
-    *out = Entity{};
-    if (!readable(task, 0x40)) { *why = "the create native returned no task"; return false; }
-    uint64_t holder[4] = {};
-    reinterpret_cast<void (__fastcall*)(void*, void*)>(g_imgLo + kPinRva)(holder, reinterpret_cast<void*>(task));
-    uint32_t handle = uint32_t(holder[0]);
-    if (!handle) { *why = "could not hold the task (pin gave no handle)"; return false; }
-    for (int frame = 0; frame < kMaxFrames; ++frame) {
-        uint64_t at = resolveStrong(handle);
-        if (at && readable(at, 0x40)) {
-            const uint64_t* q = reinterpret_cast<const uint64_t*>(at);
-            if (((q[2] >> 16) & 0xFF) == 5) {
-                uint64_t err = q[4], a = q[5], b = q[6];
-                reinterpret_cast<void (__fastcall*)(void*, void*)>(g_imgLo + kUnpinRva)(holder, nullptr);  // only once done
-                if (err) { *why = "the game refused it"; return false; }
-                out->a = a;
-                out->b = b;
-                if (!out->valid()) { *why = "the task finished with no entity"; return false; }
-                return true;
-            }
-        }
-        WAIT(0);
-    }
-    // A running task must not be released (that corrupted the heap in ViceHook's tests): leave it pinned.
-    char line[96];
-    std::snprintf(line, sizeof line, "spawn: %s still running after %d frames (left pinned)", what, kMaxFrames);
-    logLine(line);
-    *why = "not done in time";
-    return false;
-}
-
-// Our fiber resumes in the same script program every time, and not every program has the create task types. Then the
-// create is made in another program's turn, and watched from there: its handle only resolves in that program.
-struct Elsewhere {
-    enum State { Free, ToCall, Running, Done } state = Free;
-    uint64_t type = 0, native = 0, program = 0;
-    uint64_t cells[14] = {};
+// Stable addresses for pins, even if their waiting fiber returns. Never overwrite a
+// live/quarantined task. A stuck engine task costs one slot, not one pin per retry.
+struct Request : vimp_linux::CreateSlot {
+    uint64_t type = 0, native = 0;
+    uint64_t cells[14]{}, holder[4]{};
     int count = 0;
-    uint64_t holder[4] = {};
-    uint64_t a = 0, b = 0;
+    Entity result{};
     const char* error = nullptr;
-} g_else;
+};
+Request requests[16];
 
 uint64_t callCreate(uint64_t native, const uint64_t* cells, int count) {
     nativeInit(native);
@@ -146,31 +113,79 @@ uint64_t callCreate(uint64_t native, const uint64_t* cells, int count) {
     return nativeCall()[0];
 }
 
-uint32_t ownToken(uint64_t type) {
-    const uint64_t program = pv_script_program();
-    return program ? tokenFor(program, type) : 0;
+void disposeLate(const Request& r) {
+    Entity entity = r.result;
+    if (r.error || !entity.valid() || !ENTITY::DOES_ENTITY_EXIST(entity)) return;
+    const auto me = PLAYER::PLAYER_PED_ID();
+    if (entity == me || (r.type == kPedTask && PED::IS_PED_A_PLAYER(entity))) return;
+    // A vehicle may already have been claimed in the meantime, or a prop attached.
+    if (r.type == kVehicleTask && (!VEHICLE::IS_VEHICLE_SEAT_FREE(entity, -1) ||
+        VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS(entity) != 0 ||
+        (me.valid() && PED::GET_VEHICLE_PED_IS_USING(me, FALSE) == entity))) return;
+    if (r.type == kObjectTask && ENTITY::IS_ENTITY_ATTACHED(entity)) return;
+    // Only the entity obtained *from this exact create task*, not a world search.
+    ENTITY::SET_ENTITY_AS_MISSION_ENTITY(entity, TRUE, TRUE);
+    ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&entity));
 }
 
-// The type token is the last cell of every create call.
-template <class Entity>
-bool create(uint64_t type, uint64_t native, uint64_t* cells, int count, Entity* out, const char* what, std::string* why) {
-    *out = Entity{};
-    if ((cells[count - 1] = ownToken(type))) return finish(callCreate(native, cells, count), out, what, why);
-    for (int frame = 0; frame < kMaxFrames && g_else.state != Elsewhere::Free; ++frame) WAIT(0);
-    if (g_else.state != Elsewhere::Free) { *why = "another create is still waiting for a script's turn"; return false; }
-    g_else = {};
-    g_else.type = type, g_else.native = native, g_else.count = count;
-    std::memcpy(g_else.cells, cells, count * sizeof *cells);
-    g_else.state = Elsewhere::ToCall;
-    for (int frame = 0; frame < kMaxFrames && g_else.state != Elsewhere::Done; ++frame) WAIT(0);
-    const Elsewhere r = g_else;
-    g_else.state = Elsewhere::Free;  // a task still running stays pinned
-    if (r.state == Elsewhere::ToCall) { *why = "no script's turn could make it"; return false; }
-    if (r.state == Elsewhere::Running) { *why = "made in another script's turn, not done in time"; return false; }
+// Each task has one owner: the first script turn with the correct type token. A pin
+// resolves only in that program. The current fiber and the observer use this same path.
+void service(Request& r, uint64_t program) {
+    if (!r.queuedOrPollable(program)) return;
+    __try {
+        if (r.state == Request::Queued) {
+            const uint32_t token = tokenFor(program, r.type);
+            if (!token) return;
+            r.state = Request::Quarantined; // never retry a partially invoked native
+            r.cells[r.count - 1] = token;
+            const uint64_t task = callCreate(r.native, r.cells, r.count);
+            if (readable(task, 0x40))
+                reinterpret_cast<void (__fastcall*)(void*, void*)>(g_imgLo + kPinRva)(r.holder, reinterpret_cast<void*>(task));
+            if (!uint32_t(r.holder[0])) { r.error = "the game refused it"; r.state = Request::Done; return; }
+            r.started(program);
+            return;
+        }
+        const uint64_t at = resolveStrong(uint32_t(r.holder[0]));
+        if (!at || !readable(at, 0x40)) return;
+        const uint64_t* q = reinterpret_cast<const uint64_t*>(at);
+        if (((q[2] >> 16) & 0xFF) != 5) return;
+        if (q[4]) r.error = "the create task failed";
+        r.result.a = q[5]; r.result.b = q[6];
+        r.state = Request::Quarantined;
+        reinterpret_cast<void (__fastcall*)(void*, void*)>(g_imgLo + kUnpinRva)(r.holder, nullptr);
+        r.finished([&] { disposeLate(r); });
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        r.error = "the create faulted (slot quarantined)";
+        r.state = Request::Quarantined;
+    }
+}
+
+template <class T>
+bool create(uint64_t type, uint64_t native, uint64_t* cells, int count, T* out, const char*, std::string* why) {
+    *out = T{};
+    Request* slot = nullptr;
+    for (auto& r : requests) if (r.state == Request::Free) { slot = &r; break; }
+    if (!slot) { *why = "all create slots are still pending"; return false; }
+    auto& r = *slot;
+    r = {};
+    r.type = type; r.native = native; r.count = count;
+    std::memcpy(r.cells, cells, count * sizeof *cells);
+    r.state = Request::Queued;
+    for (int frame = 0; ; ++frame) {
+        service(r, pv_script_program());
+        if (r.state == Request::Quarantined) { *why = r.error; return false; }
+        if (r.state == Request::Done) break;
+        if (frame == kMaxFrames) {
+            *why = r.state == Request::Queued ? "no script's turn could make it" : "not done in time; tracking late completion";
+            r.timeout();
+            return false;
+        }
+        WAIT(0);
+    }
+    r.state = Request::Free;
     if (r.error) { *why = r.error; return false; }
-    out->a = r.a;
-    out->b = r.b;
-    if (!out->valid()) { *why = "the task finished with no entity"; return false; }
+    if (!r.result.valid()) { *why = "the task finished with no entity"; return false; }
+    *out = r.result;
     return true;
 }
 
@@ -331,33 +346,9 @@ extern "C" int vimp_thread_id() {
 
 // Called in every script program's turn (src/host.rs).
 extern "C" void vimp_script_turn() {
-    if (g_else.state != Elsewhere::ToCall && g_else.state != Elsewhere::Running) return;
-    __try {
-        const uint64_t program = pv_script_program();
-        if (g_else.state == Elsewhere::ToCall) {
-            const uint32_t token = program ? tokenFor(program, g_else.type) : 0;
-            if (!token) return;
-            g_else.state = Elsewhere::Done;  // so a call that faults is not tried again
-            g_else.cells[g_else.count - 1] = token;
-            const uint64_t task = callCreate(g_else.native, g_else.cells, g_else.count);
-            if (readable(task, 0x40))
-                reinterpret_cast<void (__fastcall*)(void*, void*)>(g_imgLo + kPinRva)(g_else.holder, reinterpret_cast<void*>(task));
-            if (!uint32_t(g_else.holder[0])) { g_else.error = "the game refused it"; return; }
-            g_else.program = program;
-            g_else.state = Elsewhere::Running;
-            return;
-        }
-        if (program != g_else.program) return;
-        const uint64_t at = resolveStrong(uint32_t(g_else.holder[0]));
-        if (!at || !readable(at, 0x40)) return;
-        const uint64_t* q = reinterpret_cast<const uint64_t*>(at);
-        if (((q[2] >> 16) & 0xFF) != 5) return;
-        if (q[4]) g_else.error = "the create task failed";
-        g_else.a = q[5], g_else.b = q[6];
-        reinterpret_cast<void (__fastcall*)(void*, void*)>(g_imgLo + kUnpinRva)(g_else.holder, nullptr);
-        g_else.state = Elsewhere::Done;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        g_else.error = "the create faulted";
-        g_else.state = Elsewhere::Done;
-    }
+    if (std::none_of(std::begin(requests), std::end(requests), [](const Request& r) {
+        return r.state == Request::Queued || r.state == Request::Running;
+    })) return;
+    const uint64_t program = pv_script_program();
+    for (auto& r : requests) service(r, program);
 }

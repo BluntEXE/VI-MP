@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +29,8 @@ namespace {
 
 pengvin_audio_api_t g_audio{};
 bool g_haveAudio = false;
+
+std::atomic<bool> g_run{false};
 
 struct Capture {
     virtual ~Capture() = default;
@@ -47,45 +50,86 @@ struct PaBufferAttr {
 class PulseCapture : public Capture {
 public:
     ~PulseCapture() override {
-        if (s_ && free_) free_(s_);
+        // All three objects are owned by the capture worker, not an audio callback.
+        if (stream_) stream_unref_(stream_);
+        if (ctx_) { context_disconnect_(ctx_); context_unref_(ctx_); }
+        if (ml_) mainloop_free_(ml_);
         if (lib_) dlclose(lib_);
     }
     bool open(const std::string &device, std::string &why) {
-        lib_ = dlopen("libpulse-simple.so.0", RTLD_NOW | RTLD_LOCAL);
-        if (!lib_) {
-            why = "no libpulse-simple";
+        lib_ = dlopen("libpulse.so.0", RTLD_NOW | RTLD_LOCAL);
+        if (!lib_) { why = "no libpulse"; return false; }
+#define LOAD(name) if (!(name##_ = reinterpret_cast<decltype(name##_)>(dlsym(lib_, "pa_" #name)))) { why = "missing pa_" #name; return false; }
+        LOAD(mainloop_new) LOAD(mainloop_free) LOAD(mainloop_get_api) LOAD(mainloop_iterate)
+        LOAD(context_new) LOAD(context_connect) LOAD(context_get_state) LOAD(context_disconnect) LOAD(context_unref)
+        LOAD(stream_new) LOAD(stream_connect_record) LOAD(stream_get_state) LOAD(stream_peek) LOAD(stream_drop) LOAD(stream_unref)
+#undef LOAD
+        ml_ = mainloop_new_();
+        if (!ml_ || !(ctx_ = context_new_(mainloop_get_api_(ml_), "VI:MP"))) { why = "could not create PulseAudio context"; return false; }
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+        const auto ready = [&](void* handle, int (*state)(const void*), int wanted) {
+            while (g_run.load() && std::chrono::steady_clock::now() < deadline) {
+                const int current = state(handle);
+                if (current == wanted) return true;
+                if (current > wanted || !step()) break; // failed or terminated
+            }
             return false;
-        }
-        auto create = reinterpret_cast<void *(*)(const char *, const char *, int, const char *, const char *, const PaSampleSpec *,
-                                                const void *, const PaBufferAttr *, int *)>(dlsym(lib_, "pa_simple_new"));
-        read_ = reinterpret_cast<int (*)(void *, void *, size_t, int *)>(dlsym(lib_, "pa_simple_read"));
-        free_ = reinterpret_cast<void (*)(void *)>(dlsym(lib_, "pa_simple_free"));
-        if (!create || !read_ || !free_) {
-            why = "libpulse-simple lacks pa_simple_*";
-            return false;
-        }
+        };
+        // Do not autospawn an audio daemon for a resource; a refused/stalled connection falls back.
+        if (context_connect_(ctx_, nullptr, 1 /* PA_CONTEXT_NOAUTOSPAWN */, nullptr) < 0 ||
+            !ready(ctx_, context_get_state_, 4 /* PA_CONTEXT_READY */)) { why = "sound server unavailable"; return false; }
         const PaSampleSpec spec{3 /* PA_SAMPLE_S16LE */, kRate, 1};
         const PaBufferAttr attr{~0u, ~0u, ~0u, ~0u, kFrame * 2};
-        int err = 0;
-        s_ = create(nullptr, "VI:MP", 2 /* PA_STREAM_RECORD */, device.empty() ? nullptr : device.c_str(), "voice", &spec, nullptr, &attr,
-                    &err);
-        if (!s_) {
-            why = "the sound server refused the microphone (pulse error " + std::to_string(err) + ")";
-            return false;
-        }
+        stream_ = stream_new_(ctx_, "voice", &spec, nullptr);
+        if (!stream_ || stream_connect_record_(stream_, device.empty() ? nullptr : device.c_str(), &attr, 0) < 0 ||
+            !ready(stream_, stream_get_state_, 2 /* PA_STREAM_READY */)) { why = "microphone unavailable"; return false; }
         name_ = device.empty() ? "default (PulseAudio or PipeWire)" : device;
         return true;
     }
     std::string name() const override { return name_; }
     bool read(int16_t *frame) override {
-        int err = 0;
-        return read_(s_, frame, kFrame * 2, &err) >= 0;
+        size_t copied = 0;
+        constexpr size_t bytes = kFrame * sizeof(*frame);
+        while (g_run.load() && copied < bytes) {
+            if (!left_) {
+                if (stream_get_state_(stream_) != 2 || stream_peek_(stream_, &data_, &left_) < 0) return false;
+                if (!left_) { if (!step()) return false; continue; }
+            }
+            const size_t n = std::min(left_, bytes - copied);
+            auto* dst = reinterpret_cast<unsigned char*>(frame) + copied;
+            if (data_) {
+                std::memcpy(dst, data_, n);
+                data_ = static_cast<const unsigned char*>(data_) + n;
+            } else std::memset(dst, 0, n); // PulseAudio hole
+            copied += n;
+            left_ -= n;
+            if (!left_ && stream_drop_(stream_) < 0) return false;
+        }
+        return copied == bytes;
     }
-
 private:
-    void *lib_ = nullptr, *s_ = nullptr;
-    int (*read_)(void *, void *, size_t, int *) = nullptr;
-    void (*free_)(void *) = nullptr;
+    bool step() {
+        const int n = mainloop_iterate_(ml_, 0 /* never block */, nullptr);
+        if (n == 0) std::this_thread::sleep_for(std::chrono::milliseconds(4));
+        return n >= 0;
+    }
+    void* lib_ = nullptr; void* ml_ = nullptr; void* ctx_ = nullptr; void* stream_ = nullptr;
+    size_t left_ = 0; const void* data_ = nullptr;
+    void* (*mainloop_new_)() = nullptr;
+    void (*mainloop_free_)(void*) = nullptr;
+    void* (*mainloop_get_api_)(void*) = nullptr;
+    int (*mainloop_iterate_)(void*, int, int*) = nullptr;
+    void* (*context_new_)(void*, const char*) = nullptr;
+    int (*context_connect_)(void*, const char*, int, const void*) = nullptr;
+    int (*context_get_state_)(const void*) = nullptr;
+    void (*context_disconnect_)(void*) = nullptr;
+    void (*context_unref_)(void*) = nullptr;
+    void* (*stream_new_)(void*, const char*, const PaSampleSpec*, const void*) = nullptr;
+    int (*stream_connect_record_)(void*, const char*, const PaBufferAttr*, int) = nullptr;
+    int (*stream_get_state_)(const void*) = nullptr;
+    int (*stream_peek_)(void*, const void**, size_t*) = nullptr;
+    int (*stream_drop_)(void*) = nullptr;
+    void (*stream_unref_)(void*) = nullptr;
     std::string name_;
 };
 
@@ -110,7 +154,7 @@ public:
             why = "libasound lacks snd_pcm_*";
             return false;
         }
-        if (openFn(&pcm_, "default", 1 /* SND_PCM_STREAM_CAPTURE */, 0) < 0) {
+        if (openFn(&pcm_, "default", 1 /* SND_PCM_STREAM_CAPTURE */, 1 /* SND_PCM_NONBLOCK */) < 0) {
             pcm_ = nullptr;
             why = "ALSA could not open its default capture device";
             return false;
@@ -124,15 +168,19 @@ public:
     std::string name() const override { return "default (ALSA)"; }
     bool read(int16_t *frame) override {
         int got = 0;
-        while (got < kFrame) {
+        while (g_run.load() && got < kFrame) {
             long n = readi_(pcm_, frame + got, static_cast<unsigned long>(kFrame - got));
+            if (n == -EAGAIN || !n) { std::this_thread::sleep_for(std::chrono::milliseconds(4)); continue; }
+            if (n == -EINTR) continue;
             if (n < 0) {
+                // snd_pcm_recover on ESTRPIPE may sleep indefinitely waiting for resume.
+                if (n != -EPIPE) return false;
                 if (recover_(pcm_, static_cast<int>(n), 1) < 0) return false;
                 continue;
             }
             got += static_cast<int>(n);
         }
-        return true;
+        return got == kFrame;
     }
 
 private:
@@ -150,7 +198,7 @@ std::unique_ptr<Capture> openCapture(const std::string &device, void (*log)(cons
         auto p = std::make_unique<PulseCapture>();
         if (p->open(device, whyPulse)) return p;
     }
-    if (want == "auto" || want == "alsa") {
+    if (g_run.load() && (want == "auto" || want == "alsa")) {
         auto a = std::make_unique<AlsaCapture>();
         if (a->open(whyAlsa)) return a;
     }
@@ -162,7 +210,7 @@ std::unique_ptr<Capture> openCapture(const std::string &device, void (*log)(cons
 }
 
 std::thread g_thread;
-std::atomic<bool> g_run{false};
+
 Core *g_core = nullptr;
 void (*g_log)(const char *) = nullptr;
 
@@ -172,6 +220,7 @@ void micLoop(Core *core, Capture *mic, void (*log)(const char *)) {
     int16_t frame[kFrame];
     while (g_run.load()) {
         if (!mic->read(frame)) {
+            if (!g_run.load()) return;
             log("voice: the microphone stopped answering: you can hear, not talk");
             core->micState = -1;
             return;
@@ -182,8 +231,10 @@ void micLoop(Core *core, Capture *mic, void (*log)(const char *)) {
 
 void loop(Core *core, void (*log)(const char *)) {
     const std::string inId = core->deviceIds().first;
-    const bool fake = core->fakeMic.load();
-    std::unique_ptr<Capture> mic = fake ? nullptr : openCapture(inId, log);
+    const auto source = inputSource(core->listenOnly(), core->fakeMic.load());
+    const bool fake = source == InputSource::TestTone;
+    std::unique_ptr<Capture> mic = source == InputSource::Microphone ? openCapture(inId, log) : nullptr;
+    if (!g_run.load()) return;
     const uint32_t stream = g_audio.stream_open(g_audio.ctx, kRate, 2, 1.0f);
     {
         const std::string name = mic ? mic->name() : (fake ? "test tone" : "");
@@ -191,7 +242,7 @@ void loop(Core *core, void (*log)(const char *)) {
         core->micName = name;
         core->speakerName = stream ? "PengVIn" : "";
     }
-    core->micState = (mic || fake) ? 1 : -1;
+    core->micState = (mic || fake) ? 1 : (source == InputSource::None ? 0 : -1);
     core->speakerState = stream ? 1 : -1;
     if (!stream) {
         log("voice: PengVIn gave no audio stream: voice is off");
@@ -308,7 +359,10 @@ bool startDevices(Core &core, void (*log)(const char *)) {
         log("voice: this PengVIn has no audio streams: voice is off");
         return false;
     }
-    if (g_run.exchange(true)) return true;
+    if (g_run.load()) return true;
+    // A device-open failure ends the worker, but does not make its std::thread unjoinable.
+    if (g_thread.joinable()) g_thread.join();
+    g_run = true;
     g_core = &core;
     g_log = log;
     g_thread = std::thread(loop, &core, log);
@@ -316,14 +370,18 @@ bool startDevices(Core &core, void (*log)(const char *)) {
 }
 
 void stopDevices() {
-    if (!g_run.exchange(false) && !g_thread.joinable()) return;
+    g_run = false;
     if (g_thread.joinable()) g_thread.join();
+    g_core = nullptr;
+    g_log = nullptr;
 }
 
 void restartDevices() {
-    if (!g_core) return;
+    Core* core = g_core;
+    auto log = g_log;
+    if (!core) return;
     stopDevices();
-    startDevices(*g_core, g_log);
+    startDevices(*core, log);
 }
 
 }  // namespace voice

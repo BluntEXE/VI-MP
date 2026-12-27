@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Mutex, MutexGuard, OnceLock,
-        atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering::*},
+        atomic::{AtomicBool, AtomicI32, Ordering::*},
     },
 };
 
@@ -288,13 +288,14 @@ fn tick(dt: f64, player: bool) {
     let (Some(h), Some(port)) = (host(), port()) else { return };
     PLAYER.store(player, Release);
     let focus = h.input().window_focused();
-    let pad = if focus {
+    let selected = if focus {
         let choice = pad::CHOICE.load(Relaxed);
-        (0..8).filter(|&slot| pad::allowed(choice, slot)).find_map(|slot| h.input().pad_state(slot))
+        (0..8).filter(|&slot| pad::allowed(choice, slot)).find_map(|slot| h.input().pad_state(slot).map(|p| (slot, p)))
     } else {
         None
     };
-    let family = pad::family(pad.is_some(), |slot| h.input().pad_vendor(slot));
+    let family = pad::family(selected.as_ref().map(|(slot, _)| h.input().pad_vendor(*slot)));
+    let pad = selected.map(|(_, p)| p);
     let mut moves = Vec::new();
     let mouse_captured = {
         let mut i = input();
@@ -335,20 +336,20 @@ unsafe extern "C" {
 }
 
 const PASS_THREAD: i32 = 2;
-const PASS_PATIENCE: u32 = 300;
-static DEFERRED: Mutex<Option<(f64, bool)>> = Mutex::new(None);
-static WAITED: AtomicU32 = AtomicU32::new(0);
+mod pass;
+static PASS: Mutex<pass::Scheduler> = Mutex::new(pass::Scheduler::new());
+static OBSERVER: OnceLock<Option<u64>> = OnceLock::new();
 
 /// Every script program's turn: a create our own program cannot make is made in one that can.
 unsafe extern "C" fn on_script_turn(_user: usize, _thread: usize, _frame: u32) -> bool {
+    if STOPPED.load(Acquire) { return true; }
     guarded(true, || {
         // SAFETY: on the title's script thread, inside a program's turn.
         unsafe { vimp_script_turn() };
         // SAFETY: as above.
         if unsafe { vimp_thread_id() } == PASS_THREAD {
-            let due = lock(&DEFERRED).take();
+            let due = lock(&PASS).turn();
             if let Some((dt, player_ready)) = due {
-                WAITED.store(0, Relaxed);
                 tick(dt, player_ready);
             }
         }
@@ -357,26 +358,23 @@ unsafe extern "C" fn on_script_turn(_user: usize, _thread: usize, _frame: u32) -
 }
 
 unsafe extern "C" fn on_tick(_user: usize, _frame: u32, dt: f64, player_ready: bool) {
-    static TURNS: std::sync::Once = std::sync::Once::new();
-    if let Some(h) = host() {
-        TURNS.call_once(|| {
-            // SAFETY: the callback is a static function, valid until the mod is unloaded.
-            let _ = unsafe { h.memory_ext().register_script_observer(on_script_turn, 0) };
-        });
-    }
+    if STOPPED.load(Acquire) { return; }
     guarded((), || {
-        // SAFETY: on the title's script thread.
-        if unsafe { vimp_thread_id() } != 0 || WAITED.load(Relaxed) >= PASS_PATIENCE {
-            tick(dt, player_ready);
-            return;
+        let Some(h) = host() else { return };
+        let observer = OBSERVER.get_or_init(|| {
+            // SAFETY: a static callback, unregistered before unloading the port.
+            let handle = unsafe { h.memory_ext().register_script_observer(on_script_turn, 0) };
+            if handle.is_none() { log("script pass: observer unavailable, running on the host tick"); }
+            handle
+        });
+        // SAFETY: on the title's script thread. Never hold the scheduler lock across tick.
+        if observer.is_none() {
+            // No observer: late native creates can still be reaped on their own program's host tick.
+            unsafe { vimp_script_turn() };
         }
-        static MOVED: std::sync::Once = std::sync::Once::new();
-        MOVED.call_once(|| log("script pass: our thread is 0, running it in thread 2's turn"));
-        let missed = lock(&DEFERRED).take().map_or(0.0, |(dt, _)| dt);
-        *lock(&DEFERRED) = Some((missed + dt, player_ready));
-        if WAITED.fetch_add(1, Relaxed) + 1 == PASS_PATIENCE {
-            log("script pass: thread 2 gets no turn, running on thread 0");
-        }
+        let defer = observer.is_some() && unsafe { vimp_thread_id() } == 0;
+        let due = lock(&PASS).frame(dt, player_ready, defer);
+        if let Some((elapsed, ready)) = due { tick(elapsed, ready); }
     });
 }
 
@@ -481,6 +479,9 @@ unsafe extern "C" fn on_gamepad(
 unsafe extern "C" fn on_shutdown(_user: usize) {
     guarded((), || {
         STOPPED.store(true, Release);
+        if let (Some(h), Some(Some(handle))) = (host(), OBSERVER.get()) {
+            h.memory_ext().unregister_script_observer(*handle);
+        }
         if let Some(port) = port() {
             // SAFETY: the plugin's detach; C++ exceptions stop in the port.
             unsafe { (port.unload)(port.module) };

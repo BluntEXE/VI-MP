@@ -8,9 +8,11 @@
 
 #include "nui_linux.hpp"
 #include "voice_linux.hpp"
+#include "voice.h"
 #include "relay_net.hpp"
 
 #include <cstddef>
+#include <cstring>
 #include <string>
 
 // The client's own entry (client/vimp.cpp): it registers its script and starts everything else.
@@ -50,6 +52,7 @@ int load(void *module) {
 }
 
 void unload(void *module) {
+    voice::stopDevices();  // No worker may retain a callback or Core across unload.
     DllMain(static_cast<HMODULE>(module), DLL_PROCESS_DETACH, nullptr);
 }
 }  // namespace
@@ -73,11 +76,20 @@ bool mouseEvent(uintptr_t user, uint8_t buttons, int32_t dx, int32_t dy, int32_t
 }  // namespace
 
 extern "C" bool vimp_start(const void *host, void *callbacks) {
+    if (!host || !callbacks) return false;
+    uint32_t header[2], cbSize;
+    std::memcpy(header, host, sizeof header);
+    std::memcpy(&cbSize, callbacks, sizeof cbSize);
+    // Only the ABI headers are readable until their declared lengths have been checked.
+    // This mod requires v1.4 (programs); vhshim performs a second compatibility check.
+    if (header[0] != PENGVIN_MOD_ABI_VERSION ||
+        header[1] < sizeof(pengvin_host_api_t) || cbSize < sizeof(pengvin_mod_callbacks_t)) return false;
     const auto *api = static_cast<const pengvin_host_api_t *>(host);
-    if (api->size >= offsetof(pengvin_host_api_t, programs) + sizeof api->programs) g_programs = api->programs;
-    g_haveAudio = api->size >= offsetof(pengvin_host_api_t, audio) + sizeof api->audio;
-    if (g_haveAudio) g_audio = api->audio;
-    if (api->mod_dir.data) g_mod_dir.assign(reinterpret_cast<const char *>(api->mod_dir.data), api->mod_dir.len);
+    if (!api->mod_dir.data || !api->mod_dir.len || api->mod_dir.len > 4096) return false;
+    g_programs = api->programs;
+    g_audio = api->audio;
+    g_haveAudio = true;
+    g_mod_dir.assign(reinterpret_cast<const char *>(api->mod_dir.data), api->mod_dir.len);
     PvInput input{api->input.is_key_down, api->input.window_focused};
     pv_input_configure(&input);
     if (!vhshim_start(host, callbacks, 1794606036u, &g_self, load, unload)) return false;

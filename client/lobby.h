@@ -198,7 +198,13 @@ HANDLE startDetached(const std::wstring& cmd, const std::string& logPath, DWORD&
 std::string status(uint64_t now) {
     if (g_quitAt) return "Restarting the game on the server...";
     if (g_starting) return "Checking that the game can start on it...";
-    if (!g_armed.empty() && now - g_armedAt < 5000) return "Enter again: the game restarts on " + g_armed;
+    if (!g_armed.empty() && now - g_armedAt < 5000) {
+#ifdef VIMP_RELAY_TRANSPORT
+        return "To switch to " + g_armed + ", quit and join from the VI:MP launcher.";
+#else
+        return "Enter again: the game restarts on " + g_armed;
+#endif
+    }
     std::lock_guard<std::mutex> lk(g_mu);
     if (g_reading) return "Reading the server list...";
     return g_error;
@@ -217,11 +223,7 @@ void finishSwitch(uint64_t now) {
         g_fail = why;
     };
     HANDLE process = g_switchProcess.exchange(nullptr);
-#ifdef VIMP_RELAY_TRANSPORT
-    const DWORD state = WAIT_TIMEOUT;
-#else
     const DWORD state = process ? WaitForSingleObject(process, 0) : WAIT_FAILED;
-#endif
     if (state == WAIT_TIMEOUT) {
         if (process) CloseHandle(process);
         logf("%s", crashlog::switchCloseMessage);
@@ -297,6 +299,13 @@ void joinFromPage(const launcherpage::Join& j) {
 }
 
 void start(const std::string& addr, const serverlist::PlayAs& as) {
+#ifdef VIMP_RELAY_TRANSPORT
+    // programs.run confirms the wrapper, not that a replacement launcher owns the
+    // session. Never close the game or queue a detached play on this evidence alone.
+    (void)addr; (void)as;
+    std::lock_guard<std::mutex> lk(g_failMu);
+    g_fail = "Your game is still open. To switch servers on Linux, quit it and select the server in the VI:MP launcher.";
+#else
     // This game closes only once vimp.exe says it can start the next one (`--dry-run`: the layer and the game are
     // found, the server's address is good); else the player stays here and reads why.
     g_starting = true;
@@ -306,21 +315,6 @@ void start(const std::string& addr, const serverlist::PlayAs& as) {
         int code = -1;
         DWORD error = ERROR_SUCCESS;
         HANDLE process = nullptr;
-#ifdef VIMP_RELAY_TRANSPORT
-        const std::string vimp = iniString("nui_host", "");
-        const std::vector<std::string> play = {"play", addr, "--larp", kit::narrow(layerExe()), "--after-pid",
-                                               std::to_string(GetCurrentProcessId())};
-        std::vector<std::string> dry = play;
-        dry.push_back("--dry-run");
-        if (!netRunProgram(vimp, dry, &out))
-            why = "vimp.exe did not start";
-        else {
-            for (const std::string& l : serverlist::split(out, '\n'))
-                if (l.rfind("vimp: ", 0) == 0) why = l.substr(6);
-            if (!why.empty() && why.back() == '\r') why.pop_back();
-            if (why.empty() && !netStartDetached(vimp, play, g_dir + "vimp-switch.log")) why = "vimp.exe did not start";
-        }
-#else
         if (!capture(cmd + L" --dry-run", out, &code))
             why = "vimp.exe did not start";
         else if (code != 0) {
@@ -332,7 +326,6 @@ void start(const std::string& addr, const serverlist::PlayAs& as) {
         } else if (!(process = startDetached(cmd, g_dir + "vimp-switch.log", error))) {
             why = "Could not start vimp.exe (Windows error " + std::to_string(error) + ")";
         }
-#endif
         if (why.empty()) {
             if (process) {
                 logf("lobby: %s picked: launcher started; check vimp-switch.log for its next steps", addr.c_str());
@@ -352,6 +345,7 @@ void start(const std::string& addr, const serverlist::PlayAs& as) {
         }
         g_starting = false;
     }).detach();
+#endif
 }
 
 // Every frame while offline, and while connected for a pick that closes the game.

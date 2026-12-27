@@ -31,9 +31,6 @@ bool netPeerIsLoopback();
 // (25 s at most). false: it could not be started. Blocking, worker thread.
 // Its error output is in `out` too.
 bool netRunProgram(const std::string& program, const std::vector<std::string>& args, std::string* out);
-// Linux only: starts `program` with the network and lets it go on after the game closes; what it prints goes to
-// `logPath`. false: it could not be started.
-bool netStartDetached(const std::string& program, const std::vector<std::string>& args, const std::string& logPath);
 // Linux only (the game has no network): the server's streamed files, downloaded by the helper into its own cache. The
 // answer is the launcher's line: `ready<TAB>folder<TAB>revision`, `none`, or `error<TAB>why`. Blocking, worker thread.
 std::string netStreamFetch(const std::string& host, const std::string& port, const std::string& server, const std::string& password);

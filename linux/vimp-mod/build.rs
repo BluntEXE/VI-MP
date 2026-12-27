@@ -98,7 +98,8 @@ fn build(root: &Path) -> cc::Build {
 
 fn main() {
     let root = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo sets the manifest folder"));
-    for dir in ["compat", "port", "stream", "../core", "sdk", "../../assets/fonts", "../../client/third_party/vise_vfs"] {
+    for dir in ["compat", "port", "stream", "../core", "sdk", "../../assets/fonts", "../../cli/Cargo.toml", "../../third_party/stb",
+        "../../third_party/cfxlua", "../js/js_abi.h", "vendor/pengvin-mod/include"] {
         println!("cargo::rerun-if-changed={dir}");
     }
     for var in ["CXX", "CXXFLAGS"] {

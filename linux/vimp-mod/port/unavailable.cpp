@@ -2,8 +2,8 @@
 // What client/vimp.cpp calls that the Linux client does not have yet: the screenshots for resources
 // (client/nui_frame.h). Each says so in the log the first time it is used, and answers "nothing there": no shot
 // is taken. PARITY.md G9 names what is missing and what replaces it. These are not meant to stay.
-// Also absent: the launcher's page over the game (F2 keeps our own menu), the performance readings, the Lua time
-// limit, the native console.
+// Also absent: the launcher's page over the game (F2 keeps our own menu), the performance readings, the native
+// console.
 #include <windows.h>
 #include <main.h>
 #include <vhshim.h>
@@ -99,9 +99,3 @@ namespace sysperf {
 Reading latest() { return {}; }
 void stop() {}
 }  // namespace sysperf
-
-// No time limit on Lua here: an endless loop in a resource holds the game.
-namespace script_watch {
-void open(lua_State*) {}
-int call(lua_State* L, int nargs, int nresults) { return lua_pcall(L, nargs, nresults, 0); }
-}  // namespace script_watch

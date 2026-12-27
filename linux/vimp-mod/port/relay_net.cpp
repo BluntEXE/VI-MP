@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -177,29 +178,42 @@ bool runProgram(const std::string &program, const std::vector<std::string> &args
         return false;
     }
     signal(SIGPIPE, SIG_IGN);
-    if (!input.empty()) (void)!write(in[1], input.data(), input.size());
+    // Only one short password line is ever sent. Never block the worker on an unread pipe.
+    nonblocking(in[1]);
+    const bool sent = input.empty() || (input.size() <= 4096 &&
+        write(in[1], input.data(), input.size()) == static_cast<ssize_t>(input.size()));
     close(in[1]);
     pollfd p[2] = {{started.output, POLLIN, 0}, {started.errors, POLLIN, 0}};
-    for (int waited = 0; waited < limitMs && (p[0].fd >= 0 || p[1].fd >= 0);) {
-        const int r = poll(p, 2, 200);
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::milliseconds(limitMs);
+    constexpr size_t kOutputLimit = 1024 * 1024;
+    bool ok = sent;
+    while (ok && (p[0].fd >= 0 || p[1].fd >= 0)) {
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        if (left <= 0) { ok = false; break; }
+        const int r = poll(p, 2, static_cast<int>(left));
         if (r < 0 && errno == EINTR) continue;
-        if (r == 0) {
-            waited += 200;
-            continue;
-        }
+        if (r <= 0) { ok = false; break; }
         for (pollfd &f : p) {
-            if (f.fd < 0 || !(f.revents & (POLLIN | POLLHUP | POLLERR))) continue;
+            if (f.fd < 0 || !f.revents) continue;
+            if (f.revents & (POLLERR | POLLNVAL)) { ok = false; break; }
             char buf[4096];
             const ssize_t n = read(f.fd, buf, sizeof buf);
-            if (n <= 0)
-                f.fd = -1;
-            else if (&f == &p[0] || withErrors)
+            if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+            if (n < 0) { ok = false; break; }
+            if (!n) { f.fd = -1; continue; }
+            if (&f == &p[0] || withErrors) {
+                if (out->size() + static_cast<size_t>(n) > kOutputLimit) { ok = false; break; }
                 out->append(buf, static_cast<size_t>(n));
+            }
         }
     }
     close(started.output);
     if (started.errors >= 0) close(started.errors);
-    return true;
+    if (!ok) out->clear();
+    // EOF proves output completed, not a zero process exit status. Callers must parse
+    // their expected response; this path is never used to authorize closing the game.
+    return ok;
 }
 bool runHelper(const std::vector<std::string> &args, const std::string &input, int limitMs, std::string *out) {
     return runProgram(g_helper, args, input, limitMs, out);
@@ -208,28 +222,6 @@ bool runHelper(const std::vector<std::string> &args, const std::string &input, i
 
 bool netRunProgram(const std::string &program, const std::vector<std::string> &args, std::string *out) {
     return runProgram(program, args, "", 25000, out, true);
-}
-
-bool netStartDetached(const std::string &program, const std::vector<std::string> &args, const std::string &logPath) {
-    if (!g_have_programs || !g_programs.run) return false;
-    std::vector<const char *> argv{"sh", "-c", "exec setsid -f \"$@\" >\"$0\" 2>&1 </dev/null", logPath.c_str(), program.c_str()};
-    for (const std::string &a : args) argv.push_back(a.c_str());
-    pengvin_program_run_t run{};
-    run.size = sizeof run;
-    run.argc = static_cast<uint32_t>(argv.size());
-    run.argv = argv.data();
-    run.input = -1;
-    run.flags = PENGVIN_PROGRAM_NETWORK;
-    pengvin_program_started_t started{};
-    started.size = sizeof started;
-    const int rc = g_programs.run(g_programs.ctx, &run, &started);
-    if (rc != 0) {
-        logLine((std::string("vimp: could not start ") + program + ": " + std::strerror(rc)).c_str());
-        return false;
-    }
-    if (started.output >= 0) close(started.output);
-    if (started.errors >= 0) close(started.errors);
-    return true;
 }
 
 bool netHttpGet(const std::string &host, const std::string &port, const std::string &path, std::string *body) {

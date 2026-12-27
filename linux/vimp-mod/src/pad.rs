@@ -145,20 +145,14 @@ pub fn mark_keys(pad: &XPad, sent: &[bool; 256], state: &mut [bool; 256]) {
 }
 
 /// The old runtime's pad family: -1 without a pad, 1 PlayStation, 2 Switch, else 0.
-/// `vendor` answers per slot; the first slot with a known pad decides.
-pub fn family(connected: bool, vendor: impl Fn(u32) -> PadVendor) -> i32 {
-    if !connected {
-        return -1;
+/// Use the vendor of the same slot that supplied the current frame's input.
+pub fn family(selected: Option<PadVendor>) -> i32 {
+    match selected {
+        None => -1,
+        Some(PadVendor::PlayStation) => 1,
+        Some(PadVendor::Switch) => 2,
+        Some(_) => 0,
     }
-    for slot in 0..8 {
-        match vendor(slot) {
-            PadVendor::PlayStation => return 1,
-            PadVendor::Switch => return 2,
-            PadVendor::Xbox => return 0,
-            PadVendor::Generic => {}
-        }
-    }
-    0
 }
 
 /// The buttons to take from the title this poll, and those to keep until released:
@@ -279,18 +273,11 @@ mod tests {
     }
 
     #[test]
-    fn the_family_is_the_first_known_pad() {
+    fn family_matches_the_pad_that_provided_input() {
         use PadVendor::*;
-        let cases: [(bool, &[PadVendor], i32); 5] = [
-            (false, &[PlayStation], -1),
-            (true, &[], 0),
-            (true, &[Generic, PlayStation], 1),
-            (true, &[Switch, PlayStation], 2),
-            (true, &[Xbox, Switch], 0),
-        ];
-        for (connected, slots, want) in cases {
-            let vendor = |slot: u32| slots.get(slot as usize).copied().unwrap_or(Generic);
-            assert_eq!(family(connected, vendor), want, "{connected} {slots:?}");
+        assert_eq!(family(None), -1);
+        for (vendor, expected) in [(Generic, 0), (Xbox, 0), (PlayStation, 1), (Switch, 2)] {
+            assert_eq!(family(Some(vendor)), expected);
         }
     }
 
