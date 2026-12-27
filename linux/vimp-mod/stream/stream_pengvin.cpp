@@ -22,6 +22,7 @@
 
 #include "pengvin_mod.h"
 #include "pengvin_platform.hpp"
+#include "../../../client/vimp_stream.h"
 #include "stream_hook.hpp"
 #include "stream_index.hpp"
 
@@ -172,7 +173,10 @@ void probe() {
 }
 }  // namespace
 
-extern "C" int vimp_stream_sync() {
+// Started by vimp_stream_start (port/start.cpp), which has PengVIn's api; DllMain's call has nothing to add.
+void streamfiles::start() {}
+
+int streamfiles::sync() {
     const int s = g_state.load();
     if (s != 2) return s;
     const uint64_t f = g_frames.fetch_add(1) + 1;
@@ -193,7 +197,7 @@ extern "C" int vimp_stream_sync() {
     return 2;
 }
 
-extern "C" int vimp_stream_add(const char* dir, char* out, int outLen) {
+int streamfiles::add(const char* dir, char* out, int outLen) {
     if (out && outLen > 0) out[0] = 0;
     if (g_state.load() != 2 || !g_index || !dir) return -1;
     try {
@@ -247,6 +251,9 @@ extern "C" int vimp_stream_add(const char* dir, char* out, int outLen) {
     }
 }
 
-extern "C" int vimp_stream_state() { return g_state.load(); }
+int streamfiles::state() { return g_state.load(); }
 
-extern "C" const char* vimp_stream_status() { return g_last; }
+std::string streamfiles::status() {
+    std::lock_guard<std::mutex> l(g_logLock);
+    return g_last;
+}

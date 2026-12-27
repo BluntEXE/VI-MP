@@ -116,6 +116,11 @@ inline bool easesInPlace(float drawnMps, float newestMps) { return drawnMps <= 0
 // moved the copy yet is left alone.
 constexpr uint64_t kSetOffMs = 1300, kDeadOrderMs = 600;
 inline bool orderDead(float ownMps, uint64_t sinceMs, bool starting) { return ownMps < 0.3f && sinceMs > (starting ? kSetOffMs : kDeadOrderMs); }
+// And its player turning meanwhile is no reason for another one, up to kSetOffTurn (the cosine: 75 degrees): it leaves, and
+// is turned as it goes. Each turn of over 8 degrees was, and the copy of someone walking about in small curves stood for
+// 3 s at a time, 4.5 m behind (Freeroam, 2026-12-25: 8 orders in those 3 s, 0.0 m/s).
+constexpr float kSetOffTurn = 0.26f;
+inline bool leaveToSetOff(float ownMps, uint64_t sinceMs, float cosTurn) { return ownMps < 0.3f && sinceMs <= kSetOffMs && cosTurn > kSetOffTurn; }
 inline bool goToRepeats(uint64_t sinceMs, float movedGoalM) { return sinceMs < kSetOffMs && movedGoalM < 0.3f; }
 // The pace written in a go-straight order; the one held every frame (blendFor) sets the speed. Once a copy goes, a
 // running order says the pace it needs: one renewed at 3 made the copy surge to 7 m/s.
@@ -220,5 +225,115 @@ constexpr uint64_t kStandingJumpMaxMs = 1400;
 inline bool standingJumpHeld(bool animated, bool landed, float senderMps, uint64_t sinceJumpMs) {
     return animated && !landed && senderMps < 0.5f && sinceJumpMs < kStandingJumpMaxMs;
 }
+
+// A copy walks to its player's place over the ground, and nothing looked at the height until it was 8 m off. So one whose player
+// climbed on a parked car stayed on the ground under them: twice for about 15 s, 1.3 and 2.2 m down and 0.1 m beside (Freeroam,
+// 2026-12-26). (On a car that drives, ride.h holds it.) One left on top while its player went down is the same.
+// It is put at its player's height once it has been like that for a moment. What they stand on may not be here: a copy that does
+// not stay up there is tried once more, and then left alone until its player has gone somewhere else.
+struct Storey {
+    static constexpr float kApartM = 0.8f, kMostM = 8.0f, kBesideM = 1.0f, kUpMps = 1.0f, kElsewhereM = 3.0f;
+    static constexpr uint64_t kWaitMs = 600, kLookMs = 1000;
+    static constexpr int kTries = 2;
+    uint64_t since = 0, putAt = 0;
+    int tries = 0;
+    float at[3] = {};  // where it was put
+    // Each frame that it stands or walks and its player does too. off: its player's place less its own. True: put it there.
+    bool step(const float pose[3], const float off[3], float upMps, uint64_t now) {
+        if (tries && std::hypot(std::hypot(pose[0] - at[0], pose[1] - at[1]), pose[2] - at[2]) > kElsewhereM) tries = 0;
+        const float z = std::fabs(off[2]);
+        if (!(z >= kApartM && z < kMostM) || !(std::hypot(off[0], off[1]) < kBesideM) || !(std::fabs(upMps) < kUpMps)) {
+            since = 0;
+            if (tries && z < kApartM && now - putAt >= kLookMs) tries = 0;  // it stayed
+            return false;
+        }
+        if (!since) since = now;
+        if (now - since < kWaitMs || tries >= kTries) return false;
+        for (int i = 0; i < 3; ++i) at[i] = pose[i];
+        putAt = now, since = 0;
+        ++tries;
+        return true;
+    }
+};
+
+// A copy that stands takes a while to get into a run: one put at its player's place still went under 1 m/s 1.4 s later. It is
+// put there when 8 m behind. A player at 5.5 m/s takes longer than that to be 8 m on again; at 7 m/s not, so it never ran: it
+// went 0.4 to 1.2 m/s with the order for the top pace, was put 8 m on, and so on for the whole sprint (Freeroam, 2026-12-26, two
+// players: 13 of the 25 seconds one of them sprinted on had such a placing, against 1 of 15 in a session of slower runs).
+// So a copy put there while its player runs is given the running motion at once, with its player's speed; and so is one that
+// has fallen this far behind while it still gets going, before it comes to a placing.
+struct RunKick {
+    static constexpr float kPlayerMps = 4.0f, kShare = 0.45f;  // its player's speed; the copy's share of it
+    static constexpr float kBehindM = 2.0f;
+    static constexpr uint64_t kAgainMs = 1500, kCheckMs = 500;
+    uint64_t at = 0, checkAt = 0;
+    static bool runs(float drawnMps, float newestMps) { return std::fmin(drawnMps, newestMps) > kPlayerMps; }
+    void given(uint64_t now) { at = now, checkAt = now + kCheckMs; }
+    // Once a frame. told: it has an order to run, and nothing else moves it.
+    bool due(bool told, float own, float drawn, float newest, float behindM, uint64_t now) {
+        if (!told || !std::isfinite(own + drawn + newest + behindM) || !runs(drawn, newest)) return false;
+        if (behindM < kBehindM || own > kShare * drawn || (at && now - at < kAgainMs)) return false;
+        given(now);
+        return true;
+    }
+    // When to look how fast it goes after that (the log). Once.
+    bool looks(uint64_t now) {
+        if (!checkAt || now < checkAt) return false;
+        checkAt = 0;
+        return true;
+    }
+};
+
+// A copy told to run as fast as it can that does not: after a fall from 800 m both copies of a session went 2.7 m/s for the
+// next 30 s, whatever pace they were given (their players 5.5 and 6.8), and were put 8 m on every 2.5 s; before it, and once
+// they had stood a while, they kept up (Freeroam, 2026-12-25). What slows them is not known: the log says what the game
+// tells of it. First the copy is rested (its stamina is its own, and its player's is not in it); if that changes nothing
+// it is made again, as the ones that kept up had not been through that fall.
+struct SlowRun {
+    enum Do : uint8_t { NONE, REST, REMAKE };
+    static constexpr float kPlayerMps = 4.0f, kShare = 0.65f;
+    static constexpr float kLeastMps = 1.0f;  // slower than this something is in its way: a new copy would stand there too
+    static constexpr uint64_t kWatchMs = 4000, kGapMs = 300, kRemakeMs = 60000;
+    uint64_t from = 0, last = 0, remadeAt = 0;
+    float ownSum = 0, playerSum = 0, secs = 0;
+    float ownMps = 0, playerMps = 0;  // of the last watch, for the log
+    bool rested = false;
+
+    // Once a frame. told: its player runs, it is behind and it has an order to run.
+    Do step(bool told, float own, float player, uint64_t now) {
+        if (!told || !std::isfinite(own) || !std::isfinite(player)) {
+            if (last && now - last > kGapMs) from = last = 0;
+            return NONE;
+        }
+        if (!from || now - last > kGapMs) {
+            from = last = now;
+            ownSum = playerSum = secs = 0;
+        }
+        const float dt = static_cast<float>(now - last) / 1000.0f;
+        last = now;
+        if (now - from < kSetOffMs) return NONE;  // it is still getting going
+        ownSum += own * dt;
+        playerSum += player * dt;
+        secs += dt;
+        if (secs * 1000.0f < static_cast<float>(kWatchMs)) return NONE;
+        ownMps = ownSum / secs;
+        playerMps = playerSum / secs;
+        ownSum = playerSum = secs = 0;
+        if (ownMps >= kShare * playerMps) {
+            rested = false;
+            return NONE;
+        }
+        if (ownMps < kLeastMps) return NONE;
+        if (!rested) {
+            rested = true;
+            return REST;
+        }
+        if (remadeAt && now - remadeAt < kRemakeMs) return NONE;
+        remadeAt = now;
+        rested = false;
+        from = last = 0;
+        return REMAKE;
+    }
+};
 
 }  // namespace gait

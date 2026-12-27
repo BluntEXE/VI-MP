@@ -21,6 +21,7 @@ pub mod draw;
 pub mod fibers;
 pub mod host;
 pub mod keyboard;
+pub mod mappng;
 pub mod mouse;
 pub mod native;
 pub mod near;
@@ -48,6 +49,7 @@ std::arch::global_asm!(
     ".hidden vhshim_window_size",
     ".hidden vimp_nui_reset, vimp_nui_pixels, vimp_nui_hide, vimp_nui_draws",
     ".hidden vimp_pad_choice",
+    ".hidden vimp_png_decode",
     ".hidden opus_encoder_create, opus_encoder_destroy, opus_encoder_ctl, opus_encode",
     ".hidden opus_decoder_create, opus_decoder_destroy, opus_decode_float",
     ".hidden vimp_nui_want, vimp_nui_take_events, vimp_nui_pointer, vimp_nui_cursor, vimp_nui_take_text",

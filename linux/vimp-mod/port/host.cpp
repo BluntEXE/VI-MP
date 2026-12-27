@@ -27,7 +27,7 @@ void* getGameBase();
 
 namespace vimp::host {
 
-void start(HMODULE) {}  // PengVIn starts the scripts; there is no game to find or hook
+bool start(HMODULE) { return true; }  // PengVIn starts the scripts; there is no game to find or hook
 void allowConsole(bool, bool) {}  // no native console on Linux
 
 void registerScript(HMODULE module, void (*main)()) { ::scriptRegister(module, main); }
