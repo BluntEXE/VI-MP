@@ -1414,6 +1414,7 @@ struct Remote : anim::CopyFight {
     uint64_t aimStopAt = 0;  // the last time it was stopped out of a run to aim (turns.h, aimStops)
     float aimWalkGoal[2] = {}, aimWalkDir[2] = {};  // aim_sync: the last walk-while-aiming order
     uint64_t aimWalkAt = 0;
+    int aimWalkTries = 0;      // how often it was given again to a copy that did not go yet (aim.h walkAgain)
     uint8_t aimWalkClass = 0;  // the movement class of the last walking aim order
     uint64_t aimSpotAt = 0;    // ...or the last one to the spot its player stands at (0: the last one was not), and where
     float aimSpot[2] = {};
